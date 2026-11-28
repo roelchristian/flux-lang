@@ -136,3 +136,68 @@ fn fmt_normalizes_whitespace_without_editing_input() {
         "-- comment  \r\n!{ 7 }; \r\n"
     );
 }
+
+#[test]
+fn numerical_plan_inspection_is_static_and_metrics_execute_effects_once() {
+    let script = Script::new(
+        r#"
+a := form [2n] [1r 2r];
+b := form [2n] [3r 4r];
+!^{
+    ! print "once";
+    ! print ,. <= (-: a) b;
+};
+"#,
+    );
+    let checked = script.invoke(&["plan"]);
+    assert!(checked.status.success(), "{}", text(&checked.stderr));
+    let shown = text(&checked.stdout);
+    assert!(shown.contains("checked HIR; not executed"));
+    assert!(shown.contains("candidate: packed numerical DAG"));
+    assert!(shown.contains("view or construction boundary"));
+    assert!(!shown.contains("once"));
+
+    let ordinary = flux()
+        .env_remove("FLUX_MACHINA_METRICS")
+        .arg("phases")
+        .arg(script.path())
+        .output()
+        .unwrap();
+    assert!(ordinary.status.success(), "{}", text(&ordinary.stderr));
+    assert!(!text(&ordinary.stderr).contains("plan_candidates"));
+    for key in [
+        "parse_ns",
+        "resolve_ns",
+        "infer_ns",
+        "elaborate_ns",
+        "eval_ns",
+    ] {
+        assert!(text(&ordinary.stderr).contains(key));
+    }
+
+    for optimized in ["0", "1"] {
+        let measured = flux()
+            .env("FLUX_MACHINA_METRICS", "1")
+            .env("FLUX_OPTIMIZE", optimized)
+            .arg("phases")
+            .arg(script.path())
+            .output()
+            .unwrap();
+        assert!(measured.status.success(), "{}", text(&measured.stderr));
+        assert_eq!(measured.stdout, ordinary.stdout);
+        assert_eq!(text(&measured.stdout), "once\n[1b 1b]\n");
+        let counters = text(&measured.stderr);
+        let metric = |key: &str| -> usize {
+            counters
+                .lines()
+                .find_map(|line| {
+                    let (name, value) = line.split_once('\t')?;
+                    (name == key).then(|| value.parse().unwrap())
+                })
+                .unwrap()
+        };
+        assert!(metric("work_units") > 0);
+        assert!(metric("tracked_peak_bytes") > 0);
+        assert_eq!(metric("plan_fused"), usize::from(optimized == "1"));
+    }
+}

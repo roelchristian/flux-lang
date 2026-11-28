@@ -14,6 +14,19 @@ use crate::{
 use num_traits::ToPrimitive;
 use std::io::{BufRead, Write};
 
+/// Optional counters from one checked evaluation. Tracked peak covers the
+/// instrumented runtime allocator, not resident process memory.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct NumericalMetrics {
+    pub plan_candidates: usize,
+    pub plan_fused: usize,
+    pub plan_replayed: usize,
+    pub work_units: usize,
+    pub tracked_peak_bytes: usize,
+    pub tracked_alloc_bytes: usize,
+    pub fused_output_cells: usize,
+}
+
 fn evaluate(
     program: &HirProgram,
     input: &mut dyn RuntimeInput,
@@ -22,7 +35,24 @@ fn evaluate(
     output: &mut dyn Write,
     options: RuntimeOptions,
 ) -> R<V> {
-    let _resources = resources::enter(options).map_err(Control::Fatal)?;
+    evaluate_inner(program, input, stdin, args, output, options, None)
+}
+
+fn evaluate_inner(
+    program: &HirProgram,
+    input: &mut dyn RuntimeInput,
+    stdin: &mut dyn BufRead,
+    args: &[String],
+    output: &mut dyn Write,
+    options: RuntimeOptions,
+    measured: Option<&mut NumericalMetrics>,
+) -> R<V> {
+    let scope = if measured.is_some() {
+        resources::enter_measured(options, true)
+    } else {
+        resources::enter(options)
+    }
+    .map_err(Control::Fatal)?;
     let mut eval = Eval {
         p: program,
         frames: vec![Frame::default()],
@@ -34,6 +64,8 @@ fn evaluate(
         depth: 0,
         max_depth: options.resources.max_depth,
         effects: 0,
+        suppress_dag: false,
+        numerical_metrics: measured.is_some().then(NumericalMetrics::default),
     };
     for group in &program.groups {
         for d in group {
@@ -48,12 +80,18 @@ fn evaluate(
             }
         }
     }
-    if let Some(id) = program.entry {
+    let value = if let Some(id) = program.entry {
         let v = eval.eval(id, 0)?;
-        eval.execute(v, program.node(id).span)
+        eval.execute(v, program.node(id).span)?
     } else {
-        Ok(V::Unit)
+        V::Unit
+    };
+    if let (Some(report), Some(mut counters)) = (measured, eval.numerical_metrics) {
+        counters.work_units = options.resources.max_work - eval.fuel;
+        (counters.tracked_peak_bytes, counters.tracked_alloc_bytes) = scope.tracked_memory();
+        *report = counters;
     }
+    Ok(value)
 }
 
 /// Execute using injected files and output; line input is EOF and arguments are empty.
@@ -97,8 +135,34 @@ pub(crate) fn run_with_host_options_prevalidated(
     sink: &mut dyn Write,
     options: RuntimeOptions,
 ) -> Result<Output, Error> {
-    let mut value =
+    let value =
         evaluate(program, input, stdin, args, sink, options).map_err(Control::into_error)?;
+    finish(program, value)
+}
+
+pub(crate) fn run_measured_prevalidated(
+    program: &HirProgram,
+    input: &mut dyn RuntimeInput,
+    stdin: &mut dyn BufRead,
+    args: &[String],
+    sink: &mut dyn Write,
+    options: RuntimeOptions,
+) -> Result<(Output, NumericalMetrics), Error> {
+    let mut report = NumericalMetrics::default();
+    let value = evaluate_inner(
+        program,
+        input,
+        stdin,
+        args,
+        sink,
+        options,
+        Some(&mut report),
+    )
+    .map_err(Control::into_error)?;
+    Ok((finish(program, value)?, report))
+}
+
+fn finish(program: &HirProgram, mut value: V) -> Result<Output, Error> {
     let span = program
         .entry
         .map(|id| program.node(id).span)

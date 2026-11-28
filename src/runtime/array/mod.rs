@@ -74,19 +74,31 @@ fn at(arg: &V, arr: &Dense, span: Span) -> R<V> {
 }
 
 pub(super) fn broadcast(a: &[usize], b: &[usize]) -> NumericResult<Rc<[usize]>> {
+    let mut shape = [0; MAX_RANK];
+    let rank = broadcast_shape(a, b, &mut shape)?;
+    Ok(Rc::from(&shape[..rank]))
+}
+
+/// Shared allocation-free trailing-axis rule for checked layouts and plans.
+pub(in crate::hir_eval) fn broadcast_shape(
+    a: &[usize],
+    b: &[usize],
+    output: &mut [usize; MAX_RANK],
+) -> NumericResult<usize> {
     let rank = a.len().max(b.len());
+    if rank > MAX_RANK {
+        return Err("array rank exceeds the supported limit");
+    }
     let axis = |xs: &[usize], i: usize| i.checked_sub(rank - xs.len()).map_or(1, |j| xs[j]);
-    (0..rank)
-        .map(|i| {
-            let (x, y) = (axis(a, i), axis(b, i));
-            match (x, y) {
-                (x, y) if x == y => Ok(x),
-                (1, y) => Ok(y),
-                (x, 1) => Ok(x),
-                _ => Err("incompatible trailing axes for array broadcasting"),
-            }
-        })
-        .collect()
+    for (i, result) in output[..rank].iter_mut().enumerate() {
+        *result = match (axis(a, i), axis(b, i)) {
+            (x, y) if x == y => x,
+            (1, y) => y,
+            (x, 1) => x,
+            _ => return Err("incompatible trailing axes for array broadcasting"),
+        };
+    }
+    Ok(rank)
 }
 
 fn broadcast_strides(shape: &[usize], rank: usize) -> [usize; MAX_RANK] {

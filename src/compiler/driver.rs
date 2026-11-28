@@ -131,6 +131,23 @@ impl Prepared<'_> {
         )
     }
 
+    /// Describe checked numerical candidates without evaluating operands.
+    pub fn numerical_plan(&self) -> String {
+        hir_eval::describe_numerical_plan(&self.hir)
+    }
+
+    /// Run exactly once with optional checked numerical planning metrics.
+    pub fn run_with_host_numerical_metrics(
+        &self,
+        input: &mut dyn crate::RuntimeInput,
+        stdin: &mut dyn std::io::BufRead,
+        arguments: &[String],
+        output: &mut dyn std::io::Write,
+        options: crate::RuntimeOptions,
+    ) -> Result<(eval::Output, crate::NumericalMetrics), Error> {
+        hir_eval::run_measured_prevalidated(&self.hir, input, stdin, arguments, output, options)
+    }
+
     pub fn view_with_host(
         &self,
         input: &mut dyn crate::RuntimeInput,

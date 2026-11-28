@@ -968,6 +968,15 @@ It returns `((lo,hi),rngstate)^staterr` using the two percentile bounds.
 Callbacks stay checked and pure; a fatal callback error is not caught
 as a statistical result. See [inference](../examples/statistics/inference.flx).
 
+### Numerical execution inspection
+
+Optimized and generic execution implement the same checked operations and
+eager failure order. `FLUX_OPTIMIZE=0` selects the generic reference path;
+it does not change the program's typing. `flux plan FILE` checks FILE but does
+not execute it. It lists numerical HIR dependencies, candidate operations and
+materialization boundaries. Shapes, physical layouts and final eligibility
+are determined during execution. See [numerical plans](../examples/mathematics/numerical-plans.flx).
+
 ### CSV
 
 `csv.read PATH` constructs `!([[s]]^csverr)`, or `!(#row^csverr)`

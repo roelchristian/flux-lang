@@ -193,6 +193,10 @@
     "stdout": "([2 2], [1b 1b 1b 1b], [1 1 120 40320])\n"
   },
   {
+    "entry": "examples/mathematics/numerical-plans.flx",
+    "stdout": "[3 2]\n[40 44 48]\n[1b 1b 1b]\n"
+  },
+  {
     "entry": "examples/mathematics/numerical-roots.flx",
     "stdout": "(1b, 1b, 1b)\n"
   },

@@ -47,7 +47,7 @@ pub use api::{
 
 pub use csv::{FsInput, OpenedInput, RuntimeInput};
 pub use diagnostic::error::Error;
-pub use hir_eval::{ResourcePolicy, RuntimeOptions};
+pub use hir_eval::{NumericalMetrics, ResourcePolicy, RuntimeOptions};
 pub use tooling::{documentation_comments, format_path, format_source, DocComment};
 
 pub(crate) use core::standard_errors;

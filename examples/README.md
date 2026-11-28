@@ -36,6 +36,7 @@ and numerical methods.
 Start with [dense arrays](mathematics/arrays.flx), then try a transposed
 window in [dense views](mathematics/dense-views.flx). Move on to
 [matrix contraction](mathematics/matrix-contraction.flx),
+[numerical plans](mathematics/numerical-plans.flx),
 [exact linear systems](mathematics/linear-systems.flx) and
 [real least-squares fitting](mathematics/least-squares.flx).
 
