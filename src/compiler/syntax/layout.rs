@@ -8,9 +8,66 @@ use crate::{
     Error,
 };
 
-use std::borrow::{Borrow, Cow};
+#[derive(Clone, Copy)]
+enum Part {
+    Source(usize),
+    Virtual { text: &'static str, at: usize },
+}
 
-type Translated<'a> = Vec<Cow<'a, Token>>;
+#[derive(Clone, Copy)]
+struct Lexeme<'a> {
+    text: &'a str,
+    start: usize,
+    end: usize,
+}
+
+impl<'a> From<&'a Token> for Lexeme<'a> {
+    fn from(token: &'a Token) -> Self {
+        Self {
+            text: &token.text,
+            start: token.start,
+            end: token.end,
+        }
+    }
+}
+
+/// Layout only needs borrowed lexemes while identifying margins. Authored
+/// tokens are moved once afterwards; virtual punctuation needs no allocation
+/// when probing REPL continuation.
+struct Translated<'a> {
+    source: &'a [Token],
+    parts: Vec<Part>,
+}
+impl Translated<'_> {
+    fn view(&self, part: Part) -> Lexeme<'_> {
+        match part {
+            Part::Source(i) => (&self.source[i]).into(),
+            Part::Virtual { text, at } => Lexeme {
+                text,
+                start: at,
+                end: at,
+            },
+        }
+    }
+    fn len(&self) -> usize {
+        self.parts.len()
+    }
+    fn last(&self) -> Option<Lexeme<'_>> {
+        self.parts.last().copied().map(|part| self.view(part))
+    }
+    fn get(&self, i: usize) -> Option<Lexeme<'_>> {
+        self.parts.get(i).copied().map(|part| self.view(part))
+    }
+    fn suffix(&self, i: usize) -> impl DoubleEndedIterator<Item = Lexeme<'_>> + Clone {
+        self.parts[i..].iter().copied().map(|part| self.view(part))
+    }
+    fn push(&mut self, part: Part) {
+        self.parts.push(part);
+    }
+    fn truncate(&mut self, len: usize) {
+        self.parts.truncate(len);
+    }
+}
 
 #[derive(Clone, Copy)]
 struct Line {
@@ -101,31 +158,32 @@ enum Item {
     Execute,
 }
 
-fn item<T: Borrow<Token>>(tokens: &[T]) -> Item {
-    let Some(first) = tokens.first().map(Borrow::borrow) else {
+fn item<'a>(mut tokens: impl Iterator<Item = Lexeme<'a>> + Clone) -> Item {
+    let original = tokens.clone();
+    let Some(first) = tokens.next() else {
         return Item::Value;
     };
     if first.text == "!" {
-        return if marked_entry(tokens) || tokens.get(1).is_some_and(|t| t.borrow().text == "{") {
+        return if marked_entry(original) || tokens.next().is_some_and(|t| t.text == "{") {
             Item::Value
         } else {
             Item::Execute
         };
     }
-    if !is_ident(&first.text) {
+    if !is_ident(first.text) {
         return Item::Value;
     }
     let mut depth = 0usize;
-    for token in tokens[1..].iter().map(Borrow::borrow) {
-        if Delimiter::opening(&token.text).is_some() {
+    for token in tokens {
+        if Delimiter::opening(token.text).is_some() {
             depth += 1;
-        } else if Delimiter::closing(&token.text).is_some() {
+        } else if Delimiter::closing(token.text).is_some() {
             let Some(next) = depth.checked_sub(1) else {
                 break;
             };
             depth = next;
         } else if depth == 0 {
-            match token.text.as_str() {
+            match token.text {
                 ":=" | "::" => return Item::Declaration,
                 ";" | "=>" => break,
                 _ => {}
@@ -135,15 +193,16 @@ fn item<T: Borrow<Token>>(tokens: &[T]) -> Item {
     Item::Value
 }
 
-fn grouped_ends(tokens: &[Token]) -> Vec<Option<usize>> {
-    let mut ends = vec![None; tokens.len()];
+fn grouped_ends(tokens: &[Token]) -> Vec<usize> {
+    // A match is always after its opener and thus never at index zero.
+    let mut ends = vec![0; tokens.len()];
     let mut stack = Vec::new();
     for (i, token) in tokens.iter().enumerate() {
         if let Some(open) = Delimiter::opening(&token.text) {
             stack.push((open, i));
         } else if let Some(close) = Delimiter::closing(&token.text) {
             if let Some((_, boundary)) = stack.pop().filter(|&(open, _)| open == close) {
-                ends[boundary] = Some(i);
+                ends[boundary] = i;
             }
         }
     }
@@ -154,8 +213,8 @@ fn declaration_head(
     tokens: &[Token],
     rows: &[Line],
     first: usize,
-    mut limit: usize,
-    groups: &[Option<usize>],
+    mut line: usize,
+    groups: &[usize],
 ) -> Option<usize> {
     if !is_ident(&tokens[first].text)
         || !matches!(
@@ -169,27 +228,27 @@ fn declaration_head(
         if slash.text == "/" && name.end == slash.start && slash.end == count.start
             && count.text.trim_start_matches('-').as_bytes().first().is_some_and(u8::is_ascii_digit)
             && matches!(tail.text.as_str(), "=>" | ":" | ":#" | "|"));
-    let original_margin = if modern {
-        rows[rows.partition_point(|line| line.end <= first)].indent
-    } else {
-        0
-    };
+    let original_margin = rows[line].indent;
+    let mut limit = rows[line].end;
     let mut cursor = first + 1;
     loop {
         if cursor == limit {
             if !modern {
                 return None;
             }
-            let next = rows.get(rows.partition_point(|line| line.end <= limit));
+            line += 1;
+            let next = rows.get(line);
             let continuation = next.filter(|row| {
                 row.indent > original_margin
                     && matches!(tokens[row.first].text.as_str(), "=>" | "|" | "->")
             });
             limit = continuation?.end;
         }
-        if let Some(end) = groups[cursor] {
+        let end = groups[cursor];
+        if end != 0 {
             if end >= limit {
-                limit = rows[rows.partition_point(|line| line.end <= end)].end;
+                line += rows[line..].partition_point(|row| row.end <= end);
+                limit = rows[line].end;
             }
             cursor = end + 1;
             continue;
@@ -227,12 +286,8 @@ struct Delimited {
     pending_case: Option<usize>,
 }
 
-fn virtual_token(text: &str, at: usize) -> Cow<'static, Token> {
-    Cow::Owned(Token {
-        text: text.to_owned(),
-        start: at,
-        end: at,
-    })
+fn virtual_token(text: &'static str, at: usize) -> Part {
+    Part::Virtual { text, at }
 }
 
 fn separate(out: &mut Translated<'_>) {
@@ -355,14 +410,16 @@ fn at_margin<'a>(
     }
 }
 
-fn authored_cases(tokens: &[Token], groups: &[Option<usize>], open: usize) -> bool {
-    let Some(end) = groups[open] else {
+fn authored_cases(tokens: &[Token], groups: &[usize], open: usize) -> bool {
+    let end = groups[open];
+    if end == 0 {
         return false;
-    };
+    }
     let mut at = open + 1;
     let mut colon = false;
     while at < end {
-        if let Some(close) = groups[at] {
+        let close = groups[at];
+        if close != 0 {
             at = close + 1;
         } else {
             match tokens[at].text.as_str() {
@@ -381,50 +438,51 @@ fn bare_entry(tokens: &[Token]) -> bool {
     matches!(tokens.first().map(|t| t.text.as_str()), Some("!{" | "!^{"))
 }
 
-fn marked_entry<T: Borrow<Token>>(tokens: &[T]) -> bool {
-    match tokens {
-        [first, arrow, ..] if first.borrow().text == "!" && arrow.borrow().text == "=>" => true,
-        [first, caret, arrow, ..]
-            if first.borrow().text == "!"
-                && caret.borrow().text == "^"
-                && arrow.borrow().text == "=>" =>
-        {
-            first.borrow().end == caret.borrow().start
-        }
-        _ => false,
-    }
+fn marked_entry<'a>(mut tokens: impl Iterator<Item = Lexeme<'a>>) -> bool {
+    let (Some(first), Some(next)) = (tokens.next(), tokens.next()) else {
+        return false;
+    };
+    first.text == "!"
+        && (next.text == "=>"
+            || next.text == "^"
+                && first.end == next.start
+                && tokens.next().is_some_and(|token| token.text == "=>"))
 }
 
-fn clear_root_tail(tokens: &[Cow<'_, Token>]) -> bool {
+fn clear_root_tail<'a>(tokens: impl DoubleEndedIterator<Item = Lexeme<'a>> + Clone) -> bool {
     // Mixing a new omitted separator with a legacy explicit entry is safe
     // after literals, complete explicit operand groups, known prelude calls,
     // and declarations ending in a virtual block. Unknown names could still
     // consume the action as a prefix operand; require a semicolon then.
     if tokens
-        .last()
+        .clone()
+        .next_back()
         .is_some_and(|t| t.text == "}" && t.start == t.end)
     {
         return true;
     }
-    if matches!(tokens.first().map(|t| t.text.as_str()), Some("<<" | ">>")) {
+    if matches!(tokens.clone().next().map(|t| t.text), Some("<<" | ">>")) {
         return true;
     }
     let mut depth = 0usize;
-    let mut body = tokens;
-    for (i, token) in tokens.iter().enumerate() {
-        if Delimiter::opening(&token.text).is_some() {
+    let mut body = tokens.clone();
+    for (i, token) in tokens.enumerate() {
+        if Delimiter::opening(token.text).is_some() {
             depth += 1;
-        } else if Delimiter::closing(&token.text).is_some() {
+        } else if Delimiter::closing(token.text).is_some() {
             depth = depth.saturating_sub(1);
         } else if token.text == ":=" && depth == 0 {
-            body = &tokens[i + 1..];
+            for _ in 0..=i {
+                body.next();
+            }
             break;
         }
     }
     let mut debt = 1usize;
     let mut delimiters = Vec::new();
+    let has_body = body.clone().next().is_some();
     for token in body {
-        if let Some(open) = Delimiter::opening(&token.text) {
+        if let Some(open) = Delimiter::opening(token.text) {
             if delimiters.is_empty() {
                 let Some(remain) = debt.checked_sub(1) else {
                     return false;
@@ -432,7 +490,7 @@ fn clear_root_tail(tokens: &[Cow<'_, Token>]) -> bool {
                 debt = remain;
             }
             delimiters.push(open);
-        } else if let Some(close) = Delimiter::closing(&token.text) {
+        } else if let Some(close) = Delimiter::closing(token.text) {
             if delimiters.pop() != Some(close) {
                 return false;
             }
@@ -440,7 +498,7 @@ fn clear_root_tail(tokens: &[Cow<'_, Token>]) -> bool {
             let Some(remain) = debt.checked_sub(1) else {
                 return false;
             };
-            let text = token.text.as_str();
+            let text = token.text;
             let literal = text
                 .as_bytes()
                 .first()
@@ -460,7 +518,7 @@ fn clear_root_tail(tokens: &[Cow<'_, Token>]) -> bool {
             }
         }
     }
-    !body.is_empty() && debt == 0 && delimiters.is_empty()
+    has_body && debt == 0 && delimiters.is_empty()
 }
 
 fn process<'a>(source: &str, tokens: &'a [Token]) -> Result<(Translated<'a>, bool), Error> {
@@ -468,7 +526,8 @@ fn process<'a>(source: &str, tokens: &'a [Token]) -> Result<(Translated<'a>, boo
     let matched = grouped_ends(tokens);
     let headers: Vec<_> = rows
         .iter()
-        .map(|row| declaration_head(tokens, &rows, row.first, row.end, &matched))
+        .enumerate()
+        .map(|(line, row)| declaration_head(tokens, &rows, row.first, line, &matched))
         .collect();
     let mut declarations = vec![false; tokens.len()];
     let mut modern = vec![None; tokens.len()];
@@ -479,10 +538,17 @@ fn process<'a>(source: &str, tokens: &'a [Token]) -> Result<(Translated<'a>, boo
         if headers[idx].is_some() {
             Item::Declaration
         } else {
-            item(&tokens[rows[idx].first..rows[idx].end])
+            item(
+                tokens[rows[idx].first..rows[idx].end]
+                    .iter()
+                    .map(Lexeme::from),
+            )
         }
     };
-    let mut out = Vec::with_capacity(tokens.len());
+    let mut out = Translated {
+        source: tokens,
+        parts: Vec::with_capacity(tokens.len()),
+    };
     let mut explicit: Vec<Delimited> = Vec::new();
     let mut frames: Vec<Frame> = Vec::new();
     let mut root_margin = rows.first().map_or(0, |row| row.indent);
@@ -573,10 +639,10 @@ fn process<'a>(source: &str, tokens: &'a [Token]) -> Result<(Translated<'a>, boo
             let kind = row_item(at_row);
             let separator_before = kind == Item::Declaration
                 || matches!(row[0].text.as_str(), "<<" | ">>")
-                || marked_entry(row)
+                || marked_entry(row.iter().map(Lexeme::from))
                 || (line.indent == root_margin
                     && bare_entry(row)
-                    && clear_root_tail(&out[root_first..]));
+                    && clear_root_tail(out.suffix(root_first)));
             let prior = out.last().is_some_and(|token| token.text != ";");
             if root_at.is_none() || !prior || separator_before && line.indent == root_margin {
                 if root_at.is_some() && prior {
@@ -600,24 +666,26 @@ fn process<'a>(source: &str, tokens: &'a [Token]) -> Result<(Translated<'a>, boo
             let position = line.first + i;
             // An authored brace body can start a declaration after its opener
             // or a same-depth authored semicolon, including inline scopes.
-            let explicit_declaration = frames
-                .last()
-                .is_none_or(|frame| frame.depth < explicit.len())
-                && explicit
+            if row.get(i + 1).is_some_and(|token| token.text == "/") && is_ident(&tok.text) {
+                let explicit_declaration = frames
                     .last()
-                    .is_some_and(|entry| entry.declarations && entry.item_start == out.len());
-            let root_after_semicolon = explicit.is_empty()
-                && frames.is_empty()
-                && out.last().is_some_and(|token| token.text == ";");
-            if (explicit_declaration || root_after_semicolon)
-                && row.get(i + 1).is_some_and(|token| token.text == "/")
-            {
-                if let Some(marker) = declaration_head(tokens, &rows, position, line.end, &matched)
-                    .filter(|&m| tokens[m].text == "=>")
-                {
-                    modern[marker] = Some(line.indent);
+                    .is_none_or(|frame| frame.depth < explicit.len())
+                    && explicit
+                        .last()
+                        .is_some_and(|entry| entry.declarations && entry.item_start == out.len());
+                let root_after_semicolon = explicit.is_empty()
+                    && frames.is_empty()
+                    && out.last().is_some_and(|token| token.text == ";");
+                if explicit_declaration || root_after_semicolon {
+                    if let Some(marker) =
+                        declaration_head(tokens, &rows, position, at_row, &matched)
+                            .filter(|&m| tokens[m].text == "=>")
+                    {
+                        modern[marker] = Some(line.indent);
+                    }
                 }
             }
+
             if tok.text == ";"
                 && frames
                     .last()
@@ -646,7 +714,7 @@ fn process<'a>(source: &str, tokens: &'a [Token]) -> Result<(Translated<'a>, boo
                             })?
                             .indent
                     };
-                    out.push(Cow::Borrowed(tok));
+                    out.push(Part::Source(line.first + i));
                     out.push(virtual_token("{", tok.end));
                     frames.push(Frame {
                         margin,
@@ -721,7 +789,10 @@ fn process<'a>(source: &str, tokens: &'a [Token]) -> Result<(Translated<'a>, boo
                 out.truncate(out.len() - pop);
                 out.push(virtual_token(spelling, start));
                 if generalized {
-                    out.extend([&row[i - 2], &row[i - 1]].map(Cow::Borrowed));
+                    out.parts.extend([
+                        Part::Source(line.first + i - 2),
+                        Part::Source(line.first + i - 1),
+                    ]);
                 }
                 if let Some(body) = row.get(i + 1) {
                     if body.text != "(" {
@@ -764,7 +835,7 @@ fn process<'a>(source: &str, tokens: &'a [Token]) -> Result<(Translated<'a>, boo
                     if explicit.last().is_some_and(|op| op.end == end) {
                         let closed = explicit.pop().unwrap();
                         if let Some(mode) = closed.inline {
-                            if mode.closes_statement(item(&out[closed.item_start..])) {
+                            if mode.closes_statement(item(out.suffix(closed.item_start))) {
                                 separate(&mut out);
                             }
                             out.push(virtual_token("}", tok.start));
@@ -819,7 +890,7 @@ fn process<'a>(source: &str, tokens: &'a [Token]) -> Result<(Translated<'a>, boo
                         }
                     }
                 }
-                out.push(Cow::Borrowed(tok));
+                out.push(Part::Source(line.first + i));
                 if i + 1 == row.len()
                     && matches!(tok.text.as_str(), ":=" | "::")
                     && declarations[line.first + i]
@@ -876,7 +947,7 @@ fn process<'a>(source: &str, tokens: &'a [Token]) -> Result<(Translated<'a>, boo
             || root_kind == Item::Declaration
             || out
                 .get(root_first)
-                .is_some_and(|t| matches!(t.text.as_str(), "<<" | ">>"))
+                .is_some_and(|t| matches!(t.text, "<<" | ">>"))
         {
             separate(&mut out);
         }
@@ -886,13 +957,29 @@ fn process<'a>(source: &str, tokens: &'a [Token]) -> Result<(Translated<'a>, boo
 
 pub(crate) fn translate(source: &str, tokens: Vec<Token>) -> Result<Vec<Token>, Error> {
     let (out, _) = process(source, &tokens)?;
-    if out.len() == tokens.len() && out.iter().all(|token| matches!(token, Cow::Borrowed(_))) {
-        // The ordinary explicit grammar takes this path without cloning any
-        // lexeme strings or reallocating its owned token stream.
-        Ok(tokens)
-    } else {
-        Ok(out.into_iter().map(Cow::into_owned).collect())
+    if out.len() == tokens.len() && out.parts.iter().all(|part| matches!(part, Part::Source(_))) {
+        return Ok(tokens);
     }
+    let parts = out.parts;
+    let mut originals = tokens.into_iter();
+    let mut consumed = 0;
+    Ok(parts
+        .into_iter()
+        .map(|part| match part {
+            Part::Source(i) => {
+                let next = originals
+                    .nth(i - consumed)
+                    .expect("authored tokens retain order");
+                consumed = i + 1;
+                next
+            }
+            Part::Virtual { text, at } => Token {
+                text: text.to_owned(),
+                start: at,
+                end: at,
+            },
+        })
+        .collect())
 }
 
 pub(crate) fn needs_continuation(source: &str, tokens: &[Token]) -> bool {
@@ -1023,6 +1110,22 @@ mod tests {
         let source = "rev(x:z,y:!z):z := x;\nv := rev 2z\n!{ 9z };\n!^{ ! print v; };";
         let raw = lex(source).unwrap();
         assert_eq!(translate(source, raw.clone()).unwrap(), raw);
+    }
+
+    #[test]
+    fn translation_moves_retained_authored_lexemes_and_anchors_virtual_tokens() {
+        let source = "square/1 =>\n    *\n        .\n        .\nplus := &1: =>\n    @* + . .\n";
+        let tokens = lex(source).unwrap();
+        let allocation: std::collections::HashMap<_, _> = tokens
+            .iter()
+            .map(|token| (token.start, token.text.as_ptr()))
+            .collect();
+        let translated = translate(source, tokens).unwrap();
+        assert!(translated.iter().any(|token| token.start == token.end));
+        for token in translated.iter().filter(|token| token.start != token.end) {
+            assert_eq!(token.text, source[token.start..token.end]);
+            assert_eq!(token.text.as_ptr(), allocation[&token.start]);
+        }
     }
 
     #[test]
