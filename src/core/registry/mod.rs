@@ -508,6 +508,17 @@ pub fn lookup(name: &str) -> Option<&'static Builtin> {
         .find(|b| b.canonical == name || b.aliases.contains(&name))
 }
 
+/// Unqualified compatibility aliases deprecated by Concordia. Derive their
+/// replacements from the same registry entries used for execution.
+pub(crate) fn concordia_replacement(name: &str) -> Option<&'static str> {
+    match name {
+        "^" | "^/" | "&:" | "take" | "drop" | "slice" | "flat" | "tr" => {
+            lookup(name).map(|builtin| builtin.canonical)
+        }
+        _ => None,
+    }
+}
+
 pub fn canonical(name: &str) -> &str {
     lookup(name).map_or(name, |b| b.canonical)
 }

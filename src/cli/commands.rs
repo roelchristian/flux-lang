@@ -3,11 +3,11 @@ use super::{
     repl::repl,
 };
 use flux_lang::{
-    builtin_documentation, format_path, interface_path, modules,
+    builtin_documentation, format_path, interface_path, migrate_path, modules,
     parser::MemberKind,
     semantic::{prepare_modules, prepare_modules_timed, Mode as SemanticMode, Policy, Timings},
     types::Type,
-    ResourceMetrics, LANGUAGE_DRAFT, LANGUAGE_RELEASE,
+    MigrationTarget, ResourceMetrics, LANGUAGE_DRAFT, LANGUAGE_RELEASE,
 };
 use std::{io, path::Path, time::Instant};
 
@@ -15,6 +15,7 @@ pub(super) fn cli() -> Result<u8, String> {
     const COMMANDS: &[&str] = &[
         "check",
         "fmt",
+        "migrate",
         "hir",
         "interface",
         "phases",
@@ -24,7 +25,7 @@ pub(super) fn cli() -> Result<u8, String> {
         "doc",
     ];
     const USAGE: &str =
-        "flux [FILE [-- ARGS...] | check FILE | hir FILE | interface FILE | run-hir FILE [-- ARGS...] | phases FILE | profile FILE [-- ARGS...] | plan FILE | fmt [--check] FILE | doc [NAME] | --help | --version]";
+        "flux [FILE [-- ARGS...] | check FILE | hir FILE | interface FILE | run-hir FILE [-- ARGS...] | phases FILE | profile FILE [-- ARGS...] | plan FILE | fmt [--check] FILE | migrate --to VERSION FILE | doc [NAME] | --help | --version]";
     let args: Vec<_> = std::env::args_os().skip(1).collect();
     let separator = args.iter().position(|arg| arg == "--");
     let arguments = match separator {
@@ -48,7 +49,7 @@ pub(super) fn cli() -> Result<u8, String> {
     let (mode, path) = match cli_args {
         [] => return execution_scope(repl)?,
         [flag] if flag == "--help" || flag == "-h" => {
-            println!("Flux Draft {LANGUAGE_DRAFT} {LANGUAGE_RELEASE}\n\nUsage: {USAGE}\n\nRun without arguments for the REPL.\ncheck FILE validates without evaluation.\nfmt FILE writes formatted source to stdout; --check verifies it.\ndoc [NAME] lists native documentation or explains a name (quote symbols).\ninterface FILE lists exports; hir FILE displays checked HIR.\nphases FILE reports compiler and evaluation timings on stderr.\nprofile FILE reports execution resource use on stderr.\nrun-hir FILE explicitly requests checked HIR execution.");
+            println!("Flux Draft {LANGUAGE_DRAFT} {LANGUAGE_RELEASE}\n\nUsage: {USAGE}\n\nRun without arguments for the REPL.\ncheck FILE validates without evaluation.\nfmt FILE writes formatted source to stdout; --check verifies it.\nmigrate --to 0.40 FILE writes migration candidates without editing files.\ndoc [NAME] lists native documentation or explains a name (quote symbols).\ninterface FILE lists exports; hir FILE displays checked HIR.\nphases FILE reports compiler and evaluation timings on stderr.\nprofile FILE reports execution resource use on stderr.\nrun-hir FILE explicitly requests checked HIR execution.");
             return Ok(0);
         }
         [flag] if flag == "--version" || flag == "-V" => {
@@ -78,6 +79,15 @@ pub(super) fn cli() -> Result<u8, String> {
                 .is_none_or(|text| !COMMANDS.contains(&text) && !text.starts_with('-')) =>
         {
             ("run", Path::new(file))
+        }
+        [command, flag, version, file] if command == "migrate" && flag == "--to" => {
+            let target = version
+                .to_str()
+                .and_then(MigrationTarget::from_version)
+                .ok_or_else(|| "unsupported migration target; available: 0.40".to_owned())?;
+            let source = migrate_path(file, target).map_err(|error| error.diagnostic())?;
+            print!("{source}");
+            return Ok(0);
         }
         [command, flag, file] if command == "fmt" && flag == "--check" => {
             ("fmt-check", Path::new(file))

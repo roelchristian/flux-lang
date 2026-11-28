@@ -119,6 +119,26 @@ location, including in imports. The formatter preserves authored margins,
 line breaks and deliberate field or guard alignment in offside source;
 it does not convert between the two forms.
 
+### Concordia source migration
+
+Use `flux migrate --to 0.40 FILE` to print a migration candidate without
+modifying files or executing actions. It replaces resolved builtin occurrences
+of `^`, `^/`, `&:`, `take`, `drop`, `slice`, `flat` and `tr` with
+`**`, `math.sqrt`, `*.`, `[:`, `:]`, `sect`, `,.` and `|:`, respectively.
+Type and error uses of the caret, names bound by the program, literal contents
+and comments are untouched. The root file is the only file transformed;
+relative imports are loaded to resolve lexical identity and callable arity.
+Square root uses the root's existing native math alias or adds a fresh one.
+The command refuses a rewrite if its replacement binds to a different
+callable or the added import could change a native error constructor.
+
+Compatibility spellings remain accepted. Prefer direct prefix syntax over
+redundant tacit `@*`, and an explicit identity branch instead of `@?`.
+The migrator reports legacy forks and hooks for review rather than changing
+which function value is called, capture timing, or evaluation order. Use
+`@ =>` for a generalized fork when the combiner is a computed function.
+First-class composition `@.` is not deprecated.
+
 ## Expressions and evaluation
 
 Calls are strictly prefix. Parentheses group an expression; `()` is unit,
