@@ -31,7 +31,10 @@ fn fallible_builtin(spec: &crate::builtins::Builtin) -> bool {
                 | "json.encode"
                 | "json.decode"
                 | "opt.result"
+                | "^0"
+                | "^1"
                 | "res.map"
+                | "res.bind"
                 | "res.maperr"
                 | "res.collect"
                 | "res.partition"
@@ -221,8 +224,8 @@ impl Engine<'_> {
             | "df.asof" | "df.union" | "df.distinct" | "df.select" | "df.dropna" | "df.fill"
             | "df.present" => self.relational_call(env, n, args, want, effect)?,
 
-            "opt.map" | "opt.bind" | "opt.result" | "res.map" | "res.maperr" | "res.collect"
-            | "res.partition" | "res.ok" | "res.optional" => {
+            "^0" | "^1" | "opt.map" | "opt.bind" | "opt.result" | "res.map" | "res.bind"
+            | "res.maperr" | "res.collect" | "res.partition" | "res.ok" | "res.optional" => {
                 self.native_combinator(env, n, args, want, effect)?
             }
             "@" => {
@@ -256,9 +259,33 @@ impl Engine<'_> {
                 }
             }
             "@:" | "?:" | "=:" | ">:" | "<:" => {
-                let src = self.expr(env, &args[1], None, effect)?;
+                let hint = if n == "@:" {
+                    self.map_container_hint(want)
+                } else {
+                    None
+                };
+                let src = self.expr(env, &args[1], hint.as_ref(), effect)?;
                 let res = self.cx.resolve(&src);
-                if let Some(elt) = res.array_element().filter(|_| n == "@:") {
+                let contextual = if n == "@:" {
+                    self.contextual_map(
+                        if src == Type::Never {
+                            hint.as_ref().unwrap_or(&res)
+                        } else {
+                            &res
+                        },
+                        want,
+                    )
+                } else {
+                    None
+                };
+                if let Some((callback, output)) = contextual {
+                    let f = self.expr(env, &args[0], Some(&callback), effect)?;
+                    if f == Type::Never || src == Type::Never {
+                        Type::Never
+                    } else {
+                        output
+                    }
+                } else if let Some(elt) = res.array_element().filter(|_| n == "@:") {
                     let want = want.map(|t| self.cx.resolve(t));
                     let result = self.unary_fn(
                         env,

@@ -15,6 +15,9 @@ notes and superseded specifications are in [Git history](https://github.com/roel
 - Canonicalize zip as `*.`, power as `**`, and square root as `math.sqrt`,
   retaining compatibility aliases and documenting compact-token migration.
 
+- Extend `@:` to optionals and results; add `^0`, `^1`, `^+` and
+  `res.bind` without implicit effects or changing retired `@>`.
+
 ## Draft 0.29
 
 - Instrumenta: transactional native REPL, editing and completion, checked

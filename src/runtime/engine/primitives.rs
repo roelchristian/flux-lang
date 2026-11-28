@@ -191,6 +191,18 @@ impl Eval<'_> {
                     array::apply(core, &args, inputs, output, self, span)
                 } else if core == CoreOp::Reduce {
                     reduction::apply(&args, inputs, output, self, span)
+                } else if core == CoreOp::Map
+                    && matches!(
+                        inputs.get(index),
+                        Some(Type::Optional(_) | Type::Result(..))
+                    )
+                {
+                    let combinator = if matches!(inputs[index], Type::Optional(_)) {
+                        CoreOp::OptMap
+                    } else {
+                        CoreOp::ResMap
+                    };
+                    combinators::apply(combinator, args, inputs, output, self, span)
                 } else {
                     self.core(core, args, output, schema, None, span)
                 }
@@ -334,9 +346,9 @@ impl Eval<'_> {
                 ));
             }
             OptMap | OptBind | OptResult | ResMap | ResMapErr | ResCollect | ResPartition
-            | ResOk | ResOptional | ReadLine | FsList | FsMkdir | FsBase | FsJoin | SysArgs
-            | SysEnv | SysPid | StrUpper | StrLower | StrTrim | StrSplit | StrJoin | RxFind
-            | DtDays | DtDate | JsonEncode | JsonDecode => {
+            | ResOk | ResOptional | ResBind | ResultSuccess | ResultFailure | ReadLine | FsList
+            | FsMkdir | FsBase | FsJoin | SysArgs | SysEnv | SysPid | StrUpper | StrLower
+            | StrTrim | StrSplit | StrJoin | RxFind | DtDays | DtDate | JsonEncode | JsonDecode => {
                 return Err(invariant(
                     span,
                     "checked standard library operation has no implementation",

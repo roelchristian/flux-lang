@@ -32,7 +32,8 @@ const STATISTICS: &[Member] = exports!("stat": "avg", "pct");
 const LEGACY_STATISTICS: &[Member] = exports!("stats": "avg", "mean", "pct", "sd", "cor");
 
 const OPT: &[Member] = exports!("opt": "map", "bind", "result");
-const RES: &[Member] = exports!("res": "map", "maperr", "collect", "partition", "ok", "optional");
+const RES: &[Member] =
+    exports!("res": "map", "bind", "maperr", "collect", "partition", "ok", "optional");
 const FS: &[Member] = exports!("fs": "ls", "mkdir", "base", "join", "exists");
 const SYS: &[Member] = exports!("sys": "args", "env", "pid");
 const STR: &[Member] = exports!("str": "upper", "lower", "trim", "split", "join");

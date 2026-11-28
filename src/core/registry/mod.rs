@@ -302,6 +302,8 @@ pub static REGISTRY: &[Builtin] = with_math_catalog!(math_registry(
     prelude!(Has, "?+", 1, Optional, Scalar),
     prelude!(Default, "??", 2, Optional, Dependent),
     prelude!(Unwrap, "?!", 1, Optional, Dependent),
+    prelude!(ResultFailure, "^0", 1, Result, Dependent),
+    prelude!(ResultSuccess, "^1", 1, Result, Dependent),
     prelude!(TableFrom, "#:", 1, Table, Collection),
     prelude!(Rows, ":#", 1, Table, Collection),
     prelude!(InnerJoin, "*=", 4, Table, Collection, equality: Equality::Structural),
@@ -328,7 +330,8 @@ pub static REGISTRY: &[Builtin] = with_math_catalog!(math_registry(
     internal!(ResMapErr, "res.maperr", 2, Result, Dependent),
     internal!(ResCollect, "res.collect", 1, Result, Collection),
     internal!(ResPartition, "res.partition", 1, Result, Collection),
-    internal!(ResOk, "res.ok", 1, Result, Dependent),
+    internal!(ResOk, "res.ok", 1, Result, Dependent, aliases: &["^+"]),
+    internal!(ResBind, "res.bind", 2, Result, Dependent),
     internal!(ResOptional, "res.optional", 1, Result, Dependent),
     action!(ReadLine, "io.readln", 0, Scalar),
     action!(FsList, "fs.ls", 1, Scalar),
@@ -461,7 +464,7 @@ pub fn canonical(name: &str) -> &str {
 
 // Exposed unqualified aliases. Other aliases require a native import or are for dispatch.
 const PRELUDE_ALIASES: &[&str] = &[
-    "print", "dim", "take", "drop", "slice", "flat", "tr", "^", "^/", "&:",
+    "print", "dim", "take", "drop", "slice", "flat", "tr", "^", "^/", "&:", "^+",
 ];
 
 pub fn prelude_arity(name: &str) -> Option<usize> {

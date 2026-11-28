@@ -3,11 +3,9 @@
 missing :: {
     | unfound s;
 };
-checked(x: z): z ^ missing := ^{
-    ?{
-        < x 0z : ^: unfound "reading";
-        _      : x;
-    }
+checked(x: z): z ^ missing := ?{
+    < x 0z : ^0 unfound "reading";
+    _      : ^1 x;
 };
 bump(x: z): z := + x 1z;
 all := [checked 4z checked -1z checked 8z];
@@ -16,7 +14,7 @@ partition := res.partition all;
 first_error := ^= res.collect all {
     unfound _ : [-1z];
 };
-mapped := ^= res.map &bump (checked 7z) {
+mapped := ^= @: &bump (checked 7z) {
     unfound _ : 0z;
 };
 !^{

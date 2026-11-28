@@ -187,3 +187,55 @@ g(x,y:z):z := + x y;
         assert!(sink.is_empty());
     }
 }
+
+#[test]
+fn admits_contextual_result_witnesses_not_inconsistent_public_hir() {
+    use flux_lang::types::{Prim, Type};
+    let program = checked(
+        r#"
+<< "res";
+src:z^s := ^1 3z;
+step(x:z):z^s := ^1 x;
+out:z^s := res.bind &step src;
+identity(x:z):z := x;
+mapped:z^s := @: &identity out;
+mapper:(z->z)->(z^s)->(z^s) := &@:;
+check := ^+ mapped;
+"#,
+    );
+    let invalid = |op, reference: bool| {
+        let mut copy = program.clone();
+        let item = copy
+            .arena
+            .iter_mut()
+            .find(|node| match node.kind {
+                ExprKind::Call(Target::Builtin(target), _) => !reference && target == op,
+                ExprKind::Reference(Target::Builtin(target)) => reference && target == op,
+                _ => false,
+            })
+            .unwrap();
+        if reference {
+            let Type::Fun(_, body) = &mut item.ty else {
+                unreachable!()
+            };
+            let Type::Fun(_, result) = body.as_mut() else {
+                unreachable!()
+            };
+            **result = Type::Result(Box::new(Type::Prim(Prim::Z)), Box::new(Type::Prim(Prim::B)));
+        } else {
+            item.ty = Type::Prim(Prim::N);
+        }
+        let error = hir::validate(&copy).unwrap_err();
+        assert_eq!(error.structured().unwrap().category, Category::InvalidHir);
+        assert!(error.message.contains("option or result"));
+    };
+    for op in [
+        CoreOp::ResultSuccess,
+        CoreOp::ResBind,
+        CoreOp::Map,
+        CoreOp::ResOk,
+    ] {
+        invalid(op, false);
+    }
+    invalid(CoreOp::Map, true);
+}
