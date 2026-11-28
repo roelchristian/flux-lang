@@ -22,7 +22,7 @@ impl Parser {
             .get(self.pos)
             .is_some_and(|token| token.text == "}" && token.start == token.end)
         {
-            self.expect(";")?;
+            self.expect_item_boundary()?;
         }
         Ok(body)
     }
@@ -133,7 +133,7 @@ impl Parser {
                     }
                     self.expect(":=")?;
                     fields.push((name, self.match_pattern(depth + 1, binders)?));
-                    self.expect(";")?;
+                    self.expect_item_boundary()?;
                 }
                 Record(fields)
             }

@@ -66,7 +66,7 @@ impl Parser {
 
     fn type_tokens_until(&mut self, ends: &[&str]) -> PResult<Vec<Token>> {
         let start = self.pos;
-        if let Some(j) = self.find(start, ends, &[";", "|", ":="]) {
+        if let Some(j) = self.find(start, ends, &[super::ITEM_BOUNDARY, ";", "|", ":="]) {
             if start == j {
                 return self.err("expected a type");
             }
@@ -128,7 +128,7 @@ impl Parser {
         }
         let mut j = i + 2;
         let mut payload = Vec::new();
-        while self.at(j) != ";" {
+        while !super::is_item_boundary(self.at(j)) {
             let a = j;
             while matches!(self.at(j), "?" | "!" | "#") {
                 j += 1;
@@ -152,7 +152,7 @@ impl Parser {
             } else {
                 return Err(Error::new(
                     self.toks.get(j).map_or(self.eof, |t| t.start),
-                    "expected a constructor payload type or `;`",
+                    "expected a constructor payload type or item boundary",
                 ));
             }
             let end = self.toks.get(j).map_or(self.eof, |t| t.start);
@@ -225,7 +225,7 @@ impl Parser {
                     variants.push(v);
                 }
                 self.expect("}")?;
-                self.expect(";")?;
+                self.expect_item_boundary()?;
                 return Ok(Stmt::Sum {
                     name,
                     type_params,
@@ -251,15 +251,15 @@ impl Parser {
                     None
                 };
                 let ty = self
-                    .annotation(&[";"])?
+                    .annotation(super::ITEM_BOUNDARIES)?
                     .ok_or_else(|| Error::new(self.offset(), "expected record field type"))?;
                 if let Some(arity) = arity {
                     split_callable_annotation(ty.clone(), arity)?;
                 }
                 fields.push((n, ty));
-                self.expect(";")?;
+                self.expect_item_boundary()?;
             }
-            self.expect(";")?;
+            self.expect_item_boundary()?;
             return Ok(Stmt::Schema {
                 name,
                 type_params,
@@ -373,7 +373,7 @@ impl Parser {
         } else {
             self.scoped_expression(params.iter().cloned(), false)?
         };
-        self.expect(";")?;
+        self.expect_item_boundary()?;
         if params.is_empty() {
             self.scope().insert(surface, Binding::Value);
         }

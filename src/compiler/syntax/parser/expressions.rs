@@ -179,12 +179,12 @@ impl Parser {
                         let c = self.expr(effect)?;
                         self.expect(":")?;
                         let v = self.expr(effect)?;
-                        self.expect(";")?;
+                        self.expect_item_boundary()?;
                         pairs.push((c, v));
                     }
                     self.expect(":")?;
                     let default = self.expr(effect)?;
-                    self.expect(";")?;
+                    self.expect_item_boundary()?;
                     self.expect("}")?;
                     Ok(Expr::Cases(pairs, Box::new(default)))
                 } else {
@@ -210,7 +210,7 @@ impl Parser {
                     self.expect(":")?;
                     let value = self.expr(effect)?;
                     entries.push((key, value));
-                    if !self.eat(";") {
+                    if !self.eat_item_boundary() {
                         self.expect("}")?;
                         break;
                     }
@@ -323,14 +323,14 @@ impl Parser {
             self.expect(":=")?;
             fields.push((n, self.expr(effect)?));
             if self.peek() != "}" {
-                self.expect(";")?;
+                self.expect_item_boundary()?;
             }
         }
         Ok(fields)
     }
     fn pipeline(&mut self, effect: bool) -> PResult<Expr> {
         let mut stages = vec![self.expr(effect)?];
-        self.expect(";")?;
+        self.expect_item_boundary()?;
         self.scopes
             .push(HashMap::from([("$".to_owned(), Binding::Value)]));
         let tail = (|| -> PResult<()> {
@@ -339,7 +339,7 @@ impl Parser {
                 if self.eat("}") {
                     return Ok(());
                 }
-                self.expect(";")?;
+                self.expect_item_boundary()?;
             }
         })();
         self.scopes.pop();
@@ -359,7 +359,10 @@ impl Parser {
             .is_some()
             .then(|| Vec::with_capacity(arity));
         for i in 0..arity {
-            if matches!(self.peek(), "" | ";" | "}" | ")" | "]" | ",") {
+            if matches!(
+                self.peek(),
+                "" | super::ITEM_BOUNDARY | ";" | "}" | ")" | "]" | ","
+            ) {
                 let name = if visible_symbol(&n) != n {
                     // For imported or linked callables use the exact surface
                     // spelling, not the generated namespace or path.

@@ -92,8 +92,11 @@ expression needs no block. After `::`, indent fields or sum variants to
 omit the type's braces. Group a match or recovery subject that itself begins with `=>` so
 its body is distinct from the arms. In a pure expression, `=> (DECLARATIONS; VALUE)`
 is an inline block, not function application; keep semicolons between
-inline items. At offside item boundaries and between top-level declarations,
-Flux supplies a semicolon where the explicit form requires one. Retain a
+inline items. Newlines at an offside margin and between top-level declarations
+establish grammatical item boundaries. A nested arrow body can establish its
+own margin inside a delimited collection; its siblings and following
+collection elements do not become operands of a previous incomplete prefix.
+Retain a
 semicolon before an explicitly braced script entry if the preceding call
 could consume the action as one of its operands.
 

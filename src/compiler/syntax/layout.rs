@@ -1,4 +1,4 @@
-//! Lower explicit offside introducers to the existing delimited prefix grammar.
+//! Lower offside structure into parser-only groups and item boundaries.
 //!
 //! Only authored delimiters suspend a surrounding margin. Virtual tokens use
 //! zero-width anchors in the original source; neither text nor offsets shift.
@@ -8,10 +8,21 @@ use crate::{
     Error,
 };
 
+/// Internal encoding shared with the prefix parser and its token comparison
+/// in the formatter. Source lexing cannot produce this marker. In particular,
+/// an authored semicolon in a type annotation never denotes layout.
+pub(crate) const ITEM_BOUNDARY: &str = "\0layout-item";
+pub(crate) const ITEM_BOUNDARIES: &[&str] = &[ITEM_BOUNDARY, ";"];
+
+pub(crate) fn is_item_boundary(text: &str) -> bool {
+    matches!(text, ITEM_BOUNDARY | ";")
+}
+
 #[derive(Clone, Copy)]
 enum Part {
     Source(usize),
     Virtual { text: &'static str, at: usize },
+    ItemBoundary { at: usize },
 }
 
 #[derive(Clone, Copy)]
@@ -44,6 +55,11 @@ impl Translated<'_> {
             Part::Source(i) => (&self.source[i]).into(),
             Part::Virtual { text, at } => Lexeme {
                 text,
+                start: at,
+                end: at,
+            },
+            Part::ItemBoundary { at } => Lexeme {
+                text: ITEM_BOUNDARY,
                 start: at,
                 end: at,
             },
@@ -185,7 +201,7 @@ fn item<'a>(mut tokens: impl Iterator<Item = Lexeme<'a>> + Clone) -> Item {
         } else if depth == 0 {
             match token.text {
                 ":=" | "::" => return Item::Declaration,
-                ";" | "=>" => break,
+                ";" | ITEM_BOUNDARY | "=>" => break,
                 _ => {}
             }
         }
@@ -304,8 +320,8 @@ fn virtual_token(text: &'static str, at: usize) -> Part {
 }
 
 fn separate(out: &mut Translated<'_>) {
-    if let Some(last) = out.last().filter(|token| token.text != ";") {
-        out.push(virtual_token(";", last.end));
+    if let Some(last) = out.last().filter(|token| !is_item_boundary(token.text)) {
+        out.push(Part::ItemBoundary { at: last.end });
     }
 }
 
@@ -660,7 +676,9 @@ fn process<'a>(source: &str, tokens: &'a [Token]) -> Result<(Translated<'a>, boo
                 || (line.indent == root_margin
                     && bare_entry(row)
                     && clear_root_tail(out.suffix(root_first)));
-            let prior = out.last().is_some_and(|token| token.text != ";");
+            let prior = out
+                .last()
+                .is_some_and(|token| !is_item_boundary(token.text));
             if root_at.is_none() || !prior || separator_before && line.indent == root_margin {
                 if root_at.is_some() && prior {
                     separate(&mut out);
@@ -694,10 +712,10 @@ fn process<'a>(source: &str, tokens: &'a [Token]) -> Result<(Translated<'a>, boo
                     && explicit
                         .last()
                         .is_some_and(|entry| entry.declarations && entry.item_start == out.len());
-                let root_after_semicolon = explicit.is_empty()
+                let root_after_item = explicit.is_empty()
                     && frames.is_empty()
-                    && out.last().is_some_and(|token| token.text == ";");
-                if explicit_declaration || root_after_semicolon {
+                    && out.last().is_some_and(|token| is_item_boundary(token.text));
+                if explicit_declaration || root_after_item {
                     if let Some(marker) =
                         declaration_head(tokens, &rows, position, at_row, &matched)
                             .filter(|&m| tokens[m].text == "=>")
@@ -1005,6 +1023,11 @@ pub(crate) fn translate(source: &str, tokens: Vec<Token>) -> Result<Vec<Token>, 
                 start: at,
                 end: at,
             },
+            Part::ItemBoundary { at } => Token {
+                text: ITEM_BOUNDARY.to_owned(),
+                start: at,
+                end: at,
+            },
         })
         .collect())
 }
@@ -1031,8 +1054,41 @@ mod tests {
         translate(source, lex(source).unwrap())
             .unwrap()
             .into_iter()
-            .map(|t| t.text)
+            .map(|t| {
+                // Compare the effective grammatical structure of authored
+                // delimiters and layout; below we check that the two token
+                // spellings remain distinct in the translated input.
+                if t.text == ITEM_BOUNDARY {
+                    ";".to_owned()
+                } else {
+                    t.text
+                }
+            })
             .collect()
+    }
+
+    #[test]
+    fn layout_boundaries_are_not_authored_semicolons() {
+        let source = "f(x:array[z; 2]):array[z; 2] :=\n    v := x\n    v\nn := 6z;\n";
+        let authored = lex(source).unwrap();
+        assert!(authored.iter().all(|token| token.text != ITEM_BOUNDARY));
+        assert!(lex(ITEM_BOUNDARY).is_err());
+        let translated = translate(source, authored.clone()).unwrap();
+        let written: Vec<_> = authored.iter().filter(|token| token.text == ";").collect();
+        assert_eq!(
+            translated
+                .iter()
+                .filter(|token| token.text == ";")
+                .collect::<Vec<_>>(),
+            written
+        );
+        let boundaries: Vec<_> = translated
+            .iter()
+            .filter(|token| token.text == ITEM_BOUNDARY)
+            .collect();
+        assert_eq!(boundaries.len(), 2);
+        assert!(boundaries.iter().all(|token| token.start == token.end));
+        assert_eq!(boundaries[0].start, source.find("\n    v\n").unwrap());
     }
 
     #[test]

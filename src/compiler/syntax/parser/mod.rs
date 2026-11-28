@@ -1,5 +1,6 @@
 //! Strict prefix parser and its stable public syntax API.
 use crate::builtins;
+use crate::layout::{is_item_boundary, ITEM_BOUNDARIES, ITEM_BOUNDARY};
 use crate::lexer::{is_ident, lex, Delimiter, Token};
 pub use crate::Error;
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -124,11 +125,31 @@ impl Parser {
                 .with_expected(format!("`{s}`"), actual))
         }
     }
-    fn found(&self) -> String {
-        if self.peek().is_empty() {
-            "end of input".into()
+    fn eat_item_boundary(&mut self) -> bool {
+        if is_item_boundary(self.peek()) {
+            self.pos += 1;
+            true
         } else {
-            format!("`{}`", self.peek())
+            false
+        }
+    }
+    fn expect_item_boundary(&mut self) -> PResult<()> {
+        if self.eat_item_boundary() {
+            Ok(())
+        } else {
+            let actual = self.found();
+            Err(self
+                .error_here(format!(
+                    "expected newline or `;` between items, found {actual}"
+                ))
+                .with_expected("newline or `;`", actual))
+        }
+    }
+    fn found(&self) -> String {
+        match self.peek() {
+            "" => "end of input".into(),
+            ITEM_BOUNDARY => "end of layout item".into(),
+            text => format!("`{text}`"),
         }
     }
     fn next(&mut self) -> PResult<Token> {
@@ -137,6 +158,9 @@ impl Parser {
             .get(self.pos)
             .cloned()
             .ok_or_else(|| Error::new(self.eof, "expected token, found end of input"))?;
+        if t.text == ITEM_BOUNDARY {
+            return self.err("expected token, found end of layout item");
+        }
         self.pos += 1;
         Ok(t)
     }
