@@ -10,6 +10,10 @@ pub(crate) enum MathFamily {
     NumberTheory,
     Polynomial,
     Numerical,
+    Statistical,
+    Probability,
+    Random,
+    Regression,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -35,6 +39,35 @@ pub(crate) enum MathType {
     SeqT,
     QuotientT,
     SeqQuotientT,
+    OptQuotientT,
+    OptR,
+    SeqQ,
+    OptSeqR,
+    OptSeqQuotientT,
+    FrequencyT,
+    QT,
+    HistogramT,
+    SeqOptR,
+    SeqOptT,
+    Distribution,
+    DistResult,
+    StatRealResult,
+    Rng,
+    RngResult,
+    RngUintResult,
+    RngReal,
+    RngSeqResult,
+    RngBootstrapResult,
+    RngRealResult,
+    DenseR,
+    RegressionResult,
+    InferInterval,
+    InferTest,
+    InferBootstrapResult,
+    FnSeqR,
+    SeqAny,
+    SeqEq,
+    RngGenericResult,
 }
 
 impl MathType {
@@ -42,6 +75,20 @@ impl MathType {
     pub fn instantiate(self, numeric: &Type) -> Option<Type> {
         let p = Type::Prim;
         let seq = |ty| Type::Seq(Box::new(ty));
+        let optional = |ty| Type::Optional(Box::new(ty));
+        let nominal = |name: &str| {
+            Type::Nominal(NominalId {
+                name: name.into(),
+                id: crate::standard_errors::owner_id(name).expect("builtin nominal identity"),
+            })
+        };
+        let checked = |ty| Type::Result(Box::new(ty), Box::new(nominal("staterr")));
+        let pairing = |ty| Type::Tuple(vec![ty, nominal("rngstate")]);
+        let quotient = || match numeric {
+            Type::Prim(Prim::R) => Some(p(Prim::R)),
+            Type::Prim(Prim::N | Prim::Z | Prim::D | Prim::Q) => Some(p(Prim::Q)),
+            _ => None,
+        };
         use MathType::*;
         Some(match self {
             N => p(Prim::N),
@@ -64,8 +111,56 @@ impl MathType {
                         .expect("standard solver error"),
                 })),
             ),
+            OptQuotientT => optional(quotient()?),
+            OptR => optional(p(Prim::R)),
+            SeqQ => seq(p(Prim::Q)),
+            OptSeqR => optional(seq(p(Prim::R))),
+            OptSeqQuotientT => optional(seq(quotient()?)),
+            FrequencyT => seq(Type::Tuple(vec![numeric.clone(), p(Prim::N)])),
+            QT => quotient()?,
+            HistogramT => seq(Type::Tuple(vec![quotient()?, quotient()?, p(Prim::N)])),
+            SeqOptR => seq(optional(p(Prim::R))),
+            SeqOptT => seq(optional(numeric.clone())),
+            DenseR => Type::dense_array(p(Prim::R)),
+            Distribution => nominal("distribution"),
+            DistResult => checked(nominal("distribution")),
+            StatRealResult => checked(p(Prim::R)),
+            Rng => nominal("rngstate"),
+            RngResult => checked(nominal("rngstate")),
+            RngUintResult => checked(pairing(p(Prim::N))),
+            RngReal => pairing(p(Prim::R)),
+            RngRealResult => checked(pairing(p(Prim::R))),
+            RngSeqResult => checked(pairing(seq(p(Prim::N)))),
+            RngBootstrapResult => checked(pairing(seq(seq(p(Prim::N))))),
+            InferInterval => checked(Type::Tuple(vec![p(Prim::R), p(Prim::R)])),
+            InferBootstrapResult => checked(pairing(Type::Tuple(vec![p(Prim::R), p(Prim::R)]))),
+            InferTest => checked(Type::Record(Row {
+                fields: ["stat", "p", "df"]
+                    .into_iter()
+                    .map(|name| (name.to_owned(), p(Prim::R)))
+                    .collect(),
+                tail: None,
+            })),
+            FnSeqR => Type::Fun(Box::new(seq(p(Prim::R))), Box::new(p(Prim::R))),
+            RegressionResult => checked(Type::Record(Row {
+                fields: [
+                    ("coef", Type::dense_array(p(Prim::R))),
+                    ("fit", Type::dense_array(p(Prim::R))),
+                    ("resid", Type::dense_array(p(Prim::R))),
+                    ("rank", p(Prim::N)),
+                    ("rss", p(Prim::R)),
+                    ("r2", optional(p(Prim::R))),
+                    ("df", p(Prim::N)),
+                    ("se", optional(Type::dense_array(p(Prim::R)))),
+                ]
+                .into_iter()
+                .map(|(name, ty)| (name.to_owned(), ty))
+                .collect(),
+                tail: None,
+            })),
             T => numeric.clone(),
-            SeqT => seq(numeric.clone()),
+            SeqT | SeqAny | SeqEq => seq(numeric.clone()),
+            RngGenericResult => checked(pairing(seq(numeric.clone()))),
             QuotientT | SeqQuotientT => {
                 let domain = match numeric {
                     Type::Prim(Prim::R) => Prim::R,
@@ -79,6 +174,37 @@ impl MathType {
                 }
             }
         })
+    }
+
+    pub const fn fallible(self) -> bool {
+        matches!(
+            self,
+            Self::SolverResult
+                | Self::DistResult
+                | Self::StatRealResult
+                | Self::RngResult
+                | Self::RngGenericResult
+                | Self::RngUintResult
+                | Self::RngSeqResult
+                | Self::RngBootstrapResult
+                | Self::RngRealResult
+                | Self::RegressionResult
+                | Self::InferInterval
+                | Self::InferTest
+                | Self::InferBootstrapResult
+        )
+    }
+
+    pub const fn domain_dependent(self) -> bool {
+        matches!(
+            self,
+            Self::QT
+                | Self::QuotientT
+                | Self::SeqQuotientT
+                | Self::OptQuotientT
+                | Self::OptSeqQuotientT
+                | Self::HistogramT
+        )
     }
 
     pub const fn numeric_parameter(self) -> bool {
@@ -188,6 +314,90 @@ macro_rules! with_math_catalog {
             NumIntegrate, "num.integrate", Scalar, Numerical, [FnR, R, R, Options] -> SolverResult;
             NumInterp, "num.interp", Scalar, Numerical, [SeqR, SeqR, R] -> SolverResult;
             NumDiff, "num.diff", Scalar, Numerical, [FnR, R, R] -> SolverResult;
+            StatMedian, "stat.median", Scalar, Statistical, [SeqT] -> OptQuotientT;
+            StatVar, "stat.var", Scalar, Statistical, [SeqT] -> OptQuotientT;
+            StatVars, "stat.vars", Scalar, Statistical, [SeqT] -> OptQuotientT;
+            StatMad, "stat.mad", Scalar, Statistical, [SeqT] -> OptQuotientT;
+            StatIqr, "stat.iqr", Scalar, Statistical, [SeqT] -> OptQuotientT;
+            StatSds, "stat.sds", Scalar, Statistical, [SeqT] -> OptR;
+            StatSkew, "stat.skew", Scalar, Statistical, [SeqT] -> OptR;
+            StatKurt, "stat.kurt", Scalar, Statistical, [SeqT] -> OptR;
+            StatMode, "stat.mode", Scalar, Statistical, [SeqEq] -> SeqT;
+            StatCummin, "stat.cummin", Scalar, Statistical, [SeqT] -> SeqT;
+            StatCummax, "stat.cummax", Scalar, Statistical, [SeqT] -> SeqT;
+            StatRank, "stat.rank", Scalar, Statistical, [SeqT] -> SeqQ;
+            StatCumsum, "stat.cumsum", Scalar, Statistical, [SeqT] -> SeqQuotientT;
+            StatCummean, "stat.cummean", Scalar, Statistical, [SeqT] -> SeqQuotientT;
+            StatCumvar, "stat.cumvar", Scalar, Statistical, [SeqT] -> SeqQuotientT;
+            StatCenter, "stat.center", Scalar, Statistical, [SeqT] -> SeqQuotientT;
+            StatScale, "stat.scale", Scalar, Statistical, [SeqT] -> OptSeqR;
+            StatStandardize, "stat.standardize", Scalar, Statistical, [SeqT] -> OptSeqR;
+            StatNormalize, "stat.normalize", Scalar, Statistical, [SeqT] -> OptSeqQuotientT;
+            StatFreq, "stat.freq", Scalar, Statistical, [SeqEq] -> FrequencyT;
+            StatMean, "stat.mean", Scalar, Statistical, [SeqT] -> OptQuotientT;
+            StatSd, "stat.sd", Scalar, Statistical, [SeqT] -> OptR;
+            StatQuantile, "stat.quantile", Scalar, Statistical, [QT,SeqT] -> OptQuotientT;
+            StatPercentile, "stat.percentile", Scalar, Statistical, [QT,SeqT] -> OptQuotientT;
+            StatCov, "stat.cov", Scalar, Statistical, [SeqT,SeqT] -> OptQuotientT;
+            StatCovs, "stat.covs", Scalar, Statistical, [SeqT,SeqT] -> OptQuotientT;
+            StatCor, "stat.cor", Scalar, Statistical, [SeqT,SeqT] -> OptR;
+            StatSpearman, "stat.spearman", Scalar, Statistical, [SeqT,SeqT] -> OptR;
+            StatWmean, "stat.wmean", Scalar, Statistical, [SeqT,SeqT] -> OptQuotientT;
+            StatWvar, "stat.wvar", Scalar, Statistical, [SeqT,SeqT] -> OptQuotientT;
+            StatWquantile, "stat.wquantile", Scalar, Statistical, [QT,SeqT,SeqT] -> OptQuotientT;
+            StatHistogram, "stat.histogram", Scalar, Statistical, [N,SeqT] -> HistogramT;
+            StatRollsum, "stat.rollsum", Scalar, Statistical, [N,SeqT] -> SeqQuotientT;
+            StatRollmean, "stat.rollmean", Scalar, Statistical, [N,SeqT] -> SeqQuotientT;
+            StatRollvar, "stat.rollvar", Scalar, Statistical, [N,SeqT] -> SeqQuotientT;
+            StatRollmin, "stat.rollmin", Scalar, Statistical, [N,SeqT] -> SeqT;
+            StatRollmax, "stat.rollmax", Scalar, Statistical, [N,SeqT] -> SeqT;
+            StatRollcor, "stat.rollcor", Scalar, Statistical, [N,SeqT,SeqT] -> SeqOptR;
+            StatLag, "stat.lag", Scalar, Statistical, [N,SeqT] -> SeqOptT;
+            StatLead, "stat.lead", Scalar, Statistical, [N,SeqT] -> SeqOptT;
+            StatDiff, "stat.diff", Scalar, Statistical, [N,SeqT] -> SeqQuotientT;
+            StatAutocov, "stat.autocov", Scalar, Statistical, [N,SeqT] -> OptQuotientT;
+            StatAutocor, "stat.autocor", Scalar, Statistical, [N,SeqT] -> OptR;
+            StatEwma, "stat.ewma", Scalar, Statistical, [QT,SeqT] -> SeqQuotientT;
+            DistNormal, "dist.normal", Scalar, Probability, [R,R] -> DistResult;
+            DistUniform, "dist.uniform", Scalar, Probability, [R,R] -> DistResult;
+            DistDuniform, "dist.duniform", Scalar, Probability, [Z,Z] -> DistResult;
+            DistExponential, "dist.exponential", Scalar, Probability, [R] -> DistResult;
+            DistGamma, "dist.gamma", Scalar, Probability, [R,R] -> DistResult;
+            DistBeta, "dist.beta", Scalar, Probability, [R,R] -> DistResult;
+            DistT, "dist.t", Scalar, Probability, [R] -> DistResult;
+            DistChisq, "dist.chisq", Scalar, Probability, [R] -> DistResult;
+            DistF, "dist.f", Scalar, Probability, [R,R] -> DistResult;
+            DistBernoulli, "dist.bernoulli", Scalar, Probability, [R] -> DistResult;
+            DistBinomial, "dist.binomial", Scalar, Probability, [N,R] -> DistResult;
+            DistPoisson, "dist.poisson", Scalar, Probability, [R] -> DistResult;
+            DistGeometric, "dist.geometric", Scalar, Probability, [R] -> DistResult;
+            DistPdf, "dist.pdf", Scalar, Probability, [Distribution,R] -> StatRealResult;
+            DistCdf, "dist.cdf", Scalar, Probability, [Distribution,R] -> StatRealResult;
+            DistSf, "dist.sf", Scalar, Probability, [Distribution,R] -> StatRealResult;
+            DistQuantile, "dist.quantile", Scalar, Probability, [Distribution,R] -> StatRealResult;
+            DistMean, "dist.mean", Scalar, Probability, [Distribution] -> StatRealResult;
+            DistVar, "dist.var", Scalar, Probability, [Distribution] -> StatRealResult;
+            RngSeed, "rng.seed", Scalar, Random, [N] -> RngResult;
+            RngDerive, "rng.derive", Scalar, Random, [Rng,N] -> RngResult;
+            RngUint, "rng.uint", Scalar, Random, [Rng,N] -> RngUintResult;
+            RngReal, "rng.real", Scalar, Random, [Rng] -> RngReal;
+            RngPerm, "rng.perm", Scalar, Random, [Rng,N] -> RngSeqResult;
+            RngIndices, "rng.indices", Scalar, Random, [Rng,N,N,B] -> RngSeqResult;
+            RngBootstrap, "rng.bootstrap", Scalar, Random, [Rng,N,N,N] -> RngBootstrapResult;
+            RngSample, "rng.sample", Scalar, Random, [Rng,Distribution] -> RngRealResult;
+            RngShuffle, "rng.shuffle", Scalar, Random, [Rng,SeqAny] -> RngGenericResult;
+            RngPick, "rng.pick", Scalar, Random, [Rng,N,B,SeqAny] -> RngGenericResult;
+            RegOls, "reg.ols", Scalar, Regression, [DenseR,DenseR,R] -> RegressionResult;
+            RegWls, "reg.wls", Scalar, Regression, [DenseR,DenseR,DenseR,R] -> RegressionResult;
+            RegSimple, "reg.simple", Scalar, Regression, [DenseR,DenseR,R] -> RegressionResult;
+            RegMultiple, "reg.multiple", Scalar, Regression, [DenseR,DenseR,R] -> RegressionResult;
+            InferMeanci, "infer.meanci", Scalar, Regression, [SeqR,R] -> InferInterval;
+            InferTtest, "infer.ttest", Scalar, Regression, [SeqR,R,Z] -> InferTest;
+            InferWelch, "infer.welch", Scalar, Regression, [SeqR,SeqR,Z] -> InferTest;
+            InferPaired, "infer.paired", Scalar, Regression, [SeqR,SeqR,Z] -> InferTest;
+            InferChisq, "infer.chisq", Scalar, Regression, [SeqR,SeqR] -> InferTest;
+            InferCorr, "infer.corr", Scalar, Regression, [SeqR,SeqR,Z] -> InferTest;
+            InferBootstrap, "infer.bootstrap", Scalar, Regression, [Rng,N,R,FnSeqR,SeqR] -> InferBootstrapResult;
         }
     };
 }
@@ -208,6 +418,25 @@ macro_rules! math_metadata {
 }
 
 impl Builtin {
+    /// Statistica accepts a homogeneous sequence or rank-one dense series.
+    /// Rank is dynamic; the adapter checks it before reading any cells.
+    pub(crate) fn statistical_series(&self, param: MathType) -> bool {
+        matches!(param, MathType::SeqT | MathType::SeqEq)
+            && self.statistica_family() == Some(MathFamily::Statistical)
+    }
+
+    pub(crate) fn statistica_family(&self) -> Option<MathFamily> {
+        let family = self.math_signature()?.family;
+        matches!(
+            family,
+            MathFamily::Statistical
+                | MathFamily::Probability
+                | MathFamily::Random
+                | MathFamily::Regression
+        )
+        .then_some(family)
+    }
+
     pub(crate) fn math_signature(&self) -> Option<MathSignature> {
         with_math_catalog!(math_metadata(self.op?))
     }

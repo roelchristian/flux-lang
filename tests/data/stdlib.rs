@@ -296,13 +296,9 @@ fn stat_namespace_reuses_existing_exact_reductions() {
     f.check_hir();
     expect_output(f.run(Some("run-hir")), "(?1 3/2, ?1 3/2, ?1 0)\n");
 
-    let f = script(r#"<< "stat"; x := stat.cor [1q 2q] [1q 2q]; !{ () };"#);
-    let check = f.run(Some("check"));
-    let stderr = String::from_utf8_lossy(&check.stderr);
-    assert!(
-        !check.status.success() && stderr.contains("cor"),
-        "{stderr}"
-    );
+    let f = script(r#"<< "stat"; !^{ ! print stat.cor [1q 2q] [1q 2q]; };"#);
+    f.check_hir();
+    expect_output(f.run(Some("run-hir")), "?1 1\n");
 }
 
 #[test]

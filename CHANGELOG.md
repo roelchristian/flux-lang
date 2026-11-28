@@ -7,6 +7,13 @@ notes and superseded specifications are in [Git history](https://github.com/roel
 
 - Consolidate project documentation without changing the language or examples.
 
+## Draft 0.24
+
+- Statistica: exact and real summaries, weighted and time-series statistics,
+  distribution queries, explicit reproducible random streams, QR regression
+  and classical or bootstrap inference. Existing prelude statistics remain
+  available; the expanded API is qualified.
+
 ## Draft 0.23
 
 - Tabula: typed column storage, shared views and projections, and direct typed

@@ -19,22 +19,28 @@ impl Engine<'_> {
         let mut types = Vec::with_capacity(args.len());
         let wanted = want.map(|ty| self.cx.resolve(ty));
         for (arg, &param) in args.iter().zip(signature.inputs) {
-            let scalar = param
-                .instantiate(&numeric)
-                .expect("Mathesis inputs have a fully specified type");
-            let expected =
-                if spec.shape != Shape::Elementwise || matches!(arg, Expr::Int(_) | Expr::Num(_)) {
-                    Some(scalar)
-                } else if matches!(arg, Expr::Array(_)) {
-                    Some(s(scalar))
-                } else if args.len() == 1 {
-                    wanted.as_ref().and_then(|out| match MathShape::of(out) {
-                        MathShape::Scalar => None,
-                        shape => Some(shape.wrap(scalar)),
-                    })
-                } else {
-                    None
-                };
+            let scalar = if param == MathType::QT {
+                self.cx.fresh()
+            } else {
+                param
+                    .instantiate(&numeric)
+                    .expect("fixed mathematical input type")
+            };
+            let expected = if spec.statistical_series(param) && !matches!(arg, Expr::Array(_)) {
+                None
+            } else if spec.shape != Shape::Elementwise || matches!(arg, Expr::Int(_) | Expr::Num(_))
+            {
+                Some(scalar)
+            } else if matches!(arg, Expr::Array(_)) {
+                Some(s(scalar))
+            } else if args.len() == 1 {
+                wanted.as_ref().and_then(|out| match MathShape::of(out) {
+                    MathShape::Scalar => None,
+                    shape => Some(shape.wrap(scalar)),
+                })
+            } else {
+                None
+            };
             types.push(self.expr(env, arg, expected.as_ref(), effect)?);
         }
         if types.contains(&Type::Never) {
@@ -60,6 +66,15 @@ impl Engine<'_> {
             .map_err(|error| self.err(format!("{}: {error}", spec.canonical)))?;
         let numeric = self.cx.fresh();
         for (actual, &param) in elements.iter().zip(signature.inputs) {
+            if param == MathType::QT {
+                continue;
+            }
+            if spec.statistical_series(param) {
+                if let Some(item) = actual.array_element() {
+                    self.unify(item, &numeric)?;
+                    continue;
+                }
+            }
             let expected = param
                 .instantiate(&numeric)
                 .expect("Mathesis input signatures do not coerce");
@@ -73,11 +88,17 @@ impl Engine<'_> {
             self.req(Class::Num, &numeric)?;
         }
 
+        if signature.inputs.contains(&MathType::SeqEq) {
+            self.req(Class::Eq, &numeric)?;
+        }
+
         let mut domain = self.cx.resolve(&numeric);
-        if matches!(
-            signature.output,
-            MathType::QuotientT | MathType::SeqQuotientT
-        ) && matches!(domain, Type::Var(_))
+        let probability = elements
+            .iter()
+            .zip(signature.inputs)
+            .find_map(|(ty, param)| (*param == MathType::QT).then_some(*ty));
+        if (signature.output.domain_dependent() || probability.is_some())
+            && matches!(domain, Type::Var(_))
         {
             // A contextual approximate result determines r; all other
             // unresolved operands need explicit input precision, save the
@@ -88,12 +109,20 @@ impl Engine<'_> {
                 .instantiate(&p(Prim::R))
                 .map(|t| shape.wrap(t))
                 == wanted
+                && wanted.is_some()
+                || probability.is_some_and(|ty| *ty == p(Prim::R))
             {
                 self.unify(&numeric, &p(Prim::R))?;
             } else {
                 self.require_exact_numeric(&numeric, spec.canonical)?;
             }
             domain = self.cx.resolve(&numeric);
+        }
+        if let Some(actual) = probability {
+            let expected = MathType::QT.instantiate(&domain).ok_or_else(|| {
+                self.err(format!("{} needs a known numeric domain", spec.canonical))
+            })?;
+            self.unify(actual, &expected)?;
         }
         let output = signature
             .output

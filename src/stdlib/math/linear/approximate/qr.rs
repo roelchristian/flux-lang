@@ -5,7 +5,7 @@ use super::{
 use crate::hir_eval::{
     math::linear::{real, record},
     resources::MemoryReservation,
-    V,
+    Control, Eval, Span, V,
 };
 
 struct Householder {
@@ -68,14 +68,18 @@ fn coefficient(a: &[f64], n: usize, column: usize, head: f64, row: usize) -> f64
 }
 
 impl Householder {
-    fn factor(
-        a: &Matrix<'_>,
+    fn factor(a: &Matrix<'_>, rhs: Option<(&mut [f64], usize)>, ctx: &Ctx<'_, '_>) -> Result<Self> {
+        Self::factor_buffer(a.rows, a.cols, Buffer::matrix(ctx, a)?, rhs, ctx)
+    }
+
+    fn factor_buffer(
+        m: usize,
+        n: usize,
+        mut factor: Buffer,
         mut rhs: Option<(&mut [f64], usize)>,
         ctx: &Ctx<'_, '_>,
     ) -> Result<Self> {
-        let (m, n) = (a.rows, a.cols);
         let k = m.min(n);
-        let mut factor = Buffer::matrix(ctx, a)?;
         let scale = max_abs(&factor.cells);
         let (mut heads, lease) = ctx.zeros(k, 0.0)?;
         let cells = &mut factor.cells;
@@ -254,4 +258,104 @@ pub(super) fn least_squares(tol: &V, a: &V, b: &V, ctx: &mut Ctx<'_, '_>) -> Res
     drop(factor);
     drop(transformed);
     out.output(&shape[..rank], ctx)
+}
+
+pub(in crate::hir_eval) enum RegQrError {
+    RankDeficient,
+    Nonfinite,
+    Host(Control),
+}
+
+pub(in crate::hir_eval) struct RegQr {
+    pub coef: Vec<f64>,
+    pub invnorm: Vec<f64>,
+    _coef_memory: MemoryReservation,
+    _diag_memory: MemoryReservation,
+}
+
+/// Solve a real design matrix and optionally compute the row norms of
+/// the triangular inverse. No normal equations are formed.
+#[allow(clippy::too_many_arguments)] // Checked operands, diagnostic context and SE policy.
+pub(in crate::hir_eval) fn regression_fit(
+    tolerance: f64,
+    want_se: bool,
+    rows: usize,
+    cols: usize,
+    x: &[f64],
+    y: &[f64],
+    eval: &mut Eval<'_>,
+    span: Span,
+) -> std::result::Result<RegQr, RegQrError> {
+    let mut ctx = Ctx { eval, span };
+    let solve = || -> Result<RegQr> {
+        if cols == 0 || cols > rows || rows.checked_mul(cols) != Some(x.len()) || rows != y.len() {
+            return Err(Fault::RankDeficient("incomplete regression design"));
+        }
+        ctx.iterations(cols)?;
+        charge(
+            &mut ctx,
+            &[
+                &[rows, cols, cols],
+                &[rows, cols, 3],
+                &[cols, cols, if want_se { cols } else { 0 }],
+                &[cols, cols],
+            ],
+        )?;
+        let mut work = Buffer::zeroed(&ctx, x.len())?;
+        work.cells.copy_from_slice(x);
+        let (mut rhs, _rhs_memory) = ctx.zeros(rows, 0.0)?;
+        rhs.copy_from_slice(y);
+        let factor = Householder::factor_buffer(rows, cols, work, Some((&mut rhs, 1)), &ctx)?;
+        let r = &factor.factor.cells;
+        for i in 0..cols {
+            if negligible(r[i * cols + i], factor.scale, tolerance) {
+                return Err(Fault::RankDeficient("rank-deficient regression design"));
+            }
+        }
+        let backsolve = |target: &mut [f64], rhs: &dyn Fn(usize) -> f64| -> Result<()> {
+            for i in (0..cols).rev() {
+                let mut value = rhs(i);
+                for k in i + 1..cols {
+                    value = bounded((-r[i * cols + k]).mul_add(target[k], value))?;
+                }
+                target[i] = bounded(value / r[i * cols + i])?;
+            }
+            Ok(())
+        };
+        let (mut coef, coef_memory) = ctx.zeros(cols, 0.0)?;
+        backsolve(&mut coef, &|i| rhs[i])?;
+        let count = if want_se { cols } else { 0 };
+        let (mut invnorm, diag_memory) = ctx.zeros(count, 0.0)?;
+        if want_se {
+            let (mut norms, _norms_memory) = ctx.zeros(count, (0.0, 0.0))?;
+            let (mut column, _column_memory) = ctx.zeros(cols, 0.0)?;
+            for j in 0..cols {
+                backsolve(&mut column, &|i| if i == j { 1.0 } else { 0.0 })?;
+                for ((scale, sum), &v) in norms.iter_mut().zip(&column) {
+                    let mut accumulator = ScaledSquares {
+                        scale: *scale,
+                        sum: *sum,
+                    };
+                    accumulator.add(v);
+                    *scale = accumulator.scale;
+                    *sum = accumulator.sum;
+                }
+            }
+            for (norm, (scale, sum)) in invnorm.iter_mut().zip(norms) {
+                *norm = ScaledSquares { scale, sum }.norm()?;
+            }
+        }
+        Ok(RegQr {
+            coef,
+            invnorm,
+            _coef_memory: coef_memory,
+            _diag_memory: diag_memory,
+        })
+    };
+    let mut solve = solve;
+    solve().map_err(|fault| match fault {
+        Fault::RankDeficient(_) => RegQrError::RankDeficient,
+        Fault::Host(control) => RegQrError::Host(control),
+        _ => RegQrError::Nonfinite,
+    })
 }

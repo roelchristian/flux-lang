@@ -1,0 +1,17 @@
+<< "stat";
+
+--- Rational readings stay exact in weighted summaries and rolling windows.
+table := #: .{
+    reading := [1q 3q 5q 7q];
+    weight  := [1q 0q 2q 1q];
+};
+xs := .reading table;
+ws := .weight table;
+empty: [q] := [];
+
+!^{
+    ! print (stat.mean xs, stat.vars xs, stat.quantile 0.25q xs);
+    ! print (stat.wmean ws xs, stat.wquantile 0.5q ws xs);
+    ! print (stat.rollmean 2n xs, stat.lag 1n xs);
+    ! print (stat.rank [4q 1q 4q 2q], stat.mean empty);
+};

@@ -14,7 +14,7 @@ pub use crate::core::numeric_domain::{promote, Numeric};
 use crate::types::Type;
 pub(crate) use algebra::AlgebraInput;
 pub use exports::module_items;
-pub(crate) use math::{MathShape, MathType};
+pub(crate) use math::{MathFamily, MathShape, MathType};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Availability {
@@ -272,7 +272,7 @@ pub static REGISTRY: &[Builtin] = with_math_catalog!(math_registry(
     prelude!(
         Mean, "avg", 1, Statistics, Reduction,
         aliases: &["statistics.avg", "stats.avg", "stat.avg",
-                   "statistics.mean", "stats.mean", "stat.mean"]
+                   "statistics.mean", "stats.mean"]
     ),
     prelude!(
         Percentile, "pct", 2, Statistics, Reduction,
@@ -280,11 +280,11 @@ pub static REGISTRY: &[Builtin] = with_math_catalog!(math_registry(
     ),
     prelude!(
         StdDev, "sd", 1, Statistics, Reduction,
-        aliases: &["statistics.sd", "stats.sd", "stat.sd"]
+        aliases: &["statistics.sd", "stats.sd"]
     ),
     builtin!(
         true, None, "cor", 2, Statistics, Reduction,
-        aliases: &["statistics.cor", "stats.cor", "stat.cor"],
+        aliases: &["statistics.cor", "stats.cor"],
         availability: Recognized
     ),
     prelude!(Drop, ":]", 2, Household, Collection, aliases: &["drop", "df.drop", "table.drop"]),

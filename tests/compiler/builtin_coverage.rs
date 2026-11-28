@@ -330,6 +330,234 @@ const ALGEBRA: &[Case] = &[
     ("cx.arg", "cx.arg (cx.make 1r 0r)", "0"),
 ];
 
+const STATISTICA: &[Case] = &[
+    ("stat.median", "stat.median xs", "?1 2"),
+    ("stat.var", "stat.var [0q 2q]", "?1 1"),
+    ("stat.vars", "stat.vars [0q 2q]", "?1 2"),
+    ("stat.mad", "stat.mad xs", "?1 1"),
+    ("stat.iqr", "stat.iqr xs", "?1 1"),
+    ("stat.sds", "stat.sds [0q 0q]", "?1 0"),
+    ("stat.skew", "stat.skew xs", "?1 0"),
+    ("stat.kurt", "stat.kurt [0q 2q]", "?1 -2"),
+    ("stat.mode", "stat.mode [1z 1z 2z]", "[1]"),
+    ("stat.cummin", "stat.cummin [3z 2z 4z]", "[3 2 2]"),
+    ("stat.cummax", "stat.cummax [3z 2z 4z]", "[3 3 4]"),
+    ("stat.rank", "stat.rank [2z 1z 2z]", "[5/2 1 5/2]"),
+    ("stat.cumsum", "stat.cumsum xs", "[1 3 6]"),
+    ("stat.cummean", "stat.cummean xs", "[1 3/2 2]"),
+    ("stat.cumvar", "stat.cumvar xs", "[0 1/4 2/3]"),
+    ("stat.center", "stat.center xs", "[-1 0 1]"),
+    ("stat.scale", "stat.scale [0q 2q]", "?1 [0 2]"),
+    ("stat.standardize", "stat.standardize [0q 2q]", "?1 [-1 1]"),
+    ("stat.normalize", "stat.normalize xs", "?1 [0 1/2 1]"),
+    ("stat.freq", "stat.freq [1z 1z 2z]", "[(1, 2) (2, 1)]"),
+    ("stat.mean", "stat.mean xs", "?1 2"),
+    ("stat.sd", "stat.sd [0q 2q]", "?1 1"),
+    ("stat.quantile", "stat.quantile (/ 1q 4q) xs", "?1 3/2"),
+    ("stat.percentile", "stat.percentile 25q xs", "?1 3/2"),
+    ("stat.cov", "stat.cov [0q 2q] [1q 3q]", "?1 1"),
+    ("stat.covs", "stat.covs [0q 2q] [1q 3q]", "?1 2"),
+    ("stat.cor", "stat.cor xs xs", "?1 1"),
+    ("stat.spearman", "stat.spearman xs [3q 2q 1q]", "?1 -1"),
+    ("stat.wmean", "stat.wmean [1q 0q 1q] xs", "?1 2"),
+    ("stat.wvar", "stat.wvar [1q 0q 1q] xs", "?1 1"),
+    (
+        "stat.wquantile",
+        "stat.wquantile (/ 1q 2q) [1q 0q 1q] xs",
+        "?1 1",
+    ),
+    (
+        "stat.histogram",
+        "stat.histogram 2n [0q 1q 2q]",
+        "[(0, 1, 1) (1, 2, 2)]",
+    ),
+    ("stat.rollsum", "stat.rollsum 2n xs", "[3 5]"),
+    ("stat.rollmean", "stat.rollmean 2n xs", "[3/2 5/2]"),
+    ("stat.rollvar", "stat.rollvar 2n xs", "[1/4 1/4]"),
+    ("stat.rollmin", "stat.rollmin 2n xs", "[1 2]"),
+    ("stat.rollmax", "stat.rollmax 2n xs", "[2 3]"),
+    ("stat.rollcor", "stat.rollcor 2n xs xs", "[?1 1 ?1 1]"),
+    ("stat.lag", "stat.lag 1n xs", "[?0 ?1 1 ?1 2]"),
+    ("stat.lead", "stat.lead 1n xs", "[?1 2 ?1 3 ?0]"),
+    ("stat.diff", "stat.diff 1n xs", "[1 1]"),
+    ("stat.autocov", "stat.autocov 0n xs", "?1 2/3"),
+    ("stat.autocor", "stat.autocor 0n xs", "?1 1"),
+    ("stat.ewma", "stat.ewma (/ 1q 2q) xs", "[1 3/2 9/4]"),
+    (
+        "dist.normal",
+        "^{ d0 := ^? dist.normal 0r 1r; () }",
+        "ok ()",
+    ),
+    (
+        "dist.uniform",
+        "^{ d0 := ^? dist.uniform 0r 2r; () }",
+        "ok ()",
+    ),
+    (
+        "dist.duniform",
+        "^{ d0 := ^? dist.duniform 0z 1z; () }",
+        "ok ()",
+    ),
+    (
+        "dist.exponential",
+        "^{ d0 := ^? dist.exponential 1r; () }",
+        "ok ()",
+    ),
+    ("dist.gamma", "^{ d0 := ^? dist.gamma 2r 1r; () }", "ok ()"),
+    ("dist.beta", "^{ d0 := ^? dist.beta 2r 2r; () }", "ok ()"),
+    ("dist.t", "^{ d0 := ^? dist.t 5r; () }", "ok ()"),
+    ("dist.chisq", "^{ d0 := ^? dist.chisq 4r; () }", "ok ()"),
+    ("dist.f", "^{ d0 := ^? dist.f 3r 4r; () }", "ok ()"),
+    (
+        "dist.bernoulli",
+        "^{ d0 := ^? dist.bernoulli 0.5r; () }",
+        "ok ()",
+    ),
+    (
+        "dist.binomial",
+        "^{ d0 := ^? dist.binomial 4n 0.5r; () }",
+        "ok ()",
+    ),
+    ("dist.poisson", "^{ d0 := ^? dist.poisson 1r; () }", "ok ()"),
+    (
+        "dist.geometric",
+        "^{ d0 := ^? dist.geometric 0.5r; () }",
+        "ok ()",
+    ),
+    (
+        "dist.pdf",
+        "^{ d0 := ^? dist.uniform 0r 2r; ^? dist.pdf d0 0.5r }",
+        "ok 0.5",
+    ),
+    (
+        "dist.cdf",
+        "^{ d0 := ^? dist.uniform 0r 2r; ^? dist.cdf d0 1r }",
+        "ok 0.5",
+    ),
+    (
+        "dist.sf",
+        "^{ d0 := ^? dist.uniform 0r 2r; ^? dist.sf d0 1r }",
+        "ok 0.5",
+    ),
+    (
+        "dist.quantile",
+        "^{ d0 := ^? dist.uniform 0r 2r; ^? dist.quantile d0 0.5r }",
+        "ok 1",
+    ),
+    (
+        "dist.mean",
+        "^{ d0 := ^? dist.uniform 0r 2r; ^? dist.mean d0  }",
+        "ok 1",
+    ),
+    (
+        "dist.var",
+        "^{ d0 := ^? dist.uniform 0r 2r; < (| (- (^? dist.var d0) (/ 1r 3r))) 1e-15r }",
+        "ok 1b",
+    ),
+    ("rng.seed", "^{ s0 := ^? rng.seed 0n; () }", "ok ()"),
+    (
+        "rng.derive",
+        "^{ s0 := ^? rng.derive seed0 7n; () }",
+        "ok ()",
+    ),
+    ("rng.uint", "^{ .1 (^? rng.uint seed0 1n) }", "ok 1"),
+    ("rng.real", ">= .1 (rng.real seed0) 0r", "1b"),
+    ("rng.perm", "^{ # .1 (^? rng.perm seed0 3n) }", "ok 3"),
+    (
+        "rng.indices",
+        "^{ # .1 (^? rng.indices seed0 5n 4n 1b) }",
+        "ok 4",
+    ),
+    (
+        "rng.bootstrap",
+        "^{ # .1 (^? rng.bootstrap seed0 5n 3n 2n) }",
+        "ok 2",
+    ),
+    (
+        "rng.sample",
+        "^{ .1 (^? rng.sample seed0 (^? dist.bernoulli 1r)) }",
+        "ok 1",
+    ),
+    (
+        "rng.shuffle",
+        "^{ # .1 (^? rng.shuffle seed0 [\"a\" \"b\"]) }",
+        "ok 2",
+    ),
+    (
+        "rng.pick",
+        "^{ # .1 (^? rng.pick seed0 1n 0b [\"a\" \"b\"]) }",
+        "ok 1",
+    ),
+    (
+        "reg.ols",
+        "^{ fit0 := ^? reg.ols mx ys 1e-8r; .rank fit0 }",
+        "ok 2",
+    ),
+    (
+        "reg.wls",
+        "^{ fit0 := ^? reg.wls mx ys ws 1e-8r; .rank fit0 }",
+        "ok 2",
+    ),
+    (
+        "reg.simple",
+        "^{ fit0 := ^? reg.simple ys ys 1e-8r; .rank fit0 }",
+        "ok 2",
+    ),
+    (
+        "reg.multiple",
+        "^{ fit0 := ^? reg.multiple mx ys 1e-8r; .rank fit0 }",
+        "ok 2",
+    ),
+    ("infer.meanci", "infer.meanci [2r 2r 2r] 0.95r", "ok (2, 2)"),
+    (
+        "infer.ttest",
+        "infer.ttest [1r 2r 3r] 2r 0z",
+        "ok {stat := 0; p := 1; df := 2}",
+    ),
+    (
+        "infer.welch",
+        "^{ test0 := ^? infer.welch [1r 2r 3r] [1r 2r 3r] 0z; .p test0 }",
+        "ok 1",
+    ),
+    (
+        "infer.paired",
+        "infer.paired [0r 2r 4r] [1r 2r 3r] 0z",
+        "ok {stat := 0; p := 1; df := 2}",
+    ),
+    (
+        "infer.chisq",
+        "infer.chisq [1r 2r] [1r 2r]",
+        "ok {stat := 0; p := 1; df := 1}",
+    ),
+    (
+        "infer.corr",
+        "^{ test0 := ^? infer.corr [1r 2r 3r 4r] [1r 2r 2r 1r] 0z; < (| .stat test0) 1e-15r }",
+        "ok 1b",
+    ),
+    (
+        "infer.bootstrap",
+        "^{ out := ^? infer.bootstrap seed0 8n 0.9r &constant [1r 2r 3r]; .1 out }",
+        "ok (2, 2)",
+    ),
+];
+
+#[test]
+fn all_registered_statistica_builtins_execute_in_hir() {
+    assert_cases_with(
+        r#"
+<< "stat"; << "dist"; << "rng"; << "reg"; << "infer";
+xs:[q] := [1q 2q 3q];
+mx := form [3n 2n] [1r 0r 1r 1r 1r 2r];
+ys := form [3n] [1r 2r 3r];
+ws := form [3n] [1r 1r 1r];
+no_seed:?rngstate := ?0;
+seed0:rngstate := ^= rng.seed 12n { _ : ?! no_seed; };
+constant(sample:[r]):r := 2r;
+"#,
+        STATISTICA,
+    );
+}
+
 fn expression_source(definitions: &str, expression: &str) -> String {
     format!("{PRELUDE}\n{definitions}\n!{{ ^= ! io.print {expression} {{ _ : (); }}; }};")
 }
@@ -368,6 +596,7 @@ fn every_runtime_registry_entry_has_a_strict_fixture() {
         DENSE_ARRAYS,
         MATHESIS,
         ALGEBRA,
+        STATISTICA,
     ]
     .into_iter()
     .flat_map(|cases| cases.iter().map(|case| case.0))
