@@ -390,6 +390,7 @@ impl Presenter {
             V::Action(_) => self.output.write_str("<action>"),
             V::Lens(_) => self.output.write_str("<lens>"),
             V::Query(_) => self.output.write_str("<query>"),
+            V::Stream(_) => self.output.write_str("<stream>"),
             V::Table(t) => self.table(t, child),
             V::Dense(d) => {
                 self.output.write_str("array [")?;

@@ -28,7 +28,8 @@ squares its one input. Then compare [constants and identity branches](tacit/comb
 vertical forms; [generalized forks](tacit/generalised-forks.flx) combine
 several branches. [Collections](basics/collections.flx) and
 [seedless reduction](basics/sequence-calculus.flx) illustrate contextual
-callbacks.
+callbacks. [Lazy sequences](basics/lazy-sequences.flx) replays a bounded
+Fibonacci prefix and groups it into batches.
 [Calculated types](tacit/calculus.flx) shows expected types and later uses
 settling overloaded calls without conversions.
 [Explicit interfaces](tacit/universalia.flx) reuse one checked callable over

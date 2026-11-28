@@ -22,7 +22,7 @@ mod primitives;
 pub(super) use contexts::Suspension;
 pub(super) use control::{error, invariant, succeeded, Control, Failure, R};
 use evidence::{contains_open_row, Instances};
-pub(super) use evidence::{fun_arg, inner_type};
+pub(super) use evidence::{fun_arg, inner_type, type_heap_bytes};
 pub use host::{
     run, run_with_host, run_with_host_cancellation, run_with_host_options,
     run_with_host_resource_metrics, run_with_io, run_with_options, run_with_output, view_entry,

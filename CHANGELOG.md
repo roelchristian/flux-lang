@@ -35,6 +35,12 @@ Custodia limits and profiling interface.
   collection operators, and multi-branch tuples and composition. Refresh
   the example corpus without changing its expected outputs.
 
+## Draft 0.38
+
+- Fluxus: add typed, replayable lazy streams with exact ranges and checked
+  unfolds, no-overpull take, incremental folds, bounded batches, and explicit
+  materialization. Stream callbacks do not implicitly force effects.
+
 ## Draft 0.37
 
 - Forma: optional rank and dimension contracts for arrays, symbolic shape relations, static diagnostics, and checked guards at dynamic callable boundaries.

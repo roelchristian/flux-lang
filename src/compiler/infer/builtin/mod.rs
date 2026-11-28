@@ -9,4 +9,5 @@ mod query;
 mod records;
 mod relational;
 mod signatures;
+mod streams;
 mod tabular;

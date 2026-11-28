@@ -1,0 +1,51 @@
+//! Signature admission for stream calls and first-class references.
+use super::{invalid, operations::relational_same as same};
+use crate::{
+    hir::{CoreOp, Span},
+    types::{Prim, Type},
+    Error,
+};
+
+pub(super) fn signature(op: CoreOp, xs: &[&Type], out: &Type, at: Span) -> Result<(), Error> {
+    use CoreOp::*;
+    if *out == Type::Never && xs.contains(&&Type::Never) {
+        return Ok(());
+    }
+    let stream = |ty: &Type, elem: &Type| ty.stream_element().is_some_and(|t| same(t, elem));
+    let natural = &Type::Prim(Prim::N);
+    let valid = match (op, xs, out) {
+        (StreamFrom, [Type::Seq(elem)], out) => stream(out, elem),
+        (StreamRange, [start, count], out) => {
+            *start == natural && *count == natural && stream(out, natural)
+        }
+        (StreamUnfold, [seed, Type::Fun(state, next)], out) => {
+            same(seed, state)
+                && matches!(next.as_ref(), Type::Optional(value)
+                if matches!(value.as_ref(), Type::Tuple(items)
+                    if matches!(items.as_slice(), [item, updated]
+                        if stream(out, item) && same(seed, updated))))
+        }
+        (StreamMap, [Type::Fun(input, output), plan], out) => {
+            stream(plan, input) && stream(out, output)
+        }
+        (StreamFilter, [Type::Fun(input, output), plan], out) => {
+            output.as_ref() == &Type::Prim(Prim::B) && stream(plan, input) && stream(out, input)
+        }
+        (StreamTake, [limit, plan], out) => {
+            *limit == natural && plan.stream_element().is_some() && same(plan, out)
+        }
+        (StreamBatch, [size, plan], out) => {
+            *size == natural
+                && matches!(out.stream_element(), Some(Type::Seq(elem)) if stream(plan, elem))
+        }
+        (StreamFold, [seed, Type::Fun(acc, next), plan], out) => {
+            same(seed, acc)
+                && matches!(next.as_ref(), Type::Fun(input, output) if stream(plan, input) && same(seed, output) && same(seed, out))
+        }
+        (StreamCollect, [plan], Type::Seq(elem)) => stream(plan, elem),
+        _ => false,
+    };
+    valid
+        .then_some(())
+        .ok_or_else(|| invalid(at, "HIR stream operation disagrees with checked signature"))
+}

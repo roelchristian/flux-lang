@@ -3,6 +3,7 @@ mod capabilities;
 mod lexical;
 mod operations;
 mod records;
+mod streams;
 use super::{
     ConstructorDef, CoreOp, Definition, ExprId, ExprKind, HirProgram, Pattern, Span, Step,
     TableSchema, Target, Type, ValuePattern, ValuePatternKind,
@@ -441,7 +442,8 @@ pub fn validate(p: &HirProgram) -> Result<(), Error> {
                             .is_some();
                     let structured = op.deferred_query() || op.structured_io();
                     let contextual = uses_contextual_signature(*op);
-                    if op.record_operation()
+                    if op.lazy_stream()
+                        || op.record_operation()
                         || is_new_dense_operation(*op)
                         || mathesis
                         || algebra
@@ -471,7 +473,9 @@ pub fn validate(p: &HirProgram) -> Result<(), Error> {
                             inputs.push(input.as_ref());
                             output = next;
                         }
-                        if op.record_operation() {
+                        if op.lazy_stream() {
+                            streams::signature(*op, &inputs, output, at)?;
+                        } else if op.record_operation() {
                             records::signature(p, *op, &inputs, output, None, at)?;
                         } else if mathesis {
                             mathesis_signature(spec, &inputs, output, at)?;
@@ -514,7 +518,8 @@ pub fn validate(p: &HirProgram) -> Result<(), Error> {
                     }
                     let structured = op.deferred_query() || op.structured_io();
                     let contextual = uses_contextual_signature(*op);
-                    if op.record_operation()
+                    if op.lazy_stream()
+                        || op.record_operation()
                         || is_new_dense_operation(*op)
                         || mathesis
                         || algebra
@@ -522,7 +527,9 @@ pub fn validate(p: &HirProgram) -> Result<(), Error> {
                         || contextual
                     {
                         let inputs: Vec<_> = ids.iter().map(|id| &p.arena[id.0].ty).collect();
-                        if op.record_operation() {
+                        if op.lazy_stream() {
+                            streams::signature(*op, &inputs, &node.ty, at)?;
+                        } else if op.record_operation() {
                             records::signature(p, *op, &inputs, &node.ty, Some(ids), at)?;
                         } else if mathesis {
                             mathesis_signature(spec, &inputs, &node.ty, at)?;
