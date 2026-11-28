@@ -1,16 +1,19 @@
 //! Expression inference in its checked lexical and effect context.
-use super::declarations::scan_dependencies;
+use super::declarations::visit_references;
 use super::effects::immediate_raise;
 use super::{a, f, function, mono, p, result, s, Engine, Env, R};
 use crate::parser::{Expr, Stmt};
+use crate::resolve::SymbolKind;
 use crate::types::{NominalId, Prim, Row, Type};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 impl Engine<'_> {
-    pub(super) fn lookup(&mut self, env: &Env, n: &str) -> R<Type> {
-        let sc = env
-            .get(n)
-            .ok_or_else(|| self.err(format!("unknown value {n}")))?;
+    fn lookup(&mut self, env: &Env, expr: &Expr, name: &str) -> R<Type> {
+        let sc = self
+            .resolver
+            .reference(expr)
+            .and_then(|id| env.get(&id))
+            .ok_or_else(|| self.err(format!("unknown value {name}")))?;
         let (t, cs) = self.cx.instantiate(sc);
         for c in cs {
             self.req(c.class, &c.ty)?;
@@ -110,13 +113,17 @@ impl Engine<'_> {
             Expr::Unit => p(Unit),
             Expr::Name(n) => match self.constructor_type(e) {
                 Some(t) => t,
-                None => self.lookup(env, n)?,
+                None => self.lookup(env, e, n)?,
             },
             Expr::Ref(n) => {
                 if let Some(t) = self.constructor_type(e) {
                     t
-                } else if env.contains_key(n) {
-                    self.lookup(env, n)?
+                } else if self
+                    .resolver
+                    .reference(e)
+                    .is_some_and(|id| self.resolver.symbol(id).kind != SymbolKind::External)
+                {
+                    self.lookup(env, e, n)?
                 } else {
                     self.builtin_ref(n, want)?
                 }
@@ -235,17 +242,12 @@ impl Engine<'_> {
                     self.unify(&t, w)?;
                 }
                 let mut nested = env.clone();
-                for ((name, t), id) in ps
-                    .iter()
-                    .zip(sig.args.iter())
-                    .zip(self.resolver.lambda_parameters(e))
-                {
-                    nested.insert(name.clone(), mono(t.clone()));
-                    self.result.bindings.insert(*id, mono(t.clone()));
+                let ids = self.resolver.lambda_parameters(e);
+                if ids.len() != sig.args.len() {
+                    return Err(self.err("missing lambda parameter symbols"));
                 }
-                // Parameter IDs are metadata, not a prerequisite for lexical checking.
-                for (name, t) in ps.iter().zip(sig.args) {
-                    nested.insert(name.clone(), mono(t));
+                for (&id, t) in ids.iter().zip(sig.args) {
+                    self.bind(&mut nested, id, mono(t));
                 }
                 self.reset_boundary(|this| this.expr(&nested, body, Some(&sig.out), false))?;
                 t
@@ -348,19 +350,21 @@ impl Engine<'_> {
                 for (i, ex) in tail.iter().enumerate() {
                     let possibly_result =
                         matches!(self.cx.resolve(&t), Type::Result(..) | Type::Var(_));
-                    let used = !possibly_result
-                        || self.resolver.placeholder(ex).is_some_and(|id| {
-                            let mut found = HashSet::new();
-                            scan_dependencies(ex, self.resolver, &HashSet::from([id]), &mut found);
-                            found.contains(&id)
-                        });
+                    let id = self
+                        .resolver
+                        .placeholder(ex)
+                        .ok_or_else(|| self.err("missing pipeline stage symbol"))?;
+                    let mut used = !possibly_result;
+                    if possibly_result {
+                        visit_references(ex, self.resolver, |found| used |= found == id);
+                    }
                     if !used {
                         let at = self.resolver.offset(prev).unwrap_or(self.start);
                         let span = self.resolver.span(prev).unwrap_or(at..at);
                         self.discarded_results
                             .push((t.clone(), span.start, span.end));
                     }
-                    nested.insert("$".into(), mono(t.clone()));
+                    nested.insert(id, mono(t.clone()));
                     t = self.expr(
                         &nested,
                         ex,
@@ -386,8 +390,12 @@ impl Engine<'_> {
                         .callees
                         .insert(self.syntax_id(e), callee.clone());
                     self.apply(env, callee, args, want, effects)?
-                } else if env.contains_key(n) {
-                    let callee = self.lookup(env, n)?;
+                } else if self
+                    .resolver
+                    .reference(e)
+                    .is_some_and(|id| self.resolver.symbol(id).kind != SymbolKind::External)
+                {
+                    let callee = self.lookup(env, e, n)?;
                     self.result
                         .callees
                         .insert(self.syntax_id(e), callee.clone());

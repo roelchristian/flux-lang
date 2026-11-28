@@ -47,14 +47,12 @@ impl Engine<'_> {
         use MatchPatternKind::*;
         match &pattern.kind {
             Wildcard => {}
-            Bind(name) => {
+            Bind(_) => {
                 let id = self
                     .resolver
                     .match_binding(pattern)
                     .ok_or_else(|| self.err("missing match pattern binding"))?;
-                let sc = mono(ty.clone());
-                env.insert(name.clone(), sc.clone());
-                self.result.bindings.insert(id, sc);
+                self.bind(env, id, mono(ty.clone()));
             }
             Constructor(_, patterns) => {
                 let id = self

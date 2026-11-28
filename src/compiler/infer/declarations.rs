@@ -1,9 +1,9 @@
 //! Binding generalisation, local dependencies, and declaration groups.
 use super::{function, mono, p, Engine, Env, Operation, Signature, R};
 use crate::parser::{Expr, Stmt};
-use crate::resolve::{Resolution, SymbolId};
+use crate::resolve::{strongly_connected_components, Resolution, SymbolId, SymbolKind};
 use crate::types::{Class, Constraint, Prim, Row, Scheme, Type};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap};
 
 // The empty open-record marker is used only in the annotation variable
 // map. Row variables never inhabit ordinary Type::Var positions.
@@ -44,27 +44,33 @@ fn syntactic_value(e: &Expr) -> bool {
         _ => false,
     }
 }
-pub(super) fn scan_dependencies(
-    e: &Expr,
-    res: &Resolution,
-    local: &HashSet<SymbolId>,
-    out: &mut HashSet<SymbolId>,
-) {
-    if let Some(id) = res.reference(e).filter(|id| local.contains(id)) {
-        out.insert(id);
+pub(super) fn visit_references(e: &Expr, res: &Resolution, mut visit: impl FnMut(SymbolId)) {
+    let mut pending = vec![e];
+    while let Some(expr) = pending.pop() {
+        if let Some(id) = res.reference(expr) {
+            visit(id);
+        }
+        // Include latent captures for typing, not merely eagerly visited
+        // branches. Runtime initialization is checked independently.
+        expr.for_each_child(|child| pending.push(child));
     }
-    e.for_each_child(|child| scan_dependencies(child, res, local, out));
+}
+
+struct Member<'a> {
+    stmt: &'a Stmt,
+    symbol: Option<SymbolId>,
+    signature: Option<Signature>,
+    ty: Type,
+    generalize: bool,
 }
 
 impl Engine<'_> {
-    fn bind(&mut self, env: &mut Env, stmt: &Stmt, name: &str, scheme: Scheme) {
-        env.insert(name.to_owned(), scheme.clone());
-        if let Some(id) = self.resolver.declaration(stmt) {
-            self.result.bindings.insert(id, scheme);
-        }
+    pub(super) fn bind(&mut self, env: &mut Env, id: SymbolId, scheme: Scheme) {
+        env.insert(id, scheme.clone());
+        self.result.bindings.insert(id, scheme);
     }
 
-    fn body(&mut self, env: &Env, stmt: &Stmt, sig: &Signature, effect: bool) -> R<()> {
+    fn body(&mut self, env: &mut Env, stmt: &Stmt, sig: &Signature, effect: bool) -> R<()> {
         let Stmt::Def {
             name,
             params,
@@ -79,15 +85,20 @@ impl Engine<'_> {
         let checked = if params.is_empty() {
             self.expr(env, body, Some(&sig.out), effect)
         } else {
-            let mut nested = env.clone();
             let ids = self.resolver.parameters(stmt);
-            for (i, (name, t)) in params.iter().zip(&sig.args).enumerate() {
-                nested.insert(name.clone(), mono(t.clone()));
-                if let Some(id) = ids.get(i) {
-                    self.result.bindings.insert(*id, mono(t.clone()));
-                }
+            if ids.len() != sig.args.len() {
+                return Err(self.err("missing callable parameter symbols"));
             }
-            self.reset_boundary(|this| this.expr(&nested, body, Some(&sig.out), false))
+            // Parameter symbols are unique. Use scoped temporary entries
+            // rather than copying every earlier scheme for each callable.
+            for (&id, t) in ids.iter().zip(&sig.args) {
+                self.bind(env, id, mono(t.clone()));
+            }
+            let checked = self.reset_boundary(|this| this.expr(env, body, Some(&sig.out), false));
+            for id in ids {
+                env.remove(id);
+            }
+            checked
         };
         checked.map_err(|mut e| {
             e.message = format!("{name}: {}", e.message);
@@ -201,19 +212,21 @@ impl Engine<'_> {
         self.cx.generalize(typ, &others, &self.cx.constraints())
     }
 
-    fn closed_integer_type(&mut self, e: &Expr, env: &Env) -> Option<Type> {
+    fn closed_integer_type(&mut self, e: &Expr) -> Option<Type> {
         // This is equivalent to defaulting each connected literal metavariable to
         // z. Only recognize closed scalar integer terms whose operators preserve z.
         // Stage metadata until the entire term has been classified.
-        fn collect<'a>(e: &'a Expr, env: &Env, out: &mut Vec<&'a Expr>) -> bool {
+        fn collect<'a>(e: &'a Expr, resolver: &Resolution, out: &mut Vec<&'a Expr>) -> bool {
             match e {
                 Expr::Int(_) => {}
                 Expr::Call(n, args)
                     if matches!(n.as_str(), "+" | "-" | "*")
                         && args.len() == 2
-                        && !env.contains_key(n) =>
+                        && resolver
+                            .reference(e)
+                            .is_some_and(|id| resolver.symbol(id).kind == SymbolKind::External) =>
                 {
-                    if !args.iter().all(|x| collect(x, env, out)) {
+                    if !args.iter().all(|x| collect(x, resolver, out)) {
                         return false;
                     }
                 }
@@ -223,7 +236,7 @@ impl Engine<'_> {
             true
         }
         let mut nodes = Vec::with_capacity(8);
-        if !collect(e, env, &mut nodes) {
+        if !collect(e, self.resolver, &mut nodes) {
             return None;
         }
         let z = p(Prim::Z);
@@ -248,7 +261,6 @@ impl Engine<'_> {
         // Ordinary immutable values do not add a recursive header. Infer them
         // against the existing environment instead of cloning every prior value.
         if let [stmt @ Stmt::Def {
-            name,
             params,
             body,
             result_type,
@@ -257,9 +269,13 @@ impl Engine<'_> {
         }] = defs.as_slice()
         {
             if params.is_empty() {
+                let id = self
+                    .resolver
+                    .declaration(stmt)
+                    .ok_or_else(|| self.err("missing local value symbol"))?;
                 if result_type.is_none() && !self.qualifiers.contains_key(start) {
-                    if let Some(ty) = self.closed_integer_type(body, env) {
-                        self.bind(env, stmt, name, mono(ty));
+                    if let Some(ty) = self.closed_integer_type(body) {
+                        self.bind(env, id, mono(ty));
                         return Ok(());
                     }
                 }
@@ -276,190 +292,132 @@ impl Engine<'_> {
                     return Err(self.err("empty sequence needs an element type annotation"));
                 }
                 let sc = self.scheme(env, &sig.out, syntactic_value(body));
-                self.bind(env, stmt, name, sc);
+                self.bind(env, id, sc);
                 return Ok(());
             }
         }
-        let outer = env.clone();
-        let mut sigs = Vec::new();
+        let mut members = Vec::with_capacity(defs.len());
         let literals = self.literals.len();
         for stmt in defs {
-            match stmt {
-                Stmt::Schema { .. } | Stmt::Sum { .. } => {}
-                Stmt::Def { name, params, .. } => {
+            let symbol = self.resolver.declaration(stmt);
+            let (ty, signature, generalize) = match stmt {
+                Stmt::Schema { .. } | Stmt::Sum { .. } => continue,
+                Stmt::Def { params, body, .. } => {
+                    if symbol.is_none() {
+                        return Err(self.err("missing declaration symbol"));
+                    }
                     let sig = self.def_signature(stmt)?;
-                    if !params.is_empty() {
-                        let t = function(sig.args.iter().cloned(), sig.out.clone());
-                        env.insert(name.clone(), mono(t));
-                    }
-                    sigs.push((stmt, sig));
+                    let ty = function(sig.args.iter().cloned(), sig.out.clone());
+                    (ty, Some(sig), !params.is_empty() || syntactic_value(body))
                 }
-                Stmt::Effect { name, body, start } => {
-                    self.start = *start;
-                    if !effect && self.boundaries.is_empty() {
-                        return Err(self.err("expression statement in pure block"));
-                    }
-                    let t = self.expr(env, body, None, effect)?;
-                    if let Some(n) = name {
-                        self.bind(env, stmt, n, mono(t));
-                    } else {
-                        let span = self.resolver.span(body).unwrap_or(*start..*start);
-                        self.discarded_results.push((t, span.start, span.end));
-                    }
+                Stmt::Effect { .. } => (self.cx.fresh(), None, false),
+            };
+            if let Some(id) = symbol {
+                // All members of this SCC see the same monomorphic headers,
+                // including values that suspend a reference to a sibling.
+                env.insert(id, mono(ty.clone()));
+            }
+            members.push(Member {
+                stmt,
+                symbol,
+                signature,
+                ty,
+                generalize,
+            });
+        }
+        for member in &mut members {
+            if let Some(sig) = &member.signature {
+                self.body(env, member.stmt, sig, effect)?;
+            } else if let Stmt::Effect { body, start, .. } = member.stmt {
+                self.start = *start;
+                if !effect && self.boundaries.is_empty() {
+                    return Err(self.err("expression statement in pure block"));
+                }
+                let t = self.expr(env, body, None, effect)?;
+                if member.symbol.is_some() {
+                    self.unify(&member.ty, &t)?;
+                    member.ty = t;
+                } else {
+                    let span = self.resolver.span(body).unwrap_or(*start..*start);
+                    self.discarded_results.push((t, span.start, span.end));
                 }
             }
         }
-        for (stmt, sig) in &sigs {
-            self.body(env, stmt, sig, effect)?;
-        }
         self.default_literals(literals)?;
-        if !sigs.is_empty() {
+
+        // Remove provisional headers before defaulting: a combined fallible
+        // action's own unresolved exception variable must not count as an
+        // external capture just because its initializer needed the SCC.
+        for id in members.iter().filter_map(|member| member.symbol) {
+            env.remove(&id);
+        }
+        if members.iter().any(|m| m.signature.is_some()) {
             self.default_combined_errors(
                 default_from,
-                sigs.iter().flat_map(|(_, sig)| &sig.args),
-                &outer,
+                members
+                    .iter()
+                    .filter_map(|m| m.signature.as_ref())
+                    .flat_map(|sig| &sig.args),
+                env,
             )?;
         }
-        for (stmt, sig) in sigs {
-            let Stmt::Def {
-                params,
-                name,
-                body,
-                start,
-                ..
-            } = stmt
-            else {
-                unreachable!()
-            };
-            self.start = *start;
-            self.finish_signature(&sig, &outer)?;
-            let t = function(sig.args.iter().cloned(), sig.out.clone());
-            if params.is_empty()
-                && matches!(body,Expr::Array(es) if es.is_empty())
-                && matches!(self.cx.resolve(&t), Type::Seq(x) if matches!(*x, Type::Var(_)))
+        // Expansive members stay monomorphic. Their free variables also
+        // protect any linked type variables in eligible siblings from
+        // quantification or skolem escape.
+        for member in &members {
+            if let Some(id) = member.symbol.filter(|_| !member.generalize) {
+                env.insert(id, mono(member.ty.clone()));
+            }
+        }
+        for member in &members {
+            if let Some(sig) = &member.signature {
+                self.start = member.stmt.start();
+                self.finish_signature(sig, env)?;
+            }
+        }
+        // No body is checked against a published polymorphic scheme from
+        // inside this component. All schemes share the same outer blockers.
+        let mut schemes = Vec::with_capacity(members.len());
+        for member in members {
+            let Some(id) = member.symbol else { continue };
+            self.start = member.stmt.start();
+            if matches!(member.stmt, Stmt::Def { params, body: Expr::Array(es), .. }
+                if params.is_empty() && es.is_empty())
+                && matches!(self.cx.resolve(&member.ty), Type::Seq(x) if matches!(*x, Type::Var(_)))
             {
                 return Err(self.err("empty sequence needs an element type annotation"));
             }
-            let sc = self.scheme(&outer, &t, !params.is_empty() || syntactic_value(body));
-            self.bind(env, stmt, name, sc);
+            schemes.push((id, self.scheme(env, &member.ty, member.generalize)));
+        }
+        for (id, scheme) in schemes {
+            self.bind(env, id, scheme);
         }
         Ok(())
     }
 
     pub(super) fn local_defs(&mut self, defs: &[Stmt], env: &mut Env, effect: bool) -> R<()> {
-        // Order value visibility by the declaration itself. A local recursive
-        // group stays monomorphic until all transitively referenced functions
-        // have been checked, then its variables can be freshly instantiated.
-        let base = env.clone();
-        let local = defs
+        let positions: HashMap<_, _> = defs
             .iter()
-            .filter_map(|stmt| match stmt {
-                Stmt::Def { params, .. } if !params.is_empty() => self.resolver.declaration(stmt),
-                _ => None,
-            })
-            .collect::<HashSet<_>>();
-        let local_names = local
+            .enumerate()
+            .filter_map(|(index, stmt)| self.resolver.declaration(stmt).map(|id| (id, index)))
+            .collect();
+        let mut edges = vec![BTreeSet::new(); defs.len()];
+        for (index, (body, _)) in defs
             .iter()
-            .map(|&id| self.resolver.symbol(id).name.as_str())
-            .collect::<HashSet<_>>();
-        let mut signatures = HashMap::new();
-        let mut deps = HashMap::new();
-        for stmt in defs {
-            match stmt {
-                Stmt::Schema { .. } | Stmt::Sum { .. } => {}
-                Stmt::Def {
-                    name, params, body, ..
-                } if !params.is_empty() => {
-                    let id = self
-                        .resolver
-                        .declaration(stmt)
-                        .ok_or_else(|| self.err("missing local callable symbol"))?;
-                    let sig = self.def_signature(stmt)?;
-                    env.insert(
-                        name.clone(),
-                        mono(function(sig.args.iter().cloned(), sig.out.clone())),
-                    );
-                    let mut incoming = HashSet::new();
-                    scan_dependencies(body, self.resolver, &local, &mut incoming);
-                    deps.insert(id, incoming);
-                    signatures.insert(id, sig);
+            .enumerate()
+            .filter_map(|(index, stmt)| stmt.body_and_arity().map(|body| (index, body)))
+        {
+            visit_references(body, self.resolver, |id| {
+                if let Some(&dependency) = positions.get(&id) {
+                    edges[index].insert(dependency);
                 }
-                _ => {}
-            }
+            });
         }
-        let mut pending: Vec<(SymbolId, &Stmt, Signature, Vec<Type>)> = Vec::new();
-        let mut checked = HashSet::new();
-        for stmt in defs {
-            match stmt {
-                Stmt::Def { params, .. } if !params.is_empty() => {
-                    let id = self.resolver.declaration(stmt).expect("local symbol");
-                    let sig = signatures.remove(&id).expect("local header signature");
-                    let pos = self.literals.len();
-                    let defaults = self.combined_error_defaults.len();
-                    self.body(env, stmt, &sig, effect)?;
-                    self.default_literals(pos)?;
-                    let defaults = self.combined_error_defaults.split_off(defaults);
-                    checked.insert(id);
-                    pending.push((id, stmt, sig, defaults));
-                    // A candidate can be generalized exactly when its whole
-                    // reachable local-callable set has been checked.
-                    let ready = |i| {
-                        let mut stack = vec![i];
-                        let mut seen = HashSet::new();
-                        while let Some(id) = stack.pop() {
-                            if !seen.insert(id) {
-                                continue;
-                            }
-                            if !checked.contains(&id) {
-                                return false;
-                            }
-                            if let Some(ds) = deps.get(&id) {
-                                stack.extend(ds.iter().copied());
-                            }
-                        }
-                        true
-                    };
-                    let mut done = Vec::new();
-                    let mut waiting = Vec::new();
-                    for item in pending.drain(..) {
-                        if ready(item.0) {
-                            done.push(item);
-                        } else {
-                            waiting.push(item);
-                        }
-                    }
-                    pending = waiting;
-                    if !done.is_empty() {
-                        let mut visible = base.clone();
-                        visible.extend(
-                            env.iter()
-                                .filter(|(n, _)| !local_names.contains(n.as_str()))
-                                .map(|(n, t)| (n.clone(), t.clone())),
-                        );
-                        let default_from = self.combined_error_defaults.len();
-                        for (_, _, _, defaults) in &mut done {
-                            self.combined_error_defaults.append(defaults);
-                        }
-                        self.default_combined_errors(
-                            default_from,
-                            done.iter().flat_map(|(_, _, sig, _)| sig.args.iter()),
-                            &visible,
-                        )?;
-                        for (_, stmt, sig, _) in done {
-                            let Stmt::Def { name, start, .. } = stmt else {
-                                unreachable!()
-                            };
-                            self.start = *start;
-                            self.finish_signature(&sig, &visible)?;
-                            let t = function(sig.args.into_iter(), sig.out);
-                            let sc = self.scheme(&visible, &t, true);
-                            self.bind(env, stmt, name, sc);
-                        }
-                    }
-                }
-                Stmt::Schema { .. } | Stmt::Sum { .. } => {}
-                _ => self.group(vec![stmt], env, effect)?,
-            }
+
+        // This order is for inference only. Resolver initialization safety
+        // and HIR's eager step order remain unchanged.
+        for members in strongly_connected_components(&edges) {
+            self.group(members.into_iter().map(|i| &defs[i]).collect(), env, effect)?;
         }
         Ok(())
     }

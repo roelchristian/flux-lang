@@ -13,6 +13,20 @@ operations to occurrences. Reused metadata must also match declaration
 and pattern offsets. Matching expression IDs alone is insufficient.
 
 Inference checks rank-one schemes, numeric domains, shapes and schemas.
+Local binding dependencies use resolved symbol IDs, not names. A shared
+iterative strongly connected component pass orders dependencies before their
+users. Inference keeps recursive groups monomorphic while checking their
+bodies and applies the value restriction when generalizing completed groups.
+Declaration-site environments and dependency-ordered checking do not change
+the runtime's source order for local initializers and effects.
+
+Measure forward and reverse local dependency chains with a locked release
+build. The specimens have no script entry or runtime calls.
+
+```sh
+python3 -B benchmarks/phases.py target/release/flux --runs 3 --local-dependencies
+```
+
 Only admitted typed HIR executes, in scripts and the REPL. It carries
 checked calls, lifts, closures and lexical error scopes. The combined
 `!^{ ... }` block lowers to ordinary action and fallible nodes, with

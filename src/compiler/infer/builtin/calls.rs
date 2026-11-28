@@ -87,13 +87,9 @@ impl Engine<'_> {
 
     pub(super) fn known_callee(&self, env: &Env, e: &Expr) -> bool {
         match e {
-            Expr::Name(name) | Expr::Ref(name) => {
-                env.contains_key(name)
-                    || self
-                        .resolver
-                        .reference(e)
-                        .is_some_and(|id| self.result.constructors.contains_key(&id))
-            }
+            Expr::Name(_) | Expr::Ref(_) => self.resolver.reference(e).is_some_and(|id| {
+                env.contains_key(&id) || self.result.constructors.contains_key(&id)
+            }),
             _ => false,
         }
     }

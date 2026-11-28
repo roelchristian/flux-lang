@@ -86,23 +86,25 @@ impl Engine<'_> {
                     return Err(self.err("wrong recovery constructor arity"));
                 }
                 let ids = self.resolver.recovery_bindings(case);
-                for ((name, ty), id) in names
+                for ((_, ty), &id) in names
                     .iter()
                     .zip(payload)
                     .filter(|(n, _)| n.as_str() != "_")
                     .zip(ids)
                 {
-                    nested.insert(name.clone(), mono(ty.clone()));
-                    self.result.bindings.insert(*id, mono(ty));
+                    self.bind(&mut nested, id, mono(ty));
                 }
             } else {
                 catchall = true;
                 match &case.pattern {
-                    RecoveryPattern::Bind(name) => {
-                        nested.insert(name.clone(), mono(err.clone()));
-                        if let Some(id) = self.resolver.recovery_bindings(case).first() {
-                            self.result.bindings.insert(*id, mono(err.clone()));
-                        }
+                    RecoveryPattern::Bind(_) => {
+                        let id = self
+                            .resolver
+                            .recovery_bindings(case)
+                            .first()
+                            .copied()
+                            .ok_or_else(|| self.err("missing recovery pattern symbol"))?;
+                        self.bind(&mut nested, id, mono(err.clone()));
                     }
                     RecoveryPattern::Wildcard => {}
                     RecoveryPattern::Constructor(..) => {
