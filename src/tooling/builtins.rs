@@ -31,6 +31,7 @@ fn list() -> String {
         };
         target.extend(visible);
     }
+    names.extend(builtins::FUNCTION_SYNTAX.iter().map(|form| form.spelling));
     format!(
         "Builtins (query a name for details):\n{}\n\nRecognized, not implemented:\n{}",
         names.into_iter().collect::<Vec<_>>().join(" "),
@@ -180,6 +181,30 @@ pub fn builtin_documentation(name: Option<&str>) -> Option<String> {
     let Some(name) = name else {
         return Some(list());
     };
+    if let Some(form) = builtins::syntax_form(name) {
+        let mut out = format!(
+            "{name}\nFamily: function algebra\nNotes: {}\n",
+            form.summary
+        );
+        if let Some(arity) = form.arity {
+            writeln!(&mut out, "Arity: {arity}").unwrap();
+        } else {
+            out.push_str("Arity: delimited branches.\n");
+        }
+        if let Some(signature) = form.signature {
+            writeln!(
+                &mut out,
+                "Contexts: ordinary and tacit\nSignature: {signature}"
+            )
+            .unwrap();
+            out.push_str(
+                "Construction captures operands without invoking the resulting function.\n",
+            );
+        } else {
+            out.push_str("Context: tacit only.\n");
+        }
+        return Some(out);
+    }
     let Some(info) = builtins::lookup(name) else {
         return namespace_documentation(name);
     };

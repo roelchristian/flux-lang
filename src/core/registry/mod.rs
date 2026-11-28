@@ -7,6 +7,7 @@ use std::sync::LazyLock;
 mod algebra;
 mod exports;
 mod help;
+mod syntax;
 // The macro expands into both registry entries and checked mathematical signatures.
 #[macro_use]
 mod math;
@@ -16,6 +17,7 @@ use crate::types::Type;
 pub(crate) use algebra::AlgebraInput;
 pub use exports::module_items;
 pub(crate) use math::{MathFamily, MathShape, MathType};
+pub use syntax::{syntax_form, SyntaxForm, FUNCTION_SYNTAX};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Availability {
@@ -228,9 +230,9 @@ pub static REGISTRY: &[Builtin] = with_math_catalog!(math_registry(
     internal!(Quantize, "math.quantize", 2, Conversion, Scalar),
     prelude!(Quotient, "//", 2, IntegralArithmetic, Elementwise),
     prelude!(Remainder, "%", 2, IntegralArithmetic, Elementwise),
-    prelude!(Pow, "^", 2, Power, Elementwise),
+    prelude!(Pow, "**", 2, Power, Elementwise, aliases: &["^"]),
     prelude!(Negate, "-:", 1, Negation, Elementwise),
-    prelude!(Sqrt, "^/", 1, SquareRoot, Elementwise),
+    internal!(Sqrt, "math.sqrt", 1, SquareRoot, Elementwise, aliases: &["^/"]),
     prelude!(Abs, "|", 1, Arithmetic, Elementwise),
     prelude!(Lt, "<", 2, Order, Elementwise),
     prelude!(Le, "<=", 2, Order, Elementwise),
@@ -256,7 +258,7 @@ pub static REGISTRY: &[Builtin] = with_math_catalog!(math_registry(
     prelude!(SortAsc, ">:", 2, Sort, Collection, aliases: &["df.sort", "table.sort"]),
     prelude!(SortDesc, "<:", 2, Sort, Collection),
     prelude!(Concat, "+:", 2, Concat, Collection, aliases: &["df.concat", "table.concat"]),
-    prelude!(Zip, "&:", 2, Household, Collection),
+    prelude!(Zip, "*.", 2, Household, Collection, aliases: &["&:"]),
     prelude!(Cartesian, "*:", 2, Household, Collection),
     prelude!(Distinct, "=.", 1, Household, Collection, equality: Equality::Structural),
     prelude!(Lookup, ".:", 2, Lookup, Dependent, equality: Equality::Structural),
@@ -458,7 +460,9 @@ pub fn canonical(name: &str) -> &str {
 }
 
 // Exposed unqualified aliases. Other aliases require a native import or are for dispatch.
-const PRELUDE_ALIASES: &[&str] = &["print", "dim", "take", "drop", "slice", "flat", "tr"];
+const PRELUDE_ALIASES: &[&str] = &[
+    "print", "dim", "take", "drop", "slice", "flat", "tr", "^", "^/", "&:",
+];
 
 pub fn prelude_arity(name: &str) -> Option<usize> {
     lookup(name)
@@ -623,6 +627,25 @@ mod tests {
                 .unwrap()
                 .any(|item| item == (member, arity)));
         }
+    }
+
+    #[test]
+    fn powers_zip_and_square_root_keep_one_identity_per_operation() {
+        for (old, primary, op, arity) in [
+            ("^", "**", CoreOp::Pow, 2),
+            ("&:", "*.", CoreOp::Zip, 2),
+            ("^/", "math.sqrt", CoreOp::Sqrt, 1),
+        ] {
+            assert_eq!(canonical(old), primary);
+            assert_eq!(lookup(old), for_operation(op));
+            assert_eq!(prelude_arity(old), Some(arity));
+            assert_eq!(runtime_arity(primary), Some(arity));
+        }
+        assert_eq!(prelude_arity("math.sqrt"), None);
+        assert_eq!(lookup("sqrt"), None);
+        assert!(module_items("math")
+            .unwrap()
+            .any(|item| item == ("sqrt", 1)));
     }
 
     #[test]

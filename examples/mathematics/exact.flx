@@ -1,5 +1,5 @@
 --- Cross the signed 128-bit limit using exact naturals and rationals.
-a := ^ 2n 127n;
+a := ** 2n 127n;
 b := + a 1n;
 qv := / b a;
 

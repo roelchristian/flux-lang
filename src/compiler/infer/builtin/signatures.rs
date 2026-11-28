@@ -245,7 +245,7 @@ impl Engine<'_> {
                 self.unify(&xs[1], &o(xs[0].clone()))?;
                 xs[0].clone()
             }
-            "+" | "-" | "*" | "/" | "//" | "%" | "^" => {
+            "+" | "-" | "*" | "/" | "//" | "%" | "**" => {
                 self.numeric_binary(n, &xs[0], &xs[1], want)?
             }
             ".." => {
@@ -307,10 +307,10 @@ impl Engine<'_> {
                     bsh
                 }
             }
-            "-:" | "|" | "^/" => {
+            "-:" | "|" | "math.sqrt" => {
                 self.req(Class::Num, &xs[0])?;
                 match (n, self.cx.resolve(&xs[0])) {
-                    ("^/", _) => p(R),
+                    ("math.sqrt", _) => p(R),
                     ("-:", Type::Prim(N)) => p(Z),
                     ("-:", t @ Type::Var(_)) => {
                         self.require_exact_numeric(&t, "negation")?;
@@ -515,7 +515,7 @@ impl Engine<'_> {
                 self.collection(&xs[0])?;
                 xs[0].clone()
             }
-            "&:" => {
+            "*." => {
                 let a = self.seq_element(&xs[0])?;
                 let b = self.seq_element(&xs[1])?;
                 s(Type::Tuple(vec![a, b]))

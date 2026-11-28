@@ -45,6 +45,19 @@ pub enum TypeAnnotationKind {
     Function(Vec<TypeAnnotation>, Box<TypeAnnotation>),
 }
 impl TypeAnnotation {
+    pub(super) fn pair_of_holes(span: Range<usize>) -> Self {
+        let hole = Self {
+            kind: TypeAnnotationKind::Hole,
+            span: span.clone(),
+            source: "_".into(),
+        };
+        Self {
+            kind: TypeAnnotationKind::Tuple(vec![hole.clone(), hole]),
+            span,
+            source: "(_,_)".into(),
+        }
+    }
+
     /// Type spelling with normalized token spacing.
     pub fn source(&self) -> &str {
         &self.source

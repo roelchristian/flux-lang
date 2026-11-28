@@ -568,7 +568,7 @@ impl Engine<'_> {
                     .enumerate()
                     .map(|(i, x)| {
                         let context = match (n, i) {
-                            ("^", 1) if matches!(x, Expr::Int(_) | Expr::Num(_)) => Some(p(N)),
+                            ("**", 1) if matches!(x, Expr::Int(_) | Expr::Num(_)) => Some(p(N)),
                             ("[:" | ":]" | "math.quantize", 0) | ("sect", 0 | 1) => Some(p(N)),
                             ("[:" | ":]", 1) | ("sect", 2) | ("rev" | "=.", 0) | ("+:", 0 | 1) => {
                                 want.map(|w| self.cx.resolve(w)).filter(|t| {
@@ -588,7 +588,7 @@ impl Engine<'_> {
                                     _ => None,
                                 }
                             }
-                            ("&:" | "*:", i @ (0 | 1)) => match want.map(|w| self.cx.resolve(w)) {
+                            ("*." | "*:", i @ (0 | 1)) => match want.map(|w| self.cx.resolve(w)) {
                                 Some(Type::Seq(pair)) => match *pair {
                                     Type::Tuple(ts) if ts.len() == 2 => Some(s(ts[i].clone())),
                                     _ => None,
@@ -615,7 +615,7 @@ impl Engine<'_> {
         };
         self.result.operations.insert(
             self.syntax_id(call),
-            if matches!(n, "+" | "-" | "*" | "/" | "//" | "%" | "^" | "-:" | "|") {
+            if matches!(n, "+" | "-" | "*" | "/" | "//" | "%" | "**" | "-:" | "|") {
                 Operation::Numeric {
                     operator: n.to_owned(),
                     result: result.clone(),

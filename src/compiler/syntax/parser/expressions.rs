@@ -1,6 +1,6 @@
 //! Prefix expression parsing and source application layout.
 
-use super::{tacit, Binding, Expr, FormattingApplication, Origin, PResult, Parser};
+use super::{combinators, tacit, Binding, Expr, FormattingApplication, Origin, PResult, Parser};
 use crate::{diagnostic::Span, lexer::decode_literal, visible_symbol, Error};
 use std::{
     collections::{HashMap, HashSet},
@@ -154,7 +154,27 @@ impl Parser {
                 "dictionary literals are not implemented",
             )),
             "&{" => self.tacit_block(0),
-            "@." | "@*" | "@?" | "." => Err(Error::new(
+            "@." | "@," | "@&" => {
+                let op = combinators::Combinator::spelling(&t.text).expect("known combinator");
+                let arity = crate::builtins::syntax_form(&t.text)
+                    .filter(|form| form.ordinary)
+                    .and_then(|form| form.arity)
+                    .expect("ordinary combinator syntax");
+                let mark = self.origins.len();
+                let Expr::Call(_, operands) = self.call(t.text, arity, effect, t.start..t.end)?
+                else {
+                    unreachable!("prefix operands parse as a call")
+                };
+                let operand_origins = self.origins.split_off(mark);
+                Ok(combinators::construct(
+                    op,
+                    operands,
+                    operand_origins,
+                    t.start..t.end,
+                    &mut self.origins,
+                ))
+            }
+            "@*" | "@?" | "." => Err(Error::new(
                 t.start,
                 format!("`{}` is only valid inside `&{{ ... }}`", t.text),
             )),
@@ -162,6 +182,15 @@ impl Parser {
                 let n = self.next()?;
                 if n.text == "." && t.end == n.start {
                     return Ok(tacit::identity(n.start..n.end, &mut self.origins));
+                }
+                if let Some(op) = combinators::Combinator::spelling(&n.text).filter(|_| {
+                    crate::builtins::syntax_form(&n.text).is_some_and(|form| form.referenceable)
+                }) {
+                    return Ok(combinators::reference(
+                        op,
+                        n.start..n.end,
+                        &mut self.origins,
+                    ));
                 }
                 if matches!(self.lookup(&n.text),Some(Binding::Callable(k)|Binding::Constructor(k)) if k>0)
                 {
