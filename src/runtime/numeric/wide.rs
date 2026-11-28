@@ -139,7 +139,7 @@ impl TrackedWide {
         let bytes = payload
             .and_then(|payload| payload.checked_add(header))
             .ok_or(resources::TRACKED_MEMORY_LIMIT)?;
-        let memory = resources::reserve(bytes)?;
+        let memory = resources::reserve_classified(bytes, resources::ReservationClass::WideExact)?;
         // BigInt arithmetic may retain excess digit capacity. The pinned
         // num-bigint's Clone rebuilds the normalized digits at used length
         // (zero and one limb are inline), after we reserve that payload.

@@ -17,7 +17,7 @@ impl Text {
             .checked_add(2 * std::mem::size_of::<usize>())
             .and_then(|header| header.checked_add(capacity))
             .ok_or(resources::TRACKED_MEMORY_LIMIT)?;
-        resources::reserve(bytes)
+        resources::reserve_classified(bytes, resources::ReservationClass::Text)
     }
 
     pub(in crate::hir_eval) fn copy(value: &str) -> NumericResult<Self> {

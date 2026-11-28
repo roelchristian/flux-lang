@@ -1,13 +1,13 @@
 //! Effect construction and typed recoverable failures in the standard library.
 use super::{
-    error, exact_binary, exact_i128, invariant, read_cell, repr, resources, succeeded, wide,
-    write_cell, Action, CoreOp, Domain, Eval, Failure, HirProgram, ResourcePolicy, Span, Table,
-    TableSchema, Type, VariantValue, DIV_BY_ZERO, R, V,
+    check_write_cell, error, exact_binary, exact_i128, invariant, read_cell, repr, resources,
+    succeeded, wide, write_cell, Action, CoreOp, Domain, Eval, Failure, HirProgram, ResourcePolicy,
+    Span, Table, TableSchema, Type, VariantValue, DIV_BY_ZERO, R, V,
 };
 use crate::{
     csv::{self, CsvFault, CsvFaultKind, RuntimeInput},
     hir_eval::{resources::SharedValues, value::Text},
-    host_fault::{IoFault, IoKind},
+    host_fault::{FileFault, IoFault, IoKind},
     standard_errors,
 };
 use std::{
@@ -94,6 +94,15 @@ enum CsvFailure {
     Shape(&'static str),
 }
 
+impl From<FileFault> for CsvFailure {
+    fn from(fault: FileFault) -> Self {
+        match fault {
+            FileFault::Io(fault) => Self::Io(fault),
+            FileFault::Stop(stop) => Self::Resource(stop.message()),
+        }
+    }
+}
+
 fn on_csv(program: &HirProgram, result: Result<V, CsvFailure>, span: Span) -> R<V> {
     let (value, diagnostic) = match result {
         Ok(v) => return Ok(succeeded(v)),
@@ -154,7 +163,7 @@ fn csv_read(
     path: &str,
     schema: Option<&Rc<TableSchema>>,
 ) -> Result<V, CsvFailure> {
-    let data = csv::read041_with_input(input, path).map_err(CsvFailure::Io)?;
+    let data = csv::read041_with_input(input, path)?;
     let Some(schema) = schema else {
         let cells = csv::decode041(&data).map_err(CsvFailure::Format)?;
         return SharedValues::try_build(
@@ -247,9 +256,24 @@ fn csv_write(path: &str, value: &V) -> Result<V, CsvFailure> {
             "CSV write requires a table with named columns",
         ));
     };
-    let mut cells = Vec::with_capacity(table.len() + 1);
-    cells.push(fields.iter().map(|(name, _)| name.clone()).collect());
+    let mut size = csv::CsvWireSize::new(path, table.len().saturating_add(1), fields.len());
+    let mut cells = Vec::new();
+    size.row()?;
+    let mut header = Vec::new();
+    for (slot, (name, _)) in fields.iter().enumerate() {
+        size.field(name, 0, slot)?;
+        if size.staging() {
+            header.push(name.clone());
+        }
+    }
+    if size.staging() {
+        cells.push(header);
+    }
     for i in 0..table.len() {
+        size.row()?;
+        if !size.staging() {
+            cells.clear();
+        }
         let row = if table.columnar() {
             None
         } else {
@@ -258,40 +282,52 @@ fn csv_write(path: &str, value: &V) -> Result<V, CsvFailure> {
                 _ => return Err(CsvFailure::Shape("CSV write requires record rows")),
             }
         };
-        let cells_in_row = fields
-            .iter()
-            .enumerate()
-            .map(|(slot, (name, _))| {
-                let missing = || CsvFailure::Cell {
-                    row: i + 2,
-                    column: name.clone(),
-                    raw: String::new(),
-                    detail: "record does not contain the schema field".to_owned(),
-                };
-                let projected;
-                let cell = if let Some(row) = &row {
-                    row.iter()
-                        .find(|(key, _)| key.as_ref() == name)
-                        .map(|(_, v)| v)
-                        .ok_or_else(missing)?
-                } else {
-                    projected = table.cell(i, slot).ok_or_else(missing)?;
-                    &projected
-                };
-                write_cell(cell).map_err(|detail| CsvFailure::Cell {
-                    row: i + 2,
-                    column: name.clone(),
-                    raw: match cell {
-                        V::Optional(Some(v)) => repr(v),
-                        v => repr(v),
-                    },
-                    detail: detail.to_owned(),
-                })
-            })
-            .collect::<Result<Vec<_>, _>>()?;
-        cells.push(cells_in_row);
+        let mut cells_in_row = Vec::new();
+        for (slot, (name, _)) in fields.iter().enumerate() {
+            let missing = || CsvFailure::Cell {
+                row: i + 2,
+                column: name.clone(),
+                raw: String::new(),
+                detail: "record does not contain the schema field".to_owned(),
+            };
+            let projected;
+            let cell = if let Some(row) = &row {
+                row.iter()
+                    .find(|(key, _)| key.as_ref() == name)
+                    .map(|(_, v)| v)
+                    .ok_or_else(missing)?
+            } else {
+                projected = table.cell(i, slot).ok_or_else(missing)?;
+                &projected
+            };
+            let fault = |detail: &str| CsvFailure::Cell {
+                row: i + 2,
+                column: name.clone(),
+                raw: match cell {
+                    V::Optional(Some(v)) => repr(v),
+                    v => repr(v),
+                },
+                detail: detail.to_owned(),
+            };
+            if !size.staging() {
+                check_write_cell(cell).map_err(fault)?;
+                continue;
+            }
+            let rendered = write_cell(cell).map_err(fault)?;
+            size.field(&rendered, i + 1, slot)?;
+            if size.staging() {
+                cells_in_row.push(rendered.into_owned());
+            } else {
+                cells_in_row.clear();
+                cells.clear();
+            }
+        }
+        if size.staging() {
+            cells.push(cells_in_row);
+        }
     }
-    csv::write041(path, &cells).map_err(CsvFailure::Io)?;
+    size.finish()?;
+    csv::write041(path, &cells)?;
     Ok(V::Unit)
 }
 
@@ -437,6 +473,115 @@ pub(super) fn apply_action(action: &Action, eval: &mut Eval<'_>, span: Span) -> 
     execute(action, eval.p, eval.input, eval.output, span)
 }
 
+fn print_value(program: &HirProgram, output: &mut dyn Write, value: &V, span: Span) -> R<V> {
+    use crate::hir_eval::{
+        io_budget::{self, IoStop, MeteredWrite},
+        value::display::script_line,
+    };
+
+    let size = |stop: IoStop| error(span, stop.message());
+    let maximum = io_budget::remaining_output()
+        .unwrap_or(u64::MAX)
+        .checked_sub(1)
+        .ok_or_else(|| size(IoStop::OutputLimit))?;
+    let maximum = usize::try_from(maximum).unwrap_or(usize::MAX);
+    let line = script_line(value, maximum, span)?;
+    let total = line
+        .as_bytes()
+        .len()
+        .checked_add(1)
+        .ok_or_else(|| size(IoStop::OutputLimit))?;
+    // No host publication before the whole line (including LF) is admitted.
+    io_budget::check_output(total).map_err(size)?;
+    let mut output = MeteredWrite::new(output);
+    let result = output
+        .write_all(line.as_bytes())
+        .and_then(|()| output.write_all(b"\n"))
+        .and_then(|()| output.flush());
+    // A recoverable writer error no longer needs this staging allocation.
+    drop(line);
+    match result {
+        Ok(()) => on_io(program, Ok(V::Unit), span),
+        Err(fault) => {
+            if let Some(stop) = IoStop::from_error(&fault) {
+                return Err(size(stop));
+            }
+            on_io(
+                program,
+                Err(IoFault::details(
+                    IoKind::Write,
+                    "stdout",
+                    format!("stdout: {fault}"),
+                )),
+                span,
+            )
+        }
+    }
+}
+
+#[cfg(test)]
+mod print_tests {
+    use crate::{
+        parser,
+        semantic::{prepare, Mode, Policy},
+    };
+    use std::io::{self, Write};
+
+    struct PartlyClosed {
+        calls: Vec<Vec<u8>>,
+        written: Vec<u8>,
+        flushes: usize,
+    }
+
+    impl Write for PartlyClosed {
+        fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+            self.calls.push(bytes.to_vec());
+            let n = match self.calls.len() {
+                1 | 2 => bytes.len(),
+                3 => 2,
+                _ => return Err(io::Error::new(io::ErrorKind::BrokenPipe, "partly closed")),
+            };
+            self.written.extend_from_slice(&bytes[..n]);
+            Ok(n)
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            self.flushes += 1;
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn print_writer_sees_complete_line_then_newline_and_typed_partial_error() {
+        let source = r#"
+<< "io"
+err :: { | sink s; };
+!^ =>
+    ^= ! io.print "before" =>
+        writeerr path : ^: sink path
+        e : ^: sink "unexpected"
+    ^= ! io.print "abcdef" =>
+        writeerr path : ^: sink path
+        e : ^: sink "unexpected"
+"#;
+        let program = parser::parse(source).unwrap();
+        let prepared = prepare(&program, Mode::Script, Policy::TypedOnly).unwrap();
+        let mut output = PartlyClosed {
+            calls: Vec::new(),
+            written: Vec::new(),
+            flushes: 0,
+        };
+        let error = prepared.run_with_output(&mut output).unwrap_err();
+        assert!(error.message.contains("sink stdout"), "{error:?}");
+        assert_eq!(output.written, b"before\nab");
+        assert_eq!(
+            output.calls,
+            [b"before".as_slice(), b"\n", b"abcdef", b"cdef"]
+        );
+        assert_eq!(output.flushes, 1);
+    }
+}
+
 fn execute(
     action: &Action,
     program: &HirProgram,
@@ -451,14 +596,17 @@ fn execute(
                     .map(V::String)
                     .map(succeeded)
                     .map_err(|why| error(span, why)),
-                Err(fault) => on_io(program, Err(fault), span),
+                Err(FileFault::Io(fault)) => on_io(program, Err(fault), span),
+                Err(FileFault::Stop(stop)) => Err(error(span, stop.message())),
             }
         }
-        Action::IoWrite(path, content) => on_io(
-            program,
-            csv::write_text(path, content, "text", csv::TEXT_MAX_BYTES).map(|()| V::Unit),
-            span,
-        ),
+        Action::IoWrite(path, content) => {
+            match csv::write_text(path, content, "text", csv::TEXT_MAX_BYTES) {
+                Ok(()) => Ok(succeeded(V::Unit)),
+                Err(FileFault::Io(fault)) => on_io(program, Err(fault), span),
+                Err(FileFault::Stop(stop)) => Err(error(span, stop.message())),
+            }
+        }
         Action::IoExists(path) => on_io(
             program,
             match std::fs::metadata(&**path) {
@@ -468,16 +616,7 @@ fn execute(
             },
             span,
         ),
-        Action::IoPrint(value) => {
-            let line = repr(value);
-            let result = output
-                .write_all(line.as_bytes())
-                .and_then(|()| output.write_all(b"\n"))
-                .and_then(|()| output.flush())
-                .map(|()| V::Unit)
-                .map_err(|e| IoFault::details(IoKind::Write, "stdout", format!("stdout: {e}")));
-            on_io(program, result, span)
-        }
+        Action::IoPrint(value) => print_value(program, output, value, span),
         Action::CsvRead(path, schema) => {
             on_csv(program, csv_read(input, path, schema.as_ref()), span)
         }
@@ -685,5 +824,52 @@ mod tests {
         ));
         assert_eq!(valid.1, 1);
         assert_eq!(resources::available_memory(), 80);
+    }
+    #[test]
+    fn csv_wire_preflight_does_not_hide_a_later_invalid_cell() {
+        use crate::hir_eval::io_budget::{IoLimits, Scope};
+        let schema = schema(&[("value", Type::Optional(Box::new(Type::Prim(Prim::S))))]);
+        let make = |text: &str| {
+            V::Record(
+                [(
+                    "value".into(),
+                    V::Optional(Some(Rc::new(V::String(Text::copy(text).unwrap())))),
+                )]
+                .into(),
+            )
+        };
+        let invalid = Table::from_rows(
+            [make("long text that does not fit the limit"), make("")].into(),
+            schema.clone(),
+        );
+        let valid = Table::from_rows(
+            [make("long text that does not fit the limit"), make("ok")].into(),
+            schema,
+        );
+        let nonce = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let path = std::env::temp_dir().join(format!(
+            "flux-csv-wire-cell-order-{}-{nonce}.csv",
+            std::process::id()
+        ));
+        let name = path.to_str().unwrap();
+        IoLimits {
+            max_input_bytes: None,
+            max_output_bytes: Some(12),
+        }
+        .during(|| {
+            let _wire = Scope::enter();
+            assert!(matches!(
+                csv_write(name, &invalid), Err(CsvFailure::Cell { row: 3, column, .. })
+                    if column == "value"
+            ));
+            assert!(matches!(
+                csv_write(name, &valid),
+                Err(CsvFailure::Resource("runtime output byte limit exceeded"))
+            ));
+            assert!(!path.exists());
+        });
     }
 }

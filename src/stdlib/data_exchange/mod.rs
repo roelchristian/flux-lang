@@ -6,7 +6,11 @@ mod stream;
 pub(super) use stream::fold_stream;
 
 use super::{resources, Table, TableSchema, V};
-use crate::{csv::RuntimeInput, host_fault::IoFault};
+use crate::{
+    csv::RuntimeInput,
+    hir_eval::io_budget::{IoStop, MeteredRead, MeteredWrite},
+    host_fault::{FileFault, IoFault},
+};
 use arrow_array::{builder::make_builder, RecordBatch};
 use arrow_ipc::{
     reader::{FileReader, StreamReader},
@@ -75,6 +79,15 @@ impl Fault {
             Self::Range(d) => Self::Range(context(d)),
             Self::Resource(d) => Self::Resource(context(d)),
             Self::Io(_) => self,
+        }
+    }
+}
+
+impl From<FileFault> for Fault {
+    fn from(fault: FileFault) -> Self {
+        match fault {
+            FileFault::Io(fault) => Self::Io(fault),
+            FileFault::Stop(stop) => Self::resource(stop.message()),
         }
     }
 }
@@ -180,14 +193,14 @@ impl Budget {
 fn load(input: &mut dyn RuntimeInput, path: &str) -> Result<(Vec<u8>, Memory)> {
     let opened = input
         .open(path)
-        .map_err(|e| Fault::Io(IoFault::system(path, e, false)))?;
+        .map_err(|e| FileFault::system(path, e, false))?;
     if opened
         .byte_len
         .is_some_and(|len| len > FILE_BYTES as u64 || len > resources::available_memory() as u64)
     {
         return Err(Fault::resource("columnar input byte limit exceeded"));
     }
-    let mut input = opened.reader;
+    let mut input = MeteredRead::new(opened.reader);
     let mut bytes = Vec::new();
     let mut capacity = 0;
     let mut buffer = [0; 16384];
@@ -197,7 +210,7 @@ fn load(input: &mut dyn RuntimeInput, path: &str) -> Result<(Vec<u8>, Memory)> {
             Ok(0) => break,
             Ok(n) => n,
             Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
-            Err(e) => return Err(Fault::Io(IoFault::system(path, e, false))),
+            Err(e) => return Err(FileFault::system(path, e, false).into()),
         };
         let target = bytes.len() + n;
         if target > FILE_BYTES {
@@ -454,6 +467,10 @@ impl<W> BoundedOutput<'_, W> {
     }
 
     fn io_error(&mut self, error: io::Error) -> io::Error {
+        if let Some(stop) = IoStop::from_error(&error) {
+            self.failure = Some(Fault::resource(stop.message()));
+            return error;
+        }
         let saved = error.raw_os_error().map_or_else(
             || io::Error::new(error.kind(), error.to_string()),
             io::Error::from_raw_os_error,
@@ -485,7 +502,7 @@ pub(super) fn write(
     ));
     let mut output = BoundedOutput {
         path,
-        sink,
+        sink: MeteredWrite::new(sink),
         length: 0,
         trailer: [0; 10],
         failure: None,

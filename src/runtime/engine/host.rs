@@ -55,6 +55,36 @@ pub struct NumericalMetrics {
     pub fused_output_cells: usize,
 }
 
+/// Resource measurements from one successful execution. The byte counters
+/// describe instrumented reservations and admitted I/O, not process RSS.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+#[non_exhaustive]
+pub struct ResourceMetrics {
+    pub work_units: usize,
+    /// Live tracked bytes at completion, before the evaluator drops its state.
+    pub tracked_live_bytes: usize,
+    pub tracked_peak_bytes: usize,
+    /// Cumulative admitted reservation bytes, not the number of allocations.
+    pub tracked_cumulative_bytes: usize,
+    pub retained_frames: usize,
+    /// High-water count of live lexical frames, including root.
+    pub peak_frames: usize,
+    /// High-water evaluator expression depth, not native stack or action depth.
+    pub peak_expression_depth: u16,
+    pub input_bytes: u64,
+    pub output_bytes: u64,
+    pub memory_breakdown: resources::ResourceMemoryBreakdown,
+}
+
+#[derive(Default)]
+struct RunObservation<'a> {
+    options: RuntimeOptions,
+    track_peak: bool,
+    numerical: Option<&'a mut NumericalMetrics>,
+    resource: Option<&'a mut ResourceMetrics>,
+    cancellation: Option<&'a CancellationToken>,
+}
+
 fn evaluate(
     program: &HirProgram,
     input: &mut dyn RuntimeInput,
@@ -69,7 +99,10 @@ fn evaluate(
         stdin,
         args,
         output,
-        (options, false, None, None),
+        RunObservation {
+            options,
+            ..Default::default()
+        },
         |_| {},
     )
 }
@@ -80,24 +113,28 @@ fn evaluate_observed(
     stdin: &mut dyn BufRead,
     args: &[String],
     output: &mut dyn Write,
-    (options, profile, measured, token): (
-        RuntimeOptions,
-        bool,
-        Option<&mut NumericalMetrics>,
-        Option<&CancellationToken>,
-    ),
+    observed: RunObservation<'_>,
     complete: impl FnOnce(&Eval<'_>),
 ) -> R<V> {
+    let RunObservation {
+        mut options,
+        track_peak,
+        numerical,
+        resource,
+        cancellation: token,
+    } = observed;
     // Install even for ordinary nested runs, so their execution is isolated
     // from a calling host's unrelated token.
+    let _io = crate::hir_eval::io_budget::Scope::enter();
     let _cancellation = cancellation::Scope::enter(token);
-    let mut options = options;
     if token.is_some() {
         // Until the speculative kernels support in-flight checkpoints and a
         // distinct non-replay cancellation path, controlled runs stay generic.
         options.optimize = false;
     }
-    let scope = if profile || measured.is_some() {
+    let scope = if resource.is_some() {
+        resources::enter_profiled(options)
+    } else if track_peak || numerical.is_some() {
         resources::enter_measured(options, true)
     } else {
         resources::enter(options)
@@ -122,7 +159,11 @@ fn evaluate_observed(
         effects: 0,
         suppress_dag: false,
         controlled: token.is_some(),
-        numerical_metrics: measured.is_some().then(NumericalMetrics::default),
+        numerical_metrics: numerical.is_some().then(NumericalMetrics::default),
+        resource_watermarks: resource.is_some().then_some(super::ResourceWatermarks {
+            peak_frames: 1,
+            peak_expression_depth: 0,
+        }),
     };
     for group in &program.groups {
         for d in group {
@@ -145,10 +186,26 @@ fn evaluate_observed(
         V::Unit
     };
     cancellation::checkpoint(entry_span)?;
-    if let (Some(report), Some(mut counters)) = (measured, eval.numerical_metrics) {
+    if let (Some(report), Some(mut counters)) = (numerical, eval.numerical_metrics) {
         counters.work_units = options.resources.max_work - eval.fuel.remaining();
         (counters.tracked_peak_bytes, counters.tracked_alloc_bytes) = scope.tracked_memory();
         *report = counters;
+    }
+    if let (Some(report), Some(watermarks)) = (resource, &eval.resource_watermarks) {
+        let io = crate::hir_eval::io_budget::metrics();
+        let (tracked_peak_bytes, tracked_cumulative_bytes) = scope.tracked_memory();
+        *report = ResourceMetrics {
+            work_units: options.resources.max_work - eval.fuel.remaining(),
+            tracked_live_bytes: scope.tracked_live_bytes(),
+            tracked_peak_bytes,
+            tracked_cumulative_bytes,
+            retained_frames: eval.frames.len(),
+            peak_frames: watermarks.peak_frames,
+            peak_expression_depth: watermarks.peak_expression_depth,
+            memory_breakdown: scope.reservation_breakdown(),
+            input_bytes: io.input_bytes,
+            output_bytes: io.output_bytes,
+        };
     }
     complete(&eval);
     Ok(value)
@@ -220,7 +277,11 @@ pub(crate) fn run_with_host_cancellation_prevalidated(
         stdin,
         args,
         sink,
-        (options, false, None, Some(token)),
+        RunObservation {
+            options,
+            cancellation: Some(token),
+            ..Default::default()
+        },
         |_| {},
     )
     .map_err(Control::into_error)?;
@@ -255,7 +316,51 @@ pub(crate) fn run_measured_prevalidated(
         stdin,
         args,
         sink,
-        (options, false, Some(&mut report), None),
+        RunObservation {
+            options,
+            numerical: Some(&mut report),
+            ..Default::default()
+        },
+        |_| {},
+    )
+    .map_err(Control::into_error)?;
+    Ok((finish(program, value)?, report))
+}
+
+/// Execute checked HIR exactly once; emit effects through the supplied host
+/// and return the same status or authored error as ordinary execution.
+pub fn run_with_host_resource_metrics(
+    program: &HirProgram,
+    input: &mut dyn RuntimeInput,
+    stdin: &mut dyn BufRead,
+    args: &[String],
+    sink: &mut dyn Write,
+    options: RuntimeOptions,
+) -> Result<(Output, ResourceMetrics), Error> {
+    crate::hir::validate(program)?;
+    run_profiled_prevalidated(program, input, stdin, args, sink, options)
+}
+
+pub(crate) fn run_profiled_prevalidated(
+    program: &HirProgram,
+    input: &mut dyn RuntimeInput,
+    stdin: &mut dyn BufRead,
+    args: &[String],
+    sink: &mut dyn Write,
+    options: RuntimeOptions,
+) -> Result<(Output, ResourceMetrics), Error> {
+    let mut report = ResourceMetrics::default();
+    let value = evaluate_observed(
+        program,
+        input,
+        stdin,
+        args,
+        sink,
+        RunObservation {
+            options,
+            resource: Some(&mut report),
+            ..Default::default()
+        },
         |_| {},
     )
     .map_err(Control::into_error)?;
@@ -396,7 +501,11 @@ fn view_rendered_with_host_options_prevalidated(
         stdin,
         args,
         sink,
-        (options.0, options.1, None, None),
+        RunObservation {
+            options: options.0,
+            track_peak: options.1,
+            ..Default::default()
+        },
         |eval| {
             stats.work_used = stats.work_limit - eval.fuel.remaining();
             stats.frames = eval.frames.len();
@@ -500,6 +609,81 @@ mod tests {
         parser::parse,
         semantic::{prepare, Mode, Policy},
     };
+
+    #[test]
+    fn profiled_host_counts_each_execution_and_reports_whole_run_high_waters() {
+        struct CountedInput(usize);
+        impl RuntimeInput for CountedInput {
+            fn open(&mut self, path: &str) -> std::io::Result<crate::OpenedInput> {
+                assert_eq!(path, "fixture");
+                self.0 += 1;
+                Ok(crate::OpenedInput {
+                    reader: Box::new(&b"sample"[..]),
+                    byte_len: Some(6),
+                })
+            }
+        }
+        let program = parse(
+            r#"<<"io"
+huge := 1361129467683753853853498429727072845824z
+grow(x:z):z := + x huge
+!^ =>
+    text := ^? ! io.read "fixture"
+    ! print (text, grow 1z)
+    23n
+"#,
+        )
+        .unwrap();
+        let prepared = prepare(&program, Mode::Script, Policy::TypedOnly).unwrap();
+        let options = RuntimeOptions::default();
+        let mut input = CountedInput(0);
+        let mut sink = Vec::new();
+        // Exercise the public raw-HIR path as well as the prepared CLI path.
+        let (output, metrics) = run_with_host_resource_metrics(
+            prepared.hir().unwrap(),
+            &mut input,
+            &mut std::io::empty(),
+            &[],
+            &mut sink,
+            options,
+        )
+        .unwrap();
+        assert_eq!(input.0, 1);
+        assert_eq!(metrics.input_bytes, 6);
+        assert_eq!(metrics.output_bytes, sink.len() as u64);
+        assert_eq!(output.status, 23);
+        assert_eq!(
+            sink,
+            b"(sample, 1361129467683753853853498429727072845825)\n"
+        );
+        let bytes = metrics.memory_breakdown;
+        assert!(bytes.wide_exact_bytes > 0);
+        assert!(bytes.text_bytes > 0);
+        assert!(bytes.frame_arena_bytes > 0);
+        assert!(metrics.tracked_live_bytes <= metrics.tracked_peak_bytes);
+        assert!(metrics.tracked_peak_bytes <= metrics.tracked_cumulative_bytes);
+        assert_eq!(
+            metrics.tracked_cumulative_bytes,
+            bytes.frame_arena_bytes + bytes.text_bytes + bytes.wide_exact_bytes + bytes.other_bytes
+        );
+        assert!(metrics.peak_frames > metrics.retained_frames);
+        assert!(metrics.peak_expression_depth > 0);
+        let (_, numerical) = prepared
+            .run_with_host_numerical_metrics(
+                &mut CountedInput(0),
+                &mut std::io::empty(),
+                &[],
+                &mut Vec::new(),
+                options,
+            )
+            .unwrap();
+        assert_eq!(metrics.work_units, numerical.work_units);
+        assert_eq!(metrics.tracked_peak_bytes, numerical.tracked_peak_bytes);
+        assert_eq!(
+            metrics.tracked_cumulative_bytes,
+            numerical.tracked_alloc_bytes
+        );
+    }
 
     #[test]
     fn root_capture_checks_nested_uses_and_preserves_applied_evidence() {

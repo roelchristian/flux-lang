@@ -1,5 +1,5 @@
 use super::{
-    config::{frame_limit, runtime_options},
+    config::{execution_scope, runtime_options},
     repl::repl,
 };
 use flux_lang::{
@@ -7,7 +7,7 @@ use flux_lang::{
     parser::MemberKind,
     semantic::{prepare_modules, prepare_modules_timed, Mode as SemanticMode, Policy, Timings},
     types::Type,
-    LANGUAGE_DRAFT, LANGUAGE_RELEASE,
+    ResourceMetrics, LANGUAGE_DRAFT, LANGUAGE_RELEASE,
 };
 use std::{io, path::Path, time::Instant};
 
@@ -18,12 +18,13 @@ pub(super) fn cli() -> Result<u8, String> {
         "hir",
         "interface",
         "phases",
+        "profile",
         "plan",
         "run-hir",
         "doc",
     ];
     const USAGE: &str =
-        "flux [FILE [-- ARGS...] | check FILE | hir FILE | interface FILE | run-hir FILE [-- ARGS...] | phases FILE | plan FILE | fmt [--check] FILE | doc [NAME] | --help | --version]";
+        "flux [FILE [-- ARGS...] | check FILE | hir FILE | interface FILE | run-hir FILE [-- ARGS...] | phases FILE | profile FILE [-- ARGS...] | plan FILE | fmt [--check] FILE | doc [NAME] | --help | --version]";
     let args: Vec<_> = std::env::args_os().skip(1).collect();
     let separator = args.iter().position(|arg| arg == "--");
     let arguments = match separator {
@@ -40,14 +41,14 @@ pub(super) fn cli() -> Result<u8, String> {
     let cli_args = &args[..separator.unwrap_or(args.len())];
     if separator.is_some()
         && !matches!(cli_args, [file] if file.to_str().is_none_or(|text| !text.starts_with('-') && !COMMANDS.contains(&text)))
-        && !matches!(cli_args, [cmd, _] if cmd == "run-hir")
+        && !matches!(cli_args, [cmd, _] if cmd == "run-hir" || cmd == "profile")
     {
         return Err(format!("usage: {USAGE}"));
     }
     let (mode, path) = match cli_args {
-        [] => return frame_limit()?.during(repl),
+        [] => return execution_scope(repl)?,
         [flag] if flag == "--help" || flag == "-h" => {
-            println!("Flux Draft {LANGUAGE_DRAFT} {LANGUAGE_RELEASE}\n\nUsage: {USAGE}\n\nRun without arguments for the REPL.\ncheck FILE validates without evaluation.\nfmt FILE writes formatted source to stdout; --check verifies it.\ndoc [NAME] lists native documentation or explains a name (quote symbols).\ninterface FILE lists exports; hir FILE displays checked HIR.\nphases FILE reports compiler and evaluation timings on stderr.\nrun-hir FILE explicitly requests checked HIR execution.");
+            println!("Flux Draft {LANGUAGE_DRAFT} {LANGUAGE_RELEASE}\n\nUsage: {USAGE}\n\nRun without arguments for the REPL.\ncheck FILE validates without evaluation.\nfmt FILE writes formatted source to stdout; --check verifies it.\ndoc [NAME] lists native documentation or explains a name (quote symbols).\ninterface FILE lists exports; hir FILE displays checked HIR.\nphases FILE reports compiler and evaluation timings on stderr.\nprofile FILE reports execution resource use on stderr.\nrun-hir FILE explicitly requests checked HIR execution.");
             return Ok(0);
         }
         [flag] if flag == "--version" || flag == "-V" => {
@@ -175,7 +176,7 @@ pub(super) fn cli() -> Result<u8, String> {
                 measured.then(flux_lang::NumericalMetrics::default)
             } else {
                 let options = runtime_options()?;
-                frame_limit()?.during(|| {
+                execution_scope(|| {
                     if measured {
                         let (_, counters) = plan
                             .run_with_host_numerical_metrics(
@@ -198,7 +199,7 @@ pub(super) fn cli() -> Result<u8, String> {
                         .map_err(diagnostic)?;
                         Ok::<_, String>(None)
                     }
-                })?
+                })??
             };
             let run = start.elapsed();
             eprintln!(
@@ -236,19 +237,64 @@ eval_ns\t{}",
             let plan = prepare_modules(program, SemanticMode::Script, Policy::TypedOnly, inputs)
                 .map_err(diagnostic)?;
             let options = runtime_options()?;
-            let output = frame_limit()?
-                .during(|| {
-                    plan.run_with_host_options(
+            if mode == "profile" {
+                let (output, metrics) = execution_scope(|| {
+                    plan.run_with_host_resource_metrics(
                         &mut flux_lang::FsInput,
                         &mut io::stdin().lock(),
                         &arguments,
                         &mut io::stdout(),
                         options,
                     )
-                })
+                })?
                 .map_err(diagnostic)?;
+                show_profile(&metrics);
+                return Ok(output.status);
+            }
+            let output = execution_scope(|| {
+                plan.run_with_host_options(
+                    &mut flux_lang::FsInput,
+                    &mut io::stdin().lock(),
+                    &arguments,
+                    &mut io::stdout(),
+                    options,
+                )
+            })?
+            .map_err(diagnostic)?;
             return Ok(output.status);
         }
     }
     Ok(0)
+}
+
+fn show_profile(metrics: &ResourceMetrics) {
+    eprintln!(
+        "Resource profile
+work_units\t{}
+tracked_live_bytes\t{}
+tracked_peak_bytes\t{}
+tracked_cumulative_bytes\t{}
+retained_frames\t{}
+peak_frames\t{}
+peak_expression_depth\t{}
+input_bytes\t{}
+output_bytes\t{}
+frame_arena_cumulative_bytes\t{}
+text_cumulative_bytes\t{}
+wide_exact_cumulative_bytes\t{}
+other_cumulative_bytes\t{}",
+        metrics.work_units,
+        metrics.tracked_live_bytes,
+        metrics.tracked_peak_bytes,
+        metrics.tracked_cumulative_bytes,
+        metrics.retained_frames,
+        metrics.peak_frames,
+        metrics.peak_expression_depth,
+        metrics.input_bytes,
+        metrics.output_bytes,
+        metrics.memory_breakdown.frame_arena_bytes,
+        metrics.memory_breakdown.text_bytes,
+        metrics.memory_breakdown.wide_exact_bytes,
+        metrics.memory_breakdown.other_bytes,
+    );
 }

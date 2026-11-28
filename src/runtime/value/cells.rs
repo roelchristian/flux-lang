@@ -6,7 +6,7 @@ use crate::hir_eval::{
 };
 use crate::types::{Prim, Type};
 use num_bigint::BigInt;
-use std::rc::Rc;
+use std::{borrow::Cow, rc::Rc};
 
 pub(in crate::hir_eval) fn read_cell(s: &str, ty: &Type) -> NumericResult<V> {
     if let Type::Optional(inner) = ty {
@@ -57,20 +57,34 @@ pub(in crate::hir_eval) fn read_cell(s: &str, ty: &Type) -> NumericResult<V> {
         _ => return Err("CSV schema contains an unsupported column type"),
     })
 }
-pub(in crate::hir_eval) fn write_cell(v: &V) -> NumericResult<String> {
-    Ok(match v {
-        V::String(s) => s.to_string(),
-        V::Char(c) => c.to_string(),
-        V::Bool(b) => b.to_string(),
-        V::Exact(_) | V::Wide(_) | V::Real(_) => repr(v),
-        V::Optional(None) => String::new(),
-        V::Optional(Some(v)) => {
-            let s = write_cell(v)?;
-            if s.is_empty() {
-                return Err("present optional cell encodes as blank and would be read as ?0");
+fn writable_scalar(v: &V) -> NumericResult<Option<&V>> {
+    match v {
+        V::Optional(None) => Ok(None),
+        V::Optional(Some(value)) => match writable_scalar(value)? {
+            None => Err("present optional cell encodes as blank and would be read as ?0"),
+            Some(V::String(s)) if s.is_empty() => {
+                Err("present optional cell encodes as blank and would be read as ?0")
             }
-            s
+            scalar => Ok(scalar),
+        },
+        V::String(_) | V::Char(_) | V::Bool(_) | V::Exact(_) | V::Wide(_) | V::Real(_) => {
+            Ok(Some(v))
         }
-        _ => return Err("unsupported CSV output cell type"),
+        _ => Err("unsupported CSV output cell type"),
+    }
+}
+
+pub(in crate::hir_eval) fn check_write_cell(v: &V) -> NumericResult<()> {
+    writable_scalar(v).map(|_| ())
+}
+
+pub(in crate::hir_eval) fn write_cell(v: &V) -> NumericResult<Cow<'_, str>> {
+    Ok(match writable_scalar(v)? {
+        Some(V::String(s)) => Cow::Borrowed(s),
+        Some(V::Char(c)) => Cow::Owned(c.to_string()),
+        Some(V::Bool(b)) => Cow::Borrowed(if *b { "true" } else { "false" }),
+        Some(v @ (V::Exact(_) | V::Wide(_) | V::Real(_))) => Cow::Owned(repr(v)),
+        None => Cow::Borrowed(""),
+        _ => unreachable!("validated CSV scalar"),
     })
 }

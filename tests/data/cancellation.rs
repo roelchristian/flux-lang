@@ -166,3 +166,44 @@ fn controlled_raw_hir_validates_before_evaluation_even_when_cancelled() {
         assert!(out.is_empty());
     }
 }
+
+#[test]
+fn expired_host_deadline_admits_no_effect_in_prepared_or_strict_hir_runs() {
+    let program = parser::parse(RECOVERING).unwrap();
+    let prepared = prepare(&program, Mode::Script, Policy::TypedOnly).unwrap();
+    let hir = prepared.hir().unwrap();
+    let token = CancellationToken::with_deadline(std::time::Instant::now());
+    for strict in [false, true] {
+        let mut input = Input {
+            signal: None,
+            calls: 0,
+            result: Ok(b"ordinary"),
+        };
+        let mut output = Vec::new();
+        let mut stdin = io::empty();
+        let options = RuntimeOptions::default();
+        let result = if strict {
+            hir_eval::run_with_host_cancellation(
+                hir,
+                &mut input,
+                &mut stdin,
+                &[],
+                &mut output,
+                options,
+                &token,
+            )
+        } else {
+            prepared.run_with_host_cancellation(
+                &mut input,
+                &mut stdin,
+                &[],
+                &mut output,
+                options,
+                &token,
+            )
+        };
+        assert_eq!(result.unwrap_err().message, "R0001: execution cancelled");
+        assert_eq!(input.calls, 0);
+        assert!(output.is_empty());
+    }
+}

@@ -5,6 +5,8 @@ notes and superseded specifications are in [Git history](https://github.com/roel
 
 ## Unreleased
 
+- Custodia IV: cumulative script I/O caps, bounded printing, host deadlines
+  and one-run resource profiles without changing the phase timing protocol.
 - Custodia III: share logical work across execution paths, with weighted wide
   arithmetic and scratch admission, structural comparison, text and sorting.
 - Custodia II: reclaim proven non-escaping activation frames, detach admitted
