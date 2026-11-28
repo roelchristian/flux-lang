@@ -588,9 +588,11 @@ impl Eval<'_> {
                 return Ok(V::Sequence(view));
             }
         }
-        let controlled = self.controlled;
+        if !self.controlled {
+            return resources::SharedValues::try_clone_slice(tail, span).map(V::Sequence);
+        }
         let inputs = tail.iter().enumerate().map(|(i, item)| {
-            if controlled && i != 0 && i % 1_024 == 0 {
+            if i != 0 && i % 1_024 == 0 {
                 crate::hir_eval::cancellation::checkpoint(span)?;
             }
             Ok(item.clone())

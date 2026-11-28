@@ -83,6 +83,20 @@ impl<T> SharedValues<T> {
     ) -> R<Self> {
         Self::try_build(n, inputs, |why| error(span, why))
     }
+    /// Copy an existing slice with the same preflight as a checked build,
+    /// without adapting already available values into a fallible iterator.
+    pub(in crate::hir_eval) fn try_clone_slice(cells: &[T], span: Span) -> R<Self>
+    where
+        T: Clone,
+    {
+        let lease = reserve_for::<T>(cells.len()).map_err(|why| error(span, why))?;
+        let mut copy = Vec::new();
+        copy.try_reserve_exact(cells.len())
+            .map_err(|_| error(span, "runtime value allocation failed"))?;
+        copy.extend_from_slice(cells);
+        Ok(Self::owned(copy, Leases::Slots { _lease: lease }.into()))
+    }
+
     /// Record extraction copies names as well as slots: reserve their known
     /// UTF-8 payload before constructing the row, for the same lifetime.
     pub(in crate::hir_eval) fn try_named(
