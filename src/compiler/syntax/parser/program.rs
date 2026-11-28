@@ -48,16 +48,35 @@ impl ModuleSyntax {
         Ok(syntax)
     }
 
+    /// Private migration reader: Ordo's compounds, with the canonical
+    /// parser, rather than a version guess from a type-checking outcome.
+    pub(crate) fn new_ordo(source: &str, base: usize) -> PResult<Self> {
+        let mut syntax = Self::empty(SyntaxPolicy::Canonical);
+        syntax.append_with(source, base, |source| {
+            super::canonical_tokens(crate::lexer::lex_ordo(source)?, false)
+        })?;
+        Ok(syntax)
+    }
+
     /// Each submitted source part closes its layout at its own EOF. A later
     /// REPL fragment cannot accidentally extend an earlier offside region.
     pub(crate) fn append(&mut self, source: &str, base: usize) -> PResult<()> {
+        let syntax = self.0.syntax;
+        self.append_with(source, base, |source| syntax.lex(source))
+    }
+
+    fn append_with(
+        &mut self,
+        source: &str,
+        base: usize,
+        lex: impl FnOnce(&str) -> PResult<Vec<crate::lexer::Token>>,
+    ) -> PResult<()> {
         let eof = source
             .len()
             .checked_add(base)
             .ok_or_else(|| Error::new(base, "source location exceeds addressable size"))?;
         let syntax = self.0.syntax;
-        let mut tokens = syntax
-            .lex(source)
+        let mut tokens = lex(source)
             .and_then(|tokens| layout::translate_with_syntax(source, tokens, syntax))
             .map_err(|error| error.offset_by(base))?;
         for token in &mut tokens {

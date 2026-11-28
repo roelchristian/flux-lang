@@ -128,6 +128,11 @@ fn boundary(token: &str) -> bool {
     )
 }
 
+fn modifier(spelling: &str) -> Option<(combinators::Combinator, usize)> {
+    let (op, _) = crate::builtins::combinator(spelling)?;
+    Some((op, op.modifier_callback_arity()?))
+}
+
 impl Parser {
     /// The declaration parser already consumed a virtual opening delimiter.
     pub(in super::super) fn modern_tacit_body(
@@ -355,13 +360,9 @@ impl Parser {
                     self.computational_scope(start, brace.start..brace.end, "=>")?;
                     Kind::Chain(self.tacit_many(level, cx, 2, true, captures)?)
                 }
-                "@>~" | "@>^" | "@>#" | "@>*" => {
-                    let op =
-                        combinators::Combinator::spelling(&token.text).expect("known modifier");
-                    let has_count = matches!(
-                        op,
-                        combinators::Combinator::Iterate | combinators::Combinator::Rank
-                    );
+                op if op.starts_with('@') && modifier(op).is_some() => {
+                    let (op, callback_arity) = modifier(op).expect("known modifier");
+                    let has_count = callback_arity == 1;
                     let count = if has_count {
                         let count = self.modern_term(level, cx, Position::Branch, captures)?;
                         if !matches!(count.kind, Kind::Constant(_) | Kind::Capture(_)) {
@@ -375,7 +376,6 @@ impl Parser {
                     } else {
                         None
                     };
-                    let callback_arity = if has_count { 1 } else { 2 };
                     let callback = self.modern_term(
                         level,
                         cx.arity(callback_arity),

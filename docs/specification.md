@@ -384,20 +384,20 @@ Modifiers are ordinary first-class, curried functions. Constructing a
 modifier's result evaluates its written operands left to right, once.
 It does not invoke the supplied callback. Apply or compose the modified
 function using the usual `@`, `@@` and `@.` operators, or pass it as a
-callback. The corresponding references (for example, `&@>~`) allow the
+callback. The corresponding references (for example, `&@~`) allow the
 modifiers themselves to be passed around and partially applied.
 
 | Construction | Invocation |
 | --- | --- |
-| `@>~ F` | Swap two curried arguments: supplying X then Y calls F on Y then X. |
-| `@>^ N F` | Apply F successively N times to one input. F preserves the input type; N is a natural. Zero steps return the original input. Iterations and callback work are metered. |
-| `@># K F` | Apply F to rank-K cells of an array, as in `arr.rank K F ARRAY`. |
-| `@>* F` | Apply the binary F to the Cartesian pairs of two dense arrays, as in `arr.outer F A B`. |
+| `@~ F` | Swap two curried arguments: supplying X then Y calls F on Y then X. |
+| `@** N F` | Apply F successively N times to one input. F preserves the input type; N is a natural. Zero steps return the original input. Iterations and callback work are metered. |
+| `@# K F` | Apply F to rank-K cells of an array, as in `arr.rank K F ARRAY`. |
+| `@*: F` | Apply the binary F to the Cartesian pairs of two dense arrays, as in `arr.outer F A B`. |
 
 In a modern tacit body these forms designate the same modifiers, using
 the enclosing input(s) when a modified function is the body or a branch.
-Write `back/2 => @>~ -`, `offset/1 => @>^ 3n inc` or
-`row_totals/1 => @># 1n row_total`. Callback operands denote functions,
+Write `back/2 => @~ -`, `offset/1 => @** 3n inc` or
+`row_totals/1 => @# 1n row_total`. Callback operands denote functions,
 not all-input tacit branches. A tacit count or rank is a literal or an
 explicit `@=` capture. A callback failure stops iteration at that
 step; actions returned as values remain suspended. Use the ordinary
@@ -615,9 +615,10 @@ This is a design charter, not a grammar for inventing operators. Use
 | Family | Governing idea | Examples |
 | --- | --- | --- |
 | `@` | Function application, transformation and contextual composition | `@`, `@@`, `@:`, `@.`, `@,`, `@&`, `@=` |
-| `&` | Callable reification or construction of a function value | `&f`, `&+`, `&.field`, `& =>`, `&N: =>` |
+| `&` | Callable reification or construction of a function value | `&f`, `&+`, `&.field`, `&(BODY)`, `& =>`, `&N: =>` |
 | `.` | Identity, projection and access | `.`, `.field`, `.1`, `.:` |
 | `+` | Addition and combination | `+`, `+/`, `+:` |
+| `-` | Subtraction and arithmetic negation | `-`, `-:` |
 | `*` | Multiplication and products | `*`, `**`, `*.`, `*:`, `*=` |
 | `/` | Division or collection contraction | `/`, `//`, `+/`, `@/`, `/:` |
 | `\` | Scan and explicit abstraction | `\:`, `\ x -> EXPR` |
@@ -625,16 +626,35 @@ This is a design charter, not a grammar for inventing operators. Use
 | `^` | Typed failure, results and recovery | `^0`, `^1`, `^?`, `^=`, `^:` |
 | `!` | Suspension and explicit execution of effects | `!`, `! =>`, `!^ =>` |
 | `#` | Cardinality and tables | `#`, `#:`, `:#`, `#[` |
-| `~` | Boolean negation, approximation or type variables | `~`, `~=` (recognized, not implemented), `~a` |
+| `~` | Boolean negation and attached type variables | `~`, `~a` |
 | `:` | Types, definition and conversion | `:`, `::`, `:=`, `:q` |
 | `=` | Equality and equivalence classes | `=`, `==`, `=.`, `=:` |
-| `;` | Reserved in Ordo; delimiter only in historical source | No callable meaning. |
+| `<`, `>` | Order, sorting and extremal reductions | `<`, `>=`, `<:`, `>:`, `</`, `>/` |
+| `\|` | Alternatives and delimiter-led transformations | `\| =>`, `\|:`, `\|\|`; standalone `\|` also denotes absolute value in expression position |
+| `$` | Pipeline or tacit positional input | `$`, `$1`, `$2` |
+| `;` | Reserved; delimiter only in historical source | No canonical callable meaning. |
+
+Derivative suffixes are design tendencies for registered operators,
+not a set of automatic rewrites or parsing rules:
+
+| Suffix | Governing idea | Examples |
+| --- | --- | --- |
+| `/` | Reduction or contraction | `+/`, `*/`, `>/`, `@/` |
+| `:` | Structural or contextual operation | `+:`, `*:`, `@:`, `?:` |
+| `.` | Correspondence, projection or canonicalization | `*.`, `@.`, `=.` |
+| `=` | Equality-based relation or matching | `*=`, `?=`, `^=` |
+| `?` | Conditionality, partiality or failure | `*?`, `^?` |
+| `!` | Explicit forcing | `?!` |
+| `0`, `1`, `+` | Negative alternative, positive alternative, and positive-alternative test | `?0`, `?1`, `?+`, `^0`, `^1`, `^+` |
+| Reduplication | Extended operation within the family | `**`, `@@`, `==` |
 
 [Operatoria](#operatoria-function-modifiers) belongs to the `@` family.
 `@::`, `@>>` and `@>/` are checked contextual application, bind and
-traverse. `@>~`, `@>^`, `@>#` and `@>*` construct function modifiers.
-The family does not give standalone `@>` a meaning; that spelling remains
-retired. [Fluxus](#lazy-sequences-and-bounded-batches-fluxus) provides
+traverse. `@~`, `@**`, `@#` and `@*:` construct function modifiers.
+Repeated composition `@**` derives from power, and outer application
+`@*:` from the Cartesian product. The explicit fork `@*` stays distinct.
+Standalone `@>` remains retired. `~=` is recognized for diagnostics but
+is not implemented and is not part of the canonical calculus. [Fluxus](#lazy-sequences-and-bounded-batches-fluxus) provides
 namespace-qualified `stream.*` operations. Do not spell a lazy pull or
 collector with an eager sequence symbol; the operations have different
 evaluation boundaries.
@@ -647,7 +667,10 @@ identity branch, `* *` for two multiplications, `@ &f X` for application
 to a reference and `@ &.field X` for application to a reified selector. Use `*.`,
 `**`, `@&` and `@.` when the compound operator is intended. Preserve
 the meaningful adjacency of `$1`, `.field`, `~a`, `:q`, `&f`,
-`f/2` and `-2z`. Accepted compatibility tokenizations such as
+`f/2` and `-2z`. These forms attach a position, label, type, reference,
+arity or sign; they do not invent a new standalone operator. Use `@ #`
+and `@ ~` where application to an independent operator is intended, and
+`@* *` when multiplying in an explicit fork. Accepted compatibility tokenizations such as
 `@.field` and `@&f` are not the preferred way to spell these calls.
 
 | Compatibility spelling | Prefer in new source |
@@ -655,6 +678,7 @@ the meaningful adjacency of `$1`, `.field`, `~a`, `:q`, `&f`,
 | `^ BASE N` | `** BASE N` (natural exponent); keep caret in result types and failure forms. |
 | `^/ X` | Import `math` and use `math.sqrt X`. |
 | `&: A B` | `*. A B` (pairwise product); `*: A B` is Cartesian product. |
+| `@>~ F`, `@>^ N F`, `@># K F`, `@>* F` | `@~ F`, `@** N F`, `@# K F`, `@*: F`, respectively. Arity and behavior do not change. |
 | `@? F G` in a unary tacit body | `F . G` for a known binary head; otherwise use an explicit fork with the identity branch. |
 | `@* F G H` in a tacit body | `F G H` when F is a known binary head and the branch grouping is preserved; otherwise use the general fork. |
 | `@. F G` inside a tacit body | `F G` when F is a known unary head and the branch grouping is preserved. Keep ordinary first-class `@.`. |
@@ -666,6 +690,14 @@ and lexical shadowing matter, and a capture, nested branch or function
 value is not necessarily a direct prefix head. Rewrite only when
 construction, invocation and operand evaluation order stay the same. Use the historical policy
 to read unmigrated programs. No new operator is assigned to `;`.
+
+Use `flux migrate --to 0.42 FILE` on canonical **0.41** source; convert
+earlier syntax to 0.41 first. Migrate local dependencies before their
+importers. The command prints a checked candidate without writing or
+running the program. It rewrites only authored modifier tokens, preserves
+comments and literals, and adds boundaries wherever a new compound would
+otherwise consume an independent older token. Already migrated source
+should be passed to `flux fmt` or `flux check`, not interpreted as 0.41 again.
 
 ## Exact and approximate numerics
 
@@ -2064,7 +2096,8 @@ in the shell.
 | `flux FILE [-- ARGS...]`, `flux run-hir FILE [-- ARGS...]` | Run a checked script; the latter explicitly requires checked HIR |
 | `flux check FILE`, `flux hir FILE`, `flux interface FILE` | Check, inspect HIR or list exports without running the script |
 | `flux fmt FILE`, `flux fmt --check FILE` | Print formatted source or check it without rewriting files |
-| `flux migrate --to 0.41 FILE` | Print a checked canonical candidate; see [Ordo migration](#ordo-source-migration) |
+| `flux migrate --to 0.41 FILE` | Print a checked 0.41 candidate; see [Ordo migration](#ordo-source-migration) |
+| `flux migrate --to 0.42 FILE` | Print a checked Signa candidate from canonical 0.41 source; see [Symbolic families and migration](#symbolic-families-and-migration) |
 | `flux --historical-syntax COMMAND` | Explicitly admit historical source for this command and its imports |
 | `flux doc [NAME]` | List native operations or explain a namespace or operation, e.g. `flux doc lin` or `flux doc '@:'` |
 | `flux plan FILE` | Inspect candidate numerical plans without executing |

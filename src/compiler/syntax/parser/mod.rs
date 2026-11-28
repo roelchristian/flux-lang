@@ -39,7 +39,7 @@ pub use program::{
 pub(crate) use program::{standard_owners, ModuleSyntax};
 pub(crate) use tacit::is_capture;
 
-/// Admit historical source for migration or require the Ordo surface grammar.
+/// Admit historical source for migration or require the current surface grammar.
 /// Both policies share lexical scopes, arity resolution and typed lowering.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum SyntaxPolicy {
@@ -51,21 +51,39 @@ pub enum SyntaxPolicy {
 impl SyntaxPolicy {
     /// Retain original byte spans and diagnose authored punctuation only.
     pub fn lex(self, source: &str) -> PResult<Vec<Token>> {
-        let tokens = match self {
+        match self {
             Self::Historical => lex(source),
-            Self::Canonical => crate::lexer::lex_canonical(source),
-        }?;
-        if self == Self::Canonical {
-            if let Some(token) = tokens.iter().find(|token| token.text == ";") {
+            Self::Canonical => canonical_tokens(crate::lexer::lex_canonical(source)?, true),
+        }
+    }
+}
+
+fn canonical_tokens(tokens: Vec<Token>, signa: bool) -> PResult<Vec<Token>> {
+    for token in &tokens {
+        if token.text == ";" {
+            return Err(Error::new(
+                token.start,
+                "`;` is reserved in Ordo; use a newline between items, a comma in compact data, or `|` before array dimensions",
+            )
+            .with_excerpt(token.end));
+        }
+        if signa && token.text.starts_with("@>") && token.text.len() == 3 {
+            if let Some(replacement) = builtins::historical_modifier_replacement(&token.text) {
                 return Err(Error::new(
                     token.start,
-                    "`;` is reserved in Ordo; use a newline between items, a comma in compact data, or `|` before array dimensions",
+                    format!(
+                        "legacy modifier `{}`; write `{replacement}` in Signa",
+                        token.text
+                    ),
                 )
-                .with_excerpt(token.end));
+                .with_excerpt(token.end)
+                .with_help(
+                    "run `flux migrate --to 0.42 FILE`, or explicitly select historical syntax",
+                ));
             }
         }
-        Ok(tokens)
     }
+    Ok(tokens)
 }
 
 type PResult<T> = Result<T, Error>;

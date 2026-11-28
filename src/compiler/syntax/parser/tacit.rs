@@ -107,13 +107,9 @@ fn modifier(
     if let Some(count) = count {
         operands.push(branch(*count, cx, origins));
     }
-    let callback_context = if matches!(
-        op,
-        combinators::Combinator::Flip | combinators::Combinator::Outer
-    ) {
-        Context { arity: 2, ..cx }
-    } else {
-        cx.function()
+    let callback_context = Context {
+        arity: op.modifier_callback_arity().expect("tacit modifier"),
+        ..cx
     };
     operands.push(function(callback, callback_context, origins, true));
     let detached = origins.split_off(mark);

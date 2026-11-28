@@ -2,7 +2,7 @@
 //! uses bound expression origins, not substrings or reconstructed source.
 use crate::{
     builtins,
-    lexer::{legacy_boundary, lex, Token},
+    lexer::{legacy_boundary, lex, lex_ordo, migration_boundary, Token},
     modules::{self, ImportTarget, LoadedProgram},
     parser::{standard_owners, Expr, SyntaxId, SyntaxPolicy},
     resolve::{resolve_live, SymbolKind},
@@ -15,6 +15,7 @@ use std::{collections::BTreeMap, ops::Range, path::Path};
 pub enum MigrationTarget {
     Concordia,
     Ordo,
+    Signa,
 }
 
 impl MigrationTarget {
@@ -22,6 +23,7 @@ impl MigrationTarget {
         match version {
             "0.40" => Some(Self::Concordia),
             "0.41" => Some(Self::Ordo),
+            "0.42" => Some(Self::Signa),
             _ => None,
         }
     }
@@ -317,7 +319,7 @@ fn canonical_boundaries(source: &str) -> Result<String, Error> {
     let tokens = lex(source)?;
     let mut edits: Vec<_> = tokens
         .windows(2)
-        .filter(|pair| legacy_boundary(source, &pair[0], &pair[1]))
+        .filter(|pair| migration_boundary(source, &pair[0], &pair[1], false))
         .map(|pair| Edit {
             span: pair[1].start..pair[1].start,
             replacement: " ".to_owned(),
@@ -336,6 +338,7 @@ pub fn migrate_path(path: impl AsRef<Path>, target: MigrationTarget) -> Result<S
             concordia(&loaded, false).map_err(|error| PathError::semantic(&loaded, error))
         }
         MigrationTarget::Ordo => ordo(path.as_ref()),
+        MigrationTarget::Signa => signa(path.as_ref()),
     }
 }
 
@@ -361,8 +364,7 @@ fn ordo(path: &Path) -> Result<String, PathError> {
         concordia(laid_out, true).map_err(|error| PathError::semantic(laid_out, error))?;
     // Only the root is an overlay. Dependencies must already be canonical;
     // every source edge is still resolved from its authored module directory.
-    let candidate =
-        modules::load_virtual_with_syntax(&old.root, &migrated, SyntaxPolicy::Canonical)?;
+    let candidate = modules::load_ordo_for_migration(&old.root, Some(&migrated))?;
     let canonical = checked(&candidate)?;
     if !prepared
         .hir()
@@ -388,5 +390,50 @@ fn ordo(path: &Path) -> Result<String, PathError> {
         return Err(PathError::semantic(&old, diagnostic.into_error()));
     }
 
+    Ok(migrated)
+}
+
+fn signa(path: &Path) -> Result<String, PathError> {
+    let old = modules::load_ordo_for_migration(path, None)?;
+    let prepared = checked(&old)?;
+    let source = old.root_source();
+    let base = root_base(&old);
+    let tokens =
+        lex_ordo(source).map_err(|error| PathError::semantic(&old, error.offset_by(base)))?;
+    let mut edits = Vec::new();
+    for (i, token) in tokens.iter().enumerate() {
+        if let Some(replacement) = builtins::historical_modifier_replacement(&token.text) {
+            edits.push(Edit {
+                span: token.start..token.end,
+                replacement: spaced_op(&tokens, i, replacement),
+            });
+            continue;
+        }
+        if let Some(next) = tokens.get(i + 1) {
+            if legacy_boundary(source, token, next) {
+                edits.push(Edit {
+                    span: next.start..next.start,
+                    replacement: " ".to_owned(),
+                });
+            }
+        }
+    }
+    let migrated = apply_edits(source, &mut edits)
+        .map_err(|error| PathError::semantic(&old, error.offset_by(base)))?;
+    let candidate =
+        modules::load_virtual_with_syntax(&old.root, &migrated, SyntaxPolicy::Canonical)?;
+    let canonical = checked(&candidate)?;
+    if !prepared
+        .hir()
+        .expect("typed-only preparation")
+        .same_migration_execution(canonical.hir().expect("typed-only preparation"))
+    {
+        let diagnostic = crate::diagnostic::Diagnostic::new(
+            crate::diagnostic::Category::MigrationBoundary,
+            crate::diagnostic::Span::at(base),
+            "migration could change checked execution; this source needs a manual conversion",
+        );
+        return Err(PathError::semantic(&old, diagnostic.into_error()));
+    }
     Ok(migrated)
 }

@@ -1,6 +1,8 @@
 //! Render checked builtin metadata without a separate signature catalogue.
 use crate::{
-    builtins::{self, AlgebraInput, Availability, Builtin, Effect, Equality, Rule, Shape},
+    builtins::{
+        self, AlgebraInput, Availability, Builtin, Effect, Equality, Rule, Shape, SyntaxStatus,
+    },
     hir::CoreOp,
     types::{Prim, Type},
 };
@@ -17,39 +19,28 @@ fn prelude(name: &str) -> bool {
     builtins::prelude_arity(name).is_some()
 }
 
-fn historical_form_replacement(name: &str) -> Option<&'static str> {
-    match name {
-        "@?" => Some("an explicit identity branch (`.`)"),
-        "@{" => Some("an indented `@ =>` fork"),
-        _ => None,
-    }
-}
-
 fn list() -> String {
     let mut names = BTreeSet::new();
-    let mut historical = BTreeSet::new();
     let mut recognized = BTreeSet::new();
+    let mut historical: BTreeSet<_> = builtins::historical_function_spellings().collect();
     for info in builtins::REGISTRY {
         for name in std::iter::once(info.canonical)
             .chain(info.aliases.iter().copied())
             .filter(|name| prelude(name) || namespace(name).is_some())
         {
-            if info.availability == Availability::Recognized {
-                recognized.insert(name);
-            } else if builtins::concordia_replacement(name).is_some() {
-                historical.insert(name);
-            } else {
-                names.insert(name);
-            }
+            match builtins::syntax_status(name) {
+                Some(SyntaxStatus::Historical { .. }) => historical.insert(name),
+                Some(SyntaxStatus::Unimplemented) => recognized.insert(name),
+                _ => names.insert(name),
+            };
         }
     }
-    for form in builtins::FUNCTION_SYNTAX {
-        if historical_form_replacement(form.spelling).is_some() {
-            historical.insert(form.spelling);
-        } else {
-            names.insert(form.spelling);
-        }
-    }
+    names.extend(
+        builtins::FUNCTION_SYNTAX
+            .iter()
+            .map(|form| form.spelling)
+            .filter(|spelling| builtins::syntax_status(spelling) == Some(SyntaxStatus::Canonical)),
+    );
     format!(
         "Canonical builtins (query a name for details):\n{}\n\nHistorical spellings (require --historical-syntax):\n{}\n\nRecognized, not implemented:\n{}",
         names.into_iter().collect::<Vec<_>>().join(" "),
@@ -211,15 +202,16 @@ pub fn builtin_documentation(name: Option<&str>) -> Option<String> {
         return Some(list());
     };
     if let Some(form) = builtins::syntax_form(name) {
-        let mut out = format!("{name}\nFamily: function algebra\n");
-        if let Some(replacement) = historical_form_replacement(name) {
-            writeln!(
-                &mut out,
-                "Availability: historical syntax only; use {replacement} in Ordo."
-            )
-            .unwrap();
+        let mut out = format!(
+            "{name}\nFamily: function algebra\nNotes: {}\n",
+            form.summary
+        );
+        if let Some(SyntaxStatus::Historical { replacement }) = builtins::syntax_status(name) {
+            out.push_str("Availability: historical syntax only.\n");
+            if let Some(replacement) = replacement {
+                writeln!(&mut out, "Canonical spelling: {replacement}").unwrap();
+            }
         }
-        writeln!(&mut out, "Notes: {}", form.summary).unwrap();
         if let Some(arity) = form.arity {
             writeln!(&mut out, "Arity: {arity}").unwrap();
         } else {
@@ -240,7 +232,15 @@ pub fn builtin_documentation(name: Option<&str>) -> Option<String> {
         return Some(out);
     }
     let Some(info) = builtins::lookup(name) else {
-        return namespace_documentation(name);
+        return match builtins::syntax_status(name) {
+            Some(SyntaxStatus::Retired) => Some(format!(
+                "{name}\nAvailability: retired; no current callable meaning.\n"
+            )),
+            Some(SyntaxStatus::Reserved) => Some(format!(
+                "{name}\nAvailability: reserved; no canonical callable meaning.\n"
+            )),
+            _ => namespace_documentation(name),
+        };
     };
     let historical = builtins::concordia_replacement(name);
     let mut out = format!("{}\n", info.canonical);

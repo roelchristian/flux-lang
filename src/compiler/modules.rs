@@ -153,6 +153,15 @@ struct Loader {
     root_text: Option<Arc<str>>,
     formatting: bool,
     syntax: SyntaxPolicy,
+    ordo_admission: OrdoAdmission,
+}
+
+#[derive(Clone, Copy, Default)]
+enum OrdoAdmission {
+    #[default]
+    None,
+    RootOnly,
+    Graph,
 }
 
 /// Read a bounded, regular UTF-8 source fragment without parsing or executing it.
@@ -230,6 +239,27 @@ pub fn load_virtual_with_syntax(
     };
     let result = virtual_path(path).and_then(|root| {
         let root_index = loader.visit(root.clone(), None, Some(source.into()), None)?;
+        Ok((root, root_index))
+    });
+    finish(path, loader, result)
+}
+
+/// Read a 0.41 candidate or an Ordo root with already migrated dependencies.
+pub(crate) fn load_ordo_for_migration(
+    path: &Path,
+    overlay: Option<&str>,
+) -> Result<LoadedProgram, LoadError> {
+    let mut loader = Loader {
+        syntax: SyntaxPolicy::Canonical,
+        ordo_admission: if overlay.is_some() {
+            OrdoAdmission::Graph
+        } else {
+            OrdoAdmission::RootOnly
+        },
+        ..Loader::default()
+    };
+    let result = virtual_path(path).and_then(|root| {
+        let root_index = loader.visit(root.clone(), None, overlay.map(Arc::from), None)?;
         Ok((root, root_index))
     });
     finish(path, loader, result)
@@ -562,7 +592,17 @@ impl Loader {
             Some(overlay) => overlay,
             None => {
                 let base = self.source(path.clone(), text.clone(), at)?;
-                (base, ModuleSyntax::new(&text, base, self.syntax)?)
+                let ordo = match self.ordo_admission {
+                    OrdoAdmission::None => false,
+                    OrdoAdmission::RootOnly => import.is_none(),
+                    OrdoAdmission::Graph => true,
+                };
+                let syntax = if ordo {
+                    ModuleSyntax::new_ordo(&text, base)?
+                } else {
+                    ModuleSyntax::new(&text, base, self.syntax)?
+                };
+                (base, syntax)
             }
         };
         if import.is_none() {

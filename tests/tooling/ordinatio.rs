@@ -179,3 +179,106 @@ fn a_new_math_import_has_an_actionable_two_stage_path() {
         b"2\n"
     );
 }
+
+#[test]
+fn migrate_signa_preserves_ordo_tokens_comments_and_checked_execution() {
+    let source = r#"-- @>~ @>^ @># @>* are ordinary comment text
+sq : z -> z => @** . .
+invert : b -> b => @~ .
+count : [z] -> n => @# .
+back/2 : z -> z -> z => @>~ -
+inc : z -> z => + . 1z
+plus2 := @>^ 2n &inc
+flip : (z -> z -> z) -> z -> z -> z := &@>~
+label := "@>~ @** ;"
+!^ =>
+    ! print (sq 5z, invert 0b, count [8z], back 3z 8z, @ plus2 4z, @@ (@ flip &-) (3z, 8z), label)
+"#;
+    let dir = TempDir::with_script("signa", "old.flx", source);
+    let candidate = success(
+        canonical_flux()
+            .current_dir(&dir)
+            .args(["migrate", "--to", "0.42", "old.flx"])
+            .output()
+            .unwrap(),
+    );
+    assert_eq!(fs::read_to_string(dir.join("old.flx")).unwrap(), source);
+    let text = String::from_utf8(candidate.clone()).unwrap();
+    assert!(text.starts_with("-- @>~ @>^ @># @>* are ordinary comment text\n"));
+    assert!(text.contains(r#""@>~ @** ;""#));
+    for migrated in [
+        "=> @* * . .",
+        "=> @ ~ .",
+        "=> @ # .",
+        "=> @~ -",
+        ":= @** 2n &inc",
+        ":= &@~",
+    ] {
+        assert!(text.contains(migrated), "{migrated}: {text}");
+    }
+    // Older migration targets continue to produce source for those targets.
+    assert_eq!(success(migration(dir.path(), "old.flx")), source.as_bytes());
+    dir.write("new.flx", candidate);
+    for cmd in ["run-hir", "profile"] {
+        let old = flux()
+            .current_dir(&dir)
+            .args([cmd, "old.flx"])
+            .output()
+            .unwrap();
+        let new = canonical_flux()
+            .current_dir(&dir)
+            .args([cmd, "new.flx"])
+            .output()
+            .unwrap();
+        assert_eq!(old.stderr, new.stderr);
+        assert_eq!(success(old), b"(25, 1b, 1, 5, 6, 5, @>~ @** ;)\n");
+        assert_eq!(success(new), b"(25, 1b, 1, 5, 6, 5, @>~ @** ;)\n");
+    }
+    let format = || {
+        success(
+            canonical_flux()
+                .current_dir(&dir)
+                .args(["fmt", "new.flx"])
+                .output()
+                .unwrap(),
+        )
+    };
+    dir.write("new.flx", format());
+    let next = format();
+    assert_eq!(fs::read(dir.join("new.flx")).unwrap(), next);
+}
+
+#[test]
+fn migrate_signa_accepts_a_current_dependency_without_reinterpreting_it() {
+    let dir = TempDir::with_script(
+        "signa-module",
+        "root.flx",
+        r#"<< "./dep.flx" : dep
+back := @>~ &-
+!^ =>
+    ! print (@@ back (dep.add3 2z, 9z))
+"#,
+    );
+    dir.write(
+        "dep.flx",
+        "inc : z -> z => + . 1z\nadd3 : z -> z => @** 3n inc\n>> (add3)\n",
+    );
+    let migrated = success(
+        canonical_flux()
+            .current_dir(&dir)
+            .args(["migrate", "--to", "0.42", "root.flx"])
+            .output()
+            .unwrap(),
+    );
+    dir.write("signa.flx", migrated);
+    assert_eq!(
+        success(
+            canonical_flux()
+                .current_dir(&dir)
+                .arg("signa.flx")
+                .output()
+                .unwrap()
+        ),
+        b"4\n"
+    );
+}
