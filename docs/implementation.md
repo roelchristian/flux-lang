@@ -106,6 +106,19 @@ the selected result element domain, operand capability obligations and
 collection lift. The evaluator still executes the ordinary rational
 division primitive using its checked result type.
 
+### Checked function modifiers
+
+Operatoria's modifier constructors lower to hygienic curried functions
+through the same parser and typed application paths as composition.
+Rank and outer modifiers reuse the existing dense operations. Iteration
+uses one checked endomorphism signature, advances sequentially, and
+charges work/checks cancellation before each callback. No modifier
+forces an action.
+
+Contextual symbols choose the same qualified operation identities as
+Contextus. Type inference fixes the context and HIR lowering resolves
+the corresponding alias; HIR validation disallows an unresolved alias.
+Neither execution mode infers the context from runtime values.
 
 ## Runtime policy
 

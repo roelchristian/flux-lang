@@ -53,6 +53,7 @@ enum Kind {
     Chain(Vec<Tacit>),
     Pair(Vec<Tacit>),
     Product(Box<Tacit>, Box<Tacit>),
+    Modifier(combinators::Combinator, Option<Box<Tacit>>, Box<Tacit>),
     Fork(Box<Tacit>, Vec<Tacit>),
     Hook(Box<Tacit>, Box<Tacit>),
 }
@@ -88,6 +89,32 @@ fn apply(f: Expr, arguments: Vec<Expr>, origins: &mut Vec<Origin>) -> Expr {
         let args = originated(Expr::Tuple(arguments), None, origins);
         Expr::Call("@@".into(), vec![f, args])
     }
+}
+
+fn modifier(
+    op: combinators::Combinator,
+    count: Option<Box<Tacit>>,
+    callback: Tacit,
+    cx: Context,
+    span: &Range<usize>,
+    origins: &mut Vec<Origin>,
+) -> Expr {
+    let mark = origins.len();
+    let mut operands = Vec::with_capacity(1 + usize::from(count.is_some()));
+    if let Some(count) = count {
+        operands.push(branch(*count, cx, origins));
+    }
+    let callback_context = if matches!(
+        op,
+        combinators::Combinator::Flip | combinators::Combinator::Outer
+    ) {
+        Context { arity: 2, ..cx }
+    } else {
+        cx.function()
+    };
+    operands.push(function(callback, callback_context, origins, true));
+    let detached = origins.split_off(mark);
+    combinators::construct(op, operands, detached, span.clone(), origins)
 }
 
 fn branch(tacit: Tacit, cx: Context, origins: &mut Vec<Origin>) -> Expr {
@@ -165,6 +192,14 @@ fn branch(tacit: Tacit, cx: Context, origins: &mut Vec<Origin>) -> Expr {
             let input = input(0, origins, None);
             apply(product, vec![input], origins)
         }
+        Kind::Modifier(op, count, callback) => {
+            let modified = modifier(op, count, *callback, cx, &span, origins);
+            let modified = originated(modified, Some(span.clone()), origins);
+            let args = (0..op.invocation_arity())
+                .map(|index| input(index, origins, None))
+                .collect();
+            apply(modified, args, origins)
+        }
         Kind::Fork(f, branches) => {
             let f = function(*f, cx.function(), origins, true);
             let args = branches
@@ -208,6 +243,7 @@ fn function(tacit: Tacit, cx: Context, origins: &mut Vec<Origin>, record_root: b
         Kind::Reference(name) => Expr::Ref(name),
         Kind::Value(name) if cx.extended => Expr::Name(name),
         Kind::Capture(name) => Expr::Name(name),
+        Kind::Modifier(op, count, callback) => modifier(op, count, *callback, cx, &span, origins),
         Kind::FunctionArg(term, arity) => function(*term, Context { arity, ..cx }, origins, false),
         Kind::Nested(expr, detached) => {
             origins.extend(detached);

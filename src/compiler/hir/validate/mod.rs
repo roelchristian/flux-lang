@@ -92,6 +92,12 @@ fn target(
 ) -> Result<(), Error> {
     let expected = match target {
         Target::Builtin(op) => {
+            if op.context_alias() {
+                return Err(invalid(
+                    span,
+                    "HIR contextual alias requires a concrete identity",
+                ));
+            }
             builtins::for_operation(*op)
                 .ok_or_else(|| invalid(span, format!("unregistered HIR builtin {op:?}")))?
                 .arity
@@ -833,6 +839,40 @@ mod tests {
                 .message
                 .contains("HIR contextual operation"));
         }
+    }
+
+    #[test]
+    fn operatoria_admission_rejects_unresolved_aliases_and_wrong_endomorphisms() {
+        let ir = checked_hir(
+            "step(x:z):z := + x 1z; modify := @>^ 3n &step; applied := @:: (?1 &step) (?1 7z);",
+        );
+        validate(&ir).unwrap();
+        let mut forged = ir.clone();
+        let apply = forged
+            .arena
+            .iter_mut()
+            .find_map(|node| match &mut node.kind {
+                ExprKind::Call(target @ Target::Builtin(CoreOp::OptAp), _) => Some(target),
+                _ => None,
+            })
+            .expect("contextual application must select optional apply");
+        *apply = Target::Builtin(CoreOp::ContextApply);
+        assert!(validate(&forged)
+            .unwrap_err()
+            .message
+            .contains("concrete identity"));
+
+        let mut forged = ir;
+        let iteration = forged
+            .arena
+            .iter_mut()
+            .find(|n| matches!(n.kind, ExprKind::Call(Target::Builtin(CoreOp::Iterate), _)))
+            .expect("modifier must contain a checked iteration");
+        iteration.ty = Type::Prim(Prim::S);
+        assert!(validate(&forged)
+            .unwrap_err()
+            .message
+            .contains("checked signature"));
     }
 
     #[test]

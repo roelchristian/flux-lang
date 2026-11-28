@@ -33,6 +33,8 @@ callbacks.
 settling overloaded calls without conversions.
 [Explicit interfaces](tacit/universalia.flx) reuse one checked callable over
 container types with explicitly selected implementations.
+[Operatoria](tacit/modifiers.flx) composes reusable modifiers, contextual
+application and traversal, and rank-sensitive array computations.
 
 [Functions](basics/functions.flx) contrasts direct calls, named parameters
 and `@ f x` for function values. [Trees](basics/trees.flx) keep names for

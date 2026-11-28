@@ -45,6 +45,30 @@ pub const FUNCTION_SYNTAX: &[SyntaxForm] = &[
         "Map the two components of a pair independently, left component first.",
     ),
     form(
+        "@>~",
+        Some(1),
+        Some("(~a->~b->~c) -> ~b->~a->~c"),
+        "Flip the first two arguments of a curried callable without invoking it at construction.",
+    ),
+    form(
+        "@>^",
+        Some(2),
+        Some("n (~a->~a) -> ~a->~a"),
+        "Construct a function that applies its endomorphism the given number of times under the work budget.",
+    ),
+    form(
+        "@>#",
+        Some(2),
+        Some("n (array[~a]->~b) -> array[~a]->array[~b]"),
+        "Fix the cell rank and callback for arr.rank.",
+    ),
+    form(
+        "@>*",
+        Some(1),
+        Some("(~a->~b->~c) -> array[~a]->array[~b]->array[~c]"),
+        "Construct a dyadic outer application using arr.outer.",
+    ),
+    form(
         "@*",
         Some(3),
         None,

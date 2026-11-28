@@ -13,6 +13,18 @@ impl Builtin {
                 "A unary callback ~a->~b maps a sequence [~a] to [~b]. Mapping table rows yields a sequence; mapping dictionary values retains the keys. Dense mapping preserves dimensions. Mapping an optional or result preserves its outer constructor, skipping absence and failure. Mapping over !~a constructs !~b; the source and callback are run only when it is forced with !. Returned actions are never implicitly forced.",
                 Some(r#"@: (\x -> * x x) [1 2 3];"#),
             ),
+            ContextApply => (
+                "Apply a contextual function to a value in the same context. Optional, result, action and Cartesian sequence apply use their existing qualified operations.",
+                Some("@:: (?1 (\\x -> + x 1z)) (?1 2z)"),
+            ),
+            ContextBind => (
+                "Bind a context-producing function over an optional, result, action or sequence, without adding another wrapper. Action bind remains suspended.",
+                Some("@>> (\\x -> ?1 (+ x 1z)) (?1 2z)"),
+            ),
+            ContextTraverse => (
+                "Traverse a sequence in source order with an optional-, result- or action-producing function. The existing context determines short-circuiting or suspension.",
+                Some("@>/ (\\x -> ?1 (+ x 1z)) [1z 2z]"),
+            ),
             ResultSuccess => (
                 "Wrap a value in a successful result without changing its type or executing it. Context supplies the error type.",
                 Some("out:z^s := ^1 42z;"),

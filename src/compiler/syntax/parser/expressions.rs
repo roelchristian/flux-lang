@@ -219,7 +219,7 @@ impl Parser {
             }
             "&{" if t.start == t.end => self.modern_anonymous_tacit(0),
             "&{" => self.tacit_block(0),
-            "@." | "@," | "@&" => {
+            "@." | "@," | "@&" | "@>~" | "@>^" | "@>#" | "@>*" => {
                 let op = combinators::Combinator::spelling(&t.text).expect("known combinator");
                 let arity = crate::builtins::syntax_form(&t.text)
                     .filter(|form| form.ordinary)

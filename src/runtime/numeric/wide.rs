@@ -251,6 +251,26 @@ pub(in crate::hir_eval) fn integral(v: &V) -> NumericResult<BigInt> {
     }
     Ok(ratio.into_raw().0)
 }
+/// Cap a repetition count at the host's index width without cloning wide values.
+pub(in crate::hir_eval) fn iteration_count(value: &V) -> NumericResult<usize> {
+    match value {
+        V::Exact(Exact {
+            n,
+            d: 1,
+            domain: Domain::Natural,
+        }) if *n >= 0 => Ok(usize::try_from(*n).unwrap_or(usize::MAX)),
+        V::Wide(w) => match w.repr() {
+            Wide::Exact {
+                ratio,
+                domain: Domain::Natural,
+            } if ratio.is_integer() && !ratio.is_negative() => {
+                Ok(ratio.numer().to_usize().unwrap_or(usize::MAX))
+            }
+            _ => Err("iteration requires a natural count"),
+        },
+        _ => Err("iteration requires a natural count"),
+    }
+}
 pub(in crate::hir_eval) fn exponent(b: &V) -> NumericResult<BigInt> {
     let e = integral(b)?;
     if e.is_negative() || kind(b) != Some(Domain::Natural) {

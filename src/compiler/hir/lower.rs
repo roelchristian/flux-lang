@@ -325,6 +325,34 @@ impl Lower<'_> {
                 Boundary::unsupported(span, format!("builtin or library operation `{name}`"))
             })
     }
+    fn resolve_context_alias(
+        &self,
+        target: Target,
+        ty: &Type,
+        inputs: Option<(&Type, &Type)>,
+        span: Span,
+    ) -> Result<Target, Boundary> {
+        let Target::Builtin(op) = target else {
+            return Ok(target);
+        };
+        if !op.context_alias() {
+            return Ok(target);
+        }
+        let (first, second, output) = match inputs {
+            Some((first, second)) => (first, second, ty),
+            None => match ty {
+                Type::Fun(first, rest) => match rest.as_ref() {
+                    Type::Fun(second, output) => (first.as_ref(), second.as_ref(), output.as_ref()),
+                    _ => return Err(Boundary::missing(span, "contextual operator signature")),
+                },
+                _ => return Err(Boundary::missing(span, "contextual operator signature")),
+            },
+        };
+        op.context_selector(first, second)
+            .and_then(|selector| op.context_identity(selector, Some(output)))
+            .map(Target::Builtin)
+            .ok_or_else(|| Boundary::missing(span, "contextual operation identity"))
+    }
     fn list(&mut self, es: &[Expr], span: Span) -> Result<Vec<ExprId>, Boundary> {
         es.iter().map(|e| self.expr(e, span)).collect()
     }
@@ -379,6 +407,13 @@ impl Lower<'_> {
                         format!("first-class reference to special syntax `{s}`"),
                     ));
                 }
+                if matches!(target, Target::Builtin(op) if op.context_alias()) {
+                    let ty = self
+                        .inference
+                        .type_of(e)
+                        .ok_or_else(|| Boundary::missing(span, "contextual reference type"))?;
+                    target = self.resolve_context_alias(target, ty, None, span)?;
+                }
                 Reference(target)
             }
             Expr::Call(s, args) => {
@@ -392,7 +427,23 @@ impl Lower<'_> {
                 {
                     target = Target::Builtin(CoreOp::ActionMap);
                 }
-                Call(target, self.list(args, span)?)
+                let children = self.list(args, span)?;
+                if matches!(target, Target::Builtin(op) if op.context_alias()) {
+                    let [first, second] = children.as_slice() else {
+                        return Err(Boundary::missing(span, "contextual operand arity"));
+                    };
+                    let ty = self
+                        .inference
+                        .type_of(e)
+                        .ok_or_else(|| Boundary::missing(span, "contextual result type"))?;
+                    target = self.resolve_context_alias(
+                        target,
+                        ty,
+                        Some((&self.arena[first.0].ty, &self.arena[second.0].ty)),
+                        span,
+                    )?;
+                }
+                Call(target, children)
             }
             Expr::Tuple(es) => Tuple(self.list(es, span)?),
             Expr::Array(es) => Sequence(self.list(es, span)?),

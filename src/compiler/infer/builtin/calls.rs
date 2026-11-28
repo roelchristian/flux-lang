@@ -273,6 +273,31 @@ impl Engine<'_> {
 
             _ if spec
                 .and_then(|entry| entry.op)
+                .is_some_and(|op| op.context_alias()) =>
+            {
+                self.context_alias_call(
+                    env,
+                    spec.and_then(|entry| entry.op).unwrap(),
+                    args,
+                    want,
+                    effect,
+                )?
+            }
+            "iter.repeat" => {
+                let item = want.cloned().unwrap_or_else(|| self.cx.fresh());
+                let count = self.expr(env, &args[0], Some(&p(N)), effect)?;
+                let seed = self.expr(env, &args[2], Some(&item), effect)?;
+                let callback =
+                    self.expr(env, &args[1], Some(&f(item.clone(), item.clone())), effect)?;
+                if count == Type::Never || seed == Type::Never || callback == Type::Never {
+                    Type::Never
+                } else {
+                    item
+                }
+            }
+
+            _ if spec
+                .and_then(|entry| entry.op)
                 .is_some_and(|op| op.context_combinator()) =>
             {
                 self.context_call(
@@ -292,7 +317,14 @@ impl Engine<'_> {
                 let arg = self.cx.fresh();
                 let out = want.cloned().unwrap_or_else(|| self.cx.fresh());
                 let expected = f(arg.clone(), out.clone());
-                if self.check_application_pair(env, args, &expected, &arg, effect)? {
+                let diverges = if crate::parser::combinator_operands(call).is_some() {
+                    let left = self.expr(env, &args[0], Some(&expected), effect)?;
+                    let right = self.expr(env, &args[1], Some(&arg), effect)?;
+                    left == Type::Never || right == Type::Never
+                } else {
+                    self.check_application_pair(env, args, &expected, &arg, effect)?
+                };
+                if diverges {
                     Type::Never
                 } else {
                     out
