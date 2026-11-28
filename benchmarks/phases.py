@@ -6,10 +6,13 @@ writes for scripts with an entry; declaration-only workloads do not run their
 initializers. Use compare.py for end-to-end timings including process startup.
 """
 import argparse
+from functools import partial
 from pathlib import Path
 from statistics import median
 import subprocess
 from tempfile import TemporaryDirectory
+
+from common import paired_samples, run_cli
 
 
 def workloads():
@@ -36,7 +39,6 @@ retain(x:z):z := ^= classify x { odd : 0; };
 """
 
 
-
 def arithmetic_workloads():
     for n in [500, 1000, 2000, 4000, 8000]:
         # Mirror the arithmetic declarations in compare.py (4000-decl case).
@@ -52,6 +54,12 @@ def local_dependency_workloads():
         for order, declarations in (("forward", chain), ("backward", reversed(chain))):
             source = "\n".join(["demo(u:()) := {", *declarations, "    f0 1z", "};", ""])
             yield f"local-{order}-{n}", source
+
+
+def sample(binary, script, timeout):
+    result = run_cli(binary, "phases", script, text=True, timeout=timeout)
+    result.check_returncode()
+    return {k: int(v) for k, v in (line.split("\t") for line in result.stderr.splitlines())}
 
 
 def main():
@@ -80,22 +88,16 @@ def main():
         for name, source in specimens:
             script = Path(directory) / (name + ".flx")
             script.write_text(source, encoding="ascii")
-            runs = []
-            for _ in range(cli.runs + 1):
-                try:
-                    result = subprocess.run(
-                        [path, "phases", script], capture_output=True, text=True,
-                        check=False, timeout=60 if cli.local_dependencies else None,
-                    )
-                except subprocess.TimeoutExpired:
-                    print(f"{name}: individual run exceeded 60 s", flush=True)
-                    break
-                if result.returncode:
-                    print(f"{name}: {result.stderr.strip()}", flush=True)
-                    break
-                runs.append({k: int(v) for k, v in (line.split("\t") for line in result.stderr.splitlines())})
-            if len(runs) == cli.runs + 1:
-                print(name, *(f"{k}={median(x[k] for x in runs[1:]):.0f}" for k in runs[0]), flush=True)
+            probe = partial(sample, path, script, 60 if cli.local_dependencies else None)
+            try:
+                warmup = probe()
+                runs, = paired_samples([probe], cli.runs, warmup=False)
+            except subprocess.TimeoutExpired:
+                print(f"{name}: individual run exceeded 60 s", flush=True)
+            except subprocess.CalledProcessError as error:
+                print(f"{name}: {error.stderr.strip()}", flush=True)
+            else:
+                print(name, *(f"{k}={median(x[k] for x in runs):.0f}" for k in warmup), flush=True)
 
 
 if __name__ == "__main__":

@@ -11,8 +11,9 @@ from fractions import Fraction
 from itertools import product
 from pathlib import Path
 import random
-import subprocess
 import tempfile
+
+from common import run_cli
 
 
 def coords(shape):
@@ -189,8 +190,7 @@ def check(binary, rounds, seed):
             lines = [f"    ^? ! print {expr};" for expr in expressions]
             program = HEADER + declarations + "\n!{ ^{\n" + "\n".join(lines) + "\n    ()\n} };\n"
             path.write_text(program, encoding="ascii")
-            result = subprocess.run([binary, "run-hir", path], capture_output=True,
-                                    cwd=d, text=True, timeout=15)
+            result = run_cli(binary, "run-hir", path, cwd=d, text=True, timeout=15)
             actual = result.stdout.splitlines()
             if result.returncode != 0 or result.stderr or actual != want:
                 raise SystemExit(f"{name}: {result.stderr}expected {want!r}, got {actual!r}\n{program}")

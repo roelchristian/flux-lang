@@ -10,8 +10,9 @@ from fractions import Fraction
 import math
 from pathlib import Path
 from random import Random
-import subprocess
 from tempfile import TemporaryDirectory
+
+from common import expr_program, run_cli, vector
 
 
 @dataclass(frozen=True)
@@ -28,10 +29,6 @@ def q(x):
 
 def r(x):
     return f"{float(x)!r}r"
-
-
-def seq(items):
-    return "[" + " ".join(map(str, items)) + "]"
 
 
 def factors(n):
@@ -80,21 +77,21 @@ def exact_cases(rng):
     small_divisors = [d for d in range(1, math.isqrt(estimate) + 1) if estimate % d == 0]
     divisors = sorted(set(small_divisors + [estimate // d for d in small_divisors]))
     yield Case(f"math.prime {estimate}n", "1b" if len(fs) == 1 else "0b")
-    yield Case(f"math.factor {estimate}n", seq(fs))
-    yield Case(f"math.divisors {estimate}n", seq(divisors))
+    yield Case(f"math.factor {estimate}n", vector(fs))
+    yield Case(f"math.divisors {estimate}n", vector(divisors))
 
     c = [Fraction(rng.randrange(-10, 11), rng.randrange(1, 10)) for _ in range(rng.randrange(1, 9))]
     x = Fraction(rng.randrange(-6, 7), rng.randrange(1, 7))
-    coeff = seq(q(v) for v in c)
+    coeff = vector(q(v) for v in c)
     yield Case(f"poly.eval {coeff} {q(x)}", sum(value * x**i for i, value in enumerate(c)))
     derivative = [i * value for i, value in enumerate(c) if i]
     while derivative and not derivative[-1]:
         derivative.pop()
-    yield Case(f"poly.deriv {coeff}", seq(derivative))
+    yield Case(f"poly.deriv {coeff}", vector(derivative))
     integral = [0, *(value / (i + 1) for i, value in enumerate(c))]
     while integral and not integral[-1]:
         integral.pop()
-    yield Case(f"poly.integ {coeff}", seq(integral))
+    yield Case(f"poly.integ {coeff}", vector(integral))
     degree = max((i for i, value in enumerate(c) if value), default=None)
     yield Case(f"poly.degree {coeff}", "?0" if degree is None else f"?1 {degree}")
 
@@ -139,9 +136,7 @@ HEADER = r'''<< "math";
 << "poly";
 << "num";
 curve(x:r):r := - (* x x) 2r;
-opts := .{ tol:=1e-12r; max:=1024n; };
-!^{
-'''
+opts := .{ tol:=1e-12r; max:=1024n; };'''
 
 
 def run(binary, cases):
@@ -150,10 +145,9 @@ def run(binary, cases):
         path = Path(directory) / "oracle.flx"
         for start in range(0, len(cases), 128):
             batch = cases[start:start + 128]
-            source = HEADER + "".join(f"    ! print ({case.expression});\n" for case in batch) + "};\n"
+            source = expr_program(HEADER, (f"({case.expression})" for case in batch))
             path.write_text(source, encoding="ascii")
-            process = subprocess.run([binary, "run-hir", path], text=True,
-                                     capture_output=True, cwd=directory, timeout=30)
+            process = run_cli(binary, "run-hir", path, text=True, cwd=directory, timeout=30)
             lines = process.stdout.splitlines()
             if process.returncode or process.stderr or len(lines) != len(batch):
                 raise SystemExit(f"batch {start}: {process.stderr}\n"

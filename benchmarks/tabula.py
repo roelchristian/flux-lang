@@ -7,24 +7,28 @@ import platform
 import re
 from tempfile import TemporaryDirectory
 
-from machina import Arm, rss_tool, run_workload, emit, sha256
+from paired import Arm, arm_records, emit, rss_tool, run_workload
+
+
+def row_range(n):
+    return f'<< "df";\nxs := .. 1z {n}z;\n'
 
 
 def scripts(n):
-    common = f'<< "df";\nxs := .. 1z {n}z;\n'
-    columns = 't := #: .{ first := xs; second := xs; third := xs; };\n'
+    setup = row_range(n) + 't := #: .{ first := xs; second := xs; third := xs; };\n'
     pick = 'pick(r:.{ first:z; second:z; third:z; }) := .{ c := .third r; a := .first r; };\n'
-    yield emit(f"wide-setup-{n}", "tabula", common + columns, "",
-               ["# t", "(?! (.: 1n .first t))", f"(?! (.: {n}n .third t))"],
-               [n, 1, n], rows=n, columns=3)
-    yield emit(f"project-rename-{n}", "tabula", common + columns + pick,
-               "p := df.select &pick t;",
-               ["# p", "(?! (.: 1n .c p))", f"(?! (.: {n}n .a p))"],
-               [n, 1, n], rows=n, columns=2)
+    for name, definitions, steps, var, first, last, columns in (
+        ("wide-setup", setup, "", "t", "first", "third", 3),
+        ("project-rename", setup + pick, "p := df.select &pick t;", "p", "c", "a", 2),
+    ):
+        yield emit(
+            f"{name}-{n}", "tabula", definitions, steps,
+            [f"# {var}", f"(?! (.: 1n .{first} {var}))", f"(?! (.: {n}n .{last} {var}))"],
+            [n, 1, n], rows=n, columns=columns,
+        )
     m = min(n, 8192)
     group = (
-        f'<< "df";\nxs := .. 1z {m}z;\n'
-        't := #: .{ bucket := % xs 17z; item := xs; };\n'
+        row_range(m) + 't := #: .{ bucket := % xs 17z; item := xs; };\n'
         'summ(k:z,rows:#.{ bucket:z; item:z; }) := .{ bucket := k; count := # rows; total := +/ .item rows; };'
     )
     yield emit(f"grouped-sum-{m}", "tabula", group, "out := df.agg &.bucket &summ t;",
@@ -35,8 +39,7 @@ def scripts(n):
 def native_scripts(n):
     buckets = min(n, 257)
     setup = (
-        f'<< "df";\nxs := .. 1z {n}z;\n'
-        f't := #: .{{ bucket := % xs {buckets}z; item := xs; }};'
+        row_range(n) + f't := #: .{{ bucket := % xs {buckets}z; item := xs; }};'
     )
     # Count and sum have independently specified output witnesses. Preserve
     # first-occurrence order (1...buckets-1, then 0) in both checks.
@@ -44,15 +47,15 @@ def native_scripts(n):
     first_count = (n - 1) // buckets + 1
     first_sum = first_count * (2 + (first_count - 1) * buckets) // 2
     scope = "candidate-only"
-    yield emit(f"native-count-{n}", "tabula-ii", setup,
-               "g := df.countby &.bucket t;",
-               ["# g", "+/ .value g", "(?! (.: 1n .key g))", "(?! (.: 1n .value g))"],
-               [buckets, n, first_key, first_count], rows=n, groups=buckets, scope=scope)
-    yield emit(f"native-sum-{n}", "tabula-ii", setup,
-               "g := df.sumby &.bucket &.item t;",
-               ["# g", "+/ .value g", "(?! (.: 1n .key g))", "(?! (.: 1n .value g))"],
-               [buckets, n * (n + 1) // 2, first_key, first_sum],
-               rows=n, groups=buckets, scope=scope)
+    for name, operation, total, head in (
+        ("count", "df.countby &.bucket t", n, first_count),
+        ("sum", "df.sumby &.bucket &.item t", n * (n + 1) // 2, first_sum),
+    ):
+        yield emit(
+            f"native-{name}-{n}", "tabula-ii", setup, f"g := {operation};",
+            ["# g", "+/ .value g", "(?! (.: 1n .key g))", "(?! (.: 1n .value g))"],
+            [buckets, total, first_key, head], rows=n, groups=buckets, scope=scope,
+        )
     setup += (
         f'\nkeys := .. 0z {buckets-1}z;\n'
         'ref := #: .{ lookup := keys; reading := + 1z (* keys 2z); };'
@@ -124,8 +127,7 @@ def main():
     print(json.dumps({
         "platform": platform.platform(), "rows": args.rows, "rss": timer,
         "phase_scope": "separate checked CLI timings; eval includes construction and I/O",
-        "arms": {arm.name: {"binary": str(arm.binary), "sha256": sha256(arm.binary),
-                            "env": arm.env} for arm in arms},
+        "arms": arm_records(arms),
         "results": result,
     }, indent=2))
 

@@ -7,8 +7,8 @@ from fractions import Fraction
 from pathlib import Path
 from random import Random
 import struct
-import subprocess
-from tempfile import TemporaryDirectory
+
+from oracle_fixture import check_conversions
 
 
 def integer(value):
@@ -129,21 +129,7 @@ def main():
     cases = list(specimens())
     body = "".join(f"    ^? ! io.print ({expr});\n" for expr, _, _ in cases)
     source = '<< "io"; << "math";\n!{ ^{\n' + body + '    ()\n} };\n'
-    with TemporaryDirectory(prefix="flux-exact-numeric-") as work:
-        root = Path(work) / "oracle.flx"
-        root.write_text(source, encoding="ascii")
-        proc = subprocess.run(
-            [binary, "run-hir", root], text=True, capture_output=True, check=False
-        )
-        if proc.returncode:
-            raise SystemExit(proc.stderr)
-        lines = proc.stdout.splitlines()
-        if len(lines) != len(cases):
-            raise SystemExit(f"expected {len(cases)} outputs, got {len(lines)}")
-        for (expr, want, convert), text in zip(cases, lines):
-            got = convert(text)
-            if want != got:
-                raise SystemExit(f"{expr}: expected {want}, got {got} ({text!r})")
+    check_conversions(binary, source, cases, prefix="flux-exact-numeric-", show_raw=True)
     print(f"{len(cases)} independent numerical specimens matched")
 
 

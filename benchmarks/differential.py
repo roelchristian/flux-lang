@@ -7,10 +7,18 @@ import subprocess
 import sys
 from tempfile import TemporaryDirectory
 
+from common import run_cli
 from migration import fallible_io
 
 ROOT = Path(__file__).resolve().parents[1]
-EXAMPLES = ("permutation.flx", "observations.flx", "csv-grid.flx", "pipeline.flx", "monitoring.flx")
+FIXTURES = ROOT / "tests" / "fixtures" / "pre-corpus"
+EXAMPLES = {
+    "permutation.flx": (),
+    "observations.flx": (),
+    "csv-grid.flx": ("observations.csv",),
+    "pipeline.flx": (),
+    "monitoring.flx": ("monitoring.csv",),
+}
 SPECIMENS = {
     "exact": '<< "io"; !{ ! io.print + [1 2 3] 4q; ! io.print / 3 7; };',
     "order": '<< "io"; f(x:z):z := + x 1; !{ ! io.print |{ 4; f $; + $ $ }; };',
@@ -21,30 +29,28 @@ SPECIMENS = {
 
 
 def invoke(executable, name, source, *, typed=False, legacy=False, oracle_tree=None):
-    with TemporaryDirectory(prefix="flux-diff-") as name_of_directory:
-        directory = Path(name_of_directory)
-        shutil.copytree(ROOT / "tests" / "fixtures" / "pre-corpus", directory / "examples")
+    with TemporaryDirectory(prefix="flux-diff-") as temporary:
+        directory = Path(temporary)
         if source is None:
+            examples = directory / "examples"
+            examples.mkdir()
             script = f"examples/{name}"
-            if legacy:
-                if oracle_tree is not None:
-                    (directory / script).write_bytes((oracle_tree / script).read_bytes())
-                else:
-                    previous = subprocess.check_output(
-                        ["git", "show", f"e3136d7942a40659478907aefd1791dd3d6db04d:{script}"],
-                        cwd=ROOT,
-                    )
-                    (directory / script).write_bytes(previous)
+            for data in EXAMPLES[name]:
+                shutil.copyfile(FIXTURES / data, examples / data)
+            if legacy and oracle_tree is None:
+                raw = subprocess.check_output(
+                    ["git", "show", f"e3136d7942a40659478907aefd1791dd3d6db04d:{script}"],
+                    cwd=ROOT,
+                )
+            else:
+                origin = oracle_tree / script if legacy else FIXTURES / name
+                raw = origin.read_bytes()
+            (directory / script).write_bytes(raw)
         else:
             script = name + ".flx"
-            (directory / script).write_text(fallible_io(source) if not legacy else source, encoding="ascii")
-        checked = subprocess.run(
-            [executable, "check", script], cwd=directory, capture_output=True, check=False
-        )
-        process = subprocess.run(
-            [executable, *(["run-hir"] if typed else []), script],
-            cwd=directory, capture_output=True, check=False
-        )
+            (directory / script).write_text(source if legacy else fallible_io(source), encoding="ascii")
+        checked = run_cli(executable, "check", script, cwd=directory)
+        process = run_cli(executable, *(("run-hir",) if typed else ()), script, cwd=directory)
         response = directory / "summary.csv"
         return (
             checked.returncode,

@@ -4,10 +4,9 @@ import argparse
 from fractions import Fraction
 from pathlib import Path
 from random import Random
-import subprocess
-from tempfile import TemporaryDirectory
 
 from migration import fallible_io
+from oracle_fixture import check_conversions
 
 
 def specimens():
@@ -33,22 +32,8 @@ def main():
     args = parser.parse_args()
     binary = args.flux.resolve(strict=True)
     ops = specimens()
-    with TemporaryDirectory(prefix="flux-numeric-") as directory:
-        path = Path(directory) / "oracle.flx"
-        source = '<< "io";\n!{\n' + ''.join(
-            f"    ! io.print ({op});\n" for op, _, _ in ops
-        ) + '};\n'
-        path.write_text(fallible_io(source), encoding="ascii")
-        proc = subprocess.run([binary, "run-hir", path], text=True, capture_output=True, check=False)
-        if proc.returncode:
-            raise SystemExit(proc.stderr)
-        lines = proc.stdout.splitlines()
-        if len(lines) != len(ops):
-            raise SystemExit(f"expected {len(ops)} outputs, got {len(lines)}")
-        for (op, expected, convert), text in zip(ops, lines):
-            got = convert(text)
-            if got != expected:
-                raise SystemExit(f"{op}: expected {expected}, got {got}")
+    source = '<< "io";\n!{\n' + ''.join(f"    ! io.print ({op});\n" for op, _, _ in ops) + '};\n'
+    check_conversions(binary, fallible_io(source), ops, prefix="flux-numeric-")
     print(f"{len(ops)} numeric conversion specimens matched")
 
 

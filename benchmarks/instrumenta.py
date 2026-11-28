@@ -1,25 +1,19 @@
 #!/usr/bin/env python3
 """Benchmark repeated piped REPL inspections with checked transcripts."""
 import argparse
-import hashlib
+from functools import partial
 import json
-import os
 from pathlib import Path
 import platform
-import subprocess
-from statistics import median
 from tempfile import TemporaryDirectory
-from time import perf_counter_ns
+
+from common import measurement, paired_samples, process_env, run_cli, sha256, timed_cli
 
 
 def sample(binary, directory, request, expected_tail):
-    env = {key: value for key, value in os.environ.items() if not key.upper().startswith("FLUX_")}
-    start = perf_counter_ns()
-    res = subprocess.run(
-        [binary], cwd=directory, env=env, input=request, text=True,
-        capture_output=True, check=False, timeout=90,
+    res, elapsed = timed_cli(
+        binary, cwd=directory, env=process_env(), input=request, text=True, timeout=90,
     )
-    elapsed = (perf_counter_ns() - start) / 1e6
     if res.returncode or res.stderr:
         raise ValueError(f"REPL rejected the workload: {res.stderr}")
     rows = res.stdout.splitlines()
@@ -32,10 +26,9 @@ def measure(binary, directory, command, repeats, runs):
     prefix = ":load sample.flx\n"
     # Learn the exact rendering from one checked success (different releases
     # may add metadata to :sig); require every later output to match it.
-    warm = subprocess.run(
-        [binary], cwd=directory, input=prefix + command + "\n:quit\n",
-        text=True, capture_output=True, timeout=90, check=False,
-        env={k: v for k, v in os.environ.items() if not k.upper().startswith("FLUX_")},
+    warm = run_cli(
+        binary, cwd=directory, input=prefix + command + "\n:quit\n",
+        text=True, timeout=90, env=process_env(),
     )
     if warm.returncode or warm.stderr or not warm.stdout.startswith("loaded sample.flx\n"):
         raise ValueError(warm.stderr or warm.stdout)
@@ -45,8 +38,9 @@ def measure(binary, directory, command, repeats, runs):
     if command.startswith(":sig ") and not any("idy" in row and "z" in row for row in line):
         raise ValueError(f"unexpected signature: {line!r}")
     request = prefix + (command + "\n") * repeats + ":quit\n"
-    sample(binary, directory, request, line * repeats)
-    return [sample(binary, directory, request, line * repeats) for _ in range(runs)]
+    probe = partial(sample, binary, directory, request, line * repeats)
+    samples, = paired_samples([probe], runs)
+    return samples
 
 
 def main():
@@ -76,15 +70,10 @@ def main():
                 *([("before/type", before, ":type idy 4z")] if before else []),
             ]:
                 measurements = measure(executable, directory, cmd, args.repeats, args.runs)
-                results.append({"arm": label, "declarations": declarations,
-                                "median_ms": round(median(measurements), 3),
-                                "samples_ms": [round(v, 3) for v in measurements]})
+                results.append({"arm": label, "declarations": declarations, **measurement(measurements)})
+
     def identity(path):
-        digest = hashlib.sha256()
-        with path.open("rb") as file:
-            while chunk := file.read(1 << 20):
-                digest.update(chunk)
-        return {"path": str(path), "sha256": digest.hexdigest()}
+        return {"path": str(path), "sha256": sha256(path)}
 
     print(json.dumps({"platform": platform.platform(), "repeats": args.repeats,
                       "binaries": {"after": identity(binary), "before": identity(before) if before else None},
