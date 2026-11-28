@@ -292,7 +292,7 @@ pub fn validate(p: &HirProgram) -> Result<(), Error> {
                                 return Err(invalid(
                                     at,
                                     if contextual {
-                                        "incomplete HIR option or result callable type"
+                                        "incomplete HIR contextual callable type"
                                     } else if structured {
                                         "incomplete HIR relational or structured I/O callable type"
                                     } else if mathesis {
@@ -590,6 +590,85 @@ mod tests {
             .message
             .contains("incomplete HIR dense-array callable type"));
     }
+    #[test]
+    fn symbolic_action_map_is_lowered_and_admitted_by_its_static_context() {
+        let ir = checked_hir(
+            r#"<< "act";
+                inc(x:z):z := + x 1z;
+                mapped:!z := @: &inc (act.pure 2z);
+                mapper:(z->z)->!z->!z := &@:;"#,
+        );
+        validate(&ir).unwrap();
+        for reference in [false, true] {
+            let mut forged = ir.clone();
+            let target = forged
+                .arena
+                .iter_mut()
+                .find_map(|node| match &mut node.kind {
+                    ExprKind::Reference(t @ Target::Builtin(CoreOp::ActionMap)) if reference => {
+                        Some(t)
+                    }
+                    ExprKind::Call(t @ Target::Builtin(CoreOp::ActionMap), _) if !reference => {
+                        Some(t)
+                    }
+                    _ => None,
+                })
+                .expect("action map operation must be statically selected");
+            *target = Target::Builtin(CoreOp::Map);
+            assert!(validate(&forged)
+                .unwrap_err()
+                .message
+                .contains("HIR contextual operation"));
+        }
+    }
+
+    #[test]
+    fn forged_contextus_callback_payloads_and_error_arms_are_rejected() {
+        let ir = checked_hir(
+            r#"<< "act"; << "res";
+                inc(x:z):z := + x 1z;
+                ready_fn:(z->z)^s := ^1 &inc;
+                ready_arg:z^s := ^1 4z;
+                applied:z^s := res.ap ready_fn ready_arg;
+                apply:((z->z)^s)->(z^s)->(z^s) := &res.ap;
+                bind:(z->!z)->!z->!z := &act.bind;"#,
+        );
+        validate(&ir).unwrap();
+        for (op, reference) in [
+            (CoreOp::ResAp, false),
+            (CoreOp::ResAp, true),
+            (CoreOp::ActionBind, true),
+        ] {
+            let mut forged = ir.clone();
+            let node = forged
+                .arena
+                .iter_mut()
+                .find(|node| match node.kind {
+                    ExprKind::Call(Target::Builtin(target), _) => !reference && target == op,
+                    ExprKind::Reference(Target::Builtin(target)) => reference && target == op,
+                    _ => false,
+                })
+                .unwrap();
+            let mut ty = &mut node.ty;
+            if reference {
+                for _ in 0..2 {
+                    let Type::Fun(_, next) = ty else {
+                        panic!("expected fully checked callable type")
+                    };
+                    ty = next;
+                }
+            }
+            match ty {
+                Type::Result(_, err) | Type::Action(err) => **err = Type::Prim(Prim::R),
+                _ => panic!("expected contextual output type"),
+            }
+            assert!(validate(&forged)
+                .unwrap_err()
+                .message
+                .contains("HIR contextual operation"));
+        }
+    }
+
     #[test]
     fn forged_tensor_outputs_cannot_fool_direct_or_reference_admission() {
         let ir = checked_hir(

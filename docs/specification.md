@@ -1326,11 +1326,17 @@ already returns the corresponding context; `@>` remains retired.
 |---|---|
 | `opt.map F VALUE` | `(a->b) ?a -> ?b` |
 | `opt.bind F VALUE` | `(a->?b) ?a -> ?b` |
+| `opt.ap MF MX` | `?(a->b) ?a -> ?b` |
+| `opt.collect VALUES` | `[?a] -> ?[a]` |
+| `opt.traverse F XS` | `(a->?b) [a] -> ?[b]` |
 | `opt.result ERROR VALUE` | `e ?a -> a^e` |
 | `res.map F RESULT` | `(a->b) (a^e) -> b^e` |
 | `res.bind F RESULT` | `(a->b^e) (a^e) -> b^e` |
 | `res.maperr F RESULT` | `(e->f) (a^e) -> a^f` |
 | `res.collect RESULTS` | `[a^e] -> [a]^e` |
+| `res.ap MF MX` | `((a->b)^e) (a^e) -> b^e` |
+| `res.traverse F XS` | `(a->(b^e)) [a] -> [b]^e` |
+| `res.bimap F G RESULT` | `(a->b) (e->f) (a^e) -> b^f` |
 | `res.partition RESULTS` | `[a^e] -> ([a],[e])` |
 | `res.ok RESULT`, `res.optional RESULT` | `(a^e) -> b`, `(a^e) -> ?a` respectively |
 
@@ -1343,6 +1349,45 @@ unchanged. The input and callback results must share an error type.
 already evaluated sequence. Partition returns plain payloads in
 relative order on each side. `res.optional` drops failures and their
 provenance. None executes actions.
+
+Apply invokes the function once only when both inputs succeed or are
+present; result apply keeps the function's failure if both inputs fail.
+Traverse calls its callback left to right, stopping at the first absence
+or failure. Collect receives already evaluated values. Empty traversal
+and collect succeed with an empty sequence; bimap invokes only the
+selected branch and preserves the original provenance for mapped failures.
+
+### Actions and sequence composition
+
+`@: F ACTION` has type `(a->b) !a -> !b`, like `act.map`. It constructs
+a new suspension. Its callback and source action run only when the new
+action is executed. An inner result is data, whether successful or
+failed; use explicit propagation to handle it.
+
+| Operation | Type |
+|---|---|
+| `act.pure V` | `a -> !a` |
+| `act.map F A` | `(a->b) !a -> !b` |
+| `act.ap AF AX` | `!(a->b) !a -> !b` |
+| `act.bind F A` | `(a->!b) !a -> !b` |
+| `act.collect AS` | `[!a] -> ![a]` |
+| `act.traverse F XS` | `(a->!b) [a] -> ![b]` |
+| `seq.ap FS XS` | `[a->b] [a] -> [b]` |
+| `seq.bind F XS` | `(a->[b]) [a] -> [b]` |
+
+Ordinary arguments are evaluated strictly when constructing an action.
+Execution of `act.ap` runs its function action, then its argument
+action, then the function. Bind runs its source and then the action
+returned by the callback. Collect runs actions left to right; traverse
+interleaves each callback with execution of the action it returns.
+Executing a suspension again repeats its computation. Map, apply and
+bind never unwrap ordinary optionals or results or force additional
+action layers implicitly.
+
+Sequence apply is a Cartesian, function-major operation, not zip.
+Sequence bind concatenates the callback's sequences from left to right.
+These operations do not execute actions stored as values. See the
+[context example](../examples/tacit/contexts.flx).
 
 ### Text, regular expressions and dates
 

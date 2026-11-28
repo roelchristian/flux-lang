@@ -27,6 +27,12 @@ notes and superseded specifications are in [Git history](https://github.com/roel
   collection operators, and multi-branch tuples and composition. Refresh
   the example corpus without changing its expected outputs.
 
+## Draft 0.33
+
+- Contextus: map, apply, bind, collect and traverse in checked concrete
+  contexts. Action operations build suspensions; effects still require
+  explicit execution.
+
 ## Draft 0.32
 
 - Fundamenta: drive checked user calls in true tail position without

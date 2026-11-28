@@ -374,9 +374,53 @@ pub enum CoreOp {
     ArrayScatter,
     ArrayWindow,
     ArrayConvolve,
+    ActionPure,
+    ActionMap,
+    ActionAp,
+    ActionBind,
+    ActionCollect,
+    ActionTraverse,
+    OptAp,
+    OptCollect,
+    OptTraverse,
+    ResAp,
+    ResTraverse,
+    ResBimap,
+    SeqAp,
+    SeqBind,
 }
 
 impl CoreOp {
+    pub(crate) const fn action_combinator(self) -> bool {
+        matches!(
+            self,
+            Self::ActionPure
+                | Self::ActionMap
+                | Self::ActionAp
+                | Self::ActionBind
+                | Self::ActionCollect
+                | Self::ActionTraverse
+        )
+    }
+
+    pub(crate) const fn pure_context_combinator(self) -> bool {
+        matches!(
+            self,
+            Self::OptAp
+                | Self::OptCollect
+                | Self::OptTraverse
+                | Self::ResAp
+                | Self::ResTraverse
+                | Self::ResBimap
+                | Self::SeqAp
+                | Self::SeqBind
+        )
+    }
+
+    pub(crate) const fn context_combinator(self) -> bool {
+        self.action_combinator() || self.pure_context_combinator()
+    }
+
     pub(crate) const fn structured_io(self) -> bool {
         matches!(
             self,

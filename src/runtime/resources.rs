@@ -254,6 +254,9 @@ impl<T> TrackedVec<T> {
         self.items.push(value);
         Ok(())
     }
+    pub(super) fn pop(&mut self) -> Option<T> {
+        self.items.pop()
+    }
     pub(super) fn truncate(&mut self, len: usize) {
         self.items.truncate(len);
     }

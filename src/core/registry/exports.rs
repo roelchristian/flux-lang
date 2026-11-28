@@ -31,9 +31,12 @@ const LEGACY_TABLE: &[Member] = exports!(
 const STATISTICS: &[Member] = exports!("stat": "avg", "pct");
 const LEGACY_STATISTICS: &[Member] = exports!("stats": "avg", "mean", "pct", "sd", "cor");
 
-const OPT: &[Member] = exports!("opt": "map", "bind", "result");
-const RES: &[Member] =
-    exports!("res": "map", "bind", "maperr", "collect", "partition", "ok", "optional");
+const OPT: &[Member] = exports!("opt": "map", "bind", "result", "ap", "collect", "traverse");
+const RES: &[Member] = exports!(
+    "res": "map", "bind", "maperr", "collect", "partition", "ok", "optional", "ap", "traverse", "bimap"
+);
+const ACTIONS: &[Member] = exports!("act": "pure", "map", "ap", "bind", "collect", "traverse");
+const SEQUENCE: &[Member] = exports!("seq": "ap", "bind");
 const FS: &[Member] = exports!("fs": "ls", "mkdir", "base", "join", "exists");
 const SYS: &[Member] = exports!("sys": "args", "env", "pid");
 const STR: &[Member] = exports!("str": "upper", "lower", "trim", "split", "join");
@@ -75,6 +78,8 @@ pub fn module_items(path: &str) -> Option<impl Iterator<Item = (&'static str, us
         "stats" | "statistics" => LEGACY_STATISTICS,
         "opt" => OPT,
         "res" => RES,
+        "act" => ACTIONS,
+        "seq" => SEQUENCE,
         "fs" => FS,
         "sys" => SYS,
         "str" => STR,

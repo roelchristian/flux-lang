@@ -265,6 +265,19 @@ impl Engine<'_> {
             | "df.asof" | "df.union" | "df.distinct" | "df.select" | "df.dropna" | "df.fill"
             | "df.present" => self.relational_call(env, n, args, want, effect)?,
 
+            _ if spec
+                .and_then(|entry| entry.op)
+                .is_some_and(|op| op.context_combinator()) =>
+            {
+                self.context_call(
+                    env,
+                    spec.and_then(|entry| entry.op).unwrap(),
+                    args,
+                    want,
+                    effect,
+                )?
+            }
+
             "^0" | "^1" | "opt.map" | "opt.bind" | "opt.result" | "res.map" | "res.bind"
             | "res.maperr" | "res.collect" | "res.partition" | "res.ok" | "res.optional" => {
                 self.native_combinator(env, n, args, want, effect)?

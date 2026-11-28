@@ -103,7 +103,7 @@ fn result_constraints_and_retired_effect_spelling_are_checked() {
     rejects("x := ^+ (?1 7z);", &["unify"]);
     rejects(
         "f(x:z):z := x; y := @: &f (print 3z);",
-        &["sequence or table"],
+        &["cannot unify z with ()^ioerr"],
     );
     rejects("!{ @> 1z; };", &["retired I/O operator"]);
     rejects(

@@ -10,7 +10,7 @@ impl Builtin {
                 None,
             ),
             Map => (
-                "A unary callback ~a->~b maps a sequence [~a] to [~b]. Mapping table rows yields a sequence; mapping dictionary values retains the keys. Dense mapping preserves dimensions. Mapping an optional or result preserves its outer constructor, skipping absence and failure. Actions returned by the callback remain suspended.",
+                "A unary callback ~a->~b maps a sequence [~a] to [~b]. Mapping table rows yields a sequence; mapping dictionary values retains the keys. Dense mapping preserves dimensions. Mapping an optional or result preserves its outer constructor, skipping absence and failure. Mapping over !~a constructs !~b; the source and callback are run only when it is forced with !. Returned actions are never implicitly forced.",
                 Some(r#"@: (\x -> * x x) [1 2 3];"#),
             ),
             ResultSuccess => (
@@ -27,6 +27,58 @@ impl Builtin {
             ),
             ResBind => (
                 "Apply a result-valued callable to a successful payload, leaving a prior failure unchanged. The callable must return a result with the same error type.",
+                None,
+            ),
+            ActionPure => (
+                "Lift an already evaluated value into a suspended action. Forcing it returns the value unchanged.",
+                None,
+            ),
+            ActionMap => (
+                "Map a unary callable over a suspended action. Construction runs neither; each force executes the source, then applies the callable without forcing or unwrapping its result.",
+                None,
+            ),
+            ActionAp => (
+                "On each explicit force, execute the action producing a callable, then execute the action producing its argument, then apply the callable once.",
+                None,
+            ),
+            ActionBind => (
+                "Defer execution of an action and an action-producing continuation. On force, execute the source once and then execute the action returned by the continuation. Inner results are ordinary values.",
+                None,
+            ),
+            ActionCollect => (
+                "Suspend execution of a sequence of actions. On force, execute them left to right and collect their returned values without unwrapping a result.",
+                None,
+            ),
+            ActionTraverse => (
+                "On each force, apply the callable to each input from left to right and force its action before visiting the next input. Construction invokes no callbacks.",
+                None,
+            ),
+            OptAp => (
+                "Apply an optional callable to an optional argument only when both are present; otherwise yield absence.",
+                None,
+            ),
+            OptCollect | OptTraverse => (
+                "Collect present payloads in input order, yielding absence on the first absent item. opt.traverse applies its optional-valued callback left to right and stops invoking it at the first absence.",
+                None,
+            ),
+            ResAp => (
+                "Apply a callable result to an argument result when both succeeded, preserving the common error type. If both operands failed, return the first failure unchanged.",
+                None,
+            ),
+            ResTraverse => (
+                "Apply a result-valued callable in input order. Collect successful payloads or preserve the first failure without invoking the callback for later items.",
+                None,
+            ),
+            ResBimap => (
+                "Transform the success or the failure payload with its corresponding callable. Only the selected callable runs; a transformed failure retains the original provenance.",
+                None,
+            ),
+            SeqAp => (
+                "Apply every callable to every argument in function-major order. This is Cartesian application, not zip.",
+                None,
+            ),
+            SeqBind => (
+                "Map a sequence-producing callable in input order and concatenate its returned sequences without forcing or unwrapping their elements.",
                 None,
             ),
             ArrayMap => (

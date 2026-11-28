@@ -461,10 +461,11 @@ fn relational_same(left: &Type, right: &Type) -> bool {
 }
 pub(super) fn uses_contextual_signature(op: CoreOp) -> bool {
     use CoreOp::*;
-    matches!(
-        op,
-        Map | OptMap | ResMap | ResBind | ResOk | ResultSuccess | ResultFailure
-    )
+    op.context_combinator()
+        || matches!(
+            op,
+            Map | OptMap | ResMap | ResBind | ResOk | ResultSuccess | ResultFailure
+        )
 }
 
 pub(super) fn contextual_signature(
@@ -477,15 +478,20 @@ pub(super) fn contextual_signature(
     if *output == Type::Never && inputs.contains(&&Type::Never) {
         return Ok(());
     }
-    if op == Map
-        && !inputs
-            .get(1)
-            .is_some_and(|ty| matches!(ty, Type::Optional(_) | Type::Result(..)))
-        && !matches!(output, Type::Optional(_) | Type::Result(..))
-    {
+    let contextual =
+        |ty: &Type| matches!(ty, Type::Optional(_) | Type::Result(..) | Type::Action(_));
+    if op == Map && !inputs.get(1).is_some_and(|ty| contextual(ty)) && !contextual(output) {
         // The other existing map overloads keep their present validator.
+        // An action context must have been lowered to the ActionMap identity.
         return Ok(());
     }
+    let same = |actual: Option<&Type>, expected: &Type| {
+        actual.is_some_and(|ty| relational_same(ty, expected))
+    };
+    let unary = |function: &Type, input: &Type, output: &Type| {
+        fun_type(function)
+            .is_some_and(|(a, b)| relational_same(a, input) && relational_same(b, output))
+    };
     let valid = match (op, inputs, output) {
         (ResultSuccess, [item], Type::Result(ok, _)) => relational_same(item, ok),
         (ResultFailure, [item], Type::Result(_, err)) => relational_same(item, err),
@@ -505,6 +511,67 @@ pub(super) fn contextual_signature(
         (ResBind, [Type::Fun(a, b), Type::Result(incoming, old)], Type::Result(_, new)) => {
             relational_same(a, incoming) && relational_same(b, output) && relational_same(old, new)
         }
+        (ActionPure, [value], Type::Action(out)) => relational_same(value, out),
+        (ActionMap, [Type::Fun(input, mapped), Type::Action(source)], Type::Action(output)) => {
+            relational_same(input, source) && relational_same(mapped, output)
+        }
+        (ActionAp, [Type::Action(fun), Type::Action(arg)], Type::Action(out)) => {
+            unary(fun, arg, out)
+        }
+        (ActionBind, [Type::Fun(input, mapped), Type::Action(source)], Type::Action(_)) => {
+            relational_same(input, source) && relational_same(mapped, output)
+        }
+        (ActionCollect, [Type::Seq(items)], Type::Action(out)) => match items.as_ref() {
+            Type::Action(item) => same(seq_type(out), item),
+            _ => false,
+        },
+        (ActionTraverse, [Type::Fun(input, next), Type::Seq(source)], Type::Action(out)) => {
+            match next.as_ref() {
+                Type::Action(mapped) => {
+                    relational_same(input, source) && same(seq_type(out), mapped)
+                }
+                _ => false,
+            }
+        }
+        (OptAp, [Type::Optional(fun), Type::Optional(arg)], Type::Optional(out)) => {
+            unary(fun, arg, out)
+        }
+        (OptCollect, [Type::Seq(items)], Type::Optional(out)) => match items.as_ref() {
+            Type::Optional(item) => same(seq_type(out), item),
+            _ => false,
+        },
+        (OptTraverse, [Type::Fun(input, next), Type::Seq(source)], Type::Optional(out)) => {
+            match next.as_ref() {
+                Type::Optional(mapped) => {
+                    relational_same(input, source) && same(seq_type(out), mapped)
+                }
+                _ => false,
+            }
+        }
+        (
+            ResAp,
+            [Type::Result(fun, first), Type::Result(arg, second)],
+            Type::Result(out, error),
+        ) => {
+            unary(fun, arg, out) && relational_same(first, error) && relational_same(second, error)
+        }
+        (ResTraverse, [Type::Fun(input, next), Type::Seq(source)], Type::Result(out, error)) => {
+            match next.as_ref() {
+                Type::Result(mapped, current) => {
+                    relational_same(input, source)
+                        && same(seq_type(out), mapped)
+                        && relational_same(current, error)
+                }
+                _ => false,
+            }
+        }
+        (ResBimap, [success, failure, Type::Result(input, err)], Type::Result(output, error)) => {
+            unary(success, input, output) && unary(failure, err, error)
+        }
+        (SeqAp, [Type::Seq(fun), Type::Seq(arg)], Type::Seq(out)) => unary(fun, arg, out),
+        (SeqBind, [Type::Fun(input, next), Type::Seq(source)], Type::Seq(_)) => {
+            relational_same(input, source) && relational_same(next, output)
+        }
         _ => false,
     };
     if valid {
@@ -512,7 +579,7 @@ pub(super) fn contextual_signature(
     } else {
         Err(invalid(
             span,
-            "HIR option or result operation disagrees with its checked signature",
+            "HIR contextual operation disagrees with its checked signature",
         ))
     }
 }
