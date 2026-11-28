@@ -260,6 +260,27 @@ A computed intermediate narrower than the final traversal is declined; it
 would otherwise repeat its work. Eligible final-axis sum, all and any
 consume fused cells in the original lane order.
 
+Machina IV can include dense `@:` and `arr.map` stages when the callback
+is a direct builtin reference or a ready, unbound alias with a proven
+same-domain real or Boolean signature. Its scalar operation must be total,
+pure and call no other callbacks. Callable operands retain their own work
+and checked provenance. Map–map and map–last-axis-reduction avoid
+intermediate arrays without reordering arithmetic or performing any
+callback speculatively. A lone already-packed real map before an ordered
+reduction keeps the materializing path for strided inputs: the measured
+extra cost of tiled gathers outweighed saving its temporary array.
+
+The standalone dense map also specializes an unbound user function whose
+admitted body consists only of the formal input and up to eight checked
+total scalar unary operations. This includes same-domain rank-one
+callbacks instantiated to a real or Boolean item; the first cell still
+executes the ordinary callback to admit the actual frame, substitutions,
+depth and memory. Bulk metering applies only if its observed charge
+agrees with the static instruction count and covers all later cells.
+Captured value loads, opaque calls and arbitrary closures keep their
+existing evaluator; no capture relocation, SIMD or parallel execution
+is performed.
+
 Admission checks source order, depth, volume, logical work and live-buffer
 headroom before evaluating cells. A failed tentative cell abandons the packed
 output and replays ordinary checked stages once, without recursively retrying
@@ -270,6 +291,9 @@ panels only after an overflow proof; it never reassociates a dot product.
 
 Pair `benchmarks/machina.py` with `benchmarks/machina_iii_oracle.py`;
 report materialization reductions and regressions, not just faster workloads.
+The `functional` group measures composed maps, ordered reductions with
+contiguous and strided inputs, polymorphic scalar callbacks, and a partial
+control deliberately kept on the non-fused map path.
 
 ## Tables and queries
 

@@ -48,7 +48,9 @@ impl Tile {
 
     fn coordinates(&mut self, dims: &[usize], n: usize) {
         for lane in &mut self.coords[..n] {
-            *lane = self.current;
+            // Reader strides only consult active axes. Avoid copying 16
+            // coordinates per lane for common rank-one/two array views.
+            lane[..dims.len()].copy_from_slice(&self.current[..dims.len()]);
             for (coord, &dim) in self.current.iter_mut().zip(dims).rev() {
                 *coord += 1;
                 if *coord < dim {
@@ -81,6 +83,7 @@ impl<'a> Program<'a> {
                     Op::Input(stage.domain, i)
                 }
                 Source::Unary(op, _) => Op::Unary(op, stage.children[0]?),
+                Source::Map(_, _) => Op::Unary(stage.mapper?, stage.children[0]?),
                 Source::Binary(op, _, _) => Op::Binary(op, stage.children[0]?, stage.children[1]?),
                 Source::Reduce(..) => return None,
             };

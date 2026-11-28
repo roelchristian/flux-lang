@@ -1,12 +1,12 @@
 //! Bounded occurrence lowering and a second pass over evaluation order,
 //! metadata, work, and lifetime accounting. No language expression runs.
 use super::{
-    kernel::{self, Domain, Lane, Source},
+    kernel::{self, Domain, Lane, Source, Unary},
     layout::{Reader, Shape},
 };
 use crate::{
     hir::{ExprId, HirProgram},
-    hir_eval::{array::Dense, resources, subtract_work, V},
+    hir_eval::{array::Dense, engine::NATIVE_LEAF_DEPTH_CEILING, resources, subtract_work, V},
     resolve::SymbolId,
 };
 
@@ -26,6 +26,7 @@ pub(super) struct Stage<'a> {
     pub(super) shape: Option<Shape>,
     pub(super) children: [Option<usize>; 2],
     pub(super) input: Option<Input<'a>>,
+    pub(super) mapper: Option<Unary>,
 }
 
 impl Input<'_> {
@@ -96,6 +97,10 @@ impl<'a> Candidate<'a> {
                 *slot = Some(self.descend(p, operand, lookup, depth + 1)?);
             }
         }
+        let mapper = match source {
+            Source::Map(callback, _) => Some(callback.kernel(domain, lookup)?),
+            _ => None,
+        };
         let input = read_input(source, domain, dense, lookup)?;
         let shape = self.output_shape(source, children, input)?;
         if shape.is_some() != dense {
@@ -109,6 +114,7 @@ impl<'a> Candidate<'a> {
             shape,
             children,
             input,
+            mapper,
         });
         self.count += 1;
         Some(slot)
@@ -127,7 +133,7 @@ impl<'a> Candidate<'a> {
     ) -> Option<Option<Shape>> {
         match source {
             Source::Load(_) | Source::Literal(_) => input?.shape(),
-            Source::Unary(..) => self.shape_at(children[0]),
+            Source::Unary(..) | Source::Map(..) => self.shape_at(children[0]),
             Source::Binary(..) => {
                 match (self.shape_at(children[0])?, self.shape_at(children[1])?) {
                     (Some(a), Some(b)) => Some(Some(Shape::broadcast(a, b)?)),
@@ -155,7 +161,19 @@ impl<'a> Candidate<'a> {
         }
         let (run_shape, width, lane_root) = if let Source::Reduce(_, _) = root.source {
             let child = root.children[0]?;
-            let shape = self.stage(child)?.shape?;
+            let stage = self.stage(child)?;
+            let shape = stage.shape?;
+            // For a lone already-packed real map with a strided input, the
+            // materializing path uses a tight reader and ordered contiguous
+            // reduction. Avoid replacing it with more costly tiled gathers.
+            if matches!(stage.mapper, Some(Unary::Real(op)) if op.has_packed_map())
+                && matches!(
+                    stage.children[0].and_then(|slot| self.stage(slot)?.input),
+                    Some(Input::Dense(input)) if shape.len != 0 && input.real_slice().is_none()
+                )
+            {
+                return None;
+            }
             (shape, shape.remove_last()?.1, child)
         } else {
             (result, 0, self.root)
@@ -168,10 +186,13 @@ impl<'a> Candidate<'a> {
             headroom: resources::available_memory(),
             kernels: 0,
             fork: false,
+            mapped: false,
             run_shape,
         };
         self.visit(p, self.root, depth, true, &mut proof, &lookup)?;
-        if proof.next != self.count || proof.kernels < 2 || (!proof.fork && lane_root == self.root)
+        if proof.next != self.count
+            || proof.kernels < 2
+            || (!proof.fork && !proof.mapped && lane_root == self.root)
         {
             return None;
         }
@@ -182,6 +203,7 @@ impl<'a> Candidate<'a> {
             width,
             lane_root,
             domain: root.domain,
+            callbacks: proof.mapped,
         })
     }
 
@@ -206,6 +228,20 @@ impl<'a> Candidate<'a> {
         }
         if !root {
             subtract_work(&mut proof.fuel, 1).ok()?;
+        }
+        if let Source::Map(callback, _) = checked {
+            // The function expression is evaluated before the array operand,
+            // at the same depth as that operand. No application has run yet.
+            if depth >= proof.max_depth
+                || depth > NATIVE_LEAF_DEPTH_CEILING
+                || stage.mapper != Some(callback.kernel(stage.domain, lookup)?)
+            {
+                return None;
+            }
+            subtract_work(&mut proof.fuel, 1).ok()?;
+            proof.mapped = true;
+        } else if stage.mapper.is_some() {
+            return None;
         }
         let mut siblings = 0usize;
         for (child, id) in stage.children.into_iter().zip(checked.operands()) {
@@ -246,6 +282,17 @@ impl<'a> Candidate<'a> {
                 } else {
                     proof.run_shape.len.checked_add(len)?
                 }
+            }
+            Source::Map(..) => {
+                let len = stage.shape?.len;
+                if len != proof.run_shape.len {
+                    return None;
+                }
+                // Witness dispatch and array::apply each tick once. After
+                // that, each saturated primitive callback charges one
+                // application and one scalar op, even when not executed.
+                subtract_work(&mut proof.fuel, 1).ok()?;
+                len.checked_mul(2)?
             }
             Source::Binary(..) | Source::Unary(..) => {
                 if stage.input.is_some() {
@@ -309,6 +356,7 @@ struct Walk {
     headroom: usize,
     kernels: usize,
     fork: bool,
+    mapped: bool,
     run_shape: Shape,
 }
 
@@ -319,4 +367,5 @@ pub(super) struct Checked {
     pub(super) width: usize,
     pub(super) lane_root: usize,
     pub(super) domain: Domain,
+    pub(super) callbacks: bool,
 }

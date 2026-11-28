@@ -4,6 +4,7 @@ use super::{
     array, compact_exact, error, real_binary, resources, CoreOp, Dense, Eval, Fast, Function,
     LiftMode, NumericResult, Packed, Prim, Rc, Span, Type, V,
 };
+use crate::hir_eval::numeric::TotalRealUnary;
 
 pub(in crate::hir_eval) struct ScanPlan<'a> {
     input: &'a Dense,
@@ -211,10 +212,9 @@ pub(in crate::hir_eval) fn mapped(
         return None;
     };
     let op = unbound_primitive(callback)?;
-    if !matches!(
-        op,
-        CoreOp::Negate | CoreOp::Abs | CoreOp::MathSin | CoreOp::MathExp
-    ) {
+    if op != CoreOp::MathExp
+        && !TotalRealUnary::from_core(op).is_some_and(TotalRealUnary::has_packed_map)
+    {
         return None;
     }
     // One checked application and one scalar core tick per cell.

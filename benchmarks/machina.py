@@ -33,7 +33,7 @@ from paired import Arm, WARMUPS, Workload, arm_records, emit, result, rss_tool, 
 
 
 DEFAULT_GROUPS = ("shared", "dense", "mathesis", "matrix")
-GROUPS = (*DEFAULT_GROUPS, "construction", "edge", "dag", "rectangular")
+GROUPS = (*DEFAULT_GROUPS, "construction", "edge", "dag", "rectangular", "functional")
 MATRIX_SIZES = (128, 256, 512, 1024)
 LARGE_SIZES = (100_000, 1_000_000, 10_000_000)
 INT_LIMIT = 10_000_000
@@ -463,12 +463,53 @@ def rectangular_matrix_workloads(args, n):
         )
 
 
+def functional_workloads(args, n):
+    """Typed callbacks, ordered contraction, and an unproven partial control."""
+    setup = (
+        '<< "math";\n'
+        f"a := :r (form {dimensions(n)} (.. 1z {n}z));"
+    )
+    places = sampled(n)
+    coords = [(i,) for i in places]
+    for label, expr, definitions, values in (
+        ("map-map", "@: &-: (@: &math.cos a)", setup,
+         (-math.cos(i) for i in places)),
+        ("map-user", "@: &magnitude a", setup + "\nmagnitude(x:~a):~a | num ~a := | x;",
+         iter(places)),
+        ("partial-control", "@: &math.exp (@: &math.sin scaled)",
+         setup + f"\nscaled := / a {n}r;",
+         (math.exp(math.sin(i / n)) for i in places)),
+    ):
+        yield real_output(
+            f"functional-{label}-{n}", "functional", definitions,
+            f"value := {expr};", coords, values, n, args.kernel_repeats,
+        )
+    rows, cols = rectangular_shape(n, args.width)
+    base = f"a := :r (form {dimensions(rows, cols)} (.. 1z {n}z));"
+    for layout, definitions, operand, count, model in (
+        ("contiguous", base, "a", rows,
+         lambda i: -(cols * cols * (i - 1) + cols * (cols + 1) // 2)),
+        ("strided", base + "\nview := |: a;", "view", cols,
+         lambda j: -(rows * j + cols * rows * (rows - 1) // 2)),
+    ):
+        points = sampled(count)
+        yield emit(
+            f"functional-map-reduce-{layout}-{n}", "functional", definitions,
+            f"value := +/ (@: &-: {operand});",
+            ["dim value", *(f"(:z {cell('value', i)})" for i in points)],
+            [sequence([count]), *(model(i) for i in points)],
+            repeat=args.kernel_repeats, elements=n, layout=layout, role="kernel",
+            throughput_units=n * args.kernel_repeats,
+        )
+
+
 def workloads(args, directory):
     if "shared" in args.groups:
         yield from shared_workloads(args, directory)
     vector_groups = (
         ("dense", dense_workloads), ("mathesis", mathesis_workloads),
         ("construction", construction_workloads), ("edge", edge_workloads), ("dag", dag_workloads),
+        ("functional", functional_workloads),
     )
     matrix_groups = (("matrix", matrix_workloads), ("rectangular", rectangular_matrix_workloads))
     sizes = (*args.elements, *(LARGE_SIZES if args.large else ()))
