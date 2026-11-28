@@ -440,3 +440,65 @@ value := rev 2z
     )
     .accepts("", "2\n");
 }
+
+#[test]
+fn layout_item_boundaries_coexist_with_written_shape_separators() {
+    equivalent(
+        r#"<< "arr"
+keep(x:array[z; 2]):array[z; 2] :=
+    value := x
+    value
+
+words := [";" "unchanged"];
+dimensions := arr.shape (keep form [2n] [7z 9z])
+!^ =>
+    ! print dimensions
+    ! print words
+"#,
+        r#"<< "arr";
+keep(x:array[z; 2]):array[z; 2] := { value := x; value };
+words := [";" "unchanged"];
+dimensions := arr.shape (keep form [2n] [7z 9z]);
+!^{ ! print dimensions; ! print words; };
+"#,
+        "",
+        "[2]\n[; unchanged]\n",
+    );
+}
+
+#[test]
+fn offside_bodies_inside_authored_sequences_preserve_delimiter_nesting() {
+    equivalent(
+        r#"numbers := [
+    =>
+        a := 4z
+        b := ? =>
+            0b : 0z
+            _ : 3z
+        + a b
+    =>
+        c := 8z
+        c
+    9z
+]
+!^ =>
+    ! print numbers
+"#,
+        r#"numbers := [{ a := 4z; b := ?{ 0b : 0z; _ : 3z; }; + a b } { c := 8z; c } 9z];
+!^{ ! print numbers; };
+"#,
+        "",
+        "[7 8 9]\n",
+    );
+}
+
+#[test]
+fn an_incomplete_prefix_cannot_consume_a_sibling_item() {
+    let source = "x := [\n    =>\n        y := + 1z\n        9z\n]\n";
+    let output = Fixture::new(source).cli("check", "");
+    let error = String::from_utf8(output.stderr).unwrap();
+    assert!(!output.status.success(), "{error}");
+    assert!(error.contains("main.flx:3:"), "{error}");
+    assert!(error.contains("missing operand 2 of 2 for `+`"), "{error}");
+    assert!(!error.contains('\0'), "{error}");
+}

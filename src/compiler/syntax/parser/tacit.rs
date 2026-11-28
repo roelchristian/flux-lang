@@ -322,7 +322,7 @@ impl Parser {
         };
         let mut captures = Vec::new();
         let tacit = self.tacit(level, cx, &mut captures)?;
-        if !matches!(self.peek(), "" | "}" | ";") {
+        if !matches!(self.peek(), "" | "}" | ";" | super::ITEM_BOUNDARY) {
             return self.err("unexpected additional tacit operand; expected `}`");
         }
         self.expect("}")?;
@@ -493,7 +493,7 @@ impl Parser {
             _ => "hook requires two function operands",
         };
         let mut operand = |parser: &mut Self, cx| {
-            if matches!(parser.peek(), "" | "}" | ")" | ";") {
+            if matches!(parser.peek(), "" | "}" | ")" | ";" | super::ITEM_BOUNDARY) {
                 return Err(Error::new(token.start, description));
             }
             parser.tacit(level, cx, captures)
@@ -539,11 +539,11 @@ impl Parser {
         captures: &mut Vec<Capture>,
     ) -> PResult<Kind> {
         let combiner = self.tacit(level, cx.function(), captures)?;
-        self.expect(";")?;
+        self.expect_item_boundary()?;
         let mut branches = Vec::new();
         loop {
-            if matches!(self.peek(), "" | "}" | ";") {
-                return self.err("tacit fork requires a branch after `;`");
+            if matches!(self.peek(), "" | "}" | ";" | super::ITEM_BOUNDARY) {
+                return self.err("tacit fork requires a branch after its item boundary");
             }
             if branches.len() >= MAX_BRANCHES {
                 return self.err(format!(
@@ -554,7 +554,7 @@ impl Parser {
             if self.eat("}") {
                 break;
             }
-            self.expect(";")?;
+            self.expect_item_boundary()?;
         }
         Ok(Kind::Fork(Box::new(combiner), branches))
     }

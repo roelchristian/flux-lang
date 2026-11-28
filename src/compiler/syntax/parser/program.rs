@@ -119,7 +119,7 @@ impl Parser {
                 let (path, alias, _) = self.import_decl()?;
                 i = self.pos;
                 imports.push(ImportDecl { path, alias, start });
-            } else if let Some(end) = self.find(i, &[";"], &[]) {
+            } else if let Some(end) = self.find(i, crate::layout::ITEM_BOUNDARIES, &[]) {
                 i = end + 1;
             } else {
                 break;
@@ -160,7 +160,7 @@ impl Parser {
         // qualified callable arity is part of the interface, not the inferred type.
         let mut i = 0;
         while !self.at(i).is_empty() {
-            let Some(end) = self.find(i, &[";"], &[]) else {
+            let Some(end) = self.find(i, crate::layout::ITEM_BOUNDARIES, &[]) else {
                 break;
             };
             if self.at(i) == "<<" {
@@ -244,14 +244,14 @@ impl Parser {
                     }
                 }
                 self.expect(")")?;
-                self.expect(";")?;
+                self.expect_item_boundary()?;
             } else if matches!(self.peek(), "!" | "!{" | "!^{") {
                 let start = self.offset();
                 let e = self.expr(false)?;
                 if !matches!(e, Expr::Action(..)) {
                     return Err(Error::new(start, "expected an anonymous entry action"));
                 }
-                self.expect(";")?;
+                self.expect_item_boundary()?;
                 if !self.peek().is_empty() {
                     return self.err("anonymous entry action must be last and unique");
                 }
@@ -353,7 +353,7 @@ impl Parser {
             }
             stem.to_owned()
         };
-        self.expect(";")?;
+        self.expect_item_boundary()?;
         Ok((raw, alias, t.start))
     }
 }

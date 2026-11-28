@@ -122,7 +122,10 @@ fn validate_expansion(root: &Tacit, surrounding_depth: usize) -> PResult<()> {
 }
 
 fn boundary(token: &str) -> bool {
-    matches!(token, "" | ")" | "]" | "}" | ";" | ",")
+    matches!(
+        token,
+        "" | ")" | "]" | "}" | ";" | "," | crate::layout::ITEM_BOUNDARY
+    )
 }
 
 fn callback_arity(name: &str, index: usize) -> Option<usize> {
@@ -237,7 +240,7 @@ impl Parser {
     ) -> PResult<Tacit> {
         let tacit = self.modern_term(level, cx, Position::Root, captures)?;
         if closing == "}" {
-            self.eat(";");
+            self.eat_item_boundary();
         }
         if self.peek() != closing {
             if closing == ")" && (self.peek().is_empty() || matches!(self.peek(), "}" | "]")) {
@@ -346,7 +349,7 @@ impl Parser {
                 "@" if adjacent && self.eat("{") => {
                     let combiner =
                         self.modern_term(level, cx.unary(), Position::Callback, captures)?;
-                    self.expect(";")?;
+                    self.expect_item_boundary()?;
                     let branches = self.tacit_many(level, cx, 1, false, captures)?;
                     Kind::Fork(Box::new(combiner), branches)
                 }
@@ -599,7 +602,7 @@ impl Parser {
             // bundle; preceding functions each receive one intermediate.
             let item_cx = if compose
                 && self
-                    .find(self.pos, &[";"], &["}"])
+                    .find(self.pos, crate::layout::ITEM_BOUNDARIES, &["}"])
                     .is_some_and(|sep| self.at(sep + 1) != "}")
             {
                 cx.unary()
@@ -608,7 +611,7 @@ impl Parser {
             };
             items.push(self.modern_term(level, item_cx, Position::Root, captures)?);
             if self.peek() != "}" {
-                self.expect(";")?;
+                self.expect_item_boundary()?;
             }
         }
         self.expect("}")?;

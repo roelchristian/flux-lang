@@ -15,7 +15,9 @@ unit-action propagation. The [reference](specification.md#tacit-function-algebra
 gives branch and capture evaluation order.
 
 Before import discovery and arity scanning, each file or REPL fragment
-gets zero-width layout tokens anchored at authored byte offsets. The
+gets zero-width layout tokens anchored at authored byte offsets. Layout
+item boundaries are distinct from authored punctuation; source lexing
+cannot produce them. The
 parser, inference and HIR reuse block operations. Stable syntax IDs
 associate occurrences with types and selected operations; metadata reuse
 also checks declaration and pattern offsets. The formatter uses authored

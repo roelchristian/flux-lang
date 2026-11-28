@@ -64,7 +64,7 @@ impl Parser {
     pub(super) fn implicit_unary_header_at(&self, i: usize) -> bool {
         let arrow = match self.at(i + 1) {
             "=>" => Some(i + 1),
-            ":" | ":#" => self.find(i + 2, &["=>"], &[";", ":="]),
+            ":" | ":#" => self.find(i + 2, &["=>"], &[";", crate::layout::ITEM_BOUNDARY, ":="]),
             _ => None,
         };
         arrow
@@ -102,11 +102,15 @@ impl Parser {
             "[" => self.type_head(i).is_some(),
             "/" => self.arity_header_at(i),
             "=>" | ":" | ":#" if self.implicit_unary_header_at(i) => true,
-            ":" | ":#" => self.find(i + 2, &[":="], &[";"]).is_some(),
+            ":" | ":#" => self
+                .find(i + 2, &[":="], crate::layout::ITEM_BOUNDARIES)
+                .is_some(),
             "(" => self.end_of_group(i + 1).is_some_and(|j| {
                 self.at(j + 1) == ":="
                     || (matches!(self.at(j + 1), ":" | ":#")
-                        && self.find(j + 2, &[":="], &[";"]).is_some())
+                        && self
+                            .find(j + 2, &[":="], crate::layout::ITEM_BOUNDARIES)
+                            .is_some())
             }),
             _ => false,
         }
@@ -189,7 +193,7 @@ impl Parser {
                     hoisted.insert(n, b);
                 }
             }
-            let Some(end) = self.find(i, &[";"], &[]) else {
+            let Some(end) = self.find(i, crate::layout::ITEM_BOUNDARIES, &[]) else {
                 break;
             };
             i = end + 1;

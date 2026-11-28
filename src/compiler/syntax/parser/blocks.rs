@@ -65,7 +65,7 @@ impl Parser {
             let start = self.offset();
             let immediate_execution = auto_propagate && self.peek() == "!";
             let mut body = self.expr(effect)?;
-            if sequence && self.eat(";") {
+            if sequence && self.eat_item_boundary() {
                 if immediate_execution && matches!(&body, Expr::Call(op, _) if op == "!") {
                     body = Expr::AutoPropagate(Box::new(body));
                     self.origins
