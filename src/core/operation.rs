@@ -410,6 +410,8 @@ pub enum CoreOp {
     StreamFold,
     StreamCollect,
     StreamUnfold,
+    ActionBindResult,
+    ActionTraverseResult,
 }
 
 impl CoreOp {
@@ -501,6 +503,8 @@ impl CoreOp {
                 | Self::ActionBind
                 | Self::ActionCollect
                 | Self::ActionTraverse
+                | Self::ActionBindResult
+                | Self::ActionTraverseResult
         )
     }
 

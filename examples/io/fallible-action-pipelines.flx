@@ -1,0 +1,31 @@
+<< "act"
+
+sensorerr ::
+    | missing z
+
+--- A repeatable sensor stand-in; zero marks a missing reading.
+
+measure(x: z): !(z ^ sensorerr) := ! =>
+    notice := ! print ("sample", x)
+    ? (= x 0z) (^0 (missing x)) (^1 x)
+
+scale(x: z): !(z ^ sensorerr) := ! =>
+    notice := ! print ("scale", x)
+    ^1 (* 10z x)
+
+inputs := [2z 0z 3z]
+all := act.traverse &measure inputs
+early := act.traverse_result &measure inputs
+scaled := act.bind_result &scale (measure 2z)
+skipped := act.bind_result &scale (measure 0z)
+
+--- Constructing these actions produced no output.
+
+!^ =>
+    ! print "constructed"
+    ! print (! scaled)
+    ! print (! skipped)
+    ! print "try all"
+    ! print (! all)
+    ! print "stop at first failure"
+    ! print (! early)

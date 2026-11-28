@@ -8,6 +8,8 @@ notes and superseded specifications are in [Git history](https://github.com/roel
 See [runtime policy](docs/implementation.md#runtime-policy) for the current
 Custodia limits and profiling interface.
 
+- Add explicit bind and traversal for actions that stop at the first typed
+  failure, without changing ordinary action composition.
 - Custodia IV: cumulative script I/O caps, bounded printing, host deadlines
   and one-run resource profiles without changing the phase timing protocol.
 - Custodia III: share logical work across execution paths, with weighted wide

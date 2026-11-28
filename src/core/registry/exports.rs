@@ -35,7 +35,9 @@ const OPT: &[Member] = exports!("opt": "map", "bind", "result", "ap", "collect",
 const RES: &[Member] = exports!(
     "res": "map", "bind", "maperr", "collect", "partition", "ok", "optional", "ap", "traverse", "bimap"
 );
-const ACTIONS: &[Member] = exports!("act": "pure", "map", "ap", "bind", "collect", "traverse");
+const ACTIONS: &[Member] = exports!(
+    "act": "pure", "map", "ap", "bind", "collect", "traverse", "bind_result", "traverse_result"
+);
 const SEQUENCE: &[Member] = exports!("seq": "ap", "bind");
 const FS: &[Member] = exports!("fs": "ls", "mkdir", "base", "join", "exists");
 const SYS: &[Member] = exports!("sys": "args", "env", "pid");

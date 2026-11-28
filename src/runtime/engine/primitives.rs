@@ -426,9 +426,9 @@ impl Eval<'_> {
             | ResOk | ResOptional | ResBind | ResultSuccess | ResultFailure | ReadLine | FsList
             | OptAp | OptCollect | OptTraverse | ResAp | ResTraverse | ResBimap | SeqAp
             | SeqBind | ActionPure | ActionMap | ActionAp | ActionBind | ActionCollect
-            | ActionTraverse | FsMkdir | FsBase | FsJoin | SysArgs | SysEnv | SysPid | StrUpper
-            | StrLower | StrTrim | StrSplit | StrJoin | RxFind | DtDays | DtDate | JsonEncode
-            | JsonDecode => {
+            | ActionTraverse | ActionBindResult | ActionTraverseResult | FsMkdir | FsBase
+            | FsJoin | SysArgs | SysEnv | SysPid | StrUpper | StrLower | StrTrim | StrSplit
+            | StrJoin | RxFind | DtDays | DtDate | JsonEncode | JsonDecode => {
                 return Err(invariant(
                     span,
                     "checked standard library operation has no implementation",

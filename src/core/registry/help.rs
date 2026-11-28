@@ -65,6 +65,14 @@ impl Builtin {
                 "On each force, apply the callable to each input from left to right and force its action before visiting the next input. Construction invokes no callbacks.",
                 None,
             ),
+            ActionBindResult => (
+                "Suspend a fallible action and an action-producing continuation with the same result error type. On force, an existing failure is returned unchanged without calling the continuation; a success passes its payload to the continuation and forces its returned action.",
+                None,
+            ),
+            ActionTraverseResult => (
+                "On each force, call the function and force its action for each input from left to right. Collect the successful payloads or return the first typed failure unchanged without visiting later inputs. Construction invokes no callbacks.",
+                None,
+            ),
             OptAp => (
                 "Apply an optional callable to an optional argument only when both are present; otherwise yield absence.",
                 None,

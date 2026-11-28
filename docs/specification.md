@@ -391,8 +391,9 @@ modifier form when constructing a function with a computed count.
 Application and bind admit optionals, results, suspended actions and
 sequences; traversal admits optional, result and action callbacks.
 These spellings select their existing qualified operation before HIR
-execution. A concrete contextual input, callback or result annotation
-must determine the operation. References such as `&@::` also need a
+execution. Composition laws and evaluation boundaries are described under
+[contextual calculus](#contextual-calculus). A concrete contextual input,
+callback or result annotation must determine the operation. References such as `&@::` also need a
 checked context; there is no runtime overload search. Result error
 types and action suspension, Cartesian sequence ordering and failure
 rules remain those of the [contextual operations](#actions-and-sequence-composition).
@@ -1754,6 +1755,8 @@ failed; use explicit propagation to handle it.
 | `act.bind F A` | `(a->!b) !a -> !b` |
 | `act.collect AS` | `[!a] -> ![a]` |
 | `act.traverse F XS` | `(a->!b) [a] -> ![b]` |
+| `act.bind_result F A` | `(a->!(b^e)) !(a^e) -> !(b^e)` |
+| `act.traverse_result F XS` | `(a->!(b^e)) [a] -> !([b]^e)` |
 | `seq.ap FS XS` | `[a->b] [a] -> [b]` |
 | `seq.bind F XS` | `(a->[b]) [a] -> [b]` |
 
@@ -1770,6 +1773,83 @@ Sequence apply is a Cartesian, function-major operation, not zip.
 Sequence bind concatenates the callback's sequences from left to right.
 These operations do not execute actions stored as values. See the
 [context example](../examples/tacit/contexts.flx).
+
+#### Fallible action composition
+
+Ordinary action bind passes the entire payload to its callback, even if
+the payload is an error result. Ordinary action traversal with a
+result-producing action returns `![b^e]`: a typed failure is one result
+in the sequence, not a reason to skip subsequent callbacks or actions.
+The symbolic `@>>` and `@>/` retain these outer-action meanings.
+
+Use these qualified operations to stop at an inner typed failure:
+
+- **`act.bind_result F A`** runs A when forced. On success it calls F
+  with the successful payload, runs the action F returns, and returns
+  that action's result. On failure it returns the original error and
+  provenance without calling F.
+- **`act.traverse_result F XS`** calls F for each input in order, running
+  each returned action before calling F for the next input. It returns
+  the first typed failure with its provenance and skips all later
+  callbacks and actions. On success it returns a result containing the
+  ordered sequence of payloads; empty input yields a successful empty
+  sequence without calling F. Like ordinary action traversal, it checks the
+  collection limit and reserves output capacity for the input length when
+  forced, before invoking any callback.
+
+Both operations construct suspensions. Their arguments are evaluated
+strictly at construction, but the operations do not invoke callbacks or
+execute actions until forced. A bind chain keeps the same error type
+throughout; convert errors explicitly if the stages use different types.
+A fatal diagnostic is not converted into a result. Effects already
+performed are not rolled back, and forcing the same suspension again
+repeats its computation. See the
+[fallible action pipelines example](../examples/io/fallible-action-pipelines.flx).
+
+### Contextual calculus
+
+In the schemata below, `_M_` stands for a single fixed context. It is
+notation for this explanation only. It does not introduce a reserved
+spelling or a constructor variable into Flux. Flux checks each concrete context
+statically; it does not quantify over type constructors.
+
+```text
+pure : a -> _M_ a
+map  : (a -> b) -> _M_ a -> _M_ b                 @:
+apply: _M_ (a -> b) -> _M_ a -> _M_ b             @::
+bind : (a -> _M_ b) -> _M_ a -> _M_ b             @>>
+traverse : (a -> _M_ b) -> [a] -> _M_ [b]         @>/
+```
+
+For optionals, results, actions and sequences, the concrete introductions
+are `?1 X`, `^1 X`, `act.pure X` and `[X]` respectively. A result keeps
+its error type fixed. Map retains the callback output as payload, so an
+optional-valued callback can make a nested optional; bind uses the
+callback's returned optional as the continuation result. In a tacit body,
+`@>> G F` composes contextual stages by applying F to the input, then
+binding G to the result. It does not execute suspended actions. Mapping
+also supports collections that do not have these bind semantics; the
+symbolic traversal supports optional, result and action callbacks, not
+sequence callbacks.
+
+For each of these bind contexts the laws, using function-first bind, are:
+
+```text
+bind(f, pure(x)) = f(x)
+bind(pure, m) = m
+bind(g, bind(f, m)) = bind(x -> bind(g, f(x)), m)
+map(f, m) = bind(x -> pure(f(x)), m)
+```
+
+These equations compare ordinary outcomes, including typed failures,
+when both finite computations complete without fatal diagnostics or
+resource exhaustion. For actions compare forcing the two
+suspensions from equivalent initial host state, including the effects
+in order, rather than comparing the suspension values. The equations
+do not promise identical construction timing, resource accounting, or
+fatal-diagnostic timing, and do not license changing the order in which
+strict arguments are evaluated. In particular `act.pure (F X)` evaluates
+`F X` immediately; use an action block to defer it.
 
 ### Text, regular expressions and dates
 

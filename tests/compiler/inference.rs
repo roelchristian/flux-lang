@@ -19,6 +19,10 @@ fn works(source: &str, expected: &str) {
 }
 
 fn rejected(source: &str, fragment: &str) -> String {
+    rejected_with_code(source, "E0200", fragment)
+}
+
+fn rejected_with_code(source: &str, code: &str, fragment: &str) -> String {
     let result = run_script(&script("inference", source), &["check"]);
     let stderr = String::from_utf8_lossy(&result.stderr).into_owned();
     assert!(
@@ -26,7 +30,7 @@ fn rejected(source: &str, fragment: &str) -> String {
         "{stderr}\n{source}"
     );
     assert!(
-        stderr.contains("E0200") && stderr.contains(fragment),
+        stderr.contains(code) && stderr.contains(fragment),
         "{stderr}\n{source}"
     );
     stderr
@@ -157,4 +161,63 @@ fn type_conflicts_show_the_expected_and_inferred_types_at_the_operand() {
     for detail in ["test.flx:2:12:", "expected: s", "actual: z"] {
         assert!(stderr.contains(detail), "{detail}: {stderr}");
     }
+}
+
+#[test]
+fn fallible_action_operations_cannot_change_their_error_type() {
+    rejected_with_code(
+        r#"
+<< "act"
+old:!(z^s) := act.pure (^0 "first")
+next(x:z):!(z^z) := act.pure (^1 x)
+out := act.bind_result &next old
+"#,
+        "E0402",
+        "incompatible error type",
+    );
+    rejected(
+        r#"
+<< "act"
+next(x:z):!(z^s) := act.pure (^1 x)
+out:!([z]^z) := act.traverse_result &next [1z]
+"#,
+        "cannot unify",
+    );
+    rejected_with_code(
+        r#"
+<< "act"
+bind:(z->!(s^s))->!(z^z)->!(s^s) := &act.bind_result
+"#,
+        "E0402",
+        "incompatible error type",
+    );
+    rejected(
+        r#"
+<< "act"
+traverse:(z->!(s^s))->[z]->!([s]^z) := &act.traverse_result
+"#,
+        "cannot unify",
+    );
+}
+
+#[test]
+fn unannotated_fallible_action_references_generalize_payloads_and_error() {
+    works(
+        r#"
+<< "act"
+bind := &act.bind_result
+traverse := &act.traverse_result
+double(x:z):!(z^s) := act.pure (^1 (+ x x))
+decode(x:s):!(s^z) := act.pure (^1 x)
+bad:!(z^s) := act.pure (^0 "first")
+good:!(s^z) := act.pure (^1 "good")
+! =>
+    a := ! print (! (@@ bind (&double, bad)))
+    b := ! print (! (@@ bind (&decode, good)))
+    c := ! print (! (@@ traverse (&double, [7z 8z])))
+    d := ! print (! (@@ traverse (&decode, ["a" "b"])))
+    ()
+"#,
+        "err first\nok good\nok [14 16]\nok [a b]\n",
+    );
 }

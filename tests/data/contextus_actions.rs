@@ -308,3 +308,30 @@ a := act.traverse &worker [10n 20n 30n]
         &[],
     );
 }
+
+#[test]
+fn failed_traversal_releases_frames_of_discarded_successes_before_replay() {
+    equivalent(
+        r#"
+<< "act"
+
+visit(x:z): !((z -> z)^s) := ! =>
+    carry(y:z): z := + x y
+    ? (= x 7z) (^0 "stop") (^1 &carry)
+
+plan := act.traverse_result &visit (.. 1z 7z)
+
+!^ =>
+    first := ! plan
+    ! print (^+ first)
+    second := ! plan
+    ! print (^+ second)
+    third := ! plan
+    ! print (^+ third)
+    fourth := ! plan
+    ! print (^+ fourth)
+"#,
+        Outcome::Ok("0b\n0b\n0b\n0b\n"),
+        &[("FLUX_MAX_FRAMES", "20")],
+    );
+}

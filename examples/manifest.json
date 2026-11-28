@@ -85,6 +85,10 @@
     "stdout": "(3, 2, [12.300 0.000], 1b)\n"
   },
   {
+    "entry": "examples/io/fallible-action-pipelines.flx",
+    "stdout": "constructed\n(sample, 2)\n(scale, 2)\nok 20\n(sample, 0)\nerr missing 0\ntry all\n(sample, 2)\n(sample, 0)\n(sample, 3)\n[ok 2 err missing 0 ok 3]\nstop at first failure\n(sample, 2)\n(sample, 0)\nerr missing 0\n"
+  },
+  {
     "entry": "examples/io/fallible-actions.flx",
     "stdout": "Executed twice\nExecuted twice\n"
   },
