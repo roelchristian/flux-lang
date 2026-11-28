@@ -3,7 +3,10 @@ use crate::builtins;
 use crate::layout::{is_item_boundary, ITEM_BOUNDARY};
 use crate::lexer::{is_ident, lex, Delimiter, Token};
 pub use crate::Error;
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::{
+    collections::{BTreeMap, HashMap, HashSet},
+    ops::Range,
+};
 
 mod annotation;
 mod ast;
@@ -23,15 +26,47 @@ pub use annotation::{
     parse_type_annotation, ArrayDimension, TypeAnnotation, TypeAnnotationKind, TypePrimitive,
 };
 pub use ast::{
-    Expr, FormattingApplication, ImportDecl, ImportedModule, MatchCase, MatchPattern,
+    Expr, FormattingApplication, ImportDecl, ImportedModule, LegacyScope, MatchCase, MatchPattern,
     MatchPatternKind, MemberKind, ModuleMember, Program, RecoveryCase, RecoveryPattern, Stmt,
     SyntaxId, Variant,
 };
 pub(crate) use combinators::combinator_operands;
 use origins::{originated, Origin};
-pub use program::{discover_imports, parse, parse_module, parse_with_layout};
+pub use program::{
+    discover_imports, parse, parse_module, parse_with_layout, parse_with_layout_and_syntax,
+    parse_with_syntax,
+};
 pub(crate) use program::{standard_owners, ModuleSyntax};
 pub(crate) use tacit::is_capture;
+
+/// Admit historical source for migration or require the Ordo surface grammar.
+/// Both policies share lexical scopes, arity resolution and typed lowering.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum SyntaxPolicy {
+    #[default]
+    Historical,
+    Canonical,
+}
+
+impl SyntaxPolicy {
+    /// Retain original byte spans and diagnose authored punctuation only.
+    pub fn lex(self, source: &str) -> PResult<Vec<Token>> {
+        let tokens = match self {
+            Self::Historical => lex(source),
+            Self::Canonical => crate::lexer::lex_canonical(source),
+        }?;
+        if self == Self::Canonical {
+            if let Some(token) = tokens.iter().find(|token| token.text == ";") {
+                return Err(Error::new(
+                    token.start,
+                    "`;` is reserved in Ordo; use a newline between items, a comma in compact data, or `|` before array dimensions",
+                )
+                .with_excerpt(token.end));
+            }
+        }
+        Ok(tokens)
+    }
+}
 
 type PResult<T> = Result<T, Error>;
 #[derive(Copy, Clone, Debug)]
@@ -44,6 +79,8 @@ enum Binding {
 
 type Prelude = (HashMap<String, Binding>, HashSet<String>);
 struct Parser {
+    syntax: SyntaxPolicy,
+    legacy_scopes: Option<Vec<LegacyScope>>,
     toks: Vec<Token>,
     pos: usize,
     eof: usize,
@@ -70,7 +107,12 @@ fn is_qualified_ident(s: &str) -> bool {
 /// final line commits a complete offside region. Bad tokens and mismatched
 /// closing signs go to normal diagnostics.
 pub fn needs_continuation(source: &str) -> bool {
-    let Ok(tokens) = lex(source) else {
+    needs_continuation_with_syntax(source, SyntaxPolicy::Historical)
+}
+
+/// Like `needs_continuation`, using the selected syntax admission policy.
+pub fn needs_continuation_with_syntax(source: &str, syntax: SyntaxPolicy) -> bool {
+    let Ok(tokens) = syntax.lex(source) else {
         return false;
     };
     let mut stack = Vec::new();
@@ -83,7 +125,7 @@ pub fn needs_continuation(source: &str) -> bool {
             }
         }
     }
-    !stack.is_empty() || crate::layout::needs_continuation(source, &tokens)
+    !stack.is_empty() || crate::layout::needs_continuation(source, &tokens, syntax)
 }
 
 // Lowered binders cannot collide with a bare identifier, module link or
@@ -138,13 +180,59 @@ impl Parser {
             Ok(())
         } else {
             let actual = self.found();
+            let expected = if self.syntax == SyntaxPolicy::Canonical {
+                "newline"
+            } else {
+                "newline or `;`"
+            };
             Err(self
-                .error_here(format!(
-                    "expected newline or `;` between items, found {actual}"
-                ))
-                .with_expected("newline or `;`", actual))
+                .error_here(format!("expected {expected} between items, found {actual}"))
+                .with_expected(expected, actual))
         }
     }
+    /// The same lowered token is accepted when virtual or when a caller
+    /// explicitly requests compatibility. Historical formatting/migration
+    /// retains a trace of genuine computational openers, not data braces.
+    fn computational_opener(&mut self, opener: &Token, replacement: &'static str) -> PResult<()> {
+        self.computational_span(opener.start..opener.end, replacement)
+    }
+
+    fn computational_span(&mut self, span: Range<usize>, replacement: &'static str) -> PResult<()> {
+        self.computational_scope(span.start, span, replacement)
+    }
+
+    fn computational_scope(
+        &mut self,
+        expression_start: usize,
+        span: Range<usize>,
+        replacement: &'static str,
+    ) -> PResult<()> {
+        if span.is_empty() {
+            return Ok(());
+        }
+        if self.syntax == SyntaxPolicy::Canonical {
+            return Err(Error::new(
+                span.start,
+                format!("legacy computational braces; write `{replacement}` with an indented body"),
+            )
+            .with_excerpt(span.end));
+        }
+        if let Some(scopes) = &mut self.legacy_scopes {
+            scopes.push(LegacyScope {
+                opener: span,
+                expression_start,
+                replacement,
+            });
+        }
+        Ok(())
+    }
+
+    fn expect_computational_brace(&mut self, expression_start: usize) -> PResult<()> {
+        self.expect("{")?;
+        let brace = &self.toks[self.pos - 1];
+        self.computational_scope(expression_start, brace.start..brace.end, "=>")
+    }
+
     fn found(&self) -> String {
         match self.peek() {
             "" => "end of input".into(),

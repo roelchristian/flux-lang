@@ -323,6 +323,7 @@ impl Parser {
                     inner.kind
                 }
                 "&{" => {
+                    self.computational_opener(&token, "& =>")?;
                     let mark = self.origins.len();
                     let nested = if token.start == token.end {
                         self.modern_anonymous_tacit(level)?
@@ -347,6 +348,8 @@ impl Parser {
                 }
                 "@" if adjacent && self.eat("=") => self.modern_capture(start, captures)?,
                 "@" if adjacent && self.eat("{") => {
+                    let brace = &self.toks[self.pos - 1];
+                    self.computational_scope(start, brace.start..brace.end, "=>")?;
                     let combiner =
                         self.modern_term(level, cx.unary(), Position::Callback, captures)?;
                     self.expect_item_boundary()?;
@@ -354,9 +357,13 @@ impl Parser {
                     Kind::Fork(Box::new(combiner), branches)
                 }
                 "@," if self.eat("{") => {
+                    let brace = &self.toks[self.pos - 1];
+                    self.computational_scope(start, brace.start..brace.end, "=>")?;
                     Kind::Pair(self.tacit_many(level, cx, 2, false, captures)?)
                 }
                 "@." if self.eat("{") => {
+                    let brace = &self.toks[self.pos - 1];
+                    self.computational_scope(start, brace.start..brace.end, "=>")?;
                     Kind::Chain(self.tacit_many(level, cx, 2, true, captures)?)
                 }
                 "@>~" | "@>^" | "@>#" | "@>*" => {

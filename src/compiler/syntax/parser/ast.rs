@@ -19,7 +19,19 @@ pub struct Program {
     pub(super) origins: Vec<Origin>,
     pub(super) members: Vec<ModuleMember>,
     pub(super) formatting_applications: Vec<FormattingApplication>,
+    pub(super) legacy_scopes: Vec<LegacyScope>,
 }
+/// An authored computational opener recognized by the historical parser.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LegacyScope {
+    /// Original byte span through the opening brace, including any split marker.
+    pub opener: Range<usize>,
+    /// Where the enclosing expression starts, before any match/recovery subject.
+    pub expression_start: usize,
+    /// Canonical offside marker to use when safely migrating the body.
+    pub replacement: &'static str,
+}
+
 /// Original source ranges for one ordinary prefix or tacit application.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FormattingApplication {
@@ -262,6 +274,12 @@ impl Program {
     /// Available only for parses that explicitly requested layout metadata.
     pub fn formatting_applications(&self) -> &[FormattingApplication] {
         &self.formatting_applications
+    }
+
+    /// The root's authored computational braces. Collected only by a parse
+    /// that requests formatting/migration metadata in historical mode.
+    pub fn legacy_scopes(&self) -> &[LegacyScope] {
+        &self.legacy_scopes
     }
 
     pub fn module_members(&self) -> Vec<ModuleMember> {

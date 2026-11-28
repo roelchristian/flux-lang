@@ -2,11 +2,11 @@
 
 use super::{
     Binding, Expr, ImportDecl, ImportedModule, MemberKind, ModuleMember, PResult, Parser, Program,
-    Stmt,
+    Stmt, SyntaxPolicy,
 };
 use crate::{
     builtins, layout,
-    lexer::{decode_literal, is_ident, lex},
+    lexer::{decode_literal, is_ident},
     standard_errors, Error,
 };
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -16,8 +16,10 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 pub(crate) struct ModuleSyntax(Parser);
 
 impl ModuleSyntax {
-    pub(crate) fn empty() -> Self {
+    pub(crate) fn empty(syntax: SyntaxPolicy) -> Self {
         Self(Parser {
+            syntax,
+            legacy_scopes: None,
             toks: Vec::new(),
             pos: 0,
             eof: 0,
@@ -40,8 +42,8 @@ impl ModuleSyntax {
         })
     }
 
-    pub(crate) fn new(source: &str, base: usize) -> PResult<Self> {
-        let mut syntax = Self::empty();
+    pub(crate) fn new(source: &str, base: usize, policy: SyntaxPolicy) -> PResult<Self> {
+        let mut syntax = Self::empty(policy);
         syntax.append(source, base)?;
         Ok(syntax)
     }
@@ -53,8 +55,10 @@ impl ModuleSyntax {
             .len()
             .checked_add(base)
             .ok_or_else(|| Error::new(base, "source location exceeds addressable size"))?;
-        let mut tokens = lex(source)
-            .and_then(|tokens| layout::translate(source, tokens))
+        let syntax = self.0.syntax;
+        let mut tokens = syntax
+            .lex(source)
+            .and_then(|tokens| layout::translate_with_syntax(source, tokens, syntax))
             .map_err(|error| error.offset_by(base))?;
         for token in &mut tokens {
             token.start += base;
@@ -75,6 +79,7 @@ impl ModuleSyntax {
         p.namespace = namespace.map(str::to_owned);
         p.source_interfaces = imports.to_vec();
         p.formatting_applications = formatting.then(Vec::new);
+        p.legacy_scopes = (formatting && p.syntax == SyntaxPolicy::Historical).then(Vec::new);
         p.program()
     }
 
@@ -90,18 +95,28 @@ pub fn parse_module(
     namespace: Option<&str>,
     imports: &[ImportedModule],
 ) -> PResult<Program> {
-    ModuleSyntax::new(source, base)?.parse(namespace, imports, false)
+    ModuleSyntax::new(source, base, SyntaxPolicy::Historical)?.parse(namespace, imports, false)
 }
 
 /// Like `parse`, collecting original call ranges for source formatting.
 pub fn parse_with_layout(source: &str) -> PResult<Program> {
-    ModuleSyntax::new(source, 0)?.parse(None, &[], true)
+    parse_with_layout_and_syntax(source, SyntaxPolicy::Historical)
+}
+
+/// Parse source with the specified surface policy and collect formatting metadata.
+pub fn parse_with_layout_and_syntax(source: &str, syntax: SyntaxPolicy) -> PResult<Program> {
+    ModuleSyntax::new(source, 0, syntax)?.parse(None, &[], true)
+}
+
+/// Parse source with the specified surface policy.
+pub fn parse_with_syntax(source: &str, syntax: SyntaxPolicy) -> PResult<Program> {
+    ModuleSyntax::new(source, 0, syntax)?.parse(None, &[], false)
 }
 
 /// Discover only top-level imports before binding interfaces. No imported
 /// members or callable arities are needed for this lexical pass.
 pub fn discover_imports(source: &str, base: usize) -> PResult<Vec<ImportDecl>> {
-    ModuleSyntax::new(source, base)?.imports()
+    ModuleSyntax::new(source, base, SyntaxPolicy::Historical)?.imports()
 }
 
 pub fn parse(source: &str) -> PResult<Program> {
@@ -154,6 +169,7 @@ impl Parser {
             origins: Vec::new(),
             members: Vec::new(),
             formatting_applications: Vec::new(),
+            legacy_scopes: Vec::new(),
         };
         let mut exports = Vec::new();
         // Resolve top-level interfaces before any expression is parsed;
@@ -324,6 +340,7 @@ impl Parser {
         p.exports = exports;
         p.origins = self.origins;
         p.formatting_applications = self.formatting_applications.unwrap_or_default();
+        p.legacy_scopes = self.legacy_scopes.unwrap_or_default();
         Ok(p)
     }
     fn import_decl(&mut self) -> PResult<(String, String, usize)> {

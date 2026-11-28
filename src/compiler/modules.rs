@@ -2,7 +2,7 @@
 use crate::{
     builtins,
     diagnostic::{Category, Diagnostic, Related, Span},
-    parser::{ImportedModule, ModuleMember, ModuleSyntax, Program, Stmt},
+    parser::{ImportedModule, ModuleMember, ModuleSyntax, Program, Stmt, SyntaxPolicy},
     semantic::ModuleInput,
     Error,
 };
@@ -152,6 +152,7 @@ struct Loader {
     complete: HashMap<PathBuf, usize>,
     root_text: Option<Arc<str>>,
     formatting: bool,
+    syntax: SyntaxPolicy,
 }
 
 /// Read a bounded, regular UTF-8 source fragment without parsing or executing it.
@@ -172,17 +173,33 @@ pub fn read_fragment(path: impl AsRef<Path>) -> Result<(PathBuf, String), LoadEr
 
 /// Load a root program and its explicit local source imports.
 pub fn load(path: impl AsRef<Path>) -> Result<LoadedProgram, LoadError> {
-    load_path(path.as_ref(), false)
+    load_with_syntax(path, SyntaxPolicy::Historical)
 }
 
-/// Load a source graph for formatting and collect syntax metadata only for its root.
-pub(crate) fn load_for_format(path: impl AsRef<Path>) -> Result<LoadedProgram, LoadError> {
-    load_path(path.as_ref(), true)
+/// Load a file graph with an explicit surface syntax policy.
+pub fn load_with_syntax(
+    path: impl AsRef<Path>,
+    syntax: SyntaxPolicy,
+) -> Result<LoadedProgram, LoadError> {
+    load_path(path.as_ref(), false, syntax)
 }
 
-fn load_path(path: &Path, formatting: bool) -> Result<LoadedProgram, LoadError> {
+/// Load a graph with root-only formatting and migration metadata.
+pub fn load_for_format_with_syntax(
+    path: impl AsRef<Path>,
+    syntax: SyntaxPolicy,
+) -> Result<LoadedProgram, LoadError> {
+    load_path(path.as_ref(), true, syntax)
+}
+
+fn load_path(
+    path: &Path,
+    formatting: bool,
+    syntax: SyntaxPolicy,
+) -> Result<LoadedProgram, LoadError> {
     let mut loader = Loader {
         formatting,
+        syntax,
         ..Loader::default()
     };
     let begin =
@@ -197,8 +214,20 @@ fn load_path(path: &Path, formatting: bool) -> Result<LoadedProgram, LoadError> 
 /// Load a source string with an explicit path identity and import base. The
 /// root file itself is not opened; only its declared dependencies are.
 pub fn load_virtual(path: impl AsRef<Path>, source: &str) -> Result<LoadedProgram, LoadError> {
+    load_virtual_with_syntax(path, source, SyntaxPolicy::Historical)
+}
+
+/// Load an in-memory root source and its imports in the selected syntax.
+pub fn load_virtual_with_syntax(
+    path: impl AsRef<Path>,
+    source: &str,
+    syntax: SyntaxPolicy,
+) -> Result<LoadedProgram, LoadError> {
     let path = path.as_ref();
-    let mut loader = Loader::default();
+    let mut loader = Loader {
+        syntax,
+        ..Loader::default()
+    };
     let result = virtual_path(path).and_then(|root| {
         let root_index = loader.visit(root.clone(), None, Some(source.into()), None)?;
         Ok((root, root_index))
@@ -213,7 +242,7 @@ pub fn load_virtual_parts(
     path: impl AsRef<Path>,
     parts: &[(PathBuf, String)],
 ) -> Result<LoadedProgram, LoadError> {
-    load_parts(path.as_ref(), parts, false)
+    load_parts(path.as_ref(), parts, false, SyntaxPolicy::Historical)
 }
 
 /// Assemble independently complete REPL submissions. Finish each part's
@@ -223,18 +252,33 @@ pub fn load_repl_parts(
     path: impl AsRef<Path>,
     parts: &[(PathBuf, String)],
 ) -> Result<LoadedProgram, LoadError> {
-    load_parts(path.as_ref(), parts, true)
+    load_repl_parts_with_syntax(path, parts, SyntaxPolicy::Historical)
+}
+
+/// Assemble REPL fragments under a selected surface mode without mixing policies
+/// between a submission and its imported modules.
+#[doc(hidden)]
+pub fn load_repl_parts_with_syntax(
+    path: impl AsRef<Path>,
+    parts: &[(PathBuf, String)],
+    syntax: SyntaxPolicy,
+) -> Result<LoadedProgram, LoadError> {
+    load_parts(path.as_ref(), parts, true, syntax)
 }
 
 fn load_parts(
     path: &Path,
     parts: &[(PathBuf, String)],
     flush_layout: bool,
+    policy: SyntaxPolicy,
 ) -> Result<LoadedProgram, LoadError> {
     if parts.is_empty() {
-        return load_virtual(path, "");
+        return load_virtual_with_syntax(path, "", policy);
     }
-    let mut loader = Loader::default();
+    let mut loader = Loader {
+        syntax: policy,
+        ..Loader::default()
+    };
     let result = virtual_path(path).and_then(|root| {
         let bytes = parts
             .iter()
@@ -247,7 +291,7 @@ fn load_parts(
         }
         let mut text = String::with_capacity(bytes);
         let base = loader.next_base;
-        let mut syntax = flush_layout.then(ModuleSyntax::empty);
+        let mut syntax = flush_layout.then(|| ModuleSyntax::empty(policy));
         for (i, (origin, piece)) in parts.iter().enumerate() {
             if i > 0 {
                 text.push('\n');
@@ -262,7 +306,7 @@ fn load_parts(
         }
         let syntax = match syntax {
             Some(syntax) => syntax,
-            None => ModuleSyntax::new(&text, base)?,
+            None => ModuleSyntax::new(&text, base, policy)?,
         };
         let idx = loader.visit(
             root.clone(),
@@ -518,7 +562,7 @@ impl Loader {
             Some(overlay) => overlay,
             None => {
                 let base = self.source(path.clone(), text.clone(), at)?;
-                (base, ModuleSyntax::new(&text, base)?)
+                (base, ModuleSyntax::new(&text, base, self.syntax)?)
             }
         };
         if import.is_none() {
@@ -821,7 +865,7 @@ mod tests {
             .program
             .formatting_applications()
             .is_empty());
-        let loaded = load_for_format(&root).unwrap();
+        let loaded = load_for_format_with_syntax(&root, SyntaxPolicy::Historical).unwrap();
         let apps = loaded.program.formatting_applications();
         assert_eq!(apps.len(), 2);
         assert_eq!(&source[apps[0].operator.clone()], "+");

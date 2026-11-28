@@ -4,7 +4,7 @@ use flux_lang::{
     check::Inspection,
     lexer,
     modules::{self, ImportTarget, LoadedImport, LoadedProgram, SourceMap},
-    parser::MemberKind,
+    parser::{MemberKind, SyntaxPolicy},
     semantic::{
         inspect_session, prepare_modules_timed, InspectionBinding, Mode, Policy, SessionInspection,
         Timings,
@@ -18,7 +18,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-const PRELUDE: &str = "<< \"io\" : io;\n";
+const PRELUDE: &str = "<< \"io\" : io\n";
 const ROOT: &str = "<repl>";
 
 pub(super) struct Host<'a> {
@@ -34,6 +34,7 @@ pub(super) struct Session {
     inspected: Option<InspectedExpression>,
     options: RuntimeOptions,
     interactive: bool,
+    pub(super) syntax: SyntaxPolicy,
     pub(super) settings: Settings,
 }
 
@@ -85,14 +86,55 @@ struct Snippet<'a> {
     offset: usize,
     prefix: usize,
     wrapped_len: usize,
+    indent: usize,
+}
+
+/// Preserve LF, CRLF and bare CR while adding the canonical wrapper's
+/// indentation. Match the lexer/layout definition of a physical source line.
+fn source_lines(mut source: &str) -> impl Iterator<Item = &str> {
+    std::iter::from_fn(move || {
+        if source.is_empty() {
+            return None;
+        }
+        let end = source
+            .bytes()
+            .position(|byte| matches!(byte, b'\r' | b'\n'))
+            .map_or(source.len(), |i| {
+                i + if source.as_bytes().get(i..i + 2) == Some(b"\r\n") {
+                    2
+                } else {
+                    1
+                }
+            });
+        let (line, rest) = source.split_at(end);
+        source = rest;
+        Some(line)
+    })
 }
 
 impl Snippet<'_> {
+    fn authored_position(&self, local: usize) -> usize {
+        let mut at = local.saturating_sub(self.prefix);
+        if self.indent == 0 {
+            return at.min(self.original.len());
+        }
+        let mut authored = 0;
+        for line in source_lines(self.original) {
+            at = at.saturating_sub(self.indent);
+            if at <= line.len() {
+                return authored + at;
+            }
+            at -= line.len();
+            authored += line.len();
+        }
+        authored
+    }
+
     fn diagnostic(&self, source: &SourceMap, error: &Error, interactive: bool) -> String {
         let locate = |global: usize| {
             let local = global.checked_sub(self.offset);
             if let Some(local) = local.filter(|local| *local <= self.wrapped_len) {
-                let position = local.saturating_sub(self.prefix).min(self.original.len());
+                let position = self.authored_position(local);
                 return Some((ROOT, self.original, position));
             }
             source.locate(global)
@@ -130,7 +172,16 @@ fn render_visible(text: &str, preserve_lines: bool) -> String {
 }
 
 impl Session {
+    #[cfg(test)]
     pub(super) fn new(options: RuntimeOptions, interactive: bool) -> Self {
+        Self::with_syntax(options, interactive, SyntaxPolicy::Historical)
+    }
+
+    pub(super) fn with_syntax(
+        options: RuntimeOptions,
+        interactive: bool,
+        syntax: SyntaxPolicy,
+    ) -> Self {
         Self {
             declarations: vec![(PathBuf::from(ROOT), PRELUDE.into())],
             expressions: Vec::new(),
@@ -138,6 +189,7 @@ impl Session {
             inspected: None,
             options,
             interactive,
+            syntax,
             settings: Settings::default(),
         }
     }
@@ -151,7 +203,7 @@ impl Session {
     fn candidate(&self, origin: &Path, text: &str) -> Result<LoadedProgram, modules::LoadError> {
         let mut fragments = self.declarations.clone();
         fragments.push((origin.to_owned(), text.to_owned()));
-        modules::load_repl_parts(ROOT, &fragments)
+        modules::load_repl_parts_with_syntax(ROOT, &fragments, self.syntax)
     }
 
     fn load_error(&self, error: &modules::LoadError, snippet: Option<&Snippet<'_>>) -> String {
@@ -166,7 +218,13 @@ impl Session {
         visible(&error.diagnostic())
     }
 
-    fn snippet<'a>(&self, original: &'a str, prefix: usize, wrapped_len: usize) -> Snippet<'a> {
+    fn snippet<'a>(
+        &self,
+        original: &'a str,
+        prefix: usize,
+        wrapped_len: usize,
+        indent: usize,
+    ) -> Snippet<'a> {
         let offset = self
             .declarations
             .iter()
@@ -177,6 +235,7 @@ impl Session {
             offset,
             prefix,
             wrapped_len,
+            indent,
         }
     }
 
@@ -247,7 +306,10 @@ impl Session {
         host: &mut Host<'_>,
     ) -> Result<(), String> {
         let started = Instant::now();
-        let tokens = lexer::lex(original).map_err(|e| self.lex_diagnostic(e, original))?;
+        let tokens = self
+            .syntax
+            .lex(original)
+            .map_err(|e| self.lex_diagnostic(e, original))?;
         let Some(last) = tokens.last() else {
             return Err("expected an expression".into());
         };
@@ -261,9 +323,20 @@ impl Session {
                 original.to_owned()
             };
         // Keep a comment from consuming the synthetic closing delimiter.
-        const OPEN: &str = "!{\n";
-        let source = format!("{OPEN}{expression}\n}};");
-        let snippet = self.snippet(original, OPEN.len(), source.len());
+        let (source, prefix, indent) = if self.syntax == SyntaxPolicy::Canonical {
+            const OPEN: &str = "! =>\n";
+            let mut wrapped = String::from(OPEN);
+            for line in source_lines(&expression) {
+                wrapped.push_str("    ");
+                wrapped.push_str(line);
+            }
+            wrapped.push('\n');
+            (wrapped, OPEN.len(), 4)
+        } else {
+            const OPEN: &str = "!{\n";
+            (format!("{OPEN}{expression}\n}};"), OPEN.len(), 0)
+        };
+        let snippet = self.snippet(original, prefix, source.len(), indent);
         let root = Path::new(ROOT);
         let loaded = self
             .candidate(root, &source)
@@ -397,11 +470,18 @@ impl Session {
     }
 
     pub(super) fn submission(&mut self, line: &str, host: &mut Host<'_>) -> Result<(), String> {
-        let tokens = lexer::lex(line).map_err(|error| self.lex_diagnostic(error, line))?;
+        let tokens = self
+            .syntax
+            .lex(line)
+            .map_err(|error| self.lex_diagnostic(error, line))?;
         let terminated = tokens.last().is_some_and(|t| t.text == ";");
-        let source = format!("{line}\n{}\n", if terminated { "" } else { ";" });
+        let source = if self.syntax == SyntaxPolicy::Canonical {
+            format!("{line}\n")
+        } else {
+            format!("{line}\n{}\n", if terminated { "" } else { ";" })
+        };
         let origin = PathBuf::from(ROOT);
-        let snippet = self.snippet(line, 0, source.len());
+        let snippet = self.snippet(line, 0, source.len(), 0);
         let loaded = match self.candidate(&origin, &source) {
             Ok(loaded) => loaded,
             Err(error) if declaration(&tokens) => {
@@ -449,7 +529,7 @@ impl Session {
     fn inspection(&mut self) -> Result<&SessionInspection, String> {
         // Re-open the static source graph before reusing typed metadata.
         // Dependency edits must never leave :sig/:scope displaying stale types.
-        let loaded = modules::load_repl_parts(ROOT, &self.declarations)
+        let loaded = modules::load_repl_parts_with_syntax(ROOT, &self.declarations, self.syntax)
             .map_err(|e| self.load_error(&e, None))?;
         if !self
             .checked

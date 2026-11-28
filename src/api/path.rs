@@ -1,5 +1,5 @@
 //! Path-based compilation and execution.
-use crate::{eval, modules, semantic, Error, RuntimeOptions};
+use crate::{eval, modules, parser::SyntaxPolicy, semantic, Error, RuntimeOptions};
 
 /// Failure from a path-based frontend or runtime operation.
 #[derive(Debug)]
@@ -64,7 +64,15 @@ pub fn check_path(path: impl AsRef<std::path::Path>) -> Result<modules::LoadedPr
 pub fn interface_path(
     path: impl AsRef<std::path::Path>,
 ) -> Result<semantic::ModuleInterface, PathError> {
-    let loaded = modules::load(path)?;
+    interface_path_with_syntax(path, SyntaxPolicy::Historical)
+}
+
+/// Check an interface using the selected syntax for every file in its graph.
+pub fn interface_path_with_syntax(
+    path: impl AsRef<std::path::Path>,
+    syntax: SyntaxPolicy,
+) -> Result<semantic::ModuleInterface, PathError> {
+    let loaded = modules::load_with_syntax(path, syntax)?;
     let interfaces = semantic::check_module_interfaces(&loaded.program, &loaded.module_inputs)
         .map_err(|error| PathError::semantic(&loaded, error))?;
     interfaces

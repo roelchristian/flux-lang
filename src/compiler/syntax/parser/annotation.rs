@@ -360,12 +360,12 @@ impl AnnotationParser<'_> {
                 if self.peek() == "[" && self.t[start].end == self.t[self.i].start {
                     self.i += 1;
                     let ends: &[&str] = if name == "array" {
-                        &[",", ";", "]"]
+                        &[",", "|", ";", "]"]
                     } else {
                         &[",", "]"]
                     };
                     let first = self.arrow(ends)?;
-                    if name == "array" && self.eat(";") {
+                    if name == "array" && (self.eat("|") || self.eat(";")) {
                         let mut dims = Vec::new();
                         while !self.eat("]") {
                             if dims.len() == crate::core::shape::MAX_RANK {

@@ -1,7 +1,7 @@
 //! Terminal-only editing. The REPL's plain reader owns non-TTY input and
 //! Flux program effects read ordinary cooked stdin between editor sessions.
-use super::commands::needs_more;
-use flux_lang::lexer;
+use super::commands::needs_more_with_syntax;
+use flux_lang::{lexer, parser::SyntaxPolicy};
 use rustyline::{
     completion::{Completer, Pair},
     error::ReadlineError,
@@ -28,7 +28,7 @@ pub(super) struct Terminal {
 }
 
 impl Terminal {
-    pub(super) fn new() -> Result<Option<Self>, String> {
+    pub(super) fn new(syntax: SyntaxPolicy) -> Result<Option<Self>, String> {
         if !io::stdin().is_terminal() || !io::stdout().is_terminal() {
             return Ok(None);
         }
@@ -40,9 +40,15 @@ impl Terminal {
             .build();
         let editor = Editor::with_config(config).map_err(|error| error.to_string())?;
         let mut terminal = Self { editor };
-        terminal.editor.set_helper(Some(FluxHelper::default()));
-        terminal.bind(KeyEvent(KeyCode::Enter, Modifiers::NONE), EditingKey::Enter);
-        terminal.bind(KeyEvent::ctrl('J'), EditingKey::Enter);
+        terminal.editor.set_helper(Some(FluxHelper {
+            syntax,
+            candidates: Vec::new(),
+        }));
+        terminal.bind(
+            KeyEvent(KeyCode::Enter, Modifiers::NONE),
+            EditingKey::Enter(syntax),
+        );
+        terminal.bind(KeyEvent::ctrl('J'), EditingKey::Enter(syntax));
         terminal.bind(KeyEvent(KeyCode::Tab, Modifiers::NONE), EditingKey::Tab);
         Ok(Some(terminal))
     }
@@ -76,6 +82,7 @@ impl Terminal {
 
 #[derive(Default)]
 struct FluxHelper {
+    syntax: SyntaxPolicy,
     candidates: Vec<String>,
 }
 
@@ -116,7 +123,7 @@ impl Highlighter for FluxHelper {}
 impl Helper for FluxHelper {}
 impl Validator for FluxHelper {
     fn validate(&self, context: &mut ValidationContext<'_>) -> rustyline::Result<ValidationResult> {
-        Ok(if needs_more(context.input()) {
+        Ok(if needs_more_with_syntax(context.input(), self.syntax) {
             ValidationResult::Incomplete
         } else {
             ValidationResult::Valid(None)
@@ -143,7 +150,7 @@ fn completion_prefix(line: &str, position: usize) -> Option<(usize, &str)> {
 }
 
 enum EditingKey {
-    Enter,
+    Enter(SyntaxPolicy),
     Tab,
 }
 
@@ -157,10 +164,9 @@ impl ConditionalEventHandler for EditingKey {
     ) -> Option<Cmd> {
         let before = context.line().get(..context.pos())?;
         match self {
-            Self::Enter if needs_more(context.line()) => Some(Cmd::Insert(
-                1,
-                format!("\n{}", " ".repeat(next_indent(before))),
-            )),
+            Self::Enter(syntax) if needs_more_with_syntax(context.line(), *syntax) => Some(
+                Cmd::Insert(1, format!("\n{}", " ".repeat(next_indent(before)))),
+            ),
             Self::Tab => {
                 let gutter = before.rsplit('\n').next()?;
                 if gutter.bytes().all(|byte| matches!(byte, b' ' | b'\t')) {
@@ -170,7 +176,7 @@ impl ConditionalEventHandler for EditingKey {
                     None
                 }
             }
-            Self::Enter => None,
+            Self::Enter(_) => None,
         }
     }
 }

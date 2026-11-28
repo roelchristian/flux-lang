@@ -63,6 +63,21 @@ imports. `flux fmt --check FILE` is quiet on success and reports noncanonical
 or invalid input. Formatting is idempotent; it preserves tokens, parentheses,
 literals and comment wording while adjusting whitespace.
 
+### Ordo canonical syntax
+
+Use newlines between computational items and commas between fields or
+entries in compact data. Array dimensions follow `|`, as in
+`array[z | 2 4]`; rank zero is `array[z |]`. The semicolon is reserved
+and has no operator meaning. It remains ordinary text inside literals and
+comments.
+
+This pass provides `flux --canonical-syntax check FILE` for the strict grammar.
+The flag also applies to script execution, formatting and the REPL, including
+imported source. Canonical source uses indented computational scopes, not
+authored computational braces or the historical inline `=> (...)` scope.
+Braces still delimit data and type forms. For compatibility admission, use
+`--historical-syntax`; both policies share the same parser and runtime.
+
 ### Restricted offside syntax
 
 An offside block uses a line-ending `=>` and a more-indented body rather than
@@ -861,8 +876,8 @@ input type. Shared operators keep their
 ### Optional shape refinements
 
 A named or tacit callable parameter, callable result, or immutable value may
-annotate the **outer** dense-array shape as `array[a; DIMS]`. For example,
-`array[r; 3 4]` has rank two and `array[r;]` has rank zero. Dimensions
+annotate the **outer** dense-array shape as `array[a | DIMS]`. For example,
+`array[r | 3 4]` has rank two and `array[r |]` has rank zero. Dimensions
 are unsuffixed natural constants, independent wildcards `_`, or
 signature-local variables such as `~m`. Repeating a variable requires equal
 dimensions; each result variable must have appeared in an input of that
@@ -872,11 +887,11 @@ dimension variables. Unrefined `array[a]` remains fully dynamic.
 
 ```flux
 << "arr"
-matmul/2 : array[z; ~m ~k] -> array[z; ~k ~n] -> array[z; ~m ~n] =>
+matmul/2 : array[z | ~m ~k] -> array[z | ~k ~n] -> array[z | ~m ~n] =>
     arr.mul $1 $2
 a := form [2 3] [1z 2z 3z 4z 5z 6z]
 b := form [3 2] [7z 8z 9z 10z 11z 12z]
-product : array[z; 2 2] := matmul a b
+product : array[z | 2 2] := matmul a b
 ```
 
 A provable mismatch at a direct call is a compile error. For an unknown shape,

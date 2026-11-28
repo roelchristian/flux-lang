@@ -40,8 +40,8 @@ pub mod semantic;
 pub mod types;
 
 pub use api::{
-    check_path, check_source, interface_path, run_path, run_path_with_options, run_source,
-    run_source_with_options, PathError,
+    check_path, check_source, interface_path, interface_path_with_syntax, run_path,
+    run_path_with_options, run_source, run_source_with_options, PathError,
 };
 
 pub use csv::{FsInput, OpenedInput, RuntimeInput};
@@ -52,8 +52,8 @@ pub use hir_eval::{
     RuntimeOptions,
 };
 pub use tooling::{
-    builtin_documentation, documentation_comments, format_path, format_source, migrate_path,
-    DocComment, MigrationTarget,
+    builtin_documentation, documentation_comments, format_path, format_path_with_syntax,
+    format_source, format_source_with_syntax, migrate_path, DocComment, MigrationTarget,
 };
 
 /// Current language release, independent of the Cargo package version.

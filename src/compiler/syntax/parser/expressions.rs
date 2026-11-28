@@ -123,13 +123,24 @@ impl Parser {
                     Ok(Expr::Array(xs))
                 }
             }
-            "{" => self.block(false),
-            ".{" => self.record_fields(effect).map(Expr::Record),
+            "{" => {
+                self.computational_opener(&t, "=>")?;
+                self.block(false)
+            }
+            ".{" => {
+                let historical_dot = (self.syntax == super::SyntaxPolicy::Historical
+                    && t.start == t.end)
+                    .then_some(t.start);
+                self.record_fields(effect, historical_dot).map(Expr::Record)
+            }
             "{." => Err(Error::new(
                 t.start,
                 "write `.{` to start an anonymous record",
             )),
-            "|{" => self.pipeline(effect),
+            "|{" => {
+                self.computational_opener(&t, "| =>")?;
+                self.pipeline(effect)
+            }
             "$" if self.capture_depth > 0
                 && self.toks.get(self.pos).is_some_and(|next| {
                     t.end == next.start && tacit::checked_number(next).is_some()
@@ -146,13 +157,26 @@ impl Parser {
                 "`$` is only bound in pipeline stages after the source",
             )
             .with_excerpt(t.end)),
-            "^{" => self.fallible(effect),
+            "^{" => {
+                self.computational_opener(&t, "^ =>")?;
+                self.fallible(effect)
+            }
             "^:" => Ok(Expr::Raise(Box::new(self.expr(effect)?))),
             "^?" => Ok(Expr::Propagate(Box::new(self.expr(effect)?))),
-            "^=" => self.recover(effect),
-            "!{" => self.block(true),
-            "!^{" => self.combined_action(t.start),
-            "!" if self.eat("{") => self.block(true),
+            "^=" => self.recover(effect, t.start),
+            "!{" => {
+                self.computational_opener(&t, "! =>")?;
+                self.block(true)
+            }
+            "!^{" => {
+                self.computational_opener(&t, "!^ =>")?;
+                self.combined_action(t.start)
+            }
+            "!" if self.eat("{") => {
+                let end = self.toks[self.pos - 1].end;
+                self.computational_span(t.start..end, "! =>")?;
+                self.block(true)
+            }
             "!" if effect => self.call(t.text, 1, effect, t.start..t.end),
             "!" => Err(Error::new(
                 t.start,
@@ -175,6 +199,12 @@ impl Parser {
             "?" | "?{" => {
                 let mut pairs = Vec::new();
                 if t.text == "?{" || self.eat("{") {
+                    let end = if t.text == "?{" {
+                        t.end
+                    } else {
+                        self.toks[self.pos - 1].end
+                    };
+                    self.computational_span(t.start..end, "? =>")?;
                     while !self.eat("_") {
                         let c = self.expr(effect)?;
                         self.expect(":")?;
@@ -202,7 +232,7 @@ impl Parser {
                 t.start,
                 "mutation with `<-` is reserved, not implemented",
             )),
-            "?=" => self.match_expression(effect),
+            "?=" => self.match_expression(effect, t.start),
             "#{" => {
                 let mut entries = Vec::new();
                 while !self.eat("}") {
@@ -215,7 +245,10 @@ impl Parser {
                 Ok(Expr::Dictionary(entries))
             }
             "&{" if t.start == t.end => self.modern_anonymous_tacit(0),
-            "&{" => self.tacit_block(0),
+            "&{" => {
+                self.computational_opener(&t, "& =>")?;
+                self.tacit_block(0)
+            }
             "@." | "@," | "@&" | "@>~" | "@>^" | "@>#" | "@>*" => {
                 let op = combinators::Combinator::spelling(&t.text).expect("known combinator");
                 let arity = crate::builtins::syntax_form(&t.text)
@@ -250,6 +283,17 @@ impl Parser {
                     return self.compact_anonymous_tacit(width, 0);
                 }
                 let n = self.next()?;
+                if self.syntax == super::SyntaxPolicy::Historical
+                    && n.text == ".{"
+                    && n.start == n.end
+                    && t.end == n.start
+                {
+                    return Err(Error::new(
+                        t.start,
+                        "if `&.` was an identity reference before a separate pure scope, write `(&.) =>`",
+                    )
+                    .with_excerpt(n.start + 1));
+                }
                 if n.text == "." && t.end == n.start {
                     return Ok(tacit::identity(n.start..n.end, &mut self.origins));
                 }
@@ -313,13 +357,24 @@ impl Parser {
 
     fn record(&mut self, name: String, effect: bool) -> PResult<Expr> {
         self.expect("{")?;
-        self.record_fields(effect)
+        self.record_fields(effect, None)
             .map(|f| Expr::NamedRecord(name, f))
     }
-    fn record_fields(&mut self, effect: bool) -> PResult<Vec<(String, Expr)>> {
+    fn record_fields(
+        &mut self,
+        effect: bool,
+        historical_dot: Option<usize>,
+    ) -> PResult<Vec<(String, Expr)>> {
         let mut fields = Vec::new();
         let mut seen = HashSet::new();
         while !self.eat("}") {
+            if let Some(dot) = historical_dot.filter(|_| self.at(self.pos + 1) != ":=") {
+                return Err(Error::new(
+                    dot,
+                    "`. =>` opens a structural record; if `.` was an identity operand, write `(.) =>` to keep the following pure scope separate",
+                )
+                .with_excerpt(dot + 1));
+            }
             let n = self.ident()?;
             if !seen.insert(n.clone()) {
                 return self.err(format!("duplicate record field `{n}`"));
