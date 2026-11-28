@@ -1,133 +1,100 @@
 # Flux changelog
 
-The [language reference](docs/specification.md) describes current behavior.
-This log summarizes material changes. Earlier text and design revisions
-are available through [the repository's commit history](https://github.com/roelchristian/flux-lang/commits/main/);
-obsolete specifications are not kept as duplicate files.
+Current rules: [language reference](docs/specification.md). Detailed release
+notes and superseded specifications are in [Git history](https://github.com/roelchristian/flux-lang/commits/main/).
 
 ## Unreleased
 
-- Consolidate shared Rust internals and streamline the reference and example
-  index without changing the language. Group integration tests by topic.
+- Consolidate project documentation without changing the language or examples.
 
 ## Draft 0.23
 
-- Add Tabula column buffers, validity masks and ordered table views behind
-  checked HIR. Retain the row-backed typed path for reference execution.
-- Share proven projections and decode eligible typed CSV directly into
-  columns without changing schema, cell diagnostics or row ordering.
-- Export `df.sort`, `df.concat`, `df.take` and `df.drop` as aliases of
-  existing operators; use `df.select` for checked column renames.
+- Tabula: typed column storage, shared views and projections, and direct typed
+  CSV decoding alongside the row-backed reference path. Add
+  `df.sort`, `df.concat`, `df.take`, and `df.drop`.
+
 ## Draft 0.22
 
-- Add `lin` for exact determinants, rank, solutions, inverses and matrix
-  powers, and checked real norms, LU, thin QR, Cholesky and least squares.
-  Shape and numerical failures have typed `linerr` results.
-- Add finite binary64 complex scalars (`cx`) with explicit construction,
-  inspection, arithmetic and equality. Existing exact numbers and character
-  literals keep their meaning.
-- Add reproducible examples for exact systems, transformations, matrix
-  factorization, least-squares fitting and complex rotations.
+- Algebra: exact linear systems and determinants, real matrix factorizations
+  and least squares with typed `linerr` failures, and finite binary64
+  complex scalars (`cx`).
 
 ## Draft 0.21
 
-- Build compact dense arrays directly from checked, non-escaping integer ranges.
-- Extend packed traversal, intrinsic mapping and seedless axis reductions.
-  Fuse selected total, same-shape real and Boolean expressions without
-  changing observable order, rounding or logical work charges.
-- Add paired construction controls and a numerical equivalence gate for
-  optimized and generic typed execution. No Flux syntax changes.
+- Machina II: direct packed range construction, checked fusion of selected
+  total operations, and expanded packed maps and reductions.
 
 ## Draft 0.20
 
-- Reorganize the single Rust crate by compiler, shared contracts, typed runtime,
-  numerical arrays, native library, tooling and host interfaces. Isolate the
-  historical oracle. Existing Flux programs and public Rust imports are unchanged.
+- Architectura: reorganize the compiler, runtime, and native library inside
+  one crate; isolate the legacy oracle. Public Rust imports remain unchanged.
 
 ## Draft 0.19
 
-- Add Machina packed dense-array buffers, shared views and selected checked
-  kernels, with exact fallback and no change to Flux syntax.
-- Add validated host resource policies, an optimization-off typed reference
-  mode, and paired checked benchmarks.
+- Machina: packed dense arrays, immutable views, checked kernels, and
+  configurable host budgets with generic typed execution available.
 
 ## Draft 0.18
 
-- Add Mathesis: qualified `math` scalar and lifted functions for rounding,
-  elementary and special functions, and exact integer mathematics.
-- Add `poly` coefficient operations and bounded `num` root finding, integration,
-  interpolation and differentiation with typed solver errors.
+- Mathesis: expand `math` and add `poly` and `num` for polynomial
+  arithmetic and bounded numerical methods.
 
 ## Draft 0.17
 
-- Add suspended `!^{ ... }` blocks with implicit unit and checked propagation
-  from immediate unit-result execution statements.
+- Add suspended `!^{ ... }` blocks with implicit unit and propagation from
+  immediate unit-result action statements.
 
 ## Draft 0.16
 
-- Add explicit-arity tacit functions `&{N: ... }`, positional arguments,
-  generalized forks and eager lexical captures. Unary tacit syntax is unchanged.
+- Add explicit-arity tacit blocks `&{N: ... }`, independent argument
+  projections, generalised forks, and lexical captures.
 
 ## Draft 0.15
 
-- Add `form` and `dim`; extend shared numeric, Boolean, selection,
-  mapping and reduction operators to dense arrays without changing sequences.
-- Add axis permutation, sections, axis-specific folds and scans, and exact
-  dot products, matrix multiplication and diagonals in `arr`.
+- Dense arrays join the ordinary numeric and collection algebra; add
+  `form`, `dim`, explicit axis operations, and exact contractions.
 
 ## Draft 0.14
 
-- Prefer `[:` (take), `:]` (drop), `sect` (section), `,.` (flatten one level),
-  and `|:` (transpose). Earlier spellings remain compatibility aliases.
-- Add `@/` for a seedless left reduction returning an optional.
+- Adopt `[:`, `:]`, `sect`, `,.`, and `|:` for sequence operations;
+  keep their legacy aliases. Add optional seedless left reduction `@/`.
 
 ## Draft 0.13
 
-- Breaking syntax change: named type variables now use adjacent tilde
-  prefixes (`~a`, `~row`) in types, row tails, generic declarations and
-  constraints. Inference, character literals and tilde operators are unchanged.
+- **Breaking:** type variables use adjacent tildes (`~a`, `~row`),
+  replacing apostrophes. Character literals and tilde operators are unchanged.
 
 ## Draft 0.12.1
 
-- Declare directly callable tacit functions, references and lambdas with
-  adjacent `name/arity` headers. Ordinary function values still use `@`.
+- Add callable `name/arity` headers. Ordinary function values still use `@`.
 
 ## Draft 0.12
 
-- Add checked dense arrays, explicit broadcasting and rank mapping,
-  last-axis scans, windows, indexed selection, and stable grade/permutation.
+- Add dense arrays, broadcasting, rank mapping, scans, windows, indexing,
+  and stable grade and permutation.
 
 ## Draft 0.11
 
-- Add explicit structural row quantification and schema-preserving
-  generic table transformations, including empty results.
+- Add explicit open row variables and schema-preserving table transformations.
 
 ## Draft 0.10
 
-- Add parameterized recursive nominal sums and checked prefix matches
-  over constructors, tuples, records, optionals, booleans and unit.
+- Add parameterised recursive nominal sums and exhaustive prefix matching.
 
 ## Draft 0.9
 
-- Give syntax occurrences stable identities within a checked program and
-  validate typed HIR before execution. Tighten the value restriction and
-  report numerical domain conflicts at their source.
-- Consolidate the current language rules in one reference. Keep checked
-  examples alongside it, not historical copies of the specification.
+- Stabilise syntax identities and validate typed HIR; tighten the value
+  restriction. Consolidate the language reference.
 
 ## Draft 0.8
 
-- Format strict prefix source with hierarchical indentation, aligned
-  margins, and token-preserving `flux fmt --check`.
+- Add hierarchical formatting and token-preserving `flux fmt --check`.
 
 ## Draft 0.7
 
-- Add typed tacit identity, composition, forks and hooks. Replace the
-  public examples with a checked mathematics, science and data corpus.
+- Add tacit algebra and a checked public example corpus.
 
 ## Draft 0.4 through 0.6
 
-- Add constraint inference, checked HIR, typed errors, and local modules.
-- Add arbitrary-precision exact numerics, decimal quantization, and
-  schema-directed JSON and CSV. Add typed ordered joins and nullable
-  table transformations.
+- Establish typed HIR, constraint inference, recoverable errors, local
+  modules, exact numerics, typed CSV/JSON, and ordered relational joins.

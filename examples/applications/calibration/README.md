@@ -1,30 +1,22 @@
 # Audit instrument calibration
 
-The [measured](measured.csv) and [reference](reference.csv) fixtures each
-hold seven rows with values in exact decimal millimetres. A reference
-reading may be blank; a measured reading must be present. Blank and zero
-have different meanings.
-
-From the repository root, run [the audit](audit.flx) in its own directory
-so its relative CSV paths resolve. Use a clean copy for the generated report.
+The [measured](measured.csv) and [reference](reference.csv) fixtures hold seven
+rows each, in exact decimal millimetres. Use a clean copy of the repository.
+Run [the audit](audit.flx) from its own directory so the CSV paths resolve:
 
 ```sh
 (cd examples/applications/calibration && flux check audit.flx && flux run-hir audit.flx)
 ```
 
-The check does not create any output file. The run prints `(8, 9, 5)`:
-eight raw inner-join pairs, nine raw left-join rows, and five unique sample
-findings. It creates `findings.csv` with the rows in [expected.csv](expected.csv).
-Run again without moving the first report, and the command returns a typed
-existing-file error without changing the report.
+Checking creates no file. Running prints `(8, 9, 5)`: raw inner-join pairs,
+raw left-join rows and unique findings. It writes the rows in
+[expected.csv](expected.csv) to `findings.csv`. Rerunning with the report in
+place returns a typed existing-file error and leaves the file unchanged.
 
-- [`schema.flx`](schema.flx) exports the row types. The entry reads both CSVs against them.
-- [`matching.flx`](matching.flx) counts the raw joins and groups both inputs to find repeated
-  sample IDs. E yields four raw pairs, but goes into just one finding.
-- [`findings.flx`](findings.flx) quarantines repeated IDs before comparing values and sorts
-  the findings by sample. Its tacit offset is measured minus reference.
+[`schema.flx`](schema.flx) defines the input types; [`matching.flx`](matching.flx)
+counts joins and finds duplicates; [`findings.flx`](findings.flx) quarantines
+ambiguous IDs before comparing readings and sorts the report by sample.
 
-B's offset is exactly `75.20 - 74.95 = 0.25` mm. C has no reference row;
-G has one, but its reading is absent. D lacks a measurement. A and F agree
-numerically even though their displayed decimal scales differ; F is a
-present zero, not a missing value.
+B differs by exactly 0.25 mm. C has no reference row; G has a reference row
+with no reading. D lacks a measurement. E makes four raw pairs but one
+finding. F's observed zero agrees with the reference despite its scale.
