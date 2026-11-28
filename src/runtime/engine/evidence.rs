@@ -2,13 +2,162 @@
 use super::Eval;
 use crate::{
     hir::{CoreOp, LiftMode},
-    hir_eval::{NumericResult, V},
-    types::Type,
+    hir_eval::{resources, NumericResult, V},
+    types::{Row, Type},
 };
-use std::{collections::HashMap, rc::Rc};
+use std::rc::Rc;
 
-pub(super) type RowInstances = HashMap<u32, RowInstance>;
-pub(super) struct RowInstance {
+#[derive(Default)]
+pub(super) struct Instances {
+    types: resources::TrackedMap<u32, OwnedEvidence<Type>>,
+    rows: resources::TrackedMap<u32, OwnedEvidence<RowInstance>>,
+    _header: Option<resources::MemoryReservation>,
+}
+
+struct OwnedEvidence<T> {
+    value: T,
+    _payload: resources::MemoryReservation,
+}
+
+impl Instances {
+    pub(super) fn into_frame(mut self) -> NumericResult<Box<Self>> {
+        self._header = Some(resources::reserve_for::<Self>(1)?);
+        Ok(Box::new(self))
+    }
+
+    fn capture_type(&mut self, id: u32, actual: &Type) -> NumericResult<()> {
+        if self.types.get(&id).is_none() {
+            self.types.prepare(&id)?;
+            let memory = resources::reserve(type_heap_bytes(actual)?)?;
+            self.types.try_insert(
+                id,
+                OwnedEvidence {
+                    value: actual.clone(),
+                    _payload: memory,
+                },
+            )?;
+        }
+        Ok(())
+    }
+
+    fn capture_row(&mut self, id: u32, fixed: &Row, actual: &Row) -> NumericResult<()> {
+        if self
+            .rows
+            .get(&id)
+            .is_some_and(|old| old.value.residual.tail.is_none() || actual.tail.is_some())
+        {
+            return Ok(());
+        }
+        self.rows.prepare(&id)?;
+        let wanted = |name: &str| !fixed.fields.iter().any(|(field, _)| field == name);
+        let mut bytes = EvidenceBytes::default();
+        bytes.slots::<String>(actual.fields.len())?;
+        bytes.slots::<String>(fixed.fields.len())?;
+        let mut count = 0;
+        for (name, ty) in &actual.fields {
+            bytes.add(name.len())?; // input interleaving
+            if wanted(name) {
+                count += 1;
+                bytes.slots::<(String, Type)>(1)?;
+                bytes.add(name.len())?;
+                bytes.add(type_heap_bytes(ty)?)?;
+            }
+        }
+        for (name, _) in &fixed.fields {
+            bytes.add(name.len())?;
+        }
+        let memory = resources::reserve(bytes.0)?;
+        let mut fields = evidence_slots(count)?;
+        fields.extend(
+            actual
+                .fields
+                .iter()
+                .filter(|(name, _)| wanted(name))
+                .cloned(),
+        );
+        let mut order = evidence_slots(actual.fields.len())?;
+        order.extend(actual.fields.iter().map(|(name, _)| name.clone()));
+        let mut fixed_names = evidence_slots(fixed.fields.len())?;
+        fixed_names.extend(fixed.fields.iter().map(|(name, _)| name.clone()));
+        self.rows.try_insert(
+            id,
+            OwnedEvidence {
+                _payload: memory,
+                value: RowInstance {
+                    residual: Row {
+                        fields,
+                        tail: actual.tail,
+                    },
+                    order,
+                    fixed: fixed_names,
+                },
+            },
+        )
+    }
+}
+
+fn evidence_slots<T>(count: usize) -> NumericResult<Vec<T>> {
+    let mut values = Vec::new();
+    values
+        .try_reserve_exact(count)
+        .map_err(|_| resources::TRACKED_MEMORY_LIMIT)?;
+    Ok(values)
+}
+
+#[derive(Default)]
+struct EvidenceBytes(usize);
+
+impl EvidenceBytes {
+    fn add(&mut self, bytes: usize) -> NumericResult<()> {
+        self.0 = self
+            .0
+            .checked_add(bytes)
+            .ok_or(resources::TRACKED_MEMORY_LIMIT)?;
+        Ok(())
+    }
+
+    fn slots<T>(&mut self, count: usize) -> NumericResult<()> {
+        self.add(
+            count
+                .checked_mul(size_of::<T>())
+                .ok_or(resources::TRACKED_MEMORY_LIMIT)?,
+        )
+    }
+
+    fn type_node(&mut self, node: &Type) -> NumericResult<()> {
+        match node {
+            Type::Seq(_) | Type::Optional(_) | Type::Action(_) | Type::Table(_) => {
+                self.slots::<Type>(1)
+            }
+            Type::Dict(..) | Type::Fun(..) | Type::Result(..) => self.slots::<Type>(2),
+            Type::Tuple(items) => self.slots::<Type>(items.len()),
+            Type::Nominal(id) => self.add(id.name.len()),
+            Type::Applied(id, args) => {
+                self.add(id.name.len())?;
+                self.slots::<Type>(args.len())
+            }
+            Type::Record(row) => {
+                self.slots::<(String, Type)>(row.fields.len())?;
+                for (name, _) in &row.fields {
+                    self.add(name.len())?;
+                }
+                Ok(())
+            }
+            Type::Var(_) | Type::Prim(_) | Type::Never => Ok(()),
+        }
+    }
+}
+
+/// Excludes the inline root `Type` slot, reserved by the caller.
+pub(super) fn type_heap_bytes(ty: &Type) -> NumericResult<usize> {
+    let mut bytes = EvidenceBytes::default();
+    match ty.find_map(|node| bytes.type_node(node).err()) {
+        Some(reason) => Err(reason),
+        None => Ok(bytes.0),
+    }
+}
+
+struct RowInstance {
     /// Only tail-owned fields may supply field types to the output occurrence.
     residual: crate::types::Row,
     /// Preserve the checked input's interleaving of required and extra fields.
@@ -43,33 +192,32 @@ pub(super) fn dynamic_schema_operation(op: CoreOp) -> bool {
 pub(super) fn fit_instance(
     pattern: &Type,
     actual: &Type,
-    vars: &mut HashMap<u32, Type>,
-    rows: &mut RowInstances,
-) {
+    instances: &mut Option<Instances>,
+) -> NumericResult<()> {
     match (pattern, actual) {
-        (Type::Var(i), t) if !matches!(t, Type::Var(_)) => {
-            vars.entry(*i).or_insert_with(|| t.clone());
-        }
+        (Type::Var(i), t) if !matches!(t, Type::Var(_)) => instances
+            .get_or_insert_with(Instances::default)
+            .capture_type(*i, t)?,
         (Type::Seq(a), Type::Seq(b))
         | (Type::Table(a), Type::Table(b))
         | (Type::Optional(a), Type::Optional(b))
-        | (Type::Action(a), Type::Action(b)) => fit_instance(a, b, vars, rows),
+        | (Type::Action(a), Type::Action(b)) => fit_instance(a, b, instances)?,
         (Type::Dict(a, b), Type::Dict(c, d))
         | (Type::Fun(a, b), Type::Fun(c, d))
         | (Type::Result(a, b), Type::Result(c, d)) => {
-            fit_instance(a, c, vars, rows);
-            fit_instance(b, d, vars, rows);
+            fit_instance(a, c, instances)?;
+            fit_instance(b, d, instances)?;
         }
         (Type::Applied(a, args), Type::Applied(b, actual))
             if a == b && args.len() == actual.len() =>
         {
             for (arg, actual) in args.iter().zip(actual) {
-                fit_instance(arg, actual, vars, rows);
+                fit_instance(arg, actual, instances)?;
             }
         }
         (Type::Tuple(a), Type::Tuple(b)) => {
             for (a, b) in a.iter().zip(b) {
-                fit_instance(a, b, vars, rows);
+                fit_instance(a, b, instances)?;
             }
         }
         (Type::Record(a), Type::Record(b)) => {
@@ -80,42 +228,20 @@ pub(super) fn fit_instance(
                         .iter()
                         .any(|(name, _)| !a.fields.iter().any(|(fixed, _)| fixed == name))
                 {
-                    let capture = || RowInstance {
-                        residual: crate::types::Row {
-                            fields: b
-                                .fields
-                                .iter()
-                                .filter(|(name, _)| {
-                                    !a.fields.iter().any(|(fixed, _)| fixed == name)
-                                })
-                                .cloned()
-                                .collect(),
-                            tail: b.tail,
-                        },
-                        order: b.fields.iter().map(|(name, _)| name.clone()).collect(),
-                        fixed: a.fields.iter().map(|(name, _)| name.clone()).collect(),
-                    };
-                    match rows.entry(tail) {
-                        std::collections::hash_map::Entry::Vacant(slot) => {
-                            slot.insert(capture());
-                        }
-                        std::collections::hash_map::Entry::Occupied(mut slot)
-                            if slot.get().residual.tail.is_some() && b.tail.is_none() =>
-                        {
-                            slot.insert(capture());
-                        }
-                        _ => {}
-                    }
+                    instances
+                        .get_or_insert_with(Instances::default)
+                        .capture_row(tail, a, b)?;
                 }
             }
             for (n, a) in &a.fields {
-                if let Some((_, b)) = b.fields.iter().find(|(m, _)| n == m) {
-                    fit_instance(a, b, vars, rows);
+                if let Some((_, b)) = b.fields.iter().find(|(m, _)| m == n) {
+                    fit_instance(a, b, instances)?;
                 }
             }
         }
         _ => {}
     }
+    Ok(())
 }
 pub(in crate::hir_eval) fn fun_arg(mut sig: &Type, i: usize) -> Option<&Type> {
     for _ in 0..i {
@@ -173,10 +299,10 @@ impl Eval<'_> {
                     let mut cursor = scope;
                     while let Some(i) = cursor {
                         let frame = &e.frames[i];
-                        if let Some(t) = frame.substs.get(id) {
+                        if let Some(t) = frame.instances.as_ref().and_then(|i| i.types.get(id)) {
                             return subst(
                                 e,
-                                t,
+                                &t.value,
                                 frame.parent.and_then(|p| e.frames[p].type_scope),
                                 fuel - 1,
                             );
@@ -211,10 +337,11 @@ impl Eval<'_> {
                         let frame = &e.frames[i];
                         cursor = frame.parent.and_then(|p| e.frames[p].type_scope);
                         let Some(witness) =
-                            frame.row_substs.as_ref().and_then(|rows| rows.get(&tail))
+                            frame.instances.as_ref().and_then(|i| i.rows.get(&tail))
                         else {
                             continue;
                         };
+                        let witness = &witness.value;
                         let preserve_interleaving = witness
                             .fixed
                             .iter()
@@ -264,5 +391,99 @@ impl Eval<'_> {
         } else {
             v
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        hir_eval::resources::{available_memory, enter, ResourcePolicy, RuntimeOptions},
+        types::Prim,
+    };
+
+    fn scope(cap: usize) -> resources::Scope {
+        enter(RuntimeOptions {
+            resources: ResourcePolicy {
+                max_memory: cap,
+                ..Default::default()
+            },
+            ..Default::default()
+        })
+        .unwrap()
+    }
+
+    #[test]
+    fn substitution_owns_nested_payload_and_repeated_fit_does_not_recharge() {
+        let cap = 10_000;
+        let _scope = scope(cap);
+        let actual = Type::Seq(Box::new(Type::Record(Row {
+            fields: vec![("f".repeat(2000), Type::Prim(Prim::Z))],
+            tail: None,
+        })));
+        let mut instances = None;
+        fit_instance(&Type::Var(1), &actual, &mut instances).unwrap();
+        let remaining = available_memory();
+        assert!(cap - remaining >= 2_000);
+        fit_instance(&Type::Var(1), &actual, &mut instances).unwrap();
+        assert_eq!(available_memory(), remaining);
+        let frame = instances.unwrap().into_frame().unwrap();
+        assert_eq!(
+            frame.types.get(&1).map(|witness| &witness.value),
+            Some(&actual)
+        );
+        assert!(available_memory() < remaining);
+        drop(frame);
+        assert_eq!(available_memory(), cap);
+    }
+
+    #[test]
+    fn closed_row_replacement_retains_input_order_and_its_own_payload() {
+        let cap = 10_000;
+        let _scope = scope(cap);
+        let z = Type::Prim(Prim::Z);
+        let a = "a".repeat(200);
+        let b = "b".repeat(250);
+        let pattern = Type::Record(Row {
+            fields: vec![(a.clone(), z.clone())],
+            tail: Some(1),
+        });
+        let input = |tail| {
+            Type::Record(Row {
+                fields: vec![(b.clone(), z.clone()), (a.clone(), z.clone())],
+                tail,
+            })
+        };
+        let mut instances = None;
+        fit_instance(&pattern, &input(Some(2)), &mut instances).unwrap();
+        let remaining = available_memory();
+        assert!(cap - remaining >= 900); // input order, fixed key and residual labels
+        fit_instance(&pattern, &input(None), &mut instances).unwrap();
+        let instance = instances.unwrap();
+        assert_eq!(available_memory(), remaining);
+        let row = &instance.rows.get(&1).unwrap().value;
+        assert_eq!(row.order, [b.clone(), a]);
+        assert_eq!(row.residual.fields, [(b, z)]);
+        assert_eq!(row.residual.tail, None);
+        drop(instance);
+        assert_eq!(available_memory(), cap);
+    }
+
+    #[test]
+    fn rejected_evidence_capture_releases_partial_capacity_with_its_owner() {
+        let cap = 512;
+        let _scope = scope(cap);
+        let actual = Type::Record(Row {
+            fields: vec![("f".repeat(2000), Type::Prim(Prim::Z))],
+            tail: None,
+        });
+        let mut instances = None;
+        assert_eq!(
+            fit_instance(&Type::Var(1), &actual, &mut instances),
+            Err(resources::TRACKED_MEMORY_LIMIT)
+        );
+        assert!(instances.as_ref().unwrap().types.get(&1).is_none());
+        drop(instances);
+        assert_eq!(available_memory(), cap);
     }
 }

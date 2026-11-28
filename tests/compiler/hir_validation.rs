@@ -15,6 +15,62 @@ pub(super) fn checked(source: &str) -> hir::HirProgram {
 }
 
 #[test]
+fn editing_public_hir_rechecks_the_root_capture_proof() {
+    let mut ir = checked(
+        r#"bias := 7z
+make(x:z):z -> z := \k -> + k bias
+!^ =>
+    ! print (@ (make 3z) 11z)
+"#,
+    );
+    let mut output = Vec::new();
+    hir_eval::run_with_output(&ir, &mut output).unwrap();
+    assert_eq!(output, b"18\n");
+
+    // Replace a global load with an in-scope, same-typed local load. The
+    // checked HIR stays valid; its old proof of detachment does not.
+    let make = ir
+        .groups
+        .iter()
+        .flatten()
+        .find(|d| !d.formals.is_empty())
+        .unwrap();
+    let local = make.formals[0];
+    let ExprKind::Closure { body, .. } = ir.node(make.body).kind else {
+        panic!("expected the maker to construct a closure");
+    };
+    let ExprKind::Call(_, args) = &ir.node(body).kind else {
+        panic!("expected the closure to add its two operands");
+    };
+    let read = args[1];
+    assert!(matches!(ir.node(read).kind, ExprKind::Load(_)));
+    ir.arena[read.0].kind = ExprKind::Load(local);
+    output.clear();
+    hir_eval::run_with_output(&ir, &mut output).unwrap();
+    assert_eq!(output, b"14\n");
+}
+
+#[test]
+fn escaped_blocks_read_the_formal_of_the_call_that_created_them() {
+    let ir = checked(
+        r#"make(x:z):!z := ! =>
+    x
+make_nested(x:z):!z :=
+    local(y:z):!z := ! =>
+        + x y
+    local 2z
+direct := make 9z
+nested := make_nested 40z
+!^ =>
+    ! print (! direct, ! nested)
+"#,
+    );
+    let mut output = Vec::new();
+    hir_eval::run_with_output(&ir, &mut output).unwrap();
+    assert_eq!(output, b"(9, 42)\n");
+}
+
+#[test]
 fn malformed_public_hir_fails_before_any_output() {
     let mut p = checked("!{ ^= ! print \"not emitted\" { _ : (); }; };");
     let entry = p.entry.unwrap();

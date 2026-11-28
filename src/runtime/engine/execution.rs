@@ -35,9 +35,24 @@ enum MatchBinding<'a> {
 }
 
 impl Eval<'_> {
+    fn captured_env(&self, id: ExprId, env: usize) -> usize {
+        // An anonymous body that only reads globals (or its own locals) can
+        // use root directly. Keep the lexical frame when it supplies applied
+        // type/row evidence. This does not resolve or copy any binding.
+        if env != 0 && self.frames[env].type_scope.is_none() && self.p.root_only_capture(id) {
+            0
+        } else {
+            env
+        }
+    }
+
     pub(in crate::hir_eval) fn eval(&mut self, mut id: ExprId, mut env: usize) -> R<V> {
         let p = self.p;
-        let mut mark = self.frames.len();
+        let entry = (id, env);
+        let entry_mark = self.frames.len();
+        // The tail mark can be promoted to protect a local callee during
+        // evaluation. It is not the ownership boundary on return.
+        let mut mark = entry_mark;
         let mut retained = 0u16;
         let mut outer_instance = None;
         let mut embedded_guard = None;
@@ -77,6 +92,9 @@ impl Eval<'_> {
                     if let Some(instance) = outer_instance {
                         v = Self::specialize_result(v, instance);
                     }
+                    self.finish_frame_scope(entry_mark, &v, |eval| {
+                        eval.frame_free_at(&p.node(entry.0).ty, entry.1)
+                    });
                     return Ok(v);
                 }
             }
@@ -383,7 +401,7 @@ impl Eval<'_> {
             ExprKind::Closure { formals, body } => function(Function::User {
                 formals: formals.clone().into(),
                 body: *body,
-                env,
+                env: self.captured_env(id, env),
                 declared: n.ty.clone(),
                 open_rows: contains_open_row(&n.ty),
             }),
@@ -392,7 +410,7 @@ impl Eval<'_> {
                 for (i, stage) in stages.iter().enumerate() {
                     let scope = if let Some(input) = stage.input {
                         let scope = self.frame(env, s)?;
-                        self.put(scope, input, value);
+                        self.put(scope, input, value, s)?;
                         scope
                     } else {
                         env
@@ -447,7 +465,7 @@ impl Eval<'_> {
                                     (id, self.bind_match_tail(values, skip, span)?)
                                 }
                             };
-                            self.put(local, id, value);
+                            self.put(local, id, value, arm.pattern.span)?;
                         }
                         return Ok(Evaluation::Next(arm.body, local));
                     }
@@ -484,7 +502,7 @@ impl Eval<'_> {
                         };
                         let local = self.frame(env, s)?;
                         for (id, v) in bindings {
-                            self.put(local, id, v);
+                            self.put(local, id, v, arm.span)?;
                         }
                         return Ok(Evaluation::Next(arm.body, local));
                     }
@@ -497,7 +515,10 @@ impl Eval<'_> {
             },
             ExprKind::Block {
                 suspended: true, ..
-            } => V::Action(Rc::new(Action::Block { expr: id, env })),
+            } => V::Action(Rc::new(Action::Block {
+                expr: id,
+                env: self.captured_env(id, env),
+            })),
             ExprKind::Block { steps, tail, .. } => {
                 return self.prepare_block(steps, *tail, env, s);
             }
@@ -608,12 +629,17 @@ impl Eval<'_> {
         parent: usize,
         span: Span,
     ) -> R<V> {
-        match self.prepare_block(steps, tail, parent, span)? {
-            Evaluation::Value(value) => Ok(value),
+        let mark = self.frames.len();
+        let (value, body_type) = match self.prepare_block(steps, tail, parent, span)? {
+            Evaluation::Value(value) => (value, None),
             Evaluation::Next(body, scope) | Evaluation::Guarded(body, scope) => {
-                self.eval(body, scope)
+                (self.eval(body, scope)?, Some((body, scope)))
             }
-        }
+        };
+        self.finish_frame_scope(mark, &value, |eval| {
+            body_type.is_none_or(|(body, env)| eval.frame_free_at(&eval.p.node(body).ty, env))
+        });
+        Ok(value)
     }
 
     fn prepare_block(
@@ -627,20 +653,25 @@ impl Eval<'_> {
         for step in steps {
             if let Step::Define(d) = step {
                 if !d.formals.is_empty() {
-                    self.define_fun(d, env)
+                    self.define_fun(d, env)?;
                 }
             }
         }
         for step in steps {
             match step {
                 Step::Define(d) if d.formals.is_empty() => {
+                    self.prepare_binding(env, d.symbol, d.span)?;
                     let v = self.eval(d.body, env)?;
-                    self.put(env, d.symbol, v);
+                    self.put(env, d.symbol, v, d.span)?;
                 }
                 Step::Evaluate { binding, body } => {
+                    let at = self.p.node(*body).span;
+                    if let Some(symbol) = binding {
+                        self.prepare_binding(env, *symbol, at)?;
+                    }
                     let v = self.eval(*body, env)?;
-                    if let Some(s) = binding {
-                        self.put(env, *s, v)
+                    if let Some(symbol) = binding {
+                        self.put(env, *symbol, v, at)?;
                     }
                 }
                 _ => {}

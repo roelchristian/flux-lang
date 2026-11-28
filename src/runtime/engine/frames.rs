@@ -2,12 +2,17 @@
 //! this evaluation. Truncation drops bindings without pretending the arena's
 //! retained capacity has been returned to the allocator.
 use super::{error, Eval, Frame, R};
-use crate::{hir::Span, hir_eval::resources::TrackedVec, types::Type};
+use crate::{
+    hir::Span,
+    hir_eval::resources::{max_frames, TrackedVec},
+    types::Type,
+};
 use std::ops::{Index, IndexMut};
 
 pub(super) struct FrameArena {
     root: Frame,
     children: TrackedVec<Frame>,
+    cap: usize,
 }
 
 impl FrameArena {
@@ -15,6 +20,7 @@ impl FrameArena {
         Self {
             root: Frame::default(),
             children: TrackedVec::new(),
+            cap: max_frames(),
         }
     }
 
@@ -70,6 +76,9 @@ impl IndexMut<usize> for FrameArena {
 impl Eval<'_> {
     pub(super) fn frame(&mut self, parent: usize, span: Span) -> R<usize> {
         let id = self.frames.len();
+        if id >= self.frames.cap {
+            return Err(error(span, "runtime live lexical frame limit exceeded"));
+        }
         let type_scope = self.frames[parent].type_scope;
         self.frames
             .children

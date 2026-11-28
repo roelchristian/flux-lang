@@ -1,4 +1,7 @@
-use super::{config::runtime_options, repl::repl};
+use super::{
+    config::{frame_limit, runtime_options},
+    repl::repl,
+};
 use flux_lang::{
     builtin_documentation, format_path, interface_path, modules,
     parser::MemberKind,
@@ -42,7 +45,7 @@ pub(super) fn cli() -> Result<u8, String> {
         return Err(format!("usage: {USAGE}"));
     }
     let (mode, path) = match cli_args {
-        [] => return repl(),
+        [] => return frame_limit()?.during(repl),
         [flag] if flag == "--help" || flag == "-h" => {
             println!("Flux Draft {LANGUAGE_DRAFT} {LANGUAGE_RELEASE}\n\nUsage: {USAGE}\n\nRun without arguments for the REPL.\ncheck FILE validates without evaluation.\nfmt FILE writes formatted source to stdout; --check verifies it.\ndoc [NAME] lists native documentation or explains a name (quote symbols).\ninterface FILE lists exports; hir FILE displays checked HIR.\nphases FILE reports compiler and evaluation timings on stderr.\nrun-hir FILE explicitly requests checked HIR execution.");
             return Ok(0);
@@ -170,27 +173,32 @@ pub(super) fn cli() -> Result<u8, String> {
                 std::env::var_os("FLUX_MACHINA_METRICS").is_some_and(|value| value == "1");
             let counters = if program.entry.is_none() {
                 measured.then(flux_lang::NumericalMetrics::default)
-            } else if measured {
-                let (_, counters) = plan
-                    .run_with_host_numerical_metrics(
-                        &mut flux_lang::FsInput,
-                        &mut io::stdin().lock(),
-                        &[],
-                        &mut io::stdout(),
-                        runtime_options()?,
-                    )
-                    .map_err(diagnostic)?;
-                Some(counters)
             } else {
-                plan.run_with_host_options(
-                    &mut flux_lang::FsInput,
-                    &mut io::stdin().lock(),
-                    &[],
-                    &mut io::stdout(),
-                    runtime_options()?,
-                )
-                .map_err(diagnostic)?;
-                None
+                let options = runtime_options()?;
+                frame_limit()?.during(|| {
+                    if measured {
+                        let (_, counters) = plan
+                            .run_with_host_numerical_metrics(
+                                &mut flux_lang::FsInput,
+                                &mut io::stdin().lock(),
+                                &[],
+                                &mut io::stdout(),
+                                options,
+                            )
+                            .map_err(diagnostic)?;
+                        Ok(Some(counters))
+                    } else {
+                        plan.run_with_host_options(
+                            &mut flux_lang::FsInput,
+                            &mut io::stdin().lock(),
+                            &[],
+                            &mut io::stdout(),
+                            options,
+                        )
+                        .map_err(diagnostic)?;
+                        Ok::<_, String>(None)
+                    }
+                })?
             };
             let run = start.elapsed();
             eprintln!(
@@ -225,15 +233,19 @@ eval_ns\t{}",
                     path.display()
                 ));
             }
-            let output = prepare_modules(program, SemanticMode::Script, Policy::TypedOnly, inputs)
-                .map_err(diagnostic)?
-                .run_with_host_options(
-                    &mut flux_lang::FsInput,
-                    &mut io::stdin().lock(),
-                    &arguments,
-                    &mut io::stdout(),
-                    runtime_options()?,
-                )
+            let plan = prepare_modules(program, SemanticMode::Script, Policy::TypedOnly, inputs)
+                .map_err(diagnostic)?;
+            let options = runtime_options()?;
+            let output = frame_limit()?
+                .during(|| {
+                    plan.run_with_host_options(
+                        &mut flux_lang::FsInput,
+                        &mut io::stdin().lock(),
+                        &arguments,
+                        &mut io::stdout(),
+                        options,
+                    )
+                })
                 .map_err(diagnostic)?;
             return Ok(output.status);
         }

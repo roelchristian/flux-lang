@@ -36,7 +36,7 @@ fn path(cap: usize, span: Span, make: impl FnOnce() -> Vec<Rc<Field>>) -> R<V> {
 fn label(selector: &V, span: Span) -> R<&str> {
     if let V::Fun(f) = selector {
         if let Function::Projection(label) = &f.code {
-            if f.bound.is_empty() {
+            if f.bound.is_none() {
                 return Ok(label);
             }
         }

@@ -274,6 +274,8 @@ fn sequence_pattern_types(
 /// Validate the arena and witnesses before executing external or newly lowered
 /// HIR. This checks structural integrity, not source typing or effect inference.
 pub fn validate(p: &HirProgram) -> Result<(), Error> {
+    // Public raw HIR may have been edited since its last successful check.
+    *p.root_captures.borrow_mut() = None;
     if let Some(entry) = p.entry {
         edge(entry, p.arena.len(), Span::default())?;
     }

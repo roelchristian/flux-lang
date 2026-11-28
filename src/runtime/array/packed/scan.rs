@@ -101,7 +101,7 @@ fn unbound_primitive(callback: &V) -> Option<CoreOp> {
     let Function::Core(op, ..) = callback.code else {
         return None;
     };
-    callback.bound.is_empty().then_some(op)
+    callback.bound.is_none().then_some(op)
 }
 
 fn unseeded_packed<T: Packed>(

@@ -158,6 +158,7 @@ pub(crate) fn lower_live(
         .collect::<Result<_, Boundary>>()?;
     Ok(HirProgram {
         arena: lower.arena,
+        root_captures: Default::default(),
         constructors,
         constructor_parameters,
         nominal_schemas: inference

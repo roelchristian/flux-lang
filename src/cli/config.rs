@@ -1,21 +1,26 @@
-use flux_lang::RuntimeOptions;
+use flux_lang::{FrameLimit, RuntimeOptions};
+
+fn setting(name: &str) -> Result<Option<String>, String> {
+    match std::env::var(name) {
+        Ok(value) => Ok(Some(value)),
+        Err(std::env::VarError::NotPresent) => Ok(None),
+        Err(std::env::VarError::NotUnicode(_)) => Err(format!("{name} must be valid UTF-8")),
+    }
+}
+fn number<T: std::str::FromStr>(name: &str, default: T) -> Result<T, String> {
+    setting(name)?.map_or(Ok(default), |value| {
+        value
+            .parse()
+            .map_err(|_| format!("{name} must be a positive decimal integer"))
+    })
+}
+
+pub(super) fn frame_limit() -> Result<FrameLimit, String> {
+    let max = number("FLUX_MAX_FRAMES", FrameLimit::default().get())?;
+    FrameLimit::new(max).map_err(|e| e.to_string())
+}
 
 pub(super) fn runtime_options() -> Result<RuntimeOptions, String> {
-    fn setting(name: &str) -> Result<Option<String>, String> {
-        match std::env::var(name) {
-            Ok(value) => Ok(Some(value)),
-            Err(std::env::VarError::NotPresent) => Ok(None),
-            Err(std::env::VarError::NotUnicode(_)) => Err(format!("{name} must be valid UTF-8")),
-        }
-    }
-    fn number<T: std::str::FromStr>(name: &str, default: T) -> Result<T, String> {
-        setting(name)?.map_or(Ok(default), |value| {
-            value
-                .parse()
-                .map_err(|_| format!("{name} must be a positive decimal integer"))
-        })
-    }
-
     let mut options = RuntimeOptions::default();
     let limits = &mut options.resources;
     limits.max_rank = number("FLUX_MAX_RANK", limits.max_rank)?;

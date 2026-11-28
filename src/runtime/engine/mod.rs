@@ -3,10 +3,8 @@ use super::{function, resources, subtract_work, Function, RuntimeInput, VariantV
 use crate::{
     hir::{Definition, HirProgram, Span},
     resolve::SymbolId,
-    types::Type,
 };
 use std::{
-    collections::HashMap,
     io::{BufRead, Write},
     rc::Rc,
 };
@@ -23,7 +21,7 @@ mod primitives;
 
 pub(super) use contexts::Suspension;
 pub(super) use control::{error, invariant, succeeded, Control, Failure, R};
-use evidence::{contains_open_row, RowInstances};
+use evidence::{contains_open_row, Instances};
 pub(super) use evidence::{fun_arg, inner_type};
 pub use host::{
     run, run_with_host, run_with_host_cancellation, run_with_host_options, run_with_io,
@@ -42,10 +40,9 @@ pub(super) use primitives::operation_arity;
 #[derive(Default)]
 struct Frame {
     parent: Option<usize>,
-    ready: HashMap<SymbolId, V>,
+    ready: resources::TrackedMap<SymbolId, V>,
     type_scope: Option<usize>,
-    substs: HashMap<u32, Type>,
-    row_substs: Option<Box<RowInstances>>,
+    instances: Option<Box<Instances>>,
 }
 
 pub(in crate::hir_eval) struct Eval<'a> {
@@ -104,8 +101,17 @@ impl Eval<'_> {
         result
     }
 
-    fn put(&mut self, env: usize, s: SymbolId, v: V) {
-        self.frames[env].ready.insert(s, v);
+    fn prepare_binding(&mut self, env: usize, symbol: SymbolId, span: Span) -> R<()> {
+        self.frames[env]
+            .ready
+            .prepare(&symbol)
+            .map_err(|why| error(span, why))
+    }
+    fn put(&mut self, env: usize, symbol: SymbolId, value: V, span: Span) -> R<()> {
+        self.frames[env]
+            .ready
+            .try_insert(symbol, value)
+            .map_err(|why| error(span, why))
     }
     pub(in crate::hir_eval) fn ready_numeric(
         &self,
@@ -126,7 +132,8 @@ impl Eval<'_> {
             .cloned()
             .ok_or_else(|| error(span, "value used before initialization"))
     }
-    fn define_fun(&mut self, d: &Definition, env: usize) {
+    fn define_fun(&mut self, d: &Definition, env: usize) -> R<()> {
+        self.prepare_binding(env, d.symbol, d.span)?;
         let code = Function::User {
             formals: d.formals.clone().into(),
             body: d.body,
@@ -134,7 +141,7 @@ impl Eval<'_> {
             declared: d.scheme.ty.clone(),
             open_rows: contains_open_row(&d.scheme.ty),
         };
-        self.put(env, d.symbol, function(code));
+        self.put(env, d.symbol, function(code), d.span)
     }
     fn make_variant(&mut self, id: SymbolId, fields: Vec<V>, span: Span) -> R<V> {
         let info = self

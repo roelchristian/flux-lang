@@ -9,7 +9,9 @@ use std::{
     rc::Rc,
 };
 
+mod map;
 mod shared;
+pub(super) use map::TrackedMap;
 pub(super) use shared::SharedValues;
 
 pub(crate) const RANK_CEILING: usize = 16;
@@ -110,6 +112,54 @@ impl Default for RuntimeOptions {
     }
 }
 
+/// An independently configurable ceiling on simultaneously retained lexical
+/// frames, including the root. Existing RuntimeOptions literals are unchanged.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct FrameLimit(usize);
+
+impl FrameLimit {
+    const DEFAULT: Self = Self(100_000);
+
+    pub fn new(limit: usize) -> Result<Self, Error> {
+        if !(1..=isize::MAX as usize).contains(&limit) {
+            return Err(Diagnostic::new(
+                Category::RuntimeDomain,
+                Span::default(),
+                "runtime max_frames must be positive and fit a host index",
+            )
+            .into_error());
+        }
+        Ok(Self(limit))
+    }
+
+    pub fn get(self) -> usize {
+        self.0
+    }
+
+    /// Apply this cap to executions started directly by the closure. Reentrant
+    /// execution starts with the default unless its caller explicitly opts in.
+    pub fn during<T>(self, run: impl FnOnce() -> T) -> T {
+        struct Request(Option<FrameLimit>);
+        impl Drop for Request {
+            fn drop(&mut self) {
+                REQUESTED_FRAME_LIMIT.set(self.0);
+            }
+        }
+        let _request = Request(REQUESTED_FRAME_LIMIT.replace(Some(self)));
+        run()
+    }
+}
+
+impl Default for FrameLimit {
+    fn default() -> Self {
+        Self::DEFAULT
+    }
+}
+
+pub(super) fn max_frames() -> usize {
+    ACTIVE_FRAME_LIMIT.get().get()
+}
+
 struct Ledger {
     used: Cell<usize>,
     measured: Option<Cell<(usize, usize)>>,
@@ -118,6 +168,8 @@ struct Ledger {
 
 thread_local! {
     static OPTIONS: Cell<RuntimeOptions> = const { Cell::new(RuntimeOptions::DEFAULT) };
+    static REQUESTED_FRAME_LIMIT: Cell<Option<FrameLimit>> = const { Cell::new(None) };
+    static ACTIVE_FRAME_LIMIT: Cell<FrameLimit> = const { Cell::new(FrameLimit::DEFAULT) };
     static LEDGER: RefCell<Option<Rc<Ledger>>> = const { RefCell::new(None) };
 }
 
@@ -149,6 +201,8 @@ pub(super) fn available_memory() -> usize {
 pub(super) struct Scope {
     ledger: Rc<Ledger>,
     previous_options: RuntimeOptions,
+    requested_frame_limit: Option<FrameLimit>,
+    previous_frame_limit: FrameLimit,
     previous_ledger: Option<Rc<Ledger>>,
 }
 
@@ -169,8 +223,11 @@ pub(super) fn enter_measured(options: RuntimeOptions, track_peak: bool) -> Resul
         measured: track_peak.then(|| Cell::new((0, 0))),
         cap: options.resources.max_memory,
     });
+    let requested_frame_limit = REQUESTED_FRAME_LIMIT.take();
     Ok(Scope {
         previous_options: OPTIONS.replace(options),
+        requested_frame_limit,
+        previous_frame_limit: ACTIVE_FRAME_LIMIT.replace(requested_frame_limit.unwrap_or_default()),
         previous_ledger: LEDGER.replace(Some(ledger.clone())),
         ledger,
     })
@@ -189,6 +246,8 @@ pub(super) fn tracked_peak_bytes() -> Option<usize> {
 impl Drop for Scope {
     fn drop(&mut self) {
         OPTIONS.set(self.previous_options);
+        ACTIVE_FRAME_LIMIT.set(self.previous_frame_limit);
+        REQUESTED_FRAME_LIMIT.set(self.requested_frame_limit);
         LEDGER.replace(self.previous_ledger.take());
     }
 }
@@ -337,6 +396,31 @@ impl MemoryReservation {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn scoped_frame_cap_is_applied_to_each_direct_run_not_reentrant_runs() {
+        assert!(FrameLimit::new(0).is_err());
+        let cap = FrameLimit::new(12).unwrap();
+        cap.during(|| {
+            for _ in 0..2 {
+                let outer = enter(RuntimeOptions::default()).unwrap();
+                assert_eq!(max_frames(), 12);
+                {
+                    let _inner = enter(RuntimeOptions::default()).unwrap();
+                    assert_eq!(max_frames(), FrameLimit::default().get());
+                }
+                assert_eq!(max_frames(), 12);
+                FrameLimit::new(5).unwrap().during(|| {
+                    let _inner = enter(RuntimeOptions::default()).unwrap();
+                    assert_eq!(max_frames(), 5);
+                });
+                assert_eq!(max_frames(), 12);
+                drop(outer);
+            }
+        });
+        let _next = enter(RuntimeOptions::default()).unwrap();
+        assert_eq!(max_frames(), FrameLimit::default().get());
+    }
 
     #[test]
     fn profiling_tracks_peak_live_leases_inside_its_own_scope_only() {

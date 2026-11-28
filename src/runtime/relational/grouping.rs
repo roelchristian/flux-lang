@@ -183,7 +183,7 @@ enum Selection {
 
 pub(in crate::hir_eval) fn key_slot(f: &V, table: &Table) -> Option<usize> {
     let V::Fun(function) = f else { return None };
-    if !function.bound.is_empty() {
+    if function.bound.is_some() {
         return None;
     }
     let Function::Projection(field) = &function.code else {

@@ -1,16 +1,19 @@
 //! Checked application, partial application and environment specialization.
 use super::{
-    evidence::{callable_lift, dynamic_schema_operation, fit_instance, fun_arg, result_type},
+    evidence::{
+        callable_lift, dynamic_schema_operation, fit_instance, fun_arg, result_type,
+        type_heap_bytes,
+    },
     execution::Evaluation,
     primitives::{operation_arity, witnessed_op},
     Eval,
 };
 use crate::{
     hir::Span,
-    hir_eval::{error, projection, wide, Function, R, V},
+    hir_eval::{error, projection, resources, value::BoundArgs, wide, Action, Function, R, V},
     types::Type,
 };
-use std::{collections::HashMap, rc::Rc};
+use std::rc::Rc;
 
 impl Eval<'_> {
     pub(in crate::hir_eval) fn apply(&mut self, f: V, args: Vec<V>, span: Span) -> R<V> {
@@ -27,20 +30,49 @@ impl Eval<'_> {
         self.apply_checked(f, vec![arg], Some(vec![input]), Some(output), span)
     }
 
-    /// A pure stream callback cannot install bindings into an older frame.
-    /// If the checked accumulator cannot carry a closure or action, it also
-    /// cannot keep a newly created frame alive after the callback returns.
+    /// Release activations created by a completed synchronous scope if its
+    /// only outgoing value cannot refer to those activations. Evaluation
+    /// installs bindings only into fresh frames; older frames do not gain
+    /// references during the call. A lexical Raise can carry a value unlike
+    /// the checked success type, so callers use this only after success.
+    pub(super) fn finish_frame_scope(
+        &mut self,
+        mark: usize,
+        value: &V,
+        checked_frame_free: impl FnOnce(&Self) -> bool,
+    ) {
+        if self.frames.len() <= mark {
+            return;
+        }
+        // A root-linked closure or lexical suspension has no younger
+        // environment. Do not extend this exception to partial applications,
+        // opaque actions, or aggregates containing callables.
+        let root_only = match value {
+            V::Fun(f) => f.bound.is_none() && matches!(f.code, Function::User { env: 0, .. }),
+            V::Action(action) => matches!(action.as_ref(), Action::Block { env: 0, .. }),
+            _ => false,
+        };
+        if root_only || checked_frame_free(self) {
+            self.frames.truncate(mark);
+        }
+    }
+
+    /// Use the lexical instance if a declaration's result is still generic
+    /// in HIR. Never infer container contents from runtime value tags.
+    pub(super) fn frame_free_at(&self, ty: &Type, env: usize) -> bool {
+        frame_free_type(ty)
+            || (self.frames[env].type_scope.is_some() && frame_free_type(&self.type_at(ty, env)))
+    }
+
     pub(in crate::hir_eval) fn stream_frame_scope(
         &mut self,
         accumulator: &Type,
         run: impl FnOnce(&mut Self) -> R<V>,
     ) -> R<V> {
         let mark = self.frames.len();
-        let result = run(self);
-        if result.is_ok() && !may_carry_recursive_value(accumulator) {
-            self.frames.truncate(mark);
-        }
-        result
+        let value = run(self)?;
+        self.finish_frame_scope(mark, &value, |_| frame_free_type(accumulator));
+        Ok(value)
     }
 
     /// Apply both stages of a curried callback, in order, without losing
@@ -66,12 +98,27 @@ impl Eval<'_> {
         out_type: Option<Type>,
         span: Span,
     ) -> R<V> {
-        match self.prepare_apply(f, args, supplied_types, out_type, span, None)? {
-            Evaluation::Value(value) => Ok(value),
-            Evaluation::Next(body, scope) | Evaluation::Guarded(body, scope) => {
-                self.eval(body, scope)
-            }
-        }
+        // Preparing a saturated user call itself creates the frame, before
+        // eval can establish the inner scope for its body.
+        let mark = self.frames.len();
+        let checked_output = out_type.as_ref().or_else(|| match &f {
+            V::Fun(f) => f.instance.as_ref().map(|sig| result_type(sig, args.len())),
+            _ => None,
+        });
+        let frame_free = checked_output.is_some_and(frame_free_type);
+        let (value, body_type) =
+            match self.prepare_apply(f, args, supplied_types, out_type, span, None)? {
+                Evaluation::Value(value) => (value, None),
+                Evaluation::Next(body, scope) | Evaluation::Guarded(body, scope) => {
+                    (self.eval(body, scope)?, Some((body, scope)))
+                }
+            };
+        self.finish_frame_scope(mark, &value, |eval| {
+            frame_free
+                || body_type
+                    .is_some_and(|(body, env)| eval.frame_free_at(&eval.p.node(body).ty, env))
+        });
+        Ok(value)
     }
 
     /// Evaluate operands before reaching this point. Native callbacks and
@@ -96,44 +143,65 @@ impl Eval<'_> {
             return Err(error(span, "expected a callable function value"));
         };
         let mut f = Rc::unwrap_or_clone(f);
-        let n = f.bound.len();
-        let sig = match &f.code {
-            Function::User { declared, .. } | Function::Core(_, declared, _) => Some(declared),
-            Function::Projection(_) | Function::Constructor(..) => None,
-        };
-        let suggested = f.instance.as_ref();
-        let out = out_type.or_else(|| suggested.map(|sig| result_type(sig, args.len()).clone()));
-        for (i, actual) in supplied_types
-            .unwrap_or_else(|| vec![Type::Var(u32::MAX); args.len()])
-            .into_iter()
-            .enumerate()
-        {
-            // A contextual formal expectation can be more informative than a
-            // polymorphic call's supplied expression (e.g., a higher-order ref).
-            let expected = suggested
-                .and_then(|sig| fun_arg(sig, i))
-                .or_else(|| sig.and_then(|sig| fun_arg(sig, n + i)));
-            let t = if matches!(actual, Type::Var(_)) {
-                expected.cloned().unwrap_or(actual)
-            } else {
-                actual
-            };
-            f.bound_types.push(t);
-        }
-        f.bound.extend(args);
         let arity = match &f.code {
             Function::User { formals, .. } => formals.len(),
             Function::Core(op, ..) => operation_arity(*op, span)?,
             Function::Projection(_) => 1,
             Function::Constructor(_, arity) => *arity,
         };
-        if f.bound.len() < arity {
+        let prebound = f.bound.as_ref().map_or(0, |bound| bound.values.len());
+        let count = prebound
+            .checked_add(args.len())
+            .filter(|count| *count <= arity)
+            .ok_or_else(|| error(span, "too many arguments for function"))?;
+        let signature = match &f.code {
+            Function::User { declared, .. } | Function::Core(_, declared, _) => Some(declared),
+            Function::Projection(_) | Function::Constructor(..) => None,
+        };
+        let suggested = f.instance.as_ref();
+        let out = out_type.or_else(|| suggested.map(|sig| result_type(sig, args.len()).clone()));
+        if args.is_empty() && count < arity {
+            // Empty tuple application leaves the existing prefix shared.
             f.instance = out;
             return Ok(Evaluation::Value(V::Fun(Rc::new(f))));
         }
-        if f.bound.len() > arity {
-            return Err(error(span, "too many arguments for function"));
-        }
+        let mut types = supplied_types.unwrap_or_else(|| vec![Type::Var(u32::MAX); args.len()]);
+        let hint = |i: usize| {
+            // A contextual formal expectation can be more informative than a
+            // polymorphic call's supplied expression (e.g., a higher-order ref).
+            suggested
+                .and_then(|sig| fun_arg(sig, i))
+                .or_else(|| signature.and_then(|sig| fun_arg(sig, prebound + i)))
+        };
+        let (mut values, types, _scratch) = if count == arity && prebound == 0 {
+            // No persistent backing or duplicate buffer for ordinary calls.
+            for (i, actual) in types.iter_mut().enumerate() {
+                if matches!(actual, Type::Var(_)) {
+                    if let Some(expected) = hint(i) {
+                        *actual = expected.clone();
+                    }
+                }
+            }
+            (args, types, None)
+        } else {
+            let incoming = types.iter().enumerate().map(|(i, actual)| {
+                if matches!(actual, Type::Var(_)) {
+                    hint(i).unwrap_or(actual)
+                } else {
+                    actual
+                }
+            });
+            let bound = admit_args(f.bound.as_deref(), args, incoming, count < arity, span)?;
+            if count < arity {
+                f.bound = Some(Rc::new(bound));
+                f.instance = out;
+                return Ok(Evaluation::Value(V::Fun(Rc::new(f))));
+            }
+            // The copy remains charged while the saturated dispatch owns its
+            // argument storage; any other aliases still share the old lease.
+            f.bound = None;
+            (bound.values, bound.types, Some(bound._memory))
+        };
         match f.code {
             Function::User {
                 formals,
@@ -142,20 +210,16 @@ impl Eval<'_> {
                 declared,
                 ..
             } => {
-                let mut substs = HashMap::new();
-                let mut row_substs = HashMap::new();
-                for (i, arg) in f.bound_types.iter().enumerate() {
+                let mut instances = None;
+                let admission = |reason| error(span, reason);
+                for (i, arg) in types.iter().enumerate() {
                     if let Some(p) = fun_arg(&declared, i) {
-                        fit_instance(p, arg, &mut substs, &mut row_substs);
+                        fit_instance(p, arg, &mut instances).map_err(admission)?;
                     }
                 }
                 if let Some(out) = out.as_ref() {
-                    fit_instance(
-                        result_type(&declared, arity),
-                        out,
-                        &mut substs,
-                        &mut row_substs,
-                    );
+                    fit_instance(result_type(&declared, arity), out, &mut instances)
+                        .map_err(admission)?;
                 }
                 let mut guarded = false;
                 if let Some(mark) = frame_mark {
@@ -167,18 +231,16 @@ impl Eval<'_> {
                         *mark = self.frames.len();
                         guarded = true;
                     }
-                    self.frames.reclaim_scalar_tail(*mark, env, &f.bound_types);
-                    guarded |= f.bound_types.iter().any(may_carry_recursive_value);
+                    self.frames.reclaim_scalar_tail(*mark, env, &types);
+                    guarded |= types.iter().any(may_carry_recursive_value);
                 }
                 let scope = self.frame(env, span)?;
-                if !substs.is_empty() || !row_substs.is_empty() {
-                    self.frames[scope].substs = substs;
-                    self.frames[scope].row_substs =
-                        (!row_substs.is_empty()).then(|| Box::new(row_substs));
+                if let Some(instances) = instances {
+                    self.frames[scope].instances = Some(instances.into_frame().map_err(admission)?);
                     self.frames[scope].type_scope = Some(scope);
                 }
-                for (s, v) in formals.iter().zip(f.bound) {
-                    self.put(scope, *s, v)
+                for (s, v) in formals.iter().zip(values) {
+                    self.put(scope, *s, v, span)?;
                 }
                 Ok(if guarded {
                     Evaluation::Guarded(body, scope)
@@ -189,29 +251,119 @@ impl Eval<'_> {
             Function::Core(op, ty, schema) => {
                 let out = out.as_ref().unwrap_or_else(|| result_type(&ty, arity));
                 let value = if let Some(op) = witnessed_op(op) {
-                    self.witnessed_core(op, f.bound, &f.bound_types, out, schema.as_ref(), span)?
+                    self.witnessed_core(op, values, &types, out, schema.as_ref(), span)?
                 } else {
-                    let mode = callable_lift(op, &f.bound_types).map_err(|m| error(span, m))?;
+                    let mode = callable_lift(op, &types).map_err(|m| error(span, m))?;
                     let instance_schema = if dynamic_schema_operation(op) {
                         self.p.instance_schema(out).or(schema)
                     } else {
                         schema
                     };
-                    self.core(op, f.bound, out, instance_schema.as_ref(), mode, span)?
+                    self.core(op, values, out, instance_schema.as_ref(), mode, span)?
                 };
                 wide::guard_embedded(value)
                     .map(Evaluation::Value)
                     .map_err(|m| error(span, m))
             }
             Function::Constructor(id, _) => {
-                self.make_variant(id, f.bound, span).map(Evaluation::Value)
+                self.make_variant(id, values, span).map(Evaluation::Value)
             }
             Function::Projection(field) => {
-                projection(&field, f.bound.pop().expect("checked arity"), span)
+                projection(&field, values.pop().expect("checked arity"), span)
                     .map(Evaluation::Value)
             }
         }
     }
+}
+
+/// Pre-admit the retained prefix or a saturated copy of an existing prefix.
+/// The arguments produced by the caller already live in a temporary Vec;
+/// adopt it directly if no earlier arguments need to be prepended.
+fn admit_args<'a>(
+    prefix: Option<&'a BoundArgs>,
+    incoming: Vec<V>,
+    types: impl ExactSizeIterator<Item = &'a Type> + Clone,
+    retained: bool,
+    span: Span,
+) -> R<BoundArgs> {
+    let failure = || error(span, resources::TRACKED_MEMORY_LIMIT);
+    let old_values = prefix.map_or(&[][..], |bound| &bound.values);
+    let old_types = prefix.map_or(&[][..], |bound| &bound.types);
+    let value_slots = if old_values.is_empty() {
+        incoming.capacity()
+    } else {
+        old_values
+            .len()
+            .checked_add(incoming.len())
+            .ok_or_else(failure)?
+    };
+    let type_slots = old_types
+        .len()
+        .checked_add(types.len())
+        .ok_or_else(failure)?;
+    let bytes = value_slots
+        .checked_mul(size_of::<V>())
+        .and_then(|bytes| bytes.checked_add(type_slots.checked_mul(size_of::<Type>())?))
+        .and_then(|bytes| {
+            // A retained Rc needs a header and two reference counters.
+            bytes.checked_add(if retained {
+                size_of::<BoundArgs>() + 2 * size_of::<usize>()
+            } else {
+                0
+            })
+        })
+        .ok_or_else(failure)?;
+    let bytes = old_types
+        .iter()
+        .chain(types.clone())
+        .try_fold(bytes, |bytes, ty| {
+            bytes
+                .checked_add(type_heap_bytes(ty)?)
+                .ok_or(resources::TRACKED_MEMORY_LIMIT)
+        })
+        .map_err(|why| error(span, why))?;
+    let memory = resources::reserve(bytes).map_err(|why| error(span, why))?;
+    let values = if old_values.is_empty() {
+        incoming
+    } else {
+        let mut values = Vec::new();
+        values
+            .try_reserve_exact(value_slots)
+            .map_err(|_| failure())?;
+        values.extend_from_slice(old_values);
+        values.extend(incoming);
+        values
+    };
+    let mut checked_types = Vec::new();
+    checked_types
+        .try_reserve_exact(type_slots)
+        .map_err(|_| failure())?;
+    checked_types.extend(old_types.iter().chain(types).cloned());
+    Ok(BoundArgs {
+        values,
+        types: checked_types,
+        _memory: memory,
+    })
+}
+
+/// Closed built-in data shapes cannot contain a lexical environment if all
+/// of their children are also frame-free. In particular, visit both the
+/// success and failure types of Result, not just the returned constructor.
+fn frame_free_type(ty: &Type) -> bool {
+    ty.find_map(|node| match node {
+        Type::Prim(_)
+        | Type::Never
+        | Type::Seq(_)
+        | Type::Tuple(_)
+        | Type::Dict(..)
+        | Type::Optional(_)
+        | Type::Result(..)
+        | Type::Table(_) => None,
+        Type::Applied(..) if node.array_element().is_some() => None,
+        Type::Record(row) if row.tail.is_none() => None,
+        _ => Some(()),
+    })
+    .is_none()
 }
 
 // Structurally finite collections of scalars have bounded value nesting,
@@ -228,4 +380,103 @@ pub(super) fn may_carry_recursive_value(ty: &Type) -> bool {
         .then_some(())
     })
     .is_some()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::Control;
+    use super::*;
+    use crate::{
+        hir_eval::value::function,
+        resolve::SymbolId,
+        types::{Prim, Row},
+    };
+
+    #[test]
+    fn partial_argument_slots_and_type_payload_follow_last_alias() {
+        let _scope = resources::enter(resources::RuntimeOptions::default()).unwrap();
+        let before = resources::available_memory();
+        let field = "largefield".repeat(512);
+        let ty = Type::Record(Row {
+            fields: vec![(field.clone(), Type::Seq(Box::new(Type::Prim(Prim::Z))))],
+            tail: None,
+        });
+        let prefix = || {
+            admit_args(
+                None,
+                vec![V::Unit],
+                [&ty].into_iter(),
+                true,
+                Span::default(),
+            )
+        };
+        let V::Fun(mut fun) = function(Function::Constructor(SymbolId(0), 2)) else {
+            panic!("constructor is callable");
+        };
+        assert_eq!(resources::available_memory(), before);
+        Rc::get_mut(&mut fun).unwrap().bound =
+            Some(Rc::new(prefix().map_err(Control::into_error).unwrap()));
+        let lease_bytes = before - resources::available_memory();
+        assert!(lease_bytes >= field.len() + size_of::<V>() + size_of::<Type>());
+
+        // The outer callable is cloned for new checked evidence; its prefix is not.
+        let u = Type::Prim(Prim::Unit);
+        let V::Fun(alias) = Eval::specialize_result(
+            V::Fun(fun.clone()),
+            Type::Fun(Box::new(u.clone()), Box::new(u)),
+        ) else {
+            panic!("specialization preserves the callable");
+        };
+        assert!(!Rc::ptr_eq(&fun, &alias));
+        assert!(Rc::ptr_eq(
+            fun.bound.as_ref().unwrap(),
+            alias.bound.as_ref().unwrap(),
+        ));
+        assert_eq!(resources::available_memory(), before - lease_bytes);
+
+        // A newly allocated backing is distinct, even with equal values and type evidence.
+        let separate = prefix().map_err(Control::into_error).unwrap();
+        assert_eq!(resources::available_memory(), before - 2 * lease_bytes);
+        drop(separate);
+        drop(fun);
+        assert_eq!(resources::available_memory(), before - lease_bytes);
+        drop(alias);
+        assert_eq!(resources::available_memory(), before);
+    }
+
+    #[test]
+    fn saturated_copy_charges_duplicate_slots_and_releases_its_scratch() {
+        let _scope = resources::enter(resources::RuntimeOptions::default()).unwrap();
+        let before = resources::available_memory();
+        let ty = Type::Prim(Prim::Unit);
+        let prefix = admit_args(
+            None,
+            vec![V::Unit],
+            [&ty].into_iter(),
+            true,
+            Span::default(),
+        )
+        .map_err(Control::into_error)
+        .unwrap();
+        let remaining = resources::available_memory();
+        let merged = admit_args(
+            Some(&prefix),
+            vec![V::Unit],
+            [&ty].into_iter(),
+            false,
+            Span::default(),
+        )
+        .map_err(Control::into_error)
+        .unwrap();
+        assert_eq!(merged.values.len(), 2);
+        assert_eq!(merged.types, [&ty, &ty].map(|item| item.clone()));
+        assert_eq!(
+            remaining - resources::available_memory(),
+            2 * (size_of::<V>() + size_of::<Type>()),
+        );
+        drop(merged);
+        assert_eq!(resources::available_memory(), remaining);
+        drop(prefix);
+        assert_eq!(resources::available_memory(), before);
+    }
 }

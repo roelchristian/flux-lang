@@ -24,7 +24,7 @@ impl<'a> Projection<'a> {
         target: &Rc<TableSchema>,
     ) -> Option<Self> {
         let V::Fun(fun) = callback else { return None };
-        if !fun.bound.is_empty() {
+        if fun.bound.is_some() {
             return None;
         }
         let Function::User { formals, body, .. } = &fun.code else {
