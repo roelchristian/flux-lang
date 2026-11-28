@@ -15,6 +15,15 @@ impl InferCtx {
         Ok(())
     }
 
+    pub(crate) fn has_exact_obligation(&self, ty: &Type) -> bool {
+        self.pending
+            .binary_search(&Constraint {
+                class: Class::Exact,
+                ty: ty.clone(),
+            })
+            .is_ok()
+    }
+
     pub fn constraints(&self) -> Vec<Constraint> {
         // Unification re-normalizes all pending obligations before committing.
         self.pending.clone()

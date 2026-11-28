@@ -123,6 +123,13 @@ impl Capabilities {
                 class,
                 ty: ty.clone(),
             }),
+            Prim(
+                crate::types::Prim::N
+                | crate::types::Prim::Z
+                | crate::types::Prim::D
+                | crate::types::Prim::Q,
+            ) if class == Exact => {}
+            _ if class == Exact => return fail(),
             // Complex values have equality, but not ordering, hashing, or
             // the real/exact Num contract that statistics and Mathesis use.
             Prim(crate::types::Prim::Cx) if class == Eq => {}

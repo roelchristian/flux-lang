@@ -132,7 +132,7 @@ impl Engine<'_> {
                 && !sig
                     .qualifiers
                     .iter()
-                    .any(|q| q.class == c.class && self.cx.resolve(&q.ty) == t)
+                    .any(|q| q.class.entails(c.class) && self.cx.resolve(&q.ty) == t)
             {
                 let name = sig
                     .explicit
@@ -177,6 +177,7 @@ impl Engine<'_> {
                     "eq" => Class::Eq,
                     "ord" => Class::Ord,
                     "hash" => Class::Hash,
+                    "exact" => Class::Exact,
                     _ => return Err(self.err(format!("unknown type constraint {c}"))),
                 };
                 let ty = sig

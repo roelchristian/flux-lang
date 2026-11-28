@@ -12,6 +12,7 @@ mod nominal_capabilities;
 mod regressions;
 mod runtime_regressions;
 mod syntax_identity;
+mod universalia;
 
 use std::process::Output;
 use support::{script_output, TempDir};

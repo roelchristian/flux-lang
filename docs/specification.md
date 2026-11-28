@@ -338,8 +338,9 @@ binding can generalize them. See
 [inference, annotations and function values](../examples/basics/functions.flx).
 
 Qualifiers such as `| num ~a` constrain explicit signatures. The classes
-are `num` (numeric), `eq` (semantic equality), `ord` (ordering) and
-`hash` (hashable key equality). Functions and actions cannot be compared
+are `num` (numeric), `exact` (scalar `n`, `z`, `d`, or `q`; implies
+`num`), `eq` (semantic equality), `ord` (ordering) and `hash` (hashable
+key equality). Functions and actions cannot be compared
 structurally. Grouping, joins and dictionaries use the same key equivalence:
 hashable primitives (not complex), optional, tuple, structural and nominal
 record fields, and sum constructor tags with hashable payloads. Label order
@@ -381,7 +382,7 @@ initialization or effects.
 Lexical identity, structural requirements and numeric domains and lifts
 are selected before execution, including for indirect and tacit calls.
 Runtime checks cover dynamic shapes, bounds and domain errors, not static
-overload choice. There is no user-defined class system or arbitrary overload
+overload choice. User interfaces accept explicit evidence, not arbitrary overload
 search. See [typed HIR](implementation.md) for the compiler representation.
 
 Expected types can constrain overloaded calls and their callback operands.
@@ -398,6 +399,46 @@ defaults where applicable, otherwise they need an annotation. An expansive
 binding does not gain a generalized overload, and a consumer cannot
 specialize the declared type of a module export. See
 [calculated types](../examples/tacit/calculus.flx).
+
+### Explicit interfaces and exact relations
+
+An interface can use a generic nominal record with callable fields. An
+optional `method/N : TYPE` field declaration checks that the complete
+curried type exposes at least `N` argument domains. The name of the
+field remains `method`; project it like any other field.
+
+```flux
+mapping[~a, ~b, ~input, ~output] ::
+    run/2 : (~a -> ~b) -> ~input -> ~output
+transform(w: mapping[~a, ~b, ~input, ~output], f: ~a -> ~b, x: ~input): ~output :=
+    @@ (.run w) (f, x)
+
+seqmap: mapping[z, z, [z], [z]] := mapping { run := &@: }
+optmap: mapping[z, z, ?z, ?z] := mapping { run := &@: }
+```
+
+Each use chooses its witness explicitly. Method implementations are
+ordinary checked functions, including functions supplied by a
+constrained generic witness constructor. Input and output container
+types can be inferred independently from the chosen witness and call.
+A witness for a distinct nominal declaration is not interchangeable,
+even if its methods have the same types. There is no implicit
+instance search, declaration-order priority, higher-kinded parameter,
+or associated-type projection. Explicitly supplied first-order
+parameters represent the associated types.
+
+An `exact` constraint admits a closed operator relation for division:
+independent exact inputs can be quantified with the same statically
+known rational result. This also works with sequence and dense lifting
+when the outer types are known. No dynamic overload lookup is needed.
+
+```flux
+ratio/2 : ~a -> ~b -> q | exact ~a, exact ~b => / $1 $2
+```
+
+For example, `ratio 1n 4d` yields `1/4`, and `ratio 1r 4d` fails
+checking. Unannotated overloads retain their prior defaults.
+See [Universalia](../examples/tacit/universalia.flx) for a runnable example.
 
 ### Symbolic families and migration
 

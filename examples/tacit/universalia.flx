@@ -1,0 +1,16 @@
+-- An explicit interface fixes method contracts without global overload search.
+mapping[~a, ~b, ~input, ~output] ::
+    run/2 : (~a -> ~b) -> ~input -> ~output
+transform(w: mapping[~a, ~b, ~input, ~output], f: ~a -> ~b, x: ~input): ~output :=
+    @@ (.run w) (f, x)
+
+increment/1 : z -> z => + . 1z
+ints: mapping[z, z, [z], [z]] := mapping { run := &@: }
+option: mapping[z, z, ?z, ?z] := mapping { run := &@: }
+
+-- Independent exact inputs share a rational result without forced promotion.
+ratio/2 : ~a -> ~b -> q | exact ~a, exact ~b => / $1 $2
+
+!^ =>
+    ! print (transform ints &increment [3z 5z], transform option &increment (?1 8z))
+    ! print (ratio 1n 4d, ratio 9d 3z)

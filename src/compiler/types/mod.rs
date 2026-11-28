@@ -63,6 +63,15 @@ pub enum Class {
     Eq,
     Ord,
     Hash,
+    /// The four exact scalar domains, independent of their representation.
+    Exact,
+}
+
+impl Class {
+    /// An exact domain has all numeric capabilities, but not conversely.
+    pub(crate) fn entails(self, other: Self) -> bool {
+        self == other || (self == Self::Exact && other == Self::Num)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]

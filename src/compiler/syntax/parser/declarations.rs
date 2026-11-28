@@ -235,9 +235,22 @@ impl Parser {
                 if !seen.insert(n.clone()) {
                     return self.err(format!("duplicate schema field `{n}`"));
                 }
+                // Interface methods are ordinary nominal fields holding
+                // first-class functions. Check their declared prefix count
+                // here without inventing a new runtime dispatch mechanism.
+                let arity = if self.at(self.pos) == "/" && !self.at(self.pos + 1).is_empty() {
+                    let (arity, _) = self.declared_arity(self.pos - 1)?;
+                    self.pos += 2;
+                    Some(arity)
+                } else {
+                    None
+                };
                 let ty = self
                     .annotation(&[";"])?
                     .ok_or_else(|| Error::new(self.offset(), "expected record field type"))?;
+                if let Some(arity) = arity {
+                    split_callable_annotation(ty.clone(), arity)?;
+                }
                 fields.push((n, ty));
                 self.expect(";")?;
             }
@@ -276,7 +289,7 @@ impl Parser {
             let mut qualifiers = Vec::new();
             loop {
                 let class = self.ident()?;
-                if !matches!(class.as_str(), "num" | "eq" | "ord" | "hash") {
+                if !matches!(class.as_str(), "num" | "eq" | "ord" | "hash" | "exact") {
                     return self.err(format!("unknown type constraint `{class}`"));
                 }
                 let var = adjacent_type_variable(&self.toks, self.pos, self.eof)?;

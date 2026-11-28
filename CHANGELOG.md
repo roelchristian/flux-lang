@@ -35,6 +35,10 @@ Custodia limits and profiling interface.
   collection operators, and multi-branch tuples and composition. Refresh
   the example corpus without changing its expected outputs.
 
+## Draft 0.35
+
+- Universalia: checked explicit interface records, container/result parameters, and polymorphic exact division without dynamic overload lookup.
+
 ## Draft 0.34
 
 - Structura: parameterize nominal records, use eligible records and sums as

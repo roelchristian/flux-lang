@@ -31,6 +31,8 @@ several branches. [Collections](basics/collections.flx) and
 callbacks.
 [Calculated types](tacit/calculus.flx) shows expected types and later uses
 settling overloaded calls without conversions.
+[Explicit interfaces](tacit/universalia.flx) reuse one checked callable over
+container types with explicitly selected implementations.
 
 [Functions](basics/functions.flx) contrasts direct calls, named parameters
 and `@ f x` for function values. [Trees](basics/trees.flx) keep names for
