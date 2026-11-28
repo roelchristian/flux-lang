@@ -7,44 +7,71 @@ use crate::hir::Span;
 use crate::hir_eval::{error, NumericResult, R};
 use std::{cell::OnceCell, ops::Deref, rc::Rc};
 
-pub(in crate::hir_eval) struct SharedValues<T>(Rc<Payload<T>>);
+pub(in crate::hir_eval) struct SharedValues<T> {
+    backing: Rc<Payload<T>>,
+    start: usize,
+}
 struct Payload<T> {
     cells: Vec<T>,
     memory: OnceCell<Leases>,
 }
 enum Leases {
-    One { _lease: MemoryReservation },
+    Slots { _lease: MemoryReservation },
+    NamesAndSlots { _lease: MemoryReservation },
     Adopted { _leases: Vec<MemoryReservation> },
 }
 impl<T> Clone for SharedValues<T> {
     fn clone(&self) -> Self {
-        Self(Rc::clone(&self.0))
+        Self {
+            backing: Rc::clone(&self.backing),
+            start: self.start,
+        }
     }
 }
 impl<T> SharedValues<T> {
-    fn with_lease(cells: Vec<T>, memory: MemoryReservation) -> Self {
-        Self(Rc::new(Payload {
-            cells,
-            memory: Leases::One { _lease: memory }.into(),
-        }))
-    }
-
     /// Transfer pre-admitted relational buffer/payload reservations with their
     /// storage. Extracting the row sequence must not orphan its memory charge.
     pub(in crate::hir_eval) fn adopt(cells: Vec<T>, leases: Vec<MemoryReservation>) -> Self {
-        Self(Rc::new(Payload {
-            cells,
-            memory: Leases::Adopted { _leases: leases }.into(),
-        }))
+        Self::owned(cells, Leases::Adopted { _leases: leases }.into())
     }
+    fn owned(cells: Vec<T>, memory: OnceCell<Leases>) -> Self {
+        Self {
+            backing: Rc::new(Payload { cells, memory }),
+            start: 0,
+        }
+    }
+
+    /// Share a slot-only, admitted backing while the suffix occupies at least
+    /// half its capacity. Successive views refer to the same backing directly.
+    /// The caller must identify prefix values safe to keep as hidden slots
+    /// (no owned heap payloads that would outlive their logical removal).
+    pub(in crate::hir_eval) fn suffix_view(
+        &self,
+        skip: usize,
+        retainable: impl FnMut(&T) -> bool,
+    ) -> Option<Self> {
+        let remaining = self.len().checked_sub(skip)?;
+        if remaining == 0
+            || remaining < self.backing.cells.capacity().div_ceil(2)
+            || !matches!(self.backing.memory.get(), Some(Leases::Slots { .. }))
+            || !self[..skip].iter().all(retainable)
+        {
+            return None;
+        }
+        Some(Self {
+            backing: Rc::clone(&self.backing),
+            start: self.start + skip,
+        })
+    }
+
     /// Attach a lease to a previously uninstrumented source at its first
     /// instrumented consumer. Instrumented aliases never reserve again.
     pub(in crate::hir_eval) fn track(&self) -> NumericResult<()> {
-        if self.0.memory.get().is_none() {
-            let lease = reserve_for::<T>(self.0.cells.capacity())?;
-            self.0
+        if self.backing.memory.get().is_none() {
+            let lease = reserve_for::<T>(self.backing.cells.capacity())?;
+            self.backing
                 .memory
-                .set(Leases::One { _lease: lease })
+                .set(Leases::Slots { _lease: lease })
                 .unwrap_or_else(|_| unreachable!("single-threaded admission"));
         }
         Ok(())
@@ -69,7 +96,9 @@ impl<T> SharedValues<T> {
             .and_then(|slots| names.try_fold(slots, |acc, len| acc.checked_add(len)))
             .ok_or_else(|| error(span, "record allocation exceeds addressable size"))?;
         let lease = super::reserve(bytes).map_err(|why| error(span, why))?;
-        Self::collect_reserved(n, inputs, lease, |why| error(span, why))
+        Self::collect_reserved(n, inputs, Leases::NamesAndSlots { _lease: lease }, |why| {
+            error(span, why)
+        })
     }
     pub(in crate::hir_eval) fn try_build<E>(
         n: usize,
@@ -77,12 +106,12 @@ impl<T> SharedValues<T> {
         error: impl Fn(&'static str) -> E,
     ) -> Result<Self, E> {
         let lease = reserve_for::<T>(n).map_err(&error)?;
-        Self::collect_reserved(n, inputs, lease, error)
+        Self::collect_reserved(n, inputs, Leases::Slots { _lease: lease }, error)
     }
     fn collect_reserved<E>(
         n: usize,
         inputs: impl IntoIterator<Item = Result<T, E>>,
-        lease: MemoryReservation,
+        leases: Leases,
         error: impl Fn(&'static str) -> E,
     ) -> Result<Self, E> {
         let mut cells = Vec::new();
@@ -98,19 +127,16 @@ impl<T> SharedValues<T> {
         if cells.len() != n {
             return Err(error("checked value count differs from allocation"));
         }
-        Ok(Self::with_lease(cells, lease))
+        Ok(Self::owned(cells, leases.into()))
     }
     #[cfg(test)]
     pub(in crate::hir_eval) fn ptr_eq(a: &Self, b: &Self) -> bool {
-        Rc::ptr_eq(&a.0, &b.0)
+        Rc::ptr_eq(&a.backing, &b.backing)
     }
 }
 impl<T> From<Vec<T>> for SharedValues<T> {
     fn from(cells: Vec<T>) -> Self {
-        Self(Rc::new(Payload {
-            cells,
-            memory: OnceCell::new(),
-        }))
+        Self::owned(cells, OnceCell::new())
     }
 }
 impl<T, const N: usize> From<[T; N]> for SharedValues<T> {
@@ -131,7 +157,7 @@ impl<T> FromIterator<T> for SharedValues<T> {
 impl<T> Deref for SharedValues<T> {
     type Target = [T];
     fn deref(&self) -> &[T] {
-        &self.0.cells
+        &self.backing.cells[self.start..]
     }
 }
 impl<T> AsRef<[T]> for SharedValues<T> {
@@ -174,6 +200,32 @@ mod tests {
         assert_eq!(available_memory(), 0);
         drop(other);
         assert_eq!(available_memory(), 24);
+    }
+
+    #[test]
+    fn suffix_views_share_one_lease_and_cannot_keep_an_oversized_backing() {
+        let _scope = scoped(64);
+        let values = SharedValues::try_build(8, (0u64..8).map(Ok), |why| why).unwrap();
+        let first = values.suffix_view(1, |_| true).unwrap();
+        let half = first.suffix_view(3, |_| true).unwrap();
+        assert_eq!(&*first, &[1, 2, 3, 4, 5, 6, 7]);
+        assert_eq!(&*half, &[4, 5, 6, 7]);
+        assert!(SharedValues::ptr_eq(&half, &values));
+        assert!(half.suffix_view(1, |_| true).is_none());
+        assert!(first.suffix_view(first.len(), |_| true).is_none());
+        assert!(first.suffix_view(1, |&v| v != 1).is_none());
+        half.track().unwrap();
+        drop(values);
+        drop(first);
+        assert_eq!(available_memory(), 0);
+        drop(half);
+        assert_eq!(available_memory(), 64);
+        assert!(SharedValues::from([0u64, 1])
+            .suffix_view(1, |_| true)
+            .is_none());
+        let adopted =
+            SharedValues::adopt(vec![0u64, 1], vec![super::reserve_for::<u64>(8).unwrap()]);
+        assert!(adopted.suffix_view(1, |_| true).is_none());
     }
 
     #[test]
