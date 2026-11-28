@@ -71,6 +71,16 @@ const LOGIC: &[Case] = &[
 const ACTION_CONTEXTS: &[Case] = &[
     ("act.pure", "! (act.pure 4z)", "4"),
     ("act.map", "! (act.map &inc (act.pure 4z))", "5"),
+    (
+        "act.map_result",
+        "! (act.map_result &inc (act.pure ready_arg))",
+        "ok 5",
+    ),
+    (
+        "act.map_result",
+        "! (act.map_result &inc (act.pure failed_arg))",
+        "err missing",
+    ),
     ("act.ap", "! (act.ap (act.pure &inc) (act.pure 4z))", "5"),
     ("act.bind", "! (act.bind &plus_ten (act.pure 4z))", "14"),
     (

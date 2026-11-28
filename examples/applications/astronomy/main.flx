@@ -21,6 +21,7 @@ sighting/1 : survey -> (s, s) => @, .star .constellation
 parallax/1 : survey -> ?d => .parallax_mas
 
 --- A simple inverse-parallax estimate, without an uncertainty model.
+
 pc(p: d): ?d := ? =>
     <= p 0d : ?0
     _       : ?1 (math.quantize 2n (/ 1000d p))

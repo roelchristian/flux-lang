@@ -7,10 +7,10 @@ the Rust crate and records how to verify and measure changes.
 
 Only admitted typed HIR executes, including in the REPL. The frontend
 discovers local and imported callable arities before parsing prefix
-operands; `name/N =>` uses that arity in direct and tacit calls.
+operands; `name =>` declares arity one, while `name/N =>` supplies it explicitly.
 Grouping or indentation delimit nested branches without type-directed
 operand discovery. Tacit bodies lower to hygienic functions, and
-`!^{ ... }` lowers to ordinary action and fallible nodes with checked
+`!^ =>` lowers to ordinary action and fallible nodes with checked
 unit-action propagation. The [reference](specification.md#tacit-function-algebra)
 gives branch and capture evaluation order.
 
@@ -351,6 +351,8 @@ Integration targets are `compiler`, `language`, `data`, `tooling` and
 `examples` (`cargo test --locked --test NAME`). The
 [example harness](../examples/README.md#inputs-and-verification) exercises
 ordinary and strict HIR with both policies in isolated directories.
+Prefer canonical syntax in new fixtures. Keep historical spellings where
+fixtures test compatibility, migration, or run against older releases.
 
 For before/after checks, build a locked release from the
 [pre-cleanup typed baseline](https://github.com/roelchristian/flux-lang/tree/cbb2e915087f7d6437d7e5e9d572430d640426dc)

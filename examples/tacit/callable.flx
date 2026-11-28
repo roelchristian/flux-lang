@@ -1,4 +1,5 @@
 --- Unary tacit declarations have one prefix operand and one tacit input.
+
 sq => * . .
 cube => * . sq
 fourth => sq sq

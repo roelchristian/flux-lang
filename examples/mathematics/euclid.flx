@@ -1,4 +1,5 @@
 --- Euclid's remainder recurrence, then a reduced intermediate for LCM.
+
 gcd(a, b: n): n := ? =>
     = b 0 : a
     _     : gcd b (% a b)

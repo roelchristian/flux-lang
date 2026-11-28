@@ -46,7 +46,7 @@ impl Builtin {
             ),
             ContextCollect => (
                 "Collect a sequence of optionals, results or actions into the same outer context. Input expressions evaluate strictly; action payloads remain suspended until forced.",
-                Some("@// [?1 1z ?1 2z]"),
+                Some("collected := @// [?1 1z ?1 2z]"),
             ),
             ResultSuccess => (
                 "Wrap a value in a successful result without changing its type or executing it. Context supplies the error type.",

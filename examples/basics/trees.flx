@@ -1,4 +1,5 @@
 --- Count leaves and select the first element of a recursive sum.
+
 tree[~a] ::
     | leaf ~a
     | node tree[~a] tree[~a]

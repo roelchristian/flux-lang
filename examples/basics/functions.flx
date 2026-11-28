@@ -1,12 +1,15 @@
 --- A callable header establishes its operand count before type inference.
+
 add/2 : z -> z -> z => + $1 $2
 twice/1 : z -> z => * 2z .
 
 -- &twice is a value. Inside apply, the parameter f needs explicit application.
+
 double := &twice
 apply(f: z -> z, x: z): z := @ f x
 
 -- The same identity is instantiated separately at z and s.
+
 same/1 => .
 
 !^ =>
