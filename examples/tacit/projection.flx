@@ -3,7 +3,9 @@ point ::
     y : z
 segment ::
     endpoints: (point, point)
+
 --- Composition starts at the lowest line. The second spelling is compact.
+
 start_x: segment -> z := & =>
     @. =>
         .x

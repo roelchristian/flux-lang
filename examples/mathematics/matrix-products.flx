@@ -1,6 +1,7 @@
 << "arr"
 
 --- A matrix product contracts matching axes, without broadcasting.
+
 matmul/2 : array[z | ~m ~k] -> array[z | ~k ~n] -> array[z | ~m ~n] =>
     arr.mul $1 $2
 
@@ -10,6 +11,7 @@ product : array[z | 2 2] := matmul a b
 diagonal := arr.diag product
 
 --- A decimal dot product retains its checked scale.
+
 exact :=
     arr.dot
         form [2n] [1.20d 2.00d]

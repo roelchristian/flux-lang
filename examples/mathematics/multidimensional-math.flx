@@ -1,6 +1,7 @@
 << "math"
 
 --- Checked first-class and direct math calls preserve dense shapes.
+
 angles := form [2n 2n] (math.rad [0r 90r 180r 270r])
 sine: array[r] -> array[r] := &math.sin
 norms := math.hypot (@ sine angles) (math.cos angles)

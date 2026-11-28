@@ -165,11 +165,13 @@ fn type_checks_are_static_including_first_class_hir() {
     }
     for (source, reference) in [
         (
-            r#"<< "stream"; values := stream.collect (stream.range 0n 1n);"#,
+            r#"<< "stream"
+values := stream.collect (stream.range 0n 1n)"#,
             false,
         ),
         (
-            r#"<< "stream"; collect : stream[n] -> [n] := &stream.collect;"#,
+            r#"<< "stream"
+collect : stream[n] -> [n] := &stream.collect"#,
             true,
         ),
     ] {
