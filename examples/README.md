@@ -14,7 +14,10 @@ repository root unless an application says otherwise. See
 
 Start with [expressions](basics/expressions.flx) and [pipelines](basics/pipeline.flx).
 The operator comes first; its arity, not indentation, determines where its
-operands end. Browse [basics](basics/) for guards, collections and reductions.
+operands end. The examples use [offside bodies](../docs/specification.md#restricted-offside-syntax)
+to give statements, guards and pipeline stages a common margin without
+computational braces or trailing semicolons. Braces still enclose data
+records. Browse [basics](basics/) for guards, collections and reductions.
 
 ## 2. Compose and reuse functions
 

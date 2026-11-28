@@ -469,12 +469,94 @@ fn render(source: &str, tokens: &[Token], layout: &[Layout], delta: &[isize]) ->
     output.text
 }
 
+fn token_structure_matches(old: &[Token], new: &[Token], offside: bool) -> bool {
+    old.iter()
+        .map(|t| (&t.text, t.start == t.end))
+        .eq(new.iter().map(|t| (&t.text, t.start == t.end)))
+        && old
+            .windows(2)
+            .zip(new.windows(2))
+            .enumerate()
+            .all(|(j, (old_pair, new_pair))| {
+                let [left, right] = [&old_pair[0], &old_pair[1]];
+                let compact = (left.text == "&" && right.text == ".")
+                    || left.text == "#"
+                    || nominal_bracket(left, right)
+                    || tilde_identifier(left, right)
+                    || header_edge(old, j + 1)
+                    || offside
+                        && (left.text == "@" && matches!(right.text.as_str(), "{" | "=")
+                            || left.text == "$" && right.text.bytes().all(|b| b.is_ascii_digit()));
+                !compact || (left.end == right.start) == (new_pair[0].end == new_pair[1].start)
+            })
+}
+
+fn normalize_line_endings(source: &str) -> String {
+    let mut output = String::with_capacity(source.len());
+    logical_lines(source, |line, newline| {
+        output.push_str(line.trim_end_matches([' ', '\t']));
+        if newline {
+            output.push('\n');
+        }
+    });
+    if !output.is_empty() && !output.ends_with('\n') {
+        output.push('\n');
+    }
+    output
+}
+
+fn format_offside(
+    source: &str,
+    tokens: &[Token],
+    explicit: &[Token],
+    base: usize,
+) -> Result<String, Error> {
+    let mut spaced = String::with_capacity(source.len());
+    for (i, token) in tokens.iter().enumerate() {
+        let gap = original_gap(source, tokens, i);
+        let aligned = matches!(token.text.as_str(), ":" | ":=" | ":#")
+            && gap.len() > 1
+            && gap.bytes().all(|byte| byte == b' ');
+        if i == 0 || line_break(gap) || gap.contains("--") || aligned {
+            spaced.push_str(gap);
+        } else {
+            spaced.extend(std::iter::repeat_n(' ', spacing(source, tokens, i)));
+        }
+        spaced.push_str(&token.text);
+    }
+    spaced.push_str(original_gap(source, tokens, tokens.len()));
+
+    // Formatting layout source must not alter either its visible lexemes or
+    // the implicit punctuation admitted by the parser. Keep authored margins
+    // and break positions, including within explicitly delimited islands.
+    // If a compact horizontal spelling is sensitive, retain its original gaps.
+    for candidate in [&spaced, source] {
+        let candidate = normalize_line_endings(candidate);
+        if lex(&candidate).is_ok_and(|tokens_after| {
+            token_structure_matches(tokens, &tokens_after, true)
+                && crate::layout::translate(&candidate, tokens_after)
+                    .is_ok_and(|after| token_structure_matches(explicit, &after, true))
+        }) {
+            return Ok(candidate);
+        }
+    }
+    Err(Error::new(
+        base,
+        "formatting would change the layout or tokens",
+    ))
+}
+
 pub(crate) fn format(
     source: &str,
     base: usize,
     applications: &[FormattingApplication],
 ) -> Result<String, Error> {
     let tokens = lex(source)?;
+    let translated =
+        crate::layout::translate(source, tokens.clone()).map_err(|error| error.offset_by(base))?;
+    if translated != tokens {
+        return format_offside(source, &tokens, &translated, base);
+    }
     let mut widths = vec![0];
     for (i, token) in tokens.iter().enumerate() {
         let preceding = if i == 0 {
@@ -497,28 +579,10 @@ pub(crate) fn format(
     );
     structure(source, &tokens, &widths, &mut layout, &mut delta);
     let result = render(source, &tokens, &layout, &delta);
-    let new = lex(&result);
-    if !new.is_ok_and(|new| {
-        tokens
-            .iter()
-            .map(|t| &t.text)
-            .eq(new.iter().map(|t| &t.text))
-            && tokens
-                .windows(2)
-                .zip(new.windows(2))
-                .enumerate()
-                .all(|(j, (old, new))| {
-                    if (old[0].text == "&" && old[1].text == ".")
-                        || old[0].text == "#"
-                        || nominal_bracket(&old[0], &old[1])
-                        || tilde_identifier(&old[0], &old[1])
-                        || header_edge(&tokens, j + 1)
-                    {
-                        (old[0].end == old[1].start) == (new[0].end == new[1].start)
-                    } else {
-                        true
-                    }
-                })
+    if !lex(&result).is_ok_and(|new| {
+        token_structure_matches(&tokens, &new, false)
+            && crate::layout::translate(&result, new)
+                .is_ok_and(|formatted| token_structure_matches(&translated, &formatted, false))
     }) {
         return Err(Error::new(
             base,

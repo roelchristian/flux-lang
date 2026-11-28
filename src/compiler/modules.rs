@@ -2,7 +2,7 @@
 use crate::{
     builtins,
     diagnostic::{Category, Diagnostic, Related, Span},
-    parser::{self, ImportedModule, ModuleMember, Program, Stmt},
+    parser::{ImportedModule, ModuleMember, ModuleSyntax, Program, Stmt},
     semantic::ModuleInput,
     Error,
 };
@@ -213,7 +213,24 @@ pub fn load_virtual_parts(
     path: impl AsRef<Path>,
     parts: &[(PathBuf, String)],
 ) -> Result<LoadedProgram, LoadError> {
-    let path = path.as_ref();
+    load_parts(path.as_ref(), parts, false)
+}
+
+/// Assemble independently complete REPL submissions. Finish each part's
+/// offside scopes before admitting the next submission into the same module.
+#[doc(hidden)]
+pub fn load_repl_parts(
+    path: impl AsRef<Path>,
+    parts: &[(PathBuf, String)],
+) -> Result<LoadedProgram, LoadError> {
+    load_parts(path.as_ref(), parts, true)
+}
+
+fn load_parts(
+    path: &Path,
+    parts: &[(PathBuf, String)],
+    flush_layout: bool,
+) -> Result<LoadedProgram, LoadError> {
     if parts.is_empty() {
         return load_virtual(path, "");
     }
@@ -230,15 +247,29 @@ pub fn load_virtual_parts(
         }
         let mut text = String::with_capacity(bytes);
         let base = loader.next_base;
+        let mut syntax = flush_layout.then(ModuleSyntax::empty);
         for (i, (origin, piece)) in parts.iter().enumerate() {
             if i > 0 {
                 text.push('\n');
             }
             let origin = virtual_path(origin)?;
-            loader.source(origin, Arc::from(piece.as_str()), base + text.len())?;
+            let piece_base = base + text.len();
+            loader.source(origin, Arc::from(piece.as_str()), piece_base)?;
+            if let Some(syntax) = &mut syntax {
+                syntax.append(piece, piece_base)?;
+            }
             text.push_str(piece);
         }
-        let idx = loader.visit(root.clone(), None, Some(Arc::from(text)), Some(base))?;
+        let syntax = match syntax {
+            Some(syntax) => syntax,
+            None => ModuleSyntax::new(&text, base)?,
+        };
+        let idx = loader.visit(
+            root.clone(),
+            None,
+            Some(Arc::from(text)),
+            Some((base, syntax)),
+        )?;
         Ok((root, idx))
     });
     finish(path, loader, result)
@@ -447,7 +478,7 @@ impl Loader {
         path: PathBuf,
         import: Option<usize>,
         source: Option<Arc<str>>,
-        overlay_base: Option<usize>,
+        overlay: Option<(usize, ModuleSyntax)>,
     ) -> Result<usize, Error> {
         if let Some(&index) = self.complete.get(&path) {
             return Ok(index);
@@ -483,10 +514,12 @@ impl Loader {
             Some(source) => source,
             None => read_source(&path, at)?,
         };
-        let base = if let Some(base) = overlay_base {
-            base
-        } else {
-            self.source(path.clone(), text.clone(), at)?
+        let (base, mut syntax) = match overlay {
+            Some(overlay) => overlay,
+            None => {
+                let base = self.source(path.clone(), text.clone(), at)?;
+                (base, ModuleSyntax::new(&text, base)?)
+            }
         };
         if import.is_none() {
             self.root_text = Some(text.clone());
@@ -498,7 +531,7 @@ impl Loader {
         let mut dependencies = Vec::new();
         let mut interfaces = Vec::new();
         let mut imports = Vec::new();
-        for import in parser::discover_imports(&text, base)? {
+        for import in syntax.imports()? {
             let target = if builtins::module_items(&import.path).is_some() {
                 ImportTarget::Native(import.path.clone())
             } else {
@@ -526,11 +559,7 @@ impl Loader {
             });
         }
         let tag = namespace(&path);
-        let program = if self.formatting && import.is_none() {
-            parser::parse_module_with_layout(&text, base, Some(&tag), &interfaces)?
-        } else {
-            parser::parse_module(&text, base, Some(&tag), &interfaces)?
-        };
+        let program = syntax.parse(Some(&tag), &interfaces, self.formatting && import.is_none())?;
         if import.is_some() && program.entry.is_some() {
             return Err(issue(
                 program.entry_start.unwrap_or(base),
@@ -711,6 +740,73 @@ mod tests {
         )
         .unwrap();
         assert_eq!(ready.run().unwrap().status, 9);
+    }
+
+    #[test]
+    fn layout_modules_share_tokens_between_import_discovery_and_typed_parsing() {
+        let fx = Fixture::new();
+        fx.put(
+            "library.flx",
+            "plus(a,b:n):n :=\n    total := + a b\n    total\n>> (plus)\n",
+        );
+        let root = fx.put(
+            "main.flx",
+            "prior := =>\n    base := 1n\n    base\n<< \"./library.flx\" : m\n! =>\n    m.plus prior 4n\n",
+        );
+        let loaded = load(root).unwrap();
+        assert_eq!(loaded.imports().len(), 1);
+        let ready = semantic::prepare_modules(
+            &loaded.program,
+            Mode::Script,
+            Policy::TypedOnly,
+            &loaded.module_inputs,
+        )
+        .unwrap();
+        assert_eq!(ready.run().unwrap().status, 5);
+    }
+
+    #[test]
+    fn each_virtual_part_flushes_its_layout_before_the_next_part() {
+        let fx = Fixture::new();
+        let root = fx.0.join("virtual.flx");
+        let parts = [
+            (fx.0.join("function.flx"), "copy(a:n):n :=\n    a".into()),
+            (fx.0.join("value.flx"), "    value:n := copy 7n;".into()),
+            (fx.0.join("action.flx"), "!{ value };".into()),
+        ];
+        let loaded = load_repl_parts(root, &parts).unwrap();
+        assert_eq!(loaded.program.defs.len(), 2);
+        let ready = semantic::prepare_modules(
+            &loaded.program,
+            Mode::Script,
+            Policy::TypedOnly,
+            &loaded.module_inputs,
+        )
+        .unwrap();
+        assert_eq!(ready.run().unwrap().status, 7);
+    }
+
+    #[test]
+    fn lexical_virtual_parts_can_split_explicit_delimiters_and_prefix_applications() {
+        let fx = Fixture::new();
+        let root = fx.0.join("virtual.flx");
+        let parts = [
+            (fx.0.join("head.flx"), "delta := + 1n".into()),
+            (
+                fx.0.join("body.flx"),
+                " 2n;\ninc(a:n):n := {\n    next := + a delta;".into(),
+            ),
+            (fx.0.join("tail.flx"), "    next\n};\n!{ inc 5n };".into()),
+        ];
+        let loaded = load_virtual_parts(root, &parts).unwrap();
+        let ready = semantic::prepare_modules(
+            &loaded.program,
+            Mode::Script,
+            Policy::TypedOnly,
+            &loaded.module_inputs,
+        )
+        .unwrap();
+        assert_eq!(ready.run().unwrap().status, 8);
     }
 
     #[test]

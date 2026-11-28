@@ -5,47 +5,81 @@ use super::{
     Stmt,
 };
 use crate::{
-    builtins,
+    builtins, layout,
     lexer::{decode_literal, is_ident, lex},
     standard_errors, Error,
 };
 use std::collections::{BTreeMap, HashMap, HashSet};
 
-fn parser_for(
-    source: &str,
-    base: usize,
-    namespace: Option<&str>,
-    imports: &[ImportedModule],
-) -> PResult<Parser> {
-    let eof = source
-        .len()
-        .checked_add(base)
-        .ok_or_else(|| Error::new(base, "source location exceeds addressable size"))?;
-    let mut toks = lex(source).map_err(|e| e.offset_by(base))?;
-    for t in &mut toks {
-        t.start += base;
-        t.end += base;
+/// Module-local syntax read before the loader resolves imported arities.
+/// Both discovery and parsing consume the same normalized token stream.
+pub(crate) struct ModuleSyntax(Parser);
+
+impl ModuleSyntax {
+    pub(crate) fn empty() -> Self {
+        Self(Parser {
+            toks: Vec::new(),
+            pos: 0,
+            eof: 0,
+            scopes: Vec::new(),
+            type_scopes: Vec::new(),
+            standard: standard_errors::variants("ioerr")
+                .iter()
+                .map(|v| (v.name.to_owned(), Binding::Constructor(v.payload.len())))
+                .collect(),
+            native_type_names: HashSet::from(["ioerr".to_owned(), "array".to_owned()]),
+            aliases: HashMap::new(),
+            source_interfaces: Vec::new(),
+            links: HashMap::new(),
+            namespace: None,
+            depth: 0,
+            constraints: BTreeMap::new(),
+            origins: Vec::new(),
+            formatting_applications: None,
+        })
     }
-    Ok(Parser {
-        toks,
-        pos: 0,
-        eof,
-        scopes: Vec::new(),
-        type_scopes: Vec::new(),
-        standard: standard_errors::variants("ioerr")
-            .iter()
-            .map(|v| (v.name.to_owned(), Binding::Constructor(v.payload.len())))
-            .collect(),
-        native_type_names: HashSet::from(["ioerr".to_owned(), "array".to_owned()]),
-        aliases: HashMap::new(),
-        source_interfaces: imports.to_vec(),
-        links: HashMap::new(),
-        namespace: namespace.map(str::to_owned),
-        depth: 0,
-        constraints: BTreeMap::new(),
-        origins: Vec::new(),
-        formatting_applications: None,
-    })
+
+    pub(crate) fn new(source: &str, base: usize) -> PResult<Self> {
+        let mut syntax = Self::empty();
+        syntax.append(source, base)?;
+        Ok(syntax)
+    }
+
+    /// Each submitted source part closes its layout at its own EOF. A later
+    /// REPL fragment cannot accidentally extend an earlier offside region.
+    pub(crate) fn append(&mut self, source: &str, base: usize) -> PResult<()> {
+        let eof = source
+            .len()
+            .checked_add(base)
+            .ok_or_else(|| Error::new(base, "source location exceeds addressable size"))?;
+        let mut tokens = lex(source)
+            .and_then(|tokens| layout::translate(source, tokens))
+            .map_err(|error| error.offset_by(base))?;
+        for token in &mut tokens {
+            token.start += base;
+            token.end += base;
+        }
+        self.0.toks.append(&mut tokens);
+        self.0.eof = eof;
+        Ok(())
+    }
+
+    pub(crate) fn parse(
+        self,
+        namespace: Option<&str>,
+        imports: &[ImportedModule],
+        formatting: bool,
+    ) -> PResult<Program> {
+        let mut p = self.0;
+        p.namespace = namespace.map(str::to_owned);
+        p.source_interfaces = imports.to_vec();
+        p.formatting_applications = formatting.then(Vec::new);
+        p.program()
+    }
+
+    pub(crate) fn imports(&mut self) -> PResult<Vec<ImportDecl>> {
+        self.0.discover_imports()
+    }
 }
 
 /// Parse an independently scoped module, with globally rebased locations.
@@ -55,46 +89,18 @@ pub fn parse_module(
     namespace: Option<&str>,
     imports: &[ImportedModule],
 ) -> PResult<Program> {
-    parser_for(source, base, namespace, imports)?.program()
+    ModuleSyntax::new(source, base)?.parse(namespace, imports, false)
 }
 
 /// Like `parse`, collecting original call ranges for source formatting.
 pub fn parse_with_layout(source: &str) -> PResult<Program> {
-    parse_module_with_layout(source, 0, None, &[])
-}
-
-/// Like `parse_module`, collecting layout for this source file only.
-pub(crate) fn parse_module_with_layout(
-    source: &str,
-    base: usize,
-    namespace: Option<&str>,
-    imports: &[ImportedModule],
-) -> PResult<Program> {
-    let mut p = parser_for(source, base, namespace, imports)?;
-    p.formatting_applications = Some(Vec::new());
-    p.program()
+    ModuleSyntax::new(source, 0)?.parse(None, &[], true)
 }
 
 /// Discover only top-level imports before binding interfaces. No imported
 /// members or callable arities are needed for this lexical pass.
 pub fn discover_imports(source: &str, base: usize) -> PResult<Vec<ImportDecl>> {
-    let mut p = parser_for(source, base, None, &[])?;
-    let mut imports = Vec::new();
-    let mut i = 0;
-    while !p.at(i).is_empty() {
-        if p.at(i) == "<<" {
-            let start = p.toks[i].start;
-            p.pos = i + 1;
-            let (path, alias, _) = p.import_decl()?;
-            i = p.pos;
-            imports.push(ImportDecl { path, alias, start });
-        } else if let Some(end) = p.find(i, &[";"], &[]) {
-            i = end + 1;
-        } else {
-            break;
-        }
-    }
-    Ok(imports)
+    ModuleSyntax::new(source, base)?.imports()
 }
 
 pub fn parse(source: &str) -> PResult<Program> {
@@ -102,6 +108,26 @@ pub fn parse(source: &str) -> PResult<Program> {
 }
 
 impl Parser {
+    fn discover_imports(&mut self) -> PResult<Vec<ImportDecl>> {
+        let mut imports = Vec::new();
+        let mut i = 0;
+        while !self.at(i).is_empty() {
+            if self.at(i) == "<<" {
+                let start = self.toks[i].start;
+                self.pos = i + 1;
+                let (path, alias, _) = self.import_decl()?;
+                i = self.pos;
+                imports.push(ImportDecl { path, alias, start });
+            } else if let Some(end) = self.find(i, &[";"], &[]) {
+                i = end + 1;
+            } else {
+                break;
+            }
+        }
+        self.pos = 0;
+        Ok(imports)
+    }
+
     fn program(mut self) -> PResult<Program> {
         let (hoisted, type_names) = self.prepass(0, true)?;
         self.links = hoisted

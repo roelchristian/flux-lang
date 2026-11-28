@@ -151,7 +151,7 @@ impl Session {
     fn candidate(&self, origin: &Path, text: &str) -> Result<LoadedProgram, modules::LoadError> {
         let mut fragments = self.declarations.clone();
         fragments.push((origin.to_owned(), text.to_owned()));
-        modules::load_virtual_parts(ROOT, &fragments)
+        modules::load_repl_parts(ROOT, &fragments)
     }
 
     fn load_error(&self, error: &modules::LoadError, snippet: Option<&Snippet<'_>>) -> String {
@@ -254,11 +254,12 @@ impl Session {
         if last.text == ";" && tokens.len() == 1 {
             return Err("expected an expression".into());
         }
-        let expression = if last.text == ";" {
-            format!("{} {}", &original[..last.start], &original[last.end..])
-        } else {
-            original.to_owned()
-        };
+        let expression =
+            if last.text == ";" && !flux_lang::parser::needs_continuation(original.trim_end()) {
+                format!("{} {}", &original[..last.start], &original[last.end..])
+            } else {
+                original.to_owned()
+            };
         // Keep a comment from consuming the synthetic closing delimiter.
         const OPEN: &str = "!{\n";
         let source = format!("{OPEN}{expression}\n}};");
@@ -448,7 +449,7 @@ impl Session {
     fn inspection(&mut self) -> Result<&SessionInspection, String> {
         // Re-open the static source graph before reusing typed metadata.
         // Dependency edits must never leave :sig/:scope displaying stale types.
-        let loaded = modules::load_virtual_parts(ROOT, &self.declarations)
+        let loaded = modules::load_repl_parts(ROOT, &self.declarations)
             .map_err(|e| self.load_error(&e, None))?;
         if !self
             .checked
@@ -632,7 +633,7 @@ pub(super) fn declaration(tokens: &[lexer::Token]) -> bool {
     for token in tokens {
         match token.text.as_str() {
             ":=" | "::" if depth == 0 => return true,
-            ";" if depth == 0 => return false,
+            ";" | "=>" if depth == 0 => return false,
             "{" | "!{" | "!^{" | "#{" | ".{" | "{." | "?{" | "|{" | "^{" | "&{" | "@{" | "["
             | "#[" | "(" => depth += 1,
             "}" | "]" | ")" => depth = depth.saturating_sub(1),

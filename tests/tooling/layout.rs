@@ -99,6 +99,115 @@ fn preserves_tokens_and_evaluation_across_reformatting() {
 }
 
 #[test]
+fn offside_preserves_margins_comments_and_run_results_in_lf_and_crlf() {
+    let fixture = TempDir::new("offside-format");
+    let source = concat!(
+        "-- An arrow in a comment does not open another block: =>\n",
+        "value:= =>\n",
+        "   a:=2z -- Keep this note in the block.\n",
+        "\n",
+        "   + a   3z\n",
+        "! =>\n",
+        "  ^ =>\n",
+        "        ^? ! print (value,\"literal =>\")\n",
+        "        ()",
+    );
+    let expected = concat!(
+        "-- An arrow in a comment does not open another block: =>\n",
+        "value := =>\n",
+        "   a := 2z -- Keep this note in the block.\n",
+        "\n",
+        "   + a 3z\n",
+        "! =>\n",
+        "  ^ =>\n",
+        "        ^? ! print (value, \"literal =>\")\n",
+        "        ()\n",
+    );
+    for input in [source.to_owned(), source.replace('\n', "\r\n")] {
+        let input = write(fixture.path(), "offside.flx", input);
+        let formatted = success(cli(fixture.path(), &["fmt"], &input));
+        assert_eq!(formatted, expected);
+        assert_eq!(tokens(source), tokens(&formatted));
+        let canonical = write(fixture.path(), "canonical.flx", &formatted);
+        assert_eq!(
+            success(cli(fixture.path(), &["fmt"], &canonical)),
+            formatted
+        );
+        success(cli(fixture.path(), &["fmt", "--check"], &canonical));
+        for path in [&input, &canonical] {
+            success(cli(fixture.path(), &["check"], path));
+            assert_eq!(
+                success(cli(fixture.path(), &["run-hir"], path)),
+                "(5, literal =>)\n"
+            );
+        }
+    }
+}
+
+#[test]
+fn arrows_inside_comments_and_literals_do_not_change_explicit_formatting() {
+    let fixture = TempDir::new("layout-no-opt-in");
+    let source = r#"!{ ^{ ^? ! print "=>"; () } }; -- =>"#;
+    let path = write(fixture.path(), "explicit.flx", source);
+    assert_eq!(
+        success(cli(fixture.path(), &["fmt"], &path)),
+        "!{\n    ^{\n        ^? ! print \"=>\";\n        ()\n    }\n}; -- =>\n"
+    );
+}
+
+#[test]
+fn offside_format_retains_aligned_fields_guards_and_local_declarations() {
+    let fixture = TempDir::new("offside-alignment");
+    let source = concat!(
+        "reading ::\n",
+        "    station     : s\n",
+        "    temperature : z\n",
+        "\n",
+        "sign(x: z): z := ? =>\n",
+        "    < x 0z : -1z\n",
+        "    = x 0z : 0z\n",
+        "    _      : 1z\n",
+        "\n",
+        "!^ =>\n",
+        "    negative := sign -3z\n",
+        "    neutral  := sign 0z\n",
+        "    ! print (negative, neutral)\n",
+    );
+    let path = write(fixture.path(), "alignment.flx", source);
+    assert_eq!(success(cli(fixture.path(), &["fmt"], &path)), source);
+    success(cli(fixture.path(), &["fmt", "--check"], &path));
+    assert_eq!(
+        success(cli(fixture.path(), &["run-hir"], &path)),
+        "(-1, 0)\n"
+    );
+}
+
+#[test]
+fn offside_declaration_only_module_keeps_indentation_without_an_arrow_token() {
+    let fixture = TempDir::new("offside-module-format");
+    let source = ">> (square)\nsquare(x:z):z :=\n   y:=* x x\n   y\n";
+    let library = write(fixture.path(), "library.flx", source);
+    let program = write(
+        fixture.path(),
+        "script.flx",
+        r#"<<"./library.flx":l; !^{ ! print (l.square 7z); };"#,
+    );
+    let formatted_script = success(cli(fixture.path(), &["fmt"], &program));
+    assert!(
+        formatted_script.contains("\n    ! print"),
+        "{formatted_script}"
+    );
+    assert_eq!(fs::read_to_string(&library).unwrap(), source);
+
+    let canonical = success(cli(fixture.path(), &["fmt"], &library));
+    assert_eq!(tokens(source), tokens(&canonical));
+    assert!(canonical.contains("\n   y := * x x\n   y\n"), "{canonical}");
+    fs::write(&library, canonical).unwrap();
+    success(cli(fixture.path(), &["fmt", "--check"], &library));
+    assert_eq!(success(cli(fixture.path(), &["run-hir"], &program)), "49\n");
+}
+
+#[test]
 fn expands_multi_statement_blocks_with_four_space_nesting() {
     let fixture = TempDir::new("layout");
     let source = r#"!{ ^{ x:=2z; y:=+ x 3z; ^? ! print y; () } };"#;

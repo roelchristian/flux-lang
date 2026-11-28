@@ -3,10 +3,9 @@
 weighted :=
     +
         * 3 5
-        2;
-exact_share := / 7 12;
-change := - 12.50d 10.25d;
+        2
+exact_share := / 7 12
+change := - 12.50d 10.25d
 
-!^{
-    ! print (weighted, exact_share, change);
-};
+!^ =>
+    ! print (weighted, exact_share, change)

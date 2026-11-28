@@ -159,22 +159,45 @@ fn read_line(input: &mut dyn BufRead, line: &mut Vec<u8>, budget: usize) -> io::
     }
 }
 
+fn submit_pending(session: &mut Session, docs: &mut DocPrefix, pending: &str) -> bool {
+    match docs.submission(pending) {
+        Ok(Some(source)) => submit(session, &source),
+        Ok(None) => true,
+        Err(error) => {
+            eprintln!("{error}");
+            true
+        }
+    }
+}
+
 fn plain(session: &mut Session) -> Result<(), String> {
     let stdin = io::stdin();
     let mut line = Vec::new();
     let mut pending = String::new();
     let mut docs = DocPrefix::default();
     loop {
-        match read_line(
+        // Dispatch (including at EOF) may read from the same stdin. Drop
+        // the reader lock at the end of this statement, before any dispatch.
+        let state = read_line(
             &mut stdin.lock(),
             &mut line,
             MAX_PENDING_BYTES - pending.len(),
         )
-        .map_err(|e| e.to_string())?
-        {
+        .map_err(|e| e.to_string())?;
+        match state {
             ReadLine::End => {
                 if !pending.is_empty() {
-                    eprintln!("incomplete REPL submission at end of input");
+                    // At EOF a complete layout body can be committed as if
+                    // the final physical line were blank. An unmatched
+                    // explicit delimiter or a missing body is still incomplete.
+                    if !pending.ends_with('\n') {
+                        pending.push('\n');
+                    }
+                    if commands::needs_more(&pending) {
+                        eprintln!("incomplete REPL submission at end of input");
+                    } else {
+                        submit_pending(session, &mut docs, &pending);
+                    }
                 }
                 break;
             }
@@ -188,17 +211,14 @@ fn plain(session: &mut Session) -> Result<(), String> {
         }
         let line = std::str::from_utf8(&line).map_err(|_| "REPL input must be UTF-8")?;
         pending.push_str(line);
-        if commands::needs_more(&pending) {
+        // Editor validation receives an unterminated last line. Do the same
+        // for piped input so a line ending by itself is not a layout commit.
+        let submission = pending.strip_suffix('\n').unwrap_or(&pending);
+        let submission = submission.strip_suffix('\r').unwrap_or(submission);
+        if commands::needs_more(submission) {
             continue;
         }
-        let proceed = match docs.submission(&pending) {
-            Ok(Some(source)) => submit(session, &source),
-            Ok(None) => true,
-            Err(error) => {
-                eprintln!("{error}");
-                true
-            }
-        };
+        let proceed = submit_pending(session, &mut docs, &pending);
         pending.clear();
         if !proceed {
             break;

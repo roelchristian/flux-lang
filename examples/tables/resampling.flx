@@ -1,40 +1,37 @@
-<< "df";
+<< "df"
 
-request :: {
-    slot  : n;
-    label : s;
-};
-sample :: {
-    slot  : n;
-    level : q;
-};
+request ::
+    slot  : n
+    label : s
+sample ::
+    slot  : n
+    level : q
 
 events:#request := #[
     request {
         slot  := 2n;
-        label := "red";
+        label := "red"
     }
     request {
         slot  := 5n;
-        label := "green";
+        label := "green"
     }
     request {
         slot  := 8n;
-        label := "blue";
+        label := "blue"
     }
-];
+]
 readings:#sample := #[
     sample {
         slot  := 1n;
-        level := 7q;
+        level := 7q
     }
     sample {
         slot  := 5n;
-        level := 9q;
+        level := 9q
     }
-];
-latest := df.asof &.slot &.slot -1z (?1 2n) events readings;
+]
+latest := df.asof &.slot &.slot -1z (?1 2n) events readings
 
-!^{
-    ! print latest;
-};
+!^ =>
+    ! print latest

@@ -30,8 +30,16 @@ python3 -B benchmarks/phases.py target/release/flux --runs 3 --local-dependencie
 Only admitted typed HIR executes, in scripts and the REPL. It carries
 checked calls, lifts, closures and lexical error scopes. The combined
 `!^{ ... }` block lowers to ordinary action and fallible nodes, with
-checked unit-action propagation. The formatter uses source tokens and
-parser ranges without changing the token stream.
+checked unit-action propagation. Before import discovery and arity scanning,
+the offside translator uses original token spans to supply zero-width
+delimiters and separators. It runs separately for each source file and
+submitted fragment; retained tokens keep their authored byte offsets. The
+parser, inference and HIR do not need a second set of block operations.
+
+The formatter renders authored tokens, not the translated punctuation.
+Explicit source uses parser ranges for vertical alignment; offside source
+keeps authored margins and line breaks. Offside formatting checks both raw
+lexemes and the translated stream after adjusting harmless spacing.
 
 ## Source architecture
 

@@ -39,12 +39,69 @@ parameters may share types (`add(x, y: z): z`) or all omit them. A declared
 result requires types on all named parameters; qualifiers require a
 complete callable signature.
 
-Delimiters and semicolons determine structure, not indentation. Use four
-spaces per level, vertical operands for long expressions and aligned guards
-and fields. `flux fmt FILE` prints one file without editing it or its imports.
-`flux fmt --check FILE` is quiet on success and reports noncanonical or
-invalid input. Formatting is idempotent; it preserves tokens, parentheses,
+Explicit delimiters and semicolons retain their meaning at any indentation.
+Use four spaces per level, vertical operands for long expressions and aligned
+guards and fields. `flux fmt FILE` prints one file without editing it or its
+imports. `flux fmt --check FILE` is quiet on success and reports noncanonical
+or invalid input. Formatting is idempotent; it preserves tokens, parentheses,
 literals and comment wording while adjusting whitespace.
+
+### Restricted offside syntax
+
+An offside block uses a line-ending `=>` and a more-indented body rather than
+explicit braces. The first nonblank, noncomment body line establishes the
+block's margin. Another line at that margin starts a new item; deeper lines
+can continue a prefix expression or open a nested body. A dedent closes
+the block and returns to an enclosing margin. Use spaces, not tabs, for
+indentation. Blank lines and comments do not start items, and an arrow inside
+a literal or comment is only text. Explicit delimiters protect their contents
+from the enclosing offside margin.
+The explicit grammar still decides call arity, where a value is required and
+which forms may execute effects. The reserved `=>` is not the comparison
+tokens `= >`; put a space between those tokens.
+
+| Offside opener | Explicit form |
+| --- | --- |
+| `=>` | `{ ... }` pure block |
+| `? =>`, `?= EXPR =>`, `^= EXPR =>` | Guard, match and recovery cases |
+| `\| =>` | `\|{ ... }` pipeline |
+| `! =>`, `^ =>`, `!^ =>` | `!{ ... }`, `^{ ... }`, `!^{ ... }` |
+| `& =>`, `&N: =>` | `&{ ... }`, `&{ N: ... }` tacit functions |
+| `@ =>` | `@{ ... }` fork, only within generalized tacit context |
+
+An indented multiline declaration body after `:=` can contain local
+declarations followed by its value; a deeper continuation of one prefix
+expression needs no block. After `::`, indent fields or sum variants to
+omit the type's braces. Group a match or recovery subject that itself begins with `=>` so
+its body is distinct from the arms. In a pure expression, `=> (DECLARATIONS; VALUE)`
+is an inline block, not function application; keep semicolons between
+inline items. At offside item boundaries and between top-level declarations,
+Flux supplies a semicolon where the explicit form requires one. Retain a
+semicolon before an explicitly braced script entry if the preceding call
+could consume the action as one of its operands.
+
+```flux
+sq/1 : z -> z := & =>
+    @* * . .
+
+total := | =>
+    .. 1z 5z
+    @: &sq $
+    +/ $
+
+!^ =>
+    ! print total
+```
+
+This prints `55`. In `!^ =>`, a line starting with a bare execution
+`!` is a statement, even at the end; its unit success is discarded and
+failure propagates. Use a grouped expression such as `(! action)` for a
+final value instead. In an ordinary `! =>` block the final expression
+retains its usual value. Explicit and offside forms can appear in the same file.
+Modules handle layout independently and report errors at the authored
+location, including in imports. The formatter preserves authored margins,
+line breaks and deliberate field or guard alignment in offside source;
+it does not convert between the two forms.
 
 ## Expressions and evaluation
 
@@ -1251,7 +1308,8 @@ callbacks or suspended actions. A failed declaration or load leaves
 the accepted environment intact. Quote a path for `:load` if needed.
 Replay can repeat effects; resetting the environment cannot undo them.
 Bare `:q` quits; `:q 5` is a Flux conversion. Terminal editing and
-navigation use in-memory history. Piped input has no interactive prompts.
+navigation use in-memory history. Finish an indented REPL submission
+with a blank line. Piped input has no interactive prompts.
 
 ```text
 :doc lin.solve

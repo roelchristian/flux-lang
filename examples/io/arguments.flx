@@ -1,8 +1,7 @@
-<< "sys";
+<< "sys"
 
-!^{
-    xs := ! sys.args;
+!^ =>
+    xs := ! sys.args
     -- Lookup is one-based and returns absence when no argument was supplied.
-    ! print (# xs, ?? "no arguments" (.: 1n xs));
-    ! print xs;
-};
+    ! print (# xs, ?? "no arguments" (.: 1n xs))
+    ! print xs

@@ -804,3 +804,10 @@ fn sequence_symbols_share_registry_arity_and_remain_referenceable() {
         .message
         .contains("missing operand 2"));
 }
+
+#[test]
+fn data_record_literals_need_separators_only_between_fields() {
+    parse("pt :: { x:z; y:z; }; a := .{ x := 3z; y := 4z }; b := pt { x := 3z; y := 4z };")
+        .unwrap();
+    assert!(parse("a := .{ x := 3z y := 4z };").is_err());
+}

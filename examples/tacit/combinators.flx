@@ -1,11 +1,11 @@
 --- Compose and pair unary functions without naming their common input.
-inc(x: z): z := + x 1z;
-sq(x: z): z := * x x;
+inc(x: z): z := + x 1z
+sq(x: z): z := * x x
 
-after := @. &sq &inc;
-observe := @, &inc &sq;
-each/1 := &{ @& inc sq };
+after := @. &sq &inc
+observe := @, &inc &sq
+each/1 := & =>
+    @& inc sq
 
-!^{
-    ! print (@ after 4z, @ observe 4z, each (4z, 5z));
-};
+!^ =>
+    ! print (@ after 4z, @ observe 4z, each (4z, 5z))
