@@ -131,7 +131,10 @@ pub(super) fn cli() -> Result<u8, String> {
                     println!("  {kind} {name}: {row}");
                 }
             } else {
-                println!("  {kind} {}: {}", export.member.name, export.scheme);
+                let signature = export
+                    .shape_signature
+                    .unwrap_or_else(|| export.scheme.to_string());
+                println!("  {kind} {}: {signature}", export.member.name);
             }
         }
         return Ok(0);

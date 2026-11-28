@@ -185,7 +185,11 @@ impl Metadata<'_> {
                 || (None, Vec::new()),
                 |(location, docs)| (Some(location), docs),
             );
-        let signature = scheme.as_ref().map(|sc| public_text(&sc.to_string()));
+        let signature = self
+            .inferred
+            .shape_signature(id)
+            .map(public_text)
+            .or_else(|| scheme.as_ref().map(|sc| public_text(&sc.to_string())));
         InspectionBinding {
             name,
             kind,

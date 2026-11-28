@@ -2,6 +2,7 @@
 mod support;
 
 mod builtin_coverage;
+mod forma;
 mod generic_records;
 mod hir_validation;
 mod inference;

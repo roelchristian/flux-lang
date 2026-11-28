@@ -45,6 +45,7 @@ fn introduce(symbols: &mut HashSet<SymbolId>, id: SymbolId, span: Span) -> Resul
 }
 
 fn definition(
+    p: &HirProgram,
     def: &Definition,
     limit: usize,
     symbols: &mut HashSet<SymbolId>,
@@ -52,6 +53,30 @@ fn definition(
 ) -> Result<(), Error> {
     edge(def.body, limit, def.span)?;
     introduce(symbols, def.symbol, def.span)?;
+    if let Some(inputs) = p.shape_inputs(def.symbol) {
+        use crate::core::shape::{Dimension, MAX_RANK, MAX_VARIABLES};
+        let bad = || invalid(def.span, "invalid HIR array shape input contract");
+        if inputs.len() != def.formals.len() || inputs.iter().all(Option::is_none) {
+            return Err(bad());
+        }
+        let mut ty = &def.scheme.ty;
+        for input in inputs.iter() {
+            let Type::Fun(arg, rest) = ty else {
+                return Err(bad());
+            };
+            if let Some(input) = input {
+                if arg.array_element().is_none()
+                    || input.len() > MAX_RANK
+                    || input
+                        .iter()
+                        .any(|d| matches!(d, Dimension::Slot(i) if *i >= MAX_VARIABLES))
+                {
+                    return Err(bad());
+                }
+            }
+            ty = rest;
+        }
+    }
     if !def.formals.is_empty() {
         callables.insert(def.symbol, def.formals.len());
     }
@@ -306,7 +331,7 @@ pub fn validate(p: &HirProgram) -> Result<(), Error> {
         }
     }
     for d in p.groups.iter().flatten() {
-        definition(d, p.arena.len(), &mut bindings, &mut callables)?;
+        definition(p, d, p.arena.len(), &mut bindings, &mut callables)?;
     }
     let capabilities = capabilities::CheckedCapabilities::new(p);
     let mut references = Vec::new();
@@ -632,10 +657,10 @@ pub fn validate(p: &HirProgram) -> Result<(), Error> {
                 if !boundaries.insert(*boundary) {
                     return Err(invalid(at, "duplicate HIR error boundary"));
                 }
-                validate_steps(steps, *tail, i, at, &mut bindings, &mut callables)?;
+                validate_steps(p, steps, *tail, i, at, &mut bindings, &mut callables)?;
             }
             ExprKind::Block { steps, tail, .. } => {
-                validate_steps(steps, *tail, i, at, &mut bindings, &mut callables)?;
+                validate_steps(p, steps, *tail, i, at, &mut bindings, &mut callables)?;
             }
             ExprKind::Raise { boundary, payload } => {
                 child(*payload)?;
@@ -684,6 +709,12 @@ pub fn validate(p: &HirProgram) -> Result<(), Error> {
             }
         }
     }
+    if p.shape_inputs.keys().any(|id| !callables.contains_key(id)) {
+        return Err(invalid(
+            Span::default(),
+            "HIR shape contract lacks a callable declaration",
+        ));
+    }
     for (id, at, usage) in references {
         if !bindings.contains(&id) {
             return Err(invalid(at, format!("unknown HIR symbol {}", id.0)));
@@ -714,6 +745,7 @@ pub fn validate(p: &HirProgram) -> Result<(), Error> {
 /// Lowering owns a contiguous, post-order tree, not a shared expression DAG.
 /// This gives an exact scope test without walking ancestor chains per load.
 fn validate_steps(
+    p: &HirProgram,
     steps: &[Step],
     tail: Option<ExprId>,
     limit: usize,
@@ -723,7 +755,7 @@ fn validate_steps(
 ) -> Result<(), Error> {
     for step in steps {
         match step {
-            Step::Define(def) => definition(def, limit, bindings, callables)?,
+            Step::Define(def) => definition(p, def, limit, bindings, callables)?,
             Step::Evaluate { binding, body } => {
                 edge(*body, limit, span)?;
                 if let Some(id) = binding {

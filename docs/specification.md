@@ -723,6 +723,46 @@ qualified calls. Ambiguous `&form` needs a checked sequence or array
 input type. Shared operators keep their
 [sequence semantics](#sequence-operators-and-reductions) on sequences.
 
+### Optional shape refinements
+
+A named or tacit callable parameter, callable result, or immutable value may
+annotate the **outer** dense-array shape as `array[a; DIMS]`. For example,
+`array[r; 3 4]` has rank two and `array[r;]` has rank zero. Dimensions
+are unsuffixed natural constants, independent wildcards `_`, or
+signature-local variables such as `~m`. Repeating a variable requires equal
+dimensions; each result variable must have appeared in an input of that
+declaration. Shape variables do not bind ordinary type variables of the same
+spelling. The maximum rank is 16, and a callable may use up to 64 distinct
+dimension variables. Unrefined `array[a]` remains fully dynamic.
+
+```flux
+<< "arr"
+matmul/2 : array[z; ~m ~k] -> array[z; ~k ~n] -> array[z; ~m ~n] =>
+    arr.mul $1 $2
+a := form [2 3] [1z 2z 3z 4z 5z 6z]
+b := form [3 2] [7z 8z 9z 10z 11z 12z]
+product : array[z; 2 2] := matmul a b
+```
+
+A provable mismatch at a direct call is a compile error. For an unknown shape,
+the callable checks its input contract after all supplied operands have been
+evaluated and before its body runs. The same check applies to references,
+curried/tuple applications, and exported calls. An undersaturated call does not
+check an incomplete tuple of arguments. The check is a fatal diagnostic on
+mismatch, and charges bounded work per annotated argument and axis.
+
+Result refinements require a static proof: for example, literal `form` or
+`arr.reshape` shapes, permutations, trailing-axis broadcasts, reductions and
+matrix or explicit axis contractions can establish dimensions. A result marked
+with `_` requires proof of rank but not of that axis's size. If the compiler
+cannot prove a result shape, leave the result dynamic. Ordinary runtime array
+checks still apply; a shape proof alone does not establish volume, arithmetic
+safety or resource admission. The first version does not refine nested
+containers or anonymous lambda annotations, and cannot infer the return shape
+of arbitrary first-class application. `flux interface` and `:sig` expose
+the checked shape contracts; the ordinary element-type scheme is unchanged.
+See [matrix products](../examples/mathematics/matrix-products.flx).
+
 ### Cells, frames and windows
 
 A trailing rank-K *cell* uses the last K axes of its array. The remaining

@@ -54,6 +54,8 @@ pub struct CheckedModuleMember {
     pub nominal: Option<NominalId>,
     pub row: Option<Row>,
     pub constructor: Option<infer::Constructor>,
+    /// Checked optional array shape refinements for this exported signature.
+    pub shape_signature: Option<String>,
 }
 
 #[derive(Clone, Debug)]
@@ -480,7 +482,7 @@ fn annotated(t: &TypeAnnotation) -> bool {
     use TypeAnnotationKind::*;
     match &t.kind {
         Hole => false,
-        Optional(t) | Action(t) | Table(t) | Sequence(t) => annotated(t),
+        Optional(t) | Action(t) | Table(t) | Sequence(t) | ShapedArray(t, _) => annotated(t),
         Result(a, b) | Dictionary(a, b) => annotated(a) && annotated(b),
         Function(xs, out) => xs.iter().all(annotated) && annotated(out),
         PositionalTable(xs) | Tuple(xs) | NamedApply(_, xs) => xs.iter().all(annotated),
@@ -667,6 +669,7 @@ fn checked_interfaces(
                 nominal,
                 row,
                 constructor,
+                shape_signature: inferred.shape_signature(*symbol).map(public_text),
             });
         }
         interfaces.push(ModuleInterface {

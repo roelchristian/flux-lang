@@ -404,6 +404,7 @@ impl Eval<'_> {
                 env: self.captured_env(id, env),
                 declared: n.ty.clone(),
                 open_rows: contains_open_row(&n.ty),
+                shape_inputs: None,
             }),
             ExprKind::Pipeline(stages) => {
                 let mut value = V::Unit;

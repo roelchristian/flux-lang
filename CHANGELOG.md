@@ -35,6 +35,10 @@ Custodia limits and profiling interface.
   collection operators, and multi-branch tuples and composition. Refresh
   the example corpus without changing its expected outputs.
 
+## Draft 0.37
+
+- Forma: optional rank and dimension contracts for arrays, symbolic shape relations, static diagnostics, and checked guards at dynamic callable boundaries.
+
 ## Draft 0.36
 
 - Operatoria: symbolic checked contextual application, binding and traversal, plus reusable modifiers for argument order, iteration, rank, and outer products.
