@@ -22,17 +22,22 @@ impl RuntimeInput for Input {
 #[test]
 fn typed_runtime_injects_input_and_preserves_completed_output_on_failure() {
     let source = r#"
-<< "io";
-err :: { | finish; | operational ioerr; };
-unused := io.read "must-not-read";
-!{
-    result:()^err := ^{
-        value := ^= ! io.read "virtual/input" { e : ^: operational e; };
-        ^= ! io.print value { e : ^: operational e; };
+<< "io"
+err ::
+    | finish
+    | operational ioerr
+unused := io.read "must-not-read"
+! =>
+    result:()^err := (^ =>
+        value := (^= ! io.read "virtual/input" =>
+            e : ^: operational e
+        )
+        (^= ! io.print value =>
+            e : ^: operational e
+        )
         ^: finish
-    };
+    )
     result
-};
 "#;
     let program = parser::parse(source).unwrap();
     let prepared = prepare(&program, Mode::Script, Policy::TypedOnly).unwrap();
@@ -65,15 +70,17 @@ impl Write for ClosedOutput {
 #[test]
 fn output_sink_failure_is_a_typed_io_error() {
     let typed = r#"
-<< "io";
-err :: { | sink s; };
-!{ ^{
-    ^= ! io.print "sent" {
-        writeerr path : ^: sink path;
-        e : ^: sink "unexpected";
-    };
-    ()
-} };
+<< "io"
+err ::
+    | sink s
+! =>
+    (^ =>
+        (^= ! io.print "sent" =>
+            writeerr path : ^: sink path
+            e : ^: sink "unexpected"
+        )
+        ()
+    )
 "#;
     let program = parser::parse(typed).unwrap();
     let prepared = prepare(&program, Mode::Script, Policy::TypedOnly).unwrap();
@@ -121,7 +128,9 @@ read := io.read "sample"
 !^ =>
     first := ^? ! read
     ! print first
-    second := ^= ! read { _ : "caught"; }
+    second := (^= ! read =>
+        _ : "caught"
+    )
     ! print second
 "#;
     for optimize in [false, true] {
@@ -168,7 +177,10 @@ fn stdin_counts_lines_and_malformed_bytes_without_consuming_overflow() {
     let source = r#"
 << "io"
 !^ =>
-    value := ^= ! io.readln { encoding _ : ?1 "caught"; _ : ?0; }
+    value := (^= ! io.readln =>
+        encoding _ : ?1 "caught"
+        _ : ?0
+    )
     ! print value
     second := ^? ! io.readln
     ! print second

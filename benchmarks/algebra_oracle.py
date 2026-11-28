@@ -8,7 +8,7 @@ from pathlib import Path
 from random import Random
 from tempfile import TemporaryDirectory
 
-from common import expr_program, policy_pair
+from common import policy_pair
 
 
 def matrix(rows, domain="z"):
@@ -62,8 +62,11 @@ def as_matrix(line, rows, columns, cast=float):
 
 
 def evaluate(binary, folder, definitions, results):
-    code = expr_program('<< "lin";\n' + definitions, results)
-    for ran in policy_pair(binary, folder / "verify.flx", code, text=True, timeout=10):
+    code = '<< "lin"\n' + definitions + "\n!^ =>\n"
+    code += "".join(f"    ! print {out}\n" for out in results)
+    for ran in policy_pair(binary, folder / "verify.flx", code,
+                           overrides={"FLUX_HISTORICAL_SYNTAX": "0"},
+                           text=True, timeout=10):
         if ran.returncode or ran.stderr:
             raise RuntimeError(f"run-hir failed: {ran.stderr}\n{code}")
         yield ran.stdout.splitlines()
@@ -81,11 +84,11 @@ def verify_exact(binary, folder, rng, rounds):
         den = rng.randint(2, 17)
         rhs = [sum(x * y for x, y in zip(row, nums)) for row in a]
         definitions = (
-            f"a := {matrix(a)};\n"
+            f"a := {matrix(a)}\n"
             + "b:array[q] := form [" + str(n) + "n] ["
-            + " ".join(f"/ {x}q {den}q" for x in rhs) + "];\n"
-            + "d := lin.det a; r := lin.rank a;\nmissing:?array[q] := ?0;\n"
-            + "s := ^= lin.solve (:q a) b { _ : ?! missing; };"
+            + " ".join(f"/ {x}q {den}q" for x in rhs) + "]\n"
+            + "d := lin.det a\nr := lin.rank a\nmissing:?array[q] := ?0\n"
+            + "s := ^= lin.solve (:q a) b =>\n    _ : ?! missing"
         )
         expected = [Fraction(x, den) for x in nums]
         for opt, actual in enumerate(evaluate(binary, folder, definitions, ["d", "r", ",. s"])):
@@ -99,14 +102,14 @@ def verify_real(binary, folder):
     a = [[float(x) for x in row] for row in source]
     spd = multiply(a, transpose(a))
     definitions = (
-        f"a := {matrix(source, 'r')};\n"
-        + f"s := {matrix([[int(x) for x in row] for row in spd], 'r')};\n"
-        + 'blank:[r] := []; m := form [0n 0n] blank;\nmissing:?array[r] := ?0;\n'
-        + 'lu := ^= lin.lu a { _ : .{ p := [1n 2n 3n]; l := m; u := m; }; };\n'
-        + 'qr := ^= lin.qr a { _ : .{ q := m; r := m; }; };\n'
-        + 'chol := ^= lin.cholesky s { _ : m; };\n'
-        + 'b := form [3n] [30r 26r 19r];\n'
-        + 'fit := ^= lin.lstsq 1e-12r a b { _ : ?! missing; };'
+        f"a := {matrix(source, 'r')}\n"
+        + f"s := {matrix([[int(x) for x in row] for row in spd], 'r')}\n"
+        + 'blank:[r] := []\nm := form [0n 0n] blank\nmissing:?array[r] := ?0\n'
+        + 'lu := ^= lin.lu a =>\n    _ : .{ p := [1n 2n 3n], l := m, u := m }\n'
+        + 'qr := ^= lin.qr a =>\n    _ : .{ q := m, r := m }\n'
+        + 'chol := ^= lin.cholesky s =>\n    _ : m\n'
+        + 'b := form [3n] [30r 26r 19r]\n'
+        + 'fit := ^= lin.lstsq 1e-12r a b =>\n    _ : ?! missing'
     )
     outputs = [".p lu", ",. .l lu", ",. .u lu", ",. .q qr", ",. .r qr", ",. chol", ",. fit"]
     for p, l, u, q, r, chol, fit in evaluate(binary, folder, definitions, outputs):

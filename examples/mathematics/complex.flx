@@ -1,6 +1,7 @@
 << "cx"
 
 --- Multiplication by i rotates each point through a quarter-turn.
+
 i := cx.make 0r 1r
 point := cx.make 3r 4r
 rotate/1 : cx -> cx => * (@= i) .

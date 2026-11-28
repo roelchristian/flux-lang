@@ -1,4 +1,5 @@
 --- Summarize repeated measurements by field site in first-seen order.
+
 << "df"
 sample ::
     site   : s

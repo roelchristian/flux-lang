@@ -5,6 +5,7 @@ near_zero/1 : r -> b => < | 1e-12r
 close/2 : array[r] -> array[r] -> b => &&/ (@: near_zero (,. (- $1 $2)))
 
 --- LU swaps the two rows here; its permutation is one-based.
+
 a := form [2 2] [0r 1r 3r 4r]
 pa := form [2 2] [3r 4r 0r 1r]
 tall := form [3 2] [1r 1r 1r 2r 1r 3r]
@@ -15,7 +16,9 @@ factors := ^ =>
     lu := ^? lin.lu a
     qr := ^? lin.qr tall
     low := ^? lin.cholesky positive
+
     -- Check the identities, not the signs or last bits of individual factors.
+
     reconstructed := close (arr.mul .q qr .r qr) tall
     orthogonal := close (arr.mul (|: .q qr) .q qr) (: r (lin.eye 2))
     (
