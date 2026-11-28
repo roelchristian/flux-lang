@@ -177,6 +177,9 @@ impl Parser {
             let header = self.declared_arity(head)?;
             self.pos += 2;
             Some(header)
+        } else if self.implicit_unary_header_at(head) {
+            let name = &self.toks[head];
+            Some((1, name.start..name.end))
         } else {
             None
         };

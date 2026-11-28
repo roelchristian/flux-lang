@@ -208,3 +208,91 @@ fn compact_and_layout_lower_to_the_same_checked_operations() {
         checked("& =>\n    * . .", "&2: =>\n    + (@ sq $1) $2")
     );
 }
+
+#[test]
+fn omitted_unary_arity_is_fixed_and_hoisted() {
+    let source = r#"
+run/1 : z -> z => twice .
+twice : z -> z => + . .
+make(x: z): z :=
+    before := local x
+    local =>
+        +
+            *
+                .
+                .
+            2z
+    + before (twice x)
+inner := { twice => + . 10z; twice 6z };
+compat/1 : z -> z => + . 1z
+two/2 : z -> z -> z => + $1 $2
+!^ =>
+    ! print (run 5z, make 3z, inner, compat 8z, two 7z 3z)
+"#;
+    let formatted = format_source(source).unwrap();
+    assert_eq!(format_source(&formatted).unwrap(), formatted);
+    Fixture::new(&formatted).accepts("", "(10, 17, 16, 9, 10)\n");
+    rejects("f => $2", &["outside arity 1"]);
+    rejects("f : z => .", &["callable arity"]);
+    Fixture::new("f : ~a -> ~a | num ~a => + . .\n!^ =>\n    ! print (f 7z, f 3q)\n")
+        .accepts("", "(14, 6)\n");
+}
+
+#[test]
+fn unary_shorthand_exports_and_repl_diagnostics_keep_declaration_context() {
+    let fixture = Fixture::new(
+        r#"
+<< "./ops.flx" : ops
+!^ =>
+    ! print (ops.next 3z, ops.call 8z)
+"#,
+    );
+    fixture.write(
+        "ops.flx",
+        r#"
+>> (next, call)
+call : z -> z => next .
+next : z -> z => + . 1z
+"#,
+    );
+    fixture.accepts("", "(4, 9)\n");
+
+    let repl = piped_output(
+        &mut flux(),
+        b"plus_one => + . 1z\nplus_one 6z\nsquare : z -> z =>\n    * . .\n\nsquare 5z\n:quit\n",
+    );
+    assert!(repl.status.success() && repl.stderr.is_empty(), "{repl:?}");
+    assert_eq!(repl.stdout, b"7 : z\n25 : z\n");
+}
+
+#[test]
+fn implicit_unary_marker_does_not_claim_nominal_record_bodies() {
+    let example = r#"
+point ::
+    x : z
+    y : z
+vector(n: z): point :=
+    double => + . .
+    point =>
+        x := n
+        y := double n
+table := #[
+    point =>
+        x := 1z
+        y := 2z
+    point =>
+        x := 3z
+        y := 4z
+]
+!^ =>
+    ! print (.x (vector 5z), .y (vector 5z), .y table)
+"#;
+    Fixture::new(example).accepts("", "(5, 10, [2 4])\n");
+
+    let repl = piped_output(
+        &mut flux(),
+        b"rec ::\n    x : z\n\nrec =>\n    x := 7z\n\n:quit\n",
+    );
+    assert!(repl.status.success() && repl.stderr.is_empty(), "{repl:?}");
+    assert!(String::from_utf8_lossy(&repl.stdout).contains("7"));
+}

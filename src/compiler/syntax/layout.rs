@@ -216,15 +216,28 @@ fn declaration_head(
     mut line: usize,
     groups: &[usize],
 ) -> Option<usize> {
-    if !is_ident(&tokens[first].text)
-        || !matches!(
-            tokens.get(first + 1).map(|t| t.text.as_str()),
-            Some(":=" | "::" | ":" | ":#" | "(" | "[" | "/")
-        )
-    {
+    if !is_ident(&tokens[first].text) {
         return None;
     }
-    let modern = matches!(tokens.get(first..first + 4), Some([name, slash, count, tail])
+    let next = tokens.get(first + 1)?.text.as_str();
+    if !matches!(next, ":=" | "::" | ":" | ":#" | "(" | "[" | "/" | "=>") {
+        return None;
+    }
+    if next == "=>" {
+        let arrow = first + 1;
+        // A nominal record's first field is an assignment, which never
+        // starts a tacit root. Keep this in expression layout, where the
+        // parser still requires a lexically resolved nominal constructor.
+        let fields = arrow + 1 == rows[line].end
+            && rows.get(line + 1).is_some_and(|body| {
+                body.indent > rows[line].indent
+                    && matches!(&tokens[body.first..body.end], [field, assignment, ..]
+                        if is_ident(&field.text) && assignment.text == ":=")
+            });
+        return (!fields).then_some(arrow);
+    }
+    let modern = matches!(next, ":" | ":#")
+        || matches!(tokens.get(first..first + 4), Some([name, slash, count, tail])
         if slash.text == "/" && name.end == slash.start && slash.end == count.start
             && count.text.trim_start_matches('-').as_bytes().first().is_some_and(u8::is_ascii_digit)
             && matches!(tail.text.as_str(), "=>" | ":" | ":#" | "|"));
@@ -670,7 +683,11 @@ fn process<'a>(source: &str, tokens: &'a [Token]) -> Result<(Translated<'a>, boo
             let position = line.first + i;
             // An authored brace body can start a declaration after its opener
             // or a same-depth authored semicolon, including inline scopes.
-            if row.get(i + 1).is_some_and(|token| token.text == "/") && is_ident(&tok.text) {
+            if is_ident(&tok.text)
+                && row
+                    .get(i + 1)
+                    .is_some_and(|token| matches!(token.text.as_str(), "/" | "=>" | ":" | ":#"))
+            {
                 let explicit_declaration = frames
                     .last()
                     .is_none_or(|frame| frame.depth < explicit.len())

@@ -629,14 +629,29 @@ pub(super) fn declaration(tokens: &[lexer::Token]) -> bool {
     {
         return true;
     }
-    let arity_header = matches!(tokens, [name, slash, count, ..]
-        if name.text.as_bytes().first().is_some_and(u8::is_ascii_lowercase)
-            && slash.text == "/" && name.end == slash.start && slash.end == count.start);
+    let name = |t: &lexer::Token| {
+        t.text
+            .as_bytes()
+            .first()
+            .is_some_and(u8::is_ascii_lowercase)
+            && t.text
+                .bytes()
+                .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'_')
+    };
+    let arity_header = matches!(tokens, [head, slash, count, ..]
+        if name(head) && slash.text == "/" && head.end == slash.start && slash.end == count.start);
+    let unary_header = matches!(tokens, [head, marker, ..]
+        if name(head) && matches!(marker.text.as_str(), "=>" | ":" | ":#"));
     let mut depth = 0usize;
-    for token in tokens {
+    for (i, token) in tokens.iter().enumerate() {
         match token.text.as_str() {
             ":=" | "::" if depth == 0 => return true,
-            "=>" if depth == 0 => return arity_header,
+            "=>" if depth == 0 => {
+                let fields = i == 1
+                    && matches!(&tokens[i + 1..], [field, assignment, ..]
+                        if name(field) && assignment.text == ":=");
+                return arity_header || unary_header && !fields;
+            }
             ";" if depth == 0 => return false,
             "{" | "!{" | "!^{" | "#{" | ".{" | "{." | "?{" | "|{" | "^{" | "&{" | "@{" | "["
             | "#[" | "(" => depth += 1,
