@@ -365,6 +365,15 @@ pub enum CoreOp {
     ResultSuccess,
     ResultFailure,
     ResBind,
+    ArrayRankPair,
+    ArrayStack,
+    ArrayReduceAxes,
+    ArrayFoldAxes,
+    ArrayContract,
+    ArrayGather,
+    ArrayScatter,
+    ArrayWindow,
+    ArrayConvolve,
 }
 
 impl CoreOp {

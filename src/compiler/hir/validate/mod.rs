@@ -591,6 +591,128 @@ mod tests {
             .contains("incomplete HIR dense-array callable type"));
     }
     #[test]
+    fn forged_tensor_outputs_cannot_fool_direct_or_reference_admission() {
+        let ir = checked_hir(
+            r#"<< "arr";
+                a:array[z] := form [1] [2z];
+                b:array[d] := form [1] [2.50d];
+                selected:?array[z] := arr.gather 1 [1] a;
+                gather:n->[n]->array[z]->?array[z] := &arr.gather;
+                contracted:array[d] := arr.contract [1] [1] a b;
+                contract:[n]->[n]->array[z]->array[d]->array[d] := &arr.contract;"#,
+        );
+        validate(&ir).unwrap();
+        for (target, reference, forged_output) in [
+            (
+                CoreOp::ArrayGather,
+                false,
+                Type::dense_array(Type::Prim(Prim::Z)),
+            ),
+            (
+                CoreOp::ArrayGather,
+                true,
+                Type::Optional(Box::new(Type::dense_array(Type::Prim(Prim::R)))),
+            ),
+            (
+                CoreOp::ArrayContract,
+                false,
+                Type::dense_array(Type::Prim(Prim::R)),
+            ),
+            (
+                CoreOp::ArrayContract,
+                true,
+                Type::dense_array(Type::Prim(Prim::Z)),
+            ),
+        ] {
+            let mut forged = ir.clone();
+            let node = forged
+                .arena
+                .iter_mut()
+                .find(|node| match node.kind {
+                    ExprKind::Reference(Target::Builtin(op)) => reference && op == target,
+                    ExprKind::Call(Target::Builtin(op), _) => !reference && op == target,
+                    _ => false,
+                })
+                .unwrap();
+            let mut ty = &mut node.ty;
+            if reference {
+                let arity = builtins::for_operation(target).unwrap().arity;
+                for _ in 0..arity {
+                    let Type::Fun(_, next) = ty else {
+                        panic!("expected callable type");
+                    };
+                    ty = next;
+                }
+            }
+            *ty = forged_output;
+            let diagnostic = validate(&forged).unwrap_err();
+            assert!(
+                diagnostic.message.contains("HIR tensor operation"),
+                "{diagnostic}"
+            );
+        }
+    }
+
+    #[test]
+    fn tensor_admission_links_callback_inputs_to_array_element_types() {
+        let ir = checked_hir(
+            r#"<< "arr";
+                an:array[n] := form [1] [1n];
+                az:array[z] := form [1] [2z];
+                convert(x:array[n], y:array[z]):s := "cell";
+                cells:array[s] := arr.rank2 [0 0] &convert an az;
+                rank:[n]->(array[n]->array[z]->s)->array[n]->array[z]->array[s] := &arr.rank2;"#,
+        );
+        validate(&ir).unwrap();
+        for reference in [false, true] {
+            let mut forged = ir.clone();
+            let callback = if reference {
+                let node = forged
+                    .arena
+                    .iter_mut()
+                    .find(|node| {
+                        matches!(
+                            node.kind,
+                            ExprKind::Reference(Target::Builtin(CoreOp::ArrayRankPair))
+                        )
+                    })
+                    .unwrap();
+                let Type::Fun(_, args) = &mut node.ty else {
+                    panic!("expected checked ranks");
+                };
+                let Type::Fun(callback, _) = args.as_mut() else {
+                    panic!("expected checked callback");
+                };
+                callback.as_mut()
+            } else {
+                let callback = forged
+                    .arena
+                    .iter()
+                    .find_map(|node| match &node.kind {
+                        ExprKind::Call(Target::Builtin(CoreOp::ArrayRankPair), args) => {
+                            Some(args[1])
+                        }
+                        _ => None,
+                    })
+                    .unwrap();
+                &mut forged.arena[callback.0].ty
+            };
+            let Type::Fun(_, rest) = callback else {
+                panic!("expected curried callback");
+            };
+            let Type::Fun(right, _) = rest.as_mut() else {
+                panic!("expected second callback input");
+            };
+            **right = Type::dense_array(Type::Prim(Prim::R));
+            let diagnostic = validate(&forged).unwrap_err();
+            assert!(
+                diagnostic.message.contains("HIR tensor operation"),
+                "{diagnostic}"
+            );
+        }
+    }
+
+    #[test]
     fn forged_algebra_result_and_reference_domains_are_rejected() {
         let ir = checked_hir(
             r#"<<"lin"; m:array[n] := form [1 1] [2];

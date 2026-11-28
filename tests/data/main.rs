@@ -20,6 +20,7 @@ mod script;
 mod specialised_arrays;
 mod statistica;
 mod stdlib;
+mod tensor;
 
 mod table_layout;
 mod tabula_exchange;

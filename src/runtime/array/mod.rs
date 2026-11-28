@@ -10,6 +10,7 @@ pub(super) mod builder;
 pub(super) mod packed;
 pub(super) mod sequence;
 mod storage;
+mod tensor;
 
 use algebra::{axis, last_axis, LaneOp};
 pub(super) use storage::{checked_volume, Dense};
@@ -314,7 +315,7 @@ pub(super) fn handles(op: CoreOp) -> bool {
             | ArrayDot
             | ArrayMatMul
             | ArrayDiag
-    )
+    ) || tensor::handles(op)
 }
 
 pub(super) fn apply(
@@ -327,6 +328,9 @@ pub(super) fn apply(
 ) -> R<V> {
     use CoreOp::*;
     eval.tick(span)?;
+    if tensor::handles(op) {
+        return tensor::apply(op, args, types, output, eval, span);
+    }
     match (op, args, types) {
         (ArrayReshape, [dims, xs], [_, _]) => Dense::pack(shape(dims, span)?, seq(xs, span)?, span),
         (ArrayForm, [dims, xs], [_, input]) => {

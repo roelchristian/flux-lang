@@ -1,0 +1,18 @@
+<< "arr"
+
+--- Sliding pairs of successive samples from two sensors.
+signals := form [2n 4n] [12z 19z 23z 27z 8z 15z 21z 26z]
+pairs := arr.window [2n] [2n] signals
+
+--- Broadcast the calibration frame, not the paired trailing cells.
+difference/2 : array[z] -> array[z] -> array[z] => - $1 $2
+reference := form [1n 1n 2n] [10z 20z]
+corrections := arr.rank2 [1n 1n] &difference pairs reference
+corrected := arr.stack [2n] corrections
+
+--- A flipped [1,-1] kernel gives the forward difference.
+slope := arr.conv [2n] (form [2n] [1z -1z]) signals
+
+!^ =>
+    ! print (dim corrections, dim corrected, ,. corrected)
+    ! print (dim slope, ,. slope)
