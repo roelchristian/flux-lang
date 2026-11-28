@@ -289,8 +289,8 @@ mod tests {
             );
         }
         let stat = builtin_documentation(Some("stat")).unwrap();
-        assert!(stat.contains("stat.cor: arity 2 (recognized, not implemented)"));
-        assert!(!stat.contains("stat.var"));
+        assert!(stat.lines().any(|line| line == "stat.cor: arity 2"));
+        assert!(stat.lines().any(|line| line == "stat.var: arity 1"));
         assert!(builtin_documentation(Some("unknown")).is_none());
         assert!(builtin_documentation(Some("stat.avg"))
             .unwrap()
