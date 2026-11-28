@@ -348,10 +348,10 @@ impl AnnotationParser<'_> {
                     }
                     self.i += 1;
                     self.expect(":")?;
-                    let value = self.arrow(&[";", "}", "|"])?;
+                    let value = self.arrow(&[",", ";", "}", "|"])?;
                     fields.push((name, value));
-                    if !self.eat(";") && self.peek() != "}" {
-                        return self.err("expected `;` or `}` after a structural record field");
+                    if !(self.peek() == "}" || self.eat(",") || self.eat(";")) {
+                        return self.err("expected `,` or `}` after a structural record field");
                     }
                 }
             }

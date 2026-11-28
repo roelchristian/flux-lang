@@ -210,10 +210,7 @@ impl Parser {
                     self.expect(":")?;
                     let value = self.expr(effect)?;
                     entries.push((key, value));
-                    if !self.eat_item_boundary() {
-                        self.expect("}")?;
-                        break;
-                    }
+                    self.data_separator()?;
                 }
                 Ok(Expr::Dictionary(entries))
             }
@@ -307,6 +304,13 @@ impl Parser {
             },
         }
     }
+    pub(super) fn data_separator(&mut self) -> PResult<()> {
+        if self.peek() == "}" || self.eat(",") || self.eat_item_boundary() {
+            return Ok(());
+        }
+        self.err("expected `,` or `}` after a data member")
+    }
+
     fn record(&mut self, name: String, effect: bool) -> PResult<Expr> {
         self.expect("{")?;
         self.record_fields(effect)
@@ -322,9 +326,7 @@ impl Parser {
             }
             self.expect(":=")?;
             fields.push((n, self.expr(effect)?));
-            if self.peek() != "}" {
-                self.expect_item_boundary()?;
-            }
+            self.data_separator()?;
         }
         Ok(fields)
     }

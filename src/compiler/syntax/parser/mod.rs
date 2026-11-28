@@ -1,6 +1,6 @@
 //! Strict prefix parser and its stable public syntax API.
 use crate::builtins;
-use crate::layout::{is_item_boundary, ITEM_BOUNDARIES, ITEM_BOUNDARY};
+use crate::layout::{is_item_boundary, ITEM_BOUNDARY};
 use crate::lexer::{is_ident, lex, Delimiter, Token};
 pub use crate::Error;
 use std::collections::{BTreeMap, HashMap, HashSet};

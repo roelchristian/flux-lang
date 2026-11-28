@@ -251,13 +251,13 @@ impl Parser {
                     None
                 };
                 let ty = self
-                    .annotation(super::ITEM_BOUNDARIES)?
+                    .annotation(&[",", "}", ";", crate::layout::ITEM_BOUNDARY])?
                     .ok_or_else(|| Error::new(self.offset(), "expected record field type"))?;
                 if let Some(arity) = arity {
                     split_callable_annotation(ty.clone(), arity)?;
                 }
                 fields.push((n, ty));
-                self.expect_item_boundary()?;
+                self.data_separator()?;
             }
             self.expect_item_boundary()?;
             return Ok(Stmt::Schema {
