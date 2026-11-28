@@ -35,6 +35,12 @@ Custodia limits and profiling interface.
   collection operators, and multi-branch tuples and composition. Refresh
   the example corpus without changing its expected outputs.
 
+## Draft 0.41
+
+- Ordo: check canonical offside syntax by default, reserve semicolons,
+  construct records using indentation, and use commas for compact data.
+  Migrate eligible historical sources without evaluating or changing them.
+
 ## Draft 0.40
 
 - Concordia: make unary tacit arity implicit where unambiguous, add compact

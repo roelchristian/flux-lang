@@ -5,24 +5,24 @@
 >> (audit)
 
 duplicate(x: s.count): s.finding := s.finding {
-    sample    := .sample x;
-    status    := "duplicate_sample";
-    measured  := .measured x;
-    reference := .reference x;
+    sample    := .sample x,
+    status    := "duplicate_sample",
+    measured  := .measured x,
+    reference := .reference x,
     offset_mm := ?0
 }
 measurement_only(x: s.measurement): s.finding := s.finding {
-    sample    := .sample x;
-    status    := "measurement_only";
-    measured  := 1n;
-    reference := 0n;
+    sample    := .sample x,
+    status    := "measurement_only",
+    measured  := 1n,
+    reference := 0n,
     offset_mm := ?0
 }
 reference_only(x: s.reference): s.finding := s.finding {
-    sample    := .sample x;
-    status    := "reference_only";
-    measured  := 0n;
-    reference := 1n;
+    sample    := .sample x,
+    status    := "reference_only",
+    measured  := 0n,
+    reference := 1n,
     offset_mm := ?0
 }
 reference_value/1 : s.reference -> d => ?! .reference_mm
@@ -37,17 +37,17 @@ key: (s.measurement, s.reference) -> s := & =>
 deviates/1 : (s.measurement, s.reference) -> b => /= offset 0.00d
 
 missing(x: (s.measurement, s.reference)): s.finding := s.finding {
-    sample    := @ key x;
-    status    := "missing_reference_value";
-    measured  := 1n;
-    reference := 1n;
+    sample    := @ key x,
+    status    := "missing_reference_value",
+    measured  := 1n,
+    reference := 1n,
     offset_mm := ?0
 }
 deviation(x: (s.measurement, s.reference)): s.finding := s.finding {
-    sample    := @ key x;
-    status    := "deviation";
-    measured  := 1n;
-    reference := 1n;
+    sample    := @ key x,
+    status    := "deviation",
+    measured  := 1n,
+    reference := 1n,
     offset_mm := ?1 (@ offset x)
 }
 

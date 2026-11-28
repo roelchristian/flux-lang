@@ -8,15 +8,15 @@ reading ::
     ^ =>
         t := #[
             reading {
-                id    := "shore";
+                id    := "shore",
                 depth := ?1 0.00d
             }
             reading {
-                id    := "channel";
+                id    := "channel",
                 depth := ?0
             }
             reading {
-                id    := "basin";
+                id    := "basin",
                 depth := ?1 2.50d
             }
         ]

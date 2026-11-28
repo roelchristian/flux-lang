@@ -9,7 +9,7 @@ use std::rc::Rc;
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
 pub struct ExprId(pub usize);
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub enum Literal {
     Integer(i128),
     Numeric(Box<str>),
@@ -24,7 +24,7 @@ pub enum TableSchema {
     Named(Vec<(String, Type)>),
     Positional(Vec<Type>),
 }
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ExprNode {
     /// Stable position in the source Program syntax index, independent of
     /// the HIR arena's allocation or traversal.
@@ -40,7 +40,7 @@ pub struct ExprNode {
     pub evidence: Option<Operation>,
     pub kind: ExprKind,
 }
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub enum Target {
     Symbol(SymbolId),
     Builtin(CoreOp),
@@ -48,7 +48,7 @@ pub enum Target {
     Projection(Box<str>),
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Definition {
     pub symbol: SymbolId,
     pub span: Span,
@@ -57,7 +57,7 @@ pub struct Definition {
     pub body: ExprId,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub enum Step {
     Define(Definition),
     Evaluate {
@@ -66,7 +66,7 @@ pub enum Step {
     },
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct PipelineStage {
     /// Present only in subsequent stages; binds the result of the preceding stage.
     pub input: Option<SymbolId>,
@@ -76,14 +76,14 @@ pub struct PipelineStage {
 /// owned HIR; no source-tree address is retained at execution.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
 pub struct BoundaryId(pub usize);
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ConstructorDef {
     pub owner: NominalId,
     pub id: SymbolId,
     pub name: Rc<str>,
     pub payload: Vec<Type>,
 }
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub enum Pattern {
     Wildcard,
     Bind(SymbolId),
@@ -92,20 +92,20 @@ pub enum Pattern {
         fields: Vec<Option<SymbolId>>,
     },
 }
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct RecoveryArm {
     pub pattern: Pattern,
     pub body: ExprId,
     pub span: Span,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ValuePattern {
     pub span: Span,
     pub kind: ValuePatternKind,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub enum ValuePatternKind {
     Wildcard,
     Bind(SymbolId),
@@ -121,14 +121,14 @@ pub enum ValuePatternKind {
     Unit,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct MatchArm {
     pub pattern: ValuePattern,
     pub body: ExprId,
     pub span: Span,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub enum ExprKind {
     Literal(Literal),
     Load(SymbolId),

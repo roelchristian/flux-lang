@@ -7,9 +7,9 @@ obs ::
 key/1 : obs -> (s, ?s) => @, .site .band
 report(k: (s, ?s), t:#obs) :=
     .{
-        site  := .1 k;
-        band  := .2 k;
-        count := # t;
+        site  := .1 k,
+        band  := .2 k,
+        count := # t,
         mean  := avg .signal t
     }
 
@@ -17,23 +17,23 @@ report(k: (s, ?s), t:#obs) :=
     ^ =>
         t := #[
             obs {
-                site   := "ridge";
-                band   := ?1 "red";
+                site   := "ridge",
+                band   := ?1 "red",
                 signal := 9q
             }
             obs {
-                site   := "ridge";
-                band   := ?0;
+                site   := "ridge",
+                band   := ?0,
                 signal := 0q
             }
             obs {
-                site   := "ridge";
-                band   := ?1 "red";
+                site   := "ridge",
+                band   := ?1 "red",
                 signal := 12q
             }
             obs {
-                site   := "marsh";
-                band   := ?1 "red";
+                site   := "marsh",
+                band   := ?1 "red",
                 signal := 8q
             }
         ]

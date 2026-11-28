@@ -1,7 +1,7 @@
 << "./geometry.flx" : geo
 
 r: geo.rectangle := geo.rectangle {
-    width  := 3q;
+    width  := 3q,
     height := 4q
 }
 !^ =>

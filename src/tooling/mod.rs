@@ -2,6 +2,7 @@ mod builtins;
 mod documentation;
 pub(crate) mod formatter;
 mod migration;
+mod ordo;
 mod source_layout;
 pub use builtins::builtin_documentation;
 pub use documentation::{documentation_comments, DocComment};

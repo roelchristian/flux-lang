@@ -4,7 +4,7 @@ sample ::
     site   : s
     length : q
 reading(site: s, length: q): sample := sample {
-    site   := site;
+    site   := site,
     length := length
 }
 xs:#sample := #[
@@ -15,7 +15,7 @@ xs:#sample := #[
     reading "fen" 12
 ]
 summarize(site: s, rows:#sample) := .{
-    name    := site;
+    name    := site,
     average := avg .length rows
 }
 summary := df.agg &.site &summarize xs

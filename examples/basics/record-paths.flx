@@ -17,7 +17,7 @@ first(xs: [sample]): ?sample := ?= xs =>
     [] : ?0
     [head | _] : ?1 head
 
-fen := sample { site := "fen"; latest := reading { value := 4q; unit := "cm" } }
+fen := sample { site := "fen", latest := reading { value := 4q, unit := "cm" } }
 batches := #{ .site fen : [fen] }
 latest(site: s): ?sample := first (?? [] (.: site batches))
 fixed := rec.over_some value_path &correct (latest "fen")

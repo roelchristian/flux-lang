@@ -45,15 +45,15 @@ summary(k: (s, s), rows:#reading): daily :=
     temperatures := df.present (.temperature_c rows)
     rain := df.present (.rain_mm rows)
     daily {
-        station           := .1 k;
-        date              := .2 k;
-        accepted          := # rows;
-        temperatures      := # temperatures;
-        mean_c            := avg temperatures;
-        median_c          := med temperatures;
-        min_c             := </ temperatures;
-        max_c             := >/ temperatures;
-        rain_observations := # rain;
+        station           := .1 k,
+        date              := .2 k,
+        accepted          := # rows,
+        temperatures      := # temperatures,
+        mean_c            := avg temperatures,
+        median_c          := med temperatures,
+        min_c             := </ temperatures,
+        max_c             := >/ temperatures,
+        rain_observations := # rain,
         rain_total_mm     := total rain
     }
 show/1 : daily -> (s, s, n, n, ?q, ?q, ?q, ?q, n, ?q) =>

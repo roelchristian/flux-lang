@@ -5,7 +5,7 @@ use crate::{
 };
 use std::{cell::RefCell, collections::HashMap, fmt, rc::Rc};
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub(super) enum NominalLayout {
     Closed(Rc<TableSchema>),
     Parametric { params: Vec<u32>, template: Row },

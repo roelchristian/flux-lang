@@ -4,8 +4,9 @@ use crate::{
     builtins,
     lexer::{legacy_boundary, lex, Token},
     modules::{self, ImportTarget, LoadedProgram},
-    parser::{standard_owners, Expr, SyntaxId},
+    parser::{standard_owners, Expr, SyntaxId, SyntaxPolicy},
     resolve::{resolve_live, SymbolKind},
+    semantic::{self, Mode, Policy},
     standard_errors, Error, PathError,
 };
 use std::{collections::BTreeMap, ops::Range, path::Path};
@@ -13,23 +14,25 @@ use std::{collections::BTreeMap, ops::Range, path::Path};
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum MigrationTarget {
     Concordia,
+    Ordo,
 }
 
 impl MigrationTarget {
     pub fn from_version(version: &str) -> Option<Self> {
         match version {
             "0.40" => Some(Self::Concordia),
+            "0.41" => Some(Self::Ordo),
             _ => None,
         }
     }
 }
 
-struct Edit {
-    span: Range<usize>,
-    replacement: String,
+pub(super) struct Edit {
+    pub(super) span: Range<usize>,
+    pub(super) replacement: String,
 }
 
-fn apply_edits(source: &str, edits: &mut [Edit]) -> Result<String, Error> {
+pub(super) fn apply_edits(source: &str, edits: &mut [Edit]) -> Result<String, Error> {
     edits.sort_by_key(|edit| (edit.span.start, edit.span.end));
     let mut out = String::with_capacity(source.len());
     let mut start = 0;
@@ -48,7 +51,7 @@ fn apply_edits(source: &str, edits: &mut [Edit]) -> Result<String, Error> {
     Ok(out)
 }
 
-fn root_base(loaded: &LoadedProgram) -> usize {
+pub(super) fn root_base(loaded: &LoadedProgram) -> usize {
     loaded
         .sources
         .files()
@@ -235,7 +238,7 @@ fn spaced_op(tokens: &[Token], i: usize, op: &str) -> String {
     )
 }
 
-fn concordia(loaded: &LoadedProgram) -> Result<String, Error> {
+fn concordia(loaded: &LoadedProgram, keep_forks: bool) -> Result<String, Error> {
     let source = loaded.root_source();
     let base = root_base(loaded);
     let tokens = lex(source).map_err(|error| error.offset_by(base))?;
@@ -243,7 +246,7 @@ fn concordia(loaded: &LoadedProgram) -> Result<String, Error> {
     // prefix call. That could change which callable is invoked and when.
     if let Some(token) = tokens
         .iter()
-        .find(|t| matches!(t.text.as_str(), "@*" | "@?"))
+        .find(|t| t.text == "@?" || !keep_forks && t.text == "@*")
     {
         return Err(Error::new(
             base + token.start,
@@ -327,9 +330,63 @@ fn canonical_boundaries(source: &str) -> Result<String, Error> {
 /// executes its program. Imports are loaded for lexical and arity resolution;
 /// their authored source remains untouched.
 pub fn migrate_path(path: impl AsRef<Path>, target: MigrationTarget) -> Result<String, PathError> {
-    let loaded = modules::load(path)?;
     match target {
-        MigrationTarget::Concordia => concordia(&loaded),
+        MigrationTarget::Concordia => {
+            let loaded = modules::load(path)?;
+            concordia(&loaded, false).map_err(|error| PathError::semantic(&loaded, error))
+        }
+        MigrationTarget::Ordo => ordo(path.as_ref()),
     }
-    .map_err(|error| PathError::semantic(&loaded, error))
+}
+
+fn checked(loaded: &LoadedProgram) -> Result<semantic::Prepared<'_>, PathError> {
+    semantic::prepare_modules(
+        &loaded.program,
+        Mode::Script,
+        Policy::TypedOnly,
+        &loaded.module_inputs,
+    )
+    .map_err(|error| PathError::semantic(loaded, error))
+}
+
+fn ordo(path: &Path) -> Result<String, PathError> {
+    let old = modules::load_for_format_with_syntax(path, SyntaxPolicy::Historical)?;
+    let prepared = checked(&old)?;
+    let source = super::ordo::rewrite(&old).map_err(|error| PathError::semantic(&old, error))?;
+    let intermediate = (source != old.root_source())
+        .then(|| modules::load_virtual_with_syntax(&old.root, &source, SyntaxPolicy::Historical))
+        .transpose()?;
+    let laid_out = intermediate.as_ref().unwrap_or(&old);
+    let migrated =
+        concordia(laid_out, true).map_err(|error| PathError::semantic(laid_out, error))?;
+    // Only the root is an overlay. Dependencies must already be canonical;
+    // every source edge is still resolved from its authored module directory.
+    let candidate =
+        modules::load_virtual_with_syntax(&old.root, &migrated, SyntaxPolicy::Canonical)?;
+    let canonical = checked(&candidate)?;
+    if !prepared
+        .hir()
+        .expect("typed-only preparation")
+        .same_migration_execution(canonical.hir().expect("typed-only preparation"))
+    {
+        let has_math = |program: &LoadedProgram| {
+            program.imports().iter().any(|edge| {
+                edge.importer == program.root && edge.target == ImportTarget::Native("math".into())
+            })
+        };
+        let help = if !has_math(&old) && has_math(&candidate) {
+            "run `flux migrate --to 0.40 FILE` first, review the added math import, then migrate that candidate to 0.41"
+        } else {
+            "compare the old and new program in both evaluation modes"
+        };
+        let mut diagnostic = crate::diagnostic::Diagnostic::new(
+            crate::diagnostic::Category::MigrationBoundary,
+            crate::diagnostic::Span::at(root_base(&old)),
+            "migration could change checked execution; this source needs a manual conversion",
+        );
+        diagnostic.suggestion = Some(help.into());
+        return Err(PathError::semantic(&old, diagnostic.into_error()));
+    }
+
+    Ok(migrated)
 }
