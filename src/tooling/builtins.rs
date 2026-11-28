@@ -235,6 +235,17 @@ pub fn builtin_documentation(name: Option<&str>) -> Option<String> {
         return Some(out);
     }
     let Some(info) = builtins::lookup(name) else {
+        if let Some((status, meaning)) = builtins::structural_syntax(name) {
+            let mut out = format!("{name}\nForm: structural syntax, not a callable operator.\n");
+            if let SyntaxStatus::Historical { replacement } = status {
+                out.push_str("Availability: historical syntax only.\n");
+                if let Some(replacement) = replacement {
+                    writeln!(&mut out, "Canonical spelling: {replacement}").unwrap();
+                }
+            }
+            writeln!(&mut out, "{meaning}").unwrap();
+            return Some(out);
+        }
         return match builtins::syntax_status(name) {
             Some(SyntaxStatus::Retired) => Some(format!(
                 "{name}\nAvailability: retired; no current callable meaning.\n"

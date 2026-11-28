@@ -27,8 +27,9 @@ or `flux examples/statistics/inference.flx` for real inference with an
 explicit random stream.
 
 Canonical syntax is the CLI default. For older code, migrate to 0.41
-first, then use `flux migrate --to 0.42 FILE` to update modifier spellings.
-Migration prints a checked candidate without editing the file. Select
+first, then use `flux migrate --to 0.45 FILE` to update modifier and array
+spellings together. Migration prints a checked candidate without editing
+the file. Select
 `flux --historical-syntax` to run compatibility source without migrating it.
 
 ## A small program

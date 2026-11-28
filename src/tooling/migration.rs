@@ -9,13 +9,18 @@ use crate::{
     semantic::{self, Mode, Policy},
     standard_errors, Error, PathError,
 };
-use std::{collections::BTreeMap, ops::Range, path::Path};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    ops::Range,
+    path::Path,
+};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum MigrationTarget {
     Concordia,
     Ordo,
     Signa,
+    Constantia,
 }
 
 impl MigrationTarget {
@@ -24,6 +29,7 @@ impl MigrationTarget {
             "0.40" => Some(Self::Concordia),
             "0.41" => Some(Self::Ordo),
             "0.42" => Some(Self::Signa),
+            "0.45" => Some(Self::Constantia),
             _ => None,
         }
     }
@@ -338,7 +344,8 @@ pub fn migrate_path(path: impl AsRef<Path>, target: MigrationTarget) -> Result<S
             concordia(&loaded, false).map_err(|error| PathError::semantic(&loaded, error))
         }
         MigrationTarget::Ordo => ordo(path.as_ref()),
-        MigrationTarget::Signa => signa(path.as_ref()),
+        MigrationTarget::Signa => symbolic(path.as_ref(), false),
+        MigrationTarget::Constantia => symbolic(path.as_ref(), true),
     }
 }
 
@@ -393,16 +400,86 @@ fn ordo(path: &Path) -> Result<String, PathError> {
     Ok(migrated)
 }
 
-fn signa(path: &Path) -> Result<String, PathError> {
+/// Resolve the qualified operation before considering an authored name. A
+/// project can import a local module as `arr`, alias the native module, or
+/// shadow `dim` and `form`. Token spelling alone cannot distinguish them.
+fn array_edits(
+    loaded: &LoadedProgram,
+    tokens: &[Token],
+    base: usize,
+) -> Result<BTreeMap<usize, &'static str>, Error> {
+    let array_aliases: BTreeSet<_> = loaded
+        .imports()
+        .iter()
+        .filter(|import| {
+            import.importer == loaded.root
+                && matches!(&import.target, ImportTarget::Native(native) if native == "arr")
+        })
+        .map(|import| import.alias.as_str())
+        .collect();
+    let bound = resolve_live(&loaded.program)?;
+    let end = base + loaded.root_source().len();
+    let mut sites = BTreeMap::new();
+    for (syntax, expr, span) in loaded.program.identified_origins() {
+        if !matches!(expr, Expr::Call(..) | Expr::Ref(_)) || span.start < base || span.end > end {
+            continue;
+        }
+        let Some(symbol) = bound.reference_at(syntax).map(|id| bound.symbol(id)) else {
+            continue;
+        };
+        if symbol.kind != SymbolKind::External {
+            continue;
+        }
+        let Some(operation) = builtins::lookup(&symbol.name) else {
+            continue;
+        };
+        let Some(&replacement) = operation
+            .aliases
+            .iter()
+            .find(|symbol| builtins::TENSOR_SYMBOLS.contains(symbol))
+        else {
+            continue;
+        };
+        let local = span.start - base..span.end - base;
+        let Some(i) = head_token(tokens, &local) else {
+            continue;
+        };
+        let authored = &tokens[i].text;
+        let matching = match authored.split_once('.') {
+            Some((qualifier, member)) => {
+                array_aliases.contains(qualifier)
+                    && symbol.name.strip_prefix("arr.") == Some(member)
+            }
+            None => matches!(
+                (authored.as_str(), symbol.name.as_str()),
+                ("dim", "arr.shape") | ("form", "form")
+            ),
+        };
+        if matching {
+            sites.insert(i, replacement);
+        }
+    }
+    Ok(sites)
+}
+
+fn symbolic(path: &Path, normalize_arrays: bool) -> Result<String, PathError> {
     let old = modules::load_ordo_for_migration(path, None)?;
     let prepared = checked(&old)?;
     let source = old.root_source();
     let base = root_base(&old);
     let tokens =
         lex_ordo(source).map_err(|error| PathError::semantic(&old, error.offset_by(base)))?;
+    let arrays = if normalize_arrays {
+        array_edits(&old, &tokens, base)
+            .map_err(|error| PathError::semantic(&old, error.offset_by(base)))?
+    } else {
+        BTreeMap::new()
+    };
     let mut edits = Vec::new();
     for (i, token) in tokens.iter().enumerate() {
-        if let Some(replacement) = builtins::historical_modifier_replacement(&token.text) {
+        if let Some(replacement) = builtins::historical_modifier_replacement(&token.text)
+            .or_else(|| arrays.get(&i).copied())
+        {
             edits.push(Edit {
                 span: token.start..token.end,
                 replacement: spaced_op(&tokens, i, replacement),
@@ -428,12 +505,17 @@ fn signa(path: &Path) -> Result<String, PathError> {
         .expect("typed-only preparation")
         .same_migration_execution(canonical.hir().expect("typed-only preparation"))
     {
-        let diagnostic = crate::diagnostic::Diagnostic::new(
+        let first = edits.first().map_or(0..0, |edit| edit.span.clone());
+        let start = base + first.start;
+        let error = crate::diagnostic::Diagnostic::new(
             crate::diagnostic::Category::MigrationBoundary,
-            crate::diagnostic::Span::at(base),
+            crate::diagnostic::Span::at(start),
             "migration could change checked execution; this source needs a manual conversion",
-        );
-        return Err(PathError::semantic(&old, diagnostic.into_error()));
+        )
+        .into_error()
+        .with_excerpt(base + first.end)
+        .with_help("confirm that the input uses 0.41 syntax; otherwise retain its spelling and migrate the affected expression by hand");
+        return Err(PathError::semantic(&old, error));
     }
     Ok(migrated)
 }

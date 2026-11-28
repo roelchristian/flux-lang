@@ -690,14 +690,16 @@ evaluation boundaries.
 
 ### Canonical spelling and compatibility
 
-Write compound operators as one token. Separate adjacent independent
+Write standalone compound operators as one token. Separate adjacent independent
 operators and operands: use `* .` for multiplication followed by an
 identity branch, `* *` for two multiplications, `@ &f X` for application
 to a reference and `@ &.field X` for application to a reified selector. Use `*.`,
 `**`, `@&` and `@.` when the compound operator is intended. Preserve
 the meaningful adjacency of `$1`, `.field`, `~a`, `:q`, `&f`,
 `f/2` and `-2z`. These forms attach a position, label, type, reference,
-arity or sign; they do not invent a new standalone operator. Use `@ #`
+arity or sign; they do not invent a new standalone operator. The tacit
+capture `@=` likewise attaches `@` to `=` in tacit grammar rather than
+introducing a standalone callable token. Use `@ #`
 and `@ ~` where application to an independent operator is intended, and
 `@* *` when multiplying in an explicit fork. Accepted compatibility tokenizations such as
 `@.field` and `@&f` are not the preferred way to spell these calls.
@@ -727,6 +729,42 @@ running the program. It rewrites only authored modifier tokens, preserves
 comments and literals, and adds boundaries wherever a new compound would
 otherwise consume an independent older token. Already migrated source
 should be passed to `flux fmt` or `flux check`, not interpreted as 0.41 again.
+
+### Constantia source migration
+
+`flux migrate --to 0.45 FILE` reads the root using canonical **0.41**
+grammar and prints an equivalent candidate using the current grammar.
+Use the earlier migrations for pre-Ordo source. The input version is not
+guessed from whether parsing succeeds: an attached form such as `@**`
+can be two independent tokens in 0.41 and one modifier in current source.
+Use `flux check` for files already using Signa or later syntax.
+
+Constantia includes the Signa modifier changes and rewrites resolved
+builtin calls and references: `dim` and native `arr.shape` become `#.`,
+`form` becomes `#*`, and native `arr.dot`, `arr.mul` and `arr.contract`
+become `*/.`, `*/:` and `*/#`. These are spellings of the same checked
+operations. User-defined names, source modules, comments and literals are
+unchanged. Native aliases are resolved, but no import is removed. In
+particular `arr.reshape` is **not** rewritten, since it takes a sequence
+where `#*` accepts a sequence or an array. Named array forms remain
+executable. Migration does not infer a different way to combine effects
+or turn bind chains into `@>.`.
+
+For an existing sequence of independent tokens, keep their boundary:
+write `# .field X` to count a projected payload, `*/ .field X` to multiply
+its elements, and `@* *` for a tacit fork whose combiner is multiplication.
+These differ from the indivisible operators `#.`, `*/.` and `@**`.
+The attached structural table type `#.{ field : z }` remains valid.
+The command preserves its checked meaning, does not execute the source,
+and never edits any file. Migrate local dependencies before importers.
+Inspect the candidate, then run `flux fmt` and `flux check` on the result.
+
+The help catalogue distinguishes callable operations and function
+constructors from grammatical forms. For example, `flux doc '$'` explains
+the pipeline/positional marker without presenting it as an operator with
+an arity. The semicolon `;` is reserved, `@>` is retired,
+`~=` is recognized but unimplemented,
+and `~:` is not assigned to reversal. Use `rev` for reversal.
 
 ## Exact and approximate numerics
 
@@ -2135,6 +2173,7 @@ in the shell.
 | `flux fmt FILE`, `flux fmt --check FILE` | Print formatted source or check it without rewriting files |
 | `flux migrate --to 0.41 FILE` | Print a checked 0.41 candidate; see [Ordo migration](#ordo-source-migration) |
 | `flux migrate --to 0.42 FILE` | Print a checked Signa candidate from canonical 0.41 source; see [Symbolic families and migration](#symbolic-families-and-migration) |
+| `flux migrate --to 0.45 FILE` | Print a checked Constantia candidate from canonical 0.41 source; see [Constantia source migration](#constantia-source-migration) |
 | `flux --historical-syntax COMMAND` | Explicitly admit historical source for this command and its imports |
 | `flux doc [NAME]` | List native operations or explain a namespace or operation, e.g. `flux doc lin` or `flux doc '@:'` |
 | `flux plan FILE` | Inspect candidate numerical plans without executing |
