@@ -277,7 +277,15 @@ impl<'a> CheckedCapabilities<'a> {
                 let [left, right] = inputs else {
                     return Err(failure());
                 };
-                let shapes = match LiftMode::for_operands(left, Some(right))
+                // Preserve the existing complex-specific diagnostic. Its
+                // independent validator checks both operand and result shape.
+                if [*left, *right, output]
+                    .into_iter()
+                    .any(|ty| MathShape::of(ty).inner(ty) == Some(&Type::Prim(Prim::Cx)))
+                {
+                    return Ok(());
+                }
+                let shape = match LiftMode::for_operands(left, Some(right))
                     .map_err(|why| invalid(at, why))?
                 {
                     LiftMode::Scalar => MathShape::Scalar,
@@ -286,12 +294,12 @@ impl<'a> CheckedCapabilities<'a> {
                     }
                     _ => MathShape::Dense,
                 };
-                let leaf = shapes.inner(output).ok_or_else(failure)?;
+                let leaf = shape.inner(output).ok_or_else(failure)?;
                 for &input in inputs {
                     let input = MathShape::of(input).inner(input).ok_or_else(failure)?;
                     match leaf {
                         Type::Prim(Prim::Q) => self.require(Class::Exact, input, at)?,
-                        Type::Prim(Prim::R | Prim::Cx) if leaf == input => {}
+                        Type::Prim(Prim::R) if leaf == input => {}
                         _ => return Err(failure()),
                     }
                 }
