@@ -700,12 +700,38 @@ See [recursive trees](../examples/basics/trees.flx).
 
 ## Collections, records and tables
 
-Sequences preserve order and duplicates; tuples may mix types.
-`.{ field := value; }` infers a structural record from unique fields.
-`row :: { field:a; };` declares a distinct nominal record type, constructed
-with `row { field := value; }`. Project fields with `.field` and tuple
-positions with one-based selectors such as `.1`. A table projection yields
-a column sequence; projection can infer an open field requirement.
+Sequences preserve order and duplicates; tuples may mix types. A structural
+record infers its fields; a nominal record has a declared schema and a
+distinct type. Use a line-ending `. =>` for structural construction or
+`row =>` for a lexically resolved nominal record constructor:
+
+```flux
+row ::
+    name : s
+    count : z
+item := row =>
+    name := "a"
+    count := 3z
+summary := . =>
+    label := .name item
+    doubled := * 2z (.count item)
+```
+
+Fields align at the body margin. A deeper expression supplies a field's
+value; a dedent ends the record. These bodies can also appear inside a tuple,
+sequence, or table literal. Fields are values, not local bindings. Nested
+and qualified nominal constructors use the same lexical lookup as the
+equivalent braced form. If an older prefix application used `.` as one
+operand followed by a pure block, group the identity as `(.)` before
+`=>` so that it is not read as a record opener.
+
+For compact data, use commas: `.{ a := 1z, b := 2z }`,
+`row { name := "a", count := 3z }`, and `row :: { name:s, count:z }`.
+The same separators apply to record types and patterns. A final separator
+is optional. Historical semicolon-separated braced fields remain accepted
+during the transition. Project fields with `.field` and tuple positions
+with one-based selectors such as `.1`. A table projection yields a column
+sequence; projection can infer an open field requirement.
 
 A table is an ordered collection of same-type record or tuple rows.
 `#[...]` builds a table; `#:` takes a row sequence or nonempty record of
@@ -719,7 +745,7 @@ mask, preserving order. `+:` concatenates compatible collections without
 deduplication. `*.` zips equal-length sequences; `*:` forms their Cartesian
 product. `.:` looks up a one-based sequence/table index or dictionary key,
 returning absence if invalid or missing. A dictionary literal uses
-`#{ key : value; key : value }` (optional final semicolon); grouping (`=:`)
+`#{ key : value, key : value }` (optional final comma); grouping (`=:`)
 also produces dictionaries. Keys have one checked `hash` type and values one
 common type. `#{}` needs a key and value type from context, for example
 `empty:{s:z} := #{}`. Each key is evaluated once, then its value, in insertion

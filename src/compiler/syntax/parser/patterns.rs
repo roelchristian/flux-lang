@@ -133,7 +133,7 @@ impl Parser {
                     }
                     self.expect(":=")?;
                     fields.push((name, self.match_pattern(depth + 1, binders)?));
-                    self.expect_item_boundary()?;
+                    self.data_separator()?;
                 }
                 Record(fields)
             }

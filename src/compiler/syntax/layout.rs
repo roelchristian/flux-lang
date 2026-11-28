@@ -142,6 +142,7 @@ enum Mode {
     AnonymousLegacy,
     ModernBranches,
     Fork,
+    Record,
     Schema,
 }
 
@@ -768,7 +769,7 @@ fn process<'a>(source: &str, tokens: &'a [Token]) -> Result<(Translated<'a>, boo
                     i += 1;
                     continue;
                 }
-                let (mut mode, spelling, pop) = opener(&row[..i]);
+                let (mut mode, spelling, mut pop) = opener(&row[..i]);
                 let generalized = mode == Mode::GeneralTacit;
                 if matches!(mode, Mode::Tacit | Mode::GeneralTacit) {
                     // Explicit legacy heads already delimited all operands by
@@ -807,6 +808,16 @@ fn process<'a>(source: &str, tokens: &'a [Token]) -> Result<(Translated<'a>, boo
                             let case_line = rows.partition_point(|row| row.start <= case) - 1;
                             header = rows[case_line].indent;
                         }
+                    }
+                    // After the case-subject check: `?= . =>` still opens
+                    // its arms. A bare line-ending dot in expression
+                    // position is the structural record opener. Nominal
+                    // records reuse the ordinary synthesized brace, which
+                    // the parser consumes only for a resolved record name.
+                    if mode == Mode::Pure && i + 1 == row.len() && i > 0 && row[i - 1].text == "." {
+                        mode = Mode::Record;
+                        spelling = ".{";
+                        pop = 1;
                     }
                 }
                 let start = if matches!(mode, Mode::Fork | Mode::ModernBranches) {

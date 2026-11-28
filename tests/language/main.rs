@@ -12,6 +12,7 @@ mod inference_basics;
 mod nary_tacit;
 mod offside_layout;
 mod operatoria;
+mod ordo_structura;
 mod patterns;
 mod sequence_patterns;
 mod sequences;
