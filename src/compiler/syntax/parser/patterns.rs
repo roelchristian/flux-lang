@@ -27,9 +27,13 @@ impl Parser {
         Ok(body)
     }
 
-    pub(super) fn match_expression(&mut self, effect: bool) -> PResult<Expr> {
+    pub(super) fn match_expression(
+        &mut self,
+        effect: bool,
+        expression_start: usize,
+    ) -> PResult<Expr> {
         let subject = Box::new(self.expr(effect)?);
-        self.expect("{")?;
+        self.expect_computational_brace(expression_start)?;
         let mut cases = Vec::new();
         while !self.eat("}") {
             let start = self.offset();
@@ -172,9 +176,9 @@ impl Parser {
         })
     }
 
-    pub(super) fn recover(&mut self, effect: bool) -> PResult<Expr> {
+    pub(super) fn recover(&mut self, effect: bool, expression_start: usize) -> PResult<Expr> {
         let subject = Box::new(self.expr(effect)?);
-        self.expect("{")?;
+        self.expect_computational_brace(expression_start)?;
         let mut cases = Vec::new();
         while !self.eat("}") {
             let start = self.offset();

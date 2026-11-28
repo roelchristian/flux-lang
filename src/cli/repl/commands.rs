@@ -1,6 +1,6 @@
 //! One catalogue supplies dispatch, help and terminal completion.
 use super::session::{Expression, Host, Session};
-use flux_lang::parser::needs_continuation;
+use flux_lang::parser::{needs_continuation_with_syntax, SyntaxPolicy};
 use std::io::Write;
 
 #[derive(Clone, Copy)]
@@ -169,14 +169,20 @@ fn classify(line: &str) -> Option<(&'static Spec, &str)> {
         .map(|spec| (spec, args))
 }
 
-pub(super) fn needs_more(source: &str) -> bool {
+#[cfg(test)]
+fn needs_more(source: &str) -> bool {
+    needs_more_with_syntax(source, SyntaxPolicy::Historical)
+}
+
+pub(super) fn needs_more_with_syntax(source: &str, syntax: SyntaxPolicy) -> bool {
     match classify(source) {
         Some((spec, _)) => {
             // A trailing blank line is a layout commit, not expression text
             // to discard before testing whether the submission is complete.
-            matches!(spec.args, Arguments::Expression) && needs_continuation(parts(source).1)
+            matches!(spec.args, Arguments::Expression)
+                && needs_continuation_with_syntax(parts(source).1, syntax)
         }
-        None => needs_continuation(source),
+        None => needs_continuation_with_syntax(source, syntax),
     }
 }
 

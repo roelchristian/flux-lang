@@ -179,7 +179,7 @@ fn imported_shapes_are_visible_and_hir_validates_the_admitted_guards() {
         .output()
         .unwrap();
     assert!(out.status.success(), "{out:?}");
-    assert!(String::from_utf8_lossy(&out.stdout).contains("array[z; ~len]->array[z; ~len]"));
+    assert!(String::from_utf8_lossy(&out.stdout).contains("array[z | ~len]->array[z | ~len]"));
 
     let p = parser::parse("id(x: array[z; 2]): array[z; 2] := x\n! => ()\n").unwrap();
     let n = resolve::resolve(&p).unwrap();

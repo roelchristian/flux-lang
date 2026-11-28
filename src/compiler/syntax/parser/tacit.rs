@@ -388,6 +388,7 @@ impl Parser {
                 Kind::Nested(nested, self.origins.split_off(mark))
             }
             "&{" if cx.extended => {
+                self.computational_opener(&token, "& =>")?;
                 let mark = self.origins.len();
                 let nested = self.tacit_block(level + 1)?;
                 Kind::Nested(nested, self.origins.split_off(mark))
@@ -396,6 +397,8 @@ impl Parser {
                 self.tacit_operator(&token, level + 1, cx, captures)?
             }
             "@" if cx.extended && adjacent && self.eat("{") => {
+                let brace = &self.toks[self.pos - 1];
+                self.computational_scope(start, brace.start..brace.end, "=>")?;
                 self.tacit_fork(level + 1, cx, captures)?
             }
             "@" if cx.extended && adjacent && self.eat("=") => {
@@ -446,7 +449,7 @@ impl Parser {
                     "use a bare callable or `.` inside a tacit block",
                 ))
             }
-            atom => match self.lookup(atom) {
+            atom => match self.expression_binding(&token)? {
                 Some(Binding::Callable(n) | Binding::Constructor(n)) if n > 0 => {
                     Kind::Reference(self.canonical(atom))
                 }
@@ -472,6 +475,7 @@ impl Parser {
         cx: Context,
         captures: &mut Vec<Capture>,
     ) -> PResult<Kind> {
+        self.admit_tacit_hook(token)?;
         let operator = token.text.as_str();
         let description = match operator {
             "@." => "composition requires two function operands",

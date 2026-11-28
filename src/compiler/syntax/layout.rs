@@ -5,6 +5,7 @@
 
 use crate::{
     lexer::{compact_tacit_opening, is_ident, Delimiter, Token},
+    parser::SyntaxPolicy,
     Error,
 };
 
@@ -555,7 +556,11 @@ fn clear_root_tail<'a>(tokens: impl DoubleEndedIterator<Item = Lexeme<'a>> + Clo
     has_body && debt == 0 && delimiters.is_empty()
 }
 
-fn process<'a>(source: &str, tokens: &'a [Token]) -> Result<(Translated<'a>, bool), Error> {
+fn process<'a>(
+    source: &str,
+    tokens: &'a [Token],
+    syntax: SyntaxPolicy,
+) -> Result<(Translated<'a>, bool), Error> {
     let rows = lines(source, tokens);
     let matched = grouped_ends(tokens);
     let headers: Vec<_> = rows
@@ -846,6 +851,12 @@ fn process<'a>(source: &str, tokens: &'a [Token]) -> Result<(Translated<'a>, boo
                     if body.text != "(" {
                         return Err(Error::new(body.start, "write an indented body after `=>` or delimit an inline body with `(...)`").with_excerpt(body.end));
                     }
+                    if syntax == SyntaxPolicy::Canonical {
+                        return Err(Error::new(
+                            tok.start,
+                            "legacy inline computational scope; write `=>` followed by an indented body",
+                        ).with_excerpt(body.end));
+                    }
                     explicit.push(Delimited {
                         end: Delimiter::Paren,
                         inline: Some(mode),
@@ -1011,8 +1022,17 @@ fn process<'a>(source: &str, tokens: &'a [Token]) -> Result<(Translated<'a>, boo
     Ok((out, awaiting))
 }
 
-pub(crate) fn translate(source: &str, tokens: Vec<Token>) -> Result<Vec<Token>, Error> {
-    let (out, _) = process(source, &tokens)?;
+#[cfg(test)]
+fn translate(source: &str, tokens: Vec<Token>) -> Result<Vec<Token>, Error> {
+    translate_with_syntax(source, tokens, SyntaxPolicy::Historical)
+}
+
+pub(crate) fn translate_with_syntax(
+    source: &str,
+    tokens: Vec<Token>,
+    syntax: SyntaxPolicy,
+) -> Result<Vec<Token>, Error> {
+    let (out, _) = process(source, &tokens, syntax)?;
     if out.len() == tokens.len() && out.parts.iter().all(|part| matches!(part, Part::Source(_))) {
         return Ok(tokens);
     }
@@ -1043,7 +1063,7 @@ pub(crate) fn translate(source: &str, tokens: Vec<Token>) -> Result<Vec<Token>, 
         .collect())
 }
 
-pub(crate) fn needs_continuation(source: &str, tokens: &[Token]) -> bool {
+pub(crate) fn needs_continuation(source: &str, tokens: &[Token], syntax: SyntaxPolicy) -> bool {
     let Some(last) = tokens.last() else {
         return false;
     };
@@ -1053,7 +1073,7 @@ pub(crate) fn needs_continuation(source: &str, tokens: &[Token]) -> bool {
     let blank_trailer = source
         .rsplit_once(['\r', '\n'])
         .is_some_and(|(_, last)| last.trim().is_empty());
-    !blank_trailer && process(source, tokens).is_ok_and(|(_, awaiting)| awaiting)
+    !blank_trailer && process(source, tokens, syntax).is_ok_and(|(_, awaiting)| awaiting)
 }
 
 #[cfg(test)]

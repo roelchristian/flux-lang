@@ -83,9 +83,9 @@ impl Contract {
                     .collect::<Vec<_>>()
                     .join(" ");
                 if dims.is_empty() {
-                    format!("array[{element};]")
+                    format!("array[{element} |]")
                 } else {
-                    format!("array[{element}; {dims}]")
+                    format!("array[{element} | {dims}]")
                 }
             } else {
                 ty.to_string()

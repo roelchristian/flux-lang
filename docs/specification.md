@@ -63,6 +63,29 @@ imports. `flux fmt --check FILE` is quiet on success and reports noncanonical
 or invalid input. Formatting is idempotent; it preserves tokens, parentheses,
 literals and comment wording while adjusting whitespace.
 
+### Ordo canonical syntax
+
+Use newlines between computational items and commas between fields or
+entries in compact data. Array dimensions follow `|`, as in
+`array[z | 2 4]`; rank zero is `array[z |]`. The semicolon is reserved
+and has no operator meaning. It remains ordinary text inside literals and
+comments.
+
+This pass provides `flux --canonical-syntax check FILE` for the strict grammar.
+The flag also applies to script execution, formatting and the REPL, including
+imported source. Canonical source uses indented computational scopes, not
+authored computational braces or the historical inline `=> (...)` scope.
+Braces still delimit data and type forms. For compatibility admission, use
+`--historical-syntax`; both policies share the same parser and runtime.
+
+Canonical mode also retires builtin uses of `^`, `^/`, `&:`, `take`,
+`drop`, `slice`, `flat`, and `tr` (see the [migration table](#canonical-spelling-and-compatibility)).
+Only genuine builtin bindings are affected: user declarations can still
+use those names, qualified library members such as `stream.take` keep their
+identity, and type and failure uses of `^` are unchanged. Replace the old
+tacit hook `@?` with an explicit identity branch. The explicit fork `@*`
+remains available for a computed combiner.
+
 ### Restricted offside syntax
 
 An offside block uses a line-ending `=>` and a more-indented body rather than
@@ -143,8 +166,8 @@ formatting insert a space when needed to carry those original tokens over to
 canonical scanning. Selector, type-variable, numeric-sign and reification
 adjacency such as `.field`, `~a`, `-2` and `&square` remains meaningful.
 
-Compatibility spellings remain accepted. Prefer direct prefix syntax over
-redundant tacit `@*`, and an explicit identity branch instead of `@?`.
+Compatibility spellings remain accepted in historical mode. Prefer direct
+prefix syntax over redundant tacit `@*`, and an explicit identity branch instead of `@?`.
 The migrator reports legacy forks and hooks for review rather than changing
 which function value is called, capture timing, or evaluation order. Use
 `@ =>` for a generalized fork when the combiner is a computed function.
@@ -568,7 +591,7 @@ This is a design charter, not a grammar for inventing operators. Use
 | `~` | Boolean negation, approximation or type variables | `~`, `~=` (recognized, not implemented), `~a` |
 | `:` | Types, definition and conversion | `:`, `::`, `:=`, `:q` |
 | `=` | Equality and equivalence classes | `=`, `==`, `=.`, `=:` |
-| `;` | Current delimiter in explicit forms and shape annotations | No callable meaning. |
+| `;` | Reserved in Ordo; delimiter only in historical source | No callable meaning. |
 
 [Operatoria](#operatoria-function-modifiers) belongs to the `@` family.
 `@::`, `@>>` and `@>/` are checked contextual application, bind and
@@ -861,8 +884,8 @@ input type. Shared operators keep their
 ### Optional shape refinements
 
 A named or tacit callable parameter, callable result, or immutable value may
-annotate the **outer** dense-array shape as `array[a; DIMS]`. For example,
-`array[r; 3 4]` has rank two and `array[r;]` has rank zero. Dimensions
+annotate the **outer** dense-array shape as `array[a | DIMS]`. For example,
+`array[r | 3 4]` has rank two and `array[r |]` has rank zero. Dimensions
 are unsuffixed natural constants, independent wildcards `_`, or
 signature-local variables such as `~m`. Repeating a variable requires equal
 dimensions; each result variable must have appeared in an input of that
@@ -872,11 +895,11 @@ dimension variables. Unrefined `array[a]` remains fully dynamic.
 
 ```flux
 << "arr"
-matmul/2 : array[z; ~m ~k] -> array[z; ~k ~n] -> array[z; ~m ~n] =>
+matmul/2 : array[z | ~m ~k] -> array[z | ~k ~n] -> array[z | ~m ~n] =>
     arr.mul $1 $2
 a := form [2 3] [1z 2z 3z 4z 5z 6z]
 b := form [3 2] [7z 8z 9z 10z 11z 12z]
-product : array[z; 2 2] := matmul a b
+product : array[z | 2 2] := matmul a b
 ```
 
 A provable mismatch at a direct call is a compile error. For an unknown shape,

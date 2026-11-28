@@ -2,8 +2,8 @@
 //! Never render a reconstructed AST: even filtered punctuation and comments
 //! belong to the user's original source.
 use crate::{
-    lexer::{compact_tacit_opening, is_ident, legacy_boundary, lex, Delimiter, Token},
-    parser::FormattingApplication,
+    lexer::{compact_tacit_opening, is_ident, legacy_boundary, Delimiter, Token},
+    parser::{FormattingApplication, SyntaxPolicy},
     Error,
 };
 
@@ -517,6 +517,7 @@ fn format_offside(
     tokens: &[Token],
     explicit: &[Token],
     base: usize,
+    syntax: SyntaxPolicy,
 ) -> Result<String, Error> {
     let mut spaced = String::with_capacity(source.len());
     for (i, token) in tokens.iter().enumerate() {
@@ -539,9 +540,9 @@ fn format_offside(
     // If a compact horizontal spelling is sensitive, retain its original gaps.
     for candidate in [&spaced, source] {
         let candidate = normalize_line_endings(candidate);
-        if lex(&candidate).is_ok_and(|tokens_after| {
+        if syntax.lex(&candidate).is_ok_and(|tokens_after| {
             token_structure_matches(tokens, &tokens_after, true)
-                && crate::layout::translate(&candidate, tokens_after)
+                && crate::layout::translate_with_syntax(&candidate, tokens_after, syntax)
                     .is_ok_and(|after| token_structure_matches(explicit, &after, true))
         }) {
             return Ok(candidate);
@@ -557,12 +558,13 @@ pub(crate) fn format(
     source: &str,
     base: usize,
     applications: &[FormattingApplication],
+    syntax: SyntaxPolicy,
 ) -> Result<String, Error> {
-    let tokens = lex(source)?;
-    let translated =
-        crate::layout::translate(source, tokens.clone()).map_err(|error| error.offset_by(base))?;
+    let tokens = syntax.lex(source)?;
+    let translated = crate::layout::translate_with_syntax(source, tokens.clone(), syntax)
+        .map_err(|error| error.offset_by(base))?;
     if translated != tokens {
-        return format_offside(source, &tokens, &translated, base);
+        return format_offside(source, &tokens, &translated, base, syntax);
     }
     let mut widths = vec![0];
     for (i, token) in tokens.iter().enumerate() {
@@ -586,9 +588,9 @@ pub(crate) fn format(
     );
     structure(source, &tokens, &widths, &mut layout, &mut delta);
     let result = render(source, &tokens, &layout, &delta);
-    if !lex(&result).is_ok_and(|new| {
+    if !syntax.lex(&result).is_ok_and(|new| {
         token_structure_matches(&tokens, &new, false)
-            && crate::layout::translate(&result, new)
+            && crate::layout::translate_with_syntax(&result, new, syntax)
                 .is_ok_and(|formatted| token_structure_matches(&translated, &formatted, false))
     }) {
         return Err(Error::new(
@@ -607,18 +609,18 @@ mod callable_tests {
     fn header_gaps_survive_without_fusing_division_or_signed_literals() {
         let source =
             "f/2:z->z->z := &{ @* - . . }; -- same header\ng/1 := &f;\nvalue := f / -2q 2q 4z;";
-        let out = format(source, 0, &[]).unwrap();
+        let out = format(source, 0, &[], SyntaxPolicy::Historical).unwrap();
         assert!(out.contains("f/2:"), "{out}");
         assert!(out.contains("g/1 :="), "{out}");
         assert!(out.contains("f / -2q 2q 4z;"), "{out}");
         assert!(out.contains("-- same header"), "{out}");
-        assert_eq!(format(&out, 0, &[]).unwrap(), out);
+        assert_eq!(format(&out, 0, &[], SyntaxPolicy::Historical).unwrap(), out);
     }
 
     #[test]
     fn separated_slash_never_becomes_header_punctuation() {
         let source = "f / 2 := &g;";
-        let out = format(source, 0, &[]).unwrap();
+        let out = format(source, 0, &[], SyntaxPolicy::Historical).unwrap();
         assert!(out.starts_with("f / 2"), "{out}");
     }
 
@@ -630,7 +632,7 @@ loud(flag:b):b := ~ flag;
 c := '~'; -- do not fuse variables with comments
 a := ~= 1q 1q;
 ";
-        let out = format(source, 0, &[]).unwrap();
+        let out = format(source, 0, &[], SyntaxPolicy::Historical).unwrap();
         assert!(out.contains(": ~item"), "{out}");
         assert!(
             out.contains(":= ~flag;") && out.contains(":= ~ flag;"),
@@ -640,7 +642,7 @@ a := ~= 1q 1q;
             out.contains("'~'; -- do not fuse") && out.contains("~= 1q 1q;"),
             "{out}"
         );
-        assert_eq!(format(&out, 0, &[]).unwrap(), out);
+        assert_eq!(format(&out, 0, &[], SyntaxPolicy::Historical).unwrap(), out);
     }
 
     #[test]
@@ -664,12 +666,12 @@ e:=|: [[1 2] [3 4]];
 f:=@/ &- [10 3 2];
 g: [z] := [1, .2];
 "#;
-        let out = format(source, 0, &[]).unwrap();
+        let out = format(source, 0, &[], SyntaxPolicy::Historical).unwrap();
         for token in [
             "[: 2", ":] 1", "sect 2 2", ",. [[", "|: [[", "@/ &-", "[1, .2]",
         ] {
             assert!(out.contains(token), "{token}: {out}");
         }
-        assert_eq!(format(&out, 0, &[]).unwrap(), out);
+        assert_eq!(format(&out, 0, &[], SyntaxPolicy::Historical).unwrap(), out);
     }
 }
