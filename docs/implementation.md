@@ -144,10 +144,16 @@ tables. Both obey logical limits; differing physical storage can make
 one fail a tight memory budget. The ledger includes dense and table backing,
 literal sequences/tuples/records, exact ranges and lexical-frame arena
 capacity. Sharing an admitted buffer does not charge it again; materializing
-a copy does. This is not a process RSS cap: native aggregate producers,
-frame-map allocations, strings, wide numbers, allocator overhead, compiler
-memory and host allocations are not uniformly tracked. Other algorithm,
-source and I/O bounds still apply. Host resource failures are fatal.
+a copy does. A selected sequence rest pattern can share a slot-only backing
+that was already admitted, provided at least half its capacity remains visible
+and the hidden prefix has no heap payloads. Copying smaller suffixes prevents
+an escaping short tail from pinning a large backing. Reference and controlled
+runs copy all bound rests; both paths charge the same logical work.
+This is not a process RSS cap:
+native aggregate producers, frame-map allocations, strings, wide numbers,
+allocator overhead, compiler memory and host allocations are not uniformly
+tracked. Other algorithm, source and I/O bounds still apply. Host resource
+failures are fatal.
 
 Checked saturated user calls in supported tail positions advance the
 executor without accumulating return frames. Callees and operands still

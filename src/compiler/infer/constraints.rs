@@ -72,7 +72,7 @@ impl Engine<'_> {
             None
         };
         self.cx
-            .unify_committing(x, y)
+            .unify_committing_resolved(x, y, &left, &right)
             .map_err(|e| match error_conflict {
                 Some((actual, expected)) => self.incompatible(&actual, &expected),
                 None => {

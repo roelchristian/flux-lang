@@ -1,5 +1,5 @@
 //! Equality, ordering and hash-compatible structural keys.
-use super::V;
+use super::{super::resources, V};
 use crate::hir_eval::{wide, NumericResult};
 use crate::{hir::TableSchema, types::Type};
 use num_rational::BigRational;
@@ -134,24 +134,47 @@ impl Cursor {
             (V::Table(x), V::Table(y)) => (x.get(i)?, y.get(i)?),
             (V::Record(x), V::Record(y)) => {
                 let (name, v) = &x[i];
-                // Common layout: the other record has this field in the same position.
-                let w = if y[i].0 == *name {
-                    &y[i].1
-                } else {
-                    &y.iter().find(|(f, _)| f == name)?.1
-                };
-                (v.clone(), w.clone())
+                (v.clone(), record_field(y, i, name)?.clone())
             }
             (V::Dict(x), V::Dict(y)) => {
                 let (key, v) = &x[i];
                 // Keys are unique and Hash disallows dictionaries recursively;
                 // comparing a key cannot recurse through another dictionary.
-                let w = &y.iter().find(|(k, _)| equal(key, k))?.1;
+                let w = if resources::optimized() && matches!(key, V::Record(_)) {
+                    &y.iter().find(|(k, _)| borrowed_record_key_equal(key, k))?.1
+                } else {
+                    &y.iter().find(|(k, _)| equal(key, k))?.1
+                };
                 (v.clone(), w.clone())
             }
             _ => return None,
         })
     }
+}
+
+fn record_field<'a>(fields: &'a [(Box<str>, V)], index: usize, name: &str) -> Option<&'a V> {
+    // Common layout: the other record has this field in the same position.
+    if fields[index].0.as_ref() == name {
+        Some(&fields[index].1)
+    } else {
+        fields
+            .iter()
+            .find(|(field, _)| field.as_ref() == name)
+            .map(|(_, v)| v)
+    }
+}
+
+fn borrowed_record_key_equal(left: &V, right: &V) -> bool {
+    let (V::Record(left), V::Record(right)) = (left, right) else {
+        return equal(left, right);
+    };
+    // Dictionary equality can visit many nonmatching keys. Visit fields in
+    // the same order as the generic cursor, but borrow each candidate's
+    // fields instead of cloning value handles on every probe.
+    left.len() == right.len()
+        && left.iter().enumerate().all(|(index, (name, value))| {
+            record_field(right, index, name).is_some_and(|other| equal(value, other))
+        })
 }
 
 fn atomic_equal(a: &V, b: &V) -> Option<bool> {

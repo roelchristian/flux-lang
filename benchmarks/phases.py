@@ -75,9 +75,46 @@ def layout_workloads(tacit=False):
             )
 
 
-def sample(binary, script, timeout):
-    result = run_cli(binary, "phases", script, text=True, timeout=timeout, env=process_env())
+def post_structura_workloads():
+    for n in (1000, 4000):
+        definitions = [f"f{i} := @ &+ {i}z\n" for i in range(n)]
+        uses = [f"v{i} : z := @ f{i} {i}z\n" for i in range(n)]
+        yield f"partials-delayed-{n}", "".join(definitions + uses[::-1]), ""
+        yield f"partials-inline-{n}", "".join(
+            text for pair in zip(definitions, uses) for text in pair
+        ), ""
+        yield f"direct-control-{n}", "".join(f"v{i} : z := + {i}z {i}z\n" for i in range(n)), ""
+        yield f"known-partials-control-{n}", (
+            "f(x:z,y:z):z := + x y\n"
+            + "".join(f"f{i} := @ &f {i}z\n" for i in range(n))
+            + "".join(uses[::-1])
+        ), ""
+    yield "scalar-tail-control-100000", """loop(n:n, acc:n):n := ? =>
+    = n 0n : acc
+    _ : loop (- n 1n) (+ acc 1n)
+!^ =>
+    ! print loop 100000n 0n
+""", "100000\n"
+    for n in (300, 3000):
+        yield f"sequence-peel-{n}", f"""walk(xs:[z], n:n):n := ?= xs =>
+    [] : n
+    [_ | rest] : walk rest (+ n 1n)
+!^ =>
+    ! print walk (.. 1z {n}z) 0n
+""", f"{n}\n"
+    for n in (200, 800, 2000):
+        lhs = "".join(f"    .{{ slot := {i}z; scale := 1.00d }} : {i}z;\n" for i in range(n))
+        rhs = "".join(f"    .{{ scale := 1.0d; slot := {i}z }} : {i}z;\n" for i in reversed(range(n)))
+        yield f"dictionary-equality-{n}", (
+            "a := #{\n" + lhs + "}\nb := #{\n" + rhs + "}\n!^ =>\n    ! print (== a b)\n"
+        ), "1b\n"
+
+
+def sample(binary, script, timeout, expected=None, overrides=None):
+    result = run_cli(binary, "phases", script, text=True, timeout=timeout, env=process_env(overrides))
     result.check_returncode()
+    if expected is not None and result.stdout != expected:
+        raise RuntimeError(f"{script.name}: expected {expected!r}, got {result.stdout!r}")
     return {k: int(v) for k, v in (line.split("\t") for line in result.stderr.splitlines())}
 
 
@@ -97,6 +134,10 @@ def main():
     families.add_argument("--layout", action="store_true", help="profile offside parsing")
     families.add_argument("--tacit-layout", action="store_true",
                           help="profile offside parsing including tacit prefix trees")
+    families.add_argument("--post-structura", action="store_true",
+                          help="verify and time inference, sequence tails and dictionary equality")
+    parser.add_argument("--reference", action="store_true", help="disable runtime optimisations")
+    parser.add_argument("--metrics", action="store_true", help="include work and tracked allocation counters")
     parser.add_argument("--baseline", type=Path, help="pair samples against a second release binary")
     cli = parser.parse_args()
     if cli.runs < 3:
@@ -109,23 +150,37 @@ def main():
         else layout_workloads(cli.tacit_layout) if cli.layout or cli.tacit_layout
         else workloads()
     )
+    specs = post_structura_workloads() if cli.post_structura else (
+        (name, source, None) for name, source in specimens
+    )
+    overrides = {}
+    if cli.post_structura:
+        overrides["FLUX_MAX_WORK"] = "12000000"
+    if cli.reference:
+        overrides["FLUX_OPTIMIZE"] = "0"
+    if cli.metrics:
+        overrides["FLUX_MACHINA_METRICS"] = "1"
     with TemporaryDirectory(prefix="flux-phases-") as directory:
-        for name, source in specimens:
+        for name, source, expected in specs:
             script = Path(directory) / (name + ".flx")
             script.write_text(source, encoding="ascii")
-            timeout = 60 if cli.local_dependencies or cli.layout or cli.tacit_layout else None
-            probe = partial(sample, path, script, timeout)
+            timeout = 60 if cli.local_dependencies or cli.layout or cli.tacit_layout or cli.post_structura else None
+            probe = partial(sample, path, script, timeout, expected, overrides)
             try:
                 warmup = probe()
                 probes = [probe]
                 if baseline is not None:
-                    reference = partial(sample, baseline, script, timeout)
+                    reference = partial(sample, baseline, script, timeout, expected, overrides)
                     reference()
                     probes.append(reference)
                 runs, *other = paired_samples(probes, cli.runs, warmup=False)
             except subprocess.TimeoutExpired:
+                if cli.post_structura:
+                    raise
                 print(f"{name}: individual run exceeded 60 s", flush=True)
             except subprocess.CalledProcessError as error:
+                if cli.post_structura:
+                    raise RuntimeError(f"{name}: {error.stderr.strip()}") from error
                 print(f"{name}: {error.stderr.strip()}", flush=True)
             else:
                 candidate = {k: median(x[k] for x in runs) for k in warmup}

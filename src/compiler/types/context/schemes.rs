@@ -199,6 +199,28 @@ impl InferCtx {
 
     /// Return a freshly renamed type and constraints for the caller to enforce.
     pub fn instantiate(&mut self, scheme: &Scheme) -> (Type, Vec<Constraint>) {
+        if scheme.vars.is_empty() {
+            // Unquantified schemes need no remapping or row-label cloning, but
+            // callers may supply an external scheme mentioning new IDs.
+            let mut max = None;
+            for ty in std::iter::once(&scheme.ty).chain(scheme.constraints.iter().map(|c| &c.ty)) {
+                ty.visit(|ty| {
+                    let id = match ty {
+                        Type::Var(id) => Some(*id),
+                        Type::Record(row) => row.tail,
+                        _ => None,
+                    };
+                    max = max.max(id);
+                });
+            }
+            if let Some(max) = max {
+                self.next = self.next.max(
+                    max.checked_add(1)
+                        .expect("type variable identifier space exhausted"),
+                );
+            }
+            return (scheme.ty.clone(), scheme.constraints.clone());
+        }
         let mut vars = BTreeSet::new();
         free(&scheme.ty, &mut vars);
         for c in &scheme.constraints {

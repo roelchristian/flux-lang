@@ -31,7 +31,7 @@ pub(super) enum Evaluation {
 
 enum MatchBinding<'a> {
     Value(SymbolId, &'a V),
-    Tail(SymbolId, Span, &'a [V]),
+    Tail(SymbolId, Span, &'a resources::SharedValues<V>, usize),
 }
 
 impl Eval<'_> {
@@ -441,8 +441,8 @@ impl Eval<'_> {
                         for binding in bindings {
                             let (id, value) = match binding {
                                 MatchBinding::Value(id, value) => (id, value.clone()),
-                                MatchBinding::Tail(id, span, tail) => {
-                                    (id, self.copy_match_tail(tail, span)?)
+                                MatchBinding::Tail(id, span, values, skip) => {
+                                    (id, self.bind_match_tail(values, skip, span)?)
                                 }
                             };
                             self.put(local, id, value);
@@ -509,17 +509,19 @@ impl Eval<'_> {
         use crate::hir::{ValuePattern, ValuePatternKind as P};
         enum Work<'p, 'v> {
             Pattern(&'p ValuePattern, &'v V),
-            Tail(&'p ValuePattern, &'v [V]),
+            Tail(&'p ValuePattern, &'v resources::SharedValues<V>, usize),
         }
         let mut bindings = Vec::new();
         let mut stack = vec![Work::Pattern(pattern, value)];
         while let Some(job) = stack.pop() {
             let (pattern, value) = match job {
                 Work::Pattern(pattern, value) => (pattern, value),
-                Work::Tail(pattern, tail) => {
+                Work::Tail(pattern, values, skip) => {
                     self.tick(pattern.span)?;
                     match pattern.kind {
-                        P::Bind(id) => bindings.push(MatchBinding::Tail(id, pattern.span, tail)),
+                        P::Bind(id) => {
+                            bindings.push(MatchBinding::Tail(id, pattern.span, values, skip));
+                        }
                         P::Wildcard => {}
                         _ => return Err(invariant(pattern.span, "invalid checked sequence rest")),
                     }
@@ -544,7 +546,7 @@ impl Eval<'_> {
                         && (rest.is_some() || prefix.len() == values.len()) =>
                 {
                     if let Some(rest) = rest {
-                        stack.push(Work::Tail(rest, &values[prefix.len()..]));
+                        stack.push(Work::Tail(rest, values, prefix.len()));
                     }
                     stack.extend(prefix.iter().zip(values.iter()).rev().map(descend));
                 }
@@ -566,11 +568,31 @@ impl Eval<'_> {
         }
         Ok(Some(bindings))
     }
-    fn copy_match_tail(&mut self, tail: &[V], span: Span) -> R<V> {
+    fn bind_match_tail(
+        &mut self,
+        values: &resources::SharedValues<V>,
+        skip: usize,
+        span: Span,
+    ) -> R<V> {
+        let tail = &values[skip..];
         self.charge_work(tail.len(), span)?;
-        let controlled = self.controlled;
+        // Controlled runs use the reference path and retain its checkpoints.
+        if resources::optimized() {
+            let view = values.suffix_view(skip, |value| {
+                matches!(
+                    value,
+                    V::Exact(_) | V::Real(_) | V::Complex(_) | V::Bool(_) | V::Char(_) | V::Unit
+                )
+            });
+            if let Some(view) = view {
+                return Ok(V::Sequence(view));
+            }
+        }
+        if !self.controlled {
+            return resources::SharedValues::try_clone_slice(tail, span).map(V::Sequence);
+        }
         let inputs = tail.iter().enumerate().map(|(i, item)| {
-            if controlled && i != 0 && i % 1_024 == 0 {
+            if i != 0 && i % 1_024 == 0 {
                 crate::hir_eval::cancellation::checkpoint(span)?;
             }
             Ok(item.clone())

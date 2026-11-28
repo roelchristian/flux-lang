@@ -251,7 +251,7 @@ structural(x:.{items:[~a]; | ~r}):?~a := ?= x =>
 }
 
 #[test]
-fn admitted_sequence_pattern_tails_keep_distinct_live_memory_leases() {
+fn admitted_sequence_pattern_tails_preserve_work_and_can_share_one_lease() {
     fn fixture(second_tail: &str) -> Fixture {
         Fixture::new(&format!(
             r#"
@@ -266,48 +266,102 @@ tail(xs:[z],enabled:b):[z] := ?= (xs,enabled) =>
 "#
         ))
     }
-    fn measured_peak(fixture: &Fixture, expected: &str) -> usize {
+    fn measure(fixture: &Fixture, expected: &str, optimize: &str) -> (usize, usize) {
         let output = crate::support::flux()
             .current_dir(fixture.path())
             .args(["phases", "main.flx"])
             .env("FLUX_MACHINA_METRICS", "1")
+            .env("FLUX_OPTIMIZE", optimize)
             .output()
             .unwrap();
         let metrics = String::from_utf8_lossy(&output.stderr);
         assert!(output.status.success(), "{metrics}");
         assert_eq!(String::from_utf8_lossy(&output.stdout), expected);
-        metrics
-            .lines()
-            .find_map(|line| line.strip_prefix("tracked_peak_bytes\t"))
-            .unwrap()
-            .parse::<usize>()
-            .unwrap()
+        let metric = |key: &str| {
+            metrics
+                .lines()
+                .filter_map(|line| line.split_once('\t'))
+                .find(|(name, _)| *name == key)
+                .unwrap()
+                .1
+                .parse::<usize>()
+                .unwrap()
+        };
+        (metric("tracked_peak_bytes"), metric("work_units"))
     }
     let one = fixture("0b");
     let both = fixture("1b");
-    let single = measured_peak(&one, "5999\n");
-    let double = measured_peak(&both, "11998\n");
+    let (single, _) = measure(&one, "5999\n", "0");
+    let (double, reference_work) = measure(&both, "11998\n", "0");
+    let (shared, optimized_work) = measure(&both, "11998\n", "1");
+    assert_eq!(optimized_work, reference_work);
+    assert!(shared < single, "sharing should avoid both copies");
     assert!(
         double.saturating_sub(single) >= 5_999,
         "held tails should overlap: {single}, {double}"
     );
     let limit = single + (double - single) / 2;
-    let run = |fixture: &Fixture| {
+    let run = |fixture: &Fixture, optimize: &str| {
         crate::support::flux()
             .current_dir(fixture.path())
             .args(["run-hir", "main.flx"])
             .env("FLUX_MAX_MEMORY", limit.to_string())
+            .env("FLUX_OPTIMIZE", optimize)
             .output()
             .unwrap()
     };
-    let success = run(&one);
+    let success = run(&one, "0");
     assert!(
         success.status.success(),
         "{}",
         String::from_utf8_lossy(&success.stderr)
     );
-    let rejected = run(&both);
+    let rejected = run(&both, "0");
     assert!(!rejected.status.success());
     assert!(rejected.stdout.is_empty());
     assert!(String::from_utf8_lossy(&rejected.stderr).contains("tracked runtime memory limit"));
+    let success = run(&both, "1");
+    assert!(
+        success.status.success(),
+        "{}",
+        String::from_utf8_lossy(&success.stderr)
+    );
+    assert_eq!(success.stdout, b"11998\n");
+}
+
+#[test]
+fn sequence_pattern_tails_keep_logical_order_in_escaping_closures_and_actions() {
+    let fixture = Fixture::new(
+        r#"
+pick(xs:[z]):[z] := ?= xs =>
+    [_ | rest] : rest
+    _ : []
+keep(xs:[z]):(()->[z],!(()^ioerr)) := ?= xs =>
+    [_ _ | rest] : (\u -> rest, !^ => (! print rest))
+    _ : (\u -> [], !^ => (! print "empty"))
+!^ =>
+    saved := keep [1z 2z 3z 4z 5z 6z]
+    ! print "constructed"
+    data := @ (.1 saved) ()
+    ! print pick data
+    ! (.2 saved)
+"#,
+    );
+    for optimize in ["0", "1"] {
+        for mode in [None, Some("run-hir")] {
+            let output = crate::support::flux()
+                .current_dir(fixture.path())
+                .args(mode)
+                .arg("main.flx")
+                .env("FLUX_OPTIMIZE", optimize)
+                .output()
+                .unwrap();
+            assert!(
+                output.status.success() && output.stderr.is_empty(),
+                "{}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+            assert_eq!(output.stdout, b"constructed\n[4 5 6]\n[3 4 5 6]\n");
+        }
+    }
 }
