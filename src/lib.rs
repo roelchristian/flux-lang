@@ -8,9 +8,6 @@ mod csv;
 pub mod diagnostic;
 #[path = "runtime/host/fault.rs"]
 mod host_fault;
-#[path = "legacy/mod.rs"]
-#[cfg(any(test, feature = "legacy-oracle"))]
-mod legacy;
 #[path = "compiler/symbol_name.rs"]
 mod symbol_name;
 mod tooling;
@@ -61,9 +58,3 @@ pub const LANGUAGE_RELEASE: &str = "Instrumenta";
 
 pub(crate) use core::standard_errors;
 pub(crate) use symbol_name::visible_symbol;
-
-#[cfg(feature = "legacy-oracle")]
-pub mod oracle {
-    pub use crate::legacy::check::check;
-    pub use crate::legacy::eval::{run, Output};
-}

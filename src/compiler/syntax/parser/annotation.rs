@@ -45,7 +45,7 @@ pub enum TypeAnnotationKind {
     Function(Vec<TypeAnnotation>, Box<TypeAnnotation>),
 }
 impl TypeAnnotation {
-    /// Normalized token spelling for the legacy oracle only.
+    /// Type spelling with normalized token spacing.
     pub fn source(&self) -> &str {
         &self.source
     }

@@ -27,7 +27,7 @@ pub enum Mode {
 }
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Policy {
-    /// API alias retained for older callers. Does not enable a legacy backend.
+    /// Compatibility spelling for typed compilation; equivalent to `TypedOnly`.
     Compatible,
     TypedOnly,
 }
@@ -76,7 +76,8 @@ impl Prepared<'_> {
         Some(&self.hir)
     }
 
-    /// Retained for callers of the previous API. Production plans are always typed.
+    /// Compatibility accessor; always returns `None` because prepared programs
+    /// always contain checked HIR.
     pub fn migration_reason(&self) -> Option<&str> {
         None
     }
@@ -211,8 +212,8 @@ impl Prepared<'_> {
         )
     }
 
-    /// Profile evaluation and legacy inspection separately without
-    /// changing the inspected value's text.
+    /// Profile evaluation and rendering separately, using the same
+    /// value text as `view`.
     pub fn view_timed_with_host_options(
         &self,
         input: &mut dyn crate::RuntimeInput,

@@ -14,7 +14,7 @@ use std::{collections::HashMap, fmt, rc::Rc};
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum BoundaryKind {
-    /// This language feature still runs outside the typed execution backend.
+    /// This recognized form does not have checked execution support.
     Unsupported,
     /// The resolver/typechecker omitted evidence for AST the backend does cover.
     MissingMetadata,

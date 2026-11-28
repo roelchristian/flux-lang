@@ -7,6 +7,7 @@ mod inference;
 mod match_hir;
 mod modules;
 mod regressions;
+mod runtime_regressions;
 mod syntax_identity;
 
 use std::{fs, process::Output};
@@ -26,6 +27,3 @@ fn run_script(dir: &TempDir, args: &[&str]) -> Output {
         .output()
         .expect("invoke Flux CLI")
 }
-
-#[cfg(feature = "legacy-oracle")]
-mod legacy_api;

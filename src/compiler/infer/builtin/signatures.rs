@@ -428,7 +428,7 @@ impl Engine<'_> {
                 let out = self.row(&row)?;
                 self.extend_columns(out, &xs[0])?
             }
-            "io.print" | "io.println" => a(result(p(Unit), Self::standard_type("ioerr"))),
+            "io.print" => a(result(p(Unit), Self::standard_type("ioerr"))),
             "io.read" | "io.exists" | "io.write" => {
                 for path in xs {
                     self.unify(path, &p(S))?;

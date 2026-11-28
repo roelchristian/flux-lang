@@ -10,7 +10,6 @@ fn fallible_builtin(spec: &crate::builtins::Builtin) -> bool {
         || matches!(
             spec.canonical,
             "io.print"
-                | "io.println"
                 | "io.read"
                 | "io.write"
                 | "io.exists"

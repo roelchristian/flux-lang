@@ -1,5 +1,5 @@
 //! Bounded, read-only presentations for interactive inspection.
-//! Ordinary script output and legacy inspection do not use this renderer.
+//! Ordinary script output and the unbounded inspection API do not use this renderer.
 use super::{Table, Wide, V};
 use crate::hir::TableSchema;
 use num_traits::Signed;
@@ -653,9 +653,9 @@ mod tests {
                 },
             )
         };
-        let legacy_exact = "(1.23000, 340282366920938463463374607431768211456, ";
-        assert!(display(None).starts_with(legacy_exact));
-        assert!(display(Some(4)).starts_with(legacy_exact));
+        let expected_exact_prefix = "(1.23000, 340282366920938463463374607431768211456, ";
+        assert!(display(None).starts_with(expected_exact_prefix));
+        assert!(display(Some(4)).starts_with(expected_exact_prefix));
         assert!(display(None).contains("1.2345678901234567, cx(-0.0, 2.34567)"));
         assert!(display(Some(4)).contains("1.235e0, cx(-0.000e0, 2.346e0)"));
         assert_eq!(
