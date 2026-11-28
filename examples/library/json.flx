@@ -6,8 +6,8 @@ reading ::
     tag      : ?s
 decode/1 : s -> reading ^ jsonerr => json.decode
 placeholder(id: z): reading := reading {
-    id       := id;
-    pressure := 0.00d;
+    id       := id,
+    pressure := 0.00d,
     tag      := ?0
 }
 -- The target type preserves the wide integer and decimal scale; null is absent.

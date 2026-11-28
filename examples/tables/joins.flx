@@ -18,7 +18,7 @@ empty:#station := #[]
 label/1 : station -> s => .label
 report(x: (reading, ?station)) :=
     .{
-        sample := .sample .1 x;
+        sample := .sample .1 x,
         site   := ?? "no match" (opt.map &label .2 x)
     }
 
@@ -28,15 +28,15 @@ report(x: (reading, ?station)) :=
             e : ^: data e
         samples := #[
             reading {
-                code   := ?1 "north";
+                code   := ?1 "north",
                 sample := "A"
             }
             reading {
-                code   := ?0;
+                code   := ?0,
                 sample := "B"
             }
             reading {
-                code   := ?1 "west";
+                code   := ?1 "west",
                 sample := "C"
             }
         ]

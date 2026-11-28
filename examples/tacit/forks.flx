@@ -23,7 +23,7 @@ mean(xs: [q]): ?q := ? =>
 
 !^ =>
     ! print (@ magnitude_squared point {
-        x := 3q;
+        x := 3q,
         y := 4q
     })
     !

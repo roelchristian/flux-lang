@@ -16,7 +16,7 @@ not_blank/1 : s -> b => /= . ""
 count(word: s, rows:#.{
     word: s
 }): entry := entry {
-    word        := word;
+    word        := word,
     occurrences := # rows
 }
 show/1 : entry -> (s, n) => @, .word .occurrences

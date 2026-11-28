@@ -2,7 +2,7 @@
 
 Flux is a statically typed, array-oriented language for exact arithmetic,
 data transformation, and scripting. Its strict prefix notation writes
-`+ 2 3` for addition. **Draft 0.40 Concordia** uses the same checked
+`+ 2 3` for addition. **Draft 0.41 Ordo** uses the same checked
 interpreter for scripts and the REPL.
 
 ## Quickstart
@@ -25,6 +25,10 @@ For statistics, try
 `flux examples/statistics/exact-summary.flx` for exact weighted summaries
 or `flux examples/statistics/inference.flx` for real inference with an
 explicit random stream.
+
+Canonical Ordo syntax is the CLI default. For older code, use
+`flux migrate --to 0.41 FILE` to print a checked candidate without
+editing the file, or prefix a command with `flux --historical-syntax`.
 
 ## A small program
 

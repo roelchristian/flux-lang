@@ -9,33 +9,33 @@ observation ::
 
 samples:#observation := #[
     observation {
-        site  := "fen";
-        slot  := 3n;
-        level := 12q;
+        site  := "fen",
+        slot  := 3n,
+        level := 12q,
         valid := 1b
     }
     observation {
-        site  := "dune";
-        slot  := 1n;
-        level := 7q;
+        site  := "dune",
+        slot  := 1n,
+        level := 7q,
         valid := 1b
     }
     observation {
-        site  := "fen";
-        slot  := 1n;
-        level := 8q;
+        site  := "fen",
+        slot  := 1n,
+        level := 8q,
         valid := 1b
     }
     observation {
-        site  := "fen";
-        slot  := 2n;
-        level := 10q;
+        site  := "fen",
+        slot  := 2n,
+        level := 10q,
         valid := 0b
     }
     observation {
-        site  := "dune";
-        slot  := 2n;
-        level := 9q;
+        site  := "dune",
+        slot  := 2n,
+        level := 9q,
         valid := 1b
     }
 ]

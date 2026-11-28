@@ -7,10 +7,14 @@ import subprocess
 from time import perf_counter_ns
 
 
+HISTORICAL_FIXTURES = {"FLUX_HISTORICAL_SYNTAX": "1"}
+
+
 def process_env(overrides=None):
-    """Keep non-Flux host settings and apply only explicit Flux overrides."""
+    """Keep host settings, opt in to historical fixtures, and apply explicit overrides."""
     return {
         **{key: value for key, value in os.environ.items() if not key.upper().startswith("FLUX_")},
+        **HISTORICAL_FIXTURES,
         **(overrides or {}),
     }
 
@@ -24,6 +28,7 @@ def sha256(path):
 
 
 def run_cli(binary, *args, **options):
+    options.setdefault("env", {**os.environ, **HISTORICAL_FIXTURES})
     return subprocess.run([binary, *args], capture_output=True, **options)
 
 

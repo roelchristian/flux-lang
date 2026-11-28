@@ -10,10 +10,10 @@ obs ::
     valid   : b
 
 summ(k: s, t:#obs) := .{
-    station := k;
-    count   := # t;
-    mean    := avg .value t;
-    median  := med .value t;
+    station := k,
+    count   := # t,
+    mean    := avg .value t,
+    median  := med .value t,
     sd      := sd .value t
 }
 

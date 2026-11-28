@@ -11,8 +11,18 @@ use std::{
     sync::atomic::{AtomicU64, Ordering},
 };
 
+/// Existing regression fixtures intentionally exercise historical source.
 pub fn flux() -> Command {
-    Command::new(env!("CARGO_BIN_EXE_flux"))
+    let mut command = canonical_flux();
+    command.env("FLUX_HISTORICAL_SYNTAX", "1");
+    command
+}
+
+/// Do not let the caller's shell weaken the canonical corpus gate.
+pub fn canonical_flux() -> Command {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_flux"));
+    command.env_remove("FLUX_HISTORICAL_SYNTAX");
+    command
 }
 
 /// Keep the calling fixture in control of cwd, path spelling and mode order.

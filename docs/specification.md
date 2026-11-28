@@ -56,7 +56,6 @@ numeral are adjacent; N is 1–64. Modules publish the lexical arity
 separately from the type. Value and callable headers are not interchangeable
 even if their inferred function types are equal.
 
-Explicit delimiters and semicolons retain their meaning at any indentation.
 Use four spaces per level, vertical operands for long expressions and aligned
 guards and fields. `flux fmt FILE` prints one file without editing it or its
 imports. `flux fmt --check FILE` is quiet on success and reports noncanonical
@@ -71,12 +70,12 @@ entries in compact data. Array dimensions follow `|`, as in
 and has no operator meaning. It remains ordinary text inside literals and
 comments.
 
-This pass provides `flux --canonical-syntax check FILE` for the strict grammar.
-The flag also applies to script execution, formatting and the REPL, including
-imported source. Canonical source uses indented computational scopes, not
-authored computational braces or the historical inline `=> (...)` scope.
-Braces still delimit data and type forms. For compatibility admission, use
-`--historical-syntax`; both policies share the same parser and runtime.
+Canonical syntax is the default for the CLI, formatter, REPL and imported
+source. Use indented computational scopes, not authored computational braces
+or the historical inline `=> (...)` scope. Braces still delimit data and type
+forms. To admit an unmigrated file graph, put `--historical-syntax` before the
+command. Both policies share the same checked parser and runtime; Rust
+embeddings opt into canonical parsing with `parser::SyntaxPolicy::Canonical`.
 
 Canonical mode also retires builtin uses of `^`, `^/`, `&:`, `take`,
 `drop`, `slice`, `flat`, and `tr` (see the [migration table](#canonical-spelling-and-compatibility)).
@@ -100,28 +99,25 @@ The explicit grammar still decides call arity, where a value is required and
 which forms may execute effects. The reserved `=>` is not the comparison
 tokens `= >`; put a space between those tokens.
 
-| Offside opener | Explicit form |
+| Offside opener | Body |
 | --- | --- |
-| `=>` | `{ ... }` pure block |
-| `? =>`, `?= EXPR =>`, `^= EXPR =>` | Guard, match and recovery cases |
-| `\| =>` | `\|{ ... }` pipeline |
-| `! =>`, `^ =>`, `!^ =>` | `!{ ... }`, `^{ ... }`, `!^{ ... }` |
-| `& =>`, `&N: =>` | First-class tacit functions; `&{ ... }` and `&{ N: ... }` are compatibility forms |
-| `@ =>` | `@{ ... }` fork, only within generalized tacit context |
+| `=>` | Pure computation ending in a value |
+| `? =>`, `?= EXPR =>`, `^= EXPR =>` | Guard, match and recovery arms |
+| `\| =>` | Pipeline stages |
+| `! =>`, `^ =>`, `!^ =>` | Suspended action, typed failure scope and suspended fallible action |
+| `& =>`, `&N: =>` | First-class tacit function |
+| `@ =>`, `@. =>`, `@, =>` | Generalized fork, composition and pairing in a tacit body |
+| `. =>`, `record =>` | Structural or nominal record fields |
 
 An indented multiline declaration body after `:=` can contain local
-declarations followed by its value; a deeper continuation of one prefix
-expression needs no block. After `::`, indent fields or sum variants to
-omit the type's braces. Group a match or recovery subject that itself begins with `=>` so
-its body is distinct from the arms. In a pure expression, `=> (DECLARATIONS; VALUE)`
-is an inline block, not function application; keep semicolons between
-inline items. Newlines at an offside margin and between top-level declarations
-establish grammatical item boundaries. A nested arrow body can establish its
-own margin inside a delimited collection; its siblings and following
-collection elements do not become operands of a previous incomplete prefix.
-Retain a
-semicolon before an explicitly braced script entry if the preceding call
-could consume the action as one of its operands.
+declarations followed by its value. A deeper continuation of one prefix
+expression needs no block. A dedent before all operands have been supplied
+is an error. After `::`, indent fields or sum variants to omit the type's
+braces. Group a match or recovery subject that itself begins with `=>`
+so its body is distinct from the arms. Newlines at an offside margin and
+between top-level declarations establish grammatical item boundaries.
+A nested arrow body can establish its own margin in a tuple, sequence or
+table literal; its siblings do not fill an unfinished prefix application.
 
 ```flux
 sq/1 : z -> z => * . .
@@ -139,11 +135,9 @@ This prints `55`. In `!^ =>`, a line starting with a bare execution
 `!` is a statement, even at the end; its unit success is discarded and
 failure propagates. Use a grouped expression such as `(! action)` for a
 final value instead. In an ordinary `! =>` block the final expression
-retains its usual value. Explicit and offside forms can appear in the same file.
-Modules handle layout independently and report errors at the authored
-location, including in imports. The formatter preserves authored margins,
-line breaks and deliberate field or guard alignment in offside source;
-it does not convert between the two forms.
+retains its usual value. Modules handle layout independently and report
+errors at the authored location, including in imports. The formatter
+preserves meaningful margins and comments. It does not migrate old syntax.
 
 ### Concordia source migration
 
@@ -173,6 +167,27 @@ which function value is called, capture timing, or evaluation order. Use
 `@ =>` for a generalized fork when the combiner is a computed function.
 First-class composition `@.` is not deprecated.
 
+### Ordo source migration
+
+Use `flux migrate --to 0.41 FILE` to print a canonical candidate. The
+command checks the historical module graph without evaluating it, rewrites
+authored separator and scope spans, applies Concordia's unambiguous
+spelling changes, and checks the candidate with the canonical grammar.
+It compares typed HIR, ignoring source locations but retaining types,
+operation evidence, ordering and shape guards. Neither the input nor any
+imported file is overwritten. Migrate imported modules first, save the
+candidate at its original module location after review, then format and check it with
+`flux fmt FILE` and `flux check FILE`.
+
+The tool preserves literal contents and comment wording. Cases without a
+proven automatic rewrite are refused rather than emitted: in particular,
+legacy anonymous tacit bodies with different operand grammars, the inline
+computational `=> (...)` form, and ambiguous legacy hooks. Spell ordinary
+identity followed by a separate pure block as `(.) =>`, not `. =>`; group a
+reified identity as `(&.) =>` when needed in the historical policy. If
+`^/` needs a new math import, first run the 0.40 migration and review
+the import before migrating the result to 0.41.
+
 ## Expressions and evaluation
 
 Calls are strictly prefix. Parentheses group an expression; `()` is unit,
@@ -181,14 +196,14 @@ without commas. `:=` binds immutably. Operands evaluate left to right,
 including strict Boolean `&&` and `||`. Control forms are exceptions:
 
 - `? CONDITION YES NO` evaluates only the selected branch.
-- `?{ CONDITION : VALUE; ... _ : DEFAULT; }` tests guards in order and
-  evaluates only the selected value. A final default is required.
+- `? =>` introduces ordered guard lines of the form `CONDITION : VALUE`.
+  Only the selected value is evaluated. A final `_ : DEFAULT` is required.
 - `?? FALLBACK OPTIONAL` evaluates OPTIONAL first and FALLBACK only on absence.
 
-A pure block ends with an expression. `|{ SOURCE; STAGE; ... FINAL }`
-evaluates SOURCE once, then at least one stage. In stages, each `$` denotes
-the preceding value; this pipeline does not bind it in SOURCE. The last
-stage supplies the result and has no semicolon. See
+A pure block ends with an expression. An indented `| =>` pipeline evaluates
+its source once, then at least one stage. In stages, each `$` denotes the
+preceding value; it is not bound in the source. The last stage supplies the
+result. See
 [pipelines](../examples/basics/pipeline.flx).
 
 ## Tacit function algebra
@@ -327,9 +342,9 @@ rules.
 
 `& =>` constructs a first-class unary function and `&N: =>` constructs
 a first-class function of N inputs; neither declares a directly callable
-name. Explicitly delimited `&{ BODY }` and `&{N: BODY }`, including
-`@{ F; G1; ...; Gk }`, remain compatible. Use a nested explicit-arity
-tacit function as a combiner when operands need independent input arities.
+name. Braced anonymous functions and forks belong to the historical
+policy. Use a nested explicit-arity tacit function as a combiner when
+operands need independent input arities.
 See [multiple inputs](../examples/tacit/nary.flx) and
 [partial application](../examples/tacit/partial.flx).
 
@@ -428,8 +443,8 @@ An annotation is not a conversion.
 | `[a]`, `(a,b)` | Homogeneous sequence and heterogeneous tuple |
 | `stream[a]` | Replayable lazy sequence plan with element type `a` |
 | `array[a]` | Dense homogeneous array with checked dynamic shape |
-| `.{ field:a; }`, a declared type name | Structural record and nominal type |
-| `#row`, `#(a,b)`, `#.{ field:a; }` | Table of nominal, positional or structural rows |
+| `.{ field:a }`, a declared type name | Structural record and nominal type |
+| `#row`, `#(a,b)`, `#.{ field:a }` | Table of nominal, positional or structural rows |
 | `{k:v}` | Dictionary keyed by `k`, with values of type `v` |
 | `a->b` | Function taking one `a` and returning `b`; arrows associate to the right |
 | `?a`, `a^e`, `!a` | Optional, typed result, suspended action |
@@ -627,10 +642,8 @@ These preferences do not change the arity of `sect` or retire `rev`,
 `form` or `dim`. The table is not a blind substitution rule: imports
 and lexical shadowing matter, and a capture, nested branch or function
 value is not necessarily a direct prefix head. Rewrite only when
-construction, invocation and operand evaluation order stay the same. The compatibility
-spellings are still accepted at this stage. Compact anonymous tacit
-functions and the removal of legacy computational delimiters are separate
-grammar changes. No new operator is assigned to `;`.
+construction, invocation and operand evaluation order stay the same. Use the historical policy
+to read unmigrated programs. No new operator is assigned to `;`.
 
 ## Exact and approximate numerics
 
@@ -675,14 +688,18 @@ See [wide arithmetic](../examples/mathematics/exact.flx),
 
 ## Algebraic types and matching
 
-`name :: { | constructor PAYLOAD; ... };` declares a distinct nominal sum.
+An indented sequence of variants after `::` declares a distinct nominal sum.
 Constructors consume one operand per payload type; a nullary constructor
 is a value. Export the sum name to expose its constructors as qualified
-members.
+members. Type parameters and applications use adjacent brackets:
 
-Use adjacent brackets for parameters and applications:
-`tree[~a] :: { | leaf ~a; | node tree[~a] tree[~a]; };` declares a recursive
-sum. Multiple arguments are comma-separated; `tree[z]` and `tree[s]`
+```flux
+tree[~a] ::
+    | leaf ~a
+    | node tree[~a] tree[~a]
+```
+
+Multiple type arguments are comma-separated; `tree[z]` and `tree[s]`
 are distinct applications. Each constructor use infers parameters from its
 payloads and their constraints; phantom parameters may need context.
 Nominal records take the same ordinary type parameters. For example:
@@ -702,13 +719,13 @@ an empty table or across a module boundary. Unrelated records are never
 interchangeable merely because their fields coincide. Higher-kinded types
 and GADTs are unavailable.
 
-`?= VALUE { PATTERN : BODY; ... }` evaluates VALUE once, then runs the first
-matching arm with fresh immutable bindings. The arms must accept VALUE's
+`?= VALUE =>` evaluates VALUE once, then runs the first matching indented
+`PATTERN : BODY` arm with fresh immutable bindings. The arms must accept VALUE's
 type and share an output type. Incomplete matches and unreachable arms
 are rejected, including on nested finite alternatives.
 
 Patterns: `_`, unqualified binders, visible fixed-arity constructors,
-tuples `(P, Q)`, record fields `.{ field := P; }`, optionals `?0`/`?1 P`,
+tuples `(P, Q)`, record fields `.{ field := P }`, optionals `?0`/`?1 P`,
 Booleans `0b`/`1b`, unit `()`, and sequences. A record pattern may omit
 fields. Constructor names take priority over ordinary binders; repeated
 fields or binders in one arm are invalid.
@@ -751,8 +768,8 @@ operand followed by a pure block, group the identity as `(.)` before
 For compact data, use commas: `.{ a := 1z, b := 2z }`,
 `row { name := "a", count := 3z }`, and `row :: { name:s, count:z }`.
 The same separators apply to record types and patterns. A final separator
-is optional. Historical semicolon-separated braced fields remain accepted
-during the transition. Project fields with `.field` and tuple positions
+is optional. Historical semicolon-separated fields require the historical
+policy. Project fields with `.field` and tuple positions
 with one-based selectors such as `.1`. A table projection yields a column
 sequence; projection can infer an open field requirement.
 
@@ -778,14 +795,14 @@ value is evaluated. Rendering and mapping preserve insertion order.
 
 ### Open structural rows
 
-`.{ value:q; | ~r }` requires a rational `value` and permits other fields.
-`#.{ value:q; | ~r }` is the table form. Repeated tails share their remaining
+`.{ value:q, | ~r }` requires a rational `value` and permits other fields.
+`#.{ value:q, | ~r }` is the table form. Repeated tails share their remaining
 fields; distinct tails are independent. A variable cannot have both type
 and row kinds in one signature. Missing or conflicting fields are static
 errors.
 
 Returning the same tail preserves extra columns. Extending it (e.g.
-`#.{ value:q; squared:q; | ~r }`) requires the new field to be absent.
+`#.{ value:q, squared:q, | ~r }`) requires the new field to be absent.
 Checked interfaces preserve this evidence even for empty tables.
 Nominal rows do not implicitly satisfy structural annotations.
 `df.structural T` views named fields structurally without changing
@@ -1095,18 +1112,18 @@ is not missing. See [set operations](../examples/tables/duplicates.flx),
 `?a` represents absence or presence, `a^e` recoverable failure or success,
 and `!a` suspension; see [type precedence](#types-and-inference).
 
-- `!{ ... }` constructs an action. `! ACTION` runs it only in an effect
+- `! =>` constructs a suspended action from its indented body. `! ACTION` runs it only in an effect
   context. Calling `print VALUE` constructs rather than runs the write.
   Functions and lambdas are pure, but can return suspended actions.
-- `^{ ... }` wraps its final value as success after ordered evaluation.
+- `^ =>` wraps the body's final value as success after ordered evaluation.
   It allows no new effects and does not flatten a result-valued tail.
 - `^: ERROR` evaluates ERROR once and exits the nearest lexical fallible
   boundary. `^? RESULT` evaluates RESULT once, unwraps one success layer
   or propagates failure there. Exits agree on one error type. Function
   bodies, lambdas and suspended actions start a new boundary context;
   ordinary blocks, pipelines and recovery arms do not.
-- `^= RESULT { PATTERN : BODY; ... }` passes success through or evaluates
-  the first matching error arm. Exhaustive nominal alternatives or a
+- `^= RESULT =>` passes success through or evaluates the first matching
+  indented error arm. Exhaustive nominal alternatives or a
   catch-all are required; non-nominal errors need a catch-all.
   Constructors match by identity, binding immediate payloads in order
   within the arm; `_` discards and a catch-all name binds the whole error.
@@ -1120,11 +1137,11 @@ not recoverable. Failure does not undo completed effects.
 
 ### Combined fallible actions
 
-Contiguous `!^{ ... }` constructs a suspended `!(a^e)`; it runs only by
-explicit execution or as the final entry. With no tail, success is unit;
+`!^ =>` constructs a suspended `!(a^e)` from its indented body; it runs
+only by explicit execution or as the final entry. With no tail, success is unit;
 otherwise the tail supplies success without flattening a result.
 
-An immediate `! ACTION;` inside this block propagates failures from
+A line beginning with `! ACTION` at the body margin propagates failures from
 `()^e` automatically; an infallible unit action is also accepted.
 Bind or handle non-unit successes. This shorthand does not apply in
 initializers, arguments, pipelines, arbitrary result-valued statements
@@ -1814,6 +1831,8 @@ in the shell.
 | `flux FILE [-- ARGS...]`, `flux run-hir FILE [-- ARGS...]` | Run a checked script; the latter explicitly requires checked HIR |
 | `flux check FILE`, `flux hir FILE`, `flux interface FILE` | Check, inspect HIR or list exports without running the script |
 | `flux fmt FILE`, `flux fmt --check FILE` | Print formatted source or check it without rewriting files |
+| `flux migrate --to 0.41 FILE` | Print a checked canonical candidate; see [Ordo migration](#ordo-source-migration) |
+| `flux --historical-syntax COMMAND` | Explicitly admit historical source for this command and its imports |
 | `flux doc [NAME]` | List native operations or explain a namespace or operation, e.g. `flux doc lin` or `flux doc '@:'` |
 | `flux plan FILE` | Inspect candidate numerical plans without executing |
 | `flux phases FILE`, `flux profile FILE [-- ARGS...]` | [Time or profile an execution](implementation.md#script-resource-profiling) |

@@ -1,4 +1,4 @@
-use crate::support::{flux, TempDir};
+use crate::support::{canonical_flux as flux, TempDir};
 use serde_json::Value;
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -152,8 +152,11 @@ fn every_public_example_checks_and_runs_with_its_manifest_contract() {
             spec["stdout"].is_string(),
             "missing expected stdout: {entry:?}"
         );
-        let graph = flux_lang::modules::load(repo.join(entry))
-            .unwrap_or_else(|e| panic!("{}", e.diagnostic()));
+        let graph = flux_lang::modules::load_with_syntax(
+            repo.join(entry),
+            flux_lang::parser::SyntaxPolicy::Canonical,
+        )
+        .unwrap_or_else(|e| panic!("{}", e.diagnostic()));
         assert!(
             graph.program.entry.is_some(),
             "library listed as executable: {entry:?}"

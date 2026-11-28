@@ -2,18 +2,18 @@
 
 --- Select and rename columns without computing any new values.
 reading(row: .{
-    site   : s;
-    amount : ?d;
+    site   : s,
+    amount : ?d,
     keep   : b
 }) := .{
-    site        := .site row;
+    site        := .site row,
     millimetres := .amount row
 }
 
 measurements := #:
     .{
-        site   := ["ridge" "dune" "fen"];
-        amount := [?1 2.00d ?0 ?1 0.00d];
+        site   := ["ridge" "dune" "fen"],
+        amount := [?1 2.00d ?0 ?1 0.00d],
         keep   := [1b 0b 1b]
     }
 

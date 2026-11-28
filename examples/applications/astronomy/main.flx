@@ -29,9 +29,9 @@ report(x: (entry, ?survey)) :=
     observed := .2 x
     p := opt.bind &parallax observed
     .{
-        star         := .star .1 x;
-        matched      := ?+ observed;
-        parallax_mas := p;
+        star         := .star .1 x,
+        matched      := ?+ observed,
+        parallax_mas := p,
         distance_pc  := opt.bind &pc p
     }
 

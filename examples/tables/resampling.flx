@@ -9,25 +9,25 @@ sample ::
 
 events:#request := #[
     request {
-        slot  := 2n;
+        slot  := 2n,
         label := "red"
     }
     request {
-        slot  := 5n;
+        slot  := 5n,
         label := "green"
     }
     request {
-        slot  := 8n;
+        slot  := 8n,
         label := "blue"
     }
 ]
 readings:#sample := #[
     sample {
-        slot  := 1n;
+        slot  := 1n,
         level := 7q
     }
     sample {
-        slot  := 5n;
+        slot  := 5n,
         level := 9q
     }
 ]

@@ -7,7 +7,7 @@ observation(events: n): obs := obs {
 }
 ys:#obs := #: @: &observation [0 2 0 1 2 0]
 count(k: n, rows:#obs) := .{
-    events    := k;
+    events    := k,
     frequency := # rows
 }
 freq := df.agg &.events &count ys

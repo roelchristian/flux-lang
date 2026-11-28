@@ -7,7 +7,7 @@ reading ::
 shift/1 : d -> d => + . 273.15d
 kelvin: reading -> d := &(shift .celsius)
 project(x: reading) := .{
-    station := .site x;
+    station := .site x,
     kelvin  := @ kelvin x
 }
 
@@ -15,13 +15,13 @@ project(x: reading) := .{
     ^ =>
         t := #[
             reading {
-                site    := "ridge";
-                celsius := -4.50d;
+                site    := "ridge",
+                celsius := -4.50d,
                 sensor  := 10n
             }
             reading {
-                site    := "marsh";
-                celsius := 16.75d;
+                site    := "marsh",
+                celsius := 16.75d,
                 sensor  := 12n
             }
         ]

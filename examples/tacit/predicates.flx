@@ -9,18 +9,18 @@ usable: reading -> b := &(&& positive has_note)
 
 rows := #[
     reading {
-        id    := "A";
-        level := 2z;
+        id    := "A",
+        level := 2z,
         note  := ?1 "checked"
     }
     reading {
-        id    := "B";
-        level := 3z;
+        id    := "B",
+        level := 3z,
         note  := ?0
     }
     reading {
-        id    := "C";
-        level := -1z;
+        id    := "C",
+        level := -1z,
         note  := ?1 "checked"
     }
 ]

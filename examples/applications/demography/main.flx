@@ -24,8 +24,8 @@ classified ::
 
 key/1 : census -> (s, z) => @, .district .year
 aggregate(k: (s, z), t:#census): total := total {
-    district  := .1 k;
-    year      := .2 k;
+    district  := .1 k,
+    year      := .2 k,
     residents := +/ .residents t
 }
 
@@ -40,24 +40,24 @@ report(x: (total, ?total)) :=
     current := .1 x
     old := opt.map &.residents .2 x
     .{
-        district   := .district current;
-        then       := old;
-        now        := .residents current;
+        district   := .district current,
+        then       := old,
+        now        := .residents current,
         change_pct := change .residents current old
     }
 
 tag(x: (total, classification)): classified := classified {
-    region    := .region .2 x;
+    region    := .region .2 x,
     residents := .residents .1 x
 }
 region_sum(k: s, t:#classified): classified := classified {
-    region    := k;
+    region    := k,
     residents := +/ .residents t
 }
 share(x: classified, whole: n) :=
     .{
-        region    := .region x;
-        residents := .residents x;
+        region    := .region x,
+        residents := .residents x,
         share     := / .residents x whole
     }
 
