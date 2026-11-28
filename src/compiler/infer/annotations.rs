@@ -43,6 +43,18 @@ impl Engine<'_> {
                 TypePrimitive::Unit => Prim::Unit,
                 TypePrimitive::Cx => Prim::Cx,
             }),
+            K::Named(name) if name == "lens" && self.schema_id(name).is_none() => {
+                return Err(self.err("type lens expects 2 type arguments"));
+            }
+            K::NamedApply(name, args) if name == "lens" && self.schema_id(name).is_none() => {
+                let [source, focus] = args.as_slice() else {
+                    return Err(self.err("type lens expects 2 type arguments"));
+                };
+                Type::lens(
+                    self.annotation(source, vars)?,
+                    self.annotation(focus, vars)?,
+                )
+            }
             K::Named(name)
                 if name == "array" || (name == "query" && self.schema_id(name).is_none()) =>
             {
@@ -53,7 +65,7 @@ impl Engine<'_> {
                     .schema_id(name)
                     .ok_or_else(|| self.err(format!("unknown type {name}")))?
                     .clone();
-                if let Some(arity @ 1..) = self.sum_arities.get(&id).copied() {
+                if let Some(arity @ 1..) = self.nominal_arities.get(&id).copied() {
                     return Err(self.err(format!("type {name} expects {arity} type arguments")));
                 }
                 Type::Nominal(id)
@@ -79,7 +91,7 @@ impl Engine<'_> {
                     .schema_id(name)
                     .ok_or_else(|| self.err(format!("unknown type {name}")))?
                     .clone();
-                let arity = self.sum_arities.get(&id).copied().unwrap_or(0);
+                let arity = self.nominal_arities.get(&id).copied().unwrap_or(0);
                 if arity == 0 || arity != args.len() {
                     return Err(self.err(format!(
                         "type {name} expects {arity} type arguments, found {}",

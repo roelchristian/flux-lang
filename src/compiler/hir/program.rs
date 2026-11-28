@@ -1,15 +1,61 @@
 use super::{ConstructorDef, Definition, ExprId, ExprNode, TableSchema};
 use crate::{
     resolve::SymbolId,
-    types::{NominalId, Type},
+    types::{NominalId, Row, Type},
 };
 use std::{collections::HashMap, rc::Rc};
+
+#[derive(Clone, Debug)]
+pub(super) enum NominalLayout {
+    Closed(Rc<TableSchema>),
+    Parametric { params: Vec<u32>, template: Row },
+}
+
+impl NominalLayout {
+    pub(super) fn checked(params: &[u32], template: &Row) -> Option<Self> {
+        let mut names = std::collections::HashSet::new();
+        if template.tail.is_some()
+            || !template.fields.iter().all(|(name, field)| {
+                names.insert(name)
+                    && field
+                        .find_map(|ty| match ty {
+                            Type::Var(v) if !params.contains(v) => Some(()),
+                            Type::Record(row) if row.tail.is_some() => Some(()),
+                            _ => None,
+                        })
+                        .is_none()
+            })
+        {
+            return None;
+        }
+        Some(if params.is_empty() {
+            Self::Closed(Rc::new(TableSchema::Named(template.fields.clone())))
+        } else {
+            Self::Parametric {
+                params: params.to_vec(),
+                template: template.clone(),
+            }
+        })
+    }
+
+    fn instance(&self, args: &[Type]) -> Option<Rc<TableSchema>> {
+        match self {
+            Self::Closed(layout) if args.is_empty() => Some(layout.clone()),
+            Self::Parametric { params, template } => Some(Rc::new(TableSchema::Named(
+                template.instantiate(params, args)?.fields,
+            ))),
+            _ => None,
+        }
+    }
+}
 
 #[derive(Clone, Debug)]
 pub struct HirProgram {
     pub arena: Vec<ExprNode>,
     pub constructors: HashMap<SymbolId, ConstructorDef>,
-    pub(super) nominal_schemas: HashMap<NominalId, Rc<TableSchema>>,
+    /// Checked template parameters, in the lexical sum type's argument order.
+    pub(super) constructor_parameters: HashMap<SymbolId, Vec<u32>>,
+    pub(super) nominal_schemas: HashMap<NominalId, NominalLayout>,
     pub(super) standard_constructors: HashMap<(String, String), SymbolId>,
     /// Dependency order. All function symbols in a group are introduced before any initializer.
     pub groups: Vec<Vec<Definition>>,
@@ -18,7 +64,7 @@ pub struct HirProgram {
 /// Derive a closed table layout without examining runtime values.
 pub(super) fn table_schema(
     ty: &Type,
-    nominal: impl FnOnce(&NominalId) -> Option<Rc<TableSchema>>,
+    nominal: impl FnOnce(&Type) -> Option<Rc<TableSchema>>,
 ) -> Option<Rc<TableSchema>> {
     if let Some(row) = ty.query_row() {
         return table_schema(&Type::Table(Box::new(row.clone())), nominal);
@@ -30,7 +76,7 @@ pub(super) fn table_schema(
                 Some(Rc::new(TableSchema::Named(row.fields.clone())))
             }
             Type::Tuple(fields) => Some(Rc::new(TableSchema::Positional(fields.clone()))),
-            Type::Nominal(id) => nominal(id),
+            ty if ty.nominal_parts().is_some() => nominal(ty),
             _ => None,
         },
         _ => None,
@@ -43,9 +89,30 @@ impl HirProgram {
             .get(&(owner.to_owned(), name.to_owned()))
             .copied()
     }
+    pub(super) fn nominal_layout(&self, ty: &Type) -> Option<Rc<TableSchema>> {
+        let (owner, args) = ty.nominal_parts()?;
+        self.nominal_schemas.get(owner)?.instance(args)
+    }
+
+    /// Checked field layout without looking at the value or a sample table row.
+    pub(crate) fn nominal_row(&self, ty: &Type) -> Option<Row> {
+        let (owner, args) = ty.nominal_parts()?;
+        match self.nominal_schemas.get(owner)? {
+            NominalLayout::Closed(layout) if args.is_empty() => match layout.as_ref() {
+                TableSchema::Named(fields) => Some(Row {
+                    fields: fields.clone(),
+                    tail: None,
+                }),
+                _ => None,
+            },
+            NominalLayout::Parametric { params, template } => template.instantiate(params, args),
+            _ => None,
+        }
+    }
+
     /// Layout witness for a checked callable instance, independent of row values.
     pub(crate) fn instance_schema(&self, ty: &Type) -> Option<Rc<TableSchema>> {
-        table_schema(ty, |id| self.nominal_schemas.get(id).cloned())
+        table_schema(ty, |ty| self.nominal_layout(ty))
     }
     pub fn node(&self, id: ExprId) -> &ExprNode {
         &self.arena[id.0]

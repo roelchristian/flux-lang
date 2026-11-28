@@ -166,9 +166,7 @@ impl Metadata<'_> {
     fn binding(&mut self, name: String, kind: MemberKind, id: SymbolId) -> InspectionBinding {
         let scheme = self.inferred.binding_type(id).cloned();
         let row = match scheme.as_ref().map(|sc| &sc.ty) {
-            Some(Type::Nominal(owner)) if kind == MemberKind::Record => {
-                self.inferred.nominal_schema(owner).cloned()
-            }
+            Some(ty) if kind == MemberKind::Record => self.inferred.instantiated_schema(ty),
             _ => None,
         };
         let start = self.names.symbol(id).start;

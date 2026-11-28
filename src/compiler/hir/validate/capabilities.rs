@@ -1,0 +1,436 @@
+//! Re-derive nominal class capabilities from the admitted HIR's own
+//! declarations, not runtime tags or a previously trusted inference result.
+use super::{invalid, operations::relational_same, CoreOp, Error, HirProgram, Span};
+use crate::hir::{program::NominalLayout, Definition, ExprKind, ExprNode, Step, Target};
+use crate::resolve::SymbolId;
+use crate::types::{Capabilities, CapabilityMember, Class, Constraint, NominalId, Prim, Row, Type};
+use std::{
+    cell::{Cell, OnceCell, RefCell},
+    collections::{BTreeMap, HashMap},
+};
+
+pub(super) struct CheckedCapabilities<'a> {
+    program: &'a HirProgram,
+    scalar: Capabilities,
+    nominal: OnceCell<Capabilities>,
+    current: Cell<usize>,
+    pending: RefCell<Vec<(usize, Constraint)>>,
+    declarations: OnceCell<HashMap<SymbolId, &'a Definition>>,
+}
+
+impl<'a> CheckedCapabilities<'a> {
+    pub(super) fn new(program: &'a HirProgram) -> Self {
+        Self {
+            program,
+            scalar: Capabilities::default(),
+            nominal: OnceCell::new(),
+            current: Cell::new(0),
+            pending: RefCell::default(),
+            declarations: OnceCell::new(),
+        }
+    }
+
+    fn derive(&self) -> Capabilities {
+        let mut group: BTreeMap<NominalId, Vec<CapabilityMember>> = BTreeMap::new();
+        for (owner, layout) in &self.program.nominal_schemas {
+            let (params, fields) = match layout {
+                NominalLayout::Closed(schema) => match &**schema {
+                    crate::hir::TableSchema::Named(fields) => (Vec::new(), fields.clone()),
+                    _ => continue,
+                },
+                NominalLayout::Parametric { params, template } => {
+                    (params.clone(), template.fields.clone())
+                }
+            };
+            group.insert(
+                owner.clone(),
+                vec![CapabilityMember {
+                    params,
+                    parts: fields,
+                }],
+            );
+        }
+        for (id, ctor) in &self.program.constructors {
+            let params = self
+                .program
+                .constructor_parameters
+                .get(id)
+                .cloned()
+                .unwrap_or_default();
+            group
+                .entry(ctor.owner.clone())
+                .or_default()
+                .push(CapabilityMember {
+                    params,
+                    parts: ctor
+                        .payload
+                        .iter()
+                        .map(|ty| (ctor.name.to_string(), ty.clone()))
+                        .collect(),
+                });
+        }
+        let mut catalogue = Capabilities::default();
+        catalogue.extend(group);
+        catalogue
+    }
+
+    pub(super) fn require(&self, class: Class, ty: &Type, at: Span) -> Result<(), Error> {
+        let catalogue = if ty
+            .find_map(|t| {
+                (matches!(t, Type::Nominal(_) | Type::Applied(_, _)) && t.array_element().is_none())
+                    .then_some(())
+            })
+            .is_some()
+        {
+            self.nominal.get_or_init(|| self.derive())
+        } else {
+            &self.scalar
+        };
+        let mut leaves = Vec::new();
+        catalogue
+            .obligations(class, ty, &mut leaves)
+            .map_err(|why| invalid(at, why))?;
+        if !leaves.is_empty() {
+            self.pending
+                .borrow_mut()
+                .extend(leaves.into_iter().map(|c| (self.current.get(), c)));
+        }
+        Ok(())
+    }
+
+    fn definitions(&self) -> &HashMap<SymbolId, &'a Definition> {
+        self.declarations.get_or_init(|| {
+            let mut defs: HashMap<_, _> = self
+                .program
+                .groups
+                .iter()
+                .flatten()
+                .map(|d| (d.symbol, d))
+                .collect();
+            for node in &self.program.arena {
+                if let ExprKind::Block { steps, .. } | ExprKind::Fallible { steps, .. } = &node.kind
+                {
+                    for step in steps {
+                        if let Step::Define(d) = step {
+                            defs.insert(d.symbol, d);
+                        }
+                    }
+                }
+            }
+            defs
+        })
+    }
+
+    pub(super) fn visit(&self, i: usize, node: &ExprNode) -> Result<(), Error> {
+        self.current.set(i);
+        let (id, actual) = match &node.kind {
+            ExprKind::Reference(Target::Symbol(id)) | ExprKind::Load(id) => (id, Some(&node.ty)),
+            ExprKind::Call(Target::Symbol(id), _) => (id, node.callee_type.as_ref()),
+            _ => return Ok(()),
+        };
+        let Some(def) = self.definitions().get(id) else {
+            return Ok(());
+        };
+        let mut classes = def
+            .scheme
+            .constraints
+            .iter()
+            .filter(|c| matches!(c.class, Class::Eq | Class::Hash))
+            .peekable();
+        if classes.peek().is_none() {
+            return Ok(());
+        }
+        let bad = || {
+            invalid(
+                node.span,
+                "invalid HIR instance of a capability-constrained definition",
+            )
+        };
+        let actual = actual.ok_or_else(bad)?;
+        let mut types = HashMap::new();
+        let mut rows = HashMap::new();
+        if !match_instance(&def.scheme.ty, actual, &mut types, &mut rows) {
+            return Err(bad());
+        }
+        for c in classes {
+            match &c.ty {
+                Type::Var(v) => {
+                    self.require(c.class, types.get(v).copied().ok_or_else(bad)?, node.span)?
+                }
+                Type::Record(Row {
+                    fields,
+                    tail: Some(v),
+                }) if fields.is_empty() => self.require(
+                    c.class,
+                    &Type::Record(rows.get(v).cloned().ok_or_else(bad)?),
+                    node.span,
+                )?,
+                _ => return Err(bad()),
+            }
+        }
+        Ok(())
+    }
+
+    /// The postorder ownership pass has proved each body spans [begin,end].
+    /// A variable quantified by the nearest owning declaration may only rely
+    /// on that declaration's constraints, including a captured outer variable.
+    /// Variables internal to an expression (e.g. the payload of ?0) need not
+    /// appear in a published signature and cannot be specialized by a caller.
+    pub(super) fn check_scopes(&self, begins: &[usize]) -> Result<(), Error> {
+        let pending = self.pending.borrow();
+        if pending.is_empty() {
+            return Ok(());
+        }
+        let mut owners: HashMap<u32, Vec<&Definition>> = HashMap::new();
+        for &d in self.definitions().values() {
+            for &v in &d.scheme.vars {
+                owners.entry(v).or_default().push(d);
+            }
+        }
+        for (site, c) in pending.iter() {
+            let var = match &c.ty {
+                Type::Var(v) => *v,
+                Type::Record(Row { tail: Some(v), .. }) => *v,
+                _ => {
+                    return Err(invalid(
+                        self.program.arena[*site].span,
+                        "invalid abstract class obligation",
+                    ))
+                }
+            };
+            if let Some(owner) = owners
+                .get(&var)
+                .into_iter()
+                .flatten()
+                .copied()
+                .filter(|d| (begins[d.body.0]..=d.body.0).contains(site))
+                .min_by_key(|d| d.body.0 - begins[d.body.0])
+            {
+                if !owner.scheme.constraints.contains(c) {
+                    return Err(invalid(
+                        self.program.arena[*site].span,
+                        format!(
+                            "HIR declaration lacks {} {} for its checked operation",
+                            c.class, c.ty
+                        ),
+                    ));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) fn reference(
+        &self,
+        op: CoreOp,
+        arity: usize,
+        mut output: &Type,
+        at: Span,
+    ) -> Result<(), Error> {
+        let mut inputs = Vec::with_capacity(arity);
+        for _ in 0..arity {
+            let Type::Fun(input, rest) = output else {
+                return Err(invalid(
+                    at,
+                    "incomplete HIR capability-bearing callable type",
+                ));
+            };
+            inputs.push(input.as_ref());
+            output = rest;
+        }
+        self.operation(op, &inputs, output, at)
+    }
+
+    pub(super) fn operation(
+        &self,
+        op: CoreOp,
+        inputs: &[&Type],
+        output: &Type,
+        at: Span,
+    ) -> Result<(), Error> {
+        use CoreOp::*;
+        if *output == Type::Never && inputs.contains(&&Type::Never) {
+            return Ok(());
+        }
+        let bad = || {
+            invalid(
+                at,
+                "HIR operands disagree with checked equality or key contract",
+            )
+        };
+        let key = |i: usize| match inputs.get(i) {
+            Some(Type::Fun(_, out)) => Ok(out.as_ref()),
+            _ => Err(bad()),
+        };
+        let hash = |i| self.require(Class::Hash, key(i)?, at);
+        match op {
+            Equal | NotEqual | EqualWhole => {
+                let [left, right] = inputs else {
+                    return Err(bad());
+                };
+                // A whole dense comparison allows promotion between exact element
+                // domains; otherwise its operands are entire structural values.
+                use crate::builtins::MathShape;
+                let (a, b, shape) = if op == EqualWhole {
+                    let (a, b) = match (left.array_element(), right.array_element()) {
+                        (Some(a), Some(b)) => (a, b),
+                        _ => (*left, *right),
+                    };
+                    (a, b, MathShape::Scalar)
+                } else {
+                    let l = MathShape::of(left);
+                    let r = MathShape::of(right);
+                    let shape = match (l, r) {
+                        (MathShape::Scalar, b) => b,
+                        (a, MathShape::Scalar) => a,
+                        (a, b) if a == b => a,
+                        _ => return Err(bad()),
+                    };
+                    (
+                        l.inner(left).ok_or_else(bad)?,
+                        r.inner(right).ok_or_else(bad)?,
+                        shape,
+                    )
+                };
+                self.require(Class::Eq, a, at)?;
+                self.require(Class::Eq, b, at)?;
+                let exact =
+                    |t: &Type| matches!(t, Type::Prim(Prim::N | Prim::Z | Prim::Q | Prim::D));
+                if !(relational_same(a, b) || exact(a) && exact(b)) {
+                    return Err(bad());
+                }
+                if *output != shape.wrap(Type::Prim(Prim::B)) {
+                    return Err(bad());
+                }
+            }
+            Group => {
+                let ty = key(0)?;
+                let Type::Dict(k, v) = output else {
+                    return Err(bad());
+                };
+                if !relational_same(ty, k) || !relational_same(inputs[1], v) {
+                    return Err(bad());
+                }
+                hash(0)?;
+            }
+            InnerJoin | LeftJoin | SemiJoin | AntiJoin | RightJoin | FullJoin | QueryJoin
+            | QueryLeft | QuerySemi | QueryAnti => {
+                if !relational_same(key(0)?, key(1)?) {
+                    return Err(bad());
+                }
+                hash(0)?;
+            }
+            QueryAggregate | Aggregate | TablePivot | WindowRownum | WindowRank
+            | WindowDenseRank | WindowCumsum => hash(0)?,
+            WindowLag | WindowLead | WindowRollMean => hash(1)?,
+            op if op.grouped_summary() => {
+                hash(usize::from(op == GroupQuantile))?;
+                if op == GroupDistinctCount {
+                    hash(1)?;
+                }
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+}
+
+/// Match a checked instance directionally; no metavariables are allocated and
+/// actual types never become more concrete merely to make a HIR call valid.
+fn match_instance<'a>(
+    template: &Type,
+    actual: &'a Type,
+    types: &mut HashMap<u32, &'a Type>,
+    rows: &mut HashMap<u32, Row>,
+) -> bool {
+    use Type::*;
+    match (template, actual) {
+        (Var(v), t) => relational_same(types.entry(*v).or_insert(t), t),
+        (Seq(a), Seq(b))
+        | (Table(a), Table(b))
+        | (Optional(a), Optional(b))
+        | (Action(a), Action(b)) => match_instance(a, b, types, rows),
+        (Fun(a, b), Fun(x, y)) | (Dict(a, b), Dict(x, y)) | (Result(a, b), Result(x, y)) => {
+            match_instance(a, x, types, rows) && match_instance(b, y, types, rows)
+        }
+        (Tuple(a), Tuple(b)) => {
+            a.len() == b.len()
+                && a.iter()
+                    .zip(b)
+                    .all(|(a, b)| match_instance(a, b, types, rows))
+        }
+        (Applied(id, a), Applied(other, b)) => {
+            id == other
+                && a.len() == b.len()
+                && a.iter()
+                    .zip(b)
+                    .all(|(a, b)| match_instance(a, b, types, rows))
+        }
+        (Record(a), Record(b)) => {
+            if !a.fields.iter().all(|(label, ty)| {
+                b.fields
+                    .iter()
+                    .find(|(l, _)| l == label)
+                    .is_some_and(|(_, t)| match_instance(ty, t, types, rows))
+            }) {
+                return false;
+            }
+            let Some(id) = a.tail else {
+                return b.tail.is_none() && a.fields.len() == b.fields.len();
+            };
+            let rest = crate::types::Row {
+                fields: b
+                    .fields
+                    .iter()
+                    .filter(|(l, _)| !a.fields.iter().any(|(k, _)| k == l))
+                    .cloned()
+                    .collect(),
+                tail: b.tail,
+            };
+            if let Some(previous) = rows.get(&id) {
+                previous.tail == rest.tail
+                    && previous.fields.len() == rest.fields.len()
+                    && previous.fields.iter().all(|(l, t)| {
+                        rest.fields
+                            .iter()
+                            .any(|(k, s)| k == l && relational_same(t, s))
+                    })
+            } else {
+                rows.insert(id, rest);
+                true
+            }
+        }
+        _ => template == actual,
+    }
+}
+pub(super) fn has_class_contract(op: CoreOp) -> bool {
+    use CoreOp::*;
+    op.grouped_summary()
+        || matches!(
+            op,
+            Equal
+                | NotEqual
+                | EqualWhole
+                | Group
+                | Aggregate
+                | InnerJoin
+                | LeftJoin
+                | SemiJoin
+                | AntiJoin
+                | RightJoin
+                | FullJoin
+                | QueryJoin
+                | QueryLeft
+                | QuerySemi
+                | QueryAnti
+                | QueryAggregate
+                | TablePivot
+                | WindowRownum
+                | WindowRank
+                | WindowDenseRank
+                | WindowCumsum
+                | WindowLag
+                | WindowLead
+                | WindowRollMean
+        )
+}

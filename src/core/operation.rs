@@ -388,6 +388,15 @@ pub enum CoreOp {
     ResBimap,
     SeqAp,
     SeqBind,
+    RecMerge,
+    RecDrop,
+    RecPath,
+    RecThen,
+    RecGet,
+    RecSet,
+    RecOver,
+    RecPreview,
+    RecOverSome,
 }
 
 impl CoreOp {
@@ -419,6 +428,22 @@ impl CoreOp {
 
     pub(crate) const fn context_combinator(self) -> bool {
         self.action_combinator() || self.pure_context_combinator()
+    }
+
+    pub(crate) fn record_operation(self) -> bool {
+        use CoreOp::*;
+        matches!(
+            self,
+            RecMerge
+                | RecDrop
+                | RecPath
+                | RecThen
+                | RecGet
+                | RecSet
+                | RecOver
+                | RecPreview
+                | RecOverSome
+        )
     }
 
     pub(crate) const fn structured_io(self) -> bool {

@@ -1,7 +1,6 @@
 //! Checked result types for builtin operands and callable references.
 use super::super::{a, b, f, function, o, p, result, s, Engine, R};
 use crate::types::{Class, Prim, Type};
-use std::collections::HashSet;
 
 impl Engine<'_> {
     pub(in crate::infer) fn builtin_types(
@@ -54,6 +53,12 @@ impl Engine<'_> {
             return Ok(output);
         }
         Ok(match n {
+            _ if spec
+                .and_then(|s| s.op)
+                .is_some_and(|op| op.record_operation()) =>
+            {
+                self.record_types(n, xs)?
+            }
             "^0" | "^1" => {
                 let (payload, result) = self.result_constructor(n, want);
                 self.unify(&xs[0], &payload)?;
@@ -175,7 +180,7 @@ impl Engine<'_> {
                 if !self.cx.free_vars(&ok).is_empty() {
                     return Err(self.err("json.decode needs a concrete success type annotation"));
                 }
-                if !self.json_decodable(&ok, &mut HashSet::new()) {
+                if !self.json_decodable(&ok) {
                     return Err(self.err(format!("unsupported json.decode schema {ok}")));
                 }
                 result(*ok, Self::standard_type("jsonerr"))
@@ -530,14 +535,14 @@ impl Engine<'_> {
                 let row =
                     match source {
                         Type::Seq(row)
-                            if matches!(
-                                row.as_ref(),
-                                Type::Record(_) | Type::Nominal(_) | Type::Tuple(_)
-                            ) =>
+                            if matches!(row.as_ref(), Type::Record(_) | Type::Tuple(_))
+                                || self.is_record_schema(&row) =>
                         {
                             *row
                         }
-                        Type::Record(_) | Type::Nominal(_) => self.column_record(&source)?,
+                        ref ty if matches!(ty, Type::Record(_)) || self.is_record_schema(ty) => {
+                            self.column_record(&source)?
+                        }
                         _ => return Err(self.err(
                             "#: reference needs a known sequence of rows or record-of-columns type",
                         )),

@@ -76,6 +76,7 @@ fn render(value: &V, style: Style) -> String {
         V::Outcome(Err(f)) => format!("err {}", show(&f.payload)),
         V::Fun(_) => "<function>".into(),
         V::Action(_) => "<action>".into(),
+        V::Lens(_) => "<lens>".into(),
         V::Query(_) => "<query>".into(),
     }
 }

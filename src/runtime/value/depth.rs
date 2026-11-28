@@ -15,7 +15,7 @@ enum Children {
     Dense(Rc<array::Dense>),
     Record(SharedValues<(Box<str>, V)>),
     Table(Rc<Table>),
-    Dict(Rc<[(V, V)]>),
+    Dict(SharedValues<(V, V)>),
 }
 
 impl Children {

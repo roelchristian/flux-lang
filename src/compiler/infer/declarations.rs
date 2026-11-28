@@ -30,6 +30,9 @@ fn syntactic_value(e: &Expr) -> bool {
         | Expr::Lambda(..)
         | Expr::TypedLambda(..) => true,
         Expr::Tuple(es) | Expr::Array(es) => es.iter().all(syntactic_value),
+        Expr::Dictionary(entries) => entries
+            .iter()
+            .all(|(k, v)| syntactic_value(k) && syntactic_value(v)),
         Expr::Record(fs) | Expr::NamedRecord(_, fs) => fs.iter().all(|(_, x)| syntactic_value(x)),
         // A generalized tacit block is a closure only after all eager
         // captures are initialized. Do not generalize expansive captures.

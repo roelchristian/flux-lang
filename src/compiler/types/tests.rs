@@ -180,40 +180,42 @@ fn composite_requirements_normalize_before_and_after_binding() {
 }
 
 #[test]
-fn open_record_equality_normalizes_new_fields_after_row_binding() {
-    let mut cx = InferCtx::new();
-    let tail = cx.fresh_row();
-    let a = cx.fresh();
-    let b = cx.fresh();
-    let open = row(&[("a", a.clone())], Some(tail));
-    cx.require(Class::Eq, &open).unwrap();
-    assert_eq!(
-        cx.constraints(),
-        vec![
-            Constraint {
-                class: Class::Eq,
-                ty: a.clone()
-            },
-            Constraint {
-                class: Class::Eq,
-                ty: row(&[], Some(tail))
-            },
-        ]
-    );
-    cx.unify(&open, &row(&[("a", t(Prim::C)), ("b", b.clone())], None))
-        .unwrap();
-    assert_eq!(
-        cx.constraints(),
-        vec![Constraint {
-            class: Class::Eq,
-            ty: b.clone()
-        }]
-    );
-    let action = Type::Action(Box::new(t(Prim::Unit)));
-    assert!(cx
-        .unify(&b, &action)
-        .unwrap_err()
-        .contains("does not satisfy eq"));
+fn open_record_capabilities_normalize_new_fields_after_row_binding() {
+    for class in [Class::Eq, Class::Hash] {
+        let mut cx = InferCtx::new();
+        let tail = cx.fresh_row();
+        let a = cx.fresh();
+        let b = cx.fresh();
+        let open = row(&[("a", a.clone())], Some(tail));
+        cx.require(class, &open).unwrap();
+        assert_eq!(
+            cx.constraints(),
+            vec![
+                Constraint {
+                    class,
+                    ty: a.clone()
+                },
+                Constraint {
+                    class,
+                    ty: row(&[], Some(tail))
+                },
+            ]
+        );
+        cx.unify(&open, &row(&[("a", t(Prim::C)), ("b", b.clone())], None))
+            .unwrap();
+        assert_eq!(
+            cx.constraints(),
+            vec![Constraint {
+                class,
+                ty: b.clone()
+            }]
+        );
+        let action = Type::Action(Box::new(t(Prim::Unit)));
+        assert!(cx
+            .unify(&b, &action)
+            .unwrap_err()
+            .contains(&format!("does not satisfy {class}")));
+    }
 }
 
 #[test]

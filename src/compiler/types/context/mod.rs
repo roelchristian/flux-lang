@@ -9,6 +9,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Clone, Debug, Default)]
 pub struct InferCtx {
+    pub(crate) capabilities: std::sync::Arc<super::Capabilities>,
     next: u32,
     types: BTreeMap<u32, Type>,
     type_ids: BTreeSet<u32>,

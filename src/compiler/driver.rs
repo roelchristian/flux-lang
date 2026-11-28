@@ -372,9 +372,8 @@ fn prepare_checked<'a>(
         schema: match t {
             Type::Table(row) => {
                 let record = match row.as_ref() {
-                    Type::Record(record) => Some(record),
-                    Type::Nominal(name) => inferred.nominal_schema(name),
-                    _ => None,
+                    Type::Record(record) => Some(record.clone()),
+                    _ => inferred.instantiated_schema(row),
                 };
                 Some(public_text(&record.map_or_else(
                     || row.to_string(),
@@ -632,10 +631,7 @@ fn checked_interfaces(
                 _ => None,
             };
             let row = if matches!(m.kind, MemberKind::Record) {
-                nominal
-                    .as_ref()
-                    .and_then(|n| inferred.nominal_schema(n))
-                    .cloned()
+                inferred.instantiated_schema(&scheme.ty)
             } else {
                 None
             };

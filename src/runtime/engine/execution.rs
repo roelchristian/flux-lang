@@ -29,6 +29,11 @@ pub(super) enum Evaluation {
     Guarded(ExprId, usize),
 }
 
+enum MatchBinding<'a> {
+    Value(SymbolId, &'a V),
+    Tail(SymbolId, Span, &'a [V]),
+}
+
 impl Eval<'_> {
     pub(in crate::hir_eval) fn eval(&mut self, mut id: ExprId, mut env: usize) -> R<V> {
         let p = self.p;
@@ -353,6 +358,7 @@ impl Eval<'_> {
                     V::Sequence(xs)
                 }
             }
+            ExprKind::Dictionary(entries) => self.dictionary(entries, env, s)?,
             ExprKind::Record(fields) => V::Record(resources::SharedValues::try_named(
                 fields.len(),
                 fields.iter().map(|(name, _)| name.len()),
@@ -431,8 +437,15 @@ impl Eval<'_> {
                 for arm in arms {
                     if let Some(bindings) = self.match_value(&arm.pattern, &value)? {
                         let local = self.frame(env, s)?;
-                        for (id, value) in bindings {
-                            self.put(local, id, value.clone());
+                        // Only the selected arm may allocate bound sequence suffixes.
+                        for binding in bindings {
+                            let (id, value) = match binding {
+                                MatchBinding::Value(id, value) => (id, value.clone()),
+                                MatchBinding::Tail(id, span, tail) => {
+                                    (id, self.copy_match_tail(tail, span)?)
+                                }
+                            };
+                            self.put(local, id, value);
                         }
                         return Ok(Evaluation::Next(arm.body, local));
                     }
@@ -492,38 +505,77 @@ impl Eval<'_> {
         &mut self,
         pattern: &crate::hir::ValuePattern,
         value: &'v V,
-    ) -> R<Option<Vec<(SymbolId, &'v V)>>> {
-        use crate::hir::ValuePatternKind as P;
+    ) -> R<Option<Vec<MatchBinding<'v>>>> {
+        use crate::hir::{ValuePattern, ValuePatternKind as P};
+        enum Work<'p, 'v> {
+            Pattern(&'p ValuePattern, &'v V),
+            Tail(&'p ValuePattern, &'v [V]),
+        }
         let mut bindings = Vec::new();
-        let mut stack = vec![(pattern, value)];
-        while let Some((pattern, value)) = stack.pop() {
+        let mut stack = vec![Work::Pattern(pattern, value)];
+        while let Some(job) = stack.pop() {
+            let (pattern, value) = match job {
+                Work::Pattern(pattern, value) => (pattern, value),
+                Work::Tail(pattern, tail) => {
+                    self.tick(pattern.span)?;
+                    match pattern.kind {
+                        P::Bind(id) => bindings.push(MatchBinding::Tail(id, pattern.span, tail)),
+                        P::Wildcard => {}
+                        _ => return Err(invariant(pattern.span, "invalid checked sequence rest")),
+                    }
+                    continue;
+                }
+            };
             self.tick(pattern.span)?;
+            let descend = |(pattern, value)| Work::Pattern(pattern, value);
             match (&pattern.kind, value) {
                 (P::Wildcard, _) => {}
-                (P::Bind(id), value) => bindings.push((*id, value)),
+                (P::Bind(id), value) => bindings.push(MatchBinding::Value(*id, value)),
                 (P::Constructor(id, fields), V::Variant(actual))
                     if *id == actual.constructor && fields.len() == actual.fields.len() =>
                 {
-                    stack.extend(fields.iter().zip(actual.fields.iter()).rev());
+                    stack.extend(fields.iter().zip(actual.fields.iter()).rev().map(descend));
                 }
                 (P::Tuple(parts), V::Tuple(values)) if parts.len() == values.len() => {
-                    stack.extend(parts.iter().zip(values.iter()).rev());
+                    stack.extend(parts.iter().zip(values.iter()).rev().map(descend));
+                }
+                (P::Sequence { prefix, rest }, V::Sequence(values))
+                    if prefix.len() <= values.len()
+                        && (rest.is_some() || prefix.len() == values.len()) =>
+                {
+                    if let Some(rest) = rest {
+                        stack.push(Work::Tail(rest, &values[prefix.len()..]));
+                    }
+                    stack.extend(prefix.iter().zip(values.iter()).rev().map(descend));
                 }
                 (P::Record(parts), V::Record(values)) => {
                     for (name, part) in parts.iter().rev() {
                         let Some((_, value)) = values.iter().find(|(key, _)| key == name) else {
                             return Ok(None);
                         };
-                        stack.push((part, value));
+                        stack.push(Work::Pattern(part, value));
                     }
                 }
-                (P::Optional(Some(part)), V::Optional(Some(value))) => stack.push((part, value)),
+                (P::Optional(Some(part)), V::Optional(Some(value))) => {
+                    stack.push(Work::Pattern(part, value));
+                }
                 (P::Optional(None), V::Optional(None)) | (P::Unit, V::Unit) => {}
                 (P::Bool(expected), V::Bool(actual)) if expected == actual => {}
                 _ => return Ok(None),
             }
         }
         Ok(Some(bindings))
+    }
+    fn copy_match_tail(&mut self, tail: &[V], span: Span) -> R<V> {
+        self.charge_work(tail.len(), span)?;
+        let controlled = self.controlled;
+        let inputs = tail.iter().enumerate().map(|(i, item)| {
+            if controlled && i != 0 && i % 1_024 == 0 {
+                crate::hir_eval::cancellation::checkpoint(span)?;
+            }
+            Ok(item.clone())
+        });
+        resources::SharedValues::try_collect(tail.len(), span, inputs).map(V::Sequence)
     }
     pub(in crate::hir_eval) fn block(
         &mut self,

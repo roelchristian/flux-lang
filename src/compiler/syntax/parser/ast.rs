@@ -49,6 +49,7 @@ pub enum Stmt {
     },
     Schema {
         name: String,
+        type_params: Vec<String>,
         fields: Vec<(String, TypeAnnotation)>,
         start: usize,
     },
@@ -93,6 +94,10 @@ pub enum MatchPatternKind {
     Bind(String),
     Constructor(String, Vec<MatchPattern>),
     Tuple(Vec<MatchPattern>),
+    Sequence {
+        prefix: Vec<MatchPattern>,
+        rest: Option<Box<MatchPattern>>,
+    },
     Record(Vec<(String, MatchPattern)>),
     Optional(Option<Box<MatchPattern>>),
     Bool(bool),
@@ -116,6 +121,7 @@ pub enum Expr {
     Ref(String),
     Tuple(Vec<Expr>),
     Array(Vec<Expr>),
+    Dictionary(Vec<(Expr, Expr)>),
     Cases(Vec<(Expr, Expr)>, Box<Expr>),
     Lambda(Vec<String>, Box<Expr>),
     TypedLambda(Vec<String>, Vec<Option<TypeAnnotation>>, Box<Expr>),
@@ -166,6 +172,13 @@ impl Expr {
         match self {
             Self::Call(_, es) | Self::Tuple(es) | Self::Array(es) | Self::Pipeline(es) => {
                 es.iter().try_for_each(visit)
+            }
+            Self::Dictionary(entries) => {
+                for (key, value) in entries {
+                    visit(key)?;
+                    visit(value)?;
+                }
+                Ok(())
             }
             Self::Cases(pairs, fallback) => {
                 for (cond, branch) in pairs {

@@ -67,3 +67,115 @@ fn callable_instances_project_numeric_types_through_generic_sums() {
     );
     assert_eq!(hir_eval::run(&p).unwrap().stdout, "(2.40, 14)\n");
 }
+
+#[test]
+fn sequence_pattern_admission_rejects_malformed_shapes_and_bindings() {
+    use flux_lang::types::Type;
+    use hir::{Span, ValuePattern};
+    let program = checked(
+        "f(xs:[z]):[z] := ?= xs { [] : []; [x | tail] : tail; }; !{ ^{ ^? ! print f [1z 2z]; () } };",
+    );
+    assert_eq!(hir_eval::run(&program).unwrap().stdout, "[2]\n");
+    let (id, subject) = program
+        .arena
+        .iter()
+        .enumerate()
+        .find_map(|(id, node)| match node.kind {
+            ExprKind::Match { value, .. } => Some((id, value)),
+            _ => None,
+        })
+        .unwrap();
+    for (mutation, diagnostic) in [
+        (0, "sequence pattern needs a sequence subject"),
+        (1, "duplicate HIR binding"),
+        (2, "sequence rest pattern"),
+        (3, "sequence pattern prefix"),
+    ] {
+        let mut p = program.clone();
+        if mutation == 0 {
+            p.arena[subject.0].ty = Type::Prim(flux_lang::types::Prim::Z);
+        } else {
+            let ExprKind::Match { arms, .. } = &mut p.arena[id].kind else {
+                unreachable!();
+            };
+            let ValuePatternKind::Sequence { prefix, rest } = &mut arms[1].pattern.kind else {
+                unreachable!();
+            };
+            match mutation {
+                1 => *rest = Some(Box::new(prefix[0].clone())),
+                2 => rest.as_mut().unwrap().kind = ValuePatternKind::Unit,
+                3 => prefix.resize(
+                    65,
+                    ValuePattern {
+                        span: Span::default(),
+                        kind: ValuePatternKind::Wildcard,
+                    },
+                ),
+                _ => unreachable!(),
+            }
+        }
+        let mut output = Vec::new();
+        let error = hir_eval::run_with_output(&p, &mut output).unwrap_err();
+        assert_eq!(error.structured().unwrap().category, Category::InvalidHir);
+        assert!(error.message.contains(diagnostic), "{}", error.message);
+        assert!(output.is_empty());
+    }
+}
+
+#[test]
+fn admits_sequence_patterns_against_instantiated_sum_payloads_only() {
+    use flux_lang::types::{Prim, Type};
+    let mut program = checked(
+        "packet[~a,~b] :: { | frame ~b ~a; };         f(v:packet[[z],b]):z := ?= v { frame _ [] : 0z; frame _ [head | _] : head; };         !{ ^{ ^? ! print f (frame 1b [17z]); () } };",
+    );
+    assert_eq!(hir_eval::run(&program).unwrap().stdout, "17\n");
+    let subject = program
+        .arena
+        .iter()
+        .find_map(|node| match node.kind {
+            ExprKind::Match { value, .. } => Some(value),
+            _ => None,
+        })
+        .unwrap();
+    let Type::Applied(_, args) = &mut program.arena[subject.0].ty else {
+        panic!("expected instantiated nominal sum");
+    };
+    args[0] = Type::Prim(Prim::Z);
+    let error = hir::validate(&program).unwrap_err();
+    assert_eq!(error.structured().unwrap().category, Category::InvalidHir);
+    assert!(
+        error
+            .message
+            .contains("sequence pattern needs a sequence subject"),
+        "{}",
+        error.message
+    );
+}
+
+#[test]
+fn sequence_pattern_admission_checks_the_enclosing_product_shape() {
+    use flux_lang::types::{Prim, Type};
+    let mut program = checked(
+        "f(p:([z],b)):z := ?= p { ([head | _],_) : head; _ : 0z; };
+         !{ ^{ ^? ! print f ([17z],1b); () } };",
+    );
+    let subject = program
+        .arena
+        .iter()
+        .find_map(|node| match node.kind {
+            ExprKind::Match { value, .. } => Some(value),
+            _ => None,
+        })
+        .unwrap();
+    assert_eq!(hir_eval::run(&program).unwrap().stdout, "17\n");
+    program.arena[subject.0].ty = Type::Prim(Prim::Z);
+    let error = hir::validate(&program).unwrap_err();
+    assert_eq!(error.structured().unwrap().category, Category::InvalidHir);
+    assert!(
+        error
+            .message
+            .contains("nested sequence pattern tuple subject"),
+        "{}",
+        error.message
+    );
+}

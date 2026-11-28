@@ -1,8 +1,8 @@
 //! Checked dense-array dispatch and shape traversal.
 use super::{
-    as_bool, as_seq, equal, error, exact_i128, exact_index, invariant, numeric_identity,
-    numeric_reduce, order, resources, scalar_binary, CoreOp, Domain, Eval, Exact, LiftMode,
-    NumericResult, Rc, Span, Type, R, V,
+    as_bool, as_seq, error, exact_i128, exact_index, invariant, numeric_identity, numeric_reduce,
+    order, resources, scalar_binary, CoreOp, Domain, Eval, Exact, LiftMode, NumericResult, Rc,
+    Span, Type, R, V,
 };
 use crate::hir_eval::resources::SharedValues;
 

@@ -31,3 +31,5 @@ mod tabula_joins;
 mod tabula_queries;
 mod tabula_windows;
 mod tail_execution;
+
+mod record_optics;

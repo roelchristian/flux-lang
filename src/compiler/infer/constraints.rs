@@ -1,13 +1,6 @@
 //! Constraint enforcement, nominal capability evidence, and inference diagnostics.
 use super::{Engine, InferError, InferErrorKind, R};
 use crate::types::{Class, NominalId, Type};
-use std::collections::HashSet;
-
-fn type_has_nominal(t: &Type) -> bool {
-    t.find_map(|node| matches!(node, Type::Nominal(_) | Type::Applied(_, _)).then_some(()))
-        .is_some()
-}
-
 impl Engine<'_> {
     pub(super) fn err(&self, text: impl Into<String>) -> InferError {
         self.make_error(InferErrorKind::TypeError, text)
@@ -56,8 +49,6 @@ impl Engine<'_> {
     }
 
     pub(super) fn unify(&mut self, x: &Type, y: &Type) -> R<()> {
-        // The generic unifier cannot resolve nominal schema names. Check any
-        // pending class obligations that are about to take on a nominal type.
         let left = self.cx.resolve(x);
         let right = self.cx.resolve(y);
         let action_result = matches!((&left, &right), (Type::Action(a), Type::Action(b))
@@ -75,16 +66,10 @@ impl Engine<'_> {
             e.actual = Some(left.to_string());
             return Err(e);
         }
-        let has_nominal = type_has_nominal(&left) || type_has_nominal(&right);
         let error_conflict = if self.saw_result {
             self.error_conflict(&left, &right)
         } else {
             None
-        };
-        let pending = if has_nominal {
-            self.cx.constraints()
-        } else {
-            Vec::new()
         };
         self.cx
             .unify_committing(x, y)
@@ -100,14 +85,10 @@ impl Engine<'_> {
                 }
             })?;
         self.relations.wake_after_unify(&self.cx, &left, &right);
-        for c in pending {
-            self.nominal_evidence(c.class, &c.ty, &mut HashSet::new())?;
-        }
         Ok(())
     }
 
     pub(super) fn req(&mut self, c: Class, t: &Type) -> R<()> {
-        self.nominal_evidence(c, t, &mut HashSet::new())?;
         self.cx.require(c, t).map_err(|e| {
             let mut failure = self.err(e);
             failure.actual = Some(self.cx.resolve(t).to_string());
@@ -116,67 +97,40 @@ impl Engine<'_> {
         })
     }
 
-    fn nominal_evidence(&mut self, c: Class, t: &Type, seen: &mut HashSet<NominalId>) -> R<()> {
-        if !matches!(c, Class::Eq | Class::Hash) {
-            return Ok(());
+    pub(super) fn install_capabilities(&mut self, owners: impl IntoIterator<Item = NominalId>) {
+        use crate::types::CapabilityMember;
+        use std::collections::BTreeMap;
+        let mut group = BTreeMap::new();
+        for id in owners {
+            if let Some(row) = self.schemas.get(&id) {
+                group.insert(
+                    id.clone(),
+                    vec![CapabilityMember {
+                        params: self.result.schema_params[&id].clone(),
+                        parts: row.fields.clone(),
+                    }],
+                );
+            } else if let Some(constructors) = self.sums.get(&id) {
+                let members = constructors
+                    .iter()
+                    .map(|c| CapabilityMember {
+                        params: self
+                            .result
+                            .constructor_parameters(*c)
+                            .expect("checked constructor signature"),
+                        parts: self.result.constructors[c]
+                            .payload
+                            .iter()
+                            .cloned()
+                            .map(|t| (self.resolver.symbol(*c).name.clone(), t))
+                            .collect(),
+                    })
+                    .collect();
+                group.insert(id, members);
+            }
         }
-        match self.cx.resolve(t) {
-            Type::Nominal(n) if seen.insert(n.clone()) => {
-                // Hash remains intentionally unavailable for nominal records.
-                if c == Class::Hash {
-                    return Err(
-                        self.err(format!("nominal record {} does not satisfy hash", n.name))
-                    );
-                }
-                if let Some(ids) = self.sums.get(&n).cloned() {
-                    for id in ids {
-                        let payload = self.result.constructors[&id].payload.clone();
-                        for t in payload {
-                            self.nominal_evidence(c, &t, seen)?;
-                            self.cx.require(c, &t).map_err(|text| {
-                                self.err(format!(
-                                    "constructor {} payload: {text}",
-                                    self.resolver.symbol(id).name
-                                ))
-                            })?;
-                        }
-                    }
-                } else {
-                    let row = self
-                        .schemas
-                        .get(&n)
-                        .cloned()
-                        .ok_or_else(|| self.err(format!("unknown schema {}", n.name)))?;
-                    for (field, t) in row.fields {
-                        self.nominal_evidence(c, &t, seen)?;
-                        self.cx.require(c, &t).map_err(|text| {
-                            self.err(format!("field {}.{field}: {text}", n.name))
-                        })?;
-                    }
-                }
-            }
-            ref t if t.array_element().is_some() => {
-                self.nominal_evidence(c, t.array_element().unwrap(), seen)?
-            }
-            Type::Seq(x) | Type::Table(x) | Type::Optional(x) => {
-                self.nominal_evidence(c, &x, seen)?
-            }
-            Type::Dict(k, v) | Type::Result(k, v) => {
-                self.nominal_evidence(c, &k, seen)?;
-                self.nominal_evidence(c, &v, seen)?;
-            }
-            Type::Tuple(ts) => {
-                for t in ts {
-                    self.nominal_evidence(c, &t, seen)?;
-                }
-            }
-            Type::Record(r) => {
-                for (_, t) in r.fields {
-                    self.nominal_evidence(c, &t, seen)?;
-                }
-            }
-            _ => {}
+        if !group.is_empty() {
+            std::sync::Arc::make_mut(&mut self.cx.capabilities).extend(group);
         }
-        Ok(())
     }
 }

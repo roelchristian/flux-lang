@@ -80,7 +80,7 @@ impl Engine<'_> {
             )));
         }
         if spec.effect == crate::builtins::Effect::ExecuteAction
-            || matches!(spec.canonical, "??" | "@" | "@@")
+            || matches!(spec.canonical, "??" | "@" | "@@" | "rec.path" | "rec.drop")
         {
             return Err(self.err(format!(
                 "{} is a special form, not a function reference",
@@ -230,6 +230,12 @@ impl Engine<'_> {
             self.saw_result = true;
         }
         let result = match n {
+            _ if spec
+                .and_then(|s| s.op)
+                .is_some_and(|op| op.record_operation()) =>
+            {
+                self.record_call(env, n, args, want, effect)?
+            }
             "df.schema" | "df.describe" => {
                 let table = self.expr(env, &args[0], None, effect)?;
                 if table == Type::Never {
@@ -421,7 +427,8 @@ impl Engine<'_> {
                     .expressions
                     .insert(self.syntax_id(&args[0]), s(row.clone()));
                 match self.cx.resolve(&row) {
-                    Type::Record(_) | Type::Nominal(_) | Type::Tuple(_) => {}
+                    Type::Record(_) | Type::Tuple(_) => {}
+                    ref ty if self.is_record_schema(ty) => {}
                     _ => return Err(self.err("table rows need a tuple or record schema")),
                 }
                 Type::Table(b(row))
@@ -447,10 +454,13 @@ impl Engine<'_> {
                 let src = self.expr(env, &args[0], struct_want.as_ref(), effect)?;
                 let r = match self.cx.resolve(&src) {
                     Type::Seq(t) => match self.cx.resolve(&t) {
-                        Type::Record(_) | Type::Nominal(_) | Type::Tuple(_) => *t,
+                        Type::Record(_) | Type::Tuple(_) => *t,
+                        ref ty if self.is_record_schema(ty) => *t,
                         _ => return Err(self.err("#: expects tuple or record rows")),
                     },
-                    Type::Nominal(_) | Type::Record(_) => self.column_record(&src)?,
+                    ref ty if matches!(ty, Type::Record(_)) || self.is_record_schema(ty) => {
+                        self.column_record(&src)?
+                    }
                     _ => return Err(self.err("#: expects row sequence or record of columns")),
                 };
                 Type::Table(b(r))

@@ -26,6 +26,8 @@ mod math;
 #[path = "../stdlib/native/mod.rs"]
 mod native;
 mod numeric;
+#[path = "../stdlib/records.rs"]
+mod records;
 #[path = "../stdlib/reduce.rs"]
 mod reduction;
 mod relational;

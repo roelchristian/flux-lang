@@ -203,10 +203,20 @@ impl Parser {
                 "mutation with `<-` is reserved, not implemented",
             )),
             "?=" => self.match_expression(effect),
-            "#{" => Err(Error::new(
-                t.start,
-                "dictionary literals are not implemented",
-            )),
+            "#{" => {
+                let mut entries = Vec::new();
+                while !self.eat("}") {
+                    let key = self.expr(effect)?;
+                    self.expect(":")?;
+                    let value = self.expr(effect)?;
+                    entries.push((key, value));
+                    if !self.eat(";") {
+                        self.expect("}")?;
+                        break;
+                    }
+                }
+                Ok(Expr::Dictionary(entries))
+            }
             "&{" if t.start == t.end => self.modern_anonymous_tacit(0),
             "&{" => self.tacit_block(0),
             "@." | "@," | "@&" => {

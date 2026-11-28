@@ -130,12 +130,22 @@ pub(crate) fn lower_live(
         .as_ref()
         .map(|e| lower.expr(e, Span::at(program.entry_start.unwrap_or(0))))
         .transpose()?;
+    let mut constructor_parameters = HashMap::new();
     let constructors = inference
         .constructors
         .iter()
         .map(|(&id, c)| {
-            let name = crate::visible_symbol(&resolution.symbol(id).name);
-            (
+            let symbol = resolution.symbol(id);
+            let name = crate::visible_symbol(&symbol.name);
+            let metadata_error =
+                || Boundary::missing(Span::at(symbol.start), "constructor type parameters");
+            let params = inference
+                .constructor_parameters(id)
+                .ok_or_else(metadata_error)?;
+            if !params.is_empty() {
+                constructor_parameters.insert(id, params);
+            }
+            Ok((
                 id,
                 ConstructorDef {
                     owner: c.owner.clone(),
@@ -143,17 +153,27 @@ pub(crate) fn lower_live(
                     name: Rc::from(name),
                     payload: c.payload.clone(),
                 },
-            )
+            ))
         })
-        .collect();
+        .collect::<Result<_, Boundary>>()?;
     Ok(HirProgram {
         arena: lower.arena,
         constructors,
+        constructor_parameters,
         nominal_schemas: inference
             .schemas
             .iter()
-            .map(|(id, row)| (id.clone(), Rc::new(TableSchema::Named(row.fields.clone()))))
-            .collect(),
+            .map(|(id, row)| {
+                let template = inference
+                    .schema_params
+                    .get(id)
+                    .and_then(|params| super::program::NominalLayout::checked(params, row))
+                    .ok_or_else(|| {
+                        Boundary::missing(Span::at(0), "malformed nominal record schema template")
+                    })?;
+                Ok((id.clone(), template))
+            })
+            .collect::<Result<_, Boundary>>()?,
         standard_constructors: resolution
             .standard_constructors()
             .map(|(owner, name, id)| ((owner.to_owned(), name.to_owned()), id))
@@ -203,9 +223,9 @@ impl Lower<'_> {
         Ok(steps)
     }
     fn table_schema(&self, ty: &Type) -> Option<Rc<TableSchema>> {
-        table_schema(ty, |id| {
-            let row = self.inference.nominal_schema(id)?;
-            Some(Rc::new(TableSchema::Named(row.fields.clone())))
+        table_schema(ty, |ty| {
+            let row = self.inference.instantiated_schema(ty)?;
+            Some(Rc::new(TableSchema::Named(row.fields)))
         })
     }
     fn definition(&mut self, d: &Stmt) -> Result<Definition, Boundary> {
@@ -255,6 +275,13 @@ impl Lower<'_> {
                 descend(fields)?,
             ),
             S::Tuple(parts) => V::Tuple(descend(parts)?),
+            S::Sequence { prefix, rest } => V::Sequence {
+                prefix: descend(prefix)?,
+                rest: rest
+                    .as_deref()
+                    .map(|p| self.value_pattern(p).map(Box::new))
+                    .transpose()?,
+            },
             S::Record(parts) => V::Record(
                 parts
                     .iter()
@@ -496,6 +523,12 @@ impl Lower<'_> {
                 }
                 Recover { result, arms }
             }
+            Expr::Dictionary(entries) => Dictionary(
+                entries
+                    .iter()
+                    .map(|(k, v)| Ok((self.expr(k, span)?, self.expr(v, span)?)))
+                    .collect::<Result<_, _>>()?,
+            ),
             Expr::Record(fields) | Expr::NamedRecord(_, fields) => Record(
                 fields
                     .iter()

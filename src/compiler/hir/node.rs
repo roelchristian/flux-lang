@@ -111,6 +111,10 @@ pub enum ValuePatternKind {
     Bind(SymbolId),
     Constructor(SymbolId, Vec<ValuePattern>),
     Tuple(Vec<ValuePattern>),
+    Sequence {
+        prefix: Vec<ValuePattern>,
+        rest: Option<Box<ValuePattern>>,
+    },
     Record(Vec<(Box<str>, ValuePattern)>),
     Optional(Option<Box<ValuePattern>>),
     Bool(bool),
@@ -132,6 +136,8 @@ pub enum ExprKind {
     Call(Target, Vec<ExprId>),
     Tuple(Vec<ExprId>),
     Sequence(Vec<ExprId>),
+    /// Interleaved authored evaluation; duplicate keys fail before their value.
+    Dictionary(Vec<(ExprId, ExprId)>),
     Record(Vec<(Box<str>, ExprId)>),
     Cases {
         branches: Vec<(ExprId, ExprId)>,

@@ -24,6 +24,22 @@ bodies and applies the value restriction when generalizing completed groups.
 Declaration-site environments and dependency-ordered checking do not change
 the runtime's source order for local initializers and effects.
 
+Nominal record templates are keyed by lexical declaration identity. Inference
+and HIR substitute the ordered actual arguments simultaneously into declared
+field types; runtime table and codec layouts never inspect example rows.
+Monomorphic layouts keep their shared representation. Equality and hash
+capabilities use a worklist over nominal templates. Each summary either rejects
+the class or lists required parameter positions; constructor-local variable IDs
+are never expanded recursively. HIR admission reuses the same derivation
+against its own metadata, including for first-class operations.
+
+The `rec` operations share ordinary inference for direct and first-class uses.
+HIR admission checks that path constructors and restrictions have an authored
+named selector, not just a matching function type. Runtime accessors retain
+only the validated label path; updates copy the records along that path and
+share unaffected payloads. A row tail is always a suffix, so a merge cannot
+append named fields after an unresolved left tail.
+
 Measure forward and reverse local dependency chains with a locked release
 build. The specimens have no script entry or runtime calls.
 
@@ -48,6 +64,13 @@ The formatter renders authored tokens, not the translated punctuation.
 Explicit source uses parser ranges for vertical alignment; offside source
 keeps authored margins and line breaks. Offside formatting checks both raw
 lexemes and the translated stream after adjusting harmless spacing.
+
+Dictionary literals have their own ordered expression in the AST and HIR.
+Admission verifies key and value witnesses for every pair, `hash` evidence
+(including empty input), and strict bottom propagation. The evaluator builds
+an insertion-ordered payload plus a temporary, budgeted membership index
+using the same canonical keys as grouping. It checks each key before calling
+the evaluator for its value; it does not evaluate a vector of pairs eagerly.
 
 ## Source architecture
 

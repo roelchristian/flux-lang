@@ -518,13 +518,17 @@ fn rejects_duplicate_pattern_binders_and_sum_parameters() {
             "tree[~a,~a] :: { | leaf ~a; };",
             "duplicate sum type parameter",
         ),
-        ("tree[~a] :: { field:q; };", "only on nominal sums"),
+        (
+            "box[~a,~a] :: { field:~a; };",
+            "duplicate record type parameter",
+        ),
     ] {
         assert!(
             parse(source).unwrap_err().message.contains(fragment),
             "{source}"
         );
     }
+    assert!(parse("tree[~a] :: { field:q; };").is_ok());
     assert!(parse_type_annotation("tree [q]").is_err());
 }
 

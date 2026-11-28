@@ -34,7 +34,8 @@ settling overloaded calls without conversions.
 
 [Functions](basics/functions.flx) contrasts direct calls, named parameters
 and `@ f x` for function values. [Trees](basics/trees.flx) keep names for
-matching and recursion. See [modules](modules/) for checked exports, or
+matching and recursion. [Record paths](basics/record-paths.flx) uses a sequence
+pattern and a composed accessor to correct one nested field in a sample. See [modules](modules/) for checked exports, or
 the [tacit reference](../docs/specification.md#tacit-function-algebra)
 for input selection and evaluation order.
 

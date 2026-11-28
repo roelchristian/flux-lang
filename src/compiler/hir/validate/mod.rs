@@ -1,12 +1,15 @@
 //! Structural admission checks for stand-alone typed HIR.
+mod capabilities;
 mod lexical;
 mod operations;
+mod records;
 use super::{
     ConstructorDef, CoreOp, Definition, ExprId, ExprKind, HirProgram, Pattern, Span, Step,
     TableSchema, Target, Type, ValuePattern, ValuePatternKind,
 };
 use crate::{
     builtins,
+    core::MAX_SEQUENCE_PATTERN_PREFIX,
     diagnostic::{Category, Diagnostic},
     types::Prim,
     Error,
@@ -128,8 +131,9 @@ fn pattern_binders(
     p: &HirProgram,
     pattern: &ValuePattern,
     mut binder: impl FnMut(SymbolId, Span) -> Result<(), Error>,
-) -> Result<(), Error> {
+) -> Result<bool, Error> {
     use ValuePatternKind::*;
+    let mut contains_sequence = false;
     let mut stack = vec![(pattern, 0)];
     while let Some((node, depth)) = stack.pop() {
         if depth >= 256 || node.span.start > node.span.end {
@@ -156,8 +160,112 @@ fn pattern_binders(
                     stack.push((field, depth + 1));
                 }
             }
+            Sequence { prefix, rest } => {
+                contains_sequence = true;
+                if prefix.len() > MAX_SEQUENCE_PATTERN_PREFIX
+                    || (prefix.is_empty() && rest.is_some())
+                {
+                    return Err(invalid(node.span, "invalid HIR sequence pattern prefix"));
+                }
+                if let Some(rest) = rest {
+                    if !matches!(rest.kind, Bind(_) | Wildcard) {
+                        return Err(invalid(rest.span, "invalid HIR sequence rest pattern"));
+                    }
+                    stack.push((rest, depth + 1));
+                }
+                stack.extend(prefix.iter().rev().map(|part| (part, depth + 1)));
+            }
             Optional(Some(payload)) => stack.push((payload, depth + 1)),
             Optional(None) | Wildcard | Bool(_) | Unit => {}
+        }
+    }
+    Ok(contains_sequence)
+}
+
+/// Validate sequence witnesses against the checked subject type, resolving
+/// nominal record and constructor payload templates from their ordered arguments.
+fn sequence_pattern_types(
+    program: &HirProgram,
+    pattern: &ValuePattern,
+    subject: &Type,
+) -> Result<(), Error> {
+    use ValuePatternKind::*;
+    let mut pending = vec![(pattern, subject.clone())];
+    while let Some((pattern, ty)) = pending.pop() {
+        if ty == Type::Never {
+            continue;
+        }
+        match (&pattern.kind, ty) {
+            (Sequence { prefix, .. }, Type::Seq(item)) => {
+                pending.extend(prefix.iter().rev().map(|part| (part, (*item).clone())));
+            }
+            (Sequence { .. }, _) => {
+                return Err(invalid(
+                    pattern.span,
+                    "HIR sequence pattern needs a sequence subject",
+                ));
+            }
+            (Tuple(parts), Type::Tuple(fields)) if parts.len() == fields.len() => {
+                pending.extend(parts.iter().zip(fields).rev());
+            }
+            (Tuple(_), _) => {
+                return Err(invalid(
+                    pattern.span,
+                    "invalid HIR nested sequence pattern tuple subject",
+                ));
+            }
+            (Optional(Some(part)), Type::Optional(inner)) => {
+                pending.push((part, *inner));
+            }
+            (Optional(Some(_)), _) => {
+                return Err(invalid(
+                    pattern.span,
+                    "invalid HIR nested sequence pattern optional subject",
+                ));
+            }
+            (Record(parts), ty) => {
+                let row = match ty {
+                    Type::Record(row) => Some(row),
+                    _ => program.nominal_row(&ty),
+                };
+                let row = row.ok_or_else(|| {
+                    invalid(
+                        pattern.span,
+                        "invalid HIR nested sequence pattern record subject",
+                    )
+                })?;
+                for (name, part) in parts.iter().rev() {
+                    let (_, ty) = row
+                        .fields
+                        .iter()
+                        .find(|(field, _)| field == &**name)
+                        .ok_or_else(|| {
+                            invalid(
+                                part.span,
+                                "missing HIR nested sequence pattern record field",
+                            )
+                        })?;
+                    pending.push((part, ty.clone()));
+                }
+            }
+            (Constructor(id, parts), ty) => {
+                let constructor = constructor(program, *id, pattern.span)?;
+                let params = program
+                    .constructor_parameters
+                    .get(id)
+                    .map_or(&[][..], Vec::as_slice);
+                let fields = ty
+                    .nominal_parts()
+                    .filter(|(owner, _)| *owner == &constructor.owner)
+                    .and_then(|(_, args)| {
+                        Type::instantiate_templates(&constructor.payload, params, args)
+                    })
+                    .ok_or_else(|| {
+                        invalid(pattern.span, "invalid HIR match constructor subject type")
+                    })?;
+                pending.extend(parts.iter().zip(fields).rev());
+            }
+            _ => {}
         }
     }
     Ok(())
@@ -192,17 +300,36 @@ pub fn validate(p: &HirProgram) -> Result<(), Error> {
     for d in p.groups.iter().flatten() {
         definition(d, p.arena.len(), &mut bindings, &mut callables)?;
     }
+    let capabilities = capabilities::CheckedCapabilities::new(p);
     let mut references = Vec::new();
     let mut source_ids = HashSet::new();
     let mut boundaries = HashSet::new();
     let mut escapes = Vec::new();
     for (i, node) in p.arena.iter().enumerate() {
         let at = node.span;
+        capabilities.visit(i, node)?;
         if !source_ids.insert(node.source_id) {
             return Err(invalid(at, "duplicate HIR source occurrence identity"));
         }
         if at.start > at.end {
             return Err(invalid(Span::at(at.start), "inverted HIR source span"));
+        }
+        if node.ty.lens_parts().is_some()
+            && matches!(
+                &node.kind,
+                ExprKind::Literal(_)
+                    | ExprKind::Reference(_)
+                    | ExprKind::Tuple(_)
+                    | ExprKind::Sequence(_)
+                    | ExprKind::Record(_)
+                    | ExprKind::Closure { .. }
+                    | ExprKind::Block {
+                        suspended: true,
+                        ..
+                    }
+            )
+        {
+            return Err(invalid(at, "invalid HIR value constructor for opaque lens"));
         }
         let child = |id| edge(id, i, at);
         let expected_lift = match &node.kind {
@@ -269,6 +396,9 @@ pub fn validate(p: &HirProgram) -> Result<(), Error> {
                 target(p, t, None, at, &mut references)?;
                 if let Target::Builtin(op) = t {
                     let spec = builtins::for_operation(*op).expect("validated target");
+                    if capabilities::has_class_contract(*op) {
+                        capabilities.reference(*op, spec.arity, &node.ty, at)?;
+                    }
                     let mathesis = spec.math_signature().is_some();
                     let algebra = spec.algebra_signature().is_some();
                     let complex = is_complex_arithmetic(*op)
@@ -278,7 +408,8 @@ pub fn validate(p: &HirProgram) -> Result<(), Error> {
                             .is_some();
                     let structured = op.deferred_query() || op.structured_io();
                     let contextual = uses_contextual_signature(*op);
-                    if is_new_dense_operation(*op)
+                    if op.record_operation()
+                        || is_new_dense_operation(*op)
                         || mathesis
                         || algebra
                         || complex
@@ -307,7 +438,9 @@ pub fn validate(p: &HirProgram) -> Result<(), Error> {
                             inputs.push(input.as_ref());
                             output = next;
                         }
-                        if mathesis {
+                        if op.record_operation() {
+                            records::signature(p, *op, &inputs, output, None, at)?;
+                        } else if mathesis {
                             mathesis_signature(spec, &inputs, output, at)?;
                         } else if algebra {
                             algebra_signature(spec, &inputs, output, at)?;
@@ -330,6 +463,10 @@ pub fn validate(p: &HirProgram) -> Result<(), Error> {
                 }
                 if let Target::Builtin(op) = t {
                     let spec = builtins::for_operation(*op).expect("validated target");
+                    if capabilities::has_class_contract(*op) {
+                        let inputs: Vec<_> = ids.iter().map(|id| &p.node(*id).ty).collect();
+                        capabilities.operation(*op, &inputs, &node.ty, at)?;
+                    }
                     let mathesis = spec.math_signature().is_some();
                     let algebra = spec.algebra_signature().is_some();
                     if is_complex_arithmetic(*op) {
@@ -344,14 +481,17 @@ pub fn validate(p: &HirProgram) -> Result<(), Error> {
                     }
                     let structured = op.deferred_query() || op.structured_io();
                     let contextual = uses_contextual_signature(*op);
-                    if is_new_dense_operation(*op)
+                    if op.record_operation()
+                        || is_new_dense_operation(*op)
                         || mathesis
                         || algebra
                         || structured
                         || contextual
                     {
                         let inputs: Vec<_> = ids.iter().map(|id| &p.arena[id.0].ty).collect();
-                        if mathesis {
+                        if op.record_operation() {
+                            records::signature(p, *op, &inputs, &node.ty, Some(ids), at)?;
+                        } else if mathesis {
                             mathesis_signature(spec, &inputs, &node.ty, at)?;
                         } else if algebra {
                             algebra_signature(spec, &inputs, &node.ty, at)?;
@@ -370,12 +510,80 @@ pub fn validate(p: &HirProgram) -> Result<(), Error> {
                     child(id)?;
                 }
             }
+            ExprKind::Dictionary(entries) => {
+                let (mut key_ty, mut value_ty) = match &node.ty {
+                    Type::Dict(k, v) => (Some(k.as_ref()), Some(v.as_ref())),
+                    Type::Never => (None, None),
+                    _ => return Err(invalid(at, "invalid HIR dictionary result type")),
+                };
+                let mut bottom = false;
+                for &(key, value) in entries {
+                    for (id, target) in [(key, &mut key_ty), (value, &mut value_ty)] {
+                        child(id)?;
+                        let item = p.node(id);
+                        if item.ty == Type::Never {
+                            bottom = true;
+                        } else if !operations::relational_same(
+                            target.get_or_insert(&item.ty),
+                            &item.ty,
+                        ) {
+                            return Err(invalid(
+                                item.span,
+                                "HIR dictionary entry disagrees with checked type",
+                            ));
+                        }
+                    }
+                }
+                if (node.ty == Type::Never) != bottom {
+                    return Err(invalid(at, "invalid HIR dictionary bottom evidence"));
+                }
+                if let Some(k) = key_ty {
+                    capabilities.require(crate::types::Class::Hash, k, at)?;
+                }
+            }
             ExprKind::Record(fields) => {
-                let mut names = HashSet::new();
+                let mut names = HashMap::with_capacity(fields.len());
                 for (name, id) in fields {
                     child(*id)?;
-                    if !names.insert(&**name) {
+                    if names.insert(name.as_ref(), *id).is_some() {
                         return Err(invalid(at, "duplicate HIR record field"));
+                    }
+                }
+                // Literal materialization must agree with the checked
+                // layout consumed by projections, dictionaries, and tables.
+                let layout = match &node.ty {
+                    Type::Record(row) => Some((std::borrow::Cow::Borrowed(row), "structural row")),
+                    Type::Never => None, // no record will be constructed
+                    ty if ty.nominal_parts().is_some() => {
+                        Some((
+                            std::borrow::Cow::Owned(p.nominal_row(ty).ok_or_else(|| {
+                                invalid(at, "invalid HIR nominal record instance")
+                            })?),
+                            "nominal schema",
+                        ))
+                    }
+                    _ => {
+                        return Err(invalid(
+                            at,
+                            "HIR record literal requires a checked record type",
+                        ))
+                    }
+                };
+                if let Some((layout, description)) = layout {
+                    if layout.tail.is_some()
+                        || layout.fields.len() != fields.len()
+                        || !layout.fields.iter().all(|(label, expected)| {
+                            names.get(label.as_str()).is_some_and(|id| {
+                                let actual = &p.node(*id).ty;
+                                *actual == Type::Never
+                                    || operations::relational_same(expected, actual)
+                            })
+                        })
+                    {
+                        return Err(invalid(
+                            at,
+                            format!("HIR record fields disagree with checked {description}"),
+                        ));
                     }
                 }
             }
@@ -436,9 +644,12 @@ pub fn validate(p: &HirProgram) -> Result<(), Error> {
                 }
                 for arm in arms {
                     child(arm.body)?;
-                    pattern_binders(p, &arm.pattern, |id, span| {
+                    let contains_sequence = pattern_binders(p, &arm.pattern, |id, span| {
                         introduce(&mut bindings, id, span)
                     })?;
+                    if contains_sequence {
+                        sequence_pattern_types(p, &arm.pattern, &p.node(*value).ty)?;
+                    }
                 }
             }
             ExprKind::Recover { result, arms } => {
@@ -489,7 +700,7 @@ pub fn validate(p: &HirProgram) -> Result<(), Error> {
             return Err(invalid(at, format!("unknown HIR error boundary {}", id.0)));
         }
     }
-    validate_lexical_ownership(p)
+    validate_lexical_ownership(p, &capabilities)
 }
 
 /// Lowering owns a contiguous, post-order tree, not a shared expression DAG.

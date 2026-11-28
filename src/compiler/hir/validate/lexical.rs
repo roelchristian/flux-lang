@@ -4,7 +4,10 @@ use super::{
     Step, SymbolId, Target,
 };
 
-pub(super) fn validate_lexical_ownership(p: &HirProgram) -> Result<(), Error> {
+pub(super) fn validate_lexical_ownership(
+    p: &HirProgram,
+    capabilities: &super::capabilities::CheckedCapabilities<'_>,
+) -> Result<(), Error> {
     let mut begins = Vec::with_capacity(p.arena.len());
     let mut owned = vec![false; p.arena.len()];
     let mut parents = vec![None; p.arena.len()];
@@ -45,6 +48,12 @@ pub(super) fn validate_lexical_ownership(p: &HirProgram) -> Result<(), Error> {
             ExprKind::Tuple(ids) | ExprKind::Sequence(ids) => {
                 for &id in ids {
                     child(id)?;
+                }
+            }
+            ExprKind::Dictionary(entries) => {
+                for &(key, value) in entries {
+                    child(key)?;
+                    child(value)?;
                 }
             }
             ExprKind::Record(fields) => {
@@ -196,5 +205,5 @@ pub(super) fn validate_lexical_ownership(p: &HirProgram) -> Result<(), Error> {
             _ => nearest,
         };
     }
-    Ok(())
+    capabilities.check_scopes(&begins)
 }

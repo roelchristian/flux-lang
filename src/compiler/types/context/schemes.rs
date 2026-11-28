@@ -62,6 +62,71 @@ pub(super) fn map_type(t: &Type, var: &impl Fn(u32) -> Type, row: &impl Fn(&Row)
     }
 }
 
+fn template_application<'a>(
+    params: &[u32],
+    args: &'a [Type],
+) -> Option<impl Fn(&Type) -> Type + 'a> {
+    if args.len() != params.len() {
+        return None;
+    }
+    let actual: BTreeMap<_, _> = params.iter().copied().zip(args).collect();
+    fn apply(t: &Type, actual: &BTreeMap<u32, &Type>) -> Type {
+        map_type(
+            t,
+            &|id| actual.get(&id).map_or(Type::Var(id), |ty| (**ty).clone()),
+            &|row| {
+                Type::Record(Row {
+                    fields: row
+                        .fields
+                        .iter()
+                        .map(|(n, ty)| (n.clone(), apply(ty, actual)))
+                        .collect(),
+                    tail: row.tail,
+                })
+            },
+        )
+    }
+    Some(move |ty: &Type| apply(ty, &actual))
+}
+
+impl Type {
+    /// Instantiate ordered payload templates with the subject's checked type arguments.
+    pub(crate) fn instantiate_templates(
+        fields: &[Self],
+        params: &[u32],
+        args: &[Self],
+    ) -> Option<Vec<Self>> {
+        if params.is_empty() && args.is_empty() {
+            return Some(fields.to_vec());
+        }
+        let instantiate = template_application(params, args)?;
+        Some(fields.iter().map(instantiate).collect())
+    }
+}
+
+impl Row {
+    /// Substitute actual type arguments simultaneously in a checked, closed
+    /// schema template. Arguments can themselves contain lexical type variables:
+    /// never recursively substitute inside the inserted argument.
+    pub(crate) fn instantiate(&self, params: &[u32], args: &[Type]) -> Option<Self> {
+        if args.len() != params.len() || self.tail.is_some() {
+            return None;
+        }
+        if params.is_empty() {
+            return Some(self.clone());
+        }
+        let instantiate = template_application(params, args)?;
+        Some(Row {
+            fields: self
+                .fields
+                .iter()
+                .map(|(n, ty)| (n.clone(), instantiate(ty)))
+                .collect(),
+            tail: None,
+        })
+    }
+}
+
 impl InferCtx {
     pub fn free_vars(&self, t: &Type) -> BTreeSet<u32> {
         let mut vars = BTreeSet::new();

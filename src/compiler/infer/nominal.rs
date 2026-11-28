@@ -66,6 +66,7 @@ impl Engine<'_> {
                 self.sums.insert(owner, ids);
             }
         }
+        self.install_capabilities(self.sums.keys().cloned().collect::<Vec<_>>());
         Ok(())
     }
 
@@ -95,23 +96,33 @@ impl Engine<'_> {
                     .last_mut()
                     .expect("lexical schema scope")
                     .insert(name.clone(), id.clone());
-                let ty = if let Stmt::Sum { type_params, .. } = stmt {
-                    self.sum_arities.insert(id.clone(), type_params.len());
-                    let distinct = type_params.iter().collect::<HashSet<_>>();
-                    if distinct.len() != type_params.len() {
-                        return Err(self.err("duplicate sum type parameter"));
-                    }
-                    if type_params.is_empty() {
-                        mono(Type::Nominal(id))
-                    } else {
-                        let args = type_params
-                            .iter()
-                            .map(|_| self.cx.fresh())
-                            .collect::<Vec<_>>();
-                        self.cx.generalize(&Type::Applied(id, args), &[], &[])
-                    }
-                } else {
+                let type_params = match stmt {
+                    Stmt::Schema { type_params, .. } | Stmt::Sum { type_params, .. } => type_params,
+                    _ => unreachable!(),
+                };
+                self.nominal_arities.insert(id.clone(), type_params.len());
+                if type_params.iter().collect::<HashSet<_>>().len() != type_params.len() {
+                    return Err(self.err("duplicate nominal type parameter"));
+                }
+                let args = type_params
+                    .iter()
+                    .map(|_| self.cx.fresh())
+                    .collect::<Vec<_>>();
+                if matches!(stmt, Stmt::Schema { .. }) {
+                    self.result.schema_params.insert(
+                        id.clone(),
+                        args.iter()
+                            .map(|t| match t {
+                                Type::Var(v) => *v,
+                                _ => unreachable!(),
+                            })
+                            .collect(),
+                    );
+                }
+                let ty = if args.is_empty() {
                     mono(Type::Nominal(id))
+                } else {
+                    self.cx.generalize(&Type::Applied(id, args), &[], &[])
                 };
                 self.result.bindings.insert(symbol, ty);
             }
@@ -121,6 +132,7 @@ impl Engine<'_> {
                 Stmt::Schema {
                     name,
                     fields,
+                    type_params,
                     start,
                 } => {
                     self.start = *start;
@@ -128,7 +140,7 @@ impl Engine<'_> {
                         .schema_id(name)
                         .expect("schema header installed")
                         .clone();
-                    self.install_schema(id, fields)?;
+                    self.install_schema(id, type_params, fields)?;
                 }
                 Stmt::Sum {
                     name,
@@ -195,6 +207,14 @@ impl Engine<'_> {
                 _ => {}
             }
         }
+        let owners = defs
+            .iter()
+            .filter_map(|stmt| match stmt {
+                Stmt::Schema { name, .. } | Stmt::Sum { name, .. } => self.schema_id(name).cloned(),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        self.install_capabilities(owners);
         Ok(())
     }
 
@@ -248,23 +268,101 @@ impl Engine<'_> {
             .collect()
     }
 
-    fn install_schema(&mut self, id: NominalId, fields: &[(String, TypeAnnotation)]) -> R<()> {
+    fn install_schema(
+        &mut self,
+        id: NominalId,
+        params: &[String],
+        fields: &[(String, TypeAnnotation)],
+    ) -> R<()> {
+        let formals = &self.result.schema_params[&id];
+        let mut vars = params
+            .iter()
+            .cloned()
+            .zip(formals.iter().copied().map(Type::Var))
+            .collect();
+        let declared: HashSet<_> = formals.iter().copied().collect();
         let mut row = Row {
             fields: vec![],
             tail: None,
         };
-        for (name, t) in fields {
-            let mut vars = HashMap::new();
-            let x = self.annotation(t, &mut vars)?;
-            if !vars.is_empty() {
-                return Err(self.err(format!("nominal field {name} requires a closed type")));
+        let mut seen = HashSet::new();
+        for (name, annotation) in fields {
+            let ty = self.annotation(annotation, &mut vars)?;
+            if self.cx.free_vars(&ty).iter().any(|v| !declared.contains(v)) {
+                let mut error = self.err(format!("nominal field {name} requires a closed type using only declared type parameters"));
+                error.start = annotation.span.start;
+                error.end = annotation.span.end;
+                return Err(error);
             }
-            if row.fields.iter().any(|(k, _)| k == name) {
+            if !seen.insert(name) {
                 return Err(self.err(format!("duplicate field {name}")));
             }
-            row.fields.push((name.clone(), x));
+            row.fields.push((name.clone(), ty));
         }
         self.schemas.insert(id, row);
         Ok(())
+    }
+
+    pub(super) fn is_record_schema(&self, ty: &Type) -> bool {
+        ty.nominal_parts().is_some_and(|(owner, args)| {
+            self.result
+                .schema_params
+                .get(owner)
+                .is_some_and(|params| params.len() == args.len())
+        })
+    }
+
+    pub(super) fn instantiated_schema(&self, ty: &Type) -> Option<Row> {
+        let (owner, args) = ty.nominal_parts()?;
+        self.schemas
+            .get(owner)?
+            .instantiate(self.result.schema_params.get(owner)?, args)
+    }
+
+    /// Fresh positional arguments per construction; use the caller's checked
+    /// expectation before field inference (including for nested record literals).
+    pub(super) fn record_instance(&mut self, id: NominalId, want: Option<&Type>) -> R<(Type, Row)> {
+        let params = self
+            .result
+            .schema_params
+            .get(&id)
+            .ok_or_else(|| self.err(format!("unknown schema {}", id.name)))?;
+        let template = self
+            .schemas
+            .get(&id)
+            .ok_or_else(|| self.err(format!("unknown schema {}", id.name)))?;
+        if params.is_empty() {
+            return Ok((Type::Nominal(id), template.clone()));
+        }
+        let args: Vec<_> = params.iter().map(|_| self.cx.fresh()).collect();
+        {
+            let used: HashSet<_> = template
+                .fields
+                .iter()
+                .flat_map(|(_, ty)| self.cx.free_vars(ty))
+                .collect();
+            for (&param, arg) in params.iter().zip(&args) {
+                if !used.contains(&param) {
+                    self.phantom_args.push((
+                        arg.clone(),
+                        self.start,
+                        self.active.as_ref().map_or(self.start, |r| r.end),
+                    ));
+                }
+            }
+        }
+        let row = template
+            .instantiate(params, &args)
+            .expect("fresh schema instance arity");
+        let ty = Type::Applied(id, args);
+        if let Some(expected) = want {
+            // An unrelated expected type must not mask an error in an earlier
+            // authored field. It will be checked by ordinary expression inference.
+            let expected = self.cx.resolve(expected);
+            if ty.nominal_parts().map(|(n, _)| n) == expected.nominal_parts().map(|(n, _)| n) {
+                self.unify(&ty, &expected)?;
+            }
+        }
+        Ok((ty, row))
     }
 }

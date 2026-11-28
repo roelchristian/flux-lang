@@ -62,6 +62,7 @@ pub fn module_items(path: &str) -> Option<impl Iterator<Item = (&'static str, us
         "rng" => Some("rng."),
         "reg" => Some("reg."),
         "infer" => Some("infer."),
+        "rec" => Some("rec."),
         "query" => Some("query."),
         "arrow" => Some("arrow."),
         "parquet" => Some("parquet."),
@@ -69,7 +70,7 @@ pub fn module_items(path: &str) -> Option<impl Iterator<Item = (&'static str, us
     };
     let members: &[Member] = match path {
         "io" => IO,
-        "query" | "arrow" | "parquet" => &[],
+        "rec" | "query" | "arrow" | "parquet" => &[],
         "csv" => CSV,
         "math" | "poly" | "num" | "lin" | "cx" | "dist" | "rng" | "reg" | "infer" => &[],
         "df" => TABLE,

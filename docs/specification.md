@@ -340,8 +340,15 @@ binding can generalize them. See
 Qualifiers such as `| num ~a` constrain explicit signatures. The classes
 are `num` (numeric), `eq` (semantic equality), `ord` (ordering) and
 `hash` (hashable key equality). Functions and actions cannot be compared
-structurally. Group and join keys admit hashable primitives and recursively
-hashable tuples and optionals, not arbitrary records or functions.
+structurally. Grouping, joins and dictionaries use the same key equivalence:
+hashable primitives (not complex), optional, tuple, structural and nominal
+record fields, and sum constructor tags with hashable payloads. Label order
+does not affect record equality or hashing. Different nominal identities do
+not unify. For parameterized records and sums, only parameters used by a
+stored field or alternative must satisfy the class; phantom parameters do not.
+Capabilities cover every possible constructor, not just the supplied variant.
+Sequences, arrays, tables, dictionaries, results, functions and actions are not
+hash keys. No ordering on records or sums is implied.
 Qualifiers must cover the operations used by a quantified signature.
 
 Local callables and values are checked in dependency groups. References
@@ -466,8 +473,22 @@ Use adjacent brackets for parameters and applications:
 sum. Multiple arguments are comma-separated; `tree[z]` and `tree[s]`
 are distinct applications. Each constructor use infers parameters from its
 payloads and their constraints; phantom parameters may need context.
-Parameterized records, higher-kinded types, GADTs and structural equality
-on parameterized sums are unavailable.
+Nominal records take the same ordinary type parameters. For example:
+
+```flux
+box[~a] ::
+    item : ~a
+wrap(x:~a):box[~a] := box { item := x }
+rows:#box[z] := #[]
+```
+
+Each construction infers fresh arguments from its fields and expected type;
+annotate a phantom parameter that neither determines. A projection substitutes
+the actual arguments, so `.item` on `box[z]` yields `z` and on `box[s]`
+yields `s`. The declaration fixes field order and nominal identity even in
+an empty table or across a module boundary. Unrelated records are never
+interchangeable merely because their fields coincide. Higher-kinded types
+and GADTs are unavailable.
 
 `?= VALUE { PATTERN : BODY; ... }` evaluates VALUE once, then runs the first
 matching arm with fresh immutable bindings. The arms must accept VALUE's
@@ -476,11 +497,17 @@ are rejected, including on nested finite alternatives.
 
 Patterns: `_`, unqualified binders, visible fixed-arity constructors,
 tuples `(P, Q)`, record fields `.{ field := P; }`, optionals `?0`/`?1 P`,
-Booleans `0b`/`1b` and unit `()`. A visible constructor takes priority over
-a binder. Record patterns may omit fields; repeated fields or binders in
-one arm are invalid. Ranges, arbitrary scalar constants and sequence-length
-patterns are unavailable. Coverage checks are bounded; split overly large
-matches. See [recursive trees](../examples/basics/trees.flx).
+Booleans `0b`/`1b`, unit `()`, and sequences. A record pattern may omit
+fields. Constructor names take priority over ordinary binders; repeated
+fields or binders in one arm are invalid.
+
+`[]` matches only the empty sequence; `[P Q]` matches exactly two elements.
+`[P Q | tail]` matches the first two elements and binds the remaining
+sequence, which may be empty. The rest is an explicit name binder or `_`,
+and requires a nonempty prefix. These patterns do not match dense arrays
+or tables. At most 64 prefix patterns are allowed; nested coverage checks
+are also bounded. Ranges and arbitrary scalar constants are unavailable.
+See [recursive trees](../examples/basics/trees.flx).
 
 ## Collections, records and tables
 
@@ -502,8 +529,14 @@ storage is not part of the schema contract.
 mask, preserving order. `+:` concatenates compatible collections without
 deduplication. `*.` zips equal-length sequences; `*:` forms their Cartesian
 product. `.:` looks up a one-based sequence/table index or dictionary key,
-returning absence if invalid or missing. Use grouping (`=:`) to build
-dictionaries; dictionary literals are not executable.
+returning absence if invalid or missing. A dictionary literal uses
+`#{ key : value; key : value }` (optional final semicolon); grouping (`=:`)
+also produces dictionaries. Keys have one checked `hash` type and values one
+common type. `#{}` needs a key and value type from context, for example
+`empty:{s:z} := #{}`. Each key is evaluated once, then its value, in insertion
+order. A duplicate by Flux key equivalence (including equal decimal values
+with different scales) is a fatal error at the duplicate key **before** its
+value is evaluated. Rendering and mapping preserve insertion order.
 
 ### Open structural rows
 
@@ -522,6 +555,26 @@ names, order, types or values, and is identity on already structural
 named-field tables. `#:` column records and `df.extend` require a closed
 schema of sequences; reconstruction from rows can preserve an open tail.
 See [open rows](../examples/tables/open-rows.flx).
+
+### Immutable field access
+
+Import `rec` for transformations over named fields:
+
+| Operation | Contract |
+| --- | --- |
+| `rec.merge LEFT RIGHT` | Returns a structural record with all fields of `LEFT` followed by those of `RIGHT`. Field sets must be disjoint. The right row may be open; its scheme retains field exclusions. An open left row is admitted only with an empty closed right row: Flux row types cannot express an unknown prefix followed by known fields. |
+| `rec.drop &.field ROW` | Removes a known field from a structural record, preserving the remaining fields and row tail. |
+| `rec.path &.field` | Constructs an opaque `lens[S,A]` for a field of type `A` on a structural or nominal record `S`. The selector must be authored, not computed. |
+| `rec.then OUTER INNER` | Composes paths in access order: follow `OUTER` first, then `INNER`. |
+| `rec.get P ROW`; `rec.set P VALUE ROW` | Reads or immutably replaces the focus. Replacement must have the same checked type. |
+| `rec.over P F ROW` | Applies `F:A->A` once to the focus and returns the updated root, retaining its type and all other fields. |
+| `rec.preview P OPT`; `rec.over_some P F OPT` | Reads or updates through an optional root. Absence remains absent without invoking `F`; nested optionals remain distinct. |
+
+`rec.path` and `rec.drop` take the named projection syntax directly and
+are not first-class callables. Other operations accept first-class lenses
+and callbacks; callback results that are actions remain suspended. Neither
+merging nor dropping silently converts nominal records to structural ones.
+See [correcting a nested reading](../examples/basics/record-paths.flx).
 
 ### Sequence operators and reductions
 
@@ -1410,7 +1463,10 @@ Invalid values give `baddate s`. There are no time zones or clock times.
 Pure `json.encode VALUE : s^jsonerr` and `json.decode TEXT : a^jsonerr`
 use checked types. Decoding needs a concrete target: `n`, `z`, `q`, `d`,
 `b`, `s`, `c`, unit, optionals, sequences, tuples and closed structural
-or nominal records, not `r` or a dynamic JSON value. Null means unit
+or nominal records, not `r` or a dynamic JSON value. For generic records,
+nested applications and regular recursive schemas are supported; recursive
+schema expansion that changes the arguments without descending into an
+existing type argument is not admitted for decoding. Null means unit
 or absence according to type; `?()` and nested optionals are rejected
 where they would conflate values. Encoding rejects present-null payloads.
 

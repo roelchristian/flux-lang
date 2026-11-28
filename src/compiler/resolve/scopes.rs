@@ -316,6 +316,11 @@ impl Resolver {
                     self.collect_pattern(item, bindings)?;
                 }
             }
+            MatchPatternKind::Sequence { prefix, rest } => {
+                for item in prefix.iter().chain(rest.as_deref()) {
+                    self.collect_pattern(item, bindings)?;
+                }
+            }
             MatchPatternKind::Record(fields) => {
                 for (_, field) in fields {
                     self.collect_pattern(field, bindings)?;
@@ -422,6 +427,7 @@ impl Resolver {
             | Expr::Unit
             | Expr::Tuple(_)
             | Expr::Array(_)
+            | Expr::Dictionary(_)
             | Expr::Cases(_, _)
             | Expr::Record(_)
             | Expr::Raise(_)

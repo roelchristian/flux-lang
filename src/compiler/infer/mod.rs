@@ -58,10 +58,32 @@ pub struct InferResult {
     pub operations: HashMap<SyntaxId, Operation>,
     pub callees: HashMap<SyntaxId, Type>,
     pub schemas: HashMap<NominalId, Row>,
+    /// Template variables in declaration (type argument) order.
+    pub(crate) schema_params: HashMap<NominalId, Vec<u32>>,
     pub constructors: HashMap<SymbolId, Constructor>,
     pub boundaries: HashMap<SyntaxId, SyntaxId>,
 }
 impl InferResult {
+    pub(crate) fn constructor_parameters(&self, id: SymbolId) -> Option<Vec<u32>> {
+        let c = self.constructors.get(&id)?;
+        let mut result = &self.bindings.get(&id)?.ty;
+        for _ in &c.payload {
+            let Type::Fun(_, next) = result else {
+                return None;
+            };
+            result = next;
+        }
+        let (owner, args) = result.nominal_parts()?;
+        if owner != &c.owner {
+            return None;
+        }
+        args.iter()
+            .map(|arg| match arg {
+                Type::Var(v) => Some(*v),
+                _ => None,
+            })
+            .collect()
+    }
     pub fn constructor(&self, id: SymbolId) -> Option<&Constructor> {
         self.constructors.get(&id)
     }
@@ -73,6 +95,13 @@ impl InferResult {
     }
     pub fn nominal_schema(&self, id: &NominalId) -> Option<&Row> {
         self.schemas.get(id)
+    }
+    /// Field types for this exact lexical record instance (including empty tables).
+    pub fn instantiated_schema(&self, ty: &Type) -> Option<Row> {
+        let (owner, args) = ty.nominal_parts()?;
+        self.schemas
+            .get(owner)?
+            .instantiate(self.schema_params.get(owner)?, args)
     }
     pub fn type_of(&self, e: &Expr) -> Option<&Type> {
         self.type_at(self.syntax.id(e)?)
@@ -143,7 +172,7 @@ struct Engine<'r> {
     schemas: HashMap<NominalId, Row>,
     schema_scopes: Vec<HashMap<String, NominalId>>,
     sums: HashMap<NominalId, Vec<SymbolId>>,
-    sum_arities: HashMap<NominalId, usize>,
+    nominal_arities: HashMap<NominalId, usize>,
     boundaries: Vec<(SyntaxId, Type, bool)>,
     combined_error_defaults: Vec<Type>,
     raised_error_types: Vec<Type>,
@@ -156,6 +185,8 @@ struct Engine<'r> {
     literals: Vec<(Type, bool, usize, usize)>,
     active: Option<std::ops::Range<usize>>,
     empty_sequences: Vec<(Type, usize, usize)>,
+    empty_dictionaries: Vec<(Type, usize, usize)>,
+    phantom_args: Vec<(Type, usize, usize)>,
     explicit_variables: HashSet<u32>,
     qualifiers: &'r std::collections::BTreeMap<usize, Vec<(String, String)>>,
 }
@@ -223,7 +254,7 @@ pub(crate) fn infer_live(p: &Program, resolver: &Resolution) -> R<InferResult> {
         schemas: HashMap::new(),
         schema_scopes: vec![HashMap::new()],
         sums: HashMap::new(),
-        sum_arities: HashMap::new(),
+        nominal_arities: HashMap::new(),
         boundaries: vec![],
         combined_error_defaults: vec![],
         raised_error_types: vec![],
@@ -247,6 +278,8 @@ pub(crate) fn infer_live(p: &Program, resolver: &Resolution) -> R<InferResult> {
         literals: vec![],
         active: None,
         empty_sequences: vec![],
+        empty_dictionaries: vec![],
+        phantom_args: vec![],
         explicit_variables: HashSet::new(),
         qualifiers: &p.constraints,
     };
@@ -301,7 +334,22 @@ pub(crate) fn infer_live(p: &Program, resolver: &Resolution) -> R<InferResult> {
             Ok(())
         })?;
     }
-    for (element, start, end) in &e.empty_sequences {
+    for ((element, start, end), message) in e
+        .empty_sequences
+        .iter()
+        .map(|x| {
+            (
+                x,
+                "empty sequence has an ambiguous element type; add an annotation",
+            )
+        })
+        .chain(e.empty_dictionaries.iter().map(|x| {
+            (
+                x,
+                "empty dictionary has ambiguous key or value types; add an annotation",
+            )
+        }))
+    {
         if e.cx
             .free_vars(element)
             .iter()
@@ -314,7 +362,24 @@ pub(crate) fn infer_live(p: &Program, resolver: &Resolution) -> R<InferResult> {
                 expected: None,
                 actual: None,
                 constraint: None,
-                message: "empty sequence has an ambiguous element type; add an annotation".into(),
+                message: message.into(),
+            });
+        }
+    }
+    for (argument, start, end) in &e.phantom_args {
+        if e.cx
+            .free_vars(argument)
+            .iter()
+            .any(|id| !e.explicit_variables.contains(id))
+        {
+            return Err(InferError {
+                kind: InferErrorKind::TypeError,
+                start: *start,
+                end: *end,
+                expected: None,
+                actual: None,
+                constraint: None,
+                message: "ambiguous phantom record parameter; annotate the record type".into(),
             });
         }
     }

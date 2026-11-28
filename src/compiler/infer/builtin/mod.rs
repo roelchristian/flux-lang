@@ -6,6 +6,7 @@ mod combinators;
 mod io;
 mod math;
 mod query;
+mod records;
 mod relational;
 mod signatures;
 mod tabular;

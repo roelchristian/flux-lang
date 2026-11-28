@@ -34,6 +34,7 @@ fn expression_signature(expr: &Expr) -> u64 {
             args.len().hash(&mut hash);
         }
         Expr::Tuple(es) | Expr::Array(es) | Expr::Pipeline(es) => es.len().hash(&mut hash),
+        Expr::Dictionary(entries) => entries.len().hash(&mut hash),
         Expr::Cases(arms, _) => arms.len().hash(&mut hash),
         Expr::Raise(_) | Expr::Propagate(_) | Expr::AutoPropagate(_) => {}
         Expr::Recover(_, arms) => {

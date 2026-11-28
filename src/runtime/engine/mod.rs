@@ -14,6 +14,7 @@ mod application;
 mod array_builder;
 mod contexts;
 mod control;
+mod dictionary;
 mod evidence;
 mod execution;
 mod frames;

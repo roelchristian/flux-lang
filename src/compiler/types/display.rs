@@ -62,11 +62,11 @@ impl fmt::Display for Type {
                 f.write_str(")")
             }
             Self::Dict(k, v) => {
-                f.write_str("[")?;
+                f.write_str("{")?;
                 operand(k, f)?;
                 f.write_str(":")?;
                 operand(v, f)?;
-                f.write_str("]")
+                f.write_str("}")
             }
             Self::Optional(t) => {
                 f.write_str("?")?;

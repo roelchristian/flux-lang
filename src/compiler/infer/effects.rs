@@ -17,6 +17,9 @@ pub(super) fn immediate_raise(e: &Expr) -> bool {
                 _ => false,
             }) || tail.as_deref().is_some_and(immediate_raise)
         }
+        Dictionary(entries) => entries
+            .iter()
+            .any(|(k, v)| immediate_raise(k) || immediate_raise(v)),
         Cases(cs, x) => {
             cs.iter()
                 .any(|(c, b)| immediate_raise(c) || immediate_raise(b))
