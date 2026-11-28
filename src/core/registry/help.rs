@@ -44,6 +44,10 @@ impl Builtin {
                 "Traverse a sequence in source order with an optional-, result- or action-producing function. The existing context determines short-circuiting or suspension.",
                 Some("next(x: z): ?z := ?1 (+ x 1z)\nout := @>/ &next [1z 2z]"),
             ),
+            ContextCollect => (
+                "Collect a sequence of optionals, results or actions into the same outer context. Input expressions evaluate strictly; action payloads remain suspended until forced.",
+                Some("@// [?1 1z ?1 2z]"),
+            ),
             ResultSuccess => (
                 "Wrap a value in a successful result without changing its type or executing it. Context supplies the error type.",
                 Some("out : z^s := ^1 42z"),

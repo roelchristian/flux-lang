@@ -340,7 +340,7 @@ impl Lower<'_> {
         &self,
         target: Target,
         ty: &Type,
-        inputs: Option<(&Type, &Type)>,
+        inputs: Option<(&Type, Option<&Type>)>,
         span: Span,
     ) -> Result<Target, Boundary> {
         let Target::Builtin(op) = target else {
@@ -352,8 +352,13 @@ impl Lower<'_> {
         let (first, second, output) = match inputs {
             Some((first, second)) => (first, second, ty),
             None => match ty {
+                Type::Fun(first, output) if op == CoreOp::ContextCollect => {
+                    (first.as_ref(), None, output.as_ref())
+                }
                 Type::Fun(first, rest) => match rest.as_ref() {
-                    Type::Fun(second, output) => (first.as_ref(), second.as_ref(), output.as_ref()),
+                    Type::Fun(second, output) => {
+                        (first.as_ref(), Some(second.as_ref()), output.as_ref())
+                    }
                     _ => return Err(Boundary::missing(span, "contextual operator signature")),
                 },
                 _ => return Err(Boundary::missing(span, "contextual operator signature")),
@@ -436,20 +441,23 @@ impl Lower<'_> {
                     );
                 }
                 let children = self.list(args, span)?;
-                if matches!(target, Target::Builtin(op) if op.context_alias()) {
-                    let [first, second] = children.as_slice() else {
-                        return Err(Boundary::missing(span, "contextual operand arity"));
-                    };
-                    let ty = self
-                        .inference
-                        .type_of(e)
-                        .ok_or_else(|| Boundary::missing(span, "contextual result type"))?;
-                    target = self.resolve_context_alias(
-                        target,
-                        ty,
-                        Some((&self.arena[first.0].ty, &self.arena[second.0].ty)),
-                        span,
-                    )?;
+                if let Target::Builtin(op) = target {
+                    if op.context_alias() {
+                        let inputs = match children.as_slice() {
+                            [first] if op == CoreOp::ContextCollect => {
+                                (&self.arena[first.0].ty, None)
+                            }
+                            [first, second] if op != CoreOp::ContextCollect => {
+                                (&self.arena[first.0].ty, Some(&self.arena[second.0].ty))
+                            }
+                            _ => return Err(Boundary::missing(span, "contextual operand arity")),
+                        };
+                        let ty = self
+                            .inference
+                            .type_of(e)
+                            .ok_or_else(|| Boundary::missing(span, "contextual result type"))?;
+                        target = self.resolve_context_alias(target, ty, Some(inputs), span)?;
+                    }
                 }
                 Call(target, children)
             }

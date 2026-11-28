@@ -272,7 +272,7 @@ impl Eval<'_> {
         let mut a = || args.next().expect("arity checked");
         let fail = |message| error(span, message);
         let result = match op {
-            ContextApply | ContextBind | ContextTraverse => {
+            ContextApply | ContextBind | ContextTraverse | ContextCollect => {
                 return Err(invariant(
                     span,
                     "unresolved contextual alias in checked HIR",

@@ -39,6 +39,10 @@ Custodia limits and profiling interface.
   collection operators, and multi-branch tuples and composition. Refresh
   the example corpus without changing its expected outputs.
 
+## Draft 0.44
+
+- Compositio: Adds statically checked Kleisli composition and collection for the supported concrete contexts.
+
 ## Draft 0.43
 
 - Tensor II: symbolic shape, form, dot, matrix multiplication, and contraction with unchanged checked array contracts.

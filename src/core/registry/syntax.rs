@@ -10,10 +10,14 @@ pub enum SyntaxStatus {
     Unimplemented,
 }
 
+/// New contextual compounds leave historical lexical boundaries untouched.
+pub(crate) const COMPOSITIO_SYMBOLS: &[&str] = &["@>.", "@//"];
+
 /// Stable lowering identity, independent of the spelling used in source.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Combinator {
     Compose,
+    BindCompose,
     Pair,
     Product,
     Flip,
@@ -27,7 +31,7 @@ impl Combinator {
         match self {
             Self::Flip | Self::Outer => Some(2),
             Self::Iterate | Self::Rank => Some(1),
-            Self::Compose | Self::Pair | Self::Product => None,
+            Self::Compose | Self::BindCompose | Self::Pair | Self::Product => None,
         }
     }
 }
@@ -102,6 +106,13 @@ function_forms! {
         "Compose g after f: apply f to the input and pass its output to g.",
     )
     .lowering(Combinator::Compose),
+    form(
+        "@>.",
+        Some(2),
+        Some("(~b -> _M_[~c]) -> (~a -> _M_[~b]) -> ~a -> _M_[~c]"),
+        "Compose context-producing functions: apply the right function and bind the left over its result. The context must be statically known.",
+    )
+    .lowering(Combinator::BindCompose),
     form(
         "@,",
         Some(2),

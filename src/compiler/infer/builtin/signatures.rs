@@ -128,14 +128,10 @@ impl Engine<'_> {
                     result(a0, mapped)
                 }
             }
-            "res.collect" | "res.partition" => {
+            "res.partition" => {
                 let (a0, e0) = (self.cx.fresh(), self.cx.fresh());
                 self.unify(&xs[0], &s(result(a0.clone(), e0.clone())))?;
-                if n == "res.collect" {
-                    result(s(a0), e0)
-                } else {
-                    Type::Tuple(vec![s(a0), s(e0)])
-                }
+                Type::Tuple(vec![s(a0), s(e0)])
             }
             "res.ok" | "res.optional" => {
                 let (a0, e0) = (self.cx.fresh(), self.cx.fresh());

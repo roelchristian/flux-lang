@@ -120,7 +120,7 @@ impl Engine<'_> {
                 (Some(*t), None)
             }
             Some(Type::Result(ok, err))
-                if matches!(op, ResAp | ResBind | ResTraverse | ResBimap) =>
+                if matches!(op, ResAp | ResBind | ResTraverse | ResCollect | ResBimap) =>
             {
                 (Some(*ok), Some(*err))
             }
@@ -135,6 +135,7 @@ impl Engine<'_> {
                 | OptCollect
                 | OptTraverse
                 | ResTraverse
+                | ResCollect
                 | SeqAp
                 | SeqBind
         ) {
@@ -191,7 +192,7 @@ impl Engine<'_> {
                 vec![f(item.clone(), o(element.clone())), s(item)],
                 o(s(element)),
             ),
-            ResAp | ResBind | ResTraverse | ResBimap => {
+            ResAp | ResBind | ResTraverse | ResCollect | ResBimap => {
                 self.saw_result = true;
                 let error = error.unwrap_or_else(|| self.cx.fresh());
                 match op {
@@ -208,6 +209,10 @@ impl Engine<'_> {
                             result(item, error.clone()),
                         ],
                         result(element, error),
+                    ),
+                    ResCollect => (
+                        vec![s(result(element.clone(), error.clone()))],
+                        result(s(element), error),
                     ),
                     ResTraverse => (
                         vec![
@@ -285,11 +290,11 @@ impl Engine<'_> {
         want: Option<&Type>,
     ) -> R<Type> {
         let first = self.cx.resolve(&xs[0]);
-        let second = self.cx.resolve(&xs[1]);
+        let second = xs.get(1).map(|ty| self.cx.resolve(ty));
         let wanted = want.map(|ty| self.cx.resolve(ty));
-        let selector = op.context_selector(&first, &second).unwrap_or(&first);
         let target = op
-            .context_identity(selector, wanted.as_ref())
+            .context_selector(&first, second.as_ref())
+            .and_then(|selector| op.context_identity(selector, wanted.as_ref()))
             .ok_or_else(|| self.unknown_context(op))?;
         let (input, output) = self.context_signature(target, want);
         for (actual, expected) in xs.iter().zip(&input) {
@@ -311,6 +316,14 @@ impl Engine<'_> {
             .and_then(|ty| op.context_identity(&ty, None))
         {
             return self.context_call(env, target, args, want, effect);
+        }
+        if op == CoreOp::ContextCollect {
+            let input = self.expr(env, &args[0], None, effect)?;
+            return if input == Type::Never {
+                Ok(Type::Never)
+            } else {
+                self.context_alias_types(op, &[input], want)
+            };
         }
         if op == CoreOp::ContextTraverse {
             // Supply input evidence before examining the callback's returned context.
@@ -430,18 +443,6 @@ impl Engine<'_> {
                     result(item, mapped.clone()),
                     Some(f(err, mapped)),
                     1,
-                )
-            }
-            "res.collect" => {
-                let (item, err) = match result_parts {
-                    Some((Type::Seq(item), err)) => (*item, err),
-                    _ => fresh_pair(self),
-                };
-                (
-                    s(result(item.clone(), err.clone())),
-                    result(s(item), err),
-                    None,
-                    0,
                 )
             }
             "res.partition" => {

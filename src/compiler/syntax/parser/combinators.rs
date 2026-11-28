@@ -3,6 +3,7 @@ use super::{originated, Expr, Origin, TypeAnnotation};
 use std::ops::Range;
 
 const LEFT: &str = "\0combinator:left";
+const CONTINUATION: &str = "\0combinator:continuation";
 const RIGHT: &str = "\0combinator:right";
 const INPUT: &str = "\0combinator:input";
 const SECOND: &str = "\0combinator:second";
@@ -13,6 +14,7 @@ impl Combinator {
     fn parameters(self) -> &'static [&'static str] {
         match self {
             Self::Flip | Self::Outer => &[LEFT],
+            Self::BindCompose => &[CONTINUATION, RIGHT],
             _ => &[LEFT, RIGHT],
         }
     }
@@ -67,12 +69,16 @@ pub(super) fn reference(op: Combinator, span: Range<usize>, origins: &mut Vec<Or
             let second = name(SECOND, &span, origins);
             application("arr.outer", vec![callback, first, second], &span, origins)
         }
-        Combinator::Compose => {
-            let f = name(LEFT, &span, origins);
+        Combinator::Compose | Combinator::BindCompose => {
+            let f = name(op.parameters()[0], &span, origins);
             let g = name(RIGHT, &span, origins);
             let value = name(INPUT, &span, origins);
             let mapped = application("@", vec![g, value], &span, origins);
-            application("@", vec![f, mapped], &span, origins)
+            let application_head = match op {
+                Combinator::BindCompose => "@>>",
+                _ => "@",
+            };
+            application(application_head, vec![f, mapped], &span, origins)
         }
         Combinator::Pair | Combinator::Product => {
             let mut apply = |function, field: &str| {
@@ -152,7 +158,9 @@ pub(crate) fn combinator_operands(expr: &Expr) -> Option<&[Expr]> {
     match (operator.as_str(), arg) {
         ("@", _) if params.iter().map(String::as_str).eq([LEFT]) => Some(std::slice::from_ref(arg)),
         ("@@", Expr::Tuple(operands))
-            if operands.len() == 2 && params.iter().map(String::as_str).eq([LEFT, RIGHT]) =>
+            if operands.len() == 2
+                && (params.iter().map(String::as_str).eq([LEFT, RIGHT])
+                    || is_context_composition(&args[0])) =>
         {
             Some(operands)
         }
@@ -211,4 +219,11 @@ pub(crate) fn shape_combinator(expr: &Expr) -> Option<ShapeCombinator<'_>> {
         }
         _ => None,
     }
+}
+
+/// The context used in a generated bind-composition body must be learned
+/// from the supplied functions before checking the synthetic lambda itself.
+pub(crate) fn is_context_composition(expr: &Expr) -> bool {
+    matches!(expr, Expr::Lambda(params, _)
+        if params.iter().map(String::as_str).eq([CONTINUATION, RIGHT]))
 }
