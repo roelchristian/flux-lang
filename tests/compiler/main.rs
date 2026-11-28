@@ -2,11 +2,13 @@
 mod support;
 
 mod builtin_coverage;
+mod generic_records;
 mod hir_validation;
 mod inference;
 mod local_dependency_inference;
 mod match_hir;
 mod modules;
+mod nominal_capabilities;
 mod regressions;
 mod runtime_regressions;
 mod syntax_identity;
@@ -28,3 +30,6 @@ fn run_script(dir: &TempDir, args: &[&str]) -> Output {
         .output()
         .expect("invoke Flux CLI")
 }
+
+mod dictionary_hir;
+mod record_optics_hir;

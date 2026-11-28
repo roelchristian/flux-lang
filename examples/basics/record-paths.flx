@@ -1,0 +1,26 @@
+--- Correct the latest reading without changing its sample, site, or earlier value.
+<< "rec"
+
+reading[~a] ::
+    value : ~a
+    unit : s
+
+sample ::
+    site : s
+    latest : reading[q]
+
+value_path : lens[sample, q] :=
+    rec.then (rec.path &.latest) (rec.path &.value)
+correct/1 : q -> q => + . 0.25q
+
+first(xs: [sample]): ?sample := ?= xs =>
+    [] : ?0
+    [head | _] : ?1 head
+
+fen := sample { site := "fen"; latest := reading { value := 4q; unit := "cm" } }
+batches := #{ .site fen : [fen] }
+latest(site: s): ?sample := first (?? [] (.: site batches))
+fixed := rec.over_some value_path &correct (latest "fen")
+!^ =>
+    ! print (rec.get value_path fen, rec.preview value_path fixed)
+    ! print rec.preview value_path (latest "dune")

@@ -1,7 +1,6 @@
 //! Immutable dense buffers and checked row-major views.
 use super::{
-    equal, error, exact_i128, invariant, resources, Domain, Exact, NumericResult, Rc, Span,
-    MAX_RANK, R, V,
+    error, exact_i128, invariant, resources, Domain, Exact, NumericResult, Rc, Span, MAX_RANK, R, V,
 };
 use crate::hir_eval::resources::SharedValues;
 
@@ -121,10 +120,6 @@ impl Dense {
 
     pub(in crate::hir_eval) fn iter(&self) -> impl ExactSizeIterator<Item = V> + '_ {
         (0..self.len).map(|index| self.value(index))
-    }
-
-    pub(in crate::hir_eval) fn equal(&self, other: &Self) -> bool {
-        self.shape == other.shape && self.iter().zip(other.iter()).all(|(a, b)| equal(&a, &b))
     }
 
     pub(in crate::hir_eval) fn render(&self, show: impl Fn(&V) -> String) -> String {

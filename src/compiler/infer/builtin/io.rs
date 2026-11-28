@@ -1,7 +1,16 @@
 //! Type/schema validation for CSV and JSON operations.
 use super::super::{a, p, result, s, Engine, R};
 use crate::types::{NominalId, Prim, Type};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
+
+/// The schema graph can be recursive, or share many identical sub-schemas.
+/// Prove a regular back-edge once but do not confuse distinct applications
+/// of the same declaration, e.g. box[z] and box[!z].
+#[derive(Default)]
+struct DecodeState {
+    active: HashMap<NominalId, Type>,
+    proven: HashSet<Type>,
+}
 
 impl Engine<'_> {
     pub(super) fn csv_read_type(&mut self, want: Option<&Type>) -> R<Type> {
@@ -92,25 +101,55 @@ impl Engine<'_> {
         Ok(())
     }
 
-    pub(super) fn json_decodable(&self, typ: &Type, seen: &mut HashSet<NominalId>) -> bool {
+    pub(super) fn json_decodable(&self, typ: &Type) -> bool {
+        self.json_schema(typ, &mut DecodeState::default())
+    }
+
+    fn json_schema(&self, typ: &Type, state: &mut DecodeState) -> bool {
         use Prim::*;
         match self.cx.resolve(typ) {
             Type::Prim(N | Z | Q | D | B | S | C | Unit) => true,
             Type::Optional(t) => {
                 !matches!(t.as_ref(), Type::Optional(_) | Type::Prim(Unit))
-                    && self.json_decodable(&t, seen)
+                    && self.json_schema(&t, state)
             }
-            Type::Seq(t) => self.json_decodable(&t, seen),
-            Type::Tuple(ts) => ts.iter().all(|t| self.json_decodable(t, seen)),
+            Type::Seq(t) => self.json_schema(&t, state),
+            Type::Tuple(ts) => ts.iter().all(|t| self.json_schema(t, state)),
             Type::Record(r) => {
-                r.tail.is_none() && r.fields.iter().all(|(_, t)| self.json_decodable(t, seen))
+                r.tail.is_none() && r.fields.iter().all(|(_, t)| self.json_schema(t, state))
             }
-            Type::Nominal(n) => {
-                !seen.insert(n.clone())
-                    || self.schemas.get(&n).is_some_and(|r| {
-                        r.tail.is_none()
-                            && r.fields.iter().all(|(_, t)| self.json_decodable(t, seen))
-                    })
+            ty if ty.nominal_parts().is_some() => {
+                let (owner, _) = ty.nominal_parts().expect("nominal type");
+                // A regular recursive schema is safe here; changed arguments
+                // on the same path can grow without bound. Check siblings afresh.
+                if state.proven.contains(&ty) {
+                    return true;
+                }
+                if let Some(previous) = state.active.get(owner) {
+                    if previous == &ty {
+                        return true;
+                    }
+                    // Finite input nesting (box[box[z]]) is a descending
+                    // subterm. Expanding recursion has no finite set of layouts.
+                    if previous.find_map(|t| (t == &ty).then_some(())).is_none() {
+                        return false;
+                    }
+                }
+                let previous = state.active.insert(owner.clone(), ty.clone());
+                let valid = self.instantiated_schema(&ty).is_some_and(|r| {
+                    r.fields
+                        .iter()
+                        .all(|(_, field)| self.json_schema(field, state))
+                });
+                if let Some(previous) = previous {
+                    state.active.insert(owner.clone(), previous);
+                } else {
+                    state.active.remove(owner);
+                }
+                if valid {
+                    state.proven.insert(ty);
+                }
+                valid
             }
             _ => false,
         }

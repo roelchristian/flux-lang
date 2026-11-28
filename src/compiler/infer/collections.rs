@@ -15,12 +15,17 @@ impl Engine<'_> {
                 }
                 Err(self.err(format!("tuple has no position .{sel}")))
             }
-            Type::Nominal(n) => self
+            Type::Nominal(ref id) => self
                 .schemas
-                .get(&n)
-                .and_then(|r| r.fields.iter().find(|(k, _)| k == sel))
-                .map(|(_, t)| t.clone())
-                .ok_or_else(|| self.err(format!("schema {} has no field {sel}", n.name))),
+                .get(id)
+                .and_then(|row| row.fields.iter().find(|(label, _)| label == sel))
+                .map(|(_, field)| field.clone())
+                .ok_or_else(|| self.err(format!("schema {} has no field {sel}", id.name))),
+            ref ty if ty.nominal_parts().is_some() => self
+                .instantiated_schema(ty)
+                .and_then(|r| r.fields.into_iter().find(|(k, _)| k == sel))
+                .map(|(_, t)| t)
+                .ok_or_else(|| self.err(format!("schema {ty} has no field {sel}"))),
             Type::Record(r) => {
                 if let Some((_, t)) = r.fields.iter().find(|(n, _)| n == sel) {
                     return Ok(t.clone());
@@ -114,11 +119,9 @@ impl Engine<'_> {
     pub(super) fn row(&self, t: &Type) -> R<Row> {
         match self.cx.resolve(t) {
             Type::Record(r) => Ok(r),
-            Type::Nominal(n) => self
-                .schemas
-                .get(&n)
-                .cloned()
-                .ok_or_else(|| self.err(format!("unknown schema {}", n.name))),
+            ref ty if ty.nominal_parts().is_some() => self
+                .instantiated_schema(ty)
+                .ok_or_else(|| self.err(format!("unknown record schema {ty}"))),
             x => Err(self.err(format!("expected a record, found {x}"))),
         }
     }

@@ -23,6 +23,7 @@ pub(super) enum WitnessedOp {
     Combinator(CoreOp),
     Action(CoreOp),
     LinearAlgebra(CoreOp),
+    Record(CoreOp),
     Statistica(CoreOp),
     Query(CoreOp),
     DataFold,
@@ -41,6 +42,8 @@ pub(super) fn witnessed_op(op: CoreOp) -> Option<WitnessedOp> {
         WitnessedOp::Join(op)
     } else if op == CoreOp::ArrowFold {
         WitnessedOp::DataFold
+    } else if op.record_operation() {
+        WitnessedOp::Record(op)
     } else if op.deferred_query() {
         WitnessedOp::Query(op)
     } else if op.grouped_summary()
@@ -117,6 +120,10 @@ impl Eval<'_> {
                     self,
                     span,
                 )
+            }
+            WitnessedOp::Record(core) => {
+                self.tick(span)?;
+                crate::hir_eval::records::apply(core, &args, inputs, self, span)
             }
             WitnessedOp::Tabular(core) => {
                 self.tick(span)?;
@@ -340,6 +347,13 @@ impl Eval<'_> {
                     "checked array operation requires operand evidence",
                 ));
             }
+            RecMerge | RecDrop | RecPath | RecThen | RecGet | RecSet | RecOver | RecPreview
+            | RecOverSome => {
+                return Err(invariant(
+                    span,
+                    "record operation requires checked operands",
+                ))
+            }
             StructuralRows => match a() {
                 value @ V::Table(_) => return Ok(value),
                 _ => return Err(invariant(span, "checked structural view expects a table")),
@@ -418,11 +432,14 @@ impl Eval<'_> {
             Map => {
                 let (f, v) = (a(), a());
                 if let V::Dict(entries) = v {
-                    let mut out = Vec::with_capacity(entries.len());
-                    for (k, v) in entries.iter() {
-                        out.push((k.clone(), self.apply(f.clone(), vec![v.clone()], span)?))
-                    }
-                    return Ok(V::Dict(out.into()));
+                    return resources::SharedValues::try_collect(
+                        entries.len(),
+                        span,
+                        entries.iter().map(|(k, v)| {
+                            Ok((k.clone(), self.apply(f.clone(), vec![v.clone()], span)?))
+                        }),
+                    )
+                    .map(V::Dict);
                 }
                 let xs = collection(v, span)?;
                 let mut out = Vec::with_capacity(xs.len());

@@ -35,7 +35,8 @@ pub(in crate::hir_eval) enum V {
     Record(SharedValues<(Box<str>, V)>),
     Table(Rc<Table>),
     Query(Rc<super::relational::query::Query>),
-    Dict(Rc<[(V, V)]>),
+    Lens(Rc<super::records::Path>),
+    Dict(SharedValues<(V, V)>),
     Optional(Option<Rc<V>>),
     Variant(Rc<VariantValue>),
     // Keep exceptional provenance off all ordinary numeric/collection values.

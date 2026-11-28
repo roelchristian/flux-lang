@@ -3,3 +3,6 @@ pub(crate) mod numeric_domain;
 pub(crate) mod operation;
 pub(crate) mod semantics;
 pub(crate) mod standard_errors;
+
+/// Maximum authored (and admitted) prefix of a sequence match pattern.
+pub(crate) const MAX_SEQUENCE_PATTERN_PREFIX: usize = 64;

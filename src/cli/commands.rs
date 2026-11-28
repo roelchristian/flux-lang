@@ -3,6 +3,7 @@ use flux_lang::{
     builtin_documentation, format_path, interface_path, modules,
     parser::MemberKind,
     semantic::{prepare_modules, prepare_modules_timed, Mode as SemanticMode, Policy, Timings},
+    types::Type,
     LANGUAGE_DRAFT, LANGUAGE_RELEASE,
 };
 use std::{io, path::Path, time::Instant};
@@ -114,7 +115,17 @@ pub(super) fn cli() -> Result<u8, String> {
                 MemberKind::Sum => "sum".into(),
             };
             if let Some(row) = export.row {
-                println!("  {kind} {}: {row}", export.member.name);
+                let name = export.member.name;
+                if let Type::Applied(_, params) = &export.scheme.ty {
+                    let params = params
+                        .iter()
+                        .map(ToString::to_string)
+                        .collect::<Vec<_>>()
+                        .join(",");
+                    println!("  {kind} {name}[{params}]: {row}");
+                } else {
+                    println!("  {kind} {name}: {row}");
+                }
             } else {
                 println!("  {kind} {}: {}", export.member.name, export.scheme);
             }

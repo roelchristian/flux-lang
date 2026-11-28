@@ -131,6 +131,30 @@ const COLLECTIONS: &[Case] = &[
     ("@/", "@/ &- [10z 3z 2z]", "?1 5"),
 ];
 
+const RECORDS: &[Case] = &[
+    (
+        "rec.merge",
+        "rec.merge .{w := 1z;} .{v := 2n;}",
+        "{w := 1; v := 2}",
+    ),
+    ("rec.drop", "rec.drop &.w entry", "{v := 4}"),
+    ("rec.path", "rec.path &.v", "<lens>"),
+    (
+        "rec.then",
+        "rec.get (rec.then (rec.path &.inr) (rec.path &.v)) .{ inr := entry; }",
+        "4",
+    ),
+    ("rec.get", "rec.get p entry", "4"),
+    ("rec.set", ".v rec.set p 8z entry", "8"),
+    ("rec.over", ".v rec.over p &next entry", "5"),
+    ("rec.preview", "rec.preview p (?1 entry)", "?1 4"),
+    (
+        "rec.over_some",
+        "rec.preview p (rec.over_some p &next (?1 entry))",
+        "?1 5",
+    ),
+];
+
 const REDUCTIONS: &[Case] = &[
     ("+/", "+/ [3z 4z]", "7"),
     ("*/", "*/ [3z 4z]", "12"),
@@ -824,6 +848,7 @@ fn every_runtime_registry_entry_has_a_strict_fixture() {
         PURE_CONTEXTS,
         COLLECTIONS,
         REDUCTIONS,
+        RECORDS,
         TABLES,
         DENSE_ARRAYS,
         MATHESIS,
@@ -904,6 +929,17 @@ fn pure_applicatives_and_traversals_execute_in_hir() {
 #[test]
 fn suspended_applicatives_and_traversals_execute_in_hir() {
     assert_cases_with(CONTEXT_DEFS, ACTION_CONTEXTS);
+}
+
+#[test]
+fn registered_record_operations_execute_in_hir() {
+    assert_cases_with(
+        r#"<< "rec";
+entry := .{ w := "keep"; v := 4z; };
+p:lens[.{w:s;v:z;},z] := rec.path &.v;
+next(x:z):z := + x 1z;"#,
+        RECORDS,
+    );
 }
 
 #[test]

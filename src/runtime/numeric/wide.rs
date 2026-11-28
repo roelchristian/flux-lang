@@ -55,7 +55,7 @@ pub(in crate::hir_eval) fn guard_embedded(value: V) -> NumericResult<V> {
         Table(Rc<crate::hir_eval::Table>, usize),
         Dense(Rc<Dense>, usize),
         Record(SharedValues<(Box<str>, V)>, usize),
-        Dict(Rc<[(V, V)]>, usize),
+        Dict(SharedValues<(V, V)>, usize),
     }
     let mut pending = vec![Next::Value(value.clone())];
     while let Some(next) = pending.pop() {

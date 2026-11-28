@@ -129,6 +129,7 @@ impl<'a> EagerIndex<'a> {
             }
             Expr::Action(ss, tail) => Known::Action(expr, ss, tail.as_deref()),
             Expr::Tuple(es) => Known::Tuple(es),
+            Expr::Array(es) => Known::Sequence(es),
             Expr::Record(fs) | Expr::NamedRecord(_, fs) => Known::Record(fs),
             Expr::Call(n, args)
                 if args.len() == 1
@@ -164,6 +165,7 @@ enum Known<'a> {
     Unit,
     Variant(SymbolId, &'a [Expr]),
     Tuple(&'a [Expr]),
+    Sequence(&'a [Expr]),
     Record(&'a [(String, Expr)]),
     Optional(Option<&'a Expr>),
     Function(&'a Expr, usize),
@@ -306,6 +308,23 @@ impl<'a> EagerWalk<'a, '_> {
                     .zip(items)
                     .map(|(p, e)| self.known_match(p, self.known_value(e, 32), bindings)),
             ),
+            (Sequence { prefix, rest }, Known::Sequence(items)) => {
+                if items.len() < prefix.len() || rest.is_none() && items.len() != prefix.len() {
+                    return Some(false);
+                }
+                let matched = merge(
+                    prefix
+                        .iter()
+                        .zip(items)
+                        .map(|(p, e)| self.known_match(p, self.known_value(e, 32), bindings)),
+                );
+                if matched != Some(false) {
+                    if let Some(rest) = rest {
+                        self.known_match(rest, Known::Sequence(&items[prefix.len()..]), bindings)?;
+                    }
+                }
+                matched
+            }
             (Record(patterns), Known::Record(fields)) => {
                 merge(patterns.iter().map(|(name, pattern)| {
                     let (_, item) = fields.iter().find(|(field, _)| field == name)?;
@@ -463,6 +482,13 @@ impl<'a> EagerWalk<'a, '_> {
             Expr::Block(ss, tail)
             | Expr::Fallible(ss, tail)
             | Expr::FallibleActionBody(ss, tail) => self.block(ss, tail.as_deref())?,
+            Expr::Dictionary(entries) => {
+                for (key, value) in entries {
+                    self.expression(key)?;
+                    self.expression(value)?;
+                }
+                Known::Unknown
+            }
             Expr::Array(es) | Expr::Tuple(es) | Expr::Pipeline(es) => {
                 for x in es {
                     self.expression(x)?;

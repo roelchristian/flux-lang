@@ -20,7 +20,7 @@ impl Engine<'_> {
         match self.cx.resolve(t) {
             Type::Tuple(_) => Ok(()),
             Type::Record(_) => Ok(()),
-            Type::Nominal(id) if self.schemas.contains_key(&id) => Ok(()),
+            ref ty if self.is_record_schema(ty) => Ok(()),
             x => Err(self.err(format!(
                 "df.select callback must return a record or tuple row, found {x}"
             ))),

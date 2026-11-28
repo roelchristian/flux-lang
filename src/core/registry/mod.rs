@@ -201,6 +201,15 @@ macro_rules! math_registry {
 
 /// Registry of exact names; selectors such as .field are generated forms, not entries.
 pub static REGISTRY: &[Builtin] = with_math_catalog!(math_registry(
+    internal!(RecMerge, "rec.merge", 2, Household, Dependent),
+    internal!(RecDrop, "rec.drop", 2, Household, Dependent),
+    internal!(RecPath, "rec.path", 1, Household, Dependent),
+    internal!(RecThen, "rec.then", 2, Household, Dependent),
+    internal!(RecGet, "rec.get", 2, Household, Dependent),
+    internal!(RecSet, "rec.set", 3, Household, Dependent),
+    internal!(RecOver, "rec.over", 3, Household, Dependent),
+    internal!(RecPreview, "rec.preview", 2, Household, Dependent),
+    internal!(RecOverSome, "rec.over_some", 3, Household, Dependent),
     internal!(ArrayReshape, "arr.reshape", 2, Household, Collection),
     internal!(ArrayShape, "arr.shape", 1, Household, Collection, aliases: &["dim"]),
     internal!(ArrayRavel, "arr.ravel", 1, Household, Collection),
@@ -555,6 +564,7 @@ mod tests {
             "rng",
             "reg",
             "infer",
+            "rec",
             "query",
             "arrow",
             "parquet",

@@ -24,6 +24,7 @@ fn same_type_layout(a: &Type, b: &Type) -> bool {
     match (a, b) {
         (Record(a), Record(b)) => a.tail == b.tail && same_field_types(&a.fields, &b.fields),
         (Tuple(a), Tuple(b)) => same_tuple_types(a, b),
+        (Applied(a, args), Applied(b, other)) => a == b && same_tuple_types(args, other),
         (Seq(a), Seq(b))
         | (Table(a), Table(b))
         | (Optional(a), Optional(b))
@@ -42,9 +43,119 @@ fn same_table_layout(a: &TableSchema, b: &TableSchema) -> bool {
             _ => false,
         }
 }
+/// A stack-safe structural comparison. Siblings are visited one at a time, so
+/// comparing large flat arrays uses constant auxiliary space. Only the shared
+/// value handles are copied, never a subtree or an entire table/view.
 pub(in crate::hir_eval) fn equal(a: &V, b: &V) -> bool {
-    match (a, b) {
-        (V::Dense(a), V::Dense(b)) => a.equal(b),
+    // Keep scalar arithmetic and boolean comparisons free of allocation.
+    if let Some(answer) = atomic_equal(a, b) {
+        return answer;
+    }
+    let mut parents = Vec::<Cursor>::new();
+    let mut current = None;
+    let (mut a, mut b) = (a.clone(), b.clone());
+    loop {
+        match atomic_equal(&a, &b) {
+            Some(false) => return false,
+            Some(true) => (),
+            None => {
+                let n = match (&a, &b) {
+                    (V::Dense(x), V::Dense(y)) if x.shape() == y.shape() => x.len(),
+                    (V::Tuple(x), V::Tuple(y)) | (V::Sequence(x), V::Sequence(y))
+                        if x.len() == y.len() =>
+                    {
+                        x.len()
+                    }
+                    (V::Record(x), V::Record(y)) if x.len() == y.len() => x.len(),
+                    (V::Dict(x), V::Dict(y)) if x.len() == y.len() => x.len(),
+                    (V::Table(x), V::Table(y))
+                        if x.len() == y.len() && same_table_layout(x.schema(), y.schema()) =>
+                    {
+                        x.len()
+                    }
+                    (V::Variant(x), V::Variant(y))
+                        if x.constructor == y.constructor && x.fields.len() == y.fields.len() =>
+                    {
+                        x.fields.len()
+                    }
+                    (V::Optional(Some(x)), V::Optional(Some(y)))
+                    | (V::Outcome(Ok(x)), V::Outcome(Ok(y))) => {
+                        (a, b) = ((**x).clone(), (**y).clone());
+                        continue;
+                    }
+                    (V::Outcome(Err(x)), V::Outcome(Err(y))) => {
+                        (a, b) = ((*x.payload).clone(), (*y.payload).clone());
+                        continue;
+                    }
+                    _ => return false,
+                };
+                if n != 0 {
+                    if let Some(parent) = current.replace(Cursor {
+                        left: a,
+                        right: b,
+                        index: 0,
+                        len: n,
+                    }) {
+                        parents.push(parent);
+                    }
+                }
+            }
+        }
+        let Some(c) = current.as_mut() else {
+            return true;
+        };
+        let Some(children) = c.pair() else {
+            return false;
+        };
+        (a, b) = children;
+        c.index += 1;
+        // Tail positions don't retain a continuation (e.g. a deep unary sum).
+        if c.index == c.len {
+            current = parents.pop();
+        }
+    }
+}
+struct Cursor {
+    left: V,
+    right: V,
+    index: usize,
+    len: usize,
+}
+
+impl Cursor {
+    fn pair(&self) -> Option<(V, V)> {
+        let i = self.index;
+        Some(match (&self.left, &self.right) {
+            (V::Tuple(x), V::Tuple(y)) | (V::Sequence(x), V::Sequence(y)) => {
+                (x[i].clone(), y[i].clone())
+            }
+            (V::Variant(x), V::Variant(y)) => (x.fields[i].clone(), y.fields[i].clone()),
+            (V::Dense(x), V::Dense(y)) => (x.value(i), y.value(i)),
+            (V::Table(x), V::Table(y)) => (x.get(i)?, y.get(i)?),
+            (V::Record(x), V::Record(y)) => {
+                let (name, v) = &x[i];
+                // Common layout: the other record has this field in the same position.
+                let w = if y[i].0 == *name {
+                    &y[i].1
+                } else {
+                    &y.iter().find(|(f, _)| f == name)?.1
+                };
+                (v.clone(), w.clone())
+            }
+            (V::Dict(x), V::Dict(y)) => {
+                let (key, v) = &x[i];
+                // Keys are unique and Hash disallows dictionaries recursively;
+                // comparing a key cannot recurse through another dictionary.
+                let w = &y.iter().find(|(k, _)| equal(key, k))?.1;
+                (v.clone(), w.clone())
+            }
+            _ => return None,
+        })
+    }
+}
+
+fn atomic_equal(a: &V, b: &V) -> Option<bool> {
+    Some(match (a, b) {
         (V::Exact(a), V::Exact(b)) => a.n == b.n && a.d == b.d,
         (V::Exact(_) | V::Wide(_), V::Exact(_) | V::Wide(_)) => {
             order(a, b).is_ok_and(|v| v.is_eq())
@@ -55,37 +166,8 @@ pub(in crate::hir_eval) fn equal(a: &V, b: &V) -> bool {
         (V::String(a), V::String(b)) => a == b,
         (V::Char(a), V::Char(b)) => a == b,
         (V::Unit, V::Unit) | (V::Optional(None), V::Optional(None)) => true,
-        (V::Optional(Some(a)), V::Optional(Some(b))) => equal(a, b),
-        (V::Tuple(a), V::Tuple(b)) | (V::Sequence(a), V::Sequence(b)) => {
-            a.len() == b.len() && a.iter().zip(b.iter()).all(|(a, b)| equal(a, b))
-        }
-        (V::Record(a), V::Record(b)) => {
-            a.len() == b.len()
-                && a.iter()
-                    .all(|(k, v)| b.iter().any(|(l, w)| k == l && equal(v, w)))
-        }
-        (V::Table(a), V::Table(b)) => {
-            same_table_layout(a.schema(), b.schema())
-                && a.len() == b.len()
-                && a.iter().zip(b.iter()).all(|(a, b)| equal(&a, &b))
-        }
-        (V::Dict(a), V::Dict(b)) => {
-            a.len() == b.len()
-                && a.iter()
-                    .all(|(k, v)| b.iter().any(|(l, w)| equal(k, l) && equal(v, w)))
-        }
-        (V::Variant(a), V::Variant(b)) => {
-            a.constructor == b.constructor
-                && a.fields.len() == b.fields.len()
-                && a.fields
-                    .iter()
-                    .zip(b.fields.iter())
-                    .all(|(x, y)| equal(x, y))
-        }
-        (V::Outcome(Ok(a)), V::Outcome(Ok(b))) => equal(a, b),
-        (V::Outcome(Err(a)), V::Outcome(Err(b))) => equal(&a.payload, &b.payload),
-        _ => false,
-    }
+        _ => return None,
+    })
 }
 
 pub(in crate::hir_eval) const KEY_WORK_LIMIT: usize = 64 * 1024 * 1024;
@@ -102,6 +184,8 @@ pub(in crate::hir_eval) enum Key {
     None,
     Some(Box<Key>),
     Tuple(Box<[Key]>),
+    Record(Box<[(Box<str>, Key)]>),
+    Variant(crate::resolve::SymbolId, Box<[Key]>),
 }
 
 pub(in crate::hir_eval) fn key(v: &V) -> Option<Key> {
@@ -135,15 +219,40 @@ pub(in crate::hir_eval) fn key_with_budget(v: &V, budget: &mut usize, depth: usi
         V::Unit => Key::Unit,
         V::Optional(None) => Key::None,
         V::Optional(Some(x)) => Key::Some(Box::new(key_with_budget(x, budget, depth + 1)?)),
-        V::Tuple(xs) => Key::Tuple(
-            xs.iter()
-                .map(|x| key_with_budget(x, budget, depth + 1))
-                .collect::<Option<Vec<_>>>()?
-                .into_boxed_slice(),
-        ),
+        V::Tuple(xs) => Key::Tuple(key_parts(xs, budget, depth + 1)?),
+        V::Variant(v) => Key::Variant(v.constructor, key_parts(&v.fields, budget, depth + 1)?),
+        V::Record(fields) => {
+            // Labels are significant, declaration and storage order are not.
+            // Preflight the fixed slot overhead before reserving or cloning.
+            let slot = std::mem::size_of::<(Box<str>, Key)>() - std::mem::size_of::<Key>();
+            *budget = budget.checked_sub(fields.len().checked_mul(slot)?)?;
+            preflight_keys(fields.len(), *budget)?;
+            let mut entries = Vec::new();
+            entries.try_reserve_exact(fields.len()).ok()?;
+            for (name, value) in fields.iter() {
+                *budget = budget.checked_sub(name.len())?;
+                entries.push((name.clone(), key_with_budget(value, budget, depth + 1)?));
+            }
+            entries.sort_unstable_by(|a, b| a.0.cmp(&b.0));
+            Key::Record(entries.into_boxed_slice())
+        }
         _ => return None,
     })
 }
+fn preflight_keys(n: usize, budget: usize) -> Option<()> {
+    (n.checked_mul(std::mem::size_of::<Key>())? <= budget).then_some(())
+}
+
+fn key_parts(parts: &[V], budget: &mut usize, depth: usize) -> Option<Box<[Key]>> {
+    preflight_keys(parts.len(), *budget)?;
+    let mut out = Vec::new();
+    out.try_reserve_exact(parts.len()).ok()?;
+    for part in parts {
+        out.push(key_with_budget(part, budget, depth)?);
+    }
+    Some(out.into_boxed_slice())
+}
+
 pub(in crate::hir_eval) fn order(a: &V, b: &V) -> NumericResult<Ordering> {
     match (a, b) {
         (V::Exact(a), V::Exact(b)) => Ok(a.order(*b)),
@@ -154,5 +263,39 @@ pub(in crate::hir_eval) fn order(a: &V, b: &V) -> NumericResult<Ordering> {
         (V::String(a), V::String(b)) => Ok(a.cmp(b)),
         (V::Char(a), V::Char(b)) => Ok(a.cmp(b)),
         _ => Err("values are not comparable in this backend"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{hir_eval::value::VariantValue, resolve::SymbolId};
+
+    #[test]
+    fn deep_nominal_equality_needs_no_recursive_control_stack() {
+        fn nest(depth: usize, leaf: bool) -> Vec<V> {
+            let mut roots = vec![V::Bool(leaf)];
+            for _ in 0..depth {
+                roots.push(V::Variant(Rc::new(VariantValue {
+                    constructor: SymbolId(3),
+                    name: "node".into(),
+                    fields: [roots.last().unwrap().clone()].into(),
+                    depth: roots.len() as u16,
+                })));
+            }
+            roots
+        }
+        let mut a = nest(4096, false);
+        let mut b = nest(4096, false);
+        let mut c = nest(4096, true);
+        assert!(equal(a.last().unwrap(), b.last().unwrap()));
+        assert!(!equal(a.last().unwrap(), c.last().unwrap()));
+        let mut allowance = KEY_WORK_LIMIT;
+        assert!(key_with_budget(a.last().unwrap(), &mut allowance, 0).is_none());
+        // Keep destruction of the test's synthetic chain outside this test
+        // of comparison traversal.
+        while a.pop().is_some() {}
+        while b.pop().is_some() {}
+        while c.pop().is_some() {}
     }
 }

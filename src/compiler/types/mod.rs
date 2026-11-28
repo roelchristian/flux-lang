@@ -1,6 +1,9 @@
 //! Public canonical types and the inference context.
+mod capabilities;
 mod context;
+pub(crate) use capabilities::{Capabilities, CapabilityMember};
 mod display;
+mod lens;
 
 pub use context::InferCtx;
 
@@ -36,7 +39,7 @@ pub enum Type {
     Fun(Box<Type>, Box<Type>),
     Table(Box<Type>),
     Nominal(NominalId),
-    /// A saturated application of a parameterized nominal sum or built-in array.
+    /// A saturated application of a parameterized nominal type or builtin type constructor.
     Applied(NominalId, Vec<Type>),
     Record(Row),
 }
@@ -89,6 +92,16 @@ impl Scheme {
 }
 
 impl Type {
+    /// Declaration identity and positional actual arguments. Builtins also carry
+    /// nominal identities; a schema catalogue lookup distinguishes record types.
+    pub(crate) fn nominal_parts(&self) -> Option<(&NominalId, &[Type])> {
+        match self {
+            Self::Nominal(owner) => Some((owner, &[])),
+            Self::Applied(owner, args) if !args.is_empty() => Some((owner, args)),
+            _ => None,
+        }
+    }
+
     /// Canonical rank-independent dense array type.
     pub fn dense_array(element: Type) -> Self {
         Self::Applied(

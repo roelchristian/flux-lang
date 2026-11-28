@@ -27,6 +27,13 @@ notes and superseded specifications are in [Git history](https://github.com/roel
   collection operators, and multi-branch tuples and composition. Refresh
   the example corpus without changing its expected outputs.
 
+## Draft 0.34
+
+- Structura: parameterize nominal records, use eligible records and sums as
+  dictionary keys, construct ordered dictionary literals, and match sequence
+  prefixes. The `rec` namespace adds checked immutable field accessors and
+  disjoint structural row transformations.
+
 ## Draft 0.33
 
 - Contextus: map, apply, bind, collect and traverse in checked concrete

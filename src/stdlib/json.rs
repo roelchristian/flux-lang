@@ -278,7 +278,7 @@ fn read(
             Ok(V::Tuple(out.into()))
         }
         Type::Record(row) if row.tail.is_none() => fields(raw, &row.fields, program, budget, depth),
-        Type::Nominal(_) => {
+        ty if ty.nominal_parts().is_some() => {
             // Reuse the checked row metadata, not record contents or name-based guesses.
             let schema = program
                 .instance_schema(&Type::Table(Box::new(ty.clone())))

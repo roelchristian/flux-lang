@@ -1,0 +1,78 @@
+//! Dictionary construction is ordered evaluation, not an eager variadic call.
+use super::Eval;
+use crate::{
+    hir::{ExprId, Span},
+    hir_eval::{error, key_with_budget, resources, Key, R, V},
+};
+use std::collections::HashSet;
+
+impl Eval<'_> {
+    pub(super) fn dictionary(
+        &mut self,
+        entries: &[(ExprId, ExprId)],
+        env: usize,
+        span: Span,
+    ) -> R<V> {
+        let count = entries.len();
+        if count > resources::limits().max_elements {
+            return Err(error(
+                span,
+                "dictionary exceeds the collection element limit",
+            ));
+        }
+        let no_space = || error(span, "dictionary allocation exceeds host resources");
+        let output_memory =
+            resources::reserve_for::<(V, V)>(count).map_err(|why| error(span, why))?;
+        let mut output = Vec::new();
+        output.try_reserve_exact(count).map_err(|_| no_space())?;
+
+        // A portable conservative bound for a hash table at its load threshold,
+        // including control bytes, rounded up for small/sparse tables.
+        let buckets = if count == 0 {
+            0
+        } else {
+            count
+                .checked_mul(2)
+                .and_then(usize::checked_next_power_of_two)
+                .ok_or_else(no_space)?
+                .max(4)
+        };
+        let _index_memory =
+            resources::reserve_for::<(Key, u8)>(buckets).map_err(|why| error(span, why))?;
+        let _lease_space = resources::reserve_for::<resources::MemoryReservation>(count)
+            .map_err(|why| error(span, why))?;
+        let mut key_memory = Vec::new();
+        key_memory
+            .try_reserve_exact(count)
+            .map_err(|_| no_space())?;
+        let mut seen = HashSet::new();
+        seen.try_reserve(count).map_err(|_| no_space())?;
+        for &(key_id, value_id) in entries {
+            let key_at = self.p.node(key_id).span;
+            let key_value = self.eval(key_id, env)?;
+            // The root key's slot is already reserved by the index. Admit the
+            // key's nested/variable-width payload against currently live memory.
+            let available = resources::available_memory();
+            let mut budget = available.saturating_add(size_of::<Key>());
+            let key = key_with_budget(&key_value, &mut budget, 0).ok_or_else(|| {
+                error(
+                    key_at,
+                    "dictionary key exceeds supported hash complexity or tracked memory limit",
+                )
+            })?;
+            let extra = available.saturating_sub(budget);
+            self.charge_work(1 + extra / size_of::<Key>(), key_at)?;
+            if extra != 0 {
+                key_memory.push(resources::reserve(extra).map_err(|why| error(key_at, why))?);
+            }
+            if !seen.insert(key) {
+                return Err(error(key_at, "duplicate dictionary key"));
+            }
+            output.push((key_value, self.eval(value_id, env)?));
+        }
+        Ok(V::Dict(resources::SharedValues::adopt(
+            output,
+            vec![output_memory],
+        )))
+    }
+}

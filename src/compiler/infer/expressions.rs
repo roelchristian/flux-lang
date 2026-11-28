@@ -171,30 +171,49 @@ impl Engine<'_> {
                     s(element)
                 }
             }
+            Expr::Dictionary(entries) => {
+                let (key_ty, value_ty) = match want.map(|t| self.cx.resolve(t)) {
+                    Some(Type::Dict(k, v)) => (*k, *v),
+                    _ => (self.cx.fresh(), self.cx.fresh()),
+                };
+                self.req(crate::types::Class::Hash, &key_ty)?;
+                let mut bottom = false;
+                for (key, value) in entries {
+                    bottom |= self.expr(env, key, Some(&key_ty), effects)? == Type::Never;
+                    bottom |= self.expr(env, value, Some(&value_ty), effects)? == Type::Never;
+                }
+                let dict = Type::Dict(Box::new(key_ty), Box::new(value_ty));
+                if entries.is_empty() {
+                    let end = self.active.as_ref().map_or(self.start, |span| span.end);
+                    self.empty_dictionaries
+                        .push((dict.clone(), self.start, end));
+                }
+                if bottom {
+                    Type::Never
+                } else {
+                    dict
+                }
+            }
             Expr::Record(fs) | Expr::NamedRecord(_, fs) => {
-                let nominal = if let Expr::NamedRecord(name, _) = e {
+                let (nominal, expected) = if let Expr::NamedRecord(name, _) = e {
                     let id = self
                         .resolver
                         .reference(e)
                         .ok_or_else(|| self.err(format!("missing identity for schema {name}")))?;
-                    Some(NominalId {
-                        id: id.0,
-                        name: name.clone(),
-                    })
+                    let (ty, row) = self.record_instance(
+                        NominalId {
+                            id: id.0,
+                            name: name.clone(),
+                        },
+                        want,
+                    )?;
+                    (Some(ty), Some(row))
                 } else {
-                    None
-                };
-                let expected = match nominal.as_ref() {
-                    Some(id) => Some(
-                        self.schemas
-                            .get(id)
-                            .cloned()
-                            .ok_or_else(|| self.err(format!("unknown schema {}", id.name)))?,
-                    ),
-                    _ => match want.map(|t| self.cx.resolve(t)) {
-                        Some(Type::Record(r)) => Some(r),
+                    let row = match want.map(|t| self.cx.resolve(t)) {
+                        Some(Type::Record(row)) => Some(row),
                         _ => None,
-                    },
+                    };
+                    (None, row)
                 };
                 let mut fields = Vec::new();
                 for (n, ex) in fs {
@@ -208,10 +227,10 @@ impl Engine<'_> {
                 }
                 if fields.iter().any(|(_, t)| t == &Type::Never) {
                     Type::Never
-                } else if let Some(id) = nominal {
+                } else if let Some(ty) = nominal {
                     let typ = Type::Record(expected.expect("nominal schema"));
                     self.unify(&Type::Record(Row { fields, tail: None }), &typ)?;
-                    Type::Nominal(id)
+                    ty
                 } else {
                     Type::Record(Row { fields, tail: None })
                 }

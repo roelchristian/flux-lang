@@ -1,6 +1,5 @@
 //! Static operation signatures and schema witnesses.
 use super::{builtins, invalid, CoreOp, Error, HirProgram, Prim, Span, TableSchema, Type};
-use std::rc::Rc;
 
 pub(super) fn mathesis_signature(
     spec: &builtins::Builtin,
@@ -215,7 +214,17 @@ pub(super) fn layout_matches(p: &HirProgram, mut ty: &Type, witness: Option<&Tab
             Type::Tuple(row) => {
                 return matches!(witness, Some(TableSchema::Positional(fields)) if fields == row);
             }
-            Type::Nominal(id) => return p.nominal_schemas.get(id).map(Rc::as_ref) == witness,
+            ty if ty.nominal_parts().is_some() => {
+                return match p.nominal_layout(ty) {
+                    Some(layout) => Some(layout.as_ref()) == witness,
+                    None => {
+                        witness.is_none()
+                            && ty
+                                .nominal_parts()
+                                .is_some_and(|(id, _)| !p.nominal_schemas.contains_key(id))
+                    }
+                };
+            }
             _ => {}
         }
     }
@@ -430,7 +439,7 @@ pub(super) fn dense_signature(
 
 /// Structural type identity for callback signatures. Ordered layouts are
 /// separately checked by layout_matches, so record labels compare by name.
-fn relational_same(left: &Type, right: &Type) -> bool {
+pub(super) fn relational_same(left: &Type, right: &Type) -> bool {
     match (left, right) {
         (Type::Record(a), Type::Record(b)) => {
             a.tail == b.tail

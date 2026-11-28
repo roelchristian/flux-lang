@@ -3,7 +3,7 @@ use super::{mono, o, p, Engine, Env, InferError, R};
 use crate::parser::Expr;
 use crate::resolve::SymbolId;
 use crate::types::{Prim, Row, Type};
-use std::collections::HashSet;
+use std::{collections::HashSet, rc::Rc};
 
 use crate::parser::{MatchCase, MatchPattern, MatchPatternKind};
 
@@ -11,6 +11,8 @@ use crate::parser::{MatchCase, MatchPattern, MatchPatternKind};
 enum Tag {
     Constructor(SymbolId),
     Tuple,
+    Nil,
+    Cons,
     Record,
     Optional(bool),
     Bool(bool),
@@ -20,10 +22,11 @@ enum Tag {
 #[derive(Clone)]
 enum Pattern {
     Any,
-    Head(Tag, Vec<Pattern>),
+    Head(Tag, Rc<[Pattern]>),
 }
 
 const COVERAGE_WORK_LIMIT: usize = 200_000;
+const COVERAGE_PATTERN_DEPTH_LIMIT: usize = 128;
 
 impl Engine<'_> {
     fn pattern_error(&self, span: &std::ops::Range<usize>, message: &str) -> InferError {
@@ -75,6 +78,17 @@ impl Engine<'_> {
                     self.bind_pattern(env, pattern, &field)?;
                 }
             }
+            Sequence { prefix, rest } => {
+                let item = self.cx.fresh();
+                let sequence = Type::Seq(Box::new(item.clone()));
+                self.unify(ty, &sequence)?;
+                for pattern in prefix {
+                    self.bind_pattern(env, pattern, &item)?;
+                }
+                if let Some(rest) = rest {
+                    self.bind_pattern(env, rest, &sequence)?;
+                }
+            }
             Record(fields) => {
                 if matches!(self.cx.resolve(ty), Type::Var(_)) {
                     let row = Row {
@@ -86,7 +100,7 @@ impl Engine<'_> {
                     };
                     self.unify(ty, &Type::Record(row))?;
                 }
-                if !matches!(self.cx.resolve(ty), Type::Record(_) | Type::Nominal(_)) {
+                if self.row(ty).is_err() {
                     return Err(self.err("record pattern needs a record"));
                 }
                 for (field, pattern) in fields {
@@ -118,6 +132,10 @@ impl Engine<'_> {
                 (Tag::Optional(true), vec![*inner]),
             ],
             Type::Tuple(fields) => vec![(Tag::Tuple, fields)],
+            Type::Seq(inner) => vec![
+                (Tag::Nil, vec![]),
+                (Tag::Cons, vec![(*inner).clone(), Type::Seq(inner)]),
+            ],
             ty @ (Type::Nominal(_) | Type::Applied(..)) => {
                 let variants = self.match_constructors(&ty)?;
                 if variants.is_empty() {
@@ -144,8 +162,23 @@ impl Engine<'_> {
         })
     }
 
-    fn coverage_pattern(&mut self, pattern: &MatchPattern, ty: &Type) -> R<Pattern> {
+    fn coverage_pattern(
+        &mut self,
+        pattern: &MatchPattern,
+        ty: &Type,
+        work: &mut usize,
+        depth: usize,
+    ) -> R<Pattern> {
         use MatchPatternKind::*;
+        let too_complex = |e: &Self| {
+            e.pattern_error(
+                &pattern.span,
+                "match coverage is too complex; split the match into smaller expressions",
+            )
+        };
+        if depth > COVERAGE_PATTERN_DEPTH_LIMIT {
+            return Err(too_complex(self));
+        }
         let (tag, children) = match &pattern.kind {
             Wildcard | Bind(_) => return Ok(Pattern::Any),
             Constructor(_, xs) => (
@@ -157,6 +190,29 @@ impl Engine<'_> {
                 xs.iter().map(Some).collect(),
             ),
             Tuple(xs) => (Tag::Tuple, xs.iter().map(Some).collect()),
+            Sequence { prefix, rest } => {
+                let Type::Seq(inner) = self.cx.resolve(ty) else {
+                    return Err(self.err("missing checked sequence match pattern family"));
+                };
+                // Build a shared Cons spine only for coverage. Its expanded
+                // height can exceed the authored pattern depth.
+                *work = work.saturating_add(prefix.len() + 1);
+                if *work > COVERAGE_WORK_LIMIT
+                    || depth + prefix.len() > COVERAGE_PATTERN_DEPTH_LIMIT
+                {
+                    return Err(too_complex(self));
+                }
+                let mut tail = if rest.is_some() {
+                    Pattern::Any
+                } else {
+                    Pattern::Head(Tag::Nil, Rc::from([]))
+                };
+                for (i, part) in prefix.iter().enumerate().rev() {
+                    let head = self.coverage_pattern(part, &inner, work, depth + i + 1)?;
+                    tail = Pattern::Head(Tag::Cons, Rc::from([head, tail]));
+                }
+                return Ok(tail);
+            }
             Record(fields) => {
                 let row = self.row(ty)?;
                 (
@@ -185,11 +241,11 @@ impl Engine<'_> {
             .zip(fields)
             .map(|(pattern, ty)| {
                 pattern.map_or(Ok(Pattern::Any), |pattern| {
-                    self.coverage_pattern(pattern, &ty)
+                    self.coverage_pattern(pattern, &ty, work, depth + 1)
                 })
             })
             .collect::<R<Vec<_>>>()?;
-        Ok(Pattern::Head(tag, children))
+        Ok(Pattern::Head(tag, children.into()))
     }
 
     /// Is there a value matched by query but not by any row of matrix?
@@ -227,7 +283,7 @@ impl Engine<'_> {
                         Some(out)
                     }
                     Pattern::Head(head, children) if head == tag => {
-                        let mut out = children.clone();
+                        let mut out = children.to_vec();
                         out.extend_from_slice(&row[1..]);
                         Some(out)
                     }
@@ -242,7 +298,7 @@ impl Engine<'_> {
             };
             let matrix = specialize(tag, fields.len());
             fields.extend_from_slice(&types[1..]);
-            let mut inner = children.clone();
+            let mut inner = children.to_vec();
             inner.extend_from_slice(&query[1..]);
             return self.useful_pattern(&matrix, &inner, &fields, work, depth + 1);
         }
@@ -302,7 +358,7 @@ impl Engine<'_> {
         let mut matrix = Vec::with_capacity(cases.len());
         let subjects = std::slice::from_ref(&subject);
         for case in cases {
-            let query = vec![self.coverage_pattern(&case.pattern, &subject)?];
+            let query = vec![self.coverage_pattern(&case.pattern, &subject, &mut work, 0)?];
             if !self.useful_pattern(&matrix, &query, subjects, &mut work, 0)? {
                 return Err(self.pattern_error(&case.pattern.span, "unreachable match pattern"));
             }

@@ -4,7 +4,7 @@ use super::{
     is_qualified_ident, Binding, Expr, MatchCase, MatchPattern, MatchPatternKind, PResult, Parser,
     RecoveryCase, RecoveryPattern,
 };
-use crate::{lexer::is_ident, Error};
+use crate::{core::MAX_SEQUENCE_PATTERN_PREFIX, lexer::is_ident, Error};
 use std::collections::HashSet;
 
 impl Parser {
@@ -81,6 +81,47 @@ impl Parser {
                     self.expect(")")?;
                     Tuple(fields)
                 }
+            }
+            "[" => {
+                let mut prefix = Vec::new();
+                let mut rest = None;
+                while !self.eat("]") {
+                    if self.eat("|") {
+                        if prefix.is_empty() {
+                            return self.err("sequence rest requires a nonempty prefix");
+                        }
+                        let tail = self.next()?;
+                        let kind = match tail.text.as_str() {
+                            "_" => Wildcard,
+                            name if is_ident(name) => {
+                                if !binders.insert(name.to_owned()) {
+                                    return Err(Error::new(
+                                        tail.start,
+                                        format!("duplicate match binder `{name}`"),
+                                    ));
+                                }
+                                Bind(name.to_owned())
+                            }
+                            _ => {
+                                return Err(Error::new(
+                                    tail.start,
+                                    "sequence rest must be a binder or wildcard",
+                                ));
+                            }
+                        };
+                        rest = Some(Box::new(MatchPattern {
+                            span: tail.start..tail.end,
+                            kind,
+                        }));
+                        self.expect("]")?;
+                        break;
+                    }
+                    if prefix.len() == MAX_SEQUENCE_PATTERN_PREFIX {
+                        return self.err("sequence match pattern prefix limit exceeded");
+                    }
+                    prefix.push(self.match_pattern(depth + 1, binders)?);
+                }
+                Sequence { prefix, rest }
             }
             ".{" => {
                 let mut fields = Vec::new();

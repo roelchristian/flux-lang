@@ -184,7 +184,17 @@ impl Parser {
                 let param = adjacent_type_variable(&self.toks, self.pos, self.eof)?;
                 self.pos += 2;
                 if type_params.contains(&param.text) {
-                    return Err(Error::new(param.start, "duplicate sum type parameter"));
+                    let sum = self
+                        .end_of_group(head + 1)
+                        .is_some_and(|end| self.at(end + 3) == "|");
+                    return Err(Error::new(
+                        param.start,
+                        if sum {
+                            "duplicate sum type parameter"
+                        } else {
+                            "duplicate record type parameter"
+                        },
+                    ));
                 }
                 type_params.push(param.text);
                 if !self.eat(",") {
@@ -218,9 +228,6 @@ impl Parser {
                     start,
                 });
             }
-            if !type_params.is_empty() {
-                return self.err("type parameters are supported only on nominal sums");
-            }
             let mut fields = Vec::new();
             let mut seen = HashSet::new();
             while !self.eat("}") {
@@ -237,6 +244,7 @@ impl Parser {
             self.expect(";")?;
             return Ok(Stmt::Schema {
                 name,
+                type_params,
                 fields,
                 start,
             });
