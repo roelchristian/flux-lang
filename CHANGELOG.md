@@ -27,6 +27,12 @@ notes and superseded specifications are in [Git history](https://github.com/roel
   collection operators, and multi-branch tuples and composition. Refresh
   the example corpus without changing its expected outputs.
 
+## Draft 0.31
+
+- Tensor: add checked dyadic rank mapping, explicit stacking, ordered
+  axis-list reductions and contractions, immutable gather and scatter,
+  and shared array windows with valid convolution.
+
 ## Draft 0.30
 
 - Calculus: use expected types to disambiguate supported numerical and

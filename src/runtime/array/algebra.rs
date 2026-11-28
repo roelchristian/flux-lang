@@ -249,7 +249,7 @@ pub(super) fn along_axis(
     Dense::pack_values_reserved(shape, result, lease, span)
 }
 
-fn contracted(
+pub(super) fn contracted(
     a: impl Iterator<Item = V>,
     b: impl Iterator<Item = V>,
     ty: &Type,

@@ -33,6 +33,46 @@ impl Builtin {
                 "Map a unary callable over the cells of a dense array. The result keeps the dimensions and uses the callback's result as its element type.",
                 None,
             ),
+            ArrayRankMap => (
+                "Apply a unary callable to each trailing rank-K cell of a dense array. Cells are dense views (rank-zero cells are not scalars); the result has the frame shape and does not implicitly stack array-valued callback results. arr.rank is an alias for arr.rankmap.",
+                None,
+            ),
+            ArrayRankPair => (
+                "Apply a binary callable to two arrays' trailing cell ranks. Broadcast only the leading frames, then call once per frame position in logical row order. Cell shapes need not match. An empty frame makes no calls.",
+                None,
+            ),
+            ArrayStack => (
+                "Stack a dense array of dense cells with the explicitly supplied cell shape, appending that shape to the outer frame. Every cell must match the shape; empty inputs still use it.",
+                None,
+            ),
+            ArrayReduceAxes => (
+                "Reduce across an ordered list of distinct one-based axes, starting from each lane's first element. The last listed axis varies fastest; empty lanes yield absence and all remaining axes stay in input order.",
+                None,
+            ),
+            ArrayFoldAxes => (
+                "Fold across an ordered list of distinct one-based axes using a supplied seed. The last listed axis varies fastest; empty lanes yield the seed and all remaining axes stay in input order.",
+                None,
+            ),
+            ArrayContract => (
+                "Contract paired one-based axes of two dense arrays with checked multiplication and ordered addition. Free axes are kept left first, then right. Two empty axis lists form a tensor product without an addition.",
+                None,
+            ),
+            ArrayGather => (
+                "Gather along a one-based axis in index order, allowing duplicates. Any zero or out-of-range index yields absence; an invalid axis is an error.",
+                None,
+            ),
+            ArrayScatter => (
+                "Replace selected cells along a one-based axis without modifying the original array. The last replacement wins on duplicate indices. Invalid indices yield absence; invalid axes or replacement shapes are errors.",
+                None,
+            ),
+            ArrayWindow => (
+                "View overlapping valid windows along distinct one-based axes. Append the window dimensions in the listed axis order, without padding or copying the input payload.",
+                None,
+            ),
+            ArrayConvolve => (
+                "Compute valid convolution over distinct one-based axes. A kernel axis corresponds to the axis in the same list position. Flipped kernel weights are accumulated in checked numeric order without intermediate windows.",
+                None,
+            ),
             LinSolve => (
                 "Solve A x = B. A must be square and B must be a vector or a matrix of right-hand-side columns, with the same leading dimension as A. The output keeps B's rank. Exact input returns rationals; real input returns binary64. Shape errors, singularity and nonfinite real results are linerr values. Host resource failures remain fatal.",
                 Some(r#"lin.solve (form [2 2] [2z 1z 1z 2z]) (form [2] [1z 0z]);"#),

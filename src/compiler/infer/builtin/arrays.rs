@@ -11,6 +11,9 @@ const CALLBACKS: &[(&str, usize)] = &[
     ("arr.zip", 0),
     ("arr.outer", 0),
     ("arr.rankmap", 1),
+    ("arr.rank2", 1),
+    ("arr.reds", 1),
+    ("arr.folds", 1),
     ("arr.scan", 0),
     ("arr.grade", 0),
     ("arr.red", 1),
@@ -39,6 +42,27 @@ impl Engine<'_> {
                 (vec![f(a, f(b.clone(), c.clone())), aa, array(b)], array(c))
             }
             "arr.rankmap" => (vec![n, f(aa.clone(), b.clone()), aa], array(b)),
+            "arr.rank2" => (
+                vec![
+                    dims,
+                    f(aa.clone(), f(array(b.clone()), c.clone())),
+                    aa,
+                    array(b),
+                ],
+                array(c),
+            ),
+            "arr.stack" => (vec![dims, array(aa.clone())], aa),
+            "arr.reds" => (
+                vec![dims, f(a.clone(), f(a.clone(), a.clone())), aa],
+                array(o(a)),
+            ),
+            "arr.folds" => (
+                vec![dims, f(b.clone(), f(a, b.clone())), b.clone(), aa],
+                array(b),
+            ),
+            "arr.gather" => (vec![n, dims, aa.clone()], o(aa)),
+            "arr.scatter" => (vec![n, dims, aa.clone(), aa.clone()], o(aa)),
+            "arr.window" => (vec![dims.clone(), dims, aa.clone()], aa),
             "arr.scan" => (vec![f(b.clone(), f(a, b.clone())), b.clone(), aa], array(b)),
             "arr.windows" => (vec![n, sa.clone()], s(sa)),
             "arr.select" => (vec![dims, sa.clone()], o(sa)),
@@ -83,10 +107,12 @@ impl Engine<'_> {
             }
             return self.form_type(&items);
         }
-        if matches!(op, "arr.dot" | "arr.mul") {
+        if let Some(axes) = contraction_axes(op) {
+            let axis_type = s(p(Prim::N));
             let args = args
                 .iter()
-                .map(|arg| self.expr(env, arg, None, effect))
+                .enumerate()
+                .map(|(i, arg)| self.expr(env, arg, (i < axes).then_some(&axis_type), effect))
                 .collect::<R<Vec<_>>>()?;
             if args.contains(&Type::Never) {
                 return Ok(Type::Never);
@@ -119,7 +145,7 @@ impl Engine<'_> {
                 self.unify(&args[0], &s(p(Prim::N)))?;
                 return self.form_type(&args[1]);
             }
-            "arr.dot" | "arr.mul" => return self.contraction_type(op, args, want),
+            op if contraction_axes(op).is_some() => return self.contraction_type(op, args, want),
             _ => {}
         }
         let (inputs, output, order_key) = self.array_signature(op);
@@ -188,10 +214,15 @@ impl Engine<'_> {
     fn contraction_type(&mut self, op: &str, args: &[Type], want: Option<&Type>) -> R<Type> {
         let a = self.cx.fresh();
         let b = self.cx.fresh();
-        self.unify(&args[0], &Type::dense_array(a.clone()))?;
-        self.unify(&args[1], &Type::dense_array(b.clone()))?;
+        let axes = contraction_axes(op).expect("contraction has a checked signature");
+        let axis_type = s(p(Prim::N));
+        for axis in &args[..axes] {
+            self.unify(axis, &axis_type)?;
+        }
+        self.unify(&args[axes], &Type::dense_array(a.clone()))?;
+        self.unify(&args[axes + 1], &Type::dense_array(b.clone()))?;
         let desired = want.map(|t| self.cx.resolve(t));
-        let want = if op == "arr.mul" {
+        let want = if op != "arr.dot" {
             desired.as_ref().and_then(Type::array_element)
         } else {
             desired.as_ref()
@@ -199,11 +230,23 @@ impl Engine<'_> {
         let out = self.numeric_binary("*", &a, &b, want)?;
         // Contraction requires one numerical domain, not nested array or sequence elements.
         self.req(Class::Num, &out)?;
-        Ok(if op == "arr.mul" {
+        Ok(if op != "arr.dot" {
             Type::dense_array(out)
         } else {
             out
         })
+    }
+}
+
+// Number of natural-axis sequence operands preceding the two numeric
+// arrays. Keeping those operands separate prevents treating axis shapes as
+// numeric lifting inputs, including when a callable reference is checked.
+fn contraction_axes(op: &str) -> Option<usize> {
+    match op {
+        "arr.dot" | "arr.mul" => Some(0),
+        "arr.conv" => Some(1),
+        "arr.contract" => Some(2),
+        _ => None,
     }
 }
 
@@ -299,6 +342,49 @@ mod tests {
         "#,
         )
         .unwrap();
+    }
+
+    #[test]
+    fn tensor_ops_share_direct_and_first_class_signatures() {
+        check(
+            r#"
+            << "arr"; << "arr" : other;
+            left:array[n] := form [1] [1n];
+            right:array[d] := form [1] [2.50d];
+            callback(a:array[n], b:array[d]):s := "cell";
+            rank := &other.rank2;
+            first:array[s] := arr.rank2 [0 0] &callback left right;
+            second:array[s] := @@ rank ([0 0], &callback, left, right);
+            nested:array[array[n]] := other.rank 0 &. left;
+            stacked:array[n] := @@ &arr.stack ([], nested);
+            contracts:array[d] := arr.contract [1] [1] left right;
+            convolution:array[d] := @@ &arr.conv ([1], left, right);
+            reduce:array[?n] := arr.reds [1] &+ left;
+            fold:array[z] := @@ &arr.folds ([1], &+, 3z, (form [1] [3z]));
+            gather:?array[n] := arr.gather 1 [1 1] left;
+            scatter:?array[n] := @@ &arr.scatter (1, [1], left, left);
+            window:array[n] := arr.window [1] [1] left;
+            "#,
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn tensor_signatures_reject_unlinked_callbacks_elements_and_domains() {
+        let cases = [
+            "bad := arr.rank2 [0 0] (\\x -> 1z) (form [1] [2z]) (form [1] [1z]);",
+            "bad := arr.stack [1] (form [1] [2z]);",
+            "bad := arr.reds [1] (\\x -> (\\y -> 1r)) (form [1] [1z]);",
+            "bad := arr.folds [1] (\\x -> (\\y -> 1r)) 1z (form [1] [2z]);",
+            "bad := arr.gather 1 [1z] (form [1] [2z]);",
+            "bad := arr.scatter 1 [1] (form [1] [2z]) (form [1] [1n]);",
+            "bad := arr.contract [1] [1] (form [1] [2d]) (form [1] [2r]);",
+            "bad := arr.conv [1] (form [1] [[2d]]) (form [1] [3d]);",
+        ];
+        for source in cases {
+            let program = format!(r#"<<"arr"; {source}"#);
+            assert!(check(&program).is_err(), "{program}");
+        }
     }
 
     #[test]

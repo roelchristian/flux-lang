@@ -214,6 +214,35 @@ const DENSE_ARRAYS: &[Case] = &[
     ),
     ("arr.mul", ",. (arr.mul m m)", "[7 10 15 22]"),
     ("arr.diag", ",. (arr.diag m)", "[1 4]"),
+    (
+        "arr.rank2",
+        ",. (arr.rank2 [1n 1n] &cellcount m m)",
+        "[4 4]",
+    ),
+    (
+        "arr.stack",
+        ",. (arr.stack [2n] (arr.rank 1n &. m))",
+        "[1 2 3 4]",
+    ),
+    ("arr.reds", ",. (arr.reds [2n] &- m)", "[?1 -1 ?1 -1]"),
+    ("arr.folds", ",. (arr.folds [2n] &- 10z m)", "[7 3]"),
+    (
+        "arr.contract",
+        ",. (arr.contract [2n] [1n] m m)",
+        "[7 10 15 22]",
+    ),
+    ("arr.gather", ",. (?! arr.gather 1n [2n 1n] m)", "[3 4 1 2]"),
+    (
+        "arr.scatter",
+        ",. (?! arr.scatter 1n [2n] (form [1n 2n] [9z 8z]) m)",
+        "[1 2 9 8]",
+    ),
+    ("arr.window", "dim (arr.window [2n] [2n] m)", "[2 1 2]"),
+    (
+        "arr.conv",
+        ",. (arr.conv [2n] (form [2n] [1z 2z]) m)",
+        "[4 10]",
+    ),
 ];
 
 const MATHESIS: &[Case] = &[
@@ -828,7 +857,10 @@ fn all_collection_builtins_execute_in_hir() {
 
 #[test]
 fn all_dense_array_builtins_execute_in_hir() {
-    assert_cases_with("m := form [2n 2n] [1z 2z 3z 4z];", DENSE_ARRAYS);
+    assert_cases_with(
+        "m := form [2n 2n] [1z 2z 3z 4z]; cellcount(a,b:array[z]):n := + (# a) (# b);",
+        DENSE_ARRAYS,
+    );
 }
 
 #[test]

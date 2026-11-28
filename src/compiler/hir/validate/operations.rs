@@ -222,20 +222,141 @@ pub(super) fn layout_matches(p: &HirProgram, mut ty: &Type, witness: Option<&Tab
     witness.is_none()
 }
 
-pub(super) fn is_new_dense_operation(op: CoreOp) -> bool {
+fn is_tensor_operation(op: CoreOp) -> bool {
     use CoreOp::*;
     matches!(
         op,
-        ArrayForm
-            | ArrayAxes
-            | ArraySection
-            | ArrayReduce
-            | ArrayFold
-            | ArrayScanAxis
-            | ArrayDot
-            | ArrayMatMul
-            | ArrayDiag
+        ArrayRankMap
+            | ArrayRankPair
+            | ArrayStack
+            | ArrayReduceAxes
+            | ArrayFoldAxes
+            | ArrayContract
+            | ArrayGather
+            | ArrayScatter
+            | ArrayWindow
+            | ArrayConvolve
     )
+}
+
+fn tensor_signature(op: CoreOp, inputs: &[&Type], output: &Type) -> Option<bool> {
+    use CoreOp::*;
+    let natural = |ty: &Type| *ty == Type::Prim(Prim::N);
+    let axes = |ty: &Type| matches!(ty, Type::Seq(n) if natural(n));
+    let same_array = |ty: &Type, elem: &Type| {
+        ty.array_element()
+            .is_some_and(|actual| relational_same(actual, elem))
+    };
+    Some(match (op, inputs) {
+        (ArrayRankMap, [k, callback, array]) => {
+            let (cell, result) = fun_type(callback)?;
+            natural(k) && same_array(cell, array.array_element()?) && same_array(output, result)
+        }
+        (ArrayRankPair, [ranks, callback, left, right]) => {
+            let (left_cell, rest) = fun_type(callback)?;
+            let (right_cell, result) = fun_type(rest)?;
+            axes(ranks)
+                && same_array(left_cell, left.array_element()?)
+                && same_array(right_cell, right.array_element()?)
+                && same_array(output, result)
+        }
+        (ArrayStack, [shape, array]) => {
+            axes(shape) && same_array(output, array.array_element()?.array_element()?)
+        }
+        (ArrayReduceAxes, [order, callback, array]) => {
+            let item = array.array_element()?;
+            let (a, rest) = fun_type(callback)?;
+            let (b, result) = fun_type(rest)?;
+            axes(order)
+                && relational_same(a, item)
+                && relational_same(b, item)
+                && relational_same(result, item)
+                && matches!(output.array_element(), Some(Type::Optional(out))
+                            if relational_same(out, item))
+        }
+        (ArrayFoldAxes, [order, callback, seed, array]) => {
+            let item = array.array_element()?;
+            let (a, rest) = fun_type(callback)?;
+            let (b, result) = fun_type(rest)?;
+            axes(order)
+                && relational_same(a, seed)
+                && relational_same(b, item)
+                && relational_same(result, seed)
+                && same_array(output, seed)
+        }
+        (ArrayContract, [left_axes, right_axes, left, right]) => {
+            axes(left_axes)
+                && axes(right_axes)
+                && tensor_number(
+                    left.array_element()?,
+                    right.array_element()?,
+                    output.array_element()?,
+                )
+        }
+        (ArrayConvolve, [order, kernel, array]) => {
+            axes(order)
+                && tensor_number(
+                    kernel.array_element()?,
+                    array.array_element()?,
+                    output.array_element()?,
+                )
+        }
+        (ArrayGather, [axis, indices, array]) => {
+            let elem = array.array_element()?;
+            natural(axis)
+                && axes(indices)
+                && matches!(output, Type::Optional(out) if same_array(out, elem))
+        }
+        (ArrayScatter, [axis, indices, replacements, array]) => {
+            let elem = array.array_element()?;
+            natural(axis)
+                && axes(indices)
+                && same_array(replacements, elem)
+                && matches!(output, Type::Optional(out) if same_array(out, elem))
+        }
+        (ArrayWindow, [order, widths, array]) => {
+            axes(order) && axes(widths) && same_array(output, array.array_element()?)
+        }
+        _ => false,
+    })
+}
+
+fn tensor_number(left: &Type, right: &Type, out: &Type) -> bool {
+    use builtins::Numeric;
+    // An unresolved class-constrained instance is homogeneous. A concrete
+    // instance must carry exactly the same domain as ordinary multiplication.
+    if matches!(left, Type::Var(_)) {
+        return left == right && left == out;
+    }
+    let domain = |ty: &Type| match ty {
+        Type::Prim(Prim::N) => Some(Numeric::N),
+        Type::Prim(Prim::Z) => Some(Numeric::Z),
+        Type::Prim(Prim::Q) => Some(Numeric::Q),
+        Type::Prim(Prim::D) => Some(Numeric::D),
+        Type::Prim(Prim::R) => Some(Numeric::R),
+        _ => None,
+    };
+    match (domain(left), domain(right), domain(out)) {
+        (Some(a), Some(b), Some(result)) => builtins::promote(a, b) == Some(result),
+        _ => false,
+    }
+}
+
+pub(super) fn is_new_dense_operation(op: CoreOp) -> bool {
+    use CoreOp::*;
+    is_tensor_operation(op)
+        || matches!(
+            op,
+            ArrayForm
+                | ArrayAxes
+                | ArraySection
+                | ArrayReduce
+                | ArrayFold
+                | ArrayScanAxis
+                | ArrayDot
+                | ArrayMatMul
+                | ArrayDiag
+        )
 }
 
 // Check the collection kinds used for both direct and first-class dispatch.
@@ -247,6 +368,17 @@ pub(super) fn dense_signature(
     at: Span,
 ) -> Result<(), Error> {
     use CoreOp::*;
+    if is_tensor_operation(op) {
+        if (*output == Type::Never && inputs.contains(&&Type::Never))
+            || tensor_signature(op, inputs, output) == Some(true)
+        {
+            return Ok(());
+        }
+        return Err(invalid(
+            at,
+            "HIR tensor operation disagrees with its checked signature",
+        ));
+    }
     if *output == Type::Never {
         return Ok(());
     }

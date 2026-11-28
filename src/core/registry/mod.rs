@@ -207,7 +207,16 @@ pub static REGISTRY: &[Builtin] = with_math_catalog!(math_registry(
     internal!(ArrayMap, "arr.map", 2, Household, Collection),
     internal!(ArrayZip, "arr.zip", 3, Household, Collection),
     internal!(ArrayOuter, "arr.outer", 3, Household, Collection),
-    internal!(ArrayRankMap, "arr.rankmap", 3, Household, Collection),
+    internal!(ArrayRankMap, "arr.rankmap", 3, Household, Collection, aliases: &["arr.rank"]),
+    internal!(ArrayRankPair, "arr.rank2", 4, Household, Collection),
+    internal!(ArrayStack, "arr.stack", 2, Household, Collection),
+    internal!(ArrayReduceAxes, "arr.reds", 3, Fold, Reduction),
+    internal!(ArrayFoldAxes, "arr.folds", 4, Fold, Reduction),
+    internal!(ArrayContract, "arr.contract", 4, Arithmetic, Collection),
+    internal!(ArrayGather, "arr.gather", 3, Lookup, Collection),
+    internal!(ArrayScatter, "arr.scatter", 4, Household, Collection),
+    internal!(ArrayWindow, "arr.window", 3, Household, Collection),
+    internal!(ArrayConvolve, "arr.conv", 3, Arithmetic, Collection),
     internal!(ArrayScan, "arr.scan", 3, Household, Collection),
     internal!(ArrayWindows, "arr.windows", 2, Household, Collection),
     internal!(ArraySelect, "arr.select", 2, Household, Collection),
@@ -613,6 +622,7 @@ mod tests {
         );
         assert_eq!(prelude_arity("form"), Some(2));
         assert_ne!(lookup("form"), lookup("arr.reshape"));
+        assert_eq!(lookup("arr.rank"), lookup("arr.rankmap"));
         for (member, arity) in [
             ("axes", 2),
             ("sect", 3),
@@ -622,6 +632,16 @@ mod tests {
             ("dot", 2),
             ("mul", 2),
             ("diag", 1),
+            ("rank", 3),
+            ("rank2", 4),
+            ("stack", 2),
+            ("reds", 3),
+            ("folds", 4),
+            ("contract", 4),
+            ("gather", 3),
+            ("scatter", 4),
+            ("window", 3),
+            ("conv", 3),
         ] {
             let qualified = format!("arr.{member}");
             assert_eq!(prelude_arity(&qualified), None);

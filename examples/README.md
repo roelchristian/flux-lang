@@ -48,7 +48,9 @@ and numerical methods.
 ### Dense arrays and linear algebra
 
 Start with [dense arrays](mathematics/arrays.flx), then try a transposed
-window in [dense views](mathematics/dense-views.flx). Move on to
+window in [dense views](mathematics/dense-views.flx). Apply window cells to
+paired sensor frames and convolve a signal in [Tensor](mathematics/tensor.flx).
+Move on to
 [matrix contraction](mathematics/matrix-contraction.flx),
 [numerical plans](mathematics/numerical-plans.flx),
 [exact linear systems](mathematics/linear-systems.flx) and

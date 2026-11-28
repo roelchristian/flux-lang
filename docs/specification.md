@@ -590,6 +590,36 @@ qualified calls. Ambiguous `&form` needs a checked sequence or array
 input type. Shared operators keep their
 [sequence semantics](#sequence-operators-and-reductions) on sequences.
 
+### Cells, frames and windows
+
+A trailing rank-K *cell* uses the last K axes of its array. The remaining
+leading axes form its *frame*. Rank-zero cells are arrays of shape
+`[]`, not unboxed scalars.
+
+| Operation | Contract |
+| --- | --- |
+| `arr.rank K F A` | Pass each trailing rank-K cell of A to F. K cannot exceed the rank of A. Collect results in the frame shape, without implicitly stacking array-valued results. `arr.rankmap` is the same operation. |
+| `arr.rank2 [KA KB] F A B` | Pass trailing rank-KA and rank-KB cells to a checked binary function. Broadcast only the two frames, using the ordinary trailing-axis rule. The two cell shapes and element types need not match. Collect results in the broadcast frame shape. |
+| `arr.stack S CELLS` | Append cell shape S to the frame shape of the dense array of dense cells. Every present cell must have exactly shape S. The explicit shape remains meaningful even for an empty frame. |
+| `arr.window AXES WIDTHS A` | Take a shared-storage view of every full unit-stride window. AXES lists distinct one-based axes; WIDTHS supplies one positive natural width per axis. Shorten each selected axis to `max(length - width + 1, 0)`, then append the window widths in their supplied order. No axes returns a view of the original shape. |
+
+Rank callbacks run once per frame coordinate in logical row-major order.
+An empty frame makes no calls; an existing coordinate with a zero-width
+cell supplies an empty array. Use rank mapping on window cells, as in the
+[sampled sensor example](../examples/mathematics/tensor.flx).
+
+| Operation | Contract |
+| --- | --- |
+| `arr.gather AXIS INDICES A` | Replace the selected axis length with the number of indices and select slices in the listed order. Repeated indices repeat the slice. |
+| `arr.scatter AXIS INDICES REPLACEMENTS A` | Return an array with A's shape and element type, replacing the selected slices immutably. REPLACEMENTS must have A's shape except that AXIS has length `# INDICES`; it does not broadcast. The last occurrence of an index wins. |
+
+Both operations return `?array[a]`. The axis and indices are one-based.
+An invalid axis or inconsistent replacement shape is a diagnostic; a
+zero or out-of-range index gives absence. Gather checks its indices before
+admitting the output shape; scatter checks the replacement shape first.
+An empty index list gives a zero-width gathered axis or an unchanged
+scattered array.
+
 ### Elementwise operations and broadcasting
 
 Array lifting includes `+`, `-`, `*`, `/`, `//`, `%`, `**`, `-:`, absolute
@@ -627,9 +657,15 @@ row-major order, with each reduced axis traversed left to right.
 
 `arr.red AXIS F A`, `arr.fold AXIS F SEED A` and `arr.scana AXIS F SEED A`
 choose an existing one-based axis for unseeded reduction, seeded
-fold or scan. A zero outer frame makes no calls; a zero-length axis
-in a nonempty frame uses the empty-cell rule, including one seed per
-existing cell for scan. Callbacks do not implicitly execute actions,
+fold or scan. `arr.reds AXES F A` and `arr.folds AXES F SEED A` reduce
+distinct one-based axes together, keeping the unselected axes in their
+original order. The last selected axis varies fastest within a cell.
+An empty AXES list makes each original element a one-item cell.
+`arr.reds` returns an array of optionals, using the first item as the
+accumulator for each nonempty cell. `arr.folds` starts each cell at SEED,
+whose type may differ from the element type. An empty frame makes no
+calls; empty cells give absence or the seed (`arr.scana` emits the seed
+once per empty cell). Callbacks do not implicitly execute actions,
 propagate results or unwrap optionals.
 
 | Operation | Contract |
@@ -639,13 +675,18 @@ propagate results or unwrap optionals.
 | `arr.diag A` | Return the main diagonal of a rank-two array as a rank-one array of length `min(m,n)`. |
 | `arr.zip F A B` | Apply a checked binary function to broadcast pairs. |
 | `arr.outer F A B` | Apply F to pairs in A-major then B order; concatenate the input shapes. |
-| `arr.rankmap K F A` | Pass each trailing rank-K cell as an array to F. Collect results in the leading frame shape; K cannot exceed the rank. |
+| `arr.contract L R A B` | Pair axes listed in L and R. The lists must have the same length; each paired dimension must agree. The output shape concatenates the unselected axes of A and B, each in original order. |
+| `arr.conv AXES KERNEL A` | Valid convolution over distinct one-based axes. Match one positive kernel dimension to each axis; output shape is the window frame, without appended cell axes. Flip kernel weights on every selected axis; traverse each input window in row-major order over the supplied axes. |
 
-Dot and matrix multiplication require exactly matching contracted axes,
-use the checked domain and accumulate left to right (zero for an empty
-contraction). Multiply-accumulate steps count toward the execution budget.
-`rankmap` makes no callback for an empty frame; a zero-width trailing cell
-supplies an empty array for each existing frame position.
+Contractions and convolution use a checked common scalar domain and
+accumulate left to right from its zero. `arr.contract` follows the supplied
+axis order within a contraction cell and gives zero for an empty cell.
+No contracted dimensions broadcast. Contracting all axes returns a
+rank-zero array, unlike scalar `arr.dot`. Two empty axis lists denote a
+tensor product: multiply the paired elements without adding zero.
+Convolving over no axes requires a rank-zero kernel and likewise only
+multiplies each element by its weight. The multiply-accumulate steps
+count toward the execution budget.
 
 ### Indexed sequence operations and limits
 

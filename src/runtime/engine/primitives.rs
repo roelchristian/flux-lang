@@ -328,7 +328,9 @@ impl Eval<'_> {
             ArrayReshape | ArrayForm | ArrayShape | ArrayRavel | ArrayAt | ArrayMap | ArrayZip
             | ArrayOuter | ArrayRankMap | ArrayScan | ArrayWindows | ArraySelect | ArrayGrade
             | ArrayPermute | ArrayAxes | ArraySection | ArrayReduce | ArrayFold | ArrayScanAxis
-            | ArrayDot | ArrayMatMul | ArrayDiag => {
+            | ArrayDot | ArrayMatMul | ArrayDiag | ArrayRankPair | ArrayStack | ArrayReduceAxes
+            | ArrayFoldAxes | ArrayContract | ArrayGather | ArrayScatter | ArrayWindow
+            | ArrayConvolve => {
                 return Err(invariant(
                     span,
                     "checked array operation requires operand evidence",
