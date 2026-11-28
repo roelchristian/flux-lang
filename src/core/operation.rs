@@ -224,6 +224,218 @@ pub enum CoreOp {
     CxConj,
     CxAbs,
     CxArg,
+    StatMedian,
+    StatVar,
+    StatVars,
+    StatMad,
+    StatIqr,
+    StatSds,
+    StatSkew,
+    StatKurt,
+    StatMode,
+    StatCummin,
+    StatCummax,
+    StatRank,
+    StatCumsum,
+    StatCummean,
+    StatCumvar,
+    StatCenter,
+    StatScale,
+    StatStandardize,
+    StatNormalize,
+    StatFreq,
+    StatMean,
+    StatSd,
+    StatQuantile,
+    StatPercentile,
+    StatCov,
+    StatCovs,
+    StatCor,
+    StatSpearman,
+    StatWmean,
+    StatWvar,
+    StatWquantile,
+    StatHistogram,
+    StatRollsum,
+    StatRollmean,
+    StatRollvar,
+    StatRollmin,
+    StatRollmax,
+    StatRollcor,
+    StatLag,
+    StatLead,
+    StatDiff,
+    StatAutocov,
+    StatAutocor,
+    StatEwma,
+    DistNormal,
+    DistUniform,
+    DistDuniform,
+    DistExponential,
+    DistGamma,
+    DistBeta,
+    DistT,
+    DistChisq,
+    DistF,
+    DistBernoulli,
+    DistBinomial,
+    DistPoisson,
+    DistGeometric,
+    DistPdf,
+    DistCdf,
+    DistSf,
+    DistQuantile,
+    DistMean,
+    DistVar,
+    RngSeed,
+    RngDerive,
+    RngUint,
+    RngReal,
+    RngPerm,
+    RngIndices,
+    RngBootstrap,
+    RngSample,
+    RngShuffle,
+    RngPick,
+    RegOls,
+    RegWls,
+    RegSimple,
+    RegMultiple,
+    InferMeanci,
+    InferTtest,
+    InferWelch,
+    InferPaired,
+    InferChisq,
+    InferCorr,
+    InferBootstrap,
+    RightJoin,
+    FullJoin,
+    CrossJoin,
+    AsofJoin,
+    QueryFrom,
+    QuerySelect,
+    QueryFilter,
+    QuerySort,
+    QueryLimit,
+    QueryDistinct,
+    QueryMaterialize,
+    QueryExplain,
+    QueryJoin,
+    QueryLeft,
+    QuerySemi,
+    QueryAnti,
+    QueryAggregate,
+    QueryProfile,
+    QueryWindow,
+    QueryReshape,
+    ArrowRead,
+    ArrowWrite,
+    ArrowFold,
+    ParquetRead,
+    ParquetWrite,
+    GroupCount,
+    GroupDistinctCount,
+    GroupSum,
+    GroupProduct,
+    GroupMean,
+    GroupMedian,
+    GroupQuantile,
+    GroupVariance,
+    GroupSd,
+    GroupMin,
+    GroupMax,
+    GroupFirst,
+    GroupLast,
+    GroupAll,
+    GroupAny,
+    GroupCov,
+    GroupCor,
+    WindowRownum,
+    WindowRank,
+    WindowDenseRank,
+    WindowLag,
+    WindowLead,
+    WindowCumsum,
+    WindowRollMean,
+    TableExplode,
+    TableUnpivot,
+    TablePivot,
+    TableSchemaInfo,
+    TableDescribeInfo,
+}
+
+impl CoreOp {
+    pub(crate) const fn structured_io(self) -> bool {
+        matches!(
+            self,
+            Self::ArrowRead
+                | Self::ArrowWrite
+                | Self::ArrowFold
+                | Self::ParquetRead
+                | Self::ParquetWrite
+        )
+    }
+
+    pub(crate) const fn deferred_query(self) -> bool {
+        matches!(
+            self,
+            Self::QueryFrom
+                | Self::QuerySelect
+                | Self::QueryFilter
+                | Self::QuerySort
+                | Self::QueryLimit
+                | Self::QueryDistinct
+                | Self::QueryMaterialize
+                | Self::QueryExplain
+                | Self::QueryJoin
+                | Self::QueryLeft
+                | Self::QuerySemi
+                | Self::QueryAnti
+                | Self::QueryAggregate
+                | Self::QueryProfile
+                | Self::QueryWindow
+                | Self::QueryReshape
+        )
+    }
+
+    pub(crate) const fn grouped_summary(self) -> bool {
+        matches!(
+            self,
+            Self::GroupCount
+                | Self::GroupDistinctCount
+                | Self::GroupSum
+                | Self::GroupProduct
+                | Self::GroupMean
+                | Self::GroupMedian
+                | Self::GroupQuantile
+                | Self::GroupVariance
+                | Self::GroupSd
+                | Self::GroupMin
+                | Self::GroupMax
+                | Self::GroupFirst
+                | Self::GroupLast
+                | Self::GroupAll
+                | Self::GroupAny
+                | Self::GroupCov
+                | Self::GroupCor
+        )
+    }
+
+    pub(crate) const fn tabular_window(self) -> bool {
+        matches!(
+            self,
+            Self::WindowRownum
+                | Self::WindowRank
+                | Self::WindowDenseRank
+                | Self::WindowLag
+                | Self::WindowLead
+                | Self::WindowCumsum
+                | Self::WindowRollMean
+                | Self::TableExplode
+                | Self::TableUnpivot
+                | Self::TablePivot
+        )
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

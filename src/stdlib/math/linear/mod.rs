@@ -7,6 +7,7 @@ use array::Dense;
 use resources::MemoryReservation;
 
 mod approximate;
+pub(in crate::hir_eval) use approximate::{regression_fit, RegQrError};
 mod exact;
 
 enum Fault {

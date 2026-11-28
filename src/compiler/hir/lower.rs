@@ -504,6 +504,10 @@ impl Lower<'_> {
                         | CoreOp::Extend
                         | CoreOp::InnerJoin
                         | CoreOp::LeftJoin
+                        | CoreOp::RightJoin
+                        | CoreOp::FullJoin
+                        | CoreOp::CrossJoin
+                        | CoreOp::AsofJoin
                         | CoreOp::TableSelect
                 ),
                 _
@@ -518,7 +522,12 @@ impl Lower<'_> {
         }
         if matches!(
             &kind,
-            Call(Target::Builtin(CoreOp::CsvRead), _) | Reference(Target::Builtin(CoreOp::CsvRead))
+            Call(
+                Target::Builtin(CoreOp::CsvRead | CoreOp::ArrowRead | CoreOp::ParquetRead),
+                _
+            ) | Reference(Target::Builtin(
+                CoreOp::CsvRead | CoreOp::ArrowRead | CoreOp::ParquetRead
+            ))
         ) && csv_returns_table(&ty)
             && table_schema.is_none()
         {

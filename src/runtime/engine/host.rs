@@ -42,6 +42,19 @@ pub struct PresentedOutput {
     pub stats: EvaluationStats,
 }
 
+/// Optional counters from one checked evaluation. Tracked peak covers the
+/// instrumented runtime allocator, not resident process memory.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct NumericalMetrics {
+    pub plan_candidates: usize,
+    pub plan_fused: usize,
+    pub plan_replayed: usize,
+    pub work_units: usize,
+    pub tracked_peak_bytes: usize,
+    pub tracked_alloc_bytes: usize,
+    pub fused_output_cells: usize,
+}
+
 fn evaluate(
     program: &HirProgram,
     input: &mut dyn RuntimeInput,
@@ -56,7 +69,7 @@ fn evaluate(
         stdin,
         args,
         output,
-        (options, false),
+        (options, false, None),
         |_| {},
     )
 }
@@ -67,11 +80,11 @@ fn evaluate_observed(
     stdin: &mut dyn BufRead,
     args: &[String],
     output: &mut dyn Write,
-    (options, profile): (RuntimeOptions, bool),
+    (options, profile, measured): (RuntimeOptions, bool, Option<&mut NumericalMetrics>),
     complete: impl FnOnce(&Eval<'_>),
 ) -> R<V> {
-    let _resources = if profile {
-        resources::enter_profiled(options)
+    let scope = if profile || measured.is_some() {
+        resources::enter_measured(options, true)
     } else {
         resources::enter(options)
     }
@@ -87,6 +100,8 @@ fn evaluate_observed(
         depth: 0,
         max_depth: options.resources.max_depth,
         effects: 0,
+        suppress_dag: false,
+        numerical_metrics: measured.is_some().then(NumericalMetrics::default),
     };
     for group in &program.groups {
         for d in group {
@@ -107,6 +122,11 @@ fn evaluate_observed(
     } else {
         V::Unit
     };
+    if let (Some(report), Some(mut counters)) = (measured, eval.numerical_metrics) {
+        counters.work_units = options.resources.max_work - eval.fuel;
+        (counters.tracked_peak_bytes, counters.tracked_alloc_bytes) = scope.tracked_memory();
+        *report = counters;
+    }
     complete(&eval);
     Ok(value)
 }
@@ -152,8 +172,34 @@ pub(crate) fn run_with_host_options_prevalidated(
     sink: &mut dyn Write,
     options: RuntimeOptions,
 ) -> Result<Output, Error> {
-    let mut value =
+    let value =
         evaluate(program, input, stdin, args, sink, options).map_err(Control::into_error)?;
+    finish(program, value)
+}
+
+pub(crate) fn run_measured_prevalidated(
+    program: &HirProgram,
+    input: &mut dyn RuntimeInput,
+    stdin: &mut dyn BufRead,
+    args: &[String],
+    sink: &mut dyn Write,
+    options: RuntimeOptions,
+) -> Result<(Output, NumericalMetrics), Error> {
+    let mut report = NumericalMetrics::default();
+    let value = evaluate_observed(
+        program,
+        input,
+        stdin,
+        args,
+        sink,
+        (options, false, Some(&mut report)),
+        |_| {},
+    )
+    .map_err(Control::into_error)?;
+    Ok((finish(program, value)?, report))
+}
+
+fn finish(program: &HirProgram, mut value: V) -> Result<Output, Error> {
     let span = program
         .entry
         .map(|id| program.node(id).span)
@@ -281,11 +327,19 @@ fn view_rendered_with_host_options_prevalidated(
         tracked_peak_bytes: None,
     };
     let start = Instant::now();
-    let value = evaluate_observed(program, input, stdin, args, sink, options, |eval| {
-        stats.work_used = stats.work_limit - eval.fuel;
-        stats.frames = eval.frames.len();
-        stats.tracked_peak_bytes = resources::tracked_peak_bytes();
-    })
+    let value = evaluate_observed(
+        program,
+        input,
+        stdin,
+        args,
+        sink,
+        (options.0, options.1, None),
+        |eval| {
+            stats.work_used = stats.work_limit - eval.fuel;
+            stats.frames = eval.frames.len();
+            stats.tracked_peak_bytes = resources::tracked_peak_bytes();
+        },
+    )
     .map_err(Control::into_error)?;
     let evaluation = start.elapsed();
     let start = Instant::now();

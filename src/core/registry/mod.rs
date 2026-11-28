@@ -15,7 +15,7 @@ pub use crate::core::numeric_domain::{promote, Numeric};
 use crate::types::Type;
 pub(crate) use algebra::AlgebraInput;
 pub use exports::module_items;
-pub(crate) use math::{MathShape, MathType};
+pub(crate) use math::{MathFamily, MathShape, MathType};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Availability {
@@ -273,7 +273,7 @@ pub static REGISTRY: &[Builtin] = with_math_catalog!(math_registry(
     prelude!(
         Mean, "avg", 1, Statistics, Reduction,
         aliases: &["statistics.avg", "stats.avg", "stat.avg",
-                   "statistics.mean", "stats.mean", "stat.mean"]
+                   "statistics.mean", "stats.mean"]
     ),
     prelude!(
         Percentile, "pct", 2, Statistics, Reduction,
@@ -281,11 +281,11 @@ pub static REGISTRY: &[Builtin] = with_math_catalog!(math_registry(
     ),
     prelude!(
         StdDev, "sd", 1, Statistics, Reduction,
-        aliases: &["statistics.sd", "stats.sd", "stat.sd"]
+        aliases: &["statistics.sd", "stats.sd"]
     ),
     builtin!(
         true, None, "cor", 2, Statistics, Reduction,
-        aliases: &["statistics.cor", "stats.cor", "stat.cor"],
+        aliases: &["statistics.cor", "stats.cor"],
         availability: Recognized
     ),
     prelude!(Drop, ":]", 2, Household, Collection, aliases: &["drop", "df.drop", "table.drop"]),
@@ -348,6 +348,60 @@ pub static REGISTRY: &[Builtin] = with_math_catalog!(math_registry(
     internal!(JsonDecode, "json.decode", 1, Result, Dependent),
     internal!(SemiJoin, "df.semi", 4, Table, Collection, aliases: &["table.semi"]),
     internal!(AntiJoin, "df.anti", 4, Table, Collection, aliases: &["table.anti"]),
+    internal!(RightJoin, "df.right", 4, Table, Collection),
+    internal!(FullJoin, "df.full", 4, Table, Collection),
+    internal!(CrossJoin, "df.cross", 2, Table, Collection),
+    internal!(AsofJoin, "df.asof", 6, Table, Collection),
+    internal!(QueryFrom, "query.from", 1, Table, Collection),
+    internal!(QuerySelect, "query.select", 2, Table, Collection),
+    internal!(QueryFilter, "query.filter", 2, Table, Collection),
+    internal!(QuerySort, "query.sort", 3, Table, Collection),
+    internal!(QueryLimit, "query.limit", 2, Table, Collection),
+    internal!(QueryDistinct, "query.distinct", 1, Table, Collection),
+    internal!(QueryMaterialize, "query.run", 1, Table, Collection),
+    internal!(QueryExplain, "query.explain", 1, Table, Scalar, aliases: &["df.explain"]),
+    internal!(QueryJoin, "query.join", 4, Table, Collection),
+    internal!(QueryLeft, "query.left", 4, Table, Collection),
+    internal!(QuerySemi, "query.semi", 4, Table, Collection),
+    internal!(QueryAnti, "query.anti", 4, Table, Collection),
+    internal!(QueryAggregate, "query.aggregate", 3, Table, Collection),
+    internal!(QueryProfile, "query.profile", 1, Table, Collection, aliases: &["df.profile"]),
+    internal!(QueryWindow, "query.window", 2, Table, Collection),
+    internal!(QueryReshape, "query.reshape", 2, Table, Collection),
+    action!(ArrowRead, "arrow.read", 1, Dependent),
+    action!(ArrowWrite, "arrow.write", 2, Scalar),
+    action!(ArrowFold, "arrow.fold", 3, Dependent),
+    action!(ParquetRead, "parquet.read", 1, Dependent),
+    action!(ParquetWrite, "parquet.write", 2, Scalar),
+    internal!(GroupCount, "df.countby", 2, Table, Collection),
+    internal!(GroupDistinctCount, "df.ndistinctby", 3, Table, Collection),
+    internal!(GroupSum, "df.sumby", 3, Table, Collection),
+    internal!(GroupProduct, "df.prodby", 3, Table, Collection),
+    internal!(GroupMean, "df.meanby", 3, Table, Collection),
+    internal!(GroupMedian, "df.medianby", 3, Table, Collection),
+    internal!(GroupQuantile, "df.quantileby", 4, Table, Collection),
+    internal!(GroupVariance, "df.varby", 3, Table, Collection),
+    internal!(GroupSd, "df.sdby", 3, Table, Collection),
+    internal!(GroupMin, "df.minby", 3, Table, Collection),
+    internal!(GroupMax, "df.maxby", 3, Table, Collection),
+    internal!(GroupFirst, "df.firstby", 3, Table, Collection),
+    internal!(GroupLast, "df.lastby", 3, Table, Collection),
+    internal!(GroupAll, "df.allby", 3, Table, Collection),
+    internal!(GroupAny, "df.anyby", 3, Table, Collection),
+    internal!(GroupCov, "df.covby", 4, Table, Collection),
+    internal!(GroupCor, "df.corby", 4, Table, Collection),
+    internal!(WindowRownum, "df.rownum", 3, Table, Collection),
+    internal!(WindowRank, "df.rank", 3, Table, Collection),
+    internal!(WindowDenseRank, "df.denserank", 3, Table, Collection),
+    internal!(WindowLag, "df.lag", 5, Table, Collection),
+    internal!(WindowLead, "df.lead", 5, Table, Collection),
+    internal!(WindowCumsum, "df.cumsum", 4, Table, Collection),
+    internal!(WindowRollMean, "df.rollmean", 5, Table, Collection),
+    internal!(TableExplode, "df.explode", 2, Table, Collection),
+    internal!(TableUnpivot, "df.unpivot", 2, Table, Collection),
+    internal!(TablePivot, "df.pivot", 4, Table, Collection),
+    internal!(TableSchemaInfo, "df.schema", 1, Table, Collection),
+    internal!(TableDescribeInfo, "df.describe", 1, Table, Collection),
     internal!(TableUnion, "df.union", 2, Table, Collection, aliases: &["table.union"]),
     internal!(TableDistinct, "df.distinct", 1, Table, Collection, aliases: &["table.distinct"]),
     internal!(
@@ -462,6 +516,13 @@ mod tests {
             "poly",
             "num",
             "stat",
+            "dist",
+            "rng",
+            "reg",
+            "infer",
+            "query",
+            "arrow",
+            "parquet",
             "opt",
             "res",
             "fs",

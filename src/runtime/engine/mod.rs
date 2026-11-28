@@ -24,12 +24,12 @@ pub(super) use evidence::{fun_arg, inner_type};
 pub use host::{
     run, run_with_host, run_with_host_options, run_with_io, run_with_options, run_with_output,
     view_entry, view_with_host, view_with_host_options, view_with_io, view_with_options,
-    view_with_output, EvaluationStats, PresentedOutput,
+    view_with_output, EvaluationStats, NumericalMetrics, PresentedOutput,
 };
 pub(crate) use host::{
-    run_options_prevalidated, run_with_host_options_prevalidated, view_options_prevalidated,
-    view_presented_with_host_options_prevalidated, view_timed_with_host_options_prevalidated,
-    view_with_host_options_prevalidated,
+    run_measured_prevalidated, run_options_prevalidated, run_with_host_options_prevalidated,
+    view_options_prevalidated, view_presented_with_host_options_prevalidated,
+    view_timed_with_host_options_prevalidated, view_with_host_options_prevalidated,
 };
 pub(super) use primitives::operation_arity;
 
@@ -53,6 +53,9 @@ pub(in crate::hir_eval) struct Eval<'a> {
     pub(in crate::hir_eval) depth: u16,
     pub(in crate::hir_eval) max_depth: u16,
     effects: u16,
+    // Avoid repeated speculative work during checked ordered replay.
+    suppress_dag: bool,
+    pub(in crate::hir_eval) numerical_metrics: Option<NumericalMetrics>,
 }
 
 impl Eval<'_> {
@@ -87,15 +90,24 @@ impl Eval<'_> {
     fn put(&mut self, env: usize, s: SymbolId, v: V) {
         self.frames[env].ready.insert(s, v);
     }
-    fn load(&self, mut env: usize, s: SymbolId, span: Span) -> R<V> {
+    pub(in crate::hir_eval) fn ready_numeric(
+        &self,
+        mut env: usize,
+        symbol: SymbolId,
+    ) -> Option<&V> {
         loop {
-            if let Some(v) = self.frames[env].ready.get(&s) {
-                return Ok(v.clone());
+            let frame = self.frames.get(env)?;
+            if let Some(value) = frame.ready.get(&symbol) {
+                return Some(value);
             }
-            env = self.frames[env]
-                .parent
-                .ok_or_else(|| error(span, "value used before initialization"))?;
+            env = frame.parent?;
         }
+    }
+
+    fn load(&self, env: usize, symbol: SymbolId, span: Span) -> R<V> {
+        self.ready_numeric(env, symbol)
+            .cloned()
+            .ok_or_else(|| error(span, "value used before initialization"))
     }
     fn define_fun(&mut self, d: &Definition, env: usize) {
         let code = Function::User {

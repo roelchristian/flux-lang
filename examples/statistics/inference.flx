@@ -1,0 +1,26 @@
+<< "infer";
+<< "rng";
+<< "stat";
+
+--- The sample mean is exactly at the null hypothesis.
+xs := [2r 4r 6r 8r];
+mean(x: [r]): r := ?! stat.mean x;
+
+report := ^{
+    t := ^? infer.ttest xs 5r 0z;
+    ci := ^? infer.meanci xs 0.95r;
+    start := ^? rng.seed 2026n;
+    boot := ^? infer.bootstrap start 32n 0.80r &mean xs;
+    interval := .1 boot;
+    (
+        .stat t,
+        .p t,
+        .df t,
+        && (< .1 ci 5r) (> .2 ci 5r),
+        && (>= .1 interval 2r) (<= .2 interval 8r)
+    )
+};
+
+!^{
+    ! print report;
+};

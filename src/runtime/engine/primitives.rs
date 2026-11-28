@@ -4,10 +4,10 @@ use crate::{
     hir::{CoreOp, LiftMode, Span, TableSchema},
     hir_eval::{
         array, array_sequences, as_bool, as_seq, collection, collections, column_rows, combinators,
-        decimal, domain, effects, equal, error, exact_index, exact_unary, finite, invariant, joins,
-        json, layout, lift, lift_one, math, named, native, numeric_reduce, order, packed,
-        range_with_fuel, real_of, reduction, relations, resources, scalar_binary, stats, to_exact,
-        wide, wrap, Action, Collection, Domain, Exact, Table, R, V,
+        data_exchange, decimal, domain, effects, equal, error, exact_index, exact_unary, finite,
+        invariant, joins, json, layout, lift, lift_one, math, named, native, numeric_reduce, order,
+        packed, range_with_fuel, real_of, reduction, relational, relations, resources,
+        scalar_binary, stats, to_exact, wide, wrap, Action, Collection, Domain, Exact, Table, R, V,
     },
     types::{Prim, Type},
 };
@@ -22,6 +22,10 @@ pub(super) enum WitnessedOp {
     Relation(CoreOp),
     Combinator(CoreOp),
     LinearAlgebra(CoreOp),
+    Statistica(CoreOp),
+    Query(CoreOp),
+    DataFold,
+    Tabular(CoreOp),
     ArrayOverload(CoreOp, usize),
 }
 
@@ -32,10 +36,24 @@ pub(super) fn witnessed_op(op: CoreOp) -> Option<WitnessedOp> {
         WitnessedOp::Indexed(op)
     } else if joins::handles(op) {
         WitnessedOp::Join(op)
+    } else if op == CoreOp::ArrowFold {
+        WitnessedOp::DataFold
+    } else if op.deferred_query() {
+        WitnessedOp::Query(op)
+    } else if op.grouped_summary()
+        || op.tabular_window()
+        || matches!(op, CoreOp::TableSchemaInfo | CoreOp::TableDescribeInfo)
+    {
+        WitnessedOp::Tabular(op)
     } else if relations::handles(op) {
         WitnessedOp::Relation(op)
     } else if combinators::handles(op) {
         WitnessedOp::Combinator(op)
+    } else if crate::builtins::for_operation(op)
+        .and_then(|spec| spec.statistica_family())
+        .is_some()
+    {
+        WitnessedOp::Statistica(op)
     } else if op.is_linear_algebra() {
         WitnessedOp::LinearAlgebra(op)
     } else {
@@ -97,8 +115,68 @@ impl Eval<'_> {
                     span,
                 )
             }
+            WitnessedOp::Tabular(core) => {
+                self.tick(span)?;
+                if args.len() != operation_arity(core, span)? || inputs.len() != args.len() {
+                    return Err(invariant(span, "invalid checked analytical arity"));
+                }
+                if core.grouped_summary() {
+                    relational::grouping::apply_native(
+                        core, &args, inputs, output, schema, self, span,
+                    )
+                } else if core.tabular_window() {
+                    relational::window::apply(core, &args, inputs, output, schema, self, span)
+                } else {
+                    relational::inspection::apply(core, &args, output, self, span)
+                }
+            }
+            WitnessedOp::DataFold => {
+                self.tick(span)?;
+                let [V::String(path), seed, callback] = args.as_slice() else {
+                    return Err(invariant(
+                        span,
+                        "checked Arrow fold requires a path, seed and callback",
+                    ));
+                };
+                let [_, accumulator, Type::Fun(_, next)] = inputs else {
+                    return Err(invariant(
+                        span,
+                        "checked Arrow fold is missing callback evidence",
+                    ));
+                };
+                let Type::Fun(batch, _) = next.as_ref() else {
+                    return Err(invariant(span, "checked Arrow fold callback is incomplete"));
+                };
+                let layout = self
+                    .p
+                    .instance_schema(batch)
+                    .ok_or_else(|| invariant(span, "checked Arrow fold batch has no schema"))?;
+                Ok(V::Action(Rc::new(Action::DataFold(Box::new(
+                    crate::hir_eval::value::DataFold {
+                        path: path.clone(),
+                        schema: layout,
+                        callback: callback.clone(),
+                        seed: seed.clone(),
+                        batch: batch.as_ref().clone(),
+                        accumulator: accumulator.clone(),
+                    },
+                )))))
+            }
+            WitnessedOp::Query(core) => {
+                if args.len() != operation_arity(core, span)? || inputs.len() != args.len() {
+                    return Err(invariant(span, "invalid checked query arity"));
+                }
+                relational::query::apply(core, args, inputs, output, schema, self, span)
+            }
             WitnessedOp::Combinator(core) => {
                 combinators::apply(core, args, inputs, output, self, span)
+            }
+            WitnessedOp::Statistica(core) => {
+                self.tick(span)?;
+                if args.len() != operation_arity(core, span)? || inputs.len() != args.len() {
+                    return Err(invariant(span, "invalid checked statistical arity"));
+                }
+                math::statistica::apply(core, &args, inputs, output, self, span)
             }
             WitnessedOp::LinearAlgebra(core) => {
                 self.tick(span)?;
@@ -185,6 +263,48 @@ impl Eval<'_> {
                     "checked collection operation has no implementation",
                 ))
             }
+            StatMedian | StatVar | StatVars | StatMad | StatIqr | StatSds | StatSkew | StatKurt
+            | StatMode | StatCummin | StatCummax | StatRank | StatCumsum | StatCummean
+            | StatCumvar | StatCenter | StatScale | StatStandardize | StatNormalize | StatFreq
+            | StatMean | StatSd | StatQuantile | StatPercentile | StatCov | StatCovs | StatCor
+            | StatSpearman | StatWmean | StatWvar | StatWquantile | StatHistogram | StatRollsum
+            | StatRollmean | StatRollvar | StatRollmin | StatRollmax | StatRollcor | StatLag
+            | StatLead | StatDiff | StatAutocov | StatAutocor | StatEwma | DistNormal
+            | DistUniform | DistDuniform | DistExponential | DistGamma | DistBeta | DistT
+            | DistChisq | DistF | DistBernoulli | DistBinomial | DistPoisson | DistGeometric
+            | DistPdf | DistCdf | DistSf | DistQuantile | DistMean | DistVar | RngSeed
+            | RngDerive | RngUint | RngReal | RngPerm | RngIndices | RngBootstrap | RngSample
+            | RngShuffle | RngPick | RegOls | RegWls | RegSimple | RegMultiple | InferMeanci
+            | InferTtest | InferWelch | InferPaired | InferChisq | InferCorr | InferBootstrap => {
+                return Err(invariant(
+                    span,
+                    "checked statistical operation requires operand evidence",
+                ));
+            }
+            QueryFrom | QuerySelect | QueryFilter | QuerySort | QueryLimit | QueryDistinct
+            | QueryMaterialize | QueryExplain | QueryJoin | QueryLeft | QuerySemi | QueryAnti
+            | QueryAggregate | QueryProfile | QueryWindow | QueryReshape => {
+                return Err(invariant(
+                    span,
+                    "deferred query requires checked operand evidence",
+                ));
+            }
+            GroupCount | GroupDistinctCount | GroupSum | GroupProduct | GroupMean | GroupMedian
+            | GroupQuantile | GroupVariance | GroupSd | GroupMin | GroupMax | GroupFirst
+            | GroupLast | GroupAll | GroupAny | GroupCov | GroupCor | WindowRownum | WindowRank
+            | WindowDenseRank | WindowLag | WindowLead | WindowCumsum | WindowRollMean
+            | TableExplode | TableUnpivot | TablePivot => {
+                return Err(invariant(
+                    span,
+                    "analytical operation requires checked operand evidence",
+                ));
+            }
+            TableSchemaInfo | TableDescribeInfo => {
+                return Err(invariant(
+                    span,
+                    "table inspection requires checked operand evidence",
+                ));
+            }
             Reduce => return Err(invariant(span, "checked reduce requires operand evidence")),
             LinEye | LinDiag | LinTrace | LinNorm | LinFrob | LinDet | LinRank | LinSolve
             | LinInv | LinPow | LinLu | LinQr | LinCholesky | LinLstsq => {
@@ -206,8 +326,8 @@ impl Eval<'_> {
                 value @ V::Table(_) => return Ok(value),
                 _ => return Err(invariant(span, "checked structural view expects a table")),
             },
-            InnerJoin | LeftJoin | SemiJoin | AntiJoin | TableUnion | TableDistinct
-            | TableSelect | DropNa | Fill | PresentOnly => {
+            InnerJoin | LeftJoin | SemiJoin | AntiJoin | RightJoin | FullJoin | CrossJoin
+            | AsofJoin | TableUnion | TableDistinct | TableSelect | DropNa | Fill | PresentOnly => {
                 return Err(invariant(
                     span,
                     "checked relation requires operand evidence",
@@ -437,6 +557,42 @@ impl Eval<'_> {
                 ))
             }
             Mean | Median | StdDev => return stats(op, a(), span),
+            ArrowFold => {
+                return Err(invariant(
+                    span,
+                    "Arrow stream fold requires checked operand evidence",
+                ))
+            }
+            ArrowRead | ParquetRead => {
+                let V::String(path) = a() else {
+                    return Err(invariant(span, "binary read expects a checked path"));
+                };
+                let layout = self
+                    .p
+                    .instance_schema(ty)
+                    .or_else(|| schema.cloned())
+                    .ok_or_else(|| invariant(span, "binary read missing checked schema"))?;
+                let format = if op == ArrowRead {
+                    data_exchange::Format::Arrow
+                } else {
+                    data_exchange::Format::Parquet
+                };
+                return Ok(V::Action(Rc::new(Action::DataRead(format, path, layout))));
+            }
+            ArrowWrite | ParquetWrite => {
+                let (V::String(path), V::Table(table)) = (a(), a()) else {
+                    return Err(invariant(
+                        span,
+                        "binary write expects a checked path and table",
+                    ));
+                };
+                let format = if op == ArrowWrite {
+                    data_exchange::Format::Arrow
+                } else {
+                    data_exchange::Format::Parquet
+                };
+                return Ok(V::Action(Rc::new(Action::DataWrite(format, path, table))));
+            }
             CsvRead => {
                 let V::String(path) = a() else {
                     return Err(error(span, "csv.read requires a string path"));

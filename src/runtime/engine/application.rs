@@ -26,6 +26,31 @@ impl Eval<'_> {
         self.apply_checked(f, vec![arg], Some(vec![input]), Some(output), span)
     }
 
+    /// A pure stream callback cannot install bindings into an older frame.
+    /// If the checked accumulator cannot carry a closure or action, it also
+    /// cannot keep a newly created frame alive after the callback returns.
+    pub(in crate::hir_eval) fn stream_frame_scope(
+        &mut self,
+        accumulator: &Type,
+        run: impl FnOnce(&mut Self) -> R<V>,
+    ) -> R<V> {
+        let mark = self.frames.len();
+        let result = run(self);
+        let can_escape = accumulator
+            .find_map(|ty| {
+                (matches!(
+                    ty,
+                    Type::Fun(..) | Type::Action(_) | Type::Nominal(_) | Type::Var(_)
+                ) || matches!(ty, Type::Applied(..) if ty.array_element().is_none()))
+                .then_some(())
+            })
+            .is_some();
+        if result.is_ok() && !can_escape {
+            self.frames.truncate(mark);
+        }
+        result
+    }
+
     /// Apply both stages of a curried callback, in order, without losing
     /// the checked intermediate function type at the first application.
     pub(in crate::hir_eval) fn apply_dyadic(

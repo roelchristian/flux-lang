@@ -111,6 +111,28 @@ impl Type {
         }
     }
 
+    /// A deferred typed table plan, never interchangeable with a table value.
+    pub fn query(row: Type) -> Self {
+        Self::Applied(
+            NominalId {
+                id: usize::MAX - 128,
+                name: "query".into(),
+            },
+            vec![row],
+        )
+    }
+
+    pub fn query_row(&self) -> Option<&Type> {
+        match self {
+            Self::Applied(id, args)
+                if id.id == usize::MAX - 128 && id.name == "query" && args.len() == 1 =>
+            {
+                args.first()
+            }
+            _ => None,
+        }
+    }
+
     /// Select the first matching node in preorder, including record fields.
     pub(crate) fn find_map<'a, B>(
         &'a self,

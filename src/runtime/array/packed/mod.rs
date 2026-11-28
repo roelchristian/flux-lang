@@ -155,25 +155,6 @@ impl<'a, T: Packed> Reader<'a, T> {
             strides,
         })
     }
-
-    fn at(&self, mut index: usize, shape: &[usize]) -> T {
-        match self {
-            Self::Constant(x) => *x,
-            Self::Linear(values) => values[index],
-            Self::Strided {
-                buffer,
-                offset,
-                strides,
-            } => {
-                let mut physical = *offset;
-                for (&width, &stride) in shape.iter().zip(strides).rev() {
-                    physical += (index % width) * stride;
-                    index /= width;
-                }
-                buffer[physical]
-            }
-        }
-    }
 }
 
 // Enumerate one checked broadcast layout in logical row-major order.

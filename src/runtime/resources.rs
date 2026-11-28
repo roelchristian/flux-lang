@@ -109,8 +109,8 @@ impl Default for RuntimeOptions {
 
 struct Ledger {
     used: Cell<usize>,
+    measured: Option<Cell<(usize, usize)>>,
     cap: usize,
-    peak: Option<Cell<usize>>,
 }
 
 thread_local! {
@@ -148,20 +148,27 @@ pub(super) struct Scope {
     previous_ledger: Option<Rc<Ledger>>,
 }
 
+impl Scope {
+    pub(super) fn tracked_memory(&self) -> (usize, usize) {
+        LEDGER.with_borrow(|ledger| {
+            ledger
+                .as_deref()
+                .and_then(|ledger| ledger.measured.as_ref())
+                .map_or((0, 0), Cell::get)
+        })
+    }
+}
+
 pub(super) fn enter(options: RuntimeOptions) -> Result<Scope, Error> {
-    enter_with_peak(options, false)
+    enter_measured(options, false)
 }
 
-pub(super) fn enter_profiled(options: RuntimeOptions) -> Result<Scope, Error> {
-    enter_with_peak(options, true)
-}
-
-fn enter_with_peak(options: RuntimeOptions, profile: bool) -> Result<Scope, Error> {
+pub(super) fn enter_measured(options: RuntimeOptions, track_peak: bool) -> Result<Scope, Error> {
     options.validate()?;
     let ledger = Ledger {
         used: Cell::new(0),
+        measured: track_peak.then(|| Cell::new((0, 0))),
         cap: options.resources.max_memory,
-        peak: profile.then(|| Cell::new(0)),
     };
     Ok(Scope {
         previous_options: OPTIONS.replace(options),
@@ -170,7 +177,13 @@ fn enter_with_peak(options: RuntimeOptions, profile: bool) -> Result<Scope, Erro
 }
 
 pub(super) fn tracked_peak_bytes() -> Option<usize> {
-    LEDGER.with_borrow(|ledger| ledger.as_ref()?.peak.as_ref().map(Cell::get))
+    LEDGER.with_borrow(|ledger| {
+        ledger
+            .as_ref()?
+            .measured
+            .as_ref()
+            .map(|measured| measured.get().0)
+    })
 }
 
 impl Drop for Scope {
@@ -202,8 +215,9 @@ pub(super) fn reserve(bytes: usize) -> super::NumericResult<MemoryReservation> {
         ledger.as_ref().map(|ledger| {
             let used = ledger.used.get() + bytes;
             ledger.used.set(used);
-            if let Some(peak) = &ledger.peak {
-                peak.set(peak.get().max(used));
+            if let Some(measured) = &ledger.measured {
+                let (peak, total) = measured.get();
+                measured.set((peak.max(used), total.saturating_add(bytes)));
             }
             (Rc::clone(ledger), bytes)
         })
@@ -221,7 +235,7 @@ mod tests {
 
     #[test]
     fn profiling_tracks_peak_live_leases_inside_its_own_scope_only() {
-        let _outer = enter_profiled(RuntimeOptions::default()).unwrap();
+        let _outer = enter_measured(RuntimeOptions::default(), true).unwrap();
         assert_eq!(tracked_peak_bytes(), Some(0));
         let first = reserve(24).unwrap();
         let second = reserve(16).unwrap();

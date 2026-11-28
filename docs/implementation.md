@@ -117,6 +117,56 @@ other uninstrumented allocations are not globally tracked. Algorithm,
 source and I/O bounds also apply. Method failures can return typed
 errors; a tighter host resource cap can still fail fatally.
 
+## Numerical execution plans
+
+The packed DAG planner re-derives its fixed-size instruction and occurrence
+graph from checked HIR. It admits concrete real and Boolean elementwise
+regions (including checked compact integer-to-real conversions) over ready
+immutable inputs. It uses the same trailing-axis broadcast rules as ordinary
+evaluation and reads packed views by logical order without replication.
+A computed intermediate narrower than the final traversal is declined; it
+would otherwise repeat its work. Eligible final-axis sum, all and any
+consume fused cells in the original lane order.
+
+Admission checks source order, depth, volume, logical work and live-buffer
+headroom before evaluating cells. A failed tentative cell abandons the packed
+output and replays ordinary checked stages once, without recursively retrying
+the DAG. This preserves the original failing stage and span. Exact wide,
+unsupported callbacks, unsafe shapes and other unproven regions use existing
+execution paths. Packed matrix multiplication uses independent output-column
+panels only after an overflow proof; it never reassociates a dot product.
+
+`FLUX_MACHINA_METRICS=1 flux phases FILE` adds DAG candidate, fused and replay
+counts, logical work, fused output cells, and tracked peak/cumulative
+reservations to the existing timing keys. It runs FILE once. Tracked
+reservations are instrumented bytes, not process RSS. Pair
+`benchmarks/machina.py` with `benchmarks/machina_iii_oracle.py`; report
+materialization reductions and regressions, not just faster workloads.
+
+## Deferred and columnar execution
+
+Query nodes retain checked row types, ordered layouts and stage spans.
+Materialization follows dependency order and reuses eager semantic
+fallbacks. Column predicates may be lowered from a restricted total HIR
+subset; field-only projection/filter fusion requires proof of slots,
+logical work and depth. No rewrite crosses arbitrary callbacks, partial
+arithmetic, joins or external I/O. Native grouped summaries share
+Statistica's checked operations and use host limits, not a fixed row cap.
+
+Arrow and Parquet decode checked batches into typed columns when possible.
+The readers bound wire envelopes before decoder admission; reference
+execution can retain row storage without reopening the file. Export encodes
+a private file and then publishes it atomically without clobbering.
+The IPC stream fold admits only one checked metadata/body frame before
+decode and feeds batches to a pure checked accumulator in order.
+Frames are reclaimed after a successful callback when the checked
+accumulator type cannot capture an environment.
+Tracked buffers are not total process RSS. The supported portable subset
+is deliberately narrower than full Arrow or Parquet.
+
+See `benchmarks/tabula_ii_oracle.py` for ordered semantics and failure parity
+and `benchmarks/tabula.py --native` for million-row workloads.
+
 ## Verification
 
 From the root, with Rust 1.85 or later:
@@ -152,6 +202,23 @@ checks exact systems with rationals and real factorizations through
 reconstruction, orthogonality and residuals. Mathematical and shape
 failures use `linerr`; host exhaustion remains fatal. Complex products
 and quotients round each component once from bounded exact intermediates.
+
+### Statistica verification
+
+The checked registry selects numeric domains and argument order. Descriptive
+real statistics use exact rational accumulation on stored binary64 values
+where applicable; estimates and probability tails remain real.
+Pure RNG states never read host entropy. Regression shares the checked QR
+implementation; inference consumes the distribution kernels. Numerical
+work, result allocations and sampling are limited by the host policy.
+
+```sh
+python3 benchmarks/statistica_oracle.py target/release/flux --rounds 16
+```
+
+The oracle checks legacy statistics, exact and approximate summaries,
+probability tails and regression in both typed modes. Use `--baseline`
+when checking the pre-Statistica prelude alone.
 
 ## Interactive inspection
 

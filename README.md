@@ -23,6 +23,11 @@ The first command prints `Salve, munde.`; the second installs the CLI.
 | `flux` | Open the REPL; try `:view +/ [1 2 3]` or `:type / 1 3` |
 | `flux doc NAME` | Look up a native operation or namespace |
 
+For statistics, try
+`flux examples/statistics/exact-summary.flx` for exact weighted summaries
+or `flux examples/statistics/inference.flx` for real inference with an
+explicit random stream.
+
 ## A small program
 
 ```flux

@@ -1,7 +1,8 @@
 //! Packed array traversal for eligible builtin callbacks.
+use super::reduction::AxisLanes;
 use super::{
     array, compact_exact, error, real_binary, resources, CoreOp, Dense, Eval, Fast, Function,
-    LiftMode, NumericResult, Packed, Prim, Rc, Reader, Source, Span, Type, V,
+    LiftMode, NumericResult, Packed, Prim, Rc, Span, Type, V,
 };
 
 pub(in crate::hir_eval) struct ScanPlan<'a> {
@@ -44,7 +45,7 @@ fn seeded_packed<T: Packed>(
     } = plan;
     let seed = T::scalar(seed)?;
     let input_shape = input.shape();
-    let reader = Reader::new(Source::<T>::Array(input), input_shape)?;
+    let reader = AxisLanes::<T>::new(input, axis)?;
     let len = match array::checked_volume(&output) {
         Ok(n) => n,
         Err(message) => return Some(Err(error(span, message))),
@@ -71,14 +72,12 @@ fn seeded_packed<T: Packed>(
     for lane in 0..lanes {
         let outer = (lane / stride) * stride;
         let within = lane % stride;
-        let source = outer * width + within;
         let destination = outer * (width + 1) + within;
         let mut acc = seed;
         if scan {
             emit(&mut values, destination, acc);
         }
-        for i in 0..width {
-            let x = reader.at(source + i * stride, input_shape);
+        for (i, x) in reader.lane(lane).enumerate() {
             acc = match step(acc, x) {
                 Ok(Some(x)) => x,
                 Ok(None) => return None,
@@ -118,8 +117,7 @@ fn unseeded_packed<T: Packed>(
     } = plan;
     let shape = input.shape();
     let width = shape[axis];
-    let stride = shape[axis + 1..].iter().product::<usize>();
-    let reader = Reader::new(Source::<T>::Array(input), shape)?;
+    let reader = AxisLanes::<T>::new(input, axis)?;
     let lanes = input.len() / width;
     let lease = match resources::reserve_for::<V>(lanes) {
         Ok(lease) => lease,
@@ -127,12 +125,12 @@ fn unseeded_packed<T: Packed>(
     };
     let mut values = Vec::with_capacity(lanes);
     for lane in 0..lanes {
-        let base = (lane / stride) * width * stride + lane % stride;
-        let mut acc = reader.at(base, shape);
-        for i in 1..width {
+        let mut cells = reader.lane(lane);
+        let mut acc = cells.next()?;
+        for x in cells {
             // No callback has run yet. Replay generic on numeric failure or
             // widening with its original fuel and diagnostic ordering.
-            let Ok(Some(next)) = step(acc, reader.at(base + i * stride, shape)) else {
+            let Ok(Some(next)) = step(acc, x) else {
                 return None;
             };
             acc = next;

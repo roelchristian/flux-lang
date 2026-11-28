@@ -131,7 +131,7 @@ const EFFECTS: &[&str] = &[
 ];
 
 // Each name below is actually invoked in the strict public fixtures in
-// tests/draft05_stdlib.rs. Prelude print, fs.exists and stat add aliases,
+// tests/data/stdlib.rs. Prelude print, fs.exists and stat add aliases,
 // not new canonical entries. Keep complete equality with the registry.
 const STDLIB_05: &[&str] = &[
     "opt.map",
@@ -163,7 +163,7 @@ const STDLIB_05: &[&str] = &[
     "json.decode",
 ];
 
-// Each entry has a strict public fixture in tests/draft06_relational.rs.
+// Each entry has a strict public fixture in tests/data/relations.rs.
 const RELATIONAL_06: &[&str] = &[
     "*=",
     "*?",
@@ -177,7 +177,7 @@ const RELATIONAL_06: &[&str] = &[
     "df.present",
 ];
 
-// Exercised through ordinary and strict HIR by tests/draft012_arrays.rs.
+// Exercised through ordinary and strict HIR by tests/data/arrays.rs.
 const ARRAYS_012: &[&str] = &[
     "arr.reshape",
     "arr.shape",
@@ -330,6 +330,398 @@ const ALGEBRA: &[Case] = &[
     ("cx.arg", "cx.arg (cx.make 1r 0r)", "0"),
 ];
 
+const STATISTICA: &[Case] = &[
+    ("stat.median", "stat.median xs", "?1 2"),
+    ("stat.var", "stat.var [0q 2q]", "?1 1"),
+    ("stat.vars", "stat.vars [0q 2q]", "?1 2"),
+    ("stat.mad", "stat.mad xs", "?1 1"),
+    ("stat.iqr", "stat.iqr xs", "?1 1"),
+    ("stat.sds", "stat.sds [0q 0q]", "?1 0"),
+    ("stat.skew", "stat.skew xs", "?1 0"),
+    ("stat.kurt", "stat.kurt [0q 2q]", "?1 -2"),
+    ("stat.mode", "stat.mode [1z 1z 2z]", "[1]"),
+    ("stat.cummin", "stat.cummin [3z 2z 4z]", "[3 2 2]"),
+    ("stat.cummax", "stat.cummax [3z 2z 4z]", "[3 3 4]"),
+    ("stat.rank", "stat.rank [2z 1z 2z]", "[5/2 1 5/2]"),
+    ("stat.cumsum", "stat.cumsum xs", "[1 3 6]"),
+    ("stat.cummean", "stat.cummean xs", "[1 3/2 2]"),
+    ("stat.cumvar", "stat.cumvar xs", "[0 1/4 2/3]"),
+    ("stat.center", "stat.center xs", "[-1 0 1]"),
+    ("stat.scale", "stat.scale [0q 2q]", "?1 [0 2]"),
+    ("stat.standardize", "stat.standardize [0q 2q]", "?1 [-1 1]"),
+    ("stat.normalize", "stat.normalize xs", "?1 [0 1/2 1]"),
+    ("stat.freq", "stat.freq [1z 1z 2z]", "[(1, 2) (2, 1)]"),
+    ("stat.mean", "stat.mean xs", "?1 2"),
+    ("stat.sd", "stat.sd [0q 2q]", "?1 1"),
+    ("stat.quantile", "stat.quantile (/ 1q 4q) xs", "?1 3/2"),
+    ("stat.percentile", "stat.percentile 25q xs", "?1 3/2"),
+    ("stat.cov", "stat.cov [0q 2q] [1q 3q]", "?1 1"),
+    ("stat.covs", "stat.covs [0q 2q] [1q 3q]", "?1 2"),
+    ("stat.cor", "stat.cor xs xs", "?1 1"),
+    ("stat.spearman", "stat.spearman xs [3q 2q 1q]", "?1 -1"),
+    ("stat.wmean", "stat.wmean [1q 0q 1q] xs", "?1 2"),
+    ("stat.wvar", "stat.wvar [1q 0q 1q] xs", "?1 1"),
+    (
+        "stat.wquantile",
+        "stat.wquantile (/ 1q 2q) [1q 0q 1q] xs",
+        "?1 1",
+    ),
+    (
+        "stat.histogram",
+        "stat.histogram 2n [0q 1q 2q]",
+        "[(0, 1, 1) (1, 2, 2)]",
+    ),
+    ("stat.rollsum", "stat.rollsum 2n xs", "[3 5]"),
+    ("stat.rollmean", "stat.rollmean 2n xs", "[3/2 5/2]"),
+    ("stat.rollvar", "stat.rollvar 2n xs", "[1/4 1/4]"),
+    ("stat.rollmin", "stat.rollmin 2n xs", "[1 2]"),
+    ("stat.rollmax", "stat.rollmax 2n xs", "[2 3]"),
+    ("stat.rollcor", "stat.rollcor 2n xs xs", "[?1 1 ?1 1]"),
+    ("stat.lag", "stat.lag 1n xs", "[?0 ?1 1 ?1 2]"),
+    ("stat.lead", "stat.lead 1n xs", "[?1 2 ?1 3 ?0]"),
+    ("stat.diff", "stat.diff 1n xs", "[1 1]"),
+    ("stat.autocov", "stat.autocov 0n xs", "?1 2/3"),
+    ("stat.autocor", "stat.autocor 0n xs", "?1 1"),
+    ("stat.ewma", "stat.ewma (/ 1q 2q) xs", "[1 3/2 9/4]"),
+    (
+        "dist.normal",
+        "^{ d0 := ^? dist.normal 0r 1r; () }",
+        "ok ()",
+    ),
+    (
+        "dist.uniform",
+        "^{ d0 := ^? dist.uniform 0r 2r; () }",
+        "ok ()",
+    ),
+    (
+        "dist.duniform",
+        "^{ d0 := ^? dist.duniform 0z 1z; () }",
+        "ok ()",
+    ),
+    (
+        "dist.exponential",
+        "^{ d0 := ^? dist.exponential 1r; () }",
+        "ok ()",
+    ),
+    ("dist.gamma", "^{ d0 := ^? dist.gamma 2r 1r; () }", "ok ()"),
+    ("dist.beta", "^{ d0 := ^? dist.beta 2r 2r; () }", "ok ()"),
+    ("dist.t", "^{ d0 := ^? dist.t 5r; () }", "ok ()"),
+    ("dist.chisq", "^{ d0 := ^? dist.chisq 4r; () }", "ok ()"),
+    ("dist.f", "^{ d0 := ^? dist.f 3r 4r; () }", "ok ()"),
+    (
+        "dist.bernoulli",
+        "^{ d0 := ^? dist.bernoulli 0.5r; () }",
+        "ok ()",
+    ),
+    (
+        "dist.binomial",
+        "^{ d0 := ^? dist.binomial 4n 0.5r; () }",
+        "ok ()",
+    ),
+    ("dist.poisson", "^{ d0 := ^? dist.poisson 1r; () }", "ok ()"),
+    (
+        "dist.geometric",
+        "^{ d0 := ^? dist.geometric 0.5r; () }",
+        "ok ()",
+    ),
+    (
+        "dist.pdf",
+        "^{ d0 := ^? dist.uniform 0r 2r; ^? dist.pdf d0 0.5r }",
+        "ok 0.5",
+    ),
+    (
+        "dist.cdf",
+        "^{ d0 := ^? dist.uniform 0r 2r; ^? dist.cdf d0 1r }",
+        "ok 0.5",
+    ),
+    (
+        "dist.sf",
+        "^{ d0 := ^? dist.uniform 0r 2r; ^? dist.sf d0 1r }",
+        "ok 0.5",
+    ),
+    (
+        "dist.quantile",
+        "^{ d0 := ^? dist.uniform 0r 2r; ^? dist.quantile d0 0.5r }",
+        "ok 1",
+    ),
+    (
+        "dist.mean",
+        "^{ d0 := ^? dist.uniform 0r 2r; ^? dist.mean d0  }",
+        "ok 1",
+    ),
+    (
+        "dist.var",
+        "^{ d0 := ^? dist.uniform 0r 2r; < (| (- (^? dist.var d0) (/ 1r 3r))) 1e-15r }",
+        "ok 1b",
+    ),
+    ("rng.seed", "^{ s0 := ^? rng.seed 0n; () }", "ok ()"),
+    (
+        "rng.derive",
+        "^{ s0 := ^? rng.derive seed0 7n; () }",
+        "ok ()",
+    ),
+    ("rng.uint", "^{ .1 (^? rng.uint seed0 1n) }", "ok 1"),
+    ("rng.real", ">= .1 (rng.real seed0) 0r", "1b"),
+    ("rng.perm", "^{ # .1 (^? rng.perm seed0 3n) }", "ok 3"),
+    (
+        "rng.indices",
+        "^{ # .1 (^? rng.indices seed0 5n 4n 1b) }",
+        "ok 4",
+    ),
+    (
+        "rng.bootstrap",
+        "^{ # .1 (^? rng.bootstrap seed0 5n 3n 2n) }",
+        "ok 2",
+    ),
+    (
+        "rng.sample",
+        "^{ .1 (^? rng.sample seed0 (^? dist.bernoulli 1r)) }",
+        "ok 1",
+    ),
+    (
+        "rng.shuffle",
+        "^{ # .1 (^? rng.shuffle seed0 [\"a\" \"b\"]) }",
+        "ok 2",
+    ),
+    (
+        "rng.pick",
+        "^{ # .1 (^? rng.pick seed0 1n 0b [\"a\" \"b\"]) }",
+        "ok 1",
+    ),
+    (
+        "reg.ols",
+        "^{ fit0 := ^? reg.ols mx ys 1e-8r; .rank fit0 }",
+        "ok 2",
+    ),
+    (
+        "reg.wls",
+        "^{ fit0 := ^? reg.wls mx ys ws 1e-8r; .rank fit0 }",
+        "ok 2",
+    ),
+    (
+        "reg.simple",
+        "^{ fit0 := ^? reg.simple ys ys 1e-8r; .rank fit0 }",
+        "ok 2",
+    ),
+    (
+        "reg.multiple",
+        "^{ fit0 := ^? reg.multiple mx ys 1e-8r; .rank fit0 }",
+        "ok 2",
+    ),
+    ("infer.meanci", "infer.meanci [2r 2r 2r] 0.95r", "ok (2, 2)"),
+    (
+        "infer.ttest",
+        "infer.ttest [1r 2r 3r] 2r 0z",
+        "ok {stat := 0; p := 1; df := 2}",
+    ),
+    (
+        "infer.welch",
+        "^{ test0 := ^? infer.welch [1r 2r 3r] [1r 2r 3r] 0z; .p test0 }",
+        "ok 1",
+    ),
+    (
+        "infer.paired",
+        "infer.paired [0r 2r 4r] [1r 2r 3r] 0z",
+        "ok {stat := 0; p := 1; df := 2}",
+    ),
+    (
+        "infer.chisq",
+        "infer.chisq [1r 2r] [1r 2r]",
+        "ok {stat := 0; p := 1; df := 1}",
+    ),
+    (
+        "infer.corr",
+        "^{ test0 := ^? infer.corr [1r 2r 3r 4r] [1r 2r 2r 1r] 0z; < (| .stat test0) 1e-15r }",
+        "ok 1b",
+    ),
+    (
+        "infer.bootstrap",
+        "^{ out := ^? infer.bootstrap seed0 8n 0.9r &constant [1r 2r 3r]; .1 out }",
+        "ok (2, 2)",
+    ),
+];
+
+const TABULA_JOINS: &[Case] = &[
+    (
+        "df.right",
+        ".1 (:# (df.right &.k &.k rows samples))",
+        "[?1 {k := 1; value := 2} ?1 {k := 1; value := 3} ?0]",
+    ),
+    ("df.full", "# (df.full &.k &.k samples rows)", "3"),
+    ("df.cross", "# (df.cross rows samples)", "4"),
+    (
+        "df.asof",
+        ".2 (:# (df.asof &.k &.k -1z (?1 1z) samples rows))",
+        "[?1 {k := 1; value := 3} ?1 {k := 1; value := 3}]",
+    ),
+];
+
+const TABULA_QUERY: &[Case] = &[
+    (
+        "query.from",
+        ".value (query.run (query.from samples))",
+        "[9 8]",
+    ),
+    (
+        "query.select",
+        ".value (query.run (query.select &copy ql))",
+        "[2 3]",
+    ),
+    (
+        "query.filter",
+        ".value (query.run (query.filter &after_two ql))",
+        "[3]",
+    ),
+    (
+        "query.sort",
+        ".value (query.run (query.sort &.value 1b ql))",
+        "[3 2]",
+    ),
+    (
+        "query.limit",
+        ".value (query.run (query.limit 1n ql))",
+        "[2]",
+    ),
+    (
+        "query.distinct",
+        "# (query.run (query.distinct (query.from (+: rows rows))))",
+        "2",
+    ),
+    ("query.run", "# (query.run ql)", "2"),
+    (
+        "query.explain",
+        "query.explain (query.limit 1n ql)",
+        "Limit <- Source",
+    ),
+    (
+        "query.join",
+        "# (query.run (query.join &.k &.k ql qr))",
+        "2",
+    ),
+    (
+        "query.left",
+        "# (query.run (query.left &.k &.k qr ql))",
+        "3",
+    ),
+    (
+        "query.semi",
+        ".value (query.run (query.semi &.k &.k qr ql))",
+        "[9]",
+    ),
+    (
+        "query.anti",
+        ".value (query.run (query.anti &.k &.k qr ql))",
+        "[8]",
+    ),
+    (
+        "query.aggregate",
+        ".count (query.run (query.aggregate &.k &summ ql))",
+        "[2]",
+    ),
+    (
+        "query.profile",
+        ".rows (query.profile (query.limit 1n ql))",
+        "1",
+    ),
+    (
+        "query.window",
+        ".2 (query.run (query.window &ordinal ql))",
+        "[1 2]",
+    ),
+    (
+        "query.reshape",
+        ".value (query.run (query.reshape &tail ql))",
+        "[3]",
+    ),
+];
+
+const TABULA_GROUPS: &[Case] = &[
+    ("df.countby", ".value (df.countby &.p t)", "[2 1]"),
+    (
+        "df.ndistinctby",
+        ".value (df.ndistinctby &.p &.flag t)",
+        "[2 1]",
+    ),
+    ("df.sumby", ".value (df.sumby &.p &.x t)", "[8 4]"),
+    ("df.prodby", ".value (df.prodby &.p &.x t)", "[12 4]"),
+    ("df.meanby", ".value (df.meanby &.p &.x t)", "[?1 4 ?1 4]"),
+    (
+        "df.medianby",
+        ".value (df.medianby &.p &.x t)",
+        "[?1 4 ?1 4]",
+    ),
+    (
+        "df.quantileby",
+        ".value (df.quantileby 0.25q &.p &.x t)",
+        "[?1 3 ?1 4]",
+    ),
+    ("df.varby", ".value (df.varby &.p &.x t)", "[?1 4 ?1 0]"),
+    ("df.sdby", ".value (df.sdby &.p &.x t)", "[?1 2 ?1 0]"),
+    ("df.minby", ".value (df.minby &.p &.x t)", "[2 4]"),
+    ("df.maxby", ".value (df.maxby &.p &.x t)", "[6 4]"),
+    ("df.firstby", ".value (df.firstby &.p &.x t)", "[2 4]"),
+    ("df.lastby", ".value (df.lastby &.p &.x t)", "[6 4]"),
+    ("df.allby", ".value (df.allby &.p &.flag t)", "[0b 0b]"),
+    ("df.anyby", ".value (df.anyby &.p &.flag t)", "[1b 0b]"),
+    ("df.covby", ".value (df.covby &.p &.x &.y t)", "[?1 8 ?1 0]"),
+    ("df.corby", ".value (df.corby &.p &.x &.y t)", "[?1 1 ?0]"),
+];
+
+const TABULA_WINDOWS_AND_METADATA: &[Case] = &[
+    ("df.rownum", "df.rownum &.p &.i t", "[2 1 1]"),
+    ("df.rank", "df.rank &.p &.i t", "[2 1 1]"),
+    ("df.denserank", "df.denserank &.p &.i t", "[2 1 1]"),
+    ("df.lag", "df.lag 1n &.p &.i &.x t", "[?1 6 ?0 ?0]"),
+    ("df.lead", "df.lead 1n &.p &.i &.x t", "[?0 ?0 ?1 2]"),
+    ("df.cumsum", "df.cumsum &.p &.i &.x t", "[8 4 6]"),
+    (
+        "df.rollmean",
+        "df.rollmean 2n &.p &.i &.x t",
+        "[?1 4 ?0 ?0]",
+    ),
+    ("df.explode", ".2 (:# (df.explode &.2 nested))", "[1 2 3]"),
+    ("df.unpivot", ".3 (:# (df.unpivot &pairs nested))", "[2 1]"),
+    (
+        "df.pivot",
+        ".cells (df.pivot &.1 &.2 &.3 wide)",
+        "[#{left : 7; right : 8} #{left : 9}]",
+    ),
+    ("df.schema", "df.schema meta", "[(id, n) (x, ?q)]"),
+    ("df.describe", ".mean (df.describe meta)", "[?1 3/2 ?1 2]"),
+];
+
+// Pair the canonical spellings so the coverage assertion and concrete file
+// round-trips enumerate the same operations, not an independent allow-list.
+const TABULA_EXCHANGE: &[(&str, &str, &[u8])] = &[
+    ("arrow.read", "arrow.write", b"ARROW1"),
+    ("parquet.read", "parquet.write", b"PAR1"),
+];
+
+const TABULA_SAMPLES: &str = r#"
+samples:#rs := #[rs { k := 1z; value := 9z; } rs { k := 2z; value := 8z; }];
+"#;
+const TABULA_COLUMNS: &str = r#"
+t := #: .{ p := ["a" "b" "a"]; i := [2n 3n 1n]; x := [2q 4q 6q];
+          y := [4q 5q 12q]; flag := [1b 0b 0b]; };
+"#;
+
+#[test]
+fn all_registered_statistica_builtins_execute_in_hir() {
+    assert_cases_with(
+        r#"
+<< "stat"; << "dist"; << "rng"; << "reg"; << "infer";
+xs:[q] := [1q 2q 3q];
+mx := form [3n 2n] [1r 0r 1r 1r 1r 2r];
+ys := form [3n] [1r 2r 3r];
+ws := form [3n] [1r 1r 1r];
+no_seed:?rngstate := ?0;
+seed0:rngstate := ^= rng.seed 12n { _ : ?! no_seed; };
+constant(sample:[r]):r := 2r;
+"#,
+        STATISTICA,
+    );
+}
+
 fn expression_source(definitions: &str, expression: &str) -> String {
     format!("{PRELUDE}\n{definitions}\n!{{ ^= ! io.print {expression} {{ _ : (); }}; }};")
 }
@@ -368,9 +760,16 @@ fn every_runtime_registry_entry_has_a_strict_fixture() {
         DENSE_ARRAYS,
         MATHESIS,
         ALGEBRA,
+        STATISTICA,
+        TABULA_JOINS,
+        TABULA_QUERY,
+        TABULA_GROUPS,
+        TABULA_WINDOWS_AND_METADATA,
     ]
     .into_iter()
     .flat_map(|cases| cases.iter().map(|case| case.0))
+    // Multi-batch execution fixture in data/tabula_exchange.rs.
+    .chain(["arrow.fold"])
     .chain(
         EFFECTS
             .iter()
@@ -378,6 +777,11 @@ fn every_runtime_registry_entry_has_a_strict_fixture() {
             .chain(RELATIONAL_06)
             .chain(ARRAYS_012)
             .copied(),
+    )
+    .chain(
+        TABULA_EXCHANGE
+            .iter()
+            .flat_map(|(read, write, _)| [*read, *write]),
     )
     .collect();
     let registered: BTreeSet<_> = REGISTRY
@@ -443,6 +847,88 @@ fn all_numeric_and_order_reductions_execute_in_hir() {
 #[test]
 fn all_table_builtins_execute_in_hir() {
     assert_cases(TABLES);
+}
+
+#[test]
+fn all_registered_tabula_joins_execute_in_hir() {
+    assert_cases_with(TABULA_SAMPLES, TABULA_JOINS);
+}
+
+#[test]
+fn all_registered_deferred_query_operations_execute_in_hir() {
+    assert_cases_with(
+        &format!(
+            r#"{TABULA_SAMPLES}
+<< "query";
+ql := query.from rows;
+qr := query.from samples;
+copy(x:rs) := .{{ value := .value x; }};
+after_two(x:rs):b := > .value x 2z;
+ordinal(t:#rs):[n] := df.rownum &.k &.value t;
+tail(t:#rs):#rs := :] 1n t;
+"#
+        ),
+        TABULA_QUERY,
+    );
+}
+
+#[test]
+fn all_registered_grouped_summaries_execute_in_hir() {
+    assert_cases_with(TABULA_COLUMNS, TABULA_GROUPS);
+}
+
+#[test]
+fn all_registered_window_reshape_and_metadata_operations_execute_in_hir() {
+    assert_cases_with(
+        &format!(
+            r#"{TABULA_COLUMNS}
+nested := #[ ("first",[1z 2z]) ("last",[3z]) ];
+pairs(x:(s,[z])) := [("length",# (.2 x))];
+wide := #[ (1n,"left",7z) (1n,"right",8z) (2n,"left",9z) ];
+meta := #: .{{ id := [1n 2n]; x := [?1 2q ?0]; }};
+"#
+        ),
+        TABULA_WINDOWS_AND_METADATA,
+    );
+}
+
+#[test]
+fn all_registered_binary_table_actions_execute_in_hir() {
+    for &(read, write, magic) in TABULA_EXCHANGE {
+        let module = read.split_once('.').expect("qualified binary action").0;
+        let f = script(
+            "builtin-tabula-exchange",
+            &format!(
+                r#"
+<< "{module}";
+row :: {{ k:n; name:?s; }};
+t:#row := #[row {{ k := 1n; name := ?0; }} row {{ k := 2n; name := ?1 "fern"; }}];
+!^{{
+    wrote := ! {write} "roundtrip.bin" t;
+    back:!(#row^dataerr) := {read} "roundtrip.bin";
+    ! print wrote;
+    ! print ^{{ result:#row := ^? ! back; == t result }};
+}};
+"#
+            ),
+        );
+        let output = run_script(&f, &["check"]);
+        assert!(output.status.success(), "{read}: {:?}", output);
+        let path = f.join("roundtrip.bin");
+        assert!(!path.exists(), "checking {write} touched the filesystem");
+        let output = run_script(&f, &["run-hir"]);
+        assert!(output.status.success(), "{read}: {:?}", output);
+        assert_eq!(
+            String::from_utf8_lossy(&output.stdout),
+            "ok ()\nok 1b\n",
+            "{read}"
+        );
+        let bytes = fs::read(&path).expect("binary table output");
+        assert!(
+            bytes.starts_with(magic) && bytes.ends_with(magic),
+            "{write}"
+        );
+    }
 }
 
 #[test]

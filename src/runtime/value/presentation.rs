@@ -385,6 +385,7 @@ impl Presenter {
             },
             V::Fun(_) => self.output.write_str("<function>"),
             V::Action(_) => self.output.write_str("<action>"),
+            V::Query(_) => self.output.write_str("<query>"),
             V::Table(t) => self.table(t, child),
             V::Dense(d) => {
                 self.output.write_str("array [")?;

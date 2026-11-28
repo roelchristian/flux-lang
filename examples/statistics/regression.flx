@@ -1,0 +1,30 @@
+<< "reg";
+<< "stat";
+
+near(a, b: r): b := < | (- a b) 1e-10r;
+
+--- A predictor and a response are real vectors; the simple fit adds an intercept.
+x := form [4n] [0r 1r 2r 3r];
+y := form [4n] [1r 3r 5r 7r];
+
+report := ^{
+    line := ^? reg.simple x y 1e-12r;
+    a := ?! (.: [1n] .coef line);
+    b := ?! (.: [2n] .coef line);
+    (near a 1r, near b 2r, .rank line, .df line, ?+ .se line)
+};
+
+--- Identical predictor values cannot identify a slope.
+bad := ^{
+    line := ^? reg.simple (form [4n] [1r 1r 1r 1r]) y 1e-12r;
+    "full rank"
+};
+outcome := ^= bad {
+    stat.rankdef : "rank deficient";
+    _            : "unexpected failure";
+};
+
+!^{
+    ! print report;
+    ! print outcome;
+};

@@ -32,6 +32,44 @@ def scripts(n):
                [min(m, 17), m, m * (m + 1) // 2], rows=m, groups=min(m, 17))
 
 
+def native_scripts(n):
+    buckets = min(n, 257)
+    setup = (
+        f'<< "df";\nxs := .. 1z {n}z;\n'
+        f't := #: .{{ bucket := % xs {buckets}z; item := xs; }};'
+    )
+    # Count and sum have independently specified output witnesses. Preserve
+    # first-occurrence order (1...buckets-1, then 0) in both checks.
+    first_key = int(buckets > 1)
+    first_count = (n - 1) // buckets + 1
+    first_sum = first_count * (2 + (first_count - 1) * buckets) // 2
+    scope = "candidate-only"
+    yield emit(f"native-count-{n}", "tabula-ii", setup,
+               "g := df.countby &.bucket t;",
+               ["# g", "+/ .value g", "(?! (.: 1n .key g))", "(?! (.: 1n .value g))"],
+               [buckets, n, first_key, first_count], rows=n, groups=buckets, scope=scope)
+    yield emit(f"native-sum-{n}", "tabula-ii", setup,
+               "g := df.sumby &.bucket &.item t;",
+               ["# g", "+/ .value g", "(?! (.: 1n .key g))", "(?! (.: 1n .value g))"],
+               [buckets, n * (n + 1) // 2, first_key, first_sum],
+               rows=n, groups=buckets, scope=scope)
+    setup += (
+        f'\nkeys := .. 0z {buckets-1}z;\n'
+        'ref := #: .{ lookup := keys; reading := + 1z (* keys 2z); };'
+    )
+    # A one-to-one match per left record avoids a multiplicity-driven
+    # explosion. Include full-order first/last sentinels and a checksum of
+    # the right values; checking cardinality alone would miss wrong keys.
+    full, rem = divmod(n, buckets)
+    readings_sum = full * buckets * buckets + rem * (rem + 2)
+    yield emit(f"native-join-{n}", "tabula-ii", setup,
+               "joined := *= &.bucket &.lookup t ref;",
+               ["# joined", "+/ .reading .2 joined",
+                "(?! (.: 1n .item .1 joined))", f"(?! (.: {n}n .item .1 joined))"],
+               [n, readings_sum, 1, n], rows=n, right_rows=buckets,
+               scope="paired-shared" if n <= 8192 else scope)
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("before", type=Path)
@@ -41,6 +79,8 @@ def main():
     p.add_argument("--runs", type=int, default=5)
     p.add_argument("--match", default=".")
     p.add_argument("--generic", action="store_true")
+    p.add_argument("--native", action="store_true",
+                   help="include native reducers and a scale join, in both candidate policies")
     p.add_argument("--phases", action="store_true")
     p.add_argument("--no-rss", action="store_true")
     p.add_argument("--timeout", type=float, default=120)
@@ -62,16 +102,22 @@ def main():
     before, after = (b.resolve(strict=True) for b in (args.before, args.after))
     arms = [Arm("before", before, (), {**limits, "FLUX_OPTIMIZE": "1"}),
             Arm("after", after, (), {**limits, "FLUX_OPTIMIZE": "1"})]
-    if args.generic:
+    if args.generic or args.native:
         arms.append(Arm("after-generic", after, (), {**limits, "FLUX_OPTIMIZE": "0"}))
     matcher = re.compile(args.match)
     timer = rss_tool(args.no_rss)
     with TemporaryDirectory(prefix="flux-tabula-") as temp:
         directory = Path(temp)
         source = directory / "tabula.flx"
+        workloads = list(scripts(args.rows))
+        if args.native:
+            workloads.extend(native_scripts(args.rows))
         result = {
-            w.name: run_workload(w, arms, directory, source, timer, args)
-            for w in scripts(args.rows) if matcher.search(w.name)
+            w.name: run_workload(
+                w, arms[1:] if w.metadata.get("scope") == "candidate-only" else arms,
+                directory, source, timer, args,
+            )
+            for w in workloads if matcher.search(w.name)
         }
     if not result:
         p.error("no matched benchmark workloads")

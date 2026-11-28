@@ -13,6 +13,24 @@ notes and superseded specifications are in [Git history](https://github.com/roel
   inspection and documentation, bounded value previews, and phase timings.
   Ordinary script evaluation and output are unchanged.
 
+## Draft 0.26
+
+- Tabula II: typed deferred queries, grouped and partitioned analytics,
+  stable outer/cross/as-of joins, typed reshaping and bounded binary I/O.
+
+## Draft 0.25
+
+- Machina III: verified multi-input packed numerical plans and ordered
+  final-axis fusion, faster ordered packed contractions and strided
+  reductions, and opt-in numerical inspection and metrics.
+
+## Draft 0.24
+
+- Statistica: exact and real summaries, weighted and time-series statistics,
+  distribution queries, explicit reproducible random streams, QR regression
+  and classical or bootstrap inference. Existing prelude statistics remain
+  available; the expanded API is qualified.
+
 ## Draft 0.23
 
 - Tabula: typed column storage, shared views and projections, and direct typed

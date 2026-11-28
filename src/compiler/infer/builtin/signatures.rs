@@ -26,12 +26,21 @@ impl Engine<'_> {
                 return Ok(ty);
             }
         }
+        if let Some(op) = spec
+            .and_then(|entry| entry.op)
+            .filter(|op| op.grouped_summary() || op.tabular_window())
+        {
+            return self.tabular_types(op, xs);
+        }
         Ok(match n {
+            "df.schema" | "df.describe" => self.tabular_inspection(n, &xs[0])?,
+            op if op.starts_with("query.") && arity.is_some() => self.query_types(op, xs, want)?,
             op if op == "form" || (op.starts_with("arr.") && arity.is_some()) => {
                 self.array_types(op, xs, want)?
             }
-            "*=" | "*?" | "df.semi" | "df.anti" | "df.union" | "df.distinct" | "df.select"
-            | "df.dropna" | "df.fill" | "df.present" => self.relational_types(n, xs, want)?,
+            "*=" | "*?" | "df.semi" | "df.anti" | "df.right" | "df.full" | "df.cross"
+            | "df.asof" | "df.union" | "df.distinct" | "df.select" | "df.dropna" | "df.fill"
+            | "df.present" => self.relational_types(n, xs, want)?,
             "df.structural" => {
                 let Type::Table(row) = self.cx.resolve(&xs[0]) else {
                     return Err(self.err("df.structural expects a table of named rows"));
@@ -371,6 +380,18 @@ impl Engine<'_> {
                 } else {
                     t
                 }
+            }
+            "arrow.fold" => {
+                self.unify(&xs[0], &p(S))?;
+                self.binary_fold_type(&xs[1], &xs[2])?
+            }
+            "arrow.read" | "parquet.read" => {
+                self.unify(&xs[0], &p(S))?;
+                self.binary_read_type(want)?
+            }
+            "arrow.write" | "parquet.write" => {
+                self.unify(&xs[0], &p(S))?;
+                self.binary_write_type(&xs[1])?
             }
             "csv.read" => {
                 self.unify(&xs[0], &p(S))?;

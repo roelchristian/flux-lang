@@ -36,6 +36,7 @@ and numerical methods.
 Start with [dense arrays](mathematics/arrays.flx), then try a transposed
 window in [dense views](mathematics/dense-views.flx). Move on to
 [matrix contraction](mathematics/matrix-contraction.flx),
+[numerical plans](mathematics/numerical-plans.flx),
 [exact linear systems](mathematics/linear-systems.flx) and
 [real least-squares fitting](mathematics/least-squares.flx).
 
@@ -45,6 +46,20 @@ window in [dense views](mathematics/dense-views.flx). Move on to
 fields and sorts explicitly. [Open rows](tables/open-rows.flx) let one function
 work across schemas. Browse [tables](tables/) for joins, duplicate keys and
 missing values, then [statistics](statistics/) for distributions and grouping.
+
+[Deferred observations](tables/deferred-observations.flx) combines a checked
+query with native grouped means and partitioned windows.
+[Resampling](tables/resampling.flx) illustrates a tolerance-bounded as-of join.
+
+### Statistica
+
+Start with [exact weighted summaries](statistics/exact-summary.flx).
+[Distributions and streams](statistics/distributions-and-streams.flx)
+shows a probability mass, a continuous CDF, and sampling with explicit
+reusable state. [Regression](statistics/regression.flx) checks a fitted
+intercept and slope and recovers from rank deficiency.
+[Inference](statistics/inference.flx) checks a t test, an analytic mean
+interval, and a reproducible percentile bootstrap.
 
 ## 5. Execute effects and handle failures
 

@@ -1,0 +1,224 @@
+//! Admission-time selection of concrete, checked lane operations.
+use crate::{
+    core::operation::Operation,
+    hir::{CoreOp, ExprId, ExprKind, HirProgram, LiftMode, Literal, Target},
+    hir_eval::numeric::TotalRealUnary,
+    resolve::SymbolId,
+    types::{Prim, Type},
+};
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum Domain {
+    Real,
+    Bool,
+    Integer,
+    Natural,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Lane {
+    Real(u64),
+    Bool(bool),
+}
+
+impl Lane {
+    pub(super) fn real(r: f64) -> Option<Self> {
+        r.is_finite().then_some(Self::Real(r.to_bits()))
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Unary {
+    Real(TotalRealUnary),
+    ToReal,
+    Not,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Binary {
+    Real(CoreOp),
+    Compare(CoreOp),
+    Bool(CoreOp),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Reduction {
+    Sum,
+    All,
+    Any,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Source {
+    Load(SymbolId),
+    Literal(Lane),
+    Unary(Unary, ExprId),
+    Binary(Binary, ExprId, ExprId),
+    Reduce(Reduction, ExprId),
+}
+
+impl Source {
+    pub(super) fn operands(self) -> [Option<ExprId>; 2] {
+        match self {
+            Self::Unary(_, x) | Self::Reduce(_, x) => [Some(x), None],
+            Self::Binary(_, a, b) => [Some(a), Some(b)],
+            Self::Load(_) | Self::Literal(_) => [None, None],
+        }
+    }
+}
+
+pub(super) fn type_shape(ty: &Type) -> Option<(Domain, bool)> {
+    let element = ty.array_element();
+    let domain = match element.unwrap_or(ty) {
+        Type::Prim(Prim::R) => Domain::Real,
+        Type::Prim(Prim::B) => Domain::Bool,
+        Type::Prim(Prim::Z) => Domain::Integer,
+        Type::Prim(Prim::N) => Domain::Natural,
+        _ => return None,
+    };
+    Some((domain, element.is_some()))
+}
+
+pub(super) fn can_start(op: CoreOp) -> bool {
+    use CoreOp::*;
+    matches!(
+        op,
+        ToReal
+            | Not
+            | And
+            | Or
+            | Add
+            | Sub
+            | Mul
+            | Div
+            | Equal
+            | NotEqual
+            | Lt
+            | Le
+            | Gt
+            | Ge
+            | Sum
+            | All
+            | Any
+    ) || TotalRealUnary::from_core(op).is_some()
+}
+
+fn literal(literal: &Literal, domain: Domain) -> Option<Lane> {
+    match (literal, domain) {
+        (Literal::Integer(n), Domain::Real) => Lane::real(*n as f64),
+        (Literal::Numeric(n), Domain::Real) => {
+            Lane::real(n.strip_suffix('r').unwrap_or(n).parse().ok()?)
+        }
+        (Literal::Bool(v), Domain::Bool) => Some(Lane::Bool(*v)),
+        _ => None,
+    }
+}
+
+/// Re-derive every instruction from its original HIR node. This verifier
+/// does not consult dynamic cell tags for type or overload selection.
+pub(super) fn source(p: &HirProgram, id: ExprId) -> Option<Source> {
+    use CoreOp::*;
+    let node = p.arena.get(id.0)?;
+    let (domain, dense) = type_shape(&node.ty)?;
+    // These concrete leaves and kernels never specialize functions or carry
+    // table/layout/callee evidence.
+    if node.callee_type.is_some() || node.table_schema.is_some() {
+        return None;
+    }
+    match &node.kind {
+        ExprKind::Load(symbol) if node.lift_mode.is_none() && node.evidence.is_none() => {
+            Some(Source::Load(*symbol))
+        }
+        ExprKind::Literal(v) if !dense && node.lift_mode.is_none() && node.evidence.is_none() => {
+            Some(Source::Literal(literal(v, domain)?))
+        }
+        ExprKind::Call(Target::Builtin(op), ids) if dense => {
+            if ids.len() != crate::builtins::for_operation(*op)?.arity
+                || ids.iter().any(|child| child.0 >= id.0)
+            {
+                return None;
+            }
+            let left = &p.arena.get(ids.first()?.0)?.ty;
+            let right = ids.get(1).and_then(|x| p.arena.get(x.0)).map(|x| &x.ty);
+            let (ld, la) = type_shape(left)?;
+            let rd = right.map(type_shape).unwrap_or(Some((ld, false)))?.0;
+
+            let requires_numeric = matches!(op, Add | Sub | Mul | Div | Negate | Abs);
+            match &node.evidence {
+                Some(Operation::Numeric { operator, result }) => {
+                    if !requires_numeric
+                        || result != &node.ty
+                        || crate::builtins::lookup(operator)?.op != Some(*op)
+                    {
+                        return None;
+                    }
+                }
+                Some(Operation::Builtin(operator)) => {
+                    if requires_numeric || crate::builtins::lookup(operator)?.op != Some(*op) {
+                        return None;
+                    }
+                }
+                None if requires_numeric => return None,
+                _ => {}
+            }
+            if let (op @ (Sum | All | Any), [item]) = (*op, ids.as_slice()) {
+                if node.lift_mode.is_some() || !la || left != &node.ty {
+                    return None;
+                }
+                let reduce = match (op, domain) {
+                    (Sum, Domain::Real) => Reduction::Sum,
+                    (All, Domain::Bool) => Reduction::All,
+                    (Any, Domain::Bool) => Reduction::Any,
+                    _ => return None,
+                };
+                return Some(Source::Reduce(reduce, *item));
+            }
+            let lift = LiftMode::for_operands(left, right).ok()?;
+            if node.lift_mode != Some(lift)
+                || !matches!(
+                    lift,
+                    LiftMode::LeftArray | LiftMode::RightArray | LiftMode::ArrayPair
+                )
+            {
+                return None;
+            }
+            match (*op, ids.as_slice(), domain, ld, rd) {
+                (Not, [x], Domain::Bool, Domain::Bool, _) => Some(Source::Unary(Unary::Not, *x)),
+                (
+                    ToReal,
+                    [x],
+                    Domain::Real,
+                    Domain::Real | Domain::Integer | Domain::Natural,
+                    _,
+                ) => Some(Source::Unary(Unary::ToReal, *x)),
+                (op, [x], Domain::Real, Domain::Real, _) => Some(Source::Unary(
+                    Unary::Real(TotalRealUnary::from_core(op)?),
+                    *x,
+                )),
+                (
+                    op @ (And | Or | Equal | NotEqual),
+                    [a, b],
+                    Domain::Bool,
+                    Domain::Bool,
+                    Domain::Bool,
+                ) => Some(Source::Binary(Binary::Bool(op), *a, *b)),
+                (
+                    op @ (Add | Sub | Mul | Div),
+                    [a, b],
+                    Domain::Real,
+                    Domain::Real,
+                    Domain::Real,
+                ) => Some(Source::Binary(Binary::Real(op), *a, *b)),
+                (
+                    op @ (Equal | NotEqual | Lt | Le | Gt | Ge),
+                    [a, b],
+                    Domain::Bool,
+                    Domain::Real,
+                    Domain::Real,
+                ) => Some(Source::Binary(Binary::Compare(op), *a, *b)),
+                _ => None,
+            }
+        }
+        _ => None,
+    }
+}

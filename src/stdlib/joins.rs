@@ -4,9 +4,17 @@ use super::{
     HashMap, Key, Rc, Span, Table, TableSchema, Type, KEY_WORK_LIMIT, R, V,
 };
 
+#[path = "joins/asof.rs"]
+mod asof;
+#[path = "joins/pairs.rs"]
+mod pairs;
+
 pub(super) fn handles(op: CoreOp) -> bool {
     use CoreOp::*;
-    matches!(op, InnerJoin | LeftJoin | SemiJoin | AntiJoin)
+    matches!(
+        op,
+        InnerJoin | LeftJoin | SemiJoin | AntiJoin | RightJoin | FullJoin | CrossJoin | AsofJoin
+    )
 }
 
 struct KeyPlan<'a> {
@@ -37,14 +45,14 @@ impl<'a> KeyPlan<'a> {
             .ok_or_else(|| invariant(span, "checked join row index out of bounds"))
     }
 
-    fn key(&self, eval: &mut Eval<'_>, index: usize, remaining: &mut usize, span: Span) -> R<Key> {
-        let value = if let Some(slot) = self.column {
+    fn value(&self, eval: &mut Eval<'_>, index: usize, span: Span) -> R<V> {
+        if let Some(slot) = self.column {
             // A checked bare selector is total on a valid typed table, and
             // its ordinary application charges one tick at the call span.
             eval.tick(span)?;
             self.table
                 .cell(index, slot)
-                .ok_or_else(|| invariant(span, "checked join column index out of bounds"))?
+                .ok_or_else(|| invariant(span, "checked join column index out of bounds"))
         } else {
             eval.apply_unary(
                 self.callback.clone(),
@@ -52,14 +60,39 @@ impl<'a> KeyPlan<'a> {
                 self.row_type.clone(),
                 self.key_type.clone(),
                 span,
-            )?
-        };
+            )
+        }
+    }
+
+    fn key(&self, eval: &mut Eval<'_>, index: usize, remaining: &mut usize, span: Span) -> R<Key> {
+        let value = self.value(eval, index, span)?;
         key_with_budget(&value, remaining, 0).ok_or_else(|| {
             error(
                 span,
                 "join key exceeds supported hash complexity or resource limit",
             )
         })
+    }
+}
+
+fn output_schema(
+    eval: &Eval<'_>,
+    output: &Type,
+    schema: Option<&Rc<TableSchema>>,
+    span: Span,
+) -> R<Rc<TableSchema>> {
+    eval.p
+        .instance_schema(output)
+        .or_else(|| schema.cloned())
+        .ok_or_else(|| invariant(span, "paired join has no checked output schema"))
+}
+
+fn input_limit(left: &Table, right: &Table, span: Span) -> R<()> {
+    let max = resources::limits().max_elements;
+    if left.len() > max || right.len() > max {
+        Err(error(span, "join input row limit exceeded"))
+    } else {
+        Ok(())
     }
 }
 
@@ -74,6 +107,28 @@ pub(super) fn apply(
 ) -> R<V> {
     use CoreOp::*;
     eval.tick(span)?;
+    if op == CrossJoin {
+        let [V::Table(left), V::Table(right)] = args.as_slice() else {
+            return Err(invariant(span, "cross join requires two checked tables"));
+        };
+        input_limit(left, right, span)?;
+        return pairs::cross(
+            left,
+            right,
+            output_schema(eval, output, schema, span)?,
+            eval,
+            span,
+        );
+    }
+    if op == AsofJoin {
+        return asof::apply(
+            &args,
+            types,
+            output_schema(eval, output, schema, span)?,
+            eval,
+            span,
+        );
+    }
     let [left_fn, right_fn, V::Table(left), V::Table(right)] = args.as_slice() else {
         return Err(invariant(
             span,
@@ -91,87 +146,19 @@ pub(super) fn apply(
     if left_key != right_key {
         return Err(invariant(span, "join checked key witnesses differ"));
     }
-    if left.len() > resources::limits().max_elements
-        || right.len() > resources::limits().max_elements
-    {
-        return Err(error(span, "join input row limit exceeded"));
-    }
-    let paired = matches!(op, InnerJoin | LeftJoin);
-    let layout = if paired {
-        eval.p
-            .instance_schema(output)
-            .or_else(|| schema.cloned())
-            .ok_or_else(|| invariant(span, "paired join has no checked output schema"))?
-    } else {
-        left.schema().clone()
-    };
+    input_limit(left, right, span)?;
     let fixed_left = KeyPlan::new(left_fn, left, left_ty, left_key);
     let fixed_right = KeyPlan::new(right_fn, right, right_ty, right_key);
-    let mut remaining = KEY_WORK_LIMIT;
-    let mut index = HashMap::<Key, Vec<usize>>::new();
-    for i in 0..right.len() {
-        let key = fixed_right.key(eval, i, &mut remaining, span)?;
-        let matches = index.entry(key).or_default();
-        if paired {
-            matches.push(i);
-        }
-    }
-    let mut candidates = if !paired && left.columnar() {
-        resources::reserve_for::<usize>(left.len())
-            .ok()
-            .and_then(|lease| {
-                let mut indices = Vec::new();
-                indices.try_reserve_exact(left.len()).ok()?;
-                Some((indices, lease))
-            })
+    if matches!(op, SemiJoin | AntiJoin) {
+        pairs::filter(op, &fixed_left, &fixed_right, eval, span)
     } else {
-        None
-    };
-    let mut rows = Vec::new();
-    for i in 0..left.len() {
-        let key = fixed_left.key(eval, i, &mut remaining, span)?;
-        let matches = index.get(&key);
-        let count = match (op, matches) {
-            (InnerJoin | LeftJoin, Some(ix)) => ix.len(),
-            (LeftJoin | AntiJoin, None) | (SemiJoin, Some(_)) => 1,
-            _ => 0,
-        };
-        let previous = candidates
-            .as_ref()
-            .map_or(rows.len(), |(indices, _)| indices.len());
-        if count > resources::limits().max_elements - previous {
-            return Err(error(span, "join output row limit exceeded"));
-        }
-        match (op, matches) {
-            (InnerJoin | LeftJoin, Some(ix)) => {
-                let row = fixed_left.row(i, span)?;
-                for &j in ix {
-                    eval.tick(span)?;
-                    let matched = fixed_right.row(j, span)?;
-                    let second = if op == LeftJoin {
-                        V::Optional(Some(Rc::new(matched)))
-                    } else {
-                        matched
-                    };
-                    rows.push(V::Tuple(vec![row.clone(), second].into()));
-                }
-            }
-            (LeftJoin, None) => rows.push(V::Tuple(
-                vec![fixed_left.row(i, span)?, V::Optional(None)].into(),
-            )),
-            (SemiJoin, Some(_)) | (AntiJoin, None) => {
-                if let Some((indices, _)) = candidates.as_mut() {
-                    indices.push(i);
-                } else {
-                    rows.push(fixed_left.row(i, span)?);
-                }
-            }
-            _ => {}
-        }
+        pairs::equi(
+            op,
+            &fixed_left,
+            &fixed_right,
+            output_schema(eval, output, schema, span)?,
+            eval,
+            span,
+        )
     }
-    if let Some((indices, lease)) = candidates {
-        return left.gather(indices, lease, span);
-    }
-
-    Ok(Table::from_rows(rows.into(), layout))
 }

@@ -5,7 +5,7 @@ use crate::types::{Class, Prim, Row, Type};
 
 fn fallible_builtin(spec: &crate::builtins::Builtin) -> bool {
     spec.math_signature()
-        .is_some_and(|sig| sig.output == crate::builtins::MathType::SolverResult)
+        .is_some_and(|sig| sig.output.fallible())
         || spec.algebra_signature().is_some_and(|sig| sig.fallible())
         || matches!(
             spec.canonical,
@@ -16,6 +16,11 @@ fn fallible_builtin(spec: &crate::builtins::Builtin) -> bool {
                 | "io.exists"
                 | "csv.read"
                 | "csv.write"
+                | "arrow.fold"
+                | "arrow.read"
+                | "arrow.write"
+                | "parquet.read"
+                | "parquet.write"
                 | "math.div"
                 | "io.readln"
                 | "fs.ls"
@@ -186,6 +191,28 @@ impl Engine<'_> {
             self.saw_result = true;
         }
         let result = match n {
+            "df.schema" | "df.describe" => {
+                let table = self.expr(env, &args[0], None, effect)?;
+                if table == Type::Never {
+                    Type::Never
+                } else {
+                    self.tabular_inspection(n, &table)?
+                }
+            }
+            _ if spec
+                .and_then(|entry| entry.op)
+                .is_some_and(|op| op.grouped_summary() || op.tabular_window()) =>
+            {
+                self.tabular_call(
+                    env,
+                    spec.and_then(|entry| entry.op).expect("checked operation"),
+                    args,
+                    effect,
+                )?
+            }
+            op if op.starts_with("query.") && spec.is_some() => {
+                self.query_call(env, op, args, want, effect)?
+            }
             _ if spec.is_some_and(|b| b.algebra_signature().is_some()) => {
                 self.algebra_call(env, spec.unwrap(), args, want, effect)?
             }
@@ -195,10 +222,9 @@ impl Engine<'_> {
             op if op == "form" || (op.starts_with("arr.") && spec.is_some()) => {
                 self.array_call(env, op, args, want, effect)?
             }
-            "*=" | "*?" | "df.semi" | "df.anti" | "df.union" | "df.distinct" | "df.select"
-            | "df.dropna" | "df.fill" | "df.present" => {
-                self.relational_call(env, n, args, want, effect)?
-            }
+            "*=" | "*?" | "df.semi" | "df.anti" | "df.right" | "df.full" | "df.cross"
+            | "df.asof" | "df.union" | "df.distinct" | "df.select" | "df.dropna" | "df.fill"
+            | "df.present" => self.relational_call(env, n, args, want, effect)?,
 
             "opt.map" | "opt.bind" | "opt.result" | "res.map" | "res.maperr" | "res.collect"
             | "res.partition" | "res.ok" | "res.optional" => {
@@ -378,6 +404,36 @@ impl Engine<'_> {
                     Type::Never
                 } else {
                     out
+                }
+            }
+            "arrow.fold" => {
+                let path = self.expr(env, &args[0], Some(&p(S)), effect)?;
+                let wanted = self.binary_fold_seed(want);
+                let seed = self.expr(env, &args[1], wanted.as_ref(), effect)?;
+                let row = self.cx.fresh();
+                let callback_type = f(seed.clone(), f(Type::Table(b(row)), seed.clone()));
+                let callback = self.expr(env, &args[2], Some(&callback_type), effect)?;
+                if [path, seed.clone(), callback.clone()].contains(&Type::Never) {
+                    Type::Never
+                } else {
+                    self.binary_fold_type(&seed, &callback)?
+                }
+            }
+            "arrow.read" | "parquet.read" => {
+                let path = self.expr(env, &args[0], Some(&p(S)), effect)?;
+                if path == Type::Never {
+                    Type::Never
+                } else {
+                    self.binary_read_type(want)?
+                }
+            }
+            "arrow.write" | "parquet.write" => {
+                let path = self.expr(env, &args[0], Some(&p(S)), effect)?;
+                let table = self.expr(env, &args[1], None, effect)?;
+                if path == Type::Never || table == Type::Never {
+                    Type::Never
+                } else {
+                    self.binary_write_type(&table)?
                 }
             }
             "csv.read" => {

@@ -4,6 +4,9 @@ use super::{resources, Eval, Function, Rc, Span, Table, TableSchema, R, V};
 use crate::hir::{ExprKind, Target};
 
 pub(super) mod grouping;
+pub(super) mod inspection;
+pub(super) mod query;
+pub(super) mod window;
 
 struct Projection<'a> {
     slots: Vec<&'a str>,

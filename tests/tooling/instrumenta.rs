@@ -11,7 +11,7 @@ fn native_discovery_shares_the_registry_and_reports_release() {
         ),
         (
             &["--help"][..],
-            &["doc [NAME]", "phases FILE", "run-hir FILE"][..],
+            &["doc [NAME]", "phases FILE", "plan FILE", "run-hir FILE"][..],
         ),
         (
             &["doc", "lin.solve"][..],
@@ -144,4 +144,23 @@ fn phases_keeps_machine_protocol_and_runs_script_once() {
             "eval_ns"
         ]
     );
+}
+
+#[test]
+fn repl_presents_deferred_query_without_running_its_predicate() {
+    let out = repl_output(concat!(
+        "<< \"query\";\n",
+        "sample :: { reading:z; };\n",
+        "rows:#sample := #[sample { reading := 1z; }];\n",
+        "predicate(x:sample):b := = (/ .reading x 0z) 1q;\n",
+        ":view query.filter &predicate (query.from rows)\n",
+        ":quit\n",
+    ));
+    let stdout = String::from_utf8(out.stdout).unwrap();
+    let stderr = String::from_utf8(out.stderr).unwrap();
+    assert!(
+        out.status.success() && stderr.is_empty(),
+        "{stderr}\n{stdout}"
+    );
+    assert!(stdout.contains("<query>"), "{stdout}");
 }

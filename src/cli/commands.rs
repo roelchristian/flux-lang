@@ -14,11 +14,12 @@ pub(super) fn cli() -> Result<u8, String> {
         "hir",
         "interface",
         "phases",
+        "plan",
         "run-hir",
         "doc",
     ];
     const USAGE: &str =
-        "flux [FILE [-- ARGS...] | check FILE | hir FILE | interface FILE | run-hir FILE [-- ARGS...] | phases FILE | fmt [--check] FILE | doc [NAME] | --help | --version]";
+        "flux [FILE [-- ARGS...] | check FILE | hir FILE | interface FILE | run-hir FILE [-- ARGS...] | phases FILE | plan FILE | fmt [--check] FILE | doc [NAME] | --help | --version]";
     let args: Vec<_> = std::env::args_os().skip(1).collect();
     let separator = args.iter().position(|arg| arg == "--");
     let arguments = match separator {
@@ -130,7 +131,7 @@ pub(super) fn cli() -> Result<u8, String> {
     let program = &loaded.program;
     let inputs = &loaded.module_inputs;
     match mode {
-        "check" | "hir" => {
+        "check" | "hir" | "plan" => {
             let prepared =
                 prepare_modules(program, SemanticMode::Script, Policy::TypedOnly, inputs)
                     .map_err(diagnostic)?;
@@ -139,6 +140,8 @@ pub(super) fn cli() -> Result<u8, String> {
                     "{:#?}",
                     prepared.hir().expect("strict compilation yields HIR")
                 );
+            } else if mode == "plan" {
+                print!("{}", prepared.numerical_plan());
             }
         }
         "phases" => {
@@ -152,7 +155,22 @@ pub(super) fn cli() -> Result<u8, String> {
             )
             .map_err(diagnostic)?;
             let start = Instant::now();
-            if program.entry.is_some() {
+            let measured =
+                std::env::var_os("FLUX_MACHINA_METRICS").is_some_and(|value| value == "1");
+            let counters = if program.entry.is_none() {
+                measured.then(flux_lang::NumericalMetrics::default)
+            } else if measured {
+                let (_, counters) = plan
+                    .run_with_host_numerical_metrics(
+                        &mut flux_lang::FsInput,
+                        &mut io::stdin().lock(),
+                        &[],
+                        &mut io::stdout(),
+                        runtime_options()?,
+                    )
+                    .map_err(diagnostic)?;
+                Some(counters)
+            } else {
                 plan.run_with_host_options(
                     &mut flux_lang::FsInput,
                     &mut io::stdin().lock(),
@@ -161,7 +179,8 @@ pub(super) fn cli() -> Result<u8, String> {
                     runtime_options()?,
                 )
                 .map_err(diagnostic)?;
-            }
+                None
+            };
             let run = start.elapsed();
             eprintln!(
                 "parse_ns\t{}
@@ -175,6 +194,18 @@ eval_ns\t{}",
                 timing.elaboration.as_nanos(),
                 run.as_nanos()
             );
+            if let Some(counters) = counters {
+                eprintln!(
+                    "plan_candidates\t{}\nplan_fused\t{}\nplan_replayed\t{}\nwork_units\t{}\ntracked_peak_bytes\t{}\ntracked_alloc_bytes\t{}\nfused_output_cells\t{}",
+                    counters.plan_candidates,
+                    counters.plan_fused,
+                    counters.plan_replayed,
+                    counters.work_units,
+                    counters.tracked_peak_bytes,
+                    counters.tracked_alloc_bytes,
+                    counters.fused_output_cells,
+                );
+            }
         }
         _ => {
             if program.entry.is_none() {

@@ -13,6 +13,8 @@ mod array;
 mod collections;
 #[path = "../stdlib/combinators.rs"]
 mod combinators;
+#[path = "../stdlib/data_exchange/mod.rs"]
+mod data_exchange;
 #[path = "../stdlib/joins.rs"]
 mod joins;
 #[path = "../stdlib/json.rs"]
@@ -56,18 +58,20 @@ use engine::{
 pub use engine::{
     run, run_with_host, run_with_host_options, run_with_io, run_with_options, run_with_output,
     view_entry, view_with_host, view_with_host_options, view_with_io, view_with_options,
-    view_with_output, EvaluationStats, PresentedOutput,
+    view_with_output, EvaluationStats, NumericalMetrics, PresentedOutput,
 };
 pub(crate) use engine::{
-    run_options_prevalidated, run_with_host_options_prevalidated, view_options_prevalidated,
-    view_presented_with_host_options_prevalidated, view_timed_with_host_options_prevalidated,
-    view_with_host_options_prevalidated,
+    run_measured_prevalidated, run_options_prevalidated, run_with_host_options_prevalidated,
+    view_options_prevalidated, view_presented_with_host_options_prevalidated,
+    view_timed_with_host_options_prevalidated, view_with_host_options_prevalidated,
 };
 use value::{
     as_bool, as_seq, collection, column_rows, equal, function, key, key_with_budget, layout, named,
     order, projection, read_cell, wrap, write_cell, Action, Collection, Function, Key,
     VariantValue, KEY_WORK_LIMIT, V,
 };
+
+pub(crate) use numeric::plan::describe as describe_numerical_plan;
 
 const COLLECTION_LIMIT: usize = 100_000;
 

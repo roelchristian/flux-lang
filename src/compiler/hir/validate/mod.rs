@@ -15,7 +15,7 @@ use crate::{core::operation::Operation, resolve::SymbolId};
 use lexical::validate_lexical_ownership;
 use operations::{
     algebra_signature, complex_arithmetic_signature, dense_signature, is_complex_arithmetic,
-    is_new_dense_operation, layout_matches, mathesis_signature,
+    is_new_dense_operation, layout_matches, mathesis_signature, structured_signature,
 };
 use std::collections::{HashMap, HashSet};
 
@@ -275,14 +275,17 @@ pub fn validate(p: &HirProgram) -> Result<(), Error> {
                             .ty
                             .find_map(|t| matches!(t, Type::Prim(Prim::Cx)).then_some(()))
                             .is_some();
-                    if is_new_dense_operation(*op) || mathesis || algebra || complex {
+                    let structured = op.deferred_query() || op.structured_io();
+                    if is_new_dense_operation(*op) || mathesis || algebra || complex || structured {
                         let mut output = &node.ty;
                         let mut inputs = Vec::with_capacity(spec.arity);
                         for _ in 0..spec.arity {
                             let Type::Fun(input, next) = output else {
                                 return Err(invalid(
                                     at,
-                                    if mathesis {
+                                    if structured {
+                                        "incomplete HIR relational or structured I/O callable type"
+                                    } else if mathesis {
                                         "incomplete HIR Mathesis callable type"
                                     } else if algebra || complex {
                                         "incomplete HIR Algebra callable type"
@@ -300,6 +303,8 @@ pub fn validate(p: &HirProgram) -> Result<(), Error> {
                             algebra_signature(spec, &inputs, output, at)?;
                         } else if complex {
                             complex_arithmetic_signature([inputs[0], inputs[1]], output, at)?;
+                        } else if structured {
+                            structured_signature(*op, &inputs, output, at)?;
                         } else {
                             dense_signature(*op, &inputs, output, at)?;
                         }
@@ -325,12 +330,15 @@ pub fn validate(p: &HirProgram) -> Result<(), Error> {
                             at,
                         )?;
                     }
-                    if is_new_dense_operation(*op) || mathesis || algebra {
+                    let structured = op.deferred_query() || op.structured_io();
+                    if is_new_dense_operation(*op) || mathesis || algebra || structured {
                         let inputs: Vec<_> = ids.iter().map(|id| &p.arena[id.0].ty).collect();
                         if mathesis {
                             mathesis_signature(spec, &inputs, &node.ty, at)?;
                         } else if algebra {
                             algebra_signature(spec, &inputs, &node.ty, at)?;
+                        } else if structured {
+                            structured_signature(*op, &inputs, &node.ty, at)?;
                         } else {
                             dense_signature(*op, &inputs, &node.ty, at)?;
                         }

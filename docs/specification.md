@@ -631,8 +631,10 @@ See [geometry](../examples/modules/geometry/demo.flx) and
 These signatures list fixed operands in call order, not annotation
 syntax. See the [registry](../src/core/registry/mod.rs) for names and aliases,
 and [relational operations](#relational-operations) for `df`.
-`stat.avg`, `stat.mean`, `stat.pct` and `stat.sd` alias the matching
-sequence operations; `cor` is recognized but not executable.
+`stat.avg` and `stat.pct` remain aliases of the legacy prelude operations.
+The [Statistica](#statistics-probability-and-inference-statistica) functions
+have their own contracts. Unqualified `cor` is still recognized only;
+`stat.cor` is executable.
 
 | Operation | Type |
 |---|---|
@@ -840,6 +842,224 @@ Division by complex zero and nonfinite outcomes are fatal. Equality
 There is no ordering, hashing, satisfaction of real/exact `num`,
 or automatic CSV/JSON encoding. See
 [complex rotations](../examples/mathematics/complex.flx).
+
+### Statistics, probability and inference (Statistica)
+
+Import `stat`, `dist`, `rng`, `reg` or `infer` for the operations below.
+Checked distribution, sampling, fitting and inference operations return
+`T^staterr` unless noted. The alternatives are `badparams`, `badshape`,
+`rankdef`, `undefined`, `range`, `nonfinite` and `noconverge`.
+Import `stat` for qualified patterns such as `stat.badparams`; names can
+overlap with other numerical errors. Host resource exhaustion stays fatal.
+
+#### Descriptive statistics and ordered series
+
+The following names are in `stat`. Samples are homogeneous numeric
+sequences; paired samples and weights have equal lengths and the same
+numeric type. Project a checked table column first. For exact inputs,
+quotient-like statistics return `q`; for `r` inputs they return `r`.
+Standard deviations, correlations, skew and excess kurtosis are approximate
+regardless of input domain. Exact arithmetic does not silently approximate.
+
+| Call (after `stat.`) | Contract |
+| --- | --- |
+| `mean X`, `median X`, `mad X`, `iqr X` | Optional mean, median, unscaled median absolute deviation and interquartile range |
+| `var X`, `sd X`, `cov X Y` | Population variance, standard deviation and covariance, dividing by sample length |
+| `vars X`, `sds X`, `covs X Y` | Sample counterparts dividing by length minus one |
+| `skew X`, `kurt X` | Population standardized third moment and excess fourth moment |
+| `cor X Y`, `spearman X Y` | Pearson correlation and Pearson correlation of average ranks |
+| `quantile P X`, `percentile P X` | Linear interpolation at zero-based rank `p*(N-1)` in sorted order; P is in [0,1] or [0,100], respectively |
+| `wmean W X`, `wvar W X`, `wquantile P W X` | Weighted mean, population variance, and inverse empirical CDF at P in [0,1] |
+| `freq X`, `mode X`, `rank X` | Value/count pairs and tied modes in first-occurrence order; one-based average ranks in input order as `[q]` |
+| `histogram N X` | N equal-width `(lo,hi,count)` bins; half-open except the inclusive last bin. A constant sample goes in the final bin; an empty sample gives `[]`. |
+| `cumsum X`, `cummean X`, `cumvar X`, `cummin X`, `cummax X` | Prefix sum, mean, population variance, minimum and maximum |
+| `center X`, `scale X`, `standardize X`, `normalize X` | Subtract mean; divide by population standard deviation; do both; or scale to [0,1] using the sample extremes |
+| `rollsum N X`, `rollmean N X`, `rollvar N X`, `rollmin N X`, `rollmax N X`, `rollcor N X Y` | Complete positive-width windows in input order; `rollcor` returns an optional real per window |
+| `lag N X`, `lead N X`, `diff N X` | Shift by N with absent gaps and the same output length, or take current-minus-lagged differences where both values exist |
+| `autocov N X`, `autocor N X`, `ewma A X` | Use the global mean and full sample length for autocovariance, normalizing by lag-zero variance for correlation. EWMA starts at the first value and updates by `A*x + (1-A)*previous`, A in [0,1]. |
+
+Minima, maxima and shifts retain the input value domain. Modes and
+frequencies support any equality-comparable elements, including text.
+Scaling and standardization return optional real sequences;
+normalization returns an optional sequence in the quotient domain.
+Weighted statistics reject negative weights and skip zeros. A weighted
+quantile picks the first positive-weight sorted value whose cumulative
+weight reaches P times total weight, including the minimum at P = 0.
+The probability/percentage parameter is `q` for exact samples or `r`
+for real samples. Invalid probabilities, widths or paired lengths are
+fatal; optional statistics give absence for empty, insufficient or
+zero-denominator samples. No sample operation silently drops missing values.
+See [exact summaries](../examples/statistics/exact-summary.flx).
+
+#### Distributions and random streams
+
+Distribution constructors return an opaque `distribution^staterr`.
+The continuous constructors take reals: `normal MEAN SD`,
+`uniform LO HI`, `exponential RATE`, `gamma SHAPE SCALE`,
+`beta ALPHA BETA`, `t DF`, `chisq DF` and `f DF1 DF2`.
+Scale, rate, shape and degrees of freedom are positive; continuous
+uniform requires LO < HI. Discrete constructors are `duniform LO HI`
+(inclusive signed integer bounds), `bernoulli P`, `binomial N P`
+(natural N), `poisson RATE` and `geometric P`. Probability parameters
+are real in [0,1]; geometric requires P > 0 and counts trials from 1.
+Poisson permits zero rate. Discrete uniform integer magnitudes and
+support cardinality, and the binomial trial count, are bounded by
+2^53−1.
+
+`dist.pdf D X` returns density, or probability mass for a discrete D;
+`dist.cdf D X` returns P(Y ≤ X) and `dist.sf D X` returns P(Y > X).
+`dist.quantile D P` takes a real probability in [0,1]; for a discrete
+distribution it seeks the smallest support point reaching P (the lower
+support endpoint at zero). For otherwise indistinguishable binary64
+tails the fixed-width exact tie check is limited to supported cases.
+Mean, variance, probabilities and quantiles
+return `r^staterr`. A missing moment or singular density is `undefined`;
+an endpoint that would be infinite is `range`, since Flux reals are finite.
+Quantile searches and iterative tails charge both logical work and the host
+numerical iteration limit. Host exhaustion is a diagnostic, not a statistical
+result.
+
+`rng.seed SEED` creates `rngstate^staterr` from a 64-bit natural.
+Version 1 uses fixed-step SplitMix64. It is reproducible with explicit
+state, and unsuitable for cryptography. `rng.derive R LABEL` uses a
+64-bit natural label without advancing R; streams are not promised to
+be disjoint. Draws return a pair of the value and successor state; the
+original remains reusable. Only `rng.real R` (uniform on [0,1)) returns
+the pair directly rather than as a result.
+
+| Draw | Value component |
+| --- | --- |
+| `rng.uint R N` | Uniform one-based index from 1 through N |
+| `rng.perm R N`, `rng.indices R N K REPLACE` | Permutation of 1 through N, or K sampled one-based indices, with replacement when REPLACE is true |
+| `rng.shuffle R X`, `rng.pick R K REPLACE X` | Shuffled sequence, or K sampled input values |
+| `rng.bootstrap R N K B` | B with-replacement index samples of size K from 1 through N |
+| `rng.sample R D` | Distribution draw via its quantile at a uniform probability strictly between zero and one |
+
+See [distributions and streams](../examples/statistics/distributions-and-streams.flx).
+
+#### Regression and inference
+
+`reg.ols X Y TOL`, `reg.multiple X Y TOL` and
+`reg.wls X Y W TOL` take a real design matrix and real response vector,
+with an additional real weight vector for WLS. They use QR with relative
+rank tolerance TOL strictly between zero and one. Include an intercept
+column explicitly if needed. `reg.simple X Y TOL` instead uses a vector
+predictor and adds an intercept. Weights are nonnegative; rows with zero
+weight do not contribute to the fit or residual degrees of freedom.
+The design must have full column rank. The success row has real arrays
+`coef`, `fit`, `resid`; natural `rank` and `df`; real `rss`;
+optional real `r2` and optional real array `se`. R² is absent for zero
+total variation, and standard errors are absent for zero residual degrees
+of freedom. See [regression](../examples/statistics/regression.flx).
+
+Inference takes explicit real sequences. `infer.meanci X LEVEL` is a
+Student-t mean interval; LEVEL is strictly between zero and one.
+`infer.ttest X MEAN ALT`, `infer.welch X Y ALT`,
+`infer.paired X Y ALT` and `infer.corr X Y ALT` return records
+`.{ stat:r; p:r; df:r; }` as results. ALT is signed integer −1 (lower), 0
+(two-sided) or 1 (upper). The paired test uses X−Y; the correlation test
+uses Pearson's t statistic. `infer.chisq OBSERVED EXPECTED` is an upper-tail
+goodness-of-fit test. Expected counts are positive, observed counts
+nonnegative, and totals must agree within 1e-12 relative.
+
+`infer.bootstrap R B LEVEL F X` calls `F:[r]->r` once for each of B
+with-replacement replicates of the nonempty sample X, in stream order.
+It returns `((lo,hi),rngstate)^staterr` using the two percentile bounds.
+Callbacks stay checked and pure; a fatal callback error is not caught
+as a statistical result. See [inference](../examples/statistics/inference.flx).
+
+### Numerical execution inspection
+
+Optimized and generic execution implement the same checked operations and
+eager failure order. `FLUX_OPTIMIZE=0` selects the generic reference path;
+it does not change the program's typing. `flux plan FILE` checks FILE but does
+not execute it. It lists numerical HIR dependencies, candidate operations and
+materialization boundaries. Shapes, physical layouts and final eligibility
+are determined during execution. See [numerical plans](../examples/mathematics/numerical-plans.flx).
+
+### Deferred queries and table analytics
+
+`query.from TABLE` captures a typed immutable table as `query[Row]`.
+`query.select F Q`, `query.filter F Q`, `query.sort F DESC Q`,
+`query.limit N Q`, and `query.distinct Q` build stages without running
+callbacks. DESC is Boolean and sort is stable. `query.join`, `query.left`,
+`query.semi` and `query.anti` take two key functions followed by two plans.
+`query.aggregate KEY SUMMARY Q` follows `df.agg`'s curried callback
+contract. `query.window F Q` attaches one value per original row as a
+positional pair, calling F on the whole table; `query.reshape F Q` defers
+a whole-table transformation with a statically checked result schema.
+
+`query.run Q` materializes the plan. `query.profile Q` (also `df.profile`)
+does the same once and returns `plan`, `rows`, logical `work` and `table`.
+`query.explain Q` (also `df.explain`) describes the logical plan without
+running it. A limit cannot hide an upstream failure. Existing eager operations
+stay eager.
+
+`df.right LF RF L R` returns positional pairs with an optional left value,
+in right order and then left match order. `df.full` makes both sides
+optional, emits left rows with matches in right order, and appends unmatched
+right rows. Equijoins support structural composite keys; absent keys match
+absent keys. These keyed joins evaluate right keys before left keys.
+`df.cross L R` is left-major and checks output size before allocation.
+`df.asof LF RF DIR TOL L R` requires nondecreasing homogeneous numeric
+keys. DIR is −1 (backward), 0 (nearest), or 1 (forward); TOL is an optional
+nonnegative inclusive distance in the key domain. Backward picks the last
+eligible duplicate, forward the first; nearest ties choose backward. Optional
+right matches follow left order. See [resampling](../examples/tables/resampling.flx).
+
+Native grouped operations return `key` and `value` in first-appearance order.
+`df.countby KEY TABLE` counts rows; other reducers take a value selector
+between KEY and TABLE: `ndistinctby`, `sumby`, `prodby`, `meanby`,
+`medianby`, `quantileby`, `varby`, `sdby`, `minby`, `maxby`, `firstby`,
+`lastby`, `allby`, `anyby`, `covby`, and `corby`. `quantileby` takes
+probability first; `covby` and `corby` take two value selectors. Statistical
+summaries follow `stat`'s exactness, optional and population contracts. Keys
+run before value selectors; a group's values are read in source order, first
+selector before second for each bivariate pair.
+
+`df.rownum`, `df.rank` and `df.denserank` take partition and order
+functions followed by TABLE. Positions start at one and only rank leaves
+gaps for ties. `df.lag` and `df.lead` also take a leading count and a value
+selector after the order function; elements beyond their partition are
+absent. `df.cumsum` takes partition, order and value functions; `df.rollmean`
+also takes a leading positive width and returns absence before a complete
+trailing window. All outputs are sequences in original row order, suitable
+for `df.extend`. Ordering is stable; absent order keys sort before present
+keys without flattening nested optionals. See
+[deferred observations](../examples/tables/deferred-observations.flx).
+
+`df.explode F TABLE` expands each sequence returned by F into pairs with the
+original row. `df.unpivot F TABLE` takes a sequence of name/value pairs per
+row and emits positional triples of original row, name and value.
+`df.pivot KEY LABEL VALUE TABLE` emits one row per key with a typed
+dictionary `cells`. LABEL returns text; duplicate key/label pairs are errors
+and unobserved labels are absent on lookup. `df.schema T` lists ordered
+names and type spellings. `df.describe T` adds row and missing counts and
+an optional numeric mean displayed as text for heterogeneous columns.
+
+### Arrow IPC and Parquet
+
+Import `arrow` or `parquet` for `read PATH` or `write PATH TABLE`.
+Reads require a contextual `!(#Row^dataerr)` with a closed nonempty named
+schema. Writes return `!(()^dataerr)` and publish only complete files
+without replacing existing destinations. Construction performs no I/O.
+
+Supported wire formats are uncompressed little-endian Arrow IPC files or
+streams (file output) and uncompressed Parquet with plain/RLE pages and no
+dictionary. The portable scalar mapping is Boolean, signed/unsigned 64-bit
+for z/n, finite binary64, UTF-8 text and single-scalar characters. Lists,
+named structural records and nested validity preserve absence independently.
+Supported dense arrays use explicit dimensions and row-major cells. Wide
+integers, rationals, decimals and other unrepresentable data return typed
+failures. There is no silent narrowing. Checked format/batch limits apply
+in addition to host budgets. Ordinary reads buffer a bounded wire snapshot. `arrow.fold PATH SEED F`
+is a separate suspended action for an IPC **stream**: each checked batch
+is passed to a pure curried accumulator F of type `A->#Row->A`, and the
+action returns `!(A^dataerr)`. F runs once per nonempty batch in source
+order. It can project/filter batches or update a bounded aggregate;
+the action does not buffer the whole wire stream. A callback failure
+stops the fold at that batch. There is no general external query scan,
+Parquet stream folding or out-of-core sorting/join.
 
 ### CSV
 

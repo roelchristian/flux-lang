@@ -13,7 +13,10 @@ pub(super) struct Table {
 
 #[derive(Clone)]
 enum Storage {
-    Rows(Rc<[V]>),
+    Rows {
+        values: Rc<[V]>,
+        _memory: Option<Rc<[resources::MemoryReservation]>>,
+    },
     Columns(Rc<Columns>),
 }
 
@@ -21,6 +24,7 @@ struct Columns {
     values: Vec<Rc<Column>>,
     height: usize,
     _memory: resources::MemoryReservation,
+    payload: Option<Rc<[resources::MemoryReservation]>>,
 }
 
 impl Columns {
@@ -32,6 +36,7 @@ impl Columns {
             values,
             height,
             _memory: memory,
+            payload: None,
         })
     }
 }
@@ -127,7 +132,48 @@ impl Table {
 
     pub(super) fn from_rows(rows: Rc<[V]>, schema: Rc<TableSchema>) -> V {
         let height = rows.len();
-        Self::value(schema, Storage::Rows(rows), height)
+        Self::value(
+            schema,
+            Storage::Rows {
+                values: rows,
+                _memory: None,
+            },
+            height,
+        )
+    }
+
+    /// An owned materialization keeps its tracked reservations through views.
+    pub(super) fn from_rows_tracked(
+        rows: Vec<V>,
+        schema: Rc<TableSchema>,
+        memory: Vec<resources::MemoryReservation>,
+    ) -> V {
+        let height = rows.len();
+        Self::value(
+            schema,
+            Storage::Rows {
+                values: rows.into(),
+                _memory: Some(memory.into()),
+            },
+            height,
+        )
+    }
+
+    /// Retain variable-width payload reservations on a newly built table.
+    /// Column projections share the backing reservation with their source.
+    pub(super) fn retain_payload(value: &mut V, memory: Vec<resources::MemoryReservation>) {
+        let V::Table(table) = value else {
+            unreachable!("checked table payload")
+        };
+        let Some(table) = Rc::get_mut(table) else {
+            unreachable!("new table must be exclusive")
+        };
+        let Storage::Columns(columns) = &mut table.storage else {
+            unreachable!("checked column payload")
+        };
+        Rc::get_mut(columns)
+            .expect("new columns must be exclusive")
+            .payload = Some(memory.into());
     }
 
     pub(super) fn from_checked_rows(rows: Rc<[V]>, schema: Rc<TableSchema>) -> V {
@@ -248,6 +294,7 @@ impl Table {
             return None;
         }
         let mut columns = Columns::with_capacity(source.height, fields.len())?;
+        columns.payload = source.payload.clone();
         for ((_, ty), field) in target_fields.iter().zip(fields) {
             let slot = self.slot(field)?;
             let column = source.values.get(slot)?;
@@ -286,7 +333,7 @@ impl Table {
         let row = self.rows.index(index)?;
         match &self.storage {
             Storage::Columns(columns) => Some(columns.values.get(slot)?.value(row)),
-            Storage::Rows(rows) => match (rows.get(row)?, self.schema.as_ref()) {
+            Storage::Rows { values: rows, .. } => match (rows.get(row)?, self.schema.as_ref()) {
                 (V::Record(fields), TableSchema::Named(names)) => {
                     let key = &names.get(slot)?.0;
                     fields
@@ -303,7 +350,7 @@ impl Table {
     pub(super) fn get(&self, index: usize) -> Option<V> {
         let backing = self.rows.index(index)?;
         Some(match &self.storage {
-            Storage::Rows(rows) => rows.get(backing)?.clone(),
+            Storage::Rows { values: rows, .. } => rows.get(backing)?.clone(),
             Storage::Columns(columns) => match self.schema.as_ref() {
                 TableSchema::Named(names) => V::Record(
                     names
@@ -336,18 +383,10 @@ impl Table {
     }
 
     pub(super) fn sliced(&self, start: usize, end: usize) -> V {
-        match &self.storage {
-            Storage::Rows(rows) => {
-                Self::from_rows(Rc::from(&rows[start..end]), self.schema.clone())
-            }
-            Storage::Columns(_) => self.view(self.rows.slice(start, end)),
-        }
+        self.view(self.rows.slice(start, end))
     }
 
     pub(super) fn reversed(&self) -> V {
-        if !self.columnar() {
-            return Self::from_rows(self.iter().rev().collect(), self.schema.clone());
-        }
         self.view(Selection {
             reverse: !self.rows.reverse,
             ..self.rows.clone()
@@ -406,7 +445,7 @@ impl Table {
     }
 
     pub(super) fn materialize_rows(&self, span: Span) -> R<Rc<[V]>> {
-        if let Storage::Rows(rows) = &self.storage {
+        if let Storage::Rows { values: rows, .. } = &self.storage {
             if self.rows.identity(rows.len()) {
                 return Ok(rows.clone());
             }
