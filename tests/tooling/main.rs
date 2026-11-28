@@ -2,6 +2,7 @@
 mod support;
 
 mod aesthetics;
+mod canon;
 mod cli;
 mod instrumenta;
 mod layout;

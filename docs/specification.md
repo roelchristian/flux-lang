@@ -14,31 +14,47 @@ Strings use double quotes and characters single quotes. Escapes include
 Booleans are `0b` and `1b`. Outside literals, `--` starts a line comment;
 standalone `---` is a documentation convention. Comments do not affect execution.
 
-In the schematic grammar, unquoted braces denote repetition; see
-[`TYPE`](#types-and-inference). Call arity comes from the lexical binding.
+### Canonical declaration forms
+
+Prefer a direct tacit declaration for a function that reads as a prefix
+expression. Use named parameters when a name clarifies the computation.
+Neither form infers a direct arity from the type or the body.
+
+| Form | Contract |
+| --- | --- |
+| `x := EXPR` | Bind an immutable value. A function value is invoked with `@` or `@@`, not direct prefix application to the binding. |
+| `f/N => BODY` | Declare a direct callable of arity N and a tacit body with N inputs. |
+| `f(x, y) := EXPR` | Declare a direct callable. The parameter list determines its arity. |
+| `t :: SCHEMA` | Declare a nominal record or sum type, optionally with type parameters. |
+| `f/N := FUNCTION` | Declare a direct callable backed by a tacit function, reference or lambda. Useful when N is smaller than the function's full curried arity. |
+
+The following grammar describes declaration heads. Quoted punctuation
+denotes source tokens; unquoted brackets enclose optional syntax and
+unquoted braces denote repetition.
+An indented body and its item boundaries follow the [layout rules](#restricted-offside-syntax).
+See [types](#types-and-inference) for annotations and qualifiers.
 
 ```text
-file        = { import | export | declaration } [ action ";" ] ;
-declaration = name [ "(" parameters ")" ] [ ":" TYPE ] [ qualifiers ]
-              ":=" expression ";"
-            | name "/" arity [ ":" TYPE ] [ qualifiers ] ":=" expression ";"
-            | name "/" arity [ ":" TYPE ] [ qualifiers ] "=>" tacit-body
-            | name "::" "{" { field ":" TYPE ";" } "}" ";"
-            | name [ "[" type-parameters "]" ] "::"
-              "{" variant { variant } "}" ";" ;
-variant     = "|" name { payload-type } ";" ;
-block       = "{" { declaration } expression "}" ;
-action      = ( "!{" | "!^{" ) { declaration | expression ";" } [ expression ] "}" ;
-fallible    = "^{" { declaration | expression ";" } expression "}" ;
-parameters  = parameter { "," parameter } ;
-parameter   = name [ ":" TYPE ] ;
+declaration     = value | named | tacit | nominal | callable-value ;
+value           = name [ ":" TYPE ] ":=" expression ;
+named           = name "(" parameters ")" [ ":" TYPE ] [ qualifiers ] ":=" expression ;
+tacit           = arity-head "=>" tacit-body ;
+nominal         = name [ "[" type-parameters "]" ] "::" schema ;
+callable-value  = arity-head ":=" function-form ;
+arity-head      = name "/" arity [ ":" TYPE ] [ qualifiers ] ;
+parameters      = parameter { "," parameter } ;
+parameter       = name [ ":" TYPE ] ;
 ```
 
-A script can end with an anonymous action; libraries have no entry and
-`main` is not special. Type and value namespaces are distinct. Named
-parameters may share types (`add(x, y: z): z`) or all omit them. A declared
-result requires types on all named parameters; qualifiers require a
-complete callable signature.
+A file contains imports, exports and declarations, with an optional
+anonymous action as its last item. Libraries have no entry, and `main`
+is not special. Type and value namespaces are distinct. Named parameters
+may share types (`add(x, y: z): z`) or all omit them. A declared result
+requires types on all named parameters; qualifiers require a complete
+callable signature. In an arity head the name, slash and unsuffixed arity
+numeral are adjacent; N is 1–64. Modules publish the lexical arity
+separately from the type. Value and callable headers are not interchangeable
+even if their inferred function types are equal.
 
 Explicit delimiters and semicolons retain their meaning at any indentation.
 Use four spaces per level, vertical operands for long expressions and aligned
@@ -321,7 +337,7 @@ or context; user-defined functions do not lift implicitly.
 
 ### Declared arity without named parameters
 
-The compatibility form `name/M := EXPR` admits a tacit function, reference
+The declared-arity form `name/M := EXPR` admits a tacit function, reference
 or lambda, optionally grouped, whose complete type supports M applications.
 Use this form when direct arity and construction arity deliberately differ:
 `add/1 : q -> q -> q := &+` returns a residual `q -> q` after one direct
@@ -480,26 +496,71 @@ For example, `ratio 1n 4d` yields `1/4`, and `ratio 1r 4d` fails
 checking. Unannotated overloads retain their prior defaults.
 See [Universalia](../examples/tacit/universalia.flx) for a runnable example.
 
-### Symbolic families and migration
+## Symbolic families and migration
 
-Read `@` as application or function algebra and `&` as function reification.
-`.` denotes identity, selection, or the structure that is selected;
-`*` and `+` denote product and sum operations. `?` is choice or absence,
-`^` is recoverable failure, and `!` controls suspended effects. A trailing
-`/` contracts a collection; `\:` retains the scan's successive stages.
-`#` relates cardinality and tables; `:` specifies types and conversions.
-These are conventions, not a grammar for inventing operators. Use
-`flux doc NAME` for an operator's arity and supported contexts.
+The compiler recognizes a finite operator vocabulary. New canonical
+spellings must fit the following semantic families and have a defined
+lexical context. Token boundaries, syntactic form and operand count do
+not depend on inferred types or on implicit trains of adjacent functions.
+This is a design charter, not a grammar for inventing operators. Use
+`flux doc NAME` to look up an operator's arity and supported contexts.
 
-The canonical pairwise and Cartesian products are `*.` and `*:`.
-Write natural-exponent power as `**`; the caret retains its role in result
-types and typed failure. Use imported `math.sqrt` for square root. Legacy
-`&:`, arithmetic `^`, and `^/` remain compatibility aliases with the same
-typing and behavior. If old source joined two multiplication symbols or
-adjacent tacit `*` and `.`, separate them as `* *` or `* .` so they are not
-read as the new compound operator. For example, write `[* * 2 3 4]`
-for one nested multiplication; `[** 2 3 4]` now has two elements,
-the power and `4`.
+| Family | Governing idea | Examples |
+| --- | --- | --- |
+| `@` | Function application, transformation and contextual composition | `@`, `@@`, `@:`, `@.`, `@,`, `@&`, `@=` |
+| `&` | Callable reification or construction of a function value | `&f`, `&+`, `&.field`, `& =>`, `&N: =>` |
+| `.` | Identity, projection and access | `.`, `.field`, `.1`, `.:` |
+| `+` | Addition and combination | `+`, `+/`, `+:` |
+| `*` | Multiplication and products | `*`, `**`, `*.`, `*:`, `*=` |
+| `/` | Division or collection contraction | `/`, `//`, `+/`, `@/`, `/:` |
+| `\` | Scan and explicit abstraction | `\:`, `\ x -> EXPR` |
+| `?` | Choice, absence and selection | `?`, `?=`, `?:`, `??`, `?1` |
+| `^` | Typed failure, results and recovery | `^0`, `^1`, `^?`, `^=`, `^:` |
+| `!` | Suspension and explicit execution of effects | `!`, `! =>`, `!^ =>` |
+| `#` | Cardinality and tables | `#`, `#:`, `:#`, `#[` |
+| `~` | Boolean negation, approximation or type variables | `~`, `~=` (recognized, not implemented), `~a` |
+| `:` | Types, definition and conversion | `:`, `::`, `:=`, `:q` |
+| `=` | Equality and equivalence classes | `=`, `==`, `=.`, `=:` |
+| `;` | Current delimiter in explicit forms and shape annotations | No callable meaning. |
+
+[Operatoria](#operatoria-function-modifiers) belongs to the `@` family.
+`@::`, `@>>` and `@>/` are checked contextual application, bind and
+traverse. `@>~`, `@>^`, `@>#` and `@>*` construct function modifiers.
+The family does not give standalone `@>` a meaning; that spelling remains
+retired. [Fluxus](#lazy-sequences-and-bounded-batches-fluxus) provides
+namespace-qualified `stream.*` operations. Do not spell a lazy pull or
+collector with an eager sequence symbol; the operations have different
+evaluation boundaries.
+
+### Canonical spelling and compatibility
+
+Write compound operators as one token. Separate adjacent independent
+operators and operands: use `* .` for multiplication followed by an
+identity branch, `* *` for two multiplications, `@ &f X` for application
+to a reference and `@ &.field X` for application to a reified selector. Use `*.`,
+`**`, `@&` and `@.` when the compound operator is intended. Preserve
+the meaningful adjacency of `$1`, `.field`, `~a`, `:q`, `&f`,
+`f/2` and `-2z`. Accepted compatibility tokenizations such as
+`@.field` and `@&f` are not the preferred way to spell these calls.
+
+| Compatibility spelling | Prefer in new source |
+| --- | --- |
+| `^ BASE N` | `** BASE N` (natural exponent); keep caret in result types and failure forms. |
+| `^/ X` | Import `math` and use `math.sqrt X`. |
+| `&: A B` | `*. A B` (pairwise product); `*: A B` is Cartesian product. |
+| `@? F G` in a unary tacit body | `F . G` for a known binary head; otherwise use an explicit fork with the identity branch. |
+| `@* F G H` in a tacit body | `F G H` when F is a known binary head and the branch grouping is preserved; otherwise use the general fork. |
+| `@. F G` inside a tacit body | `F G` when F is a known unary head and the branch grouping is preserved. Keep ordinary first-class `@.`. |
+| Unqualified `take`, `drop`, `slice`, `flat`, `tr` | `[:`, `:]`, `sect`, `,.`, `\|:`, respectively. |
+
+These preferences do not change the arity of `sect` or retire `rev`,
+`form` or `dim`. The table is not a blind substitution rule: imports
+and lexical shadowing matter, and a capture, nested branch or function
+value is not necessarily a direct prefix head. Rewrite only when
+construction, invocation and operand evaluation order stay the same. The compatibility
+spellings are still accepted at this stage. Compact anonymous tacit
+functions and the removal of legacy computational delimiters are separate
+grammar changes. No new operator is assigned to `;`.
 
 ## Exact and approximate numerics
 
