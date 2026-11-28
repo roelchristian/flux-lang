@@ -155,6 +155,28 @@ impl Type {
         }
     }
 
+    /// A replayable plan that yields values of a checked element type.
+    pub fn stream(element: Type) -> Self {
+        Self::Applied(
+            NominalId {
+                id: usize::MAX - 130,
+                name: "stream".into(),
+            },
+            vec![element],
+        )
+    }
+
+    pub fn stream_element(&self) -> Option<&Type> {
+        match self {
+            Self::Applied(id, args)
+                if id.id == usize::MAX - 130 && id.name == "stream" && args.len() == 1 =>
+            {
+                args.first()
+            }
+            _ => None,
+        }
+    }
+
     /// Select the first matching node in preorder, including record fields.
     pub(crate) fn find_map<'a, B>(
         &'a self,

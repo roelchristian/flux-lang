@@ -60,7 +60,9 @@ impl Engine<'_> {
                 )
             }
             K::Named(name)
-                if name == "array" || (name == "query" && self.schema_id(name).is_none()) =>
+                if name == "array"
+                    || (matches!(name.as_str(), "query" | "stream")
+                        && self.schema_id(name).is_none()) =>
             {
                 return Err(self.err(format!("type {name} expects 1 type argument")))
             }
@@ -75,7 +77,9 @@ impl Engine<'_> {
                 Type::Nominal(id)
             }
             K::NamedApply(name, args)
-                if name == "array" || (name == "query" && self.schema_id(name).is_none()) =>
+                if name == "array"
+                    || (matches!(name.as_str(), "query" | "stream")
+                        && self.schema_id(name).is_none()) =>
             {
                 if args.len() != 1 {
                     return Err(self.err(format!(
@@ -84,10 +88,10 @@ impl Engine<'_> {
                     )));
                 }
                 let arg = self.annotation(&args[0], vars)?;
-                if name == "query" {
-                    Type::query(arg)
-                } else {
-                    Type::dense_array(arg)
+                match name.as_str() {
+                    "query" => Type::query(arg),
+                    "stream" => Type::stream(arg),
+                    _ => Type::dense_array(arg),
                 }
             }
             K::NamedApply(name, args) => {

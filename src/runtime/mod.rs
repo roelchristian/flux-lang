@@ -35,6 +35,8 @@ mod relational;
 #[path = "../stdlib/relations.rs"]
 mod relations;
 mod resources;
+#[path = "../stdlib/streams.rs"]
+mod streams;
 mod table;
 use array::{packed, sequence as array_sequences};
 use numeric::{arithmetic, decimal, plan as numerical_plan, wide};

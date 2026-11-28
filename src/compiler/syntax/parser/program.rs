@@ -365,6 +365,7 @@ pub(crate) fn standard_owners(module: &str) -> &'static [&'static str] {
         "arrow" | "parquet" => &["ioerr", "dataerr"],
         "rec" => &["lens"],
         "query" => &["query"],
+        "stream" => &["stream"],
         "math" => &["numerr"],
         "num" => &["solvererr"],
         "lin" => &["linerr"],

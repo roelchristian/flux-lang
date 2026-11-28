@@ -401,6 +401,15 @@ pub enum CoreOp {
     ContextBind,
     ContextTraverse,
     Iterate,
+    StreamFrom,
+    StreamRange,
+    StreamMap,
+    StreamFilter,
+    StreamTake,
+    StreamBatch,
+    StreamFold,
+    StreamCollect,
+    StreamUnfold,
 }
 
 impl CoreOp {
@@ -466,6 +475,21 @@ impl CoreOp {
             _ => return None,
         };
         Some(matches)
+    }
+
+    pub(crate) const fn lazy_stream(self) -> bool {
+        matches!(
+            self,
+            Self::StreamFrom
+                | Self::StreamRange
+                | Self::StreamMap
+                | Self::StreamFilter
+                | Self::StreamTake
+                | Self::StreamBatch
+                | Self::StreamFold
+                | Self::StreamCollect
+                | Self::StreamUnfold
+        )
     }
 
     pub(crate) const fn action_combinator(self) -> bool {

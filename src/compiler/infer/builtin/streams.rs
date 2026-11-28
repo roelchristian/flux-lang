@@ -1,0 +1,88 @@
+//! Lazy stream types. Callback evidence is established at construction.
+use super::super::{f, o, p, s, Engine, Env, R};
+use crate::{
+    hir::CoreOp,
+    parser::Expr,
+    types::{Prim, Type},
+};
+
+impl Engine<'_> {
+    fn stream_signature(&mut self, op: CoreOp, want: Option<&Type>) -> (Vec<Type>, Type) {
+        use CoreOp::*;
+        let natural = p(Prim::N);
+        let want = want.map(|ty| self.cx.resolve(ty));
+        let stream_item = want.as_ref().and_then(Type::stream_element);
+        let hinted = match (op, want.as_ref(), stream_item) {
+            (StreamMap | StreamFold, _, _) => None,
+            (StreamBatch, _, Some(Type::Seq(item))) | (StreamCollect, Some(Type::Seq(item)), _) => {
+                Some(item.as_ref())
+            }
+            (StreamBatch | StreamCollect, _, _) => None,
+            (_, _, item) => item,
+        };
+        let item = hinted.cloned().unwrap_or_else(|| self.cx.fresh());
+        let source = Type::stream(item.clone());
+        match op {
+            StreamFrom => (vec![s(item)], source),
+            StreamRange => (
+                vec![natural.clone(), natural.clone()],
+                Type::stream(natural),
+            ),
+            StreamUnfold => {
+                let state = self.cx.fresh();
+                let advance = o(Type::Tuple(vec![item, state.clone()]));
+                (vec![state.clone(), f(state, advance)], source)
+            }
+            StreamMap => {
+                let mapped = stream_item.cloned().unwrap_or_else(|| self.cx.fresh());
+                (vec![f(item, mapped.clone()), source], Type::stream(mapped))
+            }
+            StreamFilter => (vec![f(item, p(Prim::B)), source.clone()], source),
+            StreamTake => (vec![natural, source.clone()], source),
+            StreamBatch => (vec![natural, source], Type::stream(s(item))),
+            StreamFold => {
+                let acc = want.unwrap_or_else(|| self.cx.fresh());
+                (
+                    vec![acc.clone(), f(acc.clone(), f(item, acc.clone())), source],
+                    acc,
+                )
+            }
+            StreamCollect => (vec![source], s(item)),
+            _ => unreachable!("registered stream operation"),
+        }
+    }
+
+    pub(super) fn stream_types(&mut self, op: CoreOp, xs: &[Type], want: Option<&Type>) -> R<Type> {
+        let (expected, out) = self.stream_signature(op, want);
+        for (actual, expected) in xs.iter().zip(&expected) {
+            self.unify(actual, expected)?;
+        }
+        Ok(out)
+    }
+
+    pub(super) fn stream_call(
+        &mut self,
+        env: &Env,
+        op: CoreOp,
+        args: &[Expr],
+        want: Option<&Type>,
+        effect: bool,
+    ) -> R<Type> {
+        use CoreOp::*;
+        let (expected, out) = self.stream_signature(op, want);
+        // Infer the source before its callback, so an overloaded reference
+        // sees the checked element type. Runtime operand order is unchanged.
+        let order: &[usize] = match op {
+            StreamMap | StreamFilter => &[1, 0],
+            StreamFold => &[2, 0, 1],
+            StreamTake | StreamBatch | StreamRange | StreamUnfold => &[0, 1],
+            _ => &[0],
+        };
+        let mut never = false;
+        for &i in order {
+            let ty = self.expr(env, &args[i], Some(&expected[i]), effect)?;
+            never |= ty == Type::Never;
+        }
+        Ok(if never { Type::Never } else { out })
+    }
+}

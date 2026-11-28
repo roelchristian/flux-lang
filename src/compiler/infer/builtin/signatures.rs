@@ -58,6 +58,12 @@ impl Engine<'_> {
         {
             return self.context_alias_types(op, xs, want);
         }
+        if let Some(op) = spec
+            .and_then(|entry| entry.op)
+            .filter(|op| op.lazy_stream())
+        {
+            return self.stream_types(op, xs, want);
+        }
         Ok(match n {
             "iter.repeat" => {
                 self.unify(&xs[0], &p(N))?;

@@ -729,6 +729,56 @@ const TABULA_QUERY: &[Case] = &[
     ),
 ];
 
+const FLUXUS: &[Case] = &[
+    (
+        "stream.from",
+        "stream.collect (stream.from [5n 7n])",
+        "[5 7]",
+    ),
+    (
+        "stream.range",
+        "stream.collect (stream.range 2n 3n)",
+        "[2 3 4]",
+    ),
+    (
+        "stream.unfold",
+        "stream.collect (stream.unfold 0n &advance)",
+        "[0 1 2]",
+    ),
+    (
+        "stream.map",
+        "stream.collect (stream.map &addone xs)",
+        "[2 3 4]",
+    ),
+    (
+        "stream.filter",
+        "stream.collect (stream.filter &past xs)",
+        "[2 3]",
+    ),
+    ("stream.take", "stream.collect (stream.take 2n xs)", "[1 2]"),
+    (
+        "stream.batch",
+        "stream.collect (stream.batch 2n xs)",
+        "[[1 2] [3]]",
+    ),
+    ("stream.fold", "stream.fold 4n &+ xs", "10"),
+    ("stream.collect", "stream.collect xs", "[1 2 3]"),
+];
+
+#[test]
+fn all_registered_fluxus_builtins_execute_in_hir() {
+    assert_cases_with(
+        r#"
+<< "stream";
+advance(x:n):?(n,n) := ? (< x 3n) (?1 (x,+ x 1n)) ?0;
+addone(x:n):n := + 1n x;
+past(x:n):b := > x 1n;
+xs := stream.range 1n 3n;
+"#,
+        FLUXUS,
+    );
+}
+
 const TABULA_GROUPS: &[Case] = &[
     ("df.countby", ".value (df.countby &.p t)", "[2 1]"),
     (
@@ -863,6 +913,7 @@ fn every_runtime_registry_entry_has_a_strict_fixture() {
         TABULA_QUERY,
         TABULA_GROUPS,
         TABULA_WINDOWS_AND_METADATA,
+        FLUXUS,
     ]
     .into_iter()
     .flat_map(|cases| cases.iter().map(|case| case.0))

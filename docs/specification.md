@@ -340,6 +340,7 @@ An annotation is not a conversion.
 | `cx` | Approximate complex number with two finite binary64 components |
 | `b`, `c`, `s`, `()` | Boolean, Unicode scalar, string, unit |
 | `[a]`, `(a,b)` | Homogeneous sequence and heterogeneous tuple |
+| `stream[a]` | Replayable lazy sequence plan with element type `a` |
 | `array[a]` | Dense homogeneous array with checked dynamic shape |
 | `.{ field:a; }`, a declared type name | Structural record and nominal type |
 | `#row`, `#(a,b)`, `#.{ field:a; }` | Table of nominal, positional or structural rows |
@@ -1366,6 +1367,37 @@ HIR dependencies, candidate operations and materialization boundaries.
 Shapes, layouts and final eligibility are determined at runtime. See
 [numerical plans](../examples/mathematics/numerical-plans.flx) and
 [reference execution](implementation.md#runtime-policy).
+
+### Lazy sequences and bounded batches (Fluxus)
+
+Import `stream`. A `stream[a]` is an immutable typed plan, not a list,
+table, query or suspended action. A terminal operation starts a fresh
+traversal. Plan construction checks operands and limits but does not pull
+items, call callbacks or perform I/O.
+
+| Operation | Contract |
+| --- | --- |
+| `stream.from XS` | Share an already evaluated sequence `[a]`. |
+| `stream.range START COUNT` | Yield COUNT successive naturals beginning at START. Compute and check each exact value only on demand. |
+| `stream.unfold SEED STEP` | Pull from a function of type `s -> ?(a,s)`. Each present pair gives the next item and state; absence ends the stream. |
+| `stream.map F S`, `stream.filter P S` | Apply a unary function in pull order; keep only items with a true predicate. |
+| `stream.take N S` | Yield at most N items; zero never pulls. A limit prevents evaluation of an unrequested suffix, unlike the eager semantics of `query.limit`. |
+| `stream.batch N S` | Yield consecutive sequences of at most N items. N must be positive and within the collection element limit. Emit a final nonempty partial batch. |
+| `stream.fold SEED F S` | Fold incrementally with a curried callback `acc -> a -> acc`, in upstream order. |
+| `stream.collect S` | Materialize as `[a]`, subject to the configured element and memory limits. |
+
+A callback may return an action as an ordinary value; stream execution does
+not force it. Streams are opaque to printing, comparison and hashing. The
+stage limit is 128 transformations per plan. Work (including rejected
+items), exact sizes, tracked memory, live frames and cancellation stay
+under the ordinary runtime policy. A streaming fold may visit more items
+than may be materialized at once. An open unfold should be consumed through
+`take` or an independently finite termination condition.
+
+See [lazy sequences](../examples/basics/lazy-sequences.flx). File-backed
+sources are not a part of the pure stream API. `arrow.fold` remains the
+separate effectful IPC stream fold; incremental CSV and Parquet scans and
+out-of-core relational operators are not provided here.
 
 ### Deferred queries and table analytics
 

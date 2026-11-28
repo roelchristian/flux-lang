@@ -64,13 +64,14 @@ pub fn module_items(path: &str) -> Option<impl Iterator<Item = (&'static str, us
         "infer" => Some("infer."),
         "rec" => Some("rec."),
         "query" => Some("query."),
+        "stream" => Some("stream."),
         "arrow" => Some("arrow."),
         "parquet" => Some("parquet."),
         _ => None,
     };
     let members: &[Member] = match path {
         "io" => IO,
-        "rec" | "query" | "arrow" | "parquet" => &[],
+        "rec" | "query" | "stream" | "arrow" | "parquet" => &[],
         "csv" => CSV,
         "math" | "poly" | "num" | "lin" | "cx" | "dist" | "rng" | "reg" | "infer" => &[],
         "df" => TABLE,

@@ -27,6 +27,7 @@ pub(super) enum WitnessedOp {
     Record(CoreOp),
     Statistica(CoreOp),
     Query(CoreOp),
+    Stream(CoreOp),
     DataFold,
     Tabular(CoreOp),
     ArrayOverload(CoreOp, usize),
@@ -45,6 +46,8 @@ pub(super) fn witnessed_op(op: CoreOp) -> Option<WitnessedOp> {
         WitnessedOp::DataFold
     } else if op.record_operation() {
         WitnessedOp::Record(op)
+    } else if op.lazy_stream() {
+        WitnessedOp::Stream(op)
     } else if op.deferred_query() {
         WitnessedOp::Query(op)
     } else if op.grouped_summary()
@@ -172,6 +175,13 @@ impl Eval<'_> {
                         accumulator: accumulator.clone(),
                     },
                 )))))
+            }
+            WitnessedOp::Stream(core) => {
+                self.tick(span)?;
+                if args.len() != operation_arity(core, span)? || inputs.len() != args.len() {
+                    return Err(invariant(span, "invalid checked stream arity"));
+                }
+                crate::hir_eval::streams::apply(core, args, inputs, self, span)
             }
             WitnessedOp::Query(core) => {
                 if args.len() != operation_arity(core, span)? || inputs.len() != args.len() {
@@ -346,6 +356,10 @@ impl Eval<'_> {
                     span,
                     "checked statistical operation requires operand evidence",
                 ));
+            }
+            StreamFrom | StreamRange | StreamMap | StreamFilter | StreamTake | StreamBatch
+            | StreamFold | StreamCollect | StreamUnfold => {
+                return Err(invariant(span, "stream requires checked operand evidence"));
             }
             QueryFrom | QuerySelect | QueryFilter | QuerySort | QueryLimit | QueryDistinct
             | QueryMaterialize | QueryExplain | QueryJoin | QueryLeft | QuerySemi | QueryAnti

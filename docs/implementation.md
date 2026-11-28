@@ -45,6 +45,16 @@ checks key/value witnesses, hash evidence even when empty, and strict
 bottom propagation. Evaluation uses a budgeted membership index and
 grouping's canonical keys, checking each key before evaluating its value.
 
+The [lazy stream](specification.md#lazy-sequences-and-bounded-batches-fluxus)
+cursor is private to the runtime. Immutable plans retain checked callbacks
+and backing leases, while traversal-local limits and buffers are independent
+for every consumer. The cursor iterates upstream-to-downstream and drains
+partial batches in that order at a take boundary or end-of-input.
+Callback frames follow the usual checked escape rules; terminal folds
+reclaim each synchronous callback scope once its accumulator is frame-free.
+Plan destruction is iterative even when another plan is enclosed in a
+captured aggregate.
+
 ## Source architecture
 
 A single crate implements the checked interpreter, library and tooling.

@@ -453,6 +453,15 @@ pub static REGISTRY: &[Builtin] = with_math_catalog!(math_registry(
     internal!(DropNa, "df.dropna", 2, Table, Collection, aliases: &["table.dropna"]),
     internal!(Fill, "df.fill", 2, Table, Collection, aliases: &["table.fill"]),
     internal!(PresentOnly, "df.present", 1, Table, Collection, aliases: &["table.present"]),
+    internal!(StreamUnfold, "stream.unfold", 2, Apply, Dependent),
+    internal!(StreamFrom, "stream.from", 1, Conversion, Dependent),
+    internal!(StreamRange, "stream.range", 2, Range, Dependent),
+    internal!(StreamMap, "stream.map", 2, Map, Dependent),
+    internal!(StreamFilter, "stream.filter", 2, Filter, Dependent),
+    internal!(StreamTake, "stream.take", 2, Lookup, Dependent),
+    internal!(StreamBatch, "stream.batch", 2, Conversion, Dependent),
+    internal!(StreamFold, "stream.fold", 3, Fold, Dependent),
+    internal!(StreamCollect, "stream.collect", 1, Conversion, Dependent),
 ));
 
 // Indexed by the operation discriminant; aliases share the same execution contract.
@@ -570,6 +579,7 @@ mod tests {
             "infer",
             "rec",
             "query",
+            "stream",
             "arrow",
             "parquet",
             "opt",

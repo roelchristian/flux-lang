@@ -49,6 +49,10 @@
     "stdout": "Salve, munde.\n"
   },
   {
+    "entry": "examples/basics/lazy-sequences.flx",
+    "stdout": "[0 1 1 2 3 5 8 13]\n[[0 1 1] [2 3 5] [8 13]]\n[2 10 21]\n"
+  },
+  {
     "entry": "examples/basics/pipeline.flx",
     "stdout": "337965\n337965\n"
   },

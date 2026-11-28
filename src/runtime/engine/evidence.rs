@@ -149,7 +149,7 @@ impl EvidenceBytes {
 }
 
 /// Excludes the inline root `Type` slot, reserved by the caller.
-pub(super) fn type_heap_bytes(ty: &Type) -> NumericResult<usize> {
+pub(in crate::hir_eval) fn type_heap_bytes(ty: &Type) -> NumericResult<usize> {
     let mut bytes = EvidenceBytes::default();
     match ty.find_map(|node| bytes.type_node(node).err()) {
         Some(reason) => Err(reason),

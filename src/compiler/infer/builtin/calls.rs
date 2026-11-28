@@ -255,6 +255,18 @@ impl Engine<'_> {
                     effect,
                 )?
             }
+            _ if spec
+                .and_then(|entry| entry.op)
+                .is_some_and(|op| op.lazy_stream()) =>
+            {
+                self.stream_call(
+                    env,
+                    spec.and_then(|entry| entry.op).expect("checked operation"),
+                    args,
+                    want,
+                    effect,
+                )?
+            }
             op if op.starts_with("query.") && spec.is_some() => {
                 self.query_call(env, op, args, want, effect)?
             }
