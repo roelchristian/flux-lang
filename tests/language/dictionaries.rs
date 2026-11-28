@@ -62,6 +62,36 @@ t := #{ .{ x:=1.00d; y:=-0r } : 11z }
 }
 
 #[test]
+fn dictionary_equality_preserves_structural_key_and_value_semantics() {
+    use flux_lang::{run_source_with_options, RuntimeOptions};
+
+    let source = r#"
+code[~a] ::
+    | red ~a
+    | blue ~a
+first := #{ .{ slot := 7z; code := red ((?1 -0r), 1.00d) } : "red"; .{ slot := 8z; code := blue (?0, -12.300d) } : "blue" }
+second := #{ .{ code := blue (?0, -12.3d); slot := 8z } : "blue"; .{ code := red ((?1 0r), 1d); slot := 7z } : "red" }
+different_key := #{ .{ code := blue (?0, -12.3d); slot := 8z } : "blue"; .{ code := blue ((?1 0r), 1d); slot := 7z } : "red" }
+different_value := #{ .{ code := blue (?0, -12.3d); slot := 8z } : "blue"; .{ code := red ((?1 0r), 1d); slot := 7z } : "wrong" }
+!^ =>
+    ! print (== first second, == first different_key, == first different_value)
+"#;
+    let expected = "(1b, 0b, 0b)\n";
+    Fixture::new(source).accepts("", expected);
+    for optimize in [false, true] {
+        let output = run_source_with_options(
+            source,
+            RuntimeOptions {
+                optimize,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(output.stdout, expected);
+    }
+}
+
+#[test]
 fn dictionary_rejects_duplicate_before_value_but_not_before_an_earlier_failure() {
     use flux_lang::{run_source_with_options, RuntimeOptions};
     for optimize in [false, true] {
