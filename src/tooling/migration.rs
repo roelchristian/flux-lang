@@ -1,0 +1,320 @@
+//! Lossless source migration for historical spellings. The migration planner
+//! uses bound expression origins, not substrings or reconstructed source.
+use crate::{
+    builtins,
+    lexer::{lex, Token},
+    modules::{self, ImportTarget, LoadedProgram},
+    parser::{standard_owners, Expr, SyntaxId},
+    resolve::{resolve_live, SymbolKind},
+    standard_errors, Error, PathError,
+};
+use std::{collections::BTreeMap, ops::Range, path::Path};
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum MigrationTarget {
+    Concordia,
+}
+
+impl MigrationTarget {
+    pub fn from_version(version: &str) -> Option<Self> {
+        match version {
+            "0.40" => Some(Self::Concordia),
+            _ => None,
+        }
+    }
+}
+
+struct Edit {
+    span: Range<usize>,
+    replacement: String,
+}
+
+fn apply_edits(source: &str, edits: &mut [Edit]) -> Result<String, Error> {
+    edits.sort_by_key(|edit| (edit.span.start, edit.span.end));
+    let mut out = String::with_capacity(source.len());
+    let mut start = 0;
+    for edit in edits {
+        if edit.span.start < start
+            || edit.span.end < edit.span.start
+            || edit.span.end > source.len()
+        {
+            return Err(Error::new(start, "overlapping source migration edits"));
+        }
+        out.push_str(&source[start..edit.span.start]);
+        out.push_str(&edit.replacement);
+        start = edit.span.end;
+    }
+    out.push_str(&source[start..]);
+    Ok(out)
+}
+
+fn root_base(loaded: &LoadedProgram) -> usize {
+    loaded
+        .sources
+        .files()
+        .iter()
+        .find(|file| file.path == loaded.root)
+        .expect("the original root belongs to the loaded source graph")
+        .base
+}
+
+fn head_token(tokens: &[Token], span: &Range<usize>) -> Option<usize> {
+    let start = tokens.partition_point(|token| token.start < span.start);
+    tokens[start..]
+        .iter()
+        // A grouped compound or reference shares its whole authored range.
+        .position(|token| !matches!(token.text.as_str(), "(" | "&"))
+        .map(|offset| start + offset)
+        .filter(|&i| tokens[i].end <= span.end)
+}
+
+struct AliasSite {
+    canonical: &'static str,
+    syntax: SyntaxId,
+}
+
+fn alias_edits(
+    loaded: &LoadedProgram,
+    tokens: &[Token],
+    base: usize,
+) -> Result<BTreeMap<usize, AliasSite>, Error> {
+    let program = &loaded.program;
+    let bound = resolve_live(program)?;
+    let mut edits = BTreeMap::new();
+    let end = base + loaded.root_source().len();
+    for (syntax, expr, span) in program.identified_origins() {
+        let (Expr::Call(name, _) | Expr::Ref(name)) = expr else {
+            continue;
+        };
+        let Some(replacement) = builtins::concordia_replacement(name) else {
+            continue;
+        };
+        if span.start < base || span.end > end {
+            continue;
+        }
+        let Some(symbol) = bound.reference_at(syntax).map(|id| bound.symbol(id)) else {
+            continue;
+        };
+        if symbol.kind != SymbolKind::External || symbol.name != replacement {
+            continue;
+        }
+        let local = span.start - base..span.end - base;
+        if let Some(i) = head_token(tokens, &local).filter(|&i| tokens[i].text == *name) {
+            edits.insert(
+                i,
+                AliasSite {
+                    canonical: replacement,
+                    syntax,
+                },
+            );
+        }
+    }
+    Ok(edits)
+}
+
+fn math_qualifier<'a>(
+    loaded: &'a LoadedProgram,
+    tokens: &[Token],
+) -> (std::borrow::Cow<'a, str>, bool) {
+    let imports = loaded
+        .imports()
+        .iter()
+        .filter(|i| i.importer == loaded.root);
+    if let Some(native) = imports
+        .clone()
+        .find(|i| i.target == ImportTarget::Native("math".into()))
+    {
+        return (native.alias.as_str().into(), false);
+    }
+    if !imports.clone().any(|i| i.alias == "math") {
+        return ("math".into(), true);
+    }
+    let mut n = 1;
+    loop {
+        let candidate = format!("concordia_math{n}");
+        if !imports.clone().any(|i| i.alias == candidate)
+            && !tokens.iter().any(|token| {
+                token
+                    .text
+                    .split_once('.')
+                    .is_some_and(|(qualifier, _)| qualifier == candidate)
+            })
+        {
+            return (candidate.into(), true);
+        }
+        n += 1;
+    }
+}
+
+fn import_math_can_shadow(loaded: &LoadedProgram) -> Result<bool, Error> {
+    // Native constructors are visible unqualified. Adding Math would change
+    // the owner of an overlapping name (such as `range` from Statistica),
+    // including inside a linked dependency. Do not guess whether each
+    // occurrence denotes a constructor, field, or user binding.
+    for variant in standard_errors::variants("numerr") {
+        let overlapping_owner = loaded
+            .program
+            .imports
+            .iter()
+            .flat_map(|module| standard_owners(module))
+            .any(|owner| {
+                *owner != "numerr" && standard_errors::lookup(owner, variant.name).is_some()
+            });
+        if overlapping_owner {
+            for file in loaded.sources.files() {
+                if lex(&file.text)
+                    .map_err(|error| error.offset_by(file.base))?
+                    .iter()
+                    .any(|token| token.text == variant.name)
+                {
+                    return Ok(true);
+                }
+            }
+        }
+    }
+    Ok(false)
+}
+
+fn unsafe_binding(base: usize, token: &Token, canonical: &str) -> Error {
+    Error::new(
+        base + token.start,
+        format!(
+            "cannot safely migrate `{}` to `{canonical}`: the replacement changes lexical resolution or call structure",
+            token.text
+        ),
+    )
+    .with_excerpt(base + token.end)
+    .with_help("disambiguate the shadowing name or retain this compatibility spelling")
+}
+
+fn verify_alias_bindings(
+    original: &LoadedProgram,
+    rewritten: &str,
+    aliases: &BTreeMap<usize, AliasSite>,
+    tokens: &[Token],
+    base: usize,
+) -> Result<(), Error> {
+    let first_failure = || {
+        let (i, site) = aliases.first_key_value().expect("a rewritten alias exists");
+        unsafe_binding(base, &tokens[*i], site.canonical)
+    };
+    let candidate =
+        modules::load_virtual(&original.root, rewritten).map_err(|_| first_failure())?;
+    let bound = resolve_live(&candidate.program).map_err(|_| first_failure())?;
+    // Alias replacements keep lexical arities. Changing expression shape
+    // would invalidate the postorder positions used for auditing.
+    if original.program.identified_expressions().count()
+        != candidate.program.identified_expressions().count()
+    {
+        return Err(first_failure());
+    }
+    for (i, site) in aliases {
+        let same_builtin = bound.reference_at(site.syntax).is_some_and(|id| {
+            let symbol = bound.symbol(id);
+            symbol.kind == SymbolKind::External && symbol.name == site.canonical
+        });
+        if !same_builtin {
+            return Err(unsafe_binding(base, &tokens[*i], site.canonical));
+        }
+    }
+    Ok(())
+}
+
+fn spaced_op(tokens: &[Token], i: usize, op: &str) -> String {
+    let token = &tokens[i];
+    let separate_left = i > 0
+        && tokens[i - 1].end == token.start
+        && !matches!(tokens[i - 1].text.as_str(), "&" | "(" | "[" | "#[");
+    let separate_right = tokens.get(i + 1).is_some_and(|next| {
+        next.start == token.end && !matches!(next.text.as_str(), ")" | "]" | "}" | ";" | ",")
+    });
+    format!(
+        "{}{op}{}",
+        if separate_left { " " } else { "" },
+        if separate_right { " " } else { "" }
+    )
+}
+
+fn concordia(loaded: &LoadedProgram) -> Result<String, Error> {
+    let source = loaded.root_source();
+    let base = root_base(loaded);
+    let tokens = lex(source).map_err(|error| error.offset_by(base))?;
+    // Do not turn a first-class/possibly captured combiner into a direct
+    // prefix call. That could change which callable is invoked and when.
+    if let Some(token) = tokens
+        .iter()
+        .find(|t| matches!(t.text.as_str(), "@*" | "@?"))
+    {
+        return Err(Error::new(
+            base + token.start,
+            format!("cannot safely migrate first-class tacit `{}` automatically", token.text),
+        )
+        .with_excerpt(base + token.end)
+        .with_help(
+            "use direct prefix application for a statically known combiner; retain an explicit              generalized fork for a computed combiner, adding `.` as the hook's first branch",
+        ));
+    }
+    let aliases = alias_edits(loaded, &tokens, base)?;
+    if aliases.is_empty() {
+        return Ok(source.to_owned());
+    }
+    let (qualifier, add_math) = if aliases.values().any(|site| site.canonical == "math.sqrt") {
+        math_qualifier(loaded, &tokens)
+    } else {
+        ("math".into(), false)
+    };
+    let mut edits: Vec<_> = aliases
+        .iter()
+        .map(|(&i, site)| {
+            let token = &tokens[i];
+            let op = site.canonical;
+            let canonical = (op == "math.sqrt").then(|| format!("{qualifier}.sqrt"));
+            Edit {
+                span: token.start..token.end,
+                replacement: spaced_op(&tokens, i, canonical.as_deref().unwrap_or(op)),
+            }
+        })
+        .collect();
+    if add_math {
+        if import_math_can_shadow(loaded)? {
+            let (&i, _) = aliases
+                .iter()
+                .find(|(_, site)| site.canonical == "math.sqrt")
+                .expect("only the square root replacement requires importing Math");
+            let token = &tokens[i];
+            return Err(Error::new(
+                base + token.start,
+                "cannot safely add the Math import: it could change a native error constructor's owner",
+            )
+            .with_excerpt(base + token.end)
+            .with_help("qualify any ambiguous constructors before adding the Math import"));
+        }
+        let newline = if source.contains("\r\n") {
+            "\r\n"
+        } else {
+            "\n"
+        };
+        edits.push(Edit {
+            span: 0..0,
+            replacement: if qualifier == "math" {
+                format!("<< \"math\"{newline}")
+            } else {
+                format!("<< \"math\" : {qualifier}{newline}")
+            },
+        });
+    }
+    let rewritten = apply_edits(source, &mut edits).map_err(|error| error.offset_by(base))?;
+    verify_alias_bindings(loaded, &rewritten, &aliases, &tokens, base)?;
+    Ok(rewritten)
+}
+
+/// Migrate the original root of a source graph. This never writes a file or
+/// executes its program. Imports are loaded for lexical and arity resolution;
+/// their authored source remains untouched.
+pub fn migrate_path(path: impl AsRef<Path>, target: MigrationTarget) -> Result<String, PathError> {
+    let loaded = modules::load(path)?;
+    match target {
+        MigrationTarget::Concordia => concordia(&loaded),
+    }
+    .map_err(|error| PathError::semantic(&loaded, error))
+}

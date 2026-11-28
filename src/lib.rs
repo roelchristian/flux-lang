@@ -52,7 +52,8 @@ pub use hir_eval::{
     RuntimeOptions,
 };
 pub use tooling::{
-    builtin_documentation, documentation_comments, format_path, format_source, DocComment,
+    builtin_documentation, documentation_comments, format_path, format_source, migrate_path,
+    DocComment, MigrationTarget,
 };
 
 /// Current language release, independent of the Cargo package version.

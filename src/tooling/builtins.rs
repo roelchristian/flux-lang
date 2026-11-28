@@ -211,6 +211,9 @@ pub fn builtin_documentation(name: Option<&str>) -> Option<String> {
     let mut out = format!("{}\n", info.canonical);
     if name != info.canonical {
         writeln!(&mut out, "Requested alias: {name}").unwrap();
+        if let Some(canonical) = builtins::concordia_replacement(name) {
+            writeln!(&mut out, "Concordia: deprecated; use `{canonical}`.").unwrap();
+        }
         if !prelude(name) && namespace(name).is_none() {
             out.push_str("Visibility: this alias is for registry lookup only.\n");
         }

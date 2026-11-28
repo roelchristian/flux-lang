@@ -7,3 +7,5 @@ mod cli;
 mod instrumenta;
 mod layout;
 mod repl;
+
+mod migration;
