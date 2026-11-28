@@ -1,4 +1,5 @@
 --- The accumulator pair holds adjacent Fibonacci numbers.
+
 step/2 : (n, n) -> n -> (n, n) =>
     @, =>
         .2 $1

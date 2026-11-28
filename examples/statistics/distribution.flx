@@ -1,4 +1,5 @@
 --- A frequency table for the observed number of events per interval.
+
 << "df"
 obs ::
     events: n

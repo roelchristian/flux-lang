@@ -1,6 +1,7 @@
 << "str"
 
 --- Compose a normalisation function, then explicitly map it over the inputs.
+
 code: s -> s := &(str.upper str.trim)
 codes := @: code [" ca  " " Ny " " tx"]
 !^ =>

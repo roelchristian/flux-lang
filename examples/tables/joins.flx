@@ -15,6 +15,7 @@ empty:#station := #[]
 
 --- A missing key matches a missing key; this is not SQL NULL equality.
 --- Both north matches are retained in the right table's original order.
+
 label/1 : station -> s => .label
 report(x: (reading, ?station)) :=
     .{
@@ -43,7 +44,9 @@ report(x: (reading, ?station)) :=
         inner := *= &.code &.code samples sites
         joined := df.select &report (*? &.code &.code samples sites)
         unmatched := df.anti &.code &.code samples sites
+
         --- Even with an empty right side, the type of the optional row is known.
+
         blank:#(reading, ?station) := *? &.code &.code samples empty
         ^= ! print (# inner, .sample joined, .site joined) =>
             e : ^: output e

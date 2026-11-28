@@ -130,13 +130,20 @@ empty(x:~a):[~a] := [];
 #[test]
 fn typed_empty_schema_is_retained_across_a_closure() {
     let f = accepts(
-        r#"<< "csv";
-<< "df";
-row :: { key:s; n:z; };
-summary(k:s,t:#row) := .{ key := k; count := # t; };
-group(t:#row) := { summarizer := &summary; df.agg &.key (summarizer) t };
-input:#row := #[];
-!{ ^{ ^? ! csv.write "out.csv" (group input); () } };"#,
+        r#"<< "csv"
+<< "df"
+row :: { key:s, n:z }
+summary(k:s,t:#row) := .{ key := k, count := # t }
+group(t:#row) := (=>
+    summarizer := &summary
+    df.agg &.key (summarizer) t
+)
+input:#row := #[]
+! =>
+    (^ =>
+        ^? ! csv.write "out.csv" (group input)
+        ()
+    )"#,
         "",
     );
     assert_eq!(
@@ -173,11 +180,14 @@ fn aggregate_hir_carries_statically_ordered_schema() {
     use flux_lang::hir::{CoreOp, ExprKind, TableSchema, Target};
 
     let source = r#"
-<< "df";
-row :: { key:s; n:z; };
-summary(k:s,t:#row) := .{ key := k; count := # t; };
-group(t:#row) := { summarizer := &summary; df.agg &.key (summarizer) t };
-res := group (#[row { key := "k"; n := 3; }]);
+<< "df"
+row :: { key:s, n:z }
+summary(k:s,t:#row) := .{ key := k, count := # t }
+group(t:#row) := (=>
+    summarizer := &summary
+    df.agg &.key (summarizer) t
+)
+res := group (#[row { key := "k", n := 3 }])
 "#;
     let prepared = checked(source);
     let node = prepared

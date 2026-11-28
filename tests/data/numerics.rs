@@ -151,18 +151,25 @@ fn unchecked_failures_are_diagnostics_but_checked_division_returns_a_result() {
 #[test]
 fn csv_preserves_decimal_scale_and_wide_rational_cells() {
     let source = r#"
-<< "csv";
-<< "io";
-err :: { | csvfail csverr; | iofail ioerr; };
-row :: { price:d; amount:z; rate:q; };
-!{
-    ^{
-        table:#row := ^= ! csv.read "in.csv" { e : ^: csvfail e; };
-        ^= ! io.print (.price table,.amount table,.rate table) { e : ^: iofail e; };
-        ^= ! csv.write "out.csv" table { e : ^: csvfail e; };
+<< "csv"
+<< "io"
+err ::
+    | csvfail csverr
+    | iofail ioerr
+row :: { price:d, amount:z, rate:q }
+! =>
+    (^ =>
+        table:#row := (^= ! csv.read "in.csv" =>
+            e : ^: csvfail e
+        )
+        (^= ! io.print (.price table, .amount table, .rate table) =>
+            e : ^: iofail e
+        )
+        (^= ! csv.write "out.csv" table =>
+            e : ^: csvfail e
+        )
         ()
-    }
-};
+    )
 "#;
     let f = script(source);
     let csv = format!("price,amount,rate\n123.4500,{WIDE},1/{WIDE}\n-0.50,-{WIDE},2/3\n");

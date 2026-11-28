@@ -9,8 +9,8 @@ fn forged_selector_focus_and_update_evidence_is_rejected_at_admission() {
     let p = checked(
         r#"
 << "rec"
-x := .{ b := 4z; c := 2q }
-p:lens[.{b:z;c:q},z] := rec.path &.b
+x := .{ b := 4z, c := 2q }
+p:lens[.{b:z,c:q},z] := rec.path &.b
 v := rec.set p 5z x
 "#,
     );

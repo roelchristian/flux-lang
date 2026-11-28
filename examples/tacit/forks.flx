@@ -1,4 +1,5 @@
 --- Both branches see the same point.
+
 point ::
     x : q
     y : q
@@ -9,6 +10,7 @@ magnitude_squared: point -> q := & =>
         @ sq .y
 
 --- Extrema return optionals. Guard the empty input before unwrapping.
+
 high/1 : [q] -> q => ?! >/
 low/1 : [q] -> q => ?! </
 spread: [q] -> q := &(- high low)

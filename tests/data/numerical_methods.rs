@@ -1,18 +1,22 @@
 use super::mathematical_library::{close, outputs, specimen};
 use super::script::{self, Script};
 
-const IMPORTS: &str = r#"<< "math"; << "num";"#;
+const IMPORTS: &str = r#"<< "math"
+<< "num""#;
 const METHODS: &str = r#"
-opts := .{ max:=4096n; tol:=1e-12r; };
-f(x:r):r := - (* x x) 2r;
-df(x:r):r := * 2r x;
-square(x:r):r := * x x;
-line(x:r):r := - x 2r;
-constant(x:r):r := 1r;
-zero(x:r):r := 0r;
-positive(x:r):r := + (* x x) 1r;
-crash(x:r):r := / x 0r;
-at_endpoint(x:r):r := ?{ = x 2r : 0r; _ : crash x; };
+opts := .{ max:=4096n, tol:=1e-12r }
+f(x:r):r := - (* x x) 2r
+df(x:r):r := * 2r x
+square(x:r):r := * x x
+line(x:r):r := - x 2r
+constant(x:r):r := 1r
+zero(x:r):r := 0r
+positive(x:r):r := + (* x x) 1r
+crash(x:r):r := / x 0r
+at_endpoint(x:r):r := (? =>
+    = x 2r : 0r
+    _ : crash x
+)
 "#;
 
 fn check_values(program: &Script, values: &[f64]) {
@@ -149,13 +153,14 @@ fn numerical_callbacks_cannot_hide_effects_or_swallow_fatal_errors() {
     }
     let callback = specimen(
         r#"
-<< "num";
-crash(x:r):r := / x 0r;
-!^{
-    ! print "before";
-    recovered := ^= num.diff &crash 1r 0.25r { _ : 0r; };
-    ! print recovered;
-};
+<< "num"
+crash(x:r):r := / x 0r
+!^ =>
+    ! print "before"
+    recovered := (^= num.diff &crash 1r 0.25r =>
+        _ : 0r
+    )
+    ! print recovered
 "#,
     );
     callback.check_hir();

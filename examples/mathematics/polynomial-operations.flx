@@ -1,6 +1,7 @@
 << "poly"
 
 --- Coefficients start with the constant term: 5 - 3x^2 + 2x^3.
+
 cs := [5q 0q -3q 2q]
 at_three := poly.eval cs 3q
 slope := poly.deriv cs
