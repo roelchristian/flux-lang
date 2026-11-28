@@ -1,37 +1,17 @@
-use crate::support::{flux, TempDir};
-use std::{
-    fs,
-    io::Write,
-    path::Path,
-    process::{Output, Stdio},
-};
+use crate::support::{flux, piped_output, script_output, TempDir};
+use std::{path::Path, process::Output};
 
-struct Fixture(TempDir);
-
-impl Fixture {
-    fn new() -> Self {
-        Self(TempDir::new("flux-tacit"))
-    }
-
-    fn write(&self, path: &str, data: &str) {
-        let path = self.0.join(path);
-        fs::create_dir_all(path.parent().unwrap()).expect("module directory");
-        fs::write(path, data).expect("write module fixture");
-    }
-
-    fn cli(&self, from: &str, command: &str, root: impl AsRef<Path>) -> Output {
-        let mut app = flux();
-        app.current_dir(self.0.join(from));
-        if !command.is_empty() {
-            app.arg(command);
-        }
-        app.arg(root.as_ref()).output().expect("invoke Flux CLI")
-    }
+fn cli(dir: &TempDir, from: &str, command: &str, root: impl AsRef<Path>) -> Output {
+    script_output(
+        &dir.join(from),
+        Some(command).filter(|mode| !mode.is_empty()),
+        root,
+    )
 }
 
-fn accept(f: &Fixture, from: &str, path: &str, expected: &str) {
+fn accept(f: &TempDir, from: &str, path: &str, expected: &str) {
     for cmd in ["check", "hir", "run-hir", ""] {
-        let out = f.cli(from, cmd, path);
+        let out = cli(f, from, cmd, path);
         let stdout = String::from_utf8_lossy(&out.stdout);
         let stderr = String::from_utf8_lossy(&out.stderr);
         assert!(out.status.success(), "{cmd} {path}: {stderr}");
@@ -43,10 +23,10 @@ fn accept(f: &Fixture, from: &str, path: &str, expected: &str) {
     }
 }
 
-fn reject(f: &Fixture, path: &str, fragments: &[&str]) -> String {
+fn reject(f: &TempDir, path: &str, fragments: &[&str]) -> String {
     let mut primary = String::new();
     for cmd in ["check", "run-hir", ""] {
-        let out = f.cli("", cmd, path);
+        let out = cli(f, "", cmd, path);
         let stderr = String::from_utf8_lossy(&out.stderr);
         assert!(
             !out.status.success() && out.stdout.is_empty(),
@@ -65,7 +45,7 @@ fn reject(f: &Fixture, path: &str, fragments: &[&str]) -> String {
 
 #[test]
 fn examples_run_in_both_modes() {
-    let f = Fixture::new();
+    let f = TempDir::new("flux-tacit");
     f.write(
         "tacit.flx",
         include_str!("../fixtures/pre-corpus/tacit.flx"),
@@ -80,7 +60,7 @@ fn examples_run_in_both_modes() {
 
 #[test]
 fn local_module_exports_can_carry_typed_tacit_values() {
-    let f = Fixture::new();
+    let f = TempDir::new("flux-tacit");
     f.write(
         "app/lib.flx",
         r#">> (id, add_cents);
@@ -99,7 +79,7 @@ add_cents:d->d := &{ @. levy tenfold };"#,
 
 #[test]
 fn generic_identity_open_rows_and_checked_numeric_lifting() {
-    let f = Fixture::new();
+    let f = TempDir::new("flux-tacit");
     f.write(
         "script.flx",
         r#"
@@ -122,7 +102,7 @@ square_sum:[d]->d := &{ @. +/ (@* * . .) };
 
 #[test]
 fn strict_prefix_grammar_does_not_admit_application_or_trains_in_tacit_form() {
-    let f = Fixture::new();
+    let f = TempDir::new("flux-tacit");
     for source in [
         "value := @. &+ &-;",
         "value := @* &+ &. &.;",
@@ -139,14 +119,14 @@ fn strict_prefix_grammar_does_not_admit_application_or_trains_in_tacit_form() {
         "value := &{ $ };",
         "value := &{ 12z };",
     ] {
-        f.write("script.flx", &format!("{source}\n!{{ () }};"));
+        f.write("script.flx", format!("{source}\n!{{ () }};"));
         reject(&f, "script.flx", &["script.flx:1:"]);
     }
 }
 
 #[test]
 fn compact_ordinary_application_keeps_existing_selectors_and_guards() {
-    let f = Fixture::new();
+    let f = TempDir::new("flux-tacit");
     f.write(
         "script.flx",
         r#"
@@ -164,7 +144,7 @@ c := @?! (?1 &inc) 4z;
 
 #[test]
 fn malformed_tacit_nodes_have_targeted_diagnostics() {
-    let f = Fixture::new();
+    let f = TempDir::new("flux-tacit");
     for (expression, expected) in [
         ("&{ @. +/ }", "composition requires two function operands"),
         ("&{ @* + . }", "fork requires three function operands"),
@@ -173,14 +153,14 @@ fn malformed_tacit_nodes_have_targeted_diagnostics() {
         ("&{ ! }", "effect execution is not a tacit function"),
         ("&{ $ }", "pipeline placeholder is not tacit identity"),
     ] {
-        f.write("script.flx", &format!("value := {expression};"));
+        f.write("script.flx", format!("value := {expression};"));
         reject(&f, "script.flx", &[expected]);
     }
 }
 
 #[test]
 fn fork_fails_at_the_left_branch_before_evaluating_the_right() {
-    let f = Fixture::new();
+    let f = TempDir::new("flux-tacit");
     f.write(
         "script.flx",
         r#"left(x:z):q := / x 0z;
@@ -189,10 +169,10 @@ fork := &{ @* + left right };
 !{ ^= ! print @ fork 1z { _ : (); }; };
 "#,
     );
-    let checked = f.cli("", "check", "script.flx");
+    let checked = cli(&f, "", "check", "script.flx");
     assert!(checked.status.success(), "{checked:?}");
     for command in ["", "run-hir"] {
-        let out = f.cli("", command, "script.flx");
+        let out = cli(&f, "", command, "script.flx");
         let stderr = String::from_utf8_lossy(&out.stderr);
         assert!(!out.status.success() && out.stdout.is_empty(), "{out:?}");
         assert!(
@@ -204,7 +184,7 @@ fork := &{ @* + left right };
 
 #[test]
 fn a_tacit_action_constructor_remains_suspended_and_result_provenance_survives() {
-    let f = Fixture::new();
+    let f = TempDir::new("flux-tacit");
     f.write(
         "script.flx",
         r#"<< "math";
@@ -220,13 +200,13 @@ pending := @ make_action 7.0d;
 "#,
     );
     for command in ["check", "hir"] {
-        let out = f.cli("", command, "script.flx");
+        let out = cli(&f, "", command, "script.flx");
         let stderr = String::from_utf8_lossy(&out.stderr);
         assert!(out.status.success(), "{command}: {stderr}");
         assert!(!String::from_utf8_lossy(&out.stdout).contains("14.0\n"));
     }
     for command in ["", "run-hir"] {
-        let out = f.cli("", command, "script.flx");
+        let out = cli(&f, "", command, "script.flx");
         let stderr = String::from_utf8_lossy(&out.stderr);
         assert_eq!(out.status.code(), Some(1), "{command}: {stderr}");
         assert_eq!(out.stdout, b"4.0\n", "{command}: {stderr}");
@@ -241,7 +221,7 @@ pending := @ make_action 7.0d;
 
 #[test]
 fn exact_tacit_and_explicit_forms_agree_on_a_deterministic_sample() {
-    let f = Fixture::new();
+    let f = TempDir::new("flux-tacit");
     let mut state = 0x1234_5678_u32;
     let mut numbers = vec!["-9999999999999999999999999999999999999999999999.00d".to_owned()];
     for i in 0..64 {
@@ -263,17 +243,17 @@ op:d->d := IMPLEMENTATION;
     ] {
         f.write(
             file,
-            &template
+            template
                 .replace("INPUT", &input)
                 .replace("IMPLEMENTATION", expression),
         );
     }
-    let reference = f.cli("", "run-hir", "explicit.flx");
+    let reference = cli(&f, "", "run-hir", "explicit.flx");
     assert!(reference.status.success(), "{reference:?}");
     assert!(String::from_utf8_lossy(&reference.stdout).contains(".00"));
     for command in ["", "run-hir"] {
         for _ in 0..2 {
-            let out = f.cli("", command, "tacit.flx");
+            let out = cli(&f, "", command, "tacit.flx");
             assert!(out.status.success() && out.stderr.is_empty(), "{out:?}");
             assert_eq!(out.stdout, reference.stdout, "{command}");
         }
@@ -282,10 +262,10 @@ op:d->d := IMPLEMENTATION;
 
 #[test]
 fn repl_and_formatter_handle_multiline_tacit_delimiters() {
-    let f = Fixture::new();
+    let f = TempDir::new("flux-tacit");
     let source = "sq:z->z := &{\n    -- Keep this comment and both signs.\n    @* * . .\n};\n";
     f.write("multiline.flx", source);
-    let formatted = f.cli("", "fmt", "multiline.flx");
+    let formatted = cli(&f, "", "fmt", "multiline.flx");
     assert!(formatted.status.success(), "{formatted:?}");
     let formatted = String::from_utf8(formatted.stdout).unwrap();
     let token_text = |s: &str| {
@@ -297,19 +277,10 @@ fn repl_and_formatter_handle_multiline_tacit_delimiters() {
     };
     assert_eq!(token_text(source), token_text(&formatted));
     assert!(formatted.contains("-- Keep this comment and both signs."));
-    let mut repl = flux()
-        .current_dir(f.0.path())
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .unwrap();
-    write!(
-        repl.stdin.take().unwrap(),
+    let input = format!(
         "{source}:type @ sq 6;\n@ sq 6;\n:schema @ (&{{ . }}) (#: .{{ x := [1 2]; }});\n:quit\n"
-    )
-    .unwrap();
-    let out = repl.wait_with_output().unwrap();
+    );
+    let out = piped_output(flux().current_dir(f.path()), input.as_bytes());
     assert!(out.status.success() && out.stderr.is_empty(), "{out:?}");
     let text = String::from_utf8(out.stdout).unwrap();
     assert!(

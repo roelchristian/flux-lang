@@ -16,13 +16,10 @@ cargo install --locked --path .
 
 The first command prints `Salve, munde.`; the second installs the CLI.
 
-| Command | Purpose |
-| --- | --- |
-| `flux FILE` | Run a script |
-| `flux check FILE` | Check a script without running it |
-| `flux fmt FILE` | Print formatted source; add `--check` to verify it |
-| `flux` | Open the REPL; try `:view +/ [1 2 3]` or `:type / 1 3` |
-| `flux doc NAME` | Look up a native operation or namespace |
+Run a file with `flux FILE`, validate it with `flux check FILE`, or open
+`flux` and try `:view +/ [1 2 3]` or `:type / 1 3`. See the
+[CLI and REPL reference](docs/specification.md#native-environment) for
+formatting, native documentation and profiling.
 
 For statistics, try
 `flux examples/statistics/exact-summary.flx` for exact weighted summaries
@@ -51,5 +48,4 @@ and [layout rules](docs/specification.md#restricted-offside-syntax).
 - [Language reference](docs/specification.md): authoritative syntax and semantics.
 - [Implementation guide](docs/implementation.md): contributor checks, benchmarks,
   and [host limits](docs/implementation.md#runtime-policy).
-- [Native environment](docs/specification.md#native-environment): REPL commands and display options.
 - [Changelog](CHANGELOG.md): release highlights.

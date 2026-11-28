@@ -15,8 +15,9 @@ from random import Random
 import sys
 from tempfile import TemporaryDirectory
 
-from common import process_env, run_cli, vector
-from numerical_equivalence import Case, dims, invoke, location, run_case, tupled
+from common import dims, process_env, run_fixture, tupled, vector
+from oracle_fixture import Case, invoke, location, run_case
+from paired import phase_metrics
 
 SEED = 0xF1025
 
@@ -242,23 +243,60 @@ def cutoff_cases(baseline):
                               diagnostic=(oracle.stderr.splitlines()[0],) if oracle.stderr else ())
 
 
+def memory_caps(binary):
+    # Preserve the historical schedule unless its first admission produces
+    # one of the known lexical-allocation cutoffs, before any authored effect.
+    case = Case("legacy-admission", EFFECTFUL_DAG, EFFECTFUL_OUTPUT,
+                limits=(("FLUX_MAX_MEMORY", "128"),))
+    result = invoke(binary, case, "run-hir", 1)
+    primary = result.stderr.partition("\n")[0]
+    anchor, limit, _ = primary.partition(": R0001: tracked runtime memory limit")
+    calibrated = {
+        "case.flx:3:1": (1408, 512, 640),    # Frame arena, before lexical-map charging.
+        "case.flx:1:1": (1408, 1024, 1088),  # Frame arena and lexical bindings.
+    }
+    if result.status != 1 or result.stdout or not limit or anchor not in calibrated:
+        return (128, 136, 16)
+    caps = calibrated[anchor]
+
+    # Prove the revised ready-expression cutoff executes the same output but
+    # does not admit the fused DAG that a headroom-rich execution can use.
+    with TemporaryDirectory(prefix="flux-machina-memory-") as directory:
+        script = Path(directory) / "case.flx"
+        for cap, fused in ((caps[1], False), (4096, True)):
+            result = run_fixture(
+                binary, script, READY_DAG if not fused else None, mode="phases",
+                text=True, timeout=10, env=process_env({
+                    "FLUX_OPTIMIZE": "1", "FLUX_MACHINA_METRICS": "1",
+                    "FLUX_MAX_MEMORY": str(cap),
+                }),
+            )
+            counters = phase_metrics(result.stderr)
+            if (result.returncode or result.stdout != READY_OUTPUT or not counters
+                    or not counters.get("plan_candidates")
+                    or bool(counters["plan_fused"]) != fused):
+                raise RuntimeError(f"{binary}: cutoff {cap} did not verify fused={fused}: {result}")
+    return caps
+
+
 def check_memory(arms):
-    # Physical admission need not match generic boxing under this tight
-    # budget. Compare optimized arms on a program with sufficient packed
-    # storage but too little for the old conservative fusion headroom.
-    admitted = Case("tight-physical-fallback", EFFECTFUL_DAG, EFFECTFUL_OUTPUT,
-                    limits=(("FLUX_MAX_MEMORY", "128"),))
-    ready = Case("tight-ready-dag-fallback", READY_DAG, READY_OUTPUT,
-                 limits=(("FLUX_MAX_MEMORY", "136"),))
-    denied = Case("deny-first-packed-buffer", EFFECTFUL_DAG, "before\nleft\n", 1,
-                  ("R0001", "tracked runtime memory limit"),
-                  limits=(("FLUX_MAX_MEMORY", "16"),))
-    cases = (admitted, ready, denied)
-    for case in cases:
+    # Compare physical admission of optimized arms; generic boxing does not
+    # have to fit. Modern budgets leave room for Phase II lexical admission
+    # while still denying the first packed buffer after the original effects.
+    cases = (
+        Case("tight-physical-fallback", EFFECTFUL_DAG, EFFECTFUL_OUTPUT),
+        Case("tight-ready-dag-fallback", READY_DAG, READY_OUTPUT),
+        Case("deny-first-packed-buffer", EFFECTFUL_DAG, "before\nleft\n", 1,
+             ("R0001", "tracked runtime memory limit")),
+    )
+    budgets = {binary: memory_caps(binary) for binary in dict.fromkeys(binary for _, binary in arms)}
+    for i, case in enumerate(cases):
         for mode in ("run-hir", ""):
             reference = None
             for name, binary in arms:
-                result = invoke(binary, case, mode, 1)
+                cap = budgets[binary][i]
+                current = replace(case, limits=(("FLUX_MAX_MEMORY", str(cap)),))
+                result = invoke(binary, current, mode, 1)
                 first = result.stderr.splitlines()[0] if result.stderr else ""
                 if result.status != case.status or result.stdout != case.stdout or (
                     case.diagnostic and not all(fragment in first for fragment in case.diagnostic)
@@ -282,9 +320,8 @@ x := :r (form [2n] [1z 2z]);
     with TemporaryDirectory(prefix="flux-plan-inspection-") as temp:
         root = Path(temp)
         script = root / "inspect.flx"
-        script.write_text(source, encoding="ascii")
-        completed = run_cli(candidate, "plan", script.name, cwd=root, env=process_env(),
-                            text=True, check=False, timeout=10)
+        completed = run_fixture(candidate, script, source, mode="plan", relative=True,
+                                cwd=root, env=process_env(), text=True, timeout=10)
         if completed.returncode or completed.stderr or not completed.stdout.strip():
             raise RuntimeError(f"bad static plan report: {completed}")
         for marker in ("checked HIR; not executed", "candidate: packed numerical DAG",

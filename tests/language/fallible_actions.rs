@@ -1,6 +1,6 @@
 use super::fixture::{rejects, Fixture};
-use crate::support::{flux, TempDir};
-use std::{fs, io::Write, process::Stdio};
+use crate::support::{flux, piped_output, TempDir};
+use std::fs;
 
 #[test]
 fn implicit_unit_suspends_and_reuses_actions() {
@@ -145,19 +145,7 @@ fn formatter_and_repl_keep_the_combined_opener() {
         .output()
         .unwrap();
     assert_eq!(repl.stdout, b"formatted\n");
-    let mut session = flux()
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .unwrap();
-    session
-        .stdin
-        .take()
-        .unwrap()
-        .write_all(b"!^{\n ! print \"repl\";\n};\n:quit\n")
-        .unwrap();
-    let output = session.wait_with_output().unwrap();
+    let output = piped_output(&mut flux(), b"!^{\n ! print \"repl\";\n};\n:quit\n");
     assert!(output.status.success());
     assert_eq!(output.stdout, b"repl\n");
     assert!(output.stderr.is_empty());

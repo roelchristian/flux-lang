@@ -1,4 +1,4 @@
-use super::{script::Script, specialised_arrays};
+use super::script::Script;
 
 #[test]
 fn arrow_and_parquet_round_trip_without_clobbering_or_running_at_check_time() {
@@ -33,7 +33,7 @@ inbound:!(#reading^dataerr) := wire.read "{filename}";
             fixture.check_hir();
             assert!(!fixture.path().join(filename).exists());
             let mut command = fixture.command(mode);
-            specialised_arrays::configuration(&mut command, generic, &[]);
+            crate::support::configure_execution(&mut command, generic, &[]);
             let run = command.output().unwrap();
             assert!(
                 run.status.success(),
@@ -138,7 +138,7 @@ action := @ (@ (@ reduce "batches.arrow") (0z,0n)) &counted;
     std::fs::write(fixture.path().join("batches.arrow"), bytes).unwrap();
     for (mode, generic) in [(None, false), (Some("run-hir"), true)] {
         let mut command = fixture.command(mode);
-        specialised_arrays::configuration(&mut command, generic, &[]);
+        crate::support::configure_execution(&mut command, generic, &[]);
         let result = command.output().unwrap();
         assert!(
             result.status.success(),

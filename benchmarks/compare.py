@@ -7,26 +7,28 @@ import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from common import measurement, paired_samples, timed_output
+from common import arithmetic_declarations, measurement, paired_samples, timed_output
 from migration import fallible_io
 
 
 def prepare(directory, *, modern):
-    files = {}
-    source = directory / "arithmetic.flx"
-    source.write_text('<< "io";\n!{ ! io.print |{ .. 1 100000; ^ $ 2; +/ $ }; };\n')
-    files["numeric pipeline (100,000 values)"] = ([source.name], "333338333350000\n")
-    source = directory / "large-source.flx"
-    source.write_text("".join(f"x{i} := + {i} (* {i} 2);\n" for i in range(4000)))
-    files["lex/parse/check (4,000 declarations)"] = (["check", source.name], "")
+    def write(name, source):
+        (directory / name).write_text(fallible_io(source) if modern else source)
+        return name
+
+    numeric = write("arithmetic.flx", '<< "io";\n!{ ! io.print |{ .. 1 100000; ^ $ 2; +/ $ }; };\n')
+    declarations = write("large-source.flx", arithmetic_declarations(4000))
+    files = {
+        "numeric pipeline (100,000 values)": ([numeric], "333338333350000\n"),
+        "lex/parse/check (4,000 declarations)": (["check", declarations], ""),
+    }
     for groups in (32, 6000):
         data = directory / f"obs-{groups}.csv"
         with data.open("w", newline="") as handle:
             out = csv.writer(handle)
             out.writerow(["value", "bucket"])  # Deliberately not schema order.
             out.writerows((i, f"k{i % groups}") for i in range(6000))
-        source = directory / f"group-{groups}.flx"
-        source.write_text(f'''<< "io"; << "csv"; << "df";
+        name = write(f"group-{groups}.flx", f'''<< "io"; << "csv"; << "df";
 obs :: {{ bucket:s; value:z; }};
 summ(k:s,t:#obs) := .{{ bucket := k; total := +/ .value t; }};
 !{{
@@ -37,11 +39,7 @@ summ(k:s,t:#obs) := .{{ bucket := k; total := +/ .value t; }};
 }};
 ''')
         files[f"typed CSV + aggregate (6,000 rows, {groups:,d} keys)"] = (
-            [source.name], f"{groups}\n17997000\n")
-    if modern:
-        for (args, _expected) in files.values():
-            path = directory / args[-1]
-            path.write_text(fallible_io(path.read_text()))
+            [name], f"{groups}\n17997000\n")
     return files
 
 

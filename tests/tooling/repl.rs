@@ -1,24 +1,8 @@
-use crate::support::{flux, TempDir};
-use std::{
-    fs,
-    io::Write as _,
-    process::{Output, Stdio},
-};
+use crate::support::{flux, piped_output, TempDir};
+use std::{fs, process::Output};
 
 pub(super) fn repl_output(input: &str) -> Output {
-    let mut child = flux()
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .unwrap();
-    child
-        .stdin
-        .take()
-        .unwrap()
-        .write_all(input.as_bytes())
-        .unwrap();
-    child.wait_with_output().unwrap()
+    piped_output(&mut flux(), input.as_bytes())
 }
 
 fn repl(input: &str) -> (String, String) {

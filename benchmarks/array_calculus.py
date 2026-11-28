@@ -13,7 +13,7 @@ from pathlib import Path
 import random
 import tempfile
 
-from common import run_cli
+from common import run_fixture
 
 
 def coords(shape):
@@ -189,8 +189,7 @@ def check(binary, rounds, seed):
         for name, declarations, expressions, want in suite(rng, rounds):
             lines = [f"    ^? ! print {expr};" for expr in expressions]
             program = HEADER + declarations + "\n!{ ^{\n" + "\n".join(lines) + "\n    ()\n} };\n"
-            path.write_text(program, encoding="ascii")
-            result = run_cli(binary, "run-hir", path, cwd=d, text=True, timeout=15)
+            result = run_fixture(binary, path, program, cwd=d, text=True, timeout=15)
             actual = result.stdout.splitlines()
             if result.returncode != 0 or result.stderr or actual != want:
                 raise SystemExit(f"{name}: {result.stderr}expected {want!r}, got {actual!r}\n{program}")

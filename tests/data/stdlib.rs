@@ -1,9 +1,6 @@
 use super::script::Script;
-use std::{
-    fs,
-    io::Write,
-    process::{Output, Stdio},
-};
+use crate::support::piped_output;
+use std::{fs, process::Output};
 
 fn script(source: &str) -> Script {
     Script::new("flux-stdlib", "test.flx", source)
@@ -17,24 +14,11 @@ fn cli(
     env: &[(&str, &str)],
 ) -> Output {
     let mut command = script.command(mode);
-    command
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .envs(env.iter().copied());
+    command.envs(env.iter().copied());
     if !program_args.is_empty() {
         command.arg("--").args(program_args);
     }
-    let mut child = command.spawn().expect("invoke Flux");
-    if !input.is_empty() {
-        child
-            .stdin
-            .take()
-            .expect("Flux stdin")
-            .write_all(input)
-            .expect("write input");
-    }
-    child.wait_with_output().expect("wait for Flux output")
+    piped_output(&mut command, input)
 }
 
 fn expect_output(out: Output, expected: &str) {

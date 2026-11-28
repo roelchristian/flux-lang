@@ -7,56 +7,19 @@ and effects before failure; differences in diagnostics are not discarded.
 """
 
 import argparse
-from dataclasses import dataclass
 from fractions import Fraction
 from itertools import product
 import json
 from math import prod
-import os
 from pathlib import Path
 from random import Random
-import subprocess
 import sys
-from tempfile import TemporaryDirectory
-from typing import NamedTuple
 
-from common import expr_program, process_env, run_cli, vector
+from common import concat_lines, dims, expr_program, tupled, vector
+from oracle_fixture import Case, Result, TIMEOUT_SECONDS, check_expected, invoke, location, run_case
 
 
 SEED = 0xF1021
-TIMEOUT_SECONDS = 10
-
-
-@dataclass(frozen=True)
-class Case:
-    name: str
-    source: str
-    stdout: str = ""
-    status: int = 0
-    diagnostic: tuple = ()
-    mode: str = "run-hir"
-    limits: tuple = ()
-
-
-class Result(NamedTuple):
-    status: int
-    stdout: str
-    stderr: str
-
-
-def dims(*shape):
-    return vector(shape, "n")
-
-
-def tupled(*items):
-    return "(" + ", ".join(map(str, items)) + ")"
-
-
-def location(source, anchor):
-    index = source.index(anchor)
-    line = source.count("\n", 0, index) + 1
-    column = index - source.rfind("\n", 0, index)
-    return f"case.flx:{line}:{column}:"
 
 
 def fixed():
@@ -167,10 +130,6 @@ def fixed():
                diagnostic=("E0200", location(source, "(+ a [2z]"),
                            "cannot mix a dense array and a sequence"),
                mode="check")
-
-
-def concat_lines(*rows):
-    return "".join(row + "\n" for row in rows)
 
 
 def indices(shape):
@@ -287,77 +246,6 @@ def cases(count):
     for index in range(count):
         yield generated_views(rng, index)
         yield generated_contractions(rng, index)
-
-
-def invoke(binary, case, mode, optimized, *, prepared=None):
-    if prepared is None:
-        prepared = case.source.encode("ascii"), process_env(
-            dict(case.limits, FLUX_OPTIMIZE=str(optimized))
-        )
-    source_bytes, env = prepared
-    with TemporaryDirectory(prefix="flux-equiv-") as directory:
-        root = Path(directory).resolve()
-        source = root / "case.flx"
-        source.write_bytes(source_bytes)
-        process = run_cli(binary, *([mode] if mode else []), source.name, cwd=root,
-                          env=env, input=b"", timeout=TIMEOUT_SECONDS)
-        diagnostic = process.stderr.decode("utf-8").replace(str(source), source.name)
-        return Result(process.returncode, process.stdout.decode("utf-8"), diagnostic)
-
-
-def check_expected(label, case, result):
-    errors = []
-    if result.status != case.status:
-        errors.append(f"{label}: exit status {result.status}; expected {case.status}")
-    # Rust normally writes LF to pipes on all platforms. Permit a Windows
-    # newline translation here only; the inter-arm result still compares raw.
-    stdout = result.stdout.replace("\r\n", "\n") if os.name == "nt" else result.stdout
-    if stdout != case.stdout:
-        errors.append(f"{label}: stdout does not equal the independent expectation")
-    if not case.diagnostic and result.stderr:
-        errors.append(f"{label}: unexpected stderr")
-    first_diagnostic = result.stderr.partition("\n")[0]
-    for fragment in case.diagnostic:
-        if fragment not in first_diagnostic:
-            errors.append(f"{label}: missing first diagnostic fragment {fragment!r}")
-    return errors
-
-
-def run_case(arms, case):
-    results, errors = {}, []
-    modes = (case.mode, "") if case.mode == "run-hir" else (case.mode,)
-    reference = None
-    reference_label = None
-    source_bytes = case.source.encode("ascii")
-    # Environment is immutable across arms; limits cannot leak from another case.
-    limits = process_env(dict(case.limits))
-    environments = [dict(limits, FLUX_OPTIMIZE=str(value)) for value in (0, 1)]
-    for mode in modes:
-        for name, binary in arms:
-            for optimize in (0, 1):
-                label = f"{name}/{mode or 'ordinary'}/opt={optimize}"
-                try:
-                    result = invoke(binary, case, mode, optimize,
-                                    prepared=(source_bytes, environments[optimize]))
-                except (OSError, UnicodeError, subprocess.TimeoutExpired) as error:
-                    errors.append(f"{label}: could not obtain a valid result: {error}")
-                    continue
-                results[label] = result._asdict()
-                errors.extend(check_expected(label, case, result))
-                if reference is None:
-                    reference, reference_label = result, label
-                elif result != reference:
-                    differences = [field for field in ("status", "stdout", "stderr")
-                                   if getattr(reference, field) != getattr(result, field)]
-                    errors.append(f"{label} differs from {reference_label}: {', '.join(differences)}")
-    return {
-        "case": case.name,
-        "limits": dict(case.limits),
-        "expected": {"status": case.status, "stdout": case.stdout, "diagnostic": case.diagnostic},
-        "runs": results,
-        "errors": errors,
-        **({"source": case.source} if errors else {}),
-    }
 
 
 def main():

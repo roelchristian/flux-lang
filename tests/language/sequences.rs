@@ -1,29 +1,9 @@
-use crate::support::{flux, TempDir};
-use std::{fs, path::Path, process::Output};
-
-struct Script(TempDir);
-
-impl Script {
-    fn new(source: &str) -> Self {
-        let dir = TempDir::new("flux-sequences");
-        fs::write(dir.join("probe.flx"), source).expect("write fixture");
-        Self(dir)
-    }
-
-    fn run(&self, mode: &[&str], file: impl AsRef<Path>) -> Output {
-        flux()
-            .current_dir(self.0.path())
-            .args(mode)
-            .arg(file.as_ref())
-            .output()
-            .expect("invoke Flux")
-    }
-}
+use crate::support::{script_output, TempDir};
 
 fn strict(source: &str, expected: &str) {
-    let script = Script::new(source);
+    let script = TempDir::with_script("flux-sequences", "probe.flx", source);
     for mode in [&["check"][..], &["run-hir"][..], &[][..]] {
-        let out = script.run(mode, "probe.flx");
+        let out = script_output(script.path(), mode, "probe.flx");
         assert!(
             out.status.success(),
             "{mode:?}: {}",
@@ -38,9 +18,13 @@ fn strict(source: &str, expected: &str) {
 }
 
 fn reject(source: &str, wanted: &[&str]) {
-    let script = Script::new(&format!("{source}\n!{{ () }};\n"));
+    let script = TempDir::with_script(
+        "flux-sequences",
+        "probe.flx",
+        &format!("{source}\n!{{ () }};\n"),
+    );
     for mode in [&["check"][..], &["run-hir"][..]] {
-        let out = script.run(mode, "probe.flx");
+        let out = script_output(script.path(), mode, "probe.flx");
         let stderr = String::from_utf8_lossy(&out.stderr);
         assert!(
             !out.status.success()

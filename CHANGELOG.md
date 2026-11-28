@@ -5,6 +5,9 @@ notes and superseded specifications are in [Git history](https://github.com/roel
 
 ## Unreleased
 
+See [runtime policy](docs/implementation.md#runtime-policy) for the current
+Custodia limits and profiling interface.
+
 - Custodia IV: cumulative script I/O caps, bounded printing, host deadlines
   and one-run resource profiles without changing the phase timing protocol.
 - Custodia III: share logical work across execution paths, with weighted wide
@@ -20,17 +23,13 @@ notes and superseded specifications are in [Git history](https://github.com/roel
   keep their existing semantics.
 - Infer local declarations in dependency order so polymorphic forward calls
   work without changing lexical capture, initialization or effect order.
-
 - Canonicalize zip as `*.`, power as `**`, and square root as `math.sqrt`,
   retaining compatibility aliases and documenting compact-token migration.
-
 - Extend `@:` to optionals and results; add `^0`, `^1`, `^+` and
   `res.bind` without implicit effects or changing retired `@>`.
-
 - Add scoped indentation with `=>` and indented definition bodies. Use it
   throughout the public examples; keep explicit computational delimiters
   available for existing programs.
-
 - Add `name/N =>` for directly callable tacit bodies, grouped and vertical
   prefix application, bare identity, constant branches, contextual
   collection operators, and multi-branch tuples and composition. Refresh

@@ -12,7 +12,8 @@ from statistics import median
 import subprocess
 from tempfile import TemporaryDirectory
 
-from common import paired_samples, process_env, run_cli
+from common import arithmetic_declarations, paired_samples, process_env, run_fixture
+from paired import phase_metrics
 
 
 def workloads():
@@ -41,10 +42,7 @@ retain(x:z):z := ^= classify x { odd : 0; };
 
 def arithmetic_workloads():
     for n in [500, 1000, 2000, 4000, 8000]:
-        # Mirror the arithmetic declarations in compare.py (4000-decl case).
-        yield f"arithmetic-decl-{n}", "".join(
-            f"x{i} := + {i} (* {i} 2);\n" for i in range(n)
-        )
+        yield f"arithmetic-decl-{n}", arithmetic_declarations(n)
 
 
 def local_dependency_workloads():
@@ -111,11 +109,11 @@ def post_structura_workloads():
 
 
 def sample(binary, script, timeout, expected=None, overrides=None):
-    result = run_cli(binary, "phases", script, text=True, timeout=timeout, env=process_env(overrides))
+    result = run_fixture(binary, script, mode="phases", text=True, timeout=timeout, env=process_env(overrides))
     result.check_returncode()
     if expected is not None and result.stdout != expected:
         raise RuntimeError(f"{script.name}: expected {expected!r}, got {result.stdout!r}")
-    return {k: int(v) for k, v in (line.split("\t") for line in result.stderr.splitlines())}
+    return phase_metrics(result.stderr, strict=False)
 
 
 def main():

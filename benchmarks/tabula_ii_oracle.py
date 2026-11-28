@@ -15,8 +15,8 @@ import subprocess
 import sys
 from tempfile import TemporaryDirectory
 
-from common import expr_program, process_env, run_cli, sha256, vector
-from numerical_equivalence import Case, concat_lines, location, run_case, tupled
+from common import concat_lines, expr_program, process_env, run_fixture, sha256, tupled, vector
+from oracle_fixture import Case, location, run_case
 
 
 SEED = 0xF1026
@@ -432,14 +432,6 @@ def exchange_source(fmt):
     )
 
 
-def exchange_cli(binary, root, source, opt, mode):
-    entry = root / "exercise.flx"
-    entry.write_bytes(source.encode("ascii"))
-    command = (mode, entry.name) if mode else (entry.name,)
-    return run_cli(binary, *command, cwd=root, env=process_env({"FLUX_OPTIMIZE": str(opt)}),
-                   check=False, input=b"", timeout=20)
-
-
 def successful(result, label):
     if result.returncode or result.stderr:
         raise AssertionError(f"{label}: status {result.returncode}; stderr {result.stderr!r}")
@@ -455,19 +447,26 @@ def test_exchange(binary, external):
     for fmt, opt, mode in product(("arrow", "parquet"), (0, 1), ("", "run-hir")):
         with TemporaryDirectory(prefix="flux-tabula-wire-") as directory:
             root = Path(directory).resolve()
+            entry = root / "exercise.flx"
+            env = process_env({"FLUX_OPTIMIZE": str(opt)})
+
             def execute(source, label, command=mode):
                 nonlocal outcomes
-                result = successful(exchange_cli(binary, root, source, opt, command), f"{fmt} {label}")
+                result = run_fixture(binary, entry, source.encode("ascii") if source is not None else None,
+                                     mode=command, relative=True, cwd=root, env=env, input=b"", timeout=20)
+                output = successful(result, f"{fmt} {label}")
                 outcomes += 1
-                return result
+                return output
 
             source = exchange_source(fmt)
             expect = "ok ()\nok ([1 -2 3], [?0 ?1 -0 ?1 1.5], [north east west])\nok (0, [])\n"
             checked = execute(source, "check", "check")
-            files = {"exercise.flx"}
-            if checked or {p.name for p in root.iterdir()} != files:
+            files = {entry.name}
+            if checked or {p.name for p in root.iterdir()} != files or entry.read_bytes() != source.encode("ascii"):
                 raise AssertionError("checking a suspended exchange action created observable output")
-            actual = execute(source, "round trip")
+            # Reuse the checked fixture verbatim; the check above proved it
+            # neither wrote data nor left a staging file.
+            actual = execute(None, "round trip")
             if actual != expect:
                 raise AssertionError(f"{fmt} typed round trip: {actual!r} != {expect!r}")
             wire = root / f"measurements.{fmt}"

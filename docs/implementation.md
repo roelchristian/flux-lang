@@ -5,72 +5,45 @@ the Rust crate and records how to verify and measure changes.
 
 ## Compiler and runtime
 
-The frontend discovers local and imported callable arities before parsing
-prefix operands. A `name/N =>` declaration uses that arity in both direct
-and tacit contexts. Tacit parsing distinguishes branch and function positions;
-grouping and indentation delimit nested applications without type-directed
-operand discovery. The frontend lowers these forms to hygienic ordinary
-functions. Captures are eager, forks evaluate all branches before curried
-application, and tacit conditionals keep only the selected branch under
-evaluation. Stable syntax IDs attach types and selected operations to
-occurrences. Reused metadata must also match declaration and pattern
-offsets. Matching expression IDs alone is insufficient.
+Only admitted typed HIR executes, including in the REPL. The frontend
+discovers local and imported callable arities before parsing prefix
+operands; `name/N =>` uses that arity in direct and tacit calls.
+Grouping or indentation delimit nested branches without type-directed
+operand discovery. Tacit bodies lower to hygienic functions, and
+`!^{ ... }` lowers to ordinary action and fallible nodes with checked
+unit-action propagation. The [reference](specification.md#tacit-function-algebra)
+gives branch and capture evaluation order.
+
+Before import discovery and arity scanning, each file or REPL fragment
+gets zero-width layout tokens anchored at authored byte offsets. The
+parser, inference and HIR reuse block operations. Stable syntax IDs
+associate occurrences with types and selected operations; metadata reuse
+also checks declaration and pattern offsets. The formatter uses authored
+tokens and parser ranges for explicit alignment. Offside formatting
+retains margins and line breaks, checking both raw and translated tokens.
 
 Inference checks rank-one schemes, numeric domains, shapes and schemas.
-Local binding dependencies use resolved symbol IDs, not names. A shared
-iterative strongly connected component pass orders dependencies before their
-users. Inference keeps recursive groups monomorphic while checking their
-bodies and applies the value restriction when generalizing completed groups.
-Declaration-site environments and dependency-ordered checking do not change
-the runtime's source order for local initializers and effects.
+A shared iterative strongly connected component pass orders resolved
+symbol dependencies while checking recursive groups monomorphically.
+Generalization applies the value restriction; this check order does not
+reorder local initializers or effects.
 
-Nominal record templates are keyed by lexical declaration identity. Inference
-and HIR substitute the ordered actual arguments simultaneously into declared
-field types; runtime table and codec layouts never inspect example rows.
-Monomorphic layouts keep their shared representation. Equality and hash
-capabilities use a worklist over nominal templates. Each summary either rejects
-the class or lists required parameter positions; constructor-local variable IDs
-are never expanded recursively. HIR admission reuses the same derivation
-against its own metadata, including for first-class operations.
+Nominal templates use lexical identity and simultaneous substitution of
+ordered arguments. Runtime layouts use checked types, never sample rows;
+monomorphic layouts keep their shared representation. Equality and hash
+summaries either reject the class or give required parameter positions,
+without recursively expanding constructor-local type variables. Inference
+and HIR admission share the derivation.
 
-The `rec` operations share ordinary inference for direct and first-class uses.
-HIR admission checks that path constructors and restrictions have an authored
-named selector, not just a matching function type. Runtime accessors retain
-only the validated label path; updates copy the records along that path and
-share unaffected payloads. A row tail is always a suffix, so a merge cannot
-append named fields after an unresolved left tail.
+For `rec` path constructors and restrictions, HIR requires an authored
+named selector even at a matching function type. The runtime retains its
+label path, copies updated records and shares unaffected data. A row
+tail is a suffix; merging cannot append labels after an unresolved tail.
 
-Measure forward and reverse local dependency chains with a locked release
-build. The specimens have no script entry or runtime calls.
-
-```sh
-python3 -B benchmarks/phases.py target/release/flux --runs 3 --local-dependencies
-```
-
-To profile offside declarations and nested tacit prefix trees separately
-from runtime calls, use `--tacit-layout` with the same command. Measure
-the parser phase rather than treating the total as parser time.
-
-Only admitted typed HIR executes, in scripts and the REPL. It carries
-checked calls, lifts, closures and lexical error scopes. The combined
-`!^{ ... }` block lowers to ordinary action and fallible nodes, with
-checked unit-action propagation. Before import discovery and arity scanning,
-the offside translator uses original token spans to supply zero-width
-delimiters and separators. It runs separately for each source file and
-submitted fragment; retained tokens keep their authored byte offsets. The
-parser, inference and HIR do not need a second set of block operations.
-
-The formatter renders authored tokens, not the translated punctuation.
-Explicit source uses parser ranges for vertical alignment; offside source
-keeps authored margins and line breaks. Offside formatting checks both raw
-lexemes and the translated stream after adjusting harmless spacing.
-
-Dictionary literals have their own ordered expression in the AST and HIR.
-Admission verifies key and value witnesses for every pair, `hash` evidence
-(including empty input), and strict bottom propagation. The evaluator builds
-an insertion-ordered payload plus a temporary, budgeted membership index
-using the same canonical keys as grouping. It checks each key before calling
-the evaluator for its value; it does not evaluate a vector of pairs eagerly.
+Dictionary literals carry ordered entries in AST and HIR; admission
+checks key/value witnesses, hash evidence even when empty, and strict
+bottom propagation. Evaluation uses a budgeted membership index and
+grouping's canonical keys, checking each key before evaluating its value.
 
 ## Source architecture
 
@@ -121,12 +94,13 @@ is implied.
 
 ## Runtime policy
 
-Rust hosts set `RuntimeOptions { resources, optimize }` with a
-`ResourcePolicy` through `run_source_with_options`,
-`run_path_with_options`, or a prepared program's `run_with_host_options`
-and `view_with_host_options`. Options validate per run; nested execution
-restores the caller's policy and accounting on exit. CLI budgets are
-positive decimal values within the host representation.
+Hosts pass `RuntimeOptions { resources, optimize }` with a
+`ResourcePolicy` to `run_source_with_options`, `run_path_with_options`,
+or a prepared program's `run_with_host_options` or
+`view_with_host_options`. Use `FrameLimit::new(n)?.during(|| run())`
+and `IoLimits::during` for the independent frame and byte caps.
+Options validate per run; reentrant executions start with their own
+defaults unless configured, and restore the caller's policy on exit.
 
 | Environment variable | Default | Budget |
 | --- | ---: | --- |
@@ -138,95 +112,84 @@ positive decimal values within the host representation.
 | `FLUX_MAX_NUMERIC_ITERATIONS` | 100,000 | Instrumented numerical iteration ceiling |
 | `FLUX_MAX_DEPTH` | 128 | Evaluation depth, 1–128 |
 | `FLUX_MAX_FRAMES` | 100,000 | Simultaneously retained lexical frames, including the root |
-| `FLUX_MAX_INPUT_BYTES` | Unset | Cumulative admitted script input, in wire bytes |
-| `FLUX_MAX_OUTPUT_BYTES` | Unset | Cumulative admitted script output, in wire bytes |
+| `FLUX_MAX_INPUT_BYTES` | Unset | Cumulative admitted input wire bytes |
+| `FLUX_MAX_OUTPUT_BYTES` | Unset | Cumulative admitted output wire bytes |
 
-Optimized execution is the default (`FLUX_OPTIMIZE=1`). With
-`FLUX_OPTIMIZE=0`, typed execution keeps dense views and uses row-backed
-tables. Both obey logical limits; differing physical storage can make
-one fail a tight memory budget. The live ledger covers dense and table
-buffers, literal and native aggregate backings, record labels, runtime text,
-wide numeric limbs, exact ranges, lexical frame slots, and binding and type
-evidence maps. Leases
-follow the allocation through aliases, views, packed columns and derived row
-values. An independently owned copy takes a separate lease.
+CLI caps are decimal integers within the host representation. Byte caps
+allow zero; unset retains individual format limits. Other caps are positive.
+A host quota failure is fatal, including allocation failures during CSV or
+JSON decoding; it is not a typed I/O result.
 
-A selected sequence rest pattern can share an admitted slot-only backing when
-at least half its capacity stays visible and the hidden prefix has no heap
-payload. Other tails copy; controlled runs retain their cancellation checkpoints.
-Views and copies charge the same logical work. Resource failures stay fatal,
-including allocation failures reached inside typed CSV or JSON decoding.
+### Live memory, work and frames
 
-This ledger is not a process RSS cap. Some small owner/optional boxes,
-intermediate native-library allocations, compiler/host allocations
-and allocator overhead are outside accounting. Exact aggregate memory for
-untrusted hosting requires a separate process limit. Existing algorithm,
-source and I/O bounds still apply.
+Optimized execution is default (`FLUX_OPTIMIZE=1`). The checked generic
+reference (`FLUX_OPTIMIZE=0`) keeps dense views and uses row-backed tables.
+Typing, order and logical budgets agree; a tighter physical cap may admit
+one layout but not another.
 
-Work units estimate logical effort, not elapsed time. The checked evaluator,
-native loops and committed packed plans debit the same per-execution budget.
-Admitted wide arithmetic adds deterministic word-size and product costs and
-preflights temporary storage separately from its result lease. Metered string
-and structural operations account for UTF-8 byte blocks and visits; stable sort
-charges a deterministic length and key-size estimate after keys are evaluated.
-Speculative plans decline dynamic string comparisons they cannot charge at the
-original operation. Inline scalar arithmetic retains its existing charge.
+The ledger covers dense, table and aggregate backings, labels and text,
+wide numeric limbs, exact ranges, and frame slots, bindings and type maps.
+An allocation keeps its lease through aliases, views, packed columns and
+derived rows; owned copies take separate leases. A sequence rest pattern
+can share slot-only backing if at least half its capacity remains visible
+and the hidden prefix has no heap payloads. Otherwise it copies, including in controlled
+runs, without changing the logical charge.
 
-Embedded hosts can set the same independent frame cap using
-`FrameLimit::new(n)?.during(|| run_with_existing_options())`; the setting is
-scoped to direct executions in that closure. A runtime entered reentrantly by
-a host callback starts with its own defaults unless separately configured.
+Work estimates effort, not time: evaluation, native loops and committed
+packed plans debit the same budget. Wide arithmetic adds deterministic
+word-size and product costs and preflights scratch separately from results.
+String and structural operations count UTF-8 byte blocks and visits;
+stable sort estimates by length and key size after evaluating the keys.
+Speculation declines dynamic string comparisons it cannot charge in place;
+inline scalar costs are unchanged.
 
-Checked saturated user calls in supported tail positions advance the
-executor without accumulating return frames. Callees and operands still
-evaluate in their original order, and transitions pay the logical work
-charge. Synchronous calls release newly created frames only when their
-checked result cannot retain local state. Anonymous functions and suspended
-blocks use the root directly when validated HIR proves they need no local
-bindings or active type evidence. Escaping captures, lexical failures, and
-other uncertain values keep their environments. Potentially retained nominal
-or environment-bearing inputs count against depth even
-if they do not grow. Opaque recursive native callbacks and actions also
-have a bridge guard relative to host entry; it is not an OS stack-size
-probe, and embedders must provide ordinary native stack headroom. Sum constructors
-check at most 256 traversable aggregate levels before retaining recursive
-data; that internal safety guard is separate from evaluation depth.
+[Tail transitions](specification.md#tail-execution) still pay logical work.
+Synchronous calls release newly created frames only if the checked result
+cannot capture them. Functions and suspended blocks may use the root if
+admitted HIR proves no local bindings or active type evidence are needed.
+Escaping captures, lexical failures and uncertain values keep environments.
+Potentially retained nominal or environment-bearing inputs still count
+against depth. Sum constructors have a separate 256-level aggregate guard.
+Opaque recursive native callbacks and actions have a host-entry-relative
+bridge guard, not an OS stack probe; embedders must supply native stack space.
 
-Apply byte caps to a host execution with `IoLimits::during`; zero is valid
-and unset caps retain the individual format limits. Reentrant calls use a
-separate policy and counters. Metering covers script stdin and file inputs,
-printing and file writes. It excludes source/module loading, REPL prompts
-and host-generated reports. The byte ledger counts admitted bytes even if
-later decoding fails. Known-size output checks room before touching the
-destination; Arrow and Parquet write into private staging and do not publish
-an over-budget result. Bytes already sent to an output sink or private staging
-are not refunded. Host quota failures are fatal, not typed I/O outcomes.
+### I/O, cancellation and isolation
 
-Ordinary printing renders once into a bounded, tracked staging buffer before
-sending a line. Printing checks UTF-8 byte work and a separate 256-level
-nesting bound without materializing nested intermediate strings. Interactive
-rendering and diagnostic
-formatting are separate; native scalar digit formatting and some external
-codec scratch remain outside the ledger.
+Wire counters cover script stdin, file reads, printing and file writes,
+not source/module loading, REPL prompts or host reports. They count
+admitted input even if decoding fails, not buffered lookahead or a rejected
+EOF probe byte. Bytes already sent to a sink or staging are not refunded.
+Known-size writes preflight the byte budget before touching the destination;
+Arrow and Parquet stage privately and do not publish an over-budget file.
 
-Hosts may pass a shared `CancellationToken` to `run_with_host_cancellation`.
-`CancellationToken::with_deadline(Instant)` sets a monotonic deadline. Both
-stop at checked checkpoints with a fatal diagnostic. Completed effects remain
-visible; a synchronous host call already blocked in I/O cannot be interrupted.
-Controlled execution uses the checked generic paths. The in-process limits
-do not restrict filesystem capabilities, native memory or CPU by themselves;
-use process-level isolation when loading untrusted scripts.
+Print renders once into tracked staging before sending the line, charging
+UTF-8 byte work and enforcing a separate 256-level nesting bound.
+Interactive previews and diagnostics have separate presentation policies.
+
+Hosts pass a `CancellationToken` to `run_with_host_cancellation`;
+`CancellationToken::with_deadline(Instant)` sets a monotonic deadline.
+Both stop at checked checkpoints on generic execution paths. Completed
+effects remain, and a synchronous blocked host call cannot be interrupted.
+
+Tracked bytes are not process RSS. Small owner/optional boxes, native
+library and codec scratch (including some numeric digit formatting),
+compiler/host allocations and allocator overhead may escape tracking.
+Algorithm, source and format bounds still apply. Use process isolation
+for untrusted scripts; runtime limits do not bound native memory, CPU or
+filesystem capabilities by themselves.
 
 ### Script resource profiling
 
-`flux profile FILE [-- ARGS...]` executes once with the normal stdout and exit
-status. On successful execution it reports work, tracked live/peak/cumulative
-bytes, retained and peak lexical frames, peak expression depth, and admitted
-input/output bytes to stderr. Hosts can request the same counters with
-`run_with_host_resource_metrics`. Classified memory categories are cumulative
-reservations at the indicated allocation sites; they are not category peaks
-or process RSS. `flux phases` retains its existing timing/counter protocol.
+`flux profile FILE [-- ARGS...]` runs once, preserving stdout and exit
+status. On success, stderr reports work, tracked live/peak/cumulative bytes,
+retained and peak frames, peak expression depth, and admitted I/O bytes.
+Hosts can use `run_with_host_resource_metrics`. Classified memory categories
+report cumulative reservations at those sites, not category peaks.
 
+`flux phases FILE` keeps its tab-separated timing protocol.
+`FLUX_MACHINA_METRICS=1 flux phases FILE` adds DAG candidate, fused and
+replayed counts, work, fused output cells and tracked peak/cumulative
+reservations. It does not run the script a second time.
 
 ## Numerical execution plans
 
@@ -247,12 +210,8 @@ unsupported callbacks, unsafe shapes and other unproven regions use existing
 execution paths. Packed matrix multiplication uses independent output-column
 panels only after an overflow proof; it never reassociates a dot product.
 
-`FLUX_MACHINA_METRICS=1 flux phases FILE` adds DAG candidate, fused and replay
-counts, logical work, fused output cells, and tracked peak/cumulative
-reservations to the existing timing keys. It runs FILE once. Tracked
-reservations are instrumented bytes, not process RSS. Pair
-`benchmarks/machina.py` with `benchmarks/machina_iii_oracle.py`; report
-materialization reductions and regressions, not just faster workloads.
+Pair `benchmarks/machina.py` with `benchmarks/machina_iii_oracle.py`;
+report materialization reductions and regressions, not just faster workloads.
 
 ## Tables and queries
 
@@ -269,10 +228,9 @@ when selecting, renaming, reordering or repeating fields. Ordinary
 `.field t` still returns a sequence; projections and row extraction
 can materialize values. General callbacks and join ordering are unchanged.
 
-Typed CSV validates the complete textual grid and header, then accesses
-retained cells in schema order. Eligible reads build columns directly;
-fallback reuses the text without reopening the file. Structure errors
-still precede typed conversion failures. CSV input is eager.
+Eligible typed CSV reads build columns directly after
+[grid validation](specification.md#csv). Eager fallback reuses the
+validated text without reopening the file.
 
 Query nodes retain checked row types, ordered layouts and stage spans.
 Materialization follows dependency order and reuses eager semantic
@@ -281,21 +239,15 @@ subset; field-only projection/filter fusion requires proof of slots,
 logical work and depth. No rewrite crosses arbitrary callbacks, partial
 arithmetic, joins or external I/O. Native grouped summaries share
 Statistica's checked operations and use host limits, not a fixed row cap.
-`query.explain` inspects logical plans without running them; `df.describe`
-summarizes a materialized table. See the
-[language reference](specification.md#deferred-queries-and-table-analytics)
-for the current operations.
+See the [reference](specification.md#deferred-queries-and-table-analytics)
+for logical inspection and analytics operations.
 
-Arrow and Parquet decode checked batches into typed columns when possible.
-The readers bound wire envelopes before decoder admission; reference
-execution can retain row storage without reopening the file. Export encodes
-a private file and then publishes it atomically without clobbering.
-The IPC stream fold admits only one checked metadata/body frame before
-decode and feeds batches to a pure checked accumulator in order.
-Frames are reclaimed after a successful callback when the checked
-accumulator type cannot capture an environment.
-Tracked buffers are not total process RSS. The supported portable subset
-is deliberately narrower than full Arrow or Parquet.
+Arrow and Parquet bound the wire envelope before decoder admission and
+build columns when possible, otherwise rows without reopening. Export
+atomically publishes the completed staging file without clobbering.
+The [IPC stream fold](specification.md#arrow-ipc-and-parquet) admits
+one checked wire frame at a time. A successful callback releases newly
+created lexical frames if its accumulator cannot keep them.
 
 See `benchmarks/tabula_ii_oracle.py` for ordered semantics and failure parity
 and `benchmarks/tabula.py --native` for million-row workloads.
@@ -316,12 +268,10 @@ Integration targets are `compiler`, `language`, `data`, `tooling` and
 [example harness](../examples/README.md#inputs-and-verification) exercises
 ordinary and strict HIR with both policies in isolated directories.
 
-Only checked HIR runs current Flux programs. The retired opt-in
-`legacy-oracle` Rust feature and its API were for tests, not production.
-For before/after verification, build a locked release from the
+For before/after checks, build a locked release from the
 [pre-cleanup typed baseline](https://github.com/roelchristian/flux-lang/tree/cbb2e915087f7d6437d7e5e9d572430d640426dc)
-as `BEFORE`. The same Git tree preserves the old oracle, historical
-measurements and their replay instructions.
+as `BEFORE`. That tree preserves the retired test-only `legacy-oracle`
+feature, its API and the historical measurement replay instructions.
 
 ```sh
 python3 -B benchmarks/differential.py BEFORE target/release/flux --typed-oracle
@@ -371,13 +321,11 @@ static inspection never evaluates it. Reuse checked metadata only for
 matching source and dependency identities. Never keep runtime frames
 across HIR generations.
 
-The terminal frontend owns editing and completion. Piped input uses a
-plain reader. Bounded rendering reads logical array cells and table
-columns without rewriting the ordinary script renderer. Time one
-evaluation and presentation separately; `flux phases` retains its
-existing tab-separated timing keys. `:time` can report logical work
-and peak instrumented reservations, not process RSS. Display settings
-do not change the host runtime policy.
+The terminal owns editing and completion; piped input uses a plain reader.
+The preview renderer reads logical array cells and table columns. `:time`
+measures evaluation and rendering separately and can report logical work and
+peak tracked bytes. [Display settings](specification.md#native-environment)
+do not change runtime policy.
 
 [Instrumenta](../benchmarks/instrumenta.py) checks piped transcripts for
 progressively larger loaded environments. Measurements include load,
@@ -386,21 +334,28 @@ runtime kernel timings.
 
 ## Performance
 
-Run the Python entry points from the repository root with locked release
-binaries. The shared [process support](../benchmarks/common.py) supplies
-environment handling and CLI execution; the [paired runner](../benchmarks/paired.py)
-supplies checked sampling for [Machina](../benchmarks/machina.py) and
-[Tabula](../benchmarks/tabula.py). Those reports identify the binaries
-by SHA-256 and record applied settings, wall time and Linux peak RSS
-when available. They clear inherited `FLUX_*` overrides, check results and
-exclude warmups from measured samples.
+Use locked release binaries and run from the repository root.
+[Process support](../benchmarks/common.py) manages CLI execution and
+environment overrides. The [paired runner](../benchmarks/paired.py)
+for [Machina](../benchmarks/machina.py) and [Tabula](../benchmarks/tabula.py)
+checks results, clears inherited `FLUX_*` overrides and excludes warmups.
+Reports record binary SHA-256, applied settings, wall time and Linux peak
+RSS when available.
 
-Wall samples include process startup, checking, Flux-side setup and output.
-Python fixture preparation and result validation are outside the timer.
-Optional `--phases` samples record separate CLI-reported times: parsing
-includes module loading, and evaluation includes setup and output.
-Neither is kernel-only. Match compiler, platform, workload, policy, limits
-and repeats across arms. A cutoff is not a timing.
+Wall time includes startup, checking, Flux setup and output, not Python
+fixture generation or validation. Optional `--phases` samples separate
+CLI phase times; parsing includes module loading and evaluation includes
+setup and output. Neither is kernel-only. Match compiler, platform,
+workload, policy, limits and repeats across arms. A cutoff is not a timing.
+
+To measure the frontend on cases without a script entry, use
+`--local-dependencies` for forward/reverse local dependency chains or
+`--tacit-layout` for offside declarations and nested prefix trees.
+Read the parse phase rather than treating elapsed time as parser time.
+
+```sh
+python3 -B benchmarks/phases.py target/release/flux --runs 3 --local-dependencies
+```
 
 Use `BEFORE` from the [verification baseline](#verification) or another
 locked release with the same supported workload.

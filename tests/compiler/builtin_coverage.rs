@@ -1239,7 +1239,7 @@ fn recognized_unsupported_operations_do_not_execute_or_fall_back() {
 
 #[test]
 fn rust_api_and_repl_execute_former_legacy_operations() {
-    use std::{io::Write, process::Stdio};
+    use crate::support::piped_output;
 
     let source = expression_source("", "/: &+ 0z [1z 2z 3z]");
     let checked = flux_lang::check_source(&source);
@@ -1247,18 +1247,7 @@ fn rust_api_and_repl_execute_former_legacy_operations() {
     let result = flux_lang::run_source(&source).expect("public typed run");
     assert_eq!(result.stdout, "6\n");
 
-    let mut repl = flux()
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .expect("start REPL");
-    repl.stdin
-        .take()
-        .expect("REPL stdin")
-        .write_all(b"/: &+ 0z [1z 2z 3z]\n:q\n")
-        .unwrap();
-    let out = repl.wait_with_output().unwrap();
+    let out = piped_output(&mut flux(), b"/: &+ 0z [1z 2z 3z]\n:q\n");
     assert!(
         out.status.success() && out.stderr.is_empty(),
         "REPL stderr: {}",

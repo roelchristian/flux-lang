@@ -11,7 +11,7 @@ import subprocess
 import sys
 from time import perf_counter_ns
 
-from common import expr_program, process_env, run_cli, sha256
+from common import expr_program, process_env, run_cli, sha256, tupled as result
 
 
 PHASE_KEYS = ("parse_ns", "resolve_ns", "infer_ns", "elaborate_ns", "eval_ns")
@@ -51,10 +51,6 @@ class Arm:
     env: dict
 
 
-def result(*items):
-    return "(" + ", ".join(map(str, items)) + ")"
-
-
 def script(definitions, body, prints=1):
     return expr_program(definitions, repeat(body, prints))
 
@@ -76,8 +72,10 @@ def emit(name, group, definitions, steps, expressions, answers, *,
     )
 
 
-def phase_metrics(stderr):
-    """Accept only the timing protocol from a successful phase invocation."""
+def phase_metrics(stderr, *, strict=True):
+    """Parse current phase timings, or the historical counter-only schema."""
+    if not strict:
+        return {key: int(value) for key, value in (line.split("\t") for line in stderr.splitlines())}
     timings = {}
     for line in stderr.splitlines():
         key, sep, value = line.partition("\t")

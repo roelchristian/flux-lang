@@ -1,5 +1,5 @@
 use super::script::Script;
-use super::specialised_arrays::{configuration, equivalent, Outcome};
+use super::specialised_arrays::{equivalent, Outcome};
 
 #[test]
 fn host_element_policy_can_lower_and_raise_the_collection_ceiling() {
@@ -97,7 +97,7 @@ fn tracked_memory_admission_depends_on_physical_layout() {
     let policy = [("FLUX_MAX_MEMORY", "4096")];
     for mode in [None, Some("run-hir")] {
         let mut optimized = fixture.command(mode);
-        configuration(&mut optimized, false, &policy);
+        crate::support::configure_execution(&mut optimized, false, &policy);
         let optimized = optimized.output().expect("invoke optimized Flux");
         assert!(
             optimized.status.success() && optimized.stderr.is_empty(),
@@ -107,7 +107,7 @@ fn tracked_memory_admission_depends_on_physical_layout() {
         assert_eq!(optimized.stdout, b"entered\n(256, 4)\n");
 
         let mut generic = fixture.command(mode);
-        configuration(&mut generic, true, &policy);
+        crate::support::configure_execution(&mut generic, true, &policy);
         let generic = generic.output().expect("invoke generic Flux");
         assert!(!generic.status.success(), "{mode:?}");
         assert_eq!(generic.stdout, b"entered\n");
@@ -150,7 +150,7 @@ fn invalid_host_policy_is_not_silently_ignored() {
         let field = name.trim_start_matches("FLUX_").to_ascii_lowercase();
         for mode in [None, Some("run-hir")] {
             let mut command = script.command(mode);
-            configuration(&mut command, false, &[(name, bad)]);
+            crate::support::configure_execution(&mut command, false, &[(name, bad)]);
             let result = command.output().expect("invoke Flux");
             let error = String::from_utf8_lossy(&result.stderr);
             assert!(

@@ -28,7 +28,7 @@ import re
 import sys
 from tempfile import TemporaryDirectory
 
-from common import vector as sequence
+from common import arithmetic_declarations, dims as dimensions, vector as sequence
 from paired import Arm, WARMUPS, Workload, arm_records, emit, result, rss_tool, run_workload, script
 
 
@@ -37,10 +37,6 @@ GROUPS = (*DEFAULT_GROUPS, "construction", "edge", "dag", "rectangular")
 MATRIX_SIZES = (128, 256, 512, 1024)
 LARGE_SIZES = (100_000, 1_000_000, 10_000_000)
 INT_LIMIT = 10_000_000
-
-
-def dimensions(*shape):
-    return sequence(f"{n}n" for n in shape)
 
 
 def sampled(length):
@@ -79,7 +75,7 @@ def shared_workloads(args, directory):
     yield Workload(
         f"scalar-check-{decls}",
         "shared",
-        "".join(f"x{i} := + {i}z (* {i}z 2z);\n" for i in range(decls)),
+        arithmetic_declarations(decls, "z"),
         "",
         mode="check",
         metadata={"declarations": decls},

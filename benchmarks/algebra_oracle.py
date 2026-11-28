@@ -8,7 +8,7 @@ from pathlib import Path
 from random import Random
 from tempfile import TemporaryDirectory
 
-from common import expr_program, process_env, run_cli
+from common import expr_program, policy_pair
 
 
 def matrix(rows, domain="z"):
@@ -61,15 +61,12 @@ def as_matrix(line, rows, columns, cast=float):
     return [cells[i * columns:(i + 1) * columns] for i in range(rows)]
 
 
-def evaluate(binary, folder, definitions, results, optimize):
-    source = folder / "verify.flx"
+def evaluate(binary, folder, definitions, results):
     code = expr_program('<< "lin";\n' + definitions, results)
-    source.write_text(code, encoding="ascii")
-    ran = run_cli(binary, "run-hir", source, env=process_env({"FLUX_OPTIMIZE": str(optimize)}),
-                  text=True, check=False, timeout=10)
-    if ran.returncode != 0 or ran.stderr:
-        raise RuntimeError(f"run-hir failed: {ran.stderr}\n{code}")
-    return ran.stdout.splitlines()
+    for ran in policy_pair(binary, folder / "verify.flx", code, text=True, timeout=10):
+        if ran.returncode or ran.stderr:
+            raise RuntimeError(f"run-hir failed: {ran.stderr}\n{code}")
+        yield ran.stdout.splitlines()
 
 
 def verify_exact(binary, folder, rng, rounds):
@@ -91,8 +88,7 @@ def verify_exact(binary, folder, rng, rounds):
             + "s := ^= lin.solve (:q a) b { _ : ?! missing; };"
         )
         expected = [Fraction(x, den) for x in nums]
-        for opt in (0, 1):
-            actual = evaluate(binary, folder, definitions, ["d", "r", ",. s"], opt)
+        for opt, actual in enumerate(evaluate(binary, folder, definitions, ["d", "r", ",. s"])):
             if actual[:2] != [f"ok {det}", f"ok {n}"] or numbers(actual[2], Fraction) != expected:
                 raise ValueError(f"exact case {done} opt={opt}: {actual!r}; expected {det}, {n}, {expected!r}")
         done += 1
@@ -112,9 +108,8 @@ def verify_real(binary, folder):
         + 'b := form [3n] [30r 26r 19r];\n'
         + 'fit := ^= lin.lstsq 1e-12r a b { _ : ?! missing; };'
     )
-    for opt in (0, 1):
-        p, l, u, q, r, chol, fit = evaluate(binary, folder, definitions,
-            [".p lu", ",. .l lu", ",. .u lu", ",. .q qr", ",. .r qr", ",. chol", ",. fit"], opt)
+    outputs = [".p lu", ",. .l lu", ",. .u lu", ",. .q qr", ",. .r qr", ",. chol", ",. fit"]
+    for p, l, u, q, r, chol, fit in evaluate(binary, folder, definitions, outputs):
         permutation = numbers(p, int)
         if sorted(permutation) != [1, 2, 3]:
             raise ValueError(f"invalid one-based pivot order: {p}")
