@@ -509,6 +509,7 @@ fn lone_fully_packed_map_reduce_keeps_the_fast_strided_reference() {
             0,
             Span::default(),
         )
+        .map_err(|control| control.into_error())
         .unwrap();
     for (input, eligible) in [(plain, true), (strided, false)] {
         let values = loaded(&p, input, V::Unit);
