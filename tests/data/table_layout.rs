@@ -88,7 +88,7 @@ tab := #: .{ val := [1z 2z]; };
 #[test]
 fn live_row_backings_are_charged_once_per_allocation() {
     use super::script::Script;
-    use super::specialised_arrays::configuration;
+    use crate::support::configure_execution;
 
     fn program(second: &str) -> String {
         format!(
@@ -117,7 +117,7 @@ mask := > idx 0z
     for reference in [false, true] {
         let measure = |fixture: &Script| {
             let mut command = fixture.command(Some("phases"));
-            configuration(&mut command, reference, &[("FLUX_MACHINA_METRICS", "1")]);
+            configure_execution(&mut command, reference, &[("FLUX_MACHINA_METRICS", "1")]);
             let output = command.output().expect("measure row-backed table");
             let metrics = String::from_utf8_lossy(&output.stderr);
             assert!(output.status.success(), "{metrics}");
@@ -141,7 +141,7 @@ mask := > idx 0z
         for entry in [None, Some("run-hir")] {
             let policy = [("FLUX_MAX_MEMORY", memory.as_str())];
             let mut command = alias.command(entry);
-            configuration(&mut command, reference, &policy);
+            configure_execution(&mut command, reference, &policy);
             let output = command.output().expect("run aliased backing");
             assert!(
                 output.status.success(),
@@ -156,7 +156,7 @@ mask := > idx 0z
             );
 
             let mut command = fresh.command(entry);
-            configuration(&mut command, reference, &policy);
+            configure_execution(&mut command, reference, &policy);
             let output = command.output().expect("run distinct backing");
             assert!(!output.status.success());
             assert_eq!(

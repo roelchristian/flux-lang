@@ -1,6 +1,5 @@
 use super::fixture::Fixture;
-use crate::support::flux;
-use std::{io::Write, process::Stdio};
+use crate::support::{flux, piped_output};
 
 fn verified(source: &str, expected: &str) {
     let fixture = Fixture::new(source);
@@ -468,16 +467,7 @@ fn elaborated_callable_arity_and_inferred_schemes_match_named_equivalents() {
 
 #[test]
 fn repl_commits_canonical_callable_arities_across_submissions() {
-    let mut child = flux()
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .unwrap();
-    child.stdin.take().unwrap().write_all(
-        b"copy/1 => .\n:type copy 2z\n:type @ . \"text\"\naffine/3 =>\n    +\n        * $1 $2\n        $3\n\naffine 2z 3z 4z\n:quit\n",
-    ).unwrap();
-    let out = child.wait_with_output().unwrap();
+    let out = piped_output(&mut flux(), b"copy/1 => .\n:type copy 2z\n:type @ . \"text\"\naffine/3 =>\n    +\n        * $1 $2\n        $3\n\naffine 2z 3z 4z\n:quit\n");
     assert!(out.status.success() && out.stderr.is_empty(), "{out:?}");
     assert_eq!(out.stdout, b"z\ns\n10 : z\n");
 }

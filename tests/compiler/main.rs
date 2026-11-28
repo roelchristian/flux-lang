@@ -13,22 +13,15 @@ mod regressions;
 mod runtime_regressions;
 mod syntax_identity;
 
-use std::{fs, process::Output};
-use support::{flux, TempDir};
+use std::process::Output;
+use support::{script_output, TempDir};
 
 fn script(prefix: &str, source: &str) -> TempDir {
-    let dir = TempDir::new(prefix);
-    fs::write(dir.join("test.flx"), source).expect("write compiler test script");
-    dir
+    TempDir::with_script(prefix, "test.flx", source)
 }
 
 fn run_script(dir: &TempDir, args: &[&str]) -> Output {
-    flux()
-        .current_dir(dir.path())
-        .args(args)
-        .arg("test.flx")
-        .output()
-        .expect("invoke Flux CLI")
+    script_output(dir.path(), args, "test.flx")
 }
 
 mod dictionary_hir;

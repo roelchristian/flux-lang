@@ -2,7 +2,7 @@
 //! host hash probing, sorting internals or the representation selected.
 use super::{
     script::Script,
-    specialised_arrays::{configuration, equivalent, Outcome},
+    specialised_arrays::{equivalent, Outcome},
 };
 
 #[test]
@@ -51,7 +51,11 @@ fn dictionary_key_probes_have_equal_logical_cost_in_both_modes() {
     let script = Script::new("flux-metered-record-keys", "keys.flx", &source);
     let phases = |generic| -> usize {
         let mut command = script.command(Some("phases"));
-        configuration(&mut command, generic, &[("FLUX_MACHINA_METRICS", "1")]);
+        crate::support::configure_execution(
+            &mut command,
+            generic,
+            &[("FLUX_MACHINA_METRICS", "1")],
+        );
         let report = command.output().unwrap();
         assert!(
             report.status.success(),

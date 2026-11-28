@@ -16,7 +16,7 @@ from random import Random
 from statistics import NormalDist
 from tempfile import TemporaryDirectory
 
-from common import expr_program, process_env, run_cli
+from common import expr_program, policy_pair
 
 
 def q(x):
@@ -840,8 +840,8 @@ def fatal_cases(binary, source):
         (beta, "dist.cdf d 0.499r", "execution limit", {"FLUX_MAX_WORK": "60"}),
     )
     for header, expression, marker, overrides in cases:
-        source.write_text(f"{header}\n!^{{ ! print ({expression}); }};\n", encoding="ascii")
-        failures = [cli(binary, source, mode, overrides) for mode in (0, 1)]
+        code = f"{header}\n!^{{ ! print ({expression}); }};\n"
+        failures = list(cli_pair(binary, source, code, overrides))
         for output in failures:
             first = output.stderr.splitlines()[0] if output.stderr else ""
             if not output.returncode or output.stdout or ": R0001:" not in first or marker not in first:
@@ -873,20 +873,16 @@ twotail(d:distribution):r^apperr := ^{
         numeric("@ (\\x -> @ (@ &probability.pdf model) x) 3r", 1/math.sqrt(2*math.pi),
                 result=True, real=True),
     ])
-    source.write_text(header + "bad(d:distribution):r^apperr := ^{ ^? probability.sf d 0r };\n!^{};\n",
-                      encoding="ascii")
-    for mode in (0, 1):
-        output = cli(binary, source, mode)
+    code = header + "bad(d:distribution):r^apperr := ^{ ^? probability.sf d 0r };\n!^{};\n"
+    for output in cli_pair(binary, source, code):
         if not output.returncode or "E0402:" not in output.stderr or output.stdout:
             raise ValueError(f"incompatible staterr propagation was not rejected: {output}")
     return count + 1
 
 
-def cli(binary, source, mode, overrides=None):
-    path = source.resolve(strict=True)
-    env = process_env({"FLUX_OPTIMIZE": str(mode), **(overrides or {})})
-    return run_cli(binary, "run-hir", path, env=env, text=True, cwd=path.parent,
-                   timeout=30, check=False)
+def cli_pair(binary, source, code, overrides=None):
+    return policy_pair(binary, source, code, overrides=overrides, cwd=source.parent,
+                       text=True, timeout=30)
 
 
 def verify(binary, source, declarations, cases, batch_size=48):
@@ -894,8 +890,7 @@ def verify(binary, source, declarations, cases, batch_size=48):
     for start in range(0, len(cases), batch_size):
         batch = cases[start:start + batch_size]
         code = expr_program(declarations, (f"({case.expression})" for case in batch))
-        source.write_text(code, encoding="ascii")
-        outputs = [cli(binary, source, mode) for mode in (0, 1)]
+        outputs = list(cli_pair(binary, source, code))
         for mode, process in enumerate(outputs):
             if process.returncode != 0 or process.stderr:
                 raise RuntimeError(f"batch {start}, optimize={mode}: {process.stderr}\n{code}")
@@ -931,7 +926,7 @@ def main():
     rng = Random(args.seed)
     baseline = [case for _ in range(args.rounds) for case in existing_cases(rng)]
     with TemporaryDirectory(prefix="flux-statistica-") as directory:
-        source = Path(directory) / "oracle.flx"
+        source = Path(directory).resolve() / "oracle.flx"
         count = verify(binary, source, "", baseline)
         if not args.baseline:
             stats_cases = [*statistic_boundaries(), *additional_statistics()]

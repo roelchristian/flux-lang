@@ -1,27 +1,17 @@
-use crate::support::{flux, TempDir};
+use crate::support::{script_output, TempDir};
 use std::{fs, process::Output};
 
-struct Script(TempDir);
-
-impl Script {
-    fn new(source: &str) -> Self {
-        let dir = TempDir::new("flux-typed-errors");
-        fs::write(dir.join("test.flx"), source).expect("write isolated script");
-        Self(dir)
-    }
-
-    fn cli(&self, mode: &str) -> Output {
-        flux()
-            .current_dir(self.0.path())
-            .args([mode, "test.flx"])
-            .output()
-            .expect("invoke public CLI")
-    }
+fn script(source: &str) -> TempDir {
+    TempDir::with_script("flux-typed-errors", "test.flx", source)
 }
 
-fn strict(script: &Script, expected: &str) {
+fn cli(file: &TempDir, mode: &str) -> Output {
+    script_output(file.path(), [mode], "test.flx")
+}
+
+fn strict(script: &TempDir, expected: &str) {
     for mode in ["check", "hir", "run-hir"] {
-        let out = script.cli(mode);
+        let out = cli(script, mode);
         assert!(
             out.status.success(),
             "{mode}: {}",
@@ -36,9 +26,9 @@ fn strict(script: &Script, expected: &str) {
 }
 
 fn rejected(source: &str, expected: &[&str]) {
-    let script = Script::new(source);
+    let script = script(source);
     for mode in ["check", "hir"] {
-        let out = script.cli(mode);
+        let out = cli(&script, mode);
         let stderr = String::from_utf8_lossy(&out.stderr);
         assert!(
             !out.status.success()
@@ -73,7 +63,7 @@ fn success_bypasses_recovery_and_caret_arithmetic_is_unchanged() {
     ! emit ^/ 81;
 }};"#
     );
-    strict(&Script::new(&source), "4\n9\n8\n9\n");
+    strict(&script(&source), "4\n9\n8\n9\n");
 }
 
 #[test]
@@ -88,7 +78,7 @@ outer(x:q):(q^diverr)^diverr := ^{{ inner x }};
     ! emit ^= ^= outer 6 {{ zero : div 99 3; }} {{ zero : 7q; }};
 }};"#
     );
-    strict(&Script::new(&source), "7\n2\n");
+    strict(&script(&source), "7\n2\n");
 }
 
 #[test]
@@ -98,7 +88,7 @@ err :: { | plain; | detail s; };
 make(x:s):s^err := ^{ ^: detail x };
 emit(x) := !{ ^= ! io.print x { _ : (); } };
 !{ ! emit ^= make "original" { plain : "wrong"; detail msg : msg; }; };"#;
-    strict(&Script::new(source), "original\n");
+    strict(&script(source), "original\n");
 }
 
 #[test]
@@ -161,15 +151,15 @@ work(x:q):!(q^diverr) := !{{
     }}
 }};"#
     );
-    let fixture = Script::new(&source);
-    let check = fixture.cli("check");
+    let fixture = script(&source);
+    let check = cli(&fixture, "check");
     assert!(
         check.status.success(),
         "{}",
         String::from_utf8_lossy(&check.stderr)
     );
     assert!(check.stdout.is_empty());
-    let out = fixture.cli("run-hir");
+    let out = cli(&fixture, "run-hir");
     assert_eq!(out.status.code(), Some(1));
     assert_eq!(String::from_utf8_lossy(&out.stdout), "before\n");
     let stderr = String::from_utf8_lossy(&out.stderr);
@@ -198,9 +188,9 @@ empty:#row := #[];
     }
 };
 "#;
-    let fixture = Script::new(source);
+    let fixture = script(source);
     strict(&fixture, "");
-    let text = fs::read_to_string(fixture.0.join("out.csv")).expect("output CSV");
+    let text = fs::read_to_string(fixture.join("out.csv")).expect("output CSV");
     assert_eq!(text.replace("\r\n", "\n"), "name,value\n");
 }
 
@@ -212,7 +202,7 @@ each(x:q):q^diverr := div 12 x;
 recover(x:q^diverr):q := ^= x {{ zero : 0q; }};
 !{{ ! emit @: &recover (@: &each [3q 0q 6q]); }};"#
     );
-    strict(&Script::new(&source), "[4 0 2]\n");
+    strict(&script(&source), "[4 0 2]\n");
 }
 
 #[test]
@@ -222,14 +212,14 @@ fn ordinary_domain_error_is_not_caught_by_typed_recovery() {
 fatal(x:q):q^diverr := ^{{ / 1q x }};
 !{{ ! emit ^= fatal 0 {{ zero : 7q; }}; }};"#
     );
-    let f = Script::new(&source);
-    let check = f.cli("check");
+    let f = script(&source);
+    let check = cli(&f, "check");
     assert!(
         check.status.success(),
         "check: {}",
         String::from_utf8_lossy(&check.stderr)
     );
-    let out = f.cli("run-hir");
+    let out = cli(&f, "run-hir");
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(!out.status.success() && out.stdout.is_empty(), "{stderr}");
     assert!(
@@ -247,7 +237,7 @@ emit(x) := !{ ^= ! io.print x { _ : (); } };
     ! emit ^= math.div 1q 2q { divzero : 0q; range : 0q; };
     ! emit ^= math.div 1q 0q { divzero : 7q; range : 0q; };
 };"#;
-    strict(&Script::new(source), "1/2\n7\n");
+    strict(&script(source), "1/2\n7\n");
 }
 
 const CSV_WORKFLOW: &str = r#"
@@ -271,17 +261,17 @@ load(p:s):!(#obs^err) := !{
 
 #[test]
 fn requested_workflow_checks_runs_and_translates_csv_failure() {
-    let valid = Script::new(CSV_WORKFLOW);
-    fs::write(valid.0.join("input.csv"), "name,value\nexample,0.5\n").expect("valid CSV");
+    let valid = script(CSV_WORKFLOW);
+    fs::write(valid.join("input.csv"), "name,value\nexample,0.5\n").expect("valid CSV");
     strict(&valid, "");
 
     for (file, constructor) in [(None, "source"), (Some("name,value\n"), "empty")] {
-        let f = Script::new(CSV_WORKFLOW);
+        let f = script(CSV_WORKFLOW);
         if let Some(contents) = file {
-            fs::write(f.0.join("input.csv"), contents).expect("CSV fixture");
+            fs::write(f.join("input.csv"), contents).expect("CSV fixture");
         }
-        assert!(f.cli("check").status.success());
-        let out = f.cli("run-hir");
+        assert!(cli(&f, "check").status.success());
+        let out = cli(&f, "run-hir");
         let stderr = String::from_utf8_lossy(&out.stderr);
         assert_eq!(out.status.code(), Some(1), "{stderr}");
         assert!(
@@ -309,9 +299,9 @@ empty:#row := #[];
     ^= ! io.print .name parsed { _ : (); };
 };
 "#;
-    let f = Script::new(source);
+    let f = script(source);
     fs::write(
-        f.0.join("cells.csv"),
+        f.join("cells.csv"),
         "name,value\n\"missing\nname\",\ninvalid,oops\n",
     )
     .expect("CSV fixture");
@@ -329,19 +319,19 @@ pending := io.write "never.txt" "not executed";
     ()
 };
 "#;
-    let f = Script::new(source);
+    let f = script(source);
     strict(&f, "missing.txt\n");
-    assert!(!f.0.join("never.txt").exists());
+    assert!(!f.join("never.txt").exists());
 }
 
 #[test]
 fn source_using_new_carets_never_falls_back_to_legacy() {
-    let f = Script::new(&format!("{DIV}\n!{{ var [1q 2q]; () }};"));
-    let typed = f.cli("hir");
+    let f = script(&format!("{DIV}\n!{{ var [1q 2q]; () }};"));
+    let typed = cli(&f, "hir");
     let expected = String::from_utf8_lossy(&typed.stderr);
     if !typed.status.success() {
         assert!(expected.contains("E0400"), "{expected}");
-        let compatible = f.cli("check");
+        let compatible = cli(&f, "check");
         assert!(
             !compatible.status.success()
                 && String::from_utf8_lossy(&compatible.stderr).contains("E0400"),
@@ -378,7 +368,7 @@ via(x:q):q^diverr := ^{{ |{{ div 12 x; ^? $; + $ 1q }} }};
     ! emit ^= via 0 {{ zero : 0q; }};
 }};"#
     );
-    strict(&Script::new(&source), "5\n0\n");
+    strict(&script(&source), "5\n0\n");
 }
 
 #[test]
@@ -401,12 +391,12 @@ tbl:#row := #[row { name := "should-not-replace"; }];
     };
 };
 "#;
-    let f = Script::new(source);
+    let f = script(source);
     let original = "name\noriginal\n";
-    fs::write(f.0.join("existing.csv"), original).expect("existing CSV");
+    fs::write(f.join("existing.csv"), original).expect("existing CSV");
     strict(&f, "0b\nexists existing.csv\n");
     assert_eq!(
-        fs::read_to_string(f.0.join("existing.csv")).expect("original CSV"),
+        fs::read_to_string(f.join("existing.csv")).expect("original CSV"),
         original
     );
 }
@@ -422,10 +412,10 @@ row :: { left:q; right:q; };
         ("right,left\nbad,bad\nshort\n", "rowerr 3"),
         ("right,left\nrightbad,leftbad\n", "cellerr 2 left leftbad"),
     ] {
-        let f = Script::new(source);
-        fs::write(f.0.join("input.csv"), data).expect("CSV records");
-        assert!(f.cli("check").status.success());
-        let out = f.cli("run-hir");
+        let f = script(source);
+        fs::write(f.join("input.csv"), data).expect("CSV records");
+        assert!(cli(&f, "check").status.success());
+        let out = cli(&f, "run-hir");
         let stderr = String::from_utf8_lossy(&out.stderr);
         assert_eq!(out.status.code(), Some(1), "{stderr}");
         assert!(stderr.contains(expected), "{stderr}");
@@ -440,7 +430,7 @@ row :: { value:z; };
 !{ t:#row := ! csv.read "input.csv"; };
 "#;
     rejected(source, &["E0401"]);
-    let out = Script::new(source).cli("check");
+    let out = cli(&script(source), "check");
     let stderr = String::from_utf8(out.stderr).unwrap();
     assert!(stderr.contains("without handling its error"));
     assert!(stderr.contains("use ^= to recover or ^? inside a fallible boundary"));

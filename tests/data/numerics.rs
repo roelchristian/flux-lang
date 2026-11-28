@@ -1,6 +1,6 @@
 use super::script::Script;
-use crate::support::flux;
-use std::{fs, io::Write, process::Stdio};
+use crate::support::{flux, piped_output};
+use std::fs;
 
 const WIDE: &str = "340282366920938463463374607431768211457";
 const INLINE_MAX: &str = "170141183460469231731687303715884105727";
@@ -190,19 +190,8 @@ row :: { price:d; amount:z; rate:q; };
 
 #[test]
 fn repl_reports_domains_and_preserves_display_scale() {
-    let mut repl = flux()
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .expect("start REPL");
     let source = format!("+ {WIDE}z 1z\n+ 1.20d 2.3d\n/ 1.20d 3.0d\n:q\n");
-    repl.stdin
-        .take()
-        .unwrap()
-        .write_all(source.as_bytes())
-        .unwrap();
-    let out = repl.wait_with_output().unwrap();
+    let out = piped_output(&mut flux(), source.as_bytes());
     assert!(
         out.status.success() && out.stderr.is_empty(),
         "{}",
@@ -341,7 +330,7 @@ fn a_checked_division_cannot_recover_host_memory_exhaustion() {
 
 #[test]
 fn weighted_wide_operations_use_the_same_fuel_across_checked_entry_points() {
-    use super::specialised_arrays::{configuration, equivalent, Outcome};
+    use super::specialised_arrays::{equivalent, Outcome};
 
     let setup = format!(
         "<< \"math\"\nwide_small := {}z\nwide_large := {}z\n",
@@ -357,7 +346,7 @@ fn weighted_wide_operations_use_the_same_fuel_across_checked_entry_points() {
         let f = script(source);
         let inspect = |generic| {
             let mut cmd = f.command(Some("phases"));
-            configuration(&mut cmd, generic, &[]);
+            crate::support::configure_execution(&mut cmd, generic, &[]);
             let out = cmd.env("FLUX_MACHINA_METRICS", "1").output().unwrap();
             let stderr = String::from_utf8_lossy(&out.stderr);
             assert!(out.status.success(), "{stderr}");

@@ -787,8 +787,8 @@ Empty results retain the checked paired or left schema. See
 `=:` forms a dictionary of groups. `df.agg KEY SUMMARIZE T` groups T by
 KEY, then calls SUMMARIZE with the key followed by the group table.
 Groups follow first key appearance and retain row order. Empty output
-uses the checked schema without calling a sample summarizer. The
-reference grouping limit is 8,192 rows. See
+uses the checked schema without calling a sample summarizer. Grouping
+obeys the [host limits](implementation.md#runtime-policy). See
 [compound-key aggregation](../examples/tables/aggregation.flx).
 
 | Qualified alias | Equivalent form |
@@ -933,7 +933,9 @@ is an error; oversized reads need not drain the line.
 or variable), not the OS diagnostic. Rust hosts can inject regular-file
 input, buffered stdin, arguments and output, not filesystem writes,
 directories or process metadata. See [files](../examples/io/files.flx)
-and [arguments](../examples/io/arguments.flx).
+and [arguments](../examples/io/arguments.flx). Configured cumulative
+I/O quotas and runtime resource failures are fatal, not typed I/O outcomes;
+see [runtime policy](implementation.md#runtime-policy).
 
 ### Mathematics (Mathesis)
 
@@ -1239,12 +1241,11 @@ as a statistical result. See [inference](../examples/statistics/inference.flx).
 
 ### Numerical execution inspection
 
-Optimized and generic execution implement the same checked operations and
-eager failure order. `FLUX_OPTIMIZE=0` selects the generic reference path;
-it does not change the program's typing. `flux plan FILE` checks FILE but does
-not execute it. It lists numerical HIR dependencies, candidate operations and
-materialization boundaries. Shapes, physical layouts and final eligibility
-are determined during execution. See [numerical plans](../examples/mathematics/numerical-plans.flx).
+`flux plan FILE` checks the file without running it, listing numerical
+HIR dependencies, candidate operations and materialization boundaries.
+Shapes, layouts and final eligibility are determined at runtime. See
+[numerical plans](../examples/mathematics/numerical-plans.flx) and
+[reference execution](implementation.md#runtime-policy).
 
 ### Deferred queries and table analytics
 
@@ -1321,7 +1322,8 @@ named structural records and nested validity preserve absence independently.
 Supported dense arrays use explicit dimensions and row-major cells. Wide
 integers, rationals, decimals and other unrepresentable data return typed
 failures. There is no silent narrowing. Checked format/batch limits apply
-in addition to host budgets. Ordinary reads buffer a bounded wire snapshot. `arrow.fold PATH SEED F`
+in addition to [host budgets](implementation.md#runtime-policy).
+Ordinary reads buffer a bounded wire snapshot. `arrow.fold PATH SEED F`
 is a separate suspended action for an IPC **stream**: each checked batch
 is passed to a pure curried accumulator F of type `A->#Row->A`, and the
 action returns `!(A^dataerr)`. F runs once per nonempty batch in source
@@ -1474,10 +1476,10 @@ Numerals are decoded without floating point, preserving wide integers
 and decimal scale. Rational encoding requires a finite decimal
 expansion. Object fields reconstruct in schema order; duplicate, missing
 or unexpected keys are shape failures. Malformed text gives
-`invalidjson s`; shape, unsupported representations and resource
-failures give `jsonshape s`. **Reference implementation:** input and
-output are each capped at 1 MiB, with bounds on nesting, nodes and numeric
-expansion (1,000,000-digit decode budget). See the
+`invalidjson s`. Invalid shapes, unsupported representations and codec
+limits give `jsonshape s`; exhaustion of tracked runtime memory is fatal.
+The codec caps input and output at 1 MiB, with bounds on nesting, nodes and
+numeric expansion (1,000,000-digit decode budget). See the
 [wide-integer, exact-decimal and duplicate-key example](../examples/library/json.flx).
 
 ## Tail execution
@@ -1493,10 +1495,18 @@ bounded. See the [tail loop](../examples/tacit/tail-execution.flx) and
 
 ## Native environment
 
-Run `flux` for a session, `flux --help` for commands, and `flux --version`
-for the language draft and implementation version. `flux doc` lists
-native operations; `flux doc lin` lists a namespace and
-`flux doc '@:'` explains a name. Quote operators to protect shell punctuation.
+Run `flux` for a REPL, `flux --help` for options and `flux --version`
+for the language draft and implementation version. Quote symbolic names
+in the shell.
+
+| CLI command | Purpose |
+| --- | --- |
+| `flux FILE [-- ARGS...]`, `flux run-hir FILE [-- ARGS...]` | Run a checked script; the latter explicitly requires checked HIR |
+| `flux check FILE`, `flux hir FILE`, `flux interface FILE` | Check, inspect HIR or list exports without running the script |
+| `flux fmt FILE`, `flux fmt --check FILE` | Print formatted source or check it without rewriting files |
+| `flux doc [NAME]` | List native operations or explain a namespace or operation, e.g. `flux doc lin` or `flux doc '@:'` |
+| `flux plan FILE` | Inspect candidate numerical plans without executing |
+| `flux phases FILE`, `flux profile FILE [-- ARGS...]` | [Time or profile an execution](implementation.md#script-resource-profiling) |
 
 | REPL commands | Purpose |
 | --- | --- |
@@ -1542,5 +1552,7 @@ comment examples while showing help.
 
 ## Proposed and unimplemented
 
-Static shape-indexed types, a package registry, general lazy query
-planning, streaming execution and native compilation are unavailable.
+Static shape-indexed types, a package registry and native compilation
+are unavailable. Checked deferred [queries](#deferred-queries-and-table-analytics)
+and [IPC batch folding](#arrow-ipc-and-parquet) do not supply general
+external streaming or out-of-core queries.

@@ -1,7 +1,7 @@
 //! Benefits and observable constraints of direct checked dense ingress.
 use super::{
     script::Script,
-    specialised_arrays::{configuration, equivalent, Outcome},
+    specialised_arrays::{equivalent, Outcome},
 };
 
 #[test]
@@ -22,7 +22,7 @@ fn direct_range_admits_the_destination_without_a_boxed_staging_buffer() {
     let budget = [("FLUX_MAX_MEMORY", "170000")];
     for mode in [None, Some("run-hir")] {
         let mut packed = fixture.command(mode);
-        configuration(&mut packed, false, &budget);
+        crate::support::configure_execution(&mut packed, false, &budget);
         let packed = packed.output().expect("run compact range");
         assert!(
             packed.status.success() && packed.stderr.is_empty(),
@@ -33,7 +33,7 @@ fn direct_range_admits_the_destination_without_a_boxed_staging_buffer() {
 
         // The generic executor must still reserve its actual boxed staging.
         let mut generic = fixture.command(mode);
-        configuration(&mut generic, true, &budget);
+        crate::support::configure_execution(&mut generic, true, &budget);
         let generic = generic.output().expect("run generic range");
         assert!(!generic.status.success(), "{mode:?}");
         assert_eq!(generic.stdout, b"entered\n");

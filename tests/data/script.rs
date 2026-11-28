@@ -1,6 +1,5 @@
-use crate::support::{flux, TempDir};
+use crate::support::{script_command, TempDir};
 use std::{
-    fs,
     path::Path,
     process::{Command, Output},
 };
@@ -12,12 +11,10 @@ pub(super) struct Script {
 
 impl Script {
     pub(super) fn new(prefix: &str, entry: &'static str, source: &str) -> Self {
-        let script = Self {
-            directory: TempDir::new(prefix),
+        Self {
+            directory: TempDir::with_script(prefix, entry, source),
             entry,
-        };
-        script.write(entry, source);
-        script
+        }
     }
 
     pub(super) fn path(&self) -> &Path {
@@ -25,13 +22,11 @@ impl Script {
     }
 
     pub(super) fn write(&self, filename: &str, source: &str) {
-        fs::write(self.path().join(filename), source).expect("write fixture");
+        self.directory.write(filename, source);
     }
 
     pub(super) fn command(&self, mode: Option<&str>) -> Command {
-        let mut command = flux();
-        command.current_dir(self.path()).args(mode).arg(self.entry);
-        command
+        script_command(self.path(), mode, self.entry)
     }
 
     pub(super) fn run(&self, mode: Option<&str>) -> Output {

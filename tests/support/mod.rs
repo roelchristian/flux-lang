@@ -1,14 +1,81 @@
+// Each integration test target compiles this module independently.
+#![allow(dead_code)]
+
 use std::{
+    ffi::OsStr,
     fs,
-    io::ErrorKind,
+    io::{ErrorKind, Write},
     ops::Deref,
     path::{Path, PathBuf},
-    process::Command,
+    process::{Command, Output, Stdio},
     sync::atomic::{AtomicU64, Ordering},
 };
 
 pub fn flux() -> Command {
     Command::new(env!("CARGO_BIN_EXE_flux"))
+}
+
+/// Keep the calling fixture in control of cwd, path spelling and mode order.
+pub fn script_command(
+    directory: &Path,
+    args: impl IntoIterator<Item = impl AsRef<OsStr>>,
+    script: impl AsRef<Path>,
+) -> Command {
+    let mut command = flux();
+    command
+        .current_dir(directory)
+        .args(args)
+        .arg(script.as_ref());
+    command
+}
+
+pub fn script_output(
+    directory: &Path,
+    args: impl IntoIterator<Item = impl AsRef<OsStr>>,
+    script: impl AsRef<Path>,
+) -> Output {
+    script_command(directory, args, script)
+        .output()
+        .expect("invoke Flux CLI")
+}
+
+/// Run a finite stdin transcript and close the pipe before waiting for EOF.
+pub fn piped_output(command: &mut Command, input: &[u8]) -> Output {
+    let mut child = command
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("invoke Flux CLI");
+    child
+        .stdin
+        .take()
+        .expect("Flux stdin")
+        .write_all(input)
+        .expect("write Flux stdin");
+    child.wait_with_output().expect("wait for Flux output")
+}
+
+pub fn configure_execution(command: &mut Command, generic: bool, limits: &[(&str, &str)]) {
+    for variable in [
+        "FLUX_OPTIMIZE",
+        "FLUX_MAX_ELEMENTS",
+        "FLUX_MAX_MEMORY",
+        "FLUX_MAX_WORK",
+        "FLUX_MAX_RANK",
+        "FLUX_MAX_EXACT_BITS",
+        "FLUX_MAX_NUMERIC_ITERATIONS",
+        "FLUX_MAX_DEPTH",
+        "FLUX_MAX_FRAMES",
+        "FLUX_MAX_INPUT_BYTES",
+        "FLUX_MAX_OUTPUT_BYTES",
+    ] {
+        command.env_remove(variable);
+    }
+    if generic {
+        command.env("FLUX_OPTIMIZE", "0");
+    }
+    command.envs(limits.iter().copied());
 }
 
 /// Give each fixture a private directory, even across concurrent test binaries.
@@ -31,6 +98,20 @@ impl TempDir {
 
     pub fn path(&self) -> &Path {
         &self.0
+    }
+
+    pub fn with_script(prefix: &str, filename: &str, source: &str) -> Self {
+        let dir = Self::new(prefix);
+        dir.write(filename, source);
+        dir
+    }
+
+    pub fn write(&self, filename: &str, contents: impl AsRef<[u8]>) -> PathBuf {
+        let path = self.join(filename);
+        fs::create_dir_all(path.parent().expect("fixture file has a directory"))
+            .expect("create fixture directory");
+        fs::write(&path, contents).expect("write fixture file");
+        path
     }
 }
 

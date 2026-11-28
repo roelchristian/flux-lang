@@ -1,25 +1,6 @@
-use crate::support::{flux, TempDir};
+use crate::support::{script_output, TempDir};
 use flux_lang::lexer::lex;
-use std::{
-    fs,
-    path::{Path, PathBuf},
-    process::Output,
-};
-
-fn write(dir: &Path, name: &str, data: impl AsRef<[u8]>) -> PathBuf {
-    let path = dir.join(name);
-    fs::write(&path, data).expect("write fixture");
-    path
-}
-
-fn cli(dir: &Path, args: &[&str], path: &Path) -> Output {
-    flux()
-        .current_dir(dir)
-        .args(args)
-        .arg(path)
-        .output()
-        .expect("invoke Flux")
-}
+use std::{fs, process::Output};
 
 fn success(out: Output) -> String {
     assert!(
@@ -52,23 +33,25 @@ label:=@ id "literal -- spaces  { } &. \"";
 fn check_mode_detects_changes_and_never_rewrites() {
     let fixture = TempDir::new("layout");
     let before = MESSY.replace('\n', "\r\n");
-    let original = write(fixture.path(), "source.flx", &before);
-    let diff = cli(fixture.path(), &["fmt", "--check"], &original);
+    let original = fixture.write("source.flx", &before);
+    let diff = script_output(fixture.path(), ["fmt", "--check"], &original);
     assert_eq!(diff.status.code(), Some(1), "{diff:?}");
     assert_eq!(fs::read(&original).unwrap(), before.as_bytes());
 
-    let formatted = success(cli(fixture.path(), &["fmt"], &original));
+    let formatted = success(script_output(fixture.path(), ["fmt"], &original));
     assert_ne!(formatted, before);
     assert_eq!(fs::read(&original).unwrap(), before.as_bytes());
     assert!(formatted.ends_with('\n') && !formatted.contains('\r'));
 
-    let canonical = write(fixture.path(), "canonical.flx", &formatted);
-    assert!(cli(fixture.path(), &["fmt", "--check"], &canonical)
-        .status
-        .success());
+    let canonical = fixture.write("canonical.flx", &formatted);
+    assert!(
+        script_output(fixture.path(), ["fmt", "--check"], &canonical)
+            .status
+            .success()
+    );
     assert_eq!(fs::read(&canonical).unwrap(), formatted.as_bytes());
     assert_eq!(
-        success(cli(fixture.path(), &["fmt"], &canonical)),
+        success(script_output(fixture.path(), ["fmt"], &canonical)),
         formatted
     );
 }
@@ -76,8 +59,8 @@ fn check_mode_detects_changes_and_never_rewrites() {
 #[test]
 fn preserves_tokens_and_evaluation_across_reformatting() {
     let fixture = TempDir::new("layout");
-    let original = write(fixture.path(), "source.flx", MESSY);
-    let formatted = success(cli(fixture.path(), &["fmt"], &original));
+    let original = fixture.write("source.flx", MESSY);
+    let formatted = success(script_output(fixture.path(), ["fmt"], &original));
     assert_eq!(tokens(MESSY), tokens(&formatted));
     assert!(formatted.contains("id := &.;"), "{formatted}");
     assert!(
@@ -88,11 +71,11 @@ fn preserves_tokens_and_evaluation_across_reformatting() {
         formatted.contains("-- attached to the preceding declaration"),
         "{formatted}"
     );
-    let staged = write(fixture.path(), "formatted.flx", formatted);
+    let staged = fixture.write("formatted.flx", formatted);
     for path in [&original, &staged] {
-        success(cli(fixture.path(), &["check"], path));
+        success(script_output(fixture.path(), ["check"], path));
         assert_eq!(
-            success(cli(fixture.path(), &["run-hir"], path)),
+            success(script_output(fixture.path(), ["run-hir"], path)),
             "(literal -- spaces  { } &. \", [4 9])\n"
         );
     }
@@ -124,20 +107,24 @@ fn offside_preserves_margins_comments_and_run_results_in_lf_and_crlf() {
         "        ()\n",
     );
     for input in [source.to_owned(), source.replace('\n', "\r\n")] {
-        let input = write(fixture.path(), "offside.flx", input);
-        let formatted = success(cli(fixture.path(), &["fmt"], &input));
+        let input = fixture.write("offside.flx", input);
+        let formatted = success(script_output(fixture.path(), ["fmt"], &input));
         assert_eq!(formatted, expected);
         assert_eq!(tokens(source), tokens(&formatted));
-        let canonical = write(fixture.path(), "canonical.flx", &formatted);
+        let canonical = fixture.write("canonical.flx", &formatted);
         assert_eq!(
-            success(cli(fixture.path(), &["fmt"], &canonical)),
+            success(script_output(fixture.path(), ["fmt"], &canonical)),
             formatted
         );
-        success(cli(fixture.path(), &["fmt", "--check"], &canonical));
+        success(script_output(
+            fixture.path(),
+            ["fmt", "--check"],
+            &canonical,
+        ));
         for path in [&input, &canonical] {
-            success(cli(fixture.path(), &["check"], path));
+            success(script_output(fixture.path(), ["check"], path));
             assert_eq!(
-                success(cli(fixture.path(), &["run-hir"], path)),
+                success(script_output(fixture.path(), ["run-hir"], path)),
                 "(5, literal =>)\n"
             );
         }
@@ -148,9 +135,9 @@ fn offside_preserves_margins_comments_and_run_results_in_lf_and_crlf() {
 fn arrows_inside_comments_and_literals_do_not_change_explicit_formatting() {
     let fixture = TempDir::new("layout-no-opt-in");
     let source = r#"!{ ^{ ^? ! print "=>"; () } }; -- =>"#;
-    let path = write(fixture.path(), "explicit.flx", source);
+    let path = fixture.write("explicit.flx", source);
     assert_eq!(
-        success(cli(fixture.path(), &["fmt"], &path)),
+        success(script_output(fixture.path(), ["fmt"], &path)),
         "!{\n    ^{\n        ^? ! print \"=>\";\n        ()\n    }\n}; -- =>\n"
     );
 }
@@ -173,11 +160,14 @@ fn offside_format_retains_aligned_fields_guards_and_local_declarations() {
         "    neutral  := sign 0z\n",
         "    ! print (negative, neutral)\n",
     );
-    let path = write(fixture.path(), "alignment.flx", source);
-    assert_eq!(success(cli(fixture.path(), &["fmt"], &path)), source);
-    success(cli(fixture.path(), &["fmt", "--check"], &path));
+    let path = fixture.write("alignment.flx", source);
     assert_eq!(
-        success(cli(fixture.path(), &["run-hir"], &path)),
+        success(script_output(fixture.path(), ["fmt"], &path)),
+        source
+    );
+    success(script_output(fixture.path(), ["fmt", "--check"], &path));
+    assert_eq!(
+        success(script_output(fixture.path(), ["run-hir"], &path)),
         "(-1, 0)\n"
     );
 }
@@ -186,33 +176,35 @@ fn offside_format_retains_aligned_fields_guards_and_local_declarations() {
 fn offside_declaration_only_module_keeps_indentation_without_an_arrow_token() {
     let fixture = TempDir::new("offside-module-format");
     let source = ">> (square)\nsquare(x:z):z :=\n   y:=* x x\n   y\n";
-    let library = write(fixture.path(), "library.flx", source);
-    let program = write(
-        fixture.path(),
+    let library = fixture.write("library.flx", source);
+    let program = fixture.write(
         "script.flx",
         r#"<<"./library.flx":l; !^{ ! print (l.square 7z); };"#,
     );
-    let formatted_script = success(cli(fixture.path(), &["fmt"], &program));
+    let formatted_script = success(script_output(fixture.path(), ["fmt"], &program));
     assert!(
         formatted_script.contains("\n    ! print"),
         "{formatted_script}"
     );
     assert_eq!(fs::read_to_string(&library).unwrap(), source);
 
-    let canonical = success(cli(fixture.path(), &["fmt"], &library));
+    let canonical = success(script_output(fixture.path(), ["fmt"], &library));
     assert_eq!(tokens(source), tokens(&canonical));
     assert!(canonical.contains("\n   y := * x x\n   y\n"), "{canonical}");
     fs::write(&library, canonical).unwrap();
-    success(cli(fixture.path(), &["fmt", "--check"], &library));
-    assert_eq!(success(cli(fixture.path(), &["run-hir"], &program)), "49\n");
+    success(script_output(fixture.path(), ["fmt", "--check"], &library));
+    assert_eq!(
+        success(script_output(fixture.path(), ["run-hir"], &program)),
+        "49\n"
+    );
 }
 
 #[test]
 fn expands_multi_statement_blocks_with_four_space_nesting() {
     let fixture = TempDir::new("layout");
     let source = r#"!{ ^{ x:=2z; y:=+ x 3z; ^? ! print y; () } };"#;
-    let original = write(fixture.path(), "source.flx", source);
-    let formatted = success(cli(fixture.path(), &["fmt"], &original));
+    let original = fixture.write("source.flx", source);
+    let formatted = success(script_output(fixture.path(), ["fmt"], &original));
     assert_eq!(tokens(source), tokens(&formatted));
     let lines = formatted.lines().collect::<Vec<_>>();
     assert!(lines.contains(&"!{"), "{formatted}");
@@ -227,9 +219,9 @@ fn expands_multi_statement_blocks_with_four_space_nesting() {
         lines.contains(&"    }") && lines.contains(&"};"),
         "{formatted}"
     );
-    let rewritten = write(fixture.path(), "expanded.flx", formatted);
+    let rewritten = fixture.write("expanded.flx", formatted);
     assert_eq!(
-        success(cli(fixture.path(), &["run-hir"], &rewritten)),
+        success(script_output(fixture.path(), ["run-hir"], &rewritten)),
         "5\n"
     );
 }
@@ -244,8 +236,8 @@ fn multiline_tacit_and_guarded_cases_keep_nested_structure() {
 measure(x:z):z:=?{ > x 10z : @ square x; _ : x; };
 !{ ^= ! print (measure 3z,measure 11z) { _ : (); }; };
 "#;
-    let original = write(fixture.path(), "source.flx", source);
-    let formatted = success(cli(fixture.path(), &["fmt"], &original));
+    let original = fixture.write("source.flx", source);
+    let formatted = success(script_output(fixture.path(), ["fmt"], &original));
     assert_eq!(tokens(source), tokens(&formatted));
     assert!(formatted
         .lines()
@@ -254,9 +246,9 @@ measure(x:z):z:=?{ > x 10z : @ square x; _ : x; };
         formatted.lines().any(|line| line.starts_with("    @* *")),
         "{formatted}"
     );
-    let rewritten = write(fixture.path(), "formatted.flx", formatted);
+    let rewritten = fixture.write("formatted.flx", formatted);
     assert_eq!(
-        success(cli(fixture.path(), &["run-hir"], &rewritten)),
+        success(script_output(fixture.path(), ["run-hir"], &rewritten)),
         "(3, 121)\n"
     );
 }
@@ -301,21 +293,23 @@ a := .{
         ("lf.flx", source.to_owned()),
         ("crlf.flx", source.replace('\n', "\r\n")),
     ] {
-        let path = write(fixture.path(), name, &bytes);
-        let before = cli(fixture.path(), &["fmt", "--check"], &path);
+        let path = fixture.write(name, &bytes);
+        let before = script_output(fixture.path(), ["fmt", "--check"], &path);
         assert_eq!(before.status.code(), Some(1));
         assert!(before.stdout.is_empty());
         assert_eq!(fs::read(&path).unwrap(), bytes.as_bytes());
-        let formatted = success(cli(fixture.path(), &["fmt"], &path));
+        let formatted = success(script_output(fixture.path(), ["fmt"], &path));
         assert_eq!(tokens(source), tokens(&formatted));
         assert_eq!(anchors(source), anchors(&formatted));
         assert!(formatted.contains("\n    -- Stays above"), "{formatted}");
-        let formatted_path = write(fixture.path(), "canonical.flx", &formatted);
-        assert!(cli(fixture.path(), &["fmt", "--check"], &formatted_path)
-            .status
-            .success());
+        let formatted_path = fixture.write("canonical.flx", &formatted);
+        assert!(
+            script_output(fixture.path(), ["fmt", "--check"], &formatted_path)
+                .status
+                .success()
+        );
         assert_eq!(
-            success(cli(fixture.path(), &["run-hir"], &formatted_path)),
+            success(script_output(fixture.path(), ["run-hir"], &formatted_path)),
             "(-5, -- literal; [] {})\n"
         );
     }
@@ -324,8 +318,7 @@ a := .{
 #[test]
 fn keeps_small_tacit_forms_compact_and_divides_long_forks_into_branches() {
     let fixture = TempDir::new("layout");
-    let original = write(
-        fixture.path(),
+    let original = fixture.write(
         "tacit.flx",
         r#"sq := &{ @* * . . };
 point :: { x:q; y:q; };
@@ -336,14 +329,17 @@ mag:point->q := &{
 };
 "#,
     );
-    let formatted = success(cli(fixture.path(), &["fmt"], &original));
+    let formatted = success(script_output(fixture.path(), ["fmt"], &original));
     assert!(formatted.contains("sq := &{ @* * . . };"), "{formatted}");
     assert!(
         formatted.contains("    @* +\n        @. sq .x\n        @. sq .y"),
         "{formatted}"
     );
-    let path = write(fixture.path(), "formatted.flx", &formatted);
-    assert_eq!(success(cli(fixture.path(), &["fmt"], &path)), formatted);
+    let path = fixture.write("formatted.flx", &formatted);
+    assert_eq!(
+        success(script_output(fixture.path(), ["fmt"], &path)),
+        formatted
+    );
 }
 
 #[test]
@@ -359,16 +355,19 @@ norm/2  : z -> z -> z =>
 !^ =>
     ! print norm 3z 4z
 "#;
-    let original = write(fixture.path(), "original.flx", source.replace('\n', "\r\n"));
-    let formatted = success(cli(fixture.path(), &["fmt"], &original));
+    let original = fixture.write("original.flx", source.replace('\n', "\r\n"));
+    let formatted = success(script_output(fixture.path(), ["fmt"], &original));
     assert!(formatted.contains("sq/1    => * . ."), "{formatted}");
     assert!(formatted.contains("        sq $1"), "{formatted}");
     assert!(formatted.contains("        sq $2"), "{formatted}");
     assert_eq!(tokens(source), tokens(&formatted));
-    let canonical = write(fixture.path(), "formatted.flx", &formatted);
+    let canonical = fixture.write("formatted.flx", &formatted);
     assert_eq!(
-        success(cli(fixture.path(), &["fmt"], &canonical)),
+        success(script_output(fixture.path(), ["fmt"], &canonical)),
         formatted
     );
-    assert_eq!(success(cli(fixture.path(), &[], &canonical)), "25\n");
+    assert_eq!(
+        success(script_output(fixture.path(), None::<&str>, &canonical)),
+        "25\n"
+    );
 }

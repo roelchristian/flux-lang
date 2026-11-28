@@ -1,19 +1,12 @@
-use crate::support::{flux, TempDir};
-use std::{fs, process::Output};
-
-fn write(dir: &TempDir, path: &str, data: &str) {
-    let path = dir.join(path);
-    fs::create_dir_all(path.parent().unwrap()).expect("module directory");
-    fs::write(path, data).expect("write module fixture");
-}
+use crate::support::{script_output, TempDir};
+use std::process::Output;
 
 fn cli(dir: &TempDir, from: &str, command: &str, root: &str) -> Output {
-    let mut app = flux();
-    app.current_dir(dir.join(from));
-    if !command.is_empty() {
-        app.arg(command);
-    }
-    app.arg(root).output().expect("invoke Flux CLI")
+    script_output(
+        &dir.join(from),
+        Some(command).filter(|mode| !mode.is_empty()),
+        root,
+    )
 }
 
 fn accept(f: &TempDir, from: &str, path: &str, expected: &str) {
@@ -63,10 +56,9 @@ private(x:q):q := * x 2q;
 #[test]
 fn finance_workflow_uses_relative_interfaces_not_the_working_directory() {
     let f = TempDir::new("modules");
-    write(&f, "app/finance.flx", FINANCE);
-    write(&f, "finance.flx", "this is deliberately not Flux");
-    write(
-        &f,
+    f.write("app/finance.flx", FINANCE);
+    f.write("finance.flx", "this is deliberately not Flux");
+    f.write(
         "app/root.flx",
         r#"
 << "finance.flx" : fin;
@@ -83,16 +75,15 @@ ratio := fin.margin 12000 8500;
 #[test]
 fn the_interface_rejects_private_calls_wrong_arity_and_wrong_types() {
     let f = TempDir::new("modules");
-    write(&f, "finance.flx", FINANCE);
+    f.write("finance.flx", FINANCE);
     for (source, expected) in [
         ("fin.private 9q", "private"),
         ("fin.net 9q", "operand"),
         ("fin.net \"nine\" 2q", "unify"),
     ] {
-        write(
-            &f,
+        f.write(
             "root.flx",
-            &format!("<< \"finance.flx\" : fin;\nx := {source};\n!{{ () }};"),
+            format!("<< \"finance.flx\" : fin;\nx := {source};\n!{{ () }};"),
         );
         let diag = reject(&f, "root.flx", &[expected]);
         assert!(diag.contains("root.flx:2:"), "{diag}");
@@ -102,19 +93,16 @@ fn the_interface_rejects_private_calls_wrong_arity_and_wrong_types() {
 #[test]
 fn canonical_diamond_instantiates_the_dependency_once() {
     let f = TempDir::new("modules");
-    write(&f, "shared/base.flx", ">> (v);\nv:z := + 424242z 1z;\n");
-    write(
-        &f,
+    f.write("shared/base.flx", ">> (v);\nv:z := + 424242z 1z;\n");
+    f.write(
         "a/left.flx",
         "<< \"../shared/base.flx\" : d;\n>> (v);\nv:z := d.v;",
     );
-    write(
-        &f,
+    f.write(
         "b/right.flx",
         "<< \"../shared/./base.flx\" : d;\n>> (v);\nv:z := d.v;",
     );
-    write(
-        &f,
+    f.write(
         "root.flx",
         r#"
 << "a/left.flx" : left;
@@ -156,8 +144,7 @@ fn canonical_diamond_instantiates_the_dependency_once() {
 #[test]
 fn explicit_generic_functions_are_reinstantiated_and_function_values_keep_their_kind() {
     let f = TempDir::new("modules");
-    write(
-        &f,
+    f.write(
         "identity.flx",
         r#"
 >> (id, square, twice);
@@ -166,8 +153,7 @@ square(x:~a):~a | num ~a := * x x;
 twice:z->z := \x -> * x 2z;
 "#,
     );
-    write(
-        &f,
+    f.write(
         "root.flx",
         r#"
 << "identity.flx" : m;
@@ -176,8 +162,7 @@ twice:z->z := \x -> * x 2z;
 "#,
     );
     accept(&f, "", "root.flx", "(3, s, 1/4, 10)\n");
-    write(
-        &f,
+    f.write(
         "root.flx",
         "<< \"identity.flx\" : m;\nx := m.twice 5z;\n!{ () };",
     );
@@ -187,17 +172,16 @@ twice:z->z := \x -> * x 2z;
 #[test]
 fn ambiguous_aliases_and_inferred_value_exports_are_rejected() {
     let f = TempDir::new("modules");
-    write(&f, "one.flx", ">> (v);\nv:z := 1z;");
-    write(&f, "two.flx", ">> (v);\nv:z := 2z;");
-    write(
-        &f,
+    f.write("one.flx", ">> (v);\nv:z := 1z;");
+    f.write("two.flx", ">> (v);\nv:z := 2z;");
+    f.write(
         "root.flx",
         "<< \"one.flx\" : m;\n<< \"two.flx\" : m;\n!{ () };",
     );
     reject(&f, "root.flx", &["alias", "m"]);
 
-    write(&f, "one.flx", ">> (v);\nv := 1z;");
-    write(&f, "root.flx", "<< \"one.flx\" : m;\n!{ () };");
+    f.write("one.flx", ">> (v);\nv := 1z;");
+    f.write("root.flx", "<< \"one.flx\" : m;\n!{ () };");
     reject(&f, "root.flx", &["one.flx", "v"]);
 }
 
@@ -210,19 +194,17 @@ row :: { id:z; };
 make(x:z):row := row { id := x; };
 get(x:row):z := .id x;
 "#;
-    write(&f, "a.flx", library);
-    write(&f, "b.flx", library);
+    f.write("a.flx", library);
+    f.write("b.flx", library);
     let imports = "<< \"a.flx\" : a;\n<< \"b.flx\" : b;\n<< \"io\";\n";
-    write(
-        &f,
+    f.write(
         "root.flx",
-        &format!("{imports}x:a.row := a.make 3z; !{{ ^{{ ^? ! io.print a.get x; () }} }};"),
+        format!("{imports}x:a.row := a.make 3z; !{{ ^{{ ^? ! io.print a.get x; () }} }};"),
     );
     accept(&f, "", "root.flx", "3\n");
-    write(
-        &f,
+    f.write(
         "root.flx",
-        &format!("{imports}x := a.get (b.make 3z); !{{ () }};"),
+        format!("{imports}x := a.get (b.make 3z); !{{ () }};"),
     );
     reject(&f, "root.flx", &["root.flx:4:"]);
 }
@@ -235,13 +217,12 @@ fn qualified_sum_constructors_and_recovery_use_the_exported_identity() {
 failure :: { | message s; | spare; };
 fail(x:s):s^failure := ^{ ^: message x };
 "#;
-    write(&f, "a.flx", library);
-    write(&f, "b.flx", library);
+    f.write("a.flx", library);
+    f.write("b.flx", library);
     let imports = "<< \"a.flx\" : a;\n<< \"b.flx\" : b;\n<< \"io\";\n";
-    write(
-        &f,
+    f.write(
         "root.flx",
-        &format!(
+        format!(
             r#"{imports}
 raise(x:s):s^a.failure := ^{{ ^: a.message x }};
 !{{
@@ -250,9 +231,9 @@ raise(x:s):s^a.failure := ^{{ ^: a.message x }};
         ),
     );
     accept(&f, "", "root.flx", "(alpha, beta)\n");
-    write(&f,
+    f.write(
         "root.flx",
-        &format!("{imports}v := ^= a.fail \"alpha\" {{ b.message msg : msg; _ : \"unused\"; }}; !{{ () }};"),
+        format!("{imports}v := ^= a.fail \"alpha\" {{ b.message msg : msg; _ : \"unused\"; }}; !{{ () }};"),
     );
     reject(&f, "root.flx", &["root.flx:4:"]);
 }
@@ -260,20 +241,19 @@ raise(x:s):s^a.failure := ^{{ ^: a.message x }};
 #[test]
 fn only_the_root_may_have_an_entry_and_checks_execute_nothing() {
     let f = TempDir::new("modules");
-    write(
-        &f,
+    f.write(
         "bad.flx",
         "<< \"io\";\n!{ ^{ ^? ! io.write \"should-not-exist.txt\" \"bad\"; () } };",
     );
-    write(&f, "root.flx", "<< \"bad.flx\" : bad;\n!{ () };");
+    f.write("root.flx", "<< \"bad.flx\" : bad;\n!{ () };");
     reject(&f, "root.flx", &["bad.flx", "entry"]);
     assert!(!f.join("should-not-exist.txt").exists());
 
-    write(&f,
+    f.write(
         "good.flx",
         "<< \"io\";\n>> (pending);\npending:!(()^ioerr) := io.write \"should-not-exist.txt\" \"bad\";",
     );
-    write(&f, "root.flx", "<< \"good.flx\" : good;\n!{ () };");
+    f.write("root.flx", "<< \"good.flx\" : good;\n!{ () };");
     accept(&f, "", "root.flx", "");
     assert!(!f.join("should-not-exist.txt").exists());
 }
@@ -281,9 +261,9 @@ fn only_the_root_may_have_an_entry_and_checks_execute_nothing() {
 #[test]
 fn import_cycles_include_every_participating_file_and_an_import_location() {
     let f = TempDir::new("modules");
-    write(&f, "root.flx", "<< \"a.flx\" : a;\n!{ () };");
-    write(&f, "a.flx", "<< \"dir/b.flx\" : b;");
-    write(&f, "dir/b.flx", "<< \".././a.flx\" : a;");
+    f.write("root.flx", "<< \"a.flx\" : a;\n!{ () };");
+    f.write("a.flx", "<< \"dir/b.flx\" : b;");
+    f.write("dir/b.flx", "<< \".././a.flx\" : a;");
     let diag = reject(&f, "root.flx", &["cycle", "a.flx", "b.flx"]);
     assert!(diag.contains(".flx:1:"), "{diag}");
 }
@@ -291,15 +271,14 @@ fn import_cycles_include_every_participating_file_and_an_import_location() {
 #[test]
 fn imported_parse_type_and_runtime_errors_report_the_library_file() {
     let f = TempDir::new("modules");
-    write(&f, "root.flx", "<< \"lib.flx\" : lib;\n!{ () };");
-    write(&f, "lib.flx", ">> (bad);\nbad(x:z):z := + x;");
+    f.write("root.flx", "<< \"lib.flx\" : lib;\n!{ () };");
+    f.write("lib.flx", ">> (bad);\nbad(x:z):z := + x;");
     reject(&f, "root.flx", &["lib.flx:2:", "operand"]);
-    write(&f, "lib.flx", ">> (bad);\nbad(x:z):z := \"mistake\";");
+    f.write("lib.flx", ">> (bad);\nbad(x:z):z := \"mistake\";");
     reject(&f, "root.flx", &["lib.flx:2:"]);
 
-    write(&f, "lib.flx", ">> (bad);\nbad(x:q):q := / 1q x;");
-    write(
-        &f,
+    f.write("lib.flx", ">> (bad);\nbad(x:q):q := / 1q x;");
+    f.write(
         "root.flx",
         "<< \"lib.flx\" : lib;\n<< \"io\";\n!{ ^{ ^? ! io.print lib.bad 0q; () } };",
     );
@@ -323,7 +302,7 @@ fn remote_absolute_and_dynamic_source_imports_are_not_supported() {
         "<< \"C:/absolute.flx\" : m; !{ () };",
         "path := \"library.flx\"; << path : m; !{ () };",
     ] {
-        write(&f, "root.flx", source);
+        f.write("root.flx", source);
         reject(&f, "root.flx", &["root.flx:1:"]);
     }
 }
@@ -331,13 +310,12 @@ fn remote_absolute_and_dynamic_source_imports_are_not_supported() {
 #[test]
 fn imports_do_not_reexport_private_or_transitive_names() {
     let f = TempDir::new("modules");
-    write(&f, "a.flx", ">> (v);\nv:z := 1z;");
-    write(&f, "b.flx", "<< \"a.flx\" : a;\n>> (w);\nw:z := a.v;");
+    f.write("a.flx", ">> (v);\nv:z := 1z;");
+    f.write("b.flx", "<< \"a.flx\" : a;\n>> (w);\nw:z := a.v;");
     for visible in ["a.v", "b.v"] {
-        write(
-            &f,
+        f.write(
             "root.flx",
-            &format!("<< \"b.flx\" : b;\nx := {visible};\n!{{ () }};"),
+            format!("<< \"b.flx\" : b;\nx := {visible};\n!{{ () }};"),
         );
         reject(&f, "root.flx", &["root.flx:2:", visible]);
     }
@@ -346,9 +324,8 @@ fn imports_do_not_reexport_private_or_transitive_names() {
 #[test]
 fn default_module_namespace_and_public_path_api_share_the_same_loader() {
     let f = TempDir::new("modules");
-    write(&f, "app/finance.flx", FINANCE);
-    write(
-        &f,
+    f.write("app/finance.flx", FINANCE);
+    f.write(
         "app/edit.flx",
         "<< \"finance.flx\"; << \"io\"; !{ ^{ ^? ! io.print finance.net 12q 8q; () } };",
     );
@@ -362,12 +339,11 @@ fn default_module_namespace_and_public_path_api_share_the_same_loader() {
 #[test]
 fn an_uncaught_imported_failure_retains_origin_and_root_propagation_note() {
     let f = TempDir::new("modules");
-    write(&f,
+    f.write(
         "lib.flx",
         ">> (failure, fail);\nfailure :: { | missing; };\nfail(x:()):()^failure := ^{ ^: missing };",
     );
-    write(
-        &f,
+    f.write(
         "root.flx",
         "<< \"lib.flx\" : lib;\n!{ ^{ ^? lib.fail (); () } };",
     );
@@ -389,12 +365,11 @@ fn an_uncaught_imported_failure_retains_origin_and_root_propagation_note() {
 #[test]
 fn multiple_aliases_of_a_canonical_file_share_one_nominal_identity() {
     let f = TempDir::new("modules");
-    write(&f,
+    f.write(
         "row.flx",
         ">> (row, make, get);\nrow :: { id:z; };\nmake(x:z):row := row { id := x; };\nget(x:row):z := .id x;",
     );
-    write(
-        &f,
+    f.write(
         "root.flx",
         r#"
 << "row.flx" : left;
@@ -409,13 +384,13 @@ fn multiple_aliases_of_a_canonical_file_share_one_nominal_identity() {
 #[test]
 fn private_nominal_types_cannot_leak_through_public_interfaces() {
     let f = TempDir::new("modules");
-    write(&f, "root.flx", "<< \"lib.flx\" : lib;\n!{ () };");
+    f.write("root.flx", "<< \"lib.flx\" : lib;\n!{ () };");
     for source in [
         ">> (make);\nhidden :: { id:z; };\nmake(x:z):hidden := hidden { id := x; };",
         ">> (public);\nhidden :: { id:z; };\npublic :: { field:hidden; };",
         ">> (failure);\nhidden :: { id:z; };\nfailure :: { | one hidden; };",
     ] {
-        write(&f, "lib.flx", source);
+        f.write("lib.flx", source);
         reject(&f, "root.flx", &["lib.flx:3:", "private nominal", "hidden"]);
     }
 }
@@ -423,18 +398,15 @@ fn private_nominal_types_cannot_leak_through_public_interfaces() {
 #[test]
 fn public_nominal_from_a_dependency_can_appear_in_another_interface() {
     let f = TempDir::new("modules");
-    write(
-        &f,
+    f.write(
         "row.flx",
         ">> (row, make);\nrow :: { id:z; };\nmake(x:z):row := row { id := x; };",
     );
-    write(
-        &f,
+    f.write(
         "ops.flx",
         "<< \"row.flx\" : r;\n>> (get);\nget(x:r.row):z := .id x;",
     );
-    write(
-        &f,
+    f.write(
         "root.flx",
         r#"
 << "row.flx" : r;

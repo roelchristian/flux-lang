@@ -1,7 +1,8 @@
 //! Black-box parity with the independent generic evaluator. Representation
 //! selection, sharing and plan admission are checked by runtime unit tests.
 use super::script::Script;
-use std::process::{Command, Output};
+use crate::support::configure_execution;
+use std::process::Output;
 
 pub(super) enum Outcome<'a> {
     Ok(&'a str),
@@ -11,25 +12,9 @@ pub(super) enum Outcome<'a> {
     },
 }
 
-pub(super) fn configuration(command: &mut Command, generic: bool, limits: &[(&str, &str)]) {
-    command
-        .env_remove("FLUX_OPTIMIZE")
-        .env_remove("FLUX_MAX_ELEMENTS")
-        .env_remove("FLUX_MAX_MEMORY")
-        .env_remove("FLUX_MAX_WORK")
-        .env_remove("FLUX_MAX_RANK")
-        .env_remove("FLUX_MAX_EXACT_BITS")
-        .env_remove("FLUX_MAX_NUMERIC_ITERATIONS")
-        .env_remove("FLUX_MAX_DEPTH");
-    if generic {
-        command.env("FLUX_OPTIMIZE", "0");
-    }
-    command.envs(limits.iter().copied());
-}
-
 fn run(script: &Script, mode: Option<&str>, generic: bool, limits: &[(&str, &str)]) -> Output {
     let mut command = script.command(mode);
-    configuration(&mut command, generic, limits);
+    configure_execution(&mut command, generic, limits);
     command.output().expect("invoke Flux with array policy")
 }
 

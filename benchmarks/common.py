@@ -27,6 +27,29 @@ def run_cli(binary, *args, **options):
     return subprocess.run([binary, *args], capture_output=True, **options)
 
 
+def run_fixture(binary, path, source=None, *, mode="run-hir", relative=False, **options):
+    """Run a Flux fixture, optionally writing its exact authored source first.
+
+    The caller still chooses cwd, inherited vs pinned environment, timeout,
+    and text/byte streams. A relative invocation is used for stable spans.
+    """
+    if isinstance(source, bytes):
+        path.write_bytes(source)
+    elif source is not None:
+        path.write_text(source, encoding="ascii")
+    return run_cli(binary, *((mode,) if mode else ()), path.name if relative else path, **options)
+
+
+def policy_pair(binary, path, source, *, overrides=None, **options):
+    """Run a print-only fixture in both policies, writing its source only once."""
+    overrides = overrides or {}
+    env = process_env(overrides)
+    for mode in (0, 1):
+        yield run_fixture(binary, path, source if mode == 0 else None,
+                          env={**env, "FLUX_OPTIMIZE": overrides.get("FLUX_OPTIMIZE", str(mode))},
+                          **options)
+
+
 def timed_cli(binary, *args, **options):
     """Time process startup, captured I/O and exit, not fixture construction or validation."""
     start = perf_counter_ns()
@@ -67,3 +90,19 @@ def expr_program(declarations, outputs):
 
 def vector(items, suffix=""):
     return "[" + " ".join(f"{item}{suffix}" for item in items) + "]"
+
+
+def concat_lines(*rows):
+    return "".join(row + "\n" for row in rows)
+
+
+def tupled(*items):
+    return "(" + ", ".join(map(str, items)) + ")"
+
+
+def dims(*shape):
+    return vector(shape, "n")
+
+
+def arithmetic_declarations(count, suffix=""):
+    return "".join(f"x{i} := + {i}{suffix} (* {i}{suffix} 2{suffix});\n" for i in range(count))

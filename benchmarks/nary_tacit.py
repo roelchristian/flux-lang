@@ -6,7 +6,7 @@ from pathlib import Path
 from random import Random
 from tempfile import TemporaryDirectory
 
-from common import run_cli
+from common import run_fixture
 
 
 def literal(value):
@@ -44,8 +44,8 @@ norm(a,b,c:q):q := + (* a a) + (* b b) (* c c);
                 expected.extend([a * b + c] * 2 + [a*a + b*b + c*c] * 2)
             lines.append("()\n} };\n")
             entry.write_text("".join(lines), encoding="ascii")
-            for mode in [[], ["run-hir"]]:
-                result = run_cli(flux, *mode, entry, text=True)
+            for mode in ("", "run-hir"):
+                result = run_fixture(flux, entry, mode=mode, text=True)
                 if result.returncode:
                     raise SystemExit(result.stderr)
                 actual = [Fraction(line) for line in result.stdout.splitlines()]

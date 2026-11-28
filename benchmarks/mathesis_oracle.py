@@ -12,7 +12,7 @@ from pathlib import Path
 from random import Random
 from tempfile import TemporaryDirectory
 
-from common import expr_program, run_cli, vector
+from common import expr_program, run_fixture, vector
 
 
 @dataclass(frozen=True)
@@ -146,8 +146,7 @@ def run(binary, cases):
         for start in range(0, len(cases), 128):
             batch = cases[start:start + 128]
             source = expr_program(HEADER, (f"({case.expression})" for case in batch))
-            path.write_text(source, encoding="ascii")
-            process = run_cli(binary, "run-hir", path, text=True, cwd=directory, timeout=30)
+            process = run_fixture(binary, path, source, text=True, cwd=directory, timeout=30)
             lines = process.stdout.splitlines()
             if process.returncode or process.stderr or len(lines) != len(batch):
                 raise SystemExit(f"batch {start}: {process.stderr}\n"

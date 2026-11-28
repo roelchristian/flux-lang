@@ -1,18 +1,11 @@
-use crate::support::{flux, TempDir};
-use std::{
-    fs,
-    io::Write,
-    path::Path,
-    process::{Output, Stdio},
-};
+use crate::support::{piped_output, script_command, TempDir};
+use std::{path::Path, process::Output};
 
 pub(super) struct Fixture(TempDir);
 
 impl Fixture {
     pub(super) fn new(source: &str) -> Self {
-        let fixture = Self(TempDir::new("flux-language"));
-        fixture.write("main.flx", source);
-        fixture
+        Self(TempDir::with_script("flux-language", "main.flx", source))
     }
 
     pub(super) fn path(&self) -> &Path {
@@ -20,31 +13,18 @@ impl Fixture {
     }
 
     pub(super) fn write(&self, filename: &str, source: &str) {
-        fs::write(self.path().join(filename), source).expect("module fixture");
+        self.0.write(filename, source);
     }
 
     pub(super) fn cli(&self, mode: &str, input: &str) -> Output {
-        let mut command = flux();
-        command.current_dir(self.path());
-        if !mode.is_empty() {
-            command.arg(mode);
-        }
-        let mut child = command
-            .arg("main.flx")
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .expect("execute Flux");
-        if !input.is_empty() {
-            child
-                .stdin
-                .take()
-                .unwrap()
-                .write_all(input.as_bytes())
-                .unwrap();
-        }
-        child.wait_with_output().expect("wait for Flux")
+        piped_output(
+            &mut script_command(
+                self.path(),
+                Some(mode).filter(|mode| !mode.is_empty()),
+                "main.flx",
+            ),
+            input.as_bytes(),
+        )
     }
 
     pub(super) fn accepts(&self, input: &str, expected: &str) {
