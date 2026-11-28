@@ -11,12 +11,12 @@ from dataclasses import dataclass
 from decimal import Decimal, localcontext
 from fractions import Fraction
 import math
-import os
 from pathlib import Path
 from random import Random
 from statistics import NormalDist
-import subprocess
 from tempfile import TemporaryDirectory
+
+from common import expr_program, process_env, run_cli
 
 
 def q(x):
@@ -884,47 +884,38 @@ twotail(d:distribution):r^apperr := ^{
 
 def cli(binary, source, mode, overrides=None):
     path = source.resolve(strict=True)
-    env = {k: v for k, v in os.environ.items() if not k.upper().startswith("FLUX_")}
-    env["FLUX_OPTIMIZE"] = str(mode)
-    env.update(overrides or {})
-    return subprocess.run(
-        [binary, "run-hir", path], env=env, capture_output=True, text=True,
-        cwd=path.parent, timeout=30, check=False,
-    )
+    env = process_env({"FLUX_OPTIMIZE": str(mode), **(overrides or {})})
+    return run_cli(binary, "run-hir", path, env=env, text=True, cwd=path.parent,
+                   timeout=30, check=False)
 
 
 def verify(binary, source, declarations, cases, batch_size=48):
-    observed = 0
     failures = []
     for start in range(0, len(cases), batch_size):
         batch = cases[start:start + batch_size]
-        code = declarations + "\n!^{\n" + "".join(
-            f"    ! print ({case.expression});\n" for case in batch) + "};\n"
+        code = expr_program(declarations, (f"({case.expression})" for case in batch))
         source.write_text(code, encoding="ascii")
         outputs = [cli(binary, source, mode) for mode in (0, 1)]
         for mode, process in enumerate(outputs):
             if process.returncode != 0 or process.stderr:
                 raise RuntimeError(f"batch {start}, optimize={mode}: {process.stderr}\n{code}")
-        if outputs[0].stdout != outputs[1].stdout:
-            generic = outputs[0].stdout.splitlines()
-            optimized = outputs[1].stdout.splitlines()
-            if len(generic) != len(optimized):
-                failures.append(f"batch {start}: generic/optimized output length differs")
-            for case, actual, fast in zip(batch, generic, optimized):
-                if actual != fast:
-                    failures.append(
-                        f"{case.expression}: generic {actual!r} != optimized {fast!r}")
         lines = outputs[0].stdout.splitlines()
+        if outputs[0].stdout != outputs[1].stdout:
+            optimized = outputs[1].stdout.splitlines()
+            if len(lines) != len(optimized):
+                failures.append(f"batch {start}: generic/optimized output length differs")
+            for case, actual, fast in zip(batch, lines, optimized):
+                if actual != fast:
+                    failures.append(f"{case.expression}: generic {actual!r} != optimized {fast!r}")
         if len(lines) != len(batch):
             raise RuntimeError(
                 f"batch {start}: expected {len(batch)} outputs, got {len(lines)}\n{code}")
         for case, actual in zip(batch, lines, strict=True):
             if not case.matches(actual):
                 failures.append(f"{case.expression}: expected {case.expected}, got {actual!r}")
-            observed += 1
     if failures:
         raise ValueError("\n".join(failures))
-    return observed
+    return len(cases)
 
 
 def main():
@@ -956,14 +947,9 @@ def main():
             count += verify(binary, source,
                             '<< "dist";\nunbox(x) := ^= x { _ : ?! ?0; };',
                             [*probability_cases(), *probabilistic_boundaries(), *atom_quantiles()])
-            declarations, cases = regression_fixture()
-            count += verify(binary, source, declarations, cases)
-            declarations, cases = inference_fixture()
-            count += verify(binary, source, declarations, cases)
-            declarations, cases = random_fixture()
-            count += verify(binary, source, declarations, cases)
-            count += fatal_cases(binary, source)
-            count += module_fixture(binary, source)
+            for fixture in (regression_fixture, inference_fixture, random_fixture):
+                count += verify(binary, source, *fixture())
+            count += fatal_cases(binary, source) + module_fixture(binary, source)
     print(f"{count} independent Statistica results matched in each optimization mode")
 
 

@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
 """Measure three ordered exact-key joins on growing, overlapping tables."""
 import argparse
+from functools import partial
 from pathlib import Path
 from statistics import median
-from subprocess import run
 from tempfile import TemporaryDirectory
-from time import perf_counter_ns
+
+from common import paired_samples, timed_output
 
 
 def fixture(rows):
@@ -37,14 +38,9 @@ def main():
         for rows in (1000, 6000, 12000):
             source, output = fixture(rows)
             path.write_text(source, encoding="ascii")
-            timings = []
-            for _ in range(args.runs + 1):
-                start = perf_counter_ns()
-                result = run([binary, "run-hir", path], capture_output=True, text=True)
-                timings.append((perf_counter_ns() - start) / 1e6)
-                if result.returncode or result.stdout != output:
-                    raise RuntimeError(f"rows={rows}: {result.stdout!r}\n{result.stderr}")
-            print(f"rows={rows} median_ms={median(timings[1:]):.3f}")
+            probe = partial(timed_output, binary, "run-hir", path, expected=output, text=True)
+            timings, = paired_samples([probe], args.runs)
+            print(f"rows={rows} median_ms={median(timings):.3f}")
 
 
 if __name__ == "__main__":

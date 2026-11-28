@@ -19,84 +19,28 @@ FLUX_MAX_MEMORY overrides for 10M; inherited FLUX_* settings are removed.
 """
 import argparse
 import csv
-from dataclasses import dataclass, field
 from fractions import Fraction
-import hashlib
 import json
 import math
-import os
 from pathlib import Path
 import platform
 import re
-import signal
-from statistics import median
-import subprocess
 import sys
 from tempfile import TemporaryDirectory
-from time import perf_counter_ns
+
+from common import vector as sequence
+from paired import Arm, WARMUPS, Workload, arm_records, emit, result, rss_tool, run_workload, script
 
 
 DEFAULT_GROUPS = ("shared", "dense", "mathesis", "matrix")
 GROUPS = (*DEFAULT_GROUPS, "construction", "edge", "dag", "rectangular")
-PHASE_KEYS = ("parse_ns", "resolve_ns", "infer_ns", "elaborate_ns", "eval_ns")
-MACHINA_KEYS = ("plan_candidates", "plan_fused", "plan_replayed", "work_units", "tracked_peak_bytes")
-MACHINA_EXTRA = ("tracked_alloc_bytes", "fused_output_cells")
 MATRIX_SIZES = (128, 256, 512, 1024)
 LARGE_SIZES = (100_000, 1_000_000, 10_000_000)
 INT_LIMIT = 10_000_000
-WARMUPS = 1
-
-# Match only runtime budget diagnostics, not type/parser errors or arbitrary
-# crashes. In particular, a killed or panicking process is never a limit pass.
-LIMIT_DIAGNOSTIC = re.compile(
-    r"resource limit|array dimension exceeds|array element count exceeds|"
-    r"runtime numeric iteration limit|prototype nesting or recursion limit|"
-    r"collection limit|prototype range limit|(?:array |logical )?element (?:limit|budget)|"
-    r"(?:tracked |working )?memory (?:limit|budget)|"
-    r"(?:work|execution|runtime|evaluator|allocation|evaluation|fuel) "
-    r"(?:limit|budget)(?: exhausted| exceeded)?|"
-    r"(?:too many|excessive) (?:logical |array )?elements",
-    re.IGNORECASE,
-)
-
-
-@dataclass(frozen=True)
-class Workload:
-    name: str
-    group: str
-    source: str
-    expected: str
-    mode: str = "run-hir"
-    metadata: dict = field(default_factory=dict)
-
-
-@dataclass(frozen=True)
-class Arm:
-    name: str
-    binary: Path
-    flags: tuple
-    env: dict
-
-
-def sequence(items):
-    return "[" + " ".join(map(str, items)) + "]"
 
 
 def dimensions(*shape):
     return sequence(f"{n}n" for n in shape)
-
-
-def result(*items):
-    return "(" + ", ".join(map(str, items)) + ")"
-
-
-def script(definitions, body, prints=1):
-    return (
-        definitions
-        + "\n!^{\n"
-        + ("    ! print " + body + ";\n") * prints
-        + "};\n"
-    )
 
 
 def sampled(length):
@@ -120,23 +64,6 @@ def approximate_sample(name, coords, want):
         f"(< (| (- {cell(name, *point)} {real_literal(expected)})) 1e-12r)"
         for point, expected in zip(coords, want)
     ]
-
-
-def emit(name, group, definitions, steps, expressions, answers, *,
-         repeat=1, **metadata):
-    """Print only a small verification payload even for millions of cells."""
-    if len(expressions) != len(answers):
-        raise ValueError("workload verification width disagrees")
-    body = ("{ " + steps + " " if steps else "") + result(*expressions)
-    if steps:
-        body += " }"
-    return Workload(
-        name,
-        group,
-        script(definitions, body, repeat),
-        (result(*answers) + "\n") * repeat,
-        metadata={"kernel_repeats": repeat, **metadata},
-    )
 
 
 def shared_workloads(args, directory):
@@ -193,89 +120,70 @@ def real_output(name, group, definitions, steps, points, values, n, repeat=1):
     )
 
 
+def sampled_array(name, group, definitions, steps, shape, points, values, *, variable="value", **metadata):
+    return emit(
+        name, group, definitions, steps,
+        [f"dim {variable}", *numeric_sample(variable, points)],
+        [sequence(shape), *values], **metadata,
+    )
+
+
 def dense_workloads(args, n):
-    shape = dimensions(n)
-    definitions = f"a := form {shape} (.. 1z {n}z);"
+    shape = (n,)
+    items = f"form {dimensions(n)} (.. 1z {n}z)"
     points = [(i,) for i in sampled(n)]
     expected = [i for i, in points]
-    yield emit(
-        f"dense-input-{n}", "dense", definitions, "",
-        ["dim a", *numeric_sample("a", points)],
-        [sequence([n]), *expected],
-        elements=n,
-    )
-    yield emit(
-        f"dense-arithmetic-{n}", "dense", definitions,
-        "value := + (* a 3z) 2z;",
-        ["dim value", *numeric_sample("value", points)],
-        [sequence([n]), *(i * 3 + 2 for i in expected)],
-        repeat=args.kernel_repeats, elements=n,
-    )
-    yield emit(
-        f"dense-sum-{n}", "dense", definitions,
-        "value := +/ a;",
-        ["dim value", cell("value")], ["[]", n * (n + 1) // 2],
-        repeat=args.kernel_repeats, elements=n,
-    )
-    # Keep these contiguous real inputs integer-valued. The binary64
-    # products and every sum prefix stay below 2**53 even at 10M cells,
-    # so Python's integer formulas are independent, exact scalar oracles.
-    real = f"a := :r (form {shape} (.. 1z {n}z));"
+    triples = [i * 3 + 2 for i in expected]
+    total = n * (n + 1) // 2
+    real = f"a := :r ({items});"
     real_metadata = {"elements": n, "input_payload_f64_bytes": 8 * n}
-    yield emit(
-        f"real-input-{n}", "dense", real, "",
-        ["dim a", *numeric_sample("a", points)], [sequence([n]), *expected],
-        **real_metadata,
-    )
-    yield emit(
-        f"real-arithmetic-{n}", "dense", real, "value := + (* a 3r) 2r;",
-        ["dim value", *numeric_sample("value", points)],
-        [sequence([n]), *(i * 3 + 2 for i in expected)],
-        repeat=args.kernel_repeats, **real_metadata,
-    )
-    yield emit(
-        f"real-sum-{n}", "dense", real, "value := +/ a;",
-        ["dim value", cell("value")], ["[]", n * (n + 1) // 2],
-        repeat=args.kernel_repeats, **real_metadata,
-    )
+    # Integer-valued real inputs keep each prefix sum exactly representable
+    # even at 10M cells, so both domains share independent integer witnesses.
+    for kind, suffix, definitions, metadata in (
+        ("dense", "z", f"a := {items};", {"elements": n}),
+        ("real", "r", real, real_metadata),
+    ):
+        yield sampled_array(
+            f"{kind}-input-{n}", "dense", definitions, "", shape, points, expected,
+            variable="a", **metadata,
+        )
+        yield sampled_array(
+            f"{kind}-arithmetic-{n}", "dense", definitions, f"value := + (* a 3{suffix}) 2{suffix};",
+            shape, points, triples, repeat=args.kernel_repeats, **metadata,
+        )
+        yield sampled_array(
+            f"{kind}-sum-{n}", "dense", definitions, "value := +/ a;", (), [()], [total],
+            repeat=args.kernel_repeats, **metadata,
+        )
     yield real_output(
         f"real-negation-chain-{n}", "dense", real,
         "value := -: -: -: -: -: a;", points, [-i for i in expected], n,
         args.kernel_repeats,
     )
-    yield emit(
-        f"real-comparison-{n}", "dense", real,
-        f"value := >= a {real_literal(n / 2)};",
-        ["dim value", *numeric_sample("value", points)],
-        [sequence([n]), *("1b" if 2 * i >= n else "0b" for i in expected)],
+    yield sampled_array(
+        f"real-comparison-{n}", "dense", real, f"value := >= a {real_literal(n / 2)};",
+        shape, points, ("1b" if 2 * i >= n else "0b" for i in expected),
         repeat=args.kernel_repeats, **real_metadata,
     )
     rows, cols = rectangular_shape(n, args.width)
-    count = n
-    definitions = f"a := form {dimensions(rows, cols)} (.. 1z {count}z);"
-    points = list(zip(sampled(rows), sampled(cols)))
-    points.extend(((1, cols), (rows, 1)))
-    points = list(dict.fromkeys(points))
-    yield emit(
+    definitions = f"a := form {dimensions(rows, cols)} (.. 1z {n}z);"
+    points = tuple(dict.fromkeys((*zip(sampled(rows), sampled(cols)), (1, cols), (rows, 1))))
+    yield sampled_array(
         f"dense-broadcast-{rows}x{cols}", "dense",
         definitions + f"\nb := form {dimensions(cols)} (.. 101z {100 + cols}z);",
-        "value := + a b;",
-        ["dim value", *numeric_sample("value", points)],
-        [sequence([rows, cols]), *((r - 1) * cols + 2 * c + 100 for r, c in points)],
-        repeat=args.kernel_repeats, elements=count,
+        "value := + a b;", (rows, cols), points,
+        ((r - 1) * cols + 2 * c + 100 for r, c in points),
+        repeat=args.kernel_repeats, elements=n,
     )
     # Reverse both axes, then take a nonzero-offset rectangular view.
     starts = (2 if cols > 1 else 1, 2 if rows > 1 else 1)
     c_count, r_count = cols - starts[0] + 1, rows - starts[1] + 1
     points = list(dict.fromkeys(((1, 1), (c_count, 1), (1, r_count), (c_count, r_count))))
-    yield emit(
-        f"dense-transpose-section-{rows}x{cols}", "dense",
-        '<< "arr";\n' + definitions,
+    yield sampled_array(
+        f"dense-transpose-section-{rows}x{cols}", "dense", '<< "arr";\n' + definitions,
         f"value := arr.sect {dimensions(*starts)} {dimensions(c_count, r_count)} (|: a);",
-        ["dim value", *numeric_sample("value", points)],
-        [sequence([c_count, r_count]),
-         *((r + starts[1] - 2) * cols + c + starts[0] - 1 for c, r in points)],
-        repeat=args.kernel_repeats, elements=count,
+        (c_count, r_count), points, ((r + starts[1] - 2) * cols + c + starts[0] - 1 for c, r in points),
+        repeat=args.kernel_repeats, elements=n,
     )
 
 
@@ -305,10 +213,9 @@ def construction_workloads(args, n):
     for domain in ("z", "n", "r"):
         init = (f":r (form {shape} ({items}))" if domain == "r"
                 else f"form {shape} (.. 1{domain} {n}{domain})")
-        yield emit(
+        yield sampled_array(
             f"construction-inline-{domain}-{n}", "construction", f"a := {init};", "",
-            ["dim a", *numeric_sample("a", coords)],
-            [sequence([n]), *points], elements=n, path=f"inline {domain}",
+            (n,), coords, points, variable="a", elements=n, path=f"inline {domain}",
         )
     # This control matches the input preparation of the Mathesis workloads.
     yield real_output(
@@ -323,23 +230,20 @@ def construction_workloads(args, n):
         wanted = points if layout == "contiguous" else tuple(
             ((i - 1) % rows) * cols + (i - 1) // rows + 1 for i in points
         )
-        yield emit(
+        yield sampled_array(
             f"construction-reshape-{layout}-{n}", "construction", base,
-            f"value := form {shape} {source};",
-            ["dim value", *numeric_sample("value", coords)],
-            [sequence([n]), *wanted], repeat=args.kernel_repeats,
-            elements=n, path=f"{layout} reshape",
+            f"value := form {shape} {source};", (n,), coords, wanted,
+            repeat=args.kernel_repeats, elements=n, path=f"{layout} reshape",
         )
 
     # Combine a strided input with a singleton-axis broadcast.
     view_points = list(dict.fromkeys(((1, 1), (cols, rows), ((cols + 1) // 2, (rows + 1) // 2))))
     values = [((j - 1) * cols + i) + j for i, j in view_points]
-    yield emit(
+    yield sampled_array(
         f"real-strided-broadcast-{n}", "construction",
         base + f"\nb := |: a;\noffsets := :r (form {dimensions(rows)} (.. 1z {rows}z));",
-        "value := + b offsets;",
-        ["dim value", *numeric_sample("value", view_points)],
-        [sequence([cols, rows]), *values], repeat=args.kernel_repeats, elements=n,
+        "value := + b offsets;", (cols, rows), view_points, values,
+        repeat=args.kernel_repeats, elements=n,
     )
 
 
@@ -377,11 +281,9 @@ def edge_workloads(args, n):
         ("even", "-: -: -: -: a", ("-0", "0")),
         ("odd", "-: -: -: -: -: a", ("0", "-0")),
     ):
-        yield emit(
+        yield sampled_array(
             f"signed-zero-{parity}-{n}", "edge", definitions, f"value := {chain};",
-            ["dim value", *numeric_sample("value", checks)],
-            [sequence([2, columns]), *values],
-            repeat=args.kernel_repeats, elements=2 * columns,
+            (2, columns), checks, values, repeat=args.kernel_repeats, elements=2 * columns,
         )
 
 
@@ -418,19 +320,14 @@ def matrix_workloads(args, n):
         setup = definitions + binding
         metadata = {"elements": n * n, "right_layout": layout,
                     "input_payload_f64_bytes": 8 * n * n}
-        shape = sequence([n, n])
-        yield emit(
-            f"matrix-input-{layout}-{n}x{n}", "matrix", setup, "",
-            ["dim b", *numeric_sample("b", points)],
-            [shape, *((j - 1) * n + i for i, j in points)],
-            **metadata,
+        yield sampled_array(
+            f"matrix-input-{layout}-{n}x{n}", "matrix", setup, "", (n, n), points,
+            ((j - 1) * n + i for i, j in points), variable="b", **metadata,
         )
-        yield emit(
-            f"matmul-{layout}-{n}x{n}", "matrix", setup, "value := arr.mul a b;",
-            ["dim value", *numeric_sample("value", points)], [shape, *want],
+        yield sampled_array(
+            f"matmul-{layout}-{n}x{n}", "matrix", setup, "value := arr.mul a b;", (n, n), points, want,
             repeat=args.kernel_repeats, multiply_accumulates=n ** 3, **metadata,
         )
-
 
 
 def dag_workloads(args, n):
@@ -519,18 +416,17 @@ def dag_workloads(args, n):
         [sequence(shape), *(r * cols + c + 1 for c, r in places), -4 * cols * (rows - 1)],
         elements=n, output_elements=(cols - 1) * (rows - 1), role="setup",
     )
+    expected = ["1b" if 2 * (r * cols + c + 1) <= 4 * cols * (rows - r) else "0b"
+                for c, r in places]
     for name, rhs, role in (
         ("strided-broadcast", "bias", "kernel"),
         ("computed-broadcast-control", "(* (| b) 0.5r)", "layout barrier"),
     ):
         # Do not silently label a rejected smaller computed branch as fused.
         # The planner can broadcast the already evaluated packed bias leaf.
-        yield emit(
-            f"dag-{name}-{n}", "dag", setup,
-            f"value := <= (| (-: view)) {rhs};",
-            ["dim value", *numeric_sample("value", places)],
-            [sequence(shape), *("1b" if 2 * (r * cols + c + 1) <= 4 * cols * (rows - r) else "0b"
-                                 for c, r in places)],
+        yield sampled_array(
+            f"dag-{name}-{n}", "dag", setup, f"value := <= (| (-: view)) {rhs};",
+            shape, places, expected,
             repeat=args.kernel_repeats, elements=n,
             output_elements=(cols - 1) * (rows - 1), role=role,
             throughput_units=(cols - 1) * (rows - 1) * args.kernel_repeats,
@@ -563,10 +459,9 @@ def rectangular_matrix_workloads(args, n):
             [sequence([rows, inner]), sequence([inner, cols]), rows + inner, inner - cols],
             role="setup", layout=layout,
         )
-        yield emit(
+        yield sampled_array(
             f"rect-matmul-{suffix}", "rectangular", setup, "value := arr.mul a b;",
-            ["dim value", *numeric_sample("value", points)],
-            [sequence([rows, cols]), *(squares + (i - j) * ones - i * j * inner for i, j in points)],
+            (rows, cols), points, (squares + (i - j) * ones - i * j * inner for i, j in points),
             repeat=args.kernel_repeats, role="kernel", layout=layout,
             multiply_accumulates=macs, throughput_units=macs * args.kernel_repeats,
         )
@@ -575,25 +470,18 @@ def rectangular_matrix_workloads(args, n):
 def workloads(args, directory):
     if "shared" in args.groups:
         yield from shared_workloads(args, directory)
-    sizes = list(dict.fromkeys(args.elements + (list(LARGE_SIZES) if args.large else [])))
-    for n in sizes:
-        if "dense" in args.groups:
-            yield from dense_workloads(args, n)
-        if "mathesis" in args.groups:
-            yield from mathesis_workloads(args, n)
-        if "construction" in args.groups:
-            yield from construction_workloads(args, n)
-        if "edge" in args.groups:
-            yield from edge_workloads(args, n)
-        if "dag" in args.groups:
-            yield from dag_workloads(args, n)
-    if "matrix" in args.groups or "rectangular" in args.groups:
-        sizes = list(MATRIX_SIZES) if args.standard_matrices else args.matrix_sizes
-        for n in dict.fromkeys(sizes):
-            if "matrix" in args.groups:
-                yield from matrix_workloads(args, n)
-            if "rectangular" in args.groups:
-                yield from rectangular_matrix_workloads(args, n)
+    vector_groups = (
+        ("dense", dense_workloads), ("mathesis", mathesis_workloads),
+        ("construction", construction_workloads), ("edge", edge_workloads), ("dag", dag_workloads),
+    )
+    matrix_groups = (("matrix", matrix_workloads), ("rectangular", rectangular_matrix_workloads))
+    sizes = (*args.elements, *(LARGE_SIZES if args.large else ()))
+    matrices = MATRIX_SIZES if args.standard_matrices else args.matrix_sizes
+    for counts, groups in ((sizes, vector_groups), (matrices, matrix_groups)):
+        selected = [build for name, build in groups if name in args.groups]
+        for n in dict.fromkeys(counts):
+            for build in selected:
+                yield from build(args, n)
 
 
 def env_pairs(items):
@@ -612,228 +500,6 @@ def arm(name, path, flags, env):
     if not flags:
         overrides.setdefault("FLUX_OPTIMIZE", "1")
     return Arm(name, path.resolve(strict=True), tuple(flags), overrides)
-
-
-def process_env(overrides):
-    return {
-        **{name: value for name, value in os.environ.items()
-           if not name.upper().startswith("FLUX_")},
-        **overrides,
-    }
-
-
-def phase_metrics(stderr):
-    """Accept only the timing protocol from a successful phase invocation."""
-    timings = {}
-    for line in stderr.splitlines():
-        key, sep, value = line.partition("\t")
-        if not sep or key not in (*PHASE_KEYS, *MACHINA_KEYS, *MACHINA_EXTRA) or key in timings or not value.isdecimal():
-            return None
-        timings[key] = int(value)
-    keys = set(timings)
-    counters = keys - set(PHASE_KEYS)
-    if not set(PHASE_KEYS) <= keys or (counters and not set(MACHINA_KEYS) <= keys):
-        return None
-    return timings
-
-
-def resource_failure(stderr):
-    # Do not let code excerpts/comments relabel ordinary fatal errors.
-    lines = stderr.splitlines()
-    if not lines:
-        return False
-    primary = re.match(r"^(?:.*?: )?R0001: (.*)$", lines[0])
-    return bool(primary and LIMIT_DIAGNOSTIC.search(primary.group(1)))
-
-
-# Run one Flux child per wrapper, so Linux RUSAGE_CHILDREN is per run
-# rather than a cumulative maximum across samples. Exclude Python's wrapper
-# startup from wall time. GNU time is preferred if present.
-RUSAGE_WRAPPER = """
-import resource, subprocess, sys, time
-from pathlib import Path
-start = time.perf_counter_ns()
-child = subprocess.run(sys.argv[2:])
-elapsed = time.perf_counter_ns() - start
-rss = resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss
-Path(sys.argv[1]).write_text(f"{rss} {elapsed}", encoding="ascii")
-if child.returncode < 0:
-    raise SystemExit(128 - child.returncode)
-raise SystemExit(child.returncode)
-"""
-
-
-def rss_tool(disabled):
-    if disabled or sys.platform != "linux":
-        return None
-    path = Path("/usr/bin/time")
-    if path.is_file():
-        try:
-            info = subprocess.run([str(path), "--version"], capture_output=True, timeout=3)
-            if b"GNU" in info.stdout + info.stderr:
-                return str(path)
-        except (OSError, subprocess.TimeoutExpired):
-            pass
-    return "linux-rusage"
-
-
-def timed(arm, workload, directory, source, timer, args, *, phase=False):
-    cmd = [str(arm.binary), *arm.flags, "phases" if phase else workload.mode, source.name]
-    rss_path = directory / "peak-rss.txt"
-    if timer:
-        rss_path.unlink(missing_ok=True)
-    if timer == "linux-rusage":
-        cmd = [sys.executable, "-c", RUSAGE_WRAPPER, str(rss_path), *cmd]
-    elif timer:
-        cmd = [timer, "-q", "-f", "%M", "-o", str(rss_path), "--", *cmd]
-    begin = perf_counter_ns()
-    environment = process_env(arm.env)
-    if phase and getattr(args, "machina_metrics", False):
-        environment["FLUX_MACHINA_METRICS"] = "1"
-    with subprocess.Popen(
-        cmd, cwd=directory, env=environment,
-        stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-        text=True, encoding="utf-8", start_new_session=timer is not None,
-    ) as process:
-        try:
-            stdout, stderr = process.communicate(timeout=args.timeout)
-        except subprocess.TimeoutExpired:
-            # Killing the RSS wrapper alone leaves its Flux child running.
-            if timer:
-                try:
-                    os.killpg(process.pid, signal.SIGKILL)
-                except ProcessLookupError:
-                    pass
-            else:
-                process.kill()
-            process.communicate()
-            if args.allow_timeouts:
-                return {"status": "timeout", "seconds": args.timeout}
-            raise
-    wall_ms = (perf_counter_ns() - begin) / 1e6
-    phases = phase_metrics(stderr) if phase else None
-    invalid_diagnostics = phases is None if phase else bool(stderr)
-    if process.returncode or stdout != workload.expected or invalid_diagnostics:
-        if (
-            args.allow_limits
-            and process.returncode == 1
-            and (not stdout or stdout.endswith("\n"))
-            and workload.expected.startswith(stdout)
-            and "panic" not in stderr.lower()
-            and resource_failure(stderr)
-        ):
-            return {"status": "limited", "stderr": stderr.strip(),
-                    "verified_output_lines": len(stdout.splitlines())}
-        raise RuntimeError(
-            f"{arm.name} {workload.name}: exit {process.returncode}\n"
-            f"expected {workload.expected!r}; got {stdout!r}\n{stderr}"
-        )
-    peak_rss = None
-    if timer and rss_path.exists():
-        data = rss_path.read_text(encoding="ascii").split()
-        if timer == "linux-rusage" and len(data) == 2:
-            peak_rss, elapsed_ns = map(int, data)
-            wall_ms = elapsed_ns / 1e6
-        elif len(data) == 1 and data[0].isdigit():
-            peak_rss = int(data[0])
-    measured = {"status": "ok", "wall_ms": wall_ms, "peak_rss_kib": peak_rss}
-    if phases is not None:
-        measured["phase_ns"] = phases
-    return measured
-
-
-def summarize(samples):
-    walls = [v["wall_ms"] for v in samples]
-    rss = [v["peak_rss_kib"] for v in samples if v["peak_rss_kib"] is not None]
-    result = {
-        "status": "ok",
-        "wall_median_ms": round(median(walls), 3),
-        "wall_samples_ms": [round(x, 3) for x in walls],
-        "rss_median_kib": median(rss) if rss else None,
-        "rss_samples_kib": [v["peak_rss_kib"] for v in samples],
-    }
-    if "phase_ns" in samples[0]:
-        phases = {key: [v["phase_ns"][key] for v in samples] for key in PHASE_KEYS}
-        result["phase_samples_ns"] = phases
-        result["phase_medians_ns"] = {key: round(median(values)) for key, values in phases.items()}
-        counters = [key for key in (*MACHINA_KEYS, *MACHINA_EXTRA) if key in samples[0]["phase_ns"]]
-        if counters:
-            if any((set(v["phase_ns"]) - set(PHASE_KEYS)) != set(counters) for v in samples):
-                raise RuntimeError("phase samples disagree about available Machina counters")
-            metrics = {key: [v["phase_ns"][key] for v in samples] for key in counters}
-            result["machina_samples"] = metrics
-            result["machina_medians"] = {key: round(median(values)) for key, values in metrics.items()}
-    return result
-
-
-def run_workload(workload, arms, directory, source, timer, args, *, phase=False):
-    source.write_text(workload.source, encoding="ascii")
-    samples = {item.name: [] for item in arms}
-    results = {}
-    active = []
-    for item in arms:
-        if item.name == "reference-0.17" and workload.group == "mathesis":
-            results[item.name] = {"status": "skipped", "reason": "not supported in Draft 0.17"}
-            continue
-        check = timed(item, workload, directory, source, timer, args, phase=phase)
-        if check["status"] == "ok":
-            active.append(item)
-        else:
-            results[item.name] = check
-    # Warmup is also verified. Rotate/reverse, rather than always reheating
-    # or cooling one binary first when there are more than two arms.
-    for run in range(args.runs):
-        order = active[run % len(active):] + active[:run % len(active)] if active else []
-        if (run // max(len(active), 1)) % 2:
-            order.reverse()
-        for item in order:
-            if item.name in results:
-                continue
-            data = timed(item, workload, directory, source, timer, args, phase=phase)
-            if data["status"] != "ok":
-                results[item.name] = {**data, "successful_samples": len(samples[item.name])}
-            else:
-                samples[item.name].append(data)
-    for name, observations in samples.items():
-        if name not in results:
-            results[name] = summarize(observations)
-    result = {
-        "group": workload.group,
-        "source_sha256": hashlib.sha256(workload.source.encode("ascii")).hexdigest(),
-        **workload.metadata,
-        "arms": results,
-    }
-    units = workload.metadata.get("throughput_units")
-    if units is not None:
-        for observation in results.values():
-            if observation["status"] == "ok" and observation["wall_median_ms"] > 0:
-                observation["nominal_units_per_s"] = round(units * 1000 / observation["wall_median_ms"])
-    if getattr(args, "phases", False) and not phase:
-        # The phases CLI does not propagate a natural script exit status.
-        # Verify ordinary execution before running it for timing.
-        checked = [item for item in arms if results[item.name]["status"] == "ok"]
-        if checked:
-            phase_arms = run_workload(workload, checked, directory, source, None, args, phase=True)
-            result["phase_arms"] = phase_arms["arms"]
-    if getattr(args, "inspect_plans", False) and not phase:
-        candidate = next(item for item in arms if item.name == "after")
-        plan = subprocess.run(
-            [candidate.binary, *candidate.flags, "plan", source.name], cwd=directory,
-            env=process_env(candidate.env), capture_output=True, text=True, encoding="utf-8",
-            timeout=args.timeout, check=False,
-        )
-        if plan.returncode or plan.stderr:
-            raise RuntimeError(f"{workload.name}: candidate plan inspection failed: {plan.stderr}")
-        result["candidate_plan"] = plan.stdout
-    return result
-
-
-def sha256(path):
-    digest = hashlib.sha256()
-    with path.open("rb") as file:
-        for data in iter(lambda: file.read(64 * 1024), b""):
-            digest.update(data)
-    return digest.hexdigest()
 
 
 def bound(value, lo, hi, label):
@@ -949,11 +615,7 @@ def main():
         "runs": args.runs,
         "warmups": WARMUPS,
         "argv": sys.argv[1:],
-        "arms": {
-            item.name: {"binary": str(item.binary), "sha256": sha256(item.binary),
-                        "flags": item.flags, "env": item.env}
-            for item in arms
-        },
+        "arms": arm_records(arms, include_flags=True),
         "results": results,
     }, indent=2))
 

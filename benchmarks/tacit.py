@@ -2,11 +2,12 @@
 """Compare 0.7 tacit expressions with their ordinary closure equivalents."""
 
 import argparse
+from functools import partial
 from pathlib import Path
 from statistics import median
-from subprocess import run
 from tempfile import TemporaryDirectory
-from time import perf_counter_ns
+
+from common import paired_samples, timed_output
 
 
 def fixture(prefix, tacit, explicit, body, expected, command="run-hir"):
@@ -76,18 +77,6 @@ key2(a:z,b:s):(z,s) := (a,b);''',
     )
 
 
-def invoke(binary, command, script, expected):
-    start = perf_counter_ns()
-    result = run([binary, command, script], capture_output=True)
-    ms = (perf_counter_ns() - start) / 1_000_000
-    if result.returncode or result.stderr or result.stdout != expected.encode("ascii"):
-        raise RuntimeError(
-            f"{script} {command}, status={result.returncode}: "
-            f"expected={expected!r}, stdout={result.stdout!r}, stderr={result.stderr!r}"
-        )
-    return ms
-
-
 def main():
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("binary", type=Path, help="typed Flux release CLI with Draft 0.7 syntax")
@@ -99,16 +88,17 @@ def main():
     with TemporaryDirectory(prefix="flux-tacit-") as directory:
         paths = [Path(directory) / name for name in ("tacit.flx", "explicit.flx")]
         for name, (tacit, explicit, output, command) in cases():
+            output = output.encode("ascii")
             for path, source in zip(paths, (tacit, explicit)):
                 path.write_text(source, encoding="ascii")
                 # Check exact equivalent output even for the compiler-only benchmark.
-                invoke(binary, "run-hir", path, output)
-            samples = [[], []]
-            for i in range(args.runs):
-                for variant in (i % 2, 1 - i % 2):
-                    measured_output = "" if command == "check" else output
-                    samples[variant].append(invoke(binary, command, paths[variant], measured_output))
-            tacit_ms, explicit_ms = map(median, samples)
+                timed_output(binary, "run-hir", path, expected=output, quiet=True)
+            measured_output = b"" if command == "check" else output
+            probes = [
+                partial(timed_output, binary, command, path, expected=measured_output, quiet=True)
+                for path in paths
+            ]
+            tacit_ms, explicit_ms = map(median, paired_samples(probes, args.runs, warmup=False))
             print(
                 f"{name:28s} tacit_ms={tacit_ms:8.3f} "
                 f"explicit_ms={explicit_ms:8.3f} ratio={tacit_ms / explicit_ms:.3f}"

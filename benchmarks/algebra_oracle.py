@@ -4,11 +4,11 @@ import argparse
 from fractions import Fraction
 from itertools import permutations
 from math import isfinite, prod
-import os
 from pathlib import Path
 from random import Random
-import subprocess
 from tempfile import TemporaryDirectory
+
+from common import expr_program, process_env, run_cli
 
 
 def matrix(rows, domain="z"):
@@ -63,14 +63,12 @@ def as_matrix(line, rows, columns, cast=float):
 
 def evaluate(binary, folder, definitions, results, optimize):
     source = folder / "verify.flx"
-    actions = "".join(f"    ! print {expr};\n" for expr in results)
-    source.write_text('<< "lin";\n' + definitions + '\n!^{\n' + actions + '};\n', encoding="ascii")
-    env = {k: v for k, v in os.environ.items() if not k.upper().startswith("FLUX_")}
-    env["FLUX_OPTIMIZE"] = str(optimize)
-    ran = subprocess.run([binary, "run-hir", source], env=env, capture_output=True, text=True,
-                         check=False, timeout=10)
+    code = expr_program('<< "lin";\n' + definitions, results)
+    source.write_text(code, encoding="ascii")
+    ran = run_cli(binary, "run-hir", source, env=process_env({"FLUX_OPTIMIZE": str(optimize)}),
+                  text=True, check=False, timeout=10)
     if ran.returncode != 0 or ran.stderr:
-        raise RuntimeError(f"run-hir failed: {ran.stderr}\n{source.read_text()}")
+        raise RuntimeError(f"run-hir failed: {ran.stderr}\n{code}")
     return ran.stdout.splitlines()
 
 
