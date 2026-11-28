@@ -443,7 +443,7 @@ mod tests {
         let program = parse("!^{ ! print \"once\"; [1z 2z 3z] };").unwrap();
         let prepared = prepare(&program, Mode::Inspection, Policy::TypedOnly).unwrap();
         let mut sink = Vec::new();
-        let legacy = prepared.view_with_output(&mut sink).unwrap();
+        let ordinary = prepared.view_with_output(&mut sink).unwrap();
         assert_eq!(sink, b"once\n");
         sink.clear();
         let timed = prepared
@@ -455,7 +455,7 @@ mod tests {
                 RuntimeOptions::default(),
             )
             .unwrap();
-        assert_eq!(timed.value, legacy.value);
+        assert_eq!(timed.value, ordinary.value);
         assert_eq!(sink, b"once\n");
         sink.clear();
         let preview = prepared

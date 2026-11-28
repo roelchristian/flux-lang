@@ -1,8 +1,6 @@
 use crate::host_fault::{IoFault, IoKind};
 use std::io::{Read, Write};
 
-#[cfg(any(test, feature = "legacy-oracle"))]
-type Rt<T> = Result<T, String>;
 type FileResult<T> = Result<T, IoFault>;
 type CsvResult<T> = Result<T, CsvFault>;
 
@@ -111,15 +109,7 @@ pub(crate) fn read_text_with_input(
 pub(crate) fn read041_with_input(input: &mut dyn RuntimeInput, path: &str) -> FileResult<String> {
     read_text_with_input(input, path, "CSV", CSV_MAX_BYTES)
 }
-#[cfg(any(test, feature = "legacy-oracle"))]
-pub fn read(path: &str) -> Rt<String> {
-    read041_with_input(&mut FsInput, path).map_err(|e| e.diagnostic)
-}
 
-#[cfg(any(test, feature = "legacy-oracle"))]
-pub fn decode(s: &str) -> Rt<Vec<Vec<String>>> {
-    decode041(s).map_err(|e| e.diagnostic)
-}
 pub(crate) fn decode041(s: &str) -> CsvResult<Vec<Vec<String>>> {
     #[derive(PartialEq, Eq)]
     enum State {
@@ -239,23 +229,6 @@ pub(crate) fn decode041(s: &str) -> CsvResult<Vec<Vec<String>>> {
     Ok(rows)
 }
 
-/// Parse records and select columns in schema order, without returning the header.
-#[cfg(any(test, feature = "legacy-oracle"))]
-pub fn typed_rows(s: &str, ordered_header: &[String]) -> Rt<Vec<Vec<String>>> {
-    typed_rows041(s, ordered_header).map_err(|e| e.diagnostic)
-}
-#[cfg(any(test, feature = "legacy-oracle"))]
-pub(crate) fn typed_rows041(s: &str, ordered_header: &[String]) -> CsvResult<Vec<Vec<String>>> {
-    let grid = checked_typed_grid(s, ordered_header)?;
-    Ok(grid
-        .rows
-        .map(|row| {
-            let mut row = row.into_iter().map(Some).collect::<Vec<_>>();
-            grid.order.iter().map(|&i| row[i].take().unwrap()).collect()
-        })
-        .collect())
-}
-
 /// Completed structural validation, still in physical CSV column order.
 /// Typed decoders address cells in schema order without reordering strings.
 pub(crate) struct TypedGrid {
@@ -354,11 +327,6 @@ pub fn encode(rows: &[Vec<String>]) -> String {
 }
 
 /// Write a new regular file; never truncate an existing path.
-#[cfg(any(test, feature = "legacy-oracle"))]
-pub fn write(path: &str, rows: &[Vec<String>]) -> Rt<()> {
-    write041(path, rows).map_err(|e| e.diagnostic)
-}
-
 pub(crate) fn write041(path: &str, rows: &[Vec<String>]) -> FileResult<()> {
     let width = rows.first().map_or(0, Vec::len);
     let mut cells = 0;
@@ -417,72 +385,75 @@ mod tests {
 
     #[test]
     fn structured_csv_failures_retain_header_and_record_identity() {
-        let columns = row(&["station", "value"]);
-        assert_eq!(
-            typed_rows041("station,station\n", &columns)
-                .unwrap_err()
-                .kind,
-            CsvFaultKind::Duplicate("station".to_owned()),
-        );
-        assert_eq!(
-            typed_rows041("station\n", &columns).unwrap_err().kind,
-            CsvFaultKind::Absent("value".to_owned()),
-        );
-        assert_eq!(
-            typed_rows041(concat!("station,value\n", r#""bad,1"#), &columns)
-                .unwrap_err()
-                .kind,
-            CsvFaultKind::Row(2),
-        );
-        assert!(matches!(
-            typed_rows041("", &columns).unwrap_err().kind,
-            CsvFaultKind::Header(_),
-        ));
+        let columns = row(&["x", "y"]);
+        let rejected = |source| {
+            checked_typed_grid(source, &columns)
+                .err()
+                .expect("invalid typed CSV must fail")
+        };
+        let duplicate = rejected("x,x\n");
+        assert_eq!(duplicate.kind, CsvFaultKind::Duplicate("x".to_owned()));
+        assert!(duplicate.diagnostic.contains("column 2: duplicate"));
+        let missing = rejected("x,z\n");
+        assert_eq!(missing.kind, CsvFaultKind::Absent("y".to_owned()));
+        assert!(missing.diagnostic.contains("missing header \"y\""));
+        let unexpected = rejected("x,y,z\n");
+        assert!(matches!(unexpected.kind, CsvFaultKind::Header(_)));
+        assert!(unexpected.diagnostic.contains("column 3: unexpected"));
+        for source in ["x,y\n0\n", "x,y\n\"bad,1"] {
+            let bad_row = rejected(source);
+            assert_eq!(bad_row.kind, CsvFaultKind::Row(2));
+            assert!(bad_row.diagnostic.contains("record 2"));
+        }
+        let empty = rejected("");
+        assert!(matches!(empty.kind, CsvFaultKind::Header(_)));
+        assert!(empty.diagnostic.contains("row 1"));
     }
 
     #[test]
     fn typed_order_and_delimiters() {
         let input = "value,valid,station\n1.5,true,\"North, Annex\"\n0,true,South\n9,false,South\n2.5,true,\"North, Annex\"\n";
         let schema = row(&["station", "value", "valid"]);
-        assert_eq!(
-            typed_rows(input, &schema).unwrap(),
-            vec![
-                row(&["North, Annex", "1.5", "true"]),
-                row(&["South", "0", "true"]),
-                row(&["South", "9", "false"]),
-                row(&["North, Annex", "2.5", "true"]),
-            ]
-        );
-    }
-
-    #[test]
-    fn reject_bad_headers_and_widths() {
-        let schema = row(&["x", "y"]);
-        assert!(typed_rows("x,x\n", &schema)
-            .unwrap_err()
-            .contains("column 2: duplicate"));
-        assert!(typed_rows("x,z\n", &schema)
-            .unwrap_err()
-            .contains("missing header \"y\""));
-        assert!(typed_rows("x,y,z\n", &schema)
-            .unwrap_err()
-            .contains("column 3: unexpected"));
-        assert!(typed_rows("x,y\n0\n", &schema)
-            .unwrap_err()
-            .contains("record 2"));
-        assert!(typed_rows("", &schema).unwrap_err().contains("row 1"));
+        let grid = checked_typed_grid(input, &schema).unwrap();
+        let expected = [
+            ["North, Annex", "1.5", "true"],
+            ["South", "0", "true"],
+            ["South", "9", "false"],
+            ["North, Annex", "2.5", "true"],
+        ];
+        assert_eq!(grid.len(), expected.len());
+        for (row, cells) in expected.iter().enumerate() {
+            for (slot, cell) in cells.iter().enumerate() {
+                assert_eq!(grid.cell(row, slot), *cell);
+            }
+        }
     }
 
     #[test]
     fn raw_grid_and_output_roundtrip() {
         let grid = vec![row(&["\u{feff}header", "a,b"]), row(&["\"a\"\r\nb", ""])];
-        assert_eq!(decode(&encode(&grid)).unwrap(), grid);
+        assert_eq!(decode041(&encode(&grid)).unwrap(), grid);
         assert_eq!(
-            decode("\u{feff}a,\r\nb,c\r\n").unwrap(),
-            vec![row(&["a", ""]), row(&["b", "c"])]
+            decode041("\u{feff}site,value\r\n\"north, west\",\"a\"\"b\r\nc\"\r\nSouth,\r\n")
+                .unwrap(),
+            vec![
+                row(&["site", "value"]),
+                row(&["north, west", "a\"b\r\nc"]),
+                row(&["South", ""]),
+            ],
         );
-        assert!(decode("\"x\"z\n").unwrap_err().contains("closing quote"));
-        assert!(decode("\"x").unwrap_err().contains("unclosed"));
+        assert!(decode041("").unwrap().is_empty());
+        assert_eq!(decode041(",").unwrap(), vec![row(&["", ""])]);
+        for (source, record, detail) in [
+            ("x,y\r\nz\r\n", 2, "record 2"),
+            ("\"x\"z\n", 1, "after closing quote"),
+            ("\"x", 1, "unclosed"),
+            ("x\"y\n", 1, "unexpected quote"),
+        ] {
+            let error = decode041(source).unwrap_err();
+            assert_eq!(error.kind, CsvFaultKind::Row(record));
+            assert!(error.diagnostic.contains(detail));
+        }
     }
 
     #[test]
@@ -497,9 +468,13 @@ mod tests {
         let path = dir.join("file.csv");
         let name = path.to_str().unwrap();
         let grid = vec![row(&["a,b", "c"])];
-        write(name, &grid).unwrap();
-        assert!(write(name, &[row(&["replacement"])]).is_err());
-        assert_eq!(decode(&read(name).unwrap()).unwrap(), grid);
+        write041(name, &grid).unwrap();
+        assert_eq!(
+            write041(name, &[row(&["replacement"])]).unwrap_err().kind,
+            IoKind::Exists
+        );
+        let contents = read041_with_input(&mut FsInput, name).unwrap();
+        assert_eq!(decode041(&contents).unwrap(), grid);
         std::fs::remove_dir_all(dir).unwrap();
     }
 }

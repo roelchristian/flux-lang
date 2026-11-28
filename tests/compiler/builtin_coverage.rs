@@ -1042,19 +1042,24 @@ fn exported_module_aliases_use_the_same_typed_operations() {
 row :: { k:z; };
 t:#row := #[row { k := 2z; }];
 summ(k:z,g:#row) := .{ k := k; size := # g; };
-!{ ^= ! out.println (stat.mean [2q 4q],stat.pct 25q [0q 6q],.size tbl.agg &.k &summ t) { _ : (); }; };
+emit:s->!(()^ioerr) := &out.println;
+!^{
+    ! out.println (stat.mean [2q 4q],stat.pct 25q [0q 6q],.size tbl.agg &.k &summ t);
+    ! @ emit "first-class alias";
+};
 "#;
     let f = script("builtin-coverage", source);
-    let out = run_script(&f, &["run-hir"]);
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    assert_eq!(
-        String::from_utf8_lossy(&out.stdout),
-        "(?1 3, ?1 3/2, [1])\n"
-    );
+    let checked = run_script(&f, &["check"]);
+    assert!(checked.status.success(), "{checked:?}");
+    assert!(checked.stdout.is_empty());
+    for mode in [&[][..], &["run-hir"][..]] {
+        let out = run_script(&f, mode);
+        assert!(out.status.success(), "{out:?}");
+        assert_eq!(
+            String::from_utf8_lossy(&out.stdout),
+            "(?1 3, ?1 3/2, [1])\nfirst-class alias\n"
+        );
+    }
 }
 
 #[test]

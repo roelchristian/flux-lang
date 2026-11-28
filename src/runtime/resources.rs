@@ -82,8 +82,8 @@ impl Default for ResourcePolicy {
     }
 }
 
-/// Host configuration. Disabling optimization selects the generic typed
-/// executor, not the legacy interpreter.
+/// Host configuration for the typed runtime. Disabling optimization selects
+/// the generic execution path of the same checked HIR.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct RuntimeOptions {
     pub resources: ResourcePolicy,

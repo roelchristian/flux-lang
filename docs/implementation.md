@@ -21,8 +21,8 @@ parser ranges without changing the token stream.
 
 ## Source architecture
 
-A single crate retains its existing public Rust module paths. Paths
-in this table are relative to `src/`.
+A single crate implements the checked interpreter, library and tooling.
+Paths in this table are relative to `src/`.
 
 | Directory | Ownership |
 | --- | --- |
@@ -32,7 +32,6 @@ in this table are relative to `src/`.
 | `runtime/{array,numeric,table,relational}` | Dense and column storage, numerical kernels and plans, ordered table shortcuts |
 | `stdlib` | Library domains; dispatch and host services remain in the runtime |
 | `diagnostics`, `api`, `cli`, `tooling` | Source diagnostics, public entry points, CLI, REPL and formatter |
-| `legacy` | Separate testing oracle via `legacy-oracle`; never a runtime fallback |
 
 The registry is independent of HIR lowering. The runtime uses checked
 evidence rather than source syntax to select execution paths.
@@ -66,28 +65,6 @@ Unsupported layouts or tight memory replay those stages on the same
 leaf. Partial operations such as exponential, general pair broadcasting
 and arbitrary callbacks are not fused. No SIMD or parallel execution
 is implied.
-
-## Tabula execution
-
-Schema and logical row order are independent of storage. Eligible columns
-use shared typed buffers, with a validity bitmap for supported nullable
-payloads. Wide values, decimals and nested optionals retain their tags;
-incompatible layout or per-row field order uses rows. Ranges and reversals
-can share columns. Mask selection and noncontiguous groups gather ordered
-indices; bare projection keys can group without building rows first.
-
-A checked `df.select` body that constructs a closed named row solely
-from direct projections of its parameter can share column payloads
-when selecting, renaming, reordering or repeating fields. Ordinary
-`.field t` still returns a sequence; projections and row extraction
-can materialize values. General callbacks and join ordering are unchanged.
-
-Typed CSV validates the complete textual grid and header, then accesses
-retained cells in schema order. Eligible reads build columns directly;
-fallback reuses the text without reopening the file. Structure errors
-still precede typed conversion failures. Tabula does not stream CSV,
-push filters or projections across operations, or provide
-`df.explain` or `df.describe`.
 
 ## Runtime policy
 
@@ -143,7 +120,25 @@ reservations are instrumented bytes, not process RSS. Pair
 `benchmarks/machina.py` with `benchmarks/machina_iii_oracle.py`; report
 materialization reductions and regressions, not just faster workloads.
 
-## Deferred and columnar execution
+## Tables and queries
+
+Schema and logical row order are independent of storage. Eligible columns
+use shared typed buffers, with a validity bitmap for supported nullable
+payloads. Wide values, decimals and nested optionals retain their tags;
+incompatible layout or per-row field order uses rows. Ranges and reversals
+can share columns. Mask selection and noncontiguous groups gather ordered
+indices; bare projection keys can group without building rows first.
+
+A checked `df.select` body that constructs a closed named row solely
+from direct projections of its parameter can share column payloads
+when selecting, renaming, reordering or repeating fields. Ordinary
+`.field t` still returns a sequence; projections and row extraction
+can materialize values. General callbacks and join ordering are unchanged.
+
+Typed CSV validates the complete textual grid and header, then accesses
+retained cells in schema order. Eligible reads build columns directly;
+fallback reuses the text without reopening the file. Structure errors
+still precede typed conversion failures. CSV input is eager.
 
 Query nodes retain checked row types, ordered layouts and stage spans.
 Materialization follows dependency order and reuses eager semantic
@@ -152,6 +147,10 @@ subset; field-only projection/filter fusion requires proof of slots,
 logical work and depth. No rewrite crosses arbitrary callbacks, partial
 arithmetic, joins or external I/O. Native grouped summaries share
 Statistica's checked operations and use host limits, not a fixed row cap.
+`query.explain` inspects logical plans without running them; `df.describe`
+summarizes a materialized table. See the
+[language reference](specification.md#deferred-queries-and-table-analytics)
+for the current operations.
 
 Arrow and Parquet decode checked batches into typed columns when possible.
 The readers bound wire envelopes before decoder admission; reference
@@ -173,8 +172,8 @@ From the root, with Rust 1.85 or later:
 
 ```sh
 cargo fmt --all -- --check
-cargo test --locked --all-features --all-targets
-cargo clippy --locked --all-features --all-targets -- -D warnings
+cargo test --locked --all-targets
+cargo clippy --locked --all-targets -- -D warnings
 cargo build --locked --release
 ```
 
@@ -183,10 +182,18 @@ Integration targets are `compiler`, `language`, `data`, `tooling` and
 [example harness](../examples/README.md#inputs-and-verification) exercises
 ordinary and strict HIR with both policies in isolated directories.
 
+Only checked HIR runs current Flux programs. The retired opt-in
+`legacy-oracle` Rust feature and its API were for tests, not production.
+For before/after verification, build a locked release from the
+[pre-cleanup typed baseline](https://github.com/roelchristian/flux-lang/tree/cbb2e915087f7d6437d7e5e9d572430d640426dc)
+as `BEFORE`. The same Git tree preserves the old oracle, historical
+measurements and their replay instructions.
+
 ```sh
-python3 benchmarks/differential.py BEFORE AFTER --typed-oracle
-python3 benchmarks/numerical_equivalence.py BEFORE AFTER
-python3 benchmarks/algebra_oracle.py target/release/flux --rounds 48
+python3 -B benchmarks/differential.py BEFORE target/release/flux --typed-oracle
+python3 -B benchmarks/numerical_equivalence.py BEFORE target/release/flux
+python3 -B benchmarks/algebra_oracle.py target/release/flux --rounds 48
+python3 -B benchmarks/tabula_ii_oracle.py target/release/flux --cases 2 --exchange
 ```
 
 The numerical gate compares status, stdout and the first diagnostic
@@ -216,9 +223,8 @@ work, result allocations and sampling are limited by the host policy.
 python3 benchmarks/statistica_oracle.py target/release/flux --rounds 16
 ```
 
-The oracle checks legacy statistics, exact and approximate summaries,
-probability tails and regression in both typed modes. Use `--baseline`
-when checking the pre-Statistica prelude alone.
+The oracle checks prelude statistics, exact and approximate summaries,
+probability tails and regression in both typed modes.
 
 ## Interactive inspection
 
@@ -236,13 +242,10 @@ existing tab-separated timing keys. `:time` can report logical work
 and peak instrumented reservations, not process RSS. Display settings
 do not change the host runtime policy.
 
-```sh
-python3 benchmarks/instrumenta.py target/release/flux --before FLUX_023
-```
-
-The benchmark checks piped transcripts for progressively larger loaded
-environments. Measurements include load, repeated static queries and
-output; they are not isolated compiler or runtime kernel timings.
+[Instrumenta](../benchmarks/instrumenta.py) checks piped transcripts for
+progressively larger loaded environments. Measurements include load,
+repeated static queries and output; they are not isolated compiler or
+runtime kernel timings.
 
 ## Performance
 
@@ -255,49 +258,18 @@ startup, checking, setup and output. Separate `--phases` samples include
 setup and output in evaluation too. Match setup controls and repeat
 counts; a cutoff is not a timing.
 
-Substitute paths to the locked releases. The baselines are
-[Draft 0.20 (`2e447bd`)](https://github.com/roelchristian/flux-lang/commit/2e447bd2050ea0c80000aea454da3a997c7bd283)
-and [Draft 0.22 (`89883dc`)](https://github.com/roelchristian/flux-lang/commit/89883dcb70e83562c1ae970ae7f5de2a329e146d).
+Use `BEFORE` from the [verification baseline](#verification) or another
+locked release with the same supported workload.
 
 ```sh
-python3 benchmarks/machina.py FLUX_020 FLUX_021 --generic --phases \
-  --groups construction dense edge --elements 10000 100000 --runs 7
-python3 benchmarks/tabula.py FLUX_022 FLUX_023 --rows 8192 --runs 5 --generic --phases
+python3 -B benchmarks/machina.py BEFORE target/release/flux --compare-generic --phases \
+  --groups dag --elements 1000 --runs 3
+python3 -B benchmarks/tabula.py BEFORE target/release/flux --rows 8192 --runs 3 \
+  --native --generic --phases
 ```
 
-Raise budgets explicitly for larger comparisons. The two large commands
-test direct construction or projection, not general kernel throughput.
-Do not extrapolate the results to escaping sequences, exact widening,
-distinct column inputs or other platforms.
-
-```sh
-python3 benchmarks/machina.py FLUX_020 FLUX_021 --phases --groups construction \
-  --large --match '^construction-inline-(z|r)-10000000$' --runs 3 \
-  --before-env FLUX_MAX_ELEMENTS=10000000 --after-env FLUX_MAX_ELEMENTS=10000000 \
-  --before-env FLUX_MAX_WORK=300000000 --after-env FLUX_MAX_WORK=300000000 \
-  --before-env FLUX_MAX_MEMORY=1300000000 --after-env FLUX_MAX_MEMORY=1300000000
-python3 benchmarks/tabula.py FLUX_022 FLUX_023 --rows 1000000 --large --runs 3 \
-  --match '^(wide-setup|project-rename)-' \
-  --max-elements 1000000 --max-work 30000000 --max-memory 1500000000
-```
-
-Headline medians from locked Rust 1.85 release builds on Linux x86-64,
-with three samples per raised-budget arm and five for grouping:
-
-| Checked workload | Drafts | Wall time, ms | Peak RSS, KiB |
-| --- | --- | ---: | ---: |
-| 10M inline signed range into `form` | 0.20 → 0.21 | 1,087 → 42 | 941,804 → 82,488 |
-| 10M inline range with explicit `:r` | 0.20 → 0.21 | 1,407 → 118 | 941,828 → 160,572 |
-| Build 1M rows from three shared input columns | 0.22 → 0.23 | 1,177 → 74 | 517,984 → 98,068 |
-| Build and project/rename 1M rows | 0.22 → 0.23 | 3,880 → 73 | 1,197,636 → 98,212 |
-| Grouped count and sum, 8,192 rows | 0.22 → 0.23 | 11.01 → 5.12 | near startup floor |
-
-The row-backed Tabula arm took 10.73 ms for grouped count and sum.
-The 1 ms gap between Tabula construction medians is sample noise,
-not a measurement of projection time. Large workloads check sampled
-coordinates; the differential gate covers complete smaller outputs.
-
-See [other benchmark tools](../benchmarks) for compiler phases,
-relational and tacit workloads, and the
-[pinned Draft 0.19 report](https://github.com/roelchristian/flux-lang/blob/66ed3b80cd70514849c8b163251df4812e66d695/docs/implementation.md)
-for historical samples and cutoffs.
+Use `--help` to choose workloads, collect metrics or raise explicit
+budgets for opt-in large runs. Compare like configurations and avoid
+extrapolating a construction or projection result to an unrelated kernel.
+The [benchmark directory](../benchmarks) also contains compiler phases,
+tacit workloads and independent numerical and relational oracles.

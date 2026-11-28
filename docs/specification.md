@@ -631,7 +631,7 @@ See [geometry](../examples/modules/geometry/demo.flx) and
 These signatures list fixed operands in call order, not annotation
 syntax. See the [registry](../src/core/registry/mod.rs) for names and aliases,
 and [relational operations](#relational-operations) for `df`.
-`stat.avg` and `stat.pct` remain aliases of the legacy prelude operations.
+`stat.avg` and `stat.pct` remain aliases of the prelude operations.
 The [Statistica](#statistics-probability-and-inference-statistica) functions
 have their own contracts. Unqualified `cor` is still recognized only;
 `stat.cor` is executable.

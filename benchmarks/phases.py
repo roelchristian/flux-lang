@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Time strict typed frontend phases in a Rust release build.
+"""Time the checked frontend and evaluator in a Flux release build.
 
-parse includes lexing; eval includes stdout writes for scripts with an entry.
-Declaration-only workloads do not execute initializers. Use compare.py for
-compatible end-to-end timings including process startup and migration fallback.
+Parsing includes local module discovery and loading. Evaluation includes stdout
+writes for scripts with an entry; declaration-only workloads do not run their
+initializers. Use compare.py for end-to-end timings including process startup.
 """
 import argparse
 from pathlib import Path
@@ -57,7 +57,7 @@ def main():
     if cli.runs < 3:
         parser.error("--runs must be at least 3")
     path = cli.binary.resolve(strict=True)
-    with TemporaryDirectory(prefix="flux04-phases-") as directory:
+    with TemporaryDirectory(prefix="flux-phases-") as directory:
         for name, source in (arithmetic_workloads() if cli.arithmetic_only else workloads()):
             script = Path(directory) / (name + ".flx")
             script.write_text(source, encoding="ascii")
