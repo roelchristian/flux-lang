@@ -237,7 +237,7 @@ impl Builtin {
             ),
             CheckedSqrt => (
                 "Check scalar square root, including wide exact input. Negative radicands and nonfinite results return range in r^numerr.",
-                Some("math.sqrt_checked -1q"),
+                Some("<< \"math\"\nvalue := math.sqrt_checked -1q"),
             ),
             CheckedLn | CheckedLog => (
                 "Check a scalar real logarithm. Nonpositive arguments, an invalid base, and nonfinite results return range in r^numerr.",
@@ -245,7 +245,7 @@ impl Builtin {
             ),
             CheckedExp => (
                 "Check scalar real exponentiation e^x. Nonfinite results return range in r^numerr; finite underflow to zero is allowed.",
-                Some("math.exp_checked 1000r"),
+                Some("<< \"math\"\nvalue := math.exp_checked 1000r"),
             ),
             Reduce => (
                 "Reduce left-to-right with a binary callback ~a->~a->~a, seeding from the first value. An empty lane yields absence. A dense reduction yields optional elements, without executing returned actions.",

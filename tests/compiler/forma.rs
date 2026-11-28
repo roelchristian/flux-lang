@@ -334,7 +334,7 @@ twice := @. &transposed &transposed
 c : array[z | 2 3] := @ twice m
 mapped : ?array[z | 3 2] := @: &transposed (?1 m)
 row_total : array[z] -> z => +/ ,.
-row_totals := @># 1n &row_total
+row_totals := @# 1n &row_total
 rows : array[z | 2] := @ row_totals m
 !^ =>
     ! print (dim a, dim b, dim c, dim (?! mapped), ,. rows)

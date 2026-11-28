@@ -53,7 +53,7 @@ sq : z -> z => * . .
 inc : z -> z => + . 1z
 create(x: z): z -> z -> z := \a -> \b -> + x (+ a b)
 after/1 : z -> z := @. &sq &inc
-back/2 : z -> z -> z := @>~ &-
+back/2 : z -> z -> z := @~ &-
 residual/1 : z -> z -> z := create 10z
 same/1 : ~a -> ~a := @. . .
 "#,
@@ -229,8 +229,8 @@ fn implicit_unary_anonymous_roots_keep_nested_construction_eager() {
     for body in [
         "&(&((@= // 1z 0z)))",
         "& =>\n    & =>\n        @= // 1z 0z",
-        "&(@>^ 1n &((@= // 1z 0z)))",
-        "& =>\n    @>^ 1n &((@= // 1z 0z))",
+        "&(@** 1n &((@= // 1z 0z)))",
+        "& =>\n    @** 1n &((@= // 1z 0z))",
     ] {
         let fixture = Fixture::new(&format!(
             "p : z -> z := {body}\n!^ =>\n    ! print 42z\n    ! print (@ p 3z)\n"
