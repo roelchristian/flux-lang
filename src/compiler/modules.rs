@@ -154,6 +154,7 @@ struct Loader {
     formatting: bool,
     syntax: SyntaxPolicy,
     ordo_admission: OrdoAdmission,
+    keep_legacy_tacit_arity: bool,
 }
 
 #[derive(Clone, Copy, Default)]
@@ -190,7 +191,7 @@ pub fn load_with_syntax(
     path: impl AsRef<Path>,
     syntax: SyntaxPolicy,
 ) -> Result<LoadedProgram, LoadError> {
-    load_path(path.as_ref(), false, syntax)
+    load_path(path.as_ref(), false, syntax, false)
 }
 
 /// Load a graph with root-only formatting and migration metadata.
@@ -198,17 +199,24 @@ pub fn load_for_format_with_syntax(
     path: impl AsRef<Path>,
     syntax: SyntaxPolicy,
 ) -> Result<LoadedProgram, LoadError> {
-    load_path(path.as_ref(), true, syntax)
+    load_path(path.as_ref(), true, syntax, false)
+}
+
+/// Canonical spelling from before Numerus, keeping the omitted-unary rule.
+pub(crate) fn load_for_numerus_migration(path: &Path) -> Result<LoadedProgram, LoadError> {
+    load_path(path, true, SyntaxPolicy::Canonical, true)
 }
 
 fn load_path(
     path: &Path,
     formatting: bool,
     syntax: SyntaxPolicy,
+    keep_legacy_tacit_arity: bool,
 ) -> Result<LoadedProgram, LoadError> {
     let mut loader = Loader {
         formatting,
         syntax,
+        keep_legacy_tacit_arity,
         ..Loader::default()
     };
     let begin =
@@ -232,9 +240,25 @@ pub fn load_virtual_with_syntax(
     source: &str,
     syntax: SyntaxPolicy,
 ) -> Result<LoadedProgram, LoadError> {
-    let path = path.as_ref();
+    load_virtual_with_arity_policy(path.as_ref(), source, syntax, false)
+}
+
+pub(crate) fn load_virtual_for_pre_numerus_migration(
+    path: &Path,
+    source: &str,
+) -> Result<LoadedProgram, LoadError> {
+    load_virtual_with_arity_policy(path, source, SyntaxPolicy::Canonical, true)
+}
+
+fn load_virtual_with_arity_policy(
+    path: &Path,
+    source: &str,
+    syntax: SyntaxPolicy,
+    keep_legacy_tacit_arity: bool,
+) -> Result<LoadedProgram, LoadError> {
     let mut loader = Loader {
         syntax,
+        keep_legacy_tacit_arity,
         ..Loader::default()
     };
     let result = virtual_path(path).and_then(|root| {
@@ -251,6 +275,7 @@ pub(crate) fn load_ordo_for_migration(
 ) -> Result<LoadedProgram, LoadError> {
     let mut loader = Loader {
         syntax: SyntaxPolicy::Canonical,
+        keep_legacy_tacit_arity: true,
         ordo_admission: if overlay.is_some() {
             OrdoAdmission::Graph
         } else {
@@ -605,6 +630,9 @@ impl Loader {
                 (base, syntax)
             }
         };
+        if self.keep_legacy_tacit_arity {
+            syntax.keep_legacy_tacit_arity();
+        }
         if import.is_none() {
             self.root_text = Some(text.clone());
         }

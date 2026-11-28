@@ -39,6 +39,10 @@ Custodia limits and profiling interface.
   collection operators, and multi-branch tuples and composition. Refresh
   the example corpus without changing its expected outputs.
 
+## Draft 0.46
+
+- Numerus: Infers tacit arity from lexical evidence, adds independent positional holes, and offers checked migration from pre-Numerus code.
+
 ## Draft 0.45
 
 - Constantia: Consolidates canonical spelling and provides syntax-aware migration from Ordo 0.41.

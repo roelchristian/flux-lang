@@ -19,8 +19,11 @@ impl ModuleSyntax {
     pub(crate) fn empty(syntax: SyntaxPolicy) -> Self {
         Self(Parser {
             syntax,
+            infer_tacit_inputs: syntax == SyntaxPolicy::Canonical,
+            legacy_tacit_residuals: None,
             legacy_scopes: None,
             toks: Vec::new(),
+            group_ends: Vec::new(),
             pos: 0,
             eof: 0,
             scopes: Vec::new(),
@@ -52,10 +55,15 @@ impl ModuleSyntax {
     /// parser, rather than a version guess from a type-checking outcome.
     pub(crate) fn new_ordo(source: &str, base: usize) -> PResult<Self> {
         let mut syntax = Self::empty(SyntaxPolicy::Canonical);
+        syntax.keep_legacy_tacit_arity();
         syntax.append_with(source, base, |source| {
             super::canonical_tokens(crate::lexer::lex_ordo(source)?, false)
         })?;
         Ok(syntax)
+    }
+
+    pub(crate) fn keep_legacy_tacit_arity(&mut self) {
+        self.0.infer_tacit_inputs = false;
     }
 
     /// Each submitted source part closes its layout at its own EOF. A later
@@ -99,6 +107,8 @@ impl ModuleSyntax {
         p.source_interfaces = imports.to_vec();
         p.formatting_applications = formatting.then(Vec::new);
         p.legacy_scopes = (formatting && p.syntax == SyntaxPolicy::Historical).then(Vec::new);
+        p.legacy_tacit_residuals = (formatting && !p.infer_tacit_inputs).then(Vec::new);
+        p.index_groups();
         p.program()
     }
 
@@ -164,7 +174,7 @@ impl Parser {
     }
 
     fn program(mut self) -> PResult<Program> {
-        let (hoisted, type_names) = self.prepass(0, true)?;
+        let (hoisted, type_names, tacit_arities) = self.prepass(0, true)?;
         self.links = hoisted
             .keys()
             .map(|n| (n.clone(), self.own_name(n)))
@@ -189,6 +199,7 @@ impl Parser {
             members: Vec::new(),
             formatting_applications: Vec::new(),
             legacy_scopes: Vec::new(),
+            legacy_tacit_residuals: Vec::new(),
         };
         let mut exports = Vec::new();
         // Resolve top-level interfaces before any expression is parsed;
@@ -266,6 +277,7 @@ impl Parser {
             }
             i = end + 1;
         }
+        self.infer_hoisted_tacit_arities(tacit_arities)?;
         self.pos = 0;
         while !self.peek().is_empty() {
             if self.eat("<<") {
@@ -360,6 +372,7 @@ impl Parser {
         p.origins = self.origins;
         p.formatting_applications = self.formatting_applications.unwrap_or_default();
         p.legacy_scopes = self.legacy_scopes.unwrap_or_default();
+        p.legacy_tacit_residuals = self.legacy_tacit_residuals.unwrap_or_default();
         Ok(p)
     }
     fn import_decl(&mut self) -> PResult<(String, String, usize)> {

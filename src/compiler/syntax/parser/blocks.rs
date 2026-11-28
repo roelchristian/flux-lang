@@ -10,11 +10,13 @@ impl Parser {
         implicit_unit: bool,
         auto_propagate: bool,
     ) -> PResult<(Vec<Stmt>, Option<Box<Expr>>)> {
-        let (bindings, types) = self.prepass(self.pos, false)?;
+        let (bindings, types, tacit_arities) = self.prepass(self.pos, false)?;
         self.scopes.push(bindings);
         self.type_scopes
             .push(types.into_iter().map(|n| (n.clone(), n)).collect());
-        let result = self.block_sequence(effect, sequence, implicit_unit, auto_propagate);
+        let result = self
+            .infer_hoisted_tacit_arities(tacit_arities)
+            .and_then(|()| self.block_sequence(effect, sequence, implicit_unit, auto_propagate));
         self.scopes.pop();
         self.type_scopes.pop();
         result

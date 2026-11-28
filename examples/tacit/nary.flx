@@ -3,18 +3,17 @@
 
 first/2 : ~a -> ~b -> ~a => $1
 
---- Multiply the first two arguments, then add the third.
+--- Each hole introduces the next independent input.
 
-affine/3 : z -> z -> z -> z => + (* $1 $2) $3
+affine : z -> z -> z -> z => + (* _ _) _
 
-sq/1 : z -> z => * . .
-sqdiff/2 : z -> z -> z => sq (- $1 $2)
+sq : z -> z => * . .
+sqdiff : z -> z -> z => sq (- $1 $2)
 
---- A bare callable in branch position is applied to all inputs.
+--- A complete bare callable body inherits that callable's arity.
 
-difference: z -> z -> z := &2: =>
-    -
+difference : z -> z -> z => -
 
 !^ =>
     ! print (first "flux" 7z, affine 3z 4z 2z)
-    ! print (sqdiff 3z 8z, @@ difference (11z, 4z))
+    ! print (sqdiff 3z 8z, @@ &difference (11z, 4z))

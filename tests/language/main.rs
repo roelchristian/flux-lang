@@ -11,6 +11,7 @@ mod fallible_actions;
 mod fixture;
 mod inference_basics;
 mod nary_tacit;
+mod numerus;
 mod offside_layout;
 mod operatoria;
 mod ordo_structura;

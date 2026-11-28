@@ -1,6 +1,6 @@
 //! Delimiter-aware declaration discovery and callable arity hoisting.
 
-use super::{Binding, PResult, Parser, Prelude, DIRECT_ARITY_LIMIT};
+use super::{tacit::PendingArities, Binding, PResult, Parser, Prelude, DIRECT_ARITY_LIMIT};
 use crate::{
     lexer::{is_ident, Delimiter},
     Error,
@@ -11,7 +11,30 @@ use std::{
 };
 
 impl Parser {
+    /// Match normalized delimiters once before parsing. The same index
+    /// serves body discovery and nested evidence scopes without rescanning.
+    pub(super) fn index_groups(&mut self) {
+        self.group_ends.resize(self.toks.len(), 0);
+        let mut stack = Vec::new();
+        for (index, token) in self.toks.iter().enumerate() {
+            if let Some(delimiter) = Delimiter::opening(&token.text) {
+                stack.push((delimiter, index));
+            } else if let Some(end) = Delimiter::closing(&token.text) {
+                if let Some((_, open)) = stack.pop().filter(|(delimiter, _)| *delimiter == end) {
+                    self.group_ends[open] = index;
+                } else {
+                    stack.clear();
+                }
+            }
+        }
+    }
+
     pub(super) fn end_of_group(&self, from: usize) -> Option<usize> {
+        if let Some(&end) = self.group_ends.get(from) {
+            return (end != 0).then_some(end);
+        }
+        // Import discovery can run before this index is needed for parsing.
+
         let mut ends = vec![Delimiter::opening(self.at(from))?];
         for i in from + 1..self.toks.len() {
             let s = self.at(i);
@@ -61,15 +84,17 @@ impl Parser {
     }
     /// The layout translator retains the arrow only for declaration
     /// bodies, not for a record or other value in expression position.
-    pub(super) fn implicit_unary_header_at(&self, i: usize) -> bool {
+    pub(super) fn implicit_tacit_open_at(&self, i: usize) -> Option<usize> {
         let arrow = match self.at(i + 1) {
             "=>" => Some(i + 1),
             ":" | ":#" => self.find(i + 2, &["=>"], &[";", crate::layout::ITEM_BOUNDARY, ":="]),
             _ => None,
         };
-        arrow
-            .and_then(|j| self.toks.get(j + 1))
-            .is_some_and(|open| open.text == "{" && open.start == open.end)
+        arrow.map(|j| j + 1).filter(|j| {
+            self.toks
+                .get(*j)
+                .is_some_and(|open| open.text == "{" && open.start == open.end)
+        })
     }
 
     pub(super) fn declared_arity(&self, i: usize) -> PResult<(usize, Range<usize>)> {
@@ -101,7 +126,7 @@ impl Parser {
             ":=" | "::" => true,
             "[" => self.type_head(i).is_some(),
             "/" => self.arity_header_at(i),
-            "=>" | ":" | ":#" if self.implicit_unary_header_at(i) => true,
+            "=>" | ":" | ":#" if self.implicit_tacit_open_at(i).is_some() => true,
             ":" | ":#" => self
                 .find(i + 2, &[":="], crate::layout::ITEM_BOUNDARIES)
                 .is_some(),
@@ -119,6 +144,7 @@ impl Parser {
         let mut names = HashSet::new();
         let mut type_names = HashSet::new();
         let mut hoisted = HashMap::new();
+        let mut pending = PendingArities::default();
         loop {
             let n = self.at(i).to_owned();
             if matches!(n.as_str(), "" | "}") {
@@ -160,7 +186,12 @@ impl Parser {
                     }
                     "::" => Some(Binding::Record),
                     "/" => Some(Binding::Callable(self.declared_arity(i)?.0)),
-                    "=>" | ":" | ":#" if self.implicit_unary_header_at(i) => {
+                    "=>" | ":" | ":#" if self.implicit_tacit_open_at(i).is_some() => {
+                        if self.infer_tacit_inputs {
+                            pending
+                                .candidates
+                                .push((i, self.implicit_tacit_open_at(i).unwrap()));
+                        }
                         Some(Binding::Callable(1))
                     }
                     "(" => {
@@ -191,6 +222,8 @@ impl Parser {
                 }
                 if let Some(b) = b {
                     hoisted.insert(n, b);
+                } else if !is_type && self.infer_tacit_inputs {
+                    pending.local_values.push(i);
                 }
             }
             let Some(end) = self.find(i, crate::layout::ITEM_BOUNDARIES, &[]) else {
@@ -198,6 +231,6 @@ impl Parser {
             };
             i = end + 1;
         }
-        Ok((hoisted, type_names))
+        Ok((hoisted, type_names, pending))
     }
 }
