@@ -201,3 +201,86 @@ b := form [2n] [3r 4r];
         assert_eq!(metric("plan_fused"), usize::from(optimized == "1"));
     }
 }
+
+#[test]
+fn profile_reports_resources_without_replaying_io_or_masking_exit_status() {
+    use std::{collections::BTreeMap, io::Write, process::Stdio};
+
+    let file = Script::new(
+        r#"<< "io"
+<< "sys"
+!^ =>
+    line := ^? ! io.readln
+    args := ! sys.args
+    ! print (?? "missing" line, args)
+    23n
+"#,
+    );
+    let execute = |mode| {
+        let mut child = flux()
+            .args(mode)
+            .arg(file.path())
+            .args(["--", "one argument"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child.stdin.take().unwrap().write_all(b"once\n").unwrap();
+        child.wait_with_output().unwrap()
+    };
+    let ordinary = execute(&[][..]);
+    let profile = execute(&["profile"]);
+    assert_eq!(ordinary.status.code(), Some(23));
+    assert_eq!(profile.status, ordinary.status);
+    assert_eq!(ordinary.stdout, b"(once, [one argument])\n");
+    assert_eq!(profile.stdout, ordinary.stdout);
+    assert!(ordinary.stderr.is_empty());
+    let mut report = text(&profile.stderr).lines();
+    assert_eq!(report.next(), Some("Resource profile"));
+    let metrics = report
+        .map(|line| {
+            let (name, value) = line.split_once('\t').unwrap();
+            (name, value.parse::<u64>().unwrap())
+        })
+        .collect::<BTreeMap<_, _>>();
+    assert_eq!(metrics["input_bytes"], 5);
+    assert_eq!(metrics["output_bytes"], profile.stdout.len() as u64);
+    assert!(metrics["work_units"] > 0);
+    assert!(metrics["peak_expression_depth"] > 0);
+    assert!(metrics["peak_frames"] > metrics["retained_frames"]);
+    assert!(metrics["tracked_peak_bytes"] >= metrics["tracked_live_bytes"]);
+    assert!(metrics["tracked_cumulative_bytes"] >= metrics["tracked_peak_bytes"]);
+    assert!(metrics["frame_arena_cumulative_bytes"] > 0);
+    assert!(metrics["text_cumulative_bytes"] > 0);
+    assert_eq!(
+        metrics["tracked_cumulative_bytes"],
+        metrics["frame_arena_cumulative_bytes"]
+            + metrics["text_cumulative_bytes"]
+            + metrics["wide_exact_cumulative_bytes"]
+            + metrics["other_cumulative_bytes"]
+    );
+}
+
+#[test]
+fn profile_preserves_authored_failures_without_emitting_a_success_report() {
+    for (source, before, diagnostic) in [
+        (
+            "!^ =>\n    ! print \"before\"\n    ! print (/ 1z 0z)\n",
+            "before\n",
+            ":3:13: R0001: division by zero",
+        ),
+        ("!{ 256 };", "", "entry exit status"),
+        ("x := 1z\n", "", "no executable"),
+    ] {
+        let file = Script::new(source);
+        let ordinary = file.invoke(&[]);
+        let profile = file.invoke(&["profile"]);
+        assert_eq!(ordinary.status.code(), Some(1));
+        assert_eq!(profile.status, ordinary.status);
+        assert_eq!(ordinary.stdout, before.as_bytes());
+        assert_eq!(profile.stdout, ordinary.stdout);
+        assert!(text(&ordinary.stderr).contains(diagnostic));
+        assert_eq!(profile.stderr, ordinary.stderr);
+    }
+}

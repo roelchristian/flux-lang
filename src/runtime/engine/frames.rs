@@ -82,12 +82,18 @@ impl Eval<'_> {
         let type_scope = self.frames[parent].type_scope;
         self.frames
             .children
-            .try_push(Frame {
-                parent: Some(parent),
-                type_scope,
-                ..Frame::default()
-            })
+            .try_push_classified(
+                Frame {
+                    parent: Some(parent),
+                    type_scope,
+                    ..Frame::default()
+                },
+                crate::hir_eval::resources::ReservationClass::FrameArena,
+            )
             .map_err(|why| error(span, why))?;
+        if let Some(watermarks) = &mut self.resource_watermarks {
+            watermarks.peak_frames = watermarks.peak_frames.max(id + 1);
+        }
         Ok(id)
     }
 }

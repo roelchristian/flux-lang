@@ -206,10 +206,33 @@ pub(in crate::hir_eval) fn charge_native_work(units: usize) -> super::NumericRes
     })
 }
 
+/// Cumulative bytes admitted at named reservation sites. These buckets
+/// do not describe allocator traffic or per-category peak/live memory.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct ResourceMemoryBreakdown {
+    /// Backing storage for the lexical frame arena, not its binding maps.
+    pub frame_arena_bytes: usize,
+    /// Instrumented string payload and storage.
+    pub text_bytes: usize,
+    /// Instrumented wide exact values, not arithmetic scratch space.
+    pub wide_exact_bytes: usize,
+    /// All remaining tracked reservations, including unclassified sites.
+    pub other_bytes: usize,
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum ReservationClass {
+    Other,
+    FrameArena,
+    Text,
+    WideExact,
+}
+
 struct Ledger {
     work: WorkBudget,
     used: Cell<usize>,
     measured: Option<Cell<(usize, usize)>>,
+    categories: Option<Cell<ResourceMemoryBreakdown>>,
     cap: usize,
 }
 
@@ -261,6 +284,17 @@ impl Scope {
     pub(super) fn tracked_memory(&self) -> (usize, usize) {
         self.ledger.measured.as_ref().map_or((0, 0), Cell::get)
     }
+
+    pub(super) fn tracked_live_bytes(&self) -> usize {
+        self.ledger.used.get()
+    }
+
+    pub(super) fn reservation_breakdown(&self) -> ResourceMemoryBreakdown {
+        self.ledger
+            .categories
+            .as_ref()
+            .map_or_else(Default::default, Cell::get)
+    }
 }
 
 pub(super) fn enter(options: RuntimeOptions) -> Result<Scope, Error> {
@@ -268,11 +302,24 @@ pub(super) fn enter(options: RuntimeOptions) -> Result<Scope, Error> {
 }
 
 pub(super) fn enter_measured(options: RuntimeOptions, track_peak: bool) -> Result<Scope, Error> {
+    enter_with_observation(options, track_peak, false)
+}
+
+pub(super) fn enter_profiled(options: RuntimeOptions) -> Result<Scope, Error> {
+    enter_with_observation(options, true, true)
+}
+
+fn enter_with_observation(
+    options: RuntimeOptions,
+    track_peak: bool,
+    track_categories: bool,
+) -> Result<Scope, Error> {
     options.validate()?;
     let ledger = Rc::new(Ledger {
         work: WorkBudget::new(options.resources.max_work),
         used: Cell::new(0),
         measured: track_peak.then(|| Cell::new((0, 0))),
+        categories: track_categories.then(|| Cell::new(ResourceMemoryBreakdown::default())),
         cap: options.resources.max_memory,
     });
     let requested_frame_limit = REQUESTED_FRAME_LIMIT.take();
@@ -319,7 +366,14 @@ impl Drop for MemoryReservation {
 }
 
 pub(super) fn reserve(bytes: usize) -> super::NumericResult<MemoryReservation> {
-    MemoryReservation::empty().additional(bytes)
+    reserve_classified(bytes, ReservationClass::Other)
+}
+
+pub(super) fn reserve_classified(
+    bytes: usize,
+    class: ReservationClass,
+) -> super::NumericResult<MemoryReservation> {
+    MemoryReservation::empty().additional_classified(bytes, class)
 }
 
 pub(super) fn reserve_for<T>(n: usize) -> super::NumericResult<MemoryReservation> {
@@ -352,6 +406,14 @@ impl<T> TrackedVec<T> {
         (self.items, self.memory)
     }
     pub(super) fn try_push(&mut self, value: T) -> super::NumericResult<()> {
+        self.try_push_classified(value, ReservationClass::Other)
+    }
+
+    pub(super) fn try_push_classified(
+        &mut self,
+        value: T,
+        class: ReservationClass,
+    ) -> super::NumericResult<()> {
         if self.items.len() == self.items.capacity() {
             let cap = self.items.capacity();
             let minimum = cap.checked_add(1).ok_or(TRACKED_MEMORY_LIMIT)?;
@@ -367,13 +429,54 @@ impl<T> TrackedVec<T> {
             let bytes = extra
                 .checked_mul(size_of::<T>())
                 .ok_or(TRACKED_MEMORY_LIMIT)?;
-            let incoming = self.memory.additional(bytes)?;
+            let incoming = self.memory.additional_classified(bytes, class)?;
             self.items
                 .try_reserve_exact(extra)
                 .map_err(|_| TRACKED_MEMORY_LIMIT)?;
             self.memory.absorb(incoming);
         }
         self.items.push(value);
+        Ok(())
+    }
+    /// Extend an owned tracked buffer in bulk without overallocating its
+    /// reported capacity beyond the caller's physical staging ceiling.
+    pub(super) fn try_extend_copy(
+        &mut self,
+        items: &[T],
+        ceiling: usize,
+    ) -> super::NumericResult<()>
+    where
+        T: Copy,
+    {
+        let needed = self
+            .items
+            .len()
+            .checked_add(items.len())
+            .ok_or(TRACKED_MEMORY_LIMIT)?;
+        if needed > ceiling {
+            return Err(TRACKED_MEMORY_LIMIT);
+        }
+        let old_capacity = self.items.capacity();
+        if needed > old_capacity {
+            let slots_left = self.memory.remaining() / size_of::<T>().max(1);
+            let capacity = old_capacity
+                .saturating_mul(2)
+                .min(ceiling)
+                .max(needed)
+                .min(old_capacity.saturating_add(slots_left));
+            if capacity < needed {
+                return Err(TRACKED_MEMORY_LIMIT);
+            }
+            let bytes = (capacity - old_capacity)
+                .checked_mul(size_of::<T>())
+                .ok_or(TRACKED_MEMORY_LIMIT)?;
+            let incoming = self.memory.additional(bytes)?;
+            self.items
+                .try_reserve_exact(capacity - self.items.len())
+                .map_err(|_| TRACKED_MEMORY_LIMIT)?;
+            self.memory.absorb(incoming);
+        }
+        self.items.extend_from_slice(items);
         Ok(())
     }
     pub(super) fn pop(&mut self) -> Option<T> {
@@ -408,6 +511,14 @@ impl MemoryReservation {
         )
     }
     fn additional(&self, bytes: usize) -> super::NumericResult<Self> {
+        self.additional_classified(bytes, ReservationClass::Other)
+    }
+
+    fn additional_classified(
+        &self,
+        bytes: usize,
+        class: ReservationClass,
+    ) -> super::NumericResult<Self> {
         if bytes > self.remaining() {
             return Err(TRACKED_MEMORY_LIMIT);
         }
@@ -417,6 +528,17 @@ impl MemoryReservation {
             if let Some(measured) = &ledger.measured {
                 let (peak, total) = measured.get();
                 measured.set((peak.max(used), total.saturating_add(bytes)));
+            }
+            if let Some(categories) = &ledger.categories {
+                let mut counts = categories.get();
+                let bucket = match class {
+                    ReservationClass::Other => &mut counts.other_bytes,
+                    ReservationClass::FrameArena => &mut counts.frame_arena_bytes,
+                    ReservationClass::Text => &mut counts.text_bytes,
+                    ReservationClass::WideExact => &mut counts.wide_exact_bytes,
+                };
+                *bucket = bucket.saturating_add(bytes);
+                categories.set(counts);
             }
             (Rc::clone(ledger), bytes)
         });

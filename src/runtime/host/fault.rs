@@ -67,6 +67,35 @@ impl IoFault {
     }
 }
 
+/// Keep resource/cancellation control outside the recoverable host result.
+#[derive(Debug)]
+pub(crate) enum FileFault {
+    Io(IoFault),
+    Stop(crate::hir_eval::io_budget::IoStop),
+}
+
+impl FileFault {
+    pub(crate) fn system(path: &str, error: std::io::Error, writing: bool) -> Self {
+        if let Some(stop) = crate::hir_eval::io_budget::IoStop::from_error(&error) {
+            Self::Stop(stop)
+        } else {
+            Self::Io(IoFault::system(path, error, writing))
+        }
+    }
+}
+
+impl From<IoFault> for FileFault {
+    fn from(fault: IoFault) -> Self {
+        Self::Io(fault)
+    }
+}
+
+impl From<crate::hir_eval::io_budget::IoStop> for FileFault {
+    fn from(stop: crate::hir_eval::io_budget::IoStop) -> Self {
+        Self::Stop(stop)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::IoFault;

@@ -7,6 +7,7 @@ use std::{
         atomic::{AtomicBool, Ordering},
         Arc,
     },
+    time::Instant,
 };
 
 pub(super) const CANCELLED: &str = "execution cancelled";
@@ -17,11 +18,18 @@ pub(super) const CANCELLED: &str = "execution cancelled";
 /// is cooperative: it does not interrupt an in-progress synchronous host
 /// call, roll back completed effects, or become a Flux result value.
 #[derive(Clone, Debug, Default)]
-pub struct CancellationToken(Arc<AtomicBool>);
+pub struct CancellationToken(Arc<AtomicBool>, Option<Instant>);
 
 impl CancellationToken {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Create a one-way token that also cancels at a monotonic deadline.
+    /// Like explicit cancellation, a deadline is observed only at runtime
+    /// checkpoints and cannot interrupt an already blocked host call.
+    pub fn with_deadline(deadline: Instant) -> Self {
+        Self(Arc::new(AtomicBool::new(false)), Some(deadline))
     }
 
     pub fn cancel(&self) {
@@ -29,7 +37,7 @@ impl CancellationToken {
     }
 
     pub fn is_cancelled(&self) -> bool {
-        self.0.load(Ordering::Acquire)
+        self.0.load(Ordering::Acquire) || self.1.is_some_and(|deadline| Instant::now() >= deadline)
     }
 }
 
@@ -57,7 +65,7 @@ fn is_controlled() -> bool {
     ACTIVE.with_borrow(Option::is_some)
 }
 
-fn poll() -> NumericResult<()> {
+pub(super) fn poll() -> NumericResult<()> {
     if ACTIVE.with_borrow(|token| {
         let Some(token) = token else {
             return false;
@@ -109,6 +117,27 @@ impl Periodic {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn host_deadline_uses_the_same_scoped_cooperative_checkpoints() {
+        let expired = CancellationToken::with_deadline(Instant::now());
+        let future =
+            CancellationToken::with_deadline(Instant::now() + std::time::Duration::from_secs(3600));
+        assert!(expired.clone().is_cancelled());
+        assert!(!future.is_cancelled());
+        {
+            let _scope = Scope::enter(Some(&expired));
+            assert_eq!(poll(), Err(CANCELLED));
+            {
+                let _reentrant = Scope::enter(Some(&future));
+                assert_eq!(poll(), Ok(()));
+            }
+            assert_eq!(poll(), Err(CANCELLED));
+        }
+        assert_eq!(poll(), Ok(()));
+        future.cancel();
+        assert!(future.is_cancelled());
+    }
 
     #[test]
     fn controlled_tail_run_polls_after_many_activations() {

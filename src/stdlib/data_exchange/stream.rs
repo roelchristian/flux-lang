@@ -4,7 +4,7 @@ use super::{
     decode_with_budget, framing::IpcStream, mapping, Budget, Fault, Memory, Result, TableSchema,
     FILE_BYTES, META_BYTES, V,
 };
-use crate::{csv::OpenedInput, host_fault::IoFault};
+use crate::{csv::OpenedInput, hir_eval::io_budget::MeteredRead, host_fault::FileFault};
 use arrow_ipc::reader::StreamReader;
 use arrow_schema::ArrowError;
 use std::{
@@ -26,7 +26,7 @@ pub(in crate::hir_eval) fn fold_stream(
     }
     let fields = mapping::fields(schema)?;
     let source = Frames {
-        host: opened.reader,
+        host: MeteredRead::new(opened.reader),
         path,
         checked: IpcStream::new(&fields),
         wire: 0,
@@ -71,7 +71,7 @@ pub(in crate::hir_eval) fn fold_stream(
 }
 
 struct Frames<'a, 'fields> {
-    host: Box<dyn Read>,
+    host: MeteredRead<Box<dyn Read>>,
     path: &'a str,
     checked: IpcStream<'fields>,
     wire: usize,
@@ -84,7 +84,7 @@ struct Frames<'a, 'fields> {
 
 impl Frames<'_, '_> {
     fn io(&self, error: io::Error) -> Fault {
-        Fault::Io(IoFault::system(self.path, error, false))
+        FileFault::system(self.path, error, false).into()
     }
 
     fn first_byte(&mut self, byte: &mut [u8]) -> Result<bool> {

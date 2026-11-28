@@ -24,16 +24,16 @@ pub(super) use control::{error, invariant, succeeded, Control, Failure, R};
 use evidence::{contains_open_row, Instances};
 pub(super) use evidence::{fun_arg, inner_type};
 pub use host::{
-    run, run_with_host, run_with_host_cancellation, run_with_host_options, run_with_io,
-    run_with_options, run_with_output, view_entry, view_with_host, view_with_host_options,
-    view_with_io, view_with_options, view_with_output, EvaluationStats, NumericalMetrics,
-    PresentedOutput,
+    run, run_with_host, run_with_host_cancellation, run_with_host_options,
+    run_with_host_resource_metrics, run_with_io, run_with_options, run_with_output, view_entry,
+    view_with_host, view_with_host_options, view_with_io, view_with_options, view_with_output,
+    EvaluationStats, NumericalMetrics, PresentedOutput, ResourceMetrics,
 };
 pub(crate) use host::{
-    run_measured_prevalidated, run_options_prevalidated, run_with_host_cancellation_prevalidated,
-    run_with_host_options_prevalidated, view_options_prevalidated,
-    view_presented_with_host_options_prevalidated, view_timed_with_host_options_prevalidated,
-    view_with_host_options_prevalidated,
+    run_measured_prevalidated, run_options_prevalidated, run_profiled_prevalidated,
+    run_with_host_cancellation_prevalidated, run_with_host_options_prevalidated,
+    view_options_prevalidated, view_presented_with_host_options_prevalidated,
+    view_timed_with_host_options_prevalidated, view_with_host_options_prevalidated,
 };
 pub(super) use primitives::operation_arity;
 
@@ -43,6 +43,11 @@ struct Frame {
     ready: resources::TrackedMap<SymbolId, V>,
     type_scope: Option<usize>,
     instances: Option<Box<Instances>>,
+}
+
+struct ResourceWatermarks {
+    peak_frames: usize,
+    peak_expression_depth: u16,
 }
 
 pub(in crate::hir_eval) struct Eval<'a> {
@@ -62,6 +67,7 @@ pub(in crate::hir_eval) struct Eval<'a> {
     // Avoid repeated speculative work during checked ordered replay.
     suppress_dag: bool,
     pub(in crate::hir_eval) numerical_metrics: Option<NumericalMetrics>,
+    resource_watermarks: Option<ResourceWatermarks>,
 }
 
 impl Eval<'_> {
@@ -96,6 +102,9 @@ impl Eval<'_> {
             ));
         }
         self.depth += 1;
+        if let Some(watermarks) = &mut self.resource_watermarks {
+            watermarks.peak_expression_depth = watermarks.peak_expression_depth.max(self.depth);
+        }
         let result = run(self);
         self.depth -= 1;
         result

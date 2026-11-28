@@ -1,4 +1,4 @@
-use flux_lang::{FrameLimit, RuntimeOptions};
+use flux_lang::{FrameLimit, IoLimits, RuntimeOptions};
 
 fn setting(name: &str) -> Result<Option<String>, String> {
     match std::env::var(name) {
@@ -15,9 +15,27 @@ fn number<T: std::str::FromStr>(name: &str, default: T) -> Result<T, String> {
     })
 }
 
-pub(super) fn frame_limit() -> Result<FrameLimit, String> {
+fn frame_limit() -> Result<FrameLimit, String> {
     let max = number("FLUX_MAX_FRAMES", FrameLimit::default().get())?;
     FrameLimit::new(max).map_err(|e| e.to_string())
+}
+
+pub(super) fn execution_scope<T>(run: impl FnOnce() -> T) -> Result<T, String> {
+    fn bytes(name: &str) -> Result<Option<u64>, String> {
+        setting(name)?
+            .map(|value| {
+                value
+                    .parse()
+                    .map_err(|_| format!("{name} must be a nonnegative decimal integer"))
+            })
+            .transpose()
+    }
+    let frame_limit = frame_limit()?;
+    let io = IoLimits {
+        max_input_bytes: bytes("FLUX_MAX_INPUT_BYTES")?,
+        max_output_bytes: bytes("FLUX_MAX_OUTPUT_BYTES")?,
+    };
+    Ok(frame_limit.during(|| io.during(run)))
 }
 
 pub(super) fn runtime_options() -> Result<RuntimeOptions, String> {

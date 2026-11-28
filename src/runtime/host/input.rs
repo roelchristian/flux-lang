@@ -1,7 +1,10 @@
-use crate::host_fault::{IoFault, IoKind};
+use crate::{
+    hir_eval::io_budget::{self, MeteredRead, MeteredWrite},
+    host_fault::{FileFault, IoFault, IoKind},
+};
 use std::io::{Read, Write};
 
-type FileResult<T> = Result<T, IoFault>;
+type FileResult<T> = Result<T, FileFault>;
 type CsvResult<T> = Result<T, CsvFault>;
 
 const CSV_MAX_BYTES: u64 = 1_048_576;
@@ -82,7 +85,7 @@ pub(crate) fn read_text_with_input(
     label: &str,
     max: u64,
 ) -> FileResult<String> {
-    let io = |error| IoFault::system(path, error, false);
+    let io = |error| FileFault::system(path, error, false);
     let too_large = || {
         IoFault::details(
             IoKind::Read,
@@ -92,18 +95,17 @@ pub(crate) fn read_text_with_input(
     };
     let opened = input.open(path).map_err(io)?;
     if opened.byte_len.is_some_and(|len| len > max) {
-        return Err(too_large());
+        return Err(too_large().into());
     }
     let mut bytes = Vec::new();
-    opened
-        .reader
+    MeteredRead::new(opened.reader)
         .take(max + 1)
         .read_to_end(&mut bytes)
         .map_err(io)?;
     if bytes.len() as u64 > max {
-        return Err(too_large());
+        return Err(too_large().into());
     }
-    String::from_utf8(bytes).map_err(|_| IoFault::encoding(path))
+    String::from_utf8(bytes).map_err(|_| IoFault::encoding(path).into())
 }
 
 pub(crate) fn read041_with_input(input: &mut dyn RuntimeInput, path: &str) -> FileResult<String> {
@@ -298,17 +300,18 @@ pub(crate) fn checked_typed_grid(s: &str, ordered_header: &[String]) -> CsvResul
     Ok(TypedGrid { rows, order })
 }
 
-/// Encode a rectangular grid. CRLF separates records; embedded line endings are preserved.
-pub fn encode(rows: &[Vec<String>]) -> String {
-    let mut out = String::new();
+fn quote_field(field: &str, row: usize, column: usize) -> bool {
+    field.contains([',', '"', '\r', '\n'])
+        || (row == 0 && column == 0 && field.starts_with('\u{feff}'))
+}
+
+fn encode_into(out: &mut String, rows: &[Vec<String>]) {
     for (i, row) in rows.iter().enumerate() {
         for (j, field) in row.iter().enumerate() {
             if j != 0 {
                 out.push(',');
             }
-            let quote = field.contains([',', '"', '\r', '\n'])
-                || (i == 0 && j == 0 && field.starts_with('\u{feff}'));
-            if quote {
+            if quote_field(field, i, j) {
                 out.push('"');
                 for ch in field.chars() {
                     if ch == '"' {
@@ -323,6 +326,121 @@ pub fn encode(rows: &[Vec<String>]) -> String {
         }
         out.push_str("\r\n");
     }
+}
+
+fn field_bytes(field: &str, row: usize, column: usize) -> Option<usize> {
+    if quote_field(field, row, column) {
+        field
+            .len()
+            .checked_add(2 + field.bytes().filter(|&byte| byte == b'"').count())
+    } else {
+        Some(field.len())
+    }
+}
+
+fn encoded_len(rows: &[Vec<String>]) -> Option<usize> {
+    let mut bytes = 0usize;
+    for (i, row) in rows.iter().enumerate() {
+        bytes = bytes.checked_add(2 + row.len().saturating_sub(1))?;
+        for (j, field) in row.iter().enumerate() {
+            bytes = bytes.checked_add(field_bytes(field, i, j)?)?;
+        }
+    }
+    Some(bytes)
+}
+
+/// Keep the typed CSV staging grid bounded before copying its cell text.
+/// These are preflights, not debits; the actual writer charges once.
+pub(crate) struct CsvWireSize<'a> {
+    path: &'a str,
+    bytes: usize,
+    row_bytes: usize,
+    rejected: Option<FileFault>,
+}
+
+impl<'a> CsvWireSize<'a> {
+    pub(crate) fn new(path: &'a str, rows: usize, width: usize) -> Self {
+        let rejected = if width == 0 {
+            Some(
+                IoFault::details(
+                    IoKind::Write,
+                    path,
+                    "CSV row 1: expected 1 fields, found 0".into(),
+                )
+                .into(),
+            )
+        } else if rows
+            .checked_mul(width)
+            .is_none_or(|cells| cells > CSV_MAX_CELLS)
+        {
+            Some(
+                IoFault::details(
+                    IoKind::Write,
+                    path,
+                    format!("CSV output exceeds {CSV_MAX_CELLS} cells"),
+                )
+                .into(),
+            )
+        } else {
+            None
+        };
+        Self {
+            path,
+            bytes: 0,
+            row_bytes: 2 + width.saturating_sub(1),
+            rejected,
+        }
+    }
+
+    pub(crate) fn staging(&self) -> bool {
+        self.rejected.is_none()
+    }
+
+    /// Once staging is refused, callers still validate their checked scalar
+    /// cells in order, but do not format or retain any more bytes.
+    pub(crate) fn row(&mut self) -> FileResult<()> {
+        io_budget::check_output(0)?;
+        self.add_bytes(Some(self.row_bytes))
+    }
+
+    pub(crate) fn field(&mut self, text: &str, row: usize, column: usize) -> FileResult<()> {
+        if self.staging() {
+            self.add_bytes(field_bytes(text, row, column))?;
+        }
+        Ok(())
+    }
+
+    pub(crate) fn finish(self) -> FileResult<()> {
+        self.rejected.map_or(Ok(()), Err)
+    }
+
+    fn add_bytes(&mut self, extra: Option<usize>) -> FileResult<()> {
+        if !self.staging() {
+            return Ok(());
+        }
+        let Some(bytes) = extra
+            .and_then(|extra| self.bytes.checked_add(extra))
+            .filter(|bytes| (*bytes as u64) <= CSV_MAX_BYTES)
+        else {
+            self.rejected = Some(output_too_large(self.path, "CSV", CSV_MAX_BYTES));
+            return Ok(());
+        };
+        match io_budget::check_output(bytes) {
+            Ok(()) => self.bytes = bytes,
+            Err(io_budget::IoStop::OutputLimit) => {
+                self.rejected = Some(io_budget::IoStop::OutputLimit.into());
+            }
+            Err(stop) => return Err(stop.into()),
+        }
+        Ok(())
+    }
+}
+
+/// Encode a rectangular grid. CRLF separates records; embedded line endings are preserved.
+#[cfg(test)]
+pub fn encode(rows: &[Vec<String>]) -> String {
+    let mut out = String::new();
+    encode_into(&mut out, rows);
     out
 }
 
@@ -341,7 +459,8 @@ pub(crate) fn write041(path: &str, rows: &[Vec<String>]) -> FileResult<()> {
                     width.max(1),
                     row.len()
                 ),
-            ));
+            )
+            .into());
         }
         cells += row.len();
         if cells > CSV_MAX_CELLS {
@@ -349,27 +468,48 @@ pub(crate) fn write041(path: &str, rows: &[Vec<String>]) -> FileResult<()> {
                 IoKind::Write,
                 path,
                 format!("CSV output exceeds {CSV_MAX_CELLS} cells"),
-            ));
+            )
+            .into());
         }
     }
-    let out = encode(rows);
+    let bytes = encoded_len(rows)
+        .filter(|bytes| (*bytes as u64) <= CSV_MAX_BYTES)
+        .ok_or_else(|| output_too_large(path, "CSV", CSV_MAX_BYTES))?;
+    io_budget::check_output(bytes)?;
+    let mut out = String::new();
+    out.try_reserve_exact(bytes).map_err(|_| {
+        IoFault::details(
+            IoKind::Write,
+            path,
+            "unable to allocate CSV encoding".to_owned(),
+        )
+    })?;
+    encode_into(&mut out, rows);
+    debug_assert_eq!(out.len(), bytes);
     write_text(path, &out, "CSV", CSV_MAX_BYTES)
+}
+
+fn output_too_large(path: &str, label: &str, max: u64) -> FileFault {
+    IoFault::details(
+        IoKind::Write,
+        path,
+        format!("{label} output exceeds {max} bytes"),
+    )
+    .into()
 }
 
 pub(crate) fn write_text(path: &str, text: &str, label: &str, max: u64) -> FileResult<()> {
     if text.len() as u64 > max {
-        return Err(IoFault::details(
-            IoKind::Write,
-            path,
-            format!("{label} output exceeds {max} bytes"),
-        ));
+        return Err(output_too_large(path, label, max));
     }
-    let err = |error| IoFault::system(path, error, true);
-    let mut file = std::fs::OpenOptions::new()
+    io_budget::check_output(text.len())?;
+    let err = |error| FileFault::system(path, error, true);
+    let file = std::fs::OpenOptions::new()
         .write(true)
         .create_new(true)
         .open(path)
         .map_err(err)?;
+    let mut file = MeteredWrite::new(file);
     file.write_all(text.as_bytes())
         .and_then(|()| file.flush())
         .map_err(err)
@@ -469,12 +609,49 @@ mod tests {
         let name = path.to_str().unwrap();
         let grid = vec![row(&["a,b", "c"])];
         write041(name, &grid).unwrap();
-        assert_eq!(
-            write041(name, &[row(&["replacement"])]).unwrap_err().kind,
-            IoKind::Exists
-        );
+        assert!(matches!(
+            write041(name, &[row(&["replacement"])]),
+            Err(FileFault::Io(fault)) if fault.kind == IoKind::Exists
+        ));
         let contents = read041_with_input(&mut FsInput, name).unwrap();
         assert_eq!(decode041(&contents).unwrap(), grid);
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn exact_csv_preflight_uses_encoded_bytes_and_leaves_no_rejected_file() {
+        use crate::hir_eval::io_budget::{metrics, IoLimits, IoStop, Scope};
+        let nonce = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let path = std::env::temp_dir().join(format!(
+            "flux-csv-wire-test-{}-{nonce}.csv",
+            std::process::id()
+        ));
+        let path = path.to_str().unwrap();
+        let grid = vec![row(&["\u{feff}header", "δ"]), row(&["x\"y", "a,b"])];
+        let encoded = encode(&grid);
+        let length = encoded.len() as u64;
+        for cap in [length - 1, length] {
+            IoLimits {
+                max_input_bytes: None,
+                max_output_bytes: Some(cap),
+            }
+            .during(|| {
+                let _scope = Scope::enter();
+                let result = write041(path, &grid);
+                if cap == length {
+                    result.unwrap();
+                    assert_eq!(metrics().output_bytes, length);
+                    assert_eq!(std::fs::read(path).unwrap(), encoded.as_bytes());
+                    std::fs::remove_file(path).unwrap();
+                } else {
+                    assert!(matches!(result, Err(FileFault::Stop(IoStop::OutputLimit))));
+                    assert_eq!(metrics().output_bytes, 0);
+                    assert!(!std::path::Path::new(path).exists());
+                }
+            });
+        }
     }
 }

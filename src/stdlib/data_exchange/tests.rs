@@ -499,3 +499,83 @@ fn stream_fold_bounds_memory_and_reports_late_errors_in_order() {
         Err(Fault::Schema(d)) if d.contains("not an IPC file")
     ));
 }
+
+#[test]
+fn cumulative_binary_reads_and_writes_debit_wire_once() {
+    use crate::hir_eval::io_budget::{metrics, IoLimits, Scope};
+    let schema = schema(&[("id", Type::Prim(Prim::Z))]);
+    let V::Table(table) = Table::from_rows(
+        [record(&[("id", int(17))]), record(&[("id", int(29))])].into(),
+        schema.clone(),
+    ) else {
+        unreachable!()
+    };
+    for format in [Format::Arrow, Format::Parquet] {
+        let mut raw = Vec::new();
+        write(format, &mut raw, "bare", &table).unwrap();
+        let n = raw.len() as u64;
+        IoLimits {
+            max_input_bytes: Some(2 * n - 1),
+            max_output_bytes: Some(2 * n - 1),
+        }
+        .during(|| {
+            let _scope = Scope::enter();
+            let mut opened = Source(raw.clone(), Some(n));
+            let result = read(format, &mut opened, "one", &schema).unwrap();
+            let V::Table(read_table) = result else {
+                unreachable!()
+            };
+            assert_eq!(read_table.len(), 2);
+            assert_eq!(metrics().input_bytes, n);
+            assert!(matches!(
+                read(format, &mut opened, "two", &schema),
+                Err(Fault::Resource(detail)) if detail == "runtime input byte limit exceeded"
+            ));
+            assert_eq!(metrics().input_bytes, 2 * n - 1);
+
+            let mut out = Vec::new();
+            write(format, &mut out, "one", &table).unwrap();
+            assert_eq!(out.len() as u64, n);
+            assert_eq!(metrics().output_bytes, n);
+            let mut refused = Vec::new();
+            assert!(matches!(
+                write(format, &mut refused, "two", &table),
+                Err(Fault::Resource(detail)) if detail == "runtime output byte limit exceeded"
+            ));
+            assert!(refused.len() < raw.len());
+            assert_eq!(metrics().output_bytes, n + refused.len() as u64);
+        });
+    }
+}
+
+#[test]
+fn folded_ipc_quota_is_raw_wire_not_replayed_decoder_bytes() {
+    use crate::hir_eval::io_budget::{metrics, IoLimits, Scope};
+    let schema = schema(&[("id", Type::Prim(Prim::Z))]);
+    let (raw, _) = ipc_stream(2, 2);
+    let bytes = raw.len() as u64;
+    for available in [bytes, bytes - 1] {
+        IoLimits { max_input_bytes: Some(available), max_output_bytes: None }.during(|| {
+            let _scope = Scope::enter();
+            let mut seen = 0;
+            let result = fold_stream(
+                OpenedInput { reader: Box::new(Cursor::new(raw.clone())), byte_len: None },
+                "stream",
+                &schema,
+                |_| {
+                    seen += 1;
+                    Ok(())
+                },
+            );
+            assert_eq!(seen, 2);
+            if available == bytes {
+                result.unwrap();
+            } else {
+                assert!(matches!(
+                    result, Err(Fault::Resource(detail)) if detail == "runtime input byte limit exceeded"
+                ));
+            }
+            assert_eq!(metrics().input_bytes, available);
+        });
+    }
+}

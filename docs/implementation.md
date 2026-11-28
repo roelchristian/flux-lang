@@ -138,6 +138,8 @@ positive decimal values within the host representation.
 | `FLUX_MAX_NUMERIC_ITERATIONS` | 100,000 | Instrumented numerical iteration ceiling |
 | `FLUX_MAX_DEPTH` | 128 | Evaluation depth, 1–128 |
 | `FLUX_MAX_FRAMES` | 100,000 | Simultaneously retained lexical frames, including the root |
+| `FLUX_MAX_INPUT_BYTES` | Unset | Cumulative admitted script input, in wire bytes |
+| `FLUX_MAX_OUTPUT_BYTES` | Unset | Cumulative admitted script output, in wire bytes |
 
 Optimized execution is the default (`FLUX_OPTIMIZE=1`). With
 `FLUX_OPTIMIZE=0`, typed execution keeps dense views and uses row-backed
@@ -190,12 +192,40 @@ probe, and embedders must provide ordinary native stack headroom. Sum constructo
 check at most 256 traversable aggregate levels before retaining recursive
 data; that internal safety guard is separate from evaluation depth.
 
-Hosts may pass a shared `CancellationToken` to a prepared program's
-`run_with_host_cancellation`. A cancelled run stops at a checked
-checkpoint with a fatal diagnostic, not a Flux result. Completed effects
-remain visible; the executor cannot interrupt a host call already blocked
-inside synchronous I/O. Opt-in cancellation uses generic checked execution
-where speculative kernels cannot guarantee equivalent observation.
+Apply byte caps to a host execution with `IoLimits::during`; zero is valid
+and unset caps retain the individual format limits. Reentrant calls use a
+separate policy and counters. Metering covers script stdin and file inputs,
+printing and file writes. It excludes source/module loading, REPL prompts
+and host-generated reports. The byte ledger counts admitted bytes even if
+later decoding fails. Known-size output checks room before touching the
+destination; Arrow and Parquet write into private staging and do not publish
+an over-budget result. Bytes already sent to an output sink or private staging
+are not refunded. Host quota failures are fatal, not typed I/O outcomes.
+
+Ordinary printing renders once into a bounded, tracked staging buffer before
+sending a line. Printing checks UTF-8 byte work and a separate 256-level
+nesting bound without materializing nested intermediate strings. Interactive
+rendering and diagnostic
+formatting are separate; native scalar digit formatting and some external
+codec scratch remain outside the ledger.
+
+Hosts may pass a shared `CancellationToken` to `run_with_host_cancellation`.
+`CancellationToken::with_deadline(Instant)` sets a monotonic deadline. Both
+stop at checked checkpoints with a fatal diagnostic. Completed effects remain
+visible; a synchronous host call already blocked in I/O cannot be interrupted.
+Controlled execution uses the checked generic paths. The in-process limits
+do not restrict filesystem capabilities, native memory or CPU by themselves;
+use process-level isolation when loading untrusted scripts.
+
+### Script resource profiling
+
+`flux profile FILE [-- ARGS...]` executes once with the normal stdout and exit
+status. On successful execution it reports work, tracked live/peak/cumulative
+bytes, retained and peak lexical frames, peak expression depth, and admitted
+input/output bytes to stderr. Hosts can request the same counters with
+`run_with_host_resource_metrics`. Classified memory categories are cumulative
+reservations at the indicated allocation sites; they are not category peaks
+or process RSS. `flux phases` retains its existing timing/counter protocol.
 
 
 ## Numerical execution plans

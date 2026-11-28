@@ -1,6 +1,20 @@
 //! Runtime value rendering for script output and REPL inspection.
-use super::{Table, V};
-use crate::hir::TableSchema;
+use super::{array, Table, V};
+use crate::{
+    hir::TableSchema,
+    hir_eval::{
+        cancellation, error, invariant,
+        resources::{self, SharedValues, TrackedVec},
+        wide::Wide,
+        NumericResult, Span, R,
+    },
+};
+use num_traits::{One, Signed};
+use std::{
+    cell::Cell,
+    fmt::{self, Write as _},
+    rc::Rc,
+};
 
 #[derive(Clone, Copy)]
 enum Style {
@@ -14,6 +28,412 @@ pub(in crate::hir_eval) fn repr(value: &V) -> String {
 
 pub(in crate::hir_eval) fn inspect(value: &V) -> String {
     render(value, Style::Inspect)
+}
+
+/// One fully admitted print payload (the caller separately accounts for LF).
+/// Keep the capacity reservation alive through the actual host write.
+pub(in crate::hir_eval) struct ScriptLine(TrackedVec<u8>);
+
+impl ScriptLine {
+    pub(in crate::hir_eval) fn as_bytes(&self) -> &[u8] {
+        &self.0
+    }
+}
+
+const OUTPUT_LIMIT: &str = "runtime output byte limit exceeded";
+const OUTPUT_DEPTH: &str = "script output nesting limit exceeded";
+const INCLUDED_NODES: u8 = 8;
+const INCLUDED_BYTES: usize = 64;
+
+/// Render only ordinary print output. Unlike repr, this expands at most one
+/// child at a time and never produces an intermediate String per container.
+pub(in crate::hir_eval) fn script_line(value: &V, maximum: usize, span: Span) -> R<ScriptLine> {
+    let mut printer = Printer {
+        bytes: TrackedVec::new(),
+        maximum,
+        fault: None,
+        span,
+        poll: cancellation::Periodic::new(),
+        basic_visits: Cell::new(INCLUDED_NODES),
+    };
+    let mut cursors = TrackedVec::<Follow>::new();
+    let mut next = Some((Child::Value(value.clone()), 0));
+    loop {
+        if let Some((child, depth)) = next.take() {
+            if depth > super::depth::NOMINAL_DEPTH_LIMIT {
+                return Err(error(span, OUTPUT_DEPTH));
+            }
+            printer.visit()?;
+            match printer.open(child)? {
+                Open::Leaf => {}
+                Open::Descend(child) => {
+                    next = Some((Child::Value(child), depth + 1));
+                    continue;
+                }
+                Open::Follow(cursor) => {
+                    cursors
+                        .try_push(Follow {
+                            cursor,
+                            index: 0,
+                            depth,
+                        })
+                        .map_err(|why| error(span, why))?;
+                }
+            }
+        }
+        let Some(cursor) = cursors.last_mut() else {
+            return Ok(ScriptLine(printer.bytes));
+        };
+        if let Some(child) = cursor.cursor.next(cursor.index, &mut printer)? {
+            cursor.index += 1;
+            next = Some((child, cursor.depth + 1));
+        } else {
+            printer.text(cursor.cursor.close())?;
+            cursors.pop();
+        }
+    }
+}
+
+type Fields = SharedValues<(Box<str>, V)>;
+
+struct Printer {
+    bytes: TrackedVec<u8>,
+    maximum: usize,
+    fault: Option<&'static str>,
+    span: Span,
+    poll: cancellation::Periodic,
+    basic_visits: Cell<u8>,
+}
+
+impl Printer {
+    fn visit(&self) -> R<()> {
+        self.poll.step().map_err(|why| error(self.span, why))?;
+        // The print dispatch already charges its initial fixed allowance.
+        let left = self.basic_visits.get();
+        if left != 0 {
+            self.basic_visits.set(left - 1);
+            Ok(())
+        } else {
+            resources::charge_native_work(1).map_err(|why| error(self.span, why))
+        }
+    }
+
+    fn text(&mut self, text: &str) -> R<()> {
+        self.format(format_args!("{text}"))
+    }
+
+    fn format(&mut self, args: fmt::Arguments<'_>) -> R<()> {
+        self.write_fmt(args).map_err(|_| {
+            error(
+                self.span,
+                self.fault.take().unwrap_or("script formatting failed"),
+            )
+        })
+    }
+
+    fn limited_append(&mut self, text: &str) -> NumericResult<()> {
+        let before = self.bytes.len();
+        let end = before
+            .checked_add(text.len())
+            .filter(|&end| end <= self.maximum)
+            .ok_or(OUTPUT_LIMIT)?;
+        // Account byte traversal once per quantum, not once per delimiter
+        // written: Rust's formatting may present the same bytes in chunks.
+        resources::charge_native_work(
+            resources::byte_work(end.saturating_sub(INCLUDED_BYTES))
+                - resources::byte_work(before.saturating_sub(INCLUDED_BYTES)),
+        )?;
+        self.bytes.try_extend_copy(text.as_bytes(), self.maximum)
+    }
+
+    fn open(&mut self, child: Child) -> R<Open> {
+        let val = match child {
+            Child::Value(value) => value,
+            Child::Row(table, row) => return self.open_row(table, row),
+        };
+        match val {
+            V::Exact(n) if n.d == 1 => self.format(format_args!("{}", n.n))?,
+            V::Exact(n) => self.format(format_args!("{}/{}", n.n, n.d))?,
+            V::Wide(n) => {
+                self.wide_leaf(n.repr())?;
+                self.format(format_args!("{n}"))?;
+            }
+            V::Real(n) => self.format(format_args!("{n}"))?,
+            V::Complex([re, im]) => self.format(format_args!("cx({re}, {im})"))?,
+            V::Bool(b) => self.text(if b { "1b" } else { "0b" })?,
+            V::String(s) => self.text(s.as_ref())?,
+            V::Char(c) => self.format(format_args!("{c}"))?,
+            V::Unit => self.text("()")?,
+            V::Tuple(xs) => {
+                self.text("(")?;
+                return Ok(Open::Follow(Cursor::Values(xs, ", ", ")")));
+            }
+            V::Dense(value) => {
+                self.text("array [")?;
+                for (i, n) in value.shape().iter().enumerate() {
+                    if i != 0 {
+                        self.text(" ")?;
+                    }
+                    self.format(format_args!("{n}"))?;
+                }
+                self.text("] [")?;
+                return Ok(Open::Follow(Cursor::Dense(value)));
+            }
+            V::Sequence(xs) => {
+                self.text("[")?;
+                return Ok(Open::Follow(Cursor::Values(xs, " ", "]")));
+            }
+            V::Record(fields) => {
+                self.text("{")?;
+                return Ok(Open::Follow(Cursor::Record(fields)));
+            }
+            V::Table(table) => {
+                self.text("#[")?;
+                return Ok(Open::Follow(Cursor::Table(table)));
+            }
+            V::Dict(entries) => {
+                self.text("#{")?;
+                return Ok(Open::Follow(Cursor::Dict(entries)));
+            }
+            V::Optional(None) => self.text("?0")?,
+            V::Optional(Some(x)) => {
+                self.text("?1 ")?;
+                return Ok(Open::Descend((*x).clone()));
+            }
+            V::Variant(variant) => {
+                self.text(&variant.name)?;
+                if !variant.fields.is_empty() {
+                    self.text(" ")?;
+                    return Ok(Open::Follow(Cursor::Values(
+                        variant.fields.clone(),
+                        " ",
+                        "",
+                    )));
+                }
+            }
+            V::Outcome(Ok(v)) => {
+                self.text("ok ")?;
+                return Ok(Open::Descend((*v).clone()));
+            }
+            V::Outcome(Err(f)) => {
+                self.text("err ")?;
+                return Ok(Open::Descend((*f.payload).clone()));
+            }
+            V::Fun(_) => self.text("<function>")?,
+            V::Action(_) => self.text("<action>")?,
+            V::Lens(_) => self.text("<lens>")?,
+            V::Query(_) => self.text("<query>")?,
+        }
+        Ok(Open::Leaf)
+    }
+
+    fn open_row(&mut self, table: Rc<Table>, row: usize) -> R<Open> {
+        if table.columnar() {
+            self.text(match table.schema().as_ref() {
+                TableSchema::Named(_) => "{",
+                TableSchema::Positional(_) => "(",
+            })?;
+            return Ok(Open::Follow(Cursor::Columns(table, row)));
+        }
+        let value = table
+            .get(row)
+            .ok_or_else(|| invariant(self.span, "missing script table row"))?;
+        if let (V::Record(fields), TableSchema::Named(columns)) = (&value, table.schema().as_ref())
+        {
+            if fields.len() == columns.len() {
+                let mut same = true;
+                for ((label, _), (name, _)) in fields.iter().zip(columns) {
+                    self.poll.step().map_err(|why| error(self.span, why))?;
+                    if label.as_ref() != name {
+                        same = false;
+                        break;
+                    }
+                }
+                if !same {
+                    // Match the original fallback: reorder a complete record
+                    // only, and retain source field order for a mismatched row.
+                    let mut complete = true;
+                    for (name, _) in columns {
+                        if self.field(fields, name)?.is_none() {
+                            complete = false;
+                            break;
+                        }
+                    }
+                    if complete {
+                        self.text("{")?;
+                        return Ok(Open::Follow(Cursor::Ordered(
+                            fields.clone(),
+                            table.schema().clone(),
+                        )));
+                    }
+                }
+            }
+        }
+        self.open(Child::Value(value))
+    }
+
+    fn field<'a>(&self, fields: &'a Fields, key: &str) -> R<Option<&'a V>> {
+        for (name, value) in fields.iter() {
+            self.visit()?;
+            resources::charge_native_work(resources::byte_work(name.len().min(key.len())))
+                .map_err(|why| error(self.span, why))?;
+            if name.as_ref() == key {
+                return Ok(Some(value));
+            }
+        }
+        Ok(None)
+    }
+
+    fn wide_leaf(&self, wide: &Wide) -> R<()> {
+        // Lower bound on base-10 length from a base-16 digit count. Avoid
+        // asking the number formatter for an arbitrarily large digit buffer
+        // when we already know that the atom cannot fit.
+        let lower_digits = |bits: u64| u128::from(bits.saturating_sub(1) / 4 + 1);
+        let required = match wide {
+            Wide::Exact { ratio, .. } => {
+                let mut digits =
+                    lower_digits(ratio.numer().bits()) + u128::from(ratio.numer().is_negative());
+                if !ratio.denom().is_one() {
+                    digits += 1 + lower_digits(ratio.denom().bits());
+                }
+                digits
+            }
+            Wide::Decimal(d) if d.scale() != 0 => {
+                (lower_digits(d.storage_bits()) + 1).max(u128::from(d.scale()) + 2)
+            }
+            Wide::Decimal(d) => lower_digits(d.storage_bits()),
+        };
+        if required > self.maximum.saturating_sub(self.bytes.len()) as u128 {
+            return Err(error(self.span, OUTPUT_LIMIT));
+        }
+        Ok(())
+    }
+}
+
+impl fmt::Write for Printer {
+    fn write_str(&mut self, text: &str) -> fmt::Result {
+        self.limited_append(text).map_err(|why| {
+            self.fault = Some(why);
+            fmt::Error
+        })
+    }
+}
+
+enum Child {
+    Value(V),
+    Row(Rc<Table>, usize),
+}
+
+enum Open {
+    Leaf,
+    Descend(V),
+    Follow(Cursor),
+}
+
+struct Follow {
+    cursor: Cursor,
+    index: usize,
+    depth: u16,
+}
+
+enum Cursor {
+    Values(SharedValues<V>, &'static str, &'static str),
+    Dense(Rc<array::Dense>),
+    Record(Fields),
+    Dict(SharedValues<(V, V)>),
+    Table(Rc<Table>),
+    Columns(Rc<Table>, usize),
+    Ordered(Fields, Rc<TableSchema>),
+}
+
+impl Cursor {
+    fn close(&self) -> &'static str {
+        match self {
+            Self::Values(_, _, close) => close,
+            Self::Record(_) | Self::Dict(_) | Self::Ordered(..) => "}",
+            Self::Dense(_) | Self::Table(_) => "]",
+            Self::Columns(table, _) => match table.schema().as_ref() {
+                TableSchema::Named(_) => "}",
+                TableSchema::Positional(_) => ")",
+            },
+        }
+    }
+
+    fn next(&self, i: usize, out: &mut Printer) -> R<Option<Child>> {
+        let missing = || invariant(out.span, "missing script table field");
+        let (value, separator, label) = match self {
+            Self::Values(values, separator, _) => (values.get(i).cloned(), *separator, None),
+            Self::Dense(values) => (values.get(i), " ", None),
+            Self::Record(fields) => {
+                let Some((label, value)) = fields.get(i) else {
+                    return Ok(None);
+                };
+                (Some(value.clone()), "; ", Some(label.as_ref()))
+            }
+            Self::Dict(entries) => {
+                let Some((key, value)) = entries.get(i / 2) else {
+                    return Ok(None);
+                };
+                if i % 2 == 0 {
+                    (Some(key.clone()), "; ", None)
+                } else {
+                    (Some(value.clone()), " : ", None)
+                }
+            }
+            Self::Table(table) => {
+                if i == table.len() {
+                    return Ok(None);
+                }
+                if i != 0 {
+                    out.text(" ")?;
+                }
+                return Ok(Some(Child::Row(table.clone(), i)));
+            }
+            Self::Columns(table, row) => match table.schema().as_ref() {
+                TableSchema::Named(fields) => {
+                    let Some((label, _)) = fields.get(i) else {
+                        return Ok(None);
+                    };
+                    (
+                        Some(table.cell(*row, i).ok_or_else(missing)?),
+                        "; ",
+                        Some(label.as_str()),
+                    )
+                }
+                TableSchema::Positional(fields) => {
+                    if i == fields.len() {
+                        return Ok(None);
+                    }
+                    (Some(table.cell(*row, i).ok_or_else(missing)?), ", ", None)
+                }
+            },
+            Self::Ordered(fields, schema) => {
+                let TableSchema::Named(names) = schema.as_ref() else {
+                    return Err(missing());
+                };
+                let Some((label, _)) = names.get(i) else {
+                    return Ok(None);
+                };
+                (
+                    Some(out.field(fields, label)?.ok_or_else(missing)?.clone()),
+                    "; ",
+                    Some(label.as_str()),
+                )
+            }
+        };
+        if let Some(value) = value {
+            if i != 0 {
+                out.text(separator)?;
+            }
+            if let Some(label) = label {
+                out.text(label)?;
+                out.text(" := ")?;
+            }
+            Ok(Some(Child::Value(value)))
+        } else {
+            Ok(None)
+        }
+    }
 }
 
 fn render(value: &V, style: Style) -> String {
@@ -178,4 +598,114 @@ fn table_view(table: &Table) -> String {
         out.push(format!("... ({} rows total)", table.len()))
     }
     out.join("\n")
+}
+
+#[cfg(test)]
+mod script_output_tests {
+    use super::*;
+    use crate::{
+        hir_eval::{
+            value::{Text, VariantValue},
+            Control, Domain, ResourcePolicy, RuntimeOptions,
+        },
+        resolve::SymbolId,
+        types::{Prim, Type},
+    };
+
+    fn sample(value: &V) {
+        let expected = repr(value);
+        let got = script_line(value, expected.len(), Span::default())
+            .map_err(Control::into_error)
+            .unwrap();
+        assert_eq!(got.as_bytes(), expected.as_bytes());
+        if !expected.is_empty() {
+            let fault = script_line(value, expected.len() - 1, Span::default())
+                .err()
+                .map(Control::into_error)
+                .expect("short output budget must fail");
+            assert!(fault.message.contains(OUTPUT_LIMIT), "{fault:?}");
+        }
+    }
+
+    #[test]
+    fn bounded_print_retains_scalar_nested_and_table_spelling() {
+        let _scope = resources::enter(RuntimeOptions::default()).unwrap();
+        let text = V::String(Text::copy("é😀").unwrap());
+        let integer = crate::hir_eval::exact_i128(6, Domain::Integer);
+        let wide = crate::hir_eval::parse_exact_value(
+            "2400000000000000000000000000000000000000000",
+            Domain::Integer,
+        )
+        .unwrap();
+        sample(&text);
+        sample(&wide);
+        sample(&V::Tuple(
+            [
+                V::Sequence([integer.clone(), V::Bool(false), V::Optional(None)].into()),
+                V::Dict([(text.clone(), V::Char('猫')), (V::Unit, V::Real(-0.0))].into()),
+                V::Optional(Some(Rc::new(V::Variant(Rc::new(VariantValue {
+                    constructor: SymbolId(0),
+                    name: Rc::from("tag"),
+                    fields: [wide, V::Complex([0.125, -5.0])].into(),
+                    depth: 1,
+                }))))),
+            ]
+            .into(),
+        ));
+        let schema = Rc::new(TableSchema::Named(vec![
+            ("a".into(), Type::Prim(Prim::S)),
+            ("b".into(), Type::Prim(Prim::Z)),
+        ]));
+        let reordered =
+            V::Record([("b".into(), integer.clone()), ("a".into(), text.clone())].into());
+        sample(&Table::from_rows([reordered].into(), schema.clone()));
+        let ordered = V::Record([("a".into(), text), ("b".into(), integer)].into());
+        let packed = Table::from_checked_rows([ordered].into(), schema);
+        assert!(matches!(&packed, V::Table(t) if t.columnar()));
+        sample(&packed);
+    }
+
+    #[test]
+    fn expanding_a_shared_dag_stops_without_retaining_the_staging_buffer() {
+        let mut value = V::Unit;
+        for _ in 0..60 {
+            value = V::Tuple([value.clone(), value].into());
+        }
+        let _scope = resources::enter(RuntimeOptions::default()).unwrap();
+        let before = resources::available_memory();
+        let result = script_line(&value, 1024, Span::default());
+        let fault = result
+            .err()
+            .map(Control::into_error)
+            .expect("shared DAG exceeds its cap");
+        assert!(fault.message.contains(OUTPUT_LIMIT), "{fault:?}");
+        assert_eq!(resources::available_memory(), before);
+    }
+
+    #[test]
+    fn output_work_failure_and_cancel_are_fatal_before_publication() {
+        let _scope = resources::enter(RuntimeOptions {
+            resources: ResourcePolicy {
+                max_work: 30,
+                ..ResourcePolicy::default()
+            },
+            ..RuntimeOptions::default()
+        })
+        .unwrap();
+        let value = V::Sequence(vec![V::Unit; 500].into());
+        let fault = script_line(&value, 4096, Span::default())
+            .err()
+            .map(Control::into_error)
+            .expect("too many expanded values");
+        assert!(fault.message.contains(resources::WORK_LIMIT), "{fault:?}");
+
+        let token = crate::hir_eval::CancellationToken::new();
+        token.cancel();
+        let _cancel = cancellation::Scope::enter(Some(&token));
+        let fault = script_line(&V::Unit, 4096, Span::default())
+            .err()
+            .map(Control::into_error)
+            .expect("cancelled renderer must stop");
+        assert!(fault.message.contains(cancellation::CANCELLED), "{fault:?}");
+    }
 }

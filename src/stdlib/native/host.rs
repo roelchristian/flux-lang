@@ -5,8 +5,8 @@ use super::super::{
 };
 use super::{optional, sequence, string};
 use crate::{
-    hir_eval::value::Text,
-    host_fault::{IoFault, IoKind},
+    hir_eval::{io_budget::MeteredBufRead, value::Text},
+    host_fault::{FileFault, IoFault, IoKind},
 };
 use std::{
     io::{BufRead, Read},
@@ -17,15 +17,15 @@ use std::{
 const LINE_LIMIT: usize = 1024 * 1024;
 const DIRECTORY_NAMES_LIMIT: usize = 8 * 1024 * 1024;
 
-fn read_line(input: &mut dyn BufRead) -> Result<Option<String>, IoFault> {
+fn read_line(input: &mut dyn BufRead) -> Result<Option<String>, FileFault> {
     const SOURCE: &str = "stdin";
     let mut raw = Vec::new();
     // One extra byte for CRLF and one for the delimiter/detection. On
     // oversize input each call consumes at most this bounded prefix.
-    (&mut *input)
+    MeteredBufRead::new(input)
         .take((LINE_LIMIT + 2) as u64)
         .read_until(b'\n', &mut raw)
-        .map_err(|e| IoFault::system(SOURCE, e, false))?;
+        .map_err(|e| FileFault::system(SOURCE, e, false))?;
     if raw.is_empty() {
         return Ok(None);
     }
@@ -40,9 +40,10 @@ fn read_line(input: &mut dyn BufRead) -> Result<Option<String>, IoFault> {
             IoKind::Read,
             SOURCE,
             "input line exceeds the 1 MiB byte limit".into(),
-        ));
+        )
+        .into());
     }
-    let line = String::from_utf8(raw).map_err(|_| IoFault::encoding(SOURCE))?;
+    let line = String::from_utf8(raw).map_err(|_| FileFault::from(IoFault::encoding(SOURCE)))?;
     Ok(Some(line))
 }
 
@@ -128,7 +129,11 @@ pub(super) fn execute(
         Err(fault) => effects::on_io(program, Err(fault), span),
     };
     match (op, args) {
-        (ReadLine, []) => io_text_option(read_line(stdin)),
+        (ReadLine, []) => match read_line(stdin) {
+            Ok(value) => io_text_option(Ok(value)),
+            Err(FileFault::Io(fault)) => io_text_option(Err(fault)),
+            Err(FileFault::Stop(stop)) => Err(error(span, stop.message())),
+        },
         (FsList, [V::String(path)]) => match directory(path) {
             Ok(values) => effects::on_io(
                 program,
@@ -175,8 +180,8 @@ mod tests {
         }
         assert!(matches!(read_line(&mut input), Ok(None)));
         let err = read_line(&mut Cursor::new([0xff, b'\n'])).expect_err("expected invalid UTF-8");
-        assert_eq!(err.kind, IoKind::Encoding);
-        assert_eq!(err.payload, "stdin");
+        assert!(matches!(err, FileFault::Io(fault)
+            if fault.kind == IoKind::Encoding && fault.payload == "stdin"));
     }
 
     #[test]
@@ -188,10 +193,10 @@ mod tests {
         data.resize(LINE_LIMIT + 40, b'x');
         data[LINE_LIMIT..].fill(b'x');
         let mut input = Cursor::new(&data);
-        assert_eq!(
-            read_line(&mut input).expect_err("expected line limit").kind,
-            IoKind::Read
-        );
+        assert!(matches!(
+            read_line(&mut input),
+            Err(FileFault::Io(fault)) if fault.kind == IoKind::Read
+        ));
         assert_eq!(input.position() as usize, LINE_LIMIT + 2);
     }
 }
