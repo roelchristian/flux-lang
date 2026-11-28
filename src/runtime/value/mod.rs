@@ -10,6 +10,7 @@ mod cells;
 mod collections;
 mod compare;
 pub(super) mod display;
+pub(super) mod presentation;
 pub(super) use cells::{read_cell, write_cell};
 pub(super) use collections::{
     as_bool, as_seq, collection, column_rows, layout, named, projection, wrap, Collection,

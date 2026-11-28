@@ -21,7 +21,7 @@ fn parser_for(
         .len()
         .checked_add(base)
         .ok_or_else(|| Error::new(base, "source location exceeds addressable size"))?;
-    let mut toks = lex(source).map_err(|e| Error::new(base.saturating_add(e.start), e.message))?;
+    let mut toks = lex(source).map_err(|e| e.offset_by(base))?;
     for t in &mut toks {
         t.start += base;
         t.end += base;

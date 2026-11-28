@@ -1,7 +1,7 @@
 //! Prefix expression parsing and source application layout.
 
 use super::{tacit, Binding, Expr, FormattingApplication, Origin, PResult, Parser};
-use crate::{lexer::decode_literal, Error};
+use crate::{diagnostic::Span, lexer::decode_literal, visible_symbol, Error};
 use std::{
     collections::{HashMap, HashSet},
     ops::Range,
@@ -90,7 +90,8 @@ impl Parser {
             "$" => Err(Error::new(
                 t.start,
                 "`$` is only bound in pipeline stages after the source",
-            )),
+            )
+            .with_excerpt(t.end)),
             "^{" => self.fallible(effect),
             "^:" => Ok(Expr::Raise(Box::new(self.expr(effect)?))),
             "^?" => Ok(Expr::Propagate(Box::new(self.expr(effect)?))),
@@ -166,10 +167,16 @@ impl Parser {
                 {
                     Ok(Expr::Ref(self.canonical(&n.text)))
                 } else {
-                    Err(Error::new(
+                    let error = Error::new(
                         n.start,
                         format!("not a referenceable callable: `{}`", n.text),
-                    ))
+                    )
+                    .with_excerpt(n.end);
+                    Err(if matches!(self.lookup(&n.text), Some(Binding::Value)) {
+                        error.with_help("if the binding contains a function, apply it with `@` or `@@` without `&`")
+                    } else {
+                        error
+                    })
                 }
             }
             ":" => {
@@ -225,7 +232,8 @@ impl Parser {
                 None => Err(Error::new(
                     t.start,
                     format!("unknown name or invalid expression token `{}`", t.text),
-                )),
+                )
+                .with_excerpt(t.end)),
             },
         }
     }
@@ -280,7 +288,24 @@ impl Parser {
             .then(|| Vec::with_capacity(arity));
         for i in 0..arity {
             if matches!(self.peek(), "" | ";" | "}" | ")" | "]" | ",") {
-                return self.err(format!("missing operand {} of {arity} for `{n}`", i + 1));
+                let name = if visible_symbol(&n) != n {
+                    // For imported or linked callables use the exact surface
+                    // spelling, not the generated namespace or path.
+                    self.toks
+                        .binary_search_by_key(&operator.start, |token| token.start)
+                        .ok()
+                        .map_or_else(|| visible_symbol(&n), |index| self.at(index))
+                } else {
+                    n.as_str()
+                };
+                let operand = format!("operand {} of {arity}", i + 1);
+                return Err(self
+                    .error_here(format!("missing {operand} for `{name}`"))
+                    .with_expected(operand, self.found())
+                    .with_note(
+                        Span::new(operator.start, operator.end),
+                        "prefix application starts here",
+                    ));
             }
             let start = self.offset();
             args.push(self.expr(effect)?);

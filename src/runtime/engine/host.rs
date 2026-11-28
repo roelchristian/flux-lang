@@ -7,12 +7,40 @@ use crate::{
     eval::Output,
     hir::{HirProgram, Span},
     hir_eval::{
-        error, inspect, invariant, resources, wide, FsInput, RuntimeInput, RuntimeOptions, R, V,
+        error, inspect, invariant, resources, value::presentation::present, wide, FsInput,
+        PresentationOptions, RuntimeInput, RuntimeOptions, R, V,
     },
     Error,
 };
 use num_traits::ToPrimitive;
-use std::io::{BufRead, Write};
+use std::{
+    io::{BufRead, Write},
+    time::{Duration, Instant},
+};
+
+/// Counters measured by the typed evaluator, independent of presentation.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct EvaluationStats {
+    /// Actual logical work debited against the configured budget.
+    pub work_used: usize,
+    pub work_limit: usize,
+    /// Lexical frames retained by the completed evaluation, including root.
+    pub frames: usize,
+    /// Whether the typed evaluator was configured to permit optimized paths.
+    pub optimized: bool,
+    /// Peak simultaneous leased payload bytes, not the process's memory use.
+    pub tracked_peak_bytes: Option<usize>,
+}
+
+/// One evaluated value and its presentation timings. Explicit I/O was
+/// streamed to the caller's supplied sink, not captured or replayed here.
+#[derive(Debug)]
+pub struct PresentedOutput {
+    pub value: String,
+    pub evaluation: Duration,
+    pub presentation: Duration,
+    pub stats: EvaluationStats,
+}
 
 fn evaluate(
     program: &HirProgram,
@@ -22,7 +50,32 @@ fn evaluate(
     output: &mut dyn Write,
     options: RuntimeOptions,
 ) -> R<V> {
-    let _resources = resources::enter(options).map_err(Control::Fatal)?;
+    evaluate_observed(
+        program,
+        input,
+        stdin,
+        args,
+        output,
+        (options, false),
+        |_| {},
+    )
+}
+
+fn evaluate_observed(
+    program: &HirProgram,
+    input: &mut dyn RuntimeInput,
+    stdin: &mut dyn BufRead,
+    args: &[String],
+    output: &mut dyn Write,
+    (options, profile): (RuntimeOptions, bool),
+    complete: impl FnOnce(&Eval<'_>),
+) -> R<V> {
+    let _resources = if profile {
+        resources::enter_profiled(options)
+    } else {
+        resources::enter(options)
+    }
+    .map_err(Control::Fatal)?;
     let mut eval = Eval {
         p: program,
         frames: vec![Frame::default()],
@@ -48,12 +101,14 @@ fn evaluate(
             }
         }
     }
-    if let Some(id) = program.entry {
+    let value = if let Some(id) = program.entry {
         let v = eval.eval(id, 0)?;
-        eval.execute(v, program.node(id).span)
+        eval.execute(v, program.node(id).span)?
     } else {
-        Ok(V::Unit)
-    }
+        V::Unit
+    };
+    complete(&eval);
+    Ok(value)
 }
 
 /// Execute using injected files and output; line input is EOF and arguments are empty.
@@ -209,6 +264,80 @@ pub(crate) fn view_with_host_options_prevalidated(
     })
 }
 
+fn view_rendered_with_host_options_prevalidated(
+    program: &HirProgram,
+    input: &mut dyn RuntimeInput,
+    stdin: &mut dyn BufRead,
+    args: &[String],
+    sink: &mut dyn Write,
+    options: (RuntimeOptions, bool),
+    render: impl FnOnce(&V) -> String,
+) -> Result<PresentedOutput, Error> {
+    let mut stats = EvaluationStats {
+        work_limit: options.0.resources.max_work,
+        work_used: 0,
+        frames: 0,
+        optimized: options.0.optimize,
+        tracked_peak_bytes: None,
+    };
+    let start = Instant::now();
+    let value = evaluate_observed(program, input, stdin, args, sink, options, |eval| {
+        stats.work_used = stats.work_limit - eval.fuel;
+        stats.frames = eval.frames.len();
+        stats.tracked_peak_bytes = resources::tracked_peak_bytes();
+    })
+    .map_err(Control::into_error)?;
+    let evaluation = start.elapsed();
+    let start = Instant::now();
+    let value = render(&value);
+    let presentation = start.elapsed();
+    Ok(PresentedOutput {
+        value,
+        evaluation,
+        presentation,
+        stats,
+    })
+}
+
+pub(crate) fn view_presented_with_host_options_prevalidated(
+    program: &HirProgram,
+    input: &mut dyn RuntimeInput,
+    stdin: &mut dyn BufRead,
+    args: &[String],
+    sink: &mut dyn Write,
+    options: RuntimeOptions,
+    presentation: PresentationOptions,
+) -> Result<PresentedOutput, Error> {
+    view_rendered_with_host_options_prevalidated(
+        program,
+        input,
+        stdin,
+        args,
+        sink,
+        (options, presentation.profile),
+        |v| present(v, presentation),
+    )
+}
+
+pub(crate) fn view_timed_with_host_options_prevalidated(
+    program: &HirProgram,
+    input: &mut dyn RuntimeInput,
+    stdin: &mut dyn BufRead,
+    args: &[String],
+    sink: &mut dyn Write,
+    options: RuntimeOptions,
+) -> Result<PresentedOutput, Error> {
+    view_rendered_with_host_options_prevalidated(
+        program,
+        input,
+        stdin,
+        args,
+        sink,
+        (options, true),
+        inspect,
+    )
+}
+
 pub fn view_with_output(
     program: &HirProgram,
     sink: &mut dyn Write,
@@ -245,4 +374,60 @@ pub(crate) fn view_options_prevalidated(
     out.stdout = String::from_utf8(sink)
         .map_err(|_| invariant(Span::default(), "output sink was not UTF-8").into_error())?;
     Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        parser::parse,
+        semantic::{prepare, Mode, Policy},
+    };
+
+    #[test]
+    fn presented_and_timed_paths_execute_and_stream_each_effect_once() {
+        let program = parse("!^{ ! print \"once\"; [1z 2z 3z] };").unwrap();
+        let prepared = prepare(&program, Mode::Inspection, Policy::TypedOnly).unwrap();
+        let mut sink = Vec::new();
+        let legacy = prepared.view_with_output(&mut sink).unwrap();
+        assert_eq!(sink, b"once\n");
+        sink.clear();
+        let timed = prepared
+            .view_timed_with_host_options(
+                &mut FsInput,
+                &mut std::io::empty(),
+                &[],
+                &mut sink,
+                RuntimeOptions::default(),
+            )
+            .unwrap();
+        assert_eq!(timed.value, legacy.value);
+        assert_eq!(sink, b"once\n");
+        sink.clear();
+        let preview = prepared
+            .view_presented_with_host_options(
+                &mut FsInput,
+                &mut std::io::empty(),
+                &[],
+                &mut sink,
+                RuntimeOptions::default(),
+                PresentationOptions {
+                    max_items: 1,
+                    profile: true,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        assert_eq!(sink, b"once\n");
+        assert!(
+            preview.value.contains("… (+2 items)"),
+            "{:?}",
+            preview.value
+        );
+        assert_eq!(timed.stats, preview.stats);
+        assert!(preview.stats.work_used > 0 && preview.stats.work_used <= preview.stats.work_limit);
+        assert!(preview.stats.frames > 1);
+        assert!(preview.stats.optimized);
+        assert_eq!(preview.stats.tracked_peak_bytes, Some(0));
+    }
 }

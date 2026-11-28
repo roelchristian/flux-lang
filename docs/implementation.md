@@ -153,6 +153,30 @@ reconstruction, orthogonality and residuals. Mathematical and shape
 failures use `linerr`; host exhaustion remains fatal. Complex products
 and quotients round each component once from bounded exact intermediates.
 
+## Interactive inspection
+
+The REPL builds candidates with the ordinary loader and compiler. Check
+a declaration-only candidate before replacing the accepted snapshot;
+static inspection never evaluates it. Reuse checked metadata only for
+matching source and dependency identities. Never keep runtime frames
+across HIR generations.
+
+The terminal frontend owns editing and completion. Piped input uses a
+plain reader. Bounded rendering reads logical array cells and table
+columns without rewriting the ordinary script renderer. Time one
+evaluation and presentation separately; `flux phases` retains its
+existing tab-separated timing keys. `:time` can report logical work
+and peak instrumented reservations, not process RSS. Display settings
+do not change the host runtime policy.
+
+```sh
+python3 benchmarks/instrumenta.py target/release/flux --before FLUX_023
+```
+
+The benchmark checks piped transcripts for progressively larger loaded
+environments. Measurements include load, repeated static queries and
+output; they are not isolated compiler or runtime kernel timings.
+
 ## Performance
 
 Use locked release binaries and record compiler, platform, modes and

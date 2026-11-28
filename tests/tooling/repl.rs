@@ -124,3 +124,88 @@ fn load_resolves_imports_relative_to_each_fragment_without_executing_actions() {
     assert!(out.ends_with("11 : n\n"), "{out}");
     assert!(!out.contains("not executed"), "{out}");
 }
+
+#[test]
+fn repl_diagnostics_use_original_submission_and_keep_going() {
+    let (out, stderr) = repl("+ 1\n+ 2 3\n:quit\n");
+    assert_eq!(out, "5 : z\n");
+    assert_eq!(stderr, "<repl>:1:4: missing operand 2 of 2 for `+`\n");
+}
+
+#[test]
+fn repl_load_blames_the_imported_file_and_does_not_commit() {
+    let dir = TempDir::new("repl-diagnostics");
+    let main = dir.join("root.flx");
+    let bad = dir.join("bad.flx");
+    fs::write(&main, "hidden := 17;\n<< \"./bad.flx\" : bad;\n").unwrap();
+    fs::write(&bad, ">> (f);\nf(x:z):z := + x;\n").unwrap();
+    let (out, stderr) = repl(&format!(":load \"{}\"\nhidden\n:quit\n", main.display()));
+    assert!(out.is_empty(), "{out}");
+    assert!(
+        stderr.contains("bad.flx:2:16: missing operand 2 of 2 for `+`")
+            && stderr.contains("unknown name or invalid expression token `hidden`"),
+        "{stderr}"
+    );
+    let err = flux_lang::modules::load(&main).unwrap_err();
+    let interactive = err.sources.diagnostic_interactive(&err.error);
+    assert!(
+        interactive.contains("bad.flx:2:16: missing operand 2 of 2 for `+`")
+            && interactive.contains("\n  f(x:z):z := + x;")
+            && interactive.contains("prefix application starts here"),
+        "{interactive}"
+    );
+}
+
+#[test]
+fn plain_script_arity_error_reports_the_written_import_alias() {
+    let dir = TempDir::new("arity-diagnostics");
+    let main = dir.join("root.flx");
+    let lib = dir.join("lib.flx");
+    fs::write(&main, "<< \"./lib.flx\" : local;\nx := local.add 2;\n").unwrap();
+    fs::write(&lib, ">> (add);\nadd(x,y:z):z := + x y;\n").unwrap();
+    let output = flux()
+        .args([std::ffi::OsStr::new("check"), main.as_os_str()])
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert!(
+        !output.status.success() && output.stdout.is_empty(),
+        "{stderr}"
+    );
+    assert!(
+        stderr.ends_with("root.flx:2:17: missing operand 2 of 2 for `local.add`\n"),
+        "{stderr}"
+    );
+    assert!(!stderr.contains('\0'), "{stderr:?}");
+}
+
+#[test]
+fn resolver_keeps_qualified_script_diagnostic_and_rich_cycle_note() {
+    use flux_lang::{
+        diagnostic::Category,
+        semantic::{prepare_modules, Mode, Policy},
+    };
+    let dir = TempDir::new("resolve-diagnostics");
+    let path = dir.join("graph.flx");
+    fs::write(&path, "a := b;\nb := a;\n").unwrap();
+    let program = flux_lang::modules::load(&path).unwrap();
+    let error = prepare_modules(
+        &program.program,
+        Mode::Script,
+        Policy::TypedOnly,
+        &program.module_inputs,
+    )
+    .unwrap_err();
+    assert_eq!(error.structured().unwrap().category, Category::Resolution);
+    let plain = program.diagnostic(&error);
+    assert!(
+        plain.ends_with("graph.flx:1:1: E0100: cyclic value dependency involving graph.a, graph.b"),
+        "{plain}"
+    );
+    let rich = program.sources.diagnostic_interactive(&error);
+    assert!(
+        rich.contains("\n  a := b;\n  ^\n  note: ")
+            && rich.ends_with("graph.flx:2:1: `b` also participates in the cycle"),
+        "{rich}"
+    );
+}

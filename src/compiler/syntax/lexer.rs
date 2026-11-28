@@ -133,7 +133,7 @@ fn escape(bytes: &[u8], start: usize) -> Result<(usize, char), Error> {
     let code = bytes
         .get(start + 1)
         .copied()
-        .ok_or_else(|| Error::new(start, "unterminated escape"))?;
+        .ok_or_else(|| Error::new(start, "unterminated escape").with_excerpt(start + 1))?;
     match code {
         b'\\' | b'"' | b'\'' => Ok((start + 2, code as char)),
         b'n' => Ok((start + 2, '\n')),
@@ -157,7 +157,7 @@ fn escape(bytes: &[u8], start: usize) -> Result<(usize, char), Error> {
                 .map(|c| (i + 1, c))
                 .ok_or_else(|| Error::new(start, "Unicode escape does not encode a scalar"))
         }
-        _ => Err(Error::new(start, "unknown escape")),
+        _ => Err(Error::new(start, "unknown escape").with_excerpt(start + 2)),
     }
 }
 
@@ -175,7 +175,7 @@ fn literal_end(bytes: &[u8], start: usize, quote: u8) -> Result<usize, Error> {
             return Ok(i + 1);
         }
         if b.is_ascii_control() {
-            return Err(Error::new(i, "unescaped control character in literal"));
+            return Err(Error::new(i, "unescaped control character in literal").with_excerpt(i + 1));
         }
         i = if b == b'\\' {
             escape(bytes, i)?.0
@@ -195,8 +195,7 @@ pub(crate) fn decode_literal(token: &Token) -> Result<String, Error> {
     let mut i = 0;
     while let Some(&b) = bytes.get(i) {
         if b == b'\\' {
-            let (next, c) = escape(bytes, i)
-                .map_err(|err| Error::new(token.start + 1 + err.start, err.message))?;
+            let (next, c) = escape(bytes, i).map_err(|err| err.offset_by(token.start + 1))?;
             out.push(c);
             i = next;
         } else {
@@ -240,7 +239,9 @@ fn numeral_end(bytes: &[u8], start: usize) -> Result<usize, Error> {
                         || !matches!(bytes[start], b'0' | b'1')))
                 || (suffix == b'n' && digit_start != start)
             {
-                return Err(Error::new(start, "invalid numeric literal for suffix"));
+                return Err(
+                    Error::new(start, "invalid numeric literal for suffix").with_excerpt(i + 1)
+                );
             }
             i += 1;
         }
@@ -257,10 +258,12 @@ fn numeral_end(bytes: &[u8], start: usize) -> Result<usize, Error> {
 pub fn lex(source: &str) -> Result<Vec<Token>, Error> {
     // Enforce ASCII across comments and literals too, and before slicing.
     if let Some(start) = source.bytes().position(|b| !b.is_ascii()) {
+        let width = source[start..].chars().next().map_or(1, char::len_utf8);
         return Err(Error::new(
             start,
             "source must be ASCII; use Unicode escapes in literals",
-        ));
+        )
+        .with_excerpt(start + width));
     }
     let bytes = source.as_bytes();
     let mut tokens = Vec::new();
@@ -287,7 +290,8 @@ pub fn lex(source: &str) -> Result<Vec<Token>, Error> {
                                 "apostrophe-prefixed type variables are retired; use `~{}`",
                                 &source[start + 1..end]
                             ),
-                        ));
+                        )
+                        .with_excerpt(end));
                     }
                 }
                 literal_end(bytes, i, b'\'')?
@@ -316,10 +320,13 @@ pub fn lex(source: &str) -> Result<Vec<Token>, Error> {
                 take_while(bytes, i + 2, |b| b.is_ascii_digit())
             }
             _ => {
-                let op = symbol_at(&bytes[i..])
-                    .ok_or_else(|| Error::new(i, format!("unexpected byte {:?}", b as char)))?;
+                let op = symbol_at(&bytes[i..]).ok_or_else(|| {
+                    Error::new(i, format!("unexpected byte {:?}", b as char)).with_excerpt(i + 1)
+                })?;
                 if matches!(op, "+//" | "?/" | "~/" | "~:") {
-                    return Err(Error::new(i, format!("retired operator {op}")));
+                    return Err(
+                        Error::new(i, format!("retired operator {op}")).with_excerpt(i + op.len())
+                    );
                 }
                 i + op.len()
             }

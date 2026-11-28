@@ -1,7 +1,7 @@
 //! Dependency ordering and cycle diagnostics.
 
 use super::{decl_name, SymbolKind};
-use crate::{parser::Program, Error};
+use crate::{diagnostic::Span, parser::Program, visible_symbol, Error};
 use std::collections::BTreeSet;
 
 /// Iterative Kosaraju so a long dependency chain does not grow the Rust stack.
@@ -62,10 +62,22 @@ pub(super) fn groups(edges: &[BTreeSet<usize>], p: &Program) -> Result<Vec<Vec<u
                     .filter_map(|&j| decl_name(&p.defs[j]).map(|(n, _, _)| n))
                     .collect::<Vec<_>>()
                     .join(", ");
-                return Err(Error::new(
-                    p.defs[v].start(),
-                    format!("cyclic value dependency involving {names}"),
-                ));
+                let start = p.defs[v].start();
+                let end = decl_name(&p.defs[v]).map_or(start, |(name, _, _)| {
+                    start.saturating_add(visible_symbol(name).len())
+                });
+                let mut error =
+                    Error::new(start, format!("cyclic value dependency involving {names}"))
+                        .with_excerpt(end);
+                for j in component.iter().copied().filter(|j| *j != v).take(4) {
+                    if let Some((name, _, start)) = decl_name(&p.defs[j]) {
+                        error = error.with_note(
+                            Span::at(start),
+                            format!("`{}` also participates in the cycle", visible_symbol(name)),
+                        );
+                    }
+                }
+                return Err(error);
             }
         }
         components.push(component);

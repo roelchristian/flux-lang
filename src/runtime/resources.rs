@@ -110,6 +110,7 @@ impl Default for RuntimeOptions {
 struct Ledger {
     used: Cell<usize>,
     cap: usize,
+    peak: Option<Cell<usize>>,
 }
 
 thread_local! {
@@ -148,15 +149,28 @@ pub(super) struct Scope {
 }
 
 pub(super) fn enter(options: RuntimeOptions) -> Result<Scope, Error> {
+    enter_with_peak(options, false)
+}
+
+pub(super) fn enter_profiled(options: RuntimeOptions) -> Result<Scope, Error> {
+    enter_with_peak(options, true)
+}
+
+fn enter_with_peak(options: RuntimeOptions, profile: bool) -> Result<Scope, Error> {
     options.validate()?;
     let ledger = Ledger {
         used: Cell::new(0),
         cap: options.resources.max_memory,
+        peak: profile.then(|| Cell::new(0)),
     };
     Ok(Scope {
         previous_options: OPTIONS.replace(options),
         previous_ledger: LEDGER.replace(Some(Rc::new(ledger))),
     })
+}
+
+pub(super) fn tracked_peak_bytes() -> Option<usize> {
+    LEDGER.with_borrow(|ledger| ledger.as_ref()?.peak.as_ref().map(Cell::get))
 }
 
 impl Drop for Scope {
@@ -186,7 +200,11 @@ pub(super) fn reserve(bytes: usize) -> super::NumericResult<MemoryReservation> {
     }
     let reservation = LEDGER.with_borrow(|ledger| {
         ledger.as_ref().map(|ledger| {
-            ledger.used.set(ledger.used.get() + bytes);
+            let used = ledger.used.get() + bytes;
+            ledger.used.set(used);
+            if let Some(peak) = &ledger.peak {
+                peak.set(peak.get().max(used));
+            }
             (Rc::clone(ledger), bytes)
         })
     });
@@ -200,6 +218,24 @@ pub(super) fn reserve_for<T>(n: usize) -> super::NumericResult<MemoryReservation
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn profiling_tracks_peak_live_leases_inside_its_own_scope_only() {
+        let _outer = enter_profiled(RuntimeOptions::default()).unwrap();
+        assert_eq!(tracked_peak_bytes(), Some(0));
+        let first = reserve(24).unwrap();
+        let second = reserve(16).unwrap();
+        assert_eq!(tracked_peak_bytes(), Some(40));
+        drop(second);
+        {
+            let _inner = enter(RuntimeOptions::default()).unwrap();
+            let _scratch = reserve(256).unwrap();
+            assert_eq!(tracked_peak_bytes(), None);
+        }
+        assert_eq!(tracked_peak_bytes(), Some(40));
+        drop(first);
+        assert_eq!(tracked_peak_bytes(), Some(40));
+    }
 
     #[test]
     fn nested_runs_restore_options_and_isolate_live_allocations() {

@@ -85,4 +85,5 @@ impl Diagnostic {
 }
 
 pub(crate) mod error;
+mod render;
 pub(crate) mod source_map;

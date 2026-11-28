@@ -31,6 +31,10 @@ impl SourceMap {
         let file = self.file_at(global)?;
         Some((&file.label, &file.text, global - file.base))
     }
+    /// Render a terminal-safe human diagnostic against the original files.
+    pub fn diagnostic_interactive(&self, error: &Error) -> String {
+        error.diagnostic_interactive_with(|offset| self.locate(offset))
+    }
     pub fn diagnostic(&self, error: &Error) -> String {
         error.diagnostic_with(|offset| self.locate(offset))
     }

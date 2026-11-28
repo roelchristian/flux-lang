@@ -38,6 +38,7 @@ use wide::Wide;
 mod effects;
 pub use crate::csv::{FsInput, OpenedInput, RuntimeInput};
 pub use resources::{ResourcePolicy, RuntimeOptions};
+pub use value::presentation::PresentationOptions;
 
 // The existing runtime primitives use this facade; their policy and value
 // types live in the implementation modules rather than in the dispatch layer.
@@ -55,10 +56,11 @@ use engine::{
 pub use engine::{
     run, run_with_host, run_with_host_options, run_with_io, run_with_options, run_with_output,
     view_entry, view_with_host, view_with_host_options, view_with_io, view_with_options,
-    view_with_output,
+    view_with_output, EvaluationStats, PresentedOutput,
 };
 pub(crate) use engine::{
     run_options_prevalidated, run_with_host_options_prevalidated, view_options_prevalidated,
+    view_presented_with_host_options_prevalidated, view_timed_with_host_options_prevalidated,
     view_with_host_options_prevalidated,
 };
 use value::{

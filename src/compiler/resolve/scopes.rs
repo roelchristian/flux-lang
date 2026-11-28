@@ -6,11 +6,12 @@ use super::{
 };
 use crate::{
     builtins,
+    diagnostic::Span,
     parser::{
         standard_owners, Expr, MatchPattern, MatchPatternKind, Program, RecoveryPattern, Stmt,
         Variant,
     },
-    standard_errors, Error,
+    standard_errors, visible_symbol, Error,
 };
 use std::{
     collections::{BTreeSet, HashMap},
@@ -132,11 +133,16 @@ impl Resolver {
     fn bind(&mut self, id: SymbolId) -> Result<(), Error> {
         let sym = self.out.symbol(id);
         let top = self.scopes.last_mut().expect("resolver scope");
-        if top.contains_key(&sym.name) {
-            return Err(Error::new(
-                sym.start,
-                format!("duplicate binding `{}`", sym.name),
-            ));
+        if let Some(prior) = top.get(&sym.name) {
+            let name = visible_symbol(&sym.name);
+            return Err(
+                Error::new(sym.start, format!("duplicate binding `{}`", sym.name))
+                    .with_excerpt(sym.start.saturating_add(name.len()))
+                    .with_note(
+                        Span::at(self.out.symbol(*prior).start),
+                        "first binding here",
+                    ),
+            );
         }
         top.insert(sym.name.clone(), id);
         Ok(())
@@ -156,6 +162,7 @@ impl Resolver {
     }
     fn use_name(&mut self, e: &Expr, n: &str, usage: Usage) -> Result<(), Error> {
         let start = self.out.offset(e).unwrap_or(self.offset);
+        let end = || self.out.span(e).map_or(start, |s| s.end);
         let id = if let Some(id) = self.lookup(n) {
             let k = self.out.symbol(id).kind;
             let valid = match (usage, k) {
@@ -175,13 +182,16 @@ impl Resolver {
                 return Err(Error::new(
                     start,
                     format!("invalid use of `{n}` as {}", usage.description()),
-                ));
+                )
+                .with_excerpt(end()));
             }
             id
         } else {
             match usage {
                 Usage::Plain | Usage::Record => {
-                    return Err(Error::new(start, format!("unknown binding `{n}`")));
+                    return Err(
+                        Error::new(start, format!("unknown binding `{n}`")).with_excerpt(end())
+                    );
                 }
                 Usage::Call(_) | Usage::Ref => {
                     // The parser already checked qualification. Keep registry
@@ -189,19 +199,24 @@ impl Resolver {
                     let arity = builtins::lookup(n)
                         .map(|b| b.arity)
                         .or_else(|| builtins::runtime_arity(n))
-                        .ok_or_else(|| Error::new(start, format!("unknown callable `{n}`")))?;
+                        .ok_or_else(|| {
+                            Error::new(start, format!("unknown callable `{n}`")).with_excerpt(end())
+                        })?;
                     match usage {
                         Usage::Call(k) if k != arity => {
                             return Err(Error::new(
                                 start,
                                 format!("`{n}` expects {arity} operands, got {k}"),
-                            ))
+                            )
+                            .with_excerpt(end())
+                            .with_expected(format!("{arity} operands"), format!("{k} operands")))
                         }
                         Usage::Ref if arity == 0 => {
                             return Err(Error::new(
                                 start,
                                 format!("`{n}` has no referenceable operand"),
-                            ))
+                            )
+                            .with_excerpt(end()))
                         }
                         _ => {}
                     }

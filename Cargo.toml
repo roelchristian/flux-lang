@@ -23,5 +23,7 @@ num-integer = "0.1.46"
 num-rational = "0.4.2"
 num-traits = "0.2.19"
 regex = "1.12"
+rustyline = { version = "=15.0.0", default-features = false, features = ["custom-bindings"] }
 serde = "1.0.228"
 serde_json = { version = "1.0.145", features = ["arbitrary_precision", "raw_value"] }
+unicode-width = "=0.2.3"

@@ -1,0 +1,349 @@
+//! Render checked builtin metadata without a separate signature catalogue.
+use crate::{
+    builtins::{self, AlgebraInput, Availability, Builtin, Effect, Equality, Rule, Shape},
+    hir::CoreOp,
+    types::{Prim, Type},
+};
+use std::{collections::BTreeSet, fmt::Write};
+
+fn namespace(name: &str) -> Option<&str> {
+    let (module, member) = name.split_once('.')?;
+    builtins::module_items(module)?
+        .any(|(local, _)| local == member)
+        .then_some(module)
+}
+
+fn prelude(name: &str) -> bool {
+    builtins::prelude_arity(name).is_some()
+}
+
+fn list() -> String {
+    let mut names = BTreeSet::new();
+    let mut recognized = BTreeSet::new();
+    for info in builtins::REGISTRY {
+        let visible = std::iter::once(info.canonical)
+            .chain(info.aliases.iter().copied())
+            .filter(|name| prelude(name) || namespace(name).is_some());
+        let target = if info.availability == Availability::Runtime {
+            &mut names
+        } else {
+            &mut recognized
+        };
+        target.extend(visible);
+    }
+    format!(
+        "Builtins (query a name for details):\n{}\n\nRecognized, not implemented:\n{}",
+        names.into_iter().collect::<Vec<_>>().join(" "),
+        recognized.into_iter().collect::<Vec<_>>().join(" "),
+    )
+}
+
+fn namespace_documentation(name: &str) -> Option<String> {
+    let mut members: Vec<_> = builtins::module_items(name)?.collect();
+    members.sort_unstable();
+    let mut out = format!("Namespace: {name}\nImport: << \"{name}\";\n");
+    for (member, arity) in members {
+        let qualified = format!("{name}.{member}");
+        let note = if builtins::lookup(&qualified)
+            .is_some_and(|info| info.availability == Availability::Recognized)
+        {
+            " (recognized, not implemented)"
+        } else {
+            ""
+        };
+        writeln!(&mut out, "{qualified}: arity {arity}{note}").unwrap();
+    }
+    Some(out)
+}
+
+fn rule(info: &Builtin) -> &'static str {
+    if info.math_signature().is_some() {
+        return "checked mathematical operand and result signature";
+    }
+    if info.algebra_signature().is_some() {
+        return "checked algebra operand and result signature";
+    }
+    match info.rule {
+        Rule::Arithmetic if info.op == Some(CoreOp::Abs) => {
+            "numeric operand; absolute value preserves the domain"
+        }
+        Rule::Arithmetic => "numeric operands; choose an admissible common domain",
+        Rule::Division if info.op == Some(CoreOp::CheckedDiv) => {
+            "exact numeric operands; checked result q^numerr"
+        }
+        Rule::Division => {
+            "compatible numeric operands; exact scalars divide to q and real scalars to r"
+        }
+        Rule::IntegralArithmetic => "exact integral operands",
+        Rule::Power => "numeric base, natural exponent n; preserve the base domain",
+        Rule::Negation => "numeric operand; signed result for natural input",
+        Rule::SquareRoot => {
+            "numeric operand, approximate real result; a negative value fails at runtime"
+        }
+        Rule::Order => "orderable compatible values (ord)",
+        Rule::Equality | Rule::StructuralEquality => "compatible equality-comparable values (eq)",
+        Rule::ApproxEquality => "tolerance comparison",
+        Rule::Boolean => "Boolean operand values",
+        Rule::Cardinality => "sized value, natural count",
+        Rule::Range => "scalar exact integer endpoints, inclusive ascending sequence",
+        Rule::Apply => "checked callable applied to its argument or tuple of arguments",
+        Rule::Map => "unary callback with input type matching the item, row or value",
+        Rule::Filter => "Boolean mask or a predicate returning b; preserve source type",
+        Rule::Group => "key callback returning a hashable type (hash)",
+        Rule::Sort => "key callback returning an orderable type (ord); preserve source type",
+        Rule::Concat => "compatible collection types; preserve order and duplicates",
+        Rule::Household => "operation-specific operand and result types",
+        Rule::Lookup => "index or key compatible with the collection; optional result",
+        Rule::Fold => "callback checked against the accumulator and element types",
+        Rule::Reduction => {
+            "reduce checked elements (numeric, orderable or Boolean, depending on the operator)"
+        }
+        Rule::Statistics => "numerical sequence and operation-specific scalar parameters",
+        Rule::Optional => "check presence or combine compatible optional values",
+        Rule::Result => "operation-specific checked result, mapping or conversion",
+        Rule::Table => {
+            "checked row, table schema or nullable column types, depending on the operator"
+        }
+        Rule::Effect => "checked action or action constructor",
+        Rule::Conversion => "explicit numeric conversion; domain errors are checked",
+    }
+}
+
+fn function(inputs: impl DoubleEndedIterator<Item = Type>, result: Type) -> Type {
+    inputs
+        .rev()
+        .fold(result, |out, arg| Type::Fun(Box::new(arg), Box::new(out)))
+}
+
+fn signatures(info: &Builtin, out: &mut String) {
+    let domains = [Prim::N, Prim::Z, Prim::Q, Prim::D, Prim::R];
+    let mut signatures = Vec::new();
+    let mut push = |signature: Type| {
+        if !signatures.contains(&signature) {
+            signatures.push(signature);
+        }
+    };
+    if let Some(sig) = info.math_signature() {
+        for domain in domains.map(Type::Prim) {
+            if let Some(result) = sig.output.instantiate(&domain) {
+                push(function(
+                    sig.inputs.iter().map(|input| {
+                        input
+                            .instantiate(&domain)
+                            .expect("registered mathematical input")
+                    }),
+                    result,
+                ));
+            }
+        }
+        if sig.inputs.iter().any(|p| p.numeric_parameter()) {
+            writeln!(
+                out,
+                "Constraint: generic operands share a domain satisfying num."
+            )
+            .unwrap();
+        }
+    } else if let Some(sig) = info.algebra_signature() {
+        for domain in domains.map(Type::Prim) {
+            if let Some(result) = sig.output(&domain) {
+                push(function(
+                    sig.inputs.iter().map(|input| input.instantiate(&domain)),
+                    result,
+                ));
+            }
+        }
+        if sig.inputs.contains(&AlgebraInput::DenseNumber) {
+            writeln!(
+                out,
+                "Constraint: dense numeric operands share a domain satisfying num."
+            )
+            .unwrap();
+        }
+    }
+    if !signatures.is_empty() {
+        let label = if info.shape == Shape::Elementwise {
+            "Scalar signature"
+        } else {
+            "Signature"
+        };
+        for signature in signatures {
+            writeln!(out, "{label}: {signature}").unwrap();
+        }
+    }
+}
+
+/// Builtin help from the authoritative registry. Without a name, list public
+/// spellings; with a canonical name or alias, describe the registered form.
+/// Otherwise, list exports if the name identifies a built-in namespace.
+/// Returns `None` for an unknown name. Does not parse or evaluate user code.
+pub fn builtin_documentation(name: Option<&str>) -> Option<String> {
+    let Some(name) = name else {
+        return Some(list());
+    };
+    let Some(info) = builtins::lookup(name) else {
+        return namespace_documentation(name);
+    };
+    let mut out = format!("{}\n", info.canonical);
+    if name != info.canonical {
+        writeln!(&mut out, "Requested alias: {name}").unwrap();
+        if !prelude(name) && namespace(name).is_none() {
+            out.push_str("Visibility: this alias is for registry lookup only.\n");
+        }
+    }
+    let namespaces: BTreeSet<_> = std::iter::once(info.canonical)
+        .chain(info.aliases.iter().copied())
+        .filter_map(namespace)
+        .collect();
+    let public_prelude = std::iter::once(info.canonical)
+        .chain(info.aliases.iter().copied())
+        .any(prelude);
+    if !namespaces.is_empty() {
+        writeln!(
+            &mut out,
+            "Namespace: {}",
+            namespaces.into_iter().collect::<Vec<_>>().join(", ")
+        )
+        .unwrap();
+    }
+    if public_prelude {
+        writeln!(&mut out, "Prelude: available without an import").unwrap();
+    } else if namespace(info.canonical).is_none() && namespace(name).is_none() {
+        writeln!(
+            &mut out,
+            "Visibility: registered syntax or internal spelling"
+        )
+        .unwrap();
+    }
+    if !info.aliases.is_empty() {
+        writeln!(&mut out, "Aliases: {}", info.aliases.join(", ")).unwrap();
+    }
+    writeln!(&mut out, "Arity: {}", info.arity).unwrap();
+    if info.availability == Availability::Recognized {
+        out.push_str("Availability: recognized but not implemented.\n");
+        return Some(out);
+    }
+    let effect = match info.effect {
+        Effect::Pure => "pure",
+        Effect::ConstructAction => "constructs a suspended action",
+        Effect::ExecuteAction => "executes an action in an effect context",
+    };
+    writeln!(&mut out, "Effect: {effect}\nType rule: {}.", rule(info)).unwrap();
+    signatures(info, &mut out);
+    match info.shape {
+        Shape::Scalar => out.push_str("Lifting: no automatic elementwise lifting.\n"),
+        Shape::Elementwise if info.arity == 1 => out.push_str(
+            "Lifting: pointwise over one sequence or dense array level where the checked types permit it.\n",
+        ),
+        Shape::Elementwise => out.push_str("Lifting: pointwise where the checked types permit it. Pairwise sequences match lengths; dense arrays can broadcast on compatible trailing axes. Do not mix sequences and dense arrays.\n"),
+        Shape::Reduction => out.push_str("Shape: reduction.\n"),
+        Shape::Collection => out.push_str("Shape: collection-specific operation.\n"),
+        Shape::Dependent => {}
+    }
+    match info.equality {
+        Equality::NotRequired => {}
+        Equality::Elementwise => out.push_str("Equality: elementwise.\n"),
+        Equality::Structural => out.push_str("Equality: structural.\n"),
+        Equality::Tolerance => out.push_str("Equality: tolerance-based.\n"),
+    }
+    if let Some((notes, example)) = info.documentation_notes() {
+        writeln!(&mut out, "Notes: {notes}").unwrap();
+        if let Some(example) = example {
+            writeln!(&mut out, "Example: {example}").unwrap();
+        }
+    }
+    Some(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn canonical_names_aliases_and_availability_follow_registry() {
+        let catalogue = builtin_documentation(None).unwrap();
+        for info in builtins::REGISTRY {
+            for name in std::iter::once(info.canonical).chain(info.aliases.iter().copied()) {
+                let help = builtin_documentation(Some(name)).unwrap();
+                assert_eq!(help.lines().next(), Some(info.canonical));
+                assert!(help.contains(&format!("Arity: {}\n", info.arity)));
+                if prelude(name) || namespace(name).is_some() {
+                    assert!(catalogue.split_ascii_whitespace().any(|item| item == name));
+                }
+            }
+        }
+        assert!(builtin_documentation(Some("not.a.builtin")).is_none());
+        assert!(builtin_documentation(Some("cor"))
+            .unwrap()
+            .contains("not implemented"));
+    }
+
+    #[test]
+    fn native_namespace_help_uses_the_visible_exports() {
+        for (module, member) in [("lin", "solve"), ("stat", "avg"), ("num", "bisect")] {
+            let help = builtin_documentation(Some(module)).unwrap();
+            assert!(help.starts_with(&format!("Namespace: {module}\n")));
+            assert!(help.contains(&format!("{module}.{member}: arity ")));
+            assert_eq!(
+                help.lines().count() - 2,
+                builtins::module_items(module).unwrap().count()
+            );
+        }
+        let stat = builtin_documentation(Some("stat")).unwrap();
+        assert!(stat.contains("stat.cor: arity 2 (recognized, not implemented)"));
+        assert!(!stat.contains("stat.var"));
+        assert!(builtin_documentation(Some("unknown")).is_none());
+        assert!(builtin_documentation(Some("stat.avg"))
+            .unwrap()
+            .starts_with("avg\n"));
+    }
+
+    #[test]
+    fn arithmetic_help_reports_exact_domain_constraints() {
+        assert!(builtin_documentation(Some("^"))
+            .unwrap()
+            .contains("natural exponent n"));
+        assert!(builtin_documentation(Some("|"))
+            .unwrap()
+            .contains("absolute value preserves the domain"));
+        assert!(builtin_documentation(Some("math.div"))
+            .unwrap()
+            .contains("exact numeric operands"));
+    }
+
+    #[test]
+    fn documented_samples_pass_the_typed_frontend() {
+        for (name, import) in [("@:", ""), ("math.sin", "math"), ("lin.solve", "lin")] {
+            let builtin = builtins::lookup(name).unwrap();
+            let example = builtin.documentation_notes().unwrap().1.unwrap();
+            let import = if import.is_empty() {
+                String::new()
+            } else {
+                format!(r#"<< "{import}";"#)
+            };
+            let source = format!("{import} value := {example}");
+            let program = crate::parser::parse(&source).unwrap();
+            crate::semantic::prepare(
+                &program,
+                crate::semantic::Mode::Script,
+                crate::semantic::Policy::TypedOnly,
+            )
+            .unwrap_or_else(|error| panic!("{name} example: {error}"));
+        }
+    }
+
+    #[test]
+    fn documents_map_and_native_signatures() {
+        let map = builtin_documentation(Some("@:")).unwrap();
+        assert!(map.contains("~a->~b") && map.contains("dictionary") && map.contains("Example:"));
+
+        let sine = builtin_documentation(Some("math.sin")).unwrap();
+        assert!(sine.contains("Namespace: math"));
+        assert!(sine.contains("Scalar signature: r->r"));
+        assert!(sine.contains("radia") && sine.contains("Lifting: pointwise"));
+
+        let solve = builtin_documentation(Some("lin.solve")).unwrap();
+        assert!(solve.contains("array[n]->array[n]->array[q]^linerr"));
+        assert!(solve.contains("array[r]->array[r]->array[r]^linerr"));
+        assert!(solve.contains("square") && solve.contains("singular"));
+    }
+}

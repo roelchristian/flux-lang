@@ -64,10 +64,10 @@ impl Parser {
             unreachable!("arity candidates have at least three tokens");
         };
         if name.end != slash.start || slash.end != count.start {
-            return Err(Error::new(
-                slash.start,
-                "write callable arity adjacent as `name/arity`",
-            ));
+            return Err(
+                Error::new(slash.start, "write callable arity adjacent as `name/arity`")
+                    .with_excerpt(count.end),
+            );
         }
         let arity = count.text.bytes().all(|byte| byte.is_ascii_digit())
             .then(|| count.text.parse::<usize>().ok())
@@ -75,7 +75,9 @@ impl Parser {
             .filter(|n| (1..=DIRECT_ARITY_LIMIT).contains(n))
             .ok_or_else(|| Error::new(count.start, format!(
                 "callable arity must be an unsuffixed positive integer from 1 to {DIRECT_ARITY_LIMIT}"
-            )))?;
+            ))
+            .with_excerpt(count.end)
+            .with_expected(format!("an unsuffixed integer from 1 to {DIRECT_ARITY_LIMIT}"), format!("`{}`", count.text)))?;
         Ok((arity, count.start..count.end))
     }
     pub(super) fn def_at(&self, i: usize) -> bool {

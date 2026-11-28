@@ -2,7 +2,7 @@
 
 Flux is a statically typed, array-oriented language for exact arithmetic,
 data transformation, and scripting. Its strict prefix notation writes
-`+ 2 3` for addition. The reference interpreter is at **Draft 0.23**.
+`+ 2 3` for addition. The reference interpreter is at **Draft 0.29 Instrumenta**.
 
 ## Quickstart
 
@@ -20,7 +20,8 @@ The first command prints `Salve, munde.`; the second installs the CLI.
 | `flux FILE` | Run a script |
 | `flux check FILE` | Check a script without running it |
 | `flux fmt FILE` | Print formatted source; add `--check` to verify it |
-| `flux` | Open the REPL; try `+/ [1 2 3];` or `:type / 1 3;` |
+| `flux` | Open the REPL; try `:view +/ [1 2 3]` or `:type / 1 3` |
+| `flux doc NAME` | Look up a native operation or namespace |
 
 ## A small program
 
@@ -41,4 +42,5 @@ it over a range, and `!` executes the print action explicitly.
 - [Language reference](docs/specification.md): authoritative syntax and semantics.
 - [Implementation guide](docs/implementation.md): contributor checks, benchmarks,
   and [host limits](docs/implementation.md#runtime-policy).
+- [Native environment](docs/specification.md#native-environment): REPL commands and display options.
 - [Changelog](CHANGELOG.md): release highlights.
