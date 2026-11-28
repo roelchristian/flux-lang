@@ -6,6 +6,7 @@ use std::sync::LazyLock;
 #[macro_use]
 mod algebra;
 mod exports;
+mod help;
 // The macro expands into both registry entries and checked mathematical signatures.
 #[macro_use]
 mod math;

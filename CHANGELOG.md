@@ -7,6 +7,12 @@ notes and superseded specifications are in [Git history](https://github.com/roel
 
 - Consolidate project documentation without changing the language or examples.
 
+## Draft 0.29
+
+- Instrumenta: transactional native REPL, editing and completion, checked
+  inspection and documentation, bounded value previews, and phase timings.
+  Ordinary script evaluation and output are unchanged.
+
 ## Draft 0.26
 
 - Tabula II: typed deferred queries, grouped and partitioned analytics,

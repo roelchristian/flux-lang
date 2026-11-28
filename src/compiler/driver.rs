@@ -1,4 +1,7 @@
 //! Single production semantic frontend and typed HIR execution.
+#[path = "inspection.rs"]
+mod inspection;
+
 use crate::{
     check,
     diagnostic::{Category, Diagnostic, Span},
@@ -7,6 +10,9 @@ use crate::{
     resolve::{self, Resolution, SymbolId},
     types::{NominalId, Prim, Row, Scheme, Type},
     Error,
+};
+pub use inspection::{
+    inspect_session, InspectionBinding, InspectionDoc, InspectionLocation, SessionInspection,
 };
 use std::{
     collections::{HashMap, HashSet},
@@ -184,6 +190,42 @@ impl Prepared<'_> {
         self.view_with_host(&mut crate::FsInput, &mut std::io::empty(), &[], sink)
     }
 
+    /// Evaluate once and render a bounded, structured value preview.
+    pub fn view_presented_with_host_options(
+        &self,
+        input: &mut dyn crate::RuntimeInput,
+        stdin: &mut dyn std::io::BufRead,
+        arguments: &[String],
+        output: &mut dyn std::io::Write,
+        options: crate::RuntimeOptions,
+        presentation: hir_eval::PresentationOptions,
+    ) -> Result<hir_eval::PresentedOutput, Error> {
+        hir_eval::view_presented_with_host_options_prevalidated(
+            &self.hir,
+            input,
+            stdin,
+            arguments,
+            output,
+            options,
+            presentation,
+        )
+    }
+
+    /// Profile evaluation and legacy inspection separately without
+    /// changing the inspected value's text.
+    pub fn view_timed_with_host_options(
+        &self,
+        input: &mut dyn crate::RuntimeInput,
+        stdin: &mut dyn std::io::BufRead,
+        arguments: &[String],
+        output: &mut dyn std::io::Write,
+        options: crate::RuntimeOptions,
+    ) -> Result<hir_eval::PresentedOutput, Error> {
+        hir_eval::view_timed_with_host_options_prevalidated(
+            &self.hir, input, stdin, arguments, output, options,
+        )
+    }
+
     pub fn view(&self) -> Result<eval::ReplOutput, Error> {
         self.view_with_options(crate::RuntimeOptions::default())
     }
@@ -273,7 +315,18 @@ pub fn prepare_modules_timed<'a>(
     timing: &mut Timings,
 ) -> Result<Prepared<'a>, Error> {
     let (names, inferred) = resolve_and_infer(program, timing)?;
-    let module_interfaces = checked_interfaces(program, modules, &names, &inferred)?;
+    prepare_checked(program, mode, modules, timing, &names, &inferred)
+}
+
+fn prepare_checked<'a>(
+    program: &'a Program,
+    mode: Mode,
+    modules: &[ModuleInput],
+    timing: &mut Timings,
+    names: &Resolution,
+    inferred: &infer::InferResult,
+) -> Result<Prepared<'a>, Error> {
+    let module_interfaces = checked_interfaces(program, modules, names, inferred)?;
     let entry_type = program.entry.as_ref().and_then(|e| inferred.type_of(e));
     let result_type = entry_type.map(|t| match t {
         Type::Action(result) => result.as_ref(),
@@ -324,7 +377,7 @@ pub fn prepare_modules_timed<'a>(
         },
     });
     let start = Instant::now();
-    let lowered = hir::lower_live(program, &inferred, &names)
+    let lowered = hir::lower_live(program, inferred, names)
         .map_err(|boundary| {
             Diagnostic::new(
                 if boundary.is_migration() {
@@ -355,8 +408,10 @@ fn resolve_and_infer(
     timing: &mut Timings,
 ) -> Result<(Resolution, infer::InferResult), Error> {
     let start = Instant::now();
-    let names = resolve::resolve_live(program)
-        .map_err(|e| issue(Category::Resolution, e.start, e.message))?;
+    let names = resolve::resolve_live(program).map_err(|error| {
+        let message = public_text(&error.message);
+        error.with_category(Category::Resolution, message)
+    })?;
     timing.resolution = start.elapsed();
     let start = Instant::now();
     let inference = infer::infer_live(program, &names);

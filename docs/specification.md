@@ -1146,6 +1146,54 @@ output are each capped at 1 MiB, with bounds on nesting, nodes and numeric
 expansion (1,000,000-digit decode budget). See the
 [wide-integer, exact-decimal and duplicate-key example](../examples/library/json.flx).
 
+## Native environment
+
+Run `flux` for a session, `flux --help` for commands, and `flux --version`
+for the language draft and implementation version. `flux doc` lists
+native operations; `flux doc lin` lists a namespace and
+`flux doc '@:'` explains a name. Quote operators to protect shell punctuation.
+
+| REPL commands | Purpose |
+| --- | --- |
+| `:help [NAME]`, `:doc NAME`, `:sig NAME` | Discover commands, native operations and checked declarations |
+| `:type EXPR`, `:schema EXPR` | Inspect a static type or table schema |
+| `:scope`, `:modules` | Inspect admitted bindings and imports |
+| `:load PATH`, `:reset`, `:quit` | Admit declarations, reset the environment, or leave |
+| `:view EXPR`, `:time EXPR` | Evaluate once for bounded display or timing |
+| `:history`, `:replay N` | List accepted expressions or explicitly run one again |
+| `:set`, `:set KEY VALUE` | Inspect or change presentation settings |
+
+The discovery and static inspection commands never run initializers,
+callbacks or suspended actions. A failed declaration or load leaves
+the accepted environment intact. Quote a path for `:load` if needed.
+Replay can repeat effects; resetting the environment cannot undo them.
+Bare `:q` quits; `:q 5` is a Flux conversion. Terminal editing and
+navigation use in-memory history. Piped input has no interactive prompts.
+
+```text
+:doc lin.solve
+:type / 17 6
+:set ascii on
+:view form [2n 2n] [1z 2z 3z 4z]
+:time +/ [1z 2z 3z]
+```
+
+Structured display keeps exact values exact and shows logical array order
+and table schemas. Limits include 20 table rows, 12 columns, 32 sequence
+items, 100 dense cells, 32 characters per cell, nesting depth 8 and
+64 KiB of output. `:set rows`, `:set cols`, `:set ascii` and
+`:set display` control presentation. `:set precision` changes only
+approximate display (1–17 significant digits or `auto`); it never rounds
+a stored value. Display modes are `auto`, `plain` and `structured`.
+Explicit `:view` always uses a bounded preview; plain previews use ASCII.
+Implicit piped output keeps the existing plain transcript in auto mode.
+Truncation is marked, and control characters are escaped in previews.
+
+Source documentation uses consecutive standalone `---` comments
+immediately before a declaration. Lookup follows checked names, including
+exported members under import aliases. The compiler does not execute
+comment examples while showing help.
+
 ## Proposed and unimplemented
 
 Static shape-indexed types, a package registry, general lazy query

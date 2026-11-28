@@ -93,7 +93,11 @@ impl Parser {
         self.toks.get(self.pos).map_or(self.eof, |t| t.start)
     }
     fn err<T>(&self, m: impl Into<String>) -> PResult<T> {
-        Err(Error::new(self.offset(), m.into()))
+        Err(self.error_here(m))
+    }
+    fn error_here(&self, message: impl Into<String>) -> Error {
+        let end = self.toks.get(self.pos).map_or(self.eof, |token| token.end);
+        Error::new(self.offset(), message).with_excerpt(end)
     }
     fn eat(&mut self, s: &str) -> bool {
         if self.peek() == s {
@@ -107,7 +111,10 @@ impl Parser {
         if self.eat(s) {
             Ok(())
         } else {
-            self.err(format!("expected `{s}`, found {}", self.found()))
+            let actual = self.found();
+            Err(self
+                .error_here(format!("expected `{s}`, found {actual}"))
+                .with_expected(format!("`{s}`"), actual))
         }
     }
     fn found(&self) -> String {

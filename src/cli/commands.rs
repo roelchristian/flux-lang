@@ -1,8 +1,9 @@
 use super::{config::runtime_options, repl::repl};
 use flux_lang::{
-    format_path, interface_path, modules,
+    builtin_documentation, format_path, interface_path, modules,
     parser::MemberKind,
     semantic::{prepare_modules, prepare_modules_timed, Mode as SemanticMode, Policy, Timings},
+    LANGUAGE_DRAFT, LANGUAGE_RELEASE,
 };
 use std::{io, path::Path, time::Instant};
 
@@ -15,9 +16,10 @@ pub(super) fn cli() -> Result<u8, String> {
         "phases",
         "plan",
         "run-hir",
+        "doc",
     ];
     const USAGE: &str =
-        "flux [FILE [-- ARGS...] | check FILE | hir FILE | interface FILE | run-hir FILE [-- ARGS...] | phases FILE | plan FILE | fmt [--check] FILE | --version]";
+        "flux [FILE [-- ARGS...] | check FILE | hir FILE | interface FILE | run-hir FILE [-- ARGS...] | phases FILE | plan FILE | fmt [--check] FILE | doc [NAME] | --help | --version]";
     let args: Vec<_> = std::env::args_os().skip(1).collect();
     let separator = args.iter().position(|arg| arg == "--");
     let arguments = match separator {
@@ -33,7 +35,7 @@ pub(super) fn cli() -> Result<u8, String> {
     };
     let cli_args = &args[..separator.unwrap_or(args.len())];
     if separator.is_some()
-        && !matches!(cli_args, [file] if !file.to_string_lossy().starts_with('-'))
+        && !matches!(cli_args, [file] if file.to_str().is_none_or(|text| !text.starts_with('-') && !COMMANDS.contains(&text)))
         && !matches!(cli_args, [cmd, _] if cmd == "run-hir")
     {
         return Err(format!("usage: {USAGE}"));
@@ -41,11 +43,28 @@ pub(super) fn cli() -> Result<u8, String> {
     let (mode, path) = match cli_args {
         [] => return repl(),
         [flag] if flag == "--help" || flag == "-h" => {
-            println!("Flux reference prototype\n\nUsage: {USAGE}\n\nRun without arguments for the REPL.\nfmt FILE writes formatted text to stdout without editing FILE.\nfmt --check FILE writes nothing to stdout and exits 1 if FILE needs formatting.");
+            println!("Flux Draft {LANGUAGE_DRAFT} {LANGUAGE_RELEASE}\n\nUsage: {USAGE}\n\nRun without arguments for the REPL.\ncheck FILE validates without evaluation.\nfmt FILE writes formatted source to stdout; --check verifies it.\ndoc [NAME] lists native documentation or explains a name (quote symbols).\ninterface FILE lists exports; hir FILE displays checked HIR.\nphases FILE reports compiler and evaluation timings on stderr.\nrun-hir FILE explicitly requests checked HIR execution.");
             return Ok(0);
         }
         [flag] if flag == "--version" || flag == "-V" => {
-            println!("flux {}", env!("CARGO_PKG_VERSION"));
+            println!(
+                "Flux Draft {LANGUAGE_DRAFT} {LANGUAGE_RELEASE}\nImplementation: {}",
+                env!("CARGO_PKG_VERSION")
+            );
+            return Ok(0);
+        }
+        [command] if command == "doc" => {
+            println!(
+                "{}",
+                builtin_documentation(None).expect("native documentation index")
+            );
+            return Ok(0);
+        }
+        [command, name] if command == "doc" => {
+            let name = name.to_str().ok_or("documentation name must be UTF-8")?;
+            let doc = builtin_documentation(Some(name))
+                .ok_or_else(|| format!("unknown documentation name: {name:?}"))?;
+            println!("{doc}");
             return Ok(0);
         }
         [file]

@@ -106,6 +106,10 @@ impl Decimal {
         self.scale
     }
 
+    pub(in crate::hir_eval) fn is_negative(&self) -> bool {
+        self.coefficient.is_negative()
+    }
+
     pub(in crate::hir_eval) fn exact(&self) -> NumericResult<BigRational> {
         Ok(BigRational::new(
             self.coefficient.clone(),

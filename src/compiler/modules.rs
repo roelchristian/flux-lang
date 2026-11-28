@@ -21,6 +21,23 @@ const MAX_GRAPH_BYTES: usize = 32 * 1024 * 1024;
 
 pub use crate::diagnostic::source_map::{SourceFile, SourceMap};
 
+/// A resolved import retaining its lexical importer and authored graph offset.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct LoadedImport {
+    pub importer: PathBuf,
+    pub alias: String,
+    pub path: String,
+    pub target: ImportTarget,
+    /// Global byte offset, mappable to the original fragment with SourceMap.
+    pub start: usize,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum ImportTarget {
+    Native(String),
+    Source(PathBuf),
+}
+
 /// Parsing alone does not execute or typecheck initializers. Use
 /// `semantic::prepare_modules` to check this graph and produce one typed HIR.
 #[derive(Debug)]
@@ -30,6 +47,8 @@ pub struct LoadedProgram {
     pub root: PathBuf,
     pub module_inputs: Vec<ModuleInput>,
     root_text: Arc<str>,
+    imports: Vec<LoadedImport>,
+    dependency_definitions: usize,
 }
 impl LoadedProgram {
     pub fn root_source(&self) -> &str {
@@ -37,6 +56,47 @@ impl LoadedProgram {
     }
     pub fn diagnostic(&self, error: &Error) -> String {
         self.sources.diagnostic(error)
+    }
+    /// Import edges in module dependency order, then in authored order.
+    pub fn imports(&self) -> &[LoadedImport] {
+        &self.imports
+    }
+    pub(crate) fn root_definitions(&self) -> &[Stmt] {
+        self.program
+            .defs
+            .get(self.dependency_definitions..)
+            .unwrap_or_default()
+    }
+    pub(crate) fn source_identity(&self) -> SourceIdentity {
+        SourceIdentity {
+            root: self.root.clone(),
+            imports: self.imports.clone(),
+            files: self.sources.clone(),
+        }
+    }
+}
+
+// Retain shared source text, not a digest, mtime or parsed/evaluated frames.
+// Compared against a newly loaded graph: changing a symlink's canonical
+// destination invalidates inspection even when both sources have equal text.
+#[derive(Clone, Debug)]
+pub(crate) struct SourceIdentity {
+    root: PathBuf,
+    imports: Vec<LoadedImport>,
+    files: SourceMap,
+}
+
+impl SourceIdentity {
+    pub(crate) fn matches(&self, loaded: &LoadedProgram) -> bool {
+        let old = self.files.files();
+        let new = loaded.sources.files();
+        self.root == loaded.root
+            && self.imports == loaded.imports
+            && old.len() == new.len()
+            && old
+                .iter()
+                .zip(new)
+                .all(|(a, b)| a.path == b.path && a.base == b.base && a.text == b.text)
     }
 }
 
@@ -76,6 +136,7 @@ struct LoadedFile {
     program: Program,
     members: Vec<ModuleMember>,
     deps: Vec<PathBuf>,
+    imports: Vec<LoadedImport>,
 }
 struct Active {
     path: PathBuf,
@@ -221,9 +282,16 @@ fn finish(
         .take()
         .expect("successful load records root source");
     let inputs = loader.files.iter().map(module_input).collect();
+    let imports = loader
+        .files
+        .iter_mut()
+        .flat_map(|file| std::mem::take(&mut file.imports))
+        .collect();
     let main = loader.files.pop().expect("successful load includes a root");
     let mut program = main.program;
+    let root_definitions = program.defs.len();
     program.merge_libraries(loader.files.into_iter().map(|f| f.program));
+    let dependency_definitions = program.defs.len() - root_definitions;
 
     Ok(LoadedProgram {
         program,
@@ -231,6 +299,8 @@ fn finish(
         root,
         module_inputs: inputs,
         root_text,
+        imports,
+        dependency_definitions,
     })
 }
 
@@ -427,22 +497,32 @@ impl Loader {
         });
         let mut dependencies = Vec::new();
         let mut interfaces = Vec::new();
+        let mut imports = Vec::new();
         for import in parser::discover_imports(&text, base)? {
-            if builtins::module_items(&import.path).is_some() {
-                continue;
-            }
-            let from = self
-                .sources
-                .file_at(import.start)
-                .map_or(path.as_path(), |src| src.path.as_path());
-            let dep = canonical_import(from, &import.path, import.start)?;
-            let index = self.visit(dep.clone(), Some(import.start), None, None)?;
-            if !dependencies.contains(&dep) {
-                dependencies.push(dep);
-            }
-            interfaces.push(ImportedModule {
+            let target = if builtins::module_items(&import.path).is_some() {
+                ImportTarget::Native(import.path.clone())
+            } else {
+                let from = self
+                    .sources
+                    .file_at(import.start)
+                    .map_or(path.as_path(), |src| src.path.as_path());
+                let dep = canonical_import(from, &import.path, import.start)?;
+                let index = self.visit(dep.clone(), Some(import.start), None, None)?;
+                if !dependencies.contains(&dep) {
+                    dependencies.push(dep.clone());
+                }
+                interfaces.push(ImportedModule {
+                    path: import.path.clone(),
+                    members: self.files[index].members.clone(),
+                });
+                ImportTarget::Source(dep)
+            };
+            imports.push(LoadedImport {
+                importer: path.clone(),
+                alias: import.alias,
                 path: import.path,
-                members: self.files[index].members.clone(),
+                target,
+                start: import.start,
             });
         }
         let tag = namespace(&path);
@@ -468,6 +548,7 @@ impl Loader {
             program,
             members,
             deps: dependencies,
+            imports,
         });
         self.complete.insert(path, index);
         Ok(index)

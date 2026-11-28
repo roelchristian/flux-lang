@@ -24,11 +24,12 @@ pub(super) use evidence::{fun_arg, inner_type};
 pub use host::{
     run, run_with_host, run_with_host_options, run_with_io, run_with_options, run_with_output,
     view_entry, view_with_host, view_with_host_options, view_with_io, view_with_options,
-    view_with_output, NumericalMetrics,
+    view_with_output, EvaluationStats, NumericalMetrics, PresentedOutput,
 };
 pub(crate) use host::{
     run_measured_prevalidated, run_options_prevalidated, run_with_host_options_prevalidated,
-    view_options_prevalidated, view_with_host_options_prevalidated,
+    view_options_prevalidated, view_presented_with_host_options_prevalidated,
+    view_timed_with_host_options_prevalidated, view_with_host_options_prevalidated,
 };
 pub(super) use primitives::operation_arity;
 

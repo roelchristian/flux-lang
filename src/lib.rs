@@ -47,8 +47,17 @@ pub use api::{
 
 pub use csv::{FsInput, OpenedInput, RuntimeInput};
 pub use diagnostic::error::Error;
-pub use hir_eval::{NumericalMetrics, ResourcePolicy, RuntimeOptions};
-pub use tooling::{documentation_comments, format_path, format_source, DocComment};
+pub use hir_eval::{
+    EvaluationStats, NumericalMetrics, PresentationOptions, PresentedOutput, ResourcePolicy,
+    RuntimeOptions,
+};
+pub use tooling::{
+    builtin_documentation, documentation_comments, format_path, format_source, DocComment,
+};
+
+/// Current language release, independent of the Cargo package version.
+pub const LANGUAGE_DRAFT: &str = "0.29";
+pub const LANGUAGE_RELEASE: &str = "Instrumenta";
 
 pub(crate) use core::standard_errors;
 pub(crate) use symbol_name::visible_symbol;
