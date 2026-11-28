@@ -6,6 +6,7 @@ use crate::{
 use std::{borrow::Cow, collections::HashMap, ops::Range, sync::Arc};
 
 mod dependencies;
+pub(crate) use dependencies::strongly_connected_components;
 mod eager;
 mod identity;
 mod scopes;

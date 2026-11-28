@@ -96,7 +96,9 @@ impl InferResult {
     }
 }
 type R<T> = Result<T, InferError>;
-type Env = HashMap<String, Scheme>;
+// Inference may visit declarations out of source order. The resolver, not
+// the order of insertion here, determines which binding a use can see.
+type Env = HashMap<SymbolId, Scheme>;
 fn b(t: Type) -> Box<Type> {
     Box::new(t)
 }

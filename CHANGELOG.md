@@ -9,6 +9,8 @@ notes and superseded specifications are in [Git history](https://github.com/roel
 - Retire the original checker and interpreter and their opt-in `legacy-oracle`
   Rust feature and API. The CLI, checked Rust entry points and Flux programs
   keep their existing semantics.
+- Infer local declarations in dependency order so polymorphic forward calls
+  work without changing lexical capture, initialization or effect order.
 
 ## Draft 0.29
 

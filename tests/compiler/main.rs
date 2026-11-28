@@ -4,6 +4,7 @@ mod support;
 mod builtin_coverage;
 mod hir_validation;
 mod inference;
+mod local_dependency_inference;
 mod match_hir;
 mod modules;
 mod regressions;

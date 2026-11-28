@@ -68,9 +68,13 @@ stage supplies the result and has no semicolon. See
 
 The parser knows a callable's arity before inference: `add(x, y: z): z`
 consumes two operands. Callable headers are visible throughout their
-lexical scope, allowing forward calls and recursion. Local values
-initialize in order; eager reads of uninitialized locals are rejected.
-Local names and parameters can shadow a binding's callable status.
+lexical scope, allowing forward calls and recursion. A local value enters
+scope after its declaration; a callable resolves these values at its
+declaration site. Local initializers and effect statements still execute in
+source order. Forward calls do not initialize later values. The checker
+rejects statically evident premature reads; any other premature read
+fails at runtime. Local names and parameters can shadow a binding's
+callable status.
 
 `&add` obtains a curried function value. Referenceable operators and selectors
 include `&+` and `&.reading`; not all special forms are referenceable.
@@ -223,13 +227,30 @@ structurally. Group and join keys admit hashable primitives and recursively
 hashable tuples and optionals, not arbitrary records or functions.
 Qualifiers must cover the operations used by a quantified signature.
 
-Recursive headers are monomorphic inside their dependency group. Eager
-value cycles and inferred polymorphic recursion are rejected; separately
-quantified rigid variables are not implicitly equated. **Current
-checker limitation:** local callable bodies are checked in declaration
-order. For a polymorphic forward callee, put its definition first:
-it remains monomorphic until it and its reachable local callables have
-been checked.
+Local callables and values are checked in dependency groups. References
+inside closures or suspended actions also count as type dependencies.
+An acyclic helper can generalize before its callers are checked, even when
+written later. Here `both` uses the same forward callable at two types:
+
+```flux
+demo(u: ()): (z, s) := {
+    both(x: z): (z, s) := (id x, id "flux");
+    id(x) := x;
+    both 1
+};
+```
+
+Bindings in a recursive group are monomorphic while checking that group.
+Eligible bindings generalize only afterward, subject to the value restriction
+and shared monotypes. A local group can contain both callables and values:
+a dependency reached only when a function or action runs does not by itself
+create an eager cycle. Eager value cycles and inferred polymorphic recursion
+are rejected; separately quantified rigid variables are not implicitly
+equated. Dependencies between separate groups do not depend on textual
+order. An overload that acts on a shared unresolved type can still need an
+annotation, including inside a recursive group or when multiple closures
+capture the same unknown type. Type checking does not reorder local
+initialization or effects.
 
 ### Checking and elaboration
 
