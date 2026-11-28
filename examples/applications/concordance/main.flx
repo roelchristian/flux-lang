@@ -36,7 +36,9 @@ show/1 : entry -> (s, n) => @, .word .occurrences
             }
             df.agg &.word &count $
             df.sort &.word $
+
         --- The stable descending sort leaves ties alphabetical.
+
         ranked := <: &.occurrences alphabet
         ^= ! print "alphabetical (word, frequency)" =>
             e : ^: output e

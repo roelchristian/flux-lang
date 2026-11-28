@@ -9,6 +9,7 @@ opts := .{
 }
 
 --- Report whether a successful estimate agrees with the known answer.
+
 agrees(expected: r, estimate: r ^ solvererr): b :=
     compared := res.map (\ x -> close x expected) estimate
     ^= compared =>

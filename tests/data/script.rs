@@ -7,6 +7,7 @@ use std::{
 pub(super) struct Script {
     directory: TempDir,
     entry: &'static str,
+    canonical: bool,
 }
 
 impl Script {
@@ -14,6 +15,14 @@ impl Script {
         Self {
             directory: TempDir::with_script(prefix, entry, source),
             entry,
+            canonical: false,
+        }
+    }
+
+    pub(super) fn canonical(prefix: &str, entry: &'static str, source: &str) -> Self {
+        Self {
+            canonical: true,
+            ..Self::new(prefix, entry, source)
         }
     }
 
@@ -26,7 +35,11 @@ impl Script {
     }
 
     pub(super) fn command(&self, mode: Option<&str>) -> Command {
-        script_command(self.path(), mode, self.entry)
+        let mut command = script_command(self.path(), mode, self.entry);
+        if self.canonical {
+            command.env_remove("FLUX_HISTORICAL_SYNTAX");
+        }
+        command
     }
 
     pub(super) fn run(&self, mode: Option<&str>) -> Output {

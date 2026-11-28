@@ -1,4 +1,5 @@
 --- Trial division stops at the square root without computing a real.
+
 trial(n, d: n): b :=
     ? =>
         > * d d n : 1b

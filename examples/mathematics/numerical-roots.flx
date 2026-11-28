@@ -11,6 +11,7 @@ opts := .{
 }
 
 --- Compare only successful roots; a solver error makes the check false.
+
 agrees(estimate: r ^ solvererr): b :=
     compared := res.map (\ x -> close x (math.sqrt 2r)) estimate
     ^= compared =>
@@ -18,7 +19,9 @@ agrees(estimate: r ^ solvererr): b :=
 
 bisected := num.bisect &f 1r 2r opts
 newton := num.newton &f &df 1r opts
+
 --- Both endpoints of [2,3] have positive values, so it is not a sign bracket.
+
 rejected := ^= res.map (\ x -> 0b) (num.bisect &f 2r 3r opts) =>
     badbracket : 1b
     _          : 0b

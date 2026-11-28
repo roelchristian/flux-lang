@@ -44,13 +44,13 @@ fn reject(f: &TempDir, path: &str, fragments: &[&str]) -> String {
 }
 
 const FINANCE: &str = r#"
->> (net, margin);
-net(revenue,cost:q):q := - revenue cost;
-margin(revenue,cost:q):?q := ?{
-    = revenue 0 : ?0;
-    _ : ?1 (/ (net revenue cost) revenue);
-};
-private(x:q):q := * x 2q;
+>> (net, margin)
+net(revenue,cost:q):q := - revenue cost
+margin(revenue,cost:q):?q := (? =>
+    = revenue 0 : ?0
+    _ : ?1 (/ (net revenue cost) revenue)
+)
+private(x:q):q := * x 2q
 "#;
 
 #[test]
@@ -147,10 +147,10 @@ fn explicit_generic_functions_are_reinstantiated_and_function_values_keep_their_
     f.write(
         "identity.flx",
         r#"
->> (id, square, twice);
-id(x:~a):~a := x;
-square(x:~a):~a | num ~a := * x x;
-twice:z->z := \x -> * x 2z;
+>> (id, square, twice)
+id(x:~a):~a := x
+square(x:~a):~a | num ~a := * x x
+twice:z->z := \x -> * x 2z
 "#,
     );
     f.write(
@@ -189,10 +189,10 @@ fn ambiguous_aliases_and_inferred_value_exports_are_rejected() {
 fn imported_nominal_records_have_module_identity() {
     let f = TempDir::new("modules");
     let library = r#"
->> (row, make, get);
-row :: { id:z; };
-make(x:z):row := row { id := x; };
-get(x:row):z := .id x;
+>> (row, make, get)
+row :: { id:z }
+make(x:z):row := row { id := x }
+get(x:row):z := .id x
 "#;
     f.write("a.flx", library);
     f.write("b.flx", library);
@@ -213,9 +213,13 @@ get(x:row):z := .id x;
 fn qualified_sum_constructors_and_recovery_use_the_exported_identity() {
     let f = TempDir::new("modules");
     let library = r#"
->> (failure, fail);
-failure :: { | message s; | spare; };
-fail(x:s):s^failure := ^{ ^: message x };
+>> (failure, fail)
+failure ::
+    | message s
+    | spare
+fail(x:s):s^failure := (^ =>
+    ^: message x
+)
 "#;
     f.write("a.flx", library);
     f.write("b.flx", library);

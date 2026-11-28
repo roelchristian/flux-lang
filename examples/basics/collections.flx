@@ -1,4 +1,5 @@
 --- An inclusive range, explicit map, Boolean mask, and sum.
+
 nums := .. 1z 8z
 square/1 : z -> z => * . .
 square_all/1 : [z] -> [z] => @: square

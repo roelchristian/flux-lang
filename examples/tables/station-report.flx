@@ -1,4 +1,5 @@
 --- Calibrate usable weather-station readings and flag the ones at a limit.
+
 calibration :: { offset: z, scale: z }
 
 observation ::
@@ -27,6 +28,7 @@ samples := #[
 ]
 
 --- First filter the table; then turn its remaining rows into measurements.
+
 signal := | =>
     samples
     ?: .usable $ $

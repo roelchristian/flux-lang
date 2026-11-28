@@ -135,6 +135,19 @@ fn every_public_example_checks_and_runs_with_its_manifest_contract() {
     // Include library-only modules as well as executable entry points.
     // All tracked Flux source uses LF, including Windows checkouts.
     for path in &all {
+        let source = fs::read_to_string(path).unwrap();
+        let lines: Vec<_> = source.lines().collect();
+        let standalone_comment = |line: &str| line.trim_start().starts_with("--");
+        for (i, pair) in lines.windows(2).enumerate() {
+            if standalone_comment(pair[0]) != standalone_comment(pair[1]) {
+                assert!(
+                    pair.iter().any(|line| line.trim().is_empty()),
+                    "{path:?}: expected a blank line between lines {} and {} around a comment block",
+                    i + 1,
+                    i + 2
+                );
+            }
+        }
         let out = flux().args(["fmt", "--check"]).arg(path).output().unwrap();
         assert!(
             out.status.success() && out.stdout.is_empty() && out.stderr.is_empty(),
