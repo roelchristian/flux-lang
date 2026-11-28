@@ -15,7 +15,15 @@ impl Parser {
     ) -> PResult<Expr> {
         self.expect(":")?;
         let body = self.scoped_expression(names, effect)?;
-        self.expect(";")?;
+        // The final offside arm may close directly at a virtual dedent.
+        // Written braces still use the explicit grammar.
+        if !self
+            .toks
+            .get(self.pos)
+            .is_some_and(|token| token.text == "}" && token.start == token.end)
+        {
+            self.expect(";")?;
+        }
         Ok(body)
     }
 

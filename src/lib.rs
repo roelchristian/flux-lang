@@ -24,6 +24,8 @@ pub mod hir;
 pub mod hir_eval;
 #[path = "compiler/infer/mod.rs"]
 pub mod infer;
+#[path = "compiler/syntax/layout.rs"]
+mod layout;
 #[path = "compiler/syntax/lexer.rs"]
 pub mod lexer;
 #[path = "compiler/modules.rs"]

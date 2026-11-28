@@ -7,6 +7,7 @@ mod fallible_actions;
 mod fixture;
 mod inference_basics;
 mod nary_tacit;
+mod offside_layout;
 mod patterns;
 mod sequences;
 mod symbolic_calculus_phase1;

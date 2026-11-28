@@ -1,0 +1,794 @@
+//! Lower explicit offside introducers to the existing delimited prefix grammar.
+//!
+//! Only authored delimiters suspend a surrounding margin. Virtual tokens use
+//! zero-width anchors in the original source; neither text nor offsets shift.
+
+use crate::{
+    lexer::{is_ident, Delimiter, Token},
+    Error,
+};
+
+use std::borrow::{Borrow, Cow};
+
+type Translated<'a> = Vec<Cow<'a, Token>>;
+
+#[derive(Clone, Copy)]
+struct Line {
+    start: usize,
+    indent: usize,
+    first: usize,
+    end: usize,
+    tab: Option<usize>,
+}
+
+fn lines(source: &str, tokens: &[Token]) -> Vec<Line> {
+    let bytes = source.as_bytes();
+    let mut breaks = bytes
+        .iter()
+        .enumerate()
+        .filter_map(|(i, b)| {
+            (*b == b'\n' || (*b == b'\r' && bytes.get(i + 1) != Some(&b'\n'))).then_some(i + 1)
+        })
+        .peekable();
+    let mut start = 0;
+    let mut result: Vec<Line> = Vec::new();
+    for (i, token) in tokens.iter().enumerate() {
+        while breaks.peek().is_some_and(|&next| next <= token.start) {
+            start = breaks.next().unwrap();
+        }
+        if let Some(line) = result.last_mut().filter(|line| line.start == start) {
+            line.end = i + 1;
+        } else {
+            let leading = &source[start..token.start];
+            result.push(Line {
+                start,
+                indent: leading.len(),
+                first: i,
+                end: i + 1,
+                tab: leading
+                    .bytes()
+                    .position(|b| b == b'\t')
+                    .map(|at| start + at),
+            });
+        }
+    }
+    result
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Mode {
+    Pure,
+    Cases,
+    Pipeline,
+    Action,
+    Fallible,
+    Combined,
+    Tacit,
+    GeneralTacit,
+    Fork,
+    Schema,
+}
+
+impl Mode {
+    fn closes_statement(self, item: Item) -> bool {
+        matches!(self, Self::Cases | Self::Schema)
+            || matches!(
+                self,
+                Self::Pure | Self::Action | Self::Fallible | Self::Combined
+            ) && item == Item::Declaration
+            || self == Self::Combined && item == Item::Execute
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Item {
+    Value,
+    Declaration,
+    Execute,
+}
+
+fn item<T: Borrow<Token>>(tokens: &[T]) -> Item {
+    let Some(first) = tokens.first().map(Borrow::borrow) else {
+        return Item::Value;
+    };
+    if first.text == "!" {
+        return if marked_entry(tokens) || tokens.get(1).is_some_and(|t| t.borrow().text == "{") {
+            Item::Value
+        } else {
+            Item::Execute
+        };
+    }
+    if !is_ident(&first.text) {
+        return Item::Value;
+    }
+    let mut depth = 0usize;
+    for token in tokens[1..].iter().map(Borrow::borrow) {
+        if Delimiter::opening(&token.text).is_some() {
+            depth += 1;
+        } else if Delimiter::closing(&token.text).is_some() {
+            let Some(next) = depth.checked_sub(1) else {
+                break;
+            };
+            depth = next;
+        } else if depth == 0 {
+            match token.text.as_str() {
+                ":=" | "::" => return Item::Declaration,
+                ";" | "=>" => break,
+                _ => {}
+            }
+        }
+    }
+    Item::Value
+}
+
+fn grouped_ends(tokens: &[Token]) -> Vec<Option<usize>> {
+    let mut ends = vec![None; tokens.len()];
+    let mut stack = Vec::new();
+    for (i, token) in tokens.iter().enumerate() {
+        if let Some(open) = Delimiter::opening(&token.text) {
+            stack.push((open, i));
+        } else if let Some(close) = Delimiter::closing(&token.text) {
+            if let Some((_, boundary)) = stack.pop().filter(|&(open, _)| open == close) {
+                ends[boundary] = Some(i);
+            }
+        }
+    }
+    ends
+}
+
+fn declaration_head(
+    tokens: &[Token],
+    rows: &[Line],
+    row: &Line,
+    groups: &[Option<usize>],
+) -> Option<usize> {
+    if !is_ident(&tokens[row.first].text)
+        || !matches!(
+            tokens.get(row.first + 1).map(|t| t.text.as_str()),
+            Some(":=" | "::" | ":" | ":#" | "(" | "[" | "/")
+        )
+    {
+        return None;
+    }
+    let mut cursor = row.first + 1;
+    let mut limit = row.end;
+    while cursor < limit {
+        if let Some(end) = groups[cursor] {
+            if end >= limit {
+                limit = rows[rows.partition_point(|line| line.end <= end)].end;
+            }
+            cursor = end + 1;
+            continue;
+        }
+        let text = tokens[cursor].text.as_str();
+        match text {
+            ":=" | "::" => return Some(cursor),
+            ";" | "=>" => return None,
+            _ if Delimiter::opening(text).is_some() || Delimiter::closing(text).is_some() => {
+                return None
+            }
+            _ => cursor += 1,
+        }
+    }
+    None
+}
+
+struct Frame {
+    margin: usize,
+    header: usize,
+    depth: usize,
+    mode: Mode,
+    item: Option<Item>,
+    pending_case: Option<usize>,
+}
+
+struct Delimited {
+    end: Delimiter,
+    inline: Option<Mode>,
+    tacit: Option<bool>,
+    item_start: usize,
+    pending_case: Option<usize>,
+}
+
+fn virtual_token(text: &str, at: usize) -> Cow<'static, Token> {
+    Cow::Owned(Token {
+        text: text.to_owned(),
+        start: at,
+        end: at,
+    })
+}
+
+fn separate(out: &mut Translated<'_>) {
+    if let Some(last) = out.last().filter(|token| token.text != ";") {
+        out.push(virtual_token(";", last.end));
+    }
+}
+
+fn close(out: &mut Translated<'_>, frame: Frame, at: usize) {
+    if frame
+        .item
+        .is_some_and(|item| frame.mode.closes_statement(item))
+    {
+        separate(out);
+    }
+    out.push(virtual_token("}", at));
+}
+
+fn tacit_mode(mode: Mode) -> Option<bool> {
+    match mode {
+        Mode::Tacit => Some(false),
+        Mode::GeneralTacit | Mode::Fork => Some(true),
+        _ => None,
+    }
+}
+
+fn in_generalized_tacit(frames: &[Frame], explicit: &[Delimited]) -> bool {
+    let virtual_mode = frames
+        .iter()
+        .rev()
+        .find_map(|frame| tacit_mode(frame.mode).map(|kind| (frame.depth, kind)));
+    let real_mode = explicit
+        .iter()
+        .enumerate()
+        .rev()
+        .find_map(|(i, entry)| entry.tacit.map(|kind| (i + 1, kind)));
+    match (virtual_mode, real_mode) {
+        (Some((virtual_depth, kind)), Some((real_depth, inner))) => {
+            if virtual_depth >= real_depth {
+                kind
+            } else {
+                inner
+            }
+        }
+        (Some((_, kind)), None) | (None, Some((_, kind))) => kind,
+        _ => false,
+    }
+}
+
+fn opener(previous: &[Token]) -> (Mode, &'static str, usize) {
+    let last = previous.last().map_or("", |t| &t.text);
+    let n = previous.len();
+    if last == ":"
+        && n >= 3
+        && previous[n - 3].text == "&"
+        && previous[n - 3].end == previous[n - 2].start
+        && previous[n - 2].end == previous[n - 1].start
+    {
+        return (Mode::GeneralTacit, "&{", 3);
+    }
+    match last {
+        "?" => (Mode::Cases, "?{", 1),
+        "|" => (Mode::Pipeline, "|{", 1),
+        "!" => (Mode::Action, "!{", 1),
+        "^" if n >= 2
+            && previous[n - 2].text == "!"
+            && previous[n - 2].end == previous[n - 1].start =>
+        {
+            (Mode::Combined, "!^{", 2)
+        }
+        "^" => (Mode::Fallible, "^{", 1),
+        "&" => (Mode::Tacit, "&{", 1),
+        "@" => (Mode::Fork, "{", 0),
+        "::" => (Mode::Schema, "{", 0),
+        _ => (Mode::Pure, "{", 0),
+    }
+}
+
+fn at_margin<'a>(
+    frames: &'a mut [Frame],
+    explicit: &'a mut [Delimited],
+    root: &'a mut Option<usize>,
+) -> &'a mut Option<usize> {
+    let depth = explicit.len();
+    if let Some(frame) = frames.last_mut().filter(|frame| frame.depth == depth) {
+        &mut frame.pending_case
+    } else if let Some(delimiter) = explicit.last_mut() {
+        &mut delimiter.pending_case
+    } else {
+        root
+    }
+}
+
+fn authored_cases(tokens: &[Token], groups: &[Option<usize>], open: usize) -> bool {
+    let Some(end) = groups[open] else {
+        return false;
+    };
+    let mut at = open + 1;
+    let mut colon = false;
+    while at < end {
+        if let Some(close) = groups[at] {
+            at = close + 1;
+        } else {
+            match tokens[at].text.as_str() {
+                ":" => colon = true,
+                ":=" | "::" => return false,
+                ";" => return colon,
+                _ => {}
+            }
+            at += 1;
+        }
+    }
+    false
+}
+
+fn bare_entry(tokens: &[Token]) -> bool {
+    matches!(tokens.first().map(|t| t.text.as_str()), Some("!{" | "!^{"))
+}
+
+fn marked_entry<T: Borrow<Token>>(tokens: &[T]) -> bool {
+    match tokens {
+        [first, arrow, ..] if first.borrow().text == "!" && arrow.borrow().text == "=>" => true,
+        [first, caret, arrow, ..]
+            if first.borrow().text == "!"
+                && caret.borrow().text == "^"
+                && arrow.borrow().text == "=>" =>
+        {
+            first.borrow().end == caret.borrow().start
+        }
+        _ => false,
+    }
+}
+
+fn clear_root_tail(tokens: &[Cow<'_, Token>]) -> bool {
+    // Mixing a new omitted separator with a legacy explicit entry is safe
+    // after literals, complete explicit operand groups, known prelude calls,
+    // and declarations ending in a virtual block. Unknown names could still
+    // consume the action as a prefix operand; require a semicolon then.
+    if tokens
+        .last()
+        .is_some_and(|t| t.text == "}" && t.start == t.end)
+    {
+        return true;
+    }
+    if matches!(tokens.first().map(|t| t.text.as_str()), Some("<<" | ">>")) {
+        return true;
+    }
+    let mut depth = 0usize;
+    let mut body = tokens;
+    for (i, token) in tokens.iter().enumerate() {
+        if Delimiter::opening(&token.text).is_some() {
+            depth += 1;
+        } else if Delimiter::closing(&token.text).is_some() {
+            depth = depth.saturating_sub(1);
+        } else if token.text == ":=" && depth == 0 {
+            body = &tokens[i + 1..];
+            break;
+        }
+    }
+    let mut debt = 1usize;
+    let mut delimiters = Vec::new();
+    for token in body {
+        if let Some(open) = Delimiter::opening(&token.text) {
+            if delimiters.is_empty() {
+                let Some(remain) = debt.checked_sub(1) else {
+                    return false;
+                };
+                debt = remain;
+            }
+            delimiters.push(open);
+        } else if let Some(close) = Delimiter::closing(&token.text) {
+            if delimiters.pop() != Some(close) {
+                return false;
+            }
+        } else if delimiters.is_empty() {
+            let Some(remain) = debt.checked_sub(1) else {
+                return false;
+            };
+            let text = token.text.as_str();
+            let literal = text
+                .as_bytes()
+                .first()
+                .is_some_and(|b| b.is_ascii_digit() || matches!(b, b'"' | b'\''))
+                || text.starts_with('-') && text.as_bytes().get(1).is_some_and(u8::is_ascii_digit);
+            if literal {
+                debt = remain;
+            } else if let Some(arity) =
+                crate::builtins::prelude_arity(text).filter(|_| !is_ident(text))
+            {
+                let Some(next) = remain.checked_add(arity) else {
+                    return false;
+                };
+                debt = next;
+            } else {
+                return false;
+            }
+        }
+    }
+    !body.is_empty() && debt == 0 && delimiters.is_empty()
+}
+
+fn process<'a>(source: &str, tokens: &'a [Token]) -> Result<(Translated<'a>, bool), Error> {
+    let rows = lines(source, tokens);
+    let matched = grouped_ends(tokens);
+    let headers: Vec<_> = rows
+        .iter()
+        .map(|row| declaration_head(tokens, &rows, row, &matched))
+        .collect();
+    let mut declarations = vec![false; tokens.len()];
+    for &head in headers.iter().flatten() {
+        declarations[head] = true;
+    }
+    let row_item = |idx: usize| {
+        if headers[idx].is_some() {
+            Item::Declaration
+        } else {
+            item(&tokens[rows[idx].first..rows[idx].end])
+        }
+    };
+    let mut out = Vec::with_capacity(tokens.len());
+    let mut explicit: Vec<Delimited> = Vec::new();
+    let mut frames: Vec<Frame> = Vec::new();
+    let mut root_margin = rows.first().map_or(0, |row| row.indent);
+    let mut root_first = 0usize;
+    let mut root_kind = Item::Value;
+    let mut root_at = None;
+    let mut root_case = None;
+    let mut hanging = None;
+    let mut seen_layout = false;
+    for (at_row, line) in rows.iter().enumerate() {
+        let row = &tokens[line.first..line.end];
+        let next = rows.get(at_row + 1);
+        let offset = row[0].start;
+        if let Some(tab) = line.tab.filter(|_| {
+            frames
+                .last()
+                .is_some_and(|frame| frame.depth == explicit.len())
+        }) {
+            return Err(Error::new(
+                tab,
+                "tabs are not allowed in layout indentation",
+            ));
+        }
+        let mut popped = None;
+        if hanging.is_some_and(|margin| line.indent < margin) {
+            hanging = None;
+        }
+        while frames
+            .last()
+            .is_some_and(|f| f.depth == explicit.len() && line.indent < f.margin)
+        {
+            let finished = frames.pop().unwrap();
+            popped = Some(finished.header);
+            close(&mut out, finished, offset);
+        }
+        if popped.is_some_and(|header| line.indent > header)
+            && !matches!(row[0].text.as_str(), ";" | "}" | "]" | ")")
+        {
+            return Err(Error::new(
+                offset,
+                "inconsistent layout dedent; align with the enclosing margin",
+            ));
+        }
+        if let Some(frame) = frames
+            .last_mut()
+            .filter(|frame| frame.depth == explicit.len())
+        {
+            if frame.margin == line.indent {
+                if frame.item.is_some() && row[0].text != ";" {
+                    if matches!(frame.mode, Mode::Tacit | Mode::GeneralTacit) {
+                        return Err(Error::new(
+                            offset,
+                            "tacit layout has one expression; indent its operands",
+                        ));
+                    }
+                    separate(&mut out);
+                }
+                frame.item = Some(row_item(at_row));
+                frame.pending_case = None;
+            }
+        } else if explicit.is_empty() {
+            let kind = row_item(at_row);
+            let separator_before = kind == Item::Declaration
+                || matches!(row[0].text.as_str(), "<<" | ">>")
+                || marked_entry(row)
+                || (line.indent == root_margin
+                    && bare_entry(row)
+                    && clear_root_tail(&out[root_first..]));
+            let prior = out.last().is_some_and(|token| token.text != ";");
+            if root_at.is_none() || !prior || separator_before && line.indent == root_margin {
+                if root_at.is_some() && prior {
+                    separate(&mut out);
+                }
+                root_at = Some(offset);
+                root_first = out.len();
+                root_kind = kind;
+                root_case = None;
+                if at_row == 0 {
+                    root_margin = line.indent;
+                }
+            }
+        }
+        let mut i = 0;
+        while i < row.len() {
+            let tok = &row[i];
+            if tok.text == "=>" {
+                seen_layout = true;
+                if let Some(tab) = line.tab {
+                    return Err(Error::new(
+                        tab,
+                        "tabs are not allowed in layout indentation",
+                    ));
+                }
+                let (mut mode, spelling, pop) = opener(&row[..i]);
+                let mut header = line.indent;
+                if mode == Mode::Pure {
+                    let pending = at_margin(&mut frames, &mut explicit, &mut root_case);
+                    if let Some(case) = *pending {
+                        // An arrow immediately after the keyword starts a
+                        // subject block, not that match's arms.
+                        if out.last().is_some_and(|token| token.start != case) {
+                            *pending = None;
+                            mode = Mode::Cases;
+                            let case_line = rows.partition_point(|row| row.start <= case) - 1;
+                            header = rows[case_line].indent;
+                        }
+                    }
+                }
+                let start = if mode == Mode::Fork {
+                    if !in_generalized_tacit(&frames, &explicit) {
+                        return Err(Error::new(
+                            tok.start,
+                            "`@ =>` is only allowed inside generalized tacit layout",
+                        )
+                        .with_excerpt(tok.end));
+                    }
+                    // The existing fork grammar tests adjacency of `@` and
+                    // `{`. The virtual brace starts where `@` ends.
+                    row[i - 1].end
+                } else {
+                    row[i - pop].start
+                };
+                out.truncate(out.len() - pop);
+                out.push(virtual_token(spelling, start));
+                if mode == Mode::GeneralTacit {
+                    out.extend([&row[i - 2], &row[i - 1]].map(Cow::Borrowed));
+                }
+                if let Some(body) = row.get(i + 1) {
+                    if body.text != "(" {
+                        return Err(Error::new(body.start, "write an indented body after `=>` or delimit an inline body with `(...)`").with_excerpt(body.end));
+                    }
+                    explicit.push(Delimited {
+                        end: Delimiter::Paren,
+                        inline: Some(mode),
+                        tacit: tacit_mode(mode),
+                        item_start: out.len(),
+                        pending_case: None,
+                    });
+                    i += 2;
+                } else {
+                    let next = next.filter(|child| child.indent > header).ok_or_else(|| {
+                        Error::new(tok.start, "expected an indented body after `=>`")
+                            .with_excerpt(tok.end)
+                    })?;
+                    frames.push(Frame {
+                        margin: next.indent,
+                        header,
+                        depth: explicit.len(),
+                        mode,
+                        item: None,
+                        pending_case: None,
+                    });
+                    i += 1;
+                }
+            } else {
+                if let Some(end) = Delimiter::closing(&tok.text) {
+                    while frames
+                        .last()
+                        .is_some_and(|frame| frame.depth == explicit.len())
+                    {
+                        close(&mut out, frames.pop().unwrap(), tok.start);
+                    }
+                    if explicit.last().is_some_and(|op| op.end == end) {
+                        let closed = explicit.pop().unwrap();
+                        if let Some(mode) = closed.inline {
+                            if mode.closes_statement(item(&out[closed.item_start..])) {
+                                separate(&mut out);
+                            }
+                            out.push(virtual_token("}", tok.start));
+                            i += 1;
+                            continue;
+                        }
+                    }
+                } else if let Some(end) = Delimiter::opening(&tok.text) {
+                    if tok.text == "{" {
+                        let pending = at_margin(&mut frames, &mut explicit, &mut root_case);
+                        if pending.is_some_and(|offset| {
+                            out.last().is_some_and(|token| token.start != offset)
+                        }) && authored_cases(tokens, &matched, line.first + i)
+                        {
+                            *pending = None;
+                        }
+                    }
+                    let tacit = (tok.text == "&{").then(|| {
+                        tokens
+                            .get(line.first + i + 2)
+                            .is_some_and(|token| token.text == ":")
+                    });
+                    explicit.push(Delimited {
+                        end,
+                        inline: None,
+                        tacit,
+                        item_start: out.len() + 1,
+                        pending_case: None,
+                    });
+                } else if matches!(tok.text.as_str(), "?=" | "^=" | ";" | ":" | ":=" | "::") {
+                    let pending = at_margin(&mut frames, &mut explicit, &mut root_case);
+                    let conversion = tok.text == ":"
+                        && tokens.get(line.first + i + 1).is_some_and(|next| {
+                            matches!(next.text.as_str(), "n" | "z" | "q" | "d" | "r")
+                        });
+                    if !conversion {
+                        *pending = matches!(tok.text.as_str(), "?=" | "^=").then_some(tok.start);
+                    }
+                    if tok.text == ";"
+                        && frames
+                            .last()
+                            .is_none_or(|frame| frame.depth != explicit.len())
+                    {
+                        if let Some(delimiter) = explicit.last_mut() {
+                            delimiter.item_start = out.len() + 1;
+                        }
+                    }
+                }
+                out.push(Cow::Borrowed(tok));
+                if i + 1 == row.len()
+                    && matches!(tok.text.as_str(), ":=" | "::")
+                    && declarations[line.first + i]
+                    && (explicit.is_empty()
+                        || frames
+                            .last()
+                            .is_some_and(|frame| frame.depth == explicit.len()))
+                {
+                    if let Some(child) = next.filter(|child| child.indent > line.indent) {
+                        let child_tokens = &tokens[child.first..child.end];
+                        let schema = tok.text == "::" && child_tokens[0].text != "{";
+                        let locals = tok.text == ":=" && row_item(at_row + 1) == Item::Declaration;
+                        if schema || locals {
+                            seen_layout = true;
+                            if let Some(tab) = line.tab {
+                                return Err(Error::new(
+                                    tab,
+                                    "tabs are not allowed in layout indentation",
+                                ));
+                            }
+                            out.push(virtual_token("{", tok.end));
+                            frames.push(Frame {
+                                margin: child.indent,
+                                header: line.indent,
+                                depth: explicit.len(),
+                                mode: if schema { Mode::Schema } else { Mode::Pure },
+                                item: None,
+                                pending_case: None,
+                            });
+                        } else if tok.text == ":="
+                            && Delimiter::opening(&child_tokens[0].text).is_none()
+                        {
+                            hanging = Some(child.indent);
+                        }
+                    }
+                }
+                i += 1;
+            }
+            if frames.len() > 128 {
+                return Err(Error::new(tok.start, "layout nesting limit exceeded"));
+            }
+        }
+    }
+    let awaiting = !frames.is_empty() || hanging.is_some();
+    // If an explicit delimiter remains unclosed, preserve that error rather
+    // than inventing a dedent across it. Explicit-parser diagnostics follow.
+    if explicit.is_empty() {
+        while let Some(frame) = frames.pop() {
+            close(&mut out, frame, source.len());
+        }
+        if seen_layout
+            || root_kind == Item::Declaration
+            || out
+                .get(root_first)
+                .is_some_and(|t| matches!(t.text.as_str(), "<<" | ">>"))
+        {
+            separate(&mut out);
+        }
+    }
+    Ok((out, awaiting))
+}
+
+pub(crate) fn translate(source: &str, tokens: Vec<Token>) -> Result<Vec<Token>, Error> {
+    let (out, _) = process(source, &tokens)?;
+    if out.len() == tokens.len() && out.iter().all(|token| matches!(token, Cow::Borrowed(_))) {
+        // The ordinary explicit grammar takes this path without cloning any
+        // lexeme strings or reallocating its owned token stream.
+        Ok(tokens)
+    } else {
+        Ok(out.into_iter().map(Cow::into_owned).collect())
+    }
+}
+
+pub(crate) fn needs_continuation(source: &str, tokens: &[Token]) -> bool {
+    let Some(last) = tokens.last() else {
+        return false;
+    };
+    if matches!(last.text.as_str(), "=>" | ":=" | "::") {
+        return true;
+    }
+    let blank_trailer = source
+        .rsplit_once(['\r', '\n'])
+        .is_some_and(|(_, last)| last.trim().is_empty());
+    !blank_trailer && process(source, tokens).is_ok_and(|(_, awaiting)| awaiting)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::lexer::lex;
+
+    fn spell(source: &str) -> Vec<String> {
+        translate(source, lex(source).unwrap())
+            .unwrap()
+            .into_iter()
+            .map(|t| t.text)
+            .collect()
+    }
+
+    #[test]
+    fn mixed_explicit_cases_are_not_reused_as_pending_case_headers() {
+        let offside = "value := + ?= 1b { 1b : 3z; _ : 0z; } =>\n    x := 4z\n    x\n";
+        let explicit = "value := + ?= 1b { 1b : 3z; _ : 0z; } { x := 4z; x };";
+        assert_eq!(spell(offside), spell(explicit));
+    }
+
+    #[test]
+    fn multiline_cases_keep_logical_header_margins_and_numeric_conversions() {
+        let source = "f(x:q):z := ?=\n    ?1 : z x =>\n    ?0 : 0z\n    ?1 y : y\n";
+        let explicit = "f(x:q):z := ?= ?1 : z x { ?0 : 0z; ?1 y : y; };";
+        assert_eq!(spell(source), spell(explicit));
+    }
+
+    #[test]
+    fn missing_root_semicolon_before_multiline_compact_type_is_unambiguous() {
+        let offside = "<< \"df\"\nempty:#.{\n    value : z;\n} := #[]\n";
+        let explicit = "<< \"df\"; empty:#.{ value : z; } := #[];";
+        assert_eq!(spell(offside), spell(explicit));
+    }
+
+    #[test]
+    fn an_immediate_inline_match_subject_remains_a_plain_block() {
+        let offside = "f(x:z):z := ?= => (?1 x) =>\n    ?0 : 0z\n    ?1 n : n\n";
+        let explicit = "f(x:z):z := ?= { ?1 x } { ?0 : 0z; ?1 n : n; };";
+        assert_eq!(spell(offside), spell(explicit));
+    }
+
+    #[test]
+    fn wrapped_first_local_definition_activates_the_implicit_scope() {
+        let offside = "f(x:z):z :=\n    g(\n        y:z\n    ):z := + y 1z\n    g x\n";
+        let explicit = "f(x:z):z := { g(y:z):z := + y 1z; g x };";
+        assert_eq!(spell(offside), spell(explicit));
+    }
+
+    #[test]
+    fn legacy_shadowed_identifier_call_does_not_split_its_action_operand() {
+        let source = "rev(x:z,y:!z):z := x;\nv := rev 2z\n!{ 9z };\n!^{ ! print v; };";
+        let raw = lex(source).unwrap();
+        assert_eq!(translate(source, raw.clone()).unwrap(), raw);
+    }
+
+    #[test]
+    fn many_same_line_inline_scopes_have_independent_virtual_anchors() {
+        let count = 8192;
+        let source = format!("xs := [{}];", "=> (1z) ".repeat(count));
+        let output = translate(&source, lex(&source).unwrap()).unwrap();
+        assert_eq!(output.len(), 5 + 3 * count);
+        for (opening, closing) in output
+            .iter()
+            .filter(|token| matches!(token.text.as_str(), "{" | "}"))
+            .collect::<Vec<_>>()
+            .chunks_exact(2)
+            .map(|pair| (pair[0], pair[1]))
+        {
+            assert_eq!(opening.start, opening.end);
+            assert_eq!(closing.start, closing.end);
+            assert!(source[opening.start..].starts_with("=>"));
+            assert!(source[closing.start..].starts_with(')'));
+        }
+    }
+}

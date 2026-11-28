@@ -27,7 +27,7 @@ pub use ast::{
 pub(crate) use combinators::combinator_operands;
 use origins::{originated, Origin};
 pub use program::{discover_imports, parse, parse_module, parse_with_layout};
-pub(crate) use program::{parse_module_with_layout, standard_owners};
+pub(crate) use program::{standard_owners, ModuleSyntax};
 pub(crate) use tacit::is_capture;
 
 type PResult<T> = Result<T, Error>;
@@ -61,14 +61,16 @@ fn is_qualified_ident(s: &str) -> bool {
     s.split_once('.')
         .is_some_and(|(a, b)| is_ident(a) && is_ident(b))
 }
-/// A REPL submission needs more input if it ends inside matched delimiter
-/// prefixes. Bad tokens and mismatched closing signs go to normal diagnostics.
+/// A REPL submission needs more input if an explicit delimiter or offside
+/// region is open. Input excludes the transport line terminator; an empty
+/// final line commits a complete offside region. Bad tokens and mismatched
+/// closing signs go to normal diagnostics.
 pub fn needs_continuation(source: &str) -> bool {
     let Ok(tokens) = lex(source) else {
         return false;
     };
     let mut stack = Vec::new();
-    for token in tokens {
+    for token in &tokens {
         if let Some(expected) = Delimiter::opening(&token.text) {
             stack.push(expected);
         } else if let Some(end) = Delimiter::closing(&token.text) {
@@ -77,7 +79,7 @@ pub fn needs_continuation(source: &str) -> bool {
             }
         }
     }
-    !stack.is_empty()
+    !stack.is_empty() || crate::layout::needs_continuation(source, &tokens)
 }
 
 // Lowered binders cannot collide with a bare identifier, module link or

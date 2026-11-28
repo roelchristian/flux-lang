@@ -1,45 +1,44 @@
-<< "df";
-<< "query";
+<< "df"
+<< "query"
 
-observation :: {
-    site  : s;
-    slot  : n;
-    level : q;
-    valid : b;
-};
+observation ::
+    site  : s
+    slot  : n
+    level : q
+    valid : b
 
 samples:#observation := #[
     observation {
         site  := "fen";
         slot  := 3n;
         level := 12q;
-        valid := 1b;
+        valid := 1b
     }
     observation {
         site  := "dune";
         slot  := 1n;
         level := 7q;
-        valid := 1b;
+        valid := 1b
     }
     observation {
         site  := "fen";
         slot  := 1n;
         level := 8q;
-        valid := 1b;
+        valid := 1b
     }
     observation {
         site  := "fen";
         slot  := 2n;
         level := 10q;
-        valid := 0b;
+        valid := 0b
     }
     observation {
         site  := "dune";
         slot  := 2n;
         level := 9q;
-        valid := 1b;
+        valid := 1b
     }
-];
+]
 
 valid := query.run
     query.sort
@@ -47,13 +46,12 @@ valid := query.run
         0b
         query.filter
             &.valid
-            query.from samples;
-means := df.meanby &.site &.level valid;
-positions := df.rownum &.site &.slot samples;
-previous := df.lag 1n &.site &.slot &.level samples;
+            query.from samples
+means := df.meanby &.site &.level valid
+positions := df.rownum &.site &.slot samples
+previous := df.lag 1n &.site &.slot &.level samples
 
-!^{
-    ! print means;
-    ! print positions;
-    ! print previous;
-};
+!^ =>
+    ! print means
+    ! print positions
+    ! print previous

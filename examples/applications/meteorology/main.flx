@@ -1,38 +1,34 @@
-<< "csv";
-<< "df";
-<< "dt";
-<< "res";
+<< "csv"
+<< "df"
+<< "dt"
+<< "res"
 
-reading :: {
-    station       : s;
-    date          : s;
-    temperature_c : ?q;
-    rain_mm       : ?q;
-};
-daily :: {
-    station           : s;
-    date              : s;
-    accepted          : n;
-    temperatures      : n;
-    mean_c            : ?q;
-    median_c          : ?q;
-    min_c             : ?q;
-    max_c             : ?q;
-    rain_observations : n;
-    rain_total_mm     : ?q;
-};
-apperr :: {
-    | input csverr;
-    | output ioerr;
-};
+reading ::
+    station       : s
+    date          : s
+    temperature_c : ?q
+    rain_mm       : ?q
+daily ::
+    station           : s
+    date              : s
+    accepted          : n
+    temperatures      : n
+    mean_c            : ?q
+    median_c          : ?q
+    min_c             : ?q
+    max_c             : ?q
+    rain_observations : n
+    rain_total_mm     : ?q
+apperr ::
+    | input csverr
+    | output ioerr
 
-valid_date(date: s): b := res.ok (dt.days date);
-valid_temperature(sample: ?q): b := |{
-    sample;
-    ?? 0q $;
+valid_date(date: s): b := res.ok (dt.days date)
+valid_temperature(sample: ?q): b := | =>
+    sample
+    ?? 0q $
     && (>= $ -90q) (<= $ 60q)
-};
-valid_rain(sample: ?q): b := >= (?? 0q sample) 0q;
+valid_rain(sample: ?q): b := >= (?? 0q sample) 0q
 good(x: reading): b :=
     &&
         /= .station x ""
@@ -40,15 +36,14 @@ good(x: reading): b :=
             valid_date .date x
             &&
                 valid_temperature .temperature_c x
-                valid_rain .rain_mm x;
-key(x: reading): (s, s) := (.station x, .date x);
-total(values: [q]): ?q := ?{
-    /= (# values) 0n : ?1 (+/ values);
-    _ : ?0;
-};
-summary(k: (s, s), rows:#reading): daily := {
-    temperatures := df.present (.temperature_c rows);
-    rain := df.present (.rain_mm rows);
+                valid_rain .rain_mm x
+key(x: reading): (s, s) := (.station x, .date x)
+total(values: [q]): ?q := ? =>
+    /= (# values) 0n : ?1 (+/ values)
+    _ : ?0
+summary(k: (s, s), rows:#reading): daily :=
+    temperatures := df.present (.temperature_c rows)
+    rain := df.present (.rain_mm rows)
     daily {
         station           := .1 k;
         date              := .2 k;
@@ -59,9 +54,8 @@ summary(k: (s, s), rows:#reading): daily := {
         min_c             := </ temperatures;
         max_c             := >/ temperatures;
         rain_observations := # rain;
-        rain_total_mm     := total rain;
+        rain_total_mm     := total rain
     }
-};
 show(x: daily) := (
     .station x,
     .date x,
@@ -73,27 +67,21 @@ show(x: daily) := (
     .max_c x,
     .rain_observations x,
     .rain_total_mm x
-);
+)
 
-!{
-    ^{
-        raw:#reading := ^= ! csv.read "examples/applications/meteorology/observations.csv" {
-            e : ^: input e;
-        };
-        usable := ?: &good raw;
+! =>
+    ^ =>
+        raw:#reading := ^= ! csv.read "examples/applications/meteorology/observations.csv" =>
+            e : ^: input e
+        usable := ?: &good raw
         --- Sort the secondary key first, then group its order by station.
-        report := |{
-            df.agg &key &summary usable;
-            df.sort &.date $;
+        report := | =>
+            df.agg &key &summary usable
+            df.sort &.date $
             df.sort &.station $
-        };
-        ^= !
-            print ("accepted", # usable, "rejected", - (# raw) (# usable)) {
-            e : ^: output e;
-        };
-        ^= ! print (@: &show report) {
-            e : ^: output e;
-        };
+        counts := ("accepted", # usable, "rejected", - (# raw) (# usable))
+        ^= ! print counts =>
+            e : ^: output e
+        ^= ! print (@: &show report) =>
+            e : ^: output e
         ()
-    }
-};

@@ -150,13 +150,14 @@ const COMMANDS: &[Spec] = commands!(
 );
 
 fn parts(line: &str) -> (&str, &str) {
-    let line = line.trim();
+    let line = line.trim_start();
     let (head, args) = line.split_once(char::is_whitespace).unwrap_or((line, ""));
-    (head, args.trim())
+    (head, args.trim_start())
 }
 
 fn classify(line: &str) -> Option<(&'static Spec, &str)> {
     let (head, args) = parts(line);
+    let args = args.trim_end();
     let name = if head == ":q" { ":quit" } else { head };
     // Do not steal the Flux conversion ':q VALUE'.
     if name == ":quit" && !args.is_empty() {
@@ -170,8 +171,10 @@ fn classify(line: &str) -> Option<(&'static Spec, &str)> {
 
 pub(super) fn needs_more(source: &str) -> bool {
     match classify(source) {
-        Some((spec, argument)) => {
-            matches!(spec.args, Arguments::Expression) && needs_continuation(argument)
+        Some((spec, _)) => {
+            // A trailing blank line is a layout commit, not expression text
+            // to discard before testing whether the submission is complete.
+            matches!(spec.args, Arguments::Expression) && needs_continuation(parts(source).1)
         }
         None => needs_continuation(source),
     }
@@ -196,7 +199,7 @@ fn help(out: &mut dyn Write, name: &str, session: &mut Session) -> Result<(), St
         }
         return session.documentation(name, out);
     }
-    writeln!(out, "Use one line or continue an open delimiter on another line. Expressions print their value and type.").map_err(|e| e.to_string())?;
+    writeln!(out, "Use one line, continue an open delimiter, or indent a layout body and finish it with a blank line. Expressions print their value and type.").map_err(|e| e.to_string())?;
     for spec in COMMANDS {
         writeln!(out, "{:<15} {}", usage(spec), spec.help).map_err(|e| e.to_string())?;
     }
@@ -269,5 +272,17 @@ mod tests {
         assert!(!needs_more(":doc ["));
         assert!(needs_more(":type #["));
         assert!(needs_more(":view |{"));
+    }
+
+    #[test]
+    fn layout_continues_until_a_blank_line_without_changing_delimiter_rules() {
+        assert!(needs_more("copy(x:z):z :="));
+        assert!(needs_more("copy(x:z):z :=\n    x"));
+        assert!(!needs_more("copy(x:z):z :=\n    x\n    "));
+        assert!(needs_more(":type !^ =>\n    ! print \"later\";"));
+        assert!(!needs_more(":type !^ =>\n    ! print \"later\";\n"));
+        assert!(needs_more(":type !^ =>\n"));
+        assert!(needs_more(":type [\n    1\n"));
+        assert!(!needs_more(":doc =>"));
     }
 }

@@ -1,4 +1,4 @@
-<< "df";
+<< "df"
 
 --- Preserve all other columns while adding a derived measurement.
 squares(t:#.{
@@ -10,28 +10,25 @@ squares(t:#.{
     | ~r
 } :=
     df.extend .{
-        squared := ** .value t 2n;
-    } t;
+        squared := ** .value t 2n
+    } t
 
-reading :: {
-    station : s;
-    value   : q;
-};
+reading ::
+    station : s
+    value   : q
 measurements:#reading :=
     #[reading {
         station := "north";
-        value   := 3q;
-    }];
-empty:#.{
+        value   := 3q
+    }]
+empty: #.{
     sample : n;
-    value  : q;
-} := #[];
+    value  : q
+} := #[]
 
-!{
-    ^{
-        measured := squares (df.structural measurements);
-        blank := squares empty;
-        ^? ! print (.station measured, .squared measured, # blank);
+! =>
+    ^ =>
+        measured := squares (df.structural measurements)
+        blank := squares empty
+        ^? ! print (.station measured, .squared measured, # blank)
         ()
-    }
-};

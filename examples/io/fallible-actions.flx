@@ -1,10 +1,8 @@
-show(text: s): !(() ^ ioerr) := !^{
-    ! print text;
-};
+show(text: s): !(() ^ ioerr) := !^ =>
+    ! print text
 
 -- Constructing the action writes nothing. Each execution runs it again.
-message := show "Executed twice";
-!^{
-    ! message;
-    ! message;
-};
+message := show "Executed twice"
+!^ =>
+    ! message
+    ! message

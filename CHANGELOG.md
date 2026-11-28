@@ -18,6 +18,10 @@ notes and superseded specifications are in [Git history](https://github.com/roel
 - Extend `@:` to optionals and results; add `^0`, `^1`, `^+` and
   `res.bind` without implicit effects or changing retired `@>`.
 
+- Add scoped indentation with `=>` and indented definition bodies. Use it
+  throughout the public examples; keep explicit computational delimiters
+  available for existing programs.
+
 ## Draft 0.29
 
 - Instrumenta: transactional native REPL, editing and completion, checked

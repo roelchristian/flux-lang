@@ -188,10 +188,16 @@ fn margin(line: &str) -> usize {
 }
 
 fn next_indent(before: &str) -> usize {
-    let fallback = before.rsplit('\n').next().map_or(0, margin);
+    let line_start = before.rfind('\n').map_or(0, |at| at + 1);
+    let fallback = margin(&before[line_start..]);
     let Ok(tokens) = lexer::lex(before) else {
         return fallback;
     };
+    if tokens.last().is_some_and(|token| {
+        token.start >= line_start && matches!(token.text.as_str(), "=>" | ":=" | "::")
+    }) {
+        return fallback + INDENT;
+    }
     let mut stack = Vec::new();
     for token in tokens {
         // Tokens ending in an opening delimiter are compound openers or the
@@ -232,6 +238,8 @@ mod tests {
         assert_eq!(next_indent("!^{\n    x := #[ -- [ }"), 8);
         assert_eq!(next_indent("!^{\n    x := #[\n        2\n    ];"), 4);
         assert_eq!(next_indent("!^{\n    \"[{(\";"), 4);
+        assert_eq!(next_indent("!^ =>"), 4);
+        assert_eq!(next_indent("!^ =>\n    x := -- next line"), 8);
         assert_eq!(next_indent(":load file"), 0);
     }
 }

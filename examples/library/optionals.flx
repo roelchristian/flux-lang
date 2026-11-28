@@ -1,16 +1,14 @@
-<< "opt";
+<< "opt"
 
-bump(x: z): z := + x 1z;
-only_positive(x: z): ?z := ? (> x 0z) (?1 x) ?0;
-absent: ?z := ?0;
-present := opt.map &bump (?1 7z);
-kept := opt.bind &only_positive present;
-dropped := opt.bind &only_positive (?1 -1z);
+bump(x: z): z := + x 1z
+only_positive(x: z): ?z := ? (> x 0z) (?1 x) ?0
+absent: ?z := ?0
+present := opt.map &bump (?1 7z)
+kept := opt.bind &only_positive present
+dropped := opt.bind &only_positive (?1 -1z)
 -- opt.result turns ordinary absence into a typed failure.
-converted := ^= opt.result "missing reading" absent {
-    _ : -1z;
-};
-!^{
-    ! print (?? 0z kept, ?+ dropped, ?+ (opt.map &bump absent));
-    ! print converted;
-};
+converted := ^= opt.result "missing reading" absent =>
+    _ : -1z
+!^ =>
+    ! print (?? 0z kept, ?+ dropped, ?+ (opt.map &bump absent))
+    ! print converted

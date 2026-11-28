@@ -1,19 +1,17 @@
-<< "dist";
-<< "rng";
+<< "dist"
+<< "rng"
 
 --- A distribution and its random stream are both explicit values.
-summary := ^{
-    bell := ^? dist.normal 0r 1r;
-    coin := ^? dist.bernoulli 0.25r;
-    lower := ^? dist.cdf bell 0r;
-    heads := ^? dist.pdf coin 1r;
-    start := ^? rng.seed 2026n;
-    first := ^? rng.indices start 8n 4n 0b;
-    again := ^? rng.indices start 8n 4n 0b;
-    next := ^? rng.uint .2 first 8n;
+summary := ^ =>
+    bell := ^? dist.normal 0r 1r
+    coin := ^? dist.bernoulli 0.25r
+    lower := ^? dist.cdf bell 0r
+    heads := ^? dist.pdf coin 1r
+    start := ^? rng.seed 2026n
+    first := ^? rng.indices start 8n 4n 0b
+    again := ^? rng.indices start 8n 4n 0b
+    next := ^? rng.uint .2 first 8n
     (lower, heads, == .1 first .1 again, # (=. .1 first), && (>= .1 next 1n) (<= .1 next 8n))
-};
 
-!^{
-    ! print summary;
-};
+!^ =>
+    ! print summary

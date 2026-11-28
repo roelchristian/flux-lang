@@ -176,8 +176,12 @@ impl Parser {
             }
             "@*" | "@?" | "." => Err(Error::new(
                 t.start,
-                format!("`{}` is only valid inside `&{{ ... }}`", t.text),
+                format!("`{}` is only valid inside a tacit expression", t.text),
             )),
+            // Ordinary combinator references (`& @.`, `& @,`, `& @&`)
+            // retain their meaning. Only a tacit-only fixed-arity head is
+            // unambiguous without delimiters.
+            "&" if matches!(self.peek(), "@*" | "@?") => self.inline_tacit(),
             "&" => {
                 let n = self.next()?;
                 if n.text == "." && t.end == n.start {
@@ -281,7 +285,9 @@ impl Parser {
             }
             self.expect(":=")?;
             fields.push((n, self.expr(effect)?));
-            self.expect(";")?;
+            if self.peek() != "}" {
+                self.expect(";")?;
+            }
         }
         Ok(fields)
     }

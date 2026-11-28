@@ -32,15 +32,17 @@ explicit random stream.
 ## A small program
 
 ```flux
-sq := &{ @* * . . };
+sq := & =>
+    @* * . .
 
-!^{
-    ! print (@: sq (.. 1z 5z));
-};
+!^ =>
+    ! print (@: sq (.. 1z 5z))
 ```
 
 This prints `[1 4 9 16 25]`. The tacit block squares its input; `@:` maps
 it over a range, and `!` executes the print action explicitly.
+`=>` opens an indented body. [Layout rules](docs/specification.md#restricted-offside-syntax)
+explain which line breaks matter.
 
 ## Documentation
 

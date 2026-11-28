@@ -206,6 +206,11 @@ fn checked_number(token: &Token) -> Option<usize> {
 }
 
 impl Parser {
+    pub(super) fn inline_tacit(&mut self) -> PResult<Expr> {
+        let tacit = self.tacit(0, Context::LEGACY, &mut Vec::new())?;
+        Ok(function(tacit, Context::LEGACY, &mut self.origins, false))
+    }
+
     pub(super) fn tacit_block(&mut self, level: usize) -> PResult<Expr> {
         let cx = if self.at(self.pos + 1) == ":" {
             let arity = self.next()?;
