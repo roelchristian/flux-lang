@@ -4,10 +4,15 @@ use std::fs;
 
 #[test]
 fn native_discovery_shares_the_registry_and_reports_release() {
+    let release = format!(
+        "Draft {} {}",
+        flux_lang::LANGUAGE_DRAFT,
+        flux_lang::LANGUAGE_RELEASE
+    );
     for (args, terms) in [
         (
             &["--version"][..],
-            &["Draft 0.29 Instrumenta", "Implementation:"][..],
+            &[release.as_str(), "Implementation:"][..],
         ),
         (
             &["--help"][..],

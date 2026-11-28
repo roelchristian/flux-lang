@@ -34,6 +34,27 @@ fn solve_numeric(a: Prim, b: Prim) -> Option<Prim> {
 }
 
 impl Engine<'_> {
+    /// Unary result-to-input implications which don't select between
+    /// competing overloads. In particular -: z cannot distinguish n/z,
+    /// and sqrt's r cannot distinguish any scalar numeric domain.
+    pub(super) fn unary_numeric_hint(&mut self, n: &str, want: Option<&Type>) -> Option<Type> {
+        let output = self.cx.resolve(want?);
+        let dense = output.array_element();
+        let leaf = dense.unwrap_or(&output);
+        let input = match (n, leaf) {
+            ("-:", Type::Prim(Prim::D | Prim::Q | Prim::R)) => Some(leaf.clone()),
+            ("|", Type::Prim(t)) if num(*t) => Some(leaf.clone()),
+            ("|", _) if dense.is_some() => Some(leaf.clone()),
+            ("-:" | "math.sqrt", _) if dense.is_some() => Some(self.cx.fresh()),
+            _ => None,
+        }?;
+        Some(if dense.is_some() {
+            Type::dense_array(input)
+        } else {
+            input
+        })
+    }
+
     pub(super) fn int(&mut self, n: i128, want: Option<&Type>) -> R<Type> {
         self.int_signed(n < 0, want)
     }

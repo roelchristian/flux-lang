@@ -377,6 +377,21 @@ Runtime checks cover dynamic shapes, bounds and domain errors, not static
 overload choice. There is no user-defined class system or arbitrary overload
 search. See [typed HIR](implementation.md) for the compiler representation.
 
+Expected types can constrain overloaded calls and their callback operands.
+For example, the result of a dense-array map or sum constrains the input
+to be dense, not a sequence. A sequence result alone does not distinguish
+a sequence map from a map over table rows. When no type requires another
+input context, direct mapping still defaults to a sequence. This is
+static inference; array dimensions remain dynamic.
+
+A monomorphic partial application of a supported overloaded primitive may
+remain unresolved until a later use supplies its missing type. All uses of
+that binding must agree. Unsettled overloads are resolved by the existing
+defaults where applicable, otherwise they need an annotation. An expansive
+binding does not gain a generalized overload, and a consumer cannot
+specialize the declared type of a module export. See
+[calculated types](../examples/tacit/calculus.flx).
+
 ### Symbolic families and migration
 
 Read `@` as application or function algebra and `&` as function reification.

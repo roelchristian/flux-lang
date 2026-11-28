@@ -56,10 +56,24 @@ impl Engine<'_> {
         want: Option<&Type>,
     ) -> R<Type> {
         let signature = spec.math_signature().expect("registry Mathesis signature");
-        let operands = types
+        let mut operands = types
             .iter()
             .map(|ty| self.cx.resolve(ty))
             .collect::<Vec<_>>();
+        if spec.shape == Shape::Elementwise && matches!(operands.as_slice(), [Type::Var(_)]) {
+            // A unary elementwise result proves its operand shape. The
+            // registry still checks the scalar domain; the output doesn't
+            // need to identify it (floor, for instance, works on every
+            // numeric domain).
+            if let Some(shape) = want
+                .map(|ty| MathShape::of(&self.cx.resolve(ty)))
+                .filter(|shape| *shape != MathShape::Scalar)
+            {
+                let source = shape.wrap(self.cx.fresh());
+                self.unify(&operands[0], &source)?;
+                operands[0] = source;
+            }
+        }
         let inputs = operands.iter().collect::<Vec<_>>();
         let (shape, elements) = spec
             .math_operands(&inputs)
@@ -171,6 +185,24 @@ mod tests {
         let program = crate::parser::parse(source).unwrap();
         crate::semantic::prepare(
             &program,
+            crate::semantic::Mode::Script,
+            crate::semantic::Policy::TypedOnly,
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn unary_mathesis_reference_uses_expected_shape_without_picking_a_domain() {
+        let source = r#"<<"math"
+wave : _ -> array[r] := &math.sin
+round_seq : _ -> [z] := &math.floor
+sample := @ wave form [2n] [0r 0r]
+exact := @ round_seq [1.25d -2.75d]
+approx := @ round_seq [1.25r -2.75r]
+"#;
+        let parsed = crate::parser::parse(source).unwrap();
+        crate::semantic::prepare(
+            &parsed,
             crate::semantic::Mode::Script,
             crate::semantic::Policy::TypedOnly,
         )

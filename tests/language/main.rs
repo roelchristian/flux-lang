@@ -1,6 +1,7 @@
 #[path = "../support/mod.rs"]
 mod support;
 
+mod calculus;
 mod callable_declarations;
 mod contextual_calculus;
 mod fallible_actions;

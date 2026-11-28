@@ -65,7 +65,13 @@ impl Engine<'_> {
         if let Some(start) = self.resolver.offset(e) {
             self.start = start;
         }
-        let outcome = self.expr_inner(env, e, want, effects);
+        let outcome = self.expr_inner(env, e, want, effects).and_then(|ty| {
+            // A nested application can settle a monomorphic reference's
+            // overloads; its enclosing expression should see that result
+            // before committing to any of its own contextual defaults.
+            self.settle_relations()?;
+            Ok(ty)
+        });
         self.start = previous_start;
         self.active = previous_span;
         outcome

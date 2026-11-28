@@ -1,32 +1,38 @@
 //! Contextual inference for native optional and result combinators.
-use super::super::{f, o, p, result, s, Engine, Env, R};
+use super::super::{b, f, o, p, result, s, Engine, Env, R};
 use crate::parser::Expr;
 use crate::types::{Prim, Type};
 
 impl Engine<'_> {
-    pub(super) fn map_container_hint(&mut self, want: Option<&Type>) -> Option<Type> {
+    /// A sequence result is ambiguous: both sequences and tables map to it.
+    /// The other supported result constructors each uniquely identify an
+    /// input constructor, but not necessarily its payload.
+    pub(in crate::infer) fn map_container_hint(&mut self, want: Option<&Type>) -> Option<Type> {
         match want.map(|ty| self.cx.resolve(ty))? {
             Type::Optional(_) => Some(o(self.cx.fresh())),
             Type::Result(_, err) => Some(result(self.cx.fresh(), *err)),
+            Type::Dict(key, _) => Some(Type::Dict(key, b(self.cx.fresh()))),
+            t if t.array_element().is_some() => Some(Type::dense_array(self.cx.fresh())),
             _ => None,
         }
     }
 
-    // Only the outer constructor chooses the checked overload. The payload
-    // can itself be any value (including another container or an action).
-    pub(super) fn contextual_map(
+    /// One signature for direct and first-class mapping. The outer source
+    /// constructor chooses the checked overload. The payload can itself be
+    /// a container or action; no extra contextual layer is inferred.
+    pub(super) fn map_signature(
         &mut self,
         input: &Type,
         want: Option<&Type>,
     ) -> Option<(Type, Type)> {
         let wanted = want.map(|ty| self.cx.resolve(ty));
-        match input {
+        let (source, output) = match input {
             Type::Optional(item) => {
                 let mapped = match wanted {
                     Some(Type::Optional(ty)) => *ty,
                     _ => self.cx.fresh(),
                 };
-                Some((f(item.as_ref().clone(), mapped.clone()), o(mapped)))
+                (item.as_ref(), o(mapped))
             }
             Type::Result(item, err) => {
                 self.saw_result = true;
@@ -34,13 +40,37 @@ impl Engine<'_> {
                     Some(Type::Result(ty, _)) => *ty,
                     _ => self.cx.fresh(),
                 };
-                Some((
-                    f(item.as_ref().clone(), mapped.clone()),
-                    result(mapped, err.as_ref().clone()),
-                ))
+                (item.as_ref(), result(mapped, err.as_ref().clone()))
             }
-            _ => None,
-        }
+            Type::Seq(item) | Type::Table(item) => {
+                let mapped = match wanted {
+                    Some(Type::Seq(ty)) => *ty,
+                    _ => self.cx.fresh(),
+                };
+                (item.as_ref(), s(mapped))
+            }
+            Type::Dict(key, item) => {
+                let mapped = match wanted {
+                    Some(Type::Dict(_, ty)) => ty,
+                    _ => b(self.cx.fresh()),
+                };
+                (item.as_ref(), Type::Dict(key.clone(), mapped))
+            }
+            t => {
+                let item = t.array_element()?;
+                let mapped = wanted
+                    .as_ref()
+                    .and_then(Type::array_element)
+                    .cloned()
+                    .unwrap_or_else(|| self.cx.fresh());
+                (item, Type::dense_array(mapped))
+            }
+        };
+        let mapped = match &output {
+            Type::Optional(t) | Type::Result(t, _) | Type::Seq(t) | Type::Dict(_, t) => t.as_ref(),
+            t => t.array_element().expect("supported mapped output"),
+        };
+        Some((f(source.clone(), mapped.clone()), output))
     }
 
     pub(super) fn result_constructor(&mut self, op: &str, want: Option<&Type>) -> (Type, Type) {

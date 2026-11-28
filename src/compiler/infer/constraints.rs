@@ -99,6 +99,7 @@ impl Engine<'_> {
                     failure
                 }
             })?;
+        self.relations.wake_after_unify(&self.cx, &left, &right);
         for c in pending {
             self.nominal_evidence(c.class, &c.ty, &mut HashSet::new())?;
         }

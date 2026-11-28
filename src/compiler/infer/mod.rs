@@ -9,6 +9,7 @@ mod expressions;
 mod matches;
 mod nominal;
 mod numeric;
+mod relations;
 
 #[cfg(test)]
 mod tests;
@@ -136,6 +137,7 @@ struct Signature {
 }
 struct Engine<'r> {
     cx: InferCtx,
+    relations: relations::Relations,
     result: InferResult,
     resolver: &'r Resolution,
     schemas: HashMap<NominalId, Row>,
@@ -211,6 +213,7 @@ pub fn infer(p: &Program, resolver: &Resolution) -> R<InferResult> {
 pub(crate) fn infer_live(p: &Program, resolver: &Resolution) -> R<InferResult> {
     let mut e = Engine {
         cx: InferCtx::new(),
+        relations: relations::Relations::default(),
         result: InferResult {
             syntax: resolver.syntax.clone(),
             program_shape: resolver.program_shape.clone(),
@@ -257,8 +260,11 @@ pub(crate) fn infer_live(p: &Program, resolver: &Resolution) -> R<InferResult> {
         e.start = p.entry_start.unwrap_or(0);
         let pos = e.literals.len();
         e.expr(&env, entry, None, false)?;
+        e.settle_relations()?;
+        e.hint_relation_literals(pos)?;
         e.default_literals(pos)?;
     }
+    e.finish_relations()?;
     e.default_combined_errors(0, std::iter::empty(), &env)?;
     if e.saw_result {
         for (t, start, end) in &e.discarded_results {

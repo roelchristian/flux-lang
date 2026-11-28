@@ -27,6 +27,14 @@ notes and superseded specifications are in [Git history](https://github.com/roel
   collection operators, and multi-branch tuples and composition. Refresh
   the example corpus without changing its expected outputs.
 
+## Draft 0.30
+
+- Calculus: use expected types to disambiguate supported numerical and
+  collection operations, including through composition. Defer supported
+  first-class overloads through monomorphic partial applications when a
+  later use settles the checked type. Syntax, value restriction, and
+  execution order are unchanged.
+
 ## Draft 0.29
 
 - Instrumenta: transactional native REPL, editing and completion, checked

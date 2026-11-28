@@ -156,7 +156,7 @@ impl Type {
         }
     }
 
-    fn visit(&self, mut visit: impl FnMut(&Type)) {
+    pub(crate) fn visit(&self, mut visit: impl FnMut(&Type)) {
         let _: ControlFlow<()> = self.walk(&mut |t| {
             visit(t);
             Continue(())
