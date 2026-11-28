@@ -1,14 +1,17 @@
 --- /2 declares two inputs; select one by its one-based position.
 --- The unused argument deliberately has an independent type.
+
 first/2 : ~a -> ~b -> ~a => $1
 
 --- Multiply the first two arguments, then add the third.
+
 affine/3 : z -> z -> z -> z => + (* $1 $2) $3
 
 sq/1 : z -> z => * . .
 sqdiff/2 : z -> z -> z => sq (- $1 $2)
 
 --- A bare callable in branch position is applied to all inputs.
+
 difference: z -> z -> z := &2: =>
     -
 

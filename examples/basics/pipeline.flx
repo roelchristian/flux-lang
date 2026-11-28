@@ -1,4 +1,5 @@
 --- A pipeline names each previous result with $. Its stages run top to bottom.
+
 piped := | =>
     .. 1z 100z
     @: &(* . .) $
@@ -6,6 +7,7 @@ piped := | =>
     +/ $
 
 --- Use the same compact callbacks to build a reusable tacit function.
+
 square : [z] -> [z] => @: &(* . .)
 large : [z] -> [z] => ?: &(> . 100z)
 sum_large_squares : [z] -> z => +/ (large square)

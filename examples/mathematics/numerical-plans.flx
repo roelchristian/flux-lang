@@ -1,4 +1,5 @@
 --- Correct three rows of paired sensor readings, then reduce their final axis.
+
 readings := form [2n 3n] [1r 2r 3r 4r 5r 6r]
 view := |: readings
 offset := form [2n] [10r 20r]

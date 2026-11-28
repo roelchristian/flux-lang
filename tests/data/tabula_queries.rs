@@ -16,11 +16,11 @@ plan:query[source.observation] := source.filtered items;
     fixture.write(
         "observations.flx",
         r#"
-<< "query" : q0;
->> (observation, filtered, materialize);
-observation :: { valid:b; level:z; };
-filtered(x:#observation):query[observation] := q0.filter &.valid (q0.from x);
-materialize(x:query[observation]):#observation := q0.run x;
+<< "query" : q0
+>> (observation, filtered, materialize)
+observation :: { valid:b, level:z }
+filtered(x:#observation):query[observation] := q0.filter &.valid (q0.from x)
+materialize(x:query[observation]):#observation := q0.run x
 "#,
     );
     fixture.accepts("#[{valid := 1b; level := 7}]\n");

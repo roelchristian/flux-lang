@@ -261,7 +261,7 @@ fn profile_preserves_authored_failures_without_emitting_a_success_report() {
             ":3:13: R0001: division by zero",
         ),
         ("!{ 256 };", "", "entry exit status"),
-        ("x := 1z\n", "", "no executable"),
+        ("x := 1z\n", "", "start it with ! => or !^ =>"),
     ] {
         let file = script(source);
         let ordinary = invoke(&file, &[]);

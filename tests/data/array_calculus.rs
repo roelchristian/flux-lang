@@ -57,18 +57,19 @@ blank := form [2n 0n 3n] empty;
 fn axis_reversal_coordinates_and_first_class_primitives_preserve_element_types() {
     program(
         r#"
-a := form [2n 1n 3n] ["a" "b" "c" "d" "e" "f"];
-scalar := form [] [7q];
-m:array[s]->array[s] := &|:;
-r := @ m a;
-indexes:[n]->array[s]->?s := &.:;
-!{ ^{
-    ^? ! print (dim r, ,. r, == a (|: r));
-    ^? ! print (.: [3n 1n 2n] r, @@ indexes ([2n 1n 1n],r));
-    ^? ! print (.: [] scalar, .: [1n] scalar, .: [1n 0n 1n] r, .: [4n 1n 1n] r);
-    ^? ! print (@ &dim scalar, @ &# scalar, @ &,. scalar, == scalar (|: scalar));
-    ()
-} };
+a := form [2n 1n 3n] ["a" "b" "c" "d" "e" "f"]
+scalar := form [] [7q]
+m:array[s]->array[s] := &|:
+r := @ m a
+indexes:[n]->array[s]->?s := &.:
+! =>
+    (^ =>
+        ^? ! print (dim r, ,. r, == a (|: r))
+        ^? ! print (.: [3n 1n 2n] r, @@ indexes ([2n 1n 1n],r))
+        ^? ! print (.: [] scalar, .: [1n] scalar, .: [1n 0n 1n] r, .: [4n 1n 1n] r)
+        ^? ! print (@ &dim scalar, @ &# scalar, @ &,. scalar, == scalar (|: scalar))
+        ()
+    )
 "#,
     )
     .accepts("([3 1 2], [a d b e c f], 1b)\n(?1 f, ?1 b)\n(?1 7, ?0, ?0, ?0)\n([], 1, [7], 1b)\n");
@@ -78,22 +79,23 @@ indexes:[n]->array[s]->?s := &.:;
 fn trailing_broadcast_covers_two_arrays_both_scalar_sides_and_zero_width() {
     program(
         r#"
-a := form [2n 1n 3n] [1z 2z 3z 4z 5z 6z];
-b := form [2n 1n] [10z 20z];
-c := - a b;
-d := - 10z (form [2n] [1z 4z]);
-e := - (form [2n] [1z 4z]) 10z;
-f := <= a b;
-scalar := form [] [5z];
-empty:[z] := [];
-zero := + (form [2n 0n 3n] empty) (form [1n 3n] [1z 2z 3z]);
-!{ ^{
-    ^? ! print (dim c, ,. c, ,. d, ,. e);
-    ^? ! print (dim f, ,. f, dim zero, # zero);
-    ^? ! print (dim (+ scalar 3z), ,. (+ scalar 3z));
-    ^? ! print (== a (form [6n] (,. a)), == a (form [2n 1n 3n] (,. a)));
-    ()
-} };
+a := form [2n 1n 3n] [1z 2z 3z 4z 5z 6z]
+b := form [2n 1n] [10z 20z]
+c := - a b
+d := - 10z (form [2n] [1z 4z])
+e := - (form [2n] [1z 4z]) 10z
+f := <= a b
+scalar := form [] [5z]
+empty:[z] := []
+zero := + (form [2n 0n 3n] empty) (form [1n 3n] [1z 2z 3z])
+! =>
+    (^ =>
+        ^? ! print (dim c, ,. c, ,. d, ,. e)
+        ^? ! print (dim f, ,. f, dim zero, # zero)
+        ^? ! print (dim (+ scalar 3z), ,. (+ scalar 3z))
+        ^? ! print (== a (form [6n] (,. a)), == a (form [2n 1n 3n] (,. a)))
+        ()
+    )
 "#,
     )
     .accepts(concat!(
@@ -112,22 +114,23 @@ zero := + (form [2n 0n 3n] empty) (form [1n 3n] [1z 2z 3z]);
 fn dense_numeric_domains_and_capabilities_remain_static() {
     program(
         r#"
-square(x:~a):~a | num ~a := * x x;
-a := form [2n] [1.20d 0.3d];
-b := form [2n] [2.0d 3d];
-c := @: &square a;
-sumf:array[d]->array[d]->array[d] := &+;
-add_scalar:array[d]->d->array[d] := &+;
-p := @@ sumf (a,b);
-s := @@ add_scalar (a,1.0d);
-q := / a b;
-opts := @: (\x -> ?1 x) a;
-bools := ~ (form [3n] [0b 1b 0b]);
-!{ ^{
-    ^? ! print (,. c, ,. p, ,. s, ,. q, ,. opts, ,. bools);
-    ^? ! print (,. (-: a), ,. (:q a), ,. (&& bools (form [1n] [1b])));
-    ()
-} };
+square(x:~a):~a | num ~a := * x x
+a := form [2n] [1.20d 0.3d]
+b := form [2n] [2.0d 3d]
+c := @: &square a
+sumf:array[d]->array[d]->array[d] := &+
+add_scalar:array[d]->d->array[d] := &+
+p := @@ sumf (a,b)
+s := @@ add_scalar (a,1.0d)
+q := / a b
+opts := @: (\x -> ?1 x) a
+bools := ~ (form [3n] [0b 1b 0b])
+! =>
+    (^ =>
+        ^? ! print (,. c, ,. p, ,. s, ,. q, ,. opts, ,. bools)
+        ^? ! print (,. (-: a), ,. (:q a), ,. (&& bools (form [1n] [1b])))
+        ()
+    )
 "#,
     )
     .accepts(concat!(
@@ -144,20 +147,21 @@ bools := ~ (form [3n] [0b 1b 0b]);
 fn final_axis_reduction_folds_left_and_ramps_keep_seed() {
     program(
         r#"
-a := form [2n 2n 2n] [10z 3z 12z 4z 11z 1z 9z 4z];
-total := +/ a;
-unseeded := @/ &- a;
-fromseed := /: &- 100z a;
-progress := \: &- 100z a;
-vec := form [3n] [10z 3z 2z];
-g:((z->z->z))->array[z]->array[?z] := &@/;
-!{ ^{
-    ^? ! print (dim total, ,. total, ,. (*/ a), ,. (>/ a), ,. (</ a));
-    ^? ! print (dim unseeded, ,. unseeded, dim fromseed, ,. fromseed);
-    ^? ! print (dim progress, ,. progress);
-    ^? ! print (dim (@/ &- vec), ,. (@/ &- vec), ,. (@@ g (&-,vec)));
-    ()
-} };
+a := form [2n 2n 2n] [10z 3z 12z 4z 11z 1z 9z 4z]
+total := +/ a
+unseeded := @/ &- a
+fromseed := /: &- 100z a
+progress := \: &- 100z a
+vec := form [3n] [10z 3z 2z]
+g:((z->z->z))->array[z]->array[?z] := &@/
+! =>
+    (^ =>
+        ^? ! print (dim total, ,. total, ,. (*/ a), ,. (>/ a), ,. (</ a))
+        ^? ! print (dim unseeded, ,. unseeded, dim fromseed, ,. fromseed)
+        ^? ! print (dim progress, ,. progress)
+        ^? ! print (dim (@/ &- vec), ,. (@/ &- vec), ,. (@@ g (&-,vec)))
+        ()
+    )
 "#,
     )
     .accepts(concat!(
@@ -171,20 +175,21 @@ g:((z->z->z))->array[z]->array[?z] := &@/;
 fn empty_and_scalar_cells_use_distinct_reduction_contracts() {
     program(
         r#"
-empty:[z] := [];
-flags:[b] := [];
-bad(x,y:z):z := // x 0z;
-a := form [2n 0n] empty;
-b := form [2n 0n] flags;
-none := form [0n 2n] empty;
-singles := form [2n 1n] [4z 6z];
-!{ ^{
-    ^? ! print (dim (+/ a), ,. (+/ a), ,. (*/ a), ,. (>/ a), ,. (@/ &bad a));
-    ^? ! print (,. (&&/ b), ,. (||/ b), ,. (@/ &bad singles));
-    ^? ! print (dim (/: &bad 9z a), ,. (/: &bad 9z a), dim (\: &bad 9z a), ,. (\: &bad 9z a));
-    ^? ! print (dim (@/ &bad none), ,. (@/ &bad none));
-    ()
-} };
+empty:[z] := []
+flags:[b] := []
+bad(x,y:z):z := // x 0z
+a := form [2n 0n] empty
+b := form [2n 0n] flags
+none := form [0n 2n] empty
+singles := form [2n 1n] [4z 6z]
+! =>
+    (^ =>
+        ^? ! print (dim (+/ a), ,. (+/ a), ,. (*/ a), ,. (>/ a), ,. (@/ &bad a))
+        ^? ! print (,. (&&/ b), ,. (||/ b), ,. (@/ &bad singles))
+        ^? ! print (dim (/: &bad 9z a), ,. (/: &bad 9z a), dim (\: &bad 9z a), ,. (\: &bad 9z a))
+        ^? ! print (dim (@/ &bad none), ,. (@/ &bad none))
+        ()
+    )
 "#,
     )
     .accepts(concat!(
@@ -281,14 +286,21 @@ emptydot := arr.dot (form [0n] xs) (form [0n] xs);
 fn array_map_preserves_suspended_effects_and_ravel_order() {
     program(
         r#"
-a := form [2n 2n] ["north" "east" "south" "west"];
-writes := @: &print a;
-emit(a,b:!(()^ioerr)):!(()^ioerr) := !{ ^{ ^? ! a; ^? ! b; () } };
-!{ ^{
-    ^? ! print (dim writes);
-    ^? ! (?! (@/ &emit (,. writes)));
-    ()
-} };
+a := form [2n 2n] ["north" "east" "south" "west"]
+writes := @: &print a
+emit(a,b:!(()^ioerr)):!(()^ioerr) := (! =>
+    (^ =>
+        ^? ! a
+        ^? ! b
+        ()
+    )
+)
+! =>
+    (^ =>
+        ^? ! print (dim writes)
+        ^? ! (?! (@/ &emit (,. writes)))
+        ()
+    )
 "#,
     )
     .accepts("[2 2]\nnorth\neast\nsouth\nwest\n");
