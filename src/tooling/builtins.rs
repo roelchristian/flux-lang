@@ -232,15 +232,20 @@ pub fn builtin_documentation(name: Option<&str>) -> Option<String> {
     let Some(info) = builtins::lookup(name) else {
         return namespace_documentation(name);
     };
+    let historical = builtins::concordia_replacement(name);
     let mut out = format!("{}\n", info.canonical);
     if name != info.canonical {
         writeln!(&mut out, "Requested alias: {name}").unwrap();
-        if let Some(canonical) = builtins::concordia_replacement(name) {
-            writeln!(
+        if let Some(canonical) = historical {
+            write!(
                 &mut out,
-                "Availability: historical syntax only; use `{canonical}` in Ordo."
+                "Availability: historical syntax only; in Ordo, use `{canonical}`"
             )
             .unwrap();
+            if let Some(module) = namespace(canonical) {
+                write!(&mut out, " after importing `{module}`").unwrap();
+            }
+            out.push_str(".\n");
         }
         if !prelude(name) && namespace(name).is_none() {
             out.push_str("Visibility: this alias is for registry lookup only.\n");
@@ -252,7 +257,7 @@ pub fn builtin_documentation(name: Option<&str>) -> Option<String> {
         .collect();
     let public_prelude = std::iter::once(info.canonical)
         .chain(info.aliases.iter().copied())
-        .any(prelude);
+        .any(|name| prelude(name) && builtins::concordia_replacement(name).is_none());
     if !namespaces.is_empty() {
         writeln!(
             &mut out,
@@ -273,7 +278,15 @@ pub fn builtin_documentation(name: Option<&str>) -> Option<String> {
         return Some(out);
     }
     if public_prelude {
-        writeln!(&mut out, "Prelude: available without an import").unwrap();
+        if let Some(canonical) = historical {
+            writeln!(
+                &mut out,
+                "Prelude: canonical spelling `{canonical}` is available without an import"
+            )
+            .unwrap();
+        } else {
+            out.push_str("Prelude: available without an import\n");
+        }
     } else if namespace(info.canonical).is_none() && namespace(name).is_none() {
         writeln!(
             &mut out,
@@ -400,6 +413,13 @@ mod tests {
         assert!(builtin_documentation(Some("math.div"))
             .unwrap()
             .contains("exact numeric operands"));
+        let old_sqrt = builtin_documentation(Some("^/")).unwrap();
+        assert!(old_sqrt.contains("use `math.sqrt` after importing `math`"));
+        for name in ["math.sqrt", "^/"] {
+            assert!(!builtin_documentation(Some(name))
+                .unwrap()
+                .contains("available without an import"));
+        }
     }
 
     #[test]
