@@ -270,10 +270,13 @@ impl Parser {
                 ))
             }
             "." => Ok(tacit::identity(t.start..t.end, &mut self.origins)),
-            "@*" | "@?" => Err(Error::new(
-                t.start,
-                format!("`{}` is only valid inside a tacit expression", t.text),
-            )),
+            "@*" | "@?" => {
+                self.admit_tacit_hook(&t)?;
+                Err(Error::new(
+                    t.start,
+                    format!("`{}` is only valid inside a tacit expression", t.text),
+                ))
+            }
             // Ordinary combinator references (`& @.`, `& @,`, `& @&`)
             // retain their meaning. Only a tacit-only fixed-arity head is
             // unambiguous without delimiters.
@@ -306,8 +309,8 @@ impl Parser {
                         &mut self.origins,
                     ));
                 }
-                if matches!(self.lookup(&n.text),Some(Binding::Callable(k)|Binding::Constructor(k)) if k>0)
-                {
+                let binding = self.expression_binding(&n)?;
+                if matches!(binding,Some(Binding::Callable(k)|Binding::Constructor(k)) if k>0) {
                     Ok(Expr::Ref(self.canonical(&n.text)))
                 } else {
                     let error = Error::new(
@@ -315,7 +318,7 @@ impl Parser {
                         format!("not a referenceable callable: `{}`", n.text),
                     )
                     .with_excerpt(n.end);
-                    Err(if matches!(self.lookup(&n.text), Some(Binding::Value)) {
+                    Err(if matches!(binding, Some(Binding::Value)) {
                         error.with_help("if the binding contains a function, apply it with `@` or `@@` without `&`")
                     } else {
                         error
@@ -332,7 +335,7 @@ impl Parser {
                 }
                 self.call(format!(":{}", s.text), 1, effect, t.start..s.end)
             }
-            _ => match self.lookup(&t.text) {
+            _ => match self.expression_binding(&t)? {
                 Some(Binding::Value | Binding::Constructor(0)) => {
                     Ok(Expr::Name(self.canonical(&t.text)))
                 }

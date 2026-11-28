@@ -189,3 +189,88 @@ fn historical_identity_adjacent_to_scope_gets_targeted_grouping_diagnostic() {
     assert!(grouped.status.success(), "{grouped:?}");
     assert_eq!(grouped.stdout, b"9\n");
 }
+
+#[test]
+fn canonical_mode_rejects_only_legacy_builtin_occurrences_with_authored_spans() {
+    for (source, authored, replacement) in [
+        ("x := ^ 2z 3n\n", "^", "**"),
+        ("s: z -> r := &^/\n", "^/", "math.sqrt"),
+        ("x := &: [1z] [2z]\n", "&:", "*."),
+        ("x := take 1n [1z 2z]\n", "take", "[:"),
+        ("x := drop 1n [1z 2z]\n", "drop", ":]"),
+        ("x := slice 1n 1n [1z 2z]\n", "slice", "sect"),
+        ("x := flat [[1z] [2z]]\n", "flat", ",."),
+        ("x := tr [[1z] [2z]]\n", "tr", "|:"),
+        ("x: [z] -> [z] := &(take 1n .)\n", "take", "[:"),
+        ("x/1 : z -> z => ^ . 3n\n", "^", "**"),
+        ("x: z -> z := & @* + slice .\n", "slice", "sect"),
+    ] {
+        let error = flux_lang::parser::parse_with_syntax(
+            source,
+            flux_lang::parser::SyntaxPolicy::Canonical,
+        )
+        .unwrap_err();
+        assert_eq!(error.start, source.find(authored).unwrap());
+        assert!(
+            error
+                .message
+                .contains(&format!("legacy builtin `{authored}`"))
+                && error.message.contains(&format!("write `{replacement}`")),
+            "{source:?}: {error:?}"
+        );
+        assert!(flux_lang::parser::parse(source).is_ok(), "{source:?}");
+    }
+}
+
+#[test]
+fn canonical_mode_keeps_lexical_shadows_qualified_library_and_typed_caret() {
+    let dir = TempDir::with_script(
+        "flux-ordo-shadows",
+        "main.flx",
+        concat!(
+            "<< \"./calls.flx\" : external\n",
+            "<< \"stream\"\n",
+            "take(x: z): z := + x 1z\n",
+            "top => take .\n",
+            "saved := &take\n",
+            "local := =>\n",
+            "    slice(x: z): z := * x 2z\n",
+            "    through := &(slice .)\n",
+            "    @ through 7z\n",
+            "status: z^s := ^1 9z\n",
+            "lazy := stream.take 1n (stream.from [4z 5z])\n",
+            "!^ =>\n",
+            "    ! print (top 4z, @ saved 5z, local, external.flat 6z, status, stream.collect lazy)\n",
+        ),
+    );
+    dir.write("calls.flx", ">> (flat)\nflat(x: z): z := - x 1z\n");
+    let output = script_output(dir.path(), ["--canonical-syntax", "run-hir"], "main.flx");
+    assert!(output.status.success(), "{}", text(&output.stderr));
+    assert_eq!(text(&output.stdout), "(5, 6, 14, 5, ok 9, [4])\n");
+}
+
+#[test]
+fn canonical_mode_retires_hooks_but_keeps_explicit_forks() {
+    for source in [
+        "f => @? + .\n",
+        "f: z -> z := &(@? + .)\n",
+        "f: z -> z := & @? + .\n",
+    ] {
+        let error = flux_lang::parser::parse_with_syntax(
+            source,
+            flux_lang::parser::SyntaxPolicy::Canonical,
+        )
+        .unwrap_err();
+        assert_eq!(error.start, source.find("@?").unwrap());
+        assert!(error.message.contains("legacy tacit hook"));
+        assert!(flux_lang::parser::parse(source).is_ok(), "{source:?}");
+    }
+    let dir = TempDir::with_script(
+        "flux-ordo-forks",
+        "main.flx",
+        "f: z -> z := &(@* + . .)\n!^ =>\n    ! print @ f 3z\n",
+    );
+    let output = script_output(dir.path(), ["--canonical-syntax", "run-hir"], "main.flx");
+    assert!(output.status.success(), "{}", text(&output.stderr));
+    assert_eq!(text(&output.stdout), "6\n");
+}

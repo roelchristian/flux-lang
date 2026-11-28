@@ -449,7 +449,7 @@ impl Parser {
                     "use a bare callable or `.` inside a tacit block",
                 ))
             }
-            atom => match self.lookup(atom) {
+            atom => match self.expression_binding(&token)? {
                 Some(Binding::Callable(n) | Binding::Constructor(n)) if n > 0 => {
                     Kind::Reference(self.canonical(atom))
                 }
@@ -475,6 +475,7 @@ impl Parser {
         cx: Context,
         captures: &mut Vec<Capture>,
     ) -> PResult<Kind> {
+        self.admit_tacit_hook(token)?;
         let operator = token.text.as_str();
         let description = match operator {
             "@." => "composition requires two function operands",

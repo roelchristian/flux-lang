@@ -259,22 +259,69 @@ impl Parser {
             self.err(format!("expected identifier, found {}", self.found()))
         }
     }
-    fn lookup(&self, n: &str) -> Option<Binding> {
+    fn scoped_binding(&self, n: &str) -> Option<Binding> {
         self.scopes
             .iter()
             .rev()
             .find_map(|s| s.get(n).copied())
             .or_else(|| self.standard.get(n).copied())
-            .or_else(|| {
-                if n.strip_prefix('.').is_some_and(|x| {
-                    is_ident(x) || (!x.is_empty() && x.bytes().all(|b| b.is_ascii_digit()))
-                }) {
-                    Some(Binding::Callable(1))
-                } else {
-                    builtins::prelude_arity(n).map(Binding::Callable)
-                }
-            })
     }
+
+    fn prelude_binding(n: &str) -> Option<Binding> {
+        if n.strip_prefix('.').is_some_and(|x| {
+            is_ident(x) || (!x.is_empty() && x.bytes().all(|b| b.is_ascii_digit()))
+        }) {
+            Some(Binding::Callable(1))
+        } else {
+            builtins::prelude_arity(n).map(Binding::Callable)
+        }
+    }
+
+    fn lookup(&self, n: &str) -> Option<Binding> {
+        self.scoped_binding(n).or_else(|| Self::prelude_binding(n))
+    }
+
+    /// These spellings are errors only when they would be resolved as a
+    /// compatibility builtin. Declaration names, local shadows, type
+    /// punctuation and qualified library members keep their meaning.
+    fn expression_binding(&self, token: &Token) -> PResult<Option<Binding>> {
+        if let Some(binding) = self.scoped_binding(&token.text) {
+            return Ok(Some(binding));
+        }
+        if self.syntax == SyntaxPolicy::Canonical {
+            if let Some(replacement) = builtins::concordia_replacement(&token.text) {
+                let error = Error::new(
+                    token.start,
+                    format!(
+                        "legacy builtin `{}`; write `{replacement}` in Ordo",
+                        token.text
+                    ),
+                )
+                .with_excerpt(token.end);
+                return Err(if replacement == "math.sqrt" {
+                    error.with_help("import the Math namespace before calling its square root")
+                } else {
+                    error
+                });
+            }
+        }
+        Ok(Self::prelude_binding(&token.text))
+    }
+
+    fn admit_tacit_hook(&self, token: &Token) -> PResult<()> {
+        if self.syntax == SyntaxPolicy::Canonical && token.text == "@?" {
+            return Err(Error::new(
+                token.start,
+                "legacy tacit hook `@?`; write the identity branch explicitly in Ordo",
+            )
+            .with_excerpt(token.end)
+            .with_help(
+                "use a direct prefix call with `.` as its first branch, or an explicit fork",
+            ));
+        }
+        Ok(())
+    }
+
     fn own_name(&self, n: &str) -> String {
         self.namespace
             .as_ref()

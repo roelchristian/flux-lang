@@ -410,7 +410,7 @@ impl Parser {
                         "effect execution and error handling are not tacit operations",
                     ));
                 }
-                atom => match self.lookup(atom) {
+                atom => match self.expression_binding(&token)? {
                     Some(Binding::Callable(0)) => Kind::Direct(self.canonical(atom), Vec::new()),
                     Some(Binding::Constructor(0)) => {
                         Kind::Constant(Expr::Name(self.canonical(atom)))
@@ -551,6 +551,7 @@ impl Parser {
         cx: Modern,
         captures: &mut Vec<Capture>,
     ) -> PResult<Kind> {
+        self.admit_tacit_hook(token)?;
         let op = token.text.as_str();
         if cx.cx.arity != 1 && matches!(op, "@&" | "@?") {
             return Err(Error::new(

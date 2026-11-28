@@ -78,6 +78,14 @@ authored computational braces or the historical inline `=> (...)` scope.
 Braces still delimit data and type forms. For compatibility admission, use
 `--historical-syntax`; both policies share the same parser and runtime.
 
+Canonical mode also retires builtin uses of `^`, `^/`, `&:`, `take`,
+`drop`, `slice`, `flat`, and `tr` (see the [migration table](#canonical-spelling-and-compatibility)).
+Only genuine builtin bindings are affected: user declarations can still
+use those names, qualified library members such as `stream.take` keep their
+identity, and type and failure uses of `^` are unchanged. Replace the old
+tacit hook `@?` with an explicit identity branch. The explicit fork `@*`
+remains available for a computed combiner.
+
 ### Restricted offside syntax
 
 An offside block uses a line-ending `=>` and a more-indented body rather than
@@ -158,8 +166,8 @@ formatting insert a space when needed to carry those original tokens over to
 canonical scanning. Selector, type-variable, numeric-sign and reification
 adjacency such as `.field`, `~a`, `-2` and `&square` remains meaningful.
 
-Compatibility spellings remain accepted. Prefer direct prefix syntax over
-redundant tacit `@*`, and an explicit identity branch instead of `@?`.
+Compatibility spellings remain accepted in historical mode. Prefer direct
+prefix syntax over redundant tacit `@*`, and an explicit identity branch instead of `@?`.
 The migrator reports legacy forks and hooks for review rather than changing
 which function value is called, capture timing, or evaluation order. Use
 `@ =>` for a generalized fork when the combiner is a computed function.
@@ -583,7 +591,7 @@ This is a design charter, not a grammar for inventing operators. Use
 | `~` | Boolean negation, approximation or type variables | `~`, `~=` (recognized, not implemented), `~a` |
 | `:` | Types, definition and conversion | `:`, `::`, `:=`, `:q` |
 | `=` | Equality and equivalence classes | `=`, `==`, `=.`, `=:` |
-| `;` | Current delimiter in explicit forms and shape annotations | No callable meaning. |
+| `;` | Reserved in Ordo; delimiter only in historical source | No callable meaning. |
 
 [Operatoria](#operatoria-function-modifiers) belongs to the `@` family.
 `@::`, `@>>` and `@>/` are checked contextual application, bind and
