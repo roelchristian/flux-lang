@@ -135,7 +135,7 @@ impl<'a> CheckedCapabilities<'a> {
             .scheme
             .constraints
             .iter()
-            .filter(|c| matches!(c.class, Class::Eq | Class::Hash))
+            .filter(|c| matches!(c.class, Class::Eq | Class::Hash | Class::Exact))
             .peekable();
         if classes.peek().is_none() {
             return Ok(());
@@ -206,7 +206,12 @@ impl<'a> CheckedCapabilities<'a> {
                 .filter(|d| (begins[d.body.0]..=d.body.0).contains(site))
                 .min_by_key(|d| d.body.0 - begins[d.body.0])
             {
-                if !owner.scheme.constraints.contains(c) {
+                if !owner
+                    .scheme
+                    .constraints
+                    .iter()
+                    .any(|q| q.ty == c.ty && q.class.entails(c.class))
+                {
                     return Err(invalid(
                         self.program.arena[*site].span,
                         format!(
@@ -264,6 +269,41 @@ impl<'a> CheckedCapabilities<'a> {
         };
         let hash = |i| self.require(Class::Hash, key(i)?, at);
         match op {
+            Div => {
+                use crate::builtins::MathShape;
+                use crate::hir::LiftMode;
+
+                let failure = || invalid(at, "invalid HIR division signature");
+                let [left, right] = inputs else {
+                    return Err(failure());
+                };
+                // Preserve the existing complex-specific diagnostic. Its
+                // independent validator checks both operand and result shape.
+                if [*left, *right, output]
+                    .into_iter()
+                    .any(|ty| MathShape::of(ty).inner(ty) == Some(&Type::Prim(Prim::Cx)))
+                {
+                    return Ok(());
+                }
+                let shape = match LiftMode::for_operands(left, Some(right))
+                    .map_err(|why| invalid(at, why))?
+                {
+                    LiftMode::Scalar => MathShape::Scalar,
+                    LiftMode::LeftSequence | LiftMode::RightSequence | LiftMode::Pairwise => {
+                        MathShape::Sequence
+                    }
+                    _ => MathShape::Dense,
+                };
+                let leaf = shape.inner(output).ok_or_else(failure)?;
+                for &input in inputs {
+                    let input = MathShape::of(input).inner(input).ok_or_else(failure)?;
+                    match leaf {
+                        Type::Prim(Prim::Q) => self.require(Class::Exact, input, at)?,
+                        Type::Prim(Prim::R) if leaf == input => {}
+                        _ => return Err(failure()),
+                    }
+                }
+            }
             Equal | NotEqual | EqualWhole => {
                 let [left, right] = inputs else {
                     return Err(bad());
@@ -408,7 +448,7 @@ pub(super) fn has_class_contract(op: CoreOp) -> bool {
     op.grouped_summary()
         || matches!(
             op,
-            Equal
+            Div | Equal
                 | NotEqual
                 | EqualWhole
                 | Group

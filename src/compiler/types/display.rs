@@ -25,6 +25,7 @@ impl fmt::Display for Class {
             Self::Eq => "eq",
             Self::Ord => "ord",
             Self::Hash => "hash",
+            Self::Exact => "exact",
         })
     }
 }

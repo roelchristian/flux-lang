@@ -349,6 +349,10 @@
     "stdout": "(array [2] [7 11], 5/8, -4)\n"
   },
   {
+    "entry": "examples/tacit/universalia.flx",
+    "stdout": "([4 6], ?1 9)\n(1/4, 3)\n"
+  },
+  {
     "entry": "examples/tacit/callable.flx",
     "stdout": "(9, 27, 81)\n2\n"
   },

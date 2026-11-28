@@ -127,6 +127,12 @@ impl Engine<'_> {
         }
     }
 
+    /// Only opt in to the new quantified relation once a caller has
+    /// supplied exact evidence. Keep legacy overload defaults unchanged.
+    pub(super) fn has_exact_evidence(&self, ty: &Type) -> bool {
+        matches!(ty, Type::Var(_)) && self.cx.has_exact_obligation(ty)
+    }
+
     fn numeric_mixture(&self, op: &str, a: Prim, b: Prim) -> InferError {
         let mut failure = self.err("r does not implicitly mix with exact numerical types");
         failure.actual = Some(format!("{}, {}", p(a), p(b)));
@@ -173,6 +179,17 @@ impl Engine<'_> {
                 _ => None,
             };
             return Ok(s(self.numeric_binary(n, &ta, b, se)?));
+        }
+        if rule == BinaryDomain::Division
+            && (self.has_exact_evidence(&ta) || self.has_exact_evidence(&tb))
+            && (out == Some(p(Q))
+                || [&ta, &tb]
+                    .iter()
+                    .all(|t| matches!(t, Type::Prim(p) if exact(*p)) || self.has_exact_evidence(t)))
+        {
+            self.req(Class::Exact, &ta)?;
+            self.req(Class::Exact, &tb)?;
+            return Ok(p(Q));
         }
         if matches!(n, "+" | "-" | "*" | "/") {
             let complex = p(Cx);

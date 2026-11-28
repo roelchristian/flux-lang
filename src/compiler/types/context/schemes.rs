@@ -178,6 +178,18 @@ impl InferCtx {
             .collect::<Vec<_>>();
         constraints.sort();
         constraints.dedup();
+        if constraints
+            .iter()
+            .any(|c| c.class == super::super::Class::Exact)
+        {
+            use super::super::Class;
+            let exact_types = constraints
+                .iter()
+                .filter(|c| c.class == Class::Exact)
+                .map(|c| c.ty.clone())
+                .collect::<BTreeSet<_>>();
+            constraints.retain(|c| c.class != Class::Num || !exact_types.contains(&c.ty));
+        }
         let mut row_lacks = BTreeMap::new();
         row_labels(&ty, &mut row_lacks);
         for c in &constraints {

@@ -92,6 +92,21 @@ leaf. Partial operations such as exponential, general pair broadcasting
 and arbitrary callbacks are not fused. No SIMD or parallel execution
 is implied.
 
+### Explicit evidence and closed relations
+
+Universalia checks optional method arities in nominal schema annotations
+and lowers their values to the same checked callable fields as ordinary
+records. A method reference does not name or search a registry of user
+instances: regular name resolution and type checking validate the
+chosen evidence. Nominal identities remain lexical, including imports.
+
+The exact division relation quantifies independently over exact operand
+domains when indicated by capability evidence. HIR admission rechecks
+the selected result element domain, operand capability obligations and
+collection lift. The evaluator still executes the ordinary rational
+division primitive using its checked result type.
+
+
 ## Runtime policy
 
 Hosts pass `RuntimeOptions { resources, optimize }` with a
