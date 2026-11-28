@@ -6,7 +6,7 @@ use super::{
     TypeAnnotationKind, Variant,
 };
 use crate::{
-    lexer::{compact_tacit_prefix, is_ident, Delimiter, Token},
+    lexer::{is_ident, Delimiter, Token},
     Error,
 };
 use std::collections::HashSet;
@@ -323,37 +323,18 @@ impl Parser {
                 self.expect("{")?;
                 self.modern_tacit_body(arity, 0)?
             } else {
-                self.expr(false)?
+                // Reserve space for the synthetic applications under the
+                // same depth bound as authored prefix applications.
+                self.depth += arity;
+                let expression = self.expr(false);
+                self.depth -= arity;
+                expression?
             };
             let end = self.pos - 1;
-            if !modern {
-                let mut atom = rhs;
-                let mut last = end;
-                while self.at(atom) == "(" && self.end_of_group(atom) == Some(last) {
-                    atom += 1;
-                    last -= 1;
-                }
-                let supported = match self.at(atom) {
-                    // A tacit expression may contain an eager capture block.
-                    "&{" => true,
-                    "&" if compact_tacit_prefix(&self.toks[atom], &self.toks[atom + 1..])
-                        .is_some() =>
-                    {
-                        true
-                    }
-                    "&" | "\\" => matches!(
-                        body,
-                        Expr::Lambda(..) | Expr::TypedLambda(..) | Expr::Ref(..)
-                    ),
-                    _ => false,
-                };
-                if !supported {
-                    return Err(Error::new(
-                        self.toks[rhs].start,
-                        "callable arity right-hand side must be a tacit form, function reference, or lambda",
-                    ));
-                }
-            }
+            // The lexical header determines operand boundaries, not the RHS
+            // syntax. Check the expression with its M applications inside the
+            // generated body: this keeps construction at saturation, after the
+            // caller has evaluated all supplied operands.
             let source = self.toks[rhs].start..self.toks[end].end;
             for param in &params {
                 let input = originated(

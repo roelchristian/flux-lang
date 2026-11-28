@@ -8,6 +8,7 @@ mod algebra;
 mod exports;
 mod help;
 mod syntax;
+mod tacit;
 // The macro expands into both registry entries and checked mathematical signatures.
 #[macro_use]
 mod math;

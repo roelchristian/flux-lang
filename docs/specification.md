@@ -327,8 +327,15 @@ function to the enclosing inputs:
 | `/: + 0z`, `\: + 0z` | Fold or scan the unary input using a seed. |
 | `? (> . 0z) . -:` | Evaluate the condition, then only the chosen branch. |
 
-Map, filter and reductions take a written collection branch when the
-body has more than one input. They retain the ordinary operators'
+This rule also applies to the corresponding qualified native operations,
+for example `opt.map sq`, `stream.filter (> . 0z)` and `arr.fold 0n + 0z`.
+Import aliases do not change operand roles. These operations use their
+registered callback position and arity; source-module functions still
+treat ordinary operands as branches. Use `@=` to capture a computed
+function at construction time.
+
+Operations that allow an implicit unary source take a written source
+branch when the body has more than one input. They retain the ordinary operators'
 types, ordering and failure rules; none implicitly executes actions
 or unwraps optionals or results.
 
@@ -427,12 +434,17 @@ or context; user-defined functions do not lift implicitly.
 
 ### Declared arity without named parameters
 
-The declared-arity form `name/M := EXPR` admits a tacit function, reference
-or lambda, optionally grouped, whose complete type supports M applications.
-Use this form when direct arity and construction arity deliberately differ:
-`add/1 : q -> q -> q := &+` returns a residual `q -> q` after one direct
-operand. At saturation, direct operands run once, left to right, before the
-body is constructed or invoked. References and tacit operands omit `/M`.
+The declared-arity form `name/M := EXPR` admits any expression whose
+checked type supports M curried applications. The header fixes direct
+prefix arity independent of the type. For example, `after/1 := @. &sq &inc`
+constructs a composed function when called, and `add/1 : q -> q -> q := &+`
+returns a residual `q -> q` after one direct operand.
+
+Direct operands run once, left to right, before building the function
+from the RHS and applying it. Undersaturating a first-class reference to
+the callable does not evaluate the RHS. To construct a function when it
+is bound instead, use a value declaration `name := EXPR` and apply it
+through `@`. References and tacit operands omit `/M`.
 See [functions and inference](../examples/basics/functions.flx).
 
 ## Types and inference

@@ -11,7 +11,7 @@ use crate::{
 
 use super::super::{
     combinators, expressions::scalar_literal, originated, Binding, Expr, FormattingApplication,
-    PResult, Parser, DIRECT_ARITY_LIMIT,
+    PResult, Parser, SyntaxPolicy, DIRECT_ARITY_LIMIT,
 };
 
 #[derive(Clone, Copy)]
@@ -128,21 +128,6 @@ fn boundary(token: &str) -> bool {
     )
 }
 
-fn callback_arity(name: &str, index: usize) -> Option<usize> {
-    match (name, index) {
-        ("@:" | "?:" | "@" | "@@" | "@>>" | "@>/", 0) => Some(1),
-        ("@/" | "/:" | "\\:", 0) => Some(2),
-        _ => None,
-    }
-}
-
-fn implicit_source(name: &str) -> bool {
-    matches!(
-        name,
-        "@:" | "?:" | "@/" | "/:" | "\\:" | "@::" | "@>>" | "@>/"
-    )
-}
-
 impl Parser {
     /// The declaration parser already consumed a virtual opening delimiter.
     pub(in super::super) fn modern_tacit_body(
@@ -164,13 +149,13 @@ impl Parser {
         Ok(originated(root, Some(span), &mut self.origins))
     }
 
-    /// Layout-delimited anonymous forms accept modern bodies, retaining the
-    /// legacy meaning of an isolated callable and value-bound branches.
+    /// Layout-delimited anonymous forms use the same modern body as the
+    /// compact form. Historical mode keeps its legacy callback contexts.
     pub(in super::super) fn modern_anonymous_tacit(&mut self, level: usize) -> PResult<Expr> {
         let cx = if self.at(self.pos + 1) == ":" {
             self.anonymous_tacit_context()?
         } else {
-            Context::LEGACY
+            self.unary_anonymous_tacit_context()
         };
         self.anonymous_tacit(level, cx, "}")
     }
@@ -185,10 +170,17 @@ impl Parser {
         let cx = if prefix_width == 3 {
             self.anonymous_tacit_context()?
         } else {
-            Context::LEGACY
+            self.unary_anonymous_tacit_context()
         };
         self.expect("(")?;
         self.anonymous_tacit(level, cx, ")")
+    }
+
+    fn unary_anonymous_tacit_context(&self) -> Context {
+        Context {
+            extended: self.syntax == SyntaxPolicy::Canonical,
+            ..Context::LEGACY
+        }
     }
 
     fn anonymous_tacit_context(&mut self) -> PResult<Context> {
@@ -217,7 +209,7 @@ impl Parser {
             level,
             Modern {
                 cx,
-                anonymous_compat: true,
+                anonymous_compat: self.syntax == SyntaxPolicy::Historical,
             },
             0,
             closing,
@@ -417,12 +409,17 @@ impl Parser {
                     }
                     Some(Binding::Callable(arity) | Binding::Constructor(arity)) => {
                         let name = self.canonical(atom);
-                        let builtin = !self
-                            .scopes
-                            .iter()
-                            .rev()
-                            .any(|scope| scope.contains_key(atom));
                         if matches!(position, Position::Root) && !boundary(self.peek()) {
+                            // Native imports are present in the lexical scope, just
+                            // like source imports, but only they have native aliases.
+                            let builtin = atom
+                                .split_once('.')
+                                .is_some_and(|(alias, _)| self.aliases.contains_key(alias))
+                                || !self
+                                    .scopes
+                                    .iter()
+                                    .rev()
+                                    .any(|scope| scope.contains_key(atom));
                             self.modern_call(
                                 PrefixCall {
                                     operator: &token,
@@ -493,14 +490,13 @@ impl Parser {
             builtin,
         } = call;
         let mut args = Vec::with_capacity(arity);
-        let canonical = if builtin {
-            builtins::canonical(&name)
-        } else {
-            &name
-        };
+        let roles = builtin
+            .then(|| builtins::lookup(&name))
+            .flatten()
+            .map_or_else(Default::default, |operation| operation.tacit_operands());
         for i in 0..arity {
             if boundary(self.peek()) {
-                if builtin && i + 1 == arity && cx.cx.arity == 1 && implicit_source(canonical) {
+                if i + 1 == arity && cx.cx.arity == 1 && roles.implicit_unary_source {
                     args.push(Tacit {
                         kind: Kind::Input(0),
                         span: operator.start..operator.end,
@@ -517,7 +513,7 @@ impl Parser {
                 )
                 .with_excerpt(self.toks.get(self.pos).map_or(self.eof, |next| next.end)));
             }
-            let arg = if let Some(count) = builtin.then(|| callback_arity(canonical, i)).flatten() {
+            let arg = if let Some(count) = roles.callback_arity(i) {
                 let f = self.modern_term(level, cx.arity(count), Position::Callback, captures)?;
                 let span = f.span.clone();
                 Tacit {
