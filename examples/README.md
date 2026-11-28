@@ -46,6 +46,16 @@ fields and sorts explicitly. [Open rows](tables/open-rows.flx) let one function
 work across schemas. Browse [tables](tables/) for joins, duplicate keys and
 missing values, then [statistics](statistics/) for distributions and grouping.
 
+### Statistica
+
+Start with [exact weighted summaries](statistics/exact-summary.flx).
+[Distributions and streams](statistics/distributions-and-streams.flx)
+shows a probability mass, a continuous CDF, and sampling with explicit
+reusable state. [Regression](statistics/regression.flx) checks a fitted
+intercept and slope and recovers from rank deficiency.
+[Inference](statistics/inference.flx) checks a t test, an analytic mean
+interval, and a reproducible percentile bootstrap.
+
 ## 5. Execute effects and handle failures
 
 [Fallible actions](io/fallible-actions.flx) shows how `!` executes an action and

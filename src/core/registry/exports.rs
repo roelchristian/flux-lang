@@ -20,7 +20,8 @@ const TABLE: &[Member] = exports!(
     "distinct", "select", "structural", "dropna", "fill", "present",
     "sort", "concat", "take", "drop"
 );
-const STATISTICS: &[Member] = exports!("stat": "avg", "mean", "pct", "sd", "cor");
+const STATISTICS: &[Member] = exports!("stat": "avg", "pct");
+const LEGACY_STATISTICS: &[Member] = exports!("stats": "avg", "mean", "pct", "sd", "cor");
 
 const OPT: &[Member] = exports!("opt": "map", "bind", "result");
 const RES: &[Member] = exports!("res": "map", "maperr", "collect", "partition", "ok", "optional");
@@ -43,14 +44,20 @@ pub fn module_items(path: &str) -> Option<impl Iterator<Item = (&'static str, us
         "num" => Some("num."),
         "lin" => Some("lin."),
         "cx" => Some("cx."),
+        "stat" => Some("stat."),
+        "dist" => Some("dist."),
+        "rng" => Some("rng."),
+        "reg" => Some("reg."),
+        "infer" => Some("infer."),
         _ => None,
     };
     let members: &[Member] = match path {
         "io" => IO,
         "csv" => CSV,
-        "math" | "poly" | "num" | "lin" | "cx" => &[],
+        "math" | "poly" | "num" | "lin" | "cx" | "dist" | "rng" | "reg" | "infer" => &[],
         "df" | "table" => TABLE,
-        "stat" | "stats" | "statistics" => STATISTICS,
+        "stat" => STATISTICS,
+        "stats" | "statistics" => LEGACY_STATISTICS,
         "opt" => OPT,
         "res" => RES,
         "fs" => FS,

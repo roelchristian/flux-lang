@@ -5,7 +5,7 @@ use crate::types::{Class, Prim, Row, Type};
 
 fn fallible_builtin(spec: &crate::builtins::Builtin) -> bool {
     spec.math_signature()
-        .is_some_and(|sig| sig.output == crate::builtins::MathType::SolverResult)
+        .is_some_and(|sig| sig.output.fallible())
         || spec.algebra_signature().is_some_and(|sig| sig.fallible())
         || matches!(
             spec.canonical,

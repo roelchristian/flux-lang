@@ -23,7 +23,10 @@ pub(super) fn mathesis_signature(
         .zip(signature.inputs)
         .find_map(|(&ty, param)| match (param, ty) {
             (MathType::T, ty) => Some(ty),
-            (MathType::SeqT, Type::Seq(item)) => Some(item.as_ref()),
+            (MathType::SeqT | MathType::SeqAny | MathType::SeqEq, Type::Seq(item)) => {
+                Some(item.as_ref())
+            }
+            (&param, ty) if spec.statistical_series(param) => ty.array_element(),
             _ => None,
         })
         .unwrap_or(&Type::Prim(Prim::Unit));
@@ -45,6 +48,14 @@ pub(super) fn mathesis_signature(
         return Err(bad());
     }
     for (&actual, &param) in elements.iter().zip(signature.inputs) {
+        if spec.statistical_series(param) {
+            if let Some(item) = actual.array_element() {
+                if item != numeric {
+                    return Err(bad());
+                }
+                continue;
+            }
+        }
         let expected = param.instantiate(numeric).ok_or_else(bad)?;
         if param == MathType::Options {
             let (Type::Record(actual), Type::Record(expected)) = (actual, &expected) else {

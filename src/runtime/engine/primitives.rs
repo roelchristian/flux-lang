@@ -22,6 +22,7 @@ pub(super) enum WitnessedOp {
     Relation(CoreOp),
     Combinator(CoreOp),
     LinearAlgebra(CoreOp),
+    Statistica(CoreOp),
     ArrayOverload(CoreOp, usize),
 }
 
@@ -36,6 +37,11 @@ pub(super) fn witnessed_op(op: CoreOp) -> Option<WitnessedOp> {
         WitnessedOp::Relation(op)
     } else if combinators::handles(op) {
         WitnessedOp::Combinator(op)
+    } else if crate::builtins::for_operation(op)
+        .and_then(|spec| spec.statistica_family())
+        .is_some()
+    {
+        WitnessedOp::Statistica(op)
     } else if op.is_linear_algebra() {
         WitnessedOp::LinearAlgebra(op)
     } else {
@@ -99,6 +105,13 @@ impl Eval<'_> {
             }
             WitnessedOp::Combinator(core) => {
                 combinators::apply(core, args, inputs, output, self, span)
+            }
+            WitnessedOp::Statistica(core) => {
+                self.tick(span)?;
+                if args.len() != operation_arity(core, span)? || inputs.len() != args.len() {
+                    return Err(invariant(span, "invalid checked statistical arity"));
+                }
+                math::statistica::apply(core, &args, inputs, output, self, span)
             }
             WitnessedOp::LinearAlgebra(core) => {
                 self.tick(span)?;
@@ -184,6 +197,24 @@ impl Eval<'_> {
                     span,
                     "checked collection operation has no implementation",
                 ))
+            }
+            StatMedian | StatVar | StatVars | StatMad | StatIqr | StatSds | StatSkew | StatKurt
+            | StatMode | StatCummin | StatCummax | StatRank | StatCumsum | StatCummean
+            | StatCumvar | StatCenter | StatScale | StatStandardize | StatNormalize | StatFreq
+            | StatMean | StatSd | StatQuantile | StatPercentile | StatCov | StatCovs | StatCor
+            | StatSpearman | StatWmean | StatWvar | StatWquantile | StatHistogram | StatRollsum
+            | StatRollmean | StatRollvar | StatRollmin | StatRollmax | StatRollcor | StatLag
+            | StatLead | StatDiff | StatAutocov | StatAutocor | StatEwma | DistNormal
+            | DistUniform | DistDuniform | DistExponential | DistGamma | DistBeta | DistT
+            | DistChisq | DistF | DistBernoulli | DistBinomial | DistPoisson | DistGeometric
+            | DistPdf | DistCdf | DistSf | DistQuantile | DistMean | DistVar | RngSeed
+            | RngDerive | RngUint | RngReal | RngPerm | RngIndices | RngBootstrap | RngSample
+            | RngShuffle | RngPick | RegOls | RegWls | RegSimple | RegMultiple | InferMeanci
+            | InferTtest | InferWelch | InferPaired | InferChisq | InferCorr | InferBootstrap => {
+                return Err(invariant(
+                    span,
+                    "checked statistical operation requires operand evidence",
+                ));
             }
             Reduce => return Err(invariant(span, "checked reduce requires operand evidence")),
             LinEye | LinDiag | LinTrace | LinNorm | LinFrob | LinDet | LinRank | LinSolve

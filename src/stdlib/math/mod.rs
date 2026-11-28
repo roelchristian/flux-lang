@@ -9,7 +9,12 @@ pub(super) mod linear;
 mod number_theory;
 mod numerical;
 mod polynomial;
+mod probability;
+mod random;
+mod regression;
 mod special;
+pub(super) mod statistica;
+mod statistical;
 mod transcendental;
 
 pub(super) fn apply(

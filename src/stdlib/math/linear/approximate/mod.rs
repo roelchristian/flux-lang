@@ -4,6 +4,7 @@ use crate::hir_eval::{resources::MemoryReservation, wide, CoreOp, V};
 
 mod lu;
 mod qr;
+pub(in crate::hir_eval) use qr::{regression_fit, RegQrError};
 
 struct Buffer {
     cells: Vec<f64>,

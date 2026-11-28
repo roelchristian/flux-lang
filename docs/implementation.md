@@ -153,6 +153,23 @@ reconstruction, orthogonality and residuals. Mathematical and shape
 failures use `linerr`; host exhaustion remains fatal. Complex products
 and quotients round each component once from bounded exact intermediates.
 
+### Statistica verification
+
+The checked registry selects numeric domains and argument order. Descriptive
+real statistics use exact rational accumulation on stored binary64 values
+where applicable; estimates and probability tails remain real.
+Pure RNG states never read host entropy. Regression shares the checked QR
+implementation; inference consumes the distribution kernels. Numerical
+work, result allocations and sampling are limited by the host policy.
+
+```sh
+python3 benchmarks/statistica_oracle.py target/release/flux --rounds 16
+```
+
+The oracle checks legacy statistics, exact and approximate summaries,
+probability tails and regression in both typed modes. Use `--baseline`
+when checking the pre-Statistica prelude alone.
+
 ## Performance
 
 Use locked release binaries and record compiler, platform, modes and
