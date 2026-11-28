@@ -269,6 +269,14 @@
     "stdout": "ok (1b, 1b, 2, 2, 1b)\nrank deficient\n"
   },
   {
+    "entry": "examples/tables/deferred-observations.flx",
+    "stdout": "#[{key := dune; value := ?1 8} {key := fen; value := ?1 10}]\n[3 1 1 2 2]\n[?1 10 ?0 ?0 ?1 8 ?1 7]\n"
+  },
+  {
+    "entry": "examples/tables/resampling.flx",
+    "stdout": "#[({slot := 2; label := red}, ?1 {slot := 1; level := 7}) ({slot := 5; label := green}, ?1 {slot := 5; level := 9}) ({slot := 8; label := blue}, ?0)]\n"
+  },
+  {
     "entry": "examples/tables/aggregation.flx",
     "stdout": "#[{site := ridge; band := ?1 red; count := 2; mean := ?1 21/2} {site := ridge; band := ?0; count := 1; mean := ?1 0} {site := marsh; band := ?1 red; count := 1; mean := ?1 8}]\n"
   },

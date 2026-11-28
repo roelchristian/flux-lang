@@ -203,8 +203,12 @@ pub(super) fn layout_matches(p: &HirProgram, mut ty: &Type, witness: Option<&Tab
     while let Type::Action(out) | Type::Result(out, _) | Type::Fun(_, out) = ty {
         ty = out;
     }
-    if let Type::Table(row) = ty {
-        match row.as_ref() {
+    let row = match ty {
+        Type::Table(row) => Some(row.as_ref()),
+        _ => ty.query_row(),
+    };
+    if let Some(row) = row {
+        match row {
             Type::Record(row) if row.tail.is_none() => {
                 return matches!(witness, Some(TableSchema::Named(fields)) if fields == &row.fields);
             }
@@ -290,4 +294,193 @@ pub(super) fn dense_signature(
         ));
     }
     Ok(())
+}
+
+/// Structural type identity for callback signatures. Ordered layouts are
+/// separately checked by layout_matches, so record labels compare by name.
+fn relational_same(left: &Type, right: &Type) -> bool {
+    match (left, right) {
+        (Type::Record(a), Type::Record(b)) => {
+            a.tail == b.tail
+                && a.fields.len() == b.fields.len()
+                && a.fields.iter().all(|(name, ty)| {
+                    b.fields
+                        .iter()
+                        .any(|(other, item)| name == other && relational_same(ty, item))
+                })
+        }
+        (Type::Table(a), Type::Table(b))
+        | (Type::Seq(a), Type::Seq(b))
+        | (Type::Optional(a), Type::Optional(b))
+        | (Type::Action(a), Type::Action(b)) => relational_same(a, b),
+        (Type::Tuple(a), Type::Tuple(b)) => {
+            a.len() == b.len() && a.iter().zip(b).all(|(l, r)| relational_same(l, r))
+        }
+        (Type::Applied(a, args), Type::Applied(b, other)) => {
+            a == b
+                && args.len() == other.len()
+                && args.iter().zip(other).all(|(l, r)| relational_same(l, r))
+        }
+        (Type::Fun(a, b), Type::Fun(c, d))
+        | (Type::Result(a, b), Type::Result(c, d))
+        | (Type::Dict(a, b), Type::Dict(c, d)) => relational_same(a, c) && relational_same(b, d),
+        _ => left == right,
+    }
+}
+fn table_type(ty: &Type) -> Option<&Type> {
+    if let Type::Table(row) = ty {
+        Some(row)
+    } else {
+        None
+    }
+}
+fn fun_type(ty: &Type) -> Option<(&Type, &Type)> {
+    if let Type::Fun(a, b) = ty {
+        Some((a, b))
+    } else {
+        None
+    }
+}
+fn seq_type(ty: &Type) -> Option<&Type> {
+    if let Type::Seq(item) = ty {
+        Some(item)
+    } else {
+        None
+    }
+}
+pub(super) fn structured_signature(
+    op: CoreOp,
+    inputs: &[&Type],
+    output: &Type,
+    span: Span,
+) -> Result<(), Error> {
+    use CoreOp::*;
+    if *output == Type::Never && inputs.contains(&&Type::Never) {
+        return Ok(());
+    }
+    let fail = || {
+        invalid(
+            span,
+            "HIR relational or structured I/O signature disagrees with checked types",
+        )
+    };
+    let same =
+        |actual: Option<&Type>, t: &Type| actual.is_some_and(|item| relational_same(item, t));
+    let primitive = |p| Type::Prim(p);
+    let admitted = (|| -> Option<bool> {
+        if op.structured_io() {
+            let Type::Action(action) = output else {
+                return None;
+            };
+            let Type::Result(ok, err) = action.as_ref() else {
+                return None;
+            };
+            let error_id = crate::standard_errors::owner_id("dataerr")?;
+            if !matches!(err.as_ref(), Type::Nominal(id) if id.id == error_id && id.name == "dataerr")
+                || *inputs.first()? != &primitive(Prim::S)
+            {
+                return None;
+            }
+            return Some(match op {
+                ArrowRead | ParquetRead => table_type(ok).is_some(),
+                ArrowFold => {
+                    let (seed, application) = fun_type(inputs.get(2)?)?;
+                    let (table, result) = fun_type(application)?;
+                    table_type(table).is_some()
+                        && relational_same(inputs[1], seed)
+                        && relational_same(seed, result)
+                        && relational_same(ok, result)
+                }
+                _ => ok.as_ref() == &primitive(Prim::Unit) && table_type(inputs.get(1)?).is_some(),
+            });
+        }
+        match op {
+            QueryFrom => Some(same(output.query_row(), table_type(inputs[0])?)),
+            QueryJoin | QueryLeft | QuerySemi | QueryAnti => {
+                let a = inputs[2].query_row()?;
+                let b = inputs[3].query_row()?;
+                let (left, k1) = fun_type(inputs[0])?;
+                let (right, k2) = fun_type(inputs[1])?;
+                if !relational_same(a, left)
+                    || !relational_same(b, right)
+                    || !relational_same(k1, k2)
+                {
+                    return None;
+                }
+                let output_row = match op {
+                    QueryJoin => Type::Tuple(vec![a.clone(), b.clone()]),
+                    QueryLeft => Type::Tuple(vec![a.clone(), Type::Optional(Box::new(b.clone()))]),
+                    _ => a.clone(),
+                };
+                Some(same(output.query_row(), &output_row))
+            }
+            _ => {
+                let row = inputs.last()?.query_row()?;
+                Some(match op {
+                    QueryMaterialize => same(table_type(output), row),
+                    QueryExplain => output == &primitive(Prim::S),
+                    QueryProfile => {
+                        let Type::Record(record) = output else {
+                            return None;
+                        };
+                        let fields = [
+                            ("plan", primitive(Prim::S)),
+                            ("rows", primitive(Prim::N)),
+                            ("work", primitive(Prim::N)),
+                            ("table", Type::Table(Box::new(row.clone()))),
+                        ];
+                        record.tail.is_none()
+                            && record.fields.len() == fields.len()
+                            && fields.iter().all(|(label, expected)| {
+                                record.fields.iter().any(|(name, ty)| {
+                                    name == label && relational_same(ty, expected)
+                                })
+                            })
+                    }
+                    QueryLimit => inputs[0] == &primitive(Prim::N) && same(output.query_row(), row),
+                    QueryDistinct => same(output.query_row(), row),
+                    QuerySelect | QueryFilter | QuerySort | QueryAggregate => {
+                        let (a, b) = fun_type(inputs[0])?;
+                        if !relational_same(a, row) {
+                            return None;
+                        }
+                        match op {
+                            QuerySelect => same(output.query_row(), b),
+                            QueryFilter => {
+                                b == &primitive(Prim::B) && same(output.query_row(), row)
+                            }
+                            QuerySort => {
+                                inputs[1] == &primitive(Prim::B) && same(output.query_row(), row)
+                            }
+                            _ => {
+                                let (key, rest) = fun_type(inputs[1])?;
+                                let (table, result) = fun_type(rest)?;
+                                relational_same(key, b)
+                                    && same(table_type(table), row)
+                                    && same(output.query_row(), result)
+                            }
+                        }
+                    }
+                    QueryWindow | QueryReshape => {
+                        let (source, mapped) = fun_type(inputs[0])?;
+                        if !same(table_type(source), row) {
+                            return None;
+                        }
+                        if op == QueryWindow {
+                            let result = Type::Tuple(vec![row.clone(), seq_type(mapped)?.clone()]);
+                            same(output.query_row(), &result)
+                        } else {
+                            same(output.query_row(), table_type(mapped)?)
+                        }
+                    }
+                    _ => false,
+                })
+            }
+        }
+    })();
+    if admitted == Some(true) {
+        Ok(())
+    } else {
+        Err(fail())
+    }
 }

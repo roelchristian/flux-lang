@@ -1,51 +1,154 @@
-//! Stable grouping with an optional checked, column-backed key path.
+//! Stable grouping with host-admitted key storage and checked column paths.
 use crate::hir_eval::{
     error, key_with_budget, layout, resources, wrap, Collection, Eval, Function, Key, Rc, Span,
-    Table, TableSchema, KEY_WORK_LIMIT, R, V,
+    Table, TableSchema, R, V,
 };
+use resources::MemoryReservation;
 use std::collections::HashMap;
 
-const ROW_LIMIT: usize = 8192;
+mod native;
+pub(in crate::hir_eval) use native::apply_native;
+
+struct Tracked<T> {
+    items: Vec<T>,
+    admitted: usize,
+    memory: Vec<MemoryReservation>,
+}
+
+impl<T> Tracked<T> {
+    fn new() -> Self {
+        Self {
+            items: Vec::new(),
+            admitted: 0,
+            memory: Vec::new(),
+        }
+    }
+
+    fn exact(capacity: usize, span: Span) -> R<Self> {
+        let mut this = Self::new();
+        this.grow(capacity, span)?;
+        Ok(this)
+    }
+
+    fn grow(&mut self, capacity: usize, span: Span) -> R<()> {
+        let delta = capacity - self.admitted;
+        if delta == 0 {
+            return Ok(());
+        }
+        let memory = resources::reserve_for::<T>(delta).map_err(|why| error(span, why))?;
+        self.items
+            .try_reserve_exact(capacity - self.items.len())
+            .map_err(|_| error(span, "grouping allocation exceeded host resources"))?;
+        self.memory.push(memory);
+        self.admitted = capacity;
+        Ok(())
+    }
+
+    fn push(&mut self, item: T, span: Span) -> R<()> {
+        if self.items.len() == self.admitted {
+            let next = self
+                .admitted
+                .saturating_mul(2)
+                .min(resources::limits().max_elements)
+                .max(1);
+            if next <= self.admitted {
+                return Err(error(span, "grouping exceeds the collection element limit"));
+            }
+            self.grow(next, span)?;
+        }
+        self.items.push(item);
+        Ok(())
+    }
+}
 
 struct Ordered<T> {
-    entries: Vec<(V, T)>,
+    entries: Tracked<(V, T)>,
     index: HashMap<Key, usize>,
-    budget: usize,
+    indexed: usize,
+    memory: Vec<MemoryReservation>,
 }
 
 impl<T> Ordered<T> {
     fn new() -> Self {
         Self {
-            entries: Vec::new(),
+            entries: Tracked::new(),
             index: HashMap::new(),
-            budget: KEY_WORK_LIMIT,
+            indexed: 0,
+            memory: Vec::new(),
         }
     }
 
-    // Retain the first representative as well as first-occurrence order.
-    // In particular, repr (signed zero, decimal scale) is not the hash key.
-    fn bucket(&mut self, representative: V, new: impl FnOnce() -> T) -> Option<usize> {
-        let key = key_with_budget(&representative, &mut self.budget, 0)?;
-        Some(*self.index.entry(key).or_insert_with(|| {
-            let index = self.entries.len();
-            self.entries.push((representative, new()));
-            index
-        }))
+    fn grow_index(&mut self, span: Span) -> R<()> {
+        if self.index.len() < self.indexed {
+            return Ok(());
+        }
+        let capacity = self
+            .indexed
+            .saturating_mul(2)
+            .min(resources::limits().max_elements)
+            .max(1);
+        if capacity <= self.indexed {
+            return Err(error(span, "grouping exceeds the collection element limit"));
+        }
+        let memory = resources::reserve_for::<(Key, usize)>(capacity - self.indexed)
+            .map_err(|why| error(span, why))?;
+        self.index
+            .try_reserve(capacity - self.index.len())
+            .map_err(|_| error(span, "grouping allocation exceeded host resources"))?;
+        self.memory.push(memory);
+        self.indexed = capacity;
+        Ok(())
+    }
+
+    // Retain the first representative and its exact formatting. The hash
+    // key separately obeys Flux equality (including decimal scale and ±0).
+    fn bucket(&mut self, representative: V, new: impl FnOnce() -> T, span: Span) -> R<usize> {
+        // The shared key walker bounds recursive depth, and every unique
+        // allocated hash payload is admitted against currently live memory.
+        // Do not charge cumulative visits against a fixed row surrogate.
+        let available = resources::available_memory();
+        let mut key_budget = available.saturating_add(size_of::<Key>());
+        let key = key_with_budget(&representative, &mut key_budget, 0).ok_or_else(|| {
+            error(
+                span,
+                "group key exceeds supported hash complexity or tracked memory limit",
+            )
+        })?;
+        if let Some(&position) = self.index.get(&key) {
+            return Ok(position);
+        }
+        let extra = available.saturating_sub(key_budget);
+        if extra != 0 {
+            self.memory
+                .push(resources::reserve(extra).map_err(|why| error(span, why))?);
+        }
+        self.grow_index(span)?;
+        let position = self.entries.items.len();
+        self.entries.push((representative, new()), span)?;
+        self.index.insert(key, position);
+        Ok(position)
+    }
+
+    fn into_entries(self) -> Tracked<(V, T)> {
+        self.entries
     }
 }
 
-type Groups = Vec<(V, GroupRows)>;
+type Groups = Tracked<(V, GroupRows)>;
 
 enum GroupRows {
-    Values(Vec<V>),
+    Values(Tracked<V>),
     View(V),
 }
 
 impl GroupRows {
     fn wrap(self, schema: Option<Rc<TableSchema>>) -> V {
-        match self {
-            Self::Values(values) => wrap(values, schema),
-            Self::View(view) => view,
+        match (self, schema) {
+            (Self::Values(values), Some(schema)) => {
+                Table::from_rows_tracked(values.items, schema, values.memory)
+            }
+            (Self::Values(values), None) => wrap(values.items, None),
+            (Self::View(view), _) => view,
         }
     }
 }
@@ -54,20 +157,13 @@ fn row_groups(eval: &mut Eval<'_>, f: V, rows: &Collection, span: Span) -> R<Gro
     let mut groups = Ordered::new();
     for row in rows.iter() {
         let key = eval.apply(f.clone(), vec![row.clone()], span)?;
-        let index = groups
-            .bucket(key, || GroupRows::Values(Vec::new()))
-            .ok_or_else(|| {
-                error(
-                    span,
-                    "group key exceeds supported hash complexity or resource limit",
-                )
-            })?;
-        let GroupRows::Values(items) = &mut groups.entries[index].1 else {
-            unreachable!("ordinary groups are materialized rows")
+        let index = groups.bucket(key, || GroupRows::Values(Tracked::new()), span)?;
+        let GroupRows::Values(items) = &mut groups.entries.items[index].1 else {
+            unreachable!("ordinary groups retain row values");
         };
-        items.push(row);
+        items.push(row, span)?;
     }
-    Ok(groups.entries)
+    Ok(groups.into_entries())
 }
 
 struct Bounds {
@@ -78,7 +174,7 @@ struct Bounds {
 
 enum Selection {
     Slice { start: usize, end: usize },
-    Gather(Vec<usize>, resources::MemoryReservation),
+    Gather(Vec<usize>, MemoryReservation),
 }
 
 pub(in crate::hir_eval) fn key_slot(f: &V, table: &Table) -> Option<usize> {
@@ -101,60 +197,75 @@ pub(in crate::hir_eval) fn key_slot(f: &V, table: &Table) -> Option<usize> {
 
 fn column_groups(key: &V, table: &Table, span: Span) -> Option<Groups> {
     let slot = key_slot(key, table)?;
-    // A bare projection on a checked column is total, strict and costs
-    // exactly one apply tick. Plan all leases/hash work without changing
-    // Eval, so any decline (including key budget exhaustion) can replay
-    // the original applications at the precise first failing row.
-    let membership_memory = resources::reserve_for::<usize>(table.len()).ok()?;
-    let mut membership = Vec::new();
-    membership.try_reserve_exact(table.len()).ok()?;
+    // Pure selectors can probe an index or decline before changing work.
+    // Ordinary callbacks always remain strict and in source order.
+    table_groups(table, span, |row| {
+        table
+            .cell(row, slot)
+            .ok_or_else(|| crate::hir_eval::invariant(span, "checked group column cell is absent"))
+    })
+    .ok()
+}
+
+fn table_groups(table: &Table, span: Span, mut key: impl FnMut(usize) -> R<V>) -> R<Groups> {
+    let mut membership = Tracked::exact(table.len(), span)?;
     let mut groups = Ordered::new();
     for row in 0..table.len() {
-        let index = groups.bucket(table.cell(row, slot)?, || Bounds {
-            first: row,
-            last: row,
-            len: 0,
-        })?;
-        let bounds = &mut groups.entries[index].1;
+        let index = groups.bucket(
+            key(row)?,
+            || Bounds {
+                first: row,
+                last: row,
+                len: 0,
+            },
+            span,
+        )?;
+        let bounds = &mut groups.entries.items[index].1;
         bounds.last = row;
         bounds.len += 1;
-        membership.push(index);
+        membership.items.push(index);
     }
-    let mut selections = Vec::with_capacity(groups.entries.len());
-    for (_, bounds) in &groups.entries {
+    let groups = groups.into_entries();
+    let mut selections = Tracked::exact(groups.items.len(), span)?;
+    for (_, bounds) in &groups.items {
         let end = bounds.last + 1;
-        selections.push(if end - bounds.first == bounds.len {
+        selections.items.push(if end - bounds.first == bounds.len {
             Selection::Slice {
                 start: bounds.first,
                 end,
             }
         } else {
-            let memory = resources::reserve_for::<usize>(bounds.len).ok()?;
+            let memory =
+                resources::reserve_for::<usize>(bounds.len).map_err(|why| error(span, why))?;
             let mut indices = Vec::new();
-            indices.try_reserve_exact(bounds.len).ok()?;
+            indices
+                .try_reserve_exact(bounds.len)
+                .map_err(|_| error(span, "grouping allocation exceeded host resources"))?;
             Selection::Gather(indices, memory)
         });
     }
-    for (row, index) in membership.into_iter().enumerate() {
-        if let Selection::Gather(indices, _) = &mut selections[index] {
+    for (row, index) in membership.items.into_iter().enumerate() {
+        if let Selection::Gather(indices, _) = &mut selections.items[index] {
             indices.push(row);
         }
     }
-    drop(membership_memory);
+    drop(membership.memory);
+    let mut results = Tracked::exact(groups.items.len(), span)?;
+    for ((key, _), selection) in groups.items.into_iter().zip(selections.items) {
+        let view = match selection {
+            Selection::Slice { start, end } => table.sliced(start, end),
+            Selection::Gather(indices, memory) => table.gather(indices, memory, span)?,
+        };
+        results.items.push((key, GroupRows::View(view)));
+    }
+    Ok(results)
+}
 
-    let views: Vec<_> = groups
-        .entries
-        .into_iter()
-        .zip(selections)
-        .map(|((key, _), selection)| {
-            let view = match selection {
-                Selection::Slice { start, end } => table.sliced(start, end),
-                Selection::Gather(indices, memory) => table.gather(indices, memory, span).ok()?,
-            };
-            Some((key, GroupRows::View(view)))
-        })
-        .collect::<Option<_>>()?;
-    Some(views)
+fn admit_height(n: usize, span: Span) -> R<()> {
+    if n > resources::limits().max_elements {
+        return Err(error(span, "grouping exceeds the collection element limit"));
+    }
+    Ok(())
 }
 
 pub(in crate::hir_eval) fn apply(
@@ -165,9 +276,7 @@ pub(in crate::hir_eval) fn apply(
     schema: Option<&Rc<TableSchema>>,
     span: Span,
 ) -> R<V> {
-    if rows.len() > ROW_LIMIT {
-        return Err(error(span, "prototype grouping limit (8192 rows) exceeded"));
-    }
+    admit_height(rows.len(), span)?;
     let source_layout = rows.schema().cloned();
     let planned = match &rows {
         Collection::Table(table)
@@ -180,29 +289,41 @@ pub(in crate::hir_eval) fn apply(
     let groups = if let Some(groups) = planned {
         eval.charge_work(rows.len(), span)?;
         groups
+    } else if let Collection::Table(table) = &rows {
+        // Generic evaluation still invokes every callback. Keeping logical
+        // indices rather than retaining its materialized records preserves
+        // checked rows, layout and order without duplicating table payloads.
+        table_groups(table, span, |row| {
+            let value = table.get(row).ok_or_else(|| {
+                crate::hir_eval::invariant(span, "checked group table row is absent")
+            })?;
+            eval.apply(key.clone(), vec![value], span)
+        })?
     } else {
         row_groups(eval, key, &rows, span)?
     };
     if let Some(f) = summarize {
-        // Do not move or specialize arbitrary summaries. They are two
-        // strict applications after *all* keys, in first-group order.
+        // Arbitrary summaries are two strict applications after all
+        // keys, in first-group order. Do not infer a summary schema
+        // from data, even if this input has no groups.
         let schema = layout(schema, span)?;
-        let mut out = Vec::with_capacity(groups.len());
-        for (key, items) in groups {
+        let mut out = Tracked::exact(groups.items.len(), span)?;
+        for (key, items) in groups.items {
             let partial = eval.apply(f.clone(), vec![key], span)?;
-            out.push(eval.apply(partial, vec![items.wrap(source_layout.clone())], span)?);
+            out.items
+                .push(eval.apply(partial, vec![items.wrap(source_layout.clone())], span)?);
         }
-        Ok(Table::from_rows(out.into(), schema))
+        Ok(Table::from_rows_tracked(out.items, schema, out.memory))
     } else {
         Ok(V::Dict(
             groups
+                .items
                 .into_iter()
                 .map(|(key, items)| (key, items.wrap(source_layout.clone())))
                 .collect(),
         ))
     }
 }
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -262,9 +383,9 @@ mod tests {
         let key = function(Function::Projection("key".into()));
         let before = resources::available_memory();
         let groups = column_groups(&key, &gathered, s).unwrap();
-        let representatives: Vec<_> = groups.iter().map(|(rep, _)| repr(rep)).collect();
+        let representatives: Vec<_> = groups.items.iter().map(|(rep, _)| repr(rep)).collect();
         assert_eq!(representatives, ["?1 -0", "?0", "?1 3"]);
-        for ((_, items), ids) in groups.iter().zip([&[1, 3][..], &[5, 2], &[4]]) {
+        for ((_, items), ids) in groups.items.iter().zip([&[1, 3][..], &[5, 2], &[4]]) {
             let GroupRows::View(V::Table(view)) = items else {
                 panic!("expected a checked view")
             };
@@ -275,10 +396,10 @@ mod tests {
                 assert_eq!(repr(&view.cell(i, 1).unwrap()), id.to_string());
             }
         }
-        // Only the two noncontiguous result groups retain index buffers.
+        // The result records own their slots and two groups retain gather indices.
         assert_eq!(
             resources::available_memory(),
-            before - 4 * size_of::<usize>()
+            before - 4 * size_of::<usize>() - 3 * size_of::<(V, GroupRows)>()
         );
         drop(groups);
         assert_eq!(resources::available_memory(), before);
@@ -335,6 +456,141 @@ mod tests {
                 ..default
             };
             assert_eq!(attempt(true, limits), attempt(false, limits), "{limits:?}");
+        }
+    }
+    fn result(
+        p: &crate::hir::HirProgram,
+        pool: ResourcePolicy,
+        optimize: bool,
+    ) -> Result<String, String> {
+        run_with_options(
+            p,
+            RuntimeOptions {
+                resources: pool,
+                optimize,
+            },
+        )
+        .map(|out| out.stdout)
+        .map_err(|e| e.message)
+    }
+
+    #[test]
+    fn grouped_reducers_preserve_order_exact_domains_and_empty_schema() {
+        let p = checked(
+            r#"
+            << "df";
+            t := rev (#: .{
+                key := ["b" "a" "b" "a" "c"];
+                x := [1.20d 2.00d 3.20d 4.00d 5.00d];
+                y := [2.40d 4.00d 6.40d 8.00d 10.00d];
+                flag := [1b 0b 0b 0b 1b];
+            });
+            !^{
+                ct := df.countby &.key t;
+                ! print (.key ct);
+                ! print (.value ct);
+                ! print (.value (df.ndistinctby &.key &.flag t));
+                ! print (.value (df.sumby &.key &.x t));
+                ! print (.value (df.prodby &.key &.x t));
+                ! print (.value (df.meanby &.key &.x t));
+                ! print (.value (df.medianby &.key &.x t));
+                ! print (.value (df.quantileby 0.25q &.key &.x t));
+                ! print (.value (df.varby &.key &.x t));
+                ! print (.value (df.sdby &.key &.x t));
+                ! print (.value (df.minby &.key &.x t));
+                ! print (.value (df.maxby &.key &.x t));
+                ! print (.value (df.firstby &.key &.x t));
+                ! print (.value (df.lastby &.key &.x t));
+                ! print (.value (df.allby &.key &.flag t));
+                ! print (.value (df.anyby &.key &.flag t));
+                ! print (.value (df.covby &.key &.x &.y t));
+                ! print (.value (df.corby &.key &.x &.y t));
+                ! print (.value (df.meanby &.key &.x ([: 0n t)));
+            };
+        "#,
+        );
+        let resources = ResourcePolicy::default();
+        let oracle = result(&p, resources, false).unwrap();
+        assert_eq!(
+            oracle,
+            concat!(
+                "[c a b]
+[1 2 2]
+[1 1 2]
+[5.00 6.00 4.40]
+[5.00 8.0000 3.8400]
+",
+                "[?1 5 ?1 3 ?1 11/5]
+[?1 5 ?1 3 ?1 11/5]
+[?1 5 ?1 5/2 ?1 17/10]
+",
+                "[?1 0 ?1 1 ?1 1]
+[?1 0 ?1 1 ?1 1]
+[5.00 2.00 1.20]
+[5.00 4.00 3.20]
+",
+                "[5.00 4.00 3.20]
+[5.00 2.00 1.20]
+[1b 0b 0b]
+[1b 0b 1b]
+",
+                "[?1 0 ?1 2 ?1 2]
+[?0 ?1 1 ?1 1]
+[]
+",
+            )
+        );
+        assert_eq!(result(&p, resources, true).unwrap(), oracle);
+    }
+
+    #[test]
+    fn grouped_values_are_eager_and_pair_callbacks_remain_in_row_order() {
+        let fold = checked(
+            r#"
+            << "df";
+            row :: { key:z; id:z; x:r; };
+            t := #: [row { key:=0; id:=1; x:=1.7976931348623157e308r; }
+                    row { key:=0; id:=2; x:=1.7976931348623157e308r; }
+                    row { key:=0; id:=3; x:=1r; }];
+            value(r:row):r := ?{ = .id r 3 : / 1r 0r; _: .x r; };
+            !^{ ! print (df.sumby &.key &value t); };
+        "#,
+        );
+        let pair = checked(
+            r#"
+            << "df";
+            row :: { key:z; id:z; x:r; };
+            t := #: [row { key:=0; id:=1; x:=1r; } row { key:=0; id:=2; x:=2r; }];
+            a(r:row):r := ?{ = .id r 2 : ^/ -1r; _: .x r; };
+            b(r:row):r := ?{ = .id r 1 : / 1r 0r; _: .x r; };
+            !^{ ! print (df.covby &.key &a &b t); };
+        "#,
+        );
+        let resources = ResourcePolicy::default();
+        for p in [&fold, &pair] {
+            let baseline = result(p, resources, false).unwrap_err();
+            assert!(baseline.contains("division by zero"), "{baseline:?}");
+            assert_eq!(result(p, resources, true).unwrap_err(), baseline);
+        }
+    }
+
+    #[test]
+    fn checked_groups_are_no_longer_limited_to_8192_rows() {
+        let p = checked(
+            r#"
+            << "df";
+            t := #: .{ k := % (.. 1 10000) 4; };
+            !^{
+                ! print (.value (df.countby &.k t));
+                ! print (# (=: &.k t));
+            };
+        "#,
+        );
+        for optimize in [false, true] {
+            assert_eq!(
+                result(&p, ResourcePolicy::default(), optimize).unwrap(),
+                "[2500 2500 2500 2500]\n4\n",
+            );
         }
     }
 }

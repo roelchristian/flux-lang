@@ -1,10 +1,10 @@
 //! Relational builtin signatures and ordered column schema inference.
-use super::super::{b, f, o, s, Engine, Env, R};
+use super::super::{b, f, o, p, s, Engine, Env, R};
 use crate::parser::Expr;
-use crate::types::{Class, Row, Type};
+use crate::types::{Class, Prim, Row, Type};
 
 impl Engine<'_> {
-    fn table_row(&mut self, t: &Type, op: &str) -> R<Type> {
+    pub(super) fn table_row(&mut self, t: &Type, op: &str) -> R<Type> {
         match self.cx.resolve(t) {
             Type::Table(row) => Ok(*row),
             v @ Type::Var(_) => {
@@ -16,7 +16,7 @@ impl Engine<'_> {
         }
     }
 
-    fn selectable_row(&self, t: &Type) -> R<()> {
+    pub(super) fn selectable_row(&self, t: &Type) -> R<()> {
         match self.cx.resolve(t) {
             Type::Tuple(_) => Ok(()),
             Type::Record(_) => Ok(()),
@@ -29,8 +29,10 @@ impl Engine<'_> {
 
     fn join_output(&self, op: &str, left: Type, right: Type) -> Type {
         Type::Table(b(match op {
-            "*=" => Type::Tuple(vec![left, right]),
-            "*?" => Type::Tuple(vec![left, o(right)]),
+            "*=" | "df.cross" => Type::Tuple(vec![left, right]),
+            "*?" | "df.asof" => Type::Tuple(vec![left, o(right)]),
+            "df.right" => Type::Tuple(vec![o(left), right]),
+            "df.full" => Type::Tuple(vec![o(left), o(right)]),
             _ => left,
         }))
     }
@@ -45,26 +47,42 @@ impl Engine<'_> {
     ) -> R<Type> {
         let wanted = want.map(|t| self.cx.resolve(t));
         match op {
-            "*=" | "*?" | "df.semi" | "df.anti" => {
-                let mut input_wants = [None, None];
+            "df.cross" => {
+                let left = self.expr(env, &args[0], None, effect)?;
+                let right = self.expr(env, &args[1], None, effect)?;
+                if left == Type::Never || right == Type::Never {
+                    return Ok(Type::Never);
+                }
+                self.relational_types(op, &[left, right], want)
+            }
+            "*=" | "*?" | "df.semi" | "df.anti" | "df.right" | "df.full" | "df.asof" => {
+                let asof = op == "df.asof";
+                let offset = if asof { 4 } else { 2 };
+                let (mut left_want, mut right_want) = (None, None);
                 if let Some(Type::Table(result)) = wanted {
                     match (op, *result) {
-                        ("*=" | "*?", Type::Tuple(mut ts)) if ts.len() == 2 => {
-                            let right = ts.pop().unwrap();
-                            let left = ts.pop().unwrap();
-                            input_wants[0] = Some(Type::Table(b(left)));
-                            match (op, right) {
-                                ("*?", Type::Optional(t)) => input_wants[1] = Some(Type::Table(t)),
-                                ("*=", t) => input_wants[1] = Some(Type::Table(b(t))),
-                                _ => {}
-                            }
+                        ("df.semi" | "df.anti", t) => left_want = Some(Type::Table(b(t))),
+                        (op, Type::Tuple(mut fields)) if fields.len() == 2 => {
+                            let right = fields.pop().unwrap();
+                            let left = fields.pop().unwrap();
+                            left_want = match (op, left) {
+                                ("df.right" | "df.full", Type::Optional(t)) => Some(Type::Table(t)),
+                                ("df.right" | "df.full", _) => None,
+                                (_, t) => Some(Type::Table(b(t))),
+                            };
+                            right_want = match (op, right) {
+                                ("*?" | "df.full" | "df.asof", Type::Optional(t)) => {
+                                    Some(Type::Table(t))
+                                }
+                                ("*?" | "df.full" | "df.asof", _) => None,
+                                (_, t) => Some(Type::Table(b(t))),
+                            };
                         }
-                        ("df.semi" | "df.anti", t) => input_wants[0] = Some(Type::Table(b(t))),
                         _ => {}
                     }
                 }
-                let left = self.expr(env, &args[2], input_wants[0].as_ref(), effect)?;
-                let right = self.expr(env, &args[3], input_wants[1].as_ref(), effect)?;
+                let left = self.expr(env, &args[offset], left_want.as_ref(), effect)?;
+                let right = self.expr(env, &args[offset + 1], right_want.as_ref(), effect)?;
                 let row_a = if left == Type::Never {
                     self.cx.fresh()
                 } else {
@@ -75,12 +93,21 @@ impl Engine<'_> {
                 } else {
                     self.table_row(&right, op)?
                 };
-                // A shared key type requires identity, not numeric promotion.
+                // A common checked key is identity, not implicit real promotion.
                 let key = self.cx.fresh();
                 let l = self.expr(env, &args[0], Some(&f(row_a.clone(), key.clone())), effect)?;
                 let r = self.expr(env, &args[1], Some(&f(row_b.clone(), key.clone())), effect)?;
-                self.req(Class::Hash, &key)?;
-                Ok(if [l, r, left, right].contains(&Type::Never) {
+                let mut bottom = [l, r, left, right].contains(&Type::Never);
+                if asof {
+                    let direction = self.expr(env, &args[2], Some(&p(Prim::Z)), effect)?;
+                    let tolerance = self.expr(env, &args[3], Some(&o(key.clone())), effect)?;
+                    bottom |= [direction, tolerance].contains(&Type::Never);
+                    self.req(Class::Num, &key)?;
+                    self.req(Class::Ord, &key)?;
+                } else {
+                    self.req(Class::Hash, &key)?;
+                }
+                Ok(if bottom {
                     Type::Never
                 } else {
                     self.join_output(op, row_a, row_b)
@@ -159,13 +186,27 @@ impl Engine<'_> {
         want: Option<&Type>,
     ) -> R<Type> {
         match op {
-            "*=" | "*?" | "df.semi" | "df.anti" => {
-                let row_a = self.table_row(&xs[2], op)?;
-                let row_b = self.table_row(&xs[3], op)?;
+            "df.cross" => {
+                let left = self.table_row(&xs[0], op)?;
+                let right = self.table_row(&xs[1], op)?;
+                Ok(self.join_output(op, left, right))
+            }
+            "*=" | "*?" | "df.semi" | "df.anti" | "df.right" | "df.full" | "df.asof" => {
+                let asof = op == "df.asof";
+                let offset = if asof { 4 } else { 2 };
+                let row_a = self.table_row(&xs[offset], op)?;
+                let row_b = self.table_row(&xs[offset + 1], op)?;
                 let key = self.cx.fresh();
                 self.unify(&xs[0], &f(row_a.clone(), key.clone()))?;
                 self.unify(&xs[1], &f(row_b.clone(), key.clone()))?;
-                self.req(Class::Hash, &key)?;
+                if asof {
+                    self.unify(&xs[2], &p(Prim::Z))?;
+                    self.unify(&xs[3], &o(key.clone()))?;
+                    self.req(Class::Num, &key)?;
+                    self.req(Class::Ord, &key)?;
+                } else {
+                    self.req(Class::Hash, &key)?;
+                }
                 Ok(self.join_output(op, row_a, row_b))
             }
             "df.select" | "df.dropna" => {

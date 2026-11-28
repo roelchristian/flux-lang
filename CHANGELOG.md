@@ -7,6 +7,11 @@ notes and superseded specifications are in [Git history](https://github.com/roel
 
 - Consolidate project documentation without changing the language or examples.
 
+## Draft 0.26
+
+- Tabula II: typed deferred queries, grouped and partitioned analytics,
+  stable outer/cross/as-of joins, typed reshaping and bounded binary I/O.
+
 ## Draft 0.25
 
 - Machina III: verified multi-input packed numerical plans and ordered

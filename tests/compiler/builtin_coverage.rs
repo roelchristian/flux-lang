@@ -131,7 +131,7 @@ const EFFECTS: &[&str] = &[
 ];
 
 // Each name below is actually invoked in the strict public fixtures in
-// tests/draft05_stdlib.rs. Prelude print, fs.exists and stat add aliases,
+// tests/data/stdlib.rs. Prelude print, fs.exists and stat add aliases,
 // not new canonical entries. Keep complete equality with the registry.
 const STDLIB_05: &[&str] = &[
     "opt.map",
@@ -163,7 +163,7 @@ const STDLIB_05: &[&str] = &[
     "json.decode",
 ];
 
-// Each entry has a strict public fixture in tests/draft06_relational.rs.
+// Each entry has a strict public fixture in tests/data/relations.rs.
 const RELATIONAL_06: &[&str] = &[
     "*=",
     "*?",
@@ -177,7 +177,7 @@ const RELATIONAL_06: &[&str] = &[
     "df.present",
 ];
 
-// Exercised through ordinary and strict HIR by tests/draft012_arrays.rs.
+// Exercised through ordinary and strict HIR by tests/data/arrays.rs.
 const ARRAYS_012: &[&str] = &[
     "arr.reshape",
     "arr.shape",
@@ -541,6 +541,170 @@ const STATISTICA: &[Case] = &[
     ),
 ];
 
+const TABULA_JOINS: &[Case] = &[
+    (
+        "df.right",
+        ".1 (:# (df.right &.k &.k rows samples))",
+        "[?1 {k := 1; value := 2} ?1 {k := 1; value := 3} ?0]",
+    ),
+    ("df.full", "# (df.full &.k &.k samples rows)", "3"),
+    ("df.cross", "# (df.cross rows samples)", "4"),
+    (
+        "df.asof",
+        ".2 (:# (df.asof &.k &.k -1z (?1 1z) samples rows))",
+        "[?1 {k := 1; value := 3} ?1 {k := 1; value := 3}]",
+    ),
+];
+
+const TABULA_QUERY: &[Case] = &[
+    (
+        "query.from",
+        ".value (query.run (query.from samples))",
+        "[9 8]",
+    ),
+    (
+        "query.select",
+        ".value (query.run (query.select &copy ql))",
+        "[2 3]",
+    ),
+    (
+        "query.filter",
+        ".value (query.run (query.filter &after_two ql))",
+        "[3]",
+    ),
+    (
+        "query.sort",
+        ".value (query.run (query.sort &.value 1b ql))",
+        "[3 2]",
+    ),
+    (
+        "query.limit",
+        ".value (query.run (query.limit 1n ql))",
+        "[2]",
+    ),
+    (
+        "query.distinct",
+        "# (query.run (query.distinct (query.from (+: rows rows))))",
+        "2",
+    ),
+    ("query.run", "# (query.run ql)", "2"),
+    (
+        "query.explain",
+        "query.explain (query.limit 1n ql)",
+        "Limit <- Source",
+    ),
+    (
+        "query.join",
+        "# (query.run (query.join &.k &.k ql qr))",
+        "2",
+    ),
+    (
+        "query.left",
+        "# (query.run (query.left &.k &.k qr ql))",
+        "3",
+    ),
+    (
+        "query.semi",
+        ".value (query.run (query.semi &.k &.k qr ql))",
+        "[9]",
+    ),
+    (
+        "query.anti",
+        ".value (query.run (query.anti &.k &.k qr ql))",
+        "[8]",
+    ),
+    (
+        "query.aggregate",
+        ".count (query.run (query.aggregate &.k &summ ql))",
+        "[2]",
+    ),
+    (
+        "query.profile",
+        ".rows (query.profile (query.limit 1n ql))",
+        "1",
+    ),
+    (
+        "query.window",
+        ".2 (query.run (query.window &ordinal ql))",
+        "[1 2]",
+    ),
+    (
+        "query.reshape",
+        ".value (query.run (query.reshape &tail ql))",
+        "[3]",
+    ),
+];
+
+const TABULA_GROUPS: &[Case] = &[
+    ("df.countby", ".value (df.countby &.p t)", "[2 1]"),
+    (
+        "df.ndistinctby",
+        ".value (df.ndistinctby &.p &.flag t)",
+        "[2 1]",
+    ),
+    ("df.sumby", ".value (df.sumby &.p &.x t)", "[8 4]"),
+    ("df.prodby", ".value (df.prodby &.p &.x t)", "[12 4]"),
+    ("df.meanby", ".value (df.meanby &.p &.x t)", "[?1 4 ?1 4]"),
+    (
+        "df.medianby",
+        ".value (df.medianby &.p &.x t)",
+        "[?1 4 ?1 4]",
+    ),
+    (
+        "df.quantileby",
+        ".value (df.quantileby 0.25q &.p &.x t)",
+        "[?1 3 ?1 4]",
+    ),
+    ("df.varby", ".value (df.varby &.p &.x t)", "[?1 4 ?1 0]"),
+    ("df.sdby", ".value (df.sdby &.p &.x t)", "[?1 2 ?1 0]"),
+    ("df.minby", ".value (df.minby &.p &.x t)", "[2 4]"),
+    ("df.maxby", ".value (df.maxby &.p &.x t)", "[6 4]"),
+    ("df.firstby", ".value (df.firstby &.p &.x t)", "[2 4]"),
+    ("df.lastby", ".value (df.lastby &.p &.x t)", "[6 4]"),
+    ("df.allby", ".value (df.allby &.p &.flag t)", "[0b 0b]"),
+    ("df.anyby", ".value (df.anyby &.p &.flag t)", "[1b 0b]"),
+    ("df.covby", ".value (df.covby &.p &.x &.y t)", "[?1 8 ?1 0]"),
+    ("df.corby", ".value (df.corby &.p &.x &.y t)", "[?1 1 ?0]"),
+];
+
+const TABULA_WINDOWS_AND_METADATA: &[Case] = &[
+    ("df.rownum", "df.rownum &.p &.i t", "[2 1 1]"),
+    ("df.rank", "df.rank &.p &.i t", "[2 1 1]"),
+    ("df.denserank", "df.denserank &.p &.i t", "[2 1 1]"),
+    ("df.lag", "df.lag 1n &.p &.i &.x t", "[?1 6 ?0 ?0]"),
+    ("df.lead", "df.lead 1n &.p &.i &.x t", "[?0 ?0 ?1 2]"),
+    ("df.cumsum", "df.cumsum &.p &.i &.x t", "[8 4 6]"),
+    (
+        "df.rollmean",
+        "df.rollmean 2n &.p &.i &.x t",
+        "[?1 4 ?0 ?0]",
+    ),
+    ("df.explode", ".2 (:# (df.explode &.2 nested))", "[1 2 3]"),
+    ("df.unpivot", ".3 (:# (df.unpivot &pairs nested))", "[2 1]"),
+    (
+        "df.pivot",
+        ".cells (df.pivot &.1 &.2 &.3 wide)",
+        "[#{left : 7; right : 8} #{left : 9}]",
+    ),
+    ("df.schema", "df.schema meta", "[(id, n) (x, ?q)]"),
+    ("df.describe", ".mean (df.describe meta)", "[?1 3/2 ?1 2]"),
+];
+
+// Pair the canonical spellings so the coverage assertion and concrete file
+// round-trips enumerate the same operations, not an independent allow-list.
+const TABULA_EXCHANGE: &[(&str, &str, &[u8])] = &[
+    ("arrow.read", "arrow.write", b"ARROW1"),
+    ("parquet.read", "parquet.write", b"PAR1"),
+];
+
+const TABULA_SAMPLES: &str = r#"
+samples:#rs := #[rs { k := 1z; value := 9z; } rs { k := 2z; value := 8z; }];
+"#;
+const TABULA_COLUMNS: &str = r#"
+t := #: .{ p := ["a" "b" "a"]; i := [2n 3n 1n]; x := [2q 4q 6q];
+          y := [4q 5q 12q]; flag := [1b 0b 0b]; };
+"#;
+
 #[test]
 fn all_registered_statistica_builtins_execute_in_hir() {
     assert_cases_with(
@@ -597,9 +761,15 @@ fn every_runtime_registry_entry_has_a_strict_fixture() {
         MATHESIS,
         ALGEBRA,
         STATISTICA,
+        TABULA_JOINS,
+        TABULA_QUERY,
+        TABULA_GROUPS,
+        TABULA_WINDOWS_AND_METADATA,
     ]
     .into_iter()
     .flat_map(|cases| cases.iter().map(|case| case.0))
+    // Multi-batch execution fixture in data/tabula_exchange.rs.
+    .chain(["arrow.fold"])
     .chain(
         EFFECTS
             .iter()
@@ -607,6 +777,11 @@ fn every_runtime_registry_entry_has_a_strict_fixture() {
             .chain(RELATIONAL_06)
             .chain(ARRAYS_012)
             .copied(),
+    )
+    .chain(
+        TABULA_EXCHANGE
+            .iter()
+            .flat_map(|(read, write, _)| [*read, *write]),
     )
     .collect();
     let registered: BTreeSet<_> = REGISTRY
@@ -672,6 +847,88 @@ fn all_numeric_and_order_reductions_execute_in_hir() {
 #[test]
 fn all_table_builtins_execute_in_hir() {
     assert_cases(TABLES);
+}
+
+#[test]
+fn all_registered_tabula_joins_execute_in_hir() {
+    assert_cases_with(TABULA_SAMPLES, TABULA_JOINS);
+}
+
+#[test]
+fn all_registered_deferred_query_operations_execute_in_hir() {
+    assert_cases_with(
+        &format!(
+            r#"{TABULA_SAMPLES}
+<< "query";
+ql := query.from rows;
+qr := query.from samples;
+copy(x:rs) := .{{ value := .value x; }};
+after_two(x:rs):b := > .value x 2z;
+ordinal(t:#rs):[n] := df.rownum &.k &.value t;
+tail(t:#rs):#rs := :] 1n t;
+"#
+        ),
+        TABULA_QUERY,
+    );
+}
+
+#[test]
+fn all_registered_grouped_summaries_execute_in_hir() {
+    assert_cases_with(TABULA_COLUMNS, TABULA_GROUPS);
+}
+
+#[test]
+fn all_registered_window_reshape_and_metadata_operations_execute_in_hir() {
+    assert_cases_with(
+        &format!(
+            r#"{TABULA_COLUMNS}
+nested := #[ ("first",[1z 2z]) ("last",[3z]) ];
+pairs(x:(s,[z])) := [("length",# (.2 x))];
+wide := #[ (1n,"left",7z) (1n,"right",8z) (2n,"left",9z) ];
+meta := #: .{{ id := [1n 2n]; x := [?1 2q ?0]; }};
+"#
+        ),
+        TABULA_WINDOWS_AND_METADATA,
+    );
+}
+
+#[test]
+fn all_registered_binary_table_actions_execute_in_hir() {
+    for &(read, write, magic) in TABULA_EXCHANGE {
+        let module = read.split_once('.').expect("qualified binary action").0;
+        let f = script(
+            "builtin-tabula-exchange",
+            &format!(
+                r#"
+<< "{module}";
+row :: {{ k:n; name:?s; }};
+t:#row := #[row {{ k := 1n; name := ?0; }} row {{ k := 2n; name := ?1 "fern"; }}];
+!^{{
+    wrote := ! {write} "roundtrip.bin" t;
+    back:!(#row^dataerr) := {read} "roundtrip.bin";
+    ! print wrote;
+    ! print ^{{ result:#row := ^? ! back; == t result }};
+}};
+"#
+            ),
+        );
+        let output = run_script(&f, &["check"]);
+        assert!(output.status.success(), "{read}: {:?}", output);
+        let path = f.join("roundtrip.bin");
+        assert!(!path.exists(), "checking {write} touched the filesystem");
+        let output = run_script(&f, &["run-hir"]);
+        assert!(output.status.success(), "{read}: {:?}", output);
+        assert_eq!(
+            String::from_utf8_lossy(&output.stdout),
+            "ok ()\nok 1b\n",
+            "{read}"
+        );
+        let bytes = fs::read(&path).expect("binary table output");
+        assert!(
+            bytes.starts_with(magic) && bytes.ends_with(magic),
+            "{write}"
+        );
+    }
 }
 
 #[test]

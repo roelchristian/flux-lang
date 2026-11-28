@@ -335,6 +335,8 @@ pub(crate) fn standard_owners(module: &str) -> &'static [&'static str] {
     match module {
         "io" => &["ioerr", "csverr"],
         "csv" => &["ioerr", "csverr"],
+        "arrow" | "parquet" => &["ioerr", "dataerr"],
+        "query" => &["query"],
         "math" => &["numerr"],
         "num" => &["solvererr"],
         "lin" => &["linerr"],

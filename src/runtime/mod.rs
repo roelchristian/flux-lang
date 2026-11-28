@@ -13,6 +13,8 @@ mod array;
 mod collections;
 #[path = "../stdlib/combinators.rs"]
 mod combinators;
+#[path = "../stdlib/data_exchange/mod.rs"]
+mod data_exchange;
 #[path = "../stdlib/joins.rs"]
 mod joins;
 #[path = "../stdlib/json.rs"]

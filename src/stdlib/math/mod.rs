@@ -14,7 +14,7 @@ mod random;
 mod regression;
 mod special;
 pub(super) mod statistica;
-mod statistical;
+pub(in crate::hir_eval) mod statistical;
 mod transcendental;
 
 pub(super) fn apply(
