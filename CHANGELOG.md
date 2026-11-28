@@ -10,6 +10,8 @@ Custodia limits and profiling interface.
 
 - Add explicit bind and traversal for actions that stop at the first typed
   failure, without changing ordinary action composition.
+- Nexus: checked scalar square root, logarithms and exponential; pure typed CSV
+  codecs sharing the file format without external I/O.
 - Custodia IV: cumulative script I/O caps, bounded printing, host deadlines
   and one-run resource profiles without changing the phase timing protocol.
 - Custodia III: share logical work across execution paths, with weighted wide

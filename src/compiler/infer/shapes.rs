@@ -1,26 +1,30 @@
-//! Optional, shallow array refinements, independent of element-type unification.
+//! Conservative array shape evidence, independent of element-type unification.
+mod facts;
+
 use super::{InferError, InferErrorKind, InferResult, R};
 use crate::{
-    core::shape::{Dimension, Inputs, MAX_RANK, MAX_VARIABLES},
+    core::shape::{Dimension, Inputs, Refinement, MAX_RANK, MAX_VARIABLES, MAX_WRAPPER_DEPTH},
     hir::CoreOp,
-    parser::{ArrayDimension, Expr, Program, Stmt, TypeAnnotation, TypeAnnotationKind as K},
+    parser::{
+        shape_combinator, ArrayDimension, Expr, MatchPattern, MatchPatternKind, Program,
+        ShapeCombinator, Stmt, TypeAnnotation, TypeAnnotationKind as K,
+    },
     resolve::{Resolution, SymbolId, SymbolKind},
     types::{Scheme, Type},
 };
-use std::{collections::HashMap, ops::Range};
+use facts::{
+    contradict, core_fact, fact, frame_shape, match_argument, proves, Callable, Extent, Fact, Shape,
+};
+use std::{collections::HashMap, ops::Range, rc::Rc};
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum Extent {
-    Exact(u64),
-    Symbol(SymbolId, usize),
-    Unknown,
-}
-type Shape = Vec<Extent>;
+// Joining known compositions can share subexpressions. Bound abstract
+// execution independently of source limits, never interpreting actual values.
+const MAX_SUMMARY_STEPS: usize = 128;
 
 #[derive(Default)]
 struct Contract {
-    inputs: Vec<Option<Vec<Dimension>>>,
-    output: Option<Vec<Dimension>>,
+    inputs: Vec<Option<Refinement>>,
+    output: Option<Refinement>,
     variables: Vec<String>,
 }
 
@@ -56,11 +60,7 @@ pub(super) fn check(p: &Program, names: &Resolution, inferred: &mut InferResult)
         .into_iter()
         .filter_map(|(id, c)| {
             c.inputs.iter().any(Option::is_some).then(|| {
-                let params: Inputs = c
-                    .inputs
-                    .into_iter()
-                    .map(|dims| dims.map(Vec::into_boxed_slice))
-                    .collect();
+                let params: Inputs = c.inputs.into();
                 (id, params)
             })
         })
@@ -71,8 +71,52 @@ pub(super) fn check(p: &Program, names: &Resolution, inferred: &mut InferResult)
 
 impl Contract {
     fn signature(&self, scheme: &Scheme) -> String {
-        let render = |ty: &Type, dims: Option<&[Dimension]>| -> String {
-            if let (Some(element), Some(dims)) = (ty.array_element(), dims) {
+        let mut fields = vec![];
+        let mut ty = &scheme.ty;
+        for input in &self.inputs {
+            let Type::Fun(arg, rest) = ty else {
+                return scheme.to_string();
+            };
+            let arg_text = self.render(arg, input.as_ref());
+            fields.push(if matches!(**arg, Type::Fun(..)) {
+                format!("({arg_text})")
+            } else {
+                arg_text
+            });
+            ty = rest;
+        }
+        fields.push(self.render(ty, self.output.as_ref()));
+        let mut result = fields.join("->");
+        for (i, constraint) in scheme.constraints.iter().enumerate() {
+            result.push_str(if i == 0 { " | " } else { ", " });
+            result.push_str(&constraint.to_string());
+        }
+        result
+    }
+    fn render(&self, ty: &Type, refinement: Option<&Refinement>) -> String {
+        let operand = |ty, shape| {
+            let text = self.render(ty, shape);
+            if matches!(ty, Type::Fun(..) | Type::Result(..)) {
+                format!("({text})")
+            } else {
+                text
+            }
+        };
+        match (ty, refinement) {
+            (Type::Optional(inner), Some(Refinement::Optional(shape))) => {
+                format!("?{}", operand(inner, Some(shape)))
+            }
+            (Type::Result(ok, err), Some(Refinement::Result { success, failure })) => {
+                format!(
+                    "{}^{}",
+                    operand(ok, success.as_deref()),
+                    operand(err, failure.as_deref())
+                )
+            }
+            (ty, Some(Refinement::Array(dims))) => {
+                let Some(element) = ty.array_element() else {
+                    return ty.to_string();
+                };
                 let dims = dims
                     .iter()
                     .map(|d| match *d {
@@ -87,31 +131,9 @@ impl Contract {
                 } else {
                     format!("array[{element} | {dims}]")
                 }
-            } else {
-                ty.to_string()
             }
-        };
-        let mut fields = vec![];
-        let mut ty = &scheme.ty;
-        for input in &self.inputs {
-            let Type::Fun(arg, rest) = ty else {
-                return scheme.to_string();
-            };
-            let arg_text = render(arg, input.as_deref());
-            fields.push(if matches!(**arg, Type::Fun(..)) {
-                format!("({arg_text})")
-            } else {
-                arg_text
-            });
-            ty = rest;
+            _ => ty.to_string(),
         }
-        fields.push(render(ty, self.output.as_deref()));
-        let mut result = fields.join("->");
-        for (i, constraint) in scheme.constraints.iter().enumerate() {
-            result.push_str(if i == 0 { " | " } else { ", " });
-            result.push_str(&constraint.to_string());
-        }
-        result
     }
 }
 
@@ -119,7 +141,7 @@ struct Pass<'a> {
     names: &'a Resolution,
     types: &'a InferResult,
     contracts: HashMap<SymbolId, Contract>,
-    values: HashMap<SymbolId, Shape>,
+    values: HashMap<SymbolId, Fact>,
 }
 
 fn error(span: Range<usize>, message: impl Into<String>) -> InferError {
@@ -138,7 +160,7 @@ fn no_shape(t: &TypeAnnotation) -> R<()> {
     match &t.kind {
         K::ShapedArray(..) => Err(error(
             t.span.clone(),
-            "shape annotations are only supported on the outer array type of named declaration inputs and results",
+            "shape annotations require a named declaration input or result array, optionally inside Optional or Result",
         )),
         K::Optional(t) | K::Action(t) | K::Table(t) | K::Sequence(t) => no_shape(t),
         K::Dictionary(a, b) | K::Result(a, b) => {
@@ -159,17 +181,37 @@ fn no_shape(t: &TypeAnnotation) -> R<()> {
     }
 }
 
-fn dimensions(
+fn refinement(
     t: Option<&TypeAnnotation>,
     variables: &mut Vec<String>,
     binder: bool,
-) -> R<Option<Vec<Dimension>>> {
+    depth: usize,
+) -> R<Option<Refinement>> {
     let Some(t) = t else { return Ok(None) };
-    let K::ShapedArray(element, dims) = &t.kind else {
-        no_shape(t)?;
+    if depth > MAX_WRAPPER_DEPTH {
+        no_shape(t).map_err(|_| error(t.span.clone(), "array shape wrapper depth exceeds 16"))?;
         return Ok(None);
+    }
+    let dims = match &t.kind {
+        K::Optional(inner) => {
+            return Ok(refinement(Some(inner), variables, binder, depth + 1)?
+                .map(|shape| Refinement::Optional(Box::new(shape))))
+        }
+        K::Result(ok, err) => {
+            let success = refinement(Some(ok), variables, binder, depth + 1)?.map(Box::new);
+            let failure = refinement(Some(err), variables, binder, depth + 1)?.map(Box::new);
+            return Ok((success.is_some() || failure.is_some())
+                .then_some(Refinement::Result { success, failure }));
+        }
+        K::ShapedArray(element, dims) => {
+            no_shape(element)?;
+            dims
+        }
+        _ => {
+            no_shape(t)?;
+            return Ok(None);
+        }
     };
-    no_shape(element)?;
     let dims = dims
         .iter()
         .map(|dim| {
@@ -198,39 +240,8 @@ fn dimensions(
                 }
             })
         })
-        .collect::<R<_>>()?;
-    Ok(Some(dims))
-}
-
-fn fact(id: SymbolId, dims: &[Dimension]) -> Shape {
-    dims.iter()
-        .map(|dim| match *dim {
-            Dimension::Exact(n) => Extent::Exact(n),
-            Dimension::Slot(i) => Extent::Symbol(id, i),
-            Dimension::Any => Extent::Unknown,
-        })
-        .collect()
-}
-
-fn show(dims: impl IntoIterator<Item = impl std::fmt::Display>) -> String {
-    let s = dims.into_iter().map(|d| d.to_string()).collect::<Vec<_>>();
-    format!("[{}]", s.join(" "))
-}
-
-fn show_extent(e: Extent) -> String {
-    match e {
-        Extent::Exact(n) => n.to_string(),
-        Extent::Symbol(_, index) => format!("~dim{}", index + 1),
-        Extent::Unknown => "_".into(),
-    }
-}
-
-fn accepts(required: &[Extent], actual: &[Extent]) -> bool {
-    required.len() == actual.len()
-        && required
-            .iter()
-            .zip(actual)
-            .all(|(&want, &got)| want == Extent::Unknown || want == got)
+        .collect::<R<Box<[_]>>>()?;
+    Ok(Some(Refinement::Array(dims)))
 }
 
 impl Pass<'_> {
@@ -257,12 +268,13 @@ impl Pass<'_> {
                     let mut c = Contract::default();
                     c.inputs = param_types
                         .iter()
-                        .map(|a| dimensions(a.as_ref(), &mut c.variables, true))
+                        .map(|a| refinement(a.as_ref(), &mut c.variables, true, 0))
                         .collect::<R<_>>()?;
-                    c.output = dimensions(result_type.as_ref(), &mut c.variables, false)?;
+                    c.output = refinement(result_type.as_ref(), &mut c.variables, false, 0)?;
                     for (&param, dims) in self.names.parameters(stmt).iter().zip(&c.inputs) {
                         if let Some(dims) = dims {
-                            self.values.insert(param, fact(id, dims));
+                            self.values
+                                .insert(param, fact(Some(dims), &|i| Extent::Symbol(id, i)));
                         }
                     }
                     if c.output.is_some() || c.inputs.iter().any(Option::is_some) {
@@ -310,24 +322,17 @@ impl Pass<'_> {
         if let Some(id) = self.names.declaration(stmt) {
             let declared = self.contracts.get(&id).and_then(|c| c.output.as_ref());
             if let Some(want) = declared {
-                let want = fact(id, want);
-                if self.types.type_of(body) != Some(&Type::Never)
-                    && !shape.as_ref().is_some_and(|got| accepts(&want, got))
-                {
+                let want = fact(Some(want), &|i| Extent::Symbol(id, i));
+                if !proves(&want, &shape) {
                     let mut failure =
                         error(self.span(body), "array result shape is not established");
-                    failure.expected = Some(show(want.into_iter().map(show_extent)));
-                    failure.actual = Some(shape.map_or_else(
-                        || "dynamic shape".into(),
-                        |got| show(got.into_iter().map(show_extent)),
-                    ));
+                    failure.expected = Some(want.show());
+                    failure.actual = Some(shape.show());
                     return Err(failure);
                 }
             }
-            if arity == 0 {
-                if let Some(shape) = shape {
-                    self.values.insert(id, shape);
-                }
+            if arity == 0 && !matches!(shape, Fact::Unknown) {
+                self.values.insert(id, shape);
             }
         }
         Ok(())
@@ -340,20 +345,70 @@ impl Pass<'_> {
             .flatten()
     }
 
-    fn expr(&mut self, e: &Expr) -> R<Option<Shape>> {
+    fn expr(&mut self, e: &Expr) -> R<Fact> {
         let shape = match e {
+            Expr::Name(_) if self.builtin(e) == Some(CoreOp::Absent) => {
+                Fact::optional(true, Fact::Impossible)
+            }
             Expr::Name(_) => self
                 .names
                 .reference(e)
                 .and_then(|id| self.values.get(&id))
-                .cloned(),
+                .cloned()
+                .unwrap_or_default(),
+            Expr::Ref(_) => {
+                if let Some(id) = self.names.reference(e) {
+                    if self.contracts.contains_key(&id) {
+                        return Ok(Fact::Function(Rc::new(Callable::Named(id, vec![]))));
+                    }
+                }
+                match self.builtin(e) {
+                    Some(op @ (CoreOp::LinSolve | CoreOp::Transpose)) => {
+                        Fact::Function(Rc::new(Callable::Core(op, vec![])))
+                    }
+                    _ => Fact::Unknown,
+                }
+            }
             Expr::Call(_, args) => {
+                match shape_combinator(e) {
+                    Some(ShapeCombinator::Compose(outer, inner)) => {
+                        return Ok(match (self.expr(outer)?, self.expr(inner)?) {
+                            (Fact::Function(outer), Fact::Function(inner)) => {
+                                let steps = 1 + outer.steps() + inner.steps();
+                                if steps > MAX_SUMMARY_STEPS {
+                                    Fact::Unknown
+                                } else {
+                                    Fact::Function(Rc::new(Callable::Compose {
+                                        outer,
+                                        inner,
+                                        steps,
+                                    }))
+                                }
+                            }
+                            _ => Fact::Unknown,
+                        });
+                    }
+                    Some(ShapeCombinator::Rank {
+                        rank,
+                        callback,
+                        operation,
+                    }) if self.builtin(operation) == Some(CoreOp::ArrayRankMap) => {
+                        self.expr(rank)?;
+                        self.expr(callback)?;
+                        let rank = natural(rank)
+                            .and_then(|n| usize::try_from(n).ok())
+                            .filter(|&n| n <= MAX_RANK);
+                        return Ok(rank.map_or(Fact::Unknown, |n| {
+                            Fact::Function(Rc::new(Callable::Rank(n)))
+                        }));
+                    }
+                    _ => {}
+                }
                 if self.builtin(e) == Some(CoreOp::Apply) {
                     if let Some((formals, body, arguments)) = self.inline_application(e) {
                         for (&formal, argument) in formals.iter().zip(arguments.iter().rev()) {
-                            if let Some(shape) = self.expr(argument)? {
-                                self.values.insert(formal, shape);
-                            }
+                            let fact = self.expr(argument)?;
+                            self.values.insert(formal, fact);
                         }
                         let result = self.expr(body)?;
                         for formal in formals {
@@ -362,13 +417,23 @@ impl Pass<'_> {
                         return Ok(result);
                     }
                 }
-                let shapes = args.iter().map(|a| self.expr(a)).collect::<R<Vec<_>>>()?;
+                if self.builtin(e) == Some(CoreOp::ApplyTuple) {
+                    if let [function, Expr::Tuple(arguments)] = args.as_slice() {
+                        let callable = self.expr(function)?;
+                        let facts = arguments
+                            .iter()
+                            .map(|a| self.expr(a))
+                            .collect::<R<Vec<_>>>()?;
+                        return Ok(self.apply_known(&callable, &facts));
+                    }
+                }
+                let facts = args.iter().map(|a| self.expr(a)).collect::<R<Vec<_>>>()?;
                 if let Some(op) = self.builtin(e) {
-                    self.array_operation(e, op, args, &shapes)
+                    self.operation(e, op, args, &facts)
                 } else if let Some(id) = self.names.reference(e) {
-                    self.direct_call(id, args, &shapes)?
+                    self.direct_call(id, &facts, Some(args))?
                 } else {
-                    None
+                    Fact::Unknown
                 }
             }
             Expr::Block(stmts, tail)
@@ -382,37 +447,66 @@ impl Pass<'_> {
                     .as_ref()
                     .map(|tail| self.expr(tail))
                     .transpose()?
-                    .flatten();
-                if matches!(e, Expr::Block(..)) {
-                    shape
-                } else {
-                    None
+                    .unwrap_or_default();
+                match e {
+                    Expr::Block(..) => shape,
+                    Expr::Fallible(..) | Expr::FallibleActionBody(..) => {
+                        // The success value comes from the lexical tail;
+                        // raised failures may originate in other statements.
+                        Fact::result(shape, Fact::Unknown)
+                    }
+                    _ => Fact::Unknown,
                 }
             }
+            Expr::Propagate(inner) => match self.expr(inner)? {
+                Fact::Result { success, .. } => (*success).clone(),
+                Fact::Impossible => Fact::Impossible,
+                _ => Fact::Unknown,
+            },
             Expr::Cases(arms, otherwise) => {
-                let mut candidates = Vec::with_capacity(arms.len() + 1);
+                let mut combined = Fact::Impossible;
                 for (predicate, branch) in arms {
                     self.expr(predicate)?;
-                    candidates.push((branch, self.expr(branch)?));
+                    combined = combined.join(self.expr(branch)?, 0);
                 }
-                candidates.push((otherwise.as_ref(), self.expr(otherwise)?));
-                self.join(candidates)
+                combined.join(self.expr(otherwise)?, 0)
             }
             Expr::Match(subject, arms) => {
-                self.expr(subject)?;
-                let candidates = arms
-                    .iter()
-                    .map(|a| Ok((&a.body, self.expr(&a.body)?)))
-                    .collect::<R<Vec<_>>>()?;
-                self.join(candidates)
+                let subject = self.expr(subject)?;
+                let mut combined = Fact::Impossible;
+                for arm in arms {
+                    let possible = self.match_fact(&arm.pattern, &subject);
+                    let branch = self.expr(&arm.body)?;
+                    if possible {
+                        combined = combined.join(branch, 0);
+                    }
+                }
+                combined
+            }
+            Expr::Recover(subject, arms) => {
+                let (mut combined, failure) = match self.expr(subject)? {
+                    Fact::Result { success, failure } => ((*success).clone(), (*failure).clone()),
+                    Fact::Impossible => (Fact::Impossible, Fact::Impossible),
+                    _ => (Fact::Unknown, Fact::Unknown),
+                };
+                for arm in arms {
+                    if matches!(arm.pattern, crate::parser::RecoveryPattern::Bind(_)) {
+                        if let [binding] = self.names.recovery_bindings(arm) {
+                            self.values.insert(*binding, failure.clone());
+                        }
+                    }
+                    let branch = self.expr(&arm.body)?;
+                    if !matches!(failure, Fact::Impossible) {
+                        combined = combined.join(branch, 0);
+                    }
+                }
+                combined
             }
             Expr::Pipeline(stages) => {
-                let mut previous = None;
+                let mut previous = Fact::Unknown;
                 for stage in stages {
                     if let Some(id) = self.names.placeholder(stage) {
-                        if let Some(shape) = previous.take() {
-                            self.values.insert(id, shape);
-                        }
+                        self.values.insert(id, previous);
                     }
                     previous = self.expr(stage)?;
                 }
@@ -420,10 +514,31 @@ impl Pass<'_> {
             }
             _ => {
                 e.try_for_each_child(|child| self.expr(child).map(|_| ()))?;
-                None
+                Fact::Unknown
             }
         };
-        Ok(shape)
+        Ok(if self.types.type_of(e) == Some(&Type::Never) {
+            Fact::Impossible
+        } else {
+            shape
+        })
+    }
+
+    fn match_fact(&mut self, pattern: &MatchPattern, subject: &Fact) -> bool {
+        match (&pattern.kind, subject) {
+            (_, Fact::Impossible) => false,
+            (MatchPatternKind::Bind(_), value) => {
+                if let Some(id) = self.names.match_binding(pattern) {
+                    self.values.insert(id, value.clone());
+                }
+                true
+            }
+            (MatchPatternKind::Optional(None), Fact::Optional { absent, .. }) => *absent,
+            (MatchPatternKind::Optional(Some(inner)), Fact::Optional { present, .. }) => {
+                self.match_fact(inner, present)
+            }
+            _ => true,
+        }
     }
 
     // Parser-lowered tacit declarations use immediately applied hygienic
@@ -448,79 +563,111 @@ impl Pass<'_> {
         (formals.len() == args.len()).then(|| (formals.to_vec(), body.as_ref(), args))
     }
 
-    fn join(&self, candidates: Vec<(&Expr, Option<Shape>)>) -> Option<Shape> {
-        let mut candidates = candidates
-            .into_iter()
-            .filter(|(e, _)| self.types.type_of(e) != Some(&Type::Never));
-        let mut shape = candidates.next()?.1?;
-        for (_, next) in candidates {
-            let next = next?;
-            if next.len() != shape.len() {
-                return None;
-            }
-            for (known, alternative) in shape.iter_mut().zip(next) {
-                if *known != alternative {
-                    *known = Extent::Unknown;
+    fn direct_call(&self, id: SymbolId, facts: &[Fact], authored_args: Option<&[Expr]>) -> R<Fact> {
+        let Some(c) = self.contracts.get(&id) else {
+            return Ok(Fact::Unknown);
+        };
+        if facts.len() != c.inputs.len() {
+            return Ok(Fact::Unknown);
+        }
+        let mut bindings = [Extent::Unknown; MAX_VARIABLES];
+        for (i, (expected, got)) in c.inputs.iter().zip(facts).enumerate() {
+            if let Some(expected) = expected {
+                if let Err(message) = match_argument(expected, got, &mut bindings) {
+                    if let Some(args) = authored_args {
+                        return Err(error(self.span(&args[i]), message));
+                    }
+                    // An indirect guard remains a runtime check. Do not
+                    // infer anything from a call that would fail that guard.
+                    return Ok(Fact::Unknown);
                 }
             }
         }
-        Some(shape)
+        Ok(fact(c.output.as_ref(), &|i| bindings[i]))
     }
 
-    fn direct_call(
-        &self,
-        id: SymbolId,
-        args: &[Expr],
-        shapes: &[Option<Shape>],
-    ) -> R<Option<Shape>> {
-        let Some(c) = self.contracts.get(&id) else {
-            return Ok(None);
+    fn apply_known(&self, function: &Fact, args: &[Fact]) -> Fact {
+        let Fact::Function(function) = function else {
+            return Fact::Unknown;
         };
-        let mut bindings = [Extent::Unknown; MAX_VARIABLES];
-        for ((expected, got), arg) in c.inputs.iter().zip(shapes).zip(args) {
-            let (Some(expected), Some(got)) = (expected, got) else {
-                continue;
-            };
-            let mismatch = |message| error(self.span(arg), message);
-            if expected.len() != got.len() {
-                return Err(mismatch(format!(
-                    "array argument rank mismatch: expected {}, got {}",
-                    expected.len(),
-                    got.len(),
-                )));
-            }
-            for (&expected, &actual) in expected.iter().zip(got) {
-                let required = match expected {
-                    Dimension::Exact(n) => Extent::Exact(n),
-                    Dimension::Slot(i) => {
-                        let bound = bindings[i];
-                        if bound == Extent::Unknown
-                            || matches!((bound, actual), (Extent::Symbol(..), Extent::Exact(_)))
-                        {
-                            bindings[i] = actual;
-                        }
-                        bound
-                    }
-                    Dimension::Any => Extent::Unknown,
+        let mut remaining = MAX_SUMMARY_STEPS;
+        self.apply_callable(function, args, &mut remaining)
+    }
+
+    fn apply_callable(&self, callable: &Callable, args: &[Fact], fuel: &mut usize) -> Fact {
+        if *fuel == 0 {
+            return Fact::Unknown;
+        }
+        *fuel -= 1;
+        match callable {
+            Callable::Named(id, bound) => {
+                let Some(contract) = self.contracts.get(id) else {
+                    return Fact::Unknown;
                 };
-                if let (Extent::Exact(x), Extent::Exact(y)) = (required, actual) {
-                    if x != y {
-                        return Err(mismatch(format!(
-                            "array argument dimension mismatch: expected {x}, got {y}",
-                        )));
-                    }
+                let args: Vec<_> = bound.iter().chain(args).cloned().collect();
+                if args.len() < contract.inputs.len() {
+                    Fact::Function(Rc::new(Callable::Named(*id, args)))
+                } else {
+                    self.direct_call(*id, &args, None).unwrap_or_default()
                 }
             }
+            Callable::Core(op, bound) => {
+                let args: Vec<_> = bound.iter().chain(args).cloned().collect();
+                if crate::builtins::for_operation(*op).is_some_and(|b| args.len() < b.arity) {
+                    Fact::Function(Rc::new(Callable::Core(*op, args)))
+                } else {
+                    core_fact(*op, &args)
+                }
+            }
+            Callable::Compose { outer, inner, .. } if args.len() == 1 => {
+                let value = self.apply_callable(inner, args, fuel);
+                self.apply_callable(outer, &[value], fuel)
+            }
+            Callable::Rank(rank) => {
+                if let [Fact::Array(shape)] = args {
+                    frame_shape(shape, *rank).map_or(Fact::Unknown, Fact::Array)
+                } else {
+                    Fact::Unknown
+                }
+            }
+            Callable::Compose { .. } => Fact::Unknown,
         }
-        Ok(c.output.as_ref().map(|dims| {
-            dims.iter()
-                .map(|d| match *d {
-                    Dimension::Exact(n) => Extent::Exact(n),
-                    Dimension::Slot(i) => bindings[i],
-                    Dimension::Any => Extent::Unknown,
-                })
-                .collect()
-        }))
+    }
+
+    fn operation(&self, e: &Expr, op: CoreOp, args: &[Expr], facts: &[Fact]) -> Fact {
+        match (op, facts) {
+            (CoreOp::Apply, [function, arg]) => {
+                return self.apply_known(function, std::slice::from_ref(arg));
+            }
+            (CoreOp::Map | CoreOp::OptMap, [f, Fact::Optional { absent, present }])
+                if matches!(self.types.type_of(e), Some(Type::Optional(_))) =>
+            {
+                let present = if matches!(present.as_ref(), Fact::Impossible) {
+                    Fact::Impossible
+                } else {
+                    self.apply_known(f, std::slice::from_ref(present.as_ref()))
+                };
+                return Fact::optional(*absent, present);
+            }
+            (CoreOp::Map | CoreOp::ResMap, [f, Fact::Result { success, failure }])
+                if matches!(self.types.type_of(e), Some(Type::Result(..))) =>
+            {
+                let success = if matches!(success.as_ref(), Fact::Impossible) {
+                    Fact::Impossible
+                } else {
+                    self.apply_known(f, std::slice::from_ref(success.as_ref()))
+                };
+                return Fact::result(success, (**failure).clone());
+            }
+            _ => {}
+        }
+        let shape = core_fact(op, facts);
+        if matches!(shape, Fact::Unknown) {
+            self.array_operation(e, op, args, facts)
+                .map_or(Fact::Unknown, Fact::Array)
+        } else {
+            shape
+        }
     }
 
     fn array_operation(
@@ -528,12 +675,12 @@ impl Pass<'_> {
         e: &Expr,
         op: CoreOp,
         args: &[Expr],
-        shapes: &[Option<Shape>],
+        shapes: &[Fact],
     ) -> Option<Shape> {
         use CoreOp::*;
         self.types.type_of(e)?.array_element()?;
 
-        let at = |i: usize| shapes.get(i)?.as_ref();
+        let at = |i: usize| shapes.get(i)?.array();
         let both = |a, b| Some((at(a)?, at(b)?));
         let integer = |i: usize| args.get(i).and_then(natural);
         let indices = |i: usize, rank: usize| axes(args.get(i)?, rank);
@@ -611,7 +758,7 @@ impl Pass<'_> {
             ArrayRankMap => {
                 let shape = at(2)?;
                 let cell_rank = usize::try_from(integer(0)?).ok()?;
-                Some(shape.get(..shape.len().checked_sub(cell_rank)?)?.to_vec())
+                frame_shape(shape, cell_rank)
             }
             ArrayRankPair => {
                 let Expr::Array(ranks) = args.first()? else {
@@ -697,7 +844,7 @@ impl Pass<'_> {
                 let mut result = vec![];
                 for (arg, shape) in args.iter().zip(shapes) {
                     if self.types.type_of(arg)?.array_element().is_some() {
-                        result = broadcast(&result, shape.as_ref()?)?;
+                        result = broadcast(&result, shape.array()?)?;
                     }
                 }
                 Some(result)
@@ -733,10 +880,6 @@ fn free_axes<'a>(dims: &'a [Extent], selected: &'a [usize]) -> impl Iterator<Ite
     dims.iter()
         .enumerate()
         .filter_map(|(i, d)| (!selected.contains(&i)).then_some(*d))
-}
-
-fn contradict(a: Extent, b: Extent) -> bool {
-    matches!((a, b), (Extent::Exact(x), Extent::Exact(y)) if x != y)
 }
 
 fn broadcast(a: &[Extent], b: &[Extent]) -> Option<Shape> {

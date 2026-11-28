@@ -12,7 +12,8 @@ use std::fmt;
 
 pub(in crate::hir_eval) const MAX_DECIMAL_SCALE: u32 = 10_000;
 const SCALE_LIMIT: &str = "decimal scale exceeds the resource limit (10000)";
-const COEFFICIENT_LIMIT: &str = "decimal coefficient exceeds the resource bit limit";
+pub(in crate::hir_eval) const COEFFICIENT_LIMIT: &str =
+    "decimal coefficient exceeds the resource bit limit";
 const NONFINITE_DECIMAL: &str = "exact value has no finite decimal expansion";
 
 #[derive(Clone, Debug)]

@@ -921,7 +921,8 @@ input type. Shared operators keep their
 ### Optional shape refinements
 
 A named or tacit callable parameter, callable result, or immutable value may
-annotate the **outer** dense-array shape as `array[a | DIMS]`. For example,
+annotate a dense-array shape as `array[a | DIMS]`. The refinement may
+also appear inside Optional and either payload of Result. For example,
 `array[r | 3 4]` has rank two and `array[r |]` has rank zero. Dimensions
 are unsuffixed natural constants, independent wildcards `_`, or
 signature-local variables such as `~m`. Repeating a variable requires equal
@@ -944,19 +945,35 @@ the callable checks its input contract after all supplied operands have been
 evaluated and before its body runs. The same check applies to references,
 curried/tuple applications, and exported calls. An undersaturated call does not
 check an incomplete tuple of arguments. The check is a fatal diagnostic on
-mismatch, and charges bounded work per annotated argument and axis.
+mismatch, and charges bounded work per annotated argument, wrapper and axis.
+Guards visit only the actual Optional or Result payload: absence and a Result
+branch without a refinement bind no dimension slots. Wrappers on a shape path
+are limited to 16.
 
-Result refinements require a static proof: for example, literal `form` or
+Output refinements require a static proof: for example, literal `form` or
 `arr.reshape` shapes, permutations, trailing-axis broadcasts, reductions and
 matrix or explicit axis contractions can establish dimensions. A result marked
 with `_` requires proof of rank but not of that axis's size. If the compiler
 cannot prove a result shape, leave the result dynamic. Ordinary runtime array
 checks still apply; a shape proof alone does not establish volume, arithmetic
-safety or resource admission. The first version does not refine nested
-containers or anonymous lambda annotations, and cannot infer the return shape
-of arbitrary first-class application. `flux interface` and `:sig` expose
-the checked shape contracts; the ordinary element-type scheme is unchanged.
-See [matrix products](../examples/mathematics/matrix-products.flx).
+safety or resource admission. For a shaped Result the proof applies to the
+annotated branch, not to whether that branch will occur. For example,
+`lin.solve` returns a successful array with the shape of its vector or matrix
+right-hand side, or an ordinary typed error such as `singular`.
+
+```flux
+<< "lin"
+solve/2 : array[q | ~n ~n] -> array[q | ~n] -> array[q | ~n] ^ linerr =>
+    lin.solve $1 $2
+```
+
+Known named references, partial applications, literal tuple applications and
+recognised compositions can carry proven shapes through first-class calls.
+A literal-rank modifier preserves its known array frame. Mapping a known
+callback over Optional or Result carries its proof on the mapped branch. Arbitrary higher-order calls, other nested containers and
+anonymous lambda annotations do not gain shape guarantees. `flux interface`
+and `:sig` expose the checked shape contracts; the ordinary element-type scheme
+is unchanged. See [matrix products](../examples/mathematics/matrix-products.flx).
 
 ### Cells, frames and windows
 
@@ -1294,6 +1311,15 @@ lifting and [array broadcasting](#elementwise-operations-and-broadcasting).
 Constants, `math.div`, `math.quantize`, `factor`, `divisors` and `modpow`
 do not lift. See [wave sampling](../examples/mathematics/waves.flx) and
 [multidimensional mathematics](../examples/mathematics/multidimensional-math.flx).
+
+The checked scalar operations `math.sqrt_checked X`, `math.ln_checked X`,
+`math.log_checked BASE X` and `math.exp_checked X` return `r^numerr`.
+They use the same kernels and numerical domains as their unchecked
+scalar counterparts. A negative square root, invalid logarithm domain
+or nonfinite result becomes `range`. Finite underflow may still return
+zero. Operand evaluation, cancellation and resource diagnostics remain
+fatal. The checked operations do not lift implicitly; for a sequence,
+use `@:` to retain each outcome or `@>/` to stop on the first failure.
 
 #### Exact integer functions
 
@@ -1771,6 +1797,24 @@ in a supported closed named table context. `csv.write PATH TABLE`
 constructs `!(()^csverr)` for supported named columns. Aliases:
 `io.read_csv`, `io.write_csv`.
 
+`csv.decode TEXT` decodes a string to `#row^csverr`; a closed named
+table success type is required from context. `csv.encode TABLE` encodes
+a supported named table to `s^csverr`. Neither operation accesses the
+host or draws on the external I/O byte budgets. They share the file
+codec's fixed 1 MiB and 100,000-cell wire limits and its exact scalar
+rules. In-memory byte-size overflow and encoder cell-count overflow
+return `header` with a size diagnostic. Runtime collection, memory, work,
+and exact-bit limits and cancellation remain fatal.
+
+```flux
+<< "csv"
+
+observation ::
+    site  : s
+    value : q
+decoded : #observation^csverr := csv.decode "site,value\nfen,17/6\n"
+```
+
 Raw reads do not validate a typed header. Typed reads validate structure
 and header before converting in source-record and schema field order;
 input columns may be reordered. A valid header without rows is allowed.
@@ -1860,6 +1904,7 @@ failed; use explicit propagation to handle it.
 | `act.bind F A` | `(a->!b) !a -> !b` |
 | `act.collect AS` | `[!a] -> ![a]` |
 | `act.traverse F XS` | `(a->!b) [a] -> ![b]` |
+| `act.map_result F A` | `(a->b) !(a^e) -> !(b^e)` |
 | `act.bind_result F A` | `(a->!(b^e)) !(a^e) -> !(b^e)` |
 | `act.traverse_result F XS` | `(a->!(b^e)) [a] -> !([b]^e)` |
 | `seq.ap FS XS` | `[a->b] [a] -> [b]` |
@@ -1889,6 +1934,9 @@ The symbolic `@>>` and `@>/` retain these outer-action meanings.
 
 Use these qualified operations to stop at an inner typed failure:
 
+- **`act.map_result F A`** runs A when forced. It returns an original
+  error unchanged or maps F over the successful payload, wrapping F's
+  return value in success without unwrapping or forcing it.
 - **`act.bind_result F A`** runs A when forced. On success it calls F
   with the successful payload, runs the action F returns, and returns
   that action's result. On failure it returns the original error and
@@ -1902,7 +1950,7 @@ Use these qualified operations to stop at an inner typed failure:
   collection limit and reserves output capacity for the input length when
   forced, before invoking any callback.
 
-Both operations construct suspensions. Their arguments are evaluated
+These operations construct suspensions. Their arguments are evaluated
 strictly at construction, but the operations do not invoke callbacks or
 execute actions until forced. A bind chain keeps the same error type
 throughout; convert errors explicitly if the stages use different types.

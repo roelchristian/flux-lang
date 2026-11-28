@@ -23,6 +23,8 @@ fn fallible_builtin(spec: &crate::builtins::Builtin) -> bool {
                 | "io.exists"
                 | "csv.read"
                 | "csv.write"
+                | "csv.decode"
+                | "csv.encode"
                 | "arrow.fold"
                 | "arrow.read"
                 | "arrow.write"
@@ -558,6 +560,14 @@ impl Engine<'_> {
                     Type::Never
                 } else {
                     self.csv_read_type(want)?
+                }
+            }
+            "csv.decode" => {
+                let text = self.expr(env, &args[0], Some(&p(S)), effect)?;
+                if text == Type::Never {
+                    Type::Never
+                } else {
+                    self.csv_decode_type(want)?
                 }
             }
             "csv.write" => {

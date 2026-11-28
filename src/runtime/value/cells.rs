@@ -57,6 +57,57 @@ pub(in crate::hir_eval) fn read_cell(s: &str, ty: &Type) -> NumericResult<V> {
         _ => return Err("CSV schema contains an unsupported column type"),
     })
 }
+/// Pure CSV makes an exhausted host exact-bit budget fatal. The wide
+/// integer parser preflights digit length before parsing, so validate the
+/// cell grammar before promoting that particular error. Keep file decoding
+/// and its established error behavior unchanged.
+pub(in crate::hir_eval) fn read_memory_cell(s: &str, ty: &Type) -> NumericResult<V> {
+    read_cell(s, ty)
+        .map_err(|fault| {
+            if fault != wide::RESOURCE {
+                return fault;
+            }
+            let mut scalar = ty;
+            while let Type::Optional(inner) = scalar {
+                scalar = inner;
+            }
+            fn unsigned(s: &str) -> &str {
+                s.strip_prefix(['+', '-']).unwrap_or(s)
+            }
+            let digits = |s: &str| s.bytes().all(|byte| byte.is_ascii_digit());
+            let integer = |s: &str| {
+                let s = unsigned(s);
+                !s.is_empty() && digits(s)
+            };
+            match scalar {
+                Type::Prim(Prim::N | Prim::Z)
+                    if !integer(s.strip_suffix(['n', 'z', 'q']).unwrap_or(s)) =>
+                {
+                    "expected an exact integer"
+                }
+                Type::Prim(Prim::Q) => {
+                    let valid = if let Some((numerator, denominator)) = s.split_once('/') {
+                        integer(numerator) && integer(denominator)
+                    } else if let Some((whole, fraction)) = unsigned(s).split_once('.') {
+                        (!whole.is_empty() || !fraction.is_empty())
+                            && digits(whole)
+                            && digits(fraction)
+                    } else {
+                        integer(s)
+                    };
+                    if valid {
+                        fault
+                    } else {
+                        "expected a decimal or rational"
+                    }
+                }
+                _ => fault,
+            }
+        })
+        // Inline fraction parsing may not have used the scalar host guard.
+        .and_then(wide::guard_embedded)
+}
+
 fn writable_scalar(v: &V) -> NumericResult<Option<&V>> {
     match v {
         V::Optional(None) => Ok(None),

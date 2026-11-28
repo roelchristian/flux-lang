@@ -30,6 +30,7 @@ enum Operation {
 enum MapMode {
     Value,
     Action,
+    FallibleValue,
     FallibleAction,
 }
 
@@ -150,7 +151,10 @@ impl Eval<'_> {
         let (op, signature) = match (op, args.as_slice(), inputs) {
             (CoreOp::ActionPure, [value], [_]) => (Operation::Pure(value.clone()), None),
             (
-                id @ (CoreOp::ActionMap | CoreOp::ActionBind | CoreOp::ActionBindResult),
+                id @ (CoreOp::ActionMap
+                | CoreOp::ActionBind
+                | CoreOp::ActionMapResult
+                | CoreOp::ActionBindResult),
                 [f, a],
                 [sig @ Type::Fun(..), Type::Action(_)],
             ) => (
@@ -160,6 +164,7 @@ impl Eval<'_> {
                     mode: match id {
                         CoreOp::ActionMap => MapMode::Value,
                         CoreOp::ActionBind => MapMode::Action,
+                        CoreOp::ActionMapResult => MapMode::FallibleValue,
                         _ => MapMode::FallibleAction,
                     },
                 },
@@ -303,17 +308,26 @@ impl Eval<'_> {
                         let plan = node(&a);
                         match &plan.op {
                             Operation::Map { function, mode, .. } => match (mode, value) {
-                                (MapMode::FallibleAction, V::Outcome(Ok(payload))) => {
-                                    Cursor::Force(self.invoke_context(
+                                (
+                                    kind @ (MapMode::FallibleValue | MapMode::FallibleAction),
+                                    V::Outcome(Ok(payload)),
+                                ) => {
+                                    let result = self.invoke_context(
                                         plan,
                                         function.clone(),
                                         payload.as_ref().clone(),
-                                    )?)
+                                    )?;
+                                    if matches!(kind, MapMode::FallibleValue) {
+                                        Cursor::Return(succeeded(result))
+                                    } else {
+                                        Cursor::Force(result)
+                                    }
                                 }
-                                (MapMode::FallibleAction, failure @ V::Outcome(Err(_))) => {
-                                    Cursor::Return(failure)
-                                }
-                                (MapMode::FallibleAction, _) => {
+                                (
+                                    MapMode::FallibleValue | MapMode::FallibleAction,
+                                    failure @ V::Outcome(Err(_)),
+                                ) => Cursor::Return(failure),
+                                (MapMode::FallibleValue | MapMode::FallibleAction, _) => {
                                     return Err(invariant(
                                         plan.span,
                                         "expected checked Result from fallible action",

@@ -8,11 +8,26 @@ use crate::{
 use num_integer::Integer;
 use num_traits::{ToPrimitive, Zero};
 
+pub(in crate::hir_eval) const NONFINITE_REAL: &str = "nonfinite real result";
+pub(in crate::hir_eval) const NEGATIVE_SQRT: &str = "square root of a negative number";
+
+pub(in crate::hir_eval) fn sqrt(value: &V) -> NumericResult<V> {
+    if matches!(value, V::Wide(_)) {
+        return finite(wide::sqrt(&wide::ratio(value)?)?);
+    }
+    let x = crate::hir_eval::real_of(value)?;
+    if x < 0.0 {
+        Err(NEGATIVE_SQRT)
+    } else {
+        finite(x.sqrt())
+    }
+}
+
 pub(in crate::hir_eval) fn finite(v: f64) -> NumericResult<V> {
     if v.is_finite() {
         Ok(V::Real(v))
     } else {
-        Err("nonfinite real result")
+        Err(NONFINITE_REAL)
     }
 }
 

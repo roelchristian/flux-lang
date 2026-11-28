@@ -7,6 +7,10 @@ use num_rational::BigRational;
 use num_traits::{One, Signed};
 use std::f64::consts::{E, PI, TAU};
 
+pub(super) const LN_DOMAIN: &str = "logarithm requires a positive argument";
+pub(super) const LOG_DOMAIN: &str =
+    "math.log requires a positive base other than 1 and a positive argument";
+
 fn root(degree: &V, x: f64) -> NumericResult<f64> {
     let n = wide::integral(degree)?;
     if !n.is_positive() {
@@ -42,7 +46,7 @@ fn unary(op: CoreOp, x: f64) -> NumericResult<f64> {
     Ok(match op {
         MathExp => libm::exp(x),
         MathExpm1 => libm::expm1(x),
-        MathLn | MathLog10 if x <= 0.0 => return Err("logarithm requires a positive argument"),
+        MathLn | MathLog10 if x <= 0.0 => return Err(LN_DOMAIN),
         MathLn => libm::log(x),
         MathLog10 => libm::log10(x),
         MathLog1p if x <= -1.0 => return Err("math.log1p requires an argument greater than -1"),
@@ -70,7 +74,7 @@ fn binary(op: CoreOp, x: f64, y: f64) -> NumericResult<f64> {
     use CoreOp::*;
     Ok(match op {
         MathLog if x <= 0.0 || x == 1.0 || y <= 0.0 => {
-            return Err("math.log requires a positive base other than 1 and a positive argument");
+            return Err(LOG_DOMAIN);
         }
         MathLog => libm::log(y) / libm::log(x),
         MathPow if x == 0.0 && y < 0.0 => return Err(DIV_BY_ZERO),

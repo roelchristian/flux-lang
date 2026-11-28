@@ -30,6 +30,24 @@ impl Engine<'_> {
         Ok(a(result(ok, Self::standard_type("csverr"))))
     }
 
+    pub(super) fn csv_decode_type(&mut self, want: Option<&Type>) -> R<Type> {
+        if let Some(Type::Result(ok, _)) = want.map(|t| self.cx.resolve(t)) {
+            if let Type::Table(row) = *ok {
+                self.csv_row(&row)?;
+                return Ok(result(Type::Table(row), Self::standard_type("csverr")));
+            }
+        }
+        Err(self.err("csv.decode requires a closed named table success type annotation"))
+    }
+
+    pub(super) fn csv_encode_type(&mut self, ty: &Type) -> R<Type> {
+        let Type::Table(row) = self.cx.resolve(ty) else {
+            return Err(self.err("csv.encode requires a statically known table schema"));
+        };
+        self.csv_row(&row)?;
+        Ok(result(p(Prim::S), Self::standard_type("csverr")))
+    }
+
     pub(super) fn binary_fold_seed(&self, want: Option<&Type>) -> Option<Type> {
         if let Some(Type::Action(result)) = want.map(|ty| self.cx.resolve(ty)) {
             if let Type::Result(value, _) = *result {

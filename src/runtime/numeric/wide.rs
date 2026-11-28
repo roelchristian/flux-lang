@@ -1,7 +1,11 @@
 //! Heap representation and algorithms reached only when an exact value is
 //! decimal or cannot be held in the inline fraction.
 use super::super::{array::Dense, resources, CoreOp, Domain, Exact, NumericResult, DIV_BY_ZERO, V};
-use super::{decimal::Decimal, weighted};
+use super::{
+    arithmetic::{NEGATIVE_SQRT, NONFINITE_REAL},
+    decimal::Decimal,
+    weighted,
+};
 use crate::hir_eval::resources::SharedValues;
 use num_bigint::{BigInt, BigUint};
 use num_integer::Integer;
@@ -620,7 +624,7 @@ pub(in crate::hir_eval) fn to_real(x: &BigRational) -> NumericResult<f64> {
 /// lossy converted radicand determines the result.
 pub(in crate::hir_eval) fn sqrt(x: &BigRational) -> NumericResult<f64> {
     if x.is_negative() {
-        return Err("square root of a negative number");
+        return Err(NEGATIVE_SQRT);
     }
     if x.is_zero() {
         return Ok(0.0);
@@ -631,7 +635,7 @@ pub(in crate::hir_eval) fn sqrt(x: &BigRational) -> NumericResult<f64> {
     // Only compare at nearby exponents. The most extreme estimates can be
     // classified before a shift, avoiding work proportional to input width.
     if e > 2048 {
-        return Err("nonfinite real result");
+        return Err(NONFINITE_REAL);
     }
     if e < -2150 {
         return Ok(0.0);
@@ -645,12 +649,12 @@ pub(in crate::hir_eval) fn sqrt(x: &BigRational) -> NumericResult<f64> {
     }
     let mut exponent = e.div_euclid(2);
     if exponent >= 1024 {
-        return Err("nonfinite real result");
+        return Err(NONFINITE_REAL);
     }
     let normal = exponent >= -1022;
     let shift = 2 * if normal { 52 - exponent } else { 1074 };
     let rounded = |num: &BigUint, den: &BigUint| -> NumericResult<u64> {
-        let q = (num / den).sqrt().to_u64().ok_or("nonfinite real result")?;
+        let q = (num / den).sqrt().to_u64().ok_or(NONFINITE_REAL)?;
         let mid = BigUint::from(2 * q + 1);
         let cmp = (num << 2usize).cmp(&(&mid * &mid * den));
         Ok(q + u64::from(cmp.is_gt() || (cmp.is_eq() && q & 1 == 1)))
@@ -669,7 +673,7 @@ pub(in crate::hir_eval) fn sqrt(x: &BigRational) -> NumericResult<f64> {
         exponent += 1;
     }
     if exponent >= 1024 {
-        return Err("nonfinite real result");
+        return Err(NONFINITE_REAL);
     }
     Ok(f64::from_bits(
         (((exponent + 1023) as u64) << 52) | (significand & ((1u64 << 52) - 1)),

@@ -639,17 +639,19 @@ impl Lower<'_> {
         if matches!(
             &kind,
             Call(
-                Target::Builtin(CoreOp::CsvRead | CoreOp::ArrowRead | CoreOp::ParquetRead),
+                Target::Builtin(
+                    CoreOp::CsvRead | CoreOp::CsvDecode | CoreOp::ArrowRead | CoreOp::ParquetRead
+                ),
                 _
             ) | Reference(Target::Builtin(
-                CoreOp::CsvRead | CoreOp::ArrowRead | CoreOp::ParquetRead
+                CoreOp::CsvRead | CoreOp::CsvDecode | CoreOp::ArrowRead | CoreOp::ParquetRead
             ))
         ) && csv_returns_table(&ty)
             && table_schema.is_none()
         {
             return Err(Boundary::unsupported(
                 span,
-                "typed CSV read requires a closed row schema",
+                "typed data operation requires a closed row schema",
             ));
         }
         let lift_mode = match &kind {

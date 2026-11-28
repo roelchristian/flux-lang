@@ -26,6 +26,27 @@ pub(super) fn apply(
     span: Span,
 ) -> R<V> {
     use CoreOp::*;
+    // Recover only the mathematical failure modes of these scalar kernels.
+    // In particular, checked arguments and runtime control failures are not
+    // intercepted by lifting or by a general diagnostic-to-result conversion.
+    use crate::hir_eval::arithmetic::{sqrt, NEGATIVE_SQRT, NONFINITE_REAL};
+    use transcendental::{LN_DOMAIN, LOG_DOMAIN};
+    let checked = match (op, args) {
+        (CheckedSqrt, [v]) => Some(sqrt(v)),
+        (CheckedLn, [V::Real(_)]) => Some(transcendental::apply(MathLn, args, ty)),
+        (CheckedLog, [V::Real(_), V::Real(_)]) => Some(transcendental::apply(MathLog, args, ty)),
+        (CheckedExp, [V::Real(_)]) => Some(transcendental::apply(MathExp, args, ty)),
+        _ => None,
+    };
+    if let Some(result) = checked {
+        return match result {
+            Ok(value) => Ok(super::succeeded(value)),
+            Err(fault @ (NEGATIVE_SQRT | LN_DOMAIN | LOG_DOMAIN | NONFINITE_REAL)) => {
+                super::effects::numeric_failure(eval.p, fault, span)
+            }
+            Err(fault) => Err(error(span, fault)),
+        };
+    }
     let kernel: fn(CoreOp, &[V], &Type) -> NumericResult<V> = match op {
         MathFloor | MathCeil | MathTrunc | MathRound | MathSign | MathFrac | MathRecip => {
             elementary::apply

@@ -237,10 +237,19 @@ fn error_type_must_agree_in_direct_and_first_class_composition() {
     let prelude = r#"
 << "act"
 source:!(z^s) := act.pure (^0 "source")
+identity(x:z):z := x
 next(x:z):!(z^z) := act.pure (^1 x)
 plain(x:z):!z := act.pure x
 "#;
     for (body, diagnostic) in [
+        (
+            "bad:!(z^z) := act.map_result &identity source",
+            "incompatible error type",
+        ),
+        (
+            "bad:(z->z)->!(z^s)->!(z^z) := &act.map_result",
+            "incompatible error type",
+        ),
         (
             "bad := act.bind_result &next source",
             "incompatible error type",
@@ -279,26 +288,72 @@ chain := act.bind_result &never seed
     ()
 "#;
 
+const MAP_ORIGIN: &str = r#"
+<< "act"
+seed:!(z^s) := !^ =>
+    ^: "original origin"
+never(x:z):z := // x 0z
+chain := act.map_result &never seed
+!^ =>
+    ignored := ^? ! chain
+    ()
+"#;
+
 #[test]
-fn fallible_bind_retains_original_raise_and_explicit_propagation_spans() {
-    let parsed = parse_canonical(ORIGIN);
-    let ready = prepare(&parsed, Mode::Script, Policy::TypedOnly).unwrap();
-    for optimize in [false, true] {
-        let error = hir_eval::run_with_options(
-            ready.hir().unwrap(),
-            RuntimeOptions {
-                optimize,
-                ..Default::default()
-            },
-        )
-        .unwrap_err();
-        let diagnostic = error.structured().unwrap();
-        assert_eq!(diagnostic.category, Category::RuntimeOperational);
-        assert_eq!(diagnostic.primary.start, ORIGIN.find("^:").unwrap());
-        assert!(diagnostic.message.contains("original origin"), "{error}");
-        assert_eq!(diagnostic.related.len(), 1, "{error}");
-        assert_eq!(diagnostic.related[0].span.start, ORIGIN.find("^?").unwrap());
+fn fallible_map_and_bind_retain_original_raise_and_explicit_propagation_spans() {
+    for source in [ORIGIN, MAP_ORIGIN] {
+        let parsed = parse_canonical(source);
+        let ready = prepare(&parsed, Mode::Script, Policy::TypedOnly).unwrap();
+        for optimize in [false, true] {
+            let error = hir_eval::run_with_options(
+                ready.hir().unwrap(),
+                RuntimeOptions {
+                    optimize,
+                    ..Default::default()
+                },
+            )
+            .unwrap_err();
+            let diagnostic = error.structured().unwrap();
+            assert_eq!(diagnostic.category, Category::RuntimeOperational);
+            assert_eq!(diagnostic.primary.start, source.find("^:").unwrap());
+            assert!(diagnostic.message.contains("original origin"), "{error}");
+            assert_eq!(diagnostic.related.len(), 1, "{error}");
+            assert_eq!(diagnostic.related[0].span.start, source.find("^?").unwrap());
+        }
     }
+}
+
+#[test]
+fn fallible_map_replays_source_and_leaves_nested_results_and_actions_as_data() {
+    in_both_policies(
+        r#"
+<< "act"
+source:!(z^s) := ! =>
+    said := ! print "source"
+    ^1 7z
+next(x:z):z := + x 1z
+later(x:z):!z := ! =>
+    said := ! print "nested"
+    + x 10z
+rejected(x:z):z^s := ^0 "payload"
+mapper:(z->z)->!(z^s)->!(z^s) := &act.map_result
+partial := @ mapper &next
+mapped := @ partial source
+inner_action := act.map_result &later source
+inner_result := act.map_result &rejected source
+!^ =>
+    ! print "constructed"
+    ! print (! mapped)
+    ! print (! mapped)
+    ! print (! inner_result)
+    active := ^= ! inner_action =>
+        _ : act.pure 0z
+    ! print "still suspended"
+    ! print (! active)
+"#,
+        "constructed\nsource\nok 8\nsource\nok 8\nsource\nok err payload\nsource\nstill suspended\nnested\n17\n",
+        None,
+    );
 }
 
 struct TraceInput {

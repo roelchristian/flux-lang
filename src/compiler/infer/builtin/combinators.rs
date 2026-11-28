@@ -106,7 +106,10 @@ impl Engine<'_> {
     ) -> (Vec<Type>, Type) {
         use CoreOp::*;
         let wanted = want.map(|ty| self.cx.resolve(ty));
-        let fallible_action = matches!(op, ActionBindResult | ActionTraverseResult);
+        let fallible_action = matches!(
+            op,
+            ActionMapResult | ActionBindResult | ActionTraverseResult
+        );
         let (payload, error) = match wanted {
             Some(Type::Action(t)) if fallible_action => match *t {
                 Type::Result(ok, err) => (Some(*ok), Some(*err)),
@@ -159,18 +162,21 @@ impl Engine<'_> {
                 vec![f(item.clone(), a(element.clone())), s(item)],
                 a(s(element)),
             ),
-            ActionBindResult | ActionTraverseResult => {
+            ActionMapResult | ActionBindResult | ActionTraverseResult => {
                 self.saw_result = true;
                 let error = error.unwrap_or_else(|| self.cx.fresh());
-                let next = f(item.clone(), a(result(element.clone(), error.clone())));
-                if op == ActionBindResult {
-                    (
-                        vec![next, a(result(item, error.clone()))],
-                        a(result(element, error)),
-                    )
+                let mapped = if op == ActionMapResult {
+                    element.clone()
                 } else {
-                    (vec![next, s(item)], a(result(s(element), error)))
-                }
+                    a(result(element.clone(), error.clone()))
+                };
+                let next = f(item.clone(), mapped);
+                let (input, output) = if op == ActionTraverseResult {
+                    (s(item), s(element))
+                } else {
+                    (a(result(item, error.clone())), element)
+                };
+                (vec![next, input], a(result(output, error)))
             }
             OptAp => (
                 vec![o(f(item.clone(), element.clone())), o(item)],

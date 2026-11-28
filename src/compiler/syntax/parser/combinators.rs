@@ -183,3 +183,56 @@ pub(crate) fn combinator_operands(expr: &Expr) -> Option<&[Expr]> {
         _ => None,
     }
 }
+
+/// A parser-lowered modifier with a result-shape rule. Compile-time
+/// inspection consumes the original operands, never executes the modifier.
+pub(crate) enum ShapeCombinator<'a> {
+    Compose(&'a Expr, &'a Expr),
+    Rank {
+        rank: &'a Expr,
+        callback: &'a Expr,
+        operation: &'a Expr,
+    },
+}
+
+pub(crate) fn shape_combinator(expr: &Expr) -> Option<ShapeCombinator<'_>> {
+    let [first, second] = combinator_operands(expr)? else {
+        return None;
+    };
+    let Expr::Call(_, args) = expr else {
+        return None;
+    };
+    let Expr::Lambda(_, closure) = &args[0] else {
+        return None;
+    };
+    let Expr::Lambda(params, body) = closure.as_ref() else {
+        return None;
+    };
+    if !params.iter().map(String::as_str).eq([INPUT]) {
+        return None;
+    }
+    let Expr::Call(op, args) = body.as_ref() else {
+        return None;
+    };
+    match (op.as_str(), args.as_slice()) {
+        ("@", [Expr::Name(left), Expr::Call(nested, args)]) if left == LEFT && nested == "@" => {
+            match args.as_slice() {
+                [Expr::Name(right), Expr::Name(input)] if right == RIGHT && input == INPUT => {
+                    Some(ShapeCombinator::Compose(first, second))
+                }
+                _ => None,
+            }
+        }
+        ("arr.rankmap", [Expr::Name(left), Expr::Name(right), Expr::Name(input)])
+            if left == LEFT && right == RIGHT && input == INPUT =>
+        {
+            // The checker must still resolve the operation's binding.
+            Some(ShapeCombinator::Rank {
+                rank: first,
+                callback: second,
+                operation: body,
+            })
+        }
+        _ => None,
+    }
+}

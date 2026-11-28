@@ -78,8 +78,8 @@ pub(crate) use engine::{
 use value::{
     as_bool, as_seq, canonical_key_work, check_write_cell, collection, column_rows, equal,
     equal_metered, find_key, function, key_metered, key_with_budget, layout, named, order,
-    order_metered, projection, read_cell, sort_work, wrap, wrap_shared, write_cell, Action,
-    Collection, Function, Key, VariantValue, KEY_WORK_LIMIT, V,
+    order_metered, projection, read_cell, read_memory_cell, sort_work, wrap, wrap_shared,
+    write_cell, Action, Collection, Function, Key, VariantValue, KEY_WORK_LIMIT, V,
 };
 
 pub(crate) use numeric::plan::describe as describe_numerical_plan;

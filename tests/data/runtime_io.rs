@@ -262,3 +262,49 @@ fn an_injected_reader_can_reenter_without_inheriting_the_outer_allowance() {
     .unwrap();
     assert_eq!(output, b"abc\n");
 }
+
+#[test]
+fn pure_csv_codecs_do_not_access_host_or_debit_io_budgets() {
+    use flux_lang::IoLimits;
+    let source = r#"
+<< "csv"
+
+obs ::
+    value : q
+decoded : #obs^csverr := csv.decode "value\n17/6\n"
+roundtrip : s^csverr := ^ =>
+    rows := ^? decoded
+    ^? csv.encode rows
+!^ =>
+    wire := ^? roundtrip
+    asserted := ? (== wire "value\r\n17/6\r\n") 1q (/ 1q 0q)
+    ()
+"#;
+
+    for optimize in [false, true] {
+        for strict in [false, true] {
+            let mut input = Input {
+                payload: b"must not be read".to_vec(),
+                paths: Vec::new(),
+            };
+            let mut sink = Vec::new();
+            IoLimits {
+                max_input_bytes: Some(0),
+                max_output_bytes: Some(0),
+            }
+            .during(|| {
+                checked_host_run(
+                    source,
+                    &mut input,
+                    &mut io::empty(),
+                    &mut sink,
+                    optimize,
+                    strict,
+                )
+            })
+            .unwrap();
+            assert!(input.paths.is_empty());
+            assert!(sink.is_empty());
+        }
+    }
+}

@@ -84,6 +84,10 @@ impl Builtin {
                 "On each force, apply the callable to each input from left to right and force its action before visiting the next input. Construction invokes no callbacks.",
                 None,
             ),
+            ActionMapResult => (
+                "On each force, execute the source action. Return a typed failure unchanged, or apply the callable to the successful payload and wrap its value in success. Returned actions remain suspended.",
+                None,
+            ),
             ActionBindResult => (
                 "Suspend a fallible action and an action-producing continuation with the same result error type. On force, an existing failure is returned unchanged without calling the continuation; a success passes its payload to the continuation and forces its returned action.",
                 None,
@@ -231,6 +235,18 @@ impl Builtin {
                 "Check scalar division and return a result with the numerr error type. Unlike /, a zero divisor is a recoverable error here.",
                 Some("<< \"math\"\n\nout := math.div 1q 0q"),
             ),
+            CheckedSqrt => (
+                "Check scalar square root, including wide exact input. Negative radicands and nonfinite results return range in r^numerr.",
+                Some("math.sqrt_checked -1q"),
+            ),
+            CheckedLn | CheckedLog => (
+                "Check a scalar real logarithm. Nonpositive arguments, an invalid base, and nonfinite results return range in r^numerr.",
+                None,
+            ),
+            CheckedExp => (
+                "Check scalar real exponentiation e^x. Nonfinite results return range in r^numerr; finite underflow to zero is allowed.",
+                Some("math.exp_checked 1000r"),
+            ),
             Reduce => (
                 "Reduce left-to-right with a binary callback ~a->~a->~a, seeding from the first value. An empty lane yields absence. A dense reduction yields optional elements, without executing returned actions.",
                 Some("total := @/ &+ [1z 2z 3z]"),
@@ -249,6 +265,14 @@ impl Builtin {
             ),
             CsvWrite => (
                 "Construct a suspended write action for a supported named table schema. Retain schema field order and report an existing destination without overwriting it.",
+                None,
+            ),
+            CsvDecode => (
+                "Decode in-memory UTF-8 CSV using a contextual #row^csverr annotation for a closed named schema. Does not open a file.",
+                None,
+            ),
+            CsvEncode => (
+                "Encode a supported named table as CSV text in schema order, returning s^csverr without writing a file.",
                 None,
             ),
             TableSelect => (

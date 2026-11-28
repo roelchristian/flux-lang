@@ -55,7 +55,6 @@ fn definition(
     edge(def.body, limit, def.span)?;
     introduce(symbols, def.symbol, def.span)?;
     if let Some(inputs) = p.shape_inputs(def.symbol) {
-        use crate::core::shape::{Dimension, MAX_RANK, MAX_VARIABLES};
         let bad = || invalid(def.span, "invalid HIR array shape input contract");
         if inputs.len() != def.formals.len() || inputs.iter().all(Option::is_none) {
             return Err(bad());
@@ -65,15 +64,11 @@ fn definition(
             let Type::Fun(arg, rest) = ty else {
                 return Err(bad());
             };
-            if let Some(input) = input {
-                if arg.array_element().is_none()
-                    || input.len() > MAX_RANK
-                    || input
-                        .iter()
-                        .any(|d| matches!(d, Dimension::Slot(i) if *i >= MAX_VARIABLES))
-                {
-                    return Err(bad());
-                }
+            if input
+                .as_ref()
+                .is_some_and(|input| !valid_shape_input(input, arg, 0))
+            {
+                return Err(bad());
             }
             ty = rest;
         }
@@ -85,6 +80,36 @@ fn definition(
         introduce(symbols, formal, def.span)?;
     }
     Ok(())
+}
+
+fn valid_shape_input(input: &crate::core::shape::Refinement, ty: &Type, depth: usize) -> bool {
+    use crate::core::shape::{Dimension, Refinement, MAX_RANK, MAX_VARIABLES, MAX_WRAPPER_DEPTH};
+
+    if depth > MAX_WRAPPER_DEPTH {
+        return false;
+    }
+    match (input, ty) {
+        (Refinement::Array(dims), ty) => {
+            ty.array_element().is_some()
+                && dims.len() <= MAX_RANK
+                && dims
+                    .iter()
+                    .all(|d| !matches!(d, Dimension::Slot(i) if *i >= MAX_VARIABLES))
+        }
+        (Refinement::Optional(inner), Type::Optional(ty)) => {
+            valid_shape_input(inner, ty, depth + 1)
+        }
+        (Refinement::Result { success, failure }, Type::Result(ok, err)) => {
+            (success.is_some() || failure.is_some())
+                && success
+                    .as_deref()
+                    .is_none_or(|shape| valid_shape_input(shape, ok, depth + 1))
+                && failure
+                    .as_deref()
+                    .is_none_or(|shape| valid_shape_input(shape, err, depth + 1))
+        }
+        _ => false,
+    }
 }
 
 fn constructor(p: &HirProgram, id: SymbolId, span: Span) -> Result<&ConstructorDef, Error> {
@@ -790,6 +815,28 @@ mod tests {
     }
 
     #[test]
+    fn shaped_input_admission_checks_each_result_branch_against_its_own_type() {
+        use crate::core::shape::{Dimension, Refinement};
+
+        let mut ir = checked_hir("echo(x: ?(array[z | 2] ^ s)): ?(array[z] ^ s) := x");
+        validate(&ir).unwrap();
+        let &id = ir.shape_inputs.keys().next().unwrap();
+        let array = Box::new(Refinement::Array(Box::new([Dimension::Exact(2)])));
+        ir.shape_inputs.insert(
+            id,
+            [Some(Refinement::Optional(Box::new(Refinement::Result {
+                success: None,
+                failure: Some(array),
+            })))]
+            .into(),
+        );
+        assert!(validate(&ir)
+            .unwrap_err()
+            .message
+            .contains("invalid HIR array shape input contract"));
+    }
+
+    #[test]
     fn dense_pointwise_plans_are_checked_before_execution() {
         let ir =
             checked_hir("a := form [1n] [1z]; b := + a a; c := + a 1z; d := + 1z a; e := -: a;");
@@ -966,10 +1013,13 @@ mod tests {
         let ir = checked_hir(
             r#"
 << "act"
+render(x:z):s := "mapped"
 next(x:z):!(s^s) := act.pure (^1 "next")
 source:!(z^s) := act.pure (^1 7z)
+mapped:!(s^s) := act.map_result &render source
 bound:!(s^s) := act.bind_result &next source
 traversed:!([s]^s) := act.traverse_result &next [7z]
+map:(z->s)->!(z^s)->!(s^s) := &act.map_result
 bind:(z->!(s^s))->!(z^s)->!(s^s) := &act.bind_result
 traverse:(z->!(s^s))->[z]->!([s]^s) := &act.traverse_result
 "#,
@@ -977,6 +1027,8 @@ traverse:(z->!(s^s))->[z]->!([s]^s) := &act.traverse_result
         validate(&ir).unwrap();
 
         for (op, reference) in [
+            (CoreOp::ActionMapResult, false),
+            (CoreOp::ActionMapResult, true),
             (CoreOp::ActionBindResult, false),
             (CoreOp::ActionBindResult, true),
             (CoreOp::ActionTraverseResult, false),

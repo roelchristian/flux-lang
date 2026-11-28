@@ -112,6 +112,18 @@ pub(crate) fn read041_with_input(input: &mut dyn RuntimeInput, path: &str) -> Fi
     read_text_with_input(input, path, "CSV", CSV_MAX_BYTES)
 }
 
+/// The pure decoder shares the file codec's fixed wire-size limit, but
+/// in-memory UTF-8 is not a host input transfer.
+pub(crate) fn check_memory_input(s: &str) -> CsvResult<()> {
+    if s.len() as u64 > CSV_MAX_BYTES {
+        Err(CsvFault::header(format!(
+            "CSV input exceeds {CSV_MAX_BYTES} bytes"
+        )))
+    } else {
+        Ok(())
+    }
+}
+
 pub(crate) fn decode041(s: &str) -> CsvResult<Vec<Vec<String>>> {
     #[derive(PartialEq, Eq)]
     enum State {
@@ -305,7 +317,7 @@ fn quote_field(field: &str, row: usize, column: usize) -> bool {
         || (row == 0 && column == 0 && field.starts_with('\u{feff}'))
 }
 
-fn encode_into(out: &mut String, rows: &[Vec<String>]) {
+pub(crate) fn encode_into(out: &mut String, rows: &[Vec<String>]) {
     for (i, row) in rows.iter().enumerate() {
         for (j, field) in row.iter().enumerate() {
             if j != 0 {
@@ -349,38 +361,49 @@ fn encoded_len(rows: &[Vec<String>]) -> Option<usize> {
     Some(bytes)
 }
 
+pub(crate) enum CsvWireFault {
+    File(FileFault),
+    Format(CsvFault),
+}
+
+impl From<io_budget::IoStop> for CsvWireFault {
+    fn from(stop: io_budget::IoStop) -> Self {
+        Self::File(stop.into())
+    }
+}
+
+fn output_fault(path: Option<&str>, diagnostic: String) -> CsvWireFault {
+    match path {
+        Some(path) => CsvWireFault::File(IoFault::details(IoKind::Write, path, diagnostic).into()),
+        None => CsvWireFault::Format(CsvFault::header(diagnostic)),
+    }
+}
+
 /// Keep the typed CSV staging grid bounded before copying its cell text.
-/// These are preflights, not debits; the actual writer charges once.
+/// Both codecs share format bounds; only the file codec preflights external
+/// output, which the actual writer charges once.
 pub(crate) struct CsvWireSize<'a> {
-    path: &'a str,
+    path: Option<&'a str>,
     bytes: usize,
     row_bytes: usize,
-    rejected: Option<FileFault>,
+    rejected: Option<CsvWireFault>,
 }
 
 impl<'a> CsvWireSize<'a> {
-    pub(crate) fn new(path: &'a str, rows: usize, width: usize) -> Self {
+    pub(crate) fn new(path: Option<&'a str>, rows: usize, width: usize) -> Self {
         let rejected = if width == 0 {
-            Some(
-                IoFault::details(
-                    IoKind::Write,
-                    path,
-                    "CSV row 1: expected 1 fields, found 0".into(),
-                )
-                .into(),
-            )
+            Some(output_fault(
+                path,
+                "CSV row 1: expected 1 fields, found 0".into(),
+            ))
         } else if rows
             .checked_mul(width)
             .is_none_or(|cells| cells > CSV_MAX_CELLS)
         {
-            Some(
-                IoFault::details(
-                    IoKind::Write,
-                    path,
-                    format!("CSV output exceeds {CSV_MAX_CELLS} cells"),
-                )
-                .into(),
-            )
+            Some(output_fault(
+                path,
+                format!("CSV output exceeds {CSV_MAX_CELLS} cells"),
+            ))
         } else {
             None
         };
@@ -398,23 +421,30 @@ impl<'a> CsvWireSize<'a> {
 
     /// Once staging is refused, callers still validate their checked scalar
     /// cells in order, but do not format or retain any more bytes.
-    pub(crate) fn row(&mut self) -> FileResult<()> {
-        io_budget::check_output(0)?;
+    pub(crate) fn row(&mut self) -> Result<(), CsvWireFault> {
+        if self.path.is_some() {
+            io_budget::check_output(0)?;
+        }
         self.add_bytes(Some(self.row_bytes))
     }
 
-    pub(crate) fn field(&mut self, text: &str, row: usize, column: usize) -> FileResult<()> {
+    pub(crate) fn field(
+        &mut self,
+        text: &str,
+        row: usize,
+        column: usize,
+    ) -> Result<(), CsvWireFault> {
         if self.staging() {
             self.add_bytes(field_bytes(text, row, column))?;
         }
         Ok(())
     }
 
-    pub(crate) fn finish(self) -> FileResult<()> {
-        self.rejected.map_or(Ok(()), Err)
+    pub(crate) fn finish(self) -> Result<usize, CsvWireFault> {
+        self.rejected.map_or(Ok(self.bytes), Err)
     }
 
-    fn add_bytes(&mut self, extra: Option<usize>) -> FileResult<()> {
+    fn add_bytes(&mut self, extra: Option<usize>) -> Result<(), CsvWireFault> {
         if !self.staging() {
             return Ok(());
         }
@@ -422,16 +452,23 @@ impl<'a> CsvWireSize<'a> {
             .and_then(|extra| self.bytes.checked_add(extra))
             .filter(|bytes| (*bytes as u64) <= CSV_MAX_BYTES)
         else {
-            self.rejected = Some(output_too_large(self.path, "CSV", CSV_MAX_BYTES));
+            self.rejected = Some(output_fault(
+                self.path,
+                format!("CSV output exceeds {CSV_MAX_BYTES} bytes"),
+            ));
             return Ok(());
         };
-        match io_budget::check_output(bytes) {
-            Ok(()) => self.bytes = bytes,
-            Err(io_budget::IoStop::OutputLimit) => {
-                self.rejected = Some(io_budget::IoStop::OutputLimit.into());
+        if self.path.is_some() {
+            match io_budget::check_output(bytes) {
+                Ok(()) => (),
+                Err(io_budget::IoStop::OutputLimit) => {
+                    self.rejected = Some(io_budget::IoStop::OutputLimit.into());
+                    return Ok(());
+                }
+                Err(stop) => return Err(stop.into()),
             }
-            Err(stop) => return Err(stop.into()),
         }
+        self.bytes = bytes;
         Ok(())
     }
 }
