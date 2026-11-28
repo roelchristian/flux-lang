@@ -35,6 +35,10 @@ Custodia limits and profiling interface.
   collection operators, and multi-branch tuples and composition. Refresh
   the example corpus without changing its expected outputs.
 
+## Draft 0.36
+
+- Operatoria: symbolic checked contextual application, binding and traversal, plus reusable modifiers for argument order, iteration, rank, and outer products.
+
 ## Draft 0.35
 
 - Universalia: checked explicit interface records, container/result parameters, and polymorphic exact division without dynamic overload lookup.

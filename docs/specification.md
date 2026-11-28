@@ -260,6 +260,45 @@ application to a selector; `@&f X` is application to a reference. Write
 `@& &f &g` for product mapping and `@ &f X` for a spaced application.
 See [the combinator example](../examples/tacit/combinators.flx).
 
+### Operatoria: function modifiers
+
+Modifiers are ordinary first-class, curried functions. Constructing a
+modifier's result evaluates its written operands left to right, once.
+It does not invoke the supplied callback. Apply or compose the modified
+function using the usual `@`, `@@` and `@.` operators, or pass it as a
+callback. The corresponding references (for example, `&@>~`) allow the
+modifiers themselves to be passed around and partially applied.
+
+| Construction | Invocation |
+| --- | --- |
+| `@>~ F` | Swap two curried arguments: supplying X then Y calls F on Y then X. |
+| `@>^ N F` | Apply F successively N times to one input. F preserves the input type; N is a natural. Zero steps return the original input. Iterations and callback work are metered. |
+| `@># K F` | Apply F to rank-K cells of an array, as in `arr.rank K F ARRAY`. |
+| `@>* F` | Apply the binary F to the Cartesian pairs of two dense arrays, as in `arr.outer F A B`. |
+
+In a modern tacit body these forms designate the same modifiers, using
+the enclosing input(s) when a modified function is the body or a branch.
+Write `back/2 => @>~ -`, `offset/1 => @>^ 3n inc` or
+`row_totals/1 => @># 1n row_total`. Callback operands denote functions,
+not all-input tacit branches. A tacit count or rank is a literal or an
+explicit `@=` capture. A callback failure stops iteration at that
+step; actions returned as values remain suspended. Use the ordinary
+modifier form when constructing a function with a computed count.
+
+`@:: MF MX` is contextual application, `@>> F MX` is bind, and
+`@>/ F XS` traverses a sequence with a contextual callback.
+Application and bind admit optionals, results, suspended actions and
+sequences; traversal admits optional, result and action callbacks.
+These spellings select their existing qualified operation before HIR
+execution. A concrete contextual input, callback or result annotation
+must determine the operation. References such as `&@::` also need a
+checked context; there is no runtime overload search. Result error
+types and action suspension, Cartesian sequence ordering and failure
+rules remain those of the [contextual operations](#actions-and-sequence-composition).
+In a unary tacit body the source branch can be omitted, for example
+`collect/1 : [z] -> ?[z] => @>/ next`. The old standalone `@>` remains
+retired. See [the modifier example](../examples/tacit/modifiers.flx).
+
 ## Named and first-class functions
 
 Named parameters remain useful for pattern matching, substantial local
@@ -1416,7 +1455,8 @@ now name result operations.
 retains the same context and error type, and does not flatten a callback's
 returned context. Failures keep their original provenance. Neither form
 runs a suspended action. Use `opt.bind` or `res.bind` when the callback
-already returns the corresponding context; `@>` remains retired.
+already returns the corresponding context. `@>>` selects the same bind
+operation when its context is statically determined; standalone `@>` remains retired.
 
 | Operation | Type |
 |---|---|

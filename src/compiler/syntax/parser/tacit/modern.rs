@@ -6,8 +6,8 @@ use super::{
 use crate::{builtins, lexer::Token, Error};
 
 use super::super::{
-    expressions::scalar_literal, originated, Binding, Expr, FormattingApplication, PResult, Parser,
-    DIRECT_ARITY_LIMIT,
+    combinators, expressions::scalar_literal, originated, Binding, Expr, FormattingApplication,
+    PResult, Parser, DIRECT_ARITY_LIMIT,
 };
 
 #[derive(Clone, Copy)]
@@ -95,6 +95,14 @@ fn validate_expansion(root: &Tacit, surrounding_depth: usize) -> PResult<()> {
             }
             Kind::Nested(expr, _) => validate_nested_expression(expr, depth, &term.span)?,
             Kind::FunctionArg(term, _) => pending.push((term, depth)),
+            Kind::Modifier(_, count, callback) => {
+                pending.extend(
+                    count
+                        .iter()
+                        .chain(std::iter::once(callback))
+                        .map(|t| (t.as_ref(), depth + 4)),
+                );
+            }
             Kind::Conditional(c, yes, no) => pending.extend([
                 (c.as_ref(), depth),
                 (yes.as_ref(), depth),
@@ -115,14 +123,17 @@ fn boundary(token: &str) -> bool {
 
 fn callback_arity(name: &str, index: usize) -> Option<usize> {
     match (name, index) {
-        ("@:" | "?:" | "@" | "@@", 0) => Some(1),
+        ("@:" | "?:" | "@" | "@@" | "@>>" | "@>/", 0) => Some(1),
         ("@/" | "/:" | "\\:", 0) => Some(2),
         _ => None,
     }
 }
 
 fn implicit_source(name: &str) -> bool {
-    matches!(name, "@:" | "?:" | "@/" | "/:" | "\\:")
+    matches!(
+        name,
+        "@:" | "?:" | "@/" | "/:" | "\\:" | "@::" | "@>>" | "@>/"
+    )
 }
 
 impl Parser {
@@ -302,6 +313,35 @@ impl Parser {
                 "@." if self.eat("{") => {
                     Kind::Chain(self.tacit_many(level, cx, 2, true, captures)?)
                 }
+                "@>~" | "@>^" | "@>#" | "@>*" => {
+                    let op =
+                        combinators::Combinator::spelling(&token.text).expect("known modifier");
+                    let has_count = matches!(
+                        op,
+                        combinators::Combinator::Iterate | combinators::Combinator::Rank
+                    );
+                    let count = if has_count {
+                        let count = self.modern_term(level, cx, Position::Branch, captures)?;
+                        if !matches!(count.kind, Kind::Constant(_) | Kind::Capture(_)) {
+                            return Err(Error::new(
+                                count.span.start,
+                                "modifier count must be a literal or an @= capture",
+                            )
+                            .with_excerpt(count.span.end));
+                        }
+                        Some(Box::new(count))
+                    } else {
+                        None
+                    };
+                    let callback_arity = if has_count { 1 } else { 2 };
+                    let callback = self.modern_term(
+                        level,
+                        cx.arity(callback_arity),
+                        Position::Callback,
+                        captures,
+                    )?;
+                    Kind::Modifier(op, count, Box::new(callback))
+                }
                 "@." | "@," | "@&" | "@*" | "@?" => {
                     self.modern_operator(&token, level, cx, captures)?
                 }
@@ -356,6 +396,14 @@ impl Parser {
                 },
             }
         };
+        if let Kind::Modifier(op, ..) = &kind {
+            if !matches!(position, Position::Callback) && op.invocation_arity() != cx.cx.arity {
+                return Err(Error::new(start, format!(
+                    "tacit modifier `{}` needs {} input(s); use a nested callback or explicit application",
+                    token.text, op.invocation_arity()
+                )).with_excerpt(token.end));
+            }
+        }
         Ok(Tacit {
             kind,
             span: start..self.toks[self.pos - 1].end,

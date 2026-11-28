@@ -397,9 +397,77 @@ pub enum CoreOp {
     RecOver,
     RecPreview,
     RecOverSome,
+    ContextApply,
+    ContextBind,
+    ContextTraverse,
+    Iterate,
 }
 
 impl CoreOp {
+    /// Surface aliases replaced with concrete, checked operations before HIR admission.
+    pub(crate) const fn context_alias(self) -> bool {
+        matches!(
+            self,
+            Self::ContextApply | Self::ContextBind | Self::ContextTraverse
+        )
+    }
+
+    pub(crate) fn context_selector<'a>(
+        self,
+        first: &'a Type,
+        second: &'a Type,
+    ) -> Option<&'a Type> {
+        use CoreOp::*;
+        if first == &Type::Never || second == &Type::Never {
+            return Some(&Type::Never);
+        }
+        match self {
+            ContextApply if matches!(second, Type::Var(_)) && !matches!(first, Type::Var(_)) => {
+                Some(first)
+            }
+            ContextBind if matches!(second, Type::Var(_)) => match first {
+                Type::Fun(_, output) => Some(output),
+                _ => Some(second),
+            },
+            ContextApply | ContextBind => Some(second),
+            ContextTraverse => match first {
+                Type::Fun(_, output) => Some(output),
+                // The result expected by a first-class reference can already
+                // fix its context even before the input callback is typed.
+                Type::Var(_) => Some(first),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
+    pub(crate) fn context_identity(self, argument: &Type, output: Option<&Type>) -> Option<Self> {
+        use CoreOp::*;
+        let argument = match (argument, output) {
+            (Type::Var(_), Some(output)) => output,
+            _ => argument,
+        };
+        let matches = match (self, argument) {
+            (ContextApply, Type::Optional(_)) => OptAp,
+            (ContextApply, Type::Result(..)) => ResAp,
+            (ContextApply, Type::Action(_)) => ActionAp,
+            (ContextApply, Type::Seq(_)) => SeqAp,
+            (ContextBind, Type::Optional(_)) => OptBind,
+            (ContextBind, Type::Result(..)) => ResBind,
+            (ContextBind, Type::Action(_)) => ActionBind,
+            (ContextBind, Type::Seq(_)) => SeqBind,
+            (ContextTraverse, Type::Optional(_)) => OptTraverse,
+            (ContextTraverse, Type::Result(..)) => ResTraverse,
+            (ContextTraverse, Type::Action(_)) => ActionTraverse,
+            // Unproductive calls with bottom operands never dispatch.
+            (ContextApply, Type::Never) if output == Some(&Type::Never) => OptAp,
+            (ContextBind, Type::Never) if output == Some(&Type::Never) => OptBind,
+            (ContextTraverse, Type::Never) if output == Some(&Type::Never) => OptTraverse,
+            _ => return None,
+        };
+        Some(matches)
+    }
+
     pub(crate) const fn action_combinator(self) -> bool {
         matches!(
             self,

@@ -377,6 +377,10 @@
     "stdout": "(16, -8)\n"
   },
   {
+    "entry": "examples/tacit/modifiers.flx",
+    "stdout": "(5, ?1 [3 4 5], ?1 9)\n([3 7], [11 21 12 22])\n"
+  },
+  {
     "entry": "examples/tacit/nary.flx",
     "stdout": "(flux, 14)\n(25, 7)\n"
   },

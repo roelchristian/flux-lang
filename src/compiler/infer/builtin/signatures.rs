@@ -52,7 +52,18 @@ impl Engine<'_> {
             }
             return Ok(output);
         }
+        if let Some(op) = spec
+            .and_then(|entry| entry.op)
+            .filter(|op| op.context_alias())
+        {
+            return self.context_alias_types(op, xs, want);
+        }
         Ok(match n {
+            "iter.repeat" => {
+                self.unify(&xs[0], &p(N))?;
+                self.unify(&xs[1], &f(xs[2].clone(), xs[2].clone()))?;
+                xs[2].clone()
+            }
             _ if spec
                 .and_then(|s| s.op)
                 .is_some_and(|op| op.record_operation()) =>

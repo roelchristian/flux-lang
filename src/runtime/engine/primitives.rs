@@ -262,6 +262,23 @@ impl Eval<'_> {
         let mut a = || args.next().expect("arity checked");
         let fail = |message| error(span, message);
         let result = match op {
+            ContextApply | ContextBind | ContextTraverse => {
+                return Err(invariant(
+                    span,
+                    "unresolved contextual alias in checked HIR",
+                ));
+            }
+            Iterate => {
+                let count = wide::iteration_count(&a()).map_err(fail)?;
+                let callback = a();
+                let mut value = a();
+                for _ in 0..count {
+                    self.tick(span)?;
+                    value =
+                        self.apply_unary(callback.clone(), value, ty.clone(), ty.clone(), span)?;
+                }
+                return Ok(value);
+            }
             Equal | NotEqual => lift(a(), a(), mode, &|x, y| {
                 if matches!((&x, &y), (V::String(_), V::String(_)))
                     || matches!((&x, &y), (V::Wide(_), _) | (_, V::Wide(_)))

@@ -5,12 +5,17 @@ use std::ops::Range;
 const LEFT: &str = "\0combinator:left";
 const RIGHT: &str = "\0combinator:right";
 const INPUT: &str = "\0combinator:input";
+const SECOND: &str = "\0combinator:second";
 
 #[derive(Clone, Copy)]
 pub(super) enum Combinator {
     Compose,
     Pair,
     Product,
+    Flip,
+    Iterate,
+    Rank,
+    Outer,
 }
 
 impl Combinator {
@@ -19,8 +24,28 @@ impl Combinator {
             "@." => Self::Compose,
             "@," => Self::Pair,
             "@&" => Self::Product,
+            "@>~" => Self::Flip,
+            "@>^" => Self::Iterate,
+            "@>#" => Self::Rank,
+            "@>*" => Self::Outer,
             _ => return None,
         })
+    }
+}
+
+impl Combinator {
+    fn parameters(self) -> &'static [&'static str] {
+        match self {
+            Self::Flip | Self::Outer => &[LEFT],
+            _ => &[LEFT, RIGHT],
+        }
+    }
+
+    pub(super) fn invocation_arity(self) -> usize {
+        match self {
+            Self::Flip | Self::Outer => 2,
+            _ => 1,
+        }
     }
 }
 
@@ -43,6 +68,29 @@ fn application(
 
 pub(super) fn reference(op: Combinator, span: Range<usize>, origins: &mut Vec<Origin>) -> Expr {
     let result = match op {
+        Combinator::Flip => {
+            let f = name(LEFT, &span, origins);
+            let second = name(SECOND, &span, origins);
+            let first = name(INPUT, &span, origins);
+            let args = originated(Expr::Tuple(vec![second, first]), None, origins);
+            application("@@", vec![f, args], &span, origins)
+        }
+        Combinator::Iterate | Combinator::Rank => {
+            let count = name(LEFT, &span, origins);
+            let callback = name(RIGHT, &span, origins);
+            let seed = name(INPUT, &span, origins);
+            let operation = match op {
+                Combinator::Iterate => "iter.repeat",
+                _ => "arr.rankmap",
+            };
+            application(operation, vec![count, callback, seed], &span, origins)
+        }
+        Combinator::Outer => {
+            let callback = name(LEFT, &span, origins);
+            let first = name(INPUT, &span, origins);
+            let second = name(SECOND, &span, origins);
+            application("arr.outer", vec![callback, first, second], &span, origins)
+        }
         Combinator::Compose => {
             let f = name(LEFT, &span, origins);
             let g = name(RIGHT, &span, origins);
@@ -69,7 +117,10 @@ pub(super) fn reference(op: Combinator, span: Range<usize>, origins: &mut Vec<Or
             )
         }
     };
-    let parameters = vec![INPUT.to_owned()];
+    let parameters = [INPUT, SECOND][..op.invocation_arity()]
+        .iter()
+        .map(|p| (*p).into())
+        .collect();
     let body = Box::new(result);
     let closure = match op {
         Combinator::Product => {
@@ -79,7 +130,10 @@ pub(super) fn reference(op: Combinator, span: Range<usize>, origins: &mut Vec<Or
         _ => Expr::Lambda(parameters, body),
     };
     let closure = originated(closure, Some(span), origins);
-    Expr::Lambda(vec![LEFT.to_owned(), RIGHT.to_owned()], Box::new(closure))
+    Expr::Lambda(
+        op.parameters().iter().map(|p| (*p).into()).collect(),
+        Box::new(closure),
+    )
 }
 
 pub(super) fn construct(
@@ -89,10 +143,16 @@ pub(super) fn construct(
     span: Range<usize>,
     origins: &mut Vec<Origin>,
 ) -> Expr {
-    debug_assert_eq!(operands.len(), 2);
+    debug_assert_eq!(operands.len(), op.parameters().len());
     let constructor = reference(op, span.clone(), origins);
     let constructor = originated(constructor, Some(span), origins);
     origins.extend(operand_origins);
+    if operands.len() == 1 {
+        return Expr::Call(
+            "@".into(),
+            vec![constructor, operands.into_iter().next().unwrap()],
+        );
+    }
     let bundle = originated(Expr::Tuple(operands), None, origins);
     // Evaluate both supplied operand expressions in the caller's context.
     // Neither operand's function is applied to an input until the returned
@@ -107,12 +167,19 @@ pub(crate) fn combinator_operands(expr: &Expr) -> Option<&[Expr]> {
     let Expr::Call(operator, args) = expr else {
         return None;
     };
-    let [Expr::Lambda(params, output), Expr::Tuple(operands)] = args.as_slice() else {
+    let [Expr::Lambda(params, output), arg] = args.as_slice() else {
         return None;
     };
-    (operator == "@@"
-        && params.iter().map(String::as_str).eq([LEFT, RIGHT])
-        && matches!(output.as_ref(), Expr::Lambda(..) | Expr::TypedLambda(..))
-        && operands.len() == 2)
-        .then_some(operands)
+    if !matches!(output.as_ref(), Expr::Lambda(..) | Expr::TypedLambda(..)) {
+        return None;
+    }
+    match (operator.as_str(), arg) {
+        ("@", _) if params.iter().map(String::as_str).eq([LEFT]) => Some(std::slice::from_ref(arg)),
+        ("@@", Expr::Tuple(operands))
+            if operands.len() == 2 && params.iter().map(String::as_str).eq([LEFT, RIGHT]) =>
+        {
+            Some(operands)
+        }
+        _ => None,
+    }
 }

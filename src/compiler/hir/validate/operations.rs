@@ -473,7 +473,14 @@ pub(super) fn uses_contextual_signature(op: CoreOp) -> bool {
     op.context_combinator()
         || matches!(
             op,
-            Map | OptMap | ResMap | ResBind | ResOk | ResultSuccess | ResultFailure
+            Map | OptMap
+                | OptBind
+                | ResMap
+                | ResBind
+                | ResOk
+                | ResultSuccess
+                | ResultFailure
+                | Iterate
         )
 }
 
@@ -517,8 +524,14 @@ pub(super) fn contextual_signature(
                 && relational_same(b, outgoing)
                 && relational_same(old, new)
         }
+        (OptBind, [Type::Fun(a, b), Type::Optional(incoming)], Type::Optional(_)) => {
+            relational_same(a, incoming) && relational_same(b, output)
+        }
         (ResBind, [Type::Fun(a, b), Type::Result(incoming, old)], Type::Result(_, new)) => {
             relational_same(a, incoming) && relational_same(b, output) && relational_same(old, new)
+        }
+        (Iterate, [Type::Prim(Prim::N), callback, seed], out) => {
+            relational_same(seed, out) && unary(callback, seed, out)
         }
         (ActionPure, [value], Type::Action(out)) => relational_same(value, out),
         (ActionMap, [Type::Fun(input, mapped), Type::Action(source)], Type::Action(output)) => {

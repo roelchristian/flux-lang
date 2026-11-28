@@ -1,0 +1,19 @@
+inc/1 : z -> z => + . 1z
+
+-- Modifiers construct ordinary reusable callables.
+repeat_twice(f: z -> z): z -> z := @>^ 2n f
+step := repeat_twice &inc
+back/2 : z -> z -> z => @>~ -
+
+-- Contextual syntax chooses the existing implementation before execution.
+values := @>/ (\ x -> ?1 (@ step x)) [1z 2z 3z]
+applied := @:: (?1 step) (?1 7z)
+
+-- Fix a rank and a callback, or apply a callback to every pair of cells.
+row_total/1 : array[z] -> z => +/ ,.
+sum_rows/1 : array[z] -> array[z] => @># 1n row_total
+outer_sum/2 : array[z] -> array[z] -> array[z] => @>* +
+
+!^ =>
+    ! print (back 3z 8z, values, applied)
+    ! print (,. (sum_rows (form [2n 2n] [1z 2z 3z 4z])), ,. (outer_sum (form [2n] [1z 2z]) (form [2n] [10z 20z])))
