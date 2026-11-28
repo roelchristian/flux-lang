@@ -10,14 +10,13 @@ import argparse
 from dataclasses import replace
 from fractions import Fraction
 import json
-import os
 from pathlib import Path
 from random import Random
-import subprocess
 import sys
 from tempfile import TemporaryDirectory
 
-from numerical_equivalence import Case, dims, invoke, location, run_case, tupled, vector
+from common import process_env, run_cli, vector
+from numerical_equivalence import Case, dims, invoke, location, run_case, tupled
 
 SEED = 0xF1025
 
@@ -280,13 +279,12 @@ x := :r (form [2n] [1z 2z]);
     ! print ^/ x;
 };
 """
-    env = {key: value for key, value in os.environ.items() if not key.upper().startswith("FLUX_")}
     with TemporaryDirectory(prefix="flux-plan-inspection-") as temp:
         root = Path(temp)
         script = root / "inspect.flx"
         script.write_text(source, encoding="ascii")
-        completed = subprocess.run([candidate, "plan", script.name], cwd=root, env=env,
-                                   text=True, capture_output=True, check=False, timeout=10)
+        completed = run_cli(candidate, "plan", script.name, cwd=root, env=process_env(),
+                            text=True, check=False, timeout=10)
         if completed.returncode or completed.stderr or not completed.stdout.strip():
             raise RuntimeError(f"bad static plan report: {completed}")
         for marker in ("checked HIR; not executed", "candidate: packed numerical DAG",

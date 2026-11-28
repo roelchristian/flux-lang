@@ -214,7 +214,10 @@ The numerical gate compares status, stdout and the first diagnostic
 and span across both typed modes, with independent expectations.
 Use `--cases 0` for just its fixed cases. The
 [exact oracle](../benchmarks/exact_numeric_oracle.py) covers integers,
-rationals and decimals.
+rationals and decimals. CI runs numerical equivalence, Algebra and Tabula II
+smoke checks on Linux. Their oracles do not collect performance timings.
+The Tabula II oracle's optional `--pyarrow` mode requires PyArrow for
+an independent interchange check; ordinary runs need only Python.
 
 ### Algebra verification
 
@@ -234,7 +237,7 @@ implementation; inference consumes the distribution kernels. Numerical
 work, result allocations and sampling are limited by the host policy.
 
 ```sh
-python3 benchmarks/statistica_oracle.py target/release/flux --rounds 16
+python3 -B benchmarks/statistica_oracle.py target/release/flux --rounds 16
 ```
 
 The oracle checks prelude statistics, exact and approximate summaries,
@@ -263,14 +266,21 @@ runtime kernel timings.
 
 ## Performance
 
-Use locked release binaries and record compiler, platform, modes and
-limits. [Machina](../benchmarks/machina.py) compares dense setup and
-kernels; [Tabula](../benchmarks/tabula.py) compares ordered table
-workloads. Both check results, clear inherited `FLUX_*` overrides and
-report wall time and Linux peak RSS when available. Wall samples include
-startup, checking, setup and output. Separate `--phases` samples include
-setup and output in evaluation too. Match setup controls and repeat
-counts; a cutoff is not a timing.
+Run the Python entry points from the repository root with locked release
+binaries. The shared [process support](../benchmarks/common.py) supplies
+environment handling and CLI execution; the [paired runner](../benchmarks/paired.py)
+supplies checked sampling for [Machina](../benchmarks/machina.py) and
+[Tabula](../benchmarks/tabula.py). Those reports identify the binaries
+by SHA-256 and record applied settings, wall time and Linux peak RSS
+when available. They clear inherited `FLUX_*` overrides, check results and
+exclude warmups from measured samples.
+
+Wall samples include process startup, checking, Flux-side setup and output.
+Python fixture preparation and result validation are outside the timer.
+Optional `--phases` samples record separate CLI-reported times: parsing
+includes module loading, and evaluation includes setup and output.
+Neither is kernel-only. Match compiler, platform, workload, policy, limits
+and repeats across arms. A cutoff is not a timing.
 
 Use `BEFORE` from the [verification baseline](#verification) or another
 locked release with the same supported workload.
@@ -282,8 +292,8 @@ python3 -B benchmarks/tabula.py BEFORE target/release/flux --rows 8192 --runs 3 
   --native --generic --phases
 ```
 
-Use `--help` to choose workloads, collect metrics or raise explicit
-budgets for opt-in large runs. Compare like configurations and avoid
-extrapolating a construction or projection result to an unrelated kernel.
-The [benchmark directory](../benchmarks) also contains compiler phases,
-tacit workloads and independent numerical and relational oracles.
+Use `--help` to choose workloads or opt in to larger runs with explicit
+budgets. The [benchmark directory](../benchmarks) also contains standalone
+compiler, tacit, relational and REPL timings and independent correctness
+oracles. Compare like workloads; a construction or projection timing does
+not measure an unrelated kernel.

@@ -7,7 +7,7 @@ and effects before failure; differences in diagnostics are not discarded.
 """
 
 import argparse
-from dataclasses import asdict, dataclass
+from dataclasses import dataclass
 from fractions import Fraction
 from itertools import product
 import json
@@ -18,6 +18,9 @@ from random import Random
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
+from typing import NamedTuple
+
+from common import expr_program, process_env, run_cli, vector
 
 
 SEED = 0xF1021
@@ -35,15 +38,10 @@ class Case:
     limits: tuple = ()
 
 
-@dataclass(frozen=True)
-class Result:
+class Result(NamedTuple):
     status: int
     stdout: str
     stderr: str
-
-
-def vector(items, suffix=""):
-    return "[" + " ".join(f"{item}{suffix}" for item in items) + "]"
 
 
 def dims(*shape):
@@ -52,10 +50,6 @@ def dims(*shape):
 
 def tupled(*items):
     return "(" + ", ".join(map(str, items)) + ")"
-
-
-def expr_program(declarations, outputs):
-    return declarations + "\n!^{\n" + "".join(f"    ! print {out};\n" for out in outputs) + "};\n"
 
 
 def location(source, anchor):
@@ -295,18 +289,18 @@ def cases(count):
         yield generated_contractions(rng, index)
 
 
-def invoke(binary, case, mode, optimized):
-    # No caller configuration may influence the baseline or hide a fault.
-    env = {key: value for key, value in os.environ.items() if not key.startswith("FLUX_")}
-    env.update(case.limits)
-    env["FLUX_OPTIMIZE"] = str(optimized)
+def invoke(binary, case, mode, optimized, *, prepared=None):
+    if prepared is None:
+        prepared = case.source.encode("ascii"), process_env(
+            dict(case.limits, FLUX_OPTIMIZE=str(optimized))
+        )
+    source_bytes, env = prepared
     with TemporaryDirectory(prefix="flux-equiv-") as directory:
         root = Path(directory).resolve()
         source = root / "case.flx"
-        source.write_bytes(case.source.encode("ascii"))
-        args = [binary, *([mode] if mode else []), source.name]
-        process = subprocess.run(args, cwd=root, env=env, input=b"", capture_output=True,
-                                 check=False, timeout=TIMEOUT_SECONDS)
+        source.write_bytes(source_bytes)
+        process = run_cli(binary, *([mode] if mode else []), source.name, cwd=root,
+                          env=env, input=b"", timeout=TIMEOUT_SECONDS)
         diagnostic = process.stderr.decode("utf-8").replace(str(source), source.name)
         return Result(process.returncode, process.stdout.decode("utf-8"), diagnostic)
 
@@ -334,16 +328,21 @@ def run_case(arms, case):
     modes = (case.mode, "") if case.mode == "run-hir" else (case.mode,)
     reference = None
     reference_label = None
+    source_bytes = case.source.encode("ascii")
+    # Environment is immutable across arms; limits cannot leak from another case.
+    limits = process_env(dict(case.limits))
+    environments = [dict(limits, FLUX_OPTIMIZE=str(value)) for value in (0, 1)]
     for mode in modes:
         for name, binary in arms:
             for optimize in (0, 1):
                 label = f"{name}/{mode or 'ordinary'}/opt={optimize}"
                 try:
-                    result = invoke(binary, case, mode, optimize)
+                    result = invoke(binary, case, mode, optimize,
+                                    prepared=(source_bytes, environments[optimize]))
                 except (OSError, UnicodeError, subprocess.TimeoutExpired) as error:
                     errors.append(f"{label}: could not obtain a valid result: {error}")
                     continue
-                results[label] = asdict(result)
+                results[label] = result._asdict()
                 errors.extend(check_expected(label, case, result))
                 if reference is None:
                     reference, reference_label = result, label

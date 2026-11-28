@@ -2,13 +2,12 @@
 """Compare two release Flux binaries on deterministic, end-to-end workloads."""
 import argparse
 import csv
+from functools import partial
 import json
 from pathlib import Path
-from statistics import median
-import subprocess
 from tempfile import TemporaryDirectory
-from time import perf_counter_ns
 
+from common import measurement, paired_samples, timed_output
 from migration import fallible_io
 
 
@@ -46,15 +45,6 @@ summ(k:s,t:#obs) := .{{ bucket := k; total := +/ .value t; }};
     return files
 
 
-def invoke(binary, args, expected, cwd):
-    start = perf_counter_ns()
-    process = subprocess.run([binary, *args], cwd=cwd, check=True, capture_output=True, text=True)
-    elapsed = (perf_counter_ns() - start) / 1e6
-    if process.stdout != expected:
-        raise ValueError(f"{binary} {args}: expected {expected!r}, received {process.stdout!r}")
-    return elapsed
-
-
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("before", type=Path)
@@ -68,25 +58,18 @@ def main():
     bins = [p.resolve(strict=True) for p in (options.before, options.after) if p]
     with TemporaryDirectory(prefix="flux-bench-") as temp:
         directories = [Path(temp) / str(i) for i in range(len(bins))]
-        samples_by_binary = []
-        for i, cwd in enumerate(directories):
+        for cwd in directories:
             cwd.mkdir()
-            samples_by_binary.append(prepare(cwd, modern=not (options.legacy_before and i == 0)))
+        workloads = prepare(directories[0], modern=not options.legacy_before)
+        for cwd in directories[1:]:
+            prepare(cwd, modern=True)
         results = {}
-        for name, (args, expected) in samples_by_binary[0].items():
-            for binary, cwd in zip(bins, directories):
-                invoke(binary, args, expected, cwd)
-            samples = [[] for _ in bins]
-            for i in range(options.runs):
-                order = list(range(len(bins)))
-                if i % 2:
-                    order.reverse()
-                for j in order:
-                    samples[j].append(invoke(bins[j], args, expected, directories[j]))
-            results[name] = [
-                {"median_ms": round(median(sample), 3), "samples_ms": [round(x, 3) for x in sample]}
-                for sample in samples
+        for name, (args, expected) in workloads.items():
+            probes = [
+                partial(timed_output, binary, *args, expected=expected, cwd=cwd, check=True, text=True)
+                for binary, cwd in zip(bins, directories)
             ]
+            results[name] = list(map(measurement, paired_samples(probes, options.runs)))
         print(json.dumps({"runs": options.runs, "results": results}, indent=2))
 
 

@@ -15,8 +15,8 @@ import subprocess
 import sys
 from tempfile import TemporaryDirectory
 
-from machina import process_env, sha256
-from numerical_equivalence import Case, concat_lines, expr_program, location, run_case, tupled, vector
+from common import expr_program, process_env, run_cli, sha256, vector
+from numerical_equivalence import Case, concat_lines, location, run_case, tupled
 
 
 SEED = 0xF1026
@@ -435,11 +435,9 @@ def exchange_source(fmt):
 def exchange_cli(binary, root, source, opt, mode):
     entry = root / "exercise.flx"
     entry.write_bytes(source.encode("ascii"))
-    return subprocess.run(
-        [binary, *([mode] if mode else []), entry.name], cwd=root,
-        env=process_env({"FLUX_OPTIMIZE": str(opt)}), check=False, capture_output=True,
-        input=b"", timeout=20,
-    )
+    command = (mode, entry.name) if mode else (entry.name,)
+    return run_cli(binary, *command, cwd=root, env=process_env({"FLUX_OPTIMIZE": str(opt)}),
+                   check=False, input=b"", timeout=20)
 
 
 def successful(result, label):
@@ -457,15 +455,19 @@ def test_exchange(binary, external):
     for fmt, opt, mode in product(("arrow", "parquet"), (0, 1), ("", "run-hir")):
         with TemporaryDirectory(prefix="flux-tabula-wire-") as directory:
             root = Path(directory).resolve()
+            def execute(source, label, command=mode):
+                nonlocal outcomes
+                result = successful(exchange_cli(binary, root, source, opt, command), f"{fmt} {label}")
+                outcomes += 1
+                return result
+
             source = exchange_source(fmt)
             expect = "ok ()\nok ([1 -2 3], [?0 ?1 -0 ?1 1.5], [north east west])\nok (0, [])\n"
-            checked = successful(exchange_cli(binary, root, source, opt, "check"), f"{fmt} check")
-            outcomes += 1
+            checked = execute(source, "check", "check")
             files = {"exercise.flx"}
             if checked or {p.name for p in root.iterdir()} != files:
                 raise AssertionError("checking a suspended exchange action created observable output")
-            actual = successful(exchange_cli(binary, root, source, opt, mode), f"{fmt} round trip")
-            outcomes += 1
+            actual = execute(source, "round trip")
             if actual != expect:
                 raise AssertionError(f"{fmt} typed round trip: {actual!r} != {expect!r}")
             wire = root / f"measurements.{fmt}"
@@ -481,8 +483,7 @@ def test_exchange(binary, external):
                 'different:#reading := #[];',
                 f'!^{{ response := ! wire.write "{wire.name}" different; ! print response; }};',
             )
-            actual = successful(exchange_cli(binary, root, refuse, opt, mode), f"{fmt} no clobber")
-            outcomes += 1
+            actual = execute(refuse, "no clobber")
             if not actual.startswith("err dataio exists") or wire.read_bytes() != original:
                 raise AssertionError(f"{fmt} no-clobber or typed exists outcome changed: {actual!r}")
             if {p.name for p in root.iterdir()} != files:
@@ -500,8 +501,7 @@ def test_exchange(binary, external):
                 '    ! print a; ! print b; ! print c;',
                 '};',
             )
-            actual = successful(exchange_cli(binary, root, unsupported, opt, mode), f"{fmt} unsupported")
-            outcomes += 1
+            actual = execute(unsupported, "unsupported")
             types = [line.split(" ", 2)[:2] for line in actual.splitlines()]
             if types != [["err", "dataschema"], ["err", "dataschema"], ["err", "datarange"]]:
                 raise AssertionError(f"{fmt} unsupported exact values were not typed failures: {actual!r}")
@@ -514,8 +514,7 @@ def test_exchange(binary, external):
                 f'inbound:!(#reading^dataerr) := wire.read "{corrupt.name}";',
                 '!^{ a := ! inbound; ! print a; };',
             )
-            actual = successful(exchange_cli(binary, root, import_source, opt, mode), f"{fmt} truncated")
-            outcomes += 1
+            actual = execute(import_source, "truncated")
             if not actual.startswith("err invaliddata"):
                 raise AssertionError(f"{fmt} truncated input was not a typed decoding failure: {actual!r}")
             if external:
@@ -531,7 +530,8 @@ def test_exchange(binary, external):
                 got = external_table.to_pydict()
                 if list(got) != list(want) or got != want or math.copysign(1, got["signal"][1]) != -1:
                     raise AssertionError(f"{fmt} external decoder disagrees: {got!r}")
-                if read(empty).schema != external_table.schema or read(empty).num_rows:
+                external_empty = read(empty)
+                if external_empty.schema != external_table.schema or external_empty.num_rows:
                     raise AssertionError(f"{fmt} external empty schema disagrees")
                 filename = root / f"foreign.{fmt}"
                 table = pa.table({
@@ -546,11 +546,10 @@ def test_exchange(binary, external):
                     # Independent stream producer: the Flux writer uses IPC file framing.
                     with filename.open("wb") as sink, ipc.new_stream(sink, table.schema) as stream:
                         stream.write_table(table)
-                actual = successful(exchange_cli(binary, root,
-                    import_source.replace(corrupt.name, filename.name).replace(
-                        "! print a;", "! print ^{ t := ^? a; (.id t,.signal t,.note t) };"
-                    ), opt, mode), f"{fmt} independent input")
-                outcomes += 1
+                foreign_source = import_source.replace(corrupt.name, filename.name).replace(
+                    "! print a;", "! print ^{ t := ^? a; (.id t,.signal t,.note t) };"
+                )
+                actual = execute(foreign_source, "independent input")
                 expected = "ok ([9 -8], [?1 3.2 ?0], [new site])\n"
                 if actual != expected:
                     raise AssertionError(f"{fmt} did not decode independent input: {actual!r}")

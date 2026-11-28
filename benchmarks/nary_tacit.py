@@ -4,8 +4,9 @@ from argparse import ArgumentParser
 from fractions import Fraction
 from pathlib import Path
 from random import Random
-from subprocess import run
 from tempfile import TemporaryDirectory
+
+from common import run_cli
 
 
 def literal(value):
@@ -44,7 +45,7 @@ norm(a,b,c:q):q := + (* a a) + (* b b) (* c c);
             lines.append("()\n} };\n")
             entry.write_text("".join(lines), encoding="ascii")
             for mode in [[], ["run-hir"]]:
-                result = run([flux, *mode, entry], capture_output=True, text=True)
+                result = run_cli(flux, *mode, entry, text=True)
                 if result.returncode:
                     raise SystemExit(result.stderr)
                 actual = [Fraction(line) for line in result.stdout.splitlines()]
