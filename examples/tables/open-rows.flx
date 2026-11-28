@@ -10,7 +10,7 @@ squares(t:#.{
     | ~r
 } :=
     df.extend .{
-        squared := ^ .value t 2n;
+        squared := ** .value t 2n;
     } t;
 
 reading :: {

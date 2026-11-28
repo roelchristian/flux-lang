@@ -12,6 +12,9 @@ notes and superseded specifications are in [Git history](https://github.com/roel
 - Infer local declarations in dependency order so polymorphic forward calls
   work without changing lexical capture, initialization or effect order.
 
+- Canonicalize zip as `*.`, power as `**`, and square root as `math.sqrt`,
+  retaining compatibility aliases and documenting compact-token migration.
+
 ## Draft 0.29
 
 - Instrumenta: transactional native REPL, editing and completion, checked

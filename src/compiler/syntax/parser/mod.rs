@@ -7,6 +7,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 mod annotation;
 mod ast;
 mod blocks;
+mod combinators;
 mod declarations;
 mod expressions;
 mod lookahead;
@@ -23,6 +24,7 @@ pub use ast::{
     MatchPatternKind, MemberKind, ModuleMember, Program, RecoveryCase, RecoveryPattern, Stmt,
     SyntaxId, Variant,
 };
+pub(crate) use combinators::combinator_operands;
 use origins::{originated, Origin};
 pub use program::{discover_imports, parse, parse_module, parse_with_layout};
 pub(crate) use program::{parse_module_with_layout, standard_owners};

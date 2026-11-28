@@ -1,3 +1,4 @@
+<< "math";
 << "num";
 << "res";
 
@@ -11,7 +12,7 @@ opts := .{
 
 --- Compare only successful roots; a solver error makes the check false.
 agrees(estimate: r ^ solvererr): b := {
-    compared := res.map (\ x -> close x (^/ 2r)) estimate;
+    compared := res.map (\ x -> close x (math.sqrt 2r)) estimate;
     ^= compared {
         _ : 0b;
     }

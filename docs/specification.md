@@ -112,6 +112,8 @@ A tacit block builds a first-class function from one prefix expression:
 tacit-block = "&{" tacit-expr "}" ;
 tacit-expr  = "." | callable-or-function-value
             | "@." tacit-expr tacit-expr
+            | "@," tacit-expr tacit-expr
+            | "@&" tacit-expr tacit-expr
             | "@*" tacit-expr tacit-expr tacit-expr
             | "@?" tacit-expr tacit-expr
             | "(" tacit-expr ")" ;
@@ -120,22 +122,39 @@ tacit-expr  = "." | callable-or-function-value
 Atoms are bare referenceable callables, operators, nonnullary constructors,
 selectors or function-valued bindings without `&`. Scalars, execution and
 pipeline `$` are excluded. Outside a tacit block, identity is `&.`; bare
-period and combinators are unavailable. `@.field` and `@.1` remain
-application followed by a selector.
+period is unavailable. `@.field` and `@.1` remain application followed by
+a selector. Compact `@&f X` remains application to a function reference;
+write the product with a separating space, as in `@& &f &g`. If older
+source used `@& f X`, write `@ &f X` instead.
 
 | Tacit form | Applied to `x` |
 | --- | --- |
 | `.` | `x` |
 | `@. G H` | `@ G (@ H x)` |
+| `@, F G` | `(@ F x, @ G x)` |
+| `@& F G` | `(@ F (.1 x), @ G (.2 x))` for one pair input |
 | `@* F G H` | `@@ F ((@ G x), (@ H x))` |
 | `@? F H` | `@@ F (x, (@ H x))` |
 
 A fork evaluates its branches once, left to right, before its combiner.
-A hook puts identity on the left. Ordinary inference, lifting and application
+The compatibility hook `@? F H` puts identity on the left; prefer
+`@* F . H`. Ordinary inference, lifting and application
 rules apply. Construction does not run the body; application does not run
 actions or unwrap optionals or results. See
 [composition](../examples/tacit/composition.flx), [forks](../examples/tacit/forks.flx)
 and [hooks](../examples/tacit/hooks.flx).
+
+### Combinators outside tacit blocks
+
+`@. G H`, `@, F G`, and `@& F G` take two ordinary function values
+and return a first-class unary function. They are themselves referenceable
+as `&@.`, `&@,`, and `&@&`. Operand expressions are evaluated once from
+left to right when the function is constructed. Applying the resulting
+function runs H before G in composition; pairing and product mapping run
+the left callback before the right. An action returned by a callback stays
+suspended. These are evaluation rules, not optimizer rewrite permissions.
+
+See [composition, pairing and product mapping](../examples/tacit/combinators.flx).
 
 ### Explicit tacit arity
 
@@ -158,6 +177,8 @@ explicit arity. Parentheses group a tacit expression.
 | Form | Behavior |
 | --- | --- |
 | `@. G H` | Evaluate branch H on all inputs, then apply G to its result. |
+| `@, F G` | Evaluate each branch on all inputs, left to right, and return their outputs as a pair. |
+| `@& F G` | With a single pair input, map its two fields independently. |
 | `@* F G H` | Evaluate G and then H on all inputs before applying curried F to both results. |
 | `@{ F; G1; ...; Gk }` | Evaluate 1–64 branches from left to right, exactly once each, then apply curried F to the results in that order. Semicolons separate the combiner and branches; no trailing separator. |
 | `@= EXPR` | Capture a pure ordinary expression as a constant branch or function operand. |
@@ -211,8 +232,10 @@ Named functions generalize after checking their dependency group; value
 bindings generalize only nonexpansive
 expressions: literals, unit, names, references, lambdas, and tuples, sequences,
 records or tacit blocks whose constituents or captures are nonexpansive.
-Applications, applied constructors, pipelines, actions and fallible blocks
-retain shared monotypes and cannot have universal annotations.
+An ordinary `@.`, `@,`, or `@&` constructor is nonexpansive only when both
+operands are nonexpansive. Other applications, applied constructors,
+pipelines, actions and fallible blocks retain shared monotypes and cannot
+have universal annotations.
 
 Named signature variables are rigid: checking cannot specialize, equate
 distinct variables or let them escape into an enclosing monotype. Lambda
@@ -260,6 +283,27 @@ Runtime checks cover dynamic shapes, bounds and domain errors, not static
 overload choice. There is no user-defined class system or arbitrary overload
 search. See [typed HIR](implementation.md) for the compiler representation.
 
+### Symbolic families and migration
+
+Read `@` as application or function algebra and `&` as function reification.
+`.` denotes identity, selection, or the structure that is selected;
+`*` and `+` denote product and sum operations. `?` is choice or absence,
+`^` is recoverable failure, and `!` controls suspended effects. A trailing
+`/` contracts a collection; `\:` retains the scan's successive stages.
+`#` relates cardinality and tables; `:` specifies types and conversions.
+These are conventions, not a grammar for inventing operators. Use
+`flux doc NAME` for an operator's arity and supported contexts.
+
+The canonical pairwise and Cartesian products are `*.` and `*:`.
+Write natural-exponent power as `**`; the caret retains its role in result
+types and typed failure. Use imported `math.sqrt` for square root. Legacy
+`&:`, arithmetic `^`, and `^/` remain compatibility aliases with the same
+typing and behavior. If old source joined two multiplication symbols or
+adjacent tacit `*` and `.`, separate them as `* *` or `* .` so they are not
+read as the new compound operator. For example, write `[* * 2 3 4]`
+for one nested multiplication; `[** 2 3 4]` now has two elements,
+the power and `4`.
+
 ## Exact and approximate numerics
 
 Unsuffixed integers take a numeric context or default to `z`; unsuffixed
@@ -276,7 +320,7 @@ machine-width bounded. Decimal preserves written scale (`1.20d`: coefficient
   scale by its exponent; negation and absolute value keep scale.
 - Exact `/` returns `q`; real `/` takes two reals. Integral `//` floors
   and `% a b` equals `a - b * floor(a/b)`; a nonzero remainder takes b's
-  sign. Powers preserve the base domain, take natural exponents and give
+  sign. `** X N` preserves the base domain, takes a natural exponent and gives
   its multiplicative identity for exponent zero.
 - Natural subtraction underflow, ordinary division by zero and nonfinite
   results are fatal diagnostics. `math.div` instead yields
@@ -347,7 +391,7 @@ storage is not part of the schema contract.
 
 `?:` filters sequences or tables by predicate or equal-length Boolean
 mask, preserving order. `+:` concatenates compatible collections without
-deduplication. `&:` zips equal-length sequences; `*:` forms their Cartesian
+deduplication. `*.` zips equal-length sequences; `*:` forms their Cartesian
 product. `.:` looks up a one-based sequence/table index or dictionary key,
 returning absence if invalid or missing. Use grouping (`=:`) to build
 dictionaries; dictionary literals are not executable.
@@ -439,8 +483,8 @@ input type. Shared operators keep their
 
 ### Elementwise operations and broadcasting
 
-Array lifting includes `+`, `-`, `*`, `/`, `//`, `%`, `^`, `-:`, absolute
-value, square root, ordinary comparisons (`=`, `/=`, `<`, `<=`, `>`, `>=`),
+Array lifting includes `+`, `-`, `*`, `/`, `//`, `%`, `**`, `-:`, absolute
+value, `math.sqrt`, ordinary comparisons (`=`, `/=`, `<`, `<=`, `>`, `>=`),
 Boolean `~`, `&&`, `||` and conversions `:n`, `:z`, `:d`, `:q`, `:r`.
 Unary operations preserve shape; comparisons yield `array[b]`.
 Each element uses scalar domain, promotion, scale and approximation rules.
@@ -702,6 +746,7 @@ X is the sole operand where no operand list is shown.
 | `floor`, `ceil`, `trunc`, `round` | Numeric X to `z`, toward −∞, +∞, zero, or nearest with ties to even, respectively. Exact inputs round exactly. |
 | `sign`, `frac`, `recip` | Sign is −1, 0 or 1 as `z` (both real zeros give 0). Fraction is X minus truncation in X's domain, preserving decimal scale. Reciprocal is exact `q` or approximate `r`; zero is invalid. |
 | `exp`, `expm1`, `ln`, `log10`, `log1p`, `log BASE X` | Exponential and logarithms. Logs need positive X, except `log1p` needs X > −1. A log base is positive and not 1. |
+| `sqrt` | Square root to `r` from an admissible nonnegative numeric value; lifts over dense arrays. Use `@:` to map it over a sequence. |
 | `pow BASE EXP`, `root DEG X`, `hypot X Y` | Real power, positive natural-degree root, and Euclidean length. Negative bases in `pow` require an integral exponent; zero to a negative power is invalid and `pow 0 0` is 1. Negative radicands require odd degree. |
 | `sin`, `cos`, `tan`, `asin`, `acos`, `atan`, `atan2 Y X` | Circular functions in radians; `asin` and `acos` require X in [−1,1]. `atan2` accounts for the quadrant and rejects the origin. |
 | `sinh`, `cosh`, `tanh`, `asinh`, `acosh`, `atanh` | Hyperbolic functions; `acosh` needs X ≥ 1, `atanh` needs −1 < X < 1. |

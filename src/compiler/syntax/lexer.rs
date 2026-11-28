@@ -53,7 +53,23 @@ fn symbol_at(bytes: &[u8]) -> Option<&'static str> {
         b'&' => &["&&/", "&&", "&:", "&{", "&"],
         b'(' => &["("],
         b')' => &[")"],
-        b'*' => &["*/", "*:", "*=", "*?", "*"],
+        // Preserve compact multiplication followed by a selector, an
+        // existing dot compound, or an existing star compound. Two bare
+        // adjacent multiplications now need whitespace to distinguish `**`.
+        b'*' if bytes.get(1) == Some(&b'.')
+            && (symbol_at(&bytes[1..]).is_some_and(|op| op.len() > 1)
+                || bytes
+                    .get(2)
+                    .is_some_and(|b| ident_start(*b) || b.is_ascii_digit())) =>
+        {
+            &["*"]
+        }
+        b'*' if bytes.get(1) == Some(&b'*')
+            && matches!(bytes.get(2), Some(b'/' | b':' | b'=' | b'?')) =>
+        {
+            &["*"]
+        }
+        b'*' => &["*/", "*:", "*=", "*?", "*.", "**", "*"],
         b'+' => &["+//", "+/", "+:", "+"],
         // A tuple comma may already be adjacent to a selector or an
         // existing dot compound; retain that lexical boundary.
@@ -77,8 +93,11 @@ fn symbol_at(bytes: &[u8]) -> Option<&'static str> {
         b'?' => &["?!", "?+", "?/", "?0", "?1", "?:", "?=", "??", "?{", "?"],
         // Preserve compact ordinary application to an existing compound
         // operand or selector: @.field, @.1, @?{, @?!, and similar forms.
-        b'@' if matches!(bytes.get(1), Some(b'.' | b'?' | b'*' | b'/'))
-            && (symbol_at(&bytes[1..]).is_some_and(|op| op.len() > 1)
+        // New star compounds do not split old compact tacit `@**` or `@*.`.
+        // Separate `@*` from the new builtin atom when using it in a fork.
+        b'@' if matches!(bytes.get(1), Some(b'.' | b'?' | b'*' | b'/' | b','))
+            && (symbol_at(&bytes[1..])
+                .is_some_and(|op| op.len() > 1 && !matches!(op, "*." | "**"))
                 || bytes[1] == b'.'
                     && bytes
                         .get(2)
@@ -86,7 +105,20 @@ fn symbol_at(bytes: &[u8]) -> Option<&'static str> {
         {
             &["@"]
         }
-        b'@' => &["@:", "@>", "@@", "@.", "@*", "@?", "@/", "@"],
+        // The new product sign is separated from its operands. Keep old
+        // compact reference/application forms such as @&f, @&. and @&,.
+        b'@' if bytes.get(1) == Some(&b'&') => {
+            if bytes.get(2).is_none_or(|b| {
+                b.is_ascii_whitespace()
+                    || matches!(b, b';' | b')' | b']' | b'}')
+                    || (*b == b',' && symbol_at(&bytes[2..]) == Some(","))
+            }) {
+                &["@&"]
+            } else {
+                &["@"]
+            }
+        }
+        b'@' => &["@:", "@>", "@@", "@.", "@*", "@?", "@/", "@,", "@"],
         b'[' => &["[:", "["],
         b'\\' => &["\\:", "\\"],
         b']' => &["]"],
@@ -354,12 +386,31 @@ mod tests {
             "&&/", "||/", "+//", "?/", "~/", "~:", "!^{", "!{", "?{", ".{", "|{", "{.", "@@", "<<",
             ">>", ":=", "::", "->", "&&", "||", "?:", "@:", "=:", ">:", "<:", "*=", "*?", "=.",
             "+:", ":#", "#:", "/:", "\\:", "!>", "<@", "@>", "//", "-:", "^/", "<=", ">=", "/=",
-            "==", "~=", "..", "&:", "*:", ".:", "[:", "+/", "*/", ">/", "</", "?0", "?1", "?+",
-            "??", "?!", "?=", "#[", "#{", "(", ")", "{", "}", "[", "]", ",", ";", ":", "!", "?",
-            "@", "&", "|", "+", "-", "*", "/", "%", "^", "<", ">", "=", "~", "#", "\\", "$",
+            "==", "~=", "..", "&:", "*:", "*.", "**", ".:", "[:", "+/", "*/", ">/", "</", "?0",
+            "?1", "?+", "??", "?!", "?=", "#[", "#{", "(", ")", "{", "}", "[", "]", ",", ";", ":",
+            "!", "?", "@", "&", "|", "+", "-", "*", "/", "%", "^", "<", ">", "=", "~", "#", "\\",
+            "$",
         ] {
             assert_eq!(symbol_at(op.as_bytes()), Some(op), "{op}");
         }
+    }
+
+    #[test]
+    fn star_compounds_preserve_established_compact_selector_and_operator_boundaries() {
+        assert_eq!(
+            parts("*.f *.1 *.. *.: *.{ **/ **: **= **?"),
+            [
+                "*", ".f", "*", ".1", "*", "..", "*", ".:", "*", ".{", "*", "*/", "*", "*:", "*",
+                "*=", "*", "*?"
+            ]
+        );
+        assert_eq!(
+            parts("*. ** @** @*. @* ** @* *. @@&** @@&*. @&^/ z^?q"),
+            [
+                "*.", "**", "@*", "*", "@*", ".", "@*", "**", "@*", "*.", "@@", "&", "**", "@@",
+                "&", "*.", "@", "&", "^/", "z", "^?", "q"
+            ]
+        );
     }
 
     #[test]

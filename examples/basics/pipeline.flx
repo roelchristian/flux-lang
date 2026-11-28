@@ -1,7 +1,7 @@
 --- A pipeline transforms a value. Every $ in a stage is the previous result.
 piped := |{
     .. 1z 100z;
-    ^ $ 2n;
+    ** $ 2n;
     ?: > $ 100z $;
     +/ $
 };

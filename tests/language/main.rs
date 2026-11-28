@@ -8,6 +8,8 @@ mod inference_basics;
 mod nary_tacit;
 mod patterns;
 mod sequences;
+mod symbolic_calculus_phase1;
+mod symbolic_calculus_phase2;
 mod tacit;
 mod type_variables;
 mod typed_errors;

@@ -333,6 +333,10 @@
     "stdout": "(9, 27, 81)\n2\n"
   },
   {
+    "entry": "examples/tacit/combinators.flx",
+    "stdout": "(25, (5, 16), (5, 25))\n"
+  },
+  {
     "entry": "examples/tacit/composition.flx",
     "stdout": "(flux example, flux example)\n"
   },

@@ -21,7 +21,9 @@ operands end. Browse [basics](basics/) for guards, collections and reductions.
 [Functions](basics/functions.flx) contrasts direct calls with `@ f x` for
 function values. [Composition](tacit/composition.flx) applies its right operand
 first; [direct tacit calls](tacit/callable.flx) declare their arity with `name/arity`.
-Browse [tacit programming](tacit/) for hooks, forks, captures and multiple
+[Function combinators](tacit/combinators.flx) demonstrate ordinary composition,
+pairing and tacit product mapping. Browse [tacit programming](tacit/) for
+hooks, forks, captures and multiple
 arguments, or [modules](modules/) for checked exports and reusable functions.
 
 ## 3. Choose a numerical domain

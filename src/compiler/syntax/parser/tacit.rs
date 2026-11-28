@@ -1,6 +1,6 @@
 //! Parse and lower tacit function syntax without adding AST or runtime kinds.
 use super::{
-    originated, Binding, Expr, FormattingApplication, Origin, PResult, Parser, Stmt,
+    combinators, originated, Binding, Expr, FormattingApplication, Origin, PResult, Parser, Stmt,
     DIRECT_ARITY_LIMIT,
 };
 use crate::{lexer::Token, Error};
@@ -44,6 +44,8 @@ enum Kind {
     Nested(Expr, Vec<Origin>),
     Capture(String),
     Compose(Box<Tacit>, Box<Tacit>),
+    Pair(Box<Tacit>, Box<Tacit>),
+    Product(Box<Tacit>, Box<Tacit>),
     Fork(Box<Tacit>, Vec<Tacit>),
     Hook(Box<Tacit>, Box<Tacit>),
 }
@@ -90,6 +92,27 @@ fn branch(tacit: Tacit, cx: Context, origins: &mut Vec<Origin>) -> Expr {
             let g = function(*g, cx.function(), origins, true);
             let h = branch(*h, cx, origins);
             apply(g, vec![h], origins)
+        }
+        Kind::Pair(f, g) => {
+            let f = branch(*f, cx, origins);
+            let g = branch(*g, cx, origins);
+            Expr::Tuple(vec![f, g])
+        }
+        Kind::Product(f, g) => {
+            let mark = origins.len();
+            let f = function(*f, cx.function(), origins, true);
+            let g = function(*g, cx.function(), origins, true);
+            let operand_origins = origins.split_off(mark);
+            let product = combinators::construct(
+                combinators::Combinator::Product,
+                vec![f, g],
+                operand_origins,
+                span.clone(),
+                origins,
+            );
+            let product = originated(product, Some(span.clone()), origins);
+            let input = input(0, origins, None);
+            apply(product, vec![input], origins)
         }
         Kind::Fork(f, branches) => {
             let f = function(*f, cx.function(), origins, true);
@@ -262,7 +285,9 @@ impl Parser {
                 let nested = self.tacit_block(level + 1)?;
                 Kind::Nested(nested, self.origins.split_off(mark))
             }
-            "@." | "@*" | "@?" => self.tacit_operator(&token, level + 1, cx, captures)?,
+            "@." | "@," | "@&" | "@*" | "@?" => {
+                self.tacit_operator(&token, level + 1, cx, captures)?
+            }
             "@" if cx.extended && adjacent && self.eat("{") => {
                 self.tacit_fork(level + 1, cx, captures)?
             }
@@ -343,6 +368,14 @@ impl Parser {
         let operator = token.text.as_str();
         let description = match operator {
             "@." => "composition requires two function operands",
+            "@," => "pairing requires two function operands",
+            "@&" if cx.arity != 1 => {
+                return Err(Error::new(
+                    token.start,
+                    "tacit product `@&` requires one pair input",
+                ));
+            }
+            "@&" => "product requires two function operands",
             "@*" => "fork requires three function operands",
             _ if cx.arity != 1 => {
                 return Err(Error::new(
@@ -358,9 +391,12 @@ impl Parser {
             }
             parser.tacit(level, cx, captures)
         };
-        let first = operand(self, cx.function())?;
-        let second = operand(self, cx)?;
-        let third = if operator == "@*" {
+        let first = operand(self, if operator == "@," { cx } else { cx.function() })?;
+        let second = operand(self, if operator == "@&" { cx.function() } else { cx })?;
+        let arity = crate::builtins::syntax_form(operator)
+            .and_then(|form| form.arity)
+            .expect("fixed-arity tacit syntax");
+        let third = if arity == 3 {
             Some(operand(self, cx)?)
         } else {
             None
@@ -379,12 +415,13 @@ impl Parser {
             });
         }
         let first = Box::new(first);
-        Ok(if let Some(third) = third {
-            Kind::Fork(first, vec![second, third])
-        } else if operator == "@." {
-            Kind::Compose(first, Box::new(second))
-        } else {
-            Kind::Hook(first, Box::new(second))
+        Ok(match (operator, third) {
+            ("@*", Some(third)) => Kind::Fork(first, vec![second, third]),
+            ("@.", None) => Kind::Compose(first, Box::new(second)),
+            ("@,", None) => Kind::Pair(first, Box::new(second)),
+            ("@&", None) => Kind::Product(first, Box::new(second)),
+            ("@?", None) => Kind::Hook(first, Box::new(second)),
+            _ => unreachable!("known fixed-arity tacit operator"),
         })
     }
 

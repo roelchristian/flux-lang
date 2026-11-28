@@ -41,7 +41,8 @@ fn syntactic_value(e: &Expr) -> bool {
                         .is_some_and(|(body, _)| syntactic_value(body))
             }) && syntactic_value(tail)
         }
-        _ => false,
+        _ => crate::parser::combinator_operands(e)
+            .is_some_and(|operands| operands.iter().all(syntactic_value)),
     }
 }
 pub(super) fn visit_references(e: &Expr, res: &Resolution, mut visit: impl FnMut(SymbolId)) {
