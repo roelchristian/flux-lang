@@ -4,7 +4,12 @@ use crate::types::{Class, Prim, Type};
 use std::collections::HashSet;
 
 impl Engine<'_> {
-    pub(super) fn builtin_types(&mut self, n: &str, xs: &[Type], want: Option<&Type>) -> R<Type> {
+    pub(in crate::infer) fn builtin_types(
+        &mut self,
+        n: &str,
+        xs: &[Type],
+        want: Option<&Type>,
+    ) -> R<Type> {
         use Prim::*;
         let spec = crate::builtins::lookup(n);
         let arity = spec
@@ -20,6 +25,12 @@ impl Engine<'_> {
         }
         if let Some(spec) = spec.filter(|spec| spec.math_signature().is_some()) {
             return self.mathesis_types(spec, xs, want);
+        }
+        if matches!(n, "-:" | "|" | "math.sqrt") && matches!(self.cx.resolve(&xs[0]), Type::Var(_))
+        {
+            if let Some(hint) = self.unary_numeric_hint(n, want) {
+                self.unify(&xs[0], &hint)?;
+            }
         }
         if spec.is_some_and(|spec| spec.shape == crate::builtins::Shape::Elementwise) {
             if let Some(ty) = self.array_elementwise(n, xs, want)? {
@@ -175,6 +186,7 @@ impl Engine<'_> {
                 out
             }
             "@/" => {
+                self.hint_reduction_source(n, &xs[1], want)?;
                 let (item, dense) = self.sequence_or_dense_element(&xs[1])?;
                 self.unify(&xs[0], &f(item.clone(), f(item.clone(), item.clone())))?;
                 if dense {
@@ -184,6 +196,7 @@ impl Engine<'_> {
                 }
             }
             "/:" | "\\:" => {
+                self.hint_reduction_source(n, &xs[2], want)?;
                 let (item, dense) = self.sequence_or_dense_element(&xs[2])?;
                 self.unify(&xs[0], &f(xs[1].clone(), f(item, xs[1].clone())))?;
                 if dense {
@@ -213,22 +226,24 @@ impl Engine<'_> {
                     )))
                 }
             },
-            "@:" | "?:" | "=:" | ">:" | "<:" => {
-                let src = self.cx.resolve(&xs[1]);
-                if n == "@:" {
-                    if let Some((callback, output)) = self.contextual_map(&src, want) {
-                        self.unify(&xs[0], &callback)?;
-                        return Ok(output);
+            "@:" => {
+                let mut src = self.cx.resolve(&xs[1]);
+                if matches!(src, Type::Var(_)) {
+                    if let Some(hint) = self.map_container_hint(want) {
+                        self.unify(&src, &hint)?;
+                        src = hint;
                     }
                 }
-                if let Some(item) = src.array_element().filter(|_| n == "@:") {
-                    let out = self.cx.fresh();
-                    self.unify(&xs[0], &f(item.clone(), out.clone()))?;
-                    return Ok(Type::dense_array(out));
-                }
+                let (callback, output) = self
+                    .map_signature(&src, want)
+                    .ok_or_else(|| self.err("@: reference needs a known iterable type"))?;
+                self.unify(&xs[0], &callback)?;
+                output
+            }
+            "?:" | "=:" | ">:" | "<:" => {
+                let src = self.cx.resolve(&xs[1]);
                 let item = match &src {
                     Type::Seq(x) | Type::Table(x) => x.as_ref().clone(),
-                    Type::Dict(_, v) if n == "@:" => v.as_ref().clone(),
                     _ => return Err(self.err(format!("{n} reference needs a known iterable type"))),
                 };
                 let key = self.cx.fresh();
@@ -242,10 +257,6 @@ impl Engine<'_> {
                 } else {
                     self.unify(&xs[0], &f(item, key.clone()))?;
                     match n {
-                        "@:" => match src {
-                            Type::Dict(k, _) => Type::Dict(k, b(key)),
-                            _ => s(key),
-                        },
                         "=:" => {
                             self.req(Class::Hash, &key)?;
                             Type::Dict(b(key), b(src))
@@ -357,6 +368,7 @@ impl Engine<'_> {
                 t => return Err(self.err(format!("cannot take cardinality of {t}"))),
             },
             "+/" | "*/" | "avg" | "med" | "var" | "sd" | ">/" | "</" | "&&/" | "||/" => {
+                self.hint_reduction_source(n, &xs[0], want)?;
                 let (elt, dense) = if matches!(n, "avg" | "med" | "var" | "sd") {
                     (self.seq_element(&xs[0])?, false)
                 } else {

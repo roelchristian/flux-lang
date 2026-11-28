@@ -1,5 +1,5 @@
 //! Builtin call and reference inference, including contextual operand ordering.
-use super::super::{a, b, f, function, o, p, result, s, Engine, Env, Operation, R};
+use super::super::{a, b, f, function, numeric::num, o, p, result, s, Engine, Env, Operation, R};
 use crate::parser::Expr;
 use crate::types::{Class, Prim, Row, Type};
 
@@ -43,6 +43,17 @@ fn fallible_builtin(spec: &crate::builtins::Builtin) -> bool {
         )
 }
 
+/// These binary references admit one level of sequence or dense lifting.
+/// A concrete nonnumeric element can't become valid by learning its peer.
+fn possible_numeric_operand(ty: &Type) -> bool {
+    let element = match ty {
+        Type::Seq(element) => element.as_ref(),
+        ty => ty.array_element().unwrap_or(ty),
+    };
+    matches!(element, Type::Var(_))
+        || matches!(element, Type::Prim(domain) if num(*domain) || *domain == Prim::Cx)
+}
+
 impl Engine<'_> {
     pub(in crate::infer) fn builtin_ref(&mut self, n: &str, want: Option<&Type>) -> R<Type> {
         if n.starts_with('.') && n != ".:" && n != ".." {
@@ -82,9 +93,39 @@ impl Engine<'_> {
         if let Some(w) = want {
             self.unify(&fun, w)?;
         }
-        let typed_args = args.iter().map(|t| self.cx.resolve(t)).collect::<Vec<_>>();
-        let ret = self.builtin_types(spec.canonical, &typed_args, Some(&out))?;
-        self.unify(&ret, &out)?;
+        let mut typed_args = args.iter().map(|t| self.cx.resolve(t)).collect::<Vec<_>>();
+        let op = spec.canonical;
+        let pending = match op {
+            "@:" if matches!(typed_args[1], Type::Var(_)) => {
+                if let Some(hint) = self.map_container_hint(Some(&out)) {
+                    self.unify(&typed_args[1], &hint)?;
+                    typed_args[1] = hint;
+                    false
+                } else {
+                    true
+                }
+            }
+            "-:" if matches!(typed_args[0], Type::Var(_)) => {
+                if let Some(hint) = self.unary_numeric_hint(op, Some(&out)) {
+                    self.unify(&typed_args[0], &hint)?;
+                    typed_args[0] = hint;
+                    false
+                } else {
+                    true
+                }
+            }
+            "+" | "-" | "*" | "/" => {
+                typed_args.iter().any(|ty| matches!(ty, Type::Var(_)))
+                    && typed_args.iter().all(possible_numeric_operand)
+            }
+            _ => false,
+        };
+        if pending {
+            self.defer_builtin(op, typed_args, out)?;
+        } else {
+            let ret = self.builtin_types(op, &typed_args, Some(&out))?;
+            self.unify(&ret, &out)?;
+        }
         Ok(fun)
     }
 
@@ -241,7 +282,9 @@ impl Engine<'_> {
             "@@" => {
                 let out = want.cloned().unwrap_or_else(|| self.cx.fresh());
                 if let Expr::Tuple(xs) = &args[1] {
-                    if self.known_callee(env, &args[0]) {
+                    if self.known_callee(env, &args[0])
+                        || crate::parser::combinator_operands(call).is_some()
+                    {
                         let params = (0..xs.len()).map(|_| self.cx.fresh()).collect::<Vec<_>>();
                         let expected = function(params.iter().cloned(), out.clone());
                         let callee = self.expr(env, &args[0], Some(&expected), effect)?;
@@ -258,84 +301,66 @@ impl Engine<'_> {
                     self.bundle_arguments(env, &args[0], &args[1], out, effect)?
                 }
             }
-            "@:" | "?:" | "=:" | ">:" | "<:" => {
-                let hint = if n == "@:" {
-                    self.map_container_hint(want)
-                } else {
-                    None
-                };
+            "@:" => {
+                let hint = self.map_container_hint(want);
                 let src = self.expr(env, &args[1], hint.as_ref(), effect)?;
-                let res = self.cx.resolve(&src);
-                let contextual = if n == "@:" {
-                    self.contextual_map(
-                        if src == Type::Never {
-                            hint.as_ref().unwrap_or(&res)
-                        } else {
-                            &res
-                        },
-                        want,
-                    )
+                let mut source = self.cx.resolve(&src);
+                if src == Type::Never {
+                    if let Some((callback, _)) = hint
+                        .as_ref()
+                        .and_then(|hint| self.map_signature(hint, want))
+                    {
+                        self.expr(env, &args[0], Some(&callback), effect)?;
+                    } else {
+                        self.expr(env, &args[0], None, effect)?;
+                    }
+                    Type::Never
                 } else {
-                    None
-                };
-                if let Some((callback, output)) = contextual {
-                    let f = self.expr(env, &args[0], Some(&callback), effect)?;
-                    if f == Type::Never || src == Type::Never {
+                    if matches!(source, Type::Var(_)) {
+                        // Keep the historical unannotated direct-map default.
+                        source = s(self.collection(&src)?);
+                    }
+                    let (callback, output) =
+                        self.map_signature(&source, want).ok_or_else(|| {
+                            self.err(format!("expected a sequence or table, found {source}"))
+                        })?;
+                    if self.expr(env, &args[0], Some(&callback), effect)? == Type::Never {
                         Type::Never
                     } else {
                         output
                     }
-                } else if let Some(elt) = res.array_element().filter(|_| n == "@:") {
-                    let want = want.map(|t| self.cx.resolve(t));
-                    let result = self.unary_fn(
-                        env,
-                        &args[0],
-                        elt,
-                        want.as_ref().and_then(Type::array_element),
-                        effect,
-                    )?;
-                    Type::dense_array(result)
-                } else {
-                    let elt = match &res {
-                        Type::Dict(_, t) if n == "@:" => t.as_ref().clone(),
-                        _ => self.collection(&src)?,
-                    };
-                    match (&res, n) {
-                        (Type::Dict(k, _), "@:") => {
-                            let result = self.unary_fn(env, &args[0], &elt, None, effect)?;
-                            Type::Dict(k.clone(), b(result))
-                        }
-                        (_, "@:") => {
-                            let result = self.unary_fn(env, &args[0], &elt, None, effect)?;
-                            s(result)
-                        }
-                        (_, "?:") => {
-                            let predicate = &args[0];
-                            if matches!(
-                                predicate,
-                                Expr::Lambda(..) | Expr::TypedLambda(..) | Expr::Ref(_)
-                            ) {
-                                self.unary_fn(env, predicate, &elt, Some(&p(B)), effect)?;
-                            } else {
-                                let pred = self.expr(env, predicate, None, effect)?;
-                                match self.cx.resolve(&pred) {
-                                    Type::Never => return Ok(Type::Never),
-                                    Type::Seq(_) => self.unify(&pred, &s(p(B)))?,
-                                    _ => self.unify(&pred, &f(elt.clone(), p(B)))?,
-                                }
+                }
+            }
+            "?:" | "=:" | ">:" | "<:" => {
+                let src = self.expr(env, &args[1], None, effect)?;
+                let elt = self.collection(&src)?;
+                match n {
+                    "?:" => {
+                        let predicate = &args[0];
+                        if matches!(
+                            predicate,
+                            Expr::Lambda(..) | Expr::TypedLambda(..) | Expr::Ref(_)
+                        ) {
+                            self.unary_fn(env, predicate, &elt, Some(&p(B)), effect)?;
+                        } else {
+                            let pred = self.expr(env, predicate, None, effect)?;
+                            match self.cx.resolve(&pred) {
+                                Type::Never => return Ok(Type::Never),
+                                Type::Seq(_) => self.unify(&pred, &s(p(B)))?,
+                                _ => self.unify(&pred, &f(elt, p(B)))?,
                             }
-                            src
                         }
-                        (_, "=:") => {
-                            let k = self.unary_fn(env, &args[0], &elt, None, effect)?;
-                            self.req(Class::Hash, &k)?;
-                            Type::Dict(b(k), b(src))
-                        }
-                        _ => {
-                            let k = self.unary_fn(env, &args[0], &elt, None, effect)?;
-                            self.req(Class::Ord, &k)?;
-                            src
-                        }
+                        src
+                    }
+                    "=:" => {
+                        let k = self.unary_fn(env, &args[0], &elt, None, effect)?;
+                        self.req(Class::Hash, &k)?;
+                        Type::Dict(b(k), b(src))
+                    }
+                    _ => {
+                        let k = self.unary_fn(env, &args[0], &elt, None, effect)?;
+                        self.req(Class::Ord, &k)?;
+                        src
                     }
                 }
             }
@@ -561,8 +586,15 @@ impl Engine<'_> {
                 }
             }
             "/:" | "\\:" => {
-                let source = self.expr(env, &args[2], None, effect)?;
                 let wanted = want.map(|w| self.cx.resolve(w));
+                // A sequential fold can return an array-valued seed; only
+                // the scan result uniquely determines its input shape.
+                let source_hint = wanted
+                    .as_ref()
+                    .and_then(Type::array_element)
+                    .filter(|_| n == "\\:")
+                    .map(|_| Type::dense_array(self.cx.fresh()));
+                let source = self.expr(env, &args[2], source_hint.as_ref(), effect)?;
                 let dense = self.cx.resolve(&source).array_element().is_some();
                 let acc_expect = if dense {
                     wanted.as_ref().and_then(Type::array_element)
@@ -596,6 +628,10 @@ impl Engine<'_> {
                     .map(|(i, x)| {
                         let context = match (n, i) {
                             ("**", 1) if matches!(x, Expr::Int(_) | Expr::Num(_)) => Some(p(N)),
+                            ("-:" | "|" | "math.sqrt", 0) => self.unary_numeric_hint(n, want),
+                            ("+/" | "*/" | ">/" | "</" | "&&/" | "||/", 0) => {
+                                self.reduction_source_hint(n, want)
+                            }
                             ("[:" | ":]" | "math.quantize", 0) | ("sect", 0 | 1) => Some(p(N)),
                             ("[:" | ":]", 1) | ("sect", 2) | ("rev" | "=.", 0) | ("+:", 0 | 1) => {
                                 want.map(|w| self.cx.resolve(w)).filter(|t| {

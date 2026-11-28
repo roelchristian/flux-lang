@@ -68,6 +68,12 @@ impl InferCtx {
         id
     }
 
+    /// Whether a formerly unresolved ordinary or row variable acquired a
+    /// substitution. Inference uses this to wake only dependent obligations.
+    pub(crate) fn variable_linked(&self, id: u32) -> bool {
+        self.types.contains_key(&id) || self.rows.contains_key(&id)
+    }
+
     pub fn resolve(&self, ty: &Type) -> Type {
         map_type(
             ty,

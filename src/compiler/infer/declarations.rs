@@ -283,7 +283,22 @@ impl Engine<'_> {
                 let sig = self.def_signature(stmt)?;
                 let pos = self.literals.len();
                 self.body(env, stmt, &sig, effect)?;
+                self.settle_relations()?;
+                self.hint_relation_literals(pos)?;
                 self.default_literals(pos)?;
+                self.settle_relations()?;
+                let generalize = syntactic_value(body);
+                self.seal_relations(|this| {
+                    let mut binders = sig
+                        .explicit
+                        .values()
+                        .filter_map(explicit_variable_id)
+                        .collect::<BTreeSet<_>>();
+                    if generalize && this.type_has_relations(&sig.out) {
+                        binders.extend(this.scheme(env, &sig.out, true).vars);
+                    }
+                    binders
+                })?;
                 self.default_combined_errors(default_from, sig.args.iter(), env)?;
                 self.start = *start;
                 self.finish_signature(&sig, env)?;
@@ -292,7 +307,7 @@ impl Engine<'_> {
                 {
                     return Err(self.err("empty sequence needs an element type annotation"));
                 }
-                let sc = self.scheme(env, &sig.out, syntactic_value(body));
+                let sc = self.scheme(env, &sig.out, generalize);
                 self.bind(env, id, sc);
                 return Ok(());
             }
@@ -344,7 +359,10 @@ impl Engine<'_> {
                 }
             }
         }
+        self.settle_relations()?;
+        self.hint_relation_literals(literals)?;
         self.default_literals(literals)?;
+        self.settle_relations()?;
 
         // Remove provisional headers before defaulting: a combined fallible
         // action's own unresolved exception variable must not count as an
@@ -370,6 +388,18 @@ impl Engine<'_> {
                 env.insert(id, mono(member.ty.clone()));
             }
         }
+        self.seal_relations(|this| {
+            let mut binders = BTreeSet::new();
+            for member in &members {
+                if let Some(sig) = &member.signature {
+                    binders.extend(sig.explicit.values().filter_map(explicit_variable_id));
+                }
+                if member.generalize && this.type_has_relations(&member.ty) {
+                    binders.extend(this.scheme(env, &member.ty, true).vars);
+                }
+            }
+            binders
+        })?;
         for member in &members {
             if let Some(sig) = &member.signature {
                 self.start = member.stmt.start();

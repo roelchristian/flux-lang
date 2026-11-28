@@ -29,6 +29,8 @@ vertical forms; [generalized forks](tacit/generalised-forks.flx) combine
 several branches. [Collections](basics/collections.flx) and
 [seedless reduction](basics/sequence-calculus.flx) illustrate contextual
 callbacks.
+[Calculated types](tacit/calculus.flx) shows expected types and later uses
+settling overloaded calls without conversions.
 
 [Functions](basics/functions.flx) contrasts direct calls, named parameters
 and `@ f x` for function values. [Trees](basics/trees.flx) keep names for

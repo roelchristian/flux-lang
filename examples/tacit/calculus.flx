@@ -1,0 +1,12 @@
+-- The expected result requires a dense array. Its dimensions stay dynamic.
+row_totals : _ -> array[z] := \ cells -> +/ cells
+samples := form [2n 2n] [3z 4z 5z 6z]
+
+-- The later call settles the partial function's input type.
+rescale := @ &/ 1.25d
+
+-- Composition sends the expected real type to its outer operand.
+flip : _ -> r := @. &-: &.
+
+!^ =>
+    ! print (@ row_totals samples, @ rescale 2z, @ flip 4r)

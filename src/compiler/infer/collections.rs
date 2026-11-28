@@ -1,6 +1,6 @@
 //! Projection, row lookup, and checked collection element types.
-use super::{s, Engine, R};
-use crate::types::{Row, Type};
+use super::{p, s, Engine, R};
+use crate::types::{Prim, Row, Type};
 
 impl Engine<'_> {
     pub(super) fn select(&mut self, sel: &str, src: &Type) -> R<Type> {
@@ -75,6 +75,40 @@ impl Engine<'_> {
             return Ok((element.clone(), true));
         }
         Ok((self.seq_element(ty)?, false))
+    }
+
+    /// Only specialized reductions, unseeded reduction, and scans have a
+    /// dense result which proves a dense source. A fold can return a dense
+    /// seed from a sequence and must not infer its source this way.
+    pub(super) fn reduction_source_hint(&mut self, n: &str, want: Option<&Type>) -> Option<Type> {
+        let output = self.cx.resolve(want?);
+        let element = output.array_element()?;
+        let item = match n {
+            "+/" | "*/" => element.clone(),
+            ">/" | "</" | "@/" => match element {
+                Type::Optional(t) => t.as_ref().clone(),
+                Type::Var(_) => self.cx.fresh(),
+                _ => return None,
+            },
+            "&&/" | "||/" => p(Prim::B),
+            "\\:" => self.cx.fresh(),
+            _ => return None,
+        };
+        Some(Type::dense_array(item))
+    }
+
+    pub(super) fn hint_reduction_source(
+        &mut self,
+        n: &str,
+        source: &Type,
+        want: Option<&Type>,
+    ) -> R<()> {
+        if matches!(self.cx.resolve(source), Type::Var(_)) {
+            if let Some(hint) = self.reduction_source_hint(n, want) {
+                self.unify(source, &hint)?;
+            }
+        }
+        Ok(())
     }
 
     pub(super) fn row(&self, t: &Type) -> R<Row> {
