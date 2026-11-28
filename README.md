@@ -33,16 +33,17 @@ editing the file, or prefix a command with `flux --historical-syntax`.
 ## A small program
 
 ```flux
-sq/1 => * . .
-squares/1 : [z] -> [z] => @: sq
+sq => * . .
+squares : [z] -> [z] => @: sq
 
 !^ =>
     ! print (squares .. 1z 5z)
 ```
 
-This prints `[1 4 9 16 25]`. The `/1` declarations each take one operand.
-In `sq`, both dots refer to that input; in `squares`, `@:` maps `sq`
-over the input sequence. `!` explicitly executes the print action.
+This prints `[1 4 9 16 25]`. Both tacit headers take one operand.
+Higher arities are explicit: `add/2 => + $1 $2` takes two operands.
+In `sq`, both dots refer to its input; `squares` maps `sq` over the input
+sequence with `@:`. `!` explicitly executes the print action.
 See the [tacit algebra](docs/specification.md#tacit-function-algebra)
 and [layout rules](docs/specification.md#restricted-offside-syntax).
 

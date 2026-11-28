@@ -1,0 +1,48 @@
+--- Calibrate usable weather-station readings and flag the ones at a limit.
+calibration :: { offset: z, scale: z }
+
+observation ::
+    raw : z
+    usable : b
+    setup : calibration
+
+adjust : observation -> z =>
+    * (- .raw (.offset .setup)) (.scale .setup)
+
+standard := calibration { offset := 0z, scale := 1z }
+samples := #[
+    observation =>
+        raw := 12z
+        usable := 1b
+        setup := calibration =>
+            offset := 2z
+            scale := 3z
+    observation { raw := 18z, usable := 0b, setup := standard }
+    observation =>
+        raw := 9z
+        usable := 1b
+        setup := calibration =>
+            offset := -1z
+            scale := 2z
+]
+
+--- First filter the table; then turn its remaining rows into measurements.
+signal := | =>
+    samples
+    ?: .usable $ $
+    :# $
+    @: &adjust $
+
+limits := #{ "warning" : 30z, "critical" : 40z }
+warning := ?? 0z (.: "warning" limits)
+
+report := . =>
+    accepted := # signal
+    values := . =>
+        corrected := signal
+        total := +/ signal
+    alarms := ?: &(>= . (@= warning)) signal
+
+!^ =>
+    ! print (.accepted report, .corrected (.values report), .total (.values report))
+    ! print .alarms report
