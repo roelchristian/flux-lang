@@ -34,7 +34,7 @@ impl Builtin {
                 | StreamMap | StreamFilter,
             ) => (&[(0, 1)], true),
             Some(ContextApply | OptAp | ResAp | ActionAp | SeqAp) => (&[], true),
-            Some(Reduce | Fold | Scan | ArrayScan) => (&[(0, 2)], true),
+            Some(Reduce | Fold | Scan | ArrayScan | StreamFoldWith) => (&[(0, 2)], true),
             Some(
                 ArrayReduce | ArrayReduceAxes | ArrayFold | ArrayFoldAxes | ArrayScanAxis
                 | StreamFold,

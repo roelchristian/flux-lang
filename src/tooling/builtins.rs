@@ -64,14 +64,21 @@ fn namespace_documentation(name: &str) -> Option<String> {
     let mut out = format!("Namespace: {name}\nImport: << \"{name}\"\n");
     for (member, arity) in members {
         let qualified = format!("{name}.{member}");
-        let note = if builtins::lookup(&qualified)
-            .is_some_and(|info| info.availability == Availability::Recognized)
-        {
-            " (recognized, not implemented)"
-        } else {
-            ""
-        };
-        writeln!(&mut out, "{qualified}: arity {arity}{note}").unwrap();
+        let info = builtins::lookup(&qualified).expect("documented namespace member");
+        write!(&mut out, "{qualified}: arity {arity}").unwrap();
+        match (info.availability, info.statistica_successor()) {
+            (Availability::Recognized, Some(target)) => {
+                write!(&mut out, " (recognized, not implemented; use {target})").unwrap();
+            }
+            (Availability::Recognized, None) => {
+                out.push_str(" (recognized, not implemented)");
+            }
+            (Availability::Runtime, Some(target)) => {
+                write!(&mut out, " (compatibility operation; prefer {target})").unwrap();
+            }
+            (Availability::Runtime, None) => {}
+        }
+        out.push('\n');
     }
     Some(out)
 }
@@ -162,6 +169,9 @@ fn signatures(info: &Builtin, out: &mut String) {
                 "Constraint: generic operands share a domain satisfying num."
             )
             .unwrap();
+        }
+        if sig.inputs.iter().any(|p| info.statistical_series(*p)) {
+            out.push_str("Samples: sequences or rank-one dense arrays in logical order.\n");
         }
     } else if let Some(sig) = info.algebra_signature() {
         for domain in domains.map(Type::Prim) {
@@ -272,10 +282,17 @@ pub fn builtin_documentation(name: Option<&str>) -> Option<String> {
     writeln!(&mut out, "Arity: {}", info.arity).unwrap();
     if info.availability == Availability::Recognized {
         out.push_str("Availability: recognized but not implemented.\n");
-        if info.canonical == "cor" {
-            out.push_str("For the implemented correlation operation, see `stat.cor`.\n");
+        if let Some(target) = info.statistica_successor() {
+            writeln!(&mut out, "Use `{target}` from the `stat` namespace.").unwrap();
         }
         return Some(out);
+    }
+    if let Some(target) = info.statistica_successor() {
+        writeln!(
+            &mut out,
+            "Compatibility operation: prefer `{target}` in new source; check its operand and result contract before moving existing code."
+        )
+        .unwrap();
     }
     if public_prelude {
         if let Some(canonical) = historical {
@@ -285,7 +302,14 @@ pub fn builtin_documentation(name: Option<&str>) -> Option<String> {
             )
             .unwrap();
         } else {
-            out.push_str("Prelude: available without an import\n");
+            out.push_str("Prelude: available without an import under its prelude spelling.\n");
+            if let Some(module) = namespace(name).filter(|_| !prelude(name)) {
+                writeln!(
+                    &mut out,
+                    "The requested qualified spelling requires importing `{module}`."
+                )
+                .unwrap();
+            }
         }
     } else if namespace(info.canonical).is_none() && namespace(name).is_none() {
         writeln!(
@@ -400,6 +424,36 @@ mod tests {
         assert!(builtin_documentation(Some("stat.avg"))
             .unwrap()
             .starts_with("avg\n"));
+    }
+
+    #[test]
+    fn statistical_help_separates_compatibility_from_canonical_operations() {
+        for (name, successor) in [
+            ("avg", "stat.mean"),
+            ("stat.avg", "stat.mean"),
+            ("stats.mean", "stat.mean"),
+            ("med", "stat.median"),
+            ("var", "stat.var"),
+            ("sd", "stat.sd"),
+            ("stat.pct", "stat.percentile"),
+        ] {
+            let help = builtin_documentation(Some(name)).unwrap();
+            assert!(help.contains(&format!("Compatibility operation: prefer `{successor}`")));
+            assert!(!builtin_documentation(Some(successor))
+                .unwrap()
+                .contains("Compatibility operation"));
+        }
+        for namespace in ["stats", "statistics"] {
+            let help = builtin_documentation(Some(namespace)).unwrap();
+            assert!(help.contains("cor: arity 2 (recognized, not implemented; use stat.cor)"));
+            assert!(help.contains("mean: arity 1 (compatibility operation; prefer stat.mean)"));
+        }
+        assert!(builtin_documentation(Some("stats.cor"))
+            .unwrap()
+            .contains("Use `stat.cor` from the `stat` namespace."));
+        assert!(builtin_documentation(Some("stat.mean"))
+            .unwrap()
+            .contains("Samples: sequences or rank-one dense arrays"));
     }
 
     #[test]

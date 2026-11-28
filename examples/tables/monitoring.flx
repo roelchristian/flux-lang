@@ -1,5 +1,6 @@
 << "csv"
 << "df"
+<< "stat"
 
 err ::
     | data csverr
@@ -12,9 +13,9 @@ obs ::
 summ(k: s, t:#obs) := .{
     station := k,
     count   := # t,
-    mean    := avg .value t,
-    median  := med .value t,
-    sd      := sd .value t
+    mean    := stat.mean .value t,
+    median  := stat.median .value t,
+    sd      := stat.sd .value t
 }
 
 ! =>

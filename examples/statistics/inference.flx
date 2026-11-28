@@ -8,7 +8,7 @@ mean/1 : [r] -> r => ?! stat.mean
 
 report := ^ =>
     t := ^? infer.ttest xs 5r 0z
-    ci := ^? infer.meanci xs 0.95r
+    ci := ^? infer.meanciwith 0.95r xs
     start := ^? rng.seed 2026n
     boot := ^? infer.bootstrap start 32n 0.80r &mean xs
     interval := .1 boot

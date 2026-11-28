@@ -598,6 +598,11 @@ const STATISTICA: &[Case] = &[
         "ok 2",
     ),
     (
+        "reg.olswith",
+        "^{ fit0 := ^? reg.olswith 1e-8r mx ys; .rank fit0 }",
+        "ok 2",
+    ),
+    (
         "reg.wls",
         "^{ fit0 := ^? reg.wls mx ys ws 1e-8r; .rank fit0 }",
         "ok 2",
@@ -613,6 +618,11 @@ const STATISTICA: &[Case] = &[
         "ok 2",
     ),
     ("infer.meanci", "infer.meanci [2r 2r 2r] 0.95r", "ok (2, 2)"),
+    (
+        "infer.meanciwith",
+        "infer.meanciwith 0.95r [2r 2r 2r]",
+        "ok (2, 2)",
+    ),
     (
         "infer.ttest",
         "infer.ttest [1r 2r 3r] 2r 0z",
@@ -772,6 +782,7 @@ const FLUXUS: &[Case] = &[
         "[[1 2] [3]]",
     ),
     ("stream.fold", "stream.fold 4n &+ xs", "10"),
+    ("stream.foldwith", "stream.foldwith &+ 4n xs", "10"),
     ("stream.collect", "stream.collect xs", "[1 2 3]"),
 ];
 
@@ -1301,6 +1312,23 @@ fn recognized_unsupported_operations_do_not_execute_or_fall_back() {
                 "{op} {args:?}: {stderr}"
             );
         }
+    }
+}
+
+#[test]
+fn unavailable_legacy_correlation_points_to_statistica() {
+    for expression in ["cor [1z 2z] [2z 4z]", "&old.cor"] {
+        let source = format!("<< \"statistics\" : old\nx := {expression}\n");
+        let f = script("builtin-coverage", &source);
+        let checked = run_script(&f, &["check"]);
+        let stderr = String::from_utf8_lossy(&checked.stderr);
+        assert!(!checked.status.success(), "{expression}: {stderr}");
+        assert!(
+            stderr.contains(
+                "cor is recognized but not implemented; import `stat` and use `stat.cor`"
+            ),
+            "{expression}: {stderr}"
+        );
     }
 }
 

@@ -153,8 +153,11 @@ pub(in crate::hir_eval) fn apply(op: CoreOp, args: &[V], eval: &mut Eval<'_>, sp
         (RegOls | RegMultiple | RegSimple, [x, y, tol]) => {
             fit::regress(op == RegSimple, x, y, None, tol, eval, span)
         }
+        (RegOlsWith, [tol, x, y]) => fit::regress(false, x, y, None, tol, eval, span),
         (RegWls, [x, y, weights, tol]) => fit::regress(false, x, y, Some(weights), tol, eval, span),
-        (InferMeanci, [a, b]) => inference::mean_ci(a, b, eval, span),
+        (InferMeanci, [x, level]) | (InferMeanciWith, [level, x]) => {
+            inference::mean_ci(x, level, eval, span)
+        }
         (InferTtest, [a, b, c]) => inference::ttest(a, b, c, eval, span),
         (InferWelch, [a, b, c]) => inference::welch(a, b, c, eval, span),
         (InferPaired, [a, b, c]) => inference::paired(a, b, c, eval, span),

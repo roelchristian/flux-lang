@@ -13,7 +13,7 @@ impl Engine<'_> {
         let want = want.map(|ty| self.cx.resolve(ty));
         let stream_item = want.as_ref().and_then(Type::stream_element);
         let hinted = match (op, want.as_ref(), stream_item) {
-            (StreamMap | StreamFold, _, _) => None,
+            (StreamMap | StreamFold | StreamFoldWith, _, _) => None,
             (StreamBatch, _, Some(Type::Seq(item))) | (StreamCollect, Some(Type::Seq(item)), _) => {
                 Some(item.as_ref())
             }
@@ -40,12 +40,14 @@ impl Engine<'_> {
             StreamFilter => (vec![f(item, p(Prim::B)), source.clone()], source),
             StreamTake => (vec![natural, source.clone()], source),
             StreamBatch => (vec![natural, source], Type::stream(s(item))),
-            StreamFold => {
+            StreamFold | StreamFoldWith => {
                 let acc = want.unwrap_or_else(|| self.cx.fresh());
-                (
-                    vec![acc.clone(), f(acc.clone(), f(item, acc.clone())), source],
-                    acc,
-                )
+                let callback = f(acc.clone(), f(item, acc.clone()));
+                let mut operands = vec![acc.clone(), callback, source];
+                if op == StreamFoldWith {
+                    operands.swap(0, 1);
+                }
+                (operands, acc)
             }
             StreamCollect => (vec![source], s(item)),
             _ => unreachable!("registered stream operation"),
@@ -75,6 +77,7 @@ impl Engine<'_> {
         let order: &[usize] = match op {
             StreamMap | StreamFilter => &[1, 0],
             StreamFold => &[2, 0, 1],
+            StreamFoldWith => &[2, 1, 0],
             StreamTake | StreamBatch | StreamRange | StreamUnfold => &[0, 1],
             _ => &[0],
         };

@@ -408,10 +408,13 @@ pub(super) fn apply(
                 step,
             })
         }
-        (StreamFold, [seed, callback, V::Stream(plan)]) => {
-            let [accumulator, _, stream] = inputs else {
+        (StreamFold | StreamFoldWith, [_, _, V::Stream(plan)]) => {
+            let seed_position = op.stream_fold_seed().expect("fold operand roles");
+            let (seed, callback) = (&args[seed_position], &args[1 - seed_position]);
+            let [_, _, stream] = inputs else {
                 return Err(invariant(span, "stream fold lacks checked operands"));
             };
+            let accumulator = &inputs[seed_position];
             let input = stream
                 .stream_element()
                 .ok_or_else(|| invariant(span, "stream fold lacks checked element type"))?;

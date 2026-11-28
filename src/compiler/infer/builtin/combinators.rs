@@ -14,6 +14,7 @@ impl Engine<'_> {
             Type::Action(_) => Some(a(self.cx.fresh())),
             Type::Result(_, err) => Some(result(self.cx.fresh(), *err)),
             Type::Dict(key, _) => Some(Type::Dict(key, b(self.cx.fresh()))),
+            t if t.stream_element().is_some() => Some(Type::stream(self.cx.fresh())),
             t if t.array_element().is_some() => Some(Type::dense_array(self.cx.fresh())),
             _ => None,
         }
@@ -28,6 +29,14 @@ impl Engine<'_> {
         want: Option<&Type>,
     ) -> Option<(Type, Type)> {
         let wanted = want.map(|ty| self.cx.resolve(ty));
+        if let Some(item) = input.stream_element() {
+            let mapped = wanted
+                .as_ref()
+                .and_then(Type::stream_element)
+                .cloned()
+                .unwrap_or_else(|| self.cx.fresh());
+            return Some((f(item.clone(), mapped.clone()), Type::stream(mapped)));
+        }
         let (source, output) = match input {
             Type::Action(item) => {
                 let mapped = match wanted {

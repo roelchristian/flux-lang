@@ -1,4 +1,5 @@
 << "csv"
+<< "stat"
 
 err ::
     | data csverr
@@ -15,6 +16,6 @@ obs ::
         u := ?: (&& (.valid t) (> (.value t) 0q)) t
         ^= ! print # u =>
             e : ^: output e
-        ^= ! print avg .value u =>
+        ^= ! print stat.mean .value u =>
             e : ^: output e
         ()

@@ -54,28 +54,38 @@ t := #: .{
 }
 
 #[test]
-fn rolling_means_share_exact_semantics_and_cumsum_keeps_ordered_real_steps() {
+fn prefixes_distinguish_ordered_scalar_addition_from_statistical_accumulation() {
     equivalent(
         r#"
-<< "df";
+<< "df"
+<< "stat"
+exact := [1.20d 2.30d 1.00d]
+real := [1e16r 1r -1e16r]
 t := #: .{
-    idx := [3z 1z 2z];
-    exact := [1.00d 1.20d 2.30d];
-    real := [-1e16r 1e16r 1r];
-};
-group(row) := ();
-!^{
-    ! print df.rollmean 2n &group &.idx &.exact t;
-    ! print df.cumsum &group &.idx &.exact t;
-    ! print df.cumsum &group &.idx &.real t;
-    ! print df.rollmean 2n &group &.idx &.real t;
-};
+    idx := [3z 1z 2z],
+    exact := [1.00d 1.20d 2.30d],
+    real := [-1e16r 1e16r 1r]
+}
+group(row) := ()
+exact_prefixes : [q] := stat.cumsum exact
+real_prefixes : [r] := stat.cumsum real
+decimal_window : [d] := df.cumsum &group &.idx &.exact t
+real_window : [r] := df.cumsum &group &.idx &.real t
+empty_stats : [q] := stat.cumsum ([: 0n exact)
+empty_window : [d] := df.cumsum &group &.idx &.exact ([: 0n t)
+!^ =>
+    ! print df.rollmean 2n &group &.idx &.exact t
+    ! print (exact_prefixes, decimal_window)
+    ! print (real_prefixes, real_window)
+    ! print df.rollmean 2n &group &.idx &.real t
+    ! print (empty_stats, empty_window)
 "#,
         Outcome::Ok(concat!(
             "[?1 33/20 ?0 ?1 7/4]\n",
-            "[4.50 1.20 3.50]\n",
-            "[0 10000000000000000 10000000000000000]\n",
-            "[?1 -5000000000000000 ?0 ?1 5000000000000000]\n"
+            "([6/5 7/2 9/2], [4.50 1.20 3.50])\n",
+            "([10000000000000000 10000000000000000 1], [0 10000000000000000 10000000000000000])\n",
+            "[?1 -5000000000000000 ?0 ?1 5000000000000000]\n",
+            "([], [])\n"
         )),
         &[],
     );

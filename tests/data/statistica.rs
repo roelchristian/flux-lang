@@ -21,6 +21,36 @@ arr := form [3n] [1q 2q 6q];
 }
 
 #[test]
+fn prelude_and_legacy_namespace_statistics_keep_their_checked_contracts() {
+    equivalent(
+        r#"
+<< "stat"
+<< "stats" : old
+<< "statistics" : older
+exact := [1.20d 2.40d 3.60d]
+reals := [10000000000000000r 10000000000000002r]
+median : ?q := med exact
+variance : ?q := var exact
+older_sd : ?r := old.sd reals
+modern_sd : ?r := stat.sd reals
+modern_mean : ?r := stat.mean (form [3n] [1r 2r 6r])
+!^ =>
+    ! print (avg exact, stat.avg exact, old.mean exact, older.avg exact, stat.mean exact, modern_mean)
+    ! print (median, stat.median exact, variance, stat.var exact)
+    ! print (pct 25n exact, stat.pct 25n exact, older.pct 25n exact, stat.percentile (:q 25n) exact)
+    ! print (older_sd, modern_sd, stat.cor [1z 2z] [2z 4z])
+"#,
+        Outcome::Ok(concat!(
+            "(?1 12/5, ?1 12/5, ?1 12/5, ?1 12/5, ?1 12/5, ?1 3)\n",
+            "(?1 12/5, ?1 12/5, ?1 24/25, ?1 24/25)\n",
+            "(?1 9/5, ?1 9/5, ?1 9/5, ?1 9/5)\n",
+            "(?1 1.4142135623730951, ?1 1, ?1 1)\n"
+        )),
+        &[],
+    );
+}
+
+#[test]
 fn distributions_and_rng_keep_typed_failures_and_versioned_reproducibility() {
     equivalent(
         r#"

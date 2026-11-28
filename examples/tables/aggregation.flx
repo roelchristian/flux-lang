@@ -1,4 +1,5 @@
 << "df"
+<< "stat"
 
 obs ::
     site   : s
@@ -10,7 +11,7 @@ report(k: (s, ?s), t:#obs) :=
         site  := .1 k,
         band  := .2 k,
         count := # t,
-        mean  := avg .signal t
+        mean  := stat.mean .signal t
     }
 
 ! =>
@@ -37,6 +38,8 @@ report(k: (s, ?s), t:#obs) :=
                 signal := 8q
             }
         ]
+
         --- Compound groups remain in first-seen order, including absent bands.
+
         ^? ! print (df.agg &key &report t)
         ()

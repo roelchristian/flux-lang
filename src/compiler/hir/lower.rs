@@ -12,6 +12,16 @@ use crate::{
 };
 use std::{collections::HashMap, fmt, rc::Rc};
 
+fn specialize_map(target: Target, source: Option<&Type>) -> Target {
+    match (target, source) {
+        (Target::Builtin(CoreOp::Map), Some(Type::Action(_))) => Target::Builtin(CoreOp::ActionMap),
+        (Target::Builtin(CoreOp::Map), Some(source)) if source.stream_element().is_some() => {
+            Target::Builtin(CoreOp::StreamMap)
+        }
+        (target, _) => target,
+    }
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum BoundaryKind {
     /// This recognized form does not have checked execution support.
@@ -386,16 +396,15 @@ impl Lower<'_> {
             }
             Expr::Ref(s) => {
                 let mut target = self.target(e, s, span)?;
-                if matches!(target, Target::Builtin(CoreOp::Map))
-                    && matches!(
-                        self.inference.type_of(e),
-                        Some(Type::Fun(_, tail)) if matches!(
-                            tail.as_ref(),
-                            Type::Fun(input, _) if matches!(input.as_ref(), Type::Action(_))
-                        )
-                    )
-                {
-                    target = Target::Builtin(CoreOp::ActionMap);
+                if matches!(target, Target::Builtin(CoreOp::Map)) {
+                    let source = match self.inference.type_of(e) {
+                        Some(Type::Fun(_, tail)) => match tail.as_ref() {
+                            Type::Fun(input, _) => Some(input.as_ref()),
+                            _ => None,
+                        },
+                        _ => None,
+                    };
+                    target = specialize_map(target, source);
                 }
                 if matches!(
                     target,
@@ -419,14 +428,12 @@ impl Lower<'_> {
             }
             Expr::Call(s, args) => {
                 let mut target = self.target(e, s, span)?;
-                if matches!(target, Target::Builtin(CoreOp::Map))
-                    && matches!(
+                if matches!(target, Target::Builtin(CoreOp::Map)) {
+                    target = specialize_map(
+                        target,
                         args.get(1)
                             .and_then(|source| self.inference.type_of(source)),
-                        Some(Type::Action(_))
-                    )
-                {
-                    target = Target::Builtin(CoreOp::ActionMap);
+                    );
                 }
                 let children = self.list(args, span)?;
                 if matches!(target, Target::Builtin(op) if op.context_alias()) {

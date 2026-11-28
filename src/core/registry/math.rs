@@ -388,10 +388,12 @@ macro_rules! with_math_catalog {
             RngShuffle, "rng.shuffle", Scalar, Random, [Rng,SeqAny] -> RngGenericResult;
             RngPick, "rng.pick", Scalar, Random, [Rng,N,B,SeqAny] -> RngGenericResult;
             RegOls, "reg.ols", Scalar, Regression, [DenseR,DenseR,R] -> RegressionResult;
+            RegOlsWith, "reg.olswith", Scalar, Regression, [R,DenseR,DenseR] -> RegressionResult;
             RegWls, "reg.wls", Scalar, Regression, [DenseR,DenseR,DenseR,R] -> RegressionResult;
             RegSimple, "reg.simple", Scalar, Regression, [DenseR,DenseR,R] -> RegressionResult;
             RegMultiple, "reg.multiple", Scalar, Regression, [DenseR,DenseR,R] -> RegressionResult;
             InferMeanci, "infer.meanci", Scalar, Regression, [SeqR,R] -> InferInterval;
+            InferMeanciWith, "infer.meanciwith", Scalar, Regression, [R,SeqR] -> InferInterval;
             InferTtest, "infer.ttest", Scalar, Regression, [SeqR,R,Z] -> InferTest;
             InferWelch, "infer.welch", Scalar, Regression, [SeqR,SeqR,Z] -> InferTest;
             InferPaired, "infer.paired", Scalar, Regression, [SeqR,SeqR,Z] -> InferTest;
@@ -438,6 +440,16 @@ impl Builtin {
     }
 
     pub(crate) fn math_signature(&self) -> Option<MathSignature> {
+        // Keep the historically assigned operation, rule and migration alias
+        // in the main registry; inference and admission share the standard
+        // numerical lifting contract.
+        if self.op == Some(CoreOp::Sqrt) {
+            return Some(MathSignature {
+                family: MathFamily::Elementary,
+                inputs: &[MathType::T],
+                output: MathType::R,
+            });
+        }
         with_math_catalog!(math_metadata(self.op?))
     }
 }

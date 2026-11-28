@@ -412,6 +412,9 @@ pub enum CoreOp {
     StreamUnfold,
     ActionBindResult,
     ActionTraverseResult,
+    StreamFoldWith,
+    RegOlsWith,
+    InferMeanciWith,
 }
 
 impl CoreOp {
@@ -489,9 +492,20 @@ impl CoreOp {
                 | Self::StreamTake
                 | Self::StreamBatch
                 | Self::StreamFold
+                | Self::StreamFoldWith
                 | Self::StreamCollect
                 | Self::StreamUnfold
         )
+    }
+
+    /// Position of the seed for the two strict stream fold spellings.
+    /// Both keep the stream last and invoke the same accumulator-first callback.
+    pub(crate) const fn stream_fold_seed(self) -> Option<usize> {
+        match self {
+            Self::StreamFold => Some(0),
+            Self::StreamFoldWith => Some(1),
+            _ => None,
+        }
     }
 
     pub(crate) const fn action_combinator(self) -> bool {

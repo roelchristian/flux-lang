@@ -885,13 +885,11 @@ separate from `@/`. Tuple separators can adjoin selectors.
 `take`, `drop`, `slice`, `flat`, `tr` alias `[:`, `:]`, `sect`, `,.`, `|:`;
 the formatter does not rewrite aliases.
 
-`avg`, `med` and `var` give optional exact rational mean, median and
-population variance of an exact numeric sequence. `pct P X` interpolates
-linearly in sorted order at zero-based `(length - 1) * P / 100`, with
-exact numeric inputs and exact P in [0,100]. `sd` gives optional approximate
-population standard deviation. All return absence on empty input and
-none silently drops optional items. See [percentiles](../examples/statistics/percentiles.flx)
-and [descriptive statistics](../examples/statistics/descriptive.flx).
+Use the [Statistica](#statistics-probability-and-inference-statistica) operations
+for new statistical code. Existing prelude statistics retain their
+[compatibility contracts](#statistical-compatibility-operations).
+See [percentiles](../examples/statistics/percentiles.flx) and
+[descriptive statistics](../examples/statistics/descriptive.flx).
 
 ## Dense arrays and indexed sequences
 
@@ -1225,12 +1223,11 @@ See [geometry](../examples/modules/geometry/demo.flx) and
 These signatures list fixed operands in call order, not annotation
 syntax. See the [registry](../src/core/registry/mod.rs) for names and aliases,
 and [relational operations](#relational-operations) for `df`.
-`stat.avg` and `stat.pct` remain aliases of the prelude operations.
-The [Statistica](#statistics-probability-and-inference-statistica) functions
-have their own contracts. `cor`, `stats.cor` and `statistics.cor` are
-recognized but not implemented; use `stat.cor` for correlation. `~=` is
-also recognized but not implemented. The `flux doc` index lists these
-separately from canonical operations and historical spellings.
+`stat` is the canonical statistics namespace. Legacy statistics spellings
+remain subject to their separate [compatibility contracts](#statistical-compatibility-operations).
+`cor`, `stats.cor` and `statistics.cor` are recognized but not implemented; use
+`stat.cor`. The `flux doc` index lists these and the unavailable `~=` separately
+from canonical operations and historical spellings.
 
 | Operation | Type |
 |---|---|
@@ -1279,14 +1276,15 @@ X is the sole operand where no operand list is shown.
 | `floor`, `ceil`, `trunc`, `round` | Numeric X to `z`, toward −∞, +∞, zero, or nearest with ties to even, respectively. Exact inputs round exactly. |
 | `sign`, `frac`, `recip` | Sign is −1, 0 or 1 as `z` (both real zeros give 0). Fraction is X minus truncation in X's domain, preserving decimal scale. Reciprocal is exact `q` or approximate `r`; zero is invalid. |
 | `exp`, `expm1`, `ln`, `log10`, `log1p`, `log BASE X` | Exponential and logarithms. Logs need positive X, except `log1p` needs X > −1. A log base is positive and not 1. |
-| `sqrt` | Square root to `r` from an admissible nonnegative numeric value; lifts over dense arrays. Use `@:` to map it over a sequence. |
+| `sqrt` | Square root to `r` from a nonnegative `n`, `z`, `q`, `d` or `r` value. Lifts over one sequence or dense array level, using the same scalar calculation for each item. |
 | `pow BASE EXP`, `root DEG X`, `hypot X Y` | Real power, positive natural-degree root, and Euclidean length. Negative bases in `pow` require an integral exponent; zero to a negative power is invalid and `pow 0 0` is 1. Negative radicands require odd degree. |
 | `sin`, `cos`, `tan`, `asin`, `acos`, `atan`, `atan2 Y X` | Circular functions in radians; `asin` and `acos` require X in [−1,1]. `atan2` accounts for the quadrant and rejects the origin. |
 | `sinh`, `cosh`, `tanh`, `asinh`, `acosh`, `atanh` | Hyperbolic functions; `acosh` needs X ≥ 1, `atanh` needs −1 < X < 1. |
 | `rad`, `deg` | Convert degrees to radians or radians to degrees, respectively. |
 | `gamma`, `lgamma`, `beta X Y`, `erf`, `erfc` | Gamma, log absolute gamma, beta, and the error function and its complement. Nonpositive integers are gamma poles. Beta requires two positive arguments. |
 
-Functions from `exp` through `erfc` take and return finite `r`, except
+The exponential, logarithmic, trigonometric and special functions take
+and return finite `r`. Exceptions are `sqrt`'s numeric argument and
 `root`'s natural degree. Exact variables need conversion; unsuffixed
 integers can use real context. Domain and nonfinite failures are
 diagnostics; underflow may round to zero.
@@ -1453,9 +1451,10 @@ overlap with other numerical errors. Host resource exhaustion stays fatal.
 
 #### Descriptive statistics and ordered series
 
-The following names are in `stat`. Samples are homogeneous numeric
-sequences; paired samples and weights have equal lengths and the same
-numeric type. Project a checked table column first. For exact inputs,
+The following names are in `stat`. Numeric samples are homogeneous
+sequences or rank-one dense arrays in logical order. Paired samples and
+weights have equal lengths and the same numeric type. Project a checked
+table column first. For exact inputs,
 quotient-like statistics return `q`; for `r` inputs they return `r`.
 Standard deviations, correlations, skew and excess kurtosis are approximate
 regardless of input domain. Exact arithmetic does not silently approximate.
@@ -1489,6 +1488,43 @@ for real samples. Invalid probabilities, widths or paired lengths are
 fatal; optional statistics give absence for empty, insufficient or
 zero-denominator samples. No sample operation silently drops missing values.
 See [exact summaries](../examples/statistics/exact-summary.flx).
+
+`stat.cumsum` returns an empty sequence for empty input and a prefix per item
+otherwise. Exact inputs produce `[q]`, including inputs of type `[d]`.
+For real inputs it sums the exact dyadic values represented by the binary64
+inputs and rounds each emitted prefix to `r`. The emitted rounding does not
+feed back into the accumulator. For `[1e16r 1r -1e16r]`, the last prefix is
+`1r`, whereas the ordered scalar additions in
+[`df.cumsum`](#relational-operations) give `0r`. For `[1.20d 2.30d 1.00d]`,
+`stat.cumsum` returns `[6/5 7/2 9/2]` in `q` rather than the decimal
+prefixes `[1.20 3.50 4.50]`. Select the operation that implements the desired
+accumulation and rounding policy.
+
+#### Statistical compatibility operations
+
+The following operations remain available with their existing behavior. The
+preferred spellings are not dispatch aliases: changing a call can change its
+accepted sample or percentage domain, arithmetic, or resource use.
+
+| Compatibility spelling | Retained contract | Preferred for new code |
+| --- | --- | --- |
+| `avg`, `stat.avg`, `stats.mean`, `stats.avg` | Mean of an exact numeric sequence, returning `?q` | `stat.mean` |
+| `med` | Median of an exact numeric sequence, returning `?q` | `stat.median` |
+| `var` | Population variance of an exact numeric sequence, returning `?q` | `stat.var` |
+| `sd`, `stats.sd` | Population standard deviation of an exact or real numeric sequence, returning `?r` with the historical computation | `stat.sd` |
+| `pct`, `stat.pct`, `stats.pct` | Exact percentage in [0,100] and exact numeric sequence, returning `?q` using linear interpolation at zero-based `(length - 1) * P / 100` | `stat.percentile` |
+
+These operations return absence for empty samples. `statistics` exports the
+same compatibility surface as `stats`, not the full `stat` namespace. The
+recognized spellings `cor`, `stats.cor` and `statistics.cor` are not
+executable. Import `stat` and use `stat.cor` for checked Pearson correlation.
+
+When replacing `pct` on an exact sample, pass the percentage as `q`, e.g.
+`stat.percentile (:q 25n) xs`. Do not mechanically replace `sd` if its
+historical result is required: for `[10000000000000000r 10000000000000002r]`,
+`sd` returns approximately `?1 1.4142135623730951`, while `stat.sd` returns
+`?1 1`. The exact dyadic accumulation in `stat.sd` retains information lost by
+the historical binary64 calculation.
 
 #### Distributions and random streams
 
@@ -1549,10 +1585,12 @@ The design must have full column rank. The success row has real arrays
 `coef`, `fit`, `resid`; natural `rank` and `df`; real `rss`;
 optional real `r2` and optional real array `se`. R² is absent for zero
 total variation, and standard errors are absent for zero residual degrees
-of freedom. See [regression](../examples/statistics/regression.flx).
+of freedom. `reg.olswith TOL X Y` uses the same fit with configuration
+first. See [regression](../examples/statistics/regression.flx).
 
-Inference takes explicit real sequences. `infer.meanci X LEVEL` is a
-Student-t mean interval; LEVEL is strictly between zero and one.
+Inference takes explicit real sequences. `infer.meanciwith LEVEL X`
+and `infer.meanci X LEVEL` compute the same Student-t mean interval;
+LEVEL is strictly between zero and one.
 `infer.ttest X MEAN ALT`, `infer.welch X Y ALT`,
 `infer.paired X Y ALT` and `infer.corr X Y ALT` return records
 `.{ stat:r, p:r, df:r }` as results. ALT is signed integer −1 (lower), 0
@@ -1587,10 +1625,12 @@ items, call callbacks or perform I/O.
 | `stream.from XS` | Share an already evaluated sequence `[a]`. |
 | `stream.range START COUNT` | Yield COUNT successive naturals beginning at START. Compute and check each exact value only on demand. |
 | `stream.unfold SEED STEP` | Pull from a function of type `s -> ?(a,s)`. Each present pair gives the next item and state; absence ends the stream. |
-| `stream.map F S`, `stream.filter P S` | Apply a unary function in pull order; keep only items with a true predicate. |
+| `stream.map F S`, `@: F S` | Map a unary function in pull order. Both use the same checked lazy plan, including first-class references with a stream operand. |
+| `stream.filter P S` | Keep only items with a true predicate. |
 | `stream.take N S` | Yield at most N items; zero never pulls. A limit prevents evaluation of an unrequested suffix, unlike the eager semantics of `query.limit`. |
 | `stream.batch N S` | Yield consecutive sequences of at most N items. N must be positive and within the collection element limit. Emit a final nonempty partial batch. |
-| `stream.fold SEED F S` | Fold incrementally with a curried callback `acc -> a -> acc`, in upstream order. |
+| `stream.foldwith F SEED S` | Fold incrementally with a curried callback `acc -> a -> acc`, in upstream order. Callback-first order matches `/:` and `arr.fold AXIS F SEED A`. |
+| `stream.fold SEED F S` | The same stream fold with the original seed-first operand order. |
 | `stream.collect S` | Materialize as `[a]`, subject to the configured element and memory limits. |
 
 A callback may return an action as an ordinary value; stream execution does
@@ -1605,6 +1645,34 @@ See [lazy sequences](../examples/basics/lazy-sequences.flx). File-backed
 sources are not a part of the pure stream API. `arrow.fold` remains the
 separate effectful IPC stream fold; incremental CSV and Parquet scans and
 out-of-core relational operators are not provided here.
+
+### Operand-order compatibility
+
+Configuration and callbacks precede their data in the role-aligned
+forms `reg.olswith TOL X Y`, `infer.meanciwith LEVEL X` and
+`stream.foldwith F SEED S`. Existing names keep their original order
+and first-class signatures; neither spelling tries the other order.
+The mathematical order of operations such as subtraction and
+`lin.lstsq TOL A B` is unchanged.
+
+When changing spellings, only rearrange already evaluated bindings.
+If operands can execute work, raise diagnostics, or construct
+captures, preserve their original evaluation order with local bindings.
+For example, to migrate `stream.fold SEED_EXPR CALLBACK_EXPR SOURCE_EXPR`
+without moving their evaluation:
+
+```text
+result := =>
+    seed := SEED_EXPR
+    callback := CALLBACK_EXPR
+    source := SOURCE_EXPR
+    stream.foldwith callback seed source
+```
+
+The same method applies to regression (bind X, Y, then TOL) and the
+mean interval (bind X, then LEVEL). A callable passed as a value should
+either keep its original spelling or update its annotation and callers
+together.
 
 ### Deferred queries and table analytics
 
@@ -1650,10 +1718,15 @@ selector before second for each bivariate pair.
 functions followed by TABLE. Positions start at one and only rank leaves
 gaps for ties. `df.lag` and `df.lead` also take a leading count and a value
 selector after the order function; elements beyond their partition are
-absent. `df.cumsum` takes partition, order and value functions; `df.rollmean`
-also takes a leading positive width and returns absence before a complete
-trailing window. All outputs are sequences in original row order, suitable
-for `df.extend`. Ordering is stable; absent order keys sort before present
+absent. `df.cumsum` takes partition, order and value functions. It uses
+ordinary scalar addition from zero in stable order within each partition,
+preserves the value's numeric domain (including decimal scale), and returns
+`[]` on an empty table. For reals, rounding at each addition affects the
+next step; use [`stat.cumsum`](#descriptive-statistics-and-ordered-series) on
+an ordered sample to accumulate exact real input values before rounding each
+emitted prefix. `df.rollmean` also takes a leading positive width and returns
+absence before a complete trailing window. All outputs are sequences in
+original row order, suitable for `df.extend`. Ordering is stable; absent order keys sort before present
 keys without flattening nested optionals. See
 [deferred observations](../examples/tables/deferred-observations.flx).
 

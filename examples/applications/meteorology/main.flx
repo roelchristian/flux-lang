@@ -2,6 +2,7 @@
 << "df"
 << "dt"
 << "res"
+<< "stat"
 
 reading ::
     station       : s
@@ -49,8 +50,8 @@ summary(k: (s, s), rows:#reading): daily :=
         date              := .2 k,
         accepted          := # rows,
         temperatures      := # temperatures,
-        mean_c            := avg temperatures,
-        median_c          := med temperatures,
+        mean_c            := stat.mean temperatures,
+        median_c          := stat.median temperatures,
         min_c             := </ temperatures,
         max_c             := >/ temperatures,
         rain_observations := # rain,
@@ -74,7 +75,9 @@ show/1 : daily -> (s, s, n, n, ?q, ?q, ?q, ?q, n, ?q) =>
         raw:#reading := ^= ! csv.read "examples/applications/meteorology/observations.csv" =>
             e : ^: input e
         usable := ?: &good raw
+
         --- Sort the secondary key first, then group its order by station.
+
         report := | =>
             df.agg &key &summary usable
             df.sort &.date $
