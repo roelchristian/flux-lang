@@ -26,6 +26,7 @@ mod statistica;
 mod stdlib;
 mod structural_work;
 mod tensor;
+mod tensor_symbols;
 
 mod table_layout;
 mod tabula_exchange;

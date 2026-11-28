@@ -192,7 +192,15 @@ impl Builtin {
                 None,
             ),
             ArrayContract => (
-                "Contract paired one-based axes of two dense arrays with checked multiplication and ordered addition. Free axes are kept left first, then right. Two empty axis lists form a tensor product without an addition.",
+                "Contract paired one-based axes of two dense arrays with checked multiplication and ordered addition. Free axes are kept left first, then right. Contracting every axis gives a rank-zero array; two empty axis lists form a tensor product without an addition.",
+                None,
+            ),
+            ArrayDot => (
+                "Multiply and sum equal-length rank-one arrays, returning a scalar rather than a rank-zero array.",
+                None,
+            ),
+            ArrayMatMul => (
+                "Multiply rank-two arrays of shapes [m k] and [k n], returning [m n]. The contracted dimension does not broadcast.",
                 None,
             ),
             ArrayGather => (
@@ -221,7 +229,7 @@ impl Builtin {
             ),
             ArrayForm => (
                 "The shape is a sequence of natural dimensions. Its volume must equal the source element count; a mismatch is fatal. The source is a sequence or dense array in logical row order.",
-                Some("matrix := form [2 2] [1z 2z 3z 4z]"),
+                Some("matrix := #* [2n 2n] [1z 2z 3z 4z]"),
             ),
             ArrayReshape => (
                 "Construct a dense array from a shape and a sequence. Shape dimensions are natural numbers, and their volume must match the input sequence length.",
@@ -229,7 +237,7 @@ impl Builtin {
             ),
             ArrayShape => (
                 "Return the dimensions of a dense array as [n], including [] for rank zero.",
-                Some("shape := dim (form [2 2] [1z 2z 3z 4z])"),
+                Some("shape := #. (#* [2n 2n] [1z 2z 3z 4z])"),
             ),
             CheckedDiv => (
                 "Check scalar division and return a result with the numerr error type. Unlike /, a zero divisor is a recoverable error here.",

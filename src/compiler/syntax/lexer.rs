@@ -133,11 +133,24 @@ fn canonical_symbol_at(bytes: &[u8]) -> Option<&'static str> {
             return Some(modifier);
         }
     }
-    pre_signa_symbol_at(bytes)
+    tensor_symbol_at(bytes).or_else(|| pre_signa_symbol_at(bytes))
+}
+
+fn tensor_symbol_at(bytes: &[u8]) -> Option<&'static str> {
+    // Admit new compounds only under canonical policy: a historical
+    // `#.field` means cardinality applied to a projection, for example.
+    // The attached structural table type `#.{ ... }` is not a compound.
+    if bytes.starts_with(b"#.{") || !matches!(bytes, [b'#', ..] | [b'*', b'/', ..]) {
+        return None;
+    }
+    crate::builtins::TENSOR_SYMBOLS
+        .iter()
+        .copied()
+        .find(|op| bytes.starts_with(op.as_bytes()))
 }
 
 // The compatibility scanner recognizes older compact boundaries for migration.
-// Outside the exceptions, both scanners read the same operator inventory.
+// Outside the exceptions, use the pre-Signa and pre-Tensor inventory.
 fn symbol_at(bytes: &[u8]) -> Option<&'static str> {
     Some(match bytes.first().copied()? {
         // Preserve compact multiplication followed by a selector, an
@@ -552,6 +565,39 @@ mod tests {
             ]
         );
         assert!(tokens.iter().all(|t| t.text == s[t.start..t.end]));
+    }
+
+    #[test]
+    fn tensor_compounds_only_change_canonical_token_boundaries() {
+        let s = "#.field #.1 #* */. */: */# */ #. #* #.{";
+        let canonical = lex_canonical(s).unwrap();
+        let historical = lex(s).unwrap();
+        assert_eq!(
+            canonical
+                .iter()
+                .map(|t| t.text.as_str())
+                .collect::<Vec<_>>(),
+            ["#.", "field", "#.", "1", "#*", "*/.", "*/:", "*/#", "*/", "#.", "#*", "#", ".{"]
+        );
+        assert_eq!(
+            historical
+                .iter()
+                .map(|t| t.text.as_str())
+                .collect::<Vec<_>>(),
+            [
+                "#", ".field", "#", ".1", "#", "*", "*/", ".", "*/", ":", "*/", "#", "*/", "#",
+                ".", "#", "*", "#", ".{"
+            ]
+        );
+        assert!(canonical
+            .iter()
+            .chain(&historical)
+            .all(|t| s[t.start..t.end] == t.text));
+        for spelling in crate::builtins::TENSOR_SYMBOLS {
+            let parts = lex_canonical(spelling).unwrap();
+            assert_eq!(parts.len(), 1);
+            assert_eq!(&parts[0].text, spelling);
+        }
     }
 
     #[test]

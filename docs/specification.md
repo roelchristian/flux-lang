@@ -619,13 +619,13 @@ This is a design charter, not a grammar for inventing operators. Use
 | `.` | Identity, projection and access | `.`, `.field`, `.1`, `.:` |
 | `+` | Addition and combination | `+`, `+/`, `+:` |
 | `-` | Subtraction and arithmetic negation | `-`, `-:` |
-| `*` | Multiplication and products | `*`, `**`, `*.`, `*:`, `*=` |
+| `*` | Multiplication, products and contraction | `*`, `**`, `*.`, `*:`, `*=`, `*/.`, `*/:`, `*/#` |
 | `/` | Division or collection contraction | `/`, `//`, `+/`, `@/`, `/:` |
 | `\` | Scan and explicit abstraction | `\:`, `\ x -> EXPR` |
 | `?` | Choice, absence and selection | `?`, `?=`, `?:`, `??`, `?1` |
 | `^` | Typed failure, results and recovery | `^0`, `^1`, `^?`, `^=`, `^:` |
 | `!` | Suspension and explicit execution of effects | `!`, `! =>`, `!^ =>` |
-| `#` | Cardinality and tables | `#`, `#:`, `:#`, `#[` |
+| `#` | Cardinality, shape and tables | `#`, `#.`, `#*`, `#:`, `:#`, `#[` |
 | `~` | Boolean negation and attached type variables | `~`, `~a` |
 | `:` | Types, definition and conversion | `:`, `::`, `:=`, `:q` |
 | `=` | Equality and equivalence classes | `=`, `==`, `=.`, `=:` |
@@ -936,8 +936,8 @@ dropping dimensions.
 
 | Operation | Contract |
 | --- | --- |
-| `form SHAPE ITEMS` | Shape has type `[n]`. Consume a sequence or ravel an array in row-major order. The element count must equal the product of the dimensions; no cycling, truncation or padding. |
-| `dim A`, `# A`, `,. A` | Inspect dimensions as `[n]`, count elements as `n`, or ravel to `[a]`, respectively. |
+| `#* SHAPE ITEMS` | Equivalent to `form`. Shape has type `[n]`. Consume a sequence or ravel an array in row-major order. The element count must equal the product of the dimensions; no cycling, truncation or padding. |
+| `#. A`, `# A`, `,. A` | Inspect dimensions as `[n]`, count elements as `n`, or ravel to `[a]`, respectively. `dim` and `arr.shape` are equivalent to `#.`. |
 | `.: COORDS A` | Return `?a` at one-based natural coordinates. Wrong coordinate count, zero or an out-of-range coordinate gives absence. For rank zero use `[]`. |
 | `@: F A` | Map a checked unary function over elements in row-major order, preserving shape. |
 | `\|: A` | Reverse the order of the axes. Rank-zero and rank-one arrays are unchanged. |
@@ -945,9 +945,12 @@ dropping dimensions.
 | `arr.sect STARTS COUNTS A` | Take a rectangular section. Both vectors of naturals must match the rank. Starts are one-based; zero is invalid and an out-of-range start gives zero width on that axis. Counts clamp to the available length; zero counts give zero width. No axes are removed. |
 
 Unqualified forms need no import. Import `arr` for `arr.reshape`
-(sequence input), `arr.shape`, `arr.ravel`, `arr.at`, `arr.map` and other
-qualified calls. Ambiguous `&form` needs a checked sequence or array
-input type. Shared operators keep their
+(sequence input only), `arr.shape`, `arr.ravel`, `arr.at`, `arr.map` and
+other qualified calls. An ambiguous `&#*` or `&form` needs a checked
+sequence or array input type. The canonical lexer recognizes `#.` and `#*`
+as indivisible tokens: separate distinct operators and selectors, for example
+`# .values R` and `# * A B`. The attached table type `#.{ field:a }` keeps
+its existing meaning. Shared operators keep their
 [sequence semantics](#sequence-operators-and-reductions) on sequences.
 
 ### Optional shape refinements
@@ -1087,19 +1090,24 @@ propagate results or unwrap optionals.
 
 | Operation | Contract |
 | --- | --- |
-| `arr.dot A B` | Multiply and sum equal-length rank-one arrays; return a scalar. |
-| `arr.mul A B` | Multiply rank-two arrays of shapes `[m k]` and `[k n]` to obtain `[m n]`. |
+| `*/. A B` | Equivalent to `arr.dot`: multiply and sum equal-length rank-one arrays; return a scalar. |
+| `*/: A B` | Equivalent to `arr.mul`: multiply rank-two arrays of shapes `[m k]` and `[k n]` to obtain `[m n]`. |
 | `arr.diag A` | Return the main diagonal of a rank-two array as a rank-one array of length `min(m,n)`. |
 | `arr.zip F A B` | Apply a checked binary function to broadcast pairs. |
 | `arr.outer F A B` | Apply F to pairs in A-major then B order; concatenate the input shapes. |
-| `arr.contract L R A B` | Pair axes listed in L and R. The lists must have the same length; each paired dimension must agree. The output shape concatenates the unselected axes of A and B, each in original order. |
+| `*/# L R A B` | Equivalent to `arr.contract`: pair axes listed in L and R. The lists must have the same length; each paired dimension must agree. The output shape concatenates the unselected axes of A and B, each in original order. |
 | `arr.conv AXES KERNEL A` | Valid convolution over distinct one-based axes. Match one positive kernel dimension to each axis; output shape is the window frame, without appended cell axes. Flip kernel weights on every selected axis; traverse each input window in row-major order over the supplied axes. |
 
+The symbolic forms need no import and admit references (`&*/.`, `&*/:`,
+`&*/#`) and tacit prefix application. Their arities are always two, two
+and four; an operand's rank never changes the operation. Write `*/ .field R`
+if a product reduction is followed by a field selector.
+
 Contractions and convolution use a checked common scalar domain and
-accumulate left to right from its zero. `arr.contract` follows the supplied
-axis order within a contraction cell and gives zero for an empty cell.
+accumulate left to right from its zero. `*/#` follows the supplied axis
+order within a contraction cell and gives zero for an empty cell.
 No contracted dimensions broadcast. Contracting all axes returns a
-rank-zero array, unlike scalar `arr.dot`. Two empty axis lists denote a
+rank-zero array, unlike scalar `*/.`. Two empty axis lists denote a
 tensor product: multiply the paired elements without adding zero.
 Convolving over no axes requires a rank-zero kernel and likewise only
 multiplies each element by its weight. The multiply-accumulate steps

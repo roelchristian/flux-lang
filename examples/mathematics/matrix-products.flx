@@ -1,20 +1,26 @@
 << "arr"
 
 --- A matrix product contracts matching axes, without broadcasting.
-matmul/2 : array[z | ~m ~k] -> array[z | ~k ~n] -> array[z | ~m ~n] =>
-    arr.mul $1 $2
 
-a := form [2n 3n] [1z 2z 3z 4z 5z 6z]
-b := form [3n 2n] [7z 8z 9z 10z 11z 12z]
+matmul/2 : array[z | ~m ~k] -> array[z | ~k ~n] -> array[z | ~m ~n] =>
+    */: $1 $2
+
+a := #* [2n 3n] [1z 2z 3z 4z 5z 6z]
+b := #* [3n 2n] [7z 8z 9z 10z 11z 12z]
 product : array[z | 2 2] := matmul a b
 diagonal := arr.diag product
 
 --- A decimal dot product retains its checked scale.
-exact :=
-    arr.dot
-        form [2n] [1.20d 2.00d]
-        form [2n] [3n 4n]
+
+left := #* [2n] [1.20d 2.00d]
+right := #* [2n] [3n 4n]
+exact := */. left right
+
+--- General contraction retains a rank-zero array when no free axes remain.
+
+cell := */# [1n] [1n] left right
 
 !^ =>
-    ! print (dim product, ,. product, ,. diagonal)
+    ! print (#. product, ,. product, ,. diagonal)
     ! print exact
+    ! print (#. cell, ,. cell)

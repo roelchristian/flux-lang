@@ -198,7 +198,7 @@
   },
   {
     "entry": "examples/mathematics/matrix-products.flx",
-    "stdout": "([2 2], [58 64 139 154], [58 154])\n11.60\n"
+    "stdout": "([2 2], [58 64 139 154], [58 154])\n11.60\n([], [11.60])\n"
   },
   {
     "entry": "examples/mathematics/multidimensional-math.flx",
