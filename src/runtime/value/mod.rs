@@ -1,5 +1,5 @@
 //! Runtime values and operations on their structural representation.
-use super::{array, engine::Failure, Exact, Table, Wide};
+use super::{array, engine::Failure, wide::TrackedWide, Exact, Table};
 use crate::hir_eval::resources::SharedValues;
 use crate::{
     hir::{CoreOp, ExprId, TableSchema},
@@ -10,23 +10,26 @@ use std::rc::Rc;
 mod cells;
 mod collections;
 mod compare;
+mod text;
+pub(in crate::hir_eval) use text::Text;
 pub(super) mod depth;
 pub(super) mod display;
 pub(super) mod presentation;
 pub(super) use cells::{read_cell, write_cell};
 pub(super) use collections::{
-    as_bool, as_seq, collection, column_rows, layout, named, projection, wrap, Collection,
+    as_bool, as_seq, collection, column_rows, layout, named, projection, wrap, wrap_shared,
+    Collection,
 };
 pub(super) use compare::{equal, key, key_with_budget, order, Key, KEY_WORK_LIMIT};
 
 #[derive(Clone)]
 pub(in crate::hir_eval) enum V {
     Exact(Exact),
-    Wide(Rc<Wide>),
+    Wide(Rc<TrackedWide>),
     Real(f64),
     Complex([f64; 2]),
     Bool(bool),
-    String(Rc<str>),
+    String(Text),
     Char(char),
     Unit,
     Tuple(SharedValues<V>),
@@ -84,7 +87,7 @@ pub(in crate::hir_eval) fn function(code: Function) -> V {
 }
 #[derive(Clone)]
 pub(in crate::hir_eval) struct DataFold {
-    pub path: Rc<str>,
+    pub path: Text,
     pub schema: Rc<TableSchema>,
     pub callback: V,
     pub seed: V,
@@ -94,14 +97,14 @@ pub(in crate::hir_eval) struct DataFold {
 pub(in crate::hir_eval) enum Action {
     Context(super::engine::Suspension),
     Block { expr: ExprId, env: usize },
-    IoRead(Rc<str>),
-    IoWrite(Rc<str>, Rc<str>),
-    IoExists(Rc<str>),
+    IoRead(Text),
+    IoWrite(Text, Text),
+    IoExists(Text),
     IoPrint(V),
-    CsvRead(Rc<str>, Option<Rc<TableSchema>>),
-    CsvWrite(Rc<str>, V),
-    DataRead(super::data_exchange::Format, Rc<str>, Rc<TableSchema>),
-    DataWrite(super::data_exchange::Format, Rc<str>, Rc<Table>),
+    CsvRead(Text, Option<Rc<TableSchema>>),
+    CsvWrite(Text, V),
+    DataRead(super::data_exchange::Format, Text, Rc<TableSchema>),
+    DataWrite(super::data_exchange::Format, Text, Rc<Table>),
     DataFold(Box<DataFold>),
     Library(CoreOp, Vec<V>),
 }

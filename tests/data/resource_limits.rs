@@ -227,3 +227,107 @@ recur(x:n):n := ?{
         &[("FLUX_MAX_DEPTH", "6")],
     );
 }
+
+#[test]
+fn live_strings_share_a_lease_and_independent_values_do_not() {
+    let text = "f".repeat(30_000);
+    let script = |second: &str| {
+        format!(
+            "!^ =>\n    first := \"{text}\"\n    ! print \"first\"\n    second := {second}\n    ! print (+ (# first) (# second))\n"
+        )
+    };
+    let policy = [("FLUX_MAX_MEMORY", "50000")];
+    equivalent(&script("first"), Outcome::Ok("first\n60000\n"), &policy);
+    equivalent(
+        &script(&format!("\"{text}\"")),
+        Outcome::Fault {
+            stdout: "first\n",
+            diagnostic: &["R0001", "tracked runtime memory limit"],
+        },
+        &policy,
+    );
+}
+
+#[test]
+fn native_sequence_results_are_charged_until_the_last_alias_dies() {
+    let aliased = r#"
+!^ =>
+    ! print "entered"
+    xs := .. 1z 2000z
+    left := + xs 1z
+    right := left
+    ! print (# left, # right)
+"#;
+    let independent = aliased.replace("right := left", "right := - xs 1z");
+    // In either evaluator two 2,000-cell backings fit. Three do not.
+    let policy = [("FLUX_MAX_MEMORY", "240000")];
+    equivalent(aliased, Outcome::Ok("entered\n(2000, 2000)\n"), &policy);
+    equivalent(
+        &independent,
+        Outcome::Fault {
+            stdout: "entered\n",
+            diagnostic: &["R0001", "tracked runtime memory limit"],
+        },
+        &policy,
+    );
+}
+
+#[test]
+fn indexed_selection_checks_absence_before_reserving_the_success_result() {
+    let source = r#"
+<< "arr"
+!^ =>
+    indices := .. 1n 2000n
+    ! print arr.select indices [1z]
+"#;
+    // The indices fit, but there is no room for a second sequence of
+    // the same length. An out-of-bounds index returns a typed absence.
+    equivalent(
+        source,
+        Outcome::Ok("?0\n"),
+        &[("FLUX_MAX_MEMORY", "130000")],
+    );
+}
+
+#[test]
+fn statistical_sequence_result_keeps_its_existing_capacity_reservation() {
+    let source = r#"
+<< "stat"
+!^ =>
+    xs := .. 1z 2000z
+    first := stat.cumsum xs
+    ! print # first
+    second := stat.cumsum xs
+    ! print # second
+"#;
+    equivalent(
+        source,
+        Outcome::Fault {
+            stdout: "2000\n",
+            diagnostic: &["R0001", "tracked runtime memory limit"],
+        },
+        &[("FLUX_MAX_MEMORY", "240000")],
+    );
+}
+
+#[test]
+fn a_projected_bootstrap_sample_keeps_its_share_of_the_output_reservation() {
+    let source = r#"
+<< "rng"
+<< "res"
+!^ =>
+    seed := ?! (res.optional (rng.seed 7n))
+    kept := ?! (.: 1n (.1 (?! (res.optional (rng.bootstrap seed 1n 1000n 1n)))))
+    ! print # kept
+    extra := .1 (?! (res.optional (rng.perm seed 1000n)))
+    ! print # extra
+"#;
+    equivalent(
+        source,
+        Outcome::Fault {
+            stdout: "1000\n",
+            diagnostic: &["R0001", "tracked runtime memory limit"],
+        },
+        &[("FLUX_MAX_MEMORY", "130000")],
+    );
+}

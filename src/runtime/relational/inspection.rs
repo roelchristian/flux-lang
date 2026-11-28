@@ -1,4 +1,5 @@
 //! Bounded table metadata over checked logical columns.
+use crate::hir_eval::resources::SharedValues;
 use crate::hir_eval::{
     error, exact_i128, invariant, math, repr, resources, Domain, Eval, Rc, Span, TableSchema, R, V,
 };
@@ -18,7 +19,11 @@ pub(in crate::hir_eval) fn apply(
         return Err(invariant(span, "table inspection expects a checked table"));
     };
     let nat = |n: usize| exact_i128(n as i128, Domain::Natural);
-    let text = |s: &str| V::String(Rc::from(s));
+    let text = |s: &str| {
+        crate::hir_eval::value::Text::copy(s)
+            .map(V::String)
+            .map_err(|why| error(span, why))
+    };
     let names = match table.schema().as_ref() {
         TableSchema::Named(fields) => fields
             .iter()
@@ -37,9 +42,13 @@ pub(in crate::hir_eval) fn apply(
         .map_err(|_| error(span, "table inspection allocation exceeds resource limits"))?;
     if op == CoreOp::TableSchemaInfo {
         for (name, ty) in names {
-            rows.push(V::Tuple(vec![text(&name), text(&ty.to_string())].into()));
+            rows.push(V::Tuple(SharedValues::try_collect(
+                2,
+                span,
+                [text(&name), text(&ty.to_string())],
+            )?));
         }
-        return Ok(V::Sequence(rows.into()));
+        return Ok(V::Sequence(SharedValues::adopt(rows, vec![memory])));
     }
     let Some(schema) = eval.p.instance_schema(output) else {
         return Err(invariant(
@@ -98,22 +107,27 @@ pub(in crate::hir_eval) fn apply(
                 span,
             )?;
             match value {
-                V::Optional(Some(value)) => V::Optional(Some(Rc::new(text(&repr(&value))))),
+                V::Optional(Some(value)) => V::Optional(Some(Rc::new(text(&repr(&value))?))),
                 _ => V::Optional(None),
             }
         } else {
             V::Optional(None)
         };
-        rows.push(V::Record(
-            [
-                ("column".into(), text(&name)),
-                ("type".into(), text(&ty.to_string())),
-                ("rows".into(), nat(table.len())),
-                ("missing".into(), nat(missing)),
-                ("mean".into(), mean),
-            ]
-            .into(),
-        ));
+        let entries: [(&str, V); 5] = [
+            ("column", text(&name)?),
+            ("type", text(&ty.to_string())?),
+            ("rows", nat(table.len())),
+            ("missing", nat(missing)),
+            ("mean", mean),
+        ];
+        rows.push(V::Record(SharedValues::try_named(
+            entries.len(),
+            entries.iter().map(|(label, _)| label.len()),
+            span,
+            entries
+                .iter()
+                .map(|(label, cell)| Ok(((*label).into(), cell.clone()))),
+        )?));
     }
     Ok(crate::hir_eval::Table::from_rows_tracked(
         rows,

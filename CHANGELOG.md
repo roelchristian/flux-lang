@@ -5,6 +5,9 @@ notes and superseded specifications are in [Git history](https://github.com/roel
 
 ## Unreleased
 
+- Custodia I: retain runtime allocation leases across aggregate values, wide
+  exact numbers, strings, and row-backed or extracted table data. Copies are
+  charged independently; aliases and views share their backing charge.
 - Consolidate project documentation without changing the language or examples.
 - Retire the original checker and interpreter and their opt-in `legacy-oracle`
   Rust feature and API. The CLI, checked Rust entry points and Flux programs

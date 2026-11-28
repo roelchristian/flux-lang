@@ -141,19 +141,23 @@ positive decimal values within the host representation.
 Optimized execution is the default (`FLUX_OPTIMIZE=1`). With
 `FLUX_OPTIMIZE=0`, typed execution keeps dense views and uses row-backed
 tables. Both obey logical limits; differing physical storage can make
-one fail a tight memory budget. The ledger includes dense and table backing,
-literal sequences/tuples/records, exact ranges and lexical-frame arena
-capacity. Sharing an admitted buffer does not charge it again; materializing
-a copy does. A selected sequence rest pattern can share a slot-only backing
-that was already admitted, provided at least half its capacity remains visible
-and the hidden prefix has no heap payloads. Copying smaller suffixes prevents
-an escaping short tail from pinning a large backing. Reference and controlled
-runs copy all bound rests; both paths charge the same logical work.
-This is not a process RSS cap:
-native aggregate producers, frame-map allocations, strings, wide numbers,
-allocator overhead, compiler memory and host allocations are not uniformly
-tracked. Other algorithm, source and I/O bounds still apply. Host resource
-failures are fatal.
+one fail a tight memory budget. The live ledger covers dense and table
+buffers, literal and native aggregate backings, record labels, runtime text,
+wide numeric limbs, exact ranges and lexical-frame arena capacity. Leases
+follow the allocation through aliases, views, packed columns and derived row
+values. An independently owned copy takes a separate lease.
+
+A selected sequence rest pattern can share an admitted slot-only backing when
+at least half its capacity stays visible and the hidden prefix has no heap
+payload. Other tails copy; controlled runs retain their cancellation checkpoints.
+Views and copies charge the same logical work. Resource failures stay fatal,
+including allocation failures reached inside typed CSV or JSON decoding.
+
+This ledger is not a process RSS cap. Some small owner/optional boxes, frame
+maps, intermediate native-library allocations, compiler/host allocations
+and allocator overhead are outside accounting. Exact aggregate memory for
+untrusted hosting requires a separate process limit. Existing algorithm,
+source and I/O bounds still apply.
 
 Checked saturated user calls in supported tail positions advance the
 executor without accumulating return frames. Callees and operands still

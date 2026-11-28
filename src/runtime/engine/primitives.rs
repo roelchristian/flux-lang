@@ -7,7 +7,8 @@ use crate::{
         data_exchange, decimal, domain, effects, equal, error, exact_index, exact_unary, finite,
         invariant, joins, json, layout, lift, lift_one, math, named, native, numeric_reduce, order,
         packed, range_with_fuel, real_of, reduction, relational, relations, resources,
-        scalar_binary, stats, to_exact, wide, wrap, Action, Collection, Domain, Exact, Table, R, V,
+        scalar_binary, stats, to_exact, wide, wrap_shared, Action, Collection, Domain, Exact,
+        Table, R, V,
     },
     types::{Prim, Type},
 };
@@ -442,11 +443,13 @@ impl Eval<'_> {
                     .map(V::Dict);
                 }
                 let xs = collection(v, span)?;
-                let mut out = Vec::with_capacity(xs.len());
-                for v in xs.iter() {
-                    out.push(self.apply(f.clone(), vec![v], span)?)
-                }
-                Ok(V::Sequence(out.into()))
+                return resources::SharedValues::try_collect(
+                    xs.len(),
+                    span,
+                    xs.iter_tracked(span)
+                        .map(|value| self.apply(f.clone(), vec![value?], span)),
+                )
+                .map(V::Sequence);
             }
             TableRows | TableFrom => {
                 let v = a();
@@ -461,7 +464,7 @@ impl Eval<'_> {
                 if let Some(table) = Table::from_column_record(&v, schema.clone(), span) {
                     return table;
                 }
-                Ok(Table::from_rows(column_rows(&v, span)?, schema))
+                return Table::try_from_rows(column_rows(&v, span)?, schema, span);
             }
             Rows => match a() {
                 V::Table(table) => Ok(V::Sequence(table.materialize_rows(span)?)),
@@ -470,7 +473,7 @@ impl Eval<'_> {
             Filter => {
                 let (predicate, v) = (a(), a());
                 let xs = collection(v, span)?;
-                let mut out = Vec::new();
+                let mut out = resources::TrackedVec::new();
                 if let V::Sequence(mask) = predicate {
                     if mask.len() != xs.len() {
                         return Err(error(span, "mask length differs from collection length"));
@@ -488,21 +491,28 @@ impl Eval<'_> {
                             return table.gather(selected, memory, span);
                         }
                     }
-                    for (x, b) in xs.iter().zip(mask.iter()) {
+                    for (i, b) in mask.iter().enumerate() {
                         if as_bool(b).map_err(fail)? {
-                            out.push(x)
+                            let x = xs.get_tracked(i, span)?.ok_or_else(|| {
+                                invariant(span, "checked collection index is absent")
+                            })?;
+                            out.try_push(x).map_err(fail)?;
                         }
                     }
                 } else {
-                    for x in xs.iter() {
+                    for x in xs.iter_tracked(span) {
+                        let x = x?;
                         if as_bool(&self.apply(predicate.clone(), vec![x.clone()], span)?)
                             .map_err(fail)?
                         {
-                            out.push(x)
+                            out.try_push(x).map_err(fail)?;
                         }
                     }
                 }
-                Ok(wrap(out, xs.schema().cloned()))
+                Ok(wrap_shared(
+                    resources::SharedValues::from_tracked(out),
+                    xs.schema().cloned(),
+                ))
             }
             Group | Aggregate => {
                 let key = a();
@@ -553,7 +563,8 @@ impl Eval<'_> {
                 let out = resources::SharedValues::try_collect(
                     rows.len(),
                     span,
-                    rows.iter().zip(extra.iter()).map(|(row, new)| {
+                    rows.iter_tracked(span).zip(extra.iter()).map(|(row, new)| {
+                        let row = row?;
                         let old = named(&row, span)?;
                         let new = named(new, span)?;
                         for (k, _) in new {
@@ -576,17 +587,20 @@ impl Eval<'_> {
                         )?))
                     }),
                 )?;
-                Ok(Table::from_rows(out, schema))
+                return Table::try_from_rows(out, schema, span);
             }
             SortAsc | SortDesc => {
                 let (f, source) = (a(), a());
                 let values = collection(source, span)?;
-                let mut pairs = Vec::with_capacity(values.len());
-                for v in values.iter() {
-                    pairs.push((self.apply(f.clone(), vec![v.clone()], span)?, v))
+                let mut pairs =
+                    resources::TrackedVec::try_with_capacity(values.len()).map_err(fail)?;
+                for v in values.iter_tracked(span) {
+                    let v = v?;
+                    let key = self.apply(f.clone(), vec![v.clone()], span)?;
+                    pairs.try_push((key, v)).map_err(fail)?;
                 }
                 if let Some((first, _)) = pairs.first() {
-                    for (k, _) in &pairs {
+                    for (k, _) in pairs.iter() {
                         order(first, k).map_err(fail)?;
                     }
                 }
@@ -598,10 +612,14 @@ impl Eval<'_> {
                         cmp.reverse()
                     }
                 });
-                Ok(wrap(
-                    pairs.into_iter().map(|(_, v)| v).collect(),
+                return Ok(wrap_shared(
+                    resources::SharedValues::try_collect(
+                        pairs.len(),
+                        span,
+                        pairs.iter().map(|(_, v)| Ok(v.clone())),
+                    )?,
                     values.schema().cloned(),
-                ))
+                ));
             }
             Mean | Median | StdDev => return stats(op, a(), span),
             ArrowFold => {

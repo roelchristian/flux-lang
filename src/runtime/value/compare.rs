@@ -1,10 +1,12 @@
 //! Equality, ordering and hash-compatible structural keys.
-use super::{super::resources, V};
+use super::{super::resources, Text, V};
 use crate::hir_eval::{wide, NumericResult};
 use crate::{hir::TableSchema, types::Type};
 use num_rational::BigRational;
 use num_traits::ToPrimitive;
-use std::{cmp::Ordering, rc::Rc};
+use std::cmp::Ordering;
+#[cfg(test)]
+use std::rc::Rc;
 
 // A schema's stored order controls presentation, not structural equality.
 // Preserve order for tuple slots and retain lexical identity for nominal types.
@@ -201,7 +203,7 @@ pub(in crate::hir_eval) enum Key {
     WideNum(Box<BigRational>),
     Real(u64),
     Bool(bool),
-    Str(Rc<str>),
+    Str(Text),
     Char(char),
     Unit,
     None,

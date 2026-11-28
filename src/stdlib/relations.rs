@@ -3,6 +3,7 @@ use super::{
     as_seq, equal, error, invariant, key_with_budget, layout, resources, wrap, CoreOp, Eval, Rc,
     Span, Table, TableSchema, Type, R, V,
 };
+use crate::hir_eval::resources::SharedValues;
 use std::{
     collections::HashMap,
     hash::{DefaultHasher, Hash, Hasher},
@@ -92,8 +93,8 @@ fn fingerprint(
     Ok(true)
 }
 
-fn stable_set(rows: impl IntoIterator<Item = V>, span: Span) -> R<Vec<V>> {
-    let mut out = Vec::new();
+fn stable_set(rows: impl IntoIterator<Item = R<V>>, span: Span) -> R<SharedValues<V>> {
+    let mut out = resources::TrackedVec::new();
     let mut keys = HashMap::<u64, Vec<usize>>::new();
     // Hash support is structural: two equal rows are both hashable or
     // both unhashable, so neither branch can miss an equal row in the other.
@@ -101,6 +102,7 @@ fn stable_set(rows: impl IntoIterator<Item = V>, span: Span) -> R<Vec<V>> {
     let mut comparisons = 0usize;
     let mut hash_budget = 256 * 1024 * 1024;
     for row in rows {
+        let row = row?;
         let mut hash = DefaultHasher::new();
         let bucket = if fingerprint(&row, &mut hash, &mut hash_budget, 0, span)? {
             keys.entry(hash.finish()).or_default()
@@ -126,10 +128,10 @@ fn stable_set(rows: impl IntoIterator<Item = V>, span: Span) -> R<Vec<V>> {
                 return Err(error(span, "table set result exceeds the row limit"));
             }
             bucket.push(out.len());
-            out.push(row);
+            out.try_push(row).map_err(|why| error(span, why))?;
         }
     }
-    Ok(out)
+    Ok(SharedValues::from_tracked(out))
 }
 
 fn checked_callback(types: &[Type], span: Span) -> R<(&Type, &Type)> {
@@ -186,8 +188,13 @@ fn transform(
             return result;
         }
     }
-    let mut out = Vec::with_capacity(rows.len());
-    for row in rows.iter() {
+    let mut out = if select {
+        resources::TrackedVec::try_with_capacity(rows.len()).map_err(|why| error(span, why))?
+    } else {
+        resources::TrackedVec::new()
+    };
+    for row in rows.iter_tracked(span) {
+        let row = row?;
         let value = eval.apply_unary(
             callback.clone(),
             row.clone(),
@@ -202,10 +209,11 @@ fn transform(
                     "df.select result disagrees with its checked schema",
                 ));
             }
-            out.push(value);
+            out.try_push(value).map_err(|why| error(span, why))?;
         } else {
             match value {
-                V::Optional(Some(_)) => out.push(row),
+                V::Optional(Some(_)) => out.try_push(row).map_err(|why| error(span, why))?,
+
                 V::Optional(None) => {}
                 _ => {
                     return Err(invariant(
@@ -216,7 +224,7 @@ fn transform(
             }
         }
     }
-    Ok(wrap(out, Some(target)))
+    Table::try_from_rows(SharedValues::from_tracked(out), target, span)
 }
 
 fn optional_sequence(items: &V, replacement: Option<&V>, span: Span) -> R<V> {
@@ -267,15 +275,23 @@ pub(super) fn apply(
                     "df.union received different checked schemas",
                 ));
             }
-            Ok(wrap(
-                stable_set(left.iter().chain(right.iter()), span)?,
-                Some(left_schema.clone()),
-            ))
+            Table::try_from_rows(
+                stable_set(
+                    left.iter_tracked(span).chain(right.iter_tracked(span)),
+                    span,
+                )?,
+                left_schema.clone(),
+                span,
+            )
         }
         (TableDistinct, [input]) => {
             let rows = table(input, span)?;
             let original = rows.schema();
-            Ok(wrap(stable_set(rows.iter(), span)?, Some(original.clone())))
+            Table::try_from_rows(
+                stable_set(rows.iter_tracked(span), span)?,
+                original.clone(),
+                span,
+            )
         }
         (TableSelect | DropNa, [callback, input]) => transform(
             op == TableSelect,
@@ -312,7 +328,8 @@ mod tests {
             V::Record(fields.into())
         };
         let rows = [row(short, false), row(long, true)];
-        let dedup = stable_set(rows, Span::default()).unwrap_or_else(|_| panic!("valid rows"));
+        let dedup = stable_set(rows.into_iter().map(Ok), Span::default())
+            .unwrap_or_else(|_| panic!("valid rows"));
         assert_eq!(dedup.len(), 1);
         let V::Record(fields) = &dedup[0] else {
             panic!("expected record");
@@ -328,7 +345,8 @@ mod tests {
             succeeded(exact_i128(3, Domain::Rational)),
             succeeded(exact_i128(9, Domain::Integer)),
         ];
-        let stable = stable_set(rows, Span::default()).unwrap_or_else(|_| panic!("valid rows"));
+        let stable = stable_set(rows.into_iter().map(Ok), Span::default())
+            .unwrap_or_else(|_| panic!("valid rows"));
         assert_eq!(
             stable.iter().map(repr).collect::<Vec<_>>(),
             ["ok 3", "ok 9"]

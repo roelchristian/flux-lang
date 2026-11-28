@@ -1,5 +1,5 @@
 //! Internal typed HIR interpreter: frames, closures, dispatch and host entry points.
-use super::{function, subtract_work, Function, RuntimeInput, VariantValue, V};
+use super::{function, resources, subtract_work, Function, RuntimeInput, VariantValue, V};
 use crate::{
     hir::{Definition, HirProgram, Span},
     resolve::SymbolId,
@@ -148,11 +148,13 @@ impl Eval<'_> {
         let name = info.name.clone();
         let depth = super::value::depth::nominal_depth(&fields, || self.tick(span))?
             .ok_or_else(|| error(span, "recursive nominal value nesting limit exceeded"))?;
+        let fields =
+            resources::SharedValues::try_collect(fields.len(), span, fields.into_iter().map(Ok))?;
         Ok(V::Variant(Rc::new(VariantValue {
             constructor: id,
             name,
             depth,
-            fields: fields.into(),
+            fields,
         })))
     }
     pub(in crate::hir_eval) fn tick(&mut self, span: Span) -> R<()> {

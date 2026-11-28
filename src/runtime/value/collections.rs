@@ -2,7 +2,7 @@
 use super::{Table, V};
 use crate::hir::{Span, TableSchema};
 use crate::hir_eval::resources::SharedValues;
-use crate::hir_eval::{error, resources, NumericResult, R};
+use crate::hir_eval::{error, invariant, resources, NumericResult, R};
 use std::rc::Rc;
 
 pub(in crate::hir_eval) fn projection(field: &str, v: V, span: Span) -> R<V> {
@@ -19,24 +19,20 @@ pub(in crate::hir_eval) fn projection(field: &str, v: V, span: Span) -> R<V> {
             .and_then(|i| xs.get(i))
             .cloned()
             .ok_or_else(|| error(span, format!("tuple has no field .{field}"))),
-        V::Sequence(xs) => Ok(V::Sequence(
-            xs.iter()
-                .cloned()
-                .map(|x| projection(field, x, span))
-                .collect::<R<Vec<_>>>()?
-                .into(),
-        )),
+        V::Sequence(xs) => Ok(V::Sequence(SharedValues::try_collect(
+            xs.len(),
+            span,
+            xs.iter().cloned().map(|x| projection(field, x, span)),
+        )?)),
         V::Table(table) => {
             if let Some(column) = table.project(field, span) {
                 return column;
             }
-            Ok(V::Sequence(
-                table
-                    .iter()
-                    .map(|row| projection(field, row, span))
-                    .collect::<R<Vec<_>>>()?
-                    .into(),
-            ))
+            Ok(V::Sequence(SharedValues::try_collect(
+                table.len(),
+                span,
+                table.iter().map(|row| projection(field, row, span)),
+            )?))
         }
         _ => Err(error(
             span,
@@ -72,6 +68,23 @@ impl Collection {
         }
     }
 
+    pub(in crate::hir_eval) fn get_tracked(&self, index: usize, span: Span) -> R<Option<V>> {
+        match self {
+            Self::Sequence(items) => Ok(items.get(index).cloned()),
+            Self::Table(table) => table.get_tracked(index, span),
+        }
+    }
+
+    pub(in crate::hir_eval) fn iter_tracked(
+        &self,
+        span: Span,
+    ) -> impl DoubleEndedIterator<Item = R<V>> + ExactSizeIterator + '_ {
+        (0..self.len()).map(move |i| {
+            self.get_tracked(i, span)?
+                .ok_or_else(|| invariant(span, "missing checked collection item"))
+        })
+    }
+
     pub(in crate::hir_eval) fn iter(
         &self,
     ) -> impl DoubleEndedIterator<Item = V> + ExactSizeIterator + '_ {
@@ -87,10 +100,13 @@ pub(in crate::hir_eval) fn collection(v: V, span: Span) -> R<Collection> {
     }
 }
 pub(in crate::hir_eval) fn wrap(xs: Vec<V>, s: Option<Rc<TableSchema>>) -> V {
+    wrap_shared(xs.into(), s)
+}
+pub(in crate::hir_eval) fn wrap_shared(xs: SharedValues<V>, s: Option<Rc<TableSchema>>) -> V {
     if let Some(s) = s {
-        Table::from_rows(xs.into(), s)
+        Table::from_rows(xs, s)
     } else {
-        V::Sequence(xs.into())
+        V::Sequence(xs)
     }
 }
 pub(in crate::hir_eval) fn layout(

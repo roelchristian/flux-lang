@@ -1,5 +1,6 @@
 //! Dispatch typed text, calendar and host operations to their native domains.
-use super::{effects, Action, CoreOp, Eval, HirProgram, Span, R, V};
+use super::{effects, error, Action, CoreOp, Eval, HirProgram, Span, R, V};
+use crate::hir_eval::{resources::SharedValues, value::Text};
 use std::rc::Rc;
 
 mod calendar;
@@ -9,16 +10,16 @@ mod text;
 
 const TEXT_LIMIT: usize = 8 * 1024 * 1024;
 
-fn string(s: impl AsRef<str>) -> V {
-    V::String(Rc::from(s.as_ref()))
+fn string(s: &str, span: Span) -> R<V> {
+    Text::copy(s).map(V::String).map_err(|why| error(span, why))
 }
 
 fn optional(v: Option<V>) -> V {
     V::Optional(v.map(Rc::new))
 }
 
-fn sequence(items: Vec<V>) -> V {
-    V::Sequence(items.into())
+fn sequence(n: usize, items: impl IntoIterator<Item = R<V>>, span: Span) -> R<V> {
+    SharedValues::try_collect(n, span, items).map(V::Sequence)
 }
 
 fn typed_failure(
@@ -30,7 +31,7 @@ fn typed_failure(
     span: Span,
 ) -> R<V> {
     Ok(effects::failure(
-        effects::variant(program, owner, tag, vec![string(payload)], span)?,
+        effects::variant(program, owner, tag, vec![string(payload, span)?], span)?,
         span,
         Some(detail.into()),
     ))

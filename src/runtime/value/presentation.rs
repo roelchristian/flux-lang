@@ -1,9 +1,10 @@
 //! Bounded, read-only presentations for interactive inspection.
 //! Ordinary script output and the unbounded inspection API do not use this renderer.
-use super::{Table, Wide, V};
+use super::{Table, V};
 use crate::hir::TableSchema;
 #[cfg(test)]
 use crate::hir_eval::resources::SharedValues;
+use crate::hir_eval::Wide;
 use num_traits::Signed;
 use std::fmt::{self, Write};
 use unicode_width::UnicodeWidthChar;
@@ -332,7 +333,7 @@ impl Presenter {
         match value {
             V::Exact(n) if n.d == 1 => self.output.atom(&n.n.to_string()),
             V::Exact(n) => self.output.atom(&format!("{}/{}", n.n, n.d)),
-            V::Wide(n) => self.wide(n),
+            V::Wide(n) => self.wide(n.repr()),
             V::Real(n) => self.number(*n),
             V::Complex([re, im]) => {
                 self.output.write_str("cx(")?;
@@ -527,7 +528,9 @@ mod tests {
 
     #[test]
     fn every_budget_is_utf8_safe_and_control_scalars_are_escaped() {
-        let text = V::String(Rc::from("中\u{1b}\u{202e}\r\n\t\0é\\\"😀"));
+        let text = V::String(
+            crate::hir_eval::value::Text::copy("中\u{1b}\u{202e}\r\n\t\0é\\\"😀").unwrap(),
+        );
         let display = present(&text, PresentationOptions::default());
         assert_eq!(display, "\"中\\u{1b}\\u{202e}\\r\\n\\t\\0é\\\\\\\"😀\"");
         for ascii in [false, true] {
@@ -592,7 +595,10 @@ mod tests {
             .enumerate()
             .map(|(i, name)| {
                 V::Record(SharedValues::from([
-                    ("label".into(), V::String(Rc::from(*name))),
+                    (
+                        "label".into(),
+                        V::String(crate::hir_eval::value::Text::copy(name).unwrap()),
+                    ),
                     ("amount".into(), integer(i as i128)),
                     ("unseen".into(), integer(100 + i as i128)),
                 ]))
@@ -726,7 +732,10 @@ mod tests {
         ]));
         let rows = [("é", 1), ("中", 2)].map(|(name, n)| {
             V::Record(SharedValues::from([
-                ("x".into(), V::String(Rc::from(name))),
+                (
+                    "x".into(),
+                    V::String(crate::hir_eval::value::Text::copy(name).unwrap()),
+                ),
                 ("y".into(), integer(n)),
             ]))
         });

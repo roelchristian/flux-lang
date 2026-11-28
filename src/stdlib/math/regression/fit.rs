@@ -406,14 +406,17 @@ pub(super) fn regress(
             "regression R-squared is nonfinite",
         )?))
     };
-    Ok(record([
-        ("coef", array_output(coefficients, coef_lease, span)?),
-        ("fit", array_output(fit, fit_lease, span)?),
-        ("resid", array_output(residual, residual_lease, span)?),
-        ("rank", natural(cols)),
-        ("rss", V::Real(final_rss)),
-        ("r2", optional(r2)),
-        ("df", natural(df)),
-        ("se", optional(se)),
-    ]))
+    record(
+        [
+            ("coef", array_output(coefficients, coef_lease, span)?),
+            ("fit", array_output(fit, fit_lease, span)?),
+            ("resid", array_output(residual, residual_lease, span)?),
+            ("rank", natural(cols)),
+            ("rss", V::Real(final_rss)),
+            ("r2", optional(r2)),
+            ("df", natural(df)),
+            ("se", optional(se)),
+        ],
+        span,
+    )
 }

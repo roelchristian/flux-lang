@@ -161,7 +161,7 @@ impl LiftBudget {
 
 fn value_bits(v: &V) -> u64 {
     match v {
-        V::Wide(w) => match w.as_ref() {
+        V::Wide(w) => match w.repr() {
             Wide::Exact { ratio, .. } => ratio.numer().bits() + ratio.denom().bits(),
             Wide::Decimal(d) => d.storage_bits(),
         },
@@ -440,19 +440,23 @@ fn factor(mut n: BigUint) -> NumericResult<Factors> {
 }
 
 fn factor_values(factors: Factors) -> NumericResult<V> {
+    use crate::hir_eval::resources::{SharedValues, TrackedVec};
     let total: u64 = factors.iter().map(|(_, exponent)| exponent).sum();
     if total > COLLECTION_LIMIT as u64 {
         return Err("prime factor list exceeds the collection limit");
     }
-    let mut out = Vec::with_capacity(total as usize);
+    let mut out = TrackedVec::try_with_capacity(total as usize)?;
     for (p, count) in factors {
         let value = natural_value(p)?;
-        out.extend(std::iter::repeat_n(value, count as usize));
+        for value in std::iter::repeat_n(value, count as usize) {
+            out.try_push(value)?;
+        }
     }
-    Ok(V::Sequence(out.into()))
+    Ok(V::Sequence(SharedValues::from_tracked(out)))
 }
 
 fn divisor_values(n: BigUint, factors: Factors) -> NumericResult<V> {
+    use crate::hir_eval::resources::{SharedValues, TrackedVec};
     let total = factors.iter().try_fold(1u64, |size, (_, count)| {
         size.checked_mul(count + 1)
             .filter(|n| *n <= COLLECTION_LIMIT as u64)
@@ -461,24 +465,24 @@ fn divisor_values(n: BigUint, factors: Factors) -> NumericResult<V> {
     if n.bits() * total > 64 * 1024 * 1024 * 8 {
         return Err("wide divisor list exceeds the resource limit (64 MiB of integer data)");
     }
-    let mut values = Vec::with_capacity(total as usize);
-    values.push(BigUint::one());
+    let mut values = TrackedVec::try_with_capacity(total as usize)?;
+    values.try_push(BigUint::one())?;
     for (p, count) in factors {
         let width = values.len();
         let mut power = BigUint::one();
         for _ in 0..count {
             power *= &p;
             for i in 0..width {
-                values.push(&values[i] * &power);
+                values.try_push(&values[i] * &power)?;
             }
         }
     }
     values.sort_unstable();
-    let values = values
-        .into_iter()
-        .map(natural_value)
-        .collect::<NumericResult<crate::hir_eval::resources::SharedValues<_>>>()?;
-    Ok(V::Sequence(values))
+    let (values, _scratch) = values.into_parts();
+    SharedValues::try_build(values.len(), values.into_iter().map(natural_value), |why| {
+        why
+    })
+    .map(V::Sequence)
 }
 
 pub(super) fn apply(op: CoreOp, args: &[V], _ty: &Type) -> NumericResult<V> {

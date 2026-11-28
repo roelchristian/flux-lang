@@ -4,7 +4,7 @@ use super::super::{
     error, exact_i128, exact_index, invariant, order, resources, CoreOp, Domain, Eval, Ordering,
     Rc, Span, Type, R, V,
 };
-use crate::hir_eval::resources::SharedValues;
+use crate::hir_eval::resources::{SharedValues, TrackedVec};
 
 fn seq(value: &V, span: Span) -> R<&[V]> {
     let V::Sequence(values) = value else {
@@ -47,26 +47,41 @@ fn windows(width: &V, input: &V, span: Span) -> R<V> {
             "arr.windows output exceeds the collection limit",
         ));
     }
-    Ok(V::Sequence(
-        input
-            .windows(width)
-            .map(|w| V::Sequence(SharedValues::from(w)))
-            .collect(),
-    ))
+    SharedValues::try_collect(
+        count,
+        span,
+        input.windows(width).map(|window| {
+            SharedValues::try_collect(width, span, window.iter().cloned().map(Ok)).map(V::Sequence)
+        }),
+    )
+    .map(V::Sequence)
 }
 
 fn select(indices: &V, input: &V, span: Span) -> R<V> {
     let input = seq(input, span)?;
     let indices = seq(indices, span)?;
-    let mut out = Vec::with_capacity(indices.len());
+    let locate = |index| -> R<Option<usize>> {
+        Ok(natural(index, span)?
+            .checked_sub(1)
+            .filter(|&i| i < input.len()))
+    };
+    // Validate all indices before reserving a result. Out-of-range selection
+    // is still an ordinary absence, even if a successful result would not fit.
     for index in indices {
-        let i = natural(index, span)?;
-        let Some(item) = i.checked_sub(1).and_then(|i| input.get(i)) else {
+        if locate(index)?.is_none() {
             return Ok(V::Optional(None));
-        };
-        out.push(item.clone());
+        }
     }
-    Ok(V::Optional(Some(Rc::new(V::Sequence(out.into())))))
+    let out = SharedValues::try_collect(
+        indices.len(),
+        span,
+        indices.iter().map(|index| {
+            let i = locate(index)?
+                .ok_or_else(|| invariant(span, "validated sequence index is absent"))?;
+            Ok(input[i].clone())
+        }),
+    )?;
+    Ok(V::Optional(Some(Rc::new(V::Sequence(out)))))
 }
 
 fn permute(indices: &V, input: &V, span: Span) -> R<V> {
@@ -93,9 +108,12 @@ fn permute(indices: &V, input: &V, span: Span) -> R<V> {
         }
         checked.push(i);
     }
-    Ok(V::Sequence(
-        checked.into_iter().map(|i| input[i].clone()).collect(),
-    ))
+    SharedValues::try_collect(
+        checked.len(),
+        span,
+        checked.into_iter().map(|i| Ok(input[i].clone())),
+    )
+    .map(V::Sequence)
 }
 
 fn grade(selector: &V, input: &V, types: &[Type], eval: &mut Eval<'_>, span: Span) -> R<V> {
@@ -106,7 +124,7 @@ fn grade(selector: &V, input: &V, types: &[Type], eval: &mut Eval<'_>, span: Spa
         ));
     };
     let input = seq(input, span)?;
-    let mut keys = Vec::with_capacity(input.len());
+    let mut keys = TrackedVec::try_with_capacity(input.len()).map_err(|why| error(span, why))?;
     for (i, value) in input.iter().enumerate() {
         let key = eval.apply_unary(
             selector.clone(),
@@ -115,12 +133,12 @@ fn grade(selector: &V, input: &V, types: &[Type], eval: &mut Eval<'_>, span: Spa
             (**key).clone(),
             span,
         )?;
-        keys.push((key, i));
+        keys.try_push((key, i)).map_err(|why| error(span, why))?;
     }
     // The checker proves a single Ord domain. Confirm the runtime values
     // agree with it before the stable sort, which expects a total ordering.
     if let Some((first, _)) = keys.first() {
-        for (key, _) in &keys {
+        for (key, _) in keys.iter() {
             order(first, key).map_err(|why| invariant(span, why))?;
         }
     }
@@ -135,11 +153,13 @@ fn grade(selector: &V, input: &V, types: &[Type], eval: &mut Eval<'_>, span: Spa
     if let Some(why) = failure {
         return Err(invariant(span, why));
     }
-    Ok(V::Sequence(
-        keys.into_iter()
-            .map(|(_, index)| exact_i128(index as i128 + 1, Domain::Natural))
-            .collect(),
-    ))
+    SharedValues::try_collect(
+        keys.len(),
+        span,
+        keys.iter()
+            .map(|&(_, index)| Ok(exact_i128(index as i128 + 1, Domain::Natural))),
+    )
+    .map(V::Sequence)
 }
 
 pub(in crate::hir_eval) fn handles(op: CoreOp) -> bool {

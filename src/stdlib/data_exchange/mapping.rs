@@ -198,7 +198,7 @@ impl Mapping {
     }
 
     pub(super) fn decode(&self, array: &dyn Array, row: usize, budget: &mut Budget) -> Result<V> {
-        budget.value()?;
+        budget.decoded_value()?;
         if row >= array.len() {
             return Err(Fault::invalid("columnar cell is outside its batch"));
         }
@@ -243,8 +243,8 @@ impl Mapping {
             }
             Self::Text => {
                 let text = downcast::<StringArray>(array)?.value(row);
-                budget.bytes(text.len())?;
-                V::String(text.into())
+                budget.decoded_bytes(text.len())?;
+                V::String(crate::hir_eval::value::Text::copy(text).map_err(Fault::resource)?)
             }
             Self::Char => {
                 let mut chars = downcast::<StringArray>(array)?.value(row).chars();
@@ -261,10 +261,11 @@ impl Mapping {
                 if items.len() > super::row_limit() || items.len() > budget.remaining {
                     return Err(Fault::resource("columnar list length limit exceeded"));
                 }
-                let values = (0..items.len())
-                    .map(|index| child.decode(items.as_ref(), index, budget))
-                    .collect::<Result<Vec<_>>>()?;
-                V::Sequence(values.into())
+                V::Sequence(crate::hir_eval::resources::SharedValues::try_build(
+                    items.len(),
+                    (0..items.len()).map(|index| child.decode(items.as_ref(), index, budget)),
+                    Fault::resource,
+                )?)
             }
             Self::Dense(child) => {
                 let array = downcast::<StructArray>(array)?;
@@ -276,7 +277,7 @@ impl Mapping {
                 let shape = dims
                     .iter()
                     .map(|dim| {
-                        budget.value()?;
+                        budget.decoded_value()?;
                         let dim =
                             dim.ok_or_else(|| Fault::invalid("null dimension in columnar array"))?;
                         check_integer(dim)?;
@@ -292,23 +293,26 @@ impl Mapping {
                         "columnar array shape does not match its cell count",
                     ));
                 }
-                let cells = (0..volume)
-                    .map(|i| child.decode(cells.as_ref(), i, budget))
-                    .collect::<Result<crate::hir_eval::resources::SharedValues<_>>>()?;
+                let cells = crate::hir_eval::resources::SharedValues::try_build(
+                    volume,
+                    (0..volume).map(|i| child.decode(cells.as_ref(), i, budget)),
+                    Fault::resource,
+                )?;
                 array::Dense::pack(shape, cells, Span::default())
                     .map_err(|e| Fault::resource(e.into_error().to_string()))?
             }
             Self::Record(fields) => {
                 let array = downcast::<StructArray>(array)?;
-                let record = fields
-                    .iter()
-                    .zip(array.columns())
-                    .map(|(field, child)| {
-                        budget.bytes(field.name.len() + std::mem::size_of::<Box<str>>())?;
+                let record = crate::hir_eval::resources::SharedValues::try_build_named(
+                    fields.len(),
+                    fields.iter().map(|field| field.name.len()),
+                    fields.iter().zip(array.columns()).map(|(field, child)| {
+                        budget.decoded_bytes(field.name.len() + std::mem::size_of::<Box<str>>())?;
                         let value = field.value.decode(child.as_ref(), row, budget)?;
                         Ok((field.name.as_str().into(), value))
-                    })
-                    .collect::<Result<_>>()?;
+                    }),
+                    Fault::resource,
+                )?;
                 V::Record(record)
             }
             Self::Optional(_) => unreachable!(),
@@ -484,7 +488,7 @@ fn check_integer(magnitude: u64) -> Result<()> {
 fn integer(value: &V, expect: Domain) -> Result<i128> {
     match value {
         V::Exact(v) if v.domain == expect && v.d == 1 => Ok(v.n),
-        V::Wide(v) => match v.as_ref() {
+        V::Wide(v) => match v.repr() {
             Wide::Exact { ratio, domain } if *domain == expect && ratio.is_integer() => {
                 ratio.numer().to_i128().ok_or_else(|| {
                     Fault::Range("exact value exceeds its portable columnar range".into())

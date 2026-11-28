@@ -14,7 +14,7 @@ pub(super) use shared::SharedValues;
 
 pub(crate) const RANK_CEILING: usize = 16;
 const DEPTH_CEILING: u16 = 128;
-const TRACKED_MEMORY_LIMIT: &str = "tracked runtime memory limit exceeded";
+pub(super) const TRACKED_MEMORY_LIMIT: &str = "tracked runtime memory limit exceeded";
 
 /// Independent resource ceilings for one execution. A configuration is
 /// validated before evaluation starts. Memory covers instrumented buffers,
@@ -229,6 +229,17 @@ impl<T> TrackedVec<T> {
             memory: MemoryReservation::empty(),
         }
     }
+    pub(super) fn try_with_capacity(capacity: usize) -> super::NumericResult<Self> {
+        let memory = reserve_for::<T>(capacity)?;
+        let mut items = Vec::new();
+        items
+            .try_reserve_exact(capacity)
+            .map_err(|_| TRACKED_MEMORY_LIMIT)?;
+        Ok(Self { items, memory })
+    }
+    pub(super) fn into_parts(self) -> (Vec<T>, MemoryReservation) {
+        (self.items, self.memory)
+    }
     pub(super) fn try_push(&mut self, value: T) -> super::NumericResult<()> {
         if self.items.len() == self.items.capacity() {
             let cap = self.items.capacity();
@@ -307,6 +318,20 @@ impl MemoryReservation {
             debug_assert!(Rc::ptr_eq(a, &b));
             *bytes += extra;
         }
+    }
+    /// Transfer ownership of part of an already admitted allocation budget.
+    /// The live and cumulative counters do not change during the transfer.
+    pub(super) fn split_for<T>(&mut self, count: usize) -> super::NumericResult<Self> {
+        let need = count
+            .checked_mul(size_of::<T>())
+            .ok_or(TRACKED_MEMORY_LIMIT)?;
+        let Some((ledger, bytes)) = &mut self.reservation else {
+            return Ok(Self { reservation: None });
+        };
+        *bytes = bytes.checked_sub(need).ok_or(TRACKED_MEMORY_LIMIT)?;
+        Ok(Self {
+            reservation: Some((Rc::clone(ledger), need)),
+        })
     }
 }
 #[cfg(test)]

@@ -22,7 +22,6 @@ struct Columns {
     values: Vec<Rc<Column>>,
     height: usize,
     _memory: resources::MemoryReservation,
-    payload: Option<Rc<[resources::MemoryReservation]>>,
 }
 
 impl Columns {
@@ -34,7 +33,6 @@ impl Columns {
             values,
             height,
             _memory: memory,
-            payload: None,
         })
     }
 }
@@ -133,7 +131,19 @@ impl Table {
         Self::value(schema, Storage::Rows { values: rows }, height)
     }
 
-    /// An owned materialization keeps its tracked reservations through views.
+    /// Admit the row slots of a native/shared producer once, retaining the
+    /// same backing if its source sequence was already admitted.
+    pub(super) fn try_from_rows(
+        rows: SharedValues<V>,
+        schema: Rc<TableSchema>,
+        span: Span,
+    ) -> R<V> {
+        rows.track().map_err(|why| error(span, why))?;
+        Ok(Self::from_rows(rows, schema))
+    }
+
+    /// An owned materialization keeps its tracked row-slot reservations
+    /// through views. Row payloads own their reservations independently.
     pub(super) fn from_rows_tracked(
         rows: Vec<V>,
         schema: Rc<TableSchema>,
@@ -147,23 +157,6 @@ impl Table {
             },
             height,
         )
-    }
-
-    /// Retain variable-width payload reservations on a newly built table.
-    /// Column projections share the backing reservation with their source.
-    pub(super) fn retain_payload(value: &mut V, memory: Vec<resources::MemoryReservation>) {
-        let V::Table(table) = value else {
-            unreachable!("checked table payload")
-        };
-        let Some(table) = Rc::get_mut(table) else {
-            unreachable!("new table must be exclusive")
-        };
-        let Storage::Columns(columns) = &mut table.storage else {
-            unreachable!("checked column payload")
-        };
-        Rc::get_mut(columns)
-            .expect("new columns must be exclusive")
-            .payload = Some(memory.into());
     }
 
     pub(super) fn from_checked_rows(rows: SharedValues<V>, schema: Rc<TableSchema>) -> V {
@@ -284,7 +277,6 @@ impl Table {
             return None;
         }
         let mut columns = Columns::with_capacity(source.height, fields.len())?;
-        columns.payload = source.payload.clone();
         for ((_, ty), field) in target_fields.iter().zip(fields) {
             let slot = self.slot(field)?;
             let column = source.values.get(slot)?;
@@ -337,6 +329,8 @@ impl Table {
         }
     }
 
+    // Inspector/structural traversal only. This ephemeral row cannot escape
+    // to the language or a user callback; use get_tracked for those paths.
     pub(super) fn get(&self, index: usize) -> Option<V> {
         let backing = self.rows.index(index)?;
         Some(match &self.storage {
@@ -357,6 +351,46 @@ impl Table {
                         .collect(),
                 ),
             },
+        })
+    }
+
+    /// Recover an owned checked row, separating a missing logical index
+    /// from allocation failure. Column-derived row slots and labels retain
+    /// their leases when a callback captures the record or extracts it.
+    pub(super) fn get_tracked(&self, index: usize, span: Span) -> R<Option<V>> {
+        let Some(row) = self.rows.index(index) else {
+            return Ok(None);
+        };
+        match &self.storage {
+            Storage::Rows { values } => Ok(values.get(row).cloned()),
+            Storage::Columns(columns) => match self.schema.as_ref() {
+                TableSchema::Named(fields) => SharedValues::try_named(
+                    fields.len(),
+                    fields.iter().map(|(name, _)| name.len()),
+                    span,
+                    fields
+                        .iter()
+                        .zip(&columns.values)
+                        .map(|((name, _), col)| Ok((name.as_str().into(), col.value(row)))),
+                )
+                .map(|values| Some(V::Record(values))),
+                TableSchema::Positional(_) => SharedValues::try_collect(
+                    columns.values.len(),
+                    span,
+                    columns.values.iter().map(|col| Ok(col.value(row))),
+                )
+                .map(|values| Some(V::Tuple(values))),
+            },
+        }
+    }
+
+    pub(super) fn iter_tracked(
+        &self,
+        span: Span,
+    ) -> impl DoubleEndedIterator<Item = R<V>> + ExactSizeIterator + '_ {
+        (0..self.len()).map(move |i| {
+            self.get_tracked(i, span)?
+                .ok_or_else(|| invariant(span, "missing logical table row"))
         })
     }
 
@@ -435,35 +469,11 @@ impl Table {
     pub(super) fn materialize_rows(&self, span: Span) -> R<SharedValues<V>> {
         if let Storage::Rows { values: rows, .. } = &self.storage {
             if self.rows.identity(rows.len()) {
+                rows.track().map_err(|why| error(span, why))?;
                 return Ok(rows.clone());
             }
         }
-        SharedValues::try_collect(
-            self.len(),
-            span,
-            (0..self.len()).map(|i| {
-                let row = self.rows.index(i).expect("checked logical row index");
-                Ok(match &self.storage {
-                    Storage::Rows { values } => values[row].clone(),
-                    Storage::Columns(cols) => match self.schema.as_ref() {
-                        TableSchema::Named(fields) => V::Record(SharedValues::try_named(
-                            fields.len(),
-                            fields.iter().map(|(name, _)| name.len()),
-                            span,
-                            fields
-                                .iter()
-                                .zip(&cols.values)
-                                .map(|((name, _), col)| Ok((name.as_str().into(), col.value(row)))),
-                        )?),
-                        TableSchema::Positional(_) => V::Tuple(SharedValues::try_collect(
-                            cols.values.len(),
-                            span,
-                            cols.values.iter().map(|col| Ok(col.value(row))),
-                        )?),
-                    },
-                })
-            }),
-        )
+        SharedValues::try_collect(self.len(), span, self.iter_tracked(span))
     }
 }
 
@@ -640,6 +650,114 @@ mod resource_tests {
         assert_eq!(resources::available_memory(), start - bytes);
         drop(extracted);
         assert_eq!(resources::available_memory(), start);
+    }
+
+    #[test]
+    fn extracted_row_keeps_only_its_own_slots_and_labels_after_table_and_views_drop() {
+        use super::super::{exact_i128, Domain, ResourcePolicy, RuntimeOptions};
+        use crate::types::Prim;
+
+        for columnar in [true, false] {
+            let _scope = resources::enter(RuntimeOptions {
+                resources: ResourcePolicy {
+                    max_memory: 16 * 1024,
+                    ..Default::default()
+                },
+                optimize: columnar,
+            })
+            .unwrap();
+            let start = resources::available_memory();
+            let schema = Rc::new(TableSchema::Named(vec![(
+                "long_label".into(),
+                Type::Prim(Prim::Z),
+            )]));
+            let scalar = |i| exact_i128(i, Domain::Integer);
+            let span = Span::default();
+            let value = if columnar {
+                Table::from_checked_cells(schema, 2, |row, _| Ok::<_, ()>(scalar(row as i128)))
+                    .unwrap()
+                    .unwrap()
+            } else {
+                let rows = SharedValues::try_collect(
+                    2,
+                    span,
+                    (0..2).map(|row| {
+                        SharedValues::try_named(
+                            1,
+                            ["long_label".len()].into_iter(),
+                            span,
+                            [Ok(("long_label".into(), scalar(row)))],
+                        )
+                        .map(V::Record)
+                    }),
+                )
+                .ok()
+                .unwrap();
+                Table::try_from_rows(rows, schema, span).ok().unwrap()
+            };
+            let V::Table(table) = value else {
+                panic!("expected checked table")
+            };
+            assert_eq!(table.columnar(), columnar);
+            let V::Table(view) = table.reversed() else {
+                panic!("expected table view")
+            };
+            let row = view.get_tracked(0, span).ok().flatten().unwrap();
+            let expected = size_of::<(Box<str>, V)>() + "long_label".len();
+            assert!(view.get_tracked(2, span).ok().unwrap().is_none());
+            assert_eq!(super::super::repr(&row), "{long_label := 1}");
+            drop(table);
+            drop(view);
+            assert_eq!(resources::available_memory(), start - expected);
+            let alias = row.clone();
+            assert_eq!(resources::available_memory(), start - expected);
+            // An extracted column-record lease is not a synthetic empty row
+            // or a missing index: it participates in the next admission.
+            assert!(resources::reserve(start - expected + 1).is_err());
+            drop(row);
+            assert_eq!(resources::available_memory(), start - expected);
+            drop(alias);
+            assert_eq!(resources::available_memory(), start);
+        }
+    }
+
+    #[test]
+    fn row_reification_preserves_resource_failure_not_missing_index() {
+        use super::super::{ResourcePolicy, RuntimeOptions};
+        let _scope = resources::enter(RuntimeOptions {
+            resources: ResourcePolicy {
+                max_memory: 1024,
+                ..Default::default()
+            },
+            ..Default::default()
+        })
+        .unwrap();
+        let schema = Rc::new(TableSchema::Positional(vec![Type::Prim(
+            crate::types::Prim::Z,
+        )]));
+        let table = Table::from_checked_cells(schema, 2, |row, _| {
+            Ok::<_, ()>(super::super::exact_i128(
+                row as i128,
+                super::super::Domain::Integer,
+            ))
+        })
+        .unwrap()
+        .unwrap();
+        let V::Table(table) = table else {
+            panic!("expected checked table")
+        };
+        let span = Span::default();
+        let lease = resources::reserve(resources::available_memory()).unwrap();
+        assert!(table.get_tracked(10, span).ok().unwrap().is_none());
+        let Err(problem) = table.get_tracked(1, span) else {
+            panic!("row lease should fail")
+        };
+        assert!(problem
+            .into_error()
+            .to_string()
+            .contains("tracked runtime memory limit"));
+        drop(lease);
+        assert!(table.get_tracked(1, span).ok().unwrap().is_some());
     }
 
     #[test]

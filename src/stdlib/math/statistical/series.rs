@@ -52,10 +52,10 @@ impl Shifted {
 pub(super) fn cumulative(op: CoreOp, xs: &[V], ar: Arithmetic, call: &mut Call<'_, '_>) -> R<V> {
     use CoreOp::*;
     let Some(first) = xs.first() else {
-        return Ok(values(Vec::new()));
+        return Ok(empty_values());
     };
     call.work(xs.len(), 3)?;
-    let (mut out, _lease) = call.vec(xs.len())?;
+    let (mut out, output_lease) = call.vec(xs.len())?;
     if matches!(op, StatCummin | StatCummax) {
         let mut best = first;
         for item in xs {
@@ -74,14 +74,14 @@ pub(super) fn cumulative(op: CoreOp, xs: &[V], ar: Arithmetic, call: &mut Call<'
             out.push(call.number(m.result(op, &q(i + 1), ar))?);
         }
     }
-    Ok(values(out))
+    Ok(values(out, output_lease))
 }
 
 pub(super) fn transform(op: CoreOp, xs: &[V], ar: Arithmetic, call: &mut Call<'_, '_>) -> R<V> {
     use CoreOp::*;
     if xs.is_empty() {
         return Ok(if op == StatCenter {
-            values(Vec::new())
+            empty_values()
         } else {
             opt(None)
         });
@@ -105,7 +105,7 @@ pub(super) fn transform(op: CoreOp, xs: &[V], ar: Arithmetic, call: &mut Call<'_
     if divisor.is_zero() {
         return Ok(opt(None));
     }
-    let (mut out, _lease) = call.vec(xs.len())?;
+    let (mut out, output_lease) = call.vec(xs.len())?;
     for x in xs {
         let x = call.number(ar.read(x).and_then(|x| ar.sub(&x, &center)))?;
         out.push(
@@ -123,7 +123,7 @@ pub(super) fn transform(op: CoreOp, xs: &[V], ar: Arithmetic, call: &mut Call<'_
             })?,
         );
     }
-    let out = values(out);
+    let out = values(out, output_lease);
     Ok(if op == StatCenter { out } else { some(out) })
 }
 
@@ -170,10 +170,10 @@ pub(super) fn rolling(
 ) -> R<V> {
     use CoreOp::*;
     if window > xs.len() {
-        return Ok(values(Vec::new()));
+        return Ok(empty_values());
     }
     call.work(xs.len(), 4)?;
-    let (mut out, _lease) = call.vec(xs.len() - window + 1)?;
+    let (mut out, output_lease) = call.vec(xs.len() - window + 1)?;
     if matches!(op, StatRollmin | StatRollmax) {
         rolling_extrema(op, window, xs, &mut out, call)?;
     } else if window == 1 && op == StatRollvar {
@@ -197,7 +197,7 @@ pub(super) fn rolling(
             }
         }
     }
-    Ok(values(out))
+    Ok(values(out, output_lease))
 }
 
 pub(super) fn rolling_correlation(
@@ -208,13 +208,13 @@ pub(super) fn rolling_correlation(
     call: &mut Call<'_, '_>,
 ) -> R<V> {
     if window > xs.len() {
-        return Ok(values(Vec::new()));
+        return Ok(empty_values());
     }
     call.work(xs.len(), 8)?;
-    let (mut out, _lease) = call.vec(xs.len() - window + 1)?;
+    let (mut out, output_lease) = call.vec(xs.len() - window + 1)?;
     if window == 1 {
         out.resize(xs.len(), opt(None));
-        return Ok(values(out));
+        return Ok(values(out, output_lease));
     }
     let mut mx = Shifted::new(call.number(ar.read(&xs[0]))?);
     let mut my = Shifted::new(call.number(ar.read(&ys[0]))?);
@@ -245,7 +245,7 @@ pub(super) fn rolling_correlation(
             out.push(call.number(moments::correlate(&cross, &xx, &yy, ar))?);
         }
     }
-    Ok(values(out))
+    Ok(values(out, output_lease))
 }
 
 pub(super) fn lagged(
@@ -256,7 +256,7 @@ pub(super) fn lagged(
     call: &mut Call<'_, '_>,
 ) -> R<V> {
     use CoreOp::*;
-    let (mut output, _lease) = call.vec(if op == StatDiff {
+    let (mut output, output_lease) = call.vec(if op == StatDiff {
         xs.len().saturating_sub(offset)
     } else {
         xs.len()
@@ -283,7 +283,7 @@ pub(super) fn lagged(
         }
         _ => return Err(call.fail("invalid checked lag operation")),
     }
-    Ok(values(output))
+    Ok(values(output, output_lease))
 }
 
 pub(super) fn autocorrelation(
@@ -316,10 +316,10 @@ pub(super) fn autocorrelation(
 
 pub(super) fn ewma(alpha: &Q, xs: &[V], ar: Arithmetic, call: &mut Call<'_, '_>) -> R<V> {
     let Some(first) = xs.first() else {
-        return Ok(values(Vec::new()));
+        return Ok(empty_values());
     };
     call.work(xs.len(), 4)?;
-    let (mut output, _lease) = call.vec(xs.len())?;
+    let (mut output, output_lease) = call.vec(xs.len())?;
     let mut state = call.number(ar.read(first))?;
     let rest = call.number(ar.sub(&Q::one(), alpha))?;
     output.push(call.number(ar.value(state.clone()))?);
@@ -339,5 +339,5 @@ pub(super) fn ewma(alpha: &Q, xs: &[V], ar: Arithmetic, call: &mut Call<'_, '_>)
         }
         output.push(value);
     }
-    Ok(values(output))
+    Ok(values(output, output_lease))
 }

@@ -85,7 +85,7 @@ pub(super) fn apply(op: CoreOp, args: &[V], program: &HirProgram, span: Span) ->
             ),
         },
         (DtDate, [value]) => match day_index(value).and_then(iso_date) {
-            Some(iso) => Ok(succeeded(string(iso))),
+            Some(iso) => Ok(succeeded(string(&iso, span)?)),
             None => typed_failure(
                 program,
                 "dterr",

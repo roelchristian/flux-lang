@@ -1,9 +1,8 @@
 //! Stable grouping with host-admitted key storage and checked column paths.
-#[cfg(test)]
 use crate::hir_eval::resources::SharedValues;
 use crate::hir_eval::{
-    error, key_with_budget, layout, resources, wrap, Collection, Eval, Function, Key, Rc, Span,
-    Table, TableSchema, R, V,
+    error, key_with_budget, layout, resources, Collection, Eval, Function, Key, Rc, Span, Table,
+    TableSchema, R, V,
 };
 use resources::MemoryReservation;
 use std::collections::HashMap;
@@ -149,7 +148,9 @@ impl GroupRows {
             (Self::Values(values), Some(schema)) => {
                 Table::from_rows_tracked(values.items, schema, values.memory)
             }
-            (Self::Values(values), None) => wrap(values.items, None),
+            (Self::Values(values), None) => {
+                V::Sequence(SharedValues::adopt(values.items, values.memory))
+            }
             (Self::View(view), _) => view,
         }
     }
@@ -157,7 +158,8 @@ impl GroupRows {
 
 fn row_groups(eval: &mut Eval<'_>, f: V, rows: &Collection, span: Span) -> R<Groups> {
     let mut groups = Ordered::new();
-    for row in rows.iter() {
+    for row in rows.iter_tracked(span) {
+        let row = row?;
         let key = eval.apply(f.clone(), vec![row.clone()], span)?;
         let index = groups.bucket(key, || GroupRows::Values(Tracked::new()), span)?;
         let GroupRows::Values(items) = &mut groups.entries.items[index].1 else {
@@ -296,7 +298,7 @@ pub(in crate::hir_eval) fn apply(
         // indices rather than retaining its materialized records preserves
         // checked rows, layout and order without duplicating table payloads.
         table_groups(table, span, |row| {
-            let value = table.get(row).ok_or_else(|| {
+            let value = table.get_tracked(row, span)?.ok_or_else(|| {
                 crate::hir_eval::invariant(span, "checked group table row is absent")
             })?;
             eval.apply(key.clone(), vec![value], span)
@@ -317,13 +319,14 @@ pub(in crate::hir_eval) fn apply(
         }
         Ok(Table::from_rows_tracked(out.items, schema, out.memory))
     } else {
-        Ok(V::Dict(
+        Ok(V::Dict(SharedValues::try_collect(
+            groups.items.len(),
+            span,
             groups
                 .items
                 .into_iter()
-                .map(|(key, items)| (key, items.wrap(source_layout.clone())))
-                .collect(),
-        ))
+                .map(|(key, items)| Ok((key, items.wrap(source_layout.clone())))),
+        )?))
     }
 }
 #[cfg(test)]

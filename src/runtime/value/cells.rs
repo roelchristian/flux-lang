@@ -17,7 +17,7 @@ pub(in crate::hir_eval) fn read_cell(s: &str, ty: &Type) -> NumericResult<V> {
         };
     }
     Ok(match ty {
-        Type::Prim(Prim::S) => V::String(Rc::from(s)),
+        Type::Prim(Prim::S) => V::String(super::Text::copy(s)?),
         Type::Prim(Prim::C) => {
             let mut i = s.chars();
             match (i.next(), i.next()) {

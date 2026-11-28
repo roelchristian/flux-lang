@@ -3,7 +3,10 @@ use super::{
     bounded, charge, max_abs, negligible, relative_epsilon, Buffer, Ctx, Fault, Matrix, Result, Rhs,
 };
 use crate::hir_eval::math::linear::{natural, record};
-use crate::hir_eval::{resources::MemoryReservation, V};
+use crate::hir_eval::{
+    resources::{MemoryReservation, SharedValues},
+    V,
+};
 
 /// Eliminate in place, storing multipliers below each pivot for square LU.
 /// Ties keep the first row. A rank scan skips negligible columns.
@@ -182,18 +185,20 @@ pub(super) fn decompose(value: &V, ctx: &mut Ctx<'_, '_>) -> Result<V> {
             upper.cells[i * n + j] = fact.factors.cells[i * n + j];
         }
     }
-    let perm = V::Sequence(
-        fact.permutation
-            .iter()
-            .map(|&row| natural(row + 1))
-            .collect(),
-    );
+    let perm = V::Sequence(SharedValues::try_collect(
+        n,
+        ctx.span,
+        fact.permutation.iter().map(|&row| Ok(natural(row + 1))),
+    )?);
     drop(fact);
-    Ok(record([
-        ("p", perm),
-        ("l", lower.output(&[n, n], ctx)?),
-        ("u", upper.output(&[n, n], ctx)?),
-    ]))
+    record(
+        [
+            ("p", perm),
+            ("l", lower.output(&[n, n], ctx)?),
+            ("u", upper.output(&[n, n], ctx)?),
+        ],
+        ctx.span,
+    )
 }
 
 pub(super) fn solve(value: &V, rhs: Option<&V>, ctx: &mut Ctx<'_, '_>) -> Result<V> {

@@ -45,6 +45,8 @@ impl Eval<'_> {
         key_memory
             .try_reserve_exact(count)
             .map_err(|_| no_space())?;
+        // Text keys hash immutable bytes; their allocation leases are not key data.
+        #[allow(clippy::mutable_key_type)]
         let mut seen = HashSet::new();
         seen.try_reserve(count).map_err(|_| no_space())?;
         for &(key_id, value_id) in entries {

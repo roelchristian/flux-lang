@@ -112,6 +112,69 @@ pub(in crate::hir_eval) enum Wide {
     Exact { ratio: BigRational, domain: Domain },
     Decimal(Decimal),
 }
+/// The exact value and its one persistent reservation have identical lifetimes.
+pub(in crate::hir_eval) struct TrackedWide {
+    repr: Wide,
+    _memory: resources::MemoryReservation,
+}
+
+impl TrackedWide {
+    pub(in crate::hir_eval) fn repr(&self) -> &Wide {
+        &self.repr
+    }
+
+    pub(super) fn admit(repr: Wide) -> NumericResult<V> {
+        let payload = match &repr {
+            Wide::Exact { ratio, .. } => {
+                limb_bytes(ratio.numer().bits())?.checked_add(limb_bytes(ratio.denom().bits())?)
+            }
+            Wide::Decimal(decimal) => Some(limb_bytes(decimal.storage_bits())?),
+        };
+        let header = std::alloc::Layout::new::<[usize; 2]>()
+            .extend(std::alloc::Layout::new::<Self>())
+            .map_err(|_| resources::TRACKED_MEMORY_LIMIT)?
+            .0
+            .pad_to_align()
+            .size();
+        let bytes = payload
+            .and_then(|payload| payload.checked_add(header))
+            .ok_or(resources::TRACKED_MEMORY_LIMIT)?;
+        let memory = resources::reserve(bytes)?;
+        // BigInt arithmetic may retain excess digit capacity. The pinned
+        // num-bigint's Clone rebuilds the normalized digits at used length
+        // (zero and one limb are inline), after we reserve that payload.
+        // Scratch space allocated during arithmetic is separate from this
+        // lease; it does not survive in a shared Flux value.
+        Ok(V::Wide(Rc::new(Self {
+            repr: repr.clone(),
+            _memory: memory,
+        })))
+    }
+}
+
+fn limb_bytes(bits: u64) -> NumericResult<usize> {
+    // num-bigint's internal limb is u64 on 64-bit targets and u32 elsewhere.
+    let digit_bytes = if cfg!(target_pointer_width = "64") {
+        8
+    } else {
+        4
+    };
+    let digits = bits.div_ceil(digit_bytes as u64 * 8);
+    if digits < 2 {
+        return Ok(0);
+    }
+    usize::try_from(digits)
+        .ok()
+        .and_then(|n| n.checked_mul(digit_bytes))
+        .ok_or(resources::TRACKED_MEMORY_LIMIT)
+}
+
+impl fmt::Display for TrackedWide {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        fmt::Display::fmt(&self.repr, f)
+    }
+}
+
 impl fmt::Display for Wide {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
@@ -144,7 +207,7 @@ pub(in crate::hir_eval) fn parse_int(s: &str) -> NumericResult<BigInt> {
 pub(in crate::hir_eval) fn ratio(v: &V) -> NumericResult<BigRational> {
     Ok(match v {
         V::Exact(x) => BigRational::new_raw(BigInt::from(x.n), BigInt::from(x.d)),
-        V::Wide(x) => match x.as_ref() {
+        V::Wide(x) => match x.repr() {
             Wide::Exact { ratio, .. } => ratio.clone(),
             Wide::Decimal(x) => x.exact()?,
         },
@@ -154,7 +217,7 @@ pub(in crate::hir_eval) fn ratio(v: &V) -> NumericResult<BigRational> {
 pub(in crate::hir_eval) fn kind(v: &V) -> Option<Domain> {
     match v {
         V::Exact(x) => Some(x.domain),
-        V::Wide(x) => match x.as_ref() {
+        V::Wide(x) => match x.repr() {
             Wide::Exact { domain, .. } => Some(*domain),
             Wide::Decimal(_) => Some(Domain::Decimal),
         },
@@ -172,13 +235,11 @@ pub(in crate::hir_eval) fn ratio_value(ratio: BigRational, domain: Domain) -> Nu
         Domain::Decimal => return Err("decimal representation requires explicit scale metadata"),
         _ => {}
     }
-    Ok(
-        if let (Some(n), Some(d)) = (ratio.numer().to_i128(), ratio.denom().to_i128()) {
-            V::Exact(Exact { n, d, domain })
-        } else {
-            V::Wide(Rc::new(Wide::Exact { ratio, domain }))
-        },
-    )
+    if let (Some(n), Some(d)) = (ratio.numer().to_i128(), ratio.denom().to_i128()) {
+        Ok(V::Exact(Exact { n, d, domain }))
+    } else {
+        TrackedWide::admit(Wide::Exact { ratio, domain })
+    }
 }
 pub(in crate::hir_eval) fn integral(v: &V) -> NumericResult<BigInt> {
     if let V::Exact(n) = v {
@@ -394,4 +455,97 @@ pub(in crate::hir_eval) fn sqrt(x: &BigRational) -> NumericResult<f64> {
     Ok(f64::from_bits(
         (((exponent + 1023) as u64) << 52) | (significand & ((1u64 << 52) - 1)),
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::hir_eval::{resources, ResourcePolicy, RuntimeOptions};
+
+    fn scope(max_memory: usize, max_exact_bits: u64) -> resources::Scope {
+        resources::enter(RuntimeOptions {
+            resources: ResourcePolicy {
+                max_memory,
+                max_exact_bits,
+                ..ResourcePolicy::default()
+            },
+            optimize: true,
+        })
+        .unwrap()
+    }
+
+    #[test]
+    fn wide_payload_lease_is_shared_and_released_with_the_last_owner() {
+        let _scope = scope(5_000, 32_000);
+        let cap = resources::available_memory();
+        let wide = || {
+            ratio_value(
+                BigRational::new(
+                    (BigInt::one() << 8_000usize) + 1,
+                    BigInt::one() << 8_000usize,
+                ),
+                Domain::Rational,
+            )
+        };
+        let value = wide().unwrap();
+        let charged = cap - resources::available_memory();
+        assert!(
+            (2_000..3_000).contains(&charged),
+            "measure both wide magnitudes and the shared header: {charged}"
+        );
+        let second = wide();
+        let alias = value.clone();
+        assert_eq!(resources::available_memory(), cap - 2 * charged);
+        let second = second.unwrap();
+        assert!(matches!(wide(), Err(resources::TRACKED_MEMORY_LIMIT)));
+        drop(value);
+        assert_eq!(resources::available_memory(), cap - 2 * charged);
+        assert_eq!(ratio(&alias).unwrap(), ratio(&second).unwrap());
+        drop(second);
+        assert_eq!(resources::available_memory(), cap - charged);
+        drop(alias);
+        assert_eq!(resources::available_memory(), cap);
+    }
+
+    #[test]
+    fn boxed_decimals_admit_compact_coefficient_and_can_share_exact_conversion() {
+        let _scope = scope(5_000, 32_000);
+        let cap = resources::available_memory();
+        let small = crate::hir_eval::decimal::decimal_literal("0.000").unwrap();
+        let inline = cap - resources::available_memory();
+        assert!(inline > 0, "even inline coefficients own a shared header");
+        let source = "9".repeat(1000) + ".2300";
+        let large = crate::hir_eval::decimal::decimal_literal(&source).unwrap();
+        let after_pair = resources::available_memory();
+        assert!(cap - after_pair >= inline * 2 + 400);
+        let alias = crate::hir_eval::decimal::decimal_from_exact(&large).unwrap();
+        assert_eq!(resources::available_memory(), after_pair);
+        drop(large);
+        assert_eq!(resources::available_memory(), after_pair);
+        let V::Wide(alias) = alias else {
+            panic!("exact conversion did not preserve the decimal");
+        };
+        assert_eq!(alias.to_string(), source);
+        drop(alias);
+        assert_eq!(resources::available_memory(), cap - inline);
+        drop(small);
+        assert_eq!(resources::available_memory(), cap);
+    }
+
+    #[test]
+    fn exact_bit_guard_is_checked_before_persistent_admission() {
+        let _scope = scope(1, 64);
+        assert!(matches!(
+            ratio_value(
+                BigRational::from_integer(BigInt::one() << 256usize),
+                Domain::Integer,
+            ),
+            Err(RESOURCE)
+        ));
+        assert!(matches!(
+            crate::hir_eval::decimal::decimal_literal(&"9".repeat(64)),
+            Err("decimal coefficient exceeds the resource bit limit")
+        ));
+        assert_eq!(resources::available_memory(), 1);
+    }
 }

@@ -320,17 +320,9 @@ impl Dense {
                 return Ok(V::Sequence(cells.clone()));
             }
         }
-        // V::Sequence cannot represent a view or keep a temporary lease.
-        // Admit its materialization (including the Vec -> Rc copy) before
-        // visiting cells, without claiming to track ordinary sequence lifetime.
-        let count = self
-            .len
-            .checked_mul(2)
-            .ok_or_else(|| error(span, "array ravel exceeds addressable size"))?;
-        let _scratch =
-            resources::reserve_for::<V>(count).map_err(|message| error(span, message))?;
-        let cells: Vec<_> = self.iter().collect();
-        Ok(V::Sequence(cells.into()))
+        // Packed storage and non-contiguous views need a new sequence. Its
+        // single materialization lease stays with the backing after return.
+        SharedValues::try_collect(self.len, span, self.iter().map(Ok)).map(V::Sequence)
     }
 }
 

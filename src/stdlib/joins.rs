@@ -41,7 +41,7 @@ impl<'a> KeyPlan<'a> {
 
     fn row(&self, index: usize, span: Span) -> R<V> {
         self.table
-            .get(index)
+            .get_tracked(index, span)?
             .ok_or_else(|| invariant(span, "checked join row index out of bounds"))
     }
 

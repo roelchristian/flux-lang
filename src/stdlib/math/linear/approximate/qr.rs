@@ -196,10 +196,13 @@ pub(super) fn decompose(value: &V, ctx: &mut Ctx<'_, '_>) -> Result<V> {
         r.cells[row.clone()].copy_from_slice(&factor.factor.cells[row]);
     }
     drop(factor);
-    Ok(record([
-        ("q", q.output(&qshape, ctx)?),
-        ("r", r.output(&rshape, ctx)?),
-    ]))
+    record(
+        [
+            ("q", q.output(&qshape, ctx)?),
+            ("r", r.output(&rshape, ctx)?),
+        ],
+        ctx.span,
+    )
 }
 
 pub(super) fn least_squares(tol: &V, a: &V, b: &V, ctx: &mut Ctx<'_, '_>) -> Result<V> {

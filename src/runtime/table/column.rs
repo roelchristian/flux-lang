@@ -1,5 +1,5 @@
 //! Immutable typed column payloads and their allocation leases.
-use crate::hir_eval::resources::SharedValues;
+use crate::hir_eval::{resources::SharedValues, value::Text};
 use crate::{
     hir_eval::{exact_i128, resources, Domain, V},
     types::{Prim, Type},
@@ -13,11 +13,8 @@ enum Data {
     Int(Vec<i64>),
     Nat(Vec<u64>),
     Real(Vec<f64>),
-    Text(Vec<Option<Rc<str>>>),
-    Dictionary {
-        codes: Vec<u32>,
-        labels: Vec<Rc<str>>,
-    },
+    Text(Vec<Option<Text>>),
+    Dictionary { codes: Vec<u32>, labels: Vec<Text> },
     Char(Vec<char>),
 }
 
@@ -41,7 +38,7 @@ impl Data {
             Self::Int(_) => height.checked_mul(size_of::<i64>()),
             Self::Nat(_) => height.checked_mul(size_of::<u64>()),
             Self::Real(_) => height.checked_mul(size_of::<f64>()),
-            Self::Text(_) => height.checked_mul(size_of::<Option<Rc<str>>>()),
+            Self::Text(_) => height.checked_mul(size_of::<Option<Text>>()),
             Self::Char(_) => height.checked_mul(size_of::<char>()),
             Self::Dictionary { .. } => None,
         }
@@ -227,7 +224,7 @@ impl Column {
 // cannot repeat a decoder, change error precedence or lose an admitted
 // column. The whole trial fits while the uncompressed payload is alive.
 fn dictionary(
-    values: &[Option<Rc<str>>],
+    values: &[Option<Text>],
     optional_words: usize,
 ) -> Option<(Data, resources::MemoryReservation)> {
     let n = values.len();
@@ -245,8 +242,8 @@ fn dictionary(
     let max_labels = (n / 8).min(u32::MAX as usize);
     let compact = n
         .checked_mul(size_of::<u32>())?
-        .checked_add(max_labels.checked_mul(size_of::<Rc<str>>())?)?;
-    if compact >= n.checked_mul(size_of::<Option<Rc<str>>>())? {
+        .checked_add(max_labels.checked_mul(size_of::<Text>())?)?;
+    if compact >= n.checked_mul(size_of::<Option<Text>>())? {
         return None;
     }
 
@@ -257,9 +254,9 @@ fn dictionary(
     // live entries; the map is reserved once and never grows above this.
     let scratch = max_labels
         .checked_mul(4)?
-        .checked_mul(size_of::<(Rc<str>, u32)>().checked_add(1)?)?;
+        .checked_mul(size_of::<(&str, u32)>().checked_add(1)?)?;
     let _lookup = resources::reserve(scratch).ok()?;
-    let mut indices = HashMap::<Rc<str>, u32>::new();
+    let mut indices = HashMap::<&str, u32>::new();
     indices.try_reserve(max_labels).ok()?;
     let mut codes = Vec::new();
     codes.try_reserve_exact(n).ok()?;
@@ -279,7 +276,7 @@ fn dictionary(
             }
             let id = u32::try_from(labels.len() + 1).ok()?;
             labels.push(value.clone());
-            indices.insert(value.clone(), id);
+            indices.insert(value.as_ref(), id);
             id
         };
         codes.push(id);
@@ -290,6 +287,7 @@ fn dictionary(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::hir_eval::value::Text;
     use crate::hir_eval::{repr, RuntimeOptions};
 
     #[test]
@@ -387,9 +385,9 @@ mod tests {
         ]));
         let text = |i| match i % 4 {
             0 => V::Optional(None),
-            1 => V::Optional(Some(Rc::new(V::String("".into())))),
-            2 => V::Optional(Some(Rc::new(V::String("red".into())))),
-            _ => V::Optional(Some(Rc::new(V::String("blue".into())))),
+            1 => V::Optional(Some(Rc::new(V::String(Text::copy("").unwrap())))),
+            2 => V::Optional(Some(Rc::new(V::String(Text::copy("red").unwrap())))),
+            _ => V::Optional(Some(Rc::new(V::String(Text::copy("blue").unwrap())))),
         };
         let flag = |i| {
             if i % 4 == 3 {
@@ -416,7 +414,7 @@ mod tests {
             ["", "red", "blue"]
         );
         assert!(matches!(&columns.values[1].data, Data::Bool(bits) if bits.len() == 2));
-        assert!(old - resources::available_memory() < n * size_of::<Option<Rc<str>>>());
+        assert!(old - resources::available_memory() < n * size_of::<Option<Text>>());
 
         let indices = vec![64, 65, 63, 127, 1];
         let lease = resources::reserve_for::<usize>(indices.len()).unwrap();
@@ -435,37 +433,42 @@ mod tests {
     #[test]
     fn unhelpful_or_unaffordable_dictionaries_leave_original_text_columns() {
         let n = 128;
-        let bytes = n * size_of::<Option<Rc<str>>>();
-        let fill = |repeated: bool| {
+        let bytes = n * size_of::<Option<Text>>();
+        let fill = |repeated: Option<Text>| {
             let mut column = Column::new(&Type::Prim(Prim::S), n).unwrap();
             for i in 0..n {
-                let line = if repeated {
-                    "same".to_owned()
-                } else {
-                    i.to_string()
-                };
-                column.push(i, V::String(line.into()), n).unwrap();
+                let text = repeated
+                    .clone()
+                    .unwrap_or_else(|| Text::adopt(i.to_string()).unwrap());
+                column.push(i, V::String(text), n).unwrap();
             }
             column
         };
         {
             let _scope = resources::enter(RuntimeOptions::default()).unwrap();
             let before = resources::available_memory();
-            let plain = fill(false);
+            let plain = fill(None);
             assert!(matches!(plain.data, Data::Text(_)));
-            assert_eq!(before - resources::available_memory(), bytes);
+            assert!(before - resources::available_memory() > bytes);
             assert_eq!(repr(&plain.value(127)), "127");
+            drop(plain);
+            assert_eq!(resources::available_memory(), before);
         }
         {
+            let _measured = resources::enter(RuntimeOptions::default()).unwrap();
+            let before = resources::available_memory();
+            let measured = Text::copy("same").unwrap();
+            let text_bytes = before - resources::available_memory();
+            drop(measured);
             let _scope = resources::enter(RuntimeOptions {
                 resources: crate::hir_eval::ResourcePolicy {
-                    max_memory: bytes,
+                    max_memory: bytes + text_bytes,
                     ..Default::default()
                 },
                 ..Default::default()
             })
             .unwrap();
-            let plain = fill(true);
+            let plain = fill(Some(Text::copy("same").unwrap()));
             assert!(matches!(plain.data, Data::Text(_)));
             assert_eq!(repr(&plain.value(127)), "same");
         }
