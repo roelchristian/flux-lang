@@ -6,6 +6,8 @@ use super::{
 use crate::{lexer::Token, Error};
 use std::ops::Range;
 
+mod modern;
+
 const INPUT: &str = "\0tacit-input";
 const CAPTURE_PREFIX: &str = "\0tacit-capture:";
 
@@ -38,13 +40,18 @@ struct Tacit {
 
 enum Kind {
     Input(usize),
+    Constant(Expr),
+    Direct(String, Vec<Tacit>),
+    FunctionArg(Box<Tacit>, usize),
+    Conditional(Box<Tacit>, Box<Tacit>, Box<Tacit>),
     Reference(String),
     Value(String),
     // Explicit nested function block, with its detached postorder origins.
     Nested(Expr, Vec<Origin>),
     Capture(String),
     Compose(Box<Tacit>, Box<Tacit>),
-    Pair(Box<Tacit>, Box<Tacit>),
+    Chain(Vec<Tacit>),
+    Pair(Vec<Tacit>),
     Product(Box<Tacit>, Box<Tacit>),
     Fork(Box<Tacit>, Vec<Tacit>),
     Hook(Box<Tacit>, Box<Tacit>),
@@ -87,17 +94,61 @@ fn branch(tacit: Tacit, cx: Context, origins: &mut Vec<Origin>) -> Expr {
     let Tacit { kind, span } = tacit;
     let body = match kind {
         Kind::Input(index) => return input(index, origins, Some(span)),
+        Kind::Constant(value) => value,
+        Kind::Direct(name, operands) => Expr::Call(
+            name,
+            operands
+                .into_iter()
+                .map(|term| branch(term, cx, origins))
+                .collect(),
+        ),
+        Kind::FunctionArg(term, arity) => {
+            return function(*term, Context { arity, ..cx }, origins, true);
+        }
+        Kind::Conditional(test, yes, no) => {
+            let test = branch(*test, cx, origins);
+            let yes = branch(*yes, cx, origins);
+            let no = branch(*no, cx, origins);
+            Expr::Cases(vec![(test, yes)], Box::new(no))
+        }
         Kind::Capture(name) => return originated(Expr::Name(name), Some(span), origins),
         Kind::Compose(g, h) => {
             let g = function(*g, cx.function(), origins, true);
             let h = branch(*h, cx, origins);
             apply(g, vec![h], origins)
         }
-        Kind::Pair(f, g) => {
-            let f = branch(*f, cx, origins);
-            let g = branch(*g, cx, origins);
-            Expr::Tuple(vec![f, g])
+        Kind::Chain(mut terms) => {
+            // Parse storage stays flat. Emit postorder in the same order as
+            // nested applications: all function terms, the final branch,
+            // then the applications from right to left.
+            let last = terms.pop().expect("nonempty checked composition");
+            let end = last.span.end;
+            let stages: Vec<_> = terms
+                .into_iter()
+                .map(|term| {
+                    let at = term.span.start;
+                    (function(term, cx.function(), origins, true), at)
+                })
+                .collect();
+            let mut result = branch(last, cx, origins);
+            let count = stages.len();
+            for (i, (stage, start)) in stages.into_iter().rev().enumerate() {
+                let range = if i + 1 == count {
+                    span.clone()
+                } else {
+                    start..end
+                };
+                let expression = apply(stage, vec![result], origins);
+                result = originated(expression, Some(range), origins);
+            }
+            return result;
         }
+        Kind::Pair(terms) => Expr::Tuple(
+            terms
+                .into_iter()
+                .map(|term| branch(term, cx, origins))
+                .collect(),
+        ),
         Kind::Product(f, g) => {
             let mark = origins.len();
             let f = function(*f, cx.function(), origins, true);
@@ -157,6 +208,7 @@ fn function(tacit: Tacit, cx: Context, origins: &mut Vec<Origin>, record_root: b
         Kind::Reference(name) => Expr::Ref(name),
         Kind::Value(name) if cx.extended => Expr::Name(name),
         Kind::Capture(name) => Expr::Name(name),
+        Kind::FunctionArg(term, arity) => function(*term, Context { arity, ..cx }, origins, false),
         Kind::Nested(expr, detached) => {
             origins.extend(detached);
             expr
@@ -196,7 +248,7 @@ pub(super) fn identity(span: Range<usize>, origins: &mut Vec<Origin>) -> Expr {
     )
 }
 
-fn checked_number(token: &Token) -> Option<usize> {
+pub(super) fn checked_number(token: &Token) -> Option<usize> {
     token
         .text
         .bytes()
@@ -239,6 +291,10 @@ impl Parser {
             return Ok(function(tacit, cx, &mut self.origins, false));
         }
 
+        Ok(self.finish_tacit_closure(tacit, cx, captures))
+    }
+
+    fn finish_tacit_closure(&mut self, tacit: Tacit, cx: Context, captures: Vec<Capture>) -> Expr {
         // Capture sites were visited in source order. Initialize them in
         // that order outside the curried closure, even for unused branches.
         let defs: Vec<_> = captures
@@ -258,10 +314,10 @@ impl Parser {
         let span = tacit.span.clone();
         let expr = closure(tacit, cx, &mut self.origins);
         if defs.is_empty() {
-            Ok(expr)
+            expr
         } else {
             let expr = originated(expr, Some(span), &mut self.origins);
-            Ok(Expr::Block(defs, Some(Box::new(expr))))
+            Expr::Block(defs, Some(Box::new(expr)))
         }
     }
 
@@ -423,7 +479,7 @@ impl Parser {
         Ok(match (operator, third) {
             ("@*", Some(third)) => Kind::Fork(first, vec![second, third]),
             ("@.", None) => Kind::Compose(first, Box::new(second)),
-            ("@,", None) => Kind::Pair(first, Box::new(second)),
+            ("@,", None) => Kind::Pair(vec![*first, second]),
             ("@&", None) => Kind::Product(first, Box::new(second)),
             ("@?", None) => Kind::Hook(first, Box::new(second)),
             _ => unreachable!("known fixed-arity tacit operator"),

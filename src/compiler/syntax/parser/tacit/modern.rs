@@ -1,0 +1,529 @@
+//! Tacit prefix applications are delimited syntactically, not inferred from types.
+use super::{
+    checked_number, function, Capture, Context, Kind, Tacit, CAPTURE_PREFIX, MAX_BRANCHES,
+    MAX_DEPTH,
+};
+use crate::{builtins, lexer::Token, Error};
+
+use super::super::{
+    expressions::scalar_literal, originated, Binding, Expr, FormattingApplication, PResult, Parser,
+    DIRECT_ARITY_LIMIT,
+};
+
+#[derive(Clone, Copy)]
+enum Position {
+    Root,
+    Branch,
+    Callback,
+}
+
+#[derive(Clone, Copy)]
+struct Modern {
+    cx: Context,
+    // Old anonymous callback projections retain their lexical interpretation.
+    anonymous_compat: bool,
+}
+
+impl Modern {
+    fn unary(self) -> Self {
+        Self {
+            cx: self.cx.function(),
+            ..self
+        }
+    }
+
+    fn arity(self, arity: usize) -> Self {
+        Self {
+            cx: Context { arity, ..self.cx },
+            ..self
+        }
+    }
+}
+
+struct PrefixCall<'a> {
+    operator: &'a Token,
+    name: String,
+    arity: usize,
+    builtin: bool,
+}
+
+const MAX_LOWERED_DEPTH: usize = 128;
+
+fn expansion_error(span: &std::ops::Range<usize>) -> Error {
+    Error::new(span.start, "expanded tacit expression depth limit exceeded").with_excerpt(span.end)
+}
+
+fn validate_nested_expression(
+    root: &Expr,
+    depth: usize,
+    span: &std::ops::Range<usize>,
+) -> PResult<()> {
+    let mut pending = vec![(root, depth)];
+    while let Some((expr, depth)) = pending.pop() {
+        if depth >= MAX_LOWERED_DEPTH {
+            return Err(expansion_error(span));
+        }
+        expr.for_each_child(|child| pending.push((child, depth + 1)));
+    }
+    Ok(())
+}
+
+fn validate_expansion(root: &Tacit, surrounding_depth: usize) -> PResult<()> {
+    let mut pending = vec![(root, surrounding_depth)];
+    while let Some((term, depth)) = pending.pop() {
+        if depth >= MAX_LOWERED_DEPTH {
+            return Err(expansion_error(&term.span));
+        }
+        let depth = depth + 1;
+        match &term.kind {
+            Kind::Chain(stages) => {
+                // Each successive function is within one more application
+                // of the right-associated chain.
+                pending.extend(
+                    stages
+                        .iter()
+                        .enumerate()
+                        .map(|(i, stage)| (stage, depth + i)),
+                );
+            }
+            Kind::Direct(_, args) | Kind::Pair(args) => {
+                pending.extend(args.iter().map(|term| (term, depth)));
+            }
+            Kind::Fork(f, args) => {
+                pending.push((f, depth));
+                pending.extend(args.iter().map(|term| (term, depth + 1)));
+            }
+            Kind::Nested(expr, _) => validate_nested_expression(expr, depth, &term.span)?,
+            Kind::FunctionArg(term, _) => pending.push((term, depth)),
+            Kind::Conditional(c, yes, no) => pending.extend([
+                (c.as_ref(), depth),
+                (yes.as_ref(), depth),
+                (no.as_ref(), depth),
+            ]),
+            Kind::Compose(f, g) | Kind::Product(f, g) | Kind::Hook(f, g) => {
+                pending.extend([(f.as_ref(), depth), (g.as_ref(), depth)])
+            }
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
+fn boundary(token: &str) -> bool {
+    matches!(token, "" | ")" | "]" | "}" | ";" | ",")
+}
+
+fn callback_arity(name: &str, index: usize) -> Option<usize> {
+    match (name, index) {
+        ("@:" | "?:" | "@" | "@@", 0) => Some(1),
+        ("@/" | "/:" | "\\:", 0) => Some(2),
+        _ => None,
+    }
+}
+
+fn implicit_source(name: &str) -> bool {
+    matches!(name, "@:" | "?:" | "@/" | "/:" | "\\:")
+}
+
+impl Parser {
+    /// The declaration parser already consumed a virtual opening delimiter.
+    pub(in super::super) fn modern_tacit_body(
+        &mut self,
+        arity: usize,
+        level: usize,
+    ) -> PResult<Expr> {
+        let cx = Modern {
+            cx: Context {
+                arity,
+                extended: true,
+            },
+            anonymous_compat: false,
+        };
+        let mut captures = Vec::new();
+        let tacit = self.modern_root(level, cx, arity, &mut captures)?;
+        let span = tacit.span.clone();
+        let root = self.finish_tacit_closure(tacit, cx.cx, captures);
+        Ok(originated(root, Some(span), &mut self.origins))
+    }
+
+    /// Layout-delimited anonymous forms accept modern bodies, retaining the
+    /// legacy meaning of an isolated callable and value-bound branches.
+    pub(in super::super) fn modern_anonymous_tacit(&mut self, level: usize) -> PResult<Expr> {
+        let cx = if self.at(self.pos + 1) == ":" {
+            let token = self.next()?;
+            self.expect(":")?;
+            let arity = checked_number(&token)
+                .filter(|n| (1..=DIRECT_ARITY_LIMIT).contains(n))
+                .ok_or_else(|| {
+                    Error::new(
+                        token.start,
+                        format!(
+                    "tacit arity must be an unsuffixed integer from 1 to {DIRECT_ARITY_LIMIT}"
+                ),
+                    )
+                })?;
+            Context {
+                arity,
+                extended: true,
+            }
+        } else {
+            Context::LEGACY
+        };
+        let mut captures = Vec::new();
+        let tacit = self.modern_root(
+            level,
+            Modern {
+                cx,
+                anonymous_compat: true,
+            },
+            0,
+            &mut captures,
+        )?;
+        if captures.is_empty() && !cx.extended {
+            Ok(function(tacit, cx, &mut self.origins, false))
+        } else {
+            Ok(self.finish_tacit_closure(tacit, cx, captures))
+        }
+    }
+
+    fn modern_root(
+        &mut self,
+        level: usize,
+        cx: Modern,
+        direct_arity: usize,
+        captures: &mut Vec<Capture>,
+    ) -> PResult<Tacit> {
+        let tacit = self.modern_term(level, cx, Position::Root, captures)?;
+        self.eat(";");
+        if self.peek() != "}" {
+            return self.err("unexpected additional tacit operand; group a nested application or indent its operands");
+        }
+        self.expect("}")?;
+        // A locally safe tape can still overflow the compiler when it is
+        // embedded in ordinary applications or a high-arity declaration.
+        // Each generated direct-application wrapper adds one AST ancestor;
+        // the closure and (when present) its capture block add one each.
+        let enclosing = self.depth + direct_arity;
+        let has_captures = !captures.is_empty();
+        validate_expansion(&tacit, enclosing + 1 + usize::from(has_captures))?;
+        for capture in captures {
+            validate_nested_expression(
+                &capture.body,
+                enclosing + 1,
+                &(capture.start..tacit.span.end),
+            )?;
+        }
+        Ok(tacit)
+    }
+
+    fn modern_term(
+        &mut self,
+        level: usize,
+        cx: Modern,
+        position: Position,
+        captures: &mut Vec<Capture>,
+    ) -> PResult<Tacit> {
+        if level >= MAX_DEPTH || self.depth + level >= 256 {
+            return self.err("tacit expression depth limit exceeded");
+        }
+        let level = level + 1;
+        if boundary(self.peek()) {
+            return self.err("expected tacit operand");
+        }
+        let token = self.next()?;
+        let start = token.start;
+        let adjacent = self.offset() == token.end;
+        let kind = if let Some(scalar) = scalar_literal(&token) {
+            Kind::Constant(scalar?)
+        } else {
+            match token.text.as_str() {
+                "." if cx.cx.arity == 1 => Kind::Input(0),
+                "." => {
+                    return Err(Error::new(
+                        start,
+                        "bare `.` needs a unary tacit input; use `$1` etc.",
+                    ))
+                }
+                "$" => {
+                    if matches!(position, Position::Callback) && !cx.anonymous_compat {
+                        return Err(Error::new(start,
+                            "a tacit argument projection is not an implicit callback; use an explicit application"));
+                    }
+                    let Some(index) = self
+                        .toks
+                        .get(self.pos)
+                        .filter(|next| adjacent && next.start == token.end)
+                        .and_then(checked_number)
+                    else {
+                        return Err(Error::new(start, "bare `$` is a pipeline placeholder; use an adjacent tacit argument index such as `$1`"));
+                    };
+                    if !(1..=cx.cx.arity).contains(&index) {
+                        return Err(Error::new(
+                            start,
+                            format!("tacit argument `${index}` is outside arity {}", cx.cx.arity),
+                        ));
+                    }
+                    self.pos += 1;
+                    Kind::Input(index - 1)
+                }
+                "(" if self.eat(")") => Kind::Constant(Expr::Unit),
+                "(" => {
+                    let inner = self.modern_term(level, cx, Position::Root, captures)?;
+                    self.expect(")")?;
+                    inner.kind
+                }
+                "&{" => {
+                    let mark = self.origins.len();
+                    let nested = if token.start == token.end {
+                        self.modern_anonymous_tacit(level)?
+                    } else {
+                        self.tacit_block(level)?
+                    };
+                    Kind::Nested(nested, self.origins.split_off(mark))
+                }
+                "&" if matches!(position, Position::Callback) => {
+                    let mark = self.origins.len();
+                    self.pos -= 1;
+                    let expr = self.expr(false)?;
+                    self.origins.pop();
+                    Kind::Nested(expr, self.origins.split_off(mark))
+                }
+                "@" if adjacent && self.eat("=") => self.modern_capture(start, captures)?,
+                "@" if adjacent && self.eat("{") => {
+                    let combiner =
+                        self.modern_term(level, cx.unary(), Position::Callback, captures)?;
+                    self.expect(";")?;
+                    let branches = self.tacit_many(level, cx, 1, false, captures)?;
+                    Kind::Fork(Box::new(combiner), branches)
+                }
+                "@," if self.eat("{") => {
+                    Kind::Pair(self.tacit_many(level, cx, 2, false, captures)?)
+                }
+                "@." if self.eat("{") => {
+                    Kind::Chain(self.tacit_many(level, cx, 2, true, captures)?)
+                }
+                "@." | "@," | "@&" | "@*" | "@?" => {
+                    self.modern_operator(&token, level, cx, captures)?
+                }
+                "?" => {
+                    let test = self.modern_term(level, cx, Position::Branch, captures)?;
+                    let yes = self.modern_term(level, cx, Position::Branch, captures)?;
+                    let no = self.modern_term(level, cx, Position::Branch, captures)?;
+                    Kind::Conditional(Box::new(test), Box::new(yes), Box::new(no))
+                }
+                "!" | "!{" | "!^{" | "^:" | "^?" | "^=" => {
+                    return Err(Error::new(
+                        start,
+                        "effect execution and error handling are not tacit operations",
+                    ));
+                }
+                atom => match self.lookup(atom) {
+                    Some(Binding::Callable(0)) => Kind::Direct(self.canonical(atom), Vec::new()),
+                    Some(Binding::Constructor(0)) => {
+                        Kind::Constant(Expr::Name(self.canonical(atom)))
+                    }
+                    Some(Binding::Callable(arity) | Binding::Constructor(arity)) => {
+                        let name = self.canonical(atom);
+                        let builtin = !self
+                            .scopes
+                            .iter()
+                            .rev()
+                            .any(|scope| scope.contains_key(atom));
+                        if matches!(position, Position::Root) && !boundary(self.peek()) {
+                            self.modern_call(
+                                PrefixCall {
+                                    operator: &token,
+                                    name,
+                                    arity,
+                                    builtin,
+                                },
+                                level,
+                                cx,
+                                captures,
+                            )?
+                        } else {
+                            Kind::Reference(name)
+                        }
+                    }
+                    Some(Binding::Value) => Kind::Value(self.canonical(atom)),
+                    _ => {
+                        return Err(Error::new(
+                            start,
+                            format!("expected tacit operand, found `{atom}`"),
+                        )
+                        .with_excerpt(token.end))
+                    }
+                },
+            }
+        };
+        Ok(Tacit {
+            kind,
+            span: start..self.toks[self.pos - 1].end,
+        })
+    }
+
+    fn modern_capture(&mut self, start: usize, captures: &mut Vec<Capture>) -> PResult<Kind> {
+        let mark = self.origins.len();
+        self.capture_depth += 1;
+        let checked = self.expr(false);
+        self.capture_depth -= 1;
+        let body = checked?;
+        let name = format!("{CAPTURE_PREFIX}{start}");
+        captures.push(Capture {
+            start,
+            name: name.clone(),
+            body,
+            origins: self.origins.split_off(mark),
+        });
+        Ok(Kind::Capture(name))
+    }
+
+    fn modern_call(
+        &mut self,
+        call: PrefixCall<'_>,
+        level: usize,
+        cx: Modern,
+        captures: &mut Vec<Capture>,
+    ) -> PResult<Kind> {
+        let PrefixCall {
+            operator,
+            name,
+            arity,
+            builtin,
+        } = call;
+        let mut args = Vec::with_capacity(arity);
+        let canonical = if builtin {
+            builtins::canonical(&name)
+        } else {
+            &name
+        };
+        for i in 0..arity {
+            if boundary(self.peek()) {
+                if builtin && i + 1 == arity && cx.cx.arity == 1 && implicit_source(canonical) {
+                    args.push(Tacit {
+                        kind: Kind::Input(0),
+                        span: operator.start..operator.end,
+                    });
+                    break;
+                }
+                return Err(Error::new(
+                    self.offset(),
+                    format!(
+                        "missing tacit operand {} for `{}` (arity {arity})",
+                        i + 1,
+                        operator.text
+                    ),
+                )
+                .with_excerpt(self.toks.get(self.pos).map_or(self.eof, |next| next.end)));
+            }
+            let arg = if let Some(count) = builtin.then(|| callback_arity(canonical, i)).flatten() {
+                let f = self.modern_term(level, cx.arity(count), Position::Callback, captures)?;
+                let span = f.span.clone();
+                Tacit {
+                    kind: Kind::FunctionArg(Box::new(f), count),
+                    span,
+                }
+            } else {
+                self.modern_term(level, cx, Position::Branch, captures)?
+            };
+            args.push(arg);
+        }
+        self.format_modern_call(operator, &args);
+        Ok(Kind::Direct(name, args))
+    }
+
+    fn format_modern_call(&mut self, operator: &Token, args: &[Tacit]) {
+        if let (Some(layout), Some(last)) = (&mut self.formatting_applications, args.last()) {
+            layout.push(FormattingApplication {
+                span: operator.start..last.span.end,
+                operator: operator.start..operator.end,
+                operands: args.iter().map(|arg| arg.span.clone()).collect(),
+                tacit: true,
+            });
+        }
+    }
+
+    fn modern_operator(
+        &mut self,
+        token: &Token,
+        level: usize,
+        cx: Modern,
+        captures: &mut Vec<Capture>,
+    ) -> PResult<Kind> {
+        let op = token.text.as_str();
+        if cx.cx.arity != 1 && matches!(op, "@&" | "@?") {
+            return Err(Error::new(
+                token.start,
+                format!("tacit `{op}` requires unary input"),
+            ));
+        }
+        let (first_cx, first_role) = match op {
+            "@*" | "@?" if !cx.anonymous_compat => (cx.arity(2), Position::Callback),
+            "@." | "@&" | "@*" | "@?" => (cx.unary(), Position::Callback),
+            _ => (cx, Position::Branch),
+        };
+        let mut first = self.modern_term(level, first_cx, first_role, captures)?;
+        if first_cx.cx.arity != 1 && matches!(first_role, Position::Callback) {
+            let span = first.span.clone();
+            first = Tacit {
+                kind: Kind::FunctionArg(Box::new(first), first_cx.cx.arity),
+                span,
+            };
+        }
+        let second = if op == "@&" {
+            self.modern_term(level, cx.unary(), Position::Callback, captures)?
+        } else {
+            self.modern_term(level, cx, Position::Branch, captures)?
+        };
+        let kind = match op {
+            "@." => Kind::Compose(Box::new(first), Box::new(second)),
+            "@," => Kind::Pair(vec![first, second]),
+            "@&" => Kind::Product(Box::new(first), Box::new(second)),
+            "@*" => {
+                let third = self.modern_term(level, cx, Position::Branch, captures)?;
+                Kind::Fork(Box::new(first), vec![second, third])
+            }
+            "@?" => Kind::Hook(Box::new(first), Box::new(second)),
+            _ => unreachable!(),
+        };
+        Ok(kind)
+    }
+
+    fn tacit_many(
+        &mut self,
+        level: usize,
+        cx: Modern,
+        minimum: usize,
+        compose: bool,
+        captures: &mut Vec<Capture>,
+    ) -> PResult<Vec<Tacit>> {
+        let mut items = Vec::new();
+        while self.peek() != "}" {
+            if items.len() >= MAX_BRANCHES {
+                return self.err(format!(
+                    "tacit layout supports at most {MAX_BRANCHES} operands"
+                ));
+            }
+            // Only the last composition operand receives the outer argument
+            // bundle; preceding functions each receive one intermediate.
+            let item_cx = if compose
+                && self
+                    .find(self.pos, &[";"], &["}"])
+                    .is_some_and(|sep| self.at(sep + 1) != "}")
+            {
+                cx.unary()
+            } else {
+                cx
+            };
+            items.push(self.modern_term(level, item_cx, Position::Root, captures)?);
+            if self.peek() != "}" {
+                self.expect(";")?;
+            }
+        }
+        self.expect("}")?;
+        if items.len() < minimum {
+            return self.err(format!("tacit layout requires at least {minimum} operands"));
+        }
+        Ok(items)
+    }
+}

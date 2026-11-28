@@ -22,7 +22,7 @@ classified ::
     region    : s
     residents : n
 
-key(x: census): (s, z) := (.district x, .year x)
+key/1 : census -> (s, z) => @, .district .year
 aggregate(k: (s, z), t:#census): total := total {
     district  := .1 k;
     year      := .2 k;

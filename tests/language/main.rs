@@ -13,5 +13,6 @@ mod sequences;
 mod symbolic_calculus_phase1;
 mod symbolic_calculus_phase2;
 mod tacit;
+mod tacit_first;
 mod type_variables;
 mod typed_errors;

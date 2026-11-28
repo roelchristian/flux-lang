@@ -12,7 +12,7 @@ from statistics import median
 import subprocess
 from tempfile import TemporaryDirectory
 
-from common import paired_samples, run_cli
+from common import paired_samples, process_env, run_cli
 
 
 def workloads():
@@ -56,8 +56,27 @@ def local_dependency_workloads():
             yield f"local-{order}-{n}", source
 
 
+def layout_workloads(tacit=False):
+    for n in (100, 1000, 4000, 8000):
+        yield f"offside-bindings-{n}", "".join(
+            f"x{i} :=\n    + {i} (* {i} 2)\n" for i in range(n)
+        )
+        yield f"offside-scopes-{n}", "".join(
+            f"x{i} := =>\n    y := {i}\n    + y 2\n" for i in range(n)
+        )
+        yield f"inline-scopes-{n}", "x := [" + "=> (1z) " * n + "]\n"
+        if tacit:
+            yield f"tacit-inline-{n}", "".join(
+                f"f{i}/2 : z -> z -> z => + (* $1 $2) $2\n" for i in range(n)
+            )
+            yield f"tacit-trees-{n}", "".join(
+                f"f{i}/2 : z -> z -> z =>\n    +\n        * $1 $2\n        $2\n"
+                for i in range(n)
+            )
+
+
 def sample(binary, script, timeout):
-    result = run_cli(binary, "phases", script, text=True, timeout=timeout)
+    result = run_cli(binary, "phases", script, text=True, timeout=timeout, env=process_env())
     result.check_returncode()
     return {k: int(v) for k, v in (line.split("\t") for line in result.stderr.splitlines())}
 
@@ -75,29 +94,46 @@ def main():
         "--local-dependencies", action="store_true",
         help="profile long forward and backward local callable dependency chains",
     )
+    families.add_argument("--layout", action="store_true", help="profile offside parsing")
+    families.add_argument("--tacit-layout", action="store_true",
+                          help="profile offside parsing including tacit prefix trees")
+    parser.add_argument("--baseline", type=Path, help="pair samples against a second release binary")
     cli = parser.parse_args()
     if cli.runs < 3:
         parser.error("--runs must be at least 3")
     path = cli.binary.resolve(strict=True)
+    baseline = cli.baseline.resolve(strict=True) if cli.baseline else None
     specimens = (
         arithmetic_workloads() if cli.arithmetic_only
         else local_dependency_workloads() if cli.local_dependencies
+        else layout_workloads(cli.tacit_layout) if cli.layout or cli.tacit_layout
         else workloads()
     )
     with TemporaryDirectory(prefix="flux-phases-") as directory:
         for name, source in specimens:
             script = Path(directory) / (name + ".flx")
             script.write_text(source, encoding="ascii")
-            probe = partial(sample, path, script, 60 if cli.local_dependencies else None)
+            timeout = 60 if cli.local_dependencies or cli.layout or cli.tacit_layout else None
+            probe = partial(sample, path, script, timeout)
             try:
                 warmup = probe()
-                runs, = paired_samples([probe], cli.runs, warmup=False)
+                probes = [probe]
+                if baseline is not None:
+                    reference = partial(sample, baseline, script, timeout)
+                    reference()
+                    probes.append(reference)
+                runs, *other = paired_samples(probes, cli.runs, warmup=False)
             except subprocess.TimeoutExpired:
                 print(f"{name}: individual run exceeded 60 s", flush=True)
             except subprocess.CalledProcessError as error:
                 print(f"{name}: {error.stderr.strip()}", flush=True)
             else:
-                print(name, *(f"{k}={median(x[k] for x in runs):.0f}" for k in warmup), flush=True)
+                candidate = {k: median(x[k] for x in runs) for k in warmup}
+                metrics = [f"{k}={v:.0f}" for k, v in candidate.items()]
+                if other:
+                    reference = {k: median(x[k] for x in other[0]) for k in warmup}
+                    metrics.extend(f"baseline_{k}={v:.0f}" for k, v in reference.items())
+                print(name, *metrics, flush=True)
 
 
 if __name__ == "__main__":

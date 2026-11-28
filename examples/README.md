@@ -21,13 +21,20 @@ records. Browse [basics](basics/) for guards, collections and reductions.
 
 ## 2. Compose and reuse functions
 
-[Functions](basics/functions.flx) contrasts direct calls with `@ f x` for
-function values. [Composition](tacit/composition.flx) applies its right operand
-first; [direct tacit calls](tacit/callable.flx) declare their arity with `name/arity`.
-[Function combinators](tacit/combinators.flx) demonstrate ordinary composition,
-pairing and tacit product mapping. Browse [tacit programming](tacit/) for
-hooks, forks, captures and multiple
-arguments, or [modules](modules/) for checked exports and reusable functions.
+Start with [direct tacit functions](tacit/callable.flx): `sq/1 => * . .`
+squares its one input. Then compare [constants and identity branches](tacit/combinators.flx),
+[multiple inputs](tacit/nary.flx) and [captures and partial application](tacit/partial.flx).
+[Projection](tacit/projection.flx) composes field access in compact and
+vertical forms; [generalized forks](tacit/generalised-forks.flx) combine
+several branches. [Collections](basics/collections.flx) and
+[seedless reduction](basics/sequence-calculus.flx) illustrate contextual
+callbacks.
+
+[Functions](basics/functions.flx) contrasts direct calls, named parameters
+and `@ f x` for function values. [Trees](basics/trees.flx) keep names for
+matching and recursion. See [modules](modules/) for checked exports, or
+the [tacit reference](../docs/specification.md#tacit-function-algebra)
+for input selection and evaluation order.
 
 ## 3. Choose a numerical domain
 

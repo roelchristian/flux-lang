@@ -629,11 +629,15 @@ pub(super) fn declaration(tokens: &[lexer::Token]) -> bool {
     {
         return true;
     }
+    let arity_header = matches!(tokens, [name, slash, count, ..]
+        if name.text.as_bytes().first().is_some_and(u8::is_ascii_lowercase)
+            && slash.text == "/" && name.end == slash.start && slash.end == count.start);
     let mut depth = 0usize;
     for token in tokens {
         match token.text.as_str() {
             ":=" | "::" if depth == 0 => return true,
-            ";" | "=>" if depth == 0 => return false,
+            "=>" if depth == 0 => return arity_header,
+            ";" if depth == 0 => return false,
             "{" | "!{" | "!^{" | "#{" | ".{" | "{." | "?{" | "|{" | "^{" | "&{" | "@{" | "["
             | "#[" | "(" => depth += 1,
             "}" | "]" | ")" => depth = depth.saturating_sub(1),

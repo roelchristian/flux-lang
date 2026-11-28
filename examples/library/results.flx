@@ -5,7 +5,7 @@ missing ::
 checked(x: z): z ^ missing := ? =>
     < x 0z : ^0 unfound "reading"
     _      : ^1 x
-bump(x: z): z := + x 1z
+bump/1 : z -> z => + . 1z
 all := [checked 4z checked -1z checked 8z]
 -- Partition retains both kinds of result; collect reports the first failure.
 partition := res.partition all

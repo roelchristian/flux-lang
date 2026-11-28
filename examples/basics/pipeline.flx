@@ -7,12 +7,13 @@ piped := | =>
 
 --- Tacit composition constructs the same transformation as a reusable function.
 square: [z] -> [z] := & =>
-    @* * . .
-large(xs: [z]): [z] := ?: > xs 100z xs
+    * . .
+large/1 : [z] -> [z] => ?: (> . 100z)
 sum_large_squares: [z] -> z := & =>
-    @.
+    @. =>
         +/
-        @. large square
+        large
+        square
 
 !^ =>
     ! print piped

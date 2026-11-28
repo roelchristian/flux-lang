@@ -57,7 +57,7 @@ impl Parser {
         (self.at(end + 1) == "::").then_some(end + 1)
     }
     pub(super) fn arity_header_at(&self, i: usize) -> bool {
-        self.at(i + 1) == "/" && matches!(self.at(i + 3), ":=" | ":" | ":#" | "|")
+        self.at(i + 1) == "/" && matches!(self.at(i + 3), ":=" | "=>" | ":" | ":#" | "|")
     }
     pub(super) fn declared_arity(&self, i: usize) -> PResult<(usize, Range<usize>)> {
         let [name, slash, count] = &self.toks[i..i + 3] else {

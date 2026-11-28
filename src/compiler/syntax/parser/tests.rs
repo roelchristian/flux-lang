@@ -391,10 +391,13 @@ fn tacit_lowering_hygiene_and_origin_alignment() {
 }
 
 #[test]
+fn bare_identity_supplies_ordinary_function_values() {
+    assert!(parse("x := .; y := @. . .;").is_ok());
+}
+
+#[test]
 fn tacit_rejects_missing_extra_and_outside_forms_with_bounded_depth() {
     for source in [
-        "x := .;",
-        "x := @. . .;",
         "x := @* + . .;",
         "x := @? - .;",
         "x := &{};",

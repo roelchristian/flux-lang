@@ -6,11 +6,15 @@ the Rust crate and records how to verify and measure changes.
 ## Compiler and runtime
 
 The frontend discovers local and imported callable arities before parsing
-prefix operands. It lowers `name/arity` and tacit functions to hygienic
-ordinary functions; tacit captures are eager, and forks evaluate branches
-before curried application. Stable syntax IDs attach types and selected
-operations to occurrences. Reused metadata must also match declaration
-and pattern offsets. Matching expression IDs alone is insufficient.
+prefix operands. A `name/N =>` declaration uses that arity in both direct
+and tacit contexts. Tacit parsing distinguishes branch and function positions;
+grouping and indentation delimit nested applications without type-directed
+operand discovery. The frontend lowers these forms to hygienic ordinary
+functions. Captures are eager, forks evaluate all branches before curried
+application, and tacit conditionals keep only the selected branch under
+evaluation. Stable syntax IDs attach types and selected operations to
+occurrences. Reused metadata must also match declaration and pattern
+offsets. Matching expression IDs alone is insufficient.
 
 Inference checks rank-one schemes, numeric domains, shapes and schemas.
 Local binding dependencies use resolved symbol IDs, not names. A shared
@@ -26,6 +30,10 @@ build. The specimens have no script entry or runtime calls.
 ```sh
 python3 -B benchmarks/phases.py target/release/flux --runs 3 --local-dependencies
 ```
+
+To profile offside declarations and nested tacit prefix trees separately
+from runtime calls, use `--tacit-layout` with the same command. Measure
+the parser phase rather than treating the total as parser time.
 
 Only admitted typed HIR executes, in scripts and the REPL. It carries
 checked calls, lifts, closures and lexical error scopes. The combined

@@ -3,9 +3,9 @@
 --- Multiplication by i rotates each point through a quarter-turn.
 i := cx.make 0r 1r
 point := cx.make 3r 4r
-rotate(z: cx): cx := * i z
+rotate/1 : cx -> cx => * (@= i) .
 turns := @: &rotate (form [2] [point i])
-conjugate/1: cx -> cx := &cx.conj
+conjugate/1 : cx -> cx => cx.conj
 
 !^ =>
     !

@@ -1,11 +1,52 @@
 //! Prefix expression parsing and source application layout.
 
 use super::{combinators, tacit, Binding, Expr, FormattingApplication, Origin, PResult, Parser};
-use crate::{diagnostic::Span, lexer::decode_literal, visible_symbol, Error};
+use crate::{
+    diagnostic::Span,
+    lexer::{decode_literal, Token},
+    visible_symbol, Error,
+};
 use std::{
     collections::{HashMap, HashSet},
     ops::Range,
 };
+
+/// Shared scalar-token decoding for ordinary and tacit value terms.
+pub(super) fn scalar_literal(token: &Token) -> Option<PResult<Expr>> {
+    let text = token.text.as_str();
+    Some(match text {
+        "0b" => Ok(Expr::Bool(false)),
+        "1b" => Ok(Expr::Bool(true)),
+        s if s.starts_with('"') => decode_literal(token).map(Expr::Str),
+        s if s.starts_with('\'') && s.ends_with('\'') && s.len() >= 3 => decode_literal(token)
+            .and_then(|decoded| {
+                let mut chars = decoded.chars();
+                let ch = chars
+                    .next()
+                    .ok_or_else(|| Error::new(token.start, "empty character literal"))?;
+                if chars.next().is_some() {
+                    return Err(Error::new(
+                        token.start,
+                        "character literal contains multiple scalars",
+                    ));
+                }
+                Ok(Expr::Char(ch))
+            }),
+        s if s
+            .trim_start_matches('-')
+            .as_bytes()
+            .first()
+            .is_some_and(u8::is_ascii_digit) =>
+        {
+            // The lexer validated the entire token. Retain large and typed
+            // spellings, including a decimal's authored scale.
+            Ok(text
+                .parse::<i128>()
+                .map_or_else(|_| Expr::Num(text.to_owned()), Expr::Int))
+        }
+        _ => return None,
+    })
+}
 
 impl Parser {
     pub(super) fn scoped_expression(
@@ -40,6 +81,9 @@ impl Parser {
     }
     fn atom(&mut self, effect: bool) -> PResult<Expr> {
         let t = self.next()?;
+        if let Some(literal) = scalar_literal(&t) {
+            return literal;
+        }
         match t.text.as_str() {
             "(" => {
                 if self.eat(")") {
@@ -86,6 +130,16 @@ impl Parser {
                 "write `.{` to start an anonymous record",
             )),
             "|{" => self.pipeline(effect),
+            "$" if self.capture_depth > 0
+                && self.toks.get(self.pos).is_some_and(|next| {
+                    t.end == next.start && tacit::checked_number(next).is_some()
+                }) =>
+            {
+                Err(Error::new(
+                    t.start,
+                    "a computed capture cannot access tacit arguments",
+                ))
+            }
             "$" if matches!(self.lookup("$"), Some(Binding::Value)) => Ok(Expr::Name(t.text)),
             "$" => Err(Error::new(
                 t.start,
@@ -153,6 +207,7 @@ impl Parser {
                 t.start,
                 "dictionary literals are not implemented",
             )),
+            "&{" if t.start == t.end => self.modern_anonymous_tacit(0),
             "&{" => self.tacit_block(0),
             "@." | "@," | "@&" => {
                 let op = combinators::Combinator::spelling(&t.text).expect("known combinator");
@@ -174,7 +229,8 @@ impl Parser {
                     &mut self.origins,
                 ))
             }
-            "@*" | "@?" | "." => Err(Error::new(
+            "." => Ok(tacit::identity(t.start..t.end, &mut self.origins)),
+            "@*" | "@?" => Err(Error::new(
                 t.start,
                 format!("`{}` is only valid inside a tacit expression", t.text),
             )),
@@ -221,38 +277,6 @@ impl Parser {
                     ));
                 }
                 self.call(format!(":{}", s.text), 1, effect, t.start..s.end)
-            }
-            "0b" => Ok(Expr::Bool(false)),
-            "1b" => Ok(Expr::Bool(true)),
-            s if s.starts_with('"') => Ok(Expr::Str(decode_literal(&t)?)),
-            s if s.starts_with('\'') && s.ends_with('\'') && s.len() >= 3 => {
-                let d = decode_literal(&t)?;
-                let mut c = d.chars();
-                let ch = c
-                    .next()
-                    .ok_or_else(|| Error::new(t.start, "empty character literal"))?;
-                if c.next().is_some() {
-                    return Err(Error::new(
-                        t.start,
-                        "character literal contains multiple scalars",
-                    ));
-                }
-                Ok(Expr::Char(ch))
-            }
-            s if s
-                .trim_start_matches('-')
-                .as_bytes()
-                .first()
-                .is_some_and(u8::is_ascii_digit) =>
-            {
-                // The lexer has already validated the whole numeric token.
-                // Preserve non-inline values and explicitly typed spellings
-                // verbatim for HIR, including a decimal's written scale.
-                if let Ok(n) = s.parse::<i128>() {
-                    Ok(Expr::Int(n))
-                } else {
-                    Ok(Expr::Num(t.text))
-                }
             }
             _ => match self.lookup(&t.text) {
                 Some(Binding::Value | Binding::Constructor(0)) => {

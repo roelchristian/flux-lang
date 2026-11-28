@@ -4,7 +4,7 @@ obs ::
     site   : s
     band   : ?s
     signal : q
-key(x: obs): (s, ?s) := (.site x, .band x)
+key/1 : obs -> (s, ?s) => @, .site .band
 report(k: (s, ?s), t:#obs) :=
     .{
         site  := .1 k;

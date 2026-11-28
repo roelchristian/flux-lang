@@ -22,6 +22,7 @@ file        = { import | export | declaration } [ action ";" ] ;
 declaration = name [ "(" parameters ")" ] [ ":" TYPE ] [ qualifiers ]
               ":=" expression ";"
             | name "/" arity [ ":" TYPE ] [ qualifiers ] ":=" expression ";"
+            | name "/" arity [ ":" TYPE ] [ qualifiers ] "=>" tacit-body
             | name "::" "{" { field ":" TYPE ";" } "}" ";"
             | name [ "[" type-parameters "]" ] "::"
               "{" variant { variant } "}" ";" ;
@@ -66,7 +67,7 @@ tokens `= >`; put a space between those tokens.
 | `? =>`, `?= EXPR =>`, `^= EXPR =>` | Guard, match and recovery cases |
 | `\| =>` | `\|{ ... }` pipeline |
 | `! =>`, `^ =>`, `!^ =>` | `!{ ... }`, `^{ ... }`, `!^{ ... }` |
-| `& =>`, `&N: =>` | `&{ ... }`, `&{ N: ... }` tacit functions |
+| `& =>`, `&N: =>` | First-class tacit functions; `&{ ... }` and `&{ N: ... }` are compatibility forms |
 | `@ =>` | `@{ ... }` fork, only within generalized tacit context |
 
 An indented multiline declaration body after `:=` can contain local
@@ -81,8 +82,7 @@ semicolon before an explicitly braced script entry if the preceding call
 could consume the action as one of its operands.
 
 ```flux
-sq/1 : z -> z := & =>
-    @* * . .
+sq/1 : z -> z => * . .
 
 total := | =>
     .. 1z 5z
@@ -121,137 +121,174 @@ the preceding value; this pipeline does not bind it in SOURCE. The last
 stage supplies the result and has no semicolon. See
 [pipelines](../examples/basics/pipeline.flx).
 
-## Named and first-class functions
-
-The parser knows a callable's arity before inference: `add(x, y: z): z`
-consumes two operands. Callable headers are visible throughout their
-lexical scope, allowing forward calls and recursion. A local value enters
-scope after its declaration; a callable resolves these values at its
-declaration site. Local initializers and effect statements still execute in
-source order. Forward calls do not initialize later values. The checker
-rejects statically evident premature reads; any other premature read
-fails at runtime. Local names and parameters can shadow a binding's
-callable status.
-
-`&add` obtains a curried function value. Referenceable operators and selectors
-include `&+` and `&.reading`; not all special forms are referenceable.
-Lambdas use `\x -> EXPR` or `\(x: z, y: z) -> EXPR`.
-
-- `@ F X` supplies one argument, even if X is a tuple. Ordinary
-  function-valued bindings need explicit application.
-- `@@ F ARGS` evaluates F, then one tuple (not unit), and applies its
-  fields in order. Undersaturation returns a curried function.
-- `@: F XS` maps explicitly over a supported collection; user-defined
-  functions do not lift implicitly.
-
-See [functions and inference](../examples/basics/functions.flx).
-
-### Declared arity without named parameters
-
-`name/N := EXPR;` declares a callable with N operands (1–64). The name,
-slash and unsuffixed decimal integer are adjacent; elsewhere `/` is
-division. EXPR is a tacit block, reference or lambda, optionally grouped.
-The checker verifies N applications. At saturation, operands run once
-left to right before EXPR runs once; a returned action stays suspended.
-
-An annotation gives the full curried type: `add/2 : q->q->q := &+;`.
-Declaring `add/1` with that type returns a residual `q->q` after one
-operand. Qualifiers and public signature rules apply. Interfaces publish
-N independently of type. In references (`&name`) and tacit atoms, omit
-`/N`. See [callable tacit algebra](../examples/tacit/callable.flx) and
-[an imported callable](../examples/modules/callables/demo.flx).
-
 ## Tacit function algebra
 
-A tacit block builds a first-class function from one prefix expression:
+Declare a directly callable function without naming its inputs:
 
-```text
-tacit-block = "&{" tacit-expr "}" ;
-tacit-expr  = "." | callable-or-function-value
-            | "@." tacit-expr tacit-expr
-            | "@," tacit-expr tacit-expr
-            | "@&" tacit-expr tacit-expr
-            | "@*" tacit-expr tacit-expr tacit-expr
-            | "@?" tacit-expr tacit-expr
-            | "(" tacit-expr ")" ;
+```flux
+sq/1 => * . .
+cube/1 => * . sq
+fourth/1 => sq sq
+affine/3 => + (* $1 $2) $3
 ```
 
-Atoms are bare referenceable callables, operators, nonnullary constructors,
-selectors or function-valued bindings without `&`. Scalars, execution and
-pipeline `$` are excluded. Outside a tacit block, identity is `&.`; bare
-period is unavailable. `@.field` and `@.1` remain application followed by
-a selector. Compact `@&f X` remains application to a function reference;
-write the product with a separating space, as in `@& &f &g`. If older
-source used `@& f X`, write `@ &f X` instead.
+The number in `name/N => BODY` is both the direct call's operand count
+and the tacit body's input count, from 1 to 64. The header and its full
+curried annotation can be written as `sq/1 : ~a -> ~a | num ~a => * . .`.
+The slash, name and unsuffixed numeral are adjacent. Interfaces publish N
+independently of type. A body can follow `=>` on the same line or start
+on the next line at a deeper margin. Direct operands evaluate once, left
+to right, before the body is constructed. Partial application does not
+evaluate the body's captures early. See [direct calls](../examples/tacit/callable.flx)
+and [an imported callable](../examples/modules/callables/demo.flx).
 
-| Tacit form | Applied to `x` |
+### Inputs, constants and captures
+
+Inside a unary tacit expression, `.` supplies its input. In an ordinary
+expression, `.` is the first-class polymorphic identity; `&.` remains
+compatible. `.field` and `.1` are unchanged. In a tacit body, `$1` through
+`$N` select its arguments; the numeral must be adjacent and unsuffixed.
+Bare `$` still belongs to a pipeline. A tuple is one argument, not an
+implicit list of arguments to spread.
+
+Numerical, string, character, Boolean and unit literals are constant
+branches and use ordinary literal typing. A name is not an implicit
+constant. Write `@= EXPR` to capture a pure ordinary expression, including
+a lexical value. Captures run once in source order at construction, not
+at branch invocation. They cannot read the tacit positional arguments.
+If a lazy conditional skips a branch, construction still evaluates its
+captures. A returned action stays suspended. Expansive captures block
+generalization.
+
+### Branches and application
+
+A callable of known arity at the head of a delimited tacit expression
+can combine branches directly. In an operand position, a bare callable
+or function value is a complete branch, applied to the enclosing inputs
+in order. For example, `+ sq sq` adds two squares of the same input;
+`+ (sq sq) .` adds its fourth power to the input; `+ sq (sq .)` adds two
+squares. `+ sq sq .` has an excess operand. A bare head without written
+operands also acts as a branch: `difference/2 => -` subtracts its second
+input from its first.
+
+Parentheses delimit a nested application. In a vertically laid-out
+application, each child margin delimits one branch:
+
+```flux
+<< "math"
+
+sq/1 : q -> q => * . .
+norm/2 : q -> q -> r =>
+    math.sqrt
+        +
+            sq $1
+            sq $2
+```
+
+Lexical declarations, imports, builtins, constructors and selectors
+supply head arities before type inference. A function-valued binding
+does not gain a syntactic arity from its type. Use a general fork when
+the combiner's syntactic arity is not known:
+
+```text
+@ =>
+    COMBINER
+    BRANCH
+    ...
+```
+
+The first operand denotes the function itself. The other 1–64 operands
+are branches; each runs exactly once, left to right, before curried
+application of the combiner. An ordinary nonnullary constructor may be
+a branch or a combiner. Effect execution is not a tacit operand.
+
+### Composition and products
+
+| Form | When invoked |
 | --- | --- |
-| `.` | `x` |
-| `@. G H` | `@ G (@ H x)` |
-| `@, F G` | `(@ F x, @ G x)` |
-| `@& F G` | `(@ F (.1 x), @ G (.2 x))` for one pair input |
-| `@* F G H` | `@@ F ((@ G x), (@ H x))` |
-| `@? F H` | `@@ F (x, (@ H x))` |
+| `@. F G` | Apply F to the result of G on the inputs. |
+| `@. =>` | Stack 2–64 functions on separate lines; invoke the lowest first. |
+| `@, F G` | Apply F and G to the same inputs, left to right, and return a pair. |
+| `@, =>` | Stack 2–64 branches; return their results as a tuple in source order. |
+| `@& F G` | Apply the unary functions to the respective fields of one pair input. |
+| `@* F G H` | Evaluate G and H once on the inputs, then combine their results with F. |
+| `@? F H` | Compatibility hook for `@* F . H`; prefer writing the identity branch. |
 
-A fork evaluates its branches once, left to right, before its combiner.
-The compatibility hook `@? F H` puts identity on the left; prefer
-`@* F . H`. Ordinary inference, lifting and application
-rules apply. Construction does not run the body; application does not run
-actions or unwrap optionals or results. See
-[composition](../examples/tacit/composition.flx), [forks](../examples/tacit/forks.flx)
-and [hooks](../examples/tacit/hooks.flx).
+Composition order does not reverse capture order. Selectors can compose
+without naming the input: `.x (.1 .endpoints)` gets the first endpoint's
+x coordinate. See [projection](../examples/tacit/projection.flx),
+[branching](../examples/tacit/forks.flx) and
+[generalized forks](../examples/tacit/generalised-forks.flx).
+
+### Contextual operators
+
+The callback position names a function, rather than applying that
+function to the enclosing inputs:
+
+| Body | Operation |
+| --- | --- |
+| `@: sq` | Map `sq` over the unary input. |
+| `@: sq $2` | Map `sq` over the selected input. |
+| `?: (> . 0z)` | Filter the unary input with a positive element predicate. |
+| `@/ *` | Reduce the unary input without a seed; the result is optional. |
+| `/: + 0z`, `\: + 0z` | Fold or scan the unary input using a seed. |
+| `? (> . 0z) . -:` | Evaluate the condition, then only the chosen branch. |
+
+Map, filter and reductions take a written collection branch when the
+body has more than one input. They retain the ordinary operators'
+types, ordering and failure rules; none implicitly executes actions
+or unwraps optionals or results.
+
+### Explicit tacit arity
+
+`& =>` constructs a first-class unary function and `&N: =>` constructs
+a first-class function of N inputs; neither declares a directly callable
+name. Explicitly delimited `&{ BODY }` and `&{N: BODY }`, including
+`@{ F; G1; ...; Gk }`, remain compatible. Use a nested explicit-arity
+tacit function as a combiner when operands need independent input arities.
+See [multiple inputs](../examples/tacit/nary.flx) and
+[partial application](../examples/tacit/partial.flx).
 
 ### Combinators outside tacit blocks
 
 `@. G H`, `@, F G`, and `@& F G` take two ordinary function values
-and return a first-class unary function. They are themselves referenceable
-as `&@.`, `&@,`, and `&@&`. Operand expressions are evaluated once from
-left to right when the function is constructed. Applying the resulting
-function runs H before G in composition; pairing and product mapping run
-the left callback before the right. An action returned by a callback stays
-suspended. These are evaluation rules, not optimizer rewrite permissions.
+and return a first-class unary function. They are referenceable as
+`&@.`, `&@,`, and `&@&`. Construction evaluates operands once, left to
+right, without invoking them. Invocation follows the composition,
+pairing and product order above. Compact `@.field` and `@.1` still mean
+application to a selector; `@&f X` is application to a reference. Write
+`@& &f &g` for product mapping and `@ &f X` for a spaced application.
+See [the combinator example](../examples/tacit/combinators.flx).
 
-See [composition, pairing and product mapping](../examples/tacit/combinators.flx).
+## Named and first-class functions
 
-### Explicit tacit arity
+Named parameters remain useful for pattern matching, substantial local
+computation and recursion. `add(x, y: z): z := + x y` consumes two direct
+operands. Lambdas use `\x -> EXPR` or `\(x: z, y: z) -> EXPR`. A callable
+header is visible throughout its lexical scope, regardless of notation.
+Values become visible after their declarations. A callable resolves
+these values at its declaration site; a forward call does not initialize
+later values or reorder effects. Statically evident premature reads are
+rejected; an opaque premature read fails at runtime. A local name or
+parameter can shadow a callable.
 
-`&{N: BODY }` constructs a curried function of N independent arguments.
-N is an unsuffixed decimal integer from 1 to 64. In BODY, `$1` through
-`$N` denote positional arguments; the numeral is adjacent, unsuffixed
-and one-based. This does not change the ordinary pipeline placeholder,
-or selectors such as `.1`. Bare `.` and the hook `@?` require a unary
-input context. The original `&{ BODY }` retains its existing behavior.
+`&add` obtains a curried function value. Referenceable operators and
+selectors include `&+` and `&.reading`; not every special form is
+referenceable. `@ F X` supplies one argument even if X is a tuple;
+`@@ F ARGS` evaluates F and one tuple (not unit), then supplies its
+fields in order. Undersaturation returns a residual function without
+running the body. `@: F XS` maps explicitly over a supported collection
+or context; user-defined functions do not lift implicitly.
 
-A branch may select an argument, use a capture, or apply a callable
-or function value to all of its input arguments in order. One tuple
-argument is not implicitly spread. A **function operand** (the outer
-function of a composition or the combiner of a fork or hook) instead
-denotes a function: a bare callable or function-valued name is not
-applied to the enclosing block's arguments. An implicit tacit
-expression there uses unary input; use a nested `&{N: ... }` for
-explicit arity. Parentheses group a tacit expression.
+### Declared arity without named parameters
 
-| Form | Behavior |
-| --- | --- |
-| `@. G H` | Evaluate branch H on all inputs, then apply G to its result. |
-| `@, F G` | Evaluate each branch on all inputs, left to right, and return their outputs as a pair. |
-| `@& F G` | With a single pair input, map its two fields independently. |
-| `@* F G H` | Evaluate G and then H on all inputs before applying curried F to both results. |
-| `@{ F; G1; ...; Gk }` | Evaluate 1–64 branches from left to right, exactly once each, then apply curried F to the results in that order. Semicolons separate the combiner and branches; no trailing separator. |
-| `@= EXPR` | Capture a pure ordinary expression as a constant branch or function operand. |
-
-Captures run once in source order at block construction, not at
-application. They cannot read positional arguments; they can construct
-actions without executing or unwrapping them. Expansive captures block
-generalization. `@{` and `@=` need adjacent punctuation and explicit tacit
-arity; ordinary application remains unchanged.
-
-Fewer than N arguments return a residual function without running the
-body. In `name/M`, M controls syntactic operands independently of N:
-construction (including captures) follows the evaluation of those M
-operands. See [multiple arguments](../examples/tacit/nary.flx),
-[partial application](../examples/tacit/partial.flx) and
-[generalized forks](../examples/tacit/generalised-forks.flx).
+The compatibility form `name/M := EXPR` admits a tacit function, reference
+or lambda, optionally grouped, whose complete type supports M applications.
+Use this form when direct arity and construction arity deliberately differ:
+`add/1 : q -> q -> q := &+` returns a residual `q -> q` after one direct
+operand. At saturation, direct operands run once, left to right, before the
+body is constructed or invoked. References and tacit operands omit `/M`.
+See [functions and inference](../examples/basics/functions.flx).
 
 ## Types and inference
 

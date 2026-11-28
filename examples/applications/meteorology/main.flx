@@ -23,7 +23,7 @@ apperr ::
     | input csverr
     | output ioerr
 
-valid_date(date: s): b := res.ok (dt.days date)
+valid_date/1 : s -> b => res.ok dt.days
 valid_temperature(sample: ?q): b := | =>
     sample
     ?? 0q $
@@ -37,7 +37,7 @@ good(x: reading): b :=
             &&
                 valid_temperature .temperature_c x
                 valid_rain .rain_mm x
-key(x: reading): (s, s) := (.station x, .date x)
+key/1 : reading -> (s, s) => @, .station .date
 total(values: [q]): ?q := ? =>
     /= (# values) 0n : ?1 (+/ values)
     _ : ?0
@@ -56,18 +56,18 @@ summary(k: (s, s), rows:#reading): daily :=
         rain_observations := # rain;
         rain_total_mm     := total rain
     }
-show(x: daily) := (
-    .station x,
-    .date x,
-    .accepted x,
-    .temperatures x,
-    .mean_c x,
-    .median_c x,
-    .min_c x,
-    .max_c x,
-    .rain_observations x,
-    .rain_total_mm x
-)
+show/1 : daily -> (s, s, n, n, ?q, ?q, ?q, ?q, n, ?q) =>
+    @, =>
+        .station
+        .date
+        .accepted
+        .temperatures
+        .mean_c
+        .median_c
+        .min_c
+        .max_c
+        .rain_observations
+        .rain_total_mm
 
 ! =>
     ^ =>

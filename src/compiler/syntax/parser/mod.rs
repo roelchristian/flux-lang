@@ -53,6 +53,7 @@ struct Parser {
     standard: HashMap<String, Binding>,
     aliases: HashMap<String, String>,
     depth: usize,
+    capture_depth: usize,
     constraints: BTreeMap<usize, Vec<(String, String)>>,
     origins: Vec<Origin>,
     formatting_applications: Option<Vec<FormattingApplication>>,

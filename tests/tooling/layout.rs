@@ -345,3 +345,30 @@ mag:point->q := &{
     let path = write(fixture.path(), "formatted.flx", &formatted);
     assert_eq!(success(cli(fixture.path(), &["fmt"], &path)), formatted);
 }
+
+#[test]
+fn tacit_declaration_headers_and_nested_operand_margins_round_trip() {
+    let fixture = TempDir::new("tacit-tree-format");
+    let source = r#"sq/1    => * . .  -- square
+norm/2  : z -> z -> z =>
+    +
+        sq $1
+        -- keep this branch at the sibling margin
+
+        sq $2
+!^ =>
+    ! print norm 3z 4z
+"#;
+    let original = write(fixture.path(), "original.flx", source.replace('\n', "\r\n"));
+    let formatted = success(cli(fixture.path(), &["fmt"], &original));
+    assert!(formatted.contains("sq/1    => * . ."), "{formatted}");
+    assert!(formatted.contains("        sq $1"), "{formatted}");
+    assert!(formatted.contains("        sq $2"), "{formatted}");
+    assert_eq!(tokens(source), tokens(&formatted));
+    let canonical = write(fixture.path(), "formatted.flx", &formatted);
+    assert_eq!(
+        success(cli(fixture.path(), &["fmt"], &canonical)),
+        formatted
+    );
+    assert_eq!(success(cli(fixture.path(), &[], &canonical)), "25\n");
+}

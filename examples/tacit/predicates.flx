@@ -2,11 +2,11 @@ reading ::
     id    : s
     level : z
     note  : ?s
-has_note(x: reading): b := ?+ .note x
-positive(x: reading): b := > .level x 0z
+has_note/1 : reading -> b => ?+ .note
+positive/1 : reading -> b => > .level 0z
 -- Both branches take the same row and return a Boolean for the filter.
 usable: reading -> b := & =>
-    @* && positive has_note
+    && positive has_note
 
 rows := #[
     reading {

@@ -4,7 +4,7 @@ reading ::
     id       : z
     pressure : d
     tag      : ?s
-decode(x: s): reading ^ jsonerr := json.decode x
+decode/1 : s -> reading ^ jsonerr => json.decode
 placeholder(id: z): reading := reading {
     id       := id;
     pressure := 0.00d;

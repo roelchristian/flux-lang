@@ -1,14 +1,14 @@
---- A named declaration establishes how many operands a direct call consumes.
-add(x, y: z): z := + x y
-twice(x: z): z := * 2z x
+--- A callable header establishes its operand count before type inference.
+add/2 : z -> z -> z => + $1 $2
+twice/1 : z -> z => * 2z .
 
 -- &twice is a value. Inside apply, the parameter f needs explicit application.
 double := &twice
 apply(f: z -> z, x: z): z := @ f x
 
--- Inferred once, instantiated separately at z and s.
-id(x) := x
+-- The same identity is instantiated separately at z and s.
+same/1 => .
 
 !^ =>
     ! print (add 2z 3z, @@ &add (4z, 5z), apply double 6z)
-    ! print (id 4z, id "salve")
+    ! print (same 4z, same "salve")

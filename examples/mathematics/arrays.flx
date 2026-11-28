@@ -10,7 +10,7 @@ cumulative := arr.scan &+ 0q readings
 
 -- Grade supplies the permutation; the original labels remain unchanged.
 labels := ["north" "east" "west"]
-alphabetic := arr.permute (arr.grade &. labels) labels
+alphabetic := arr.permute (arr.grade . labels) labels
 
 !^ =>
     ! print (dim corrected, ,. totals)
