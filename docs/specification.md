@@ -257,6 +257,16 @@ or unwraps optionals or results.
 
 ### Explicit tacit arity
 
+Write `&(BODY)` for a compact first-class unary tacit function or
+`&N:(BODY)` for N inputs, where N is an unsuffixed integer from 1 to 64.
+The prefix punctuation is adjacent. For example, `&(* . .)` squares its
+input, and `&2:(- $2 $1)` subtracts the first argument from the second.
+The parentheses delimit a single modern tacit expression: they do not
+denote an ordinary tuple or an additional call. A compact function may
+itself be an operand, for example `@: &(* . .) xs`. Compact and layout
+bodies use the same lexical references, capture timing and generalization
+rules.
+
 `& =>` constructs a first-class unary function and `&N: =>` constructs
 a first-class function of N inputs; neither declares a directly callable
 name. Explicitly delimited `&{ BODY }` and `&{N: BODY }`, including

@@ -4,7 +4,7 @@
 //! zero-width anchors in the original source; neither text nor offsets shift.
 
 use crate::{
-    lexer::{is_ident, Delimiter, Token},
+    lexer::{compact_tacit_opening, is_ident, Delimiter, Token},
     Error,
 };
 
@@ -364,6 +364,10 @@ fn current_tacit(frames: &[Frame], explicit: &[Delimited]) -> Option<TacitStyle>
         (Some((_, kind)), None) | (None, Some((_, kind))) => Some(kind),
         _ => None,
     }
+}
+
+fn explicit_tacit_head(first: Option<&Token>) -> bool {
+    first.is_some_and(|t| matches!(t.text.as_str(), "@*" | "@?" | "@." | "@," | "@&" | "@"))
 }
 
 fn opener(previous: &[Token]) -> (Mode, &'static str, usize) {
@@ -739,9 +743,7 @@ fn process<'a>(source: &str, tokens: &'a [Token]) -> Result<(Translated<'a>, boo
                     let first = row
                         .get(i + 1)
                         .or_else(|| next.map(|next| &tokens[next.first]));
-                    mode = if first.is_some_and(|t| {
-                        matches!(t.text.as_str(), "@*" | "@?" | "@." | "@," | "@&" | "@")
-                    }) {
+                    mode = if explicit_tacit_head(first) {
                         Mode::AnonymousLegacy
                     } else {
                         Mode::ModernTacit
@@ -853,16 +855,24 @@ fn process<'a>(source: &str, tokens: &'a [Token]) -> Result<(Translated<'a>, boo
                             *pending = None;
                         }
                     }
-                    let tacit = (tok.text == "&{").then(|| {
+                    let tacit = if tok.text == "&{" {
                         if tokens
-                            .get(line.first + i + 2)
+                            .get(position + 2)
                             .is_some_and(|token| token.text == ":")
                         {
-                            TacitStyle::Extended
+                            Some(TacitStyle::Extended)
                         } else {
-                            TacitStyle::Unary
+                            Some(TacitStyle::Unary)
                         }
-                    });
+                    } else if tok.text == "(" && compact_tacit_opening(tokens, position) {
+                        if explicit_tacit_head(tokens.get(position + 1)) {
+                            Some(TacitStyle::ModernLegacy)
+                        } else {
+                            Some(TacitStyle::Modern)
+                        }
+                    } else {
+                        None
+                    };
                     explicit.push(Delimited {
                         end,
                         inline: None,

@@ -3,7 +3,10 @@ use super::{
     combinators, originated, Binding, Expr, FormattingApplication, Origin, PResult, Parser, Stmt,
     DIRECT_ARITY_LIMIT,
 };
-use crate::{lexer::Token, Error};
+use crate::{
+    lexer::{compact_tacit_prefix, Token},
+    Error,
+};
 use std::ops::Range;
 
 mod modern;
@@ -376,6 +379,13 @@ impl Parser {
                 let inner = self.tacit(level + 1, cx, captures)?;
                 self.expect(")")?;
                 inner.kind
+            }
+            "&" if compact_tacit_prefix(&token, &self.toks[self.pos..]).is_some() => {
+                let mark = self.origins.len();
+                let width = compact_tacit_prefix(&token, &self.toks[self.pos..])
+                    .expect("recognized compact tacit prefix");
+                let nested = self.compact_anonymous_tacit(width, level + 1)?;
+                Kind::Nested(nested, self.origins.split_off(mark))
             }
             "&{" if cx.extended => {
                 let mark = self.origins.len();

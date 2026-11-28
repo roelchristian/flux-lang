@@ -3,7 +3,11 @@ use super::{
     checked_number, function, Capture, Context, Kind, Tacit, CAPTURE_PREFIX, MAX_BRANCHES,
     MAX_DEPTH,
 };
-use crate::{builtins, lexer::Token, Error};
+use crate::{
+    builtins,
+    lexer::{compact_tacit_prefix, Token},
+    Error,
+};
 
 use super::super::{
     combinators, expressions::scalar_literal, originated, Binding, Expr, FormattingApplication,
@@ -151,7 +155,7 @@ impl Parser {
             anonymous_compat: false,
         };
         let mut captures = Vec::new();
-        let tacit = self.modern_root(level, cx, arity, &mut captures)?;
+        let tacit = self.modern_root(level, cx, arity, "}", &mut captures)?;
         let span = tacit.span.clone();
         let root = self.finish_tacit_closure(tacit, cx.cx, captures);
         Ok(originated(root, Some(span), &mut self.origins))
@@ -161,25 +165,50 @@ impl Parser {
     /// legacy meaning of an isolated callable and value-bound branches.
     pub(in super::super) fn modern_anonymous_tacit(&mut self, level: usize) -> PResult<Expr> {
         let cx = if self.at(self.pos + 1) == ":" {
-            let token = self.next()?;
-            self.expect(":")?;
-            let arity = checked_number(&token)
-                .filter(|n| (1..=DIRECT_ARITY_LIMIT).contains(n))
-                .ok_or_else(|| {
-                    Error::new(
-                        token.start,
-                        format!(
-                    "tacit arity must be an unsuffixed integer from 1 to {DIRECT_ARITY_LIMIT}"
-                ),
-                    )
-                })?;
-            Context {
-                arity,
-                extended: true,
-            }
+            self.anonymous_tacit_context()?
         } else {
             Context::LEGACY
         };
+        self.anonymous_tacit(level, cx, "}")
+    }
+
+    /// An authored parenthesis delimitates the same anonymous tacit body
+    /// as layout. Its opener may be preceded by an explicit arity.
+    pub(in super::super) fn compact_anonymous_tacit(
+        &mut self,
+        prefix_width: usize,
+        level: usize,
+    ) -> PResult<Expr> {
+        let cx = if prefix_width == 3 {
+            self.anonymous_tacit_context()?
+        } else {
+            Context::LEGACY
+        };
+        self.expect("(")?;
+        self.anonymous_tacit(level, cx, ")")
+    }
+
+    fn anonymous_tacit_context(&mut self) -> PResult<Context> {
+        let token = self.next()?;
+        self.expect(":")?;
+        let arity = checked_number(&token)
+            .filter(|n| (1..=DIRECT_ARITY_LIMIT).contains(n))
+            .ok_or_else(|| {
+                Error::new(
+                    token.start,
+                    format!(
+                        "tacit arity must be an unsuffixed integer from 1 to {DIRECT_ARITY_LIMIT}"
+                    ),
+                )
+                .with_excerpt(token.end)
+            })?;
+        Ok(Context {
+            arity,
+            extended: true,
+        })
+    }
+
+    fn anonymous_tacit(&mut self, level: usize, cx: Context, closing: &str) -> PResult<Expr> {
         let mut captures = Vec::new();
         let tacit = self.modern_root(
             level,
@@ -188,6 +217,7 @@ impl Parser {
                 anonymous_compat: true,
             },
             0,
+            closing,
             &mut captures,
         )?;
         if captures.is_empty() && !cx.extended {
@@ -202,14 +232,20 @@ impl Parser {
         level: usize,
         cx: Modern,
         direct_arity: usize,
+        closing: &str,
         captures: &mut Vec<Capture>,
     ) -> PResult<Tacit> {
         let tacit = self.modern_term(level, cx, Position::Root, captures)?;
-        self.eat(";");
-        if self.peek() != "}" {
+        if closing == "}" {
+            self.eat(";");
+        }
+        if self.peek() != closing {
+            if closing == ")" && (self.peek().is_empty() || matches!(self.peek(), "}" | "]")) {
+                self.expect(closing)?;
+            }
             return self.err("unexpected additional tacit operand; group a nested application or indent its operands");
         }
-        self.expect("}")?;
+        self.expect(closing)?;
         // A locally safe tape can still overflow the compiler when it is
         // embedded in ordinary applications or a high-arity declaration.
         // Each generated direct-application wrapper adds one AST ancestor;
@@ -290,6 +326,13 @@ impl Parser {
                     } else {
                         self.tacit_block(level)?
                     };
+                    Kind::Nested(nested, self.origins.split_off(mark))
+                }
+                "&" if compact_tacit_prefix(&token, &self.toks[self.pos..]).is_some() => {
+                    let mark = self.origins.len();
+                    let width = compact_tacit_prefix(&token, &self.toks[self.pos..])
+                        .expect("recognized compact tacit prefix");
+                    let nested = self.compact_anonymous_tacit(width, level)?;
                     Kind::Nested(nested, self.origins.split_off(mark))
                 }
                 "&" if matches!(position, Position::Callback) => {
