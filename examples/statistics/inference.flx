@@ -3,6 +3,7 @@
 << "stat"
 
 --- The sample mean is exactly at the null hypothesis.
+
 xs := [2r 4r 6r 8r]
 mean/1 : [r] -> r => ?! stat.mean
 

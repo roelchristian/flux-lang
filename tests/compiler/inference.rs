@@ -70,9 +70,13 @@ only_one := @ claimed 1z;
     assert!(error.contains("test.flx:3:"), "{error}");
     works(
         r#"
-id(x) := x;
-specialized:z->z := @ &id &id;
-!{ ^{ ^? ! print @ specialized 7z; () } };
+id(x) := x
+specialized:z->z := @ &id &id
+! =>
+    (^ =>
+        ^? ! print @ specialized 7z
+        ()
+    )
 "#,
         "7\n",
     );
@@ -97,11 +101,15 @@ outer(f) := {
 fn recursive_headers_are_monomorphic_in_the_group_and_generalize_afterwards() {
     works(
         r#"
-walk(k:n,x:~a):~a := ?{
-    = k 0n : x;
-    _ : walk (- k 1n) x;
-};
-!{ ^{ ^? ! print (walk 3n 7z,walk 2n "still s"); () } };
+walk(k:n,x:~a):~a := (? =>
+    = k 0n : x
+    _ : walk (- k 1n) x
+)
+! =>
+    (^ =>
+        ^? ! print (walk 3n 7z,walk 2n "still s")
+        ()
+    )
 "#,
         "(7, still s)\n",
     );

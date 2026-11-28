@@ -2,6 +2,7 @@
 << "fs"
 
 -- Run in a scratch directory. io.write creates a file and never overwrites.
+
 dir := "corpus_files"
 path := fs.join dir "note.txt"
 !^ =>

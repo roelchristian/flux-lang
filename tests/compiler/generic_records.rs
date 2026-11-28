@@ -84,7 +84,7 @@ rightbox[~a] ::
     item : ~a
 tag[~a] ::
     label : s
-leaf:rightbox[z] := rightbox { item := 9z; parent := ?0 }
+leaf:rightbox[z] := rightbox { item := 9z, parent := ?0 }
 root:leftbox[z] := leftbox { next := ?1 leaf }
 token(x:~a):tag[~a] := tag { label := "checked" }
 !^ =>

@@ -37,6 +37,8 @@ report(k: (s, ?s), t:#obs) :=
                 signal := 8q
             }
         ]
+
         --- Compound groups remain in first-seen order, including absent bands.
+
         ^? ! print (df.agg &key &report t)
         ()

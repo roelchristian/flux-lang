@@ -74,7 +74,9 @@ show/1 : daily -> (s, s, n, n, ?q, ?q, ?q, ?q, n, ?q) =>
         raw:#reading := ^= ! csv.read "examples/applications/meteorology/observations.csv" =>
             e : ^: input e
         usable := ?: &good raw
+
         --- Sort the secondary key first, then group its order by station.
+
         report := | =>
             df.agg &key &summary usable
             df.sort &.date $

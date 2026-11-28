@@ -25,6 +25,8 @@ project(x: reading) := .{
                 sensor  := 12n
             }
         ]
+
         --- Unlike a plain column selection, this mapper computes Kelvin.
+
         ^? ! print (df.select &project t)
         ()

@@ -8,13 +8,18 @@ use flux_lang::{
 use std::io::{self, Cursor};
 
 const RECOVERING: &str = r#"
-<< "io";
-!{
-    ^= ! io.print "already done" { _ : (); };
-    shown := ^= ! io.read "virtual/input" { _ : "recovered"; };
-    ^= ! io.print shown { _ : (); };
+<< "io"
+! =>
+    (^= ! io.print "already done" =>
+        _ : ()
+    )
+    shown := (^= ! io.read "virtual/input" =>
+        _ : "recovered"
+    )
+    (^= ! io.print shown =>
+        _ : ()
+    )
     ()
-};
 "#;
 
 struct Input {

@@ -499,11 +499,10 @@ An acyclic helper can generalize before its callers are checked, even when
 written later. Here `both` uses the same forward callable at two types:
 
 ```flux
-demo(u: ()): (z, s) := {
-    both(x: z): (z, s) := (id x, id "flux");
-    id(x) := x;
+demo(u: ()): (z, s) :=
+    both(x: z): (z, s) := (id x, id "flux")
+    id(x) := x
     both 1
-};
 ```
 
 Bindings in a recursive group are monomorphic while checking that group.

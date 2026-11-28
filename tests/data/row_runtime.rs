@@ -7,18 +7,19 @@ fn rebuilding_empty_open_rows_replays_order_through_a_first_class_call() {
         "flux-row-runtime",
         "main.flx",
         r#"
-<< "csv";
-<< "df";
-build(t:#.{ value:q; | ~r }):#.{ value:q; | ~r } := #: :# t;
-relay(t:#.{ value:q; | ~r }):#.{ value:q; | ~r } := @ &build t;
-squares(t:#.{ value:q; | ~r }):#.{ value:q; squared:q; | ~r } :=
-    df.extend .{ squared := ^ .value t 2n; } t;
-empty:#.{ id:s; value:q; flag:b; } := #[];
-!{ ^{
-    ^? ! csv.write "out.csv" (relay empty);
-    ^? ! csv.write "extended.csv" (squares empty);
-    ()
-} };
+<< "csv"
+<< "df"
+build(t:#.{ value:q, | ~r }):#.{ value:q, | ~r } := #: :# t
+relay(t:#.{ value:q, | ~r }):#.{ value:q, | ~r } := @ &build t
+squares(t:#.{ value:q, | ~r }):#.{ value:q, squared:q, | ~r } :=
+    df.extend .{ squared := ** .value t 2n } t
+empty:#.{ id:s, value:q, flag:b } := #[]
+! =>
+    (^ =>
+        ^? ! csv.write "out.csv" (relay empty)
+        ^? ! csv.write "extended.csv" (squares empty)
+        ()
+    )
 "#,
     );
     for cli in [["check"].as_slice(), ["run-hir"].as_slice(), [].as_slice()] {

@@ -64,18 +64,17 @@ fn exact_values_outside_the_portable_profile_never_leave_a_partial_file() {
         "flux-tabula-exchange-unsupported",
         "main.flx",
         r#"
-<< "arrow";
-<< "parquet";
-wide :: { x:z; };
-rational :: { x:q; };
-values:#wide := #[wide { x := 18446744073709551616z; }];
-other:#rational := #[rational { x := / 1q 3q; }];
-!^{
-    a0 := ! arrow.write "too-wide.arrow" values;
-    p0 := ! parquet.write "unsupported.parquet" other;
-    ! print a0;
-    ! print p0;
-};
+<< "arrow"
+<< "parquet"
+wide :: { x:z }
+rational :: { x:q }
+values:#wide := #[wide { x := 18446744073709551616z }]
+other:#rational := #[rational { x := / 1q 3q }]
+!^ =>
+    a0 := ! arrow.write "too-wide.arrow" values
+    p0 := ! parquet.write "unsupported.parquet" other
+    ! print a0
+    ! print p0
 "#,
     );
     fixture.check_hir();
@@ -122,15 +121,14 @@ fn arrow_fold_consumes_two_admitted_ipc_batches_in_order() {
         "flux-tabula-arrow-fold",
         "main.flx",
         r#"
-<< "arrow";
-reading :: { level:z; };
-counted(a:(z,n),t:#reading):(z,n) := (+ .1 a (+/ .level t), + .2 a 1n);
-reduce:s->(z,n)->((z,n)->#reading->(z,n))->!((z,n)^dataerr) := &arrow.fold;
-action := @ (@ (@ reduce "batches.arrow") (0z,0n)) &counted;
-!^{
-    values := ! action;
-    ! print values;
-};
+<< "arrow"
+reading :: { level:z }
+counted(a:(z,n),t:#reading):(z,n) := (+ .1 a (+/ .level t), + .2 a 1n)
+reduce:s->(z,n)->((z,n)->#reading->(z,n))->!((z,n)^dataerr) := &arrow.fold
+action := @ (@ (@ reduce "batches.arrow") (0z,0n)) &counted
+!^ =>
+    values := ! action
+    ! print values
 "#,
     );
     // Type checking must not attempt to open the stream.
