@@ -4,7 +4,7 @@
 
 --- The sample mean is exactly at the null hypothesis.
 xs := [2r 4r 6r 8r]
-mean(x: [r]): r := ?! stat.mean x
+mean/1 : [r] -> r => ?! stat.mean
 
 report := ^ =>
     t := ^? infer.ttest xs 5r 0z

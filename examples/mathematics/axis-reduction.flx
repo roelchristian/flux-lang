@@ -11,7 +11,8 @@ empty: [z] := []
 no_columns := form [2n 0n] empty
 totals := +/ no_columns
 without_seed := @/ &+ no_columns
-with_seed := \: &+ 7z no_columns
+prefixes/1 : array[z] -> array[z] => \: + 7z
+with_seed := prefixes no_columns
 
 --- Shape [0 2] has no rows to reduce.
 no_rows := form [0n 2n] empty

@@ -1,15 +1,12 @@
---- /1 declares one prefix operand without giving it a parameter name.
-sq/1 := & =>
-    @* * . .
-cube/1 := & =>
-    @? * sq
-fourth/1 := & =>
-    @. sq sq
+--- /1 is both the prefix operand count and the tacit input count.
+sq/1 => * . .
+cube/1 => * . sq
+fourth/1 => sq sq
 
 tree[~a] ::
     | leaf ~a
     | node tree[~a] tree[~a]
-total/1 : tree[~a] -> ~a | num ~a := \ t -> ?= t =>
+total(t: tree[~a]): ~a | num ~a := ?= t =>
     leaf x   : x
     node l r : + total l total r
 

@@ -9,17 +9,17 @@ entry ::
     word        : s
     occurrences : n
 
-separate(text: s, delimiter: s): s := str.join " " (str.split delimiter text)
+separate/2 : s -> s -> s => str.join " " (str.split $2 $1)
 normalize: s -> s := & =>
-    @. str.trim str.lower
-not_blank(word: s): b := /= word ""
+    str.trim str.lower
+not_blank/1 : s -> b => /= . ""
 count(word: s, rows:#.{
     word: s
 }): entry := entry {
     word        := word;
     occurrences := # rows
 }
-show(x: entry): (s, n) := (.word x, .occurrences x)
+show/1 : entry -> (s, n) => @, .word .occurrences
 
 ! =>
     ^ =>

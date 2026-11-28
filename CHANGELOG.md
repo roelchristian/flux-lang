@@ -22,6 +22,11 @@ notes and superseded specifications are in [Git history](https://github.com/roel
   throughout the public examples; keep explicit computational delimiters
   available for existing programs.
 
+- Add `name/N =>` for directly callable tacit bodies, grouped and vertical
+  prefix application, bare identity, constant branches, contextual
+  collection operators, and multi-branch tuples and composition. Refresh
+  the example corpus without changing its expected outputs.
+
 ## Draft 0.29
 
 - Instrumenta: transactional native REPL, editing and completion, checked

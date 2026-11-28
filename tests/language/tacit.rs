@@ -124,7 +124,6 @@ square_sum:[d]->d := &{ @. +/ (@* * . .) };
 fn strict_prefix_grammar_does_not_admit_application_or_trains_in_tacit_form() {
     let f = Fixture::new();
     for source in [
-        "value := .;",
         "value := @. &+ &-;",
         "value := @* &+ &. &.;",
         "value := @? &+ &.;",

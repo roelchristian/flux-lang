@@ -3,6 +3,6 @@ rectangle ::
     width  : q
     height : q
 area: rectangle -> q := & =>
-    @* * .width .height
-perimeter(r: rectangle): q := * 2 (+ .width r .height r)
+    * .width .height
+perimeter/1 : rectangle -> q => * 2 (+ .width .height)
 volume(r: rectangle, depth: q): q := * (@ area r) depth

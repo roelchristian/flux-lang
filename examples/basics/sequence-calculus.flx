@@ -11,8 +11,9 @@ columns := |: [[1 2] [3 4]]
 
 --- A seedless reduction associates to the left and can be absent.
 empty: [z] := []
-difference := @/ &- [10 3 2]
-missing := @/ &- empty
+subtract_all/1 : [z] -> ?z => @/ -
+difference := subtract_all [10 3 2]
+missing := subtract_all empty
 
 !^ =>
     ! print (a, b, section)

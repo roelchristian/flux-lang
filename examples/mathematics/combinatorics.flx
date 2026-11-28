@@ -1,5 +1,5 @@
 --- Empty products are one; guard against underflow when k > n.
-fact(n: n): n := */ .. 1n n
+fact/1 : n -> n => */ (.. 1n .)
 perm(n, k: n): n := ? =>
     > k n : 0
     _     : */ .. (+ (- n k) 1) n

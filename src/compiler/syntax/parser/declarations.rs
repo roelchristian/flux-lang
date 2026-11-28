@@ -245,7 +245,7 @@ impl Parser {
             let params: Vec<_> = (0..*arity)
                 .map(|i| format!("\0callable-arity-{i}"))
                 .collect();
-            if let Some(ty) = self.annotation(&[":=", "|"])? {
+            if let Some(ty) = self.annotation(&[":=", "|", "=>"])? {
                 let (param_types, result_type) = split_callable_annotation(ty, *arity)?;
                 (params, param_types, Some(result_type))
             } else {
@@ -287,32 +287,40 @@ impl Parser {
         if result_type.is_some() && param_types.iter().any(Option::is_none) {
             return self.err("annotated function result requires annotated parameters");
         }
-        self.expect(":=")?;
-        let body = if let Some((_, count_span)) = arity_header {
-            let rhs = self.pos;
-            let mut body = self.expr(false)?;
+        let modern = arity_header.is_some() && self.eat("=>");
+        if !modern {
+            self.expect(":=")?;
+        }
+        let body = if let Some((arity, count_span)) = arity_header {
+            let rhs = self.pos - usize::from(modern);
+            let mut body = if modern {
+                self.expect("{")?;
+                self.modern_tacit_body(arity, 0)?
+            } else {
+                self.expr(false)?
+            };
             let end = self.pos - 1;
-            let mut atom = rhs;
-            let mut last = end;
-            while self.at(atom) == "(" && self.end_of_group(atom) == Some(last) {
-                atom += 1;
-                last -= 1;
-            }
-            let supported = match self.at(atom) {
-                "&{" => true, // A tacit expression may contain an eager capture block.
-                "&" | "\\" => {
-                    matches!(
+            if !modern {
+                let mut atom = rhs;
+                let mut last = end;
+                while self.at(atom) == "(" && self.end_of_group(atom) == Some(last) {
+                    atom += 1;
+                    last -= 1;
+                }
+                let supported = match self.at(atom) {
+                    "&{" => true, // A tacit expression may contain an eager capture block.
+                    "&" | "\\" => matches!(
                         body,
                         Expr::Lambda(..) | Expr::TypedLambda(..) | Expr::Ref(..)
-                    )
+                    ),
+                    _ => false,
+                };
+                if !supported {
+                    return Err(Error::new(
+                        self.toks[rhs].start,
+                        "callable arity right-hand side must be a tacit form, function reference, or lambda",
+                    ));
                 }
-                _ => false,
-            };
-            if !supported {
-                return Err(Error::new(
-                    self.toks[rhs].start,
-                    "callable arity right-hand side must be a tacit form, function reference, or lambda",
-                ));
             }
             let source = self.toks[rhs].start..self.toks[end].end;
             for param in &params {

@@ -1,7 +1,7 @@
 << "opt"
 
-bump(x: z): z := + x 1z
-only_positive(x: z): ?z := ? (> x 0z) (?1 x) ?0
+bump/1 : z -> z => + . 1z
+only_positive/1 : z -> ?z => ? (> . 0z) (?1 .) (@= ?0)
 absent: ?z := ?0
 present := opt.map &bump (?1 7z)
 kept := opt.bind &only_positive present

@@ -32,17 +32,18 @@ explicit random stream.
 ## A small program
 
 ```flux
-sq := & =>
-    @* * . .
+sq/1 => * . .
+squares/1 : [z] -> [z] => @: sq
 
 !^ =>
-    ! print (@: sq (.. 1z 5z))
+    ! print (squares .. 1z 5z)
 ```
 
-This prints `[1 4 9 16 25]`. The tacit block squares its input; `@:` maps
-it over a range, and `!` executes the print action explicitly.
-`=>` opens an indented body. [Layout rules](docs/specification.md#restricted-offside-syntax)
-explain which line breaks matter.
+This prints `[1 4 9 16 25]`. The `/1` declarations each take one operand.
+In `sq`, both dots refer to that input; in `squares`, `@:` maps `sq`
+over the input sequence. `!` explicitly executes the print action.
+See the [tacit algebra](docs/specification.md#tacit-function-algebra)
+and [layout rules](docs/specification.md#restricted-offside-syntax).
 
 ## Documentation
 

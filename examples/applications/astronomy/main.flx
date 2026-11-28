@@ -16,9 +16,9 @@ survey ::
     constellation : s
     parallax_mas  : ?d
 
-object(x: entry): (s, s) := (.star x, .constellation x)
-sighting(x: survey): (s, s) := (.star x, .constellation x)
-parallax(x: survey): ?d := .parallax_mas x
+object/1 : entry -> (s, s) => @, .star .constellation
+sighting/1 : survey -> (s, s) => @, .star .constellation
+parallax/1 : survey -> ?d => .parallax_mas
 
 --- A simple inverse-parallax estimate, without an uncertainty model.
 pc(p: d): ?d := ? =>

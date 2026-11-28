@@ -2,7 +2,7 @@
 
 --- Composition runs the right operand first.
 clean := & =>
-    @. str.lower str.trim
+    str.lower str.trim
 clean_named(x: s): s := str.lower str.trim x
 raw := "  Flux Example  "
 

@@ -15,7 +15,7 @@ empty:#station := #[]
 
 --- A missing key matches a missing key; this is not SQL NULL equality.
 --- Both north matches are retained in the right table's original order.
-label(x: station): s := .label x
+label/1 : station -> s => .label
 report(x: (reading, ?station)) :=
     .{
         sample := .sample .1 x;

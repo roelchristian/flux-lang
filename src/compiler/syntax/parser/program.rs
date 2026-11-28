@@ -33,6 +33,7 @@ impl ModuleSyntax {
             links: HashMap::new(),
             namespace: None,
             depth: 0,
+            capture_depth: 0,
             constraints: BTreeMap::new(),
             origins: Vec::new(),
             formatting_applications: None,

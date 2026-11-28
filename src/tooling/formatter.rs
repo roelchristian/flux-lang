@@ -84,7 +84,7 @@ fn callable_header(tokens: &[Token]) -> bool {
     slash.text == "/"
         && is_ident(&name.text)
         && arity.text.bytes().all(|b| b.is_ascii_digit())
-        && matches!(next.text.as_str(), ":" | ":#" | ":=")
+        && matches!(next.text.as_str(), ":" | ":#" | ":=" | "=>")
 }
 
 fn header_edge(tokens: &[Token], i: usize) -> bool {
@@ -514,7 +514,7 @@ fn format_offside(
     let mut spaced = String::with_capacity(source.len());
     for (i, token) in tokens.iter().enumerate() {
         let gap = original_gap(source, tokens, i);
-        let aligned = matches!(token.text.as_str(), ":" | ":=" | ":#")
+        let aligned = matches!(token.text.as_str(), ":" | ":=" | ":#" | "=>")
             && gap.len() > 1
             && gap.bytes().all(|byte| byte == b' ');
         if i == 0 || line_break(gap) || gap.contains("--") || aligned {

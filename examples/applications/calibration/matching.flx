@@ -19,9 +19,9 @@ mark_reference(x: s.reference): tagged := tagged {
     reference := 1n
 }
 measured_count:#tagged -> n := & =>
-    @. +/ .measured
+    +/ .measured
 reference_count:#tagged -> n := & =>
-    @. +/ .reference
+    +/ .reference
 count(k: s, g:#tagged): s.count := s.count {
     sample    := k;
     measured  := @ measured_count g;

@@ -1,8 +1,8 @@
 << "lin"
 << "arr"
 
-near_zero(x: r): b := < | x 1e-12r
-close(a, b: array[r]): b := &&/ @: &near_zero (,. (- a b))
+near_zero/1 : r -> b => < | 1e-12r
+close/2 : array[r] -> array[r] -> b => &&/ (@: near_zero (,. (- $1 $2)))
 
 --- LU swaps the two rows here; its permutation is one-based.
 a := form [2 2] [0r 1r 3r 4r]
