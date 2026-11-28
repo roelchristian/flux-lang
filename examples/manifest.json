@@ -329,6 +329,10 @@
     "stdout": "#[{station := ridge; kelvin := 268.65} {station := marsh; kelvin := 289.90}]\n"
   },
   {
+    "entry": "examples/tacit/tail-execution.flx",
+    "stdout": "5000\n"
+  },
+  {
     "entry": "examples/tacit/arithmetic.flx",
     "stdout": "(16, 64, 20)\n[2 6 12 20]\n"
   },

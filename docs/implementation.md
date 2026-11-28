@@ -109,7 +109,7 @@ positive decimal values within the host representation.
 | --- | ---: | --- |
 | `FLUX_MAX_RANK` | 16 | Maximum dense rank, 1–16; rank-zero values are supported |
 | `FLUX_MAX_ELEMENTS` | 100,000 | Dense dimensions and volume, ranges and bounded table operations |
-| `FLUX_MAX_MEMORY` | 268,435,456 | Bytes of tracked dense/column payloads, indices and instrumented scratch |
+| `FLUX_MAX_MEMORY` | 268,435,456 | Bytes of admitted live payloads, frame storage, indices and instrumented scratch |
 | `FLUX_MAX_WORK` | 1,000,000 | Evaluation and charged logical kernel work |
 | `FLUX_MAX_EXACT_BITS` | 1,048,576 | Exact numeric result size in bits |
 | `FLUX_MAX_NUMERIC_ITERATIONS` | 100,000 | Instrumented numerical iteration ceiling |
@@ -118,11 +118,33 @@ positive decimal values within the host representation.
 Optimized execution is the default (`FLUX_OPTIMIZE=1`). With
 `FLUX_OPTIMIZE=0`, typed execution keeps dense views and uses row-backed
 tables. Both obey logical limits; differing physical storage can make
-one fail a tight memory budget. The ledger is not a process RSS cap:
-ordinary sequences, row-backed payloads, allocator overhead, frames and
-other uninstrumented allocations are not globally tracked. Algorithm,
-source and I/O bounds also apply. Method failures can return typed
-errors; a tighter host resource cap can still fail fatally.
+one fail a tight memory budget. The ledger includes dense and table backing,
+literal sequences/tuples/records, exact ranges and lexical-frame arena
+capacity. Sharing an admitted buffer does not charge it again; materializing
+a copy does. This is not a process RSS cap: native aggregate producers,
+frame-map allocations, strings, wide numbers, allocator overhead, compiler
+memory and host allocations are not uniformly tracked. Other algorithm,
+source and I/O bounds still apply. Host resource failures are fatal.
+
+Checked saturated user calls in supported tail positions advance the
+executor without accumulating return frames. Callees and operands still
+evaluate in their original order, and transitions pay the logical work
+charge. Proven non-escaping activations can reuse frame storage. Closures,
+actions and open evidence retain necessary lexical state. Potentially
+retained nominal or environment-bearing inputs count against depth even
+if they do not grow. Opaque recursive native callbacks and actions also
+have a bridge guard relative to host entry; it is not an OS stack-size
+probe, and embedders must provide ordinary native stack headroom. Sum constructors
+check at most 256 traversable aggregate levels before retaining recursive
+data; that internal safety guard is separate from evaluation depth.
+
+Hosts may pass a shared `CancellationToken` to a prepared program's
+`run_with_host_cancellation`. A cancelled run stops at a checked
+checkpoint with a fatal diagnostic, not a Flux result. Completed effects
+remain visible; the executor cannot interrupt a host call already blocked
+inside synchronous I/O. Opt-in cancellation uses generic checked execution
+where speculative kernels cannot guarantee equivalent observation.
+
 
 ## Numerical execution plans
 

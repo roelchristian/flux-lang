@@ -1,9 +1,9 @@
 //! Bounded exact ranges and shared logical-work charging.
 use super::{exact_i128, Domain, NumericResult};
-use crate::hir_eval::{resources, wide, V};
+use crate::hir_eval::resources::SharedValues;
+use crate::hir_eval::{cancellation::Periodic, resources, wide, V};
 use num_rational::BigRational;
 use num_traits::ToPrimitive;
-use std::rc::Rc;
 
 #[cfg(test)]
 pub(in crate::hir_eval) fn range(lo: &V, hi: &V, d: Domain) -> NumericResult<V> {
@@ -44,13 +44,13 @@ pub(in crate::hir_eval) fn range_with_fuel(
         let (lo, hi) = (lo.integral()?, hi.integral()?);
         let len = inline_range_len(lo, hi)?;
         if len == 0 {
-            return Ok(V::Sequence(Rc::from([])));
+            return Ok(V::Sequence(SharedValues::from([])));
         }
         return collect_range(len, fuel, (lo..=hi).map(|i| Ok(exact_i128(i, d))));
     }
     let (mut lo, hi) = (wide::integral(lo)?, wide::integral(hi)?);
     if lo > hi {
-        return Ok(V::Sequence(Rc::from([])));
+        return Ok(V::Sequence(SharedValues::from([])));
     }
     let len = range_count((&hi - &lo).to_usize())?;
     // Keep the inherited aggregate cap on BigInt endpoint copies.
@@ -76,15 +76,12 @@ fn collect_range(
     if let Some(fuel) = fuel {
         subtract_work(fuel, len)?;
     }
-    // Building the final Rc<[V]> can briefly overlap the source Vec.
-    // The completed ordinary sequence is not kept in the dense ledger.
-    let _scratch =
-        resources::reserve_for::<V>(len.checked_mul(2).ok_or("range allocation is too large")?)?;
-    let mut out = Vec::new();
-    out.try_reserve_exact(len)
-        .map_err(|_| "range allocation failed")?;
-    for value in values {
-        out.push(value?);
-    }
-    Ok(V::Sequence(out.into()))
+    let cancel = Periodic::new();
+    let values = values.map(|value| {
+        cancel.step()?;
+        value
+    });
+    Ok(V::Sequence(SharedValues::try_build(len, values, |why| {
+        why
+    })?))
 }

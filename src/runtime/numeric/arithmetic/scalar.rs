@@ -114,8 +114,41 @@ pub(in crate::hir_eval) fn numeric_reduce(
     let product = op == CoreOp::Product;
     let choice = if product { CoreOp::Mul } else { CoreOp::Add };
     let mut accumulator = numeric_identity(ty, product)?;
+    let check = crate::hir_eval::cancellation::Periodic::new();
     for item in items {
+        check.step()?;
         accumulator = scalar_binary(choice, accumulator, item, ty)?;
     }
     Ok(accumulator)
+}
+
+#[cfg(test)]
+mod cancellation_tests {
+    use super::*;
+    use crate::{
+        hir_eval::cancellation::{Scope, CANCELLED},
+        CancellationToken,
+    };
+
+    #[test]
+    fn controlled_numeric_reduction_checks_in_flight_without_reordering() {
+        let token = CancellationToken::new();
+        let _scope = Scope::enter(Some(&token));
+        let visited = std::cell::Cell::new(0);
+        let cells = (0..4096).map(|i| {
+            visited.set(i);
+            if i == 381 {
+                token.cancel();
+            }
+            V::Real(1.0)
+        });
+        assert!(matches!(
+            numeric_reduce(CoreOp::Sum, cells, &Type::Prim(Prim::R)),
+            Err(CANCELLED)
+        ));
+        assert!(
+            (381..4096).contains(&visited.get()),
+            "not polled during reduction"
+        );
+    }
 }

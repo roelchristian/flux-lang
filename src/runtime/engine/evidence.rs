@@ -245,14 +245,20 @@ impl Eval<'_> {
         subst(self, ty, self.frames[env].type_scope, 64)
     }
     pub(super) fn specialize_fun(&self, v: V, ty: &Type, env: usize) -> V {
+        if matches!(&v, V::Fun(_)) && matches!(ty, Type::Fun(..) | Type::Var(_)) {
+            Self::specialize_result(v, self.type_at(ty, env))
+        } else {
+            v
+        }
+    }
+
+    /// No lexical frame is needed after the checked instance has been resolved.
+    pub(super) fn specialize_result(v: V, ty: Type) -> V {
         if let V::Fun(f) = v {
-            if matches!(ty, Type::Fun(..) | Type::Var(_)) {
-                let ty = self.type_at(ty, env);
-                if matches!(ty, Type::Fun(..)) && f.instance.as_ref() != Some(&ty) {
-                    let mut f = Rc::unwrap_or_clone(f);
-                    f.instance = Some(ty);
-                    return V::Fun(Rc::new(f));
-                }
+            if matches!(&ty, Type::Fun(..)) && f.instance.as_ref() != Some(&ty) {
+                let mut f = Rc::unwrap_or_clone(f);
+                f.instance = Some(ty);
+                return V::Fun(Rc::new(f));
             }
             V::Fun(f)
         } else {

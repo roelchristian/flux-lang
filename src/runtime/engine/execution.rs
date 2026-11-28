@@ -18,27 +18,267 @@ use crate::{
 };
 use std::rc::Rc;
 
+/// A tail position has no pending language operation. Result checks and
+/// callable instantiation are folded in the driver, not pushed per call.
+pub(super) enum Evaluation {
+    Value(V),
+    Next(ExprId, usize),
+    /// The next activation can carry recursively owned data or a newly
+    /// escaping environment. Retain a checked bound until all heap-value
+    /// destruction/formatting paths are themselves iterative.
+    Guarded(ExprId, usize),
+}
+
 impl Eval<'_> {
-    pub(in crate::hir_eval) fn eval(&mut self, id: ExprId, env: usize) -> R<V> {
+    pub(in crate::hir_eval) fn eval(&mut self, mut id: ExprId, mut env: usize) -> R<V> {
         let p = self.p;
-        let node = p.node(id);
-        let r = self.with_expression(node.span, |eval| eval.eval_kind(id, env));
-        r.and_then(|v| {
-            let checked = if matches!(node.kind, ExprKind::Call(Target::Builtin(_), _)) {
-                wide::guard_embedded(v)
-            } else {
-                wide::guard_value(v)
-            };
-            checked.map_err(|message| error(node.span, message))
-        })
-        .map(|v| self.specialize_fun(v, &node.ty, env))
+        let mut mark = self.frames.len();
+        let mut retained = 0u16;
+        let mut outer_instance = None;
+        let mut embedded_guard = None;
+        loop {
+            let n = p.node(id);
+            // The last (outermost) concrete function specialization wins when
+            // returning. Resolve it before an activation is eligible to die.
+            if outer_instance.is_none() && matches!(n.ty, Type::Fun(..) | Type::Var(_)) {
+                let ty = self.type_at(&n.ty, env);
+                if matches!(ty, Type::Fun(..)) {
+                    outer_instance = Some(ty);
+                }
+            }
+            // Repeating an exact-bit check on one immutable value cannot
+            // change its answer. Preserve the innermost authored error span.
+            if matches!(n.kind, ExprKind::Call(Target::Builtin(_), _)) {
+                embedded_guard = Some(n.span);
+            }
+            match self.with_expression(n.span, |eval| eval.eval_kind(id, env, &mut mark))? {
+                Evaluation::Guarded(body, scope) => {
+                    retained += 1;
+                    if retained >= self.max_depth {
+                        return Err(error(n.span, "tail call may retain a recursively nested value or environment beyond the configured depth limit"));
+                    }
+                    id = body;
+                    env = scope;
+                }
+                Evaluation::Next(body, scope) => {
+                    id = body;
+                    env = scope;
+                }
+                Evaluation::Value(v) => {
+                    let mut v = wide::guard_value(v).map_err(|m| error(n.span, m))?;
+                    if let Some(span) = embedded_guard {
+                        v = wide::guard_embedded(v).map_err(|m| error(span, m))?;
+                    }
+                    if let Some(instance) = outer_instance {
+                        v = Self::specialize_result(v, instance);
+                    }
+                    return Ok(v);
+                }
+            }
+        }
     }
-    fn eval_kind(&mut self, id: ExprId, env: usize) -> R<V> {
+
+    fn eval_kind(&mut self, id: ExprId, env: usize, mark: &mut usize) -> R<Evaluation> {
+        let p = self.p;
+        let n = p.node(id);
+        let s = n.span;
+        match &n.kind {
+            ExprKind::Call(Target::Builtin(CoreOp::TableFrom), args)
+                if n.table_schema.is_none()
+                    && matches!(
+                        &p.node(args[0]).kind,
+                        ExprKind::Call(Target::Builtin(CoreOp::Rows), _)
+                    ) =>
+            {
+                // The direct round trip preserves its actual input layout.
+                // Two arguments can share an open row type while differing
+                // in column order; the other argument is not its witness.
+                let ExprKind::Call(_, source) = &p.node(args[0]).kind else {
+                    unreachable!("checked row round trip")
+                };
+                match self.eval(source[0], env)? {
+                    table @ V::Table(_) => Ok(Evaluation::Value(table)),
+                    _ => Err(invariant(s, "checked row round trip needs a table")),
+                }
+            }
+            ExprKind::Call(Target::Builtin(CoreOp::Default), args) => {
+                let [fallback, stored] = args.as_slice() else {
+                    return Err(error(s, "invalid fallback operands"));
+                };
+                match self.eval(*stored, env)? {
+                    V::Optional(Some(v)) => Ok(Evaluation::Value(v.as_ref().clone())),
+                    V::Optional(None) => Ok(Evaluation::Next(*fallback, env)),
+                    _ => Err(error(s, "fallback requires an optional second operand")),
+                }
+            }
+            ExprKind::Call(target, ids) => {
+                if matches!(target, Target::Builtin(CoreOp::ArrayForm)) {
+                    if let Some(result) = array_builder::try_form_range(self, id, env, ids) {
+                        return result.map(Evaluation::Value);
+                    }
+                }
+                if !self.suppress_dag && n.ty.array_element().is_some() {
+                    if let Target::Builtin(op) = target {
+                        // The ordinary evaluator already charged root entry. A
+                        // rejected speculation decides no observable failure.
+                        use numerical_plan::Attempt;
+                        match numerical_plan::try_dag(self, *op, id, env) {
+                            Attempt::Done(result) => return result.map(Evaluation::Value),
+                            Attempt::Replay => {
+                                self.suppress_dag = true;
+                                let replay = self.eval_kind(id, env, mark);
+                                self.suppress_dag = false;
+                                return replay;
+                            }
+                            Attempt::Miss => {}
+                        }
+                    }
+                }
+                if n.lift_mode == Some(LiftMode::LeftArray)
+                    && matches!(target, Target::Builtin(op) if numerical_plan::can_start(*op))
+                {
+                    if let Some(result) = numerical_plan::try_eval(self, id, env) {
+                        return result.map(Evaluation::Value);
+                    }
+                }
+                let f = match target {
+                    Target::Symbol(sid) => Some(self.load(env, *sid, s)?),
+                    Target::Builtin(_) | Target::Projection(_) | Target::Constructor(_) => None,
+                };
+                let mut args = Vec::with_capacity(ids.len());
+                for &operand in ids {
+                    args.push(self.eval(operand, env)?);
+                }
+                self.dispatch_call(id, env, f, args, mark)
+            }
+            _ => self.eval_noncall(id, env),
+        }
+    }
+
+    fn dispatch_call(
+        &mut self,
+        id: ExprId,
+        env: usize,
+        f: Option<V>,
+        args: Vec<V>,
+        mark: &mut usize,
+    ) -> R<Evaluation> {
+        let p = self.p;
+        let n = p.node(id);
+        let s = n.span;
+        let ExprKind::Call(target, ids) = &n.kind else {
+            return Err(invariant(s, "missing checked call target"));
+        };
+        let arg_types = |eval: &Self| {
+            ids.iter()
+                .map(|id| eval.type_at(&p.node(*id).ty, env))
+                .collect::<Vec<_>>()
+        };
+        Ok(Evaluation::Value(match target {
+            Target::Builtin(CoreOp::Apply | CoreOp::ApplyTuple) => {
+                let [f, arg]: [V; 2] = args
+                    .try_into()
+                    .map_err(|_| error(s, "invalid typed application"))?;
+                let input = self.type_at(&p.node(ids[1]).ty, env);
+                let output = self.type_at(&n.ty, env);
+                if matches!(target, Target::Builtin(CoreOp::ApplyTuple)) {
+                    let (V::Tuple(v), Type::Tuple(types)) = (arg, input) else {
+                        return Err(error(s, "@@ expects a checked tuple bundle"));
+                    };
+                    let mut f = f;
+                    let sig = self.type_at(&p.node(ids[0]).ty, env);
+                    for (i, (operand, actual)) in v.iter().zip(types).enumerate() {
+                        let next = result_type(&sig, i + 1);
+                        let result = if i + 1 == v.len() {
+                            output.clone()
+                        } else {
+                            next.clone()
+                        };
+                        if i + 1 == v.len() {
+                            return self.prepare_apply(
+                                f,
+                                vec![operand.clone()],
+                                Some(vec![actual]),
+                                Some(result),
+                                s,
+                                Some(mark),
+                            );
+                        }
+                        f = self.apply_unary(f, operand.clone(), actual, result, s)?;
+                    }
+                    f
+                } else {
+                    return self.prepare_apply(
+                        f,
+                        vec![arg],
+                        Some(vec![input]),
+                        Some(output),
+                        s,
+                        Some(mark),
+                    );
+                }
+            }
+            Target::Builtin(op) => {
+                let ty = match &n.evidence {
+                    Some(crate::core::operation::Operation::Numeric { result, .. }) => result,
+                    _ => &n.ty,
+                };
+                let ty = self.type_at(ty, env);
+                if let Some(op) = witnessed_op(*op) {
+                    self.witnessed_core(
+                        op,
+                        args,
+                        &arg_types(self),
+                        &ty,
+                        n.table_schema.as_ref(),
+                        s,
+                    )?
+                } else {
+                    let layout =
+                        if dynamic_schema_operation(*op) && self.frames[env].type_scope.is_some() {
+                            self.p.instance_schema(&ty)
+                        } else {
+                            None
+                        };
+                    self.core(
+                        *op,
+                        args,
+                        &ty,
+                        layout.as_ref().or(n.table_schema.as_ref()),
+                        n.lift_mode,
+                        s,
+                    )?
+                }
+            }
+            Target::Constructor(id) => self.make_variant(*id, args, s)?,
+            Target::Projection(field) => {
+                let [v]: [V; 1] = args
+                    .try_into()
+                    .map_err(|_| error(s, "invalid projection operand count"))?;
+                projection(field, v, s)?
+            }
+            Target::Symbol(_) => {
+                let mut f = f.expect("callee loaded");
+                if let Some(sig) = n.callee_type.as_ref() {
+                    f = self.specialize_fun(f, sig, env);
+                    if !matches!(&f, V::Fun(f) if matches!(f.code, Function::User { open_rows: true, .. }))
+                    {
+                        return self.prepare_apply(f, args, None, None, s, Some(mark));
+                    }
+                }
+                let input = arg_types(self);
+                let output = self.type_at(&n.ty, env);
+                return self.prepare_apply(f, args, Some(input), Some(output), s, Some(mark));
+            }
+        }))
+    }
+
+    fn eval_noncall(&mut self, id: ExprId, env: usize) -> R<Evaluation> {
         let p = self.p;
         let n = p.node(id);
         let s = n.span;
         let convert = |message| error(s, message);
-        Ok(match &n.kind {
+        Ok(Evaluation::Value(match &n.kind {
             ExprKind::Literal(v) => match v {
                 Literal::Integer(i) => {
                     let ty = self.type_at(&n.ty, env);
@@ -93,160 +333,8 @@ impl Eval<'_> {
                 self.type_at(&n.ty, env),
                 n.table_schema.clone(),
             )),
-            ExprKind::Call(Target::Builtin(CoreOp::TableFrom), args)
-                if n.table_schema.is_none()
-                    && matches!(
-                        &p.node(args[0]).kind,
-                        ExprKind::Call(Target::Builtin(CoreOp::Rows), _)
-                    ) =>
-            {
-                // The direct round trip preserves its actual input layout.
-                // Two arguments can share an open row type while differing
-                // in column order; the other argument is not its witness.
-                let ExprKind::Call(_, source) = &p.node(args[0]).kind else {
-                    unreachable!("checked row round trip")
-                };
-                match self.eval(source[0], env)? {
-                    table @ V::Table(_) => table,
-                    _ => return Err(invariant(s, "checked row round trip needs a table")),
-                }
-            }
-            ExprKind::Call(Target::Builtin(CoreOp::Default), args) => {
-                let [fallback, stored] = args.as_slice() else {
-                    return Err(error(s, "invalid fallback operands"));
-                };
-                match self.eval(*stored, env)? {
-                    V::Optional(Some(v)) => v.as_ref().clone(),
-                    V::Optional(None) => self.eval(*fallback, env)?,
-                    _ => return Err(error(s, "fallback requires an optional second operand")),
-                }
-            }
-            ExprKind::Call(target, ids) => {
-                if matches!(target, Target::Builtin(CoreOp::ArrayForm)) {
-                    if let Some(result) = array_builder::try_form_range(self, id, env, ids) {
-                        return result;
-                    }
-                }
-                if !self.suppress_dag && n.ty.array_element().is_some() {
-                    if let Target::Builtin(op) = target {
-                        // The ordinary evaluator already charged root entry. A
-                        // rejected speculation decides no observable failure.
-                        use numerical_plan::Attempt;
-                        match numerical_plan::try_dag(self, *op, id, env) {
-                            Attempt::Done(result) => return result,
-                            Attempt::Replay => {
-                                self.suppress_dag = true;
-                                let replay = self.eval_kind(id, env);
-                                self.suppress_dag = false;
-                                return replay;
-                            }
-                            Attempt::Miss => {}
-                        }
-                    }
-                }
-                if n.lift_mode == Some(LiftMode::LeftArray)
-                    && matches!(target, Target::Builtin(op) if numerical_plan::can_start(*op))
-                {
-                    if let Some(result) = numerical_plan::try_eval(self, id, env) {
-                        return result;
-                    }
-                }
-                let f = match target {
-                    Target::Symbol(sid) => Some(self.load(env, *sid, s)?),
-                    Target::Builtin(_) | Target::Projection(_) | Target::Constructor(_) => None,
-                };
-                let args = ids
-                    .iter()
-                    .map(|id| self.eval(*id, env))
-                    .collect::<R<Vec<_>>>()?;
-                let arg_types = |eval: &Self| {
-                    ids.iter()
-                        .map(|id| eval.type_at(&p.node(*id).ty, env))
-                        .collect::<Vec<_>>()
-                };
-                match target {
-                    Target::Builtin(CoreOp::Apply | CoreOp::ApplyTuple) => {
-                        let [f, arg]: [V; 2] = args
-                            .try_into()
-                            .map_err(|_| error(s, "invalid typed application"))?;
-                        let input = self.type_at(&p.node(ids[1]).ty, env);
-                        let output = self.type_at(&n.ty, env);
-                        if matches!(target, Target::Builtin(CoreOp::ApplyTuple)) {
-                            let (V::Tuple(v), Type::Tuple(types)) = (arg, input) else {
-                                return Err(error(s, "@@ expects a checked tuple bundle"));
-                            };
-                            let mut f = f;
-                            let sig = self.type_at(&p.node(ids[0]).ty, env);
-                            for (i, (operand, actual)) in v.iter().zip(types).enumerate() {
-                                let next = result_type(&sig, i + 1);
-                                let result = if i + 1 == v.len() {
-                                    output.clone()
-                                } else {
-                                    next.clone()
-                                };
-                                f = self.apply_unary(f, operand.clone(), actual, result, s)?;
-                            }
-                            f
-                        } else {
-                            self.apply_unary(f, arg, input, output, s)?
-                        }
-                    }
-                    Target::Builtin(op) => {
-                        let ty = match &n.evidence {
-                            Some(crate::core::operation::Operation::Numeric { result, .. }) => {
-                                result
-                            }
-                            _ => &n.ty,
-                        };
-                        let ty = self.type_at(ty, env);
-                        if let Some(op) = witnessed_op(*op) {
-                            self.witnessed_core(
-                                op,
-                                args,
-                                &arg_types(self),
-                                &ty,
-                                n.table_schema.as_ref(),
-                                s,
-                            )?
-                        } else {
-                            let layout = if dynamic_schema_operation(*op)
-                                && self.frames[env].type_scope.is_some()
-                            {
-                                self.p.instance_schema(&ty)
-                            } else {
-                                None
-                            };
-                            self.core(
-                                *op,
-                                args,
-                                &ty,
-                                layout.as_ref().or(n.table_schema.as_ref()),
-                                n.lift_mode,
-                                s,
-                            )?
-                        }
-                    }
-                    Target::Constructor(id) => self.make_variant(*id, args, s)?,
-                    Target::Projection(field) => {
-                        let [v]: [V; 1] = args
-                            .try_into()
-                            .map_err(|_| error(s, "invalid projection operand count"))?;
-                        projection(field, v, s)?
-                    }
-                    Target::Symbol(_) => {
-                        let mut f = f.expect("callee loaded");
-                        if let Some(sig) = n.callee_type.as_ref() {
-                            f = self.specialize_fun(f, sig, env);
-                            if !matches!(&f, V::Fun(f) if matches!(f.code, Function::User { open_rows: true, .. }))
-                            {
-                                return self.apply(f, args, s);
-                            }
-                        }
-                        let input = arg_types(self);
-                        let output = self.type_at(&n.ty, env);
-                        self.apply_checked(f, args, Some(input), Some(output), s)?
-                    }
-                }
+            ExprKind::Call(..) => {
+                return Err(invariant(s, "checked call bypassed argument evaluation"))
             }
             ExprKind::Tuple(ids) | ExprKind::Sequence(ids) => {
                 if matches!(n.kind, ExprKind::Sequence(_))
@@ -254,34 +342,35 @@ impl Eval<'_> {
                 {
                     return Err(error(s, "sequence exceeds the collection limit"));
                 }
-                let xs = ids
-                    .iter()
-                    .map(|id| self.eval(*id, env))
-                    .collect::<R<Vec<_>>>()?
-                    .into();
+                let xs = resources::SharedValues::try_collect(
+                    ids.len(),
+                    s,
+                    ids.iter().map(|id| self.eval(*id, env)),
+                )?;
                 if matches!(n.kind, ExprKind::Tuple(_)) {
                     V::Tuple(xs)
                 } else {
                     V::Sequence(xs)
                 }
             }
-            ExprKind::Record(fields) => V::Record(
+            ExprKind::Record(fields) => V::Record(resources::SharedValues::try_named(
+                fields.len(),
+                fields.iter().map(|(name, _)| name.len()),
+                s,
                 fields
                     .iter()
-                    .map(|(k, v)| Ok((k.clone(), self.eval(*v, env)?)))
-                    .collect::<R<Vec<_>>>()?
-                    .into(),
-            ),
+                    .map(|(k, v)| Ok((k.clone(), self.eval(*v, env)?))),
+            )?),
             ExprKind::Cases {
                 branches,
                 otherwise,
             } => {
                 for &(a, b) in branches {
                     if as_bool(&self.eval(a, env)?).map_err(convert)? {
-                        return self.eval(b, env);
+                        return Ok(Evaluation::Next(b, env));
                     }
                 }
-                self.eval(*otherwise, env)?
+                return Ok(Evaluation::Next(*otherwise, env));
             }
             ExprKind::Closure { formals, body } => function(Function::User {
                 formals: formals.clone().into(),
@@ -292,14 +381,17 @@ impl Eval<'_> {
             }),
             ExprKind::Pipeline(stages) => {
                 let mut value = V::Unit;
-                for stage in stages {
+                for (i, stage) in stages.iter().enumerate() {
                     let scope = if let Some(input) = stage.input {
-                        let scope = self.frame(env);
+                        let scope = self.frame(env, s)?;
                         self.put(scope, input, value);
                         scope
                     } else {
                         env
                     };
+                    if i + 1 == stages.len() {
+                        return Ok(Evaluation::Next(stage.expr, scope));
+                    }
                     value = self.eval(stage.expr, scope)?;
                 }
                 value
@@ -308,7 +400,7 @@ impl Eval<'_> {
                 boundary,
                 steps,
                 tail,
-            } => match self.block(steps, *tail, env) {
+            } => match self.block(steps, *tail, env, s) {
                 Ok(v) => succeeded(v),
                 Err(Control::Raise {
                     boundary: target,
@@ -338,11 +430,11 @@ impl Eval<'_> {
                 let value = self.eval(*value, env)?;
                 for arm in arms {
                     if let Some(bindings) = self.match_value(&arm.pattern, &value)? {
-                        let local = self.frame(env);
+                        let local = self.frame(env, s)?;
                         for (id, value) in bindings {
                             self.put(local, id, value.clone());
                         }
-                        return self.eval(arm.body, local);
+                        return Ok(Evaluation::Next(arm.body, local));
                     }
                 }
                 return Err(invariant(s, "checked match did not cover the scrutinee"));
@@ -375,11 +467,11 @@ impl Eval<'_> {
                                     .collect()
                             }
                         };
-                        let local = self.frame(env);
+                        let local = self.frame(env, s)?;
                         for (id, v) in bindings {
                             self.put(local, id, v);
                         }
-                        return self.eval(arm.body, local);
+                        return Ok(Evaluation::Next(arm.body, local));
                     }
                     return Err(invariant(
                         s,
@@ -391,8 +483,10 @@ impl Eval<'_> {
             ExprKind::Block {
                 suspended: true, ..
             } => V::Action(Rc::new(Action::Block { expr: id, env })),
-            ExprKind::Block { steps, tail, .. } => self.block(steps, *tail, env)?,
-        })
+            ExprKind::Block { steps, tail, .. } => {
+                return self.prepare_block(steps, *tail, env, s);
+            }
+        }))
     }
     fn match_value<'v>(
         &mut self,
@@ -436,8 +530,24 @@ impl Eval<'_> {
         steps: &[Step],
         tail: Option<ExprId>,
         parent: usize,
+        span: Span,
     ) -> R<V> {
-        let env = self.frame(parent);
+        match self.prepare_block(steps, tail, parent, span)? {
+            Evaluation::Value(value) => Ok(value),
+            Evaluation::Next(body, scope) | Evaluation::Guarded(body, scope) => {
+                self.eval(body, scope)
+            }
+        }
+    }
+
+    fn prepare_block(
+        &mut self,
+        steps: &[Step],
+        tail: Option<ExprId>,
+        parent: usize,
+        span: Span,
+    ) -> R<Evaluation> {
+        let env = self.frame(parent, span)?;
         for step in steps {
             if let Step::Define(d) = step {
                 if !d.formals.is_empty() {
@@ -460,12 +570,22 @@ impl Eval<'_> {
                 _ => {}
             }
         }
-        tail.map(|id| self.eval(id, env)).unwrap_or(Ok(V::Unit))
+        Ok(tail.map_or(Evaluation::Value(V::Unit), |id| Evaluation::Next(id, env)))
     }
 }
 
 impl Eval<'_> {
     pub(in crate::hir_eval) fn execute(&mut self, v: V, span: Span) -> R<V> {
+        super::super::cancellation::checkpoint(span)?;
+        if self.effects > 1 {
+            self.check_native_bridge(span)?;
+        }
+        let result = self.execute_action(v, span)?;
+        super::super::cancellation::checkpoint(span)?;
+        Ok(result)
+    }
+
+    fn execute_action(&mut self, v: V, span: Span) -> R<V> {
         let V::Action(action) = v else {
             return Err(error(span, "expected a suspended action"));
         };
@@ -499,7 +619,7 @@ impl Eval<'_> {
                     ));
                 }
                 self.effects += 1;
-                let result = self.block(steps, *tail, *env);
+                let result = self.block(steps, *tail, *env, p.node(*expr).span);
                 self.effects -= 1;
                 result
             }

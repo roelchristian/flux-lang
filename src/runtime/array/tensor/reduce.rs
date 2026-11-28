@@ -58,7 +58,7 @@ fn along(
     // A zero frame needs no cell volume, even if the pair of shapes is so
     // large that multiplying the inaccessible trailing dimensions would fail.
     if lanes == 0 {
-        return Dense::pack(shape, Rc::from([]), span);
+        return Dense::pack(shape, [].into(), span);
     }
     let width = volume(&dims_at(input.shape(), axes.selected()), span)?;
     // Preflight the planned traversal and result cells before allocating;
@@ -72,7 +72,9 @@ fn along(
     let view = dense(&view, span)?;
     let lease = resources::reserve_for::<V>(lanes).map_err(|e| error(span, e))?;
     let mut result = Vec::with_capacity(lanes);
+    let checkpoint = crate::hir_eval::cancellation::Periodic::new();
     for index in 0..lanes {
+        checkpoint.step().map_err(|e| error(span, e))?;
         let mut items = ordered::lane(view, index, width);
         let value = match reduction {
             Reduction::Unseeded => {

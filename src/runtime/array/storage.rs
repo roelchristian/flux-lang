@@ -3,9 +3,10 @@ use super::{
     equal, error, exact_i128, invariant, resources, Domain, Exact, NumericResult, Rc, Span,
     MAX_RANK, R, V,
 };
+use crate::hir_eval::resources::SharedValues;
 
 pub(super) enum Storage {
-    Shared(Rc<[V]>),
+    Shared(SharedValues<V>),
     Generic(Vec<V>),
     Bool(Vec<bool>),
     Int(Vec<i64>),
@@ -161,7 +162,7 @@ impl Dense {
 
     // The checked HIR element type determines the operation; storage merely
     // compresses values whose tags and exact representation are unchanged.
-    fn packed(shape: Rc<[usize]>, cells: Rc<[V]>) -> NumericResult<V> {
+    fn packed(shape: Rc<[usize]>, cells: SharedValues<V>) -> NumericResult<V> {
         let len = checked_volume(&shape)?;
         if len != cells.len() {
             return Err("array shape does not match the number of elements");
@@ -215,11 +216,15 @@ impl Dense {
                 _ => {}
             }
         }
-        let reservation = resources::reserve_for::<V>(len)?;
-        Self::owned(shape, Storage::Shared(cells), reservation)
+        cells.track()?;
+        Self::owned(shape, Storage::Shared(cells), resources::reserve(0)?)
     }
 
-    pub(in crate::hir_eval) fn pack(shape: Rc<[usize]>, cells: Rc<[V]>, span: Span) -> R<V> {
+    pub(in crate::hir_eval) fn pack(
+        shape: Rc<[usize]>,
+        cells: SharedValues<V>,
+        span: Span,
+    ) -> R<V> {
         Self::packed(shape, cells).map_err(|message| error(span, message))
     }
 
@@ -453,7 +458,7 @@ mod storage_tests {
         let _scope = resources::enter(options).unwrap();
         let mut shape = [10_000_000; MAX_RANK];
         shape[5] = 0;
-        let base_value = value(Dense::pack(Rc::from(shape), Rc::from([]), Span::default()));
+        let base_value = value(Dense::pack(Rc::from(shape), [].into(), Span::default()));
         let base = expect_dense(&base_value).unwrap();
         let reversed: Vec<_> = (0..MAX_RANK).rev().collect();
         let reversed = value(algebra::reorder(base, &reversed, Span::default()));

@@ -51,7 +51,7 @@ fn memory_and_work_limits_fault_before_executing_later_statements() {
         r#"
 !^{
     ! print "before";
-    n := form [4n 4n] (.. 1z 16z);
+    n := form [30n 40n] (.. 1z 1200z);
     ! print # n;
 };
 "#,
@@ -59,7 +59,7 @@ fn memory_and_work_limits_fault_before_executing_later_statements() {
             stdout: "before\n",
             diagnostic: &["R0001", "memory"],
         },
-        &[("FLUX_MAX_MEMORY", "63")],
+        &[("FLUX_MAX_MEMORY", "4096")],
     );
     equivalent(
         r#"
@@ -86,15 +86,15 @@ fn tracked_memory_admission_depends_on_physical_layout() {
         r#"
 !^{
     ! print "entered";
-    a := form [2n] [4z 5z];
+    a := form [256n] (.. 4z 259z);
     ! print (# a, ?! (.: [1n] a));
 };
 "#,
     );
     fixture.check_hir();
-    // Two compact i64s fit; two generic Values do not. Avoid flattening,
-    // which would itself materialize a generic output buffer in either mode.
-    let policy = [("FLUX_MAX_MEMORY", "24")];
+    // The 2 KiB packed buffer plus checked frame/literal payloads fit; 256
+    // boxed generic cells do not. Avoid materializing the entire output.
+    let policy = [("FLUX_MAX_MEMORY", "4096")];
     for mode in [None, Some("run-hir")] {
         let mut optimized = fixture.command(mode);
         configuration(&mut optimized, false, &policy);
@@ -104,7 +104,7 @@ fn tracked_memory_admission_depends_on_physical_layout() {
             "{mode:?}: {}",
             String::from_utf8_lossy(&optimized.stderr)
         );
-        assert_eq!(optimized.stdout, b"entered\n(2, 4)\n");
+        assert_eq!(optimized.stdout, b"entered\n(256, 4)\n");
 
         let mut generic = fixture.command(mode);
         configuration(&mut generic, true, &policy);

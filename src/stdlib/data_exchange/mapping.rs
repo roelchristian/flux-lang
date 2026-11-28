@@ -294,7 +294,7 @@ impl Mapping {
                 }
                 let cells = (0..volume)
                     .map(|i| child.decode(cells.as_ref(), i, budget))
-                    .collect::<Result<Rc<[_]>>>()?;
+                    .collect::<Result<crate::hir_eval::resources::SharedValues<_>>>()?;
                 array::Dense::pack(shape, cells, Span::default())
                     .map_err(|e| Fault::resource(e.into_error().to_string()))?
             }

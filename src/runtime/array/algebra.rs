@@ -125,7 +125,7 @@ pub(super) fn along_axis(
     // be large), but a zero-width axis may still have nonempty output lanes.
     let n = volume(&shape, span)?;
     if n == 0 {
-        return Dense::pack(shape.into(), Rc::from([]), span);
+        return Dense::pack(shape.into(), [].into(), span);
     }
     let shape: Rc<[usize]> = shape.into();
     if let LaneOp::Intrinsic(op, ty) = op {
@@ -170,7 +170,9 @@ pub(super) fn along_axis(
             result.push(value);
         }
     };
+    let checkpoint = crate::hir_eval::cancellation::Periodic::new();
     for lane in 0..lanes {
+        checkpoint.step().map_err(|e| error(span, e))?;
         let start = base(lane, width);
         let mut items = (0..width).map(|i| input.value(start + i * stride));
         let value = match op {
@@ -184,6 +186,7 @@ pub(super) fn along_axis(
                         continue;
                     };
                     for item in items {
+                        checkpoint.step().map_err(|e| error(span, e))?;
                         let cmp = order(&best, &item).map_err(|e| error(span, e))?;
                         if if op == CoreOp::Min {
                             cmp.is_gt()
@@ -198,6 +201,7 @@ pub(super) fn along_axis(
                 CoreOp::All | CoreOp::Any => {
                     let all = op == CoreOp::All;
                     V::Bool(items.try_fold(all, |acc, item| {
+                        checkpoint.step().map_err(|e| error(span, e))?;
                         let item = as_bool(&item).map_err(|e| error(span, e))?;
                         Ok(if all { acc & item } else { acc | item })
                     })?)
@@ -255,7 +259,9 @@ pub(super) fn contracted(
     ty: &Type,
 ) -> NumericResult<V> {
     let mut sum = numeric_identity(ty, false)?;
+    let checkpoint = crate::hir_eval::cancellation::Periodic::new();
     for (x, y) in a.zip(b) {
+        checkpoint.step()?;
         let product = scalar_binary(CoreOp::Mul, x, y, ty)?;
         sum = scalar_binary(CoreOp::Add, sum, product, ty)?;
     }
@@ -300,7 +306,7 @@ pub(super) fn matmul(
     let len = volume(&shape, span)?;
     charge_contraction(eval, len.checked_mul(*k), span)?;
     if len == 0 {
-        return Dense::pack(shape, Rc::from([]), span);
+        return Dense::pack(shape, [].into(), span);
     }
     if let Some(result) = packed::matmul(left, right, shape.clone(), ty, span) {
         return result;

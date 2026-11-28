@@ -1,5 +1,6 @@
 //! Explicit, immutable checked table plans. Construction captures values;
 //! only materialization walks the inputs and invokes row callbacks.
+use crate::hir_eval::resources::SharedValues;
 use crate::{
     hir::{CoreOp, Span, TableSchema},
     hir_eval::{
@@ -559,7 +560,7 @@ pub(in crate::hir_eval) fn apply(
                 return Err(invariant(span, "query profile materialized no table"));
             };
             let count = |count: usize| exact_i128(count as i128, Domain::Natural);
-            Ok(V::Record(Rc::from([
+            Ok(V::Record(SharedValues::from([
                 ("plan".into(), V::String(Rc::from(input.describe()))),
                 ("rows".into(), count(rows.len())),
                 ("work".into(), count(before - eval.fuel)),

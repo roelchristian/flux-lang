@@ -9,6 +9,8 @@ use num_rational::BigRational;
 use num_traits::{Signed, ToPrimitive, Zero};
 use std::{cmp::Ordering, collections::HashMap, rc::Rc};
 mod array;
+mod cancellation;
+pub use cancellation::CancellationToken;
 #[path = "../stdlib/collections.rs"]
 mod collections;
 #[path = "../stdlib/combinators.rs"]
@@ -56,14 +58,16 @@ use engine::{
     error, fun_arg, inner_type, invariant, operation_arity, succeeded, Control, Eval, Failure, R,
 };
 pub use engine::{
-    run, run_with_host, run_with_host_options, run_with_io, run_with_options, run_with_output,
-    view_entry, view_with_host, view_with_host_options, view_with_io, view_with_options,
-    view_with_output, EvaluationStats, NumericalMetrics, PresentedOutput,
+    run, run_with_host, run_with_host_cancellation, run_with_host_options, run_with_io,
+    run_with_options, run_with_output, view_entry, view_with_host, view_with_host_options,
+    view_with_io, view_with_options, view_with_output, EvaluationStats, NumericalMetrics,
+    PresentedOutput,
 };
 pub(crate) use engine::{
-    run_measured_prevalidated, run_options_prevalidated, run_with_host_options_prevalidated,
-    view_options_prevalidated, view_presented_with_host_options_prevalidated,
-    view_timed_with_host_options_prevalidated, view_with_host_options_prevalidated,
+    run_measured_prevalidated, run_options_prevalidated, run_with_host_cancellation_prevalidated,
+    run_with_host_options_prevalidated, view_options_prevalidated,
+    view_presented_with_host_options_prevalidated, view_timed_with_host_options_prevalidated,
+    view_with_host_options_prevalidated,
 };
 use value::{
     as_bool, as_seq, collection, column_rows, equal, function, key, key_with_budget, layout, named,

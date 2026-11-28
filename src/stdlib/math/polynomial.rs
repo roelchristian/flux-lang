@@ -4,6 +4,7 @@ use super::{
     as_seq, exact_i128, numeric_identity, resources, scalar_binary, CoreOp, Domain, NumericResult,
     Prim, Rc, Type, Wide, Zero, V,
 };
+use crate::hir_eval::resources::SharedValues;
 
 const POLY_LIMIT: &str = "polynomial resource limit exceeded";
 const MAX_PAIRS: usize = 1_000_000;
@@ -127,7 +128,7 @@ fn combine(op: CoreOp, lhs: &[V], rhs: &[V], ty: &Type) -> NumericResult<V> {
 
 fn convolve(lhs: &[V], rhs: &[V], ty: &Type) -> NumericResult<V> {
     if lhs.is_empty() || rhs.is_empty() {
-        return Ok(V::Sequence(Rc::from([])));
+        return Ok(V::Sequence(SharedValues::from([])));
     }
     let len = lhs.len() + rhs.len() - 1;
     if len > resources::limits().max_elements || lhs.len().saturating_mul(rhs.len()) > MAX_PAIRS {
@@ -171,7 +172,7 @@ fn calculus(op: CoreOp, coefficients: &[V], ty: &Type) -> NumericResult<V> {
             &zero,
         )
     } else if coefficients.is_empty() {
-        Ok(V::Sequence(Rc::from([])))
+        Ok(V::Sequence(SharedValues::from([])))
     } else {
         collect_coefficients(
             std::iter::once(Ok(zero.clone())).chain(

@@ -1,14 +1,14 @@
 //! Host I/O adapters for evaluation and REPL inspection.
 use super::{
     control::{uncaught, Control},
-    Eval, Frame,
+    Eval,
 };
 use crate::{
     eval::Output,
     hir::{HirProgram, Span},
     hir_eval::{
-        error, inspect, invariant, resources, value::presentation::present, wide, FsInput,
-        PresentationOptions, RuntimeInput, RuntimeOptions, R, V,
+        cancellation, error, inspect, invariant, resources, value::presentation::present, wide,
+        CancellationToken, FsInput, PresentationOptions, RuntimeInput, RuntimeOptions, R, V,
     },
     Error,
 };
@@ -69,7 +69,7 @@ fn evaluate(
         stdin,
         args,
         output,
-        (options, false, None),
+        (options, false, None, None),
         |_| {},
     )
 }
@@ -80,18 +80,38 @@ fn evaluate_observed(
     stdin: &mut dyn BufRead,
     args: &[String],
     output: &mut dyn Write,
-    (options, profile, measured): (RuntimeOptions, bool, Option<&mut NumericalMetrics>),
+    (options, profile, measured, token): (
+        RuntimeOptions,
+        bool,
+        Option<&mut NumericalMetrics>,
+        Option<&CancellationToken>,
+    ),
     complete: impl FnOnce(&Eval<'_>),
 ) -> R<V> {
+    // Install even for ordinary nested runs, so their execution is isolated
+    // from a calling host's unrelated token.
+    let _cancellation = cancellation::Scope::enter(token);
+    let mut options = options;
+    if token.is_some() {
+        // Until the speculative kernels support in-flight checkpoints and a
+        // distinct non-replay cancellation path, controlled runs stay generic.
+        options.optimize = false;
+    }
     let scope = if profile || measured.is_some() {
         resources::enter_measured(options, true)
     } else {
         resources::enter(options)
     }
     .map_err(Control::Fatal)?;
+    let entry_span = program
+        .entry
+        .map_or_else(Span::default, |id| program.node(id).span);
+    cancellation::checkpoint(entry_span)?;
+    let native_stack_anchor = 0u8;
     let mut eval = Eval {
+        native_stack_anchor: &native_stack_anchor,
         p: program,
-        frames: vec![Frame::default()],
+        frames: super::frames::FrameArena::new(),
         input,
         stdin,
         args,
@@ -101,6 +121,7 @@ fn evaluate_observed(
         max_depth: options.resources.max_depth,
         effects: 0,
         suppress_dag: false,
+        controlled: token.is_some(),
         numerical_metrics: measured.is_some().then(NumericalMetrics::default),
     };
     for group in &program.groups {
@@ -122,6 +143,7 @@ fn evaluate_observed(
     } else {
         V::Unit
     };
+    cancellation::checkpoint(entry_span)?;
     if let (Some(report), Some(mut counters)) = (measured, eval.numerical_metrics) {
         counters.work_units = options.resources.max_work - eval.fuel;
         (counters.tracked_peak_bytes, counters.tracked_alloc_bytes) = scope.tracked_memory();
@@ -164,6 +186,46 @@ pub fn run_with_host_options(
     run_with_host_options_prevalidated(program, input, stdin, args, sink, options)
 }
 
+/// Execute a checked program with a host cancellation signal.
+///
+/// This opt-in entry point uses generic checked execution. Cancellation is
+/// fatal and remains distinct from a Flux result. Synchronous host calls
+/// cannot be interrupted in flight; completed effects are not rolled back.
+pub fn run_with_host_cancellation(
+    program: &HirProgram,
+    input: &mut dyn RuntimeInput,
+    stdin: &mut dyn BufRead,
+    args: &[String],
+    sink: &mut dyn Write,
+    options: RuntimeOptions,
+    token: &CancellationToken,
+) -> Result<Output, Error> {
+    crate::hir::validate(program)?;
+    run_with_host_cancellation_prevalidated(program, input, stdin, args, sink, options, token)
+}
+
+pub(crate) fn run_with_host_cancellation_prevalidated(
+    program: &HirProgram,
+    input: &mut dyn RuntimeInput,
+    stdin: &mut dyn BufRead,
+    args: &[String],
+    sink: &mut dyn Write,
+    options: RuntimeOptions,
+    token: &CancellationToken,
+) -> Result<Output, Error> {
+    let value = evaluate_observed(
+        program,
+        input,
+        stdin,
+        args,
+        sink,
+        (options, false, None, Some(token)),
+        |_| {},
+    )
+    .map_err(Control::into_error)?;
+    finish(program, value)
+}
+
 pub(crate) fn run_with_host_options_prevalidated(
     program: &HirProgram,
     input: &mut dyn RuntimeInput,
@@ -192,7 +254,7 @@ pub(crate) fn run_measured_prevalidated(
         stdin,
         args,
         sink,
-        (options, false, Some(&mut report)),
+        (options, false, Some(&mut report), None),
         |_| {},
     )
     .map_err(Control::into_error)?;
@@ -333,7 +395,7 @@ fn view_rendered_with_host_options_prevalidated(
         stdin,
         args,
         sink,
-        (options.0, options.1, None),
+        (options.0, options.1, None, None),
         |eval| {
             stats.work_used = stats.work_limit - eval.fuel;
             stats.frames = eval.frames.len();
@@ -482,6 +544,10 @@ mod tests {
         assert!(preview.stats.work_used > 0 && preview.stats.work_used <= preview.stats.work_limit);
         assert!(preview.stats.frames > 1);
         assert!(preview.stats.optimized);
-        assert_eq!(preview.stats.tracked_peak_bytes, Some(0));
+        // The activation and its leased payload storage are now accounted.
+        assert!(preview
+            .stats
+            .tracked_peak_bytes
+            .is_some_and(|peak| peak > 0));
     }
 }

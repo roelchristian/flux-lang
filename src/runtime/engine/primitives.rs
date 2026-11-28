@@ -428,6 +428,7 @@ impl Eval<'_> {
                 let v = a();
                 let schema = layout(schema, span)?;
                 if let V::Sequence(rows) = v {
+                    rows.track().map_err(|why| error(span, why))?;
                     return Ok(Table::from_checked_rows(rows, schema));
                 }
                 if op == TableRows {
@@ -436,11 +437,7 @@ impl Eval<'_> {
                 if let Some(table) = Table::from_column_record(&v, schema.clone(), span) {
                     return table;
                 }
-                let rows = column_rows(&v, span)?
-                    .into_iter()
-                    .map(|r| V::Record(r.into()))
-                    .collect::<Vec<_>>();
-                Ok(Table::from_rows(rows.into(), schema))
+                Ok(Table::from_rows(column_rows(&v, span)?, schema))
             }
             Rows => match a() {
                 V::Table(table) => Ok(V::Sequence(table.materialize_rows(span)?)),
@@ -529,21 +526,33 @@ impl Eval<'_> {
                         "extension column length does not match table height",
                     ));
                 }
-                let mut out = Vec::with_capacity(rows.len());
-                for (row, new) in rows.iter().zip(extra) {
-                    let mut fs = named(&row, span)?.to_vec();
-                    for (k, v) in new {
-                        if fs.iter().any(|(f, _)| *f == k) {
-                            return Err(error(
-                                span,
-                                format!("df.extend cannot duplicate existing field {k}"),
-                            ));
+                let out = resources::SharedValues::try_collect(
+                    rows.len(),
+                    span,
+                    rows.iter().zip(extra.iter()).map(|(row, new)| {
+                        let old = named(&row, span)?;
+                        let new = named(new, span)?;
+                        for (k, _) in new {
+                            if old.iter().any(|(field, _)| field == k) {
+                                return Err(error(
+                                    span,
+                                    format!("df.extend cannot duplicate existing field {k}"),
+                                ));
+                            }
                         }
-                        fs.push((k, v));
-                    }
-                    out.push(V::Record(fs.into()));
-                }
-                Ok(Table::from_rows(out.into(), schema))
+                        let fields = old.iter().chain(new);
+                        let n = old.len().checked_add(new.len()).ok_or_else(|| {
+                            error(span, "record allocation exceeds addressable size")
+                        })?;
+                        Ok(V::Record(resources::SharedValues::try_named(
+                            n,
+                            fields.clone().map(|(k, _)| k.len()),
+                            span,
+                            fields.cloned().map(Ok),
+                        )?))
+                    }),
+                )?;
+                Ok(Table::from_rows(out, schema))
             }
             SortAsc | SortDesc => {
                 let (f, source) = (a(), a());

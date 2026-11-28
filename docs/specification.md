@@ -1379,6 +1379,17 @@ output are each capped at 1 MiB, with bounds on nesting, nodes and numeric
 expansion (1,000,000-digit decode budget). See the
 [wide-integer, exact-decimal and duplicate-key example](../examples/library/json.flx).
 
+## Tail execution
+
+A saturated user call in a supported tail position uses the same checked
+callable evidence without keeping an ordinary pending return frame. The
+last expression of a block, a selected case or match arm, and the final
+pipeline stage can be tail positions. Operand evaluation, result wrapping
+and effects keep their ordinary order and boundaries. Tail transitions
+still consume work; non-tail nesting and deeply recursive values are
+bounded. See the [tail loop](../examples/tacit/tail-execution.flx) and
+[runtime policy](implementation.md#runtime-policy).
+
 ## Native environment
 
 Run `flux` for a session, `flux --help` for commands, and `flux --version`

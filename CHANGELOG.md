@@ -27,6 +27,13 @@ notes and superseded specifications are in [Git history](https://github.com/roel
   collection operators, and multi-branch tuples and composition. Refresh
   the example corpus without changing its expected outputs.
 
+## Draft 0.32
+
+- Fundamenta: drive checked user calls in true tail position without
+  accumulating ordinary return frames; preserve operand and failure order.
+- Track lexical frame storage and selected shared aggregate payloads, and
+  add opt-in host cancellation outside language-level result recovery.
+
 ## Draft 0.31
 
 - Tensor: add checked dyadic rank mapping, explicit stacking, ordered

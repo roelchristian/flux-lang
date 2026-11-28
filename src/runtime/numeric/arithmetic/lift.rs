@@ -2,7 +2,7 @@
 use super::NumericResult;
 use crate::{
     hir::LiftMode,
-    hir_eval::{array, as_seq, V},
+    hir_eval::{array, as_seq, cancellation::Periodic, V},
 };
 
 pub(in crate::hir_eval) fn lift(
@@ -14,6 +14,11 @@ pub(in crate::hir_eval) fn lift(
     // Indirect callable references are not specialized yet. Direct calls carry
     // an explicit static mode and never use these value tags for selection.
     let mode = mode.ok_or("direct or indirect call lacks checked lifting shape")?;
+    let check = Periodic::new();
+    let cell = |x, y| {
+        check.step()?;
+        f(x, y)
+    };
     Ok(match mode {
         LiftMode::Scalar => f(a, b)?,
         LiftMode::LeftSequence => {
@@ -21,7 +26,7 @@ pub(in crate::hir_eval) fn lift(
             V::Sequence(
                 xs.iter()
                     .cloned()
-                    .map(|x| f(x, b.clone()))
+                    .map(|x| cell(x, b.clone()))
                     .collect::<NumericResult<Vec<_>>>()?
                     .into(),
             )
@@ -31,13 +36,13 @@ pub(in crate::hir_eval) fn lift(
             V::Sequence(
                 xs.iter()
                     .cloned()
-                    .map(|x| f(a.clone(), x))
+                    .map(|x| cell(a.clone(), x))
                     .collect::<NumericResult<Vec<_>>>()?
                     .into(),
             )
         }
         LiftMode::LeftArray | LiftMode::RightArray | LiftMode::ArrayPair => {
-            array::lift_binary(a, b, mode, f)?
+            array::lift_binary(a, b, mode, &cell)?
         }
         LiftMode::Pairwise => {
             let (a, b) = (as_seq(&a)?, as_seq(&b)?);
@@ -48,7 +53,7 @@ pub(in crate::hir_eval) fn lift(
                 a.iter()
                     .cloned()
                     .zip(b.iter().cloned())
-                    .map(|(x, y)| f(x, y))
+                    .map(|(x, y)| cell(x, y))
                     .collect::<NumericResult<Vec<_>>>()?
                     .into(),
             )
@@ -62,17 +67,22 @@ pub(in crate::hir_eval) fn lift_one(
     f: &impl Fn(V) -> NumericResult<V>,
 ) -> NumericResult<V> {
     let mode = mode.ok_or("direct or indirect call lacks checked lifting shape")?;
+    let check = Periodic::new();
+    let cell = |x| {
+        check.step()?;
+        f(x)
+    };
     match mode {
         LiftMode::Scalar => f(a),
         LiftMode::LeftSequence => Ok(V::Sequence(
             as_seq(&a)?
                 .iter()
                 .cloned()
-                .map(f)
+                .map(&cell)
                 .collect::<NumericResult<Vec<_>>>()?
                 .into(),
         )),
-        LiftMode::LeftArray => array::lift_unary(a, f),
+        LiftMode::LeftArray => array::lift_unary(a, &cell),
         _ => Err("invalid unary lifting mode in typed HIR"),
     }
 }

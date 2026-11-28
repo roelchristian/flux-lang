@@ -38,7 +38,7 @@ pub(super) fn contract(
         .collect();
     let len = volume(&shape, span)?;
     if len == 0 {
-        return Dense::pack(shape, Rc::from([]), span);
+        return Dense::pack(shape, [].into(), span);
     }
     let right_count = volume(&right_frame, span)?;
     let width = volume(&left_cell, span)?;
@@ -55,7 +55,9 @@ pub(super) fn contract(
     let right = dense(&right, span)?;
     let lease = resources::reserve_for::<V>(len).map_err(|e| error(span, e))?;
     let mut output = Vec::with_capacity(len);
+    let checkpoint = crate::hir_eval::cancellation::Periodic::new();
     for index in 0..len {
+        checkpoint.step().map_err(|e| error(span, e))?;
         let l = index / right_count;
         let r = index % right_count;
         let value = if left_cell.is_empty() {

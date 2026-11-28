@@ -138,6 +138,23 @@ impl Prepared<'_> {
         )
     }
 
+    /// Execute this checked program using a host cancellation token.
+    /// Controlled execution uses the generic path so speculative work does
+    /// not hide a signal. Completion of an in-progress host call is allowed.
+    pub fn run_with_host_cancellation(
+        &self,
+        input: &mut dyn crate::RuntimeInput,
+        stdin: &mut dyn std::io::BufRead,
+        arguments: &[String],
+        output: &mut dyn std::io::Write,
+        options: crate::RuntimeOptions,
+        token: &crate::CancellationToken,
+    ) -> Result<eval::Output, Error> {
+        hir_eval::run_with_host_cancellation_prevalidated(
+            &self.hir, input, stdin, arguments, output, options, token,
+        )
+    }
+
     /// Describe checked numerical candidates without evaluating operands.
     pub fn numerical_plan(&self) -> String {
         hir_eval::describe_numerical_plan(&self.hir)

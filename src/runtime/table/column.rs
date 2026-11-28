@@ -1,4 +1,5 @@
 //! Immutable typed column payloads and their allocation leases.
+use crate::hir_eval::resources::SharedValues;
 use crate::{
     hir_eval::{exact_i128, resources, Domain, V},
     types::{Prim, Type},
@@ -6,7 +7,7 @@ use crate::{
 use std::{collections::HashMap, mem::size_of, rc::Rc};
 
 enum Data {
-    Shared(Rc<[V]>),
+    Shared(SharedValues<V>),
     Boxed(Vec<V>),
     Bool(Vec<u64>),
     Int(Vec<i64>),
@@ -142,8 +143,9 @@ impl Column {
         })
     }
 
-    pub(super) fn from_shared(values: Rc<[V]>) -> Option<Self> {
-        let memory = resources::reserve_for::<V>(values.len()).ok()?;
+    pub(super) fn from_shared(values: SharedValues<V>) -> Option<Self> {
+        values.track().ok()?;
+        let memory = resources::reserve(0).ok()?;
         Some(Self {
             data: Data::Shared(values),
             validity: None,
@@ -151,7 +153,7 @@ impl Column {
         })
     }
 
-    pub(super) fn shared(&self) -> Option<&Rc<[V]>> {
+    pub(super) fn shared(&self) -> Option<&SharedValues<V>> {
         match &self.data {
             Data::Shared(values) => Some(values),
             _ => None,

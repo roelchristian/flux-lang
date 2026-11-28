@@ -33,7 +33,7 @@ pub(super) fn rank2(
     if len == 0 {
         // A broadcast zero-frame may make inaccessible trailing products huge.
         // Do not prepare cell views (or make a sample call) for such a frame.
-        return Dense::pack(shape, Rc::from([]), span);
+        return Dense::pack(shape, [].into(), span);
     }
     let left_cells = left_frame.cells(span)?;
     let right_cells = right_frame.cells(span)?;
@@ -71,14 +71,18 @@ pub(super) fn stack(cell_shape: &V, input: &Dense, eval: &mut Eval<'_>, span: Sp
         }
     }
     if len == 0 {
-        return Dense::pack(output_shape, Rc::from([]), span);
+        return Dense::pack(output_shape, [].into(), span);
     }
 
     eval.charge_work(len, span)?;
     let lease = resources::reserve_for::<V>(len).map_err(|e| error(span, e))?;
     let mut output = Vec::with_capacity(len);
+    let checkpoint = crate::hir_eval::cancellation::Periodic::new();
     for item in input.iter() {
-        output.extend(dense(&item, span)?.iter());
+        for value in dense(&item, span)?.iter() {
+            checkpoint.step().map_err(|e| error(span, e))?;
+            output.push(value);
+        }
     }
     Dense::pack_values_reserved(output_shape, output, lease, span)
 }

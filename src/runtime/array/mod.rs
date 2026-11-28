@@ -4,6 +4,7 @@ use super::{
     numeric_reduce, order, resources, scalar_binary, CoreOp, Domain, Eval, Exact, LiftMode,
     NumericResult, Rc, Span, Type, R, V,
 };
+use crate::hir_eval::resources::SharedValues;
 
 mod algebra;
 pub(super) mod builder;
@@ -31,7 +32,7 @@ fn shape(arg: &V, span: Span) -> R<Rc<[usize]>> {
         .collect::<Result<Rc<[usize]>, _>>()
 }
 
-fn seq(arg: &V, span: Span) -> R<Rc<[V]>> {
+fn seq(arg: &V, span: Span) -> R<SharedValues<V>> {
     match arg {
         V::Sequence(xs) => Ok(xs.clone()),
         _ => Err(invariant(

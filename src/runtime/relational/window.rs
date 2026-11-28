@@ -1,4 +1,5 @@
 //! Strict row-aligned windows and schema-driven table reshaping.
+use crate::hir_eval::resources::SharedValues;
 use crate::hir_eval::{
     error, exact_i128, invariant, key_with_budget, layout, math::statistica, numeric_identity,
     resources, scalar_binary, wide, BigRational, CoreOp, Domain, Eval, Exact, Key, Prim, Rc, Span,
@@ -508,7 +509,7 @@ fn expand(
             }
         }
         for value in values.iter() {
-            let fields: Rc<[V]> = if unpivot {
+            let fields: SharedValues<V> = if unpivot {
                 let V::Tuple(fields) = value else {
                     return Err(invariant(
                         span,
@@ -521,9 +522,9 @@ fn expand(
                         "checked unpivot expects a string column label",
                     ));
                 };
-                Rc::from([row.clone(), column.clone(), value.clone()])
+                SharedValues::from([row.clone(), column.clone(), value.clone()])
             } else {
-                Rc::from([row.clone(), value.clone()])
+                SharedValues::from([row.clone(), value.clone()])
             };
             out.values.push(V::Tuple(fields));
         }
@@ -580,7 +581,7 @@ fn pivot(
     out.memory.try_reserve(1).map_err(|_| alloc(span))?;
     out.memory.push(dictionaries);
     for (key, cells) in groups {
-        out.values.push(V::Record(Rc::from([
+        out.values.push(V::Record(SharedValues::from([
             ("key".into(), key),
             ("cells".into(), V::Dict(cells.into())),
         ])));

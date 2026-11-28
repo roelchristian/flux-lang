@@ -1,6 +1,7 @@
 //! Whole-table callbacks are barriers, not row expressions. These stages
 //! delegate to the checked callable exactly once and never reorder it.
 use super::Mapper;
+use crate::hir_eval::resources::SharedValues;
 use crate::{
     hir::{Span, TableSchema},
     hir_eval::{error, invariant, resources, Eval, Table, R, V},
@@ -65,7 +66,7 @@ pub(super) fn window(
     rows.try_reserve_exact(values.len())
         .map_err(|_| error(span, "cannot allocate query window result"))?;
     for (row, value) in table.iter().zip(values.iter()) {
-        rows.push(V::Tuple(Rc::from([row, value.clone()])));
+        rows.push(V::Tuple(SharedValues::from([row, value.clone()])));
     }
     Ok(Table::from_rows_tracked(rows, schema.clone(), vec![memory]))
 }

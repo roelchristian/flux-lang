@@ -43,9 +43,12 @@ pub(super) fn variant(
             format!("standard constructor {owner}.{name} missing from HIR"),
         )
     })?;
+    let depth = crate::hir_eval::value::depth::nominal_depth(&fields, || Ok(()))?
+        .ok_or_else(|| invariant(span, "unexpected recursive standard error payload"))?;
     Ok(V::Variant(Rc::new(VariantValue {
         constructor,
         name: Rc::from(name),
+        depth,
         fields: fields.into(),
     })))
 }

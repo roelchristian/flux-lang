@@ -110,7 +110,7 @@ fn shared_memory_denial_keeps_the_range_span_and_precedes_shape_mismatch() {
         r#"
 !^{
     ! print "entered";
-    a := form [1n] (.. 3z 4z);
+    a := form [1n] (.. 3z 1202z);
     ! print # a;
 };
 "#,
@@ -118,6 +118,6 @@ fn shared_memory_denial_keeps_the_range_span_and_precedes_shape_mismatch() {
             stdout: "entered\n",
             diagnostic: &["R0001", "tracked runtime memory", "test.flx:4:"],
         },
-        &[("FLUX_MAX_MEMORY", "15")],
+        &[("FLUX_MAX_MEMORY", "4096")],
     );
 }
