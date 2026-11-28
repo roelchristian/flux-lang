@@ -59,6 +59,19 @@ impl Parser {
     pub(super) fn arity_header_at(&self, i: usize) -> bool {
         self.at(i + 1) == "/" && matches!(self.at(i + 3), ":=" | "=>" | ":" | ":#" | "|")
     }
+    /// The layout translator retains the arrow only for declaration
+    /// bodies, not for a record or other value in expression position.
+    pub(super) fn implicit_unary_header_at(&self, i: usize) -> bool {
+        let arrow = match self.at(i + 1) {
+            "=>" => Some(i + 1),
+            ":" | ":#" => self.find(i + 2, &["=>"], &[";", ":="]),
+            _ => None,
+        };
+        arrow
+            .and_then(|j| self.toks.get(j + 1))
+            .is_some_and(|open| open.text == "{" && open.start == open.end)
+    }
+
     pub(super) fn declared_arity(&self, i: usize) -> PResult<(usize, Range<usize>)> {
         let [name, slash, count] = &self.toks[i..i + 3] else {
             unreachable!("arity candidates have at least three tokens");
@@ -88,6 +101,7 @@ impl Parser {
             ":=" | "::" => true,
             "[" => self.type_head(i).is_some(),
             "/" => self.arity_header_at(i),
+            "=>" | ":" | ":#" if self.implicit_unary_header_at(i) => true,
             ":" | ":#" => self.find(i + 2, &[":="], &[";"]).is_some(),
             "(" => self.end_of_group(i + 1).is_some_and(|j| {
                 self.at(j + 1) == ":="
@@ -142,6 +156,9 @@ impl Parser {
                     }
                     "::" => Some(Binding::Record),
                     "/" => Some(Binding::Callable(self.declared_arity(i)?.0)),
+                    "=>" | ":" | ":#" if self.implicit_unary_header_at(i) => {
+                        Some(Binding::Callable(1))
+                    }
                     "(" => {
                         let end = self.end_of_group(i + 1).ok_or_else(|| {
                             Error::new(self.toks[i].start, "unclosed parameter list")

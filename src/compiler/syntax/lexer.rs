@@ -8,6 +8,45 @@ pub struct Token {
     pub end: usize,
 }
 
+/// Recognize the adjacent prefix of a parenthesized anonymous tacit
+/// function. Keep its ordinary punctuation tokens so delimiter tracking,
+/// source spans, and legacy symbol disambiguation need no new token kind.
+/// The parser checks the arity value, including suffixes and bounds.
+pub(crate) fn compact_tacit_prefix(amp: &Token, following: &[Token]) -> Option<usize> {
+    let [first, rest @ ..] = following else {
+        return None;
+    };
+    if amp.text != "&" || amp.end != first.start {
+        return None;
+    }
+    if first.text == "(" {
+        return Some(1);
+    }
+    let [colon, open, ..] = rest else {
+        return None;
+    };
+    (first
+        .text
+        .trim_start_matches('-')
+        .as_bytes()
+        .first()
+        .is_some_and(u8::is_ascii_digit)
+        && colon.text == ":"
+        && first.end == colon.start
+        && open.text == "("
+        && colon.end == open.start)
+        .then_some(3)
+}
+
+/// Is this particular opening parenthesis the end of a compact prefix?
+pub(crate) fn compact_tacit_opening(tokens: &[Token], open: usize) -> bool {
+    [1, 3].into_iter().any(|width| {
+        open.checked_sub(width).is_some_and(|amp| {
+            compact_tacit_prefix(&tokens[amp], &tokens[amp + 1..=open]) == Some(width)
+        })
+    })
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Delimiter {
     Brace,

@@ -2,7 +2,7 @@
 //! Never render a reconstructed AST: even filtered punctuation and comments
 //! belong to the user's original source.
 use crate::{
-    lexer::{is_ident, lex, Delimiter, Token},
+    lexer::{compact_tacit_opening, is_ident, lex, Delimiter, Token},
     parser::FormattingApplication,
     Error,
 };
@@ -127,6 +127,9 @@ fn spacing(source: &str, tokens: &[Token], i: usize) -> usize {
     }
     if Delimiter::opening(first) == Some(Delimiter::Brace) && second == "}" {
         return usize::from(!adjacent);
+    }
+    if second == "(" && compact_tacit_opening(tokens, i) {
+        return 0;
     }
     if matches!(second, "(" | "[") && adjacent && first.as_bytes()[0].is_ascii_lowercase() {
         return 0; // A declaration's parameter list or a nominal type application.
@@ -480,6 +483,7 @@ fn token_structure_matches(old: &[Token], new: &[Token], offside: bool) -> bool 
             .all(|(j, (old_pair, new_pair))| {
                 let [left, right] = [&old_pair[0], &old_pair[1]];
                 let compact = (left.text == "&" && right.text == ".")
+                    || right.text == "(" && compact_tacit_opening(old, j + 1)
                     || left.text == "#"
                     || nominal_bracket(left, right)
                     || tilde_identifier(left, right)

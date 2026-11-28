@@ -6,7 +6,7 @@ use super::{
     TypeAnnotationKind, Variant,
 };
 use crate::{
-    lexer::{is_ident, Delimiter, Token},
+    lexer::{compact_tacit_prefix, is_ident, Delimiter, Token},
     Error,
 };
 use std::collections::HashSet;
@@ -177,6 +177,9 @@ impl Parser {
             let header = self.declared_arity(head)?;
             self.pos += 2;
             Some(header)
+        } else if self.implicit_unary_header_at(head) {
+            let name = &self.toks[head];
+            Some((1, name.start..name.end))
         } else {
             None
         };
@@ -331,7 +334,13 @@ impl Parser {
                     last -= 1;
                 }
                 let supported = match self.at(atom) {
-                    "&{" => true, // A tacit expression may contain an eager capture block.
+                    // A tacit expression may contain an eager capture block.
+                    "&{" => true,
+                    "&" if compact_tacit_prefix(&self.toks[atom], &self.toks[atom + 1..])
+                        .is_some() =>
+                    {
+                        true
+                    }
                     "&" | "\\" => matches!(
                         body,
                         Expr::Lambda(..) | Expr::TypedLambda(..) | Expr::Ref(..)

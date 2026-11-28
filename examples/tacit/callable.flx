@@ -1,7 +1,7 @@
---- /1 is both the prefix operand count and the tacit input count.
-sq/1 => * . .
-cube/1 => * . sq
-fourth/1 => sq sq
+--- Unary tacit declarations have one prefix operand and one tacit input.
+sq => * . .
+cube => * . sq
+fourth => sq sq
 
 tree[~a] ::
     | leaf ~a

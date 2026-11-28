@@ -23,7 +23,7 @@ Neither form infers a direct arity from the type or the body.
 | Form | Contract |
 | --- | --- |
 | `x := EXPR` | Bind an immutable value. A function value is invoked with `@` or `@@`, not direct prefix application to the binding. |
-| `f/N => BODY` | Declare a direct callable of arity N and a tacit body with N inputs. |
+| `f => BODY`, `f/N => BODY` | Declare a direct callable with N tacit inputs. An omitted suffix means exactly one input. |
 | `f(x, y) := EXPR` | Declare a direct callable. The parameter list determines its arity. |
 | `t :: SCHEMA` | Declare a nominal record or sum type, optionally with type parameters. |
 | `f/N := FUNCTION` | Declare a direct callable backed by a tacit function, reference or lambda. Useful when N is smaller than the function's full curried arity. |
@@ -38,7 +38,7 @@ See [types](#types-and-inference) for annotations and qualifiers.
 declaration     = value | named | tacit | nominal | callable-value ;
 value           = name [ ":" TYPE ] ":=" expression ;
 named           = name "(" parameters ")" [ ":" TYPE ] [ qualifiers ] ":=" expression ;
-tacit           = arity-head "=>" tacit-body ;
+tacit           = name [ "/" arity ] [ ":" TYPE ] [ qualifiers ] "=>" tacit-body ;
 nominal         = name [ "[" type-parameters "]" ] "::" schema ;
 callable-value  = arity-head ":=" function-form ;
 arity-head      = name "/" arity [ ":" TYPE ] [ qualifiers ] ;
@@ -142,17 +142,21 @@ stage supplies the result and has no semicolon. See
 Declare a directly callable function without naming its inputs:
 
 ```flux
-sq/1 => * . .
-cube/1 => * . sq
-fourth/1 => sq sq
+sq => * . .
+cube => * . sq
+fourth => sq sq
 affine/3 => + (* $1 $2) $3
 ```
 
-The number in `name/N => BODY` is both the direct call's operand count
-and the tacit body's input count, from 1 to 64. The header and its full
-curried annotation can be written as `sq/1 : ~a -> ~a | num ~a => * . .`.
-The slash, name and unsuffixed numeral are adjacent. Interfaces publish N
-independently of type. A body can follow `=>` on the same line or start
+A declaration `name => BODY` has exactly one operand and one tacit input;
+nothing is inferred from its body. The explicit unary spelling
+`name/1 => BODY` remains valid. In `name/N => BODY`, N is both the
+direct call's operand count and the tacit body's input count, from 1 to
+64. For example, write `sq : ~a -> ~a | num ~a => * . .` with a complete
+annotation. When written, the slash, name and unsuffixed numeral are
+adjacent. Interfaces publish N independently of type. A line-ending
+`Name =>` followed by field assignments in expression position still
+constructs a nominal record only if Name resolves to its constructor. A body can follow `=>` on the same line or start
 on the next line at a deeper margin. Direct operands evaluate once, left
 to right, before the body is constructed. Partial application does not
 evaluate the body's captures early. See [direct calls](../examples/tacit/callable.flx)
@@ -256,6 +260,16 @@ types, ordering and failure rules; none implicitly executes actions
 or unwraps optionals or results.
 
 ### Explicit tacit arity
+
+Write `&(BODY)` for a compact first-class unary tacit function or
+`&N:(BODY)` for N inputs, where N is an unsuffixed integer from 1 to 64.
+The prefix punctuation is adjacent. For example, `&(* . .)` squares its
+input, and `&2:(- $2 $1)` subtracts the first argument from the second.
+The parentheses delimit a single modern tacit expression: they do not
+denote an ordinary tuple or an additional call. A compact function may
+itself be an operand, for example `@: &(* . .) xs`. Compact and layout
+bodies use the same lexical references, capture timing and generalization
+rules.
 
 `& =>` constructs a first-class unary function and `&N: =>` constructs
 a first-class function of N inputs; neither declares a directly callable

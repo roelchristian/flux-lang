@@ -3,7 +3,7 @@
 use super::{combinators, tacit, Binding, Expr, FormattingApplication, Origin, PResult, Parser};
 use crate::{
     diagnostic::Span,
-    lexer::{decode_literal, Token},
+    lexer::{compact_tacit_prefix, decode_literal, Token},
     visible_symbol, Error,
 };
 use std::{
@@ -249,6 +249,9 @@ impl Parser {
             // unambiguous without delimiters.
             "&" if matches!(self.peek(), "@*" | "@?") => self.inline_tacit(),
             "&" => {
+                if let Some(width) = compact_tacit_prefix(&t, &self.toks[self.pos..]) {
+                    return self.compact_anonymous_tacit(width, 0);
+                }
                 let n = self.next()?;
                 if n.text == "." && t.end == n.start {
                     return Ok(tacit::identity(n.start..n.end, &mut self.origins));

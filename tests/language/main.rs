@@ -3,6 +3,7 @@ mod support;
 
 mod calculus;
 mod callable_declarations;
+mod compact_tacit;
 mod contextual_calculus;
 mod dictionaries;
 mod fallible_actions;
