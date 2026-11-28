@@ -1,8 +1,8 @@
 //! Exact integer operations. Resource exhaustion is distinct from a proof of
 //! compositeness, and a factorization is returned only with proven prime factors.
 use super::{
-    resources, wide, BigRational, CoreOp, Domain, Integer, NumericResult, Rc, ToPrimitive, Type,
-    Wide, Zero, COLLECTION_LIMIT, V,
+    resources, wide, BigRational, CoreOp, Domain, Integer, NumericResult, ToPrimitive, Type, Wide,
+    Zero, COLLECTION_LIMIT, V,
 };
 use num_bigint::BigUint;
 use num_traits::One;
@@ -477,7 +477,7 @@ fn divisor_values(n: BigUint, factors: Factors) -> NumericResult<V> {
     let values = values
         .into_iter()
         .map(natural_value)
-        .collect::<NumericResult<Rc<_>>>()?;
+        .collect::<NumericResult<crate::hir_eval::resources::SharedValues<_>>>()?;
     Ok(V::Sequence(values))
 }
 

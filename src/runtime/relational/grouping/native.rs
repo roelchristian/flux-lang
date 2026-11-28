@@ -1,5 +1,6 @@
 //! Native grouped reducers over checked callbacks and schema witnesses.
 use super::{admit_height, key_slot, Ordered, Tracked};
+use crate::hir_eval::resources::SharedValues;
 use crate::hir_eval::{
     as_bool, error, exact_i128, invariant, math::statistical, numeric_identity, order, resources,
     scalar_binary, wide, CoreOp, Domain, Eval, Rc, Span, Table, TableSchema, Type, R, V,
@@ -389,7 +390,7 @@ fn finish(results: Tracked<(V, V)>, schema: Rc<TableSchema>, span: Span) -> R<V>
     rows.memory
         .push(resources::reserve_for::<(Box<str>, V)>(slots).map_err(|why| error(span, why))?);
     for (key, value) in results.items {
-        rows.items.push(V::Record(Rc::from([
+        rows.items.push(V::Record(SharedValues::from([
             ("key".into(), key),
             ("value".into(), value),
         ])));

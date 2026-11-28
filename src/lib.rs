@@ -47,16 +47,16 @@ pub use api::{
 pub use csv::{FsInput, OpenedInput, RuntimeInput};
 pub use diagnostic::error::Error;
 pub use hir_eval::{
-    EvaluationStats, NumericalMetrics, PresentationOptions, PresentedOutput, ResourcePolicy,
-    RuntimeOptions,
+    CancellationToken, EvaluationStats, NumericalMetrics, PresentationOptions, PresentedOutput,
+    ResourcePolicy, RuntimeOptions,
 };
 pub use tooling::{
     builtin_documentation, documentation_comments, format_path, format_source, DocComment,
 };
 
 /// Current language release, independent of the Cargo package version.
-pub const LANGUAGE_DRAFT: &str = "0.31";
-pub const LANGUAGE_RELEASE: &str = "Tensor";
+pub const LANGUAGE_DRAFT: &str = "0.32";
+pub const LANGUAGE_RELEASE: &str = "Fundamenta";
 
 pub(crate) use core::standard_errors;
 pub(crate) use symbol_name::visible_symbol;

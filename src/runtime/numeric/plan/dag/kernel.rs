@@ -1,5 +1,6 @@
 //! Admission-time selection of concrete, checked lane operations.
 use crate::{
+    builtins::{for_operation, CallbackBehavior, Effect},
     core::operation::Operation,
     hir::{CoreOp, ExprId, ExprKind, HirProgram, LiftMode, Literal, Target},
     hir_eval::numeric::TotalRealUnary,
@@ -133,13 +134,23 @@ pub(super) fn source(p: &HirProgram, id: ExprId) -> Option<Source> {
             Some(Source::Literal(literal(v, domain)?))
         }
         ExprKind::Call(Target::Builtin(op), ids) if dense => {
-            if ids.len() != crate::builtins::for_operation(*op)?.arity
-                || ids.iter().any(|child| child.0 >= id.0)
-            {
+            let spec = for_operation(*op)?;
+            if ids.len() != spec.arity || ids.iter().any(|child| child.0 >= id.0) {
                 return None;
             }
             let left = &p.arena.get(ids.first()?.0)?.ty;
             let right = ids.get(1).and_then(|x| p.arena.get(x.0)).map(|x| &x.ty);
+            let contract = match right {
+                Some(right) => spec.execution_contract(&[left, right], &node.ty, node.lift_mode),
+                None => spec.execution_contract(&[left], &node.ty, node.lift_mode),
+            };
+            if contract.effect != Effect::Pure
+                || contract.callbacks != CallbackBehavior::NoCallbacks
+                || contract.returns_recoverable_failure
+            {
+                return None;
+            }
+            // Partial pure kernels still require proof of ordered replay.
             let (ld, la) = type_shape(left)?;
             let rd = right.map(type_shape).unwrap_or(Some((ld, false)))?.0;
 

@@ -9,6 +9,9 @@ use std::{
     rc::Rc,
 };
 
+mod shared;
+pub(super) use shared::SharedValues;
+
 pub(crate) const RANK_CEILING: usize = 16;
 const DEPTH_CEILING: u16 = 128;
 const TRACKED_MEMORY_LIMIT: &str = "tracked runtime memory limit exceeded";
@@ -144,18 +147,14 @@ pub(super) fn available_memory() -> usize {
 }
 
 pub(super) struct Scope {
+    ledger: Rc<Ledger>,
     previous_options: RuntimeOptions,
     previous_ledger: Option<Rc<Ledger>>,
 }
 
 impl Scope {
     pub(super) fn tracked_memory(&self) -> (usize, usize) {
-        LEDGER.with_borrow(|ledger| {
-            ledger
-                .as_deref()
-                .and_then(|ledger| ledger.measured.as_ref())
-                .map_or((0, 0), Cell::get)
-        })
+        self.ledger.measured.as_ref().map_or((0, 0), Cell::get)
     }
 }
 
@@ -165,14 +164,15 @@ pub(super) fn enter(options: RuntimeOptions) -> Result<Scope, Error> {
 
 pub(super) fn enter_measured(options: RuntimeOptions, track_peak: bool) -> Result<Scope, Error> {
     options.validate()?;
-    let ledger = Ledger {
+    let ledger = Rc::new(Ledger {
         used: Cell::new(0),
         measured: track_peak.then(|| Cell::new((0, 0))),
         cap: options.resources.max_memory,
-    };
+    });
     Ok(Scope {
         previous_options: OPTIONS.replace(options),
-        previous_ledger: LEDGER.replace(Some(Rc::new(ledger))),
+        previous_ledger: LEDGER.replace(Some(ledger.clone())),
+        ledger,
     })
 }
 
@@ -208,11 +208,85 @@ impl Drop for MemoryReservation {
 }
 
 pub(super) fn reserve(bytes: usize) -> super::NumericResult<MemoryReservation> {
-    if bytes > available_memory() {
-        return Err(TRACKED_MEMORY_LIMIT);
+    MemoryReservation::empty().additional(bytes)
+}
+
+pub(super) fn reserve_for<T>(n: usize) -> super::NumericResult<MemoryReservation> {
+    reserve(n.checked_mul(size_of::<T>()).ok_or(TRACKED_MEMORY_LIMIT)?)
+}
+
+/// Capacity reservation is acquired before growth and belongs to the backing
+/// vector, not the ambient TLS scope at drop time. A truncated arena can reuse
+/// its high-water capacity without debiting a second time.
+pub(super) struct TrackedVec<T> {
+    items: Vec<T>,
+    memory: MemoryReservation,
+}
+impl<T> TrackedVec<T> {
+    pub(super) fn new() -> Self {
+        Self {
+            items: Vec::new(),
+            memory: MemoryReservation::empty(),
+        }
     }
-    let reservation = LEDGER.with_borrow(|ledger| {
-        ledger.as_ref().map(|ledger| {
+    pub(super) fn try_push(&mut self, value: T) -> super::NumericResult<()> {
+        if self.items.len() == self.items.capacity() {
+            let cap = self.items.capacity();
+            let minimum = cap.checked_add(1).ok_or(TRACKED_MEMORY_LIMIT)?;
+            let slots_left = self.memory.remaining() / size_of::<T>().max(1);
+            let target = cap
+                .saturating_mul(2)
+                .max(minimum)
+                .min(cap.saturating_add(slots_left));
+            if target < minimum {
+                return Err(TRACKED_MEMORY_LIMIT);
+            }
+            let extra = target - cap;
+            let bytes = extra
+                .checked_mul(size_of::<T>())
+                .ok_or(TRACKED_MEMORY_LIMIT)?;
+            let incoming = self.memory.additional(bytes)?;
+            self.items
+                .try_reserve_exact(extra)
+                .map_err(|_| TRACKED_MEMORY_LIMIT)?;
+            self.memory.absorb(incoming);
+        }
+        self.items.push(value);
+        Ok(())
+    }
+    pub(super) fn truncate(&mut self, len: usize) {
+        self.items.truncate(len);
+    }
+}
+impl<T> std::ops::Deref for TrackedVec<T> {
+    type Target = [T];
+    fn deref(&self) -> &[T] {
+        &self.items
+    }
+}
+impl<T> std::ops::DerefMut for TrackedVec<T> {
+    fn deref_mut(&mut self) -> &mut [T] {
+        &mut self.items
+    }
+}
+
+impl MemoryReservation {
+    fn empty() -> Self {
+        Self {
+            reservation: LEDGER.with_borrow(|s| s.as_ref().map(|ledger| (Rc::clone(ledger), 0))),
+        }
+    }
+    fn remaining(&self) -> usize {
+        self.reservation.as_ref().map_or_else(
+            || limits().max_memory,
+            |(ledger, _)| ledger.cap - ledger.used.get(),
+        )
+    }
+    fn additional(&self, bytes: usize) -> super::NumericResult<Self> {
+        if bytes > self.remaining() {
+            return Err(TRACKED_MEMORY_LIMIT);
+        }
+        let reservation = self.reservation.as_ref().map(|(ledger, _)| {
             let used = ledger.used.get() + bytes;
             ledger.used.set(used);
             if let Some(measured) = &ledger.measured {
@@ -220,22 +294,25 @@ pub(super) fn reserve(bytes: usize) -> super::NumericResult<MemoryReservation> {
                 measured.set((peak.max(used), total.saturating_add(bytes)));
             }
             (Rc::clone(ledger), bytes)
-        })
-    });
-    Ok(MemoryReservation { reservation })
+        });
+        Ok(Self { reservation })
+    }
+    fn absorb(&mut self, mut other: Self) {
+        if let (Some((a, bytes)), Some((b, extra))) =
+            (&mut self.reservation, other.reservation.take())
+        {
+            debug_assert!(Rc::ptr_eq(a, &b));
+            *bytes += extra;
+        }
+    }
 }
-
-pub(super) fn reserve_for<T>(n: usize) -> super::NumericResult<MemoryReservation> {
-    reserve(n.checked_mul(size_of::<T>()).ok_or(TRACKED_MEMORY_LIMIT)?)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
     fn profiling_tracks_peak_live_leases_inside_its_own_scope_only() {
-        let _outer = enter_measured(RuntimeOptions::default(), true).unwrap();
+        let outer = enter_measured(RuntimeOptions::default(), true).unwrap();
         assert_eq!(tracked_peak_bytes(), Some(0));
         let first = reserve(24).unwrap();
         let second = reserve(16).unwrap();
@@ -245,6 +322,7 @@ mod tests {
             let _inner = enter(RuntimeOptions::default()).unwrap();
             let _scratch = reserve(256).unwrap();
             assert_eq!(tracked_peak_bytes(), None);
+            assert_eq!(outer.tracked_memory(), (40, 40));
         }
         assert_eq!(tracked_peak_bytes(), Some(40));
         drop(first);

@@ -1,5 +1,6 @@
 //! Ordered, weighted and count statistics; ties are stable in source order.
 use super::*;
+use crate::hir_eval::resources::SharedValues;
 use crate::hir_eval::{key_with_budget, Key, KEY_WORK_LIMIT};
 use std::collections::HashMap;
 
@@ -210,7 +211,7 @@ pub(super) fn frequency(op: CoreOp, xs: &[V], call: &mut Call<'_, '_>) -> R<V> {
             out.extend(
                 counts
                     .iter()
-                    .map(|&(i, n)| V::Tuple(Rc::from([xs[i].clone(), natural(n)]))),
+                    .map(|&(i, n)| V::Tuple(SharedValues::from([xs[i].clone(), natural(n)]))),
             );
         }
         _ => return Err(call.fail("invalid checked frequency operation")),
@@ -270,7 +271,11 @@ pub(super) fn histogram(bins: usize, xs: &[V], ar: Arithmetic, call: &mut Call<'
             call.number(ar.add(&lo, &ar.mul(&range, &p).map_err(|m| call.fail(m))?))?
         };
         let right = call.number(ar.value(right))?;
-        out.push(V::Tuple(Rc::from([left, right.clone(), natural(count)])));
+        out.push(V::Tuple(SharedValues::from([
+            left,
+            right.clone(),
+            natural(count),
+        ])));
         left = right;
     }
     Ok(values(out))

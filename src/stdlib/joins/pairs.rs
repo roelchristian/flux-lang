@@ -436,7 +436,7 @@ pub(super) fn materialize(
 ) -> R<V> {
     let count = pairs.len();
     if count == 0 {
-        return Ok(Table::from_rows(Rc::from([]), schema));
+        return Ok(Table::from_rows([].into(), schema));
     }
     let row_bytes = |table: &Table, optional: bool| {
         let wrap = if optional {

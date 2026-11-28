@@ -1,6 +1,7 @@
 //! Checked value accessors, table layout and row/column conversion.
 use super::{Table, V};
 use crate::hir::{Span, TableSchema};
+use crate::hir_eval::resources::SharedValues;
 use crate::hir_eval::{error, resources, NumericResult, R};
 use std::rc::Rc;
 
@@ -45,7 +46,7 @@ pub(in crate::hir_eval) fn projection(field: &str, v: V, span: Span) -> R<V> {
 }
 
 pub(in crate::hir_eval) enum Collection {
-    Sequence(Rc<[V]>),
+    Sequence(SharedValues<V>),
     Table(Rc<Table>),
 }
 
@@ -107,43 +108,39 @@ pub(in crate::hir_eval) fn named(v: &V, span: Span) -> R<&[(Box<str>, V)]> {
         Err(error(span, "expected a record"))
     }
 }
-type RowCells = Vec<(Box<str>, V)>;
-pub(in crate::hir_eval) fn column_rows(v: &V, span: Span) -> R<Vec<RowCells>> {
+pub(in crate::hir_eval) fn column_rows(v: &V, span: Span) -> R<SharedValues<V>> {
     let fields = named(v, span)?;
-    let mut n = None;
-    let mut columns = Vec::new();
-    for (k, c) in fields {
-        let items = as_seq(c).map_err(|m| error(span, m))?;
-        if n.is_some_and(|n| n != items.len()) {
+    let mut height = None;
+    for (_, col) in fields {
+        let cells = as_seq(col).map_err(|m| error(span, m))?;
+        if height.is_some_and(|n| n != cells.len()) {
             return Err(error(span, "record columns have unequal lengths"));
         }
-        n = Some(items.len());
-        columns.push((k, items));
+        height = Some(cells.len());
     }
-    let height = n.unwrap_or(0);
+    let height = height.unwrap_or(0);
     if height > resources::limits().max_elements {
         return Err(error(span, "table row construction exceeds the row limit"));
     }
-    let bytes_per_row = fields
-        .iter()
-        .try_fold(size_of::<RowCells>(), |bytes, (name, _)| {
-            bytes
-                .checked_add(size_of::<(Box<str>, V)>())?
-                .checked_add(name.len())
-        });
-    let bytes = bytes_per_row
-        .and_then(|bytes| bytes.checked_mul(height))
-        .ok_or_else(|| error(span, "table row construction exceeds addressable size"))?;
-    let _scratch = resources::reserve(bytes).map_err(|message| error(span, message))?;
-    let mut rows = (0..height)
-        .map(|_| Vec::with_capacity(fields.len()))
-        .collect::<Vec<_>>();
-    for (k, items) in columns {
-        for (r, v) in rows.iter_mut().zip(items) {
-            r.push((k.clone(), v.clone()));
-        }
-    }
-    Ok(rows)
+    // Rows own their individual leases: projecting a row out of the sequence
+    // must not release the charge for its slots and copied labels.
+    SharedValues::try_collect(
+        height,
+        span,
+        (0..height).map(|row| {
+            Ok(V::Record(SharedValues::try_named(
+                fields.len(),
+                fields.iter().map(|(k, _)| k.len()),
+                span,
+                fields.iter().map(|(k, c)| {
+                    let V::Sequence(items) = c else {
+                        unreachable!("checked sequence column")
+                    };
+                    Ok((k.clone(), items[row].clone()))
+                }),
+            )?))
+        }),
+    )
 }
 
 pub(in crate::hir_eval) fn as_bool(v: &V) -> NumericResult<bool> {

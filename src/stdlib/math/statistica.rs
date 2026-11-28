@@ -1,6 +1,7 @@
 //! Checked adapters for statistical, probability and deterministic sampling kernels.
 use super::{probability, random, regression, statistical};
 use crate::builtins::{for_operation, MathFamily};
+use crate::hir_eval::resources::SharedValues;
 use crate::hir_eval::{
     as_seq, effects, error, exact_i128, invariant, resources, succeeded, wide, CoreOp, Domain,
     Eval, Rc, Span, ToPrimitive, Type, VariantValue, R, V,
@@ -84,10 +85,12 @@ pub(super) fn failure(tag: &str, detail: impl Into<String>, eval: &Eval<'_>, spa
 const STATE: SymbolId = SymbolId(usize::MAX - 40);
 const DISTRIBUTION: SymbolId = SymbolId(usize::MAX - 41);
 
-fn opaque(constructor: SymbolId, name: &'static str, fields: impl Into<Rc<[V]>>) -> V {
+fn opaque(constructor: SymbolId, name: &'static str, fields: impl Into<SharedValues<V>>) -> V {
     V::Variant(Rc::new(VariantValue {
         constructor,
         name: name.into(),
+        // Opaque distribution parameters and random-state words are scalars.
+        depth: 1,
         fields: fields.into(),
     }))
 }

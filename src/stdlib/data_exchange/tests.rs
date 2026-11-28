@@ -318,7 +318,13 @@ fn dense_shapes_and_strided_logical_cells_roundtrip() {
     let dense_type = Type::dense_array(Type::Prim(Prim::Z));
     let checked = schema(&[("samples", optional(dense_type))]);
     let value = |r: crate::hir_eval::R<V>| r.map_err(Control::into_error).unwrap();
-    let vals = |items: &[i128]| items.iter().copied().map(int).collect::<Rc<[_]>>();
+    let vals = |items: &[i128]| {
+        items
+            .iter()
+            .copied()
+            .map(int)
+            .collect::<crate::hir_eval::resources::SharedValues<_>>()
+    };
     let shape = |dims: &[usize]| Rc::from(dims);
     let span = Span::default();
     let V::Dense(data) = value(Dense::pack(shape(&[2, 3]), vals(&[0, 1, 2, 3, 4, 5]), span)) else {

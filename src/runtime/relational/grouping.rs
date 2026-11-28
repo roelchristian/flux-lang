@@ -1,4 +1,6 @@
 //! Stable grouping with host-admitted key storage and checked column paths.
+#[cfg(test)]
+use crate::hir_eval::resources::SharedValues;
 use crate::hir_eval::{
     error, key_with_budget, layout, resources, wrap, Collection, Eval, Function, Key, Rc, Span,
     Table, TableSchema, R, V,
@@ -349,10 +351,10 @@ mod tests {
         let _scope = resources::enter(RuntimeOptions::default()).unwrap();
         let s = Span::default();
         let some = |real| V::Optional(Some(Rc::new(V::Real(real))));
-        let record = V::Record(Rc::from([
+        let record = V::Record(SharedValues::from([
             (
                 "key".into(),
-                V::Sequence(Rc::from([
+                V::Sequence(SharedValues::from([
                     some(-0.0),
                     V::Optional(None),
                     some(0.0),

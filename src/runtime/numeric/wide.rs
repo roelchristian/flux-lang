@@ -2,6 +2,7 @@
 //! decimal or cannot be held in the inline fraction.
 use super::super::{array::Dense, resources, CoreOp, Domain, Exact, NumericResult, DIV_BY_ZERO, V};
 use super::decimal::Decimal;
+use crate::hir_eval::resources::SharedValues;
 use num_bigint::{BigInt, BigUint};
 use num_integer::Integer;
 use num_rational::BigRational;
@@ -50,10 +51,10 @@ pub(in crate::hir_eval) fn guard_embedded(value: V) -> NumericResult<V> {
     let bits = |n: i128| u64::from(u128::BITS - n.unsigned_abs().leading_zeros());
     enum Next {
         Value(V),
-        Items(Rc<[V]>, usize),
+        Items(SharedValues<V>, usize),
         Table(Rc<crate::hir_eval::Table>, usize),
         Dense(Rc<Dense>, usize),
-        Record(Rc<[(Box<str>, V)]>, usize),
+        Record(SharedValues<(Box<str>, V)>, usize),
         Dict(Rc<[(V, V)]>, usize),
     }
     let mut pending = vec![Next::Value(value.clone())];

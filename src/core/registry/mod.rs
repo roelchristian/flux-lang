@@ -13,6 +13,7 @@ mod syntax;
 mod math;
 pub(crate) use crate::core::numeric_domain::BinaryDomain;
 pub use crate::core::numeric_domain::{promote, Numeric};
+pub use crate::core::semantics::{CallbackBehavior, ExecutionContract, FailureBehavior};
 use crate::types::Type;
 pub(crate) use algebra::AlgebraInput;
 pub use exports::module_items;
@@ -441,6 +442,10 @@ static OPERATIONS: LazyLock<Vec<Option<&'static Builtin>>> = LazyLock::new(|| {
             let slot = &mut operations[op as usize];
             if let Some(other) = slot {
                 assert_eq!(meta.arity, other.arity, "arity differs for builtin alias");
+                assert_eq!(
+                    meta.effect, other.effect,
+                    "effect differs for builtin alias"
+                );
             } else {
                 *slot = Some(meta);
             }

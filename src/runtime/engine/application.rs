@@ -1,6 +1,7 @@
 //! Checked application, partial application and environment specialization.
 use super::{
     evidence::{callable_lift, dynamic_schema_operation, fit_instance, fun_arg, result_type},
+    execution::Evaluation,
     primitives::{operation_arity, witnessed_op},
     Eval,
 };
@@ -74,7 +75,32 @@ impl Eval<'_> {
         out_type: Option<Type>,
         span: Span,
     ) -> R<V> {
+        match self.prepare_apply(f, args, supplied_types, out_type, span, None)? {
+            Evaluation::Value(value) => Ok(value),
+            Evaluation::Next(body, scope) | Evaluation::Guarded(body, scope) => {
+                self.eval(body, scope)
+            }
+        }
+    }
+
+    /// Evaluate operands before reaching this point. Native callbacks and
+    /// partial applications complete immediately. Only a saturated user call
+    /// yields a jump to its admitted body instead of recursively invoking it.
+    pub(super) fn prepare_apply(
+        &mut self,
+        f: V,
+        args: Vec<V>,
+        supplied_types: Option<Vec<Type>>,
+        out_type: Option<Type>,
+        span: Span,
+        frame_mark: Option<&mut usize>,
+    ) -> R<Evaluation> {
         self.tick(span)?;
+        // Native operations may synchronously invoke arbitrary user code
+        // again. Do not retain an unbounded chain of native stack frames.
+        if frame_mark.is_none() && (self.depth > 1 || self.effects > 1) {
+            self.check_native_bridge(span)?;
+        }
         let V::Fun(f) = f else {
             return Err(error(span, "expected a callable function value"));
         };
@@ -112,7 +138,7 @@ impl Eval<'_> {
         };
         if f.bound.len() < arity {
             f.instance = out;
-            return Ok(V::Fun(Rc::new(f)));
+            return Ok(Evaluation::Value(V::Fun(Rc::new(f))));
         }
         if f.bound.len() > arity {
             return Err(error(span, "too many arguments for function"));
@@ -140,7 +166,20 @@ impl Eval<'_> {
                         &mut row_substs,
                     );
                 }
-                let scope = self.frame(env);
+                let mut guarded = false;
+                if let Some(mark) = frame_mark {
+                    if env >= *mark {
+                        // A local callee may refer to younger siblings via an
+                        // initializer. Protect the *entire* live prefix, not
+                        // just env+1. Mutual calls sharing this lexical parent
+                        // need no further promotions.
+                        *mark = self.frames.len();
+                        guarded = true;
+                    }
+                    self.frames.reclaim_scalar_tail(*mark, env, &f.bound_types);
+                    guarded |= f.bound_types.iter().any(may_carry_recursive_value);
+                }
+                let scope = self.frame(env, span)?;
                 if !substs.is_empty() || !row_substs.is_empty() {
                     self.frames[scope].substs = substs;
                     self.frames[scope].row_substs =
@@ -150,7 +189,11 @@ impl Eval<'_> {
                 for (s, v) in formals.iter().zip(f.bound) {
                     self.put(scope, *s, v)
                 }
-                self.eval(body, scope)
+                Ok(if guarded {
+                    Evaluation::Guarded(body, scope)
+                } else {
+                    Evaluation::Next(body, scope)
+                })
             }
             Function::Core(op, ty, schema) => {
                 let out = out.as_ref().unwrap_or_else(|| result_type(&ty, arity));
@@ -165,12 +208,33 @@ impl Eval<'_> {
                     };
                     self.core(op, f.bound, out, instance_schema.as_ref(), mode, span)?
                 };
-                wide::guard_embedded(value).map_err(|m| error(span, m))
+                wide::guard_embedded(value)
+                    .map(Evaluation::Value)
+                    .map_err(|m| error(span, m))
             }
-            Function::Constructor(id, _) => self.make_variant(id, f.bound, span),
+            Function::Constructor(id, _) => {
+                self.make_variant(id, f.bound, span).map(Evaluation::Value)
+            }
             Function::Projection(field) => {
                 projection(&field, f.bound.pop().expect("checked arity"), span)
+                    .map(Evaluation::Value)
             }
         }
     }
+}
+
+// Structurally finite collections of scalars have bounded value nesting,
+// independent of array/sequence length. Opaque nominals, functions, actions
+// and open rows may grow recursive structure on each iteration. Keep their
+// transitions checked without re-entering Rust evaluation recursively.
+fn may_carry_recursive_value(ty: &Type) -> bool {
+    ty.find_map(|node| {
+        (matches!(
+            node,
+            Type::Nominal(_) | Type::Fun(..) | Type::Action(_) | Type::Var(_)
+        ) || matches!(node, Type::Applied(..) if node.array_element().is_none())
+            || matches!(node, Type::Record(row) if row.tail.is_some()))
+        .then_some(())
+    })
+    .is_some()
 }

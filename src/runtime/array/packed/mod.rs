@@ -3,6 +3,8 @@ use super::super::{
     array, array::Dense, error, exact_i128, resources, resources::MemoryReservation, wide, CoreOp,
     Domain, Eval, Function, LiftMode, NumericResult, Prim, Rc, Span, Type, DIV_BY_ZERO, R, V,
 };
+#[cfg(test)]
+use crate::hir_eval::resources::SharedValues;
 
 mod contraction;
 mod pointwise;
@@ -345,7 +347,7 @@ mod tests {
         }))
         .collect::<Vec<_>>();
         for domain in [Domain::Natural, Domain::Integer] {
-            let cells: Rc<[V]> = integers
+            let cells: SharedValues<V> = integers
                 .iter()
                 .map(|&x| {
                     let number = if domain == Domain::Natural {

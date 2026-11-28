@@ -1,0 +1,5 @@
+loop(n: n, acc: n): n := ? =>
+    = n 0n : acc
+    _ : loop (- n 1n) (+ acc 1n)
+!^ =>
+    ! print loop 5000n 0n

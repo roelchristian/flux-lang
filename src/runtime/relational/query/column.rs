@@ -2,6 +2,7 @@
 //! the original callback remains the executable reference in every plan.
 use super::super::Projection;
 use crate::{
+    builtins::{for_operation, CallbackBehavior, Effect, FailureBehavior},
     hir::{CoreOp, ExprId, ExprKind, HirProgram, LiftMode, Literal, Span, Target},
     hir_eval::{
         as_bool, equal, resources, scalar_binary, Eval, Function, Table, TableSchema, R, V,
@@ -68,6 +69,15 @@ fn literal(value: &Literal, ty: Prim) -> Option<V> {
     })
 }
 
+fn proved_total(op: CoreOp, inputs: &[&Type], output: Prim) -> Option<()> {
+    let contract = for_operation(op)?.execution_contract(inputs, &Type::Prim(output), None);
+    (contract.effect == Effect::Pure
+        && contract.failure == FailureBehavior::TotalInCheckedScalarDomain
+        && contract.callbacks == CallbackBehavior::NoCallbacks
+        && !contract.returns_recoverable_failure)
+        .then_some(())
+}
+
 struct Lower<'a> {
     program: &'a HirProgram,
     schema: &'a TableSchema,
@@ -111,6 +121,7 @@ impl Lower<'_> {
                         {
                             return None;
                         }
+                        proved_total(*op, &[&Type::Prim(arg.ty)], ty)?;
                         let meta = (arg.max_work + 2, arg.depth + 1);
                         (Expr::Unary(*op, Box::new(arg)), meta.0, meta.1)
                     }
@@ -135,6 +146,7 @@ impl Lower<'_> {
                         {
                             return None;
                         }
+                        proved_total(*op, &[&Type::Prim(left.ty), &Type::Prim(right.ty)], ty)?;
                         let meta = (
                             left.max_work + right.max_work + 2,
                             left.depth.max(right.depth) + 1,

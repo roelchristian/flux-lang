@@ -15,6 +15,7 @@ mod array_builder;
 mod control;
 mod evidence;
 mod execution;
+mod frames;
 mod host;
 mod primitives;
 
@@ -22,14 +23,16 @@ pub(super) use control::{error, invariant, succeeded, Control, Failure, R};
 use evidence::{contains_open_row, RowInstances};
 pub(super) use evidence::{fun_arg, inner_type};
 pub use host::{
-    run, run_with_host, run_with_host_options, run_with_io, run_with_options, run_with_output,
-    view_entry, view_with_host, view_with_host_options, view_with_io, view_with_options,
-    view_with_output, EvaluationStats, NumericalMetrics, PresentedOutput,
+    run, run_with_host, run_with_host_cancellation, run_with_host_options, run_with_io,
+    run_with_options, run_with_output, view_entry, view_with_host, view_with_host_options,
+    view_with_io, view_with_options, view_with_output, EvaluationStats, NumericalMetrics,
+    PresentedOutput,
 };
 pub(crate) use host::{
-    run_measured_prevalidated, run_options_prevalidated, run_with_host_options_prevalidated,
-    view_options_prevalidated, view_presented_with_host_options_prevalidated,
-    view_timed_with_host_options_prevalidated, view_with_host_options_prevalidated,
+    run_measured_prevalidated, run_options_prevalidated, run_with_host_cancellation_prevalidated,
+    run_with_host_options_prevalidated, view_options_prevalidated,
+    view_presented_with_host_options_prevalidated, view_timed_with_host_options_prevalidated,
+    view_with_host_options_prevalidated,
 };
 pub(super) use primitives::operation_arity;
 
@@ -44,7 +47,7 @@ struct Frame {
 
 pub(in crate::hir_eval) struct Eval<'a> {
     pub(in crate::hir_eval) p: &'a HirProgram,
-    frames: Vec<Frame>,
+    frames: frames::FrameArena,
     pub(in crate::hir_eval) input: &'a mut dyn RuntimeInput,
     pub(in crate::hir_eval) output: &'a mut dyn Write,
     pub(in crate::hir_eval) stdin: &'a mut dyn BufRead,
@@ -53,12 +56,34 @@ pub(in crate::hir_eval) struct Eval<'a> {
     pub(in crate::hir_eval) depth: u16,
     pub(in crate::hir_eval) max_depth: u16,
     effects: u16,
+    // Ordinary runs need no TLS/atomic read on each charged node.
+    controlled: bool,
+    native_stack_anchor: &'a u8,
     // Avoid repeated speculative work during checked ordered replay.
     suppress_dag: bool,
     pub(in crate::hir_eval) numerical_metrics: Option<NumericalMetrics>,
 }
 
 impl Eval<'_> {
+    /// Opaque native calls are synchronous Rust bridges; they cannot be
+    /// trampolined as if they were ordinary checked user tail transfers.
+    /// Bound *additional* native stack use since host entry, leaving room
+    /// for constructing the diagnostic and unwinding. This is not an OS
+    /// stack-size probe; embeddings must provide ordinary native headroom.
+    fn check_native_bridge(&self, span: Span) -> R<()> {
+        const BRIDGE_BYTES: usize = 384 * 1024;
+        let here = 0u8;
+        let anchor = std::ptr::from_ref(self.native_stack_anchor).addr();
+        let current = std::ptr::from_ref(std::hint::black_box(&here)).addr();
+        if current.abs_diff(anchor) > BRIDGE_BYTES {
+            return Err(error(
+                span,
+                "native callback or action stack safety limit exceeded",
+            ));
+        }
+        Ok(())
+    }
+
     fn with_expression<T>(&mut self, span: Span, run: impl FnOnce(&mut Self) -> R<T>) -> R<T> {
         self.tick(span)?;
         if self.depth >= self.max_depth {
@@ -76,17 +101,6 @@ impl Eval<'_> {
         result
     }
 
-    fn frame(&mut self, parent: usize) -> usize {
-        let id = self.frames.len();
-        self.frames.push(Frame {
-            parent: Some(parent),
-            ready: HashMap::new(),
-            type_scope: self.frames[parent].type_scope,
-            substs: HashMap::new(),
-            row_substs: None,
-        });
-        id
-    }
     fn put(&mut self, env: usize, s: SymbolId, v: V) {
         self.frames[env].ready.insert(s, v);
     }
@@ -119,7 +133,7 @@ impl Eval<'_> {
         };
         self.put(env, d.symbol, function(code));
     }
-    fn make_variant(&self, id: SymbolId, fields: Vec<V>, span: Span) -> R<V> {
+    fn make_variant(&mut self, id: SymbolId, fields: Vec<V>, span: Span) -> R<V> {
         let info = self
             .p
             .constructors
@@ -128,9 +142,13 @@ impl Eval<'_> {
         if fields.len() != info.payload.len() {
             return Err(invariant(span, "checked constructor payload arity differs"));
         }
+        let name = info.name.clone();
+        let depth = super::value::depth::nominal_depth(&fields, || self.tick(span))?
+            .ok_or_else(|| error(span, "recursive nominal value nesting limit exceeded"))?;
         Ok(V::Variant(Rc::new(VariantValue {
             constructor: id,
-            name: info.name.clone(),
+            name,
+            depth,
             fields: fields.into(),
         })))
     }
@@ -138,6 +156,9 @@ impl Eval<'_> {
         self.charge_work(1, span)
     }
     pub(in crate::hir_eval) fn charge_work(&mut self, units: usize, span: Span) -> R<()> {
+        if self.controlled {
+            super::cancellation::checkpoint(span)?;
+        }
         subtract_work(&mut self.fuel, units).map_err(|message| error(span, message))
     }
 }

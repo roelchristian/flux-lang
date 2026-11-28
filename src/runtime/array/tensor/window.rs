@@ -73,7 +73,7 @@ pub(super) fn convolve(
     let shape: Rc<[usize]> = valid_shape(input, &axes, kernel.shape()).into();
     let len = volume(&shape, span)?;
     if len == 0 {
-        return Dense::pack(shape, Rc::from([]), span);
+        return Dense::pack(shape, [].into(), span);
     }
     let work = len
         .checked_mul(kernel.len())
@@ -81,10 +81,12 @@ pub(super) fn convolve(
     eval.charge_work(work, span)?;
     let lease = resources::reserve_for::<V>(len).map_err(|e| error(span, e))?;
     let mut output = Vec::with_capacity(len);
+    let checkpoint = crate::hir_eval::cancellation::Periodic::new();
 
     if axes.selected().is_empty() {
         let weight = kernel.value(0);
         for value in input.iter() {
+            checkpoint.step().map_err(|e| error(span, e))?;
             let result = scalar_binary(CoreOp::Mul, weight.clone(), value, element)
                 .map_err(|e| error(span, e))?;
             output.push(result);
@@ -93,6 +95,7 @@ pub(super) fn convolve(
         let mut at = [0; MAX_RANK];
         let mut within = [0; MAX_RANK];
         for index in 0..len {
+            checkpoint.step().map_err(|e| error(span, e))?;
             decode_coords(index, &shape, &mut at[..rank]);
             let base = at;
             let items = (0..kernel.len()).map(|flat| {

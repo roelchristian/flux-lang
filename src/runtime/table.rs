@@ -1,5 +1,6 @@
 //! Immutable checked tables. The language schema is independent of layout.
 use super::{as_seq, error, invariant, resources, Rc, Span, TableSchema, R, V};
+use crate::hir_eval::resources::SharedValues;
 use crate::types::Type;
 
 mod column;
@@ -13,10 +14,7 @@ pub(super) struct Table {
 
 #[derive(Clone)]
 enum Storage {
-    Rows {
-        values: Rc<[V]>,
-        _memory: Option<Rc<[resources::MemoryReservation]>>,
-    },
+    Rows { values: SharedValues<V> },
     Columns(Rc<Columns>),
 }
 
@@ -130,16 +128,9 @@ impl Table {
         }))
     }
 
-    pub(super) fn from_rows(rows: Rc<[V]>, schema: Rc<TableSchema>) -> V {
+    pub(super) fn from_rows(rows: SharedValues<V>, schema: Rc<TableSchema>) -> V {
         let height = rows.len();
-        Self::value(
-            schema,
-            Storage::Rows {
-                values: rows,
-                _memory: None,
-            },
-            height,
-        )
+        Self::value(schema, Storage::Rows { values: rows }, height)
     }
 
     /// An owned materialization keeps its tracked reservations through views.
@@ -152,8 +143,7 @@ impl Table {
         Self::value(
             schema,
             Storage::Rows {
-                values: rows.into(),
-                _memory: Some(memory.into()),
+                values: SharedValues::adopt(rows, memory),
             },
             height,
         )
@@ -176,7 +166,7 @@ impl Table {
             .payload = Some(memory.into());
     }
 
-    pub(super) fn from_checked_rows(rows: Rc<[V]>, schema: Rc<TableSchema>) -> V {
+    pub(super) fn from_checked_rows(rows: SharedValues<V>, schema: Rc<TableSchema>) -> V {
         if resources::optimized() && rows.iter().all(|row| fits_storage_order(row, &schema)) {
             let columns = Self::from_checked_cells(schema.clone(), rows.len(), |row, slot| {
                 Ok::<_, std::convert::Infallible>(match &rows[row] {
@@ -433,39 +423,47 @@ impl Table {
     }
 
     fn project_view(&self, column: &Column, span: Span) -> R<V> {
-        let scratch = self
-            .len()
-            .checked_mul(2)
-            .ok_or_else(|| error(span, "table column projection exceeds addressable size"))?;
-        let _memory = resources::reserve_for::<V>(scratch).map_err(|why| error(span, why))?;
-        let output = (0..self.len())
-            .map(|i| column.value(self.rows.index(i).expect("checked column row index")))
-            .collect();
-        Ok(V::Sequence(output))
+        let cells = SharedValues::try_collect(
+            self.len(),
+            span,
+            (0..self.len())
+                .map(|i| Ok(column.value(self.rows.index(i).expect("checked column row index")))),
+        )?;
+        Ok(V::Sequence(cells))
     }
 
-    pub(super) fn materialize_rows(&self, span: Span) -> R<Rc<[V]>> {
+    pub(super) fn materialize_rows(&self, span: Span) -> R<SharedValues<V>> {
         if let Storage::Rows { values: rows, .. } = &self.storage {
             if self.rows.identity(rows.len()) {
                 return Ok(rows.clone());
             }
         }
-        let too_large = || error(span, "table row materialization exceeds addressable size");
-        let row_bytes = match self.schema.as_ref() {
-            TableSchema::Named(names) => names.iter().try_fold(size_of::<V>(), |sum, (name, _)| {
-                sum.checked_add(size_of::<(Box<str>, V)>())?
-                    .checked_add(name.len())
+        SharedValues::try_collect(
+            self.len(),
+            span,
+            (0..self.len()).map(|i| {
+                let row = self.rows.index(i).expect("checked logical row index");
+                Ok(match &self.storage {
+                    Storage::Rows { values } => values[row].clone(),
+                    Storage::Columns(cols) => match self.schema.as_ref() {
+                        TableSchema::Named(fields) => V::Record(SharedValues::try_named(
+                            fields.len(),
+                            fields.iter().map(|(name, _)| name.len()),
+                            span,
+                            fields
+                                .iter()
+                                .zip(&cols.values)
+                                .map(|((name, _), col)| Ok((name.as_str().into(), col.value(row)))),
+                        )?),
+                        TableSchema::Positional(_) => V::Tuple(SharedValues::try_collect(
+                            cols.values.len(),
+                            span,
+                            cols.values.iter().map(|col| Ok(col.value(row))),
+                        )?),
+                    },
+                })
             }),
-            TableSchema::Positional(slots) => slots
-                .len()
-                .checked_add(1)
-                .and_then(|slots| slots.checked_mul(size_of::<V>())),
-        };
-        let bytes = row_bytes
-            .and_then(|bytes| bytes.checked_mul(self.len())?.checked_mul(2))
-            .ok_or_else(too_large)?;
-        let _memory = resources::reserve(bytes).map_err(|why| error(span, why))?;
-        Ok(self.iter().collect())
+        )
     }
 }
 
@@ -499,7 +497,7 @@ mod tests {
     #[test]
     fn ordered_column_input_and_steps_share_the_same_backing() {
         let _scope = resources::enter(RuntimeOptions::default()).unwrap();
-        let originals = V::Record(Rc::from([
+        let originals = V::Record(SharedValues::from([
             column("name", &[11, 12, 13, 14]),
             column("cost", &[21, 22, 23, 24]),
         ]));
@@ -519,7 +517,10 @@ mod tests {
         let V::Sequence(column) = column else {
             panic!("expected projected sequence");
         };
-        assert!(Rc::ptr_eq(&column, backing.values[1].shared().unwrap()));
+        assert!(SharedValues::ptr_eq(
+            &column,
+            backing.values[1].shared().unwrap()
+        ));
 
         let reservation = resources::reserve_for::<usize>(3).unwrap();
         let gathered = t
@@ -563,9 +564,9 @@ mod tests {
     #[test]
     fn from_rows_preserves_height_without_columns_and_row_order_fallback() {
         let _scope = resources::enter(RuntimeOptions::default()).unwrap();
-        let empty = V::Record(Rc::from([]));
+        let empty = V::Record(SharedValues::from([]));
         let zero_width = Table::from_checked_rows(
-            Rc::from([empty.clone(), empty]),
+            [empty.clone(), empty].into(),
             Rc::new(TableSchema::Named(vec![])),
         );
         assert!(table(&zero_width).columnar());
@@ -581,7 +582,7 @@ mod tests {
             "[{} {}]"
         );
 
-        let row = V::Record(Rc::from([
+        let row = V::Record(SharedValues::from([
             ("b".into(), exact_i128(2, Domain::Integer)),
             ("a".into(), exact_i128(1, Domain::Integer)),
         ]));
@@ -589,7 +590,7 @@ mod tests {
             ("a".into(), Type::Prim(Prim::Z)),
             ("b".into(), Type::Prim(Prim::Z)),
         ]));
-        let fallback = Table::from_checked_rows(Rc::from([row]), schema);
+        let fallback = Table::from_checked_rows(SharedValues::from([row]), schema);
         assert!(!table(&fallback).columnar());
         assert_eq!(repr(&table(&fallback).get(0).unwrap()), "{b := 2; a := 1}");
     }
@@ -601,11 +602,61 @@ mod tests {
             ..RuntimeOptions::default()
         })
         .unwrap();
-        let row = V::Tuple(Rc::from([exact_i128(5, Domain::Integer)]));
+        let row = V::Tuple(SharedValues::from([exact_i128(5, Domain::Integer)]));
         let value = Table::from_checked_rows(
-            Rc::from([row]),
+            [row].into(),
             Rc::new(TableSchema::Positional(vec![Type::Prim(Prim::Z)])),
         );
         assert!(!table(&value).columnar());
+    }
+}
+
+#[cfg(test)]
+mod resource_tests {
+    use super::*;
+    #[test]
+    fn row_sequence_outlives_the_precharged_table_without_losing_its_lease() {
+        let _scope = resources::enter(Default::default()).unwrap();
+        let start = resources::available_memory();
+        let row: V = V::Tuple([V::Unit].into());
+        let bytes = size_of::<V>();
+        let table = Table::from_rows_tracked(
+            vec![row],
+            Rc::new(TableSchema::Positional(vec![Type::Prim(
+                crate::types::Prim::Unit,
+            )])),
+            vec![resources::reserve(bytes).unwrap()],
+        );
+        let V::Table(table) = table else {
+            unreachable!()
+        };
+        let extracted = table
+            .materialize_rows(Span::default())
+            .unwrap_or_else(|_| panic!("row extraction"));
+        let sliced = table.sliced(0, 1);
+        drop(table);
+        drop(sliced);
+        extracted.track().unwrap();
+        assert_eq!(resources::available_memory(), start - bytes);
+        drop(extracted);
+        assert_eq!(resources::available_memory(), start);
+    }
+
+    #[test]
+    fn generic_dense_form_reuses_the_original_aggregate_lease() {
+        let _scope = resources::enter(crate::hir_eval::RuntimeOptions {
+            optimize: false,
+            ..Default::default()
+        })
+        .unwrap();
+        let start = resources::available_memory();
+        let cells = SharedValues::try_build(2, [Ok(V::Unit), Ok(V::Unit)], |why| why).unwrap();
+        let cells_copy = cells.clone();
+        let dense = crate::hir_eval::array::Dense::pack(Rc::from([2]), cells, Span::default())
+            .unwrap_or_else(|_| panic!("array construction"));
+        drop(cells_copy);
+        assert_eq!(resources::available_memory(), start - 2 * size_of::<V>());
+        drop(dense);
+        assert_eq!(resources::available_memory(), start);
     }
 }

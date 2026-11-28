@@ -198,11 +198,19 @@ fn mixed_total_chains_preserve_strided_values_and_work_depth_faults() {
 
 #[test]
 fn tight_tracked_memory_replays_without_repeating_effectful_leaf() {
-    let program = checked(
-        r#"leaf := !^{ ! print "once"; form [2n] [-0.0r 2r] };
-        !^{ ! print (-: | -: (^? ! leaf)); };"#,
-    );
-    for max_memory in [32, ResourcePolicy::default().max_memory] {
+    // The literal and lexical frames are now charged too. This budget admits
+    // their preparation but cannot admit the planner's 3 * len * sizeof(V)
+    // scratch proof at the evaluated leaf.
+    let cells = ["-0.0r 2r"; 32].join(" ");
+    let program = checked(&format!(
+        r#"leaf := !^{{ ! print "once"; form [64n] [{cells}] }};
+        !^{{ ! print (-: | -: (^? ! leaf)); }};"#
+    ));
+    let expected = format!("once\narray [64] [{}]\n", ["-0 -2"; 32].join(" "));
+    let value_bytes = 64 * size_of::<crate::hir_eval::V>();
+    let tight = value_bytes + 2048;
+    assert!(tight < 3 * value_bytes);
+    for max_memory in [tight, ResourcePolicy::default().max_memory] {
         let options = RuntimeOptions {
             resources: ResourcePolicy {
                 max_memory,
@@ -211,7 +219,7 @@ fn tight_tracked_memory_replays_without_repeating_effectful_leaf() {
             optimize: true,
         };
         let output = run_with_options(&program, options).unwrap();
-        assert_eq!(output.stdout, "once\narray [2] [-0 -2]\n");
+        assert_eq!(output.stdout, expected);
     }
 }
 

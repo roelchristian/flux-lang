@@ -2,6 +2,8 @@
 //! Ordinary script output and the unbounded inspection API do not use this renderer.
 use super::{Table, Wide, V};
 use crate::hir::TableSchema;
+#[cfg(test)]
+use crate::hir_eval::resources::SharedValues;
 use num_traits::Signed;
 use std::fmt::{self, Write};
 use unicode_width::UnicodeWidthChar;
@@ -568,7 +570,7 @@ mod tests {
             ),
             "array [3 2] (6 cells)\n[1 4]\n[2]\n… (+3 cells)"
         );
-        let Ok(empty) = Dense::pack(Rc::from([5, 0]), Rc::from([]), span) else {
+        let Ok(empty) = Dense::pack(Rc::from([5, 0]), [].into(), span) else {
             panic!("create empty test array");
         };
         assert_eq!(
@@ -588,7 +590,7 @@ mod tests {
             .iter()
             .enumerate()
             .map(|(i, name)| {
-                V::Record(Rc::from([
+                V::Record(SharedValues::from([
                     ("label".into(), V::String(Rc::from(*name))),
                     ("amount".into(), integer(i as i128)),
                     ("unseen".into(), integer(100 + i as i128)),
@@ -637,7 +639,7 @@ mod tests {
         let wide = |integer| {
             wide::ratio_value(BigRational::from_integer(integer), Domain::Integer).unwrap()
         };
-        let values = V::Tuple(Rc::from([
+        let values = V::Tuple(SharedValues::from([
             decimal::decimal_literal("1.23000").unwrap(),
             wide(BigInt::from(1u8) << 128_usize),
             V::Real(1.2345678901234567),
@@ -679,7 +681,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(present(&wide, PresentationOptions::default()), digits);
-        let tuple = V::Tuple(Rc::from([wide, integer(2)]));
+        let tuple = V::Tuple(SharedValues::from([wide, integer(2)]));
         let show = |width, max_bytes, ascii| {
             present(
                 &tuple,
@@ -701,7 +703,8 @@ mod tests {
     #[test]
     fn table_cells_are_atomic_when_the_total_byte_budget_is_exhausted() {
         let schema = Rc::new(TableSchema::Named(vec![("x".into(), Type::Prim(Prim::Z))]));
-        let rows = [123456789, 4].map(|n| V::Record(Rc::from([("x".into(), integer(n))])));
+        let rows =
+            [123456789, 4].map(|n| V::Record(SharedValues::from([("x".into(), integer(n))])));
         let table = Table::from_checked_rows(rows.into(), schema);
         let prefix = "table (2 rows, 1 columns)\nx\n";
         let preview = present(
@@ -721,7 +724,7 @@ mod tests {
             ("y".into(), Type::Prim(Prim::Z)),
         ]));
         let rows = [("é", 1), ("中", 2)].map(|(name, n)| {
-            V::Record(Rc::from([
+            V::Record(SharedValues::from([
                 ("x".into(), V::String(Rc::from(name))),
                 ("y".into(), integer(n)),
             ]))

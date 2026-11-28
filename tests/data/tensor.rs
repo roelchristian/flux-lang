@@ -294,10 +294,12 @@ a := form [2n 4n] [1z 2z 3z 4z 5z 6z 7z 8z]
     ! print "before"
     ! print # (arr.window [2n] [2n] a)
 "#;
+    // The larger view would require over 16 KiB even for copied packed
+    // integers. The input and live frames fit in 12 KiB in either mode.
     run(
-        windows,
-        Outcome::Ok("before\n12\n"),
-        &[("FLUX_MAX_MEMORY", "512")],
+        "a := form [2n 64n] (.. 1z 128z)\n!^ =>\n    ! print \"before\"\n    ! print # (arr.window [2n] [32n] a)\n",
+        Outcome::Ok("before\n2112\n"),
+        &[("FLUX_MAX_MEMORY", "12288")],
     );
     for (limits, diagnostic) in [
         ([("FLUX_MAX_RANK", "2")], "rank"),
@@ -327,8 +329,8 @@ a := form [8n 8n] (.. 1z 64z)
     );
     run(
         r#"
-a := form [4n 1n 1n] [1z 2z 3z 4z]
-b := form [1n 8n 1n] [1z 2z 3z 4z 5z 6z 7z 8z]
+a := form [8n 1n 1n] [1z 2z 3z 4z 5z 6z 7z 8z]
+b := form [1n 16n 1n] (.. 1z 16z)
 fail(x,y:array[z]):z := :z (/ 1z 0z)
 !^ =>
     ! print "before"
@@ -338,7 +340,7 @@ fail(x,y:array[z]):z := :z (/ 1z 0z)
             stdout: "before\n",
             diagnostic: &["R0001", "memory"],
         },
-        &[("FLUX_MAX_MEMORY", "768")],
+        &[("FLUX_MAX_MEMORY", "4096")],
     );
     let picked = "1n ".repeat(64);
     let gather = format!(
@@ -351,6 +353,6 @@ fail(x,y:array[z]):z := :z (/ 1z 0z)
             stdout: "before\n",
             diagnostic: &["R0001", "memory"],
         },
-        &[("FLUX_MAX_MEMORY", "512")],
+        &[("FLUX_MAX_MEMORY", "4800")],
     );
 }

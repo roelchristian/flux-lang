@@ -6,6 +6,7 @@ use super::{
     invariant, key, layout, order, rational, resources, wrap, CoreOp, Domain, Eval, NumericResult,
     Rc, Span, TableSchema, Type, R, V,
 };
+use crate::hir_eval::resources::SharedValues;
 use num_integer::Integer;
 use num_traits::{Signed, ToPrimitive, Zero};
 use std::collections::HashSet;
@@ -62,7 +63,7 @@ fn concat(args: &[V], span: Span) -> R<V> {
 }
 
 fn pair(a: &V, b: &V) -> V {
-    V::Tuple(Rc::from([a.clone(), b.clone()]))
+    V::Tuple(SharedValues::from([a.clone(), b.clone()]))
 }
 
 fn combinations(op: CoreOp, args: &[V], schema: Option<&Rc<TableSchema>>, span: Span) -> R<V> {
@@ -397,7 +398,7 @@ mod tests {
             Type::Tuple(vec![Type::Prim(Prim::Z)]),
             Type::Tuple(vec![Type::Prim(Prim::Z)]),
         ]));
-        let input = Table::from_rows(Rc::from([]), shape);
+        let input = Table::from_rows([].into(), shape);
         let result = combinations(
             CoreOp::Cartesian,
             &[input.clone(), input],

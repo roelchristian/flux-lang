@@ -47,7 +47,7 @@ pub(super) fn gather(
     let output_shape = Rc::from(output_shape);
 
     if len == 0 {
-        return Dense::pack(output_shape, Rc::from([]), span).map(present);
+        return Dense::pack(output_shape, [].into(), span).map(present);
     }
 
     eval.charge_work(len, span)?;
@@ -66,11 +66,15 @@ pub(super) fn gather(
     let stride: usize = input.shape[axis + 1..].iter().product();
     let groups = len / (indices.len() * stride);
     let mut output = Vec::with_capacity(len);
+    let checkpoint = crate::hir_eval::cancellation::Periodic::new();
     for group in 0..groups {
         let base = group * width * stride;
         for &index in &selected {
             let start = base + index * stride;
-            output.extend((start..start + stride).map(|flat| input.value(flat)));
+            for flat in start..start + stride {
+                checkpoint.step().map_err(|e| error(span, e))?;
+                output.push(input.value(flat));
+            }
         }
     }
     Dense::pack_values_reserved(output_shape, output, lease, span).map(present)
@@ -110,7 +114,12 @@ pub(super) fn scatter(
         .ok_or_else(|| error(span, "prototype execution limit exhausted"))?;
     eval.charge_work(work, span)?;
     let lease = resources::reserve_for::<V>(input.len()).map_err(|e| error(span, e))?;
-    let mut output: Vec<_> = input.iter().collect();
+    let checkpoint = crate::hir_eval::cancellation::Periodic::new();
+    let mut output = Vec::with_capacity(input.len());
+    for value in input.iter() {
+        checkpoint.step().map_err(|e| error(span, e))?;
+        output.push(value);
+    }
 
     let stride: usize = input.shape[axis + 1..].iter().product();
     let groups = input.len() / (width * stride);
@@ -123,6 +132,7 @@ pub(super) fn scatter(
             let target = (group * width + index) * stride;
             let source = (group * indices.len() + selected) * stride;
             for (flat, result) in output[target..target + stride].iter_mut().enumerate() {
+                checkpoint.step().map_err(|e| error(span, e))?;
                 *result = replacements.value(source + flat);
             }
         }

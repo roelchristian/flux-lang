@@ -1,0 +1,172 @@
+//! Cooperative host cancellation. A token belongs to one explicit execution;
+//! nested executions install and restore their own control policy.
+use super::{error, NumericResult, Span, R};
+use std::{
+    cell::{Cell, RefCell},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc,
+    },
+};
+
+pub(super) const CANCELLED: &str = "execution cancelled";
+
+/// Shared, one-way cancellation signal for a controlled Flux execution.
+///
+/// Cancel from another thread or from an injected host callback. Cancellation
+/// is cooperative: it does not interrupt an in-progress synchronous host
+/// call, roll back completed effects, or become a Flux result value.
+#[derive(Clone, Debug, Default)]
+pub struct CancellationToken(Arc<AtomicBool>);
+
+impl CancellationToken {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn cancel(&self) {
+        self.0.store(true, Ordering::Release);
+    }
+
+    pub fn is_cancelled(&self) -> bool {
+        self.0.load(Ordering::Acquire)
+    }
+}
+
+thread_local! {
+    static ACTIVE: RefCell<Option<CancellationToken>> = const { RefCell::new(None) };
+    #[cfg(test)]
+    static CANCEL_IN_POLLS: Cell<Option<usize>> = const { Cell::new(None) };
+}
+
+pub(super) struct Scope(Option<CancellationToken>);
+
+impl Scope {
+    pub(super) fn enter(token: Option<&CancellationToken>) -> Self {
+        Self(ACTIVE.replace(token.cloned()))
+    }
+}
+
+impl Drop for Scope {
+    fn drop(&mut self) {
+        ACTIVE.replace(self.0.take());
+    }
+}
+
+fn is_controlled() -> bool {
+    ACTIVE.with_borrow(Option::is_some)
+}
+
+fn poll() -> NumericResult<()> {
+    if ACTIVE.with_borrow(|token| {
+        let Some(token) = token else {
+            return false;
+        };
+        #[cfg(test)]
+        CANCEL_IN_POLLS.with(|remaining| {
+            if let Some(n) = remaining.get() {
+                if n == 0 {
+                    remaining.set(None);
+                    token.cancel();
+                } else {
+                    remaining.set(Some(n - 1));
+                }
+            }
+        });
+        token.is_cancelled()
+    }) {
+        Err(CANCELLED)
+    } else {
+        Ok(())
+    }
+}
+
+pub(super) fn checkpoint(span: Span) -> R<()> {
+    poll().map_err(|message| error(span, message))
+}
+
+/// Chunk checkpoints for generic kernels that reserve fuel up front. This
+/// does not debit any additional work or change the computation order.
+pub(super) struct Periodic(Option<Cell<u8>>);
+
+impl Periodic {
+    pub(super) fn new() -> Self {
+        Self(is_controlled().then(|| Cell::new(0)))
+    }
+
+    pub(super) fn step(&self) -> NumericResult<()> {
+        if let Some(count) = &self.0 {
+            let at = count.get();
+            count.set(at.wrapping_add(1));
+            if at == 0 {
+                return poll();
+            }
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn controlled_tail_run_polls_after_many_activations() {
+        use crate::{
+            parser::parse,
+            semantic::{prepare, Mode, Policy},
+            FsInput, RuntimeOptions,
+        };
+        let source = r#"
+loop(n:n, acc:n):n := ? =>
+    = n 0n : acc
+    _ : loop (- n 1n) (+ acc 1n)
+!^ =>
+    ! print loop 100000n 0n
+"#;
+        let parsed = parse(source).unwrap();
+        let prepared = prepare(&parsed, Mode::Script, Policy::TypedOnly).unwrap();
+        let token = CancellationToken::new();
+        let mut sink = Vec::new();
+        let mut options = RuntimeOptions::default();
+        options.resources.max_depth = 20;
+        // No scheduler races: the test-only hook raises the same signal at
+        // a deterministic checkpoint far beyond the depth limit.
+        CANCEL_IN_POLLS.set(Some(4096));
+        let result = prepared.run_with_host_cancellation(
+            &mut FsInput,
+            &mut std::io::empty(),
+            &[],
+            &mut sink,
+            options,
+            &token,
+        );
+        CANCEL_IN_POLLS.set(None);
+        let error = result.unwrap_err();
+        assert_eq!(error.message, "R0001: execution cancelled");
+        assert!(source[error.start..].starts_with(|c: char| !c.is_whitespace()));
+        assert!(sink.is_empty());
+        assert!(token.is_cancelled());
+    }
+
+    #[test]
+    fn ordinary_and_controlled_nested_scopes_restore_the_outer_signal() {
+        let outer = CancellationToken::new();
+        let inner = CancellationToken::new();
+        let _outer = Scope::enter(Some(&outer));
+        outer.cancel();
+        assert_eq!(poll(), Err(CANCELLED));
+        {
+            let _ordinary = Scope::enter(None);
+            assert_eq!(poll(), Ok(()));
+            {
+                let _inner = Scope::enter(Some(&inner));
+                assert_eq!(poll(), Ok(()));
+                inner.clone().cancel();
+                assert_eq!(poll(), Err(CANCELLED));
+            }
+            assert_eq!(poll(), Ok(()));
+        }
+        assert_eq!(poll(), Err(CANCELLED));
+    }
+}

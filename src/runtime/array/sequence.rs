@@ -4,6 +4,7 @@ use super::super::{
     error, exact_i128, exact_index, invariant, order, resources, CoreOp, Domain, Eval, Ordering,
     Rc, Span, Type, R, V,
 };
+use crate::hir_eval::resources::SharedValues;
 
 fn seq(value: &V, span: Span) -> R<&[V]> {
     let V::Sequence(values) = value else {
@@ -34,7 +35,7 @@ fn windows(width: &V, input: &V, span: Span) -> R<V> {
     }
     let input = seq(input, span)?;
     if width > input.len() {
-        return Ok(V::Sequence(Rc::from([])));
+        return Ok(V::Sequence(SharedValues::from([])));
     }
     let count = input.len() - width + 1;
     if count
@@ -49,7 +50,7 @@ fn windows(width: &V, input: &V, span: Span) -> R<V> {
     Ok(V::Sequence(
         input
             .windows(width)
-            .map(|w| V::Sequence(Rc::from(w)))
+            .map(|w| V::Sequence(SharedValues::from(w)))
             .collect(),
     ))
 }

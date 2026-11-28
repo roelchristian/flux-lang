@@ -1,5 +1,6 @@
 //! Runtime values and operations on their structural representation.
 use super::{array, engine::Failure, Exact, Table, Wide};
+use crate::hir_eval::resources::SharedValues;
 use crate::{
     hir::{CoreOp, ExprId, TableSchema},
     resolve::SymbolId,
@@ -9,6 +10,7 @@ use std::rc::Rc;
 mod cells;
 mod collections;
 mod compare;
+pub(super) mod depth;
 pub(super) mod display;
 pub(super) mod presentation;
 pub(super) use cells::{read_cell, write_cell};
@@ -27,10 +29,10 @@ pub(in crate::hir_eval) enum V {
     String(Rc<str>),
     Char(char),
     Unit,
-    Tuple(Rc<[V]>),
-    Sequence(Rc<[V]>),
+    Tuple(SharedValues<V>),
+    Sequence(SharedValues<V>),
     Dense(Rc<array::Dense>),
-    Record(Rc<[(Box<str>, V)]>),
+    Record(SharedValues<(Box<str>, V)>),
     Table(Rc<Table>),
     Query(Rc<super::relational::query::Query>),
     Dict(Rc<[(V, V)]>),
@@ -45,7 +47,9 @@ pub(in crate::hir_eval) enum V {
 pub(in crate::hir_eval) struct VariantValue {
     pub(in crate::hir_eval) constructor: SymbolId,
     pub(in crate::hir_eval) name: Rc<str>,
-    pub(in crate::hir_eval) fields: Rc<[V]>,
+    pub(in crate::hir_eval) fields: SharedValues<V>,
+    // Maximum traversable aggregate depth rooted at this immutable node.
+    pub(in crate::hir_eval) depth: u16,
 }
 
 #[derive(Clone)]
