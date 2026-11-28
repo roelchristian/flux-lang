@@ -93,7 +93,10 @@ interval, and a reproducible percentile bootstrap.
 ## 5. Execute effects and handle failures
 
 [Fallible actions](io/fallible-actions.flx) shows how `!` executes an action and
-when a failure propagates. Compare [optional values](library/optionals.flx) with
+when a failure propagates.
+[Fallible action pipelines](io/fallible-action-pipelines.flx) contrasts trying
+every reading with stopping on the first typed failure. Compare
+[optional values](library/optionals.flx) with
 [typed results](library/results.flx), then browse [I/O](io/) for CSV and system
 examples or [library](library/) for text, dates and JSON.
 

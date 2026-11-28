@@ -9,6 +9,7 @@ mod contextus_actions;
 mod contextus_values;
 mod linear_algebra;
 mod mathematical_library;
+mod monad_laws;
 mod numerical_fusion;
 mod numerical_methods;
 mod numerics;

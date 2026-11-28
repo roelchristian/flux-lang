@@ -87,8 +87,9 @@ impl Engine<'_> {
     }
 
     /// Share the rank-one contract between direct calls and instantiation of
-    /// first-class references. Expected types only specialize the appropriate
-    /// outer constructor; a nested result/action remains payload data.
+    /// first-class references. Expected types only specialize the applicable
+    /// context. A nested result remains ordinary action payload data unless
+    /// the qualified fallible-action operation explicitly sequences it.
     pub(super) fn context_signature(
         &mut self,
         op: CoreOp,
@@ -96,7 +97,12 @@ impl Engine<'_> {
     ) -> (Vec<Type>, Type) {
         use CoreOp::*;
         let wanted = want.map(|ty| self.cx.resolve(ty));
+        let fallible_action = matches!(op, ActionBindResult | ActionTraverseResult);
         let (payload, error) = match wanted {
+            Some(Type::Action(t)) if fallible_action => match *t {
+                Type::Result(ok, err) => (Some(*ok), Some(*err)),
+                _ => (None, None),
+            },
             Some(Type::Action(t)) if op.action_combinator() => (Some(*t), None),
             Some(Type::Optional(t)) if matches!(op, OptAp | OptBind | OptCollect | OptTraverse) => {
                 (Some(*t), None)
@@ -113,6 +119,7 @@ impl Engine<'_> {
             op,
             ActionCollect
                 | ActionTraverse
+                | ActionTraverseResult
                 | OptCollect
                 | OptTraverse
                 | ResTraverse
@@ -143,6 +150,19 @@ impl Engine<'_> {
                 vec![f(item.clone(), a(element.clone())), s(item)],
                 a(s(element)),
             ),
+            ActionBindResult | ActionTraverseResult => {
+                self.saw_result = true;
+                let error = error.unwrap_or_else(|| self.cx.fresh());
+                let next = f(item.clone(), a(result(element.clone(), error.clone())));
+                if op == ActionBindResult {
+                    (
+                        vec![next, a(result(item, error.clone()))],
+                        a(result(element, error)),
+                    )
+                } else {
+                    (vec![next, s(item)], a(result(s(element), error)))
+                }
+            }
             OptAp => (
                 vec![o(f(item.clone(), element.clone())), o(item)],
                 o(element),

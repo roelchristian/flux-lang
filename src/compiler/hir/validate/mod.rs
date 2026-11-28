@@ -962,6 +962,66 @@ mod tests {
     }
 
     #[test]
+    fn fallible_action_signatures_validate_directly_and_as_references() {
+        let ir = checked_hir(
+            r#"
+<< "act"
+next(x:z):!(s^s) := act.pure (^1 "next")
+source:!(z^s) := act.pure (^1 7z)
+bound:!(s^s) := act.bind_result &next source
+traversed:!([s]^s) := act.traverse_result &next [7z]
+bind:(z->!(s^s))->!(z^s)->!(s^s) := &act.bind_result
+traverse:(z->!(s^s))->[z]->!([s]^s) := &act.traverse_result
+"#,
+        );
+        validate(&ir).unwrap();
+
+        for (op, reference) in [
+            (CoreOp::ActionBindResult, false),
+            (CoreOp::ActionBindResult, true),
+            (CoreOp::ActionTraverseResult, false),
+            (CoreOp::ActionTraverseResult, true),
+        ] {
+            for forge_error in [false, true] {
+                let mut forged = ir.clone();
+                let node = forged
+                    .arena
+                    .iter_mut()
+                    .find(|node| match node.kind {
+                        ExprKind::Call(Target::Builtin(target), _) => !reference && target == op,
+                        ExprKind::Reference(Target::Builtin(target)) => reference && target == op,
+                        _ => false,
+                    })
+                    .unwrap();
+                let mut ty = &mut node.ty;
+                if reference {
+                    for _ in 0..2 {
+                        let Type::Fun(_, next) = ty else {
+                            panic!("expected fully checked callable type");
+                        };
+                        ty = next;
+                    }
+                }
+                let Type::Action(inner) = ty else {
+                    panic!("expected action output");
+                };
+                let Type::Result(payload, error) = inner.as_mut() else {
+                    panic!("expected result payload");
+                };
+                if forge_error {
+                    **error = Type::Prim(Prim::R);
+                } else {
+                    **payload = Type::Prim(Prim::Z);
+                }
+                assert!(validate(&forged)
+                    .unwrap_err()
+                    .message
+                    .contains("HIR contextual operation"));
+            }
+        }
+    }
+
+    #[test]
     fn forged_tensor_outputs_cannot_fool_direct_or_reference_admission() {
         let ir = checked_hir(
             r#"<< "arr";
