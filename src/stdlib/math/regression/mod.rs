@@ -45,13 +45,16 @@ fn real(value: &V, span: Span) -> Result<f64> {
     bounded(*x, "statistics received a nonfinite real")
 }
 
-fn record(fields: impl IntoIterator<Item = (&'static str, V)>) -> V {
-    V::Record(
+fn record<const N: usize>(fields: [(&'static str, V); N], span: Span) -> Result<V> {
+    let lengths = fields.each_ref().map(|(name, _)| name.len());
+    Ok(V::Record(resources::SharedValues::try_named(
+        N,
+        lengths.into_iter(),
+        span,
         fields
             .into_iter()
-            .map(|(name, value)| (name.into(), value))
-            .collect(),
-    )
+            .map(|(name, value)| Ok((name.into(), value))),
+    )?))
 }
 
 fn natural(n: usize) -> V {

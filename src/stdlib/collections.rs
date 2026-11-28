@@ -3,10 +3,10 @@
 //! bounds and shapes, and carries the typed table layout into empty results.
 use super::{
     as_bool, as_ratio, as_seq, collection, equal, error, exact_binary, exact_i128, exact_index,
-    invariant, key, layout, order, rational, resources, wrap, CoreOp, Domain, Eval, NumericResult,
-    Rc, Span, TableSchema, Type, R, V,
+    invariant, key, layout, order, rational, resources, wrap_shared, CoreOp, Domain, Eval,
+    NumericResult, Rc, Span, TableSchema, Type, R, V,
 };
-use crate::hir_eval::resources::SharedValues;
+use crate::hir_eval::resources::{SharedValues, TrackedVec};
 use num_integer::Integer;
 use num_traits::{Signed, ToPrimitive, Zero};
 use std::collections::HashSet;
@@ -29,20 +29,30 @@ fn fold_scan(eval: &mut Eval<'_>, args: &[V], scan: bool, span: Span) -> R<V> {
     let [f, mut acc, sequence] = [args[0].clone(), args[1].clone(), args[2].clone()];
     let items = as_seq(&sequence).map_err(|e| error(span, e))?;
     let mut prefix = if scan {
-        let mut out = Vec::with_capacity(items.len() + 1);
-        out.push(acc.clone());
+        let n = items
+            .len()
+            .checked_add(1)
+            .ok_or_else(|| error(span, "scan allocation exceeds addressable size"))?;
+        let mut out = TrackedVec::try_with_capacity(n).map_err(|why| error(span, why))?;
+        out.try_push(acc.clone()).map_err(|why| error(span, why))?;
         out
     } else {
-        Vec::new()
+        TrackedVec::new()
     };
     for item in items {
         let part = eval.apply(f.clone(), vec![acc], span)?;
         acc = eval.apply(part, vec![item.clone()], span)?;
         if scan {
-            prefix.push(acc.clone());
+            prefix
+                .try_push(acc.clone())
+                .map_err(|why| error(span, why))?;
         }
     }
-    Ok(if scan { wrap(prefix, None) } else { acc })
+    Ok(if scan {
+        V::Sequence(SharedValues::from_tracked(prefix))
+    } else {
+        acc
+    })
 }
 
 fn concat(args: &[V], span: Span) -> R<V> {
@@ -56,14 +66,22 @@ fn concat(args: &[V], span: Span) -> R<V> {
             "concatenation requires matching collection kinds and table schemas",
         ));
     }
-    let mut rows = Vec::with_capacity(left.len().saturating_add(right.len()));
-    rows.extend(left.iter());
-    rows.extend(right.iter());
-    Ok(wrap(rows, a))
+    let len = left
+        .len()
+        .checked_add(right.len())
+        .ok_or_else(|| error(span, "concatenation allocation exceeds addressable size"))?;
+    Ok(wrap_shared(
+        SharedValues::try_collect(
+            len,
+            span,
+            left.iter_tracked(span).chain(right.iter_tracked(span)),
+        )?,
+        a,
+    ))
 }
 
-fn pair(a: &V, b: &V) -> V {
-    V::Tuple(SharedValues::from([a.clone(), b.clone()]))
+fn pair(a: V, b: V, span: Span) -> R<V> {
+    SharedValues::try_collect(2, span, [Ok(a), Ok(b)]).map(V::Tuple)
 }
 
 fn combinations(op: CoreOp, args: &[V], schema: Option<&Rc<TableSchema>>, span: Span) -> R<V> {
@@ -78,13 +96,12 @@ fn combinations(op: CoreOp, args: &[V], schema: Option<&Rc<TableSchema>>, span: 
         if left.len() != right.len() {
             return Err(error(span, "zip requires equal lengths"));
         }
-        return Ok(wrap(
-            left.iter()
-                .zip(right.iter())
-                .map(|(x, y)| pair(&x, &y))
-                .collect(),
-            None,
-        ));
+        return SharedValues::try_collect(
+            left.len(),
+            span,
+            left.iter().zip(right.iter()).map(|(x, y)| pair(x, y, span)),
+        )
+        .map(V::Sequence);
     }
     let output_schema = match (a, b) {
         (None, None) => None,
@@ -95,11 +112,15 @@ fn combinations(op: CoreOp, args: &[V], schema: Option<&Rc<TableSchema>>, span: 
     if count > resources::limits().max_elements {
         return Err(error(span, "prototype cross-product limit exceeded"));
     }
-    let mut out = Vec::with_capacity(count);
-    for left in left.iter() {
-        out.extend(right.iter().map(|right| pair(&left, &right)));
+    let mut out = TrackedVec::try_with_capacity(count).map_err(|why| error(span, why))?;
+    for left in left.iter_tracked(span) {
+        let left = left?;
+        for right in right.iter_tracked(span) {
+            out.try_push(pair(left.clone(), right?, span)?)
+                .map_err(|why| error(span, why))?;
+        }
     }
-    Ok(wrap(out, output_schema))
+    Ok(wrap_shared(SharedValues::from_tracked(out), output_schema))
 }
 
 fn distinct(v: &V, span: Span) -> R<V> {
@@ -110,7 +131,9 @@ fn distinct(v: &V, span: Span) -> R<V> {
             "prototype distinct limit (8192 items) exceeded",
         ));
     }
-    let mut out = Vec::with_capacity(xs.len());
+    let mut out = TrackedVec::new();
+    // Text keys hash immutable bytes; their allocation leases are not key data.
+    #[allow(clippy::mutable_key_type)]
     let mut scalars = HashSet::new();
     for entry in xs {
         // The scalar hash uses exactly equal's scalar equivalences (including
@@ -121,10 +144,11 @@ fn distinct(v: &V, span: Span) -> R<V> {
             |k| scalars.insert(k),
         );
         if novel {
-            out.push(entry.clone());
+            out.try_push(entry.clone())
+                .map_err(|why| error(span, why))?;
         }
     }
-    Ok(wrap(out, None))
+    Ok(V::Sequence(SharedValues::from_tracked(out)))
 }
 
 fn lookup(args: &[V], span: Span) -> R<V> {
@@ -136,7 +160,11 @@ fn lookup(args: &[V], span: Span) -> R<V> {
             .map(|(_, v)| v.clone()),
         v => {
             let xs = collection(v.clone(), span)?;
-            index(key, span)?.checked_sub(1).and_then(|i| xs.get(i))
+            if let Some(i) = index(key, span)?.checked_sub(1) {
+                xs.get_tracked(i, span)?
+            } else {
+                None
+            }
         }
     };
     Ok(found.map_or(V::Optional(None), some))
@@ -166,9 +194,10 @@ fn window(op: CoreOp, args: &[V], span: Span) -> R<V> {
     };
     if let V::String(s) = input {
         let (a, b) = limits(s.chars().count())?;
-        return Ok(V::String(Rc::from(
-            s.chars().skip(a).take(b - a).collect::<String>(),
-        )));
+        let byte = |i| s.char_indices().nth(i).map_or(s.len(), |(pos, _)| pos);
+        return crate::hir_eval::value::Text::copy(&s[byte(a)..byte(b)])
+            .map(V::String)
+            .map_err(|why| error(span, why));
     }
     if let V::Table(table) = input {
         let (start, end) = limits(table.len())?;
@@ -176,31 +205,33 @@ fn window(op: CoreOp, args: &[V], span: Span) -> R<V> {
     }
     let rows = collection(input.clone(), span)?;
     let (a, b) = limits(rows.len())?;
-    Ok(wrap(
-        rows.iter().skip(a).take(b - a).collect(),
-        rows.schema().cloned(),
-    ))
+    SharedValues::try_collect(b - a, span, rows.iter_tracked(span).skip(a).take(b - a))
+        .map(V::Sequence)
 }
 
 fn reverse(v: &V, span: Span) -> R<V> {
     if let V::String(s) = v {
-        return Ok(V::String(Rc::from(s.chars().rev().collect::<String>())));
+        return crate::hir_eval::value::Text::build(s.len(), |out| out.extend(s.chars().rev()))
+            .map(V::String)
+            .map_err(|why| error(span, why));
     }
     if let V::Table(table) = v {
         return Ok(table.reversed());
     }
     let items = collection(v.clone(), span)?;
-    Ok(wrap(items.iter().rev().collect(), items.schema().cloned()))
+    SharedValues::try_collect(items.len(), span, items.iter_tracked(span).rev()).map(V::Sequence)
 }
 
 fn matrix(op: CoreOp, v: &V, span: Span) -> R<V> {
     let xs = as_seq(v).map_err(|e| error(span, e))?;
     if op == CoreOp::Flatten {
-        let mut out = Vec::new();
+        let mut out = TrackedVec::new();
         for row in xs {
-            out.extend(as_seq(row).map_err(|e| error(span, e))?.iter().cloned());
+            for cell in as_seq(row).map_err(|e| error(span, e))? {
+                out.try_push(cell.clone()).map_err(|why| error(span, why))?;
+            }
         }
-        return Ok(wrap(out, None));
+        return Ok(V::Sequence(SharedValues::from_tracked(out)));
     }
     let rows = xs
         .iter()
@@ -211,18 +242,19 @@ fn matrix(op: CoreOp, v: &V, span: Span) -> R<V> {
     if rows.iter().any(|r| r.len() != cols) {
         return Err(error(span, "transpose requires a rectangular sequence"));
     }
-    let mut out = (0..cols)
-        .map(|_| Vec::with_capacity(rows.len()))
-        .collect::<Vec<_>>();
-    for row in rows {
-        for (col, cell) in out.iter_mut().zip(row) {
-            col.push(cell.clone());
-        }
-    }
-    Ok(wrap(
-        out.into_iter().map(|col| wrap(col, None)).collect(),
-        None,
-    ))
+    SharedValues::try_collect(
+        cols,
+        span,
+        (0..cols).map(|column| {
+            SharedValues::try_collect(
+                rows.len(),
+                span,
+                rows.iter().map(|row| Ok(row[column].clone())),
+            )
+            .map(V::Sequence)
+        }),
+    )
+    .map(V::Sequence)
 }
 
 fn extrema(op: CoreOp, v: &V, span: Span) -> R<V> {
@@ -363,7 +395,7 @@ pub(super) fn apply(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::hir_eval::{repr, Exact, Table};
+    use crate::hir_eval::{repr, wrap, Exact, Table};
     use crate::types::Prim;
 
     fn nums(xs: &[i128]) -> V {

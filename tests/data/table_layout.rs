@@ -84,3 +84,91 @@ tab := #: .{ val := [1z 2z]; };
         &[],
     );
 }
+
+#[test]
+fn live_row_backings_are_charged_once_per_allocation() {
+    use super::script::Script;
+    use super::specialised_arrays::configuration;
+
+    fn program(second: &str) -> String {
+        format!(
+            r#"
+seed := .{{ b := 2z; a := 1z; }}
+other := .{{ a := 3z; b := 4z; }}
+idx := .. 1z 800z
+pick(n:z) := ? (= (% n 2z) 0z) seed other
+rows := @: &pick idx
+mixed := #: rows
+mask := > idx 0z
+!^ =>
+    a := ?: mask mixed
+    ! print "between"
+    b := {second}
+    ! print (+ (# a) (# b))
+"#,
+        )
+    }
+    let alias = Script::new("flux-row-backing-aliased", "test.flx", &program("a"));
+    let fresh = Script::new(
+        "flux-row-backing-fresh",
+        "test.flx",
+        &program("?: mask mixed"),
+    );
+    for reference in [false, true] {
+        let measure = |fixture: &Script| {
+            let mut command = fixture.command(Some("phases"));
+            configuration(&mut command, reference, &[("FLUX_MACHINA_METRICS", "1")]);
+            let output = command.output().expect("measure row-backed table");
+            let metrics = String::from_utf8_lossy(&output.stderr);
+            assert!(output.status.success(), "{metrics}");
+            assert_eq!(
+                output.stdout,
+                b"between
+1600
+"
+            );
+            metrics
+                .lines()
+                .find_map(|line| line.strip_prefix("tracked_peak_bytes	"))
+                .unwrap()
+                .parse::<usize>()
+                .unwrap()
+        };
+        let shared = measure(&alias);
+        let separate = measure(&fresh);
+        assert!(separate > shared, "separate={separate}; aliased={shared}");
+        let memory = (shared + (separate - shared) / 2).to_string();
+        for entry in [None, Some("run-hir")] {
+            let policy = [("FLUX_MAX_MEMORY", memory.as_str())];
+            let mut command = alias.command(entry);
+            configuration(&mut command, reference, &policy);
+            let output = command.output().expect("run aliased backing");
+            assert!(
+                output.status.success(),
+                "{}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+            assert_eq!(
+                output.stdout,
+                b"between
+1600
+"
+            );
+
+            let mut command = fresh.command(entry);
+            configuration(&mut command, reference, &policy);
+            let output = command.output().expect("run distinct backing");
+            assert!(!output.status.success());
+            assert_eq!(
+                output.stdout,
+                b"between
+"
+            );
+            let failure = String::from_utf8_lossy(&output.stderr);
+            assert!(
+                failure.contains("R0001") && failure.contains("tracked runtime memory"),
+                "{failure}"
+            );
+        }
+    }
+}

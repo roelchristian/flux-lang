@@ -206,13 +206,16 @@ fn natural(n: usize) -> V {
     exact_i128(n as i128, Domain::Natural)
 }
 
-fn record(fields: impl IntoIterator<Item = (&'static str, V)>) -> V {
-    V::Record(
+fn record<const N: usize>(fields: [(&'static str, V); N], span: Span) -> Result<V> {
+    let lengths = fields.each_ref().map(|(name, _)| name.len());
+    Ok(V::Record(resources::SharedValues::try_named(
+        N,
+        lengths.into_iter(),
+        span,
         fields
             .into_iter()
-            .map(|(name, value)| (name.into(), value))
-            .collect(),
-    )
+            .map(|(name, value)| Ok((name.into(), value))),
+    )?))
 }
 
 fn bounded(real: f64) -> Result<f64> {

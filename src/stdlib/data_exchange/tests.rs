@@ -80,7 +80,10 @@ fn portable_round_trip_preserves_order_nested_nulls_and_reals() {
     let measurements = [
         V::Optional(None),
         present(record(&[
-            ("label", V::String("station β".into())),
+            (
+                "label",
+                V::String(crate::hir_eval::value::Text::copy("station β").unwrap()),
+            ),
             ("reading", V::Real(-0.0)),
         ])),
     ];
@@ -242,10 +245,14 @@ fn batches_use_stable_logical_order_in_both_storage_modes() {
             .map(|i| {
                 record(&[
                     ("id", int(i as i128)),
-                    ("label", V::String(format!("row-{i}").into())),
+                    (
+                        "label",
+                        V::String(crate::hir_eval::value::Text::adopt(format!("row-{i}")).unwrap()),
+                    ),
                 ])
             })
             .collect();
+        let after_inputs = resources::available_memory();
         for format in [Format::Arrow, Format::Parquet] {
             let V::Table(table) = roundtrip(format, &checked, inputs.clone()).unwrap() else {
                 unreachable!()
@@ -270,12 +277,9 @@ fn batches_use_stable_logical_order_in_both_storage_modes() {
                 drop(table);
                 let after_source_drop = resources::available_memory();
                 // Backing column and payload leases outlive the source view.
-                assert!(with_view < before && after_source_drop < resources::limits().max_memory);
+                assert!(with_view < before && after_source_drop < after_inputs);
                 drop(view);
-                assert_eq!(
-                    resources::available_memory(),
-                    resources::limits().max_memory
-                );
+                assert_eq!(resources::available_memory(), after_inputs);
             }
         }
     }

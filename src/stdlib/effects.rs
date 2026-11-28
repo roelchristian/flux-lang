@@ -1,11 +1,12 @@
 //! Effect construction and typed recoverable failures in the standard library.
 use super::{
-    error, exact_binary, exact_i128, invariant, read_cell, repr, succeeded, wide, write_cell,
-    Action, CoreOp, Domain, Eval, Failure, HirProgram, ResourcePolicy, Span, Table, TableSchema,
-    Type, VariantValue, DIV_BY_ZERO, R, V,
+    error, exact_binary, exact_i128, invariant, read_cell, repr, resources, succeeded, wide,
+    write_cell, Action, CoreOp, Domain, Eval, Failure, HirProgram, ResourcePolicy, Span, Table,
+    TableSchema, Type, VariantValue, DIV_BY_ZERO, R, V,
 };
 use crate::{
     csv::{self, CsvFault, CsvFaultKind, RuntimeInput},
+    hir_eval::{resources::SharedValues, value::Text},
     host_fault::{IoFault, IoKind},
     standard_errors,
 };
@@ -14,8 +15,10 @@ use std::{
     rc::Rc,
 };
 
-fn string(s: impl AsRef<str>) -> V {
-    V::String(Rc::from(s.as_ref()))
+fn string(s: impl AsRef<str>, span: Span) -> R<V> {
+    Text::copy(s.as_ref())
+        .map(V::String)
+        .map_err(|why| error(span, why))
 }
 
 fn natural(n: usize) -> V {
@@ -62,7 +65,7 @@ fn io_payload(program: &HirProgram, fault: &IoFault, span: Span) -> R<V> {
         program,
         "ioerr",
         fault.kind.constructor(),
-        vec![string(&fault.payload)],
+        vec![string(&fault.payload, span)?],
         span,
     )
 }
@@ -80,6 +83,7 @@ pub(super) fn on_io(program: &HirProgram, r: Result<V, IoFault>, span: Span) -> 
 
 enum CsvFailure {
     Io(IoFault),
+    Resource(&'static str),
     Format(CsvFault),
     Cell {
         row: usize,
@@ -93,6 +97,7 @@ enum CsvFailure {
 fn on_csv(program: &HirProgram, result: Result<V, CsvFailure>, span: Span) -> R<V> {
     let (value, diagnostic) = match result {
         Ok(v) => return Ok(succeeded(v)),
+        Err(CsvFailure::Resource(why)) => return Err(error(span, why)),
         Err(CsvFailure::Io(fault)) => {
             let payload = io_payload(program, &fault, span)?;
             (
@@ -102,9 +107,9 @@ fn on_csv(program: &HirProgram, result: Result<V, CsvFailure>, span: Span) -> R<
         }
         Err(CsvFailure::Format(fault)) => {
             let (name, value) = match fault.kind {
-                CsvFaultKind::Header(s) => ("header", string(s)),
-                CsvFaultKind::Duplicate(s) => ("duplicate", string(s)),
-                CsvFaultKind::Absent(s) => ("absent", string(s)),
+                CsvFaultKind::Header(s) => ("header", string(s, span)?),
+                CsvFaultKind::Duplicate(s) => ("duplicate", string(s, span)?),
+                CsvFaultKind::Absent(s) => ("absent", string(s, span)?),
                 CsvFaultKind::Row(n) => ("rowerr", natural(n)),
             };
             (
@@ -124,14 +129,20 @@ fn on_csv(program: &HirProgram, result: Result<V, CsvFailure>, span: Span) -> R<
                     program,
                     "csverr",
                     "cellerr",
-                    vec![natural(row), string(column), string(raw)],
+                    vec![natural(row), string(column, span)?, string(raw, span)?],
                     span,
                 )?,
                 context,
             )
         }
         Err(CsvFailure::Shape(error)) => (
-            variant(program, "csverr", "header", vec![string(error)], span)?,
+            variant(
+                program,
+                "csverr",
+                "header",
+                vec![string(error, span)?],
+                span,
+            )?,
             error.to_owned(),
         ),
     };
@@ -146,13 +157,23 @@ fn csv_read(
     let data = csv::read041_with_input(input, path).map_err(CsvFailure::Io)?;
     let Some(schema) = schema else {
         let cells = csv::decode041(&data).map_err(CsvFailure::Format)?;
-        return Ok(V::Sequence(
-            cells
-                .into_iter()
-                .map(|row| V::Sequence(row.into_iter().map(string).collect::<Vec<_>>().into()))
-                .collect::<Vec<_>>()
-                .into(),
-        ));
+        return SharedValues::try_build(
+            cells.len(),
+            cells.into_iter().map(|row| {
+                SharedValues::try_build(
+                    row.len(),
+                    row.into_iter().map(|cell| {
+                        Text::adopt(cell)
+                            .map(V::String)
+                            .map_err(CsvFailure::Resource)
+                    }),
+                    CsvFailure::Resource,
+                )
+                .map(V::Sequence)
+            }),
+            CsvFailure::Resource,
+        )
+        .map(V::Sequence);
     };
     let TableSchema::Named(names) = schema.as_ref() else {
         return Err(CsvFailure::Shape(
@@ -164,30 +185,57 @@ fn csv_read(
     let decode = |row, slot: usize| {
         let (name, ty) = &names[slot];
         let raw = grid.cell(row, slot);
-        read_cell(raw, ty).map_err(|detail| CsvFailure::Cell {
-            row: row + 2,
-            column: name.clone(),
-            raw: raw.to_owned(),
-            detail: detail.to_owned(),
+        read_cell(raw, ty).map_err(|detail| {
+            if detail == resources::TRACKED_MEMORY_LIMIT {
+                CsvFailure::Resource(detail)
+            } else {
+                CsvFailure::Cell {
+                    row: row + 2,
+                    column: name.clone(),
+                    raw: raw.to_owned(),
+                    detail: detail.to_owned(),
+                }
+            }
         })
     };
-    if let Some(result) = Table::from_checked_cells(schema.clone(), grid.len(), decode) {
-        return result;
+    match Table::from_checked_cells(schema.clone(), grid.len(), decode) {
+        Some(Err(CsvFailure::Resource(_))) | None => (),
+        Some(result) => return result,
     }
     // Physical layout admission may fail (or a wide exact value may need
     // more storage). Decode from the already validated input without
     // reopening it, preserving the original row-backed observable behavior.
-    let rows = (0..grid.len())
-        .map(|i| {
-            let row = names
-                .iter()
-                .enumerate()
-                .map(|(slot, (name, _))| Ok((name.as_str().into(), decode(i, slot)?)))
-                .collect::<Result<Vec<_>, CsvFailure>>()?;
-            Ok(V::Record(row.into()))
-        })
-        .collect::<Result<Vec<_>, CsvFailure>>()?;
-    Ok(Table::from_rows(rows.into(), schema.clone()))
+    let rows = match SharedValues::try_build(
+        grid.len(),
+        (0..grid.len()).map(|i| {
+            SharedValues::try_build_named(
+                names.len(),
+                names.iter().map(|(name, _)| name.len()),
+                names
+                    .iter()
+                    .enumerate()
+                    .map(|(slot, (name, _))| Ok((name.as_str().into(), decode(i, slot)?))),
+                CsvFailure::Resource,
+            )
+            .map(V::Record)
+        }),
+        CsvFailure::Resource,
+    ) {
+        Err(failure @ CsvFailure::Resource(_)) => {
+            // A physical layout rejection must not replace a typed cell
+            // fault. The checked grid already bounds this ordered walk, no
+            // file is reopened, and at most one decoded cell stays live.
+            // A real per-value resource failure still stops the walk.
+            for row in 0..grid.len() {
+                for slot in 0..names.len() {
+                    decode(row, slot)?;
+                }
+            }
+            return Err(failure);
+        }
+        result => result?,
+    };
+    Ok(Table::from_rows(rows, schema.clone()))
 }
 
 fn csv_write(path: &str, value: &V) -> Result<V, CsvFailure> {
@@ -260,9 +308,9 @@ fn data_outcome(
             let payload = io_payload(program, &fault, span)?;
             ("dataio", payload, fault.diagnostic)
         }
-        Err(Schema(message)) => ("dataschema", string(&message), message),
-        Err(Invalid(message)) => ("invaliddata", string(&message), message),
-        Err(Range(message)) => ("datarange", string(&message), message),
+        Err(Schema(message)) => ("dataschema", string(&message, span)?, message),
+        Err(Invalid(message)) => ("invaliddata", string(&message, span)?, message),
+        Err(Range(message)) => ("datarange", string(&message, span)?, message),
     };
     Ok(failure(
         variant(program, "dataerr", name, vec![payload], span)?,
@@ -397,11 +445,15 @@ fn execute(
     span: Span,
 ) -> Option<R<V>> {
     Some(match action {
-        Action::IoRead(path) => on_io(
-            program,
-            csv::read_text_with_input(input, path, "text", csv::TEXT_MAX_BYTES).map(string),
-            span,
-        ),
+        Action::IoRead(path) => {
+            match csv::read_text_with_input(input, path, "text", csv::TEXT_MAX_BYTES) {
+                Ok(text) => Text::adopt(text)
+                    .map(V::String)
+                    .map(succeeded)
+                    .map_err(|why| error(span, why)),
+                Err(fault) => on_io(program, Err(fault), span),
+            }
+        }
         Action::IoWrite(path, content) => on_io(
             program,
             csv::write_text(path, content, "text", csv::TEXT_MAX_BYTES).map(|()| V::Unit),
@@ -409,7 +461,7 @@ fn execute(
         ),
         Action::IoExists(path) => on_io(
             program,
-            match std::fs::metadata(path.as_ref()) {
+            match std::fs::metadata(&**path) {
                 Ok(_) => Ok(V::Bool(true)),
                 Err(e) if e.kind() == ErrorKind::NotFound => Ok(V::Bool(false)),
                 Err(e) => Err(IoFault::system(path, e, false)),
@@ -480,6 +532,9 @@ pub(super) fn apply_core(
             // a new recoverable source-level arithmetic result.
             Err(wide::RESOURCE) if wide::max_bits() != ResourcePolicy::default().max_exact_bits => {
                 Err(error(span, wide::RESOURCE))
+            }
+            Err(resources::TRACKED_MEMORY_LIMIT) => {
+                Err(error(span, resources::TRACKED_MEMORY_LIMIT))
             }
             Err(e) => numeric_failure(program, e, span),
         },
@@ -619,6 +674,14 @@ mod tests {
                 if column == "b" && raw == "nope"
         ));
         assert_eq!(fixture.1, 1);
+        assert_eq!(resources::available_memory(), 80);
+
+        let mut valid = Fixture("a,b\n1,2\n9223372036854775808,3\n", 0);
+        assert!(matches!(
+            csv_read(&mut valid, "fixture.csv", Some(&schema)),
+            Err(CsvFailure::Resource(reason)) if reason.contains("tracked runtime memory")
+        ));
+        assert_eq!(valid.1, 1);
         assert_eq!(resources::available_memory(), 80);
     }
 }

@@ -51,7 +51,7 @@ impl<'a> Access<'a> {
             return self.select(table, row, span);
         }
         let value = table
-            .get(row)
+            .get_tracked(row, span)?
             .ok_or_else(|| invariant(span, "checked grouped table row is absent"))?;
         self.apply(value, eval, span)
     }
@@ -277,9 +277,10 @@ impl Samples {
                     access.evaluate(call.table, row, eval, span)?
                 } else {
                     if materialized.is_none() {
-                        materialized = Some(call.table.get(row).ok_or_else(|| {
-                            invariant(span, "checked grouped table row is absent")
-                        })?);
+                        materialized =
+                            Some(call.table.get_tracked(row, span)?.ok_or_else(|| {
+                                invariant(span, "checked grouped table row is absent")
+                            })?);
                     }
                     access.apply(
                         materialized.as_ref().expect("row cached").clone(),
@@ -383,19 +384,20 @@ fn finish(results: Tracked<(V, V)>, schema: Rc<TableSchema>, span: Span) -> R<V>
     }) {
         return Ok(result.expect("precomputed cells are total"));
     }
-    let mut rows = Tracked::exact(n, span)?;
-    let slots = n
-        .checked_mul(2)
-        .ok_or_else(|| error(span, "grouping allocation size overflow"))?;
-    rows.memory
-        .push(resources::reserve_for::<(Box<str>, V)>(slots).map_err(|why| error(span, why))?);
-    for (key, value) in results.items {
-        rows.items.push(V::Record(SharedValues::from([
-            ("key".into(), key),
-            ("value".into(), value),
-        ])));
-    }
-    Ok(Table::from_rows_tracked(rows.items, schema, rows.memory))
+    let rows = SharedValues::try_collect(
+        n,
+        span,
+        results.items.into_iter().map(|(key, value)| {
+            SharedValues::try_named(
+                2,
+                ["key".len(), "value".len()].into_iter(),
+                span,
+                [Ok(("key".into(), key)), Ok(("value".into(), value))],
+            )
+            .map(V::Record)
+        }),
+    )?;
+    Table::try_from_rows(rows, schema, span)
 }
 
 pub(in crate::hir_eval) fn apply_native(

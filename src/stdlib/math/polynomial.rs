@@ -4,7 +4,7 @@ use super::{
     as_seq, exact_i128, numeric_identity, resources, scalar_binary, CoreOp, Domain, NumericResult,
     Prim, Rc, Type, Wide, Zero, V,
 };
-use crate::hir_eval::resources::SharedValues;
+use crate::hir_eval::resources::{SharedValues, TrackedVec};
 
 const POLY_LIMIT: &str = "polynomial resource limit exceeded";
 const MAX_PAIRS: usize = 1_000_000;
@@ -13,7 +13,7 @@ const MAX_OUTPUT_BITS: u64 = 64 * 1024 * 1024 * 8;
 
 fn payload_bits(value: &V) -> u64 {
     match value {
-        V::Wide(w) => match w.as_ref() {
+        V::Wide(w) => match w.repr() {
             Wide::Exact { ratio, .. } => ratio.numer().bits() + ratio.denom().bits(),
             Wide::Decimal(d) => d.storage_bits(),
         },
@@ -25,7 +25,7 @@ fn is_zero(value: &V) -> bool {
     match value {
         V::Exact(n) => n.n == 0,
         V::Real(r) => *r == 0.0,
-        V::Wide(w) => match w.as_ref() {
+        V::Wide(w) => match w.repr() {
             Wide::Exact { ratio, .. } => ratio.is_zero(),
             Wide::Decimal(d) => d.storage_bits() == 0,
         },
@@ -82,19 +82,23 @@ fn collect_coefficients(
     if len > resources::limits().max_elements {
         return Err(POLY_LIMIT);
     }
-    let mut output = Vec::with_capacity(len);
+    let mut output = TrackedVec::try_with_capacity(len)?;
     let mut total = 0;
     for value in items {
         let value = value?;
         replace_charge(&mut total, zero, &value)?;
-        output.push(value);
+        output.try_push(value)?;
     }
     Ok(normalize(output))
 }
 
-fn normalize(mut coefficients: Vec<V>) -> V {
+fn normalize(mut coefficients: TrackedVec<V>) -> V {
     coefficients.truncate(degree_len(&coefficients));
-    V::Sequence(coefficients.into())
+    if coefficients.is_empty() {
+        V::Sequence([].into())
+    } else {
+        V::Sequence(SharedValues::from_tracked(coefficients))
+    }
 }
 
 fn eval(coefficients: &[V], at: &V, ty: &Type) -> NumericResult<V> {
@@ -130,12 +134,16 @@ fn convolve(lhs: &[V], rhs: &[V], ty: &Type) -> NumericResult<V> {
     if lhs.is_empty() || rhs.is_empty() {
         return Ok(V::Sequence(SharedValues::from([])));
     }
-    let len = lhs.len() + rhs.len() - 1;
+    let len = lhs.len().checked_add(rhs.len() - 1).ok_or(POLY_LIMIT)?;
     if len > resources::limits().max_elements || lhs.len().saturating_mul(rhs.len()) > MAX_PAIRS {
         return Err(POLY_LIMIT);
     }
     let mut work = Work::new();
-    let mut output = vec![numeric_identity(ty, false)?; len];
+    let initial = numeric_identity(ty, false)?;
+    let mut output = TrackedVec::try_with_capacity(len)?;
+    for _ in 0..len {
+        output.try_push(initial.clone())?;
+    }
     let mut total = 0;
     for (i, a) in lhs.iter().enumerate() {
         for (j, b) in rhs.iter().enumerate() {

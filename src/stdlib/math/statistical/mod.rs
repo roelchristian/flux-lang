@@ -142,8 +142,12 @@ fn opt(value: Option<V>) -> V {
     V::Optional(value.map(Rc::new))
 }
 
-fn values(cells: Vec<V>) -> V {
-    V::Sequence(cells.into())
+fn values(cells: Vec<V>, lease: MemoryReservation) -> V {
+    V::Sequence(resources::SharedValues::adopt_slots(cells, lease))
+}
+
+fn empty_values() -> V {
+    V::Sequence([].into())
 }
 
 fn natural(value: usize) -> V {

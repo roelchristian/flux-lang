@@ -75,7 +75,7 @@ pub(super) fn describe(op: CoreOp, xs: &[V], ar: Arithmetic, call: &mut Call<'_,
     use CoreOp::*;
     if xs.is_empty() {
         return Ok(if op == StatRank {
-            values(Vec::new())
+            empty_values()
         } else {
             opt(None)
         });
@@ -83,8 +83,8 @@ pub(super) fn describe(op: CoreOp, xs: &[V], ar: Arithmetic, call: &mut Call<'_,
     let sorted = ordered(xs, ar, call)?;
     let point = |a, b| interpolate(&fraction(a, b), sorted.len(), |i| sorted[i].0.clone(), ar);
     if op == StatRank {
-        let (ranks, _lease) = ranks(&sorted, Arithmetic::Exact, call)?;
-        return Ok(values(ranks));
+        let (ranks, lease) = ranks(&sorted, Arithmetic::Exact, call)?;
+        return Ok(values(ranks, lease));
     }
     let result = match op {
         StatMedian => call.number(point(1, 2))?,
@@ -175,6 +175,8 @@ pub(super) fn weighted_quantile(
 
 pub(super) fn frequency(op: CoreOp, xs: &[V], call: &mut Call<'_, '_>) -> R<V> {
     call.work(xs.len(), 2)?;
+    // Text keys hash immutable bytes; their allocation leases are not key data.
+    #[allow(clippy::mutable_key_type)]
     let mut slots = HashMap::<Key, usize>::new();
     // Reserve the entry payloads and account separately for complex keys.
     let _keys = call.number(resources::reserve_for::<(Key, usize)>(xs.len()))?;
@@ -196,7 +198,7 @@ pub(super) fn frequency(op: CoreOp, xs: &[V], call: &mut Call<'_, '_>) -> R<V> {
             slots.insert(key, slot);
         }
     }
-    let (mut out, _lease) = call.vec(counts.len())?;
+    let (mut out, output_lease) = call.vec(counts.len())?;
     match op {
         CoreOp::StatMode => {
             let greatest = counts.iter().map(|&(_, n)| n).max().unwrap_or(0);
@@ -208,15 +210,17 @@ pub(super) fn frequency(op: CoreOp, xs: &[V], call: &mut Call<'_, '_>) -> R<V> {
             );
         }
         CoreOp::StatFreq => {
-            out.extend(
-                counts
-                    .iter()
-                    .map(|&(i, n)| V::Tuple(SharedValues::from([xs[i].clone(), natural(n)]))),
-            );
+            for &(i, n) in counts.iter() {
+                out.push(V::Tuple(SharedValues::try_collect(
+                    2,
+                    call.span,
+                    [Ok(xs[i].clone()), Ok(natural(n))],
+                )?));
+            }
         }
         _ => return Err(call.fail("invalid checked frequency operation")),
     }
-    Ok(values(out))
+    Ok(values(out, output_lease))
 }
 
 pub(super) fn bounds(xs: &[V], ar: Arithmetic) -> NumericResult<(Q, Q)> {
@@ -238,7 +242,7 @@ pub(super) fn histogram(bins: usize, xs: &[V], ar: Arithmetic, call: &mut Call<'
         return Err(call.fail("statistical histogram exceeds collection element limit"));
     }
     if xs.is_empty() {
-        return Ok(values(Vec::new()));
+        return Ok(empty_values());
     }
     call.work(xs.len(), 3)?;
     call.work(bins, 2)?;
@@ -261,7 +265,7 @@ pub(super) fn histogram(bins: usize, xs: &[V], ar: Arithmetic, call: &mut Call<'
             counts[index] += 1;
         }
     }
-    let (mut out, _lease) = call.vec(bins)?;
+    let (mut out, output_lease) = call.vec(bins)?;
     let mut left = call.number(ar.value(lo.clone()))?;
     for (i, count) in counts.into_iter().enumerate() {
         let right = if i == bins - 1 {
@@ -271,12 +275,12 @@ pub(super) fn histogram(bins: usize, xs: &[V], ar: Arithmetic, call: &mut Call<'
             call.number(ar.add(&lo, &ar.mul(&range, &p).map_err(|m| call.fail(m))?))?
         };
         let right = call.number(ar.value(right))?;
-        out.push(V::Tuple(SharedValues::from([
-            left,
-            right.clone(),
-            natural(count),
-        ])));
+        out.push(V::Tuple(SharedValues::try_collect(
+            3,
+            call.span,
+            [Ok(left), Ok(right.clone()), Ok(natural(count))],
+        )?));
         left = right;
     }
-    Ok(values(out))
+    Ok(values(out, output_lease))
 }

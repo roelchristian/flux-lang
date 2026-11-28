@@ -2,7 +2,7 @@
 //! before allocating; aliases retain the same backing and lease. Migration of
 //! infallible native producers is incremental: From/FromIterator construct
 //! as-yet uninstrumented buffers, never silently ignoring a failed admission.
-use super::{reserve_for, MemoryReservation};
+use super::{reserve_for, MemoryReservation, TrackedVec};
 use crate::hir::Span;
 use crate::hir_eval::{error, NumericResult, R};
 use std::{cell::OnceCell, ops::Deref, rc::Rc};
@@ -29,6 +29,23 @@ impl<T> Clone for SharedValues<T> {
     }
 }
 impl<T> SharedValues<T> {
+    /// Freeze a growable buffer without moving its elements or reserving its
+    /// slots again. The reservation follows the last alias of this backing.
+    pub(in crate::hir_eval) fn from_tracked(values: TrackedVec<T>) -> Self {
+        let (items, memory) = values.into_parts();
+        Self::adopt_slots(items, memory)
+    }
+
+    /// Finish a builder which already reserved its entire slot capacity.
+    /// Unlike arbitrary grouped leases, this is eligible for bounded views.
+    pub(in crate::hir_eval) fn adopt_slots(items: Vec<T>, memory: MemoryReservation) -> Self {
+        debug_assert!(memory
+            .reservation
+            .as_ref()
+            .is_none_or(|(_, bytes)| size_of::<T>().saturating_mul(items.capacity()) <= *bytes));
+        Self::owned(items, Leases::Slots { _lease: memory }.into())
+    }
+
     /// Transfer pre-admitted relational buffer/payload reservations with their
     /// storage. Extracting the row sequence must not orphan its memory charge.
     pub(in crate::hir_eval) fn adopt(cells: Vec<T>, leases: Vec<MemoryReservation>) -> Self {
@@ -101,18 +118,24 @@ impl<T> SharedValues<T> {
     /// UTF-8 payload before constructing the row, for the same lifetime.
     pub(in crate::hir_eval) fn try_named(
         n: usize,
-        mut names: impl Iterator<Item = usize>,
+        names: impl Iterator<Item = usize>,
         span: Span,
         inputs: impl IntoIterator<Item = R<T>>,
     ) -> R<Self> {
+        Self::try_build_named(n, names, inputs, |why| error(span, why))
+    }
+    pub(in crate::hir_eval) fn try_build_named<E>(
+        n: usize,
+        mut names: impl Iterator<Item = usize>,
+        inputs: impl IntoIterator<Item = Result<T, E>>,
+        error: impl Fn(&'static str) -> E,
+    ) -> Result<Self, E> {
         let bytes = n
             .checked_mul(size_of::<T>())
             .and_then(|slots| names.try_fold(slots, |acc, len| acc.checked_add(len)))
-            .ok_or_else(|| error(span, "record allocation exceeds addressable size"))?;
-        let lease = super::reserve(bytes).map_err(|why| error(span, why))?;
-        Self::collect_reserved(n, inputs, Leases::NamesAndSlots { _lease: lease }, |why| {
-            error(span, why)
-        })
+            .ok_or_else(|| error("record allocation exceeds addressable size"))?;
+        let lease = super::reserve(bytes).map_err(&error)?;
+        Self::collect_reserved(n, inputs, Leases::NamesAndSlots { _lease: lease }, error)
     }
     pub(in crate::hir_eval) fn try_build<E>(
         n: usize,
@@ -120,6 +143,18 @@ impl<T> SharedValues<T> {
         error: impl Fn(&'static str) -> E,
     ) -> Result<Self, E> {
         let lease = reserve_for::<T>(n).map_err(&error)?;
+        Self::try_build_with_slots(n, inputs, lease, error)
+    }
+    pub(in crate::hir_eval) fn try_build_with_slots<E>(
+        n: usize,
+        inputs: impl IntoIterator<Item = Result<T, E>>,
+        lease: MemoryReservation,
+        error: impl Fn(&'static str) -> E,
+    ) -> Result<Self, E> {
+        debug_assert!(lease
+            .reservation
+            .as_ref()
+            .is_none_or(|(_, bytes)| size_of::<T>().saturating_mul(n) <= *bytes));
         Self::collect_reserved(n, inputs, Leases::Slots { _lease: lease }, error)
     }
     fn collect_reserved<E>(
@@ -240,6 +275,24 @@ mod tests {
         let adopted =
             SharedValues::adopt(vec![0u64, 1], vec![super::reserve_for::<u64>(8).unwrap()]);
         assert!(adopted.suffix_view(1, |_| true).is_none());
+    }
+
+    #[test]
+    fn freezing_a_growing_buffer_transfers_the_reservation() {
+        let _scope = scoped(32);
+        let mut builder = TrackedVec::new();
+        for value in 0u64..3 {
+            builder.try_push(value).unwrap();
+        }
+        assert_eq!(available_memory(), 0);
+        let values = SharedValues::from_tracked(builder);
+        let alias = values.clone();
+        values.track().unwrap();
+        drop(values);
+        assert_eq!(available_memory(), 0);
+        assert_eq!(&*alias, &[0, 1, 2]);
+        drop(alias);
+        assert_eq!(available_memory(), 32);
     }
 
     #[test]

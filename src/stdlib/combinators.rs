@@ -1,7 +1,9 @@
 //! Option and Result combinators. Callback evidence comes from checked call sites.
 use super::{
-    fun_arg, invariant, operation_arity, succeeded, CoreOp, Eval, Failure, Rc, Span, Type, R, V,
+    error, fun_arg, invariant, operation_arity, succeeded, CoreOp, Eval, Failure, Rc, Span, Type,
+    R, V,
 };
+use crate::hir_eval::resources::{SharedValues, TrackedVec};
 
 #[path = "contexts.rs"]
 mod contexts;
@@ -133,25 +135,49 @@ pub(super) fn apply(
             let V::Sequence(items) = first else {
                 return Err(wrong());
             };
-            let mut values = Vec::with_capacity(items.len());
-            let mut failures = Vec::new();
+            if op == ResCollect {
+                // A typed failure has no sequence result. Find the first one
+                // before reserving possible output, preserving work order.
+                for item in items.iter() {
+                    eval.tick(span)?;
+                    match item {
+                        V::Outcome(Ok(_)) => (),
+                        V::Outcome(Err(failure)) => return Ok(V::Outcome(Err(Rc::clone(failure)))),
+                        _ => return Err(wrong()),
+                    }
+                }
+                let values = SharedValues::try_collect(
+                    items.len(),
+                    span,
+                    items.iter().map(|item| match item {
+                        V::Outcome(Ok(value)) => Ok(value.as_ref().clone()),
+                        _ => Err(wrong()),
+                    }),
+                )?;
+                return Ok(succeeded(V::Sequence(values)));
+            }
+            let mut values = TrackedVec::new();
+            let mut failures = TrackedVec::new();
             for item in items.iter() {
                 eval.tick(span)?;
                 match item {
-                    V::Outcome(Ok(value)) => values.push(value.as_ref().clone()),
-                    V::Outcome(Err(failure)) if op == ResCollect => {
-                        return Ok(V::Outcome(Err(Rc::clone(failure))));
-                    }
-                    V::Outcome(Err(failure)) => failures.push(failure.payload.as_ref().clone()),
+                    V::Outcome(Ok(value)) => values
+                        .try_push(value.as_ref().clone())
+                        .map_err(|why| error(span, why))?,
+                    V::Outcome(Err(failure)) => failures
+                        .try_push(failure.payload.as_ref().clone())
+                        .map_err(|why| error(span, why))?,
                     _ => return Err(wrong()),
                 }
             }
-            let values = V::Sequence(values.into());
-            if op == ResCollect {
-                succeeded(values)
-            } else {
-                V::Tuple(vec![values, V::Sequence(failures.into())].into())
-            }
+            V::Tuple(SharedValues::try_collect(
+                2,
+                span,
+                [
+                    Ok(V::Sequence(SharedValues::from_tracked(values))),
+                    Ok(V::Sequence(SharedValues::from_tracked(failures))),
+                ],
+            )?)
         }
         ResOk => V::Bool(outcome(first)?.is_ok()),
         ResOptional => V::Optional(outcome(first)?.ok()),

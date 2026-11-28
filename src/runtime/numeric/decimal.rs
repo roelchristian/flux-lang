@@ -1,11 +1,11 @@
 //! Exact decimals preserve their written scale; the coefficient is signed.
 use super::super::{as_ratio, CoreOp, NumericResult, V};
-use super::wide::{self as wide, Wide};
+use super::wide::{self as wide, TrackedWide, Wide};
 use num_bigint::BigInt;
 use num_integer::Integer;
 use num_rational::BigRational;
 use num_traits::{One, Signed, Zero};
-use std::{fmt, rc::Rc};
+use std::fmt;
 
 pub(in crate::hir_eval) const MAX_DECIMAL_SCALE: u32 = 10_000;
 const SCALE_LIMIT: &str = "decimal scale exceeds the resource limit (10000)";
@@ -215,8 +215,8 @@ impl fmt::Display for Decimal {
     }
 }
 
-fn wrap(decimal: Decimal) -> V {
-    V::Wide(Rc::new(Wide::Decimal(decimal)))
+fn wrap(decimal: Decimal) -> NumericResult<V> {
+    TrackedWide::admit(Wide::Decimal(decimal))
 }
 
 fn ratio(value: &V) -> NumericResult<BigRational> {
@@ -226,7 +226,7 @@ fn ratio(value: &V) -> NumericResult<BigRational> {
 
 fn with_decimal<T>(value: &V, f: impl FnOnce(&Decimal) -> NumericResult<T>) -> NumericResult<T> {
     if let V::Wide(wide) = value {
-        if let Wide::Decimal(d) = wide.as_ref() {
+        if let Wide::Decimal(d) = wide.repr() {
             return f(d);
         }
     }
@@ -234,11 +234,14 @@ fn with_decimal<T>(value: &V, f: impl FnOnce(&Decimal) -> NumericResult<T>) -> N
 }
 
 pub(in crate::hir_eval) fn decimal_literal(raw: &str) -> NumericResult<V> {
-    Decimal::parse(raw).map(wrap)
+    Decimal::parse(raw).and_then(wrap)
 }
 
 pub(in crate::hir_eval) fn decimal_from_exact(value: &V) -> NumericResult<V> {
-    with_decimal(value, |d| Ok(wrap(d.clone())))
+    if matches!(value, V::Wide(w) if matches!(w.repr(), Wide::Decimal(_))) {
+        return Ok(value.clone());
+    }
+    wrap(Decimal::from_exact(&ratio(value)?)?)
 }
 
 pub(in crate::hir_eval) fn decimal_binary(op: CoreOp, a: &V, b: &V) -> NumericResult<V> {
@@ -248,7 +251,7 @@ pub(in crate::hir_eval) fn decimal_binary(op: CoreOp, a: &V, b: &V) -> NumericRe
             if !denominator.is_one() {
                 return Err("decimal exponent must be natural");
             }
-            return a.pow(&exponent).map(wrap);
+            return a.pow(&exponent).and_then(wrap);
         }
         with_decimal(b, |b| {
             match op {
@@ -257,7 +260,7 @@ pub(in crate::hir_eval) fn decimal_binary(op: CoreOp, a: &V, b: &V) -> NumericRe
                 CoreOp::Mul => a.mul(b),
                 _ => Err("unsupported decimal operation"),
             }
-            .map(wrap)
+            .and_then(wrap)
         })
     })
 }
@@ -269,20 +272,20 @@ pub(in crate::hir_eval) fn decimal_unary(op: CoreOp, value: &V) -> NumericResult
             CoreOp::Abs => d.coefficient.abs(),
             _ => return Err("unsupported decimal operation"),
         };
-        Decimal::new(coefficient, d.scale).map(wrap)
+        Decimal::new(coefficient, d.scale).and_then(wrap)
     })
 }
 
 pub(in crate::hir_eval) fn quantize(value: &V, scale: usize) -> NumericResult<V> {
     let scale = check_scale(scale)?;
     if let V::Wide(wide) = value {
-        if let Wide::Decimal(d) = wide.as_ref() {
+        if let Wide::Decimal(d) = wide.repr() {
             if d.scale == scale {
                 return Ok(value.clone());
             }
         }
     }
-    Decimal::quantize(&ratio(value)?, scale).map(wrap)
+    Decimal::quantize(&ratio(value)?, scale).and_then(wrap)
 }
 
 #[cfg(test)]

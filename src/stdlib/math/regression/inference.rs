@@ -190,12 +190,15 @@ fn defined(se: f64) -> Result<f64> {
     }
 }
 
-fn test_result(stat: f64, p: f64, df: f64) -> V {
-    record([
-        ("stat", V::Real(stat)),
-        ("p", V::Real(p)),
-        ("df", V::Real(df)),
-    ])
+fn test_result(stat: f64, p: f64, df: f64, span: Span) -> Result<V> {
+    record(
+        [
+            ("stat", V::Real(stat)),
+            ("p", V::Real(p)),
+            ("df", V::Real(df)),
+        ],
+        span,
+    )
 }
 
 fn t_result(t: f64, df: f64, alt: Alternative, eval: &mut Eval<'_>, span: Span) -> Result<V> {
@@ -218,7 +221,7 @@ fn t_result(t: f64, df: f64, alt: Alternative, eval: &mut Eval<'_>, span: Span) 
         Alternative::Upper if t >= 0.0 => small,
         _ => 1.0 - small,
     };
-    Ok(test_result(t, p.clamp(0.0, 1.0), df))
+    test_result(t, p.clamp(0.0, 1.0), df, span)
 }
 
 pub(super) fn level(value: &V, span: Span) -> Result<f64> {
@@ -240,7 +243,11 @@ pub(super) fn mean_ci(data: &V, confidence: &V, eval: &mut Eval<'_>, span: Span)
     let m = Moments::from_sample(data, span)?;
     if m.squares == 0.0 {
         let point = V::Real(m.point(0.0)?);
-        return Ok(V::Tuple([point.clone(), point].into()));
+        return Ok(V::Tuple(resources::SharedValues::try_collect(
+            2,
+            span,
+            [Ok(point.clone()), Ok(point)],
+        )?));
     }
     let tail = (1.0 - level) * 0.5;
     let dist = Distribution::StudentT {
@@ -254,9 +261,14 @@ pub(super) fn mean_ci(data: &V, confidence: &V, eval: &mut Eval<'_>, span: Span)
         span,
     )?;
     let margin = m.se() * critical;
-    Ok(V::Tuple(
-        [V::Real(m.point(-margin)?), V::Real(m.point(margin)?)].into(),
-    ))
+    Ok(V::Tuple(resources::SharedValues::try_collect(
+        2,
+        span,
+        [
+            Ok(V::Real(m.point(-margin)?)),
+            Ok(V::Real(m.point(margin)?)),
+        ],
+    )?))
 }
 
 fn one_sample_stat(m: &Moments, null: f64) -> Result<f64> {
@@ -441,5 +453,5 @@ pub(super) fn chisq(observed: &V, expected: &V, eval: &mut Eval<'_>, span: Span)
         ),
         span,
     )?;
-    Ok(test_result(stat, p, df))
+    test_result(stat, p, df, span)
 }

@@ -177,7 +177,7 @@ fn dictionary_key_and_allocation_admission_follow_host_policy() {
             &format!("x := #{{ \"{big}\" : 1z }}"),
             20,
             4096,
-            "tracked memory",
+            "tracked runtime memory",
         );
         let key = "170141183460469231731687303715884105739";
         let data = format!("x := #{{ {key}z : 3z; {key}z : 4z }}");

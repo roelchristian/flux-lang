@@ -311,7 +311,9 @@ impl Eval<'_> {
                     }
                 }
                 Literal::Bool(b) => V::Bool(*b),
-                Literal::String(text) => V::String(Rc::from(text.as_ref())),
+                Literal::String(text) => crate::hir_eval::value::Text::copy(text)
+                    .map(V::String)
+                    .map_err(|why| error(s, why))?,
                 Literal::Char(c) => V::Char(*c),
                 Literal::Unit => V::Unit,
             },

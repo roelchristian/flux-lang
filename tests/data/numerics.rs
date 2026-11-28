@@ -273,3 +273,56 @@ fn decimal_does_not_hide_approximation_or_inexact_scale_types() {
         );
     }
 }
+
+#[test]
+fn wide_values_keep_a_persistent_host_reservation_but_aliases_share() {
+    use super::specialised_arrays::{equivalent, Outcome};
+
+    let source = r#"!^ =>
+    ! print "entered"
+    a := ^ 2z 20000n
+    b := ^ 2z 20001n
+    ! print (< a b)
+"#;
+    equivalent(source, Outcome::Ok("entered\n1b\n"), &[]);
+    equivalent(
+        source,
+        Outcome::Fault {
+            stdout: "entered\n",
+            diagnostic: &["R0001", "tracked runtime memory", "test.flx:4:"],
+        },
+        &[("FLUX_MAX_MEMORY", "4096")],
+    );
+    equivalent(
+        r#"!^ =>
+    ! print "entered"
+    a := ^ 2z 20000n
+    aliases := (a, a, a)
+    ! print (= (.1 aliases) (.3 aliases))
+"#,
+        Outcome::Ok("entered\n1b\n"),
+        &[("FLUX_MAX_MEMORY", "4096")],
+    );
+}
+
+#[test]
+fn a_checked_division_cannot_recover_host_memory_exhaustion() {
+    use super::specialised_arrays::{equivalent, Outcome};
+
+    let source = r#"<< "math"
+!^ =>
+    ! print "entered"
+    denominator := ^ 2z 20000n
+    answer := ^= math.div 1q denominator => (_ : 0q)
+    ! print (= 0q answer)
+"#;
+    equivalent(source, Outcome::Ok("entered\n0b\n"), &[]);
+    equivalent(
+        source,
+        Outcome::Fault {
+            stdout: "entered\n",
+            diagnostic: &["R0001", "tracked runtime memory", "test.flx:5:"],
+        },
+        &[("FLUX_MAX_MEMORY", "4096")],
+    );
+}

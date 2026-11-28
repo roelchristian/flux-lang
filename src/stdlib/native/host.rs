@@ -1,9 +1,13 @@
 //! Suspended input, filesystem and process operations.
 use super::super::{
-    effects, exact_i128, invariant, resources, Action, CoreOp, Domain, HirProgram, Span, R, V,
+    effects, error, exact_i128, invariant, resources, Action, CoreOp, Domain, HirProgram, Span, R,
+    V,
 };
 use super::{optional, sequence, string};
-use crate::host_fault::{IoFault, IoKind};
+use crate::{
+    hir_eval::value::Text,
+    host_fault::{IoFault, IoKind},
+};
 use std::{
     io::{BufRead, Read},
     path::Path,
@@ -13,7 +17,7 @@ use std::{
 const LINE_LIMIT: usize = 1024 * 1024;
 const DIRECTORY_NAMES_LIMIT: usize = 8 * 1024 * 1024;
 
-fn read_line(input: &mut dyn BufRead) -> Result<V, IoFault> {
+fn read_line(input: &mut dyn BufRead) -> Result<Option<String>, IoFault> {
     const SOURCE: &str = "stdin";
     let mut raw = Vec::new();
     // One extra byte for CRLF and one for the delimiter/detection. On
@@ -23,7 +27,7 @@ fn read_line(input: &mut dyn BufRead) -> Result<V, IoFault> {
         .read_until(b'\n', &mut raw)
         .map_err(|e| IoFault::system(SOURCE, e, false))?;
     if raw.is_empty() {
-        return Ok(optional(None));
+        return Ok(None);
     }
     if raw.last() == Some(&b'\n') {
         raw.pop();
@@ -39,10 +43,10 @@ fn read_line(input: &mut dyn BufRead) -> Result<V, IoFault> {
         ));
     }
     let line = String::from_utf8(raw).map_err(|_| IoFault::encoding(SOURCE))?;
-    Ok(optional(Some(string(line))))
+    Ok(Some(line))
 }
 
-fn directory(path: &str) -> Result<V, IoFault> {
+fn directory(path: &str) -> Result<Vec<String>, IoFault> {
     let entries = std::fs::read_dir(path).map_err(|e| IoFault::system(path, e, false))?;
     let mut names = Vec::new();
     let mut bytes = 0usize;
@@ -63,10 +67,10 @@ fn directory(path: &str) -> Result<V, IoFault> {
         names.push(name);
     }
     names.sort_unstable();
-    Ok(sequence(names.into_iter().map(string).collect()))
+    Ok(names)
 }
 
-fn getenv(name: &str) -> Result<V, IoFault> {
+fn getenv(name: &str) -> Result<Option<String>, IoFault> {
     if name.is_empty() || name.contains(['=', '\0']) {
         return Err(IoFault::details(
             IoKind::Read,
@@ -75,8 +79,8 @@ fn getenv(name: &str) -> Result<V, IoFault> {
         ));
     }
     match std::env::var(name) {
-        Ok(value) => Ok(optional(Some(string(value)))),
-        Err(std::env::VarError::NotPresent) => Ok(optional(None)),
+        Ok(value) => Ok(Some(value)),
+        Err(std::env::VarError::NotPresent) => Ok(None),
         Err(std::env::VarError::NotUnicode(_)) => Err(IoFault::encoding(name)),
     }
 }
@@ -88,16 +92,17 @@ pub(super) fn construct(op: CoreOp, args: &[V], span: Span) -> R<V> {
             Ok(V::Action(Rc::new(Action::Library(op, args.to_vec()))))
         }
         (FsBase, [V::String(path)]) => Ok(optional(
-            Path::new(path.as_ref())
+            Path::new(&**path)
                 .file_name()
                 .and_then(|name| name.to_str())
-                .map(string),
+                .map(|value| string(value, span))
+                .transpose()?,
         )),
         (FsJoin, [V::String(path), V::String(part)]) => {
-            let path = Path::new(path.as_ref()).join(part.as_ref());
+            let path = Path::new(&**path).join(&**part);
             path.to_str()
-                .map(string)
                 .ok_or_else(|| invariant(span, "joined UTF-8 paths produced a non-UTF-8 path"))
+                .and_then(|value| string(value, span))
         }
         _ => Err(invariant(span, "invalid standard-library operands")),
     }
@@ -112,19 +117,44 @@ pub(super) fn execute(
     span: Span,
 ) -> R<V> {
     use CoreOp::*;
+    let host_text = |value: String| {
+        Text::adopt(value)
+            .map(V::String)
+            .map_err(|why| error(span, why))
+    };
+    let text_option = |value: Option<String>| value.map(host_text).transpose().map(optional);
+    let io_text_option = |out| match out {
+        Ok(value) => effects::on_io(program, Ok(text_option(value)?), span),
+        Err(fault) => effects::on_io(program, Err(fault), span),
+    };
     match (op, args) {
-        (ReadLine, []) => effects::on_io(program, read_line(stdin), span),
-        (FsList, [V::String(path)]) => effects::on_io(program, directory(path), span),
+        (ReadLine, []) => io_text_option(read_line(stdin)),
+        (FsList, [V::String(path)]) => match directory(path) {
+            Ok(values) => effects::on_io(
+                program,
+                Ok(sequence(
+                    values.len(),
+                    values.into_iter().map(&host_text),
+                    span,
+                )?),
+                span,
+            ),
+            Err(fault) => effects::on_io(program, Err(fault), span),
+        },
         (FsMkdir, [V::String(path)]) => effects::on_io(
             program,
-            std::fs::create_dir(path.as_ref())
+            std::fs::create_dir(&**path)
                 .map(|()| V::Unit)
                 .map_err(|e| IoFault::system(path, e, true)),
             span,
         ),
-        (SysArgs, []) => Ok(sequence(arguments.iter().map(string).collect())),
+        (SysArgs, []) => sequence(
+            arguments.len(),
+            arguments.iter().map(|arg| string(arg, span)),
+            span,
+        ),
         (SysPid, []) => Ok(exact_i128(std::process::id().into(), Domain::Natural)),
-        (SysEnv, [V::String(name)]) => effects::on_io(program, getenv(name), span),
+        (SysEnv, [V::String(name)]) => io_text_option(getenv(name)),
         _ => Err(invariant(
             span,
             "invalid suspended standard-library operation",
@@ -141,15 +171,10 @@ mod tests {
     fn line_eof_crlf_and_encoding_have_distinct_outcomes() {
         let mut input = Cursor::new(&b"one\r\n\n\xc3\xa9\nlast\r"[..]);
         for expected in ["one", "", "é", "last\r"] {
-            let V::Optional(Some(value)) = read_line(&mut input).unwrap() else {
-                panic!("expected a line");
-            };
-            assert!(matches!(&*value, V::String(s) if s.as_ref() == expected));
+            assert_eq!(read_line(&mut input).unwrap().as_deref(), Some(expected));
         }
-        assert!(matches!(read_line(&mut input), Ok(V::Optional(None))));
-        let err = read_line(&mut Cursor::new([0xff, b'\n']))
-            .err()
-            .expect("expected invalid UTF-8");
+        assert!(matches!(read_line(&mut input), Ok(None)));
+        let err = read_line(&mut Cursor::new([0xff, b'\n'])).expect_err("expected invalid UTF-8");
         assert_eq!(err.kind, IoKind::Encoding);
         assert_eq!(err.payload, "stdin");
     }
@@ -159,15 +184,12 @@ mod tests {
         let mut data = vec![b'x'; LINE_LIMIT];
         data.extend_from_slice(b"\r\n");
         let mut input = Cursor::new(&data);
-        assert!(matches!(read_line(&mut input), Ok(V::Optional(Some(_)))));
+        assert!(matches!(read_line(&mut input), Ok(Some(_))));
         data.resize(LINE_LIMIT + 40, b'x');
         data[LINE_LIMIT..].fill(b'x');
         let mut input = Cursor::new(&data);
         assert_eq!(
-            read_line(&mut input)
-                .err()
-                .expect("expected line limit")
-                .kind,
+            read_line(&mut input).expect_err("expected line limit").kind,
             IoKind::Read
         );
         assert_eq!(input.position() as usize, LINE_LIMIT + 2);

@@ -4,6 +4,7 @@ use super::{
     resources::{self, MemoryReservation},
     CoreOp, Eval, HashMap, Key, KeyPlan, Rc, Span, Table, TableSchema, KEY_WORK_LIMIT, R, V,
 };
+use crate::hir_eval::resources::SharedValues;
 use std::{collections::hash_map::Entry, mem::size_of};
 
 const NONE: usize = usize::MAX;
@@ -156,6 +157,8 @@ impl Index {
         let (mut next, links) = reserved(link_count, span)?;
         let (keys_memory, key_ledgers) = reserved(len, span)?;
         next.resize(link_count, NONE);
+        // Text keys hash immutable bytes; their allocation leases are not key data.
+        #[allow(clippy::mutable_key_type)]
         let mut buckets = HashMap::new();
         buckets
             .try_reserve(len)
@@ -369,19 +372,6 @@ pub(super) fn cross(
     materialize(left, right, pairs, (false, false), schema, span)
 }
 
-fn row_size(table: &Table) -> Option<usize> {
-    let header = 2 * size_of::<usize>();
-    match table.schema().as_ref() {
-        TableSchema::Named(fields) => fields.iter().try_fold(header, |n, (key, _)| {
-            n.checked_add(key.len())?
-                .checked_add(size_of::<(Box<str>, V)>())
-        }),
-        TableSchema::Positional(fields) => {
-            header.checked_add(fields.len().checked_mul(size_of::<V>())?)
-        }
-    }
-}
-
 struct Side<'a> {
     table: &'a Table,
     optional: bool,
@@ -414,7 +404,7 @@ impl<'a> Side<'a> {
         }
         let row = self
             .table
-            .get(index)
+            .get_tracked(index, span)?
             .ok_or_else(|| invariant(span, "checked join row index out of bounds"))?;
         let value = if self.optional {
             V::Optional(Some(Rc::new(row)))
@@ -436,36 +426,38 @@ pub(super) fn materialize(
 ) -> R<V> {
     let count = pairs.len();
     if count == 0 {
-        return Ok(Table::from_rows([].into(), schema));
+        return Table::try_from_rows([].into(), schema, span);
     }
-    let row_bytes = |table: &Table, optional: bool| {
-        let wrap = if optional {
-            size_of::<V>() + 2 * size_of::<usize>()
+    // Count separately allocated optional wrappers once per cached row,
+    // alongside (not instead of) the row's independently owned payload.
+    let wrap_count = (if optional.0 { count.min(left.len()) } else { 0 })
+        .checked_add(if optional.1 {
+            count.min(right.len())
         } else {
             0
-        };
-        row_size(table)?
-            .checked_add(wrap)?
-            .checked_mul(count.min(table.len()))
-    };
-    let tuple_bytes = (size_of::<V>() * 2 + size_of::<usize>() * 2)
-        .checked_mul(count)
-        .and_then(|n| n.checked_add(row_bytes(left, optional.0)?))
-        .and_then(|n| n.checked_add(row_bytes(right, optional.1)?))
+        })
         .ok_or_else(|| overflow(span))?;
-    let values_lease = resources::reserve(tuple_bytes).map_err(|why| error(span, why))?;
-    let (mut rows, building_lease) = reserved(count, span)?;
+    let wrapper_bytes = wrap_count
+        .checked_mul(size_of::<V>() + 2 * size_of::<usize>())
+        .ok_or_else(|| overflow(span))?;
+    let wrapper_lease = resources::reserve(wrapper_bytes).map_err(|why| error(span, why))?;
+    let (mut rows, row_lease) = reserved(count, span)?;
+    // Cache only the underlying shared checked rows. Each reified column
+    // row and output pair owns its own reservation after either table dies.
     let mut left = Side::new(left, optional.0, span)?;
     let mut right = Side::new(right, optional.1, span)?;
     for Pair { left: a, right: b } in pairs {
-        rows.push(V::Tuple([left.at(a, span)?, right.at(b, span)?].into()));
+        let left = left.at(a, span)?;
+        let right = right.at(b, span)?;
+        rows.push(V::Tuple(SharedValues::try_collect(
+            2,
+            span,
+            [Ok(left), Ok(right)],
+        )?));
     }
-    // Side caches no longer need to retain the extra references. Reserve
-    // separately for the immutable Rc row header array during conversion.
-    drop(left);
-    drop(right);
-    let row_lease = resources::reserve_for::<V>(count).map_err(|why| error(span, why))?;
-    let output = Table::from_rows_tracked(rows, schema, vec![row_lease, values_lease]);
-    drop(building_lease);
-    Ok(output)
+    Ok(Table::from_rows_tracked(
+        rows,
+        schema,
+        vec![row_lease, wrapper_lease],
+    ))
 }

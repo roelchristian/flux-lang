@@ -1,7 +1,7 @@
 //! Checked adapters for statistical, probability and deterministic sampling kernels.
 use super::{probability, random, regression, statistical};
 use crate::builtins::{for_operation, MathFamily};
-use crate::hir_eval::resources::SharedValues;
+use crate::hir_eval::resources::{MemoryReservation, SharedValues};
 use crate::hir_eval::{
     as_seq, effects, error, exact_i128, invariant, resources, succeeded, wide, CoreOp, Domain,
     Eval, Rc, Span, ToPrimitive, Type, VariantValue, R, V,
@@ -56,7 +56,6 @@ fn statistics_call(
     }
     let mut adapted = args.to_vec();
     let mut types = inputs.to_vec();
-    let mut leases = Vec::new();
     for (arg, ty) in adapted.iter_mut().zip(&mut types) {
         if let Some(elem) = ty.array_element().cloned() {
             let V::Dense(array) = arg else {
@@ -64,9 +63,7 @@ fn statistics_call(
             };
             let len = array.len();
             eval.charge_work(len, span)?;
-            leases
-                .push(resources::reserve_for::<[V; 2]>(len).map_err(|reason| error(span, reason))?);
-            *arg = sequence(array.iter());
+            *arg = V::Sequence(SharedValues::try_collect(len, span, array.iter().map(Ok))?);
             *ty = Type::Seq(Box::new(elem));
         }
     }
@@ -85,13 +82,13 @@ pub(super) fn failure(tag: &str, detail: impl Into<String>, eval: &Eval<'_>, spa
 const STATE: SymbolId = SymbolId(usize::MAX - 40);
 const DISTRIBUTION: SymbolId = SymbolId(usize::MAX - 41);
 
-fn opaque(constructor: SymbolId, name: &'static str, fields: impl Into<SharedValues<V>>) -> V {
+fn opaque(constructor: SymbolId, name: &'static str, fields: SharedValues<V>) -> V {
     V::Variant(Rc::new(VariantValue {
         constructor,
         name: name.into(),
         // Opaque distribution parameters and random-state words are scalars.
         depth: 1,
-        fields: fields.into(),
+        fields,
     }))
 }
 
@@ -117,12 +114,16 @@ fn real(v: &V, span: Span) -> R<f64> {
     ))
 }
 
-pub(super) fn make_state(state: random::State) -> V {
-    opaque(
+pub(super) fn make_state(state: random::State, span: Span) -> R<V> {
+    Ok(opaque(
         STATE,
         "rngstate",
-        vec![natural(random::VERSION), natural(state.word())],
-    )
+        SharedValues::try_collect(
+            2,
+            span,
+            [Ok(natural(random::VERSION)), Ok(natural(state.word()))],
+        )?,
+    ))
 }
 
 pub(super) fn state(v: &V, span: Span) -> R<random::State> {
@@ -253,9 +254,13 @@ fn distribution_call(op: CoreOp, args: &[V], eval: &mut Eval<'_>, span: Span) ->
         };
         return match dist.validate() {
             Ok(_) => {
-                let fields: Vec<_> = std::iter::once(natural(index as u64))
-                    .chain(args.iter().cloned())
-                    .collect();
+                let fields = SharedValues::try_collect(
+                    args.len() + 1,
+                    span,
+                    std::iter::once(natural(index as u64))
+                        .chain(args.iter().cloned())
+                        .map(Ok),
+                )?;
                 Ok(success(opaque(DISTRIBUTION, "distribution", fields)))
             }
             Err(cause) => probability_failure(cause, eval, span),
@@ -280,8 +285,8 @@ fn distribution_call(op: CoreOp, args: &[V], eval: &mut Eval<'_>, span: Span) ->
     }
 }
 
-fn pair(value: V, state: random::State) -> V {
-    V::Tuple(vec![value, make_state(state)].into())
+fn pair(value: V, state: random::State, span: Span) -> R<V> {
+    SharedValues::try_collect(2, span, [Ok(value), make_state(state, span)]).map(V::Tuple)
 }
 
 fn sample_failure(cause: random::RandomError, eval: &Eval<'_>, span: Span) -> R<V> {
@@ -311,19 +316,19 @@ fn random_call(op: CoreOp, args: &[V], eval: &mut Eval<'_>, span: Span) -> R<V> 
     if op == CoreOp::RngSeed {
         return rng(0).map_or_else(
             || bad_range(eval),
-            |seed| Ok(success(make_state(random::State::from_seed(seed)))),
+            |seed| make_state(random::State::from_seed(seed), span).map(success),
         );
     }
     let start = state(&args[0], span)?;
     if op == CoreOp::RngDerive {
         return rng(1).map_or_else(
             || bad_range(eval),
-            |stream| Ok(success(make_state(start.derive(stream)))),
+            |stream| make_state(start.derive(stream), span).map(success),
         );
     }
     if op == CoreOp::RngReal {
         let (next, x) = start.real();
-        return Ok(pair(V::Real(x), next));
+        return pair(V::Real(x), next, span);
     }
     if op == CoreOp::RngSample {
         let distribution = distribution(&args[1], span)?;
@@ -331,7 +336,7 @@ fn random_call(op: CoreOp, args: &[V], eval: &mut Eval<'_>, span: Span) -> R<V> 
         let mut work =
             probability::Work::new(&mut eval.fuel, resources::limits().max_numeric_iterations);
         return match distribution.quantile(p, &mut work) {
-            Ok(x) if x.is_finite() => Ok(success(pair(V::Real(x), next))),
+            Ok(x) if x.is_finite() => pair(V::Real(x), next, span).map(success),
             Ok(_) => probability_failure(probability::ProbabilityError::NonFinite, eval, span),
             Err(cause) => probability_failure(cause, eval, span),
         };
@@ -389,7 +394,8 @@ fn random_call(op: CoreOp, args: &[V], eval: &mut Eval<'_>, span: Span) -> R<V> 
             "random sampling exceeded host collection limits",
         ));
     };
-    let _output = resources::reserve_for::<[V; 2]>(cells).map_err(|reason| error(span, reason))?;
+    let mut output =
+        resources::reserve_for::<[V; 2]>(cells).map_err(|reason| error(span, reason))?;
     eval.charge_work(cells, span)?;
     let mut sampler = random::Sampler::new(
         start,
@@ -404,7 +410,7 @@ fn random_call(op: CoreOp, args: &[V], eval: &mut Eval<'_>, span: Span) -> R<V> 
             let Some(population) = rng(1) else {
                 return bad_range(eval);
             };
-            sampler.index(population).map(natural)
+            sampler.index(population).map(|index| Ok(natural(index)))
         }
         CoreOp::RngPerm => {
             let Some(len) = count(1) else {
@@ -412,7 +418,7 @@ fn random_call(op: CoreOp, args: &[V], eval: &mut Eval<'_>, span: Span) -> R<V> 
             };
             sampler
                 .permutation(len)
-                .map(|items| sequence(items.into_iter().map(natural)))
+                .map(|items| sequence(items.into_iter().map(natural), &mut output, span))
         }
         CoreOp::RngIndices => {
             let (Some(population), Some(draws), V::Bool(replace)) = (rng(1), count(2), &args[3])
@@ -421,7 +427,7 @@ fn random_call(op: CoreOp, args: &[V], eval: &mut Eval<'_>, span: Span) -> R<V> 
             };
             sampler
                 .sample_indices(population, draws, *replace)
-                .map(|items| sequence(items.into_iter().map(natural)))
+                .map(|items| sequence(items.into_iter().map(natural), &mut output, span))
         }
         CoreOp::RngBootstrap => {
             let (Some(population), Some(draws), Some(reps)) = (rng(1), count(2), count(3)) else {
@@ -429,17 +435,28 @@ fn random_call(op: CoreOp, args: &[V], eval: &mut Eval<'_>, span: Span) -> R<V> 
             };
             sampler
                 .bootstrap_indices(population, draws, reps)
-                .map(|samples| {
-                    sequence(
-                        samples
-                            .into_iter()
-                            .map(|items| sequence(items.into_iter().map(natural))),
+                .map(|samples| -> R<V> {
+                    let count = samples.len();
+                    let lease = output
+                        .split_for::<V>(count)
+                        .map_err(|why| error(span, why))?;
+                    SharedValues::try_build_with_slots(
+                        count,
+                        samples.into_iter().map(|items| {
+                            sequence(items.into_iter().map(natural), &mut output, span)
+                        }),
+                        lease,
+                        |why| error(span, why),
                     )
+                    .map(V::Sequence)
                 })
         }
-        CoreOp::RngShuffle => sampler
-            .shuffle(sequence_input(1)?)
-            .map(|items| V::Sequence(items.into())),
+        CoreOp::RngShuffle => sampler.shuffle(sequence_input(1)?).map(|items| {
+            let lease = output
+                .split_for::<V>(items.capacity())
+                .map_err(|why| error(span, why))?;
+            Ok(V::Sequence(SharedValues::adopt_slots(items, lease)))
+        }),
         CoreOp::RngPick => {
             let Some(draws) = count(1) else {
                 return bad_range(eval);
@@ -455,6 +472,8 @@ fn random_call(op: CoreOp, args: &[V], eval: &mut Eval<'_>, span: Span) -> R<V> 
                         items
                             .into_iter()
                             .map(|i| population[i as usize - 1].clone()),
+                        &mut output,
+                        span,
                     )
                 })
         }
@@ -462,10 +481,22 @@ fn random_call(op: CoreOp, args: &[V], eval: &mut Eval<'_>, span: Span) -> R<V> 
     };
     eval.charge_work(sampler.words_used(), span)?;
     match results {
-        Ok(value) => Ok(success(pair(value, sampler.state()))),
+        Ok(value) => {
+            // Temporary allowance still covers generation and conversion.
+            // Only the checked slot partitions follow their backing values.
+            drop(output);
+            pair(value?, sampler.state(), span).map(success)
+        }
         Err(cause) => sample_failure(cause, eval, span),
     }
 }
-fn sequence(values: impl Iterator<Item = V>) -> V {
-    V::Sequence(values.collect::<Vec<_>>().into())
+fn sequence(
+    values: impl ExactSizeIterator<Item = V>,
+    output: &mut MemoryReservation,
+    span: Span,
+) -> R<V> {
+    let len = values.len();
+    let lease = output.split_for::<V>(len).map_err(|why| error(span, why))?;
+    SharedValues::try_build_with_slots(len, values.map(Ok), lease, |why| error(span, why))
+        .map(V::Sequence)
 }

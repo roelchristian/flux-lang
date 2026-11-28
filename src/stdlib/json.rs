@@ -1,9 +1,10 @@
 //! Typed JSON without a dynamic Flux value or a binary64 conversion path.
 use super::effects::{failure, variant};
 use super::{
-    decimal, invariant, parse_exact_value, succeeded, wide, CoreOp, Domain, HashMap, HirProgram,
-    Prim, Rc, Span, TableSchema, Type, Wide, R, V,
+    decimal, error, invariant, parse_exact_value, resources, succeeded, wide, CoreOp, Domain,
+    HashMap, HirProgram, Prim, Rc, Span, TableSchema, Type, Wide, R, V,
 };
+use crate::hir_eval::{resources::SharedValues, value::Text};
 use serde::de::{self, Deserialize, Deserializer, MapAccess, Visitor};
 use serde_json::value::RawValue;
 
@@ -17,10 +18,18 @@ const MAX_TOTAL_NUMBER_DIGITS: usize = 1_000_000;
 enum JsonError {
     Invalid(String),
     Shape(String),
+    Allocation(&'static str),
 }
 type J<T> = Result<T, JsonError>;
 fn shape(s: impl Into<String>) -> JsonError {
     JsonError::Shape(s.into())
+}
+fn numeric_shape(why: &'static str) -> JsonError {
+    if why == resources::TRACKED_MEMORY_LIMIT {
+        JsonError::Allocation(why)
+    } else {
+        shape(why)
+    }
 }
 fn invalid(e: serde_json::Error) -> JsonError {
     JsonError::Invalid(e.to_string())
@@ -137,10 +146,10 @@ fn number(raw: &str, kind: Prim, budget: &mut Budget) -> J<V> {
     }
     let plain = plain_number(raw, budget)?;
     if kind == Prim::D {
-        return decimal::decimal_literal(&plain).map_err(shape);
+        return decimal::decimal_literal(&plain).map_err(numeric_shape);
     }
     if kind == Prim::Q {
-        return parse_exact_value(&plain, Domain::Rational).map_err(shape);
+        return parse_exact_value(&plain, Domain::Rational).map_err(numeric_shape);
     }
     let d = if kind == Prim::N {
         Domain::Natural
@@ -148,11 +157,11 @@ fn number(raw: &str, kind: Prim, budget: &mut Budget) -> J<V> {
         Domain::Integer
     };
     if !plain.contains('.') {
-        return parse_exact_value(&plain, d).map_err(shape);
+        return parse_exact_value(&plain, d).map_err(numeric_shape);
     }
-    let exact = parse_exact_value(&plain, Domain::Rational).map_err(shape)?;
-    let ratio = wide::ratio(&exact).map_err(shape)?;
-    wide::ratio_value(ratio, d).map_err(shape)
+    let exact = parse_exact_value(&plain, Domain::Rational).map_err(numeric_shape)?;
+    let ratio = wide::ratio(&exact).map_err(numeric_shape)?;
+    wide::ratio_value(ratio, d).map_err(numeric_shape)
 }
 
 struct Object<'a>(Vec<(String, &'a RawValue)>);
@@ -198,22 +207,26 @@ fn fields(
             return Err(shape(format!("duplicate JSON field {name:?}")));
         }
     }
-    let mut out = Vec::with_capacity(schema.len());
-    for (name, ty) in schema {
-        let value = by_name
-            .remove(name)
-            .ok_or_else(|| shape(format!("missing JSON field {name:?}")))?;
-        out.push((
-            name.as_str().into(),
-            read(value, ty, program, budget, depth + 1)?,
-        ));
-    }
+    let out = SharedValues::try_build_named(
+        schema.len(),
+        schema.iter().map(|(name, _)| name.len()),
+        schema.iter().map(|(name, ty)| {
+            let value = by_name
+                .remove(name)
+                .ok_or_else(|| shape(format!("missing JSON field {name:?}")))?;
+            Ok((
+                name.as_str().into(),
+                read(value, ty, program, budget, depth + 1)?,
+            ))
+        }),
+        JsonError::Allocation,
+    )?;
     if !by_name.is_empty() {
         // Hash iteration order must not make diagnostics nondeterministic.
         let name = by_name.keys().min().expect("unexpected field");
         return Err(shape(format!("unexpected JSON field {name:?}")));
     }
-    Ok(V::Record(out.into()))
+    Ok(V::Record(out))
 }
 
 fn read(
@@ -234,7 +247,9 @@ fn read(
         Type::Prim(Prim::C | Prim::S) if raw.starts_with('"') => {
             let value = serde_json::from_str::<String>(raw).map_err(invalid)?;
             if *ty == Type::Prim(Prim::S) {
-                Ok(V::String(value.into()))
+                Text::adopt(value)
+                    .map(V::String)
+                    .map_err(JsonError::Allocation)
             } else {
                 let mut chars = value.chars();
                 match (chars.next(), chars.next()) {
@@ -255,11 +270,14 @@ fn read(
         )?)))),
         Type::Seq(inner) if raw.starts_with('[') => {
             let values = serde_json::from_str::<Vec<&RawValue>>(raw).map_err(invalid)?;
-            let out = values
-                .into_iter()
-                .map(|v| read(v, inner, program, budget, depth + 1))
-                .collect::<J<Vec<_>>>()?;
-            Ok(V::Sequence(out.into()))
+            SharedValues::try_build(
+                values.len(),
+                values
+                    .into_iter()
+                    .map(|v| read(v, inner, program, budget, depth + 1)),
+                JsonError::Allocation,
+            )
+            .map(V::Sequence)
         }
         Type::Tuple(types) if raw.starts_with('[') => {
             let values = serde_json::from_str::<Vec<&RawValue>>(raw).map_err(invalid)?;
@@ -270,12 +288,15 @@ fn read(
                     values.len()
                 )));
             }
-            let out = values
-                .into_iter()
-                .zip(types)
-                .map(|(v, t)| read(v, t, program, budget, depth + 1))
-                .collect::<J<Vec<_>>>()?;
-            Ok(V::Tuple(out.into()))
+            SharedValues::try_build(
+                values.len(),
+                values
+                    .into_iter()
+                    .zip(types)
+                    .map(|(v, t)| read(v, t, program, budget, depth + 1)),
+                JsonError::Allocation,
+            )
+            .map(V::Tuple)
         }
         Type::Record(row) if row.tail.is_none() => fields(raw, &row.fields, program, budget, depth),
         ty if ty.nominal_parts().is_some() => {
@@ -328,19 +349,19 @@ impl Encoder {
                 Ok(())
             }
             V::Exact(_) | V::Wide(_) => {
-                let decimal = if matches!(v, V::Wide(w) if matches!(w.as_ref(), Wide::Decimal(_))) {
+                let decimal = if matches!(v, V::Wide(w) if matches!(w.repr(), Wide::Decimal(_))) {
                     v.clone()
                 } else {
-                    let ratio = wide::ratio(v).map_err(shape)?;
+                    let ratio = wide::ratio(v).map_err(numeric_shape)?;
                     if ratio.is_integer() {
                         return self.push(&ratio.numer().to_string());
                     }
-                    decimal::decimal_from_exact(v).map_err(shape)?
+                    decimal::decimal_from_exact(v).map_err(numeric_shape)?
                 };
                 let V::Wide(wide) = decimal else {
                     return Err(shape("invalid decimal representation"));
                 };
-                let Wide::Decimal(decimal) = wide.as_ref() else {
+                let Wide::Decimal(decimal) = wide.repr() else {
                     return Err(shape("invalid decimal representation"));
                 };
                 self.push(&decimal.to_string())
@@ -379,12 +400,15 @@ fn outcome(value: J<V>, span: Span, program: &HirProgram) -> R<V> {
             let (name, message) = match e {
                 JsonError::Invalid(s) => ("invalidjson", s),
                 JsonError::Shape(s) => ("jsonshape", s),
+                JsonError::Allocation(why) => return Err(error(span, why)),
             };
             let payload = variant(
                 program,
                 "jsonerr",
                 name,
-                vec![V::String(message.clone().into())],
+                vec![V::String(
+                    Text::copy(&message).map_err(|why| error(span, why))?,
+                )],
                 span,
             )?;
             Ok(failure(payload, span, Some(message)))
@@ -405,7 +429,11 @@ pub(super) fn apply(
                 out: String::new(),
                 budget: Budget::default(),
             };
-            let result = encoder.value(v, 0).map(|()| V::String(encoder.out.into()));
+            let result = encoder.value(v, 0).and_then(|()| {
+                Text::adopt(encoder.out)
+                    .map(V::String)
+                    .map_err(JsonError::Allocation)
+            });
             outcome(result, span, program)
         }
         (CoreOp::JsonDecode, [V::String(input)]) => {

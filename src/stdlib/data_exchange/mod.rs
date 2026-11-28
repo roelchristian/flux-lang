@@ -128,6 +128,7 @@ impl Memory {
 
 struct Budget {
     remaining: usize,
+    decoded_bytes: usize,
     memory: Memory,
     cap: usize,
 }
@@ -136,6 +137,7 @@ impl Budget {
     fn new(cap: usize) -> Self {
         Self {
             remaining: resources::limits().max_work.min(MAX_CELLS),
+            decoded_bytes: 0,
             memory: Memory::default(),
             cap,
         }
@@ -147,6 +149,27 @@ impl Budget {
             .checked_sub(1)
             .ok_or_else(|| Fault::resource("columnar cell/work limit exceeded"))?;
         self.bytes(32 + size_of::<V>())
+    }
+
+    fn decoded_value(&mut self) -> Result<()> {
+        self.remaining = self
+            .remaining
+            .checked_sub(1)
+            .ok_or_else(|| Fault::resource("columnar cell/work limit exceeded"))?;
+        self.decoded_bytes(32 + size_of::<V>())
+    }
+
+    /// Retain the external wire/decode complexity guard independently of
+    /// heap accounting. Decoded payloads own their actual reservations;
+    /// retaining a second estimate on the table overcharges views and
+    /// releases it too soon if an extracted row or field escapes.
+    fn decoded_bytes(&mut self, count: usize) -> Result<()> {
+        self.decoded_bytes = self
+            .decoded_bytes
+            .checked_add(count)
+            .filter(|used| *used <= self.cap)
+            .ok_or_else(|| Fault::resource("columnar payload byte limit exceeded"))?;
+        Ok(())
     }
 
     fn bytes(&mut self, count: usize) -> Result<()> {
@@ -349,9 +372,8 @@ fn decode_with_budget<E: Into<Fault>>(
         started = true;
         source.cell(origin + row, slot, &fields[slot], budget)
     }) {
-        let mut table = result?;
+        let table = result?;
         source.finish()?;
-        Table::retain_payload(&mut table, std::mem::take(&mut budget.memory).reservations);
         return Ok(table);
     }
     if started {
@@ -362,28 +384,26 @@ fn decode_with_budget<E: Into<Fault>>(
     // Portable cell values are always representable by this column storage
     // once provisioned; if columns could not start, the reference rows use the
     // same decoder and finish checks.
-    budget.bytes(height.saturating_mul(size_of::<V>()))?;
-    let mut rows = Vec::new();
-    rows.try_reserve_exact(height)
-        .map_err(|_| Fault::resource("unable to reserve decoded table rows"))?;
-    for row in 0..height {
-        let record = fields
-            .iter()
-            .enumerate()
-            .map(|(slot, field)| {
-                budget.bytes(field.name.len() + size_of::<Box<str>>())?;
-                let value = source.cell(origin + row, slot, field, budget)?;
-                Ok((field.name.as_str().into(), value))
-            })
-            .collect::<Result<_>>()?;
-        rows.push(V::Record(record));
-    }
+    budget.decoded_bytes(height.saturating_mul(size_of::<V>()))?;
+    let rows = crate::hir_eval::resources::SharedValues::try_build(
+        height,
+        (0..height).map(|row| {
+            crate::hir_eval::resources::SharedValues::try_build_named(
+                fields.len(),
+                fields.iter().map(|field| field.name.len()),
+                fields.iter().enumerate().map(|(slot, field)| {
+                    budget.decoded_bytes(field.name.len() + size_of::<Box<str>>())?;
+                    let value = source.cell(origin + row, slot, field, budget)?;
+                    Ok((field.name.as_str().into(), value))
+                }),
+                Fault::resource,
+            )
+            .map(V::Record)
+        }),
+        Fault::resource,
+    )?;
     source.finish()?;
-    Ok(Table::from_rows_tracked(
-        rows,
-        schema.clone(),
-        std::mem::take(&mut budget.memory).reservations,
-    ))
+    Ok(Table::from_rows(rows, schema.clone()))
 }
 
 struct BoundedOutput<'a, W> {

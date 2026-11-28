@@ -2,7 +2,7 @@
 use super::NumericResult;
 use crate::{
     hir::LiftMode,
-    hir_eval::{array, as_seq, cancellation::Periodic, V},
+    hir_eval::{array, as_seq, cancellation::Periodic, resources::SharedValues, V},
 };
 
 pub(in crate::hir_eval) fn lift(
@@ -23,23 +23,19 @@ pub(in crate::hir_eval) fn lift(
         LiftMode::Scalar => f(a, b)?,
         LiftMode::LeftSequence => {
             let xs = as_seq(&a)?;
-            V::Sequence(
-                xs.iter()
-                    .cloned()
-                    .map(|x| cell(x, b.clone()))
-                    .collect::<NumericResult<Vec<_>>>()?
-                    .into(),
-            )
+            V::Sequence(SharedValues::try_build(
+                xs.len(),
+                xs.iter().cloned().map(|x| cell(x, b.clone())),
+                |why| why,
+            )?)
         }
         LiftMode::RightSequence => {
             let xs = as_seq(&b)?;
-            V::Sequence(
-                xs.iter()
-                    .cloned()
-                    .map(|x| cell(a.clone(), x))
-                    .collect::<NumericResult<Vec<_>>>()?
-                    .into(),
-            )
+            V::Sequence(SharedValues::try_build(
+                xs.len(),
+                xs.iter().cloned().map(|x| cell(a.clone(), x)),
+                |why| why,
+            )?)
         }
         LiftMode::LeftArray | LiftMode::RightArray | LiftMode::ArrayPair => {
             array::lift_binary(a, b, mode, &cell)?
@@ -49,14 +45,14 @@ pub(in crate::hir_eval) fn lift(
             if a.len() != b.len() {
                 return Err("shape mismatch: sequence lengths differ");
             }
-            V::Sequence(
+            V::Sequence(SharedValues::try_build(
+                a.len(),
                 a.iter()
                     .cloned()
                     .zip(b.iter().cloned())
-                    .map(|(x, y)| cell(x, y))
-                    .collect::<NumericResult<Vec<_>>>()?
-                    .into(),
-            )
+                    .map(|(x, y)| cell(x, y)),
+                |why| why,
+            )?)
         }
     })
 }
@@ -74,14 +70,11 @@ pub(in crate::hir_eval) fn lift_one(
     };
     match mode {
         LiftMode::Scalar => f(a),
-        LiftMode::LeftSequence => Ok(V::Sequence(
-            as_seq(&a)?
-                .iter()
-                .cloned()
-                .map(&cell)
-                .collect::<NumericResult<Vec<_>>>()?
-                .into(),
-        )),
+        LiftMode::LeftSequence => {
+            let xs = as_seq(&a)?;
+            SharedValues::try_build(xs.len(), xs.iter().cloned().map(&cell), |why| why)
+                .map(V::Sequence)
+        }
         LiftMode::LeftArray => array::lift_unary(a, &cell),
         _ => Err("invalid unary lifting mode in typed HIR"),
     }

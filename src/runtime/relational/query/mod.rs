@@ -552,7 +552,9 @@ pub(in crate::hir_eval) fn apply(
             Query::make(row, schema, plan, span)
         }
         (QueryMaterialize, [V::Query(input)]) => input.materialize(eval, span),
-        (QueryExplain, [V::Query(input)]) => Ok(V::String(Rc::from(input.describe()))),
+        (QueryExplain, [V::Query(input)]) => crate::hir_eval::value::Text::adopt(input.describe())
+            .map(V::String)
+            .map_err(|why| error(span, why)),
         (QueryProfile, [V::Query(input)]) => {
             let before = eval.fuel;
             let table = input.materialize(eval, span)?;
@@ -561,7 +563,13 @@ pub(in crate::hir_eval) fn apply(
             };
             let count = |count: usize| exact_i128(count as i128, Domain::Natural);
             Ok(V::Record(SharedValues::from([
-                ("plan".into(), V::String(Rc::from(input.describe()))),
+                (
+                    "plan".into(),
+                    V::String(
+                        crate::hir_eval::value::Text::adopt(input.describe())
+                            .map_err(|why| error(span, why))?,
+                    ),
+                ),
                 ("rows".into(), count(rows.len())),
                 ("work".into(), count(before - eval.fuel)),
                 ("table".into(), table),

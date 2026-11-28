@@ -27,7 +27,10 @@ fn regex_find(pattern: &str, input: &str, program: &HirProgram, span: Span) -> R
         Err(failure) => return bad_pattern(failure.to_string()),
     };
     Ok(succeeded(optional(
-        regex.find(input).map(|m| string(m.as_str())),
+        regex
+            .find(input)
+            .map(|m| string(m.as_str(), span))
+            .transpose()?,
     )))
 }
 

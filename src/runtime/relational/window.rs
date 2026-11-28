@@ -87,6 +87,8 @@ impl Partitions {
     fn new(rows: usize, span: Span) -> R<Self> {
         let memory = hash_memory::<(Key, usize)>(rows, span)?;
         let (leases, lease_memory) = buffer(rows, span)?;
+        // Text keys hash immutable bytes; their allocation leases are not key data.
+        #[allow(clippy::mutable_key_type)]
         let mut map = HashMap::new();
         map.try_reserve(rows).map_err(|_| alloc(span))?;
         Ok(Self {
@@ -131,7 +133,7 @@ enum OrderKey {
         _memory: Lease,
     },
     Real(f64),
-    String(Rc<str>),
+    String(crate::hir_eval::value::Text),
     Char(char),
 }
 
@@ -240,7 +242,8 @@ impl Window<'_> {
         let mut partitions = Partitions::new(len, span)?;
         // All callbacks are evaluated strictly, in original logical row
         // order. Sorting never invokes, substitutes or moves a callback.
-        for (original, row) in self.table.iter().enumerate() {
+        for (original, row) in self.table.iter_tracked(span).enumerate() {
+            let row = row?;
             let partition = self.partition.run(eval, &row, self.row_type, span)?;
             let (partition, _) = partitions.key(&partition, span)?;
             let key = OrderKey::new(
@@ -269,7 +272,7 @@ impl Window<'_> {
                 .then_with(|| a.key.compare(&b.key))
                 .then(a.original.cmp(&b.original))
         });
-        let (mut result, _result_memory) = buffer(len, span)?;
+        let (mut result, result_memory) = buffer(len, span)?;
         result.resize_with(len, || V::Unit);
         for group in rows.chunk_by(|a, b| a.partition == b.partition) {
             eval.charge_work(group.len(), span)?;
@@ -326,7 +329,10 @@ impl Window<'_> {
                 _ => return Err(invariant(span, "unknown registered window operation")),
             }
         }
-        Ok(sequence(result))
+        Ok(V::Sequence(SharedValues::adopt(
+            result,
+            vec![result_memory],
+        )))
     }
 }
 
@@ -412,15 +418,13 @@ impl Rolling<'_> {
 struct Rows {
     values: Vec<V>,
     memory: Vec<Lease>,
-    payload_size: usize,
 }
 
 impl Rows {
-    fn new(payload_size: usize) -> Self {
+    fn new() -> Self {
         Self {
             values: Vec::new(),
             memory: Vec::new(),
-            payload_size,
         }
     }
 
@@ -437,7 +441,7 @@ impl Rows {
         if need > old {
             let next = need.max(old.saturating_mul(2)).min(cap);
             let bytes = (next - old)
-                .checked_mul(self.payload_size + size_of::<V>())
+                .checked_mul(size_of::<V>())
                 .ok_or_else(|| alloc(span))?;
             let extra = resources::reserve(bytes).map_err(|message| error(span, message))?;
             self.values
@@ -454,21 +458,6 @@ impl Rows {
     }
 }
 
-fn materialized_row_bytes(table: &Table, span: Span) -> R<usize> {
-    if !table.columnar() {
-        return Ok(0);
-    }
-    match table.schema().as_ref() {
-        TableSchema::Positional(fields) => fields.len().checked_mul(size_of::<V>()),
-        TableSchema::Named(fields) => fields.iter().try_fold(0usize, |bytes, (name, _)| {
-            bytes
-                .checked_add(size_of::<(Box<str>, V)>())?
-                .checked_add(name.len())
-        }),
-    }
-    .ok_or_else(|| alloc(span))
-}
-
 fn expand(
     unpivot: bool,
     callback: Callback<'_>,
@@ -477,23 +466,9 @@ fn expand(
     eval: &mut Eval<'_>,
     span: Span,
 ) -> R<V> {
-    let mut out = Rows::new(size_of::<V>() * if unpivot { 3 } else { 2 });
-    let row_bytes = materialized_row_bytes(table.0, span)?;
-    for index in 0..table.0.len() {
-        // Columnar tables synthesize a row for the callback. If expanded
-        // output keeps a copy, it now owns this once-per-input-row lease.
-        let reified = if row_bytes == 0 {
-            None
-        } else {
-            let bytes = row_bytes
-                .checked_add(size_of::<Lease>())
-                .ok_or_else(|| alloc(span))?;
-            Some(resources::reserve(bytes).map_err(|message| error(span, message))?)
-        };
-        let row = table
-            .0
-            .get(index)
-            .ok_or_else(|| invariant(span, "checked reshape row is missing"))?;
+    let mut out = Rows::new();
+    for row in table.0.iter_tracked(span) {
+        let row = row?;
         let values = callback.run(eval, &row, table.1, span)?;
         let V::Sequence(values) = values else {
             return Err(invariant(
@@ -502,12 +477,6 @@ fn expand(
             ));
         };
         out.grow(values.len(), eval, span)?;
-        if !values.is_empty() {
-            if let Some(lease) = reified {
-                out.memory.try_reserve(1).map_err(|_| alloc(span))?;
-                out.memory.push(lease);
-            }
-        }
         for value in values.iter() {
             let fields: SharedValues<V> = if unpivot {
                 let V::Tuple(fields) = value else {
@@ -522,9 +491,13 @@ fn expand(
                         "checked unpivot expects a string column label",
                     ));
                 };
-                SharedValues::from([row.clone(), column.clone(), value.clone()])
+                SharedValues::try_collect(
+                    3,
+                    span,
+                    [Ok(row.clone()), Ok(column.clone()), Ok(value.clone())],
+                )?
             } else {
-                SharedValues::from([row.clone(), value.clone()])
+                SharedValues::try_collect(2, span, [Ok(row.clone()), Ok(value.clone())])?
             };
             out.values.push(V::Tuple(fields));
         }
@@ -542,13 +515,16 @@ fn pivot(
     let [row_key, label, value] = callbacks;
     let len = table.0.len();
     let mut partitions = Partitions::new(len, span)?;
+    // Text keys hash immutable bytes; their allocation leases are not key data.
+    #[allow(clippy::mutable_key_type)]
     let mut seen = HashSet::new();
-    let seen_memory = hash_memory::<(usize, Rc<str>)>(len, span)?;
+    let seen_memory = hash_memory::<(usize, crate::hir_eval::value::Text)>(len, span)?;
     seen.try_reserve(len).map_err(|_| alloc(span))?;
     let _cell_builders = reserve::<(V, V)>(len.saturating_mul(4), span)?;
     let (mut groups, _groups) = buffer::<(V, Vec<(V, V)>)>(len, span)?;
     let mut label_budget = KEY_WORK_LIMIT;
-    for row in table.0.iter() {
+    for row in table.0.iter_tracked(span) {
+        let row = row?;
         let key = row_key.run(eval, &row, table.1, span)?;
         let (partition, fresh) = partitions.key(&key, span)?;
         let column = label.run(eval, &row, table.1, span)?;
@@ -575,16 +551,19 @@ fn pivot(
     drop(seen);
     drop(seen_memory);
     drop(partitions);
-    let mut out = Rows::new(2 * size_of::<(Box<str>, V)>() + "keycells".len());
+    let mut out = Rows::new();
     out.grow(groups.len(), eval, span)?;
-    let dictionaries = reserve::<(V, V)>(len, span)?;
-    out.memory.try_reserve(1).map_err(|_| alloc(span))?;
-    out.memory.push(dictionaries);
     for (key, cells) in groups {
-        out.values.push(V::Record(SharedValues::from([
-            ("key".into(), key),
-            ("cells".into(), V::Dict(cells.into())),
-        ])));
+        let cells = SharedValues::try_collect(cells.len(), span, cells.into_iter().map(Ok))?;
+        out.values.push(V::Record(SharedValues::try_named(
+            2,
+            ["key".len(), "cells".len()].into_iter(),
+            span,
+            [
+                Ok(("key".into(), key)),
+                Ok(("cells".into(), V::Dict(cells))),
+            ],
+        )?));
     }
     Ok(out.finish(schema))
 }

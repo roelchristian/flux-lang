@@ -60,7 +60,7 @@ fn bits(value: &V) -> u64 {
             u64::from(u128::BITS - x.n.unsigned_abs().leading_zeros())
                 + u64::from(u128::BITS - x.d.unsigned_abs().leading_zeros())
         }
-        V::Wide(x) => match x.as_ref() {
+        V::Wide(x) => match x.repr() {
             Wide::Exact { ratio, .. } => ratio.numer().bits().saturating_add(ratio.denom().bits()),
             Wide::Decimal(decimal) => decimal
                 .storage_bits()
