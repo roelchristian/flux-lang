@@ -2,6 +2,7 @@ pub(crate) mod lifting;
 pub(crate) mod numeric_domain;
 pub(crate) mod operation;
 pub(crate) mod semantics;
+pub(crate) mod shape;
 pub(crate) mod standard_errors;
 
 /// Maximum authored (and admitted) prefix of a sequence match pattern.

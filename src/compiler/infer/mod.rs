@@ -10,6 +10,7 @@ mod matches;
 mod nominal;
 mod numeric;
 mod relations;
+mod shapes;
 
 #[cfg(test)]
 mod tests;
@@ -62,6 +63,9 @@ pub struct InferResult {
     pub(crate) schema_params: HashMap<NominalId, Vec<u32>>,
     pub constructors: HashMap<SymbolId, Constructor>,
     pub boundaries: HashMap<SyntaxId, SyntaxId>,
+    has_shape_annotations: bool,
+    shape_signatures: HashMap<SymbolId, String>,
+    pub(crate) shape_inputs: HashMap<SymbolId, crate::core::shape::Inputs>,
 }
 impl InferResult {
     pub(crate) fn constructor_parameters(&self, id: SymbolId) -> Option<Vec<u32>> {
@@ -109,6 +113,12 @@ impl InferResult {
     pub fn type_at(&self, id: SyntaxId) -> Option<&Type> {
         self.expressions.get(&id)
     }
+    /// Render the checked shape refinement, when a declaration supplies one.
+    /// `binding_type` continues to expose its rank-independent element scheme.
+    pub fn shape_signature(&self, id: SymbolId) -> Option<&str> {
+        self.shape_signatures.get(&id).map(String::as_str)
+    }
+
     pub fn binding_type(&self, id: SymbolId) -> Option<&Scheme> {
         self.bindings.get(&id)
     }
@@ -406,5 +416,6 @@ pub(crate) fn infer_live(p: &Program, resolver: &Resolution) -> R<InferResult> {
         };
         e.result.schemas.insert(name, row);
     }
+    shapes::check(p, resolver, &mut e.result)?;
     Ok(e.result)
 }

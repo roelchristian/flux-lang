@@ -28,7 +28,9 @@ impl Parser {
                         return Err(Error::new(t.span.start, format!("unknown type {n}")));
                     }
                 }
-                Optional(t) | Action(t) | Table(t) | Sequence(t) => rewrite(p, t)?,
+                Optional(t) | Action(t) | Table(t) | Sequence(t) | ShapedArray(t, _) => {
+                    rewrite(p, t)?
+                }
                 PositionalTable(ts) | Tuple(ts) => {
                     for t in ts {
                         rewrite(p, t)?;

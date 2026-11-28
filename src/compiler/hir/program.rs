@@ -60,6 +60,7 @@ pub struct HirProgram {
     /// Dependency order. All function symbols in a group are introduced before any initializer.
     pub groups: Vec<Vec<Definition>>,
     pub entry: Option<ExprId>,
+    pub(super) shape_inputs: HashMap<SymbolId, crate::core::shape::Inputs>,
     /// Derived by admission for the exact arena. Public raw HIR may be
     /// edited after lowering or cloning, so every admission refreshes it.
     pub(super) root_captures: RefCell<Option<Rc<[bool]>>>,
@@ -68,8 +69,11 @@ pub struct HirProgram {
 // Keep the public HIR dump about typed source, not cached admission facts.
 impl fmt::Debug for HirProgram {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("HirProgram")
-            .field("arena", &self.arena)
+        let mut dump = f.debug_struct("HirProgram");
+        if !self.shape_inputs.is_empty() {
+            dump.field("shape_inputs", &self.shape_inputs);
+        }
+        dump.field("arena", &self.arena)
             .field("constructors", &self.constructors)
             .field("constructor_parameters", &self.constructor_parameters)
             .field("nominal_schemas", &self.nominal_schemas)
@@ -102,6 +106,10 @@ pub(super) fn table_schema(
 }
 
 impl HirProgram {
+    pub(crate) fn shape_inputs(&self, id: SymbolId) -> Option<&crate::core::shape::Inputs> {
+        self.shape_inputs.get(&id)
+    }
+
     pub(crate) fn root_only_capture(&self, id: ExprId) -> bool {
         self.root_captures
             .borrow()

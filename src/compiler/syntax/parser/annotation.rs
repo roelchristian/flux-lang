@@ -30,6 +30,7 @@ pub enum TypeAnnotationKind {
     Primitive(TypePrimitive),
     Named(String),
     NamedApply(String, Vec<TypeAnnotation>),
+    ShapedArray(Box<TypeAnnotation>, Vec<ArrayDimension>),
     Variable(String),
     Hole,
     Optional(Box<TypeAnnotation>),
@@ -44,6 +45,14 @@ pub enum TypeAnnotationKind {
     Result(Box<TypeAnnotation>, Box<TypeAnnotation>),
     Function(Vec<TypeAnnotation>, Box<TypeAnnotation>),
 }
+/// A constant dimension, a signature-local dimension variable, or an independent wildcard.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum ArrayDimension {
+    Exact(u64),
+    Symbol(String),
+    Any,
+}
+
 impl TypeAnnotation {
     pub(super) fn pair_of_holes(span: Range<usize>) -> Self {
         let hole = Self {
@@ -350,7 +359,39 @@ impl AnnotationParser<'_> {
             name if is_ident(name) || is_qualified_ident(name) => {
                 if self.peek() == "[" && self.t[start].end == self.t[self.i].start {
                     self.i += 1;
-                    let mut args = vec![self.arrow(&[",", "]"])?];
+                    let ends: &[&str] = if name == "array" {
+                        &[",", ";", "]"]
+                    } else {
+                        &[",", "]"]
+                    };
+                    let first = self.arrow(ends)?;
+                    if name == "array" && self.eat(";") {
+                        let mut dims = Vec::new();
+                        while !self.eat("]") {
+                            if dims.len() == crate::core::shape::MAX_RANK {
+                                return self.err("array shape rank exceeds 16");
+                            }
+                            let word = self.peek();
+                            let dim = if word == "_" {
+                                ArrayDimension::Any
+                            } else if word.strip_prefix('~').is_some_and(is_ident) {
+                                ArrayDimension::Symbol(word.to_string())
+                            } else if !word.is_empty() && word.bytes().all(|b| b.is_ascii_digit()) {
+                                ArrayDimension::Exact(word.parse().map_err(|_| {
+                                    Error::new(
+                                        self.t[self.i].start,
+                                        "array dimension exceeds 64-bit natural range",
+                                    )
+                                })?)
+                            } else {
+                                return self.err("expected a natural dimension, variable, wildcard, or closing bracket");
+                            };
+                            dims.push(dim);
+                            self.i += 1;
+                        }
+                        return Ok(self.node(start, ShapedArray(Box::new(first), dims)));
+                    }
+                    let mut args = vec![first];
                     while self.eat(",") {
                         args.push(self.arrow(&[",", "]"])?);
                     }
@@ -380,7 +421,7 @@ pub(super) fn split_callable_annotation(
         use TypeAnnotationKind::*;
         match &ty.kind {
             Hole => false,
-            Optional(t) | Action(t) | Table(t) | Sequence(t) => complete(t),
+            Optional(t) | Action(t) | Table(t) | Sequence(t) | ShapedArray(t, _) => complete(t),
             NamedApply(_, ts) | Tuple(ts) | PositionalTable(ts) => ts.iter().all(complete),
             Dictionary(a, b) | Result(a, b) => complete(a) && complete(b),
             Record(fields) | OpenRecord(fields, _) => fields.iter().all(|(_, t)| complete(t)),

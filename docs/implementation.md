@@ -219,6 +219,26 @@ report cumulative reservations at those sites, not category peaks.
 replayed counts, work, fused output cells and tracked peak/cumulative
 reservations. It does not run the script a second time.
 
+## Array shape refinements
+
+Forma's opt-in shape pass runs after canonical element-type inference. It keys
+statements, parameters and direct calls by lexical symbol identity; a
+signature's dimension slots are distinct from both type variables and slots of
+other lexical declarations. The pass checks result assertions and propagates
+facts through a bounded, conservative set of shape-preserving and
+shape-transforming operations. Unsupported operations leave dimensions dynamic.
+Ordinary programs without a shape annotation skip the pass.
+
+Lowering records annotated input dimensions in HIR apart from rank-independent
+element schemes. HIR admission checks the guard against each actual callable
+domain and arity. A user callable carries its guard through references and
+partial application; each saturated invocation validates all shapes in authored
+argument order before allocating its lexical frame. This checks metadata
+only, meters work at the argument boundary, does not materialize views, and
+does not change numerical reduction order or relax existing runtime checks.
+Result facts are source checking evidence, not licenses to elide runtime
+array checks or infer types from runtime values.
+
 ## Numerical execution plans
 
 The packed DAG planner re-derives its fixed-size instruction and occurrence

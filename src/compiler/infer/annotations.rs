@@ -43,6 +43,10 @@ impl Engine<'_> {
                 TypePrimitive::Unit => Prim::Unit,
                 TypePrimitive::Cx => Prim::Cx,
             }),
+            K::ShapedArray(t, _) => {
+                self.result.has_shape_annotations = true;
+                Type::dense_array(self.annotation(t, vars)?)
+            }
             K::Named(name) if name == "lens" && self.schema_id(name).is_none() => {
                 return Err(self.err("type lens expects 2 type arguments"));
             }

@@ -149,6 +149,7 @@ impl Eval<'_> {
             env,
             declared: d.scheme.ty.clone(),
             open_rows: contains_open_row(&d.scheme.ty),
+            shape_inputs: self.p.shape_inputs(d.symbol).cloned(),
         };
         self.put(env, d.symbol, function(code), d.span)
     }

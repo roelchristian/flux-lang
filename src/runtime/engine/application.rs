@@ -121,6 +121,61 @@ impl Eval<'_> {
         Ok(value)
     }
 
+    fn check_shape_inputs(
+        &mut self,
+        inputs: &crate::core::shape::Inputs,
+        values: &[V],
+        span: Span,
+    ) -> R<()> {
+        use crate::core::shape::{Dimension, MAX_VARIABLES};
+        let mut slots = [None; MAX_VARIABLES];
+        for (i, (input, value)) in inputs.iter().zip(values).enumerate() {
+            let Some(input) = input else {
+                continue;
+            };
+            self.charge_work(input.len() + 1, span)?;
+            let V::Dense(array) = value else {
+                return Err(crate::hir_eval::invariant(
+                    span,
+                    "checked shaped argument is not an array",
+                ));
+            };
+            let shape = array.shape();
+            if shape.len() != input.len() {
+                return Err(error(
+                    span,
+                    format!(
+                        "array argument {} rank mismatch: expected {}, got {}",
+                        i + 1,
+                        input.len(),
+                        shape.len(),
+                    ),
+                ));
+            }
+            for (axis, (&want, &actual)) in input.iter().zip(shape).enumerate() {
+                let actual = actual as u64;
+                let expected = match want {
+                    Dimension::Any => continue,
+                    Dimension::Exact(n) => n,
+                    Dimension::Slot(j) => *slots[j].get_or_insert(actual),
+                };
+                if expected != actual {
+                    return Err(error(
+                        span,
+                        format!(
+                            "array argument {} axis {} dimension mismatch: expected {}, got {}",
+                            i + 1,
+                            axis + 1,
+                            expected,
+                            actual,
+                        ),
+                    ));
+                }
+            }
+        }
+        Ok(())
+    }
+
     /// Evaluate operands before reaching this point. Native callbacks and
     /// partial applications complete immediately. Only a saturated user call
     /// yields a jump to its admitted body instead of recursively invoking it.
@@ -208,8 +263,12 @@ impl Eval<'_> {
                 body,
                 env,
                 declared,
+                shape_inputs,
                 ..
             } => {
+                if let Some(shape_inputs) = shape_inputs {
+                    self.check_shape_inputs(&shape_inputs, &values, span)?;
+                }
                 let mut instances = None;
                 let admission = |reason| error(span, reason);
                 for (i, arg) in types.iter().enumerate() {

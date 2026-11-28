@@ -18,7 +18,9 @@ mod tacit;
 #[cfg(test)]
 mod tests;
 
-pub use annotation::{parse_type_annotation, TypeAnnotation, TypeAnnotationKind, TypePrimitive};
+pub use annotation::{
+    parse_type_annotation, ArrayDimension, TypeAnnotation, TypeAnnotationKind, TypePrimitive,
+};
 pub use ast::{
     Expr, FormattingApplication, ImportDecl, ImportedModule, MatchCase, MatchPattern,
     MatchPatternKind, MemberKind, ModuleMember, Program, RecoveryCase, RecoveryPattern, Stmt,
