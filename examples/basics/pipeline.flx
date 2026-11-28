@@ -1,19 +1,16 @@
---- A pipeline transforms a value. Every $ in a stage is the previous result.
+--- A pipeline names each previous result with $. Its stages run top to bottom.
 piped := | =>
     .. 1z 100z
-    ** $ 2n
-    ?: > $ 100z $
+    @: &(* . .) $
+    ?: &(> . 100z) $
     +/ $
 
---- Tacit composition constructs the same transformation as a reusable function.
-square: [z] -> [z] := &(* . .)
-large/1 : [z] -> [z] => ?: (> . 100z)
-sum_large_squares: [z] -> z := & =>
-    @. =>
-        +/
-        large
-        square
+--- Use the same compact callbacks to build a reusable tacit function.
+square : [z] -> [z] => @: &(* . .)
+large : [z] -> [z] => ?: &(> . 100z)
+sum_large_squares : [z] -> z => +/ (large square)
 
 !^ =>
+    numbers := .. 1z 100z
     ! print piped
-    ! print @ sum_large_squares .. 1z 100z
+    ! print sum_large_squares numbers

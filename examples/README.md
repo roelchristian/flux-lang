@@ -13,16 +13,21 @@ repository root unless an application says otherwise. See
 ## 1. Read and write prefix expressions
 
 Start with [expressions](basics/expressions.flx) and [pipelines](basics/pipeline.flx).
-The operator comes first; its arity, not indentation, determines where its
-operands end. The examples use [offside bodies](../docs/specification.md#restricted-offside-syntax)
-to give statements, guards and pipeline stages a common margin without
-computational braces or trailing semicolons. Braces still enclose data
-records. Browse [basics](basics/) for guards, collections and reductions.
+The operator comes first and sets the operand count. Indentation organizes
+scope bodies and can continue long prefix expressions.
+[Offside bodies](../docs/specification.md#restricted-offside-syntax) give
+statements, guards and pipeline stages a common margin without computational
+braces or trailing semicolons. The [station report](tables/station-report.flx)
+uses arrows for nested records and braces for comma-delimited inline data.
+Browse [basics](basics/) for guards, collections and reductions.
 
 ## 2. Compose and reuse functions
 
-Start with [direct tacit functions](tacit/callable.flx): `sq/1 => * . .`
-squares its one input. Then compare [constants and identity branches](tacit/combinators.flx),
+Start with [direct tacit functions](tacit/callable.flx): `sq => * . .`
+squares its one input. Higher arities remain explicit, as in `add/2`.
+The pipeline tutorial uses compact `&(BODY)` callbacks inline and in
+reusable tacit functions. Then compare
+[constants and identity branches](tacit/combinators.flx),
 [multiple inputs](tacit/nary.flx) and [captures and partial application](tacit/partial.flx).
 [Projection](tacit/projection.flx) composes field access in compact and
 vertical forms; [generalized forks](tacit/generalised-forks.flx) combine
@@ -72,6 +77,8 @@ missing values, then [statistics](statistics/) for distributions and grouping.
 [Deferred observations](tables/deferred-observations.flx) combines a checked
 query with native grouped means and partitioned windows.
 [Resampling](tables/resampling.flx) illustrates a tolerance-bounded as-of join.
+The station report calibrates filtered measurements and flags any that
+reach a configured limit.
 
 ### Statistica
 
