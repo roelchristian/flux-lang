@@ -12,8 +12,13 @@ pub(super) fn validate_lexical_ownership(
     let mut owned = vec![false; p.arena.len()];
     let mut parents = vec![None; p.arena.len()];
     let mut barriers = vec![false; p.arena.len()];
-    let mut local = HashMap::<SymbolId, (usize, usize)>::new();
+    // A symbol's visibility interval and binding introducer are distinct.
+    // A match binder, pipeline input, or formal may be visible throughout a
+    // suspended block that is the very root of its interval, yet was bound
+    // by its surrounding match, pipeline, or call, not by the block.
+    let mut local = HashMap::<SymbolId, (usize, usize, usize)>::new();
     let mut uses = Vec::new();
+    let mut has_capture = false;
     for (i, node) in p.arena.iter().enumerate() {
         let mut first = None;
         let mut last = None;
@@ -33,7 +38,7 @@ pub(super) fn validate_lexical_ownership(
             Ok(())
         };
         let mut scope = |symbol, id: ExprId| {
-            local.insert(symbol, (begins[id.0], id.0));
+            local.insert(symbol, (begins[id.0], id.0, i));
         };
         match &node.kind {
             ExprKind::Load(sym) | ExprKind::Reference(Target::Symbol(sym)) => uses.push((*sym, i)),
@@ -72,6 +77,7 @@ pub(super) fn validate_lexical_ownership(
                 child(*otherwise)?;
             }
             ExprKind::Closure { formals, body } => {
+                has_capture = true;
                 child(*body)?;
                 barriers[body.0] = true;
                 for &symbol in formals {
@@ -95,6 +101,7 @@ pub(super) fn validate_lexical_ownership(
                         ..
                     }
                 );
+                has_capture |= suspended && Some(ExprId(i)) != p.entry;
                 for step in steps {
                     match step {
                         Step::Define(d) => {
@@ -117,7 +124,7 @@ pub(super) fn validate_lexical_ownership(
                     barriers[id.0] = suspended;
                 }
                 for slot in slots {
-                    local.insert(slot, (first.unwrap_or(i), i));
+                    local.insert(slot, (first.unwrap_or(i), i, i));
                 }
             }
             ExprKind::Raise { payload, .. } => child(*payload)?,
@@ -163,7 +170,9 @@ pub(super) fn validate_lexical_ownership(
     for d in p.groups.iter().flatten() {
         root(d.body, d.span)?;
         for &formal in &d.formals {
-            local.insert(formal, (begins[d.body.0], d.body.0));
+            // The binding site of a top-level callable's formals is its
+            // application activation, outside every expression subtree.
+            local.insert(formal, (begins[d.body.0], d.body.0, p.arena.len()));
         }
     }
     if let Some(entry) = p.entry {
@@ -172,13 +181,20 @@ pub(super) fn validate_lexical_ownership(
     if owned.contains(&false) {
         return Err(invalid(Span::default(), "unowned HIR expression"));
     }
+    // Each introducer encloses the use, so the furthest introducer in the
+    // postorder arena is sufficient for a subtree. Root bindings have no
+    // local introducer. No per-closure walk or free-variable set is needed.
+    let mut last_introducer = has_capture.then(|| vec![0; p.arena.len()]);
     for (symbol, i) in uses {
-        if let Some(&(first, last)) = local.get(&symbol) {
+        if let Some(&(first, last, introducer)) = local.get(&symbol) {
             if !(first..=last).contains(&i) {
                 return Err(invalid(
                     p.arena[i].span,
                     "HIR reference outside its lexical owner",
                 ));
+            }
+            if let Some(last_introducer) = &mut last_introducer {
+                last_introducer[i] = last_introducer[i].max(introducer);
             }
         }
     }
@@ -205,5 +221,28 @@ pub(super) fn validate_lexical_ownership(
             _ => nearest,
         };
     }
-    capabilities.check_scopes(&begins)
+    capabilities.check_scopes(&begins)?;
+    if let Some(mut last_introducer) = last_introducer {
+        for (i, parent) in parents.into_iter().enumerate() {
+            if let Some(parent) = parent {
+                last_introducer[parent] = last_introducer[parent].max(last_introducer[i]);
+            }
+        }
+        let captures = p
+            .arena
+            .iter()
+            .enumerate()
+            .map(|(i, node)| match node.kind {
+                ExprKind::Closure { .. }
+                | ExprKind::Block {
+                    suspended: true, ..
+                } => last_introducer[i] <= i,
+                _ => false,
+            })
+            .collect::<Vec<_>>();
+        if captures.contains(&true) {
+            *p.root_captures.borrow_mut() = Some(captures.into());
+        }
+    }
+    Ok(())
 }

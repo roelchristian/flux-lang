@@ -47,8 +47,8 @@ pub use api::{
 pub use csv::{FsInput, OpenedInput, RuntimeInput};
 pub use diagnostic::error::Error;
 pub use hir_eval::{
-    CancellationToken, EvaluationStats, NumericalMetrics, PresentationOptions, PresentedOutput,
-    ResourcePolicy, RuntimeOptions,
+    CancellationToken, EvaluationStats, FrameLimit, NumericalMetrics, PresentationOptions,
+    PresentedOutput, ResourcePolicy, RuntimeOptions,
 };
 pub use tooling::{
     builtin_documentation, documentation_comments, format_path, format_source, DocComment,

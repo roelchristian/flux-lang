@@ -191,6 +191,110 @@ fn scalar_loop_work_is_preserved_and_retained_frames_do_not_grow_with_iterations
     }
 }
 
+const FOLD: &str = r#"
+advance(a:n, item:n):n :=
+    next := + a 1n
+    local(delta:n):n := + next delta
+    local 0n
+"#;
+
+#[test]
+fn synchronous_callbacks_do_not_pin_locally_promoted_call_frames() {
+    // The input sequence must fit, but retaining even one activation per
+    // callback would exceed this budget. Each callback makes a lexical
+    // tail call that temporarily promotes the trampoline's protected mark.
+    equivalent(
+        &format!("{FOLD}\n!^ =>\n    ! print (/: &advance 0n (.. 1n 120000n))\n"),
+        Outcome::Ok("120000\n"),
+        &[
+            ("FLUX_MAX_ELEMENTS", "120000"),
+            ("FLUX_MAX_FRAMES", "16"),
+            ("FLUX_MAX_MEMORY", "10000000"),
+            ("FLUX_MAX_WORK", "5000000"),
+        ],
+    );
+}
+
+#[test]
+fn synchronous_callback_frames_stay_bounded_without_reducing_logical_work() {
+    use flux_lang::{
+        parser::parse,
+        semantic::{prepare, Mode, Policy},
+        FsInput, ResourcePolicy, RuntimeOptions,
+    };
+
+    let run = |n: usize, optimize: bool| {
+        let source = format!("{FOLD}\n! =>\n    /: &advance 0n (.. 1n {n}n)\n");
+        let program = parse(&source).unwrap();
+        let prepared = prepare(&program, Mode::Inspection, Policy::TypedOnly).unwrap();
+        let measured = prepared
+            .view_timed_with_host_options(
+                &mut FsInput,
+                &mut std::io::empty(),
+                &[],
+                &mut Vec::new(),
+                RuntimeOptions {
+                    optimize,
+                    resources: ResourcePolicy {
+                        max_elements: n,
+                        max_memory: n * 48 + 16 * 1024,
+                        max_work: 5_000_000,
+                        ..ResourcePolicy::default()
+                    },
+                },
+            )
+            .unwrap();
+        assert_eq!(measured.value, n.to_string());
+        measured.stats
+    };
+    let small = 100;
+    let large = 120_000;
+    for optimize in [false, true] {
+        let a = run(small, optimize);
+        let b = run(large, optimize);
+        assert_eq!(b.work_used - a.work_used, (large - small) * 15);
+        assert_eq!(a.frames, b.frames);
+        assert!(b.frames <= 3, "retained frames: {}", b.frames);
+        let extra = b.tracked_peak_bytes.unwrap() - a.tracked_peak_bytes.unwrap();
+        assert!(extra <= (large - small) * 48 + 16 * 1024, "{extra}");
+    }
+}
+
+#[test]
+fn a_lexical_raise_retains_its_captured_payload_until_recovery() {
+    equivalent(
+        r#"
+failing(x:z):z^(() -> z) := ^ =>
+    =>
+        saved := + x 7z
+        ^: (\unused -> saved)
+!^ =>
+    ! print ^= failing 12z =>
+        f : @ f ()
+"#,
+        Outcome::Ok("19\n"),
+        &[],
+    );
+}
+
+#[test]
+fn a_root_function_can_be_partially_applied_to_a_local_closure() {
+    equivalent(
+        r#"
+drive(f:() -> z,y:z):z := + (@ f ()) y
+make(x:z):z -> z :=
+    saved := + x 1z
+    @ &drive (\unused -> saved)
+first := make 8z
+second := make 10z
+!^ =>
+    ! print (@ first 2z, @ second 3z)
+"#,
+        Outcome::Ok("(11, 14)\n"),
+        &[],
+    );
+}
+
 #[test]
 fn a_standard_embedding_thread_reports_non_tail_and_opaque_depth_exhaustion() {
     const CHILD: &str = "FLUX_TEST_NATIVE_BRIDGE_CHILD";
@@ -258,4 +362,52 @@ fn growing_tail_values_check_actual_nominal_depth_before_use() {
         },
         &[],
     );
+}
+
+#[test]
+fn root_only_callbacks_return_closures_without_retaining_their_call_frames() {
+    use flux_lang::{
+        parser::parse,
+        semantic::{prepare, Mode, Policy},
+        FsInput, PresentationOptions, RuntimeOptions,
+    };
+    let run = |captured: &str, optimize| {
+        let source = format!(
+            r#"bias := 7z
+make(x:z):z -> z := \k -> + k {captured}
+! =>
+    values := @: &make (.. 1z 2048z)
+    (values, @ (?! (.: 2048n values)) 11z)
+"#
+        );
+        let program = parse(&source).unwrap();
+        let prepared = prepare(&program, Mode::Inspection, Policy::TypedOnly).unwrap();
+        prepared
+            .view_presented_with_host_options(
+                &mut FsInput,
+                &mut std::io::empty(),
+                &[],
+                &mut Vec::new(),
+                RuntimeOptions {
+                    optimize,
+                    ..Default::default()
+                },
+                PresentationOptions {
+                    max_items: 3,
+                    profile: true,
+                    ..Default::default()
+                },
+            )
+            .unwrap()
+    };
+    for optimize in [false, true] {
+        let root = run("bias", optimize);
+        let local = run("x", optimize);
+        assert!(root.value.ends_with(", 18)"), "{}", root.value);
+        assert!(local.value.ends_with(", 2059)"), "{}", local.value);
+        assert!(root.stats.frames <= 4, "{:?}", root.stats);
+        assert!(local.stats.frames >= 2048, "{:?}", local.stats);
+        assert_eq!(root.stats.work_used, local.stats.work_used);
+        assert!(root.stats.tracked_peak_bytes.unwrap() < local.stats.tracked_peak_bytes.unwrap());
+    }
 }

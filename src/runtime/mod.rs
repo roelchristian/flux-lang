@@ -43,7 +43,7 @@ use wide::Wide;
 #[path = "../stdlib/effects.rs"]
 mod effects;
 pub use crate::csv::{FsInput, OpenedInput, RuntimeInput};
-pub use resources::{ResourcePolicy, RuntimeOptions};
+pub use resources::{FrameLimit, ResourcePolicy, RuntimeOptions};
 pub use value::presentation::PresentationOptions;
 
 // The existing runtime primitives use this facade; their policy and value

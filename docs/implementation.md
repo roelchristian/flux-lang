@@ -137,13 +137,15 @@ positive decimal values within the host representation.
 | `FLUX_MAX_EXACT_BITS` | 1,048,576 | Exact numeric result size in bits |
 | `FLUX_MAX_NUMERIC_ITERATIONS` | 100,000 | Instrumented numerical iteration ceiling |
 | `FLUX_MAX_DEPTH` | 128 | Evaluation depth, 1–128 |
+| `FLUX_MAX_FRAMES` | 100,000 | Simultaneously retained lexical frames, including the root |
 
 Optimized execution is the default (`FLUX_OPTIMIZE=1`). With
 `FLUX_OPTIMIZE=0`, typed execution keeps dense views and uses row-backed
 tables. Both obey logical limits; differing physical storage can make
 one fail a tight memory budget. The live ledger covers dense and table
 buffers, literal and native aggregate backings, record labels, runtime text,
-wide numeric limbs, exact ranges and lexical-frame arena capacity. Leases
+wide numeric limbs, exact ranges, lexical frame slots, and binding and type
+evidence maps. Leases
 follow the allocation through aliases, views, packed columns and derived row
 values. An independently owned copy takes a separate lease.
 
@@ -153,18 +155,26 @@ payload. Other tails copy; controlled runs retain their cancellation checkpoints
 Views and copies charge the same logical work. Resource failures stay fatal,
 including allocation failures reached inside typed CSV or JSON decoding.
 
-This ledger is not a process RSS cap. Some small owner/optional boxes, frame
-maps, intermediate native-library allocations, compiler/host allocations
+This ledger is not a process RSS cap. Some small owner/optional boxes,
+intermediate native-library allocations, compiler/host allocations
 and allocator overhead are outside accounting. Exact aggregate memory for
 untrusted hosting requires a separate process limit. Existing algorithm,
 source and I/O bounds still apply.
 
+Embedded hosts can set the same independent frame cap using
+`FrameLimit::new(n)?.during(|| run_with_existing_options())`; the setting is
+scoped to direct executions in that closure. A runtime entered reentrantly by
+a host callback starts with its own defaults unless separately configured.
+
 Checked saturated user calls in supported tail positions advance the
 executor without accumulating return frames. Callees and operands still
 evaluate in their original order, and transitions pay the logical work
-charge. Proven non-escaping activations can reuse frame storage. Closures,
-actions and open evidence retain necessary lexical state. Potentially
-retained nominal or environment-bearing inputs count against depth even
+charge. Synchronous calls release newly created frames only when their
+checked result cannot retain local state. Anonymous functions and suspended
+blocks use the root directly when validated HIR proves they need no local
+bindings or active type evidence. Escaping captures, lexical failures, and
+other uncertain values keep their environments. Potentially retained nominal
+or environment-bearing inputs count against depth even
 if they do not grow. Opaque recursive native callbacks and actions also
 have a bridge guard relative to host entry; it is not an OS stack-size
 probe, and embedders must provide ordinary native stack headroom. Sum constructors

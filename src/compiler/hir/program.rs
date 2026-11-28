@@ -3,7 +3,7 @@ use crate::{
     resolve::SymbolId,
     types::{NominalId, Row, Type},
 };
-use std::{collections::HashMap, rc::Rc};
+use std::{cell::RefCell, collections::HashMap, fmt, rc::Rc};
 
 #[derive(Clone, Debug)]
 pub(super) enum NominalLayout {
@@ -49,7 +49,7 @@ impl NominalLayout {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct HirProgram {
     pub arena: Vec<ExprNode>,
     pub constructors: HashMap<SymbolId, ConstructorDef>,
@@ -60,6 +60,24 @@ pub struct HirProgram {
     /// Dependency order. All function symbols in a group are introduced before any initializer.
     pub groups: Vec<Vec<Definition>>,
     pub entry: Option<ExprId>,
+    /// Derived by admission for the exact arena. Public raw HIR may be
+    /// edited after lowering or cloning, so every admission refreshes it.
+    pub(super) root_captures: RefCell<Option<Rc<[bool]>>>,
+}
+
+// Keep the public HIR dump about typed source, not cached admission facts.
+impl fmt::Debug for HirProgram {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("HirProgram")
+            .field("arena", &self.arena)
+            .field("constructors", &self.constructors)
+            .field("constructor_parameters", &self.constructor_parameters)
+            .field("nominal_schemas", &self.nominal_schemas)
+            .field("standard_constructors", &self.standard_constructors)
+            .field("groups", &self.groups)
+            .field("entry", &self.entry)
+            .finish()
+    }
 }
 /// Derive a closed table layout without examining runtime values.
 pub(super) fn table_schema(
@@ -84,6 +102,14 @@ pub(super) fn table_schema(
 }
 
 impl HirProgram {
+    pub(crate) fn root_only_capture(&self, id: ExprId) -> bool {
+        self.root_captures
+            .borrow()
+            .as_ref()
+            .and_then(|captures| captures.get(id.0))
+            .is_some_and(|&safe| safe)
+    }
+
     pub fn standard_constructor(&self, owner: &str, name: &str) -> Option<SymbolId> {
         self.standard_constructors
             .get(&(owner.to_owned(), name.to_owned()))

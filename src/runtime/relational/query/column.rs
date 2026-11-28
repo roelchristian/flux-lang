@@ -259,7 +259,7 @@ impl Scalar {
 
 fn predicate(eval: &Eval<'_>, callback: &V, schema: &TableSchema) -> Option<Scalar> {
     let V::Fun(fun) = callback else { return None };
-    if !fun.bound.is_empty() {
+    if fun.bound.is_some() {
         return None;
     }
     let plan = match &fun.code {

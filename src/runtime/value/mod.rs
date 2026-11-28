@@ -1,6 +1,6 @@
 //! Runtime values and operations on their structural representation.
 use super::{array, engine::Failure, wide::TrackedWide, Exact, Table};
-use crate::hir_eval::resources::SharedValues;
+use crate::hir_eval::resources::{MemoryReservation, SharedValues};
 use crate::{
     hir::{CoreOp, ExprId, TableSchema},
     resolve::SymbolId,
@@ -72,16 +72,22 @@ pub(in crate::hir_eval) enum Function {
 #[derive(Clone)]
 pub(in crate::hir_eval) struct Fun {
     pub(in crate::hir_eval) code: Function,
-    pub(in crate::hir_eval) bound: Vec<V>,
-    // Types come from checked expressions/signatures, never from Value tags.
-    pub(in crate::hir_eval) bound_types: Vec<Type>,
+    pub(in crate::hir_eval) bound: Option<Rc<BoundArgs>>,
     pub(in crate::hir_eval) instance: Option<Type>,
 }
+/// Immutable argument prefix of a partial application. Retyping a function
+/// never replaces or copies this backing: its lease follows the final alias.
+pub(in crate::hir_eval) struct BoundArgs {
+    pub(in crate::hir_eval) values: Vec<V>,
+    // Types come from checked expressions/signatures, never from Value tags.
+    pub(in crate::hir_eval) types: Vec<Type>,
+    pub(in crate::hir_eval) _memory: MemoryReservation,
+}
+
 pub(in crate::hir_eval) fn function(code: Function) -> V {
     V::Fun(Rc::new(Fun {
         code,
-        bound: Vec::new(),
-        bound_types: Vec::new(),
+        bound: None,
         instance: None,
     }))
 }

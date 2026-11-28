@@ -127,13 +127,14 @@ fn evaluate_observed(
     for group in &program.groups {
         for d in group {
             if !d.formals.is_empty() {
-                eval.define_fun(d, 0);
+                eval.define_fun(d, 0)?;
             }
         }
         for d in group {
             if d.formals.is_empty() {
+                eval.prepare_binding(0, d.symbol, d.span)?;
                 let v = eval.eval(d.body, 0)?;
-                eval.put(0, d.symbol, v);
+                eval.put(0, d.symbol, v, d.span)?;
             }
         }
     }
@@ -499,6 +500,69 @@ mod tests {
         parser::parse,
         semantic::{prepare, Mode, Policy},
     };
+
+    #[test]
+    fn root_capture_checks_nested_uses_and_preserves_applied_evidence() {
+        use crate::hir_eval::{Action, Function};
+
+        let captures_root = |definition: &str, is_action| {
+            let source = format!("bias := 7z\n{definition}\n! =>\n    make 3z\n");
+            let program = parse(&source).unwrap();
+            let prepared = prepare(&program, Mode::Inspection, Policy::TypedOnly).unwrap();
+            let value = evaluate(
+                prepared.hir().unwrap(),
+                &mut FsInput,
+                &mut std::io::empty(),
+                &[],
+                &mut Vec::new(),
+                RuntimeOptions::default(),
+            )
+            .map_err(Control::into_error)
+            .unwrap();
+            if is_action {
+                let V::Action(action) = value else {
+                    panic!("expected a suspended block");
+                };
+                matches!(action.as_ref(), Action::Block { env: 0, .. })
+            } else {
+                let V::Fun(f) = value else {
+                    panic!("expected a user closure");
+                };
+                matches!(f.code, Function::User { env: 0, .. })
+            }
+        };
+
+        assert!(captures_root(r"make(x:z):z -> z := \k -> + k bias", false));
+        assert!(!captures_root(r"make(x:z):z -> z := \k -> + k x", false));
+        assert!(!captures_root(
+            r"make(x:z):z -> (z -> z) := \k -> (\n -> + n x)",
+            false
+        ));
+        assert!(captures_root(
+            r"make(x:z):z -> (z -> z) := \k -> (\n -> + n k)",
+            false
+        ));
+        assert!(!captures_root(
+            "make(x:z):z -> z :=\n    local(y:z):z := + y x\n    \\k -> local k",
+            false,
+        ));
+        assert!(!captures_root(
+            "make(x:z):z -> z :=\n    local(y:z):z := + y x\n    \\k -> @ &local k",
+            false,
+        ));
+        // Hoisted named functions still use the original shared scope.
+        assert!(!captures_root(
+            "make(x:z):z -> z :=\n    saved := &read\n    later := + x 1z\n    read(y:z):z := + later y\n    saved",
+            false,
+        ));
+        assert!(!captures_root(
+            r"make(x:~a):z -> z := \k -> + k bias",
+            false
+        ));
+        assert!(captures_root("make(x:z):!z := ! =>\n    bias", true));
+        assert!(!captures_root("make(x:z):!z := ! =>\n    x", true));
+        assert!(!captures_root("make(x:~a):!z := ! =>\n    bias", true));
+    }
 
     #[test]
     fn presented_and_timed_paths_execute_and_stream_each_effect_once() {

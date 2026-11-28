@@ -331,3 +331,47 @@ fn a_projected_bootstrap_sample_keeps_its_share_of_the_output_reservation() {
         &[("FLUX_MAX_MEMORY", "130000")],
     );
 }
+
+#[test]
+fn lexical_frame_ceiling_counts_root_and_preserves_effect_prefix() {
+    let src = r#"
+next(x:z):z := + x 1z
+!^ =>
+    ! print "entered"
+    ! print next 7z
+"#;
+    equivalent(
+        src,
+        Outcome::Fault {
+            stdout: "entered\n",
+            diagnostic: &["R0001", "live lexical frame limit"],
+        },
+        &[("FLUX_MAX_FRAMES", "3")],
+    );
+    equivalent(
+        src,
+        Outcome::Ok("entered\n8\n"),
+        &[("FLUX_MAX_FRAMES", "4")],
+    );
+}
+
+#[test]
+fn lexical_storage_growth_is_admitted_before_its_own_initializer_effect() {
+    let source = r#"!^ =>
+    ! print "entered"
+    a := 1z
+    b := 2z
+    c := 3z
+    fourth := ^? (! print "not run")
+    ! print (+ a (+ b c))
+"#;
+    equivalent(source, Outcome::Ok("entered\nnot run\n6\n"), &[]);
+    equivalent(
+        source,
+        Outcome::Fault {
+            stdout: "entered\n",
+            diagnostic: &["R0001", "tracked runtime memory limit", "test.flx:6:"],
+        },
+        &[("FLUX_MAX_MEMORY", "750")],
+    );
+}

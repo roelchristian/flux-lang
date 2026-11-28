@@ -533,3 +533,19 @@ pair/2:?s->?s->(?s,?s) => @, $1 $2
     )
     .accepts("left\nright\nafter\n", "((?1 left, ?1 right), ?1 after)\n");
 }
+
+#[test]
+fn aliased_partial_applies_checked_prefix_and_defers_body_until_saturated() {
+    verified(
+        r#"publish(x:z,y:z):!(()^ioerr) := print (x, y)
+first := @ &publish 7z
+again := first
+
+!^ =>
+    ! print "before saturation"
+    ! (@ first 8z)
+    ! (@ again 9z)
+"#,
+        "before saturation\n(7, 8)\n(7, 9)\n",
+    );
+}

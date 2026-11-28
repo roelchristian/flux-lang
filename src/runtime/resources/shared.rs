@@ -316,7 +316,8 @@ mod tests {
     #[test]
     fn source_literals_keep_their_lease_and_aliasing_does_not_copy() {
         let literal = ["1n"; 48].join(" ");
-        let memory = 48 * size_of::<crate::hir_eval::V>();
+        // The two lexical bindings also own accounted root map slots.
+        let memory = 48 * size_of::<crate::hir_eval::V>() + 512;
         for optimize in [false, true] {
             let options = RuntimeOptions {
                 resources: ResourcePolicy {
