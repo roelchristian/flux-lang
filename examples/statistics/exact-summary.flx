@@ -1,6 +1,7 @@
 << "stat"
 
 --- Rational readings stay exact in weighted summaries and rolling windows.
+
 table := #: .{
     reading := [1q 3q 5q 7q],
     weight  := [1q 0q 2q 1q]

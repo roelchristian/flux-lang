@@ -1,6 +1,7 @@
 << "df"
 
 --- Preserve all other columns while adding a derived measurement.
+
 squares(t:#.{
     value: q,
     | ~r

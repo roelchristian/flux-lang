@@ -159,15 +159,16 @@ outer(u:()) := {
 #[test]
 fn literal_defaults_and_expected_numeric_types_stay_local_to_each_call() {
     let source = r#"
-outer(u:()) := {
-    defaulted := ident 4;
-    exact:q := ident 4;
-    real:r := @ &ident 4;
-    fraction := ident 0.25;
-    ident(x) := x;
+outer(u:()) := (=>
+    defaulted := ident 4
+    exact:q := ident 4
+    real:r := @ &ident 4
+    fraction := ident 0.25
+    ident(x) := x
     (defaulted,exact,real,fraction)
-};
-!^{ ! print outer (); };
+)
+!^ =>
+    ! print outer ()
 "#;
     accepts(source, "(4, 4, 4, 1/4)\n");
     let actual = schemes(source, &["defaulted", "exact", "real", "fraction"]);
@@ -200,13 +201,17 @@ outer(u:()) := {
 fn recursive_components_generalize_only_after_all_members_are_solved() {
     accepts(
         r#"
-outer(u:()) := {
-    before := (first 3n 7z,second 2n "still text");
-    first(k,x) := ?{ = k 0n : x; _ : second (- k 1n) x; };
-    second(k,x) := first k x;
+outer(u:()) := (=>
+    before := (first 3n 7z,second 2n "still text")
+    first(k,x) := (? =>
+        = k 0n : x
+        _ : second (- k 1n) x
+    )
+    second(k,x) := first k x
     before
-};
-!^{ ! print outer (); };
+)
+!^ =>
+    ! print outer ()
 "#,
         "(7, still text)\n",
     );
@@ -225,23 +230,31 @@ outer(u:()) := {
 fn suspended_function_value_and_callable_can_form_a_legal_mixed_component() {
     accepts(
         r#"
-outer(u:()) := {
-    saved := &walk;
-    walk(k,x) := ?{ = k 0n : x; _ : @@ saved ((- k 1n),x); };
+outer(u:()) := (=>
+    saved := &walk
+    walk(k,x) := (? =>
+        = k 0n : x
+        _ : @@ saved ((- k 1n),x)
+    )
     (walk 2n 7z,walk 1n "text",@@ saved (3n,1b))
-};
-!^{ ! print outer (); };
+)
+!^ =>
+    ! print outer ()
 "#,
         "(7, text, 1b)\n",
     );
     accepts(
         r#"
-outer(u:()):z := {
-    alias := &step;
-    step(k:n):z := ?{ = k 0n : 1z; _ : @ alias (- k 1n); };
+outer(u:()):z := (=>
+    alias := &step
+    step(k:n):z := (? =>
+        = k 0n : 1z
+        _ : @ alias (- k 1n)
+    )
     step 1n
-};
-!^{ ! print outer (); };
+)
+!^ =>
+    ! print outer ()
 "#,
         "1\n",
     );
@@ -251,15 +264,21 @@ outer(u:()):z := {
 fn deferred_fallible_value_in_a_mixed_component_keeps_its_error_default() {
     accepts(
         r#"
-outer(u:()) := {
-    pending := !^{ read () };
-    read(v:()) := { saved := pending; 4z };
+outer(u:()) := (=>
+    pending := (!^ =>
+        read ()
+    )
+    read(v:()) := (=>
+        saved := pending
+        4z
+    )
     pending
-};
-!^{
-    value := ^= ! outer () { _ : 9z; };
-    ! print value;
-};
+)
+!^ =>
+    value := (^= ! outer () =>
+        _ : 9z
+    )
+    ! print value
 "#,
         "4\n",
     );
@@ -348,16 +367,21 @@ fn expansive_and_capturing_bindings_are_not_accidentally_generalized() {
 fn type_scheduling_does_not_change_which_effects_run_or_in_what_order() {
     accepts(
         r#"
-!^{
-    a := ^? ! !^{ ! print "first"; 4z };
-    number := ident a;
-    ! print "between";
-    b := ^? ! !^{ ! print "second"; "payload" };
-    text := ident b;
-    captured(x) := (x,a,b);
-    ident(x) := x;
-    ! print (number,text,captured 7z);
-};
+!^ =>
+    a := ^? ! (!^ =>
+        ! print "first"
+        4z
+    )
+    number := ident a
+    ! print "between"
+    b := ^? ! (!^ =>
+        ! print "second"
+        "payload"
+    )
+    text := ident b
+    captured(x) := (x,a,b)
+    ident(x) := x
+    ! print (number,text,captured 7z)
 "#,
         "first\nbetween\nsecond\n(4, payload, (7, 4, payload))\n",
     );
@@ -370,12 +394,11 @@ fn named_statement_effect_binding_can_be_a_callable_capture_in_the_rust_ast() {
     // Stmt::Effect also exposes a named form to public Rust AST consumers.
     let mut program = parser::parse(
         r#"
-!^{
-    saved := &read;
-    held := 12z;
-    read(x) := (x,held);
-    ! print (@ saved 7z,@ saved "text");
-};
+!^ =>
+    saved := &read
+    held := 12z
+    read(x) := (x,held)
+    ! print (@ saved 7z,@ saved "text")
 "#,
     )
     .expect("parse");
@@ -411,19 +434,20 @@ fn named_statement_effect_binding_can_be_a_callable_capture_in_the_rust_ast() {
 #[test]
 fn equality_order_and_hash_constraints_survive_forward_polymorphic_uses() {
     let source = r#"
-outer(u:()) := {
+outer(u:()) := (=>
     goods := (
         equiv 4z 4z, equiv "a" "b",
         prior 4z 5z, prior "a" "b",
         classes [1z 1z 2z], classes ["a" "b"],
         @ &. 1z, @ &. "kept"
-    );
-    equiv(x,y) := == x y;
-    prior(x,y) := < x y;
-    classes(xs) := # (=: &. xs);
+    )
+    equiv(x,y) := == x y
+    prior(x,y) := < x y
+    classes(xs) := # (=: &. xs)
     goods
-};
-!^{ ! print outer (); };
+)
+!^ =>
+    ! print outer ()
 "#;
     accepts(source, "(1b, 0b, 1b, 1b, 2, 2, 1, kept)\n");
     for (scheme, class) in schemes(source, &["equiv", "prior", "classes"])

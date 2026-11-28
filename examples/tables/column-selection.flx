@@ -1,6 +1,7 @@
 << "df"
 
 --- Select and rename columns without computing any new values.
+
 reading(row: .{
     site   : s,
     amount : ?d,

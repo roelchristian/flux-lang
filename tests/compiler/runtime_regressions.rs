@@ -25,13 +25,12 @@ fn accepts(source: &str, expected: &str) {
 fn wide_collection_counts_clamp_without_host_integer_overflow() {
     accepts(
         r#"
-wide:n := 18446744073709551616n;
-!^{
-    ! print ([: wide [1z 2z]);
-    ! print (:] wide "xy");
-    ! print (sect 1n wide [3z 4z]);
-    ! print (.: wide [3z 4z]);
-};
+wide:n := 18446744073709551616n
+!^ =>
+    ! print ([: wide [1z 2z])
+    ! print (:] wide "xy")
+    ! print (sect 1n wide [3z 4z])
+    ! print (.: wide [3z 4z])
 "#,
         "[1 2]\n\n[3 4]\n?0\n",
     );
@@ -41,15 +40,19 @@ wide:n := 18446744073709551616n;
 fn pipeline_executes_an_effectful_stage_once_even_when_its_value_is_reused() {
     accepts(
         r#"
-mark := !{ ^{ ^? ! print "once"; 4z } };
-!^{
-    value := |{
-        ^? ! mark;
-        + $ $;
+mark := (! =>
+    (^ =>
+        ^? ! print "once"
+        4z
+    )
+)
+!^ =>
+    value := (| =>
+        ^? ! mark
+        + $ $
         @ (\y -> * y 2z) $
-    };
-    ! print value;
-};
+    )
+    ! print value
 "#,
         "once\n16\n",
     );
@@ -59,15 +62,14 @@ mark := !{ ^{ ^? ! print "once"; 4z } };
 fn empty_aggregation_uses_inferred_schema_without_running_a_helper() {
     accepts(
         r#"
-<< "df";
-datum :: { station:s; };
-helper(k:s) := .{ station := k; value := / 1q 0q; };
-summary(k:s,t:#datum) := helper k;
-data:#datum := #[];
-!^{
-    grouped := df.agg &.station &summary data;
-    ! print (.station grouped,.value grouped);
-};
+<< "df"
+datum :: { station:s }
+helper(k:s) := .{ station := k, value := / 1q 0q }
+summary(k:s,t:#datum) := helper k
+data:#datum := #[]
+!^ =>
+    grouped := df.agg &.station &summary data
+    ! print (.station grouped, .value grouped)
 "#,
         "([], [])\n",
     );
@@ -78,14 +80,13 @@ fn typed_csv_export_distinguishes_absence_from_present_empty_text() {
     let program = script(
         "typed-csv-blank",
         r#"
-<< "csv";
-row :: { text:?s; };
-absent:#row := #[row { text := ?0; }];
-blank:#row := #[row { text := ?1 ""; }];
-!^{
-    ! csv.write "absent.csv" absent;
-    ! csv.write "blank.csv" blank;
-};
+<< "csv"
+row :: { text:?s }
+absent:#row := #[row { text := ?0 }]
+blank:#row := #[row { text := ?1 "" }]
+!^ =>
+    ! csv.write "absent.csv" absent
+    ! csv.write "blank.csv" blank
 "#,
     );
     for mode in [&[][..], &["run-hir"][..]] {

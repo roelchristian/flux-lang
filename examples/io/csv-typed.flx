@@ -9,10 +9,14 @@ problem ::
     | output ioerr
 unexpected(t:#sample): b := 0b
 !^ =>
+
     -- The checked row type supplies the header names and the cell types.
+
     samples:#sample := ^= ! csv.read "examples/io/data/readings.csv" =>
         e : ^: input e
+
     -- A blank field is absent. A present zero keeps its decimal scale.
+
     values := .reading samples
     present := ?: &?+ values
     parsed:#sample ^ csverr := ! csv.read "examples/io/data/malformed-reading.csv"
