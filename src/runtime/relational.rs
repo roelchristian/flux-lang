@@ -82,7 +82,7 @@ impl<'a> Projection<'a> {
         let work = table.len().checked_mul(self.work)?;
         // Leave the original loop in charge of the exact first failing
         // source span when depth, work or physical layout cannot be admitted.
-        if work > eval.fuel || eval.depth.checked_add(self.depth)? > eval.max_depth {
+        if work > eval.fuel.remaining() || eval.depth.checked_add(self.depth)? > eval.max_depth {
             return None;
         }
         let result = table.try_project_columns(self.target, &self.slots)?;

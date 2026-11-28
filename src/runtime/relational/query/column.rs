@@ -139,7 +139,11 @@ impl Lower<'_> {
                     ) if ty == Prim::B => {
                         let left = self.expr(*left, deepen)?;
                         let right = self.expr(*right, deepen)?;
+                        // Strings charge actual UTF-8 lengths at the checked
+                        // callback. This fixed-shape plan cannot preflight
+                        // those dynamic costs at the authored operation.
                         if left.ty != right.ty
+                            || left.ty == Prim::S
                             || (matches!(op, CoreOp::And | CoreOp::Or) && left.ty != Prim::B)
                             || (matches!(op, CoreOp::Lt | CoreOp::Le | CoreOp::Gt | CoreOp::Ge)
                                 && left.ty == Prim::B)
@@ -331,7 +335,7 @@ fn scan(eval: &Eval<'_>, callback: &V, table: &Table, context: Scan<'_>) -> Opti
         .checked_mul(predicate.max_work + 1)?
         .checked_add(1)?
         .checked_add(context.already_proven_work)?;
-    if max_work > eval.fuel
+    if max_work > eval.fuel.remaining()
         || eval
             .depth
             .checked_add(predicate.depth.max(context.required_depth))?

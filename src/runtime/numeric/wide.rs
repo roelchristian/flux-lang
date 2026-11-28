@@ -1,13 +1,13 @@
 //! Heap representation and algorithms reached only when an exact value is
 //! decimal or cannot be held in the inline fraction.
 use super::super::{array::Dense, resources, CoreOp, Domain, Exact, NumericResult, DIV_BY_ZERO, V};
-use super::decimal::Decimal;
+use super::{decimal::Decimal, weighted};
 use crate::hir_eval::resources::SharedValues;
 use num_bigint::{BigInt, BigUint};
 use num_integer::Integer;
 use num_rational::BigRational;
 use num_traits::{One, Signed, ToPrimitive, Zero};
-use std::{fmt, rc::Rc};
+use std::{cmp::Ordering, fmt, rc::Rc};
 
 pub(in crate::hir_eval) const RESOURCE: &str = "exact numeric resource bit limit exceeded";
 
@@ -258,8 +258,234 @@ pub(in crate::hir_eval) fn exponent(b: &V) -> NumericResult<BigInt> {
     }
     Ok(e)
 }
+enum Input<'a> {
+    Inline(&'a Exact),
+    Rational(&'a BigRational),
+    Decimal(&'a Decimal),
+}
+
+impl<'a> Input<'a> {
+    fn of(value: &'a V) -> NumericResult<Self> {
+        match value {
+            V::Exact(n) => Ok(Self::Inline(n)),
+            V::Wide(w) => match w.repr() {
+                Wide::Exact { ratio, .. } => Ok(Self::Rational(ratio)),
+                Wide::Decimal(d) => Ok(Self::Decimal(d)),
+            },
+            _ => Err("expected an exact number"),
+        }
+    }
+
+    fn bits(&self) -> (u128, u128) {
+        let bits = |n: i128| u128::from(u128::BITS - n.unsigned_abs().leading_zeros());
+        match self {
+            Self::Inline(n) => (bits(n.n), bits(n.d)),
+            Self::Rational(n) => (u128::from(n.numer().bits()), u128::from(n.denom().bits())),
+            Self::Decimal(n) => (u128::from(n.storage_bits()), weighted::ten_bits(n.scale())),
+        }
+    }
+
+    fn is_zero(&self) -> bool {
+        self.bits().0 == 0
+    }
+
+    fn signed_unit(&self) -> Option<i8> {
+        match self {
+            Self::Inline(n) if n.n.unsigned_abs() == n.d as u128 => Some(n.n.signum() as i8),
+            Self::Rational(n) if n.numer().magnitude() == n.denom().magnitude() => {
+                Some(if n.is_negative() { -1 } else { 1 })
+            }
+            _ => None,
+        }
+    }
+
+    // An exact-decimal has no integer quotient/remainder signature in HIR.
+    // Leave the old normalized-rational check for any mixed internal callers.
+    fn integral(&self) -> Option<bool> {
+        match self {
+            Self::Inline(n) => Some(n.d == 1),
+            Self::Rational(n) => Some(n.is_integer()),
+            Self::Decimal(_) => None,
+        }
+    }
+
+    fn compare_integral_natural(&self, rhs: &Self) -> Option<Ordering> {
+        // Only typed n results use this guard; their operands are
+        // integral and nonnegative before either path executes.
+        match (self, rhs) {
+            (Self::Inline(a), Self::Inline(b)) if a.d == 1 && b.d == 1 => Some(a.n.cmp(&b.n)),
+            (Self::Rational(a), Self::Rational(b)) if a.is_integer() && b.is_integer() => {
+                Some(a.numer().cmp(b.numer()))
+            }
+            (Self::Inline(a), Self::Rational(b)) if a.d == 1 && b.is_integer() => {
+                Some(BigInt::from(a.n).cmp(b.numer()))
+            }
+            (Self::Rational(a), Self::Inline(b)) if a.is_integer() && b.d == 1 => {
+                Some(a.numer().cmp(&BigInt::from(b.n)))
+            }
+            _ => None,
+        }
+    }
+}
+
+pub(in crate::hir_eval) fn gcd_scratch(
+    a: &V,
+    b: &V,
+    lcm: bool,
+) -> NumericResult<Option<resources::MemoryReservation>> {
+    let left = Input::of(a)?;
+    if left.integral() == Some(false) {
+        return Err("expected an integral value");
+    }
+    let right = Input::of(b)?;
+    if right.integral() == Some(false) {
+        return Err("expected an integral value");
+    }
+    let (a, ad) = left.bits();
+    let (b, bd) = right.bits();
+    if lcm && a != 0 && b != 0 {
+        // After GCD, LCM also divides and multiplies with an unreduced
+        // product as its result-width bound.
+        weighted::admit(
+            &[a, b, ad, bd, a.max(b), weighted::product_bits(a, b)],
+            &[(a, b), (a, b)],
+        )
+    } else {
+        weighted::admit(&[a, b, ad, bd, a.max(b)], &[(a, b)])
+    }
+}
+
+pub(in crate::hir_eval) fn unary_scratch(
+    value: &V,
+) -> NumericResult<Option<resources::MemoryReservation>> {
+    let (n, d) = Input::of(value)?.bits();
+    weighted::admit(&[n, d, n, d], &[])
+}
+
+/// Borrow a natural exponent instead of making an unadmitted wide copy.
+fn exponent_parts(b: &V, input: &Input<'_>) -> NumericResult<(bool, bool, Option<u32>)> {
+    let parts = match input {
+        Input::Inline(n) => {
+            let n = n.integral()?;
+            (n < 0, n == 0, n & 1 != 0, u32::try_from(n).ok())
+        }
+        Input::Rational(n) if n.is_integer() => {
+            let n = n.numer();
+            (n.is_negative(), n.is_zero(), n.is_odd(), n.to_u32())
+        }
+        Input::Rational(_) => return Err("expected an integral value"),
+        Input::Decimal(_) => {
+            let exp = exponent(b)?;
+            return Ok((exp.is_zero(), exp.is_odd(), exp.to_u32()));
+        }
+    };
+    if kind(b) != Some(Domain::Natural) || parts.0 {
+        return Err("power requires a natural exponent");
+    }
+    Ok((parts.1, parts.2, parts.3))
+}
+
+fn arithmetic_scratch(
+    op: CoreOp,
+    a: (u128, u128),
+    b: (u128, u128),
+) -> NumericResult<Option<resources::MemoryReservation>> {
+    use CoreOp::*;
+    let ((an, ad), (bn, bd)) = (a, b);
+    let product = weighted::product_bits;
+    match op {
+        Add | Sub if ad == 1 && bd == 1 => weighted::admit(&[an, bn, an.max(bn) + 1], &[]),
+        Add | Sub => {
+            let (left, right, den) = (product(an, bd), product(bn, ad), product(ad, bd));
+            weighted::admit(
+                &[an, ad, bn, bd, left, right, den, left.max(right) + 1],
+                &[(an, bd), (bn, ad), (ad, bd), (left.max(right) + 1, den)],
+            )
+        }
+        Mul => weighted::admit(
+            &[an, ad, bn, bd, product(an, bn), product(ad, bd)],
+            &[(an, bn), (ad, bd), (an, bd), (bn, ad)],
+        ),
+        Div => weighted::admit(
+            &[an, ad, bn, bd, product(an, bd), product(ad, bn)],
+            &[(an, bd), (ad, bn), (an, bn), (ad, bd)],
+        ),
+        Quotient | Remainder => weighted::admit(&[an, ad, bn, bd, an.max(bn)], &[(an, bn)]),
+        _ => Err("invalid wide exact operation"),
+    }
+}
+
 pub(in crate::hir_eval) fn binary(op: CoreOp, a: &V, b: &V, domain: Domain) -> NumericResult<V> {
     use CoreOp::*;
+    let (left, right) = (Input::of(a)?, Input::of(b)?);
+    if op == Div && right.is_zero() {
+        return Err(DIV_BY_ZERO);
+    }
+    if op == Sub
+        && domain == Domain::Natural
+        && left
+            .compare_integral_natural(&right)
+            .is_some_and(Ordering::is_lt)
+    {
+        return Err("natural subtraction underflow");
+    }
+    if matches!(op, Quotient | Remainder) {
+        if left.integral() == Some(false) || right.integral() == Some(false) {
+            return Err("expected an integral value");
+        }
+        if right.is_zero() && left.integral() == Some(true) {
+            return Err(DIV_BY_ZERO);
+        }
+    }
+
+    if op == Pow {
+        let (zero, odd, exponent) = exponent_parts(b, &right)?;
+        // Checked decimal powers use decimal_binary. A mixed internal
+        // call still uses normalized magnitude bounds, not decimal scale.
+        let _decimal_scratch = if matches!(left, Input::Decimal(_)) && !zero && !left.is_zero() {
+            let (n, d) = left.bits();
+            weighted::admit(&[n, d, n, d], &[(n, d)])?
+        } else {
+            None
+        };
+        let decimal_ratio = (matches!(left, Input::Decimal(_)) && !zero && !left.is_zero())
+            .then(|| ratio(a))
+            .transpose()?;
+        let left = decimal_ratio.as_ref().map_or(left, Input::Rational);
+        let n = if zero {
+            Some(1)
+        } else if left.is_zero() {
+            Some(0)
+        } else {
+            left.signed_unit().map(|unit| if odd { unit } else { 1 })
+        };
+        if let Some(n) = n {
+            return ratio_value(BigRational::from_integer(BigInt::from(n)), domain);
+        }
+        let exp = exponent.ok_or(RESOURCE)?;
+        let (an, ad) = left.bits();
+        if (an.max(ad) - 1) * u128::from(exp) >= u128::from(max_bits()) {
+            return Err(RESOURCE);
+        }
+        let (nr, dr) = (weighted::power_bits(an, exp), weighted::power_bits(ad, exp));
+        // Repeated squaring's operand sizes increase geometrically; the
+        // terminal width bounds the aggregate word-pair estimate.
+        let _scratch = weighted::admit(&[an, ad, nr, dr], &[(nr, nr), (dr, dr)])?;
+        let x = decimal_ratio.map_or_else(|| ratio(a), Ok)?;
+        let result = BigRational::new_raw(x.numer().pow(exp), x.denom().pow(exp));
+        return ratio_value(result, domain);
+    }
+
+    // Both operands are integral in the checked n / z multiply path.
+    // Reject a provably too-large result before weighted work or scratch.
+    if op == Mul && left.integral() == Some(true) && right.integral() == Some(true) {
+        let (an, bn) = (left.bits().0, right.bits().0);
+        if an != 0 && bn != 0 && an + bn - 1 > u128::from(max_bits()) {
+            return Err(RESOURCE);
+        }
+    }
+
+    let _scratch = arithmetic_scratch(op, left.bits(), right.bits())?;
     let x = ratio(a)?;
     let y = ratio(b)?;
     let result = match op {
@@ -272,12 +498,7 @@ pub(in crate::hir_eval) fn binary(op: CoreOp, a: &V, b: &V, domain: Domain) -> N
             z
         }
         Mul => x * y,
-        Div => {
-            if y.is_zero() {
-                return Err(DIV_BY_ZERO);
-            }
-            x / y
-        }
+        Div => x / y,
         Quotient | Remainder => {
             if !x.is_integer() || !y.is_integer() {
                 return Err("expected an integral value");
@@ -291,28 +512,6 @@ pub(in crate::hir_eval) fn binary(op: CoreOp, a: &V, b: &V, domain: Domain) -> N
             } else {
                 x.mod_floor(&y)
             })
-        }
-        Pow => {
-            let e = exponent(b)?;
-            if e.is_zero() {
-                BigRational::one()
-            } else if x.is_zero() {
-                BigRational::zero()
-            } else if x.numer().magnitude() == x.denom().magnitude() {
-                BigRational::from_integer(BigInt::from(if x.is_negative() && e.is_odd() {
-                    -1
-                } else {
-                    1
-                }))
-            } else {
-                let exp = e.to_u32().ok_or(RESOURCE)?;
-                let largest = x.numer().bits().max(x.denom().bits());
-                if (largest - 1).saturating_mul(u64::from(exp)) >= max_bits() {
-                    return Err(RESOURCE);
-                }
-                // Reduced numerator and denominator stay relatively prime under a power.
-                BigRational::new_raw(x.numer().pow(exp), x.denom().pow(exp))
-            }
         }
         _ => return Err("invalid wide exact operation"),
     };

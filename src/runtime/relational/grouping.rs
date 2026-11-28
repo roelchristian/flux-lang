@@ -284,7 +284,9 @@ pub(in crate::hir_eval) fn apply(
     let source_layout = rows.schema().cloned();
     let planned = match &rows {
         Collection::Table(table)
-            if resources::optimized() && table.columnar() && table.len() <= eval.fuel =>
+            if resources::optimized()
+                && table.columnar()
+                && table.len() <= eval.fuel.remaining() =>
         {
             column_groups(&key, table, span)
         }

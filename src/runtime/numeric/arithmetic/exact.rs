@@ -446,6 +446,7 @@ pub(in crate::hir_eval) fn exact_unary(op: CoreOp, v: &V, d: Domain) -> NumericR
             .map(V::Exact);
         }
     }
+    let _scratch = wide::unary_scratch(v)?;
     let v = wide::ratio(v)?;
     wide::ratio_value(if op == CoreOp::Abs { v.abs() } else { -v }, d)
 }

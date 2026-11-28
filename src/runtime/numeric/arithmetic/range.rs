@@ -1,7 +1,11 @@
 //! Bounded exact ranges and shared logical-work charging.
 use super::{exact_i128, Domain, NumericResult};
 use crate::hir_eval::resources::SharedValues;
-use crate::hir_eval::{cancellation::Periodic, resources, wide, V};
+use crate::hir_eval::{
+    cancellation::Periodic,
+    resources::{self, WorkBudget},
+    wide, V,
+};
 use num_rational::BigRational;
 use num_traits::ToPrimitive;
 
@@ -11,9 +15,7 @@ pub(in crate::hir_eval) fn range(lo: &V, hi: &V, d: Domain) -> NumericResult<V> 
 }
 
 pub(in crate::hir_eval) fn subtract_work(fuel: &mut usize, units: usize) -> NumericResult<()> {
-    *fuel = fuel
-        .checked_sub(units)
-        .ok_or("prototype execution limit exhausted")?;
+    *fuel = fuel.checked_sub(units).ok_or(resources::WORK_LIMIT)?;
     Ok(())
 }
 
@@ -38,7 +40,7 @@ pub(in crate::hir_eval) fn range_with_fuel(
     lo: &V,
     hi: &V,
     d: Domain,
-    fuel: Option<&mut usize>,
+    fuel: Option<&WorkBudget>,
 ) -> NumericResult<V> {
     if let (V::Exact(lo), V::Exact(hi)) = (lo, hi) {
         let (lo, hi) = (lo.integral()?, hi.integral()?);
@@ -70,11 +72,11 @@ pub(in crate::hir_eval) fn range_with_fuel(
 
 fn collect_range(
     len: usize,
-    fuel: Option<&mut usize>,
+    fuel: Option<&WorkBudget>,
     values: impl Iterator<Item = NumericResult<V>>,
 ) -> NumericResult<V> {
     if let Some(fuel) = fuel {
-        subtract_work(fuel, len)?;
+        fuel.charge(len)?;
     }
     let cancel = Periodic::new();
     let values = values.map(|value| {

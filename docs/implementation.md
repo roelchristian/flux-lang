@@ -133,7 +133,7 @@ positive decimal values within the host representation.
 | `FLUX_MAX_RANK` | 16 | Maximum dense rank, 1–16; rank-zero values are supported |
 | `FLUX_MAX_ELEMENTS` | 100,000 | Dense dimensions and volume, ranges and bounded table operations |
 | `FLUX_MAX_MEMORY` | 268,435,456 | Bytes of admitted live payloads, frame storage, indices and instrumented scratch |
-| `FLUX_MAX_WORK` | 1,000,000 | Evaluation and charged logical kernel work |
+| `FLUX_MAX_WORK` | 1,000,000 | Shared logical work for evaluation, native algorithms and admitted optimized kernels |
 | `FLUX_MAX_EXACT_BITS` | 1,048,576 | Exact numeric result size in bits |
 | `FLUX_MAX_NUMERIC_ITERATIONS` | 100,000 | Instrumented numerical iteration ceiling |
 | `FLUX_MAX_DEPTH` | 128 | Evaluation depth, 1–128 |
@@ -160,6 +160,15 @@ intermediate native-library allocations, compiler/host allocations
 and allocator overhead are outside accounting. Exact aggregate memory for
 untrusted hosting requires a separate process limit. Existing algorithm,
 source and I/O bounds still apply.
+
+Work units estimate logical effort, not elapsed time. The checked evaluator,
+native loops and committed packed plans debit the same per-execution budget.
+Admitted wide arithmetic adds deterministic word-size and product costs and
+preflights temporary storage separately from its result lease. Metered string
+and structural operations account for UTF-8 byte blocks and visits; stable sort
+charges a deterministic length and key-size estimate after keys are evaluated.
+Speculative plans decline dynamic string comparisons they cannot charge at the
+original operation. Inline scalar arithmetic retains its existing charge.
 
 Embedded hosts can set the same independent frame cap using
 `FrameLimit::new(n)?.during(|| run_with_existing_options())`; the setting is

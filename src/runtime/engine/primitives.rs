@@ -4,11 +4,11 @@ use crate::{
     hir::{CoreOp, LiftMode, Span, TableSchema},
     hir_eval::{
         array, array_sequences, as_bool, as_seq, collection, collections, column_rows, combinators,
-        data_exchange, decimal, domain, effects, equal, error, exact_index, exact_unary, finite,
-        invariant, joins, json, layout, lift, lift_one, math, named, native, numeric_reduce, order,
-        packed, range_with_fuel, real_of, reduction, relational, relations, resources,
-        scalar_binary, stats, to_exact, wide, wrap_shared, Action, Collection, Domain, Exact,
-        Table, R, V,
+        data_exchange, decimal, domain, effects, equal_metered, error, exact_index, exact_unary,
+        finite, invariant, joins, json, layout, lift, lift_one, math, named, native,
+        numeric_reduce, order, order_metered, packed, range_with_fuel, real_of, reduction,
+        relational, relations, resources, scalar_binary, sort_work, stats, to_exact, wide,
+        wrap_shared, Action, Collection, Domain, Exact, Table, R, V,
     },
     types::{Prim, Type},
 };
@@ -262,10 +262,35 @@ impl Eval<'_> {
         let mut a = || args.next().expect("arity checked");
         let fail = |message| error(span, message);
         let result = match op {
-            Add | Sub | Mul | Div | Quotient | Remainder | Pow | Equal | NotEqual | Lt | Le
-            | Gt | Ge | And | Or => lift(a(), a(), mode, &|x, y| {
+            Equal | NotEqual => lift(a(), a(), mode, &|x, y| {
+                if matches!((&x, &y), (V::String(_), V::String(_)))
+                    || matches!((&x, &y), (V::Wide(_), _) | (_, V::Wide(_)))
+                {
+                    return equal_metered(&x, &y).map(|same| V::Bool(same == (op == Equal)));
+                }
                 scalar_binary(op, x, y, inner_type(ty))
             }),
+            Lt | Le | Gt | Ge => lift(a(), a(), mode, &|x, y| {
+                if matches!((&x, &y), (V::String(_), V::String(_)))
+                    || matches!((&x, &y), (V::Wide(_), _) | (_, V::Wide(_)))
+                {
+                    return order_metered(&x, &y).map(|c| {
+                        V::Bool(match op {
+                            Lt => c.is_lt(),
+                            Le => !c.is_gt(),
+                            Gt => c.is_gt(),
+                            Ge => !c.is_lt(),
+                            _ => unreachable!("checked order operation"),
+                        })
+                    });
+                }
+                scalar_binary(op, x, y, inner_type(ty))
+            }),
+            Add | Sub | Mul | Div | Quotient | Remainder | Pow | And | Or => {
+                lift(a(), a(), mode, &|x, y| {
+                    scalar_binary(op, x, y, inner_type(ty))
+                })
+            }
             Sqrt => lift_one(a(), mode, &|v| {
                 if matches!(v, V::Wide(_)) {
                     return finite(wide::sqrt(&wide::ratio(&v)?)?);
@@ -378,7 +403,7 @@ impl Eval<'_> {
                     "checked standard library operation has no implementation",
                 ));
             }
-            EqualWhole => Ok(V::Bool(equal(&a(), &a()))),
+            EqualWhole => equal_metered(&a(), &a()).map(V::Bool),
             Negate | Abs | Not => lift_one(a(), mode, &|v| {
                 if op == Not {
                     return Ok(V::Bool(!as_bool(&v)?));
@@ -398,7 +423,10 @@ impl Eval<'_> {
                     V::Sequence(v) => v.len(),
                     V::Table(v) => v.len(),
                     V::Dict(v) => v.len(),
-                    V::String(v) => v.chars().count(),
+                    V::String(v) => {
+                        self.charge_work(resources::byte_work(v.len()), span)?;
+                        v.chars().count()
+                    }
                     _ => {
                         return Err(error(
                             span,
@@ -411,7 +439,7 @@ impl Eval<'_> {
             Range => {
                 let d =
                     domain(ty).ok_or_else(|| error(span, "range has no checked numeric domain"))?;
-                range_with_fuel(&a(), &a(), d, Some(&mut self.fuel))
+                range_with_fuel(&a(), &a(), d, Some(&self.fuel))
             }
             Sum | Product => {
                 let xs = a();
@@ -601,9 +629,13 @@ impl Eval<'_> {
                 }
                 if let Some((first, _)) = pairs.first() {
                     for (k, _) in pairs.iter() {
-                        order(first, k).map_err(fail)?;
+                        order_metered(first, k).map_err(fail)?;
                     }
                 }
+                self.charge_work(
+                    sort_work(pairs.len(), pairs.iter().map(|(key, _)| key)).map_err(fail)?,
+                    span,
+                )?;
                 pairs.sort_by(|(a, _), (b, _)| {
                     let cmp = order(a, b).unwrap_or(Ordering::Equal);
                     if op == SortAsc {

@@ -1,5 +1,5 @@
 //! Internal typed HIR interpreter: frames, closures, dispatch and host entry points.
-use super::{function, resources, subtract_work, Function, RuntimeInput, VariantValue, V};
+use super::{function, resources, Function, RuntimeInput, VariantValue, V};
 use crate::{
     hir::{Definition, HirProgram, Span},
     resolve::SymbolId,
@@ -52,7 +52,7 @@ pub(in crate::hir_eval) struct Eval<'a> {
     pub(in crate::hir_eval) output: &'a mut dyn Write,
     pub(in crate::hir_eval) stdin: &'a mut dyn BufRead,
     pub(in crate::hir_eval) args: &'a [String],
-    pub(in crate::hir_eval) fuel: usize,
+    pub(in crate::hir_eval) fuel: super::resources::WorkBudget,
     pub(in crate::hir_eval) depth: u16,
     pub(in crate::hir_eval) max_depth: u16,
     effects: u16,
@@ -171,6 +171,8 @@ impl Eval<'_> {
         if self.controlled {
             super::cancellation::checkpoint(span)?;
         }
-        subtract_work(&mut self.fuel, units).map_err(|message| error(span, message))
+        self.fuel
+            .charge(units)
+            .map_err(|message| error(span, message))
     }
 }

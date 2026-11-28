@@ -211,7 +211,7 @@ fn t_result(t: f64, df: f64, alt: Alternative, eval: &mut Eval<'_>, span: Span) 
     let small = probability(
         dist.survival(
             t.abs(),
-            &mut Work::new(&mut eval.fuel, resources::limits().max_numeric_iterations),
+            &mut Work::new(&eval.fuel, resources::limits().max_numeric_iterations),
         ),
         span,
     )?;
@@ -256,7 +256,7 @@ pub(super) fn mean_ci(data: &V, confidence: &V, eval: &mut Eval<'_>, span: Span)
     let critical = -probability(
         dist.quantile(
             tail,
-            &mut Work::new(&mut eval.fuel, resources::limits().max_numeric_iterations),
+            &mut Work::new(&eval.fuel, resources::limits().max_numeric_iterations),
         ),
         span,
     )?;
@@ -449,7 +449,7 @@ pub(super) fn chisq(observed: &V, expected: &V, eval: &mut Eval<'_>, span: Span)
     let p = probability(
         Distribution::ChiSquare { df }.survival(
             stat,
-            &mut Work::new(&mut eval.fuel, resources::limits().max_numeric_iterations),
+            &mut Work::new(&eval.fuel, resources::limits().max_numeric_iterations),
         ),
         span,
     )?;

@@ -519,6 +519,7 @@ fn calculate(op: CoreOp, args: &[V], work: &Budget, lift: Option<&LiftBudget>) -
     use CoreOp::*;
     let result = match (op, args) {
         (MathGcd | MathLcm, [a, b]) => {
+            let _scratch = wide::gcd_scratch(a, b, op == MathLcm)?;
             let (_, a) = wide::integral(a)?.into_parts();
             let (_, b) = wide::integral(b)?.into_parts();
             let g = a.gcd(&b);

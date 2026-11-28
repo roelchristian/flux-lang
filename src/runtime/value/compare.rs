@@ -1,5 +1,8 @@
 //! Equality, ordering and hash-compatible structural keys.
-use super::{super::resources, Text, V};
+use super::{
+    super::{cancellation::Periodic, resources},
+    Text, V,
+};
 use crate::hir_eval::{wide, NumericResult};
 use crate::{hir::TableSchema, types::Type};
 use num_rational::BigRational;
@@ -45,20 +48,100 @@ fn same_table_layout(a: &TableSchema, b: &TableSchema) -> bool {
             _ => false,
         }
 }
-/// A stack-safe structural comparison. Siblings are visited one at a time, so
-/// comparing large flat arrays uses constant auxiliary space. Only the shared
-/// value handles are copied, never a subtree or an entire table/view.
+/// A budget handle belongs to this evaluation and is shared by the
+/// optimized and generic representation walkers. The unmetered observer
+/// path has no budget or cancellation polling.
+struct CompareMeter {
+    work: Option<resources::WorkBudget>,
+    cancellation: Periodic,
+}
+
+impl CompareMeter {
+    fn new() -> Self {
+        Self {
+            work: resources::active_work_budget(),
+            cancellation: Periodic::new(),
+        }
+    }
+
+    fn charge(&self, units: usize) -> NumericResult<()> {
+        self.cancellation.step()?;
+        match (&self.work, units) {
+            (Some(work), 1..) => work.charge(units),
+            _ => Ok(()),
+        }
+    }
+}
+
+fn debit(meter: Option<&CompareMeter>, units: usize) -> NumericResult<()> {
+    meter.map_or(Ok(()), |meter| meter.charge(units))
+}
+
+fn equality_bytes(left: &str, right: &str) -> usize {
+    if left.len() == right.len() {
+        resources::byte_work(left.len())
+    } else {
+        0
+    }
+}
+
+/// Use the stored coefficient and magnitude widths without materializing
+/// a ratio. A decimal denominator of 10^scale needs at most four bits per
+/// position. Short scalar comparisons retain their existing dispatch cost.
+fn wide_comparison_work(value: &V) -> usize {
+    use wide::Wide;
+    let V::Wide(value) = value else {
+        return 0;
+    };
+    let bits = match value.repr() {
+        Wide::Exact { ratio, .. } => ratio.numer().bits().saturating_add(ratio.denom().bits()),
+        Wide::Decimal(value) => value
+            .storage_bits()
+            .saturating_add(u64::from(value.scale()).saturating_mul(4)),
+    };
+    usize::try_from(bits.div_ceil(512)).unwrap_or(usize::MAX)
+}
+
+fn debit_pair(meter: Option<&CompareMeter>, left: &V, right: &V, base: usize) -> NumericResult<()> {
+    if meter.is_none() {
+        return Ok(());
+    }
+    let bytes = match (left, right) {
+        (V::String(left), V::String(right)) => equality_bytes(left, right),
+        (V::Exact(_) | V::Wide(_), V::Exact(_) | V::Wide(_)) => {
+            wide_comparison_work(left).saturating_add(wide_comparison_work(right))
+        }
+        _ => 0,
+    };
+    debit(meter, base.saturating_add(bytes))
+}
+
+/// Structural comparison without charging an evaluator (e.g. a trusted
+/// observer or specialized fixed-size scalar path).
 pub(in crate::hir_eval) fn equal(a: &V, b: &V) -> bool {
-    // Keep scalar arithmetic and boolean comparisons free of allocation.
+    equal_with(a, b, None, 0).unwrap_or(false)
+}
+
+/// The operation's dispatch already pays for a fixed-size scalar. Charge
+/// each subsequent structural visit, label probe, or variable-width text
+/// payload in the same order for both ordinary and packed values.
+pub(in crate::hir_eval) fn equal_metered(a: &V, b: &V) -> NumericResult<bool> {
+    equal_with(a, b, Some(&CompareMeter::new()), 0)
+}
+
+/// A stack-safe structural comparison. Siblings are visited one at a time,
+/// so flat arrays use constant auxiliary space and only handles are copied.
+fn equal_with(a: &V, b: &V, meter: Option<&CompareMeter>, base: usize) -> NumericResult<bool> {
+    debit_pair(meter, a, b, base)?;
     if let Some(answer) = atomic_equal(a, b) {
-        return answer;
+        return Ok(answer);
     }
     let mut parents = Vec::<Cursor>::new();
     let mut current = None;
     let (mut a, mut b) = (a.clone(), b.clone());
     loop {
         match atomic_equal(&a, &b) {
-            Some(false) => return false,
+            Some(false) => return Ok(false),
             Some(true) => (),
             None => {
                 let n = match (&a, &b) {
@@ -82,14 +165,16 @@ pub(in crate::hir_eval) fn equal(a: &V, b: &V) -> bool {
                     }
                     (V::Optional(Some(x)), V::Optional(Some(y)))
                     | (V::Outcome(Ok(x)), V::Outcome(Ok(y))) => {
+                        debit_pair(meter, x, y, 1)?;
                         (a, b) = ((**x).clone(), (**y).clone());
                         continue;
                     }
                     (V::Outcome(Err(x)), V::Outcome(Err(y))) => {
+                        debit_pair(meter, &x.payload, &y.payload, 1)?;
                         (a, b) = ((*x.payload).clone(), (*y.payload).clone());
                         continue;
                     }
-                    _ => return false,
+                    _ => return Ok(false),
                 };
                 if n != 0 {
                     if let Some(parent) = current.replace(Cursor {
@@ -104,14 +189,14 @@ pub(in crate::hir_eval) fn equal(a: &V, b: &V) -> bool {
             }
         }
         let Some(c) = current.as_mut() else {
-            return true;
+            return Ok(true);
         };
-        let Some(children) = c.pair() else {
-            return false;
+        let Some(children) = c.pair(meter)? else {
+            return Ok(false);
         };
         (a, b) = children;
+        debit_pair(meter, &a, &b, 1)?;
         c.index += 1;
-        // Tail positions don't retain a continuation (e.g. a deep unary sum).
         if c.index == c.len {
             current = parents.pop();
         }
@@ -125,58 +210,114 @@ struct Cursor {
 }
 
 impl Cursor {
-    fn pair(&self) -> Option<(V, V)> {
+    fn pair(&self, meter: Option<&CompareMeter>) -> NumericResult<Option<(V, V)>> {
         let i = self.index;
-        Some(match (&self.left, &self.right) {
+        Ok(Some(match (&self.left, &self.right) {
             (V::Tuple(x), V::Tuple(y)) | (V::Sequence(x), V::Sequence(y)) => {
                 (x[i].clone(), y[i].clone())
             }
             (V::Variant(x), V::Variant(y)) => (x.fields[i].clone(), y.fields[i].clone()),
             (V::Dense(x), V::Dense(y)) => (x.value(i), y.value(i)),
-            (V::Table(x), V::Table(y)) => (x.get(i)?, y.get(i)?),
+            (V::Table(x), V::Table(y)) => match (x.get(i), y.get(i)) {
+                (Some(left), Some(right)) => (left, right),
+                _ => return Ok(None),
+            },
             (V::Record(x), V::Record(y)) => {
                 let (name, v) = &x[i];
-                (v.clone(), record_field(y, i, name)?.clone())
-            }
-            (V::Dict(x), V::Dict(y)) => {
-                let (key, v) = &x[i];
-                // Keys are unique and Hash disallows dictionaries recursively;
-                // comparing a key cannot recurse through another dictionary.
-                let w = if resources::optimized() && matches!(key, V::Record(_)) {
-                    &y.iter().find(|(k, _)| borrowed_record_key_equal(key, k))?.1
-                } else {
-                    &y.iter().find(|(k, _)| equal(key, k))?.1
+                let Some(w) = record_field(y, i, name, meter)? else {
+                    return Ok(None);
                 };
                 (v.clone(), w.clone())
             }
-            _ => return None,
-        })
+            (V::Dict(x), V::Dict(y)) => {
+                let (key, v) = &x[i];
+                let Some(w) = find_key_with(y, key, meter)? else {
+                    return Ok(None);
+                };
+                (v.clone(), w.clone())
+            }
+            _ => return Ok(None),
+        }))
     }
 }
 
-fn record_field<'a>(fields: &'a [(Box<str>, V)], index: usize, name: &str) -> Option<&'a V> {
-    // Common layout: the other record has this field in the same position.
-    if fields[index].0.as_ref() == name {
-        Some(&fields[index].1)
-    } else {
-        fields
-            .iter()
-            .find(|(field, _)| field.as_ref() == name)
-            .map(|(_, v)| v)
+pub(in crate::hir_eval) fn find_key<'a>(
+    entries: &'a [(V, V)],
+    key: &V,
+) -> NumericResult<Option<&'a V>> {
+    let meter = CompareMeter::new();
+    for (candidate, value) in entries {
+        if equal_with(candidate, key, Some(&meter), 1)? {
+            return Ok(Some(value));
+        }
     }
+    Ok(None)
 }
 
-fn borrowed_record_key_equal(left: &V, right: &V) -> bool {
-    let (V::Record(left), V::Record(right)) = (left, right) else {
-        return equal(left, right);
+fn find_key_with<'a>(
+    entries: &'a [(V, V)],
+    key: &V,
+    meter: Option<&CompareMeter>,
+) -> NumericResult<Option<&'a V>> {
+    // Hash disallows nested dictionaries as keys. Each candidate probe is
+    // logical work and must visit the same fields in the two paths.
+    let borrowed = resources::optimized() && matches!(key, V::Record(_));
+    for (candidate, value) in entries {
+        let same = if borrowed {
+            borrowed_record_key_equal(key, candidate, meter)?
+        } else {
+            equal_with(key, candidate, meter, 1)?
+        };
+        if same {
+            return Ok(Some(value));
+        }
+    }
+    Ok(None)
+}
+
+fn record_field<'a>(
+    fields: &'a [(Box<str>, V)],
+    index: usize,
+    name: &str,
+    meter: Option<&CompareMeter>,
+) -> NumericResult<Option<&'a V>> {
+    let same = |label: &str| -> NumericResult<bool> {
+        debit(meter, 1 + equality_bytes(label, name))?;
+        Ok(label == name)
     };
-    // Dictionary equality can visit many nonmatching keys. Visit fields in
-    // the same order as the generic cursor, but borrow each candidate's
-    // fields instead of cloning value handles on every probe.
-    left.len() == right.len()
-        && left.iter().enumerate().all(|(index, (name, value))| {
-            record_field(right, index, name).is_some_and(|other| equal(value, other))
-        })
+    let (field, value) = &fields[index];
+    if same(field)? {
+        return Ok(Some(value));
+    }
+    for (field, value) in fields {
+        if same(field)? {
+            return Ok(Some(value));
+        }
+    }
+    Ok(None)
+}
+
+fn borrowed_record_key_equal(
+    left: &V,
+    right: &V,
+    meter: Option<&CompareMeter>,
+) -> NumericResult<bool> {
+    let (V::Record(x), V::Record(y)) = (left, right) else {
+        return equal_with(left, right, meter, 1);
+    };
+    debit(meter, 1)?;
+    if x.len() != y.len() {
+        return Ok(false);
+    }
+    for (index, (name, value)) in x.iter().enumerate() {
+        let Some(other) = record_field(y, index, name, meter)? else {
+            return Ok(false);
+        };
+        if !equal_with(value, other, meter, 1)? {
+            return Ok(false);
+        }
+    }
+    Ok(true)
 }
 
 fn atomic_equal(a: &V, b: &V) -> Option<bool> {
@@ -213,9 +354,17 @@ pub(in crate::hir_eval) enum Key {
     Variant(crate::resolve::SymbolId, Box<[Key]>),
 }
 
-pub(in crate::hir_eval) fn key(v: &V) -> Option<Key> {
+pub(in crate::hir_eval) fn key_metered(v: &V) -> NumericResult<Option<Key>> {
     let mut budget = KEY_WORK_LIMIT;
-    key_with_budget(v, &mut budget, 0)
+    let key = key_with_budget(v, &mut budget, 0);
+    resources::charge_native_work(canonical_key_work(KEY_WORK_LIMIT - budget))?;
+    Ok(key)
+}
+
+/// Deterministic key cost: the canonical traversal once, independent of a
+/// randomized host index's actual hash probes and collisions.
+pub(in crate::hir_eval) fn canonical_key_work(variable_bytes: usize) -> usize {
+    1 + variable_bytes / std::mem::size_of::<Key>()
 }
 pub(in crate::hir_eval) fn key_with_budget(v: &V, budget: &mut usize, depth: usize) -> Option<Key> {
     if depth >= 128 {
@@ -289,6 +438,45 @@ pub(in crate::hir_eval) fn order(a: &V, b: &V) -> NumericResult<Ordering> {
         (V::Char(a), V::Char(b)) => Ok(a.cmp(b)),
         _ => Err("values are not comparable in this backend"),
     }
+}
+
+pub(in crate::hir_eval) fn order_metered(a: &V, b: &V) -> NumericResult<Ordering> {
+    let work = match (a, b) {
+        (V::String(a), V::String(b)) => resources::byte_work(a.len().min(b.len())),
+        (V::Exact(_) | V::Wide(_), V::Exact(_) | V::Wide(_)) => {
+            wide_comparison_work(a).saturating_add(wide_comparison_work(b))
+        }
+        _ => 0,
+    };
+    if work != 0 {
+        resources::charge_native_work(work)?;
+    }
+    order(a, b)
+}
+
+/// Sorting charges a stable logical comparison allowance independent of the
+/// host sorting algorithm's actual order. The widest key provides a
+/// conservative byte weight for each comparison.
+pub(in crate::hir_eval) fn sort_work<'a>(
+    count: usize,
+    keys: impl IntoIterator<Item = &'a V>,
+) -> NumericResult<usize> {
+    if count <= 1 {
+        return Ok(0);
+    }
+    let levels = (usize::BITS - (count - 1).leading_zeros()) as usize;
+    let longest = keys
+        .into_iter()
+        .map(|key| match key {
+            V::String(text) => resources::byte_work(text.len()),
+            other => wide_comparison_work(other).saturating_mul(2),
+        })
+        .max()
+        .unwrap_or(0);
+    count
+        .checked_mul(levels)
+        .and_then(|work| work.checked_mul(longest.checked_add(1)?))
+        .ok_or(resources::WORK_LIMIT)
 }
 
 #[cfg(test)]

@@ -556,7 +556,7 @@ pub(in crate::hir_eval) fn apply(
             .map(V::String)
             .map_err(|why| error(span, why)),
         (QueryProfile, [V::Query(input)]) => {
-            let before = eval.fuel;
+            let before = eval.fuel.remaining();
             let table = input.materialize(eval, span)?;
             let V::Table(rows) = &table else {
                 return Err(invariant(span, "query profile materialized no table"));
@@ -571,7 +571,7 @@ pub(in crate::hir_eval) fn apply(
                     ),
                 ),
                 ("rows".into(), count(rows.len())),
-                ("work".into(), count(before - eval.fuel)),
+                ("work".into(), count(before - eval.fuel.remaining())),
                 ("table".into(), table),
             ])))
         }

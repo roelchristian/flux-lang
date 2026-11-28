@@ -23,6 +23,7 @@ mod script;
 mod specialised_arrays;
 mod statistica;
 mod stdlib;
+mod structural_work;
 mod tensor;
 
 mod table_layout;

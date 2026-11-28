@@ -68,7 +68,7 @@ pub(super) fn interval(args: &[V], eval: &mut Eval<'_>, span: Span) -> Result<V>
     let mut sampler = Sampler::new(
         state0,
         Limits {
-            max_words: eval.fuel,
+            max_words: eval.fuel.remaining(),
             max_elements: host.max_elements,
             max_bytes: resources::available_memory(),
         },

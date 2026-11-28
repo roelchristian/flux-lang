@@ -160,7 +160,54 @@ pub(super) fn max_frames() -> usize {
     ACTIVE_FRAME_LIMIT.get().get()
 }
 
+/// All execution work consumes the same account: evaluator instructions,
+/// native algorithms and committed optimized work. Owned by the run, so a
+/// reentrant host callback cannot debit its caller's allowance.
+#[derive(Clone)]
+pub(in crate::hir_eval) struct WorkBudget(Rc<Cell<usize>>);
+
+pub(in crate::hir_eval) const WORK_LIMIT: &str = "prototype execution limit exhausted";
+
+impl WorkBudget {
+    pub(in crate::hir_eval) fn new(limit: usize) -> Self {
+        Self(Rc::new(Cell::new(limit)))
+    }
+
+    pub(in crate::hir_eval) fn remaining(&self) -> usize {
+        self.0.get()
+    }
+
+    pub(in crate::hir_eval) fn charge(&self, units: usize) -> super::NumericResult<()> {
+        let remaining = self.remaining().checked_sub(units).ok_or(WORK_LIMIT)?;
+        self.0.set(remaining);
+        Ok(())
+    }
+}
+
+/// Deterministic UTF-8 work units, independent of allocator width or the
+/// host string-comparison implementation. Empty data consumes no byte work.
+pub(in crate::hir_eval) fn byte_work(bytes: usize) -> usize {
+    bytes.div_ceil(64)
+}
+
+pub(in crate::hir_eval) fn active_work_budget() -> Option<WorkBudget> {
+    LEDGER.with_borrow(|ledger| ledger.as_ref().map(|ledger| ledger.work.clone()))
+}
+
+/// A scalar arithmetic kernel can be reached outside `Eval` (for example
+/// through a lift visitor or a native checked algorithm).
+pub(in crate::hir_eval) fn charge_native_work(units: usize) -> super::NumericResult<()> {
+    LEDGER.with_borrow(|ledger| {
+        if let Some(ledger) = ledger {
+            ledger.work.charge(units)
+        } else {
+            Ok(())
+        }
+    })
+}
+
 struct Ledger {
+    work: WorkBudget,
     used: Cell<usize>,
     measured: Option<Cell<(usize, usize)>>,
     cap: usize,
@@ -207,6 +254,10 @@ pub(super) struct Scope {
 }
 
 impl Scope {
+    pub(super) fn work(&self) -> WorkBudget {
+        self.ledger.work.clone()
+    }
+
     pub(super) fn tracked_memory(&self) -> (usize, usize) {
         self.ledger.measured.as_ref().map_or((0, 0), Cell::get)
     }
@@ -219,6 +270,7 @@ pub(super) fn enter(options: RuntimeOptions) -> Result<Scope, Error> {
 pub(super) fn enter_measured(options: RuntimeOptions, track_peak: bool) -> Result<Scope, Error> {
     options.validate()?;
     let ledger = Rc::new(Ledger {
+        work: WorkBudget::new(options.resources.max_work),
         used: Cell::new(0),
         measured: track_peak.then(|| Cell::new((0, 0))),
         cap: options.resources.max_memory,
@@ -396,6 +448,32 @@ impl MemoryReservation {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn native_and_evaluator_work_share_one_reentrant_budget() {
+        let options = RuntimeOptions {
+            resources: ResourcePolicy {
+                max_work: 12,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let outer = enter(options).unwrap();
+        let fuel = outer.work();
+        fuel.charge(2).unwrap();
+        charge_native_work(3).unwrap();
+        assert_eq!(fuel.remaining(), 7);
+        {
+            let inner = enter(options).unwrap();
+            charge_native_work(12).unwrap();
+            assert_eq!(inner.work().remaining(), 0);
+            assert_eq!(charge_native_work(1), Err(WORK_LIMIT));
+            assert_eq!(fuel.remaining(), 7);
+        }
+        charge_native_work(7).unwrap();
+        assert_eq!(fuel.remaining(), 0);
+        assert_eq!(fuel.charge(1), Err(WORK_LIMIT));
+    }
 
     #[test]
     fn scoped_frame_cap_is_applied_to_each_direct_run_not_reentrant_runs() {
