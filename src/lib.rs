@@ -56,8 +56,8 @@ pub use tooling::{
 };
 
 /// Current language release, independent of the Cargo package version.
-pub const LANGUAGE_DRAFT: &str = "0.38";
-pub const LANGUAGE_RELEASE: &str = "Fluxus";
+pub const LANGUAGE_DRAFT: &str = "0.39";
+pub const LANGUAGE_RELEASE: &str = "Machina IV";
 
 pub(crate) use core::standard_errors;
 pub(crate) use symbol_name::visible_symbol;

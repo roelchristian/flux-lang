@@ -35,6 +35,10 @@ Custodia limits and profiling interface.
   collection operators, and multi-branch tuples and composition. Refresh
   the example corpus without changing its expected outputs.
 
+## Draft 0.39
+
+- Machina IV: fuse admitted dense maps and ordered reductions; specialize checked scalar callbacks while preserving source diagnostics, exact domains, and logical work.
+
 ## Draft 0.38
 
 - Fluxus: add typed, replayable lazy streams with exact ranges and checked

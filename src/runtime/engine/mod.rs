@@ -37,6 +37,10 @@ pub(crate) use host::{
 };
 pub(super) use primitives::operation_arity;
 
+// Bounded virtual callback nesting keeps bulk leaf admission well within
+// the ordinary physical stack bridge. This is not a source language limit.
+pub(in crate::hir_eval) const NATIVE_LEAF_DEPTH_CEILING: u16 = 8;
+
 #[derive(Default)]
 struct Frame {
     parent: Option<usize>,
@@ -78,16 +82,30 @@ impl Eval<'_> {
     /// stack-size probe; embeddings must provide ordinary native headroom.
     fn check_native_bridge(&self, span: Span) -> R<()> {
         const BRIDGE_BYTES: usize = 384 * 1024;
-        let here = 0u8;
-        let anchor = std::ptr::from_ref(self.native_stack_anchor).addr();
-        let current = std::ptr::from_ref(std::hint::black_box(&here)).addr();
-        if current.abs_diff(anchor) > BRIDGE_BYTES {
+        if self.native_stack_used() > BRIDGE_BYTES {
             return Err(error(
                 span,
                 "native callback or action stack safety limit exceeded",
             ));
         }
         Ok(())
+    }
+
+    #[inline]
+    fn native_stack_used(&self) -> usize {
+        let here = 0u8;
+        let anchor = std::ptr::from_ref(self.native_stack_anchor).addr();
+        let current = std::ptr::from_ref(std::hint::black_box(&here)).addr();
+        current.abs_diff(anchor)
+    }
+
+    pub(in crate::hir_eval) fn native_leaf_headroom(&self) -> bool {
+        // The bounded DAG can replace nested expression frames; leave room
+        // for the ordinary paths and a native leaf dispatch. Do not classify
+        // physically deep embedding/recursion as a virtual scalar kernel.
+        self.depth <= NATIVE_LEAF_DEPTH_CEILING
+            && self.effects <= 2
+            && self.native_stack_used() <= 64 * 1024
     }
 
     fn with_expression<T>(&mut self, span: Span, run: impl FnOnce(&mut Self) -> R<T>) -> R<T> {

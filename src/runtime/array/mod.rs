@@ -361,10 +361,42 @@ pub(super) fn apply(
             }
             let reservation =
                 resources::reserve_for::<V>(array.len()).map_err(|message| error(span, message))?;
-            let items = array
-                .iter()
-                .map(|v| eval.apply_unary(f.clone(), v, input.clone(), out.clone(), span));
-            let cells = collect_values(array.len(), items)?;
+            let mut cells = Vec::with_capacity(array.len());
+            let mut items = array.iter();
+            // A restricted body proof does not replace admission. Run the
+            // first cell with the same lexical frame, type evidence, depth
+            // and memory lease as reference execution. Every later cell is
+            // admitted identically: same scalar domain, no escape, and the
+            // first (now reclaimed) frame already grew the backing arena.
+            if resources::optimized() && array.len() >= 16 && eval.native_leaf_headroom() {
+                use super::numeric::callback::CallbackBody;
+                if let Some(body) = CallbackBody::checked(eval.p, f, array, input, out) {
+                    let remaining = eval.fuel.remaining();
+                    let per_call = body.work_per_call();
+                    if let Some(work) = per_call
+                        .checked_mul(array.len())
+                        .filter(|work| *work <= remaining)
+                    {
+                        let item = items.next().expect("nonempty admitted array map");
+                        cells.push(eval.apply_unary(
+                            f.clone(),
+                            item,
+                            input.clone(),
+                            out.clone(),
+                            span,
+                        )?);
+                        // Never assume more about metering than the checked
+                        // instruction schedule and the actual call agree on.
+                        if remaining - eval.fuel.remaining() == per_call {
+                            eval.charge_work(work - per_call, span)?;
+                            cells.extend(items.by_ref().map(|value| body.lane(value)));
+                        }
+                    }
+                }
+            }
+            for value in items {
+                cells.push(eval.apply_unary(f.clone(), value, input.clone(), out.clone(), span)?);
+            }
             Dense::pack_values_reserved(array.shape.clone(), cells, reservation, span)
         }
         (ArrayZip | ArrayOuter, [f, a, b], [_, ta, tb]) => pairwise(

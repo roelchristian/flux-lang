@@ -374,3 +374,149 @@ fn tiles_preserve_strided_coordinates_and_rows_across_tile_boundaries() {
     );
     assert_eq!(cli(&p, limits, true).unwrap(), ordinary);
 }
+
+#[test]
+fn callback_regions_authenticate_aliases_and_admit_the_full_reference_schedule() {
+    use crate::{
+        hir_eval::function,
+        hir_eval::Function,
+        types::{Prim, Type},
+    };
+    let p = program(
+        r#"
+        << "arr";
+        a := form [2n 2n] [1r -2r 3r -4r];
+        f:r -> r := &-:;
+        value := arr.map &-: (@: f a);
+    "#,
+    );
+    let root = root(&p, CoreOp::ArrayMap);
+    let r = Type::Prim(Prim::R);
+    let sig = Type::Fun(Box::new(r.clone()), Box::new(r));
+    let input = packed(&[2, 2], &[1.0, -2.0, 3.0, -4.0]);
+    let callback = function(Function::Core(CoreOp::Negate, sig.clone(), None));
+    let values = loaded(&p, input, callback);
+    let lookup = |symbol| values.get(&symbol);
+    let plan = Candidate::new(&p, root, lookup).expect("two checked callbacks");
+    let checked = plan.validate(&p, root, 24, 1, 3, lookup).unwrap();
+    assert!(checked.callbacks);
+    assert_eq!(checked.fuel, 0);
+    assert!(plan.validate(&p, root, 23, 1, 3, lookup).is_none());
+    assert!(plan.validate(&p, root, 24, 1, 2, lookup).is_none());
+    assert!(matches!(
+        execute::run(&plan, &checked, p.node(root).span),
+        Attempt::Done(Ok(v)) if repr(&v) == "array [2 2] [1 -2 3 -4]"
+    ));
+
+    let replaced = function(Function::Core(CoreOp::MathExp, sig, None));
+    let wrong = |symbol| {
+        values.get(&symbol).map(|value| match value {
+            V::Fun(_) => &replaced,
+            _ => value,
+        })
+    };
+    assert!(Candidate::new(&p, root, wrong).is_none());
+    assert!(plan.validate(&p, root, 24, 1, 3, wrong).is_none());
+
+    let mut forged = p.clone();
+    let ExprKind::Call(_, ids) = &forged.node(root).kind else {
+        unreachable!("mapped call")
+    };
+    let id = ids[0];
+    forged.arena[id.0].kind = ExprKind::Reference(Target::Builtin(CoreOp::Abs));
+    assert!(plan.validate(&forged, root, 24, 1, 3, lookup).is_none());
+}
+
+#[test]
+fn functional_regions_preserve_limits_before_observable_partial_operations() {
+    let p = program(
+        r#"
+        << "math";
+        a := |: (form [2n 3n] [-0.0r 0r -2r 1e16r 1r -1e16r]);
+        b := form [1n 3n] [0b 1b 0b];
+        f:r -> r := &-:;
+        x := @: f (@: &-: a);
+        y := +/ (@: &-: x);
+        z := &&/ (@: &~ b);
+        !^{ ! print (x,y,z); };
+    "#,
+    );
+    let policy = ResourcePolicy::default();
+    assert_eq!(
+        cli(&p, policy, true).unwrap(),
+        "(array [3 2] [-0 10000000000000000 0 1 -2 -10000000000000000], array [3] [-10000000000000000 -1 10000000000000002], array [1] [0b])\n"
+    );
+    for work in 1..170 {
+        let limits = ResourcePolicy {
+            max_work: work,
+            ..policy
+        };
+        assert_eq!(cli(&p, limits, true), cli(&p, limits, false), "work {work}");
+    }
+    for depth in 1..10 {
+        let limits = ResourcePolicy {
+            max_depth: depth,
+            ..policy
+        };
+        assert_eq!(
+            cli(&p, limits, true),
+            cli(&p, limits, false),
+            "depth {depth}"
+        );
+    }
+
+    let partial = program(
+        r#"
+        << "math";
+        a := form [1n 2n] [1.0e308r 1.0e308r];
+        b := form [1n 2n] [1r 1r];
+        !^{ ! print (+/ (@: &-: (/ a b))); };
+    "#,
+    );
+    let want = cli(&partial, policy, false).unwrap_err();
+    assert_eq!(cli(&partial, policy, true).unwrap_err(), want);
+    assert!(want.1.contains("nonfinite"), "{want:?}");
+
+    let faults = program(
+        r#"
+        << "math";
+        a := form [1n 2n] [0r 1000r];
+        !^{ ! print (@: &math.ln (@: &math.exp a)); };
+    "#,
+    );
+    let want = cli(&faults, policy, false).unwrap_err();
+    assert_eq!(cli(&faults, policy, true).unwrap_err(), want);
+    assert!(want.1.contains("nonfinite"), "{want:?}");
+}
+
+#[test]
+fn lone_fully_packed_map_reduce_keeps_the_fast_strided_reference() {
+    let p = program(
+        r#"
+        a := form [2n 3n] [1r 2r 3r 4r 5r 6r];
+        x := +/ (@: &-: a);
+    "#,
+    );
+    let id = root(&p, CoreOp::Sum);
+    let plain = packed(&[2, 3], &[1., 2., 3., 4., 5., 6.]);
+    let V::Dense(matrix) = &plain else {
+        unreachable!("matrix")
+    };
+    let strided = matrix
+        .view(
+            [2, 3].as_slice().into(),
+            [1, 2].as_slice().into(),
+            0,
+            Span::default(),
+        )
+        .unwrap();
+    for (input, eligible) in [(plain, true), (strided, false)] {
+        let values = loaded(&p, input, V::Unit);
+        let lookup = |symbol| values.get(&symbol);
+        let plan = Candidate::new(&p, id, lookup).unwrap();
+        assert_eq!(
+            plan.validate(&p, id, 1000, 1, 10, lookup).is_some(),
+            eligible
+        );
+    }
+}

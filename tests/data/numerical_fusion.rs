@@ -116,3 +116,30 @@ v := arr.sect [3n] [2n] (form [5n] [99r 99r 5r 7r 99r]);
         &[],
     );
 }
+
+#[test]
+fn checked_polymorphic_map_keeps_exact_domains_and_lexical_frame_admission() {
+    let source = r#"
+magnitude(x:~a):~a | num ~a := | x;
+a := form [2n 8n] [-0.0r 0r -2r 1r 2r 3r 4r 5r 6r 7r 8r 9r 10r 11r 12r 13r];
+b := form [2n] [-9223372036854775808z 9223372036854775807z];
+value := @: &magnitude (|: a);
+wide := @: &magnitude b;
+!^{ ! print (,. value, ,. wide); };
+"#;
+    equivalent(
+        source,
+        Outcome::Ok(
+            "([0 6 0 7 2 8 1 9 2 10 3 11 4 12 5 13], [9223372036854775808 9223372036854775807])\n",
+        ),
+        &[],
+    );
+    equivalent(
+        source,
+        Outcome::Fault {
+            stdout: "",
+            diagnostic: &["live lexical frame limit exceeded", "test.flx:5:"],
+        },
+        &[("FLUX_MAX_FRAMES", "1")],
+    );
+}

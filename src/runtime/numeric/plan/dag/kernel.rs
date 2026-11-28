@@ -3,7 +3,10 @@ use crate::{
     builtins::{for_operation, CallbackBehavior, Effect},
     core::operation::Operation,
     hir::{CoreOp, ExprId, ExprKind, HirProgram, LiftMode, Literal, Target},
-    hir_eval::numeric::TotalRealUnary,
+    hir_eval::{
+        numeric::{callback::ScalarUnary, TotalRealUnary},
+        Function, V,
+    },
     resolve::SymbolId,
     types::{Prim, Type},
 };
@@ -50,18 +53,88 @@ pub(super) enum Reduction {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Mapper {
+    Core(CoreOp),
+    Load(SymbolId),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct Callback {
+    target: Mapper,
+    id: ExprId,
+}
+
+impl Callback {
+    fn source(p: &HirProgram, id: ExprId, item: &Type) -> Option<Self> {
+        let node = p.arena.get(id.0)?;
+        if node.table_schema.is_some()
+            || node.callee_type.is_some()
+            || node.lift_mode.is_some()
+            || node.evidence.is_some()
+            || !Self::signature(&node.ty, item)
+        {
+            return None;
+        }
+        let target = match node.kind {
+            ExprKind::Reference(Target::Builtin(op)) => Mapper::Core(op),
+            ExprKind::Load(symbol) | ExprKind::Reference(Target::Symbol(symbol)) => {
+                Mapper::Load(symbol)
+            }
+            _ => return None,
+        };
+        Some(Self { id, target })
+    }
+
+    fn signature(ty: &Type, item: &Type) -> bool {
+        matches!(ty, Type::Fun(input, output) if input.as_ref() == item && output.as_ref() == item)
+    }
+
+    pub(super) fn kernel<'a>(
+        self,
+        domain: Domain,
+        lookup: impl Fn(SymbolId) -> Option<&'a V>,
+    ) -> Option<Unary> {
+        let item = Type::Prim(match domain {
+            Domain::Real => Prim::R,
+            Domain::Bool => Prim::B,
+            _ => return None,
+        });
+        let op = match self.target {
+            Mapper::Core(op) => op,
+            Mapper::Load(symbol) => {
+                let V::Fun(f) = lookup(symbol)? else {
+                    return None;
+                };
+                let Function::Core(op, declared, None) = &f.code else {
+                    return None;
+                };
+                if f.bound.is_some() || !Self::signature(declared, &item) {
+                    return None;
+                }
+                *op
+            }
+        };
+        Some(match ScalarUnary::checked(op, &item)? {
+            ScalarUnary::Real(op) => Unary::Real(op),
+            ScalarUnary::Not => Unary::Not,
+        })
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Source {
     Load(SymbolId),
     Literal(Lane),
     Unary(Unary, ExprId),
     Binary(Binary, ExprId, ExprId),
     Reduce(Reduction, ExprId),
+    Map(Callback, ExprId),
 }
 
 impl Source {
     pub(super) fn operands(self) -> [Option<ExprId>; 2] {
         match self {
-            Self::Unary(_, x) | Self::Reduce(_, x) => [Some(x), None],
+            Self::Unary(_, x) | Self::Reduce(_, x) | Self::Map(_, x) => [Some(x), None],
             Self::Binary(_, a, b) => [Some(a), Some(b)],
             Self::Load(_) | Self::Literal(_) => [None, None],
         }
@@ -84,7 +157,8 @@ pub(super) fn can_start(op: CoreOp) -> bool {
     use CoreOp::*;
     matches!(
         op,
-        ToReal
+        Map | ArrayMap
+            | ToReal
             | Not
             | And
             | Or
@@ -137,6 +211,22 @@ pub(super) fn source(p: &HirProgram, id: ExprId) -> Option<Source> {
             let spec = for_operation(*op)?;
             if ids.len() != spec.arity || ids.iter().any(|child| child.0 >= id.0) {
                 return None;
+            }
+            if let (Map | ArrayMap, [callback, input]) = (*op, ids.as_slice()) {
+                if node.lift_mode.is_some()
+                    || !matches!(domain, Domain::Real | Domain::Bool)
+                    || p.arena.get(input.0)?.ty != node.ty
+                    || !matches!(&node.evidence, Some(Operation::Builtin(name)) if crate::builtins::lookup(name).and_then(|entry| entry.op) == Some(*op))
+                {
+                    return None;
+                }
+                let callback = Callback::source(p, *callback, node.ty.array_element()?)?;
+                // Reject known partial and unsupported operations before
+                // lowering the rest of the region. Loads need a ready value.
+                if matches!(callback.target, Mapper::Core(_)) {
+                    callback.kernel(domain, |_| None)?;
+                }
+                return Some(Source::Map(callback, *input));
             }
             let left = &p.arena.get(ids.first()?.0)?.ty;
             let right = ids.get(1).and_then(|x| p.arena.get(x.0)).map(|x| &x.ty);

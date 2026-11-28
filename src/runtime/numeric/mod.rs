@@ -1,5 +1,6 @@
 //! Exact numeric representations and checked numerical execution plans.
 pub(super) mod arithmetic;
+pub(in crate::hir_eval) mod callback;
 pub(in crate::hir_eval) mod complex;
 pub(super) mod decimal;
 pub(super) mod plan;
@@ -31,6 +32,11 @@ impl TotalRealUnary {
             CoreOp::MathTanh => Self::Tanh,
             _ => return None,
         })
+    }
+
+    /// A standalone array map already has a packed path for these callbacks.
+    pub(in crate::hir_eval) fn has_packed_map(self) -> bool {
+        matches!(self, Self::Negate | Self::Abs | Self::Sin)
     }
 
     #[inline]

@@ -95,7 +95,11 @@ pub(crate) fn describe(program: &crate::hir::HirProgram) -> String {
         count += 1;
         let name = crate::builtins::for_operation(*op).map_or("unknown", |entry| entry.canonical);
         let family = if dag::can_start(*op) && dag::static_stage(program, ExprId(id)) {
-            "candidate: packed numerical DAG; dynamic layout and resource admission"
+            if matches!(op, CoreOp::Map | CoreOp::ArrayMap) {
+                "candidate: checked callback region; layout, callable and resource admission"
+            } else {
+                "candidate: packed numerical DAG; dynamic layout and resource admission"
+            }
         } else if matches!(
             op,
             CoreOp::Transpose
