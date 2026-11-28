@@ -1,5 +1,6 @@
 --- Bare dot and each named branch receive the same input.
 --- These bindings are function values: call them with @, or map with @:.
+
 square := &(* . .)
 cube := &(* . square)
 poly := &(+ . square)

@@ -1,12 +1,14 @@
 << "arr"
 
 --- Reducing the first axis instead of the last leaves three cells.
+
 a := form [2n 3n] [1z 2z 3z 4z 5z 6z]
 differences := arr.red 1n &- a
 running := arr.scana 1n &+ 0z a
 
 --- Shape [2 0] has two empty rows. Each gives zero for +/ and absence for @/.
 -- A seeded scan instead emits its seed for each row.
+
 empty: [z] := []
 no_columns := form [2n 0n] empty
 totals := +/ no_columns
@@ -15,9 +17,12 @@ prefixes/1 : array[z] -> array[z] => \: + 7z
 with_seed := prefixes no_columns
 
 --- Shape [0 2] has no rows to reduce.
+
 no_rows := form [0n 2n] empty
 no_totals := +/ no_rows
+
 -- Shape [] has rank zero but contains one element at the empty index [].
+
 scalar := form [] [42z]
 
 !^ =>

@@ -2,6 +2,7 @@ sq/1 : z -> z => * . .
 sum3/3 : z -> z -> z -> z => + $1 (+ $2 $3)
 
 --- The curried combiner receives the three branch results in order.
+
 sumsq3/3 : z -> z -> z -> z =>
     @ =>
         sum3
@@ -10,6 +11,7 @@ sumsq3/3 : z -> z -> z -> z =>
         sq $3
 
 --- An explicit tacit function may itself be a combiner.
+
 reverse_sqdiff/2 : z -> z -> z =>
     @ =>
         &2: =>

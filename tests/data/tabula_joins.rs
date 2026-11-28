@@ -4,34 +4,34 @@ use super::specialised_arrays::{equivalent, Outcome};
 fn right_full_and_cross_preserve_authored_order_and_optional_keys() {
     equivalent(
         r#"
-<< "df"; << "opt";
-lrow :: { k:?d; tag:s; };
-rrow :: { k:?d; tag:s; };
+<< "df"
+<< "opt"
+lrow :: { k:?d, tag:s }
+rrow :: { k:?d, tag:s }
 l:#lrow := #[
-    lrow {k:=?1 1.20d; tag:="a";}
-    lrow {k:=?0; tag:="missing";}
-    lrow {k:=?1 1.2d; tag:="b";}
-    lrow {k:=?1 3d; tag:="left";}
-];
+    lrow {k:=?1 1.20d, tag:="a"}
+    lrow {k:=?0, tag:="missing"}
+    lrow {k:=?1 1.2d, tag:="b"}
+    lrow {k:=?1 3d, tag:="left"}
+]
 r:#rrow := #[
-    rrow {k:=?1 1.200d; tag:="x";}
-    rrow {k:=?1 2d; tag:="right";}
-    rrow {k:=?0; tag:="none";}
-    rrow {k:=?1 1.2d; tag:="y";}
-];
-lname(x:lrow):s := .tag x;
-rname(x:rrow):s := .tag x;
-showright(x:(?lrow,rrow)):(s,s) := (?? "_" (opt.map &lname .1 x), .tag .2 x);
-showfull(x:(?lrow,?rrow)):(s,s) := (?? "_" (opt.map &lname .1 x), ?? "_" (opt.map &rname .2 x));
-showcross(x:(lrow,rrow)):(s,s) := (.tag .1 x,.tag .2 x);
-empty:#lrow := #[];
-!^{
-    ! print :# (df.select &showright (df.right &.k &.k l r));
-    ! print :# (df.select &showfull (df.full &.k &.k l r));
-    ! print :# (df.select &showcross (df.cross (df.take 2n l) (df.take 2n r)));
-    ! print # (df.cross empty r);
-    ! print :# (df.select &showfull (df.full &.k &.k empty r));
-};
+    rrow {k:=?1 1.200d, tag:="x"}
+    rrow {k:=?1 2d, tag:="right"}
+    rrow {k:=?0, tag:="none"}
+    rrow {k:=?1 1.2d, tag:="y"}
+]
+lname(x:lrow):s := .tag x
+rname(x:rrow):s := .tag x
+showright(x:(?lrow,rrow)):(s,s) := (?? "_" (opt.map &lname .1 x), .tag .2 x)
+showfull(x:(?lrow,?rrow)):(s,s) := (?? "_" (opt.map &lname .1 x), ?? "_" (opt.map &rname .2 x))
+showcross(x:(lrow,rrow)):(s,s) := (.tag .1 x, .tag .2 x)
+empty:#lrow := #[]
+!^ =>
+    ! print :# (df.select &showright (df.right &.k &.k l r))
+    ! print :# (df.select &showfull (df.full &.k &.k l r))
+    ! print :# (df.select &showcross (df.cross (df.take 2n l) (df.take 2n r)))
+    ! print # (df.cross empty r)
+    ! print :# (df.select &showfull (df.full &.k &.k empty r))
 "#,
         Outcome::Ok(concat!(
             "[(a, x) (b, x) (_, right) (missing, none) (a, y) (b, y)]\n",
@@ -48,29 +48,29 @@ empty:#lrow := #[];
 fn asof_uses_inclusive_tolerance_duplicate_edges_and_nearest_tie_backward() {
     equivalent(
         r#"
-<< "df"; << "opt";
-lrow :: { t:z; };
-rrow :: { t:z; tag:s; };
+<< "df"
+<< "opt"
+lrow :: { t:z }
+rrow :: { t:z, tag:s }
 l:#lrow := #[
-    lrow {t:=0z;} lrow {t:=1z;} lrow {t:=2z;} lrow {t:=5z;}
-    lrow {t:=6z;} lrow {t:=9z;} lrow {t:=10z;}
-];
+    lrow {t:=0z} lrow {t:=1z} lrow {t:=2z} lrow {t:=5z}
+    lrow {t:=6z} lrow {t:=9z} lrow {t:=10z}
+]
 r:#rrow := #[
-    rrow {t:=1z;tag:="a";}
-    rrow {t:=1z;tag:="b";}
-    rrow {t:=5z;tag:="c";}
-    rrow {t:=7z;tag:="d";}
-    rrow {t:=10z;tag:="e";}
-];
-name(x:rrow):s := .tag x;
-show(x:(lrow,?rrow)):(z,s) := (.t .1 x,?? "_" (opt.map &name .2 x));
-none:#rrow := #[];
-!^{
-    ! print :# (df.select &show (df.asof &.t &.t -1z (?1 1z) l r));
-    ! print :# (df.select &show (df.asof &.t &.t 1z ?0 l r));
-    ! print :# (df.select &show (df.asof &.t &.t 0z ?0 l r));
-    ! print :# (df.select &show (df.asof &.t &.t 0z ?0 l none));
-};
+    rrow {t:=1z,tag:="a"}
+    rrow {t:=1z,tag:="b"}
+    rrow {t:=5z,tag:="c"}
+    rrow {t:=7z,tag:="d"}
+    rrow {t:=10z,tag:="e"}
+]
+name(x:rrow):s := .tag x
+show(x:(lrow,?rrow)):(z,s) := (.t .1 x,?? "_" (opt.map &name .2 x))
+none:#rrow := #[]
+!^ =>
+    ! print :# (df.select &show (df.asof &.t &.t -1z (?1 1z) l r))
+    ! print :# (df.select &show (df.asof &.t &.t 1z ?0 l r))
+    ! print :# (df.select &show (df.asof &.t &.t 0z ?0 l r))
+    ! print :# (df.select &show (df.asof &.t &.t 0z ?0 l none))
 "#,
         Outcome::Ok(concat!(
             "[(0, _) (1, b) (2, b) (5, c) (6, c) (9, _) (10, e)]\n",
@@ -86,19 +86,18 @@ none:#rrow := #[];
 fn asof_real_threshold_is_exact_and_nonfinite_distances_do_not_wrap() {
     equivalent(
         r#"
-<< "df";
-ones := #: .{ t := [1r]; };
-minus := #: .{ t := [-1e-100r]; };
-plus := #: .{ t := [1e-100r]; };
-extreme := #: .{ t := [1e308r]; };
-other := #: .{ t := [-1e308r]; };
-!^{
+<< "df"
+ones := #: .{ t := [1r] }
+minus := #: .{ t := [-1e-100r] }
+plus := #: .{ t := [1e-100r] }
+extreme := #: .{ t := [1e308r] }
+other := #: .{ t := [-1e308r] }
+!^ =>
     ! print (
         @: &?+ (.2 (df.asof &.t &.t -1z (?1 1r) ones minus)),
         @: &?+ (.2 (df.asof &.t &.t -1z (?1 1r) ones plus)),
         @: &?+ (.2 (df.asof &.t &.t -1z (?1 1e308r) extreme other))
-    );
-};
+    )
 "#,
         Outcome::Ok("([0b], [1b], [0b])\n"),
         &[],
@@ -109,13 +108,15 @@ other := #: .{ t := [-1e308r]; };
 fn asof_real_nearest_distinguishes_rounded_ties() {
     equivalent(
         r#"
-<< "df"; << "opt";
-row :: { t:r; };
-l:#row := #[row {t:=0r;} row {t:=1e-100r;}];
-r:#row := #[row {t:=-1r;} row {t:=1r;}];
-time(x:row):r := .t x;
-hit(x:?row):?r := opt.map &time x;
-!^{ ! print (@: &hit (.2 (df.asof &.t &.t 0z ?0 l r))); };
+<< "df"
+<< "opt"
+row :: { t:r }
+l:#row := #[row {t:=0r} row {t:=1e-100r}]
+r:#row := #[row {t:=-1r} row {t:=1r}]
+time(x:row):r := .t x
+hit(x:?row):?r := opt.map &time x
+!^ =>
+    ! print (@: &hit (.2 (df.asof &.t &.t 0z ?0 l r)))
 "#,
         Outcome::Ok("[?1 -1 ?1 1]\n"),
         &[],
@@ -154,21 +155,21 @@ rf(x:.{{t:z;}}):z := ?! none;
 fn asof_exact_decimals_keep_scale_and_wide_differences_dont_overflow() {
     equivalent(
         r#"
-<< "df"; << "opt";
-reading :: { t:d; };
-rrow :: { t:d; };
-l:#reading := #[reading {t:=1.20d;} reading {t:=3.00d;}];
-r:#rrow := #[rrow {t:=1.10d;} rrow {t:=1.300d;} rrow {t:=3.200d;}];
-pick(x:rrow):d := .t x;
-d := #: .{ t := [999999999999999999999999999999999999999999999999999999999996z]; };
+<< "df"
+<< "opt"
+reading :: { t:d }
+rrow :: { t:d }
+l:#reading := #[reading {t:=1.20d} reading {t:=3.00d}]
+r:#rrow := #[rrow {t:=1.10d} rrow {t:=1.300d} rrow {t:=3.200d}]
+pick(x:rrow):d := .t x
+d := #: .{ t := [999999999999999999999999999999999999999999999999999999999996z] }
 w := #: .{ t := [
     999999999999999999999999999999999999999999999999999999999994z
     999999999999999999999999999999999999999999999999999999999997z
-]; };
-!^{
-    ! print (@: (\x -> opt.map &pick x) (.2 (df.asof &.t &.t 0z (?1 0.10d) l r)));
-    ! print (@: (\x -> ?+ x) (.2 (df.asof &.t &.t 0z (?1 1z) d w)));
-};
+] }
+!^ =>
+    ! print (@: (\x -> opt.map &pick x) (.2 (df.asof &.t &.t 0z (?1 0.10d) l r)))
+    ! print (@: (\x -> ?+ x) (.2 (df.asof &.t &.t 0z (?1 1z) d w)))
 "#,
         Outcome::Ok("[?1 1.10 ?0]\n[1b]\n"),
         &[],
@@ -179,10 +180,12 @@ w := #: .{ t := [
 fn cross_row_limit_and_asof_sortedness_errors_are_deterministic() {
     equivalent(
         r#"
-<< "df";
-l := #: .{ t := [1z 2z 3z 4z]; };
-r := #: .{ t := [1z 2z 3z 4z]; };
-!^{ ! print "before"; ! print # (df.cross l r); };
+<< "df"
+l := #: .{ t := [1z 2z 3z 4z] }
+r := #: .{ t := [1z 2z 3z 4z] }
+!^ =>
+    ! print "before"
+    ! print # (df.cross l r)
 "#,
         Outcome::Fault {
             stdout: "before\n",
@@ -216,13 +219,12 @@ r := #: .{{ t := {r}; }};
 fn extended_joins_are_first_class_under_an_import_alias() {
     equivalent(
         r#"
-<< "df" : frame;
-lo := #: .{ t:=[1z 3z]; };
-hi := #: .{ t:=[2z 3z]; };
-!^{
-    ! print (# (@@ &frame.cross (lo,hi)), # (@@ &frame.right (&.t,&.t,lo,hi)));
-    ! print (# (@@ &frame.full (&.t,&.t,lo,hi)), # (@@ &frame.asof (&.t,&.t,0z,?0,lo,hi)));
-};
+<< "df" : frame
+lo := #: .{ t:=[1z 3z] }
+hi := #: .{ t:=[2z 3z] }
+!^ =>
+    ! print (# (@@ &frame.cross (lo,hi)), # (@@ &frame.right (&.t,&.t,lo,hi)))
+    ! print (# (@@ &frame.full (&.t,&.t,lo,hi)), # (@@ &frame.asof (&.t,&.t,0z,?0,lo,hi)))
 "#,
         Outcome::Ok("(4, 2)\n(3, 2)\n"),
         &[],

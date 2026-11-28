@@ -1,5 +1,6 @@
 --- Prefix operators come before their operands. Arity, not indentation, groups them.
 --- Bare integers default to z when nothing requires a different type.
+
 weighted :=
     +
         * 3 5

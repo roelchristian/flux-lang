@@ -258,7 +258,7 @@ eval_ns\t{}",
         _ => {
             if program.entry.is_none() {
                 return Err(format!(
-                    "{}: no executable !{{ ... }}; block (try flux check)",
+                    "{}: no executable action block (start it with ! => or !^ =>, or run flux check)",
                     path.display()
                 ));
             }

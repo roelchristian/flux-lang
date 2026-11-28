@@ -6,6 +6,8 @@ twice/1 : ~a -> ~a | num ~a => + . .
 ordered/2 : ~a -> ~a -> b | ord ~a => <=
 
 tidy: s -> s := &(text.lower text.trim)
+
 -- This helper is deliberately absent from the export list.
+
 tidy_all/1 : [s] -> [s] => @: tidy
 clean/1 : [s] -> [s] => tidy_all

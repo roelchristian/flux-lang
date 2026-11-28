@@ -4,11 +4,10 @@ use super::specialised_arrays::{equivalent, Outcome};
 #[test]
 fn host_element_policy_can_lower_and_raise_the_collection_ceiling() {
     let source = r#"
-!^{
-    ! print "before";
-    m := form [4n 5n] (.. 1z 20z);
-    ! print (# m, dim m);
-};
+!^ =>
+    ! print "before"
+    m := form [4n 5n] (.. 1z 20z)
+    ! print (# m, dim m)
 "#;
     equivalent(source, Outcome::Ok("before\n(20, [4 5])\n"), &[]);
     equivalent(
@@ -30,9 +29,10 @@ fn host_element_policy_can_lower_and_raise_the_collection_ceiling() {
 #[test]
 fn host_rank_policy_applies_to_logical_shapes_including_empty_shapes() {
     let source = r#"
-empty:[z] := [];
-a := form [2n 0n 3n] empty;
-!^{ ! print (dim a, # a); };
+empty:[z] := []
+a := form [2n 0n 3n] empty
+!^ =>
+    ! print (dim a, # a)
 "#;
     equivalent(source, Outcome::Ok("([2 0 3], 0)\n"), &[]);
     equivalent(
@@ -49,11 +49,10 @@ a := form [2n 0n 3n] empty;
 fn memory_and_work_limits_fault_before_executing_later_statements() {
     equivalent(
         r#"
-!^{
-    ! print "before";
-    n := form [30n 40n] (.. 1z 1200z);
-    ! print # n;
-};
+!^ =>
+    ! print "before"
+    n := form [30n 40n] (.. 1z 1200z)
+    ! print # n
 "#,
         Outcome::Fault {
             stdout: "before\n",
@@ -63,12 +62,11 @@ fn memory_and_work_limits_fault_before_executing_later_statements() {
     );
     equivalent(
         r#"
-<< "arr";
-m := form [8n 8n] (.. 1z 64z);
-!^{
-    ! print "before";
-    ! print # (arr.mul m m);
-};
+<< "arr"
+m := form [8n 8n] (.. 1z 64z)
+!^ =>
+    ! print "before"
+    ! print # (arr.mul m m)
 "#,
         Outcome::Fault {
             stdout: "before\n",
@@ -84,11 +82,10 @@ fn tracked_memory_admission_depends_on_physical_layout() {
         "flux-machina-layout-budget",
         "test.flx",
         r#"
-!^{
-    ! print "entered";
-    a := form [256n] (.. 4z 259z);
-    ! print (# a, ?! (.: [1n] a));
-};
+!^ =>
+    ! print "entered"
+    a := form [256n] (.. 4z 259z)
+    ! print (# a, ?! (.: [1n] a))
 "#,
     );
     fixture.check_hir();
@@ -123,11 +120,10 @@ fn tracked_memory_admission_depends_on_physical_layout() {
 fn exact_arithmetic_does_not_escape_the_host_bit_budget_on_a_packed_path() {
     equivalent(
         r#"
-a := form [2n] [9223372036854775807z 1z];
-!^{
-    ! print "before";
-    ! print ,. (* a a);
-};
+a := form [2n] [9223372036854775807z 1z]
+!^ =>
+    ! print "before"
+    ! print ,. (* a a)
 "#,
         Outcome::Fault {
             stdout: "before\n",
@@ -167,13 +163,12 @@ fn invalid_host_policy_is_not_silently_ignored() {
 fn added_scan_seed_cannot_cross_the_collection_budget_or_invoke_the_callback() {
     equivalent(
         r#"
-<< "arr";
-bad(a,b:z):z := // a 0z;
-m := form [2n 5n] (.. 1z 10z);
-!^{
-    ! print "before";
-    ! print ,. (arr.scana 2n &bad 0z m);
-};
+<< "arr"
+bad(a,b:z):z := // a 0z
+m := form [2n 5n] (.. 1z 10z)
+!^ =>
+    ! print "before"
+    ! print ,. (arr.scana 2n &bad 0z m)
 "#,
         Outcome::Fault {
             stdout: "before\n",
@@ -186,13 +181,14 @@ m := form [2n 5n] (.. 1z 10z);
 #[test]
 fn host_numerical_budget_remains_fatal_outside_result_recovery() {
     let source = r#"
-<< "num";
-square(x:r):r := * x x;
-!^{
-    ! print "before";
-    answer := ^= num.diff &square 2r 0.25r { _ : 0r; };
-    ! print answer;
-};
+<< "num"
+square(x:r):r := * x x
+!^ =>
+    ! print "before"
+    answer := (^= num.diff &square 2r 0.25r =>
+        _ : 0r
+    )
+    ! print answer
 "#;
     equivalent(source, Outcome::Ok("before\n4\n"), &[]);
     equivalent(
@@ -208,14 +204,13 @@ square(x:r):r := * x x;
 #[test]
 fn host_depth_limit_is_respected_by_the_generic_and_optimized_walk() {
     let source = r#"
-recur(x:n):n := ?{
-    = x 0n : 0n;
-    _ : + 1n recur (- x 1n);
-};
-!^{
-    ! print "before";
-    ! print (recur 8n);
-};
+recur(x:n):n := (? =>
+    = x 0n : 0n
+    _ : + 1n recur (- x 1n)
+)
+!^ =>
+    ! print "before"
+    ! print (recur 8n)
 "#;
     equivalent(source, Outcome::Ok("before\n8\n"), &[]);
     equivalent(

@@ -2,6 +2,7 @@
 << "rng"
 
 --- A distribution and its random stream are both explicit values.
+
 summary := ^ =>
     bell := ^? dist.normal 0r 1r
     coin := ^? dist.bernoulli 0.25r

@@ -5,11 +5,10 @@ pub(super) fn specimen(source: &str) -> Script {
 }
 
 pub(super) fn outputs(imports: &str, defs: &str, operands: &[&str]) -> Script {
-    let mut source = format!("{imports}\n{defs}\n!^{{\n");
+    let mut source = format!("{imports}\n{defs}\n!^ =>\n");
     for op in operands {
-        source.push_str(&format!("! print ({op});\n"));
+        source.push_str(&format!("    ! print ({op})\n"));
     }
-    source.push_str("};\n");
     specimen(&source)
 }
 
@@ -40,10 +39,10 @@ fn runtime_failure(op: &str) {
 #[test]
 fn exact_rounding_and_fraction_do_not_round_through_binary64() {
     outputs(
-        r#"<< "math";"#,
+        r#"<< "math""#,
         r#"
-wide := ^ 2z 180n;
-x := + wide (/ 17q 20q);
+wide := ** 2z 180n
+x := + wide (/ 17q 20q)
 "#,
         &[
             "(math.floor x,math.ceil x,math.trunc (-: x),math.round x)",
@@ -159,7 +158,7 @@ fn real_domain_finiteness_and_exact_separation_are_enforced() {
 #[test]
 fn qualified_native_functions_compose_and_lift_through_checked_instances() {
     outputs(
-        r#"<< "math";"#,
+        r#"<< "math""#,
         r#"
 rounded:array[z]->array[z] := &math.round;
 absgcd:array[z]->z->array[n] := &math.gcd;
@@ -187,7 +186,7 @@ x := form [2n] [/ 1q 2q / 1q 4q];
 #[test]
 fn integer_theory_preserves_wide_results_and_nonnegative_contracts() {
     outputs(
-        r#"<< "math";"#,
+        r#"<< "math""#,
         r#"
 wide := ^ 2n 180n;
 modular := &math.modpow;
@@ -212,7 +211,7 @@ modular := &math.modpow;
 #[test]
 fn primality_and_factorization_are_exact_or_refuse_work() {
     outputs(
-        r#"<< "math";"#, "",
+        r#"<< "math""#, "",
         &[
             "math.prime [0n 1n 2n 3n 4n 97n 341550071728321n 3825123056546413051n 2305843009213693951n]",
             "(math.factor 1n,math.factor 360n,math.factor 43867n)",
@@ -253,7 +252,7 @@ fn primality_and_factorization_are_exact_or_refuse_work() {
 #[test]
 fn polynomial_arithmetic_is_exact_and_normalizes_produced_coefficients() {
     outputs(
-        r#"<< "poly";"#,
+        r#"<< "poly""#,
         r#"
 z:[z] := [];
 t:[q] := [];

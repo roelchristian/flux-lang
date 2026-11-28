@@ -10,17 +10,21 @@ fn rejects(source: &str, words: &[&str]) {
 }
 
 const KEEP: &str = r#"
-keep(t:#.{ value:q; | ~r }):#.{ value:q; | ~r } := ?: (> .value t 0q) t;
+keep(t:#.{ value:q, | ~r }):#.{ value:q, | ~r } := ?: (> .value t 0q) t
 "#;
 
 #[test]
 fn one_open_record_signature_projects_from_different_closed_rows() {
     script(
         r#"
-score(x:.{ value:q; | ~r }):q := .value x;
-a := .{ label:="west"; value:=1.25q; };
-b := .{ value:=2.5q; flag:=1b; code:=7n; };
-!{ ^{ ^? ! print (score a,@ &score b); () } };
+score(x:.{ value:q, | ~r }):q := .value x
+a := .{ label:="west", value:=1.25q }
+b := .{ value:=2.5q, flag:=1b, code:=7n }
+! =>
+    (^ =>
+        ^? ! print (score a,@ &score b)
+        ()
+    )
 "#,
     )
     .accepts("(5/4, 5/2)\n");
@@ -182,20 +186,21 @@ plain := keep data;
 fn open_key_fields_suffice_for_join_and_group_over_different_row_shapes() {
     script(
         r#"
-<< "df";
-overlap(l:#.{ key:s; | ~l },r:#.{ key:s; | ~r }):n :=
-    # (*= &.key &.key l r);
-count(k:s,g:#.{ key:s; | ~r }):.{ key:s; size:n; } :=
-    .{ key:=k; size:=# g; };
-buckets(t:#.{ key:s; | ~r }):#.{ key:s; size:n; } :=
-    df.agg &.key &count t;
-left:#.{ key:s; label:s; } := #[.{key:="a";label:="present";}];
-right:#.{ active:b; key:s; extra:n; } := #[.{active:=1b;key:="a";extra:=2n;}];
-empty:#.{ extra:n; key:s; } := #[];
-!{ ^{
-    ^? ! print (overlap left right,overlap left empty,.size (buckets right),.size (buckets empty));
-    ()
-} };
+<< "df"
+overlap(l:#.{ key:s, | ~l },r:#.{ key:s, | ~r }):n :=
+    # (*= &.key &.key l r)
+count(k:s,g:#.{ key:s, | ~r }):.{ key:s, size:n } :=
+    .{ key:=k, size:=# g }
+buckets(t:#.{ key:s, | ~r }):#.{ key:s, size:n } :=
+    df.agg &.key &count t
+left:#.{ key:s, label:s } := #[.{key:="a",label:="present"}]
+right:#.{ active:b, key:s, extra:n } := #[.{active:=1b,key:="a",extra:=2n}]
+empty:#.{ extra:n, key:s } := #[]
+! =>
+    (^ =>
+        ^? ! print (overlap left right,overlap left empty, .size (buckets right), .size (buckets empty))
+        ()
+    )
 "#,
     )
     .accepts("(1, 0, [1], [])\n");
@@ -216,11 +221,15 @@ bad := cols .{ value := [1q 2q]; extra := "not a sequence"; };
 fn roundtrip_uses_the_selected_inputs_order_not_another_shared_row_witness() {
     let fixture = script(
         r#"
-<< "csv";
-second(a:#.{ value:q; | ~r },b:#.{ value:q; | ~r }):#.{ value:q; | ~r } := #: :# b;
-l:#.{ tag:s; value:q; } := #[];
-r:#.{ value:q; tag:s; } := #[];
-!{ ^{ ^? ! csv.write "ordered.csv" (second l r); () } };
+<< "csv"
+second(a:#.{ value:q, | ~r },b:#.{ value:q, | ~r }):#.{ value:q, | ~r } := #: :# b
+l:#.{ tag:s, value:q } := #[]
+r:#.{ value:q, tag:s } := #[]
+! =>
+    (^ =>
+        ^? ! csv.write "ordered.csv" (second l r)
+        ()
+    )
 "#,
     );
     let out = fixture.run(Some("run-hir"));

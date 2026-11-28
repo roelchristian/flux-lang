@@ -1,4 +1,5 @@
 --- Compose and pair unary functions without naming their common input.
+
 inc/1 : z -> z => + . 1z
 sq/1 : z -> z => * . .
 
