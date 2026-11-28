@@ -122,7 +122,22 @@ fn symbol_at(bytes: &[u8]) -> Option<&'static str> {
         b'[' => &["[:", "["],
         b'\\' => &["\\:", "\\"],
         b']' => &["]"],
-        b'^' => &["^{", "^:", "^?", "^=", "^/", "^"],
+        // Only reserve complete result constructor tokens. The prefix
+        // exponentiation alias can still be adjacent to a larger numeral,
+        // a suffixed literal or a pre-existing compound plus operator.
+        b'^' if matches!(bytes.get(1), Some(b'0' | b'1'))
+            && bytes
+                .get(2)
+                .is_some_and(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.')) =>
+        {
+            &["^"]
+        }
+        b'^' if bytes.get(1) == Some(&b'+')
+            && symbol_at(&bytes[1..]).is_some_and(|op| op.len() > 1) =>
+        {
+            &["^"]
+        }
+        b'^' => &["^{", "^:", "^?", "^=", "^/", "^0", "^1", "^+", "^"],
         b'{' => &["{.", "{"],
         // Keep a conversion following the separator available without
         // whitespace, just as before `|:` became a callable spelling.
@@ -381,6 +396,17 @@ mod tests {
     }
 
     #[test]
+    fn result_tokens_preserve_existing_compact_compounds_and_longer_exponent_bases() {
+        assert_eq!(
+            parts("^12 ^1q ^0.5q ^1..3 ^+/ ^+: a^z ^0 ^1 ^+"),
+            [
+                "^", "12", "^", "1q", "^", "0.5q", "^", "1", "..", "3", "^", "+/", "^", "+:", "a",
+                "^", "z", "^0", "^1", "^+"
+            ],
+        );
+    }
+
+    #[test]
     fn all_symbol_spellings_dispatch_without_truncation() {
         for op in [
             "&&/", "||/", "+//", "?/", "~/", "~:", "!^{", "!{", "?{", ".{", "|{", "{.", "@@", "<<",
@@ -468,11 +494,11 @@ mod tests {
 
     #[test]
     fn caret_forms_preserve_power_root_and_spans() {
-        let input = "^{ ^: ^? ^= ^/ ^";
+        let input = "^{ ^: ^? ^= ^/ ^0 ^1 ^+ ^";
         let t = lex(input).unwrap();
         assert_eq!(
             t.iter().map(|t| t.text.as_str()).collect::<Vec<_>>(),
-            ["^{", "^:", "^?", "^=", "^/", "^"]
+            ["^{", "^:", "^?", "^=", "^/", "^0", "^1", "^+", "^"]
         );
         assert!(t.iter().all(|t| input[t.start..t.end] == t.text));
     }

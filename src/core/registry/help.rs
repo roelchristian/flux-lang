@@ -10,8 +10,24 @@ impl Builtin {
                 None,
             ),
             Map => (
-                "A unary callback ~a->~b maps a sequence [~a] to [~b]. Mapping table rows yields a sequence; mapping dictionary values retains the keys. Dense mapping preserves dimensions and changes only the element type. Actions returned by the callback remain suspended.",
+                "A unary callback ~a->~b maps a sequence [~a] to [~b]. Mapping table rows yields a sequence; mapping dictionary values retains the keys. Dense mapping preserves dimensions. Mapping an optional or result preserves its outer constructor, skipping absence and failure. Actions returned by the callback remain suspended.",
                 Some(r#"@: (\x -> * x x) [1 2 3];"#),
+            ),
+            ResultSuccess => (
+                "Wrap a value in a successful result without changing its type or executing it. Context supplies the error type.",
+                Some("out:z^s := ^1 42z;"),
+            ),
+            ResultFailure => (
+                "Construct a failed result from an error payload without transferring control. Context supplies the success type; use ^? for explicit propagation.",
+                Some(r#"out:z^s := ^0 "not found";"#),
+            ),
+            ResOk => (
+                "Test whether a result succeeded without extracting its payload or transferring control. ^+ is its unqualified alias.",
+                None,
+            ),
+            ResBind => (
+                "Apply a result-valued callable to a successful payload, leaving a prior failure unchanged. The callable must return a result with the same error type.",
+                None,
             ),
             ArrayMap => (
                 "Map a unary callable over the cells of a dense array. The result keeps the dimensions and uses the callback's result as its element type.",

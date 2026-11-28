@@ -11,11 +11,14 @@ pub(super) fn handles(op: CoreOp) -> bool {
             | OptBind
             | OptResult
             | ResMap
+            | ResBind
             | ResMapErr
             | ResCollect
             | ResPartition
             | ResOk
             | ResOptional
+            | ResultSuccess
+            | ResultFailure
     )
 }
 
@@ -49,7 +52,7 @@ pub(super) fn apply(
         // callback is still polymorphic (e.g. a passed builtin reference).
         let container_input = match (op, types.get(1)) {
             (OptMap | OptBind, Some(Type::Optional(input)))
-            | (ResMap, Some(Type::Result(input, _)))
+            | (ResMap | ResBind, Some(Type::Result(input, _)))
             | (ResMapErr, Some(Type::Result(_, input))) => Some(input.as_ref()),
             _ => None,
         };
@@ -67,7 +70,7 @@ pub(super) fn apply(
             (OptMap, Type::Optional(result))
             | (ResMap, Type::Result(result, _))
             | (ResMapErr, Type::Result(_, result)) => Some(result.as_ref()),
-            (OptBind, Type::Optional(_)) => Some(output),
+            (OptBind, Type::Optional(_)) | (ResBind, Type::Result(..)) => Some(output),
             _ => None,
         };
         let result = result
@@ -98,8 +101,17 @@ pub(super) fn apply(
             Some(value) => V::Outcome(Ok(value)),
             None => V::Outcome(Err(Failure::new(Rc::new(first), span, None))),
         },
-        ResMap => match outcome(operands.next().ok_or_else(wrong)?)? {
-            Ok(value) => succeeded(invoke(eval, first, &value)?),
+        ResultSuccess => succeeded(first),
+        ResultFailure => V::Outcome(Err(Failure::new(Rc::new(first), span, None))),
+        ResMap | ResBind => match outcome(operands.next().ok_or_else(wrong)?)? {
+            Ok(value) => {
+                let mapped = invoke(eval, first, &value)?;
+                if op == ResBind {
+                    V::Outcome(outcome(mapped)?)
+                } else {
+                    succeeded(mapped)
+                }
+            }
             Err(failure) => V::Outcome(Err(failure)),
         },
         ResMapErr => match outcome(operands.next().ok_or_else(wrong)?)? {

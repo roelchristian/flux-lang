@@ -1158,12 +1158,27 @@ ignore quoted newlines. See [typed CSV](../examples/io/csv-typed.flx).
 presence; `?+ VALUE` tests it; `?! VALUE` extracts it or fails fatally.
 These are scalar; map over nullable sequences explicitly.
 
+`^1 VALUE` constructs a success of type `a^e`; `^0 ERROR` constructs a
+failure of the same type. Supply a result type or other context to resolve
+the unused branch. `^+` tests success and is also available as `res.ok`.
+Unlike `^:`, constructing `^0` does not transfer control to a fallible
+boundary. Use `**` for arithmetic power. Legacy compact power starting
+with `^0`, `^1` or `^+` needs whitespace after the caret, since those forms
+now name result operations.
+
+`@: F VALUE` maps an optional on presence and a result on success. It
+retains the same context and error type, and does not flatten a callback's
+returned context. Failures keep their original provenance. Neither form
+runs a suspended action. Use `opt.bind` or `res.bind` when the callback
+already returns the corresponding context; `@>` remains retired.
+
 | Operation | Type |
 |---|---|
 | `opt.map F VALUE` | `(a->b) ?a -> ?b` |
 | `opt.bind F VALUE` | `(a->?b) ?a -> ?b` |
 | `opt.result ERROR VALUE` | `e ?a -> a^e` |
 | `res.map F RESULT` | `(a->b) (a^e) -> b^e` |
+| `res.bind F RESULT` | `(a->b^e) (a^e) -> b^e` |
 | `res.maperr F RESULT` | `(e->f) (a^e) -> a^f` |
 | `res.collect RESULTS` | `[a^e] -> [a]^e` |
 | `res.partition RESULTS` | `[a^e] -> ([a],[e])` |
@@ -1172,6 +1187,8 @@ These are scalar; map over nullable sequences explicitly.
 Optional callbacks run on presence only; bind adds no wrapper.
 `opt.result` evaluates ERROR normally and uses it on absence.
 Result maps run on their matching branch; `res.maperr` keeps provenance.
+`res.bind` returns the callback result on success or the existing failure
+unchanged. The input and callback results must share an error type.
 `res.collect` preserves success order or returns the first failure of an
 already evaluated sequence. Partition returns plain payloads in
 relative order on each side. `res.optional` drops failures and their

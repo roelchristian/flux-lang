@@ -4,6 +4,54 @@ use crate::parser::Expr;
 use crate::types::{Prim, Type};
 
 impl Engine<'_> {
+    pub(super) fn map_container_hint(&mut self, want: Option<&Type>) -> Option<Type> {
+        match want.map(|ty| self.cx.resolve(ty))? {
+            Type::Optional(_) => Some(o(self.cx.fresh())),
+            Type::Result(_, err) => Some(result(self.cx.fresh(), *err)),
+            _ => None,
+        }
+    }
+
+    // Only the outer constructor chooses the checked overload. The payload
+    // can itself be any value (including another container or an action).
+    pub(super) fn contextual_map(
+        &mut self,
+        input: &Type,
+        want: Option<&Type>,
+    ) -> Option<(Type, Type)> {
+        let wanted = want.map(|ty| self.cx.resolve(ty));
+        match input {
+            Type::Optional(item) => {
+                let mapped = match wanted {
+                    Some(Type::Optional(ty)) => *ty,
+                    _ => self.cx.fresh(),
+                };
+                Some((f(item.as_ref().clone(), mapped.clone()), o(mapped)))
+            }
+            Type::Result(item, err) => {
+                self.saw_result = true;
+                let mapped = match wanted {
+                    Some(Type::Result(ty, _)) => *ty,
+                    _ => self.cx.fresh(),
+                };
+                Some((
+                    f(item.as_ref().clone(), mapped.clone()),
+                    result(mapped, err.as_ref().clone()),
+                ))
+            }
+            _ => None,
+        }
+    }
+
+    pub(super) fn result_constructor(&mut self, op: &str, want: Option<&Type>) -> (Type, Type) {
+        let (ok, err) = match want.map(|ty| self.cx.resolve(ty)) {
+            Some(Type::Result(ok, err)) => (*ok, *err),
+            _ => (self.cx.fresh(), self.cx.fresh()),
+        };
+        let payload = if op == "^1" { ok.clone() } else { err.clone() };
+        (payload, result(ok, err))
+    }
+
     pub(super) fn native_combinator(
         &mut self,
         env: &Env,
@@ -24,6 +72,10 @@ impl Engine<'_> {
         };
         let fresh_pair = |this: &mut Self| (this.cx.fresh(), this.cx.fresh());
         let (input, output, callback, which) = match op {
+            "^0" | "^1" => {
+                let (payload, wrapped) = self.result_constructor(op, want);
+                (payload, wrapped, None, 0)
+            }
             "opt.map" | "opt.bind" => {
                 let item = self.cx.fresh();
                 let value = optional_part.unwrap_or_else(|| self.cx.fresh());
@@ -44,13 +96,19 @@ impl Engine<'_> {
                     result(ok, err)
                 });
             }
-            "res.map" => {
+            "res.map" | "res.bind" => {
                 let (mapped, err) = result_parts.unwrap_or_else(|| fresh_pair(self));
                 let item = self.cx.fresh();
+                let output = result(mapped.clone(), err.clone());
+                let callback = if op == "res.bind" {
+                    output.clone()
+                } else {
+                    mapped
+                };
                 (
-                    result(item.clone(), err.clone()),
-                    result(mapped.clone(), err),
-                    Some(f(item, mapped)),
+                    result(item.clone(), err),
+                    output,
+                    Some(f(item, callback)),
                     1,
                 )
             }

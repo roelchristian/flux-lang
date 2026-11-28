@@ -60,6 +60,12 @@ const LOGIC: &[Case] = &[
     ("?!", "?! (?1 5z)", "5"),
 ];
 
+const RESULT_CONSTRUCTORS: &[Case] = &[
+    ("^0", "failed", "err missing"),
+    ("^1", "ready", "ok 6"),
+    ("res.bind", "res.bind &step ready", "ok 7"),
+];
+
 const COLLECTIONS: &[Case] = &[
     ("#", "# [1 2 3]", "3"),
     ("..", ".. 2 4", "[2 3 4]"),
@@ -754,6 +760,7 @@ fn every_runtime_registry_entry_has_a_strict_fixture() {
     let covered: BTreeSet<_> = [
         ARITHMETIC,
         LOGIC,
+        RESULT_CONSTRUCTORS,
         COLLECTIONS,
         REDUCTIONS,
         TABLES,
@@ -800,6 +807,18 @@ fn all_arithmetic_and_conversion_builtins_execute_in_hir() {
 #[test]
 fn all_logic_and_optional_builtins_execute_in_hir() {
     assert_cases(LOGIC);
+}
+
+#[test]
+fn result_constructors_and_bind_execute_in_hir() {
+    assert_cases_with(
+        r#"<< "res";
+ready:z^s := ^1 6z;
+failed:z^s := ^0 "missing";
+step(x:z):z^s := ^1 (+ x 1z);
+"#,
+        RESULT_CONSTRUCTORS,
+    );
 }
 
 #[test]

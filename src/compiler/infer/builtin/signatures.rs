@@ -33,6 +33,11 @@ impl Engine<'_> {
             return self.tabular_types(op, xs);
         }
         Ok(match n {
+            "^0" | "^1" => {
+                let (payload, result) = self.result_constructor(n, want);
+                self.unify(&xs[0], &payload)?;
+                result
+            }
             "df.schema" | "df.describe" => self.tabular_inspection(n, &xs[0])?,
             op if op.starts_with("query.") && arity.is_some() => self.query_types(op, xs, want)?,
             op if op == "form" || (op.starts_with("arr.") && arity.is_some()) => {
@@ -64,12 +69,18 @@ impl Engine<'_> {
                 self.unify(&xs[1], &o(item.clone()))?;
                 result(item, xs[0].clone())
             }
-            "res.map" | "res.maperr" => {
+            "res.map" | "res.bind" | "res.maperr" => {
                 let (a0, e0, mapped) = (self.cx.fresh(), self.cx.fresh(), self.cx.fresh());
                 self.unify(&xs[1], &result(a0.clone(), e0.clone()))?;
-                if n == "res.map" {
-                    self.unify(&xs[0], &f(a0, mapped.clone()))?;
-                    result(mapped, e0)
+                if n != "res.maperr" {
+                    let output = result(mapped.clone(), e0);
+                    let callback = if n == "res.bind" {
+                        output.clone()
+                    } else {
+                        mapped
+                    };
+                    self.unify(&xs[0], &f(a0, callback))?;
+                    output
                 } else {
                     self.unify(&xs[0], &f(e0, mapped.clone()))?;
                     result(a0, mapped)
@@ -204,6 +215,12 @@ impl Engine<'_> {
             },
             "@:" | "?:" | "=:" | ">:" | "<:" => {
                 let src = self.cx.resolve(&xs[1]);
+                if n == "@:" {
+                    if let Some((callback, output)) = self.contextual_map(&src, want) {
+                        self.unify(&xs[0], &callback)?;
+                        return Ok(output);
+                    }
+                }
                 if let Some(item) = src.array_element().filter(|_| n == "@:") {
                     let out = self.cx.fresh();
                     self.unify(&xs[0], &f(item.clone(), out.clone()))?;

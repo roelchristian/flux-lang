@@ -327,6 +327,64 @@ fn relational_same(left: &Type, right: &Type) -> bool {
         _ => left == right,
     }
 }
+pub(super) fn uses_contextual_signature(op: CoreOp) -> bool {
+    use CoreOp::*;
+    matches!(
+        op,
+        Map | OptMap | ResMap | ResBind | ResOk | ResultSuccess | ResultFailure
+    )
+}
+
+pub(super) fn contextual_signature(
+    op: CoreOp,
+    inputs: &[&Type],
+    output: &Type,
+    span: Span,
+) -> Result<(), Error> {
+    use CoreOp::*;
+    if *output == Type::Never && inputs.contains(&&Type::Never) {
+        return Ok(());
+    }
+    if op == Map
+        && !inputs
+            .get(1)
+            .is_some_and(|ty| matches!(ty, Type::Optional(_) | Type::Result(..)))
+        && !matches!(output, Type::Optional(_) | Type::Result(..))
+    {
+        // The other existing map overloads keep their present validator.
+        return Ok(());
+    }
+    let valid = match (op, inputs, output) {
+        (ResultSuccess, [item], Type::Result(ok, _)) => relational_same(item, ok),
+        (ResultFailure, [item], Type::Result(_, err)) => relational_same(item, err),
+        (ResOk, [Type::Result(..)], Type::Prim(Prim::B)) => true,
+        (Map | OptMap, [Type::Fun(a, b), Type::Optional(incoming)], Type::Optional(outgoing)) => {
+            relational_same(a, incoming) && relational_same(b, outgoing)
+        }
+        (
+            Map | ResMap,
+            [Type::Fun(a, b), Type::Result(incoming, old)],
+            Type::Result(outgoing, new),
+        ) => {
+            relational_same(a, incoming)
+                && relational_same(b, outgoing)
+                && relational_same(old, new)
+        }
+        (ResBind, [Type::Fun(a, b), Type::Result(incoming, old)], Type::Result(_, new)) => {
+            relational_same(a, incoming) && relational_same(b, output) && relational_same(old, new)
+        }
+        _ => false,
+    };
+    if valid {
+        Ok(())
+    } else {
+        Err(invalid(
+            span,
+            "HIR option or result operation disagrees with its checked signature",
+        ))
+    }
+}
+
 fn table_type(ty: &Type) -> Option<&Type> {
     if let Type::Table(row) = ty {
         Some(row)

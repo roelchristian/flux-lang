@@ -1,0 +1,190 @@
+use super::fixture::{rejects, Fixture};
+use flux_lang::{hir_eval, parser, semantic, RuntimeOptions};
+
+fn modes(source: &str, output: &str) {
+    Fixture::new(source).accepts("", output);
+    let parsed = parser::parse(source).unwrap();
+    let prepared = semantic::prepare(&parsed, semantic::Mode::Script, semantic::Policy::TypedOnly)
+        .expect("typed HIR preparation");
+    let hir = prepared.hir().unwrap();
+    for optimize in [false, true] {
+        let options = RuntimeOptions {
+            optimize,
+            ..Default::default()
+        };
+        assert_eq!(
+            hir_eval::run_with_options(hir, options).unwrap().stdout,
+            output
+        );
+    }
+}
+
+#[test]
+fn caret_values_are_pure_and_map_preserves_nested_context_and_failures() {
+    modes(
+        r#"
+<< "res";
+problem :: { | missing s; };
+increment(x:z):z := + x 1z;
+explodes(x:z):z := // x 0z;
+op(z0:z):?z := ?1 (+ z0 10z);
+none:?z := ?0;
+error:z^problem := ^0 (missing "signal");
+good:z^problem := ^1 4z;
+opt_with_null:?(?z) := ?1 none;
+nothing:?(?z) := @: &op none;
+nested:?(?z) := @: &op (?1 3z);
+map_option: (z->z)->?z->?z := &@:;
+map_result: (z->z)->(z^problem)->(z^problem) := &@:;
+wrapped: (?z)^problem := @: &op good;
+wrap:z->(z^problem) := &^1;
+fail:problem->(z^problem) := &^0;
+isgood:(z^problem)->b := &^+;
+!^{
+    ! print (good,error,^+ good,^+ error,res.ok good);
+    ! print (@: &increment (?1 3z),@: &explodes none,op 3z,nothing,nested,opt_with_null);
+    ! print (@: &increment good,@: &explodes error,@@ map_option (&increment,?1 2z));
+    ! print (@@ map_result (&increment,good),wrapped);
+    ! print ^= error { missing text : 9z; };
+    ! print (@ wrap 6z,^+ (@ fail (missing "again")),@ isgood good);
+};
+"#,
+        concat!(
+            "(ok 4, err missing signal, 1b, 0b, 1b)\n",
+            "(?1 4, ?0, ?1 13, ?0, ?1 ?1 13, ?1 ?0)\n",
+            "(ok 5, err missing signal, ?1 3)\n",
+            "(ok 5, ok ?1 14)\n9\n(ok 6, 0b, 1b)\n",
+        ),
+    );
+}
+
+#[test]
+fn explicit_result_bind_keeps_error_type_and_flattens_only_one_layer() {
+    modes(
+        r#"
+<< "res";
+re :: { | bad s; };
+value:z^re := ^1 7z;
+failed:z^re := ^0 (bad "first");
+step(x:z):(z^re)^re := ^1 (^1 (+ x 1z));
+next(x:z):z^re := ^0 (bad "next");
+invalid(x:z):z^re := ^1 (// x 0z);
+bind:(z->z^re)->(z^re)->(z^re) := &res.bind;
+!^{
+    ! print (res.bind &step value,res.bind &invalid failed,@@ bind (&next,value));
+};
+"#,
+        "(ok ok 8, err bad first, err bad next)\n",
+    );
+}
+
+#[test]
+fn pure_mapping_may_return_actions_but_does_not_execute_them() {
+    modes(
+        r#"
+boxed(x:z):(!(()^ioerr))^s := ^1 (print x);
+source:z^s := ^1 3z;
+boxed_option:?(!(()^ioerr)) := @: &print (?1 5z);
+boxed_result:(!(()^ioerr))^s := @: &print source;
+!^{
+    ! print ^+ boxed_result;
+    ! print ?+ boxed_option;
+    ! print ^+ boxed 7z;
+};
+"#,
+        "1b\n1b\n1b\n",
+    );
+}
+
+#[test]
+fn result_constraints_and_retired_effect_spelling_are_checked() {
+    rejects("x := ^1 7z;", &["ambiguous fallible result"]);
+    rejects("x := ^0 7z;", &["ambiguous fallible result"]);
+    rejects("x := ^+ (?1 7z);", &["unify"]);
+    rejects(
+        "f(x:z):z := x; y := @: &f (print 3z);",
+        &["sequence or table"],
+    );
+    rejects("!{ @> 1z; };", &["retired I/O operator"]);
+    rejects(
+        r#"<< "res";
+        one:z^s := ^1 3z;
+        step(x:z):z^b := ^1 x;
+        y:z^s := res.bind &step one;"#,
+        &["cannot unify b with s"],
+    );
+}
+
+#[test]
+fn caret_alias_keeps_non_colliding_compact_numerals_and_compounds() {
+    let source = r#"
+x:z^s := ^1 5z;
+y:z^s := ^0 "missing";
+!^{ ! print (^12 2n,^1q 2n,^0.5q 2n,^+/ [1z 2z] 2n,^ 0 2n,^ + 1z 2z 2n,^+ x,^+ y); };
+"#;
+    let expected = "(144, 1, 1/4, 9, 0, 9, 1b, 0b)\n";
+    modes(source, expected);
+    let formatted = flux_lang::format_source(source).unwrap();
+    assert_eq!(flux_lang::format_source(&formatted).unwrap(), formatted);
+    modes(&formatted, expected);
+}
+
+#[test]
+fn contextual_operations_specialize_generic_callbacks_at_each_call() {
+    modes(
+        r#"
+<< "res";
+ap(f:~a->~b,x:?~a):?~b := @: f x;
+map(f:~a->~b,x:~a^~e):~b^~e := @: f x;
+chain(f:~a->~b^~e,x:~a^~e):~b^~e := res.bind f x;
+length(x:s):n := # x;
+qnegate:q->q := &-:;
+negate:z->z := &-:;
+wrap(x:~a):~a^s := ^1 x;
+num:z^s := ^1 4z;
+string:s^s := ^1 "ab";
+!^{
+    ! print (ap &length (?1 "abc"),ap qnegate (?1 2q),@: &-: (?1 2q));
+    ! print (map &length string,map negate num);
+    ! print (chain &wrap string,chain &wrap num);
+};
+"#,
+        "(?1 3, ?1 -2, ?1 -2)\n(ok 2, ok -4)\n(ok ab, ok 4)\n",
+    );
+}
+
+#[test]
+fn map_and_bind_do_not_rewrite_original_failure_provenance() {
+    let source = r#"
+<< "res";
+original:z^s := ^0 "original location";
+step(x:z):z^s := ^1 (// x 0z);
+keep(x:z):z := // x 0z;
+mapped:z^s := @: &keep original;
+bound:z^s := res.bind &step mapped;
+!^{ ^? bound; };
+"#;
+    let parsed = parser::parse(source).unwrap();
+    let prepared = semantic::prepare(&parsed, semantic::Mode::Script, semantic::Policy::TypedOnly)
+        .expect("typed HIR preparation");
+    let hir = prepared.hir().unwrap();
+    for optimize in [false, true] {
+        let error = hir_eval::run_with_options(
+            hir,
+            RuntimeOptions {
+                optimize,
+                ..Default::default()
+            },
+        )
+        .unwrap_err();
+        let diagnostic = error.structured().unwrap();
+        assert_eq!(
+            diagnostic.category,
+            flux_lang::diagnostic::Category::RuntimeOperational
+        );
+        assert_eq!(diagnostic.primary.start, source.find("^0").unwrap());
+        assert!(diagnostic.message.contains("original location"));
+        assert_eq!(diagnostic.related.len(), 1);
+        assert_eq!(diagnostic.related[0].span.start, source.find("^?").unwrap());
+    }
+}

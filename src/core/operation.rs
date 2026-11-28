@@ -362,6 +362,9 @@ pub enum CoreOp {
     TablePivot,
     TableSchemaInfo,
     TableDescribeInfo,
+    ResultSuccess,
+    ResultFailure,
+    ResBind,
 }
 
 impl CoreOp {

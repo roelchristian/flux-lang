@@ -2,6 +2,7 @@
 mod support;
 
 mod callable_declarations;
+mod contextual_calculus;
 mod fallible_actions;
 mod fixture;
 mod inference_basics;
