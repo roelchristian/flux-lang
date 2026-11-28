@@ -119,6 +119,22 @@ impl InferCtx {
         self.check_pending()
     }
 
+    /// The inference engine has already resolved both arguments for its
+    /// diagnostics and overload agenda. Register the original type syntax
+    /// (which carries type and row kinds) but reuse the resolved operands.
+    pub(crate) fn unify_committing_resolved(
+        &mut self,
+        a: &Type,
+        b: &Type,
+        resolved_a: &Type,
+        resolved_b: &Type,
+    ) -> R<()> {
+        self.register(a)?;
+        self.register(b)?;
+        self.unify_resolved(resolved_a, resolved_b)?;
+        self.check_pending()
+    }
+
     fn register_kind(&mut self, id: u32, row: bool) -> R<()> {
         let (same, other) = if row {
             (&mut self.row_ids, &self.type_ids)
@@ -152,8 +168,12 @@ impl InferCtx {
     fn unify_inner(&mut self, a: &Type, b: &Type) -> R<()> {
         let a = self.resolve(a);
         let b = self.resolve(b);
+        self.unify_resolved(&a, &b)
+    }
+
+    fn unify_resolved(&mut self, a: &Type, b: &Type) -> R<()> {
         use Type::*;
-        match (&a, &b) {
+        match (a, b) {
             (Var(x), Var(y)) if x == y => Ok(()),
             (Var(x), Var(y)) if self.rigid.contains(x) && !self.rigid.contains(y) => {
                 self.types.insert(*y, a.clone());
@@ -163,9 +183,12 @@ impl InferCtx {
                 if self.rigid.contains(v) {
                     return Err(format!("annotated type variable ~t{v} must remain distinct and general; cannot unify with {t}"));
                 }
-                let mut vars = BTreeSet::new();
-                free(t, &mut vars);
-                if vars.contains(v) {
+                let occurs = |ty: &Type| match ty {
+                    Var(id) => (id == v).then_some(()),
+                    Record(row) => (row.tail == Some(*v)).then_some(()),
+                    _ => None,
+                };
+                if t.find_map(occurs).is_some() {
                     return Err(format!("occurs check failed: ~t{v} occurs in {t}"));
                 }
                 self.types.insert(*v, t.clone());

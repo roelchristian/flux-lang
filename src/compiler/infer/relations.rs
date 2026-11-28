@@ -22,8 +22,23 @@ struct Relation {
 pub(super) struct Relations {
     next: Id,
     pending: BTreeMap<Id, Relation>,
-    watching: HashMap<u32, BTreeSet<Id>>,
+    watching: HashMap<u32, Watchers>,
     ready: BTreeSet<Id>,
+    // A committing inference step can wake peers, but not itself.
+    active: Option<Id>,
+}
+
+// Most metavariables belong to just one overload. Keep that first subscriber
+// inline without a tree allocation, and retain ascending order for shared ones.
+struct Watchers {
+    first: Id,
+    rest: BTreeSet<Id>,
+}
+
+impl Watchers {
+    fn iter(&self) -> impl Iterator<Item = Id> + '_ {
+        std::iter::once(self.first).chain(self.rest.iter().copied())
+    }
 }
 
 impl Relations {
@@ -31,24 +46,74 @@ impl Relations {
         self.pending.is_empty()
     }
 
+    fn subscribe(&mut self, var: u32, id: Id) {
+        use std::collections::hash_map::Entry;
+        match self.watching.entry(var) {
+            Entry::Vacant(e) => {
+                e.insert(Watchers {
+                    first: id,
+                    rest: BTreeSet::new(),
+                });
+            }
+            Entry::Occupied(mut e) => {
+                let watchers = e.get_mut();
+                if id < watchers.first {
+                    watchers
+                        .rest
+                        .insert(std::mem::replace(&mut watchers.first, id));
+                } else if id != watchers.first {
+                    watchers.rest.insert(id);
+                }
+            }
+        }
+    }
+
+    fn unsubscribe(&mut self, var: u32, id: Id) {
+        let watchers = self.watching.get_mut(&var).expect("indexed overload");
+        if id == watchers.first {
+            if let Some(first) = watchers.rest.pop_first() {
+                watchers.first = first;
+            } else {
+                self.watching.remove(&var);
+            }
+        } else {
+            watchers.rest.remove(&id);
+        }
+    }
+
     fn store(&mut self, id: Id, relation: Relation) {
-        for var in &relation.vars {
-            self.watching.entry(*var).or_default().insert(id);
+        for &var in &relation.vars {
+            self.subscribe(var, id);
         }
         self.pending.insert(id, relation);
     }
 
     fn take(&mut self, id: Id) -> Relation {
-        self.ready.remove(&id);
-        let relation = self.pending.remove(&id).expect("pending overload");
-        for var in &relation.vars {
-            let ids = self.watching.get_mut(var).expect("indexed overload");
-            ids.remove(&id);
-            if ids.is_empty() {
-                self.watching.remove(var);
+        debug_assert!(self.active.is_none());
+        self.active = Some(id);
+        self.pending.remove(&id).expect("pending overload")
+    }
+
+    fn complete(&mut self, id: Id, relation: Relation, vars: Option<BTreeSet<u32>>, keep: bool) {
+        debug_assert_eq!(self.active, Some(id));
+        self.active = None;
+        if !keep {
+            for var in relation.vars {
+                self.unsubscribe(var, id);
             }
+        } else {
+            let mut relation = relation;
+            if let Some(vars) = vars {
+                for &var in relation.vars.difference(&vars) {
+                    self.unsubscribe(var, id);
+                }
+                for &var in vars.difference(&relation.vars) {
+                    self.subscribe(var, id);
+                }
+                relation.vars = vars;
+            }
+            self.pending.insert(id, relation);
         }
-        relation
     }
 
     /// Inference unifies through one committing path. Only obligations
@@ -62,7 +127,11 @@ impl Relations {
                 if let Type::Var(id) | Type::Record(Row { tail: Some(id), .. }) = ty {
                     if let Some(entries) = self.watching.get(id) {
                         if cx.variable_linked(*id) {
-                            self.ready.extend(entries);
+                            for watcher in entries.iter() {
+                                if Some(watcher) != self.active {
+                                    self.ready.insert(watcher);
+                                }
+                            }
                         }
                     }
                 }
@@ -72,9 +141,8 @@ impl Relations {
 
     fn watching_any(&self, vars: &BTreeSet<u32>) -> Option<Id> {
         vars.iter()
-            .filter_map(|var| self.watching.get(var).and_then(BTreeSet::first))
+            .filter_map(|var| self.watching.get(var).map(|watchers| watchers.first))
             .min()
-            .copied()
     }
 }
 
@@ -115,7 +183,7 @@ impl Engine<'_> {
     }
 
     fn process_relation(&mut self, id: Id, force: bool) -> R<()> {
-        let mut relation = self.relations.take(id);
+        let relation = self.relations.take(id);
         let mut operands = relation
             .operands
             .iter()
@@ -170,13 +238,14 @@ impl Engine<'_> {
         })();
         self.start = start;
         self.active = span;
-        if !committed? {
-            // Aliasing two metavariables can change the representative watched
-            // by this obligation without making a builtin rule selectable.
-            relation.vars = self.relation_vars(&relation.operands, &relation.output);
-            self.relations.store(id, relation);
-        }
-        Ok(())
+        let keep = matches!(committed, Ok(false));
+        // Only changed representatives can change the set of unresolved
+        // variables. In particular, the initial dry run differs from a wake
+        // after unification: it usually has nothing to reindex at all.
+        let vars = (keep && relation.vars.iter().any(|id| self.cx.variable_linked(*id)))
+            .then(|| self.relation_vars(&relation.operands, &relation.output));
+        self.relations.complete(id, relation, vars, keep);
+        committed.map(|_| ())
     }
 
     /// Preserve the established contextual typing of unsuffixed integral
@@ -209,8 +278,7 @@ impl Engine<'_> {
         let pending = literal_ids
             .iter()
             .filter_map(|id| self.relations.watching.get(id))
-            .flatten()
-            .copied()
+            .flat_map(Watchers::iter)
             .collect::<BTreeSet<_>>();
         for id in pending {
             let Some(relation) = self.relations.pending.get(&id) else {
@@ -256,7 +324,7 @@ impl Engine<'_> {
 
     /// Run only obligations whose operands or output have changed.
     pub(in crate::infer) fn settle_relations(&mut self) -> R<()> {
-        while let Some(&id) = self.relations.ready.first() {
+        while let Some(id) = self.relations.ready.pop_first() {
             self.process_relation(id, false)?;
         }
         Ok(())
@@ -298,6 +366,48 @@ mod tests {
     use std::collections::BTreeSet;
 
     #[test]
+    fn shared_watchers_keep_first_diagnostic_in_agenda_order() {
+        let mut cx = InferCtx::new();
+        let var = cx.fresh();
+        let vars = cx.free_vars(&var);
+        let mut worklist = Relations::default();
+        for id in [9, 4, 7, 2] {
+            worklist.store(
+                id,
+                Relation {
+                    op: "-:",
+                    operands: vec![var.clone()],
+                    output: var.clone(),
+                    span: id..id + 1,
+                    vars: vars.clone(),
+                },
+            );
+        }
+        assert_eq!(worklist.watching_any(&vars), Some(2));
+        let first = worklist.take(2);
+
+        let scalar = Type::Prim(crate::types::Prim::Z);
+        cx.unify(&var, &scalar).unwrap();
+        worklist.wake_after_unify(&cx, &var, &scalar);
+        worklist.complete(2, first, None, false);
+        assert_eq!(worklist.ready, BTreeSet::from([4, 7, 9]));
+        assert_eq!(worklist.watching_any(&vars), Some(4));
+
+        assert_eq!(worklist.ready.pop_first(), Some(4));
+        let second = worklist.take(4);
+        worklist.complete(4, second, Some(BTreeSet::new()), true);
+        assert_eq!(worklist.watching_any(&vars), Some(7));
+
+        for id in [7, 9] {
+            assert_eq!(worklist.ready.pop_first(), Some(id));
+            let relation = worklist.take(id);
+            worklist.complete(id, relation, None, false);
+        }
+        assert!(worklist.ready.is_empty() && worklist.watching.is_empty());
+        assert!(worklist.pending.contains_key(&4));
+    }
+
+    #[test]
     fn worklist_only_wakes_representatives_that_acquire_substitutions() {
         let mut cx = InferCtx::new();
         let left = cx.fresh();
@@ -334,9 +444,9 @@ mod tests {
         worklist.wake_after_unify(&cx, &left, &right);
         assert_eq!(worklist.ready, BTreeSet::from([0]));
 
-        let mut aliased = worklist.take(0);
-        aliased.vars = cx.free_vars(&left);
-        worklist.store(0, aliased);
+        assert_eq!(worklist.ready.pop_first(), Some(0));
+        let aliased = worklist.take(0);
+        worklist.complete(0, aliased, Some(cx.free_vars(&left)), true);
         let closed = Type::Record(Row {
             fields: vec![("value".into(), Type::Prim(crate::types::Prim::Z))],
             tail: None,
