@@ -117,6 +117,32 @@ other uninstrumented allocations are not globally tracked. Algorithm,
 source and I/O bounds also apply. Method failures can return typed
 errors; a tighter host resource cap can still fail fatally.
 
+## Numerical execution plans
+
+The packed DAG planner re-derives its fixed-size instruction and occurrence
+graph from checked HIR. It admits concrete real and Boolean elementwise
+regions (including checked compact integer-to-real conversions) over ready
+immutable inputs. It uses the same trailing-axis broadcast rules as ordinary
+evaluation and reads packed views by logical order without replication.
+A computed intermediate narrower than the final traversal is declined; it
+would otherwise repeat its work. Eligible final-axis sum, all and any
+consume fused cells in the original lane order.
+
+Admission checks source order, depth, volume, logical work and live-buffer
+headroom before evaluating cells. A failed tentative cell abandons the packed
+output and replays ordinary checked stages once, without recursively retrying
+the DAG. This preserves the original failing stage and span. Exact wide,
+unsupported callbacks, unsafe shapes and other unproven regions use existing
+execution paths. Packed matrix multiplication uses independent output-column
+panels only after an overflow proof; it never reassociates a dot product.
+
+`FLUX_MACHINA_METRICS=1 flux phases FILE` adds DAG candidate, fused and replay
+counts, logical work, fused output cells, and tracked peak/cumulative
+reservations to the existing timing keys. It runs FILE once. Tracked
+reservations are instrumented bytes, not process RSS. Pair
+`benchmarks/machina.py` with `benchmarks/machina_iii_oracle.py`; report
+materialization reductions and regressions, not just faster workloads.
+
 ## Verification
 
 From the root, with Rust 1.85 or later:

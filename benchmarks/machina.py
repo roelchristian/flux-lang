@@ -7,6 +7,9 @@ Use locked release binaries. Example (small 0.17-only smoke run):
 Compare construction and in-process phases (Draft 0.20 and later):
   python3 benchmarks/machina.py FLUX_020 FLUX_021 --generic --phases --groups construction dense edge --elements 10000 100000 --runs 5
 
+Compare checked DAG workloads on both implementations and policies:
+  python3 benchmarks/machina.py FLUX_024 FLUX_025 --compare-generic --machina-metrics --inspect-plans --groups dag --elements 1000 100000 --env FLUX_MAX_WORK=4000000 --runs 5
+
 Wall time includes startup, checking, preparation and checked output.
 Phase eval time includes preparation and output; it is not kernel-only.
 Matched setup controls and trials at different --kernel-repeats help
@@ -17,6 +20,7 @@ FLUX_MAX_MEMORY overrides for 10M; inherited FLUX_* settings are removed.
 import argparse
 import csv
 from dataclasses import dataclass, field
+from fractions import Fraction
 import hashlib
 import json
 import math
@@ -33,8 +37,10 @@ from time import perf_counter_ns
 
 
 DEFAULT_GROUPS = ("shared", "dense", "mathesis", "matrix")
-GROUPS = (*DEFAULT_GROUPS, "construction", "edge")
+GROUPS = (*DEFAULT_GROUPS, "construction", "edge", "dag", "rectangular")
 PHASE_KEYS = ("parse_ns", "resolve_ns", "infer_ns", "elaborate_ns", "eval_ns")
+MACHINA_KEYS = ("plan_candidates", "plan_fused", "plan_replayed", "work_units", "tracked_peak_bytes")
+MACHINA_EXTRA = ("tracked_alloc_bytes", "fused_output_cells")
 MATRIX_SIZES = (128, 256, 512, 1024)
 LARGE_SIZES = (100_000, 1_000_000, 10_000_000)
 INT_LIMIT = 10_000_000
@@ -426,6 +432,146 @@ def matrix_workloads(args, n):
         )
 
 
+
+def dag_workloads(args, n):
+    """Same-shape and broadcast DAGs; closed-form exact output checks."""
+    shapes = dimensions(n)
+    definition = (
+        f"a := :r (form {shapes} (.. 1z {n}z));\n"
+        f"b := :r (form {shapes} (.. -{n}z -1z));"
+    )
+    boundary = (n + 1) // 3
+    limit = (3 * n + 3) // 4
+    points = sorted({*sampled(n), *(i for i in (boundary, boundary + 1, limit - 1, limit) if 1 <= i <= n)})
+    coords = [(i,) for i in points]
+    yield emit(
+        f"dag-two-input-setup-{n}", "dag", definition, "",
+        ["dim a", *numeric_sample("a", coords), *numeric_sample("b", coords)],
+        [sequence([n]), *points, *(i - n - 1 for i in points)],
+        elements=n, role="setup",
+    )
+    for name, step, truth in (
+        ("compare", "<= (| (-: a)) (* (| b) 0.5r)", lambda i: 3 * i <= n + 1),
+        ("mixed", f"|| (&& (<= (| (-: a)) (* (| b) 0.5r)) 1b) (~ (< (:r a) {limit}r))",
+         lambda i: 3 * i <= n + 1 or i >= limit),
+        # Unlike the proven total stages, unrestricted real + is a partial
+        # operation even when this particular fixture cannot overflow.
+        ("partial-control", "+ (| (-: a)) (* (| b) 0.5r)", None),
+    ):
+        items = (
+            ["1b" if truth(i) else "0b" for i in points] if truth
+            else [str(Fraction(2 * i + n + 1 - i, 2)) for i in points]
+        )
+        values = (
+            numeric_sample("value", coords) if truth
+            else [f"(:q {cell('value', i)})" for i in points]
+        )
+        yield emit(
+            f"dag-two-input-{name}-{n}", "dag", definition, f"value := {step};",
+            ["dim value", *values], [sequence([n]), *items],
+            repeat=args.kernel_repeats, elements=n,
+            role="partial control" if truth is None else "kernel",
+            throughput_units=n * args.kernel_repeats,
+        )
+
+    rows, cols = rectangular_shape(n, args.width)
+    base = (
+        '<< "arr";\n'
+        f"a := :r (form {dimensions(rows, cols)} (.. 1z {n}z));"
+    )
+    for layout, setup, operand, count, expected in (
+        (
+            "contiguous", base, "a", rows,
+            lambda i: -Fraction(cols * cols * (i - 1) + cols * (cols + 1) // 2, 2),
+        ),
+        (
+            "strided", base + "\nview := |: a;", "view", cols,
+            lambda j: -Fraction(rows * j + cols * rows * (rows - 1) // 2, 2),
+        ),
+    ):
+        points = sampled(count)
+        yield emit(
+            f"dag-final-axis-{layout}-{n}", "dag", setup,
+            f"value := +/ (-: (| (* {operand} 0.5r)));",
+            ["dim value", *(f"(:q {cell('value', i)})" for i in points)],
+            [sequence([count]), *(str(expected(i)) for i in points)],
+            repeat=args.kernel_repeats, elements=n, layout=layout, role="kernel",
+            throughput_units=n * args.kernel_repeats,
+        )
+
+    if min(rows, cols) < 2:
+        return
+    # After the transpose and section, view[c,r] == r * cols + c + 1
+    # (one-based logical coordinates). The RHS varies along the trailing axis.
+    boundary = 2 * rows // 3
+    row_samples = {1, max(1, boundary - 1), min(rows - 1, boundary + 1), rows - 1}
+    places = sorted((c, r) for c in {1, cols - 1} for r in row_samples)
+    shape = (cols - 1, rows - 1)
+    setup = (
+        base
+        + f"\nview := arr.sect [2n 2n] {dimensions(*shape)} (|: a);"
+        + f"\nb := * (:r (form {dimensions(rows - 1)} (.. -{rows - 1}z -1z))) {4 * cols}r;"
+        + "\nbias := * (| b) 0.5r;"
+    )
+    yield emit(
+        f"dag-strided-broadcast-setup-{n}", "dag", setup, "",
+        ["dim view", *numeric_sample("view", places), cell("b", 1)],
+        [sequence(shape), *(r * cols + c + 1 for c, r in places), -4 * cols * (rows - 1)],
+        elements=n, output_elements=(cols - 1) * (rows - 1), role="setup",
+    )
+    for name, rhs, role in (
+        ("strided-broadcast", "bias", "kernel"),
+        ("computed-broadcast-control", "(* (| b) 0.5r)", "layout barrier"),
+    ):
+        # Do not silently label a rejected smaller computed branch as fused.
+        # The planner can broadcast the already evaluated packed bias leaf.
+        yield emit(
+            f"dag-{name}-{n}", "dag", setup,
+            f"value := <= (| (-: view)) {rhs};",
+            ["dim value", *numeric_sample("value", places)],
+            [sequence(shape), *("1b" if 2 * (r * cols + c + 1) <= 4 * cols * (rows - r) else "0b"
+                                 for c, r in places)],
+            repeat=args.kernel_repeats, elements=n,
+            output_elements=(cols - 1) * (rows - 1), role=role,
+            throughput_units=(cols - 1) * (rows - 1) * args.kernel_repeats,
+        )
+
+
+def rectangular_matrix_workloads(args, n):
+    """Rectangular, odd-sized contractions exercise any final partial tile."""
+    rows, inner, cols = n + 1, max(1, n - 3), max(1, n - 1)
+    definition = (
+        '<< "arr";\n'
+        f"i := form {dimensions(rows, 1)} (.. 1z {rows}z);\n"
+        f"k := form {dimensions(1, inner)} (.. 1z {inner}z);\n"
+        f"j := form {dimensions(cols, 1)} (.. 1z {cols}z);\n"
+        "a := :r (+ i k);\nb_view := |: (:r (- k j));"
+    )
+    ones = inner * (inner + 1) // 2
+    squares = inner * (inner + 1) * (2 * inner + 1) // 6
+    points = sorted({(1, 1), (1, cols), (rows // 2 + 1, cols // 2 + 1), (rows, 1), (rows, cols)})
+    for layout, binding in (
+        ("strided", "b := b_view;"),
+        ("contiguous", f"b := form {dimensions(inner, cols)} (,. b_view);"),
+    ):
+        setup = definition + "\n" + binding
+        suffix = f"{layout}-{rows}x{inner}x{cols}"
+        macs = rows * inner * cols
+        yield emit(
+            f"rect-matmul-setup-{suffix}", "rectangular", setup, "",
+            ["dim a", "dim b", cell("a", rows, inner), cell("b", inner, cols)],
+            [sequence([rows, inner]), sequence([inner, cols]), rows + inner, inner - cols],
+            role="setup", layout=layout,
+        )
+        yield emit(
+            f"rect-matmul-{suffix}", "rectangular", setup, "value := arr.mul a b;",
+            ["dim value", *numeric_sample("value", points)],
+            [sequence([rows, cols]), *(squares + (i - j) * ones - i * j * inner for i, j in points)],
+            repeat=args.kernel_repeats, role="kernel", layout=layout,
+            multiply_accumulates=macs, throughput_units=macs * args.kernel_repeats,
+        )
+
+
 def workloads(args, directory):
     if "shared" in args.groups:
         yield from shared_workloads(args, directory)
@@ -439,10 +585,15 @@ def workloads(args, directory):
             yield from construction_workloads(args, n)
         if "edge" in args.groups:
             yield from edge_workloads(args, n)
-    if "matrix" in args.groups:
+        if "dag" in args.groups:
+            yield from dag_workloads(args, n)
+    if "matrix" in args.groups or "rectangular" in args.groups:
         sizes = list(MATRIX_SIZES) if args.standard_matrices else args.matrix_sizes
         for n in dict.fromkeys(sizes):
-            yield from matrix_workloads(args, n)
+            if "matrix" in args.groups:
+                yield from matrix_workloads(args, n)
+            if "rectangular" in args.groups:
+                yield from rectangular_matrix_workloads(args, n)
 
 
 def env_pairs(items):
@@ -476,10 +627,14 @@ def phase_metrics(stderr):
     timings = {}
     for line in stderr.splitlines():
         key, sep, value = line.partition("\t")
-        if not sep or key not in PHASE_KEYS or key in timings or not value.isdecimal():
+        if not sep or key not in (*PHASE_KEYS, *MACHINA_KEYS, *MACHINA_EXTRA) or key in timings or not value.isdecimal():
             return None
         timings[key] = int(value)
-    return timings if len(timings) == len(PHASE_KEYS) else None
+    keys = set(timings)
+    counters = keys - set(PHASE_KEYS)
+    if not set(PHASE_KEYS) <= keys or (counters and not set(MACHINA_KEYS) <= keys):
+        return None
+    return timings
 
 
 def resource_failure(stderr):
@@ -532,8 +687,11 @@ def timed(arm, workload, directory, source, timer, args, *, phase=False):
     elif timer:
         cmd = [timer, "-q", "-f", "%M", "-o", str(rss_path), "--", *cmd]
     begin = perf_counter_ns()
+    environment = process_env(arm.env)
+    if phase and getattr(args, "machina_metrics", False):
+        environment["FLUX_MACHINA_METRICS"] = "1"
     with subprocess.Popen(
-        cmd, cwd=directory, env=process_env(arm.env),
+        cmd, cwd=directory, env=environment,
         stdout=subprocess.PIPE, stderr=subprocess.PIPE,
         text=True, encoding="utf-8", start_new_session=timer is not None,
     ) as process:
@@ -598,6 +756,13 @@ def summarize(samples):
         phases = {key: [v["phase_ns"][key] for v in samples] for key in PHASE_KEYS}
         result["phase_samples_ns"] = phases
         result["phase_medians_ns"] = {key: round(median(values)) for key, values in phases.items()}
+        counters = [key for key in (*MACHINA_KEYS, *MACHINA_EXTRA) if key in samples[0]["phase_ns"]]
+        if counters:
+            if any((set(v["phase_ns"]) - set(PHASE_KEYS)) != set(counters) for v in samples):
+                raise RuntimeError("phase samples disagree about available Machina counters")
+            metrics = {key: [v["phase_ns"][key] for v in samples] for key in counters}
+            result["machina_samples"] = metrics
+            result["machina_medians"] = {key: round(median(values)) for key, values in metrics.items()}
     return result
 
 
@@ -638,6 +803,11 @@ def run_workload(workload, arms, directory, source, timer, args, *, phase=False)
         **workload.metadata,
         "arms": results,
     }
+    units = workload.metadata.get("throughput_units")
+    if units is not None:
+        for observation in results.values():
+            if observation["status"] == "ok" and observation["wall_median_ms"] > 0:
+                observation["nominal_units_per_s"] = round(units * 1000 / observation["wall_median_ms"])
     if getattr(args, "phases", False) and not phase:
         # The phases CLI does not propagate a natural script exit status.
         # Verify ordinary execution before running it for timing.
@@ -645,6 +815,16 @@ def run_workload(workload, arms, directory, source, timer, args, *, phase=False)
         if checked:
             phase_arms = run_workload(workload, checked, directory, source, None, args, phase=True)
             result["phase_arms"] = phase_arms["arms"]
+    if getattr(args, "inspect_plans", False) and not phase:
+        candidate = next(item for item in arms if item.name == "after")
+        plan = subprocess.run(
+            [candidate.binary, *candidate.flags, "plan", source.name], cwd=directory,
+            env=process_env(candidate.env), capture_output=True, text=True, encoding="utf-8",
+            timeout=args.timeout, check=False,
+        )
+        if plan.returncode or plan.stderr:
+            raise RuntimeError(f"{workload.name}: candidate plan inspection failed: {plan.stderr}")
+        result["candidate_plan"] = plan.stdout
     return result
 
 
@@ -669,6 +849,10 @@ def main():
     parser.add_argument("--reference", type=Path, help="optional Draft 0.17 binary, shared subset")
     parser.add_argument("--generic", action="store_true",
                         help="also test the candidate with FLUX_OPTIMIZE=0 (or an explicit legacy flag)")
+    parser.add_argument("--compare-generic", action="store_true",
+                        help="also test both binaries with FLUX_OPTIMIZE=0")
+    parser.add_argument("--env", action="append", default=[], metavar="KEY=VALUE",
+                        help="set the same override on every arm before arm-specific overrides")
     for prefix in ("before", "after", "reference", "generic"):
         parser.add_argument(f"--{prefix}-arg", action="append", default=[],
                             help="repeatable CLI prefix argument; use = for flags")
@@ -694,12 +878,17 @@ def main():
     parser.add_argument("--timeout", type=float, default=120.0, help="seconds per subprocess")
     parser.add_argument("--phases", action="store_true",
                         help="also collect paired CLI phase timings on verified arms")
+    parser.add_argument("--machina-metrics", action="store_true",
+                        help="collect optional planner/work/ledger counters during phase runs")
+    parser.add_argument("--inspect-plans", action="store_true",
+                        help="record the candidate's untimed static `flux plan` report")
     parser.add_argument("--no-rss", action="store_true", help="disable peak RSS sampling")
     parser.add_argument("--allow-limits", action="store_true",
                         help="report checked budget diagnostics as unmeasured limits, not successes")
     parser.add_argument("--allow-timeouts", action="store_true",
                         help="report timeouts as unmeasured arms instead of aborting")
     args = parser.parse_args()
+    args.phases |= args.machina_metrics
     try:
         if args.runs < 3 or not math.isfinite(args.timeout) or args.timeout <= 0:
             raise ValueError("runs must be at least 3; timeout must be positive and finite")
@@ -710,12 +899,16 @@ def main():
         for n in (args.scalar_elements, args.declarations, args.csv_rows, args.width):
             bound(n, 1, 100_000, "shared/width size")
         bound(args.kernel_repeats, 1, 64, "kernel repeats")
-        arms = [arm("before", args.before, args.before_arg, args.before_env),
-                arm("after", args.after, args.after_arg, args.after_env)]
+        before = arm("before", args.before, args.before_arg, args.env + args.before_env)
+        after = arm("after", args.after, args.after_arg, args.env + args.after_env)
+        arms = [before, after]
         if args.reference:
-            arms.insert(0, arm("reference-0.17", args.reference, args.reference_arg, args.reference_env))
-        if args.generic:
-            after = arms[-1]
+            arms.insert(0, arm("reference-0.17", args.reference, args.reference_arg,
+                               args.env + args.reference_env))
+        if args.compare_generic:
+            arms.append(Arm("before-generic", before.binary, before.flags,
+                            {**before.env, "FLUX_OPTIMIZE": "0"}))
+        if args.generic or args.compare_generic:
             overrides = {k: v for k, v in after.env.items() if k != "FLUX_OPTIMIZE"}
             generic = env_pairs(args.generic_env)
             if generic.get("FLUX_OPTIMIZE", "0") != "0":
@@ -749,6 +942,9 @@ def main():
         "wall": "process startup, checking, setup, kernels and small checked output",
         "phase_scope": ("separate CLI samples; eval includes setup and output"
                         if args.phases else None),
+        "machina_scope": ("optional phase-run counters; tracked bytes are not RSS"
+                          if args.machina_metrics else None),
+        "throughput_scope": "nominal checked logical cells or multiply-accumulates per end-to-end second",
         "policy": "inherited FLUX_* removed; arm env lists overrides; otherwise binary defaults",
         "runs": args.runs,
         "warmups": WARMUPS,

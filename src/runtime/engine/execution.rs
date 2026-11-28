@@ -127,6 +127,23 @@ impl Eval<'_> {
                         return result;
                     }
                 }
+                if !self.suppress_dag && n.ty.array_element().is_some() {
+                    if let Target::Builtin(op) = target {
+                        // The ordinary evaluator already charged root entry. A
+                        // rejected speculation decides no observable failure.
+                        use numerical_plan::Attempt;
+                        match numerical_plan::try_dag(self, *op, id, env) {
+                            Attempt::Done(result) => return result,
+                            Attempt::Replay => {
+                                self.suppress_dag = true;
+                                let replay = self.eval_kind(id, env);
+                                self.suppress_dag = false;
+                                return replay;
+                            }
+                            Attempt::Miss => {}
+                        }
+                    }
+                }
                 if n.lift_mode == Some(LiftMode::LeftArray)
                     && matches!(target, Target::Builtin(op) if numerical_plan::can_start(*op))
                 {

@@ -109,6 +109,7 @@ impl Default for RuntimeOptions {
 
 struct Ledger {
     used: Cell<usize>,
+    measured: Option<Cell<(usize, usize)>>,
     cap: usize,
 }
 
@@ -147,10 +148,26 @@ pub(super) struct Scope {
     previous_ledger: Option<Rc<Ledger>>,
 }
 
+impl Scope {
+    pub(super) fn tracked_memory(&self) -> (usize, usize) {
+        LEDGER.with_borrow(|ledger| {
+            ledger
+                .as_deref()
+                .and_then(|ledger| ledger.measured.as_ref())
+                .map_or((0, 0), Cell::get)
+        })
+    }
+}
+
 pub(super) fn enter(options: RuntimeOptions) -> Result<Scope, Error> {
+    enter_measured(options, false)
+}
+
+pub(super) fn enter_measured(options: RuntimeOptions, track_peak: bool) -> Result<Scope, Error> {
     options.validate()?;
     let ledger = Ledger {
         used: Cell::new(0),
+        measured: track_peak.then(|| Cell::new((0, 0))),
         cap: options.resources.max_memory,
     };
     Ok(Scope {
@@ -186,7 +203,12 @@ pub(super) fn reserve(bytes: usize) -> super::NumericResult<MemoryReservation> {
     }
     let reservation = LEDGER.with_borrow(|ledger| {
         ledger.as_ref().map(|ledger| {
-            ledger.used.set(ledger.used.get() + bytes);
+            let used = ledger.used.get() + bytes;
+            ledger.used.set(used);
+            if let Some(measured) = &ledger.measured {
+                let (peak, total) = measured.get();
+                measured.set((peak.max(used), total.saturating_add(bytes)));
+            }
             (Rc::clone(ledger), bytes)
         })
     });

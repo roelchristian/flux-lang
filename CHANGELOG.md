@@ -7,6 +7,12 @@ notes and superseded specifications are in [Git history](https://github.com/roel
 
 - Consolidate project documentation without changing the language or examples.
 
+## Draft 0.25
+
+- Machina III: verified multi-input packed numerical plans and ordered
+  final-axis fusion, faster ordered packed contractions and strided
+  reductions, and opt-in numerical inspection and metrics.
+
 ## Draft 0.24
 
 - Statistica: exact and real summaries, weighted and time-series statistics,
