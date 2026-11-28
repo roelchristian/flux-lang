@@ -1,8 +1,7 @@
 << "str"
 
 --- Composition runs the right operand first.
-clean := & =>
-    str.lower str.trim
+clean := &(str.lower str.trim)
 clean_named(x: s): s := str.lower str.trim x
 raw := "  Flux Example  "
 

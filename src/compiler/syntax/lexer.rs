@@ -81,9 +81,8 @@ pub(crate) fn is_ident(s: &str) -> bool {
     bytes.next().is_some_and(ident_start) && bytes.all(ident_continue)
 }
 
-// Candidate lists are longest-first within each first byte. This avoids
-// testing unrelated punctuation at every symbolic token.
-fn symbol_at(bytes: &[u8]) -> Option<&'static str> {
+// Canonical candidates are longest-first within each first byte.
+fn canonical_symbol_at(bytes: &[u8]) -> Option<&'static str> {
     let candidates: &[&str] = match bytes.first().copied()? {
         b'!' => &["!^{", "!>", "!{", "!"],
         b'#' => &["#:", "#[", "#{", "#"],
@@ -92,34 +91,8 @@ fn symbol_at(bytes: &[u8]) -> Option<&'static str> {
         b'&' => &["&&/", "&&", "&:", "&{", "&"],
         b'(' => &["("],
         b')' => &[")"],
-        // Preserve compact multiplication followed by a selector, an
-        // existing dot compound, or an existing star compound. Two bare
-        // adjacent multiplications now need whitespace to distinguish `**`.
-        b'*' if bytes.get(1) == Some(&b'.')
-            && (symbol_at(&bytes[1..]).is_some_and(|op| op.len() > 1)
-                || bytes
-                    .get(2)
-                    .is_some_and(|b| ident_start(*b) || b.is_ascii_digit())) =>
-        {
-            &["*"]
-        }
-        b'*' if bytes.get(1) == Some(&b'*')
-            && matches!(bytes.get(2), Some(b'/' | b':' | b'=' | b'?')) =>
-        {
-            &["*"]
-        }
         b'*' => &["*/", "*:", "*=", "*?", "*.", "**", "*"],
         b'+' => &["+//", "+/", "+:", "+"],
-        // A tuple comma may already be adjacent to a selector or an
-        // existing dot compound; retain that lexical boundary.
-        b',' if bytes.get(1) == Some(&b'.')
-            && (symbol_at(&bytes[1..]).is_some_and(|op| op.len() > 1)
-                || bytes
-                    .get(2)
-                    .is_some_and(|b| ident_start(*b) || b.is_ascii_digit())) =>
-        {
-            &[","]
-        }
         b',' => &[",.", ","],
         b'-' => &["-:", "->", "-"],
         b'.' => &["..", ".:", ".{", "."],
@@ -130,6 +103,56 @@ fn symbol_at(bytes: &[u8]) -> Option<&'static str> {
         b'=' => &["=.", "=:", "==", "=>", "="],
         b'>' => &[">/", ">:", ">=", ">>", ">"],
         b'?' => &["?!", "?+", "?/", "?0", "?1", "?:", "?=", "??", "?{", "?"],
+        b'@' => &[
+            "@::", "@>>", "@>/", "@>~", "@>^", "@>#", "@>*", "@:", "@>", "@@", "@.", "@*", "@?",
+            "@/", "@,", "@&", "@",
+        ],
+        b'[' => &["[:", "["],
+        b'\\' => &["\\:", "\\"],
+        b']' => &["]"],
+        b'^' => &["^{", "^:", "^?", "^=", "^/", "^0", "^1", "^+", "^"],
+        b'{' => &["{.", "{"],
+        b'|' => &["||/", "|{", "||", "|:", "|"],
+        b'}' => &["}"],
+        b'~' => &["~/", "~:", "~=", "~"],
+        _ => return None,
+    };
+    candidates
+        .iter()
+        .copied()
+        .find(|op| bytes.starts_with(op.as_bytes()))
+}
+
+// The compatibility scanner recognizes older compact boundaries for migration.
+// Outside the exceptions, both scanners read the same operator inventory.
+fn symbol_at(bytes: &[u8]) -> Option<&'static str> {
+    Some(match bytes.first().copied()? {
+        // Preserve compact multiplication followed by a selector, an
+        // existing dot compound, or an existing star compound. Two bare
+        // adjacent multiplications now need whitespace to distinguish `**`.
+        b'*' if bytes.get(1) == Some(&b'.')
+            && (symbol_at(&bytes[1..]).is_some_and(|op| op.len() > 1)
+                || bytes
+                    .get(2)
+                    .is_some_and(|b| ident_start(*b) || b.is_ascii_digit())) =>
+        {
+            "*"
+        }
+        b'*' if bytes.get(1) == Some(&b'*')
+            && matches!(bytes.get(2), Some(b'/' | b':' | b'=' | b'?')) =>
+        {
+            "*"
+        }
+        // A tuple comma may already be adjacent to a selector or an
+        // existing dot compound; retain that lexical boundary.
+        b',' if bytes.get(1) == Some(&b'.')
+            && (symbol_at(&bytes[1..]).is_some_and(|op| op.len() > 1)
+                || bytes
+                    .get(2)
+                    .is_some_and(|b| ident_start(*b) || b.is_ascii_digit())) =>
+        {
+            ","
+        }
         // Preserve compact ordinary application to an existing compound
         // operand or selector: @.field, @.1, @?{, @?!, and similar forms.
         // New star compounds do not split old compact tacit `@**` or `@*.`.
@@ -142,7 +165,7 @@ fn symbol_at(bytes: &[u8]) -> Option<&'static str> {
                         .get(2)
                         .is_some_and(|b| ident_start(*b) || b.is_ascii_digit())) =>
         {
-            &["@"]
+            "@"
         }
         // The new product sign is separated from its operands. Keep old
         // compact reference/application forms such as @&f, @&. and @&,.
@@ -152,18 +175,11 @@ fn symbol_at(bytes: &[u8]) -> Option<&'static str> {
                     || matches!(b, b';' | b')' | b']' | b'}')
                     || (*b == b',' && symbol_at(&bytes[2..]) == Some(","))
             }) {
-                &["@&"]
+                "@&"
             } else {
-                &["@"]
+                "@"
             }
         }
-        b'@' => &[
-            "@::", "@>>", "@>/", "@>~", "@>^", "@>#", "@>*", "@:", "@>", "@@", "@.", "@*", "@?",
-            "@/", "@,", "@",
-        ],
-        b'[' => &["[:", "["],
-        b'\\' => &["\\:", "\\"],
-        b']' => &["]"],
         // Only reserve complete result constructor tokens. The prefix
         // exponentiation alias can still be adjacent to a larger numeral,
         // a suffixed literal or a pre-existing compound plus operator.
@@ -172,15 +188,13 @@ fn symbol_at(bytes: &[u8]) -> Option<&'static str> {
                 .get(2)
                 .is_some_and(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.')) =>
         {
-            &["^"]
+            "^"
         }
         b'^' if bytes.get(1) == Some(&b'+')
             && symbol_at(&bytes[1..]).is_some_and(|op| op.len() > 1) =>
         {
-            &["^"]
+            "^"
         }
-        b'^' => &["^{", "^:", "^?", "^=", "^/", "^0", "^1", "^+", "^"],
-        b'{' => &["{.", "{"],
         // Keep a conversion following the separator available without
         // whitespace, just as before `|:` became a callable spelling.
         b'|' if bytes.get(1) == Some(&b':')
@@ -190,17 +204,17 @@ fn symbol_at(bytes: &[u8]) -> Option<&'static str> {
                     && !(bytes.get(3) == Some(&b'.')
                         && bytes.get(4).is_some_and(|b| ident_start(*b)))) =>
         {
-            &["|"]
+            "|"
         }
-        b'|' => &["||/", "|{", "||", "|:", "|"],
-        b'}' => &["}"],
-        b'~' => &["~/", "~:", "~=", "~"],
-        _ => return None,
-    };
-    candidates
-        .iter()
-        .copied()
-        .find(|op| bytes.starts_with(op.as_bytes()))
+        _ => return canonical_symbol_at(bytes),
+    })
+}
+
+/// An adjacent historical token pair needs a space to survive longest match.
+pub(crate) fn legacy_boundary(source: &str, left: &Token, right: &Token) -> bool {
+    left.end == right.start
+        && canonical_symbol_at(&source.as_bytes()[left.start..])
+            .is_some_and(|canonical| canonical.len() > left.text.len())
 }
 
 fn ident_start(b: u8) -> bool {
@@ -345,6 +359,20 @@ fn numeral_end(bytes: &[u8], start: usize) -> Result<usize, Error> {
 }
 
 pub fn lex(source: &str) -> Result<Vec<Token>, Error> {
+    lex_with(source, symbol_at)
+}
+
+/// Scan using canonical longest-match punctuation; adjacent independent
+/// operators must be separated explicitly. Historical source may require
+/// migration before using this token stream.
+pub fn lex_canonical(source: &str) -> Result<Vec<Token>, Error> {
+    lex_with(source, canonical_symbol_at)
+}
+
+fn lex_with(
+    source: &str,
+    symbol: impl Fn(&[u8]) -> Option<&'static str>,
+) -> Result<Vec<Token>, Error> {
     // Enforce ASCII across comments and literals too, and before slicing.
     if let Some(start) = source.bytes().position(|b| !b.is_ascii()) {
         let width = source[start..].chars().next().map_or(1, char::len_utf8);
@@ -409,7 +437,7 @@ pub fn lex(source: &str) -> Result<Vec<Token>, Error> {
                 take_while(bytes, i + 2, |b| b.is_ascii_digit())
             }
             _ => {
-                let op = symbol_at(&bytes[i..]).ok_or_else(|| {
+                let op = symbol(&bytes[i..]).ok_or_else(|| {
                     Error::new(i, format!("unexpected byte {:?}", b as char)).with_excerpt(i + 1)
                 })?;
                 if matches!(op, "+//" | "?/" | "~/" | "~:") {

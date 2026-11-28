@@ -2,7 +2,7 @@
 //! Never render a reconstructed AST: even filtered punctuation and comments
 //! belong to the user's original source.
 use crate::{
-    lexer::{compact_tacit_opening, is_ident, lex, Delimiter, Token},
+    lexer::{compact_tacit_opening, is_ident, legacy_boundary, lex, Delimiter, Token},
     parser::FormattingApplication,
     Error,
 };
@@ -106,6 +106,9 @@ fn spacing(source: &str, tokens: &[Token], i: usize) -> usize {
     let first = a.as_str();
     let second = b.as_str();
     let adjacent = tokens[i - 1].end == tokens[i].start;
+    if legacy_boundary(source, &tokens[i - 1], &tokens[i]) {
+        return 1;
+    }
 
     // Never fuse or separate reference/type punctuation whose parse may
     // depend on raw source adjacency, or manufacture a composite lexeme.
