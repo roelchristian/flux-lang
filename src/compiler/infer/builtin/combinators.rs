@@ -1,5 +1,6 @@
-//! Contextual inference for native optional and result combinators.
-use super::super::{b, f, o, p, result, s, Engine, Env, R};
+//! Contextual inference for native action, optional, result, and sequence combinators.
+use super::super::{a, b, f, o, p, result, s, Engine, Env, R};
+use crate::core::operation::CoreOp;
 use crate::parser::Expr;
 use crate::types::{Prim, Type};
 
@@ -10,6 +11,7 @@ impl Engine<'_> {
     pub(in crate::infer) fn map_container_hint(&mut self, want: Option<&Type>) -> Option<Type> {
         match want.map(|ty| self.cx.resolve(ty))? {
             Type::Optional(_) => Some(o(self.cx.fresh())),
+            Type::Action(_) => Some(a(self.cx.fresh())),
             Type::Result(_, err) => Some(result(self.cx.fresh(), *err)),
             Type::Dict(key, _) => Some(Type::Dict(key, b(self.cx.fresh()))),
             t if t.array_element().is_some() => Some(Type::dense_array(self.cx.fresh())),
@@ -27,6 +29,13 @@ impl Engine<'_> {
     ) -> Option<(Type, Type)> {
         let wanted = want.map(|ty| self.cx.resolve(ty));
         let (source, output) = match input {
+            Type::Action(item) => {
+                let mapped = match wanted {
+                    Some(Type::Action(ty)) => *ty,
+                    _ => self.cx.fresh(),
+                };
+                (item.as_ref(), a(mapped))
+            }
             Type::Optional(item) => {
                 let mapped = match wanted {
                     Some(Type::Optional(ty)) => *ty,
@@ -67,10 +76,151 @@ impl Engine<'_> {
             }
         };
         let mapped = match &output {
-            Type::Optional(t) | Type::Result(t, _) | Type::Seq(t) | Type::Dict(_, t) => t.as_ref(),
+            Type::Action(t)
+            | Type::Optional(t)
+            | Type::Result(t, _)
+            | Type::Seq(t)
+            | Type::Dict(_, t) => t.as_ref(),
             t => t.array_element().expect("supported mapped output"),
         };
         Some((f(source.clone(), mapped.clone()), output))
+    }
+
+    /// Share the rank-one contract between direct calls and instantiation of
+    /// first-class references. Expected types only specialize the appropriate
+    /// outer constructor; a nested result/action remains payload data.
+    pub(super) fn context_signature(
+        &mut self,
+        op: CoreOp,
+        want: Option<&Type>,
+    ) -> (Vec<Type>, Type) {
+        use CoreOp::*;
+        let wanted = want.map(|ty| self.cx.resolve(ty));
+        let (payload, error) = match wanted {
+            Some(Type::Action(t)) if op.action_combinator() => (Some(*t), None),
+            Some(Type::Optional(t)) if matches!(op, OptAp | OptCollect | OptTraverse) => {
+                (Some(*t), None)
+            }
+            Some(Type::Result(ok, err)) if matches!(op, ResAp | ResTraverse | ResBimap) => {
+                (Some(*ok), Some(*err))
+            }
+            Some(t @ Type::Seq(_)) if matches!(op, SeqAp | SeqBind) => (Some(t), None),
+            _ => (None, None),
+        };
+        let element = if matches!(
+            op,
+            ActionCollect
+                | ActionTraverse
+                | OptCollect
+                | OptTraverse
+                | ResTraverse
+                | SeqAp
+                | SeqBind
+        ) {
+            match payload {
+                Some(Type::Seq(item)) => *item,
+                _ => self.cx.fresh(),
+            }
+        } else {
+            payload.unwrap_or_else(|| self.cx.fresh())
+        };
+        let item = self.cx.fresh();
+        match op {
+            ActionPure => (vec![element.clone()], a(element)),
+            ActionMap => (vec![f(item.clone(), element.clone()), a(item)], a(element)),
+            ActionAp => (
+                vec![a(f(item.clone(), element.clone())), a(item)],
+                a(element),
+            ),
+            ActionBind => (
+                vec![f(item.clone(), a(element.clone())), a(item)],
+                a(element),
+            ),
+            ActionCollect => (vec![s(a(element.clone()))], a(s(element))),
+            ActionTraverse => (
+                vec![f(item.clone(), a(element.clone())), s(item)],
+                a(s(element)),
+            ),
+            OptAp => (
+                vec![o(f(item.clone(), element.clone())), o(item)],
+                o(element),
+            ),
+            OptCollect => (vec![s(o(element.clone()))], o(s(element))),
+            OptTraverse => (
+                vec![f(item.clone(), o(element.clone())), s(item)],
+                o(s(element)),
+            ),
+            ResAp | ResTraverse | ResBimap => {
+                self.saw_result = true;
+                let error = error.unwrap_or_else(|| self.cx.fresh());
+                match op {
+                    ResAp => (
+                        vec![
+                            result(f(item.clone(), element.clone()), error.clone()),
+                            result(item, error.clone()),
+                        ],
+                        result(element, error),
+                    ),
+                    ResTraverse => (
+                        vec![
+                            f(item.clone(), result(element.clone(), error.clone())),
+                            s(item),
+                        ],
+                        result(s(element), error),
+                    ),
+                    ResBimap => {
+                        let incoming = self.cx.fresh();
+                        (
+                            vec![
+                                f(item.clone(), element.clone()),
+                                f(incoming.clone(), error.clone()),
+                                result(item, incoming),
+                            ],
+                            result(element, error),
+                        )
+                    }
+                    _ => unreachable!(),
+                }
+            }
+            SeqAp => (
+                vec![s(f(item.clone(), element.clone())), s(item)],
+                s(element),
+            ),
+            SeqBind => (
+                vec![f(item.clone(), s(element.clone())), s(item)],
+                s(element),
+            ),
+            _ => unreachable!("operation with a contextual signature"),
+        }
+    }
+
+    pub(super) fn context_call(
+        &mut self,
+        env: &Env,
+        op: CoreOp,
+        args: &[Expr],
+        want: Option<&Type>,
+        effect: bool,
+    ) -> R<Type> {
+        let (input, output) = self.context_signature(op, want);
+        // Only type-checking order changes; checked HIR preserves written
+        // argument evaluation order. Concrete sources help overloaded refs.
+        // Honor an explicitly typed callback first when it supplies a better
+        // constraint on an otherwise ambiguous source.
+        let first_typed = self.known_callee(env, &args[0])
+            || matches!(&args[0], Expr::TypedLambda(_, ts, _) if ts.iter().all(Option::is_some));
+        let order: &[usize] = match args.len() {
+            1 => &[0],
+            2 if first_typed => &[0, 1],
+            2 => &[1, 0],
+            3 => &[2, 0, 1],
+            _ => unreachable!("registered contextual arity"),
+        };
+        let mut bottom = false;
+        for &i in order {
+            bottom |= self.expr(env, &args[i], Some(&input[i]), effect)? == Type::Never;
+        }
+        Ok(if bottom { Type::Never } else { output })
     }
 
     pub(super) fn result_constructor(&mut self, op: &str, want: Option<&Type>) -> (Type, Type) {

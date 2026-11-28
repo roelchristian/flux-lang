@@ -21,6 +21,7 @@ pub(super) enum WitnessedOp {
     Join(CoreOp),
     Relation(CoreOp),
     Combinator(CoreOp),
+    Action(CoreOp),
     LinearAlgebra(CoreOp),
     Statistica(CoreOp),
     Query(CoreOp),
@@ -30,7 +31,9 @@ pub(super) enum WitnessedOp {
 }
 
 pub(super) fn witnessed_op(op: CoreOp) -> Option<WitnessedOp> {
-    Some(if array::handles(op) {
+    Some(if op.action_combinator() {
+        WitnessedOp::Action(op)
+    } else if array::handles(op) {
         WitnessedOp::Dense(op)
     } else if array_sequences::handles(op) {
         WitnessedOp::Indexed(op)
@@ -171,6 +174,7 @@ impl Eval<'_> {
             WitnessedOp::Combinator(core) => {
                 combinators::apply(core, args, inputs, output, self, span)
             }
+            WitnessedOp::Action(core) => self.suspend_context(core, args, inputs, output, span),
             WitnessedOp::Statistica(core) => {
                 self.tick(span)?;
                 if args.len() != operation_arity(core, span)? || inputs.len() != args.len() {
@@ -349,8 +353,11 @@ impl Eval<'_> {
             }
             OptMap | OptBind | OptResult | ResMap | ResMapErr | ResCollect | ResPartition
             | ResOk | ResOptional | ResBind | ResultSuccess | ResultFailure | ReadLine | FsList
-            | FsMkdir | FsBase | FsJoin | SysArgs | SysEnv | SysPid | StrUpper | StrLower
-            | StrTrim | StrSplit | StrJoin | RxFind | DtDays | DtDate | JsonEncode | JsonDecode => {
+            | OptAp | OptCollect | OptTraverse | ResAp | ResTraverse | ResBimap | SeqAp
+            | SeqBind | ActionPure | ActionMap | ActionAp | ActionBind | ActionCollect
+            | ActionTraverse | FsMkdir | FsBase | FsJoin | SysArgs | SysEnv | SysPid | StrUpper
+            | StrLower | StrTrim | StrSplit | StrJoin | RxFind | DtDays | DtDate | JsonEncode
+            | JsonDecode => {
                 return Err(invariant(
                     span,
                     "checked standard library operation has no implementation",

@@ -2,7 +2,7 @@
 
 Flux is a statically typed, array-oriented language for exact arithmetic,
 data transformation, and scripting. Its strict prefix notation writes
-`+ 2 3` for addition. **Draft 0.32 Fundamenta** uses the same checked
+`+ 2 3` for addition. **Draft 0.33 Contextus** uses the same checked
 interpreter for scripts and the REPL.
 
 ## Quickstart

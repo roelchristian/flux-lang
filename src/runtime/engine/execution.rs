@@ -596,6 +596,7 @@ impl Eval<'_> {
             return result;
         }
         match action.as_ref() {
+            Action::Context(_) => self.force_context(action, span),
             Action::Library(..) => Err(invariant(span, "unknown standard library action")),
             Action::IoRead(_) | Action::IoWrite(..) | Action::IoExists(_) | Action::IoPrint(_) => {
                 Err(invariant(span, "fallible I/O action has no implementation"))

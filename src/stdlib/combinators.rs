@@ -3,23 +3,27 @@ use super::{
     fun_arg, invariant, operation_arity, succeeded, CoreOp, Eval, Failure, Rc, Span, Type, R, V,
 };
 
+#[path = "contexts.rs"]
+mod contexts;
+
 pub(super) fn handles(op: CoreOp) -> bool {
     use CoreOp::*;
-    matches!(
-        op,
-        OptMap
-            | OptBind
-            | OptResult
-            | ResMap
-            | ResBind
-            | ResMapErr
-            | ResCollect
-            | ResPartition
-            | ResOk
-            | ResOptional
-            | ResultSuccess
-            | ResultFailure
-    )
+    op.pure_context_combinator()
+        || matches!(
+            op,
+            OptMap
+                | OptBind
+                | OptResult
+                | ResMap
+                | ResBind
+                | ResMapErr
+                | ResCollect
+                | ResPartition
+                | ResOk
+                | ResOptional
+                | ResultSuccess
+                | ResultFailure
+        )
 }
 
 pub(super) fn apply(
@@ -34,6 +38,9 @@ pub(super) fn apply(
     eval.tick(span)?;
     if operands.len() != operation_arity(op, span)? {
         return Err(invariant(span, "invalid checked combinator arity"));
+    }
+    if op.pure_context_combinator() {
+        return contexts::apply(op, &operands, types, output, eval, span);
     }
     let wrong = || invariant(span, "invalid checked option/result combinator operands");
     let mut operands = operands.into_iter();

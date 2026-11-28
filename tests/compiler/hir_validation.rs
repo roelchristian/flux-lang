@@ -227,7 +227,10 @@ check := ^+ mapped;
         }
         let error = hir::validate(&copy).unwrap_err();
         assert_eq!(error.structured().unwrap().category, Category::InvalidHir);
-        assert!(error.message.contains("option or result"));
+        assert!(
+            error.message.contains("contextual operation disagrees"),
+            "{error}"
+        );
     };
     for op in [
         CoreOp::ResultSuccess,

@@ -43,6 +43,16 @@ impl Engine<'_> {
         {
             return self.tabular_types(op, xs);
         }
+        if let Some(op) = spec
+            .and_then(|entry| entry.op)
+            .filter(|op| op.context_combinator())
+        {
+            let (input, output) = self.context_signature(op, want);
+            for (actual, expected) in xs.iter().zip(&input) {
+                self.unify(actual, expected)?;
+            }
+            return Ok(output);
+        }
         Ok(match n {
             "^0" | "^1" => {
                 let (payload, result) = self.result_constructor(n, want);

@@ -60,6 +60,36 @@ const LOGIC: &[Case] = &[
     ("?!", "?! (?1 5z)", "5"),
 ];
 
+const ACTION_CONTEXTS: &[Case] = &[
+    ("act.pure", "! (act.pure 4z)", "4"),
+    ("act.map", "! (act.map &inc (act.pure 4z))", "5"),
+    ("act.ap", "! (act.ap (act.pure &inc) (act.pure 4z))", "5"),
+    ("act.bind", "! (act.bind &plus_ten (act.pure 4z))", "14"),
+    (
+        "act.collect",
+        "! (act.collect [act.pure 3z act.pure 4z])",
+        "[3 4]",
+    ),
+    (
+        "act.traverse",
+        "! (act.traverse &plus_ten [3z 4z])",
+        "[13 14]",
+    ),
+    ("@:", "! (@: &inc (act.pure 4z))", "5"),
+    ("@:", "! (@ (@ action_map &inc) (act.pure 7z))", "8"),
+];
+
+const PURE_CONTEXTS: &[Case] = &[
+    ("opt.ap", "opt.ap (?1 &inc) (?1 4z)", "?1 5"),
+    ("opt.collect", "opt.collect [?1 3z ?1 4z]", "?1 [3 4]"),
+    ("opt.traverse", "opt.traverse &maybe [3z 4z]", "?1 [4 5]"),
+    ("res.ap", "res.ap ready_fn ready_arg", "ok 5"),
+    ("res.traverse", "res.traverse &success [3z 4z]", "ok [4 5]"),
+    ("res.bimap", "res.bimap &inc &code failed_arg", "err 23"),
+    ("seq.ap", "seq.ap [&inc &halve] [4z 6z]", "[5 7 2 3]"),
+    ("seq.bind", "seq.bind &twice [3z 4z]", "[3 3 4 4]"),
+];
+
 const RESULT_CONSTRUCTORS: &[Case] = &[
     ("^0", "failed", "err missing"),
     ("^1", "ready", "ok 6"),
@@ -790,6 +820,8 @@ fn every_runtime_registry_entry_has_a_strict_fixture() {
         ARITHMETIC,
         LOGIC,
         RESULT_CONSTRUCTORS,
+        ACTION_CONTEXTS,
+        PURE_CONTEXTS,
         COLLECTIONS,
         REDUCTIONS,
         TABLES,
@@ -848,6 +880,30 @@ step(x:z):z^s := ^1 (+ x 1z);
 "#,
         RESULT_CONSTRUCTORS,
     );
+}
+
+const CONTEXT_DEFS: &str = r#"<< "act"; << "opt"; << "res"; << "seq";
+inc(x:z):z := + x 1z;
+halve(x:z):z := // x 2z;
+twice(x:z):[z] := [x x];
+plus_ten(x:z):!z := act.pure (+ x 10z);
+maybe(x:z):?z := ?1 (inc x);
+success(x:z):z^s := ^1 (inc x);
+code(x:s):z := 23z;
+ready_fn:(z->z)^s := ^1 &inc;
+ready_arg:z^s := ^1 4z;
+failed_arg:z^s := ^0 "missing";
+action_map:(z->z)->!z->!z := &@:;
+"#;
+
+#[test]
+fn pure_applicatives_and_traversals_execute_in_hir() {
+    assert_cases_with(CONTEXT_DEFS, PURE_CONTEXTS);
+}
+
+#[test]
+fn suspended_applicatives_and_traversals_execute_in_hir() {
+    assert_cases_with(CONTEXT_DEFS, ACTION_CONTEXTS);
 }
 
 #[test]

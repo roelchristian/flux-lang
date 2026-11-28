@@ -337,6 +337,10 @@
     "stdout": "(16, 64, 20)\n[2 6 12 20]\n"
   },
   {
+    "entry": "examples/tacit/contexts.flx",
+    "stdout": "11\n?1 [2 3]\n"
+  },
+  {
     "entry": "examples/tacit/calculus.flx",
     "stdout": "(array [2] [7 11], 5/8, -4)\n"
   },

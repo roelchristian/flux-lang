@@ -328,7 +328,18 @@ impl Lower<'_> {
                 }
             }
             Expr::Ref(s) => {
-                let target = self.target(e, s, span)?;
+                let mut target = self.target(e, s, span)?;
+                if matches!(target, Target::Builtin(CoreOp::Map))
+                    && matches!(
+                        self.inference.type_of(e),
+                        Some(Type::Fun(_, tail)) if matches!(
+                            tail.as_ref(),
+                            Type::Fun(input, _) if matches!(input.as_ref(), Type::Action(_))
+                        )
+                    )
+                {
+                    target = Target::Builtin(CoreOp::ActionMap);
+                }
                 if matches!(
                     target,
                     Target::Builtin(
@@ -342,7 +353,19 @@ impl Lower<'_> {
                 }
                 Reference(target)
             }
-            Expr::Call(s, a) => Call(self.target(e, s, span)?, self.list(a, span)?),
+            Expr::Call(s, args) => {
+                let mut target = self.target(e, s, span)?;
+                if matches!(target, Target::Builtin(CoreOp::Map))
+                    && matches!(
+                        args.get(1)
+                            .and_then(|source| self.inference.type_of(source)),
+                        Some(Type::Action(_))
+                    )
+                {
+                    target = Target::Builtin(CoreOp::ActionMap);
+                }
+                Call(target, self.list(args, span)?)
+            }
             Expr::Tuple(es) => Tuple(self.list(es, span)?),
             Expr::Array(es) => Sequence(self.list(es, span)?),
             Expr::Cases(branches, otherwise) => {

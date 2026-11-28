@@ -12,6 +12,7 @@ use std::{
 };
 mod application;
 mod array_builder;
+mod contexts;
 mod control;
 mod evidence;
 mod execution;
@@ -19,6 +20,7 @@ mod frames;
 mod host;
 mod primitives;
 
+pub(super) use contexts::Suspension;
 pub(super) use control::{error, invariant, succeeded, Control, Failure, R};
 use evidence::{contains_open_row, RowInstances};
 pub(super) use evidence::{fun_arg, inner_type};

@@ -37,16 +37,7 @@ impl Eval<'_> {
     ) -> R<V> {
         let mark = self.frames.len();
         let result = run(self);
-        let can_escape = accumulator
-            .find_map(|ty| {
-                (matches!(
-                    ty,
-                    Type::Fun(..) | Type::Action(_) | Type::Nominal(_) | Type::Var(_)
-                ) || matches!(ty, Type::Applied(..) if ty.array_element().is_none()))
-                .then_some(())
-            })
-            .is_some();
-        if result.is_ok() && !can_escape {
+        if result.is_ok() && !may_carry_recursive_value(accumulator) {
             self.frames.truncate(mark);
         }
         result
@@ -227,7 +218,7 @@ impl Eval<'_> {
 // independent of array/sequence length. Opaque nominals, functions, actions
 // and open rows may grow recursive structure on each iteration. Keep their
 // transitions checked without re-entering Rust evaluation recursively.
-fn may_carry_recursive_value(ty: &Type) -> bool {
+pub(super) fn may_carry_recursive_value(ty: &Type) -> bool {
     ty.find_map(|node| {
         (matches!(
             node,

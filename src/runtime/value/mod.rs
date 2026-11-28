@@ -90,8 +90,8 @@ pub(in crate::hir_eval) struct DataFold {
     pub batch: Type,
     pub accumulator: Type,
 }
-#[derive(Clone)]
 pub(in crate::hir_eval) enum Action {
+    Context(super::engine::Suspension),
     Block { expr: ExprId, env: usize },
     IoRead(Rc<str>),
     IoWrite(Rc<str>, Rc<str>),

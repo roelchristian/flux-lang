@@ -1,0 +1,245 @@
+//! Pure Option, Result and sequence contexts. These operations are dispatched
+//! by the checked CoreOp, never by searching runtime operand tags for a match.
+use crate::hir_eval::{
+    error, invariant, resources, succeeded, Control, CoreOp, Eval, Rc, Span, Type, R, V,
+};
+
+#[derive(Clone, Copy)]
+enum Partial {
+    Option,
+    Result,
+}
+
+impl Partial {
+    fn open(self, value: &V, span: Span) -> R<Result<&V, V>> {
+        match (self, value) {
+            (Self::Option, V::Optional(Some(value))) | (Self::Result, V::Outcome(Ok(value))) => {
+                Ok(Ok(value))
+            }
+            (Self::Option, V::Optional(None)) => Ok(Err(V::Optional(None))),
+            (Self::Result, V::Outcome(Err(failure))) => {
+                Ok(Err(V::Outcome(Err(Rc::clone(failure)))))
+            }
+            _ => Err(invalid(span)),
+        }
+    }
+
+    fn close(self, value: V) -> V {
+        match self {
+            Self::Option => V::Optional(Some(Rc::new(value))),
+            Self::Result => succeeded(value),
+        }
+    }
+}
+
+fn invalid(span: Span) -> Control {
+    invariant(span, "invalid checked context combinator operands")
+}
+
+fn sequence_limit(span: Span) -> Control {
+    error(
+        span,
+        "context combinator output exceeds the collection limit",
+    )
+}
+
+fn seq(value: &V, span: Span) -> R<&[V]> {
+    match value {
+        V::Sequence(items) => Ok(items),
+        _ => Err(invalid(span)),
+    }
+}
+
+/// The pre-Fundamenta vector holds its capacity leases while being built.
+/// When stacked on Fundamenta, finish adopts them into the sequence backing.
+#[derive(Default)]
+struct OutputBuffer {
+    items: Vec<V>,
+    leases: Vec<resources::MemoryReservation>,
+}
+
+impl OutputBuffer {
+    fn reserve(&mut self, count: usize, exact: bool, span: Span) -> R<()> {
+        let limit = resources::limits().max_elements;
+        let required = self
+            .items
+            .len()
+            .checked_add(count)
+            .filter(|&len| len <= limit)
+            .ok_or_else(|| sequence_limit(span))?;
+        let capacity = self.items.capacity();
+        if required <= capacity {
+            return Ok(());
+        }
+
+        // Growing a successful prefix should not fail just because there
+        // isn't room for the amortized extra capacity, or reserve the unused
+        // suffix of a traversal which is about to return a typed failure.
+        let target = if exact {
+            required
+        } else {
+            let available = resources::available_memory() / std::mem::size_of::<V>().max(1);
+            capacity
+                .saturating_mul(2)
+                .min(limit)
+                .min(capacity.saturating_add(available))
+                .max(required)
+        };
+        let lease =
+            resources::reserve_for::<V>(target - capacity).map_err(|why| error(span, why))?;
+        self.items
+            .try_reserve_exact(target - self.items.len())
+            .map_err(|_| error(span, "context combinator allocation failed"))?;
+        self.leases.push(lease);
+        Ok(())
+    }
+
+    fn append(&mut self, items: &[V], eval: &mut Eval<'_>, span: Span) -> R<()> {
+        self.reserve(items.len(), false, span)?;
+        eval.charge_work(items.len(), span)?;
+        self.items.extend_from_slice(items);
+        Ok(())
+    }
+
+    fn finish(self) -> V {
+        V::Sequence(resources::SharedValues::adopt(self.items, self.leases))
+    }
+}
+
+fn invoke(eval: &mut Eval<'_>, f: &V, value: &V, input: &Type, output: &Type, span: Span) -> R<V> {
+    eval.stream_frame_scope(output, |eval| {
+        eval.apply_unary(
+            f.clone(),
+            value.clone(),
+            input.clone(),
+            output.clone(),
+            span,
+        )
+    })
+}
+
+fn apply_partial(
+    context: Partial,
+    contexts: (&V, &V),
+    types: (&Type, &Type),
+    eval: &mut Eval<'_>,
+    span: Span,
+) -> R<V> {
+    // Even when both fail, the function context supplies the failure.
+    let f = match context.open(contexts.0, span)? {
+        Ok(f) => f,
+        Err(failed) => return Ok(failed),
+    };
+    let value = match context.open(contexts.1, span)? {
+        Ok(value) => value,
+        Err(failed) => return Ok(failed),
+    };
+    Ok(context.close(invoke(eval, f, value, types.0, types.1, span)?))
+}
+
+fn traverse(
+    context: Partial,
+    values: &[V],
+    mut project: impl FnMut(&mut Eval<'_>, &V) -> R<V>,
+    eval: &mut Eval<'_>,
+    span: Span,
+) -> R<V> {
+    let mut result = OutputBuffer::default();
+    for value in values {
+        eval.tick(span)?;
+        let projected = project(eval, value)?;
+        match context.open(&projected, span)? {
+            Ok(item) => {
+                result.reserve(1, false, span)?;
+                result.items.push(item.clone());
+            }
+            Err(failed) => return Ok(failed),
+        }
+    }
+    Ok(context.close(result.finish()))
+}
+
+pub(super) fn apply(
+    op: CoreOp,
+    values: &[V],
+    types: &[Type],
+    output: &Type,
+    eval: &mut Eval<'_>,
+    span: Span,
+) -> R<V> {
+    use CoreOp::*;
+    match (op, values, types, output) {
+        (OptAp, [f, x], [_, Type::Optional(input)], Type::Optional(output)) => {
+            apply_partial(Partial::Option, (f, x), (input, output), eval, span)
+        }
+        (ResAp, [f, x], [_, Type::Result(input, _)], Type::Result(output, _)) => {
+            apply_partial(Partial::Result, (f, x), (input, output), eval, span)
+        }
+        (OptCollect, [xs], [Type::Seq(_)], Type::Optional(_)) => traverse(
+            Partial::Option,
+            seq(xs, span)?,
+            |_, x| Ok(x.clone()),
+            eval,
+            span,
+        ),
+        (OptTraverse | ResTraverse, [f, xs], [Type::Fun(_, mapped), Type::Seq(input)], _) => {
+            let context = if op == OptTraverse {
+                Partial::Option
+            } else {
+                Partial::Result
+            };
+            traverse(
+                context,
+                seq(xs, span)?,
+                |eval, x| invoke(eval, f, x, input, mapped, span),
+                eval,
+                span,
+            )
+        }
+        (
+            ResBimap,
+            [f, g, V::Outcome(value)],
+            [_, _, Type::Result(input_ok, input_err)],
+            Type::Result(output_ok, output_err),
+        ) => match value {
+            Ok(value) => Ok(succeeded(invoke(
+                eval, f, value, input_ok, output_ok, span,
+            )?)),
+            Err(failure) => {
+                let mapped = invoke(eval, g, &failure.payload, input_err, output_err, span)?;
+                let mut failure = Rc::clone(failure);
+                Rc::make_mut(&mut failure).payload = Rc::new(mapped);
+                Ok(V::Outcome(Err(failure)))
+            }
+        },
+        (SeqAp, [functions, xs], [Type::Seq(_), Type::Seq(input)], Type::Seq(output)) => {
+            let functions = seq(functions, span)?;
+            let xs = seq(xs, span)?;
+            let count = functions
+                .len()
+                .checked_mul(xs.len())
+                .ok_or_else(|| sequence_limit(span))?;
+            let mut result = OutputBuffer::default();
+            result.reserve(count, true, span)?;
+            if count != 0 {
+                for f in functions {
+                    for x in xs {
+                        eval.tick(span)?;
+                        result.items.push(invoke(eval, f, x, input, output, span)?);
+                    }
+                }
+            }
+            Ok(result.finish())
+        }
+        (SeqBind, [f, xs], [_, Type::Seq(input)], Type::Seq(_)) => {
+            let mut result = OutputBuffer::default();
+            for x in seq(xs, span)? {
+                eval.tick(span)?;
+                let items = invoke(eval, f, x, input, output, span)?;
+                result.append(seq(&items, span)?, eval, span)?;
+            }
+            Ok(result.finish())
+        }
+        _ => Err(invalid(span)),
+    }
+}
