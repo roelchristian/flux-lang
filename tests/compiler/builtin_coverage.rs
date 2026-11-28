@@ -80,6 +80,11 @@ const ACTION_CONTEXTS: &[Case] = &[
 ];
 
 const PURE_CONTEXTS: &[Case] = &[
+    ("@::", "@:: (?1 &inc) (?1 4z)", "?1 5"),
+    ("@>>", "@>> &maybe (?1 4z)", "?1 5"),
+    ("@>/", "@>/ &maybe [4z 7z]", "?1 [5 8]"),
+    // This identity is reached through the written modifier, never an import.
+    ("iter.repeat", "@ (@>^ 3n &inc) 2z", "5"),
     ("opt.ap", "opt.ap (?1 &inc) (?1 4z)", "?1 5"),
     ("opt.collect", "opt.collect [?1 3z ?1 4z]", "?1 [3 4]"),
     ("opt.traverse", "opt.traverse &maybe [3z 4z]", "?1 [4 5]"),
