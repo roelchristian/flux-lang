@@ -27,16 +27,23 @@ pub(super) fn try_eval(eval: &mut Eval<'_>, root: ExprId, env: usize) -> Attempt
     let Some(candidate) = proof::Candidate::new(eval.p, root, ready) else {
         return Attempt::Miss;
     };
-    let Some(checked) =
-        candidate.validate(eval.p, root, eval.fuel, eval.depth, eval.max_depth, ready)
-    else {
+    let Some(checked) = candidate.validate(
+        eval.p,
+        root,
+        eval.fuel.remaining(),
+        eval.depth,
+        eval.max_depth,
+        ready,
+    ) else {
         return Attempt::Miss;
     };
     let result = execute::run(&candidate, &checked, eval.p.node(root).span);
     if matches!(result, Attempt::Done(Ok(_))) {
         // The ordinary top-down entries and bottom-up core charges have
         // already been checked in exact source order; only now commit fuel.
-        eval.fuel = checked.fuel;
+        eval.fuel
+            .charge(eval.fuel.remaining() - checked.fuel)
+            .expect("admitted fuel");
     }
     result
 }

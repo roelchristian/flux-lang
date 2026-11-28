@@ -138,10 +138,13 @@ def main():
                           help="verify and time inference, sequence tails and dictionary equality")
     parser.add_argument("--reference", action="store_true", help="disable runtime optimisations")
     parser.add_argument("--metrics", action="store_true", help="include work and tracked allocation counters")
+    parser.add_argument("--work-limit", type=int, help="override the logical work allowance in both arms")
     parser.add_argument("--baseline", type=Path, help="pair samples against a second release binary")
     cli = parser.parse_args()
     if cli.runs < 3:
         parser.error("--runs must be at least 3")
+    if cli.work_limit is not None and cli.work_limit < 1:
+        parser.error("--work-limit must be positive")
     path = cli.binary.resolve(strict=True)
     baseline = cli.baseline.resolve(strict=True) if cli.baseline else None
     specimens = (
@@ -154,8 +157,11 @@ def main():
         (name, source, None) for name, source in specimens
     )
     overrides = {}
-    if cli.post_structura:
-        overrides["FLUX_MAX_WORK"] = "12000000"
+    if cli.work_limit is not None:
+        overrides["FLUX_MAX_WORK"] = str(cli.work_limit)
+    elif cli.post_structura:
+        # Weighted structural comparisons require 12,048,013 units for this corpus.
+        overrides["FLUX_MAX_WORK"] = "16000000"
     if cli.reference:
         overrides["FLUX_OPTIMIZE"] = "0"
     if cli.metrics:

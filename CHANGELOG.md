@@ -5,6 +5,8 @@ notes and superseded specifications are in [Git history](https://github.com/roel
 
 ## Unreleased
 
+- Custodia III: share logical work across execution paths, with weighted wide
+  arithmetic and scratch admission, structural comparison, text and sorting.
 - Custodia II: reclaim proven non-escaping activation frames, detach admitted
   root-only captures, and track lexical storage under an independent frame cap.
 - Custodia I: retain runtime allocation leases across aggregate values, wide

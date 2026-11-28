@@ -2,9 +2,9 @@
 //! admissible collection kinds and result types; this layer checks runtime
 //! bounds and shapes, and carries the typed table layout into empty results.
 use super::{
-    as_bool, as_ratio, as_seq, collection, equal, error, exact_binary, exact_i128, exact_index,
-    invariant, key, layout, order, rational, resources, wrap_shared, CoreOp, Domain, Eval,
-    NumericResult, Rc, Span, TableSchema, Type, R, V,
+    as_bool, as_ratio, as_seq, collection, equal_metered, error, exact_binary, exact_i128,
+    exact_index, find_key, invariant, key_metered, layout, order, rational, resources, wrap_shared,
+    CoreOp, Domain, Eval, NumericResult, Rc, Span, TableSchema, Type, R, V,
 };
 use crate::hir_eval::resources::{SharedValues, TrackedVec};
 use num_integer::Integer;
@@ -139,10 +139,19 @@ fn distinct(v: &V, span: Span) -> R<V> {
         // The scalar hash uses exactly equal's scalar equivalences (including
         // numeric kinds and signed real zero). Composite equality falls back
         // to ordered structural comparisons.
-        let novel = key(entry).map_or_else(
-            || !out.iter().any(|old| equal(old, entry)),
-            |k| scalars.insert(k),
-        );
+        let novel = if let Some(key) = key_metered(entry).map_err(|why| error(span, why))? {
+            scalars.insert(key)
+        } else {
+            let mut unseen = true;
+            for old in out.iter() {
+                resources::charge_native_work(1).map_err(|why| error(span, why))?;
+                if equal_metered(old, entry).map_err(|why| error(span, why))? {
+                    unseen = false;
+                    break;
+                }
+            }
+            unseen
+        };
         if novel {
             out.try_push(entry.clone())
                 .map_err(|why| error(span, why))?;
@@ -154,10 +163,7 @@ fn distinct(v: &V, span: Span) -> R<V> {
 fn lookup(args: &[V], span: Span) -> R<V> {
     let key = &args[0];
     let found = match &args[1] {
-        V::Dict(xs) => xs
-            .iter()
-            .find(|(k, _)| equal(k, key))
-            .map(|(_, v)| v.clone()),
+        V::Dict(xs) => find_key(xs, key).map_err(|why| error(span, why))?.cloned(),
         v => {
             let xs = collection(v.clone(), span)?;
             if let Some(i) = index(key, span)?.checked_sub(1) {
@@ -193,6 +199,13 @@ fn window(op: CoreOp, args: &[V], span: Span) -> R<V> {
         })
     };
     if let V::String(s) = input {
+        // Preserve the pre-existing one-based slice diagnostic before work.
+        if op == Slice && first == 0 {
+            return Err(error(span, "slice start is one-based"));
+        }
+        // Character counting and boundary discovery are separate scans.
+        let units = resources::byte_work(s.len()).saturating_mul(3);
+        resources::charge_native_work(units).map_err(|why| error(span, why))?;
         let (a, b) = limits(s.chars().count())?;
         let byte = |i| s.char_indices().nth(i).map_or(s.len(), |(pos, _)| pos);
         return crate::hir_eval::value::Text::copy(&s[byte(a)..byte(b)])
@@ -211,6 +224,8 @@ fn window(op: CoreOp, args: &[V], span: Span) -> R<V> {
 
 fn reverse(v: &V, span: Span) -> R<V> {
     if let V::String(s) = v {
+        resources::charge_native_work(resources::byte_work(s.len()))
+            .map_err(|why| error(span, why))?;
         return crate::hir_eval::value::Text::build(s.len(), |out| out.extend(s.chars().rev()))
             .map(V::String)
             .map_err(|why| error(span, why));

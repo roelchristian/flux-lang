@@ -116,7 +116,7 @@ fn evaluate_observed(
         stdin,
         args,
         output,
-        fuel: options.resources.max_work,
+        fuel: scope.work(),
         depth: 0,
         max_depth: options.resources.max_depth,
         effects: 0,
@@ -146,7 +146,7 @@ fn evaluate_observed(
     };
     cancellation::checkpoint(entry_span)?;
     if let (Some(report), Some(mut counters)) = (measured, eval.numerical_metrics) {
-        counters.work_units = options.resources.max_work - eval.fuel;
+        counters.work_units = options.resources.max_work - eval.fuel.remaining();
         (counters.tracked_peak_bytes, counters.tracked_alloc_bytes) = scope.tracked_memory();
         *report = counters;
     }
@@ -398,7 +398,7 @@ fn view_rendered_with_host_options_prevalidated(
         sink,
         (options.0, options.1, None, None),
         |eval| {
-            stats.work_used = stats.work_limit - eval.fuel;
+            stats.work_used = stats.work_limit - eval.fuel.remaining();
             stats.frames = eval.frames.len();
             stats.tracked_peak_bytes = resources::tracked_peak_bytes();
         },

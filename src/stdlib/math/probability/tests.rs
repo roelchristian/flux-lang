@@ -1,6 +1,7 @@
 use super::{Distribution as D, ProbabilityError as E, Work};
+use crate::hir_eval::resources::WorkBudget;
 
-fn unlimited(fuel: &mut usize) -> Work<'_> {
+fn unlimited(fuel: &WorkBudget) -> Work<'_> {
     Work::new(fuel, usize::MAX)
 }
 
@@ -64,8 +65,8 @@ fn support_parameters_and_unavailable_moments_are_distinct() {
         .pdf(f64::INFINITY),
         Err(E::NonFinite)
     );
-    let mut fuel = usize::MAX;
-    let work = &mut unlimited(&mut fuel);
+    let fuel = WorkBudget::new(usize::MAX);
+    let work = &mut unlimited(&fuel);
     assert_eq!(
         D::Normal { mean: 0.0, sd: 1.0 }.quantile(0.0, work),
         Err(E::OutOfRange)
@@ -84,8 +85,8 @@ fn support_parameters_and_unavailable_moments_are_distinct() {
 
 #[test]
 fn cdf_and_quantile_match_exact_identities() {
-    let mut fuel = usize::MAX;
-    let work = &mut unlimited(&mut fuel);
+    let fuel = WorkBudget::new(usize::MAX);
+    let work = &mut unlimited(&fuel);
     let x = 10.0;
     let exponent = -5.0;
     let expected_normal_tail = 7.619_853_024_160_526e-24;
@@ -161,8 +162,8 @@ fn cdf_and_quantile_match_exact_identities() {
 
 #[test]
 fn far_gamma_tails_do_not_use_the_rounded_complement_or_stall_near_the_mode() {
-    let mut fuel = usize::MAX;
-    let work = &mut unlimited(&mut fuel);
+    let fuel = WorkBudget::new(usize::MAX);
+    let work = &mut unlimited(&fuel);
     let small = D::Gamma {
         shape: 0.1,
         scale: 1.0,
@@ -194,8 +195,8 @@ fn far_gamma_tails_do_not_use_the_rounded_complement_or_stall_near_the_mode() {
 
 #[test]
 fn discrete_quantile_crossings_and_neighbor_probabilities() {
-    let mut fuel = usize::MAX;
-    let work = &mut unlimited(&mut fuel);
+    let fuel = WorkBudget::new(usize::MAX);
+    let work = &mut unlimited(&fuel);
     for (d, expected, atom) in [
         (D::Binomial { n: 4, p: 0.5 }, 2.0, 0.6875_f64),
         (D::Binomial { n: 5, p: 0.75 }, 2.0, 0.103_515_625_f64),
@@ -215,8 +216,8 @@ fn uniform_quantile_retains_small_balances_between_huge_endpoints() {
     let hi = f64::from_bits((-lo).to_bits() - 1);
     let d = D::Uniform { lo, hi };
     assert_eq!(d.mean(), Ok((hi + lo) * 0.5));
-    let mut fuel = usize::MAX;
-    let work = &mut unlimited(&mut fuel);
+    let fuel = WorkBudget::new(usize::MAX);
+    let work = &mut unlimited(&fuel);
     assert_eq!(d.quantile(0.5, work), d.mean());
     let overflow = D::Uniform {
         lo: -f64::MAX,
@@ -233,18 +234,18 @@ fn probability_evaluation_charges_actual_work_and_numeric_iterations() {
         shape: 10.0,
         scale: 1.0,
     };
-    let mut fuel = 1;
-    let work = &mut Work::new(&mut fuel, 1);
+    let fuel = WorkBudget::new(1);
+    let work = &mut Work::new(&fuel, 1);
     assert_eq!(norm.cdf(0.0, work), Ok(0.5));
     assert_eq!(norm.cdf(0.0, work), Err(E::WorkLimit));
 
-    let mut fuel = 100;
-    let work = &mut Work::new(&mut fuel, 1);
+    let fuel = WorkBudget::new(100);
+    let work = &mut Work::new(&fuel, 1);
     assert_eq!(gamma.cdf(10.0, work), Err(E::IterationLimit));
-    assert_eq!(fuel, 98);
+    assert_eq!(fuel.remaining(), 98);
 
-    let mut fuel = 100;
-    let work = &mut Work::new(&mut fuel, 0);
+    let fuel = WorkBudget::new(100);
+    let work = &mut Work::new(&fuel, 0);
     assert_eq!(
         D::Uniform { lo: 0.0, hi: 2.0 }.quantile(0.25, work),
         Ok(0.5)
@@ -254,8 +255,8 @@ fn probability_evaluation_charges_actual_work_and_numeric_iterations() {
 
 #[test]
 fn beta_tail_limits_are_stable_at_tiny_and_stiff_shape_parameters() {
-    let mut fuel = usize::MAX;
-    let work = &mut unlimited(&mut fuel);
+    let fuel = WorkBudget::new(usize::MAX);
+    let work = &mut unlimited(&fuel);
     let small = D::Beta {
         alpha: 1e-50,
         beta: 10.0,

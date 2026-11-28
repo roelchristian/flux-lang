@@ -1,8 +1,8 @@
 //! Explicit indexed sequence operations. Unlike dense-array operations these
 //! consume and produce ordinary, potentially nested Flux sequences.
 use super::super::{
-    error, exact_i128, exact_index, invariant, order, resources, CoreOp, Domain, Eval, Ordering,
-    Rc, Span, Type, R, V,
+    error, exact_i128, exact_index, invariant, order, order_metered, resources, sort_work, CoreOp,
+    Domain, Eval, Ordering, Rc, Span, Type, R, V,
 };
 use crate::hir_eval::resources::{SharedValues, TrackedVec};
 
@@ -139,9 +139,18 @@ fn grade(selector: &V, input: &V, types: &[Type], eval: &mut Eval<'_>, span: Spa
     // agree with it before the stable sort, which expects a total ordering.
     if let Some((first, _)) = keys.first() {
         for (key, _) in keys.iter() {
-            order(first, key).map_err(|why| invariant(span, why))?;
+            order_metered(first, key).map_err(|why| {
+                if why == resources::WORK_LIMIT {
+                    error(span, why)
+                } else {
+                    invariant(span, why)
+                }
+            })?;
         }
     }
+    let work =
+        sort_work(keys.len(), keys.iter().map(|(key, _)| key)).map_err(|why| error(span, why))?;
+    eval.charge_work(work, span)?;
     let mut failure = None;
     keys.sort_by(|(left, _), (right, _)| match order(left, right) {
         Ok(cmp) => cmp,

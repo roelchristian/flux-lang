@@ -72,8 +72,9 @@ pub(crate) use engine::{
     view_with_host_options_prevalidated,
 };
 use value::{
-    as_bool, as_seq, collection, column_rows, equal, function, key, key_with_budget, layout, named,
-    order, projection, read_cell, wrap, wrap_shared, write_cell, Action, Collection, Function, Key,
+    as_bool, as_seq, canonical_key_work, collection, column_rows, equal, equal_metered, find_key,
+    function, key_metered, key_with_budget, layout, named, order, order_metered, projection,
+    read_cell, sort_work, wrap, wrap_shared, write_cell, Action, Collection, Function, Key,
     VariantValue, KEY_WORK_LIMIT, V,
 };
 

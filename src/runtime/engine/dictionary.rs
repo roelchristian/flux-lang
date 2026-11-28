@@ -2,7 +2,7 @@
 use super::Eval;
 use crate::{
     hir::{ExprId, Span},
-    hir_eval::{error, key_with_budget, resources, Key, R, V},
+    hir_eval::{canonical_key_work, error, key_with_budget, resources, Key, R, V},
 };
 use std::collections::HashSet;
 
@@ -63,7 +63,7 @@ impl Eval<'_> {
                 )
             })?;
             let extra = available.saturating_sub(budget);
-            self.charge_work(1 + extra / size_of::<Key>(), key_at)?;
+            self.charge_work(canonical_key_work(extra), key_at)?;
             if extra != 0 {
                 key_memory.push(resources::reserve(extra).map_err(|why| error(key_at, why))?);
             }

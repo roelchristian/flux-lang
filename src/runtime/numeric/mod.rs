@@ -3,6 +3,7 @@ pub(super) mod arithmetic;
 pub(in crate::hir_eval) mod complex;
 pub(super) mod decimal;
 pub(super) mod plan;
+mod weighted;
 pub(super) mod wide;
 
 // Checked r -> r operations whose results are finite for every finite input.

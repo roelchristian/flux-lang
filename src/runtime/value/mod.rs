@@ -20,7 +20,10 @@ pub(super) use collections::{
     as_bool, as_seq, collection, column_rows, layout, named, projection, wrap, wrap_shared,
     Collection,
 };
-pub(super) use compare::{equal, key, key_with_budget, order, Key, KEY_WORK_LIMIT};
+pub(super) use compare::{
+    canonical_key_work, equal, equal_metered, find_key, key_metered, key_with_budget, order,
+    order_metered, sort_work, Key, KEY_WORK_LIMIT,
+};
 
 #[derive(Clone)]
 pub(in crate::hir_eval) enum V {

@@ -533,9 +533,11 @@ pub(super) fn apply_core(
             Err(wide::RESOURCE) if wide::max_bits() != ResourcePolicy::default().max_exact_bits => {
                 Err(error(span, wide::RESOURCE))
             }
-            Err(resources::TRACKED_MEMORY_LIMIT) => {
-                Err(error(span, resources::TRACKED_MEMORY_LIMIT))
-            }
+            Err(
+                why @ (resources::TRACKED_MEMORY_LIMIT
+                | resources::WORK_LIMIT
+                | crate::hir_eval::cancellation::CANCELLED),
+            ) => Err(error(span, why)),
             Err(e) => numeric_failure(program, e, span),
         },
         (

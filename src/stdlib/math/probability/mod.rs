@@ -4,6 +4,7 @@ mod discrete;
 mod dyadic;
 mod special;
 
+use crate::hir_eval::resources::WorkBudget;
 use special::Tails;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -20,12 +21,12 @@ pub(crate) enum ProbabilityError {
 
 /// Logical operation fuel and the independent cap on algorithm iterations.
 pub(crate) struct Work<'a> {
-    remaining: &'a mut usize,
+    remaining: &'a WorkBudget,
     iterations: usize,
 }
 
 impl<'a> Work<'a> {
-    pub(crate) fn new(remaining: &'a mut usize, iterations: usize) -> Self {
+    pub(in crate::hir_eval) fn new(remaining: &'a WorkBudget, iterations: usize) -> Self {
         Self {
             remaining,
             iterations,
@@ -33,11 +34,9 @@ impl<'a> Work<'a> {
     }
 
     fn charge(&mut self, units: usize) -> Result<(), ProbabilityError> {
-        *self.remaining = self
-            .remaining
-            .checked_sub(units)
-            .ok_or(ProbabilityError::WorkLimit)?;
-        Ok(())
+        self.remaining
+            .charge(units)
+            .map_err(|_| ProbabilityError::WorkLimit)
     }
 
     fn steps(&mut self, n: usize) -> Result<(), ProbabilityError> {

@@ -1,6 +1,9 @@
 //! Exact decimals preserve their written scale; the coefficient is signed.
 use super::super::{as_ratio, CoreOp, NumericResult, V};
-use super::wide::{self as wide, TrackedWide, Wide};
+use super::{
+    weighted,
+    wide::{self, TrackedWide, Wide},
+};
 use num_bigint::BigInt;
 use num_integer::Integer;
 use num_rational::BigRational;
@@ -119,6 +122,20 @@ impl Decimal {
 
     fn add_or_sub(&self, other: &Self, subtract: bool) -> NumericResult<Self> {
         let scale = self.scale.max(other.scale);
+        let (a, b) = (
+            u128::from(self.storage_bits()),
+            u128::from(other.storage_bits()),
+        );
+        let (ap, bp) = (
+            weighted::ten_bits(scale - self.scale),
+            weighted::ten_bits(scale - other.scale),
+        );
+        let ar = weighted::product_bits(a, ap);
+        let br = weighted::product_bits(b, bp);
+        let _scratch = weighted::admit(
+            &[a, b, ap, bp, ar, br, ar.max(br) + 1],
+            &[(a, ap), (b, bp), (ap, ap), (bp, bp)],
+        )?;
         let a = &self.coefficient * pow10(scale - self.scale);
         let b = &other.coefficient * pow10(scale - other.scale);
         Self::new(if subtract { a - b } else { a + b }, scale)
@@ -137,6 +154,11 @@ impl Decimal {
         {
             return Err(COEFFICIENT_LIMIT);
         }
+        let (a, b) = (
+            u128::from(self.storage_bits()),
+            u128::from(other.storage_bits()),
+        );
+        let _scratch = weighted::admit(&[a, b, weighted::product_bits(a, b)], &[(a, b)])?;
         Self::new(&self.coefficient * &other.coefficient, scale)
     }
 
@@ -174,10 +196,23 @@ impl Decimal {
         {
             return Err(COEFFICIENT_LIMIT);
         }
+        let bits = u128::from(self.storage_bits());
+        let result = weighted::power_bits(bits, exponent);
+        let _scratch = weighted::admit(&[bits, result], &[(result, result)])?;
         Self::new(self.coefficient.pow(exponent), scale)
     }
 
     fn quantize(ratio: &BigRational, scale: u32) -> NumericResult<Self> {
+        let (n, d) = (
+            u128::from(ratio.numer().bits()),
+            u128::from(ratio.denom().bits()),
+        );
+        let p = weighted::ten_bits(scale);
+        let scaled_bits = weighted::product_bits(n, p);
+        let _scratch = weighted::admit(
+            &[n, d, p, scaled_bits, scaled_bits + 1],
+            &[(p, p), (n, p), (scaled_bits, d)],
+        )?;
         let scaled = ratio.numer() * pow10(scale);
         let (mut coefficient, remainder) = scaled.div_rem(ratio.denom());
         let doubled = remainder.abs() << 1_u32;
@@ -247,6 +282,14 @@ pub(in crate::hir_eval) fn decimal_from_exact(value: &V) -> NumericResult<V> {
 pub(in crate::hir_eval) fn decimal_binary(op: CoreOp, a: &V, b: &V) -> NumericResult<V> {
     with_decimal(a, |a| {
         if op == CoreOp::Pow {
+            if let V::Wide(w) = b {
+                if let Wide::Exact { ratio, .. } = w.repr() {
+                    if !ratio.is_integer() {
+                        return Err("decimal exponent must be natural");
+                    }
+                    return a.pow(ratio.numer()).and_then(wrap);
+                }
+            }
             let (exponent, denominator) = as_ratio(b)?;
             if !denominator.is_one() {
                 return Err("decimal exponent must be natural");
@@ -267,10 +310,15 @@ pub(in crate::hir_eval) fn decimal_binary(op: CoreOp, a: &V, b: &V) -> NumericRe
 
 pub(in crate::hir_eval) fn decimal_unary(op: CoreOp, value: &V) -> NumericResult<V> {
     with_decimal(value, |d| {
-        let coefficient = match op {
-            CoreOp::Negate => -&d.coefficient,
-            CoreOp::Abs => d.coefficient.abs(),
-            _ => return Err("unsupported decimal operation"),
+        if !matches!(op, CoreOp::Negate | CoreOp::Abs) {
+            return Err("unsupported decimal operation");
+        }
+        let bits = u128::from(d.storage_bits());
+        let _scratch = weighted::admit(&[bits, bits], &[])?;
+        let coefficient = if op == CoreOp::Negate {
+            -&d.coefficient
+        } else {
+            d.coefficient.abs()
         };
         Decimal::new(coefficient, d.scale).and_then(wrap)
     })

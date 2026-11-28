@@ -278,15 +278,22 @@ fn decimal_does_not_hide_approximation_or_inexact_scale_types() {
 fn wide_values_keep_a_persistent_host_reservation_but_aliases_share() {
     use super::specialised_arrays::{equivalent, Outcome};
 
-    let source = r#"!^ =>
+    // Construct the operands directly to isolate ownership from the
+    // separately admitted scratch space of an exponentiation.
+    let digits = "0".repeat(5999);
+    let a = format!("1{digits}z");
+    let b = format!("2{digits}z");
+    let source = format!(
+        r#"!^ =>
     ! print "entered"
-    a := ^ 2z 20000n
-    b := ^ 2z 20001n
+    a := {a}
+    b := {b}
     ! print (< a b)
-"#;
-    equivalent(source, Outcome::Ok("entered\n1b\n"), &[]);
+"#
+    );
+    equivalent(&source, Outcome::Ok("entered\n1b\n"), &[]);
     equivalent(
-        source,
+        &source,
         Outcome::Fault {
             stdout: "entered\n",
             diagnostic: &["R0001", "tracked runtime memory", "test.flx:4:"],
@@ -294,12 +301,14 @@ fn wide_values_keep_a_persistent_host_reservation_but_aliases_share() {
         &[("FLUX_MAX_MEMORY", "4096")],
     );
     equivalent(
-        r#"!^ =>
+        &format!(
+            r#"!^ =>
     ! print "entered"
-    a := ^ 2z 20000n
+    a := {a}
     aliases := (a, a, a)
     ! print (= (.1 aliases) (.3 aliases))
-"#,
+"#
+        ),
         Outcome::Ok("entered\n1b\n"),
         &[("FLUX_MAX_MEMORY", "4096")],
     );
@@ -309,20 +318,152 @@ fn wide_values_keep_a_persistent_host_reservation_but_aliases_share() {
 fn a_checked_division_cannot_recover_host_memory_exhaustion() {
     use super::specialised_arrays::{equivalent, Outcome};
 
-    let source = r#"<< "math"
+    let source = format!(
+        r#"<< "math"
 !^ =>
     ! print "entered"
-    denominator := ^ 2z 20000n
+    denominator := 1{}z
     answer := ^= math.div 1q denominator => (_ : 0q)
     ! print (= 0q answer)
-"#;
-    equivalent(source, Outcome::Ok("entered\n0b\n"), &[]);
+"#,
+        "0".repeat(5999)
+    );
+    equivalent(&source, Outcome::Ok("entered\n0b\n"), &[]);
     equivalent(
-        source,
+        &source,
         Outcome::Fault {
             stdout: "entered\n",
             diagnostic: &["R0001", "tracked runtime memory", "test.flx:5:"],
         },
         &[("FLUX_MAX_MEMORY", "4096")],
+    );
+}
+
+#[test]
+fn weighted_wide_operations_use_the_same_fuel_across_checked_entry_points() {
+    use super::specialised_arrays::{configuration, equivalent, Outcome};
+
+    let setup = format!(
+        "<< \"math\"\nwide_small := {}z\nwide_large := {}z\n",
+        "1".repeat(80),
+        "1".repeat(8000)
+    );
+    let make = |expr: &str| {
+        format!(
+            "{setup}!^ =>\n    ! print \"entered\"\n    result := {expr}\n    ! print \"done\"\n"
+        )
+    };
+    let work = |source: &str| {
+        let f = script(source);
+        let inspect = |generic| {
+            let mut cmd = f.command(Some("phases"));
+            configuration(&mut cmd, generic, &[]);
+            let out = cmd.env("FLUX_MACHINA_METRICS", "1").output().unwrap();
+            let stderr = String::from_utf8_lossy(&out.stderr);
+            assert!(out.status.success(), "{stderr}");
+            assert_eq!(out.stdout, b"entered\ndone\n");
+            stderr
+                .lines()
+                .find_map(|s| s.strip_prefix("work_units\t"))
+                .unwrap()
+                .parse::<usize>()
+                .unwrap()
+        };
+        let optimized = inspect(false);
+        assert_eq!(optimized, inspect(true));
+        optimized
+    };
+    for (small, large) in [
+        ("* wide_small wide_small", "* wide_large wide_large"),
+        (
+            "@@ &* (wide_small, wide_small)",
+            "@@ &* (wide_large, wide_large)",
+        ),
+        (
+            "* [wide_small wide_small] [wide_small wide_small]",
+            "* [wide_small wide_large] [wide_small wide_large]",
+        ),
+        (
+            "* (form [2n] [wide_small wide_small]) (form [2n] [wide_small wide_small])",
+            "* (form [2n] [wide_small wide_large]) (form [2n] [wide_small wide_large])",
+        ),
+        (
+            "math.gcd wide_small wide_small",
+            "math.gcd wide_large wide_large",
+        ),
+        (
+            "* (:d wide_small) (:d wide_small)",
+            "* (:d wide_large) (:d wide_large)",
+        ),
+    ] {
+        let small = make(small);
+        let large = make(large);
+        let small_work = work(&small);
+        let large_work = work(&large);
+        assert!(large_work > small_work + 25, "{small_work} → {large_work}");
+        let limit = (small_work + (large_work - small_work) / 2).to_string();
+        let policy = [("FLUX_MAX_WORK", limit.as_str())];
+        equivalent(&small, Outcome::Ok("entered\ndone\n"), &policy);
+        equivalent(
+            &large,
+            Outcome::Fault {
+                stdout: "entered\n",
+                diagnostic: &["R0001", "execution limit exhausted", "test.flx:6:"],
+            },
+            &policy,
+        );
+    }
+    let policy = [("FLUX_MAX_MEMORY", "30000")];
+    equivalent(
+        &make("* wide_small wide_small"),
+        Outcome::Ok("entered\ndone\n"),
+        &policy,
+    );
+    equivalent(
+        &make("* wide_large wide_large"),
+        Outcome::Fault {
+            stdout: "entered\n",
+            diagnostic: &["R0001", "tracked runtime memory", "test.flx:6:"],
+        },
+        &policy,
+    );
+}
+
+#[test]
+fn checked_wide_division_keeps_domain_errors_but_not_host_fuel_recoverable() {
+    use super::specialised_arrays::{equivalent, Outcome};
+
+    let make = |divisor: &str| {
+        format!(
+            r#"<< "math"
+huge := {}z
+!^ =>
+    ! print "entered"
+    answer := ^= math.div huge {divisor} => (divzero : 7q; range : 9q)
+    ! print (= answer 7q)
+"#,
+            "1".repeat(8000)
+        )
+    };
+    let low_work = [("FLUX_MAX_WORK", "32")];
+    equivalent(&make("0z"), Outcome::Ok("entered\n1b\n"), &low_work);
+    equivalent(
+        &make("3z"),
+        Outcome::Fault {
+            stdout: "entered\n",
+            diagnostic: &["R0001", "execution limit exhausted", "test.flx:5:"],
+        },
+        &low_work,
+    );
+    equivalent(
+        r#"!^ =>
+    ! print "entered"
+    ! print (^ 2z 9000n)
+"#,
+        Outcome::Fault {
+            stdout: "entered\n",
+            diagnostic: &["R0001", "exact numeric resource bit limit", "test.flx:3:"],
+        },
+        &[("FLUX_MAX_EXACT_BITS", "9000"), ("FLUX_MAX_WORK", "70")],
     );
 }

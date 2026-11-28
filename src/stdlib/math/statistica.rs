@@ -267,8 +267,7 @@ fn distribution_call(op: CoreOp, args: &[V], eval: &mut Eval<'_>, span: Span) ->
         };
     }
     let dist = distribution(&args[0], span)?;
-    let mut work =
-        probability::Work::new(&mut eval.fuel, resources::limits().max_numeric_iterations);
+    let mut work = probability::Work::new(&eval.fuel, resources::limits().max_numeric_iterations);
     let value = match op {
         CoreOp::DistPdf => dist.pdf(real(&args[1], span)?),
         CoreOp::DistCdf => dist.cdf(real(&args[1], span)?, &mut work),
@@ -334,7 +333,7 @@ fn random_call(op: CoreOp, args: &[V], eval: &mut Eval<'_>, span: Span) -> R<V> 
         let distribution = distribution(&args[1], span)?;
         let (next, p) = start.open_real();
         let mut work =
-            probability::Work::new(&mut eval.fuel, resources::limits().max_numeric_iterations);
+            probability::Work::new(&eval.fuel, resources::limits().max_numeric_iterations);
         return match distribution.quantile(p, &mut work) {
             Ok(x) if x.is_finite() => pair(V::Real(x), next, span).map(success),
             Ok(_) => probability_failure(probability::ProbabilityError::NonFinite, eval, span),
@@ -400,7 +399,7 @@ fn random_call(op: CoreOp, args: &[V], eval: &mut Eval<'_>, span: Span) -> R<V> 
     let mut sampler = random::Sampler::new(
         start,
         random::Limits {
-            max_words: eval.fuel.min(limits.max_numeric_iterations),
+            max_words: eval.fuel.remaining().min(limits.max_numeric_iterations),
             max_elements: limits.max_elements,
             max_bytes: resources::available_memory(),
         },

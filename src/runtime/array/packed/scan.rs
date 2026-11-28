@@ -158,7 +158,7 @@ pub(in crate::hir_eval) fn unseeded(
     // Bare core callbacks do not enter a user evaluation frame.
     let lanes = plan.input.len() / width;
     let work = (plan.input.len() - lanes).checked_mul(3)?;
-    if work > eval.fuel {
+    if work > eval.fuel.remaining() {
         return None;
     }
     let span = plan.span;
@@ -219,7 +219,7 @@ pub(in crate::hir_eval) fn mapped(
     }
     // One checked application and one scalar core tick per cell.
     let work = dense.len().checked_mul(2)?;
-    if work > eval.fuel {
+    if work > eval.fuel.remaining() {
         return None;
     }
     let value = super::unary(
@@ -252,7 +252,7 @@ pub(in crate::hir_eval) fn seeded(
     let op = unbound_primitive(callback)?;
     let work = plan.input.len().checked_mul(3)?;
     let span = plan.span;
-    if work > eval.fuel {
+    if work > eval.fuel.remaining() {
         return None;
     }
     let result = match (op, item) {
