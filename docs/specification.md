@@ -132,6 +132,14 @@ Square root uses the root's existing native math alias or adds a fresh one.
 The command refuses a rewrite if its replacement binds to a different
 callable or the added import could change a native error constructor.
 
+Write compounds as a single token and separate adjacent independent operators
+with spaces: `@ &square x`, `@ .method row x`, `* .field .`, and `| :q x`.
+The canonical scanner matches registered compounds longest-first; the
+compatibility scanner recognizes earlier compact boundaries. Migration and
+formatting insert a space when needed to carry those original tokens over to
+canonical scanning. Selector, type-variable, numeric-sign and reification
+adjacency such as `.field`, `~a`, `-2` and `&square` remains meaningful.
+
 Compatibility spellings remain accepted. Prefer direct prefix syntax over
 redundant tacit `@*`, and an explicit identity branch instead of `@?`.
 The migrator reports legacy forks and hooks for review rather than changing
@@ -305,9 +313,11 @@ See [multiple inputs](../examples/tacit/nary.flx) and
 and return a first-class unary function. They are referenceable as
 `&@.`, `&@,`, and `&@&`. Construction evaluates operands once, left to
 right, without invoking them. Invocation follows the composition,
-pairing and product order above. Compact `@.field` and `@.1` still mean
-application to a selector; `@&f X` is application to a reference. Write
-`@& &f &g` for product mapping and `@ &f X` for a spaced application.
+pairing and product order above. In compatibility source, `@.field` and
+`@.1` split as application followed by a selector. For a callable field,
+write `@ .field ROW X` to call the selected value. To apply the selector
+itself, write `@ &.field ROW`. Use `@& &f &g` for product mapping and
+`@ &f X` for application to a function reference.
 See [the combinator example](../examples/tacit/combinators.flx).
 
 ### Operatoria: function modifiers

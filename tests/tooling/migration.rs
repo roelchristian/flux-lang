@@ -180,3 +180,48 @@ fn concordia_does_not_introduce_a_math_import_that_may_rebind_native_errors() {
         "{error}"
     );
 }
+
+#[test]
+fn lexis_separates_historical_punctuation_without_editing_trivia() {
+    let old_source = concat!(
+        "plus/1 : z -> z => + . 1z\n",
+        "row :: { x : z -> z; };\n",
+        "get(r: row): z := @.x r 7z\n",
+        "exposed := @&plus 3z -- keep @&plus and @.x here\n",
+        "fetched := get row { x := &plus; }\n",
+        "!^ =>\n",
+        "    ! print (exposed, fetched, \"@&plus @.x\")\n",
+    );
+    let directory = TempDir::with_script("flux-lexis", "old.flx", old_source);
+    let new_source = migrate_path(directory.join("old.flx"), MigrationTarget::Concordia).unwrap();
+    assert!(new_source.contains("get(r: row): z := @ .x r 7z"));
+    assert!(new_source.contains("@ &plus 3z -- keep @&plus and @.x here"));
+    assert!(new_source.contains(r#""@&plus @.x""#));
+    let names = |tokens: Vec<flux_lang::lexer::Token>| {
+        tokens
+            .into_iter()
+            .map(|token| token.text)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        names(flux_lang::lexer::lex(old_source).unwrap()),
+        names(flux_lang::lexer::lex_canonical(&new_source).unwrap())
+    );
+    directory.write("new.flx", &new_source);
+    let run = |name| {
+        let output = script_output(&directory, ["run-hir"], name);
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        output.stdout
+    };
+    assert_eq!(run("old.flx"), run("new.flx"));
+    let formatted = flux_lang::format_source(old_source).unwrap();
+    assert_eq!(
+        names(flux_lang::lexer::lex(old_source).unwrap()),
+        names(flux_lang::lexer::lex_canonical(&formatted).unwrap())
+    );
+    assert_eq!(flux_lang::format_source(&formatted).unwrap(), formatted);
+}

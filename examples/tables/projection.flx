@@ -5,8 +5,7 @@ reading ::
     celsius : d
     sensor  : n
 shift/1 : d -> d => + . 273.15d
-kelvin: reading -> d := & =>
-    shift .celsius
+kelvin: reading -> d := &(shift .celsius)
 project(x: reading) := .{
     station := .site x;
     kelvin  := @ kelvin x

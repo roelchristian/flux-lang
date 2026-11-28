@@ -9,8 +9,7 @@ start_x: segment -> z := & =>
         .x
         .1
         .endpoints
-end_y: segment -> z := & =>
-    .y (.2 .endpoints)
+end_y: segment -> z := &(.y (.2 .endpoints))
 
 line := segment {
     endpoints := (

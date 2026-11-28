@@ -1,9 +1,7 @@
 --- To keep the input on the left, write its branch explicitly as a dot.
 scale/1 : z -> z => * 3z .
-add_scaled: z -> z := & =>
-    + . scale
-subtract_scaled: z -> z := & =>
-    - . scale
+add_scaled: z -> z := &(+ . scale)
+subtract_scaled: z -> z := &(- . scale)
 
 !^ =>
     ! print (@ add_scaled 4z, @ subtract_scaled 4z)

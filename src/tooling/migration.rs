@@ -2,7 +2,7 @@
 //! uses bound expression origins, not substrings or reconstructed source.
 use crate::{
     builtins,
-    lexer::{lex, Token},
+    lexer::{legacy_boundary, lex, Token},
     modules::{self, ImportTarget, LoadedProgram},
     parser::{standard_owners, Expr, SyntaxId},
     resolve::{resolve_live, SymbolKind},
@@ -256,7 +256,7 @@ fn concordia(loaded: &LoadedProgram) -> Result<String, Error> {
     }
     let aliases = alias_edits(loaded, &tokens, base)?;
     if aliases.is_empty() {
-        return Ok(source.to_owned());
+        return canonical_boundaries(source).map_err(|error| error.offset_by(base));
     }
     let (qualifier, add_math) = if aliases.values().any(|site| site.canonical == "math.sqrt") {
         math_qualifier(loaded, &tokens)
@@ -305,7 +305,22 @@ fn concordia(loaded: &LoadedProgram) -> Result<String, Error> {
     }
     let rewritten = apply_edits(source, &mut edits).map_err(|error| error.offset_by(base))?;
     verify_alias_bindings(loaded, &rewritten, &aliases, &tokens, base)?;
-    Ok(rewritten)
+    canonical_boundaries(&rewritten).map_err(|error| error.offset_by(base))
+}
+
+// Keep the entire historical token stream, adding a separator only where
+// a registered compound would otherwise consume part of the next token.
+fn canonical_boundaries(source: &str) -> Result<String, Error> {
+    let tokens = lex(source)?;
+    let mut edits: Vec<_> = tokens
+        .windows(2)
+        .filter(|pair| legacy_boundary(source, &pair[0], &pair[1]))
+        .map(|pair| Edit {
+            span: pair[1].start..pair[1].start,
+            replacement: " ".to_owned(),
+        })
+        .collect();
+    apply_edits(source, &mut edits)
 }
 
 /// Migrate the original root of a source graph. This never writes a file or

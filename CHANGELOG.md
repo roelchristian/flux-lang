@@ -35,6 +35,12 @@ Custodia limits and profiling interface.
   collection operators, and multi-branch tuples and composition. Refresh
   the example corpus without changing its expected outputs.
 
+## Draft 0.40
+
+- Concordia: make unary tacit arity implicit where unambiguous, add compact
+  anonymous tacit callbacks, and define canonical operator boundaries.
+  Migrate safe builtin aliases with lexical validation.
+
 ## Draft 0.39
 
 - Machina IV: fuse admitted dense maps and ordered reductions; specialize checked scalar callbacks while preserving source diagnostics, exact domains, and logical work.
