@@ -20,6 +20,9 @@ pub(super) fn table_schema(
     ty: &Type,
     nominal: impl FnOnce(&NominalId) -> Option<Rc<TableSchema>>,
 ) -> Option<Rc<TableSchema>> {
+    if let Some(row) = ty.query_row() {
+        return table_schema(&Type::Table(Box::new(row.clone())), nominal);
+    }
     match ty {
         Type::Action(out) | Type::Result(out, _) | Type::Fun(_, out) => table_schema(out, nominal),
         Type::Table(row) => match row.as_ref() {

@@ -47,6 +47,10 @@ fields and sorts explicitly. [Open rows](tables/open-rows.flx) let one function
 work across schemas. Browse [tables](tables/) for joins, duplicate keys and
 missing values, then [statistics](statistics/) for distributions and grouping.
 
+[Deferred observations](tables/deferred-observations.flx) combines a checked
+query with native grouped means and partitioned windows.
+[Resampling](tables/resampling.flx) illustrates a tolerance-bounded as-of join.
+
 ### Statistica
 
 Start with [exact weighted summaries](statistics/exact-summary.flx).

@@ -19,6 +19,7 @@ pub const OWNERS: &[&str] = &[
     "staterr",
     "distribution",
     "rngstate",
+    "dataerr",
 ];
 
 macro_rules! variants_for {
@@ -57,6 +58,10 @@ const STAT: &[StandardVariant] = variants_for!("staterr";
     "range" => [], "nonfinite" => [], "noconverge" => [],
 );
 
+const DATA: &[StandardVariant] = variants_for!("dataerr";
+    "dataio" => ["ioerr"], "dataschema" => ["s"], "invaliddata" => ["s"], "datarange" => ["s"],
+);
+
 /// Native qualifiers disambiguate the overlapping numerical error names.
 pub(crate) fn variant_namespace(owner: &str) -> Option<&'static str> {
     match owner {
@@ -78,6 +83,7 @@ pub fn variants(owner: &str) -> &'static [StandardVariant] {
         "solvererr" => SOLVER,
         "linerr" => LIN,
         "staterr" => STAT,
+        "dataerr" => DATA,
         _ => &[],
     }
 }

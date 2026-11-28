@@ -22,3 +22,7 @@ mod statistica;
 mod stdlib;
 
 mod table_layout;
+mod tabula_exchange;
+mod tabula_joins;
+mod tabula_queries;
+mod tabula_windows;

@@ -43,8 +43,10 @@ impl Engine<'_> {
                 TypePrimitive::Unit => Prim::Unit,
                 TypePrimitive::Cx => Prim::Cx,
             }),
-            K::Named(name) if name == "array" => {
-                return Err(self.err("type array expects 1 type argument"))
+            K::Named(name)
+                if name == "array" || (name == "query" && self.schema_id(name).is_none()) =>
+            {
+                return Err(self.err(format!("type {name} expects 1 type argument")))
             }
             K::Named(name) => {
                 let id = self
@@ -56,14 +58,21 @@ impl Engine<'_> {
                 }
                 Type::Nominal(id)
             }
-            K::NamedApply(name, args) if name == "array" => {
+            K::NamedApply(name, args)
+                if name == "array" || (name == "query" && self.schema_id(name).is_none()) =>
+            {
                 if args.len() != 1 {
                     return Err(self.err(format!(
-                        "type array expects 1 type argument, found {}",
+                        "type {name} expects 1 type argument, found {}",
                         args.len()
                     )));
                 }
-                Type::dense_array(self.annotation(&args[0], vars)?)
+                let arg = self.annotation(&args[0], vars)?;
+                if name == "query" {
+                    Type::query(arg)
+                } else {
+                    Type::dense_array(arg)
+                }
             }
             K::NamedApply(name, args) => {
                 let id = self

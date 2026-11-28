@@ -3,16 +3,20 @@ use crate::{
     hir_eval::{exact_i128, resources, Domain, V},
     types::{Prim, Type},
 };
-use std::{mem::size_of, rc::Rc};
+use std::{collections::HashMap, mem::size_of, rc::Rc};
 
 enum Data {
     Shared(Rc<[V]>),
     Boxed(Vec<V>),
-    Bool(Vec<bool>),
+    Bool(Vec<u64>),
     Int(Vec<i64>),
     Nat(Vec<u64>),
     Real(Vec<f64>),
     Text(Vec<Option<Rc<str>>>),
+    Dictionary {
+        codes: Vec<u32>,
+        labels: Vec<Rc<str>>,
+    },
     Char(Vec<char>),
 }
 
@@ -29,23 +33,29 @@ impl Data {
         }
     }
 
-    fn cell_bytes(&self) -> usize {
+    fn payload_bytes(&self, height: usize) -> Option<usize> {
         match self {
-            Self::Shared(_) | Self::Boxed(_) => size_of::<V>(),
-            Self::Bool(_) => size_of::<bool>(),
-            Self::Int(_) => size_of::<i64>(),
-            Self::Nat(_) => size_of::<u64>(),
-            Self::Real(_) => size_of::<f64>(),
-            Self::Text(_) => size_of::<Option<Rc<str>>>(),
-            Self::Char(_) => size_of::<char>(),
+            Self::Bool(_) => height.div_ceil(64).checked_mul(size_of::<u64>()),
+            Self::Shared(_) | Self::Boxed(_) => height.checked_mul(size_of::<V>()),
+            Self::Int(_) => height.checked_mul(size_of::<i64>()),
+            Self::Nat(_) => height.checked_mul(size_of::<u64>()),
+            Self::Real(_) => height.checked_mul(size_of::<f64>()),
+            Self::Text(_) => height.checked_mul(size_of::<Option<Rc<str>>>()),
+            Self::Char(_) => height.checked_mul(size_of::<char>()),
+            Self::Dictionary { .. } => None,
         }
     }
 
     fn allocate(&mut self, height: usize) -> Option<()> {
         match self {
-            Self::Shared(_) => return None,
+            Self::Shared(_) | Self::Dictionary { .. } => return None,
             Self::Boxed(xs) => xs.try_reserve_exact(height),
-            Self::Bool(xs) => xs.try_reserve_exact(height),
+            Self::Bool(xs) => {
+                let words = height.div_ceil(64);
+                xs.try_reserve_exact(words).ok()?;
+                xs.resize(words, 0);
+                Ok(())
+            }
             Self::Int(xs) => xs.try_reserve_exact(height),
             Self::Nat(xs) => xs.try_reserve_exact(height),
             Self::Real(xs) => xs.try_reserve_exact(height),
@@ -59,21 +69,22 @@ impl Data {
         match self {
             Self::Shared(xs) => xs[i].clone(),
             Self::Boxed(xs) => xs[i].clone(),
-            Self::Bool(xs) => V::Bool(xs[i]),
+            Self::Bool(xs) => V::Bool(xs[i / 64] & (1_u64 << (i % 64)) != 0),
             Self::Int(xs) => exact_i128(i128::from(xs[i]), Domain::Integer),
             Self::Nat(xs) => exact_i128(i128::from(xs[i]), Domain::Natural),
             Self::Real(xs) => V::Real(xs[i]),
             Self::Text(xs) => V::String(xs[i].clone().expect("present string cell")),
+            Self::Dictionary { codes, labels } => V::String(labels[codes[i] as usize - 1].clone()),
             Self::Char(xs) => V::Char(xs[i]),
         }
     }
 
     // A null payload gets an unused placeholder. In particular, a false
     // boolean, signed zero, or an empty string does not encode absence.
-    fn try_push(&mut self, value: Option<&V>) -> Option<()> {
+    fn try_push(&mut self, row: usize, value: Option<&V>) -> Option<()> {
         match (self, value) {
-            (Self::Bool(xs), Some(V::Bool(x))) => xs.push(*x),
-            (Self::Bool(xs), None) => xs.push(false),
+            (Self::Bool(xs), Some(V::Bool(true))) => xs[row / 64] |= 1_u64 << (row % 64),
+            (Self::Bool(_), Some(V::Bool(false)) | None) => {}
             (Self::Int(xs), Some(V::Exact(x))) if x.d == 1 && x.domain == Domain::Integer => {
                 xs.push(x.n.try_into().ok()?)
             }
@@ -111,8 +122,8 @@ impl Column {
         // values; a one-bit validity mask cannot represent both layers.
         let nullable = optional && !matches!(data, Data::Boxed(_));
         let words = if nullable { height.div_ceil(64) } else { 0 };
-        let bytes = height
-            .checked_mul(data.cell_bytes())?
+        let bytes = data
+            .payload_bytes(height)?
             .checked_add(words.checked_mul(size_of::<u64>())?)?;
         let memory = resources::reserve(bytes).ok()?;
         data.allocate(height)?;
@@ -158,6 +169,17 @@ impl Column {
         self.data.value(index)
     }
 
+    fn compact_text(&mut self) {
+        let Data::Text(values) = &self.data else {
+            return;
+        };
+        let optional_words = self.validity.as_ref().map_or(0, Vec::len);
+        if let Some((data, memory)) = dictionary(values, optional_words) {
+            self.data = data;
+            self._memory = memory;
+        }
+    }
+
     pub(super) fn push(&mut self, row: usize, value: V, height: usize) -> Option<()> {
         if let Data::Boxed(values) = &mut self.data {
             values.push(value);
@@ -170,11 +192,14 @@ impl Column {
             (Some(_), _) => None,
         };
         if let Some(item) = item {
-            if self.data.try_push(item).is_some() {
+            if self.data.try_push(row, item).is_some() {
                 if let Some(validity) = &mut self.validity {
                     if item.is_some() {
                         validity[row / 64] |= 1 << (row % 64);
                     }
+                }
+                if row + 1 == height {
+                    self.compact_text();
                 }
                 return Some(());
             }
@@ -194,6 +219,70 @@ impl Column {
         };
         Some(())
     }
+}
+
+// Compression is optional and runs after ordinary decoding, so rejection
+// cannot repeat a decoder, change error precedence or lose an admitted
+// column. The whole trial fits while the uncompressed payload is alive.
+fn dictionary(
+    values: &[Option<Rc<str>>],
+    optional_words: usize,
+) -> Option<(Data, resources::MemoryReservation)> {
+    let n = values.len();
+    // Limit distinct strings conservatively so the committed payload is
+    // smaller even with its reserved dictionary capacity (not only length).
+    if n < 64 {
+        return None;
+    }
+    // Hashing a shared long string in every row must not make optional
+    // storage selection an unbounded extra pass over text bytes.
+    let mut hash_budget = resources::limits().max_work.saturating_mul(16);
+    for value in values.iter().flatten() {
+        hash_budget = hash_budget.checked_sub(value.len().checked_mul(2)?)?;
+    }
+    let max_labels = (n / 8).min(u32::MAX as usize);
+    let compact = n
+        .checked_mul(size_of::<u32>())?
+        .checked_add(max_labels.checked_mul(size_of::<Rc<str>>())?)?;
+    if compact >= n.checked_mul(size_of::<Option<Rc<str>>>())? {
+        return None;
+    }
+
+    let memory =
+        resources::reserve(compact.checked_add(optional_words.checked_mul(size_of::<u64>())?)?)
+            .ok()?;
+    // Account for rounded hash buckets and control bytes, not just the
+    // live entries; the map is reserved once and never grows above this.
+    let scratch = max_labels
+        .checked_mul(4)?
+        .checked_mul(size_of::<(Rc<str>, u32)>().checked_add(1)?)?;
+    let _lookup = resources::reserve(scratch).ok()?;
+    let mut indices = HashMap::<Rc<str>, u32>::new();
+    indices.try_reserve(max_labels).ok()?;
+    let mut codes = Vec::new();
+    codes.try_reserve_exact(n).ok()?;
+    let mut labels = Vec::new();
+    labels.try_reserve_exact(max_labels).ok()?;
+
+    for value in values {
+        let Some(value) = value else {
+            codes.push(0);
+            continue;
+        };
+        let id = if let Some(&id) = indices.get(value.as_ref()) {
+            id
+        } else {
+            if labels.len() == max_labels {
+                return None;
+            }
+            let id = u32::try_from(labels.len() + 1).ok()?;
+            labels.push(value.clone());
+            indices.insert(value.clone(), id);
+            id
+        };
+        codes.push(id);
+    }
+    Some((Data::Dictionary { codes, labels }, memory))
 }
 
 #[cfg(test)]
@@ -247,5 +336,136 @@ mod tests {
         assert!(matches!(nested.data, Data::Boxed(_)));
         assert_eq!(repr(&nested.value(0)), "?0");
         assert_eq!(repr(&nested.value(1)), "?1 ?0");
+    }
+    #[test]
+    fn boolean_payload_and_presence_are_two_independent_packed_bitmaps() {
+        let options = RuntimeOptions {
+            resources: crate::hir_eval::ResourcePolicy {
+                max_memory: 6 * size_of::<u64>(),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let _scope = resources::enter(options).unwrap();
+        let n = 130;
+        let ty = Type::Optional(Box::new(Type::Prim(Prim::B)));
+        let mut column = Column::new(&ty, n).unwrap();
+        let some = |b| V::Optional(Some(Rc::new(V::Bool(b))));
+        for row in 0..n {
+            let value = match row {
+                63 | 127 => some(false),
+                64 | 128 => some(true),
+                _ => V::Optional(None),
+            };
+            column.push(row, value, n).unwrap();
+        }
+        assert_eq!(resources::available_memory(), 0);
+        assert!(matches!(&column.data, Data::Bool(words) if words == &[0, 1, 1]));
+        for (row, expected) in [
+            (63, "?1 0b"),
+            (64, "?1 1b"),
+            (65, "?0"),
+            (127, "?1 0b"),
+            (128, "?1 1b"),
+        ] {
+            assert_eq!(repr(&column.value(row)), expected);
+        }
+    }
+
+    #[test]
+    fn repeated_text_dictionary_keeps_absent_and_empty_distinct_in_selected_views() {
+        use super::super::{Table, TableSchema};
+        use crate::hir_eval::{equal, Span};
+        let _scope = resources::enter(RuntimeOptions::default()).unwrap();
+        let n = 128;
+        let opt = |prim| Type::Optional(Box::new(Type::Prim(prim)));
+        let schema = Rc::new(TableSchema::Named(vec![
+            ("label".into(), opt(Prim::S)),
+            ("flag".into(), opt(Prim::B)),
+        ]));
+        let text = |i| match i % 4 {
+            0 => V::Optional(None),
+            1 => V::Optional(Some(Rc::new(V::String("".into())))),
+            2 => V::Optional(Some(Rc::new(V::String("red".into())))),
+            _ => V::Optional(Some(Rc::new(V::String("blue".into())))),
+        };
+        let flag = |i| {
+            if i % 4 == 3 {
+                V::Optional(None)
+            } else {
+                V::Optional(Some(Rc::new(V::Bool(i % 2 == 0))))
+            }
+        };
+        let old = resources::available_memory();
+        let Some(Ok(V::Table(table))) = Table::from_checked_cells(schema, n, |row, col| {
+            Ok::<_, std::convert::Infallible>(if col == 0 { text(row) } else { flag(row) })
+        }) else {
+            panic!("build mixed checked columns");
+        };
+        let super::super::Storage::Columns(columns) = &table.storage else {
+            panic!("column-backed typed decoding");
+        };
+        let Data::Dictionary { codes, labels } = &columns.values[0].data else {
+            panic!("repeated column must be dictionary backed");
+        };
+        assert_eq!(&codes[..5], &[0, 1, 2, 3, 0]);
+        assert_eq!(
+            labels.iter().map(AsRef::as_ref).collect::<Vec<&str>>(),
+            ["", "red", "blue"]
+        );
+        assert!(matches!(&columns.values[1].data, Data::Bool(bits) if bits.len() == 2));
+        assert!(old - resources::available_memory() < n * size_of::<Option<Rc<str>>>());
+
+        let indices = vec![64, 65, 63, 127, 1];
+        let lease = resources::reserve_for::<usize>(indices.len()).unwrap();
+        let Ok(V::Table(gathered)) = table.gather(indices.clone(), lease, Span::default()) else {
+            panic!("build selected table");
+        };
+        let V::Table(selected) = gathered.reversed() else {
+            panic!("reverse selection")
+        };
+        for (to, from) in indices.into_iter().rev().enumerate() {
+            assert!(equal(&selected.cell(to, 0).unwrap(), &text(from)));
+            assert!(equal(&selected.cell(to, 1).unwrap(), &flag(from)));
+        }
+    }
+
+    #[test]
+    fn unhelpful_or_unaffordable_dictionaries_leave_original_text_columns() {
+        let n = 128;
+        let bytes = n * size_of::<Option<Rc<str>>>();
+        let fill = |repeated: bool| {
+            let mut column = Column::new(&Type::Prim(Prim::S), n).unwrap();
+            for i in 0..n {
+                let line = if repeated {
+                    "same".to_owned()
+                } else {
+                    i.to_string()
+                };
+                column.push(i, V::String(line.into()), n).unwrap();
+            }
+            column
+        };
+        {
+            let _scope = resources::enter(RuntimeOptions::default()).unwrap();
+            let before = resources::available_memory();
+            let plain = fill(false);
+            assert!(matches!(plain.data, Data::Text(_)));
+            assert_eq!(before - resources::available_memory(), bytes);
+            assert_eq!(repr(&plain.value(127)), "127");
+        }
+        {
+            let _scope = resources::enter(RuntimeOptions {
+                resources: crate::hir_eval::ResourcePolicy {
+                    max_memory: bytes,
+                    ..Default::default()
+                },
+                ..Default::default()
+            })
+            .unwrap();
+            let plain = fill(true);
+            assert!(matches!(plain.data, Data::Text(_)));
+            assert_eq!(repr(&plain.value(127)), "same");
+        }
     }
 }

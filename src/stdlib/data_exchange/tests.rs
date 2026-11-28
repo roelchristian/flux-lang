@@ -1,0 +1,491 @@
+use super::*;
+use crate::{
+    csv::OpenedInput,
+    hir_eval::repr,
+    types::{Prim, Row, Type},
+};
+use arrow_array::{ArrayRef, Float64Array, Int64Array, StringArray};
+use arrow_ipc::writer::StreamWriter;
+use std::io::Cursor;
+
+#[derive(Default)]
+struct Source(Vec<u8>, Option<u64>);
+
+impl RuntimeInput for Source {
+    fn open(&mut self, _path: &str) -> io::Result<OpenedInput> {
+        Ok(OpenedInput {
+            reader: Box::new(Cursor::new(self.0.clone())),
+            byte_len: self.1,
+        })
+    }
+}
+
+fn schema(fields: &[(&str, Type)]) -> Rc<TableSchema> {
+    Rc::new(TableSchema::Named(
+        fields
+            .iter()
+            .map(|(name, ty)| (name.to_string(), ty.clone()))
+            .collect(),
+    ))
+}
+
+fn optional(ty: Type) -> Type {
+    Type::Optional(Box::new(ty))
+}
+
+fn present(value: V) -> V {
+    V::Optional(Some(Rc::new(value)))
+}
+
+fn int(value: i128) -> V {
+    crate::hir_eval::exact_i128(value, crate::hir_eval::Domain::Integer)
+}
+
+fn roundtrip(format: Format, schema: &Rc<TableSchema>, rows: Vec<V>) -> Result<V> {
+    let V::Table(table) = Table::from_rows(rows.into(), schema.clone()) else {
+        unreachable!();
+    };
+    let mut bytes = Vec::new();
+    write(format, &mut bytes, "output", &table)?;
+    read(format, &mut Source(bytes, None), "input", schema)
+}
+
+fn record(fields: &[(&str, V)]) -> V {
+    V::Record(
+        fields
+            .iter()
+            .map(|(name, v)| ((*name).into(), v.clone()))
+            .collect(),
+    )
+}
+
+#[test]
+fn portable_round_trip_preserves_order_nested_nulls_and_reals() {
+    let integral = Type::Prim(Prim::Z);
+    let inner_schema = Type::Record(Row {
+        fields: vec![
+            ("label".into(), Type::Prim(Prim::S)),
+            ("reading".into(), Type::Prim(Prim::R)),
+        ],
+        tail: None,
+    });
+    let schema = schema(&[
+        ("id", integral.clone()),
+        ("measurement", optional(inner_schema)),
+        ("flags", Type::Seq(Box::new(optional(Type::Prim(Prim::B))))),
+        ("pair", optional(optional(integral))),
+        ("unit", Type::Prim(Prim::C)),
+        ("cardinality", Type::Prim(Prim::N)),
+    ]);
+    let measurements = [
+        V::Optional(None),
+        present(record(&[
+            ("label", V::String("station β".into())),
+            ("reading", V::Real(-0.0)),
+        ])),
+    ];
+    let nested = [
+        V::Optional(None),
+        present(V::Optional(None)),
+        present(present(int(-2))),
+    ];
+    let rows: Vec<_> = (0..3)
+        .map(|row| {
+            record(&[
+                ("id", int(i128::from(i64::MIN) + row as i128)),
+                ("measurement", measurements[usize::from(row > 0)].clone()),
+                (
+                    "flags",
+                    V::Sequence(vec![V::Optional(None), present(V::Bool(true))].into()),
+                ),
+                ("pair", nested[row].clone()),
+                ("unit", V::Char('🧪')),
+                (
+                    "cardinality",
+                    crate::hir_eval::exact_i128(u64::MAX.into(), crate::hir_eval::Domain::Natural),
+                ),
+            ])
+        })
+        .collect();
+    for format in [Format::Arrow, Format::Parquet] {
+        let a = roundtrip(format, &schema, rows.clone()).unwrap();
+        let V::Table(table) = a else { unreachable!() };
+        assert_eq!(table.schema(), &schema);
+        for (index, row) in rows.iter().enumerate() {
+            assert_eq!(repr(&table.get(index).unwrap()), repr(row));
+        }
+        let V::Optional(Some(reading)) = table.cell(1, 1).unwrap() else {
+            panic!("missing reading")
+        };
+        let V::Record(fields) = reading.as_ref() else {
+            panic!("missing reading record")
+        };
+        let V::Real(zero) = fields[1].1 else {
+            panic!("missing real")
+        };
+        assert_eq!(zero.to_bits(), (-0.0f64).to_bits());
+    }
+}
+
+#[test]
+fn empty_table_keeps_schema_and_large_values_fail_explicitly() {
+    let rows = schema(&[("id", Type::Prim(Prim::Z))]);
+    for format in [Format::Arrow, Format::Parquet] {
+        let V::Table(table) = roundtrip(format, &rows, vec![]).unwrap() else {
+            unreachable!()
+        };
+        assert_eq!(table.schema(), &rows);
+        assert_eq!(table.len(), 0);
+        assert!(matches!(
+            roundtrip(format, &rows, vec![record(&[("id", int(i128::MAX))])]),
+            Err(Fault::Range(_)),
+        ));
+        assert!(matches!(
+            roundtrip(format, &schema(&[("money", Type::Prim(Prim::D))]), vec![]),
+            Err(Fault::Schema(_)),
+        ));
+    }
+}
+
+fn from_external_arrow(schema: Schema, fields: Vec<ArrayRef>) -> Vec<u8> {
+    let batch = RecordBatch::try_new(Arc::new(schema.clone()), fields).unwrap();
+    let mut bytes = Vec::new();
+    let mut writer = StreamWriter::try_new(&mut bytes, &schema).unwrap();
+    writer.write(&batch).unwrap();
+    writer.finish().unwrap();
+    drop(writer);
+    bytes
+}
+
+#[test]
+fn external_metadata_cannot_silently_narrow_or_erase_nulls() {
+    let cases: [(arrow_schema::DataType, ArrayRef, Type, &str); 3] = [
+        (
+            arrow_schema::DataType::Int64,
+            Arc::new(Int64Array::from(vec![None, Some(2)])),
+            Type::Prim(Prim::Z),
+            "null",
+        ),
+        (
+            arrow_schema::DataType::Float64,
+            Arc::new(Float64Array::from(vec![f64::NAN])),
+            Type::Prim(Prim::R),
+            "nonfinite",
+        ),
+        (
+            arrow_schema::DataType::Utf8,
+            Arc::new(StringArray::from(vec!["ab"])),
+            Type::Prim(Prim::C),
+            "Unicode scalar",
+        ),
+    ];
+    for (ty, array, flux, needle) in cases {
+        let bytes = from_external_arrow(
+            Schema::new(vec![arrow_schema::Field::new("v", ty, true)]),
+            vec![array],
+        );
+        let result = read(
+            Format::Arrow,
+            &mut Source(bytes, None),
+            "x",
+            &schema(&[("v", flux)]),
+        );
+        assert!(
+            matches!(result, Err(Fault::Invalid(detail) | Fault::Range(detail)) if detail.contains(needle))
+        );
+    }
+}
+
+#[test]
+fn binary_envelopes_and_io_resources_are_bounded() {
+    let fields = schema(&[("n", Type::Prim(Prim::Z))]);
+    assert!(matches!(
+        read(
+            Format::Arrow,
+            &mut Source(vec![], Some((FILE_BYTES + 1) as u64)),
+            "x",
+            &fields
+        ),
+        Err(Fault::Resource(_)),
+    ));
+    assert!(matches!(
+        read(
+            Format::Arrow,
+            &mut Source(vec![255, 255, 255, 255, 254, 255, 255, 255], None),
+            "x",
+            &fields
+        ),
+        Err(Fault::Resource(_)),
+    ));
+    assert!(matches!(
+        read(
+            Format::Parquet,
+            &mut Source(b"PAR1\xff\xff\xff\xffPAR1".to_vec(), None),
+            "x",
+            &fields
+        ),
+        Err(Fault::Invalid(_)),
+    ));
+}
+
+#[test]
+fn batches_use_stable_logical_order_in_both_storage_modes() {
+    let int_type = Type::Prim(Prim::Z);
+    let checked = schema(&[("id", int_type.clone()), ("label", Type::Prim(Prim::S))]);
+    for optimize in [false, true] {
+        let _scope = resources::enter(super::super::RuntimeOptions {
+            optimize,
+            ..Default::default()
+        })
+        .unwrap();
+        let inputs: Vec<_> = (0..(2 * BATCH_ROWS + 5))
+            .map(|i| {
+                record(&[
+                    ("id", int(i as i128)),
+                    ("label", V::String(format!("row-{i}").into())),
+                ])
+            })
+            .collect();
+        for format in [Format::Arrow, Format::Parquet] {
+            let V::Table(table) = roundtrip(format, &checked, inputs.clone()).unwrap() else {
+                unreachable!()
+            };
+            assert_eq!(table.len(), inputs.len());
+            assert_eq!(table.columnar(), optimize);
+            assert_eq!(table.schema(), &checked);
+            for i in [
+                0,
+                BATCH_ROWS - 1,
+                BATCH_ROWS,
+                BATCH_ROWS + 1,
+                inputs.len() - 1,
+            ] {
+                assert_eq!(repr(&table.get(i).unwrap()), repr(&inputs[i]));
+            }
+            if optimize {
+                let view_schema = schema(&[("name", Type::Prim(Prim::S))]);
+                let before = resources::available_memory();
+                let view = table.try_project_columns(view_schema, &["label"]).unwrap();
+                let with_view = resources::available_memory();
+                drop(table);
+                let after_source_drop = resources::available_memory();
+                // Backing column and payload leases outlive the source view.
+                assert!(with_view < before && after_source_drop < resources::limits().max_memory);
+                drop(view);
+                assert_eq!(
+                    resources::available_memory(),
+                    resources::limits().max_memory
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn reads_independently_built_parquet_v2() {
+    let file_schema = Arc::new(Schema::new(vec![arrow_schema::Field::new(
+        "id",
+        arrow_schema::DataType::Int64,
+        true,
+    )]));
+    let batch = RecordBatch::try_new(
+        file_schema.clone(),
+        vec![Arc::new(Int64Array::from(vec![Some(2), None, Some(-3)]))],
+    )
+    .unwrap();
+    let mut bytes = Vec::new();
+    let props = WriterProperties::builder()
+        .set_dictionary_enabled(false)
+        .set_encoding(parquet::basic::Encoding::PLAIN)
+        .set_writer_version(parquet::file::properties::WriterVersion::PARQUET_2_0)
+        .build();
+    let mut writer = ArrowWriter::try_new(&mut bytes, file_schema, Some(props)).unwrap();
+    writer.write(&batch).unwrap();
+    writer.close().unwrap();
+    let expected = schema(&[("id", optional(Type::Prim(Prim::Z)))]);
+    let V::Table(table) = read(Format::Parquet, &mut Source(bytes, None), "x", &expected).unwrap()
+    else {
+        unreachable!()
+    };
+    assert_eq!(repr(&table.cell(0, 0).unwrap()), "?1 2");
+    assert_eq!(repr(&table.cell(1, 0).unwrap()), "?0");
+    assert_eq!(repr(&table.cell(2, 0).unwrap()), "?1 -3");
+}
+
+#[test]
+fn dense_shapes_and_strided_logical_cells_roundtrip() {
+    use crate::hir_eval::{array::Dense, Control, Span};
+    let dense_type = Type::dense_array(Type::Prim(Prim::Z));
+    let checked = schema(&[("samples", optional(dense_type))]);
+    let value = |r: crate::hir_eval::R<V>| r.map_err(Control::into_error).unwrap();
+    let vals = |items: &[i128]| items.iter().copied().map(int).collect::<Rc<[_]>>();
+    let shape = |dims: &[usize]| Rc::from(dims);
+    let span = Span::default();
+    let V::Dense(data) = value(Dense::pack(shape(&[2, 3]), vals(&[0, 1, 2, 3, 4, 5]), span)) else {
+        unreachable!()
+    };
+    let specimens = [
+        present(value(data.view(shape(&[3, 2]), shape(&[1, 3]), 0, span))),
+        present(value(Dense::pack(shape(&[2, 0, 3]), vals(&[]), span))),
+        present(value(Dense::pack(shape(&[]), vals(&[-7]), span))),
+        V::Optional(None),
+    ];
+    let rows = specimens
+        .iter()
+        .map(|v| record(&[("samples", v.clone())]))
+        .collect::<Vec<_>>();
+    for format in [Format::Arrow, Format::Parquet] {
+        let V::Table(table) = roundtrip(format, &checked, rows.clone()).unwrap() else {
+            unreachable!()
+        };
+        for (index, specimen) in specimens.iter().enumerate() {
+            assert_eq!(repr(&table.cell(index, 0).unwrap()), repr(specimen));
+        }
+    }
+}
+
+fn ipc_stream(rows_per_batch: usize, batches: usize) -> (Vec<u8>, usize) {
+    let schema = Arc::new(Schema::new(vec![arrow_schema::Field::new(
+        "id",
+        arrow_schema::DataType::Int64,
+        false,
+    )]));
+    let mut writer = StreamWriter::try_new(Vec::new(), &schema).unwrap();
+    let mut first_batch_end = 0;
+    for i in 0..batches {
+        let first = (i * rows_per_batch) as i64;
+        let last = first + rows_per_batch as i64;
+        let data = RecordBatch::try_new(
+            schema.clone(),
+            vec![Arc::new(Int64Array::from(
+                (first..last).collect::<Vec<_>>(),
+            ))],
+        )
+        .unwrap();
+        writer.write(&data).unwrap();
+        if i == 0 {
+            first_batch_end = writer.get_ref().len();
+        }
+    }
+    writer.finish().unwrap();
+    (writer.into_inner().unwrap(), first_batch_end)
+}
+
+#[test]
+fn stream_fold_consumes_before_reading_the_next_frame() {
+    use std::cell::Cell;
+    struct Gated {
+        wire: Vec<u8>,
+        pos: usize,
+        boundary: usize,
+        first_batch_seen: Rc<Cell<bool>>,
+    }
+    impl Read for Gated {
+        fn read(&mut self, out: &mut [u8]) -> io::Result<usize> {
+            let end = if self.first_batch_seen.get() {
+                self.wire.len()
+            } else {
+                self.boundary
+            };
+            if end == self.pos && !self.first_batch_seen.get() {
+                return Err(io::Error::other("reader requested second frame too early"));
+            }
+            let n = out.len().min(end - self.pos).min(17);
+            out[..n].copy_from_slice(&self.wire[self.pos..self.pos + n]);
+            self.pos += n;
+            Ok(n)
+        }
+    }
+    let (wire, boundary) = ipc_stream(2, 2);
+    let byte_len = Some(wire.len() as u64);
+    let first_batch_seen = Rc::new(Cell::new(false));
+    let source = Gated {
+        wire,
+        pos: 0,
+        boundary,
+        first_batch_seen: first_batch_seen.clone(),
+    };
+    let fields = schema(&[("id", Type::Prim(Prim::Z))]);
+    let mut rows = Vec::new();
+    fold_stream(
+        OpenedInput {
+            reader: Box::new(source),
+            byte_len,
+        },
+        "gated",
+        &fields,
+        |value| {
+            let V::Table(batch) = value else {
+                panic!("expected checked batch")
+            };
+            rows.extend(batch.iter().map(|value| repr(&value)));
+            first_batch_seen.set(rows.len() >= 2);
+            Ok(())
+        },
+    )
+    .unwrap();
+    assert_eq!(rows, ["{id := 0}", "{id := 1}", "{id := 2}", "{id := 3}"]);
+}
+
+#[test]
+fn stream_fold_bounds_memory_and_reports_late_errors_in_order() {
+    let (wire, _) = ipc_stream(128, 96);
+    let options = super::super::RuntimeOptions {
+        resources: super::super::ResourcePolicy {
+            max_memory: 64 * 1024,
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let _scope = resources::enter(options).unwrap();
+    assert!(wire.len() > resources::limits().max_memory);
+    let fields = schema(&[("id", Type::Prim(Prim::Z))]);
+    let mut count = 0;
+    let byte_len = Some(wire.len() as u64);
+    fold_stream(
+        OpenedInput {
+            reader: Box::new(Cursor::new(wire)),
+            byte_len,
+        },
+        "larger-than-live-memory",
+        &fields,
+        |value| {
+            let V::Table(batch) = value else {
+                panic!("expected checked batch")
+            };
+            count += batch.len();
+            Ok(())
+        },
+    )
+    .unwrap();
+    assert_eq!(count, 128 * 96);
+    assert_eq!(
+        resources::available_memory(),
+        resources::limits().max_memory
+    );
+
+    let (mut wire, boundary) = ipc_stream(2, 2);
+    wire.truncate(boundary);
+    wire.extend_from_slice(&[255, 255]);
+    let open = || OpenedInput {
+        reader: Box::new(Cursor::new(wire.clone())),
+        byte_len: None,
+    };
+    let mut count = 0;
+    assert!(matches!(
+        fold_stream(open(), "truncated", &fields, |_| { count += 1; Ok(()) }),
+        Err(Fault::Invalid(d)) if d.contains("truncated")
+    ));
+    assert_eq!(count, 1);
+    assert!(matches!(
+        fold_stream(open(), "truncated", &fields, |_| Err(Fault::Range("callback stopped".into()))),
+        Err(Fault::Range(d)) if d == "callback stopped"
+    ));
+    assert!(matches!(
+        fold_stream(OpenedInput {
+            reader: Box::new(Cursor::new(b"ARROW1".to_vec())),
+            byte_len: None,
+        }, "file", &fields, |_| unreachable!()),
+        Err(Fault::Schema(d)) if d.contains("not an IPC file")
+    ));
+}

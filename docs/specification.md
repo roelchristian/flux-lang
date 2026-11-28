@@ -977,6 +977,90 @@ not execute it. It lists numerical HIR dependencies, candidate operations and
 materialization boundaries. Shapes, physical layouts and final eligibility
 are determined during execution. See [numerical plans](../examples/mathematics/numerical-plans.flx).
 
+### Deferred queries and table analytics
+
+`query.from TABLE` captures a typed immutable table as `query[Row]`.
+`query.select F Q`, `query.filter F Q`, `query.sort F DESC Q`,
+`query.limit N Q`, and `query.distinct Q` build stages without running
+callbacks. DESC is Boolean and sort is stable. `query.join`, `query.left`,
+`query.semi` and `query.anti` take two key functions followed by two plans.
+`query.aggregate KEY SUMMARY Q` follows `df.agg`'s curried callback
+contract. `query.window F Q` attaches one value per original row as a
+positional pair, calling F on the whole table; `query.reshape F Q` defers
+a whole-table transformation with a statically checked result schema.
+
+`query.run Q` materializes the plan. `query.profile Q` (also `df.profile`)
+does the same once and returns `plan`, `rows`, logical `work` and `table`.
+`query.explain Q` (also `df.explain`) describes the logical plan without
+running it. A limit cannot hide an upstream failure. Existing eager operations
+stay eager.
+
+`df.right LF RF L R` returns positional pairs with an optional left value,
+in right order and then left match order. `df.full` makes both sides
+optional, emits left rows with matches in right order, and appends unmatched
+right rows. Equijoins support structural composite keys; absent keys match
+absent keys. These keyed joins evaluate right keys before left keys.
+`df.cross L R` is left-major and checks output size before allocation.
+`df.asof LF RF DIR TOL L R` requires nondecreasing homogeneous numeric
+keys. DIR is −1 (backward), 0 (nearest), or 1 (forward); TOL is an optional
+nonnegative inclusive distance in the key domain. Backward picks the last
+eligible duplicate, forward the first; nearest ties choose backward. Optional
+right matches follow left order. See [resampling](../examples/tables/resampling.flx).
+
+Native grouped operations return `key` and `value` in first-appearance order.
+`df.countby KEY TABLE` counts rows; other reducers take a value selector
+between KEY and TABLE: `ndistinctby`, `sumby`, `prodby`, `meanby`,
+`medianby`, `quantileby`, `varby`, `sdby`, `minby`, `maxby`, `firstby`,
+`lastby`, `allby`, `anyby`, `covby`, and `corby`. `quantileby` takes
+probability first; `covby` and `corby` take two value selectors. Statistical
+summaries follow `stat`'s exactness, optional and population contracts. Keys
+run before value selectors; a group's values are read in source order, first
+selector before second for each bivariate pair.
+
+`df.rownum`, `df.rank` and `df.denserank` take partition and order
+functions followed by TABLE. Positions start at one and only rank leaves
+gaps for ties. `df.lag` and `df.lead` also take a leading count and a value
+selector after the order function; elements beyond their partition are
+absent. `df.cumsum` takes partition, order and value functions; `df.rollmean`
+also takes a leading positive width and returns absence before a complete
+trailing window. All outputs are sequences in original row order, suitable
+for `df.extend`. Ordering is stable; absent order keys sort before present
+keys without flattening nested optionals. See
+[deferred observations](../examples/tables/deferred-observations.flx).
+
+`df.explode F TABLE` expands each sequence returned by F into pairs with the
+original row. `df.unpivot F TABLE` takes a sequence of name/value pairs per
+row and emits positional triples of original row, name and value.
+`df.pivot KEY LABEL VALUE TABLE` emits one row per key with a typed
+dictionary `cells`. LABEL returns text; duplicate key/label pairs are errors
+and unobserved labels are absent on lookup. `df.schema T` lists ordered
+names and type spellings. `df.describe T` adds row and missing counts and
+an optional numeric mean displayed as text for heterogeneous columns.
+
+### Arrow IPC and Parquet
+
+Import `arrow` or `parquet` for `read PATH` or `write PATH TABLE`.
+Reads require a contextual `!(#Row^dataerr)` with a closed nonempty named
+schema. Writes return `!(()^dataerr)` and publish only complete files
+without replacing existing destinations. Construction performs no I/O.
+
+Supported wire formats are uncompressed little-endian Arrow IPC files or
+streams (file output) and uncompressed Parquet with plain/RLE pages and no
+dictionary. The portable scalar mapping is Boolean, signed/unsigned 64-bit
+for z/n, finite binary64, UTF-8 text and single-scalar characters. Lists,
+named structural records and nested validity preserve absence independently.
+Supported dense arrays use explicit dimensions and row-major cells. Wide
+integers, rationals, decimals and other unrepresentable data return typed
+failures. There is no silent narrowing. Checked format/batch limits apply
+in addition to host budgets. Ordinary reads buffer a bounded wire snapshot. `arrow.fold PATH SEED F`
+is a separate suspended action for an IPC **stream**: each checked batch
+is passed to a pure curried accumulator F of type `A->#Row->A`, and the
+action returns `!(A^dataerr)`. F runs once per nonempty batch in source
+order. It can project/filter batches or update a bounded aggregate;
+the action does not buffer the whole wire stream. A callback failure
+stops the fold at that batch. There is no general external query scan,
+Parquet stream folding or out-of-core sorting/join.
+
 ### CSV
 
 `csv.read PATH` constructs `!([[s]]^csverr)`, or `!(#row^csverr)`

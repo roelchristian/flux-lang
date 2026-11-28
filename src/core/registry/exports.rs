@@ -18,6 +18,14 @@ const CSV: &[Member] = exports!("csv": "read", "write");
 const TABLE: &[Member] = exports!(
     "df": "agg", "extend", "semi", "anti", "union",
     "distinct", "select", "structural", "dropna", "fill", "present",
+    "sort", "concat", "take", "drop", "right", "full", "cross", "asof", "explain", "profile",
+    "countby", "ndistinctby", "sumby", "prodby", "meanby", "medianby", "quantileby", "varby", "sdby", "minby", "maxby", "firstby", "lastby", "allby", "anyby", "covby", "corby", "rownum", "rank", "denserank", "lag", "lead", "cumsum", "rollmean", "explode", "unpivot", "pivot", "schema", "describe"
+);
+// Preserve the historical import as an alias for the established surface;
+// the Tabula II additions are canonical in df (or query).
+const LEGACY_TABLE: &[Member] = exports!(
+    "table": "agg", "extend", "semi", "anti", "union",
+    "distinct", "select", "structural", "dropna", "fill", "present",
     "sort", "concat", "take", "drop"
 );
 const STATISTICS: &[Member] = exports!("stat": "avg", "pct");
@@ -49,13 +57,18 @@ pub fn module_items(path: &str) -> Option<impl Iterator<Item = (&'static str, us
         "rng" => Some("rng."),
         "reg" => Some("reg."),
         "infer" => Some("infer."),
+        "query" => Some("query."),
+        "arrow" => Some("arrow."),
+        "parquet" => Some("parquet."),
         _ => None,
     };
     let members: &[Member] = match path {
         "io" => IO,
+        "query" | "arrow" | "parquet" => &[],
         "csv" => CSV,
         "math" | "poly" | "num" | "lin" | "cx" | "dist" | "rng" | "reg" | "infer" => &[],
-        "df" | "table" => TABLE,
+        "df" => TABLE,
+        "table" => LEGACY_TABLE,
         "stat" => STATISTICS,
         "stats" | "statistics" => LEGACY_STATISTICS,
         "opt" => OPT,

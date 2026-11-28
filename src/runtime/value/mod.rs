@@ -31,6 +31,7 @@ pub(in crate::hir_eval) enum V {
     Dense(Rc<array::Dense>),
     Record(Rc<[(Box<str>, V)]>),
     Table(Rc<Table>),
+    Query(Rc<super::relational::query::Query>),
     Dict(Rc<[(V, V)]>),
     Optional(Option<Rc<V>>),
     Variant(Rc<VariantValue>),
@@ -76,6 +77,15 @@ pub(in crate::hir_eval) fn function(code: Function) -> V {
     }))
 }
 #[derive(Clone)]
+pub(in crate::hir_eval) struct DataFold {
+    pub path: Rc<str>,
+    pub schema: Rc<TableSchema>,
+    pub callback: V,
+    pub seed: V,
+    pub batch: Type,
+    pub accumulator: Type,
+}
+#[derive(Clone)]
 pub(in crate::hir_eval) enum Action {
     Block { expr: ExprId, env: usize },
     IoRead(Rc<str>),
@@ -84,5 +94,8 @@ pub(in crate::hir_eval) enum Action {
     IoPrint(V),
     CsvRead(Rc<str>, Option<Rc<TableSchema>>),
     CsvWrite(Rc<str>, V),
+    DataRead(super::data_exchange::Format, Rc<str>, Rc<TableSchema>),
+    DataWrite(super::data_exchange::Format, Rc<str>, Rc<Table>),
+    DataFold(Box<DataFold>),
     Library(CoreOp, Vec<V>),
 }

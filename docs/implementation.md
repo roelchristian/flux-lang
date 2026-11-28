@@ -143,6 +143,30 @@ reservations are instrumented bytes, not process RSS. Pair
 `benchmarks/machina.py` with `benchmarks/machina_iii_oracle.py`; report
 materialization reductions and regressions, not just faster workloads.
 
+## Deferred and columnar execution
+
+Query nodes retain checked row types, ordered layouts and stage spans.
+Materialization follows dependency order and reuses eager semantic
+fallbacks. Column predicates may be lowered from a restricted total HIR
+subset; field-only projection/filter fusion requires proof of slots,
+logical work and depth. No rewrite crosses arbitrary callbacks, partial
+arithmetic, joins or external I/O. Native grouped summaries share
+Statistica's checked operations and use host limits, not a fixed row cap.
+
+Arrow and Parquet decode checked batches into typed columns when possible.
+The readers bound wire envelopes before decoder admission; reference
+execution can retain row storage without reopening the file. Export encodes
+a private file and then publishes it atomically without clobbering.
+The IPC stream fold admits only one checked metadata/body frame before
+decode and feeds batches to a pure checked accumulator in order.
+Frames are reclaimed after a successful callback when the checked
+accumulator type cannot capture an environment.
+Tracked buffers are not total process RSS. The supported portable subset
+is deliberately narrower than full Arrow or Parquet.
+
+See `benchmarks/tabula_ii_oracle.py` for ordered semantics and failure parity
+and `benchmarks/tabula.py --native` for million-row workloads.
+
 ## Verification
 
 From the root, with Rust 1.85 or later:

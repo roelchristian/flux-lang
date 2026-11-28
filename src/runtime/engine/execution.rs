@@ -480,7 +480,11 @@ impl Eval<'_> {
             Action::IoRead(_) | Action::IoWrite(..) | Action::IoExists(_) | Action::IoPrint(_) => {
                 Err(invariant(span, "fallible I/O action has no implementation"))
             }
-            Action::CsvRead(..) | Action::CsvWrite(..) => {
+            Action::CsvRead(..)
+            | Action::CsvWrite(..)
+            | Action::DataRead(..)
+            | Action::DataWrite(..)
+            | Action::DataFold(..) => {
                 Err(invariant(span, "fallible CSV action has no implementation"))
             }
             Action::Block { expr, env } => {

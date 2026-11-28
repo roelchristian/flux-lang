@@ -244,7 +244,145 @@ fn csv_write(path: &str, value: &V) -> Result<V, CsvFailure> {
     Ok(V::Unit)
 }
 
+fn data_outcome(
+    program: &HirProgram,
+    result: Result<V, super::data_exchange::Fault>,
+    span: Span,
+) -> R<V> {
+    use super::data_exchange::Fault::*;
+    let (name, payload, description) = match result {
+        Ok(value) => return Ok(succeeded(value)),
+        Err(Resource(message)) => return Err(error(span, message)),
+        Err(Io(fault)) => {
+            let payload = io_payload(program, &fault, span)?;
+            ("dataio", payload, fault.diagnostic)
+        }
+        Err(Schema(message)) => ("dataschema", string(&message), message),
+        Err(Invalid(message)) => ("invaliddata", string(&message), message),
+        Err(Range(message)) => ("datarange", string(&message), message),
+    };
+    Ok(failure(
+        variant(program, "dataerr", name, vec![payload], span)?,
+        span,
+        Some(description),
+    ))
+}
+
+fn write_data(
+    format: super::data_exchange::Format,
+    path: &str,
+    table: &Table,
+) -> Result<(), super::data_exchange::Fault> {
+    use super::data_exchange::Fault;
+    use std::{
+        fs::{self, OpenOptions},
+        path::{Path, PathBuf},
+        sync::atomic::{AtomicU64, Ordering},
+    };
+    static SERIAL: AtomicU64 = AtomicU64::new(0);
+
+    struct Pending(PathBuf);
+    impl Drop for Pending {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_file(&self.0);
+        }
+    }
+
+    let destination = Path::new(path);
+    let parent = destination
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    let io_error = |e| Fault::Io(IoFault::system(path, e, true));
+    let mut pending = None;
+    for _ in 0..16 {
+        let seq = SERIAL.fetch_add(1, Ordering::Relaxed);
+        let temporary = parent.join(format!(".flux-data-{}-{seq}.tmp", std::process::id()));
+        match OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&temporary)
+        {
+            Ok(file) => {
+                pending = Some((Pending(temporary), file));
+                break;
+            }
+            Err(e) if e.kind() == ErrorKind::AlreadyExists => {}
+            Err(e) => return Err(io_error(e)),
+        }
+    }
+    let Some((pending, file)) = pending else {
+        return Err(Fault::Io(IoFault::details(
+            IoKind::Write,
+            path,
+            "cannot create a temporary export".to_owned(),
+        )));
+    };
+    // Close a successfully encoded private file before publishing it. Linking
+    // in the same directory is atomic and refuses to overwrite any target.
+    super::data_exchange::write(format, file, path, table)?;
+    fs::hard_link(&pending.0, destination).map_err(io_error)
+}
+
+fn fold_data(spec: &super::value::DataFold, eval: &mut Eval<'_>, span: Span) -> R<V> {
+    use super::data_exchange::{fold_stream, Fault};
+    let opened = match eval.input.open(&spec.path) {
+        Ok(input) => input,
+        Err(e) => {
+            return data_outcome(
+                eval.p,
+                Err(Fault::Io(IoFault::system(&spec.path, e, false))),
+                span,
+            )
+        }
+    };
+    let mut accumulator = spec.seed.clone();
+    let mut stop = None;
+    let callback_tail = Type::Fun(
+        Box::new(spec.batch.clone()),
+        Box::new(spec.accumulator.clone()),
+    );
+    let result = fold_stream(opened, &spec.path, &spec.schema, |batch| {
+        let step = |eval: &mut Eval<'_>| {
+            if let V::Table(table) = &batch {
+                eval.charge_work(table.len(), span)?;
+            }
+            let partial = eval.apply_unary(
+                spec.callback.clone(),
+                accumulator.clone(),
+                spec.accumulator.clone(),
+                callback_tail.clone(),
+                span,
+            )?;
+            eval.apply_unary(
+                partial,
+                batch,
+                spec.batch.clone(),
+                spec.accumulator.clone(),
+                span,
+            )
+        };
+        match eval.stream_frame_scope(&spec.accumulator, step) {
+            Ok(value) => {
+                accumulator = value;
+                Ok(())
+            }
+            Err(control) => {
+                stop = Some(control);
+                Err(Fault::Resource("stream consumer stopped".into()))
+            }
+        }
+    });
+    if let Some(control) = stop {
+        return Err(control);
+    }
+    data_outcome(eval.p, result.map(|()| accumulator), span)
+}
+
 pub(super) fn apply_action(action: &Action, eval: &mut Eval<'_>, span: Span) -> Option<R<V>> {
+    if let Action::DataFold(spec) = action {
+        return Some(fold_data(spec, eval, span));
+    }
     execute(action, eval.p, eval.input, eval.output, span)
 }
 
@@ -289,6 +427,16 @@ fn execute(
             on_csv(program, csv_read(input, path, schema.as_ref()), span)
         }
         Action::CsvWrite(path, value) => on_csv(program, csv_write(path, value), span),
+        Action::DataRead(format, path, schema) => data_outcome(
+            program,
+            super::data_exchange::read(*format, input, path, schema),
+            span,
+        ),
+        Action::DataWrite(format, path, table) => data_outcome(
+            program,
+            write_data(*format, path, table).map(|()| V::Unit),
+            span,
+        ),
         _ => return None,
     })
 }

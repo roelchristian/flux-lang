@@ -36,3 +36,6 @@ jobs:
       - name: Exact systems and decomposition residuals
         if: matrix.os == 'ubuntu-latest'
         run: python3 benchmarks/algebra_oracle.py target/release/flux
+      - name: Typed relational and interchange smoke
+        if: matrix.os == 'ubuntu-latest'
+        run: python3 -B benchmarks/tabula_ii_oracle.py target/release/flux --cases 2 --exchange
