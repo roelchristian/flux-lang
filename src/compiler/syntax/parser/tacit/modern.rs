@@ -155,7 +155,7 @@ impl Parser {
         let cx = if self.at(self.pos + 1) == ":" {
             self.anonymous_tacit_context()?
         } else {
-            self.unary_anonymous_tacit_context()
+            Context::LEGACY
         };
         self.anonymous_tacit(level, cx, "}")
     }
@@ -170,17 +170,10 @@ impl Parser {
         let cx = if prefix_width == 3 {
             self.anonymous_tacit_context()?
         } else {
-            self.unary_anonymous_tacit_context()
+            Context::LEGACY
         };
         self.expect("(")?;
         self.anonymous_tacit(level, cx, ")")
-    }
-
-    fn unary_anonymous_tacit_context(&self) -> Context {
-        Context {
-            extended: self.syntax == SyntaxPolicy::Canonical,
-            ..Context::LEGACY
-        }
     }
 
     fn anonymous_tacit_context(&mut self) -> PResult<Context> {
@@ -215,6 +208,10 @@ impl Parser {
             closing,
             &mut captures,
         )?;
+        // Implicit-unary forms construct a function-valued root directly,
+        // even in canonical syntax: wrapping a nested function or modifier in
+        // an invocation-time closure would delay its own eager captures.
+        // The canonical callback parsing rules above are independent of this.
         if captures.is_empty() && !cx.extended {
             Ok(function(tacit, cx, &mut self.origins, false))
         } else {

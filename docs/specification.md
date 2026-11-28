@@ -328,11 +328,17 @@ function to the enclosing inputs:
 | `? (> . 0z) . -:` | Evaluate the condition, then only the chosen branch. |
 
 This rule also applies to the corresponding qualified native operations,
-for example `opt.map sq`, `stream.filter (> . 0z)` and `arr.fold 0n + 0z`.
+for example `opt.map sq`, `stream.filter (> . 0z)` and `arr.fold 1n + 0z`.
 Import aliases do not change operand roles. These operations use their
 registered callback position and arity; source-module functions still
 treat ordinary operands as branches. Use `@=` to capture a computed
-function at construction time.
+function at construction time. For example, a qualified fold retains the
+one-based axis convention and its callback position:
+
+```flux
+<< "arr"
+axis_total : array[z] -> array[z] => arr.fold 1n + 0z
+```
 
 Operations that allow an implicit unary source take a written source
 branch when the body has more than one input. They retain the ordinary operators'

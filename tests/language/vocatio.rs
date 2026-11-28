@@ -223,3 +223,38 @@ traverse_step : [z] -> !([z]^s) => actions.traverse_result step
         "(ok 4, ok [2 4])\n",
     );
 }
+
+#[test]
+fn implicit_unary_anonymous_roots_keep_nested_construction_eager() {
+    for body in [
+        "&(&((@= // 1z 0z)))",
+        "& =>\n    & =>\n        @= // 1z 0z",
+        "&(@>^ 1n &((@= // 1z 0z)))",
+        "& =>\n    @>^ 1n &((@= // 1z 0z))",
+    ] {
+        let fixture = Fixture::new(&format!(
+            "p : z -> z := {body}\n!^ =>\n    ! print 42z\n    ! print (@ p 3z)\n"
+        ));
+        let check = canonical(&fixture, "check", "0");
+        assert!(
+            check.status.success(),
+            "{body}: {}",
+            String::from_utf8_lossy(&check.stderr)
+        );
+        for optimise in ["0", "1"] {
+            for mode in ["", "run-hir"] {
+                let result = canonical(&fixture, mode, optimise);
+                let error = String::from_utf8_lossy(&result.stderr);
+                assert!(
+                    !result.status.success() && error.contains("division by zero"),
+                    "{body}/{mode}: {error}"
+                );
+                assert!(
+                    result.stdout.is_empty(),
+                    "{body}/{mode}: expected construction before output, got {:?}",
+                    String::from_utf8_lossy(&result.stdout)
+                );
+            }
+        }
+    }
+}
