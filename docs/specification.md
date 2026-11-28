@@ -3,6 +3,9 @@
 Normative language and library rules, with reference implementation limits
 identified separately. See [examples](../examples/README.md),
 [Rust implementation](implementation.md) and [changes](../CHANGELOG.md).
+Code blocks marked `flux` are complete files that check under the default
+syntax. The labeled grammar, schematic fragments and REPL input are not
+standalone source files.
 
 ## Source, grammar and layout
 
@@ -277,7 +280,8 @@ norm/2 : q -> q -> r =>
 Lexical declarations, imports, builtins, constructors and selectors
 supply head arities before type inference. A function-valued binding
 does not gain a syntactic arity from its type. Use a general fork when
-the combiner's syntactic arity is not known:
+the combiner's syntactic arity is not known. In this schematic fork,
+`COMBINER` and `BRANCH` are placeholders:
 
 ```text
 @ =>
@@ -500,11 +504,10 @@ An acyclic helper can generalize before its callers are checked, even when
 written later. Here `both` uses the same forward callable at two types:
 
 ```flux
-demo(u: ()): (z, s) := {
-    both(x: z): (z, s) := (id x, id "flux");
-    id(x) := x;
-    both 1
-};
+demo(u: ()): (z, s) :=
+    both(x: z): (z, s) := (id x, id "flux")
+    id(x) := x
+    both 1z
 ```
 
 Bindings in a recursive group are monomorphic while checking that group.
@@ -1163,14 +1166,14 @@ on stderr; recovered errors produce no terminal diagnostic. See
 
 ## Source modules and native namespaces
 
-`<< "module" : alias;` imports one namespace with an unambiguous alias.
+`<< "module" : alias` imports one namespace with an unambiguous alias.
 A valid registry name or source basename supplies the default. Native
 imports use the registry; source imports resolve relative `.flx` paths
 from the importing file's canonical directory, not the working directory.
 Dot and parent segments are allowed; absolute paths, remote downloads
 and packages are not.
 
-`>> (NAME, ...);` exports names. Public callables need complete
+`>> (NAME, ...)` exports names. Public callables need complete
 signatures, public values need annotations, and public nominal types
 expose their schema or alternatives. Interfaces cannot expose private
 nominal types. Exported function values remain values, requiring `@`
@@ -1178,6 +1181,15 @@ or `@@`. Export names and arities are discovered before parsing the
 importer; types are checked after linking. Qualify public members
 (including source types and constructors) with the import alias.
 Private and transitive names are not implicitly re-exported.
+
+A module can use a native alias and export its own typed wrapper:
+
+```flux
+<< "math" : m
+>> (root)
+
+root : q -> r => m.sqrt
+```
 
 The loader keys modules by canonical path and reports dependency
 cycles with their import chain. Dependencies cannot have script entries.
@@ -1197,8 +1209,10 @@ syntax. See the [registry](../src/core/registry/mod.rs) for names and aliases,
 and [relational operations](#relational-operations) for `df`.
 `stat.avg` and `stat.pct` remain aliases of the prelude operations.
 The [Statistica](#statistics-probability-and-inference-statistica) functions
-have their own contracts. Unqualified `cor` is still recognized only;
-`stat.cor` is executable.
+have their own contracts. `cor`, `stats.cor` and `statistics.cor` are
+recognized but not implemented; use `stat.cor` for correlation. `~=` is
+also recognized but not implemented. The `flux doc` index lists these
+separately from canonical operations and historical spellings.
 
 | Operation | Type |
 |---|---|
@@ -1310,7 +1324,7 @@ wide output. See [polynomial operations](../examples/mathematics/polynomial-oper
 
 All methods return `r^solvererr`, without lifting or running actions.
 Callbacks are pure `r -> r`. The closed options record is
-`.{ tol:r; max:n; }`: positive finite tolerance and positive `max`
+`.{ tol:r, max:n }`: positive finite tolerance and positive `max`
 (at most 100,000), counting root updates or quadrature samples
 independently of evaluation fuel.
 
@@ -1354,8 +1368,8 @@ Rank and dimensions are checked at execution, without broadcasting.
 | `lin.solve A B` | `array[q]` for exact inputs, `array[r]` for real inputs. For a square A, solve Ax = B. B can be a vector or a matrix with one right-hand side per column and the same number of rows as A. The output keeps B's rank. |
 | `lin.inv A` | `array[q]` for exact inputs, `array[r]` for real inputs. Invert a square matrix. |
 | `lin.pow A N` | `array[t]`. Raise a square matrix to a natural power by squaring. Power zero returns the identity in the input domain; decimal products and sums use ordinary scale rules. |
-| `lin.lu A` | `.{ p:[n]; l:array[r]; u:array[r]; }`. Partial-pivot LU of a nonsingular square real matrix; `l` is unit lower triangular and `u` is upper triangular. The one-based permutation `p` lists original row indices in pivot order, so A with its rows reordered by `p` equals LU up to rounding. Ties keep the first candidate row. |
-| `lin.qr A` | `.{ q:array[r]; r:array[r]; }`. Thin Householder QR of a real m × n matrix. With k = min(m,n), Q is m × k with orthonormal columns and R is upper trapezoidal, k × n. The decomposition also accepts rank-deficient input. |
+| `lin.lu A` | `.{ p:[n], l:array[r], u:array[r] }`. Partial-pivot LU of a nonsingular square real matrix; `l` is unit lower triangular and `u` is upper triangular. The one-based permutation `p` lists original row indices in pivot order, so A with its rows reordered by `p` equals LU up to rounding. Ties keep the first candidate row. |
+| `lin.qr A` | `.{ q:array[r], r:array[r] }`. Thin Householder QR of a real m × n matrix. With k = min(m,n), Q is m × k with orthonormal columns and R is upper trapezoidal, k × n. The decomposition also accepts rank-deficient input. |
 | `lin.cholesky A` | `array[r]`. Lower triangular L for a symmetric positive-definite real square matrix, with A ≈ LLᵀ. |
 | `lin.lstsq TOL A B` | `array[r]`. Solve full-column-rank least squares via Householder QR. A is real m × n with m ≥ n; B is a real vector of length m or a matrix with m rows. The output has n entries or rows and keeps B's rank. TOL is real and strictly between zero and one. |
 
@@ -1523,7 +1537,7 @@ Inference takes explicit real sequences. `infer.meanci X LEVEL` is a
 Student-t mean interval; LEVEL is strictly between zero and one.
 `infer.ttest X MEAN ALT`, `infer.welch X Y ALT`,
 `infer.paired X Y ALT` and `infer.corr X Y ALT` return records
-`.{ stat:r; p:r; df:r; }` as results. ALT is signed integer −1 (lower), 0
+`.{ stat:r, p:r, df:r }` as results. ALT is signed integer −1 (lower), 0
 (two-sided) or 1 (upper). The paired test uses X−Y; the correlation test
 uses Pearson's t statistic. `infer.chisq OBSERVED EXPECTED` is an upper-tail
 goodness-of-fit test. Expected counts are positive, observed counts
@@ -1934,6 +1948,8 @@ Replay can repeat effects; resetting the environment cannot undo them.
 Bare `:q` quits; `:q 5` is a Flux conversion. Terminal editing and
 navigation use in-memory history. Finish an indented REPL submission
 with a blank line. Piped input has no interactive prompts.
+
+For example, enter these commands at the REPL:
 
 ```text
 :doc lin.solve

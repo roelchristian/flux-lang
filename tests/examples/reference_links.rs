@@ -1,5 +1,43 @@
-//! Keep the single active language reference attached to the executable corpus.
+//! Keep the single active language reference attached to checked Flux source.
+use crate::support::{canonical_flux, TempDir};
 use std::{collections::BTreeSet, fs, path::Path};
+
+#[test]
+fn canonical_reference_flux_blocks_are_complete_checked_sources() {
+    let reference = include_str!("../../docs/specification.md");
+    let fixture = TempDir::new("flux-reference");
+    let mut checked = 0;
+    let mut snippet: Option<(usize, String)> = None;
+
+    for (index, line) in reference.lines().enumerate() {
+        let line_number = index + 1;
+        if let Some((opening, source)) = &mut snippet {
+            if line.trim_end() == "```" {
+                assert!(
+                    !source.trim().is_empty(),
+                    "docs/specification.md:{opening}: empty Flux example"
+                );
+                let path = fixture.write(&format!("reference-{opening}.flx"), source);
+                let output = canonical_flux().arg("check").arg(path).output().unwrap();
+                assert!(
+                    output.status.success() && output.stdout.is_empty() && output.stderr.is_empty(),
+                    "docs/specification.md:{opening}: canonical Flux example failed:\n{}{}",
+                    String::from_utf8_lossy(&output.stdout),
+                    String::from_utf8_lossy(&output.stderr)
+                );
+                checked += 1;
+                snippet = None;
+            } else {
+                source.push_str(line);
+                source.push('\n');
+            }
+        } else if line.trim_end() == "```flux" {
+            snippet = Some((line_number, String::new()));
+        }
+    }
+    assert!(snippet.is_none(), "unclosed Flux fence in the reference");
+    assert!(checked >= 11, "reference Flux examples must stay checkable");
+}
 
 #[test]
 fn canonical_reference_links_existing_registered_examples() {

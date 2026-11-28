@@ -11,27 +11,27 @@ impl Builtin {
             ),
             Map => (
                 "A unary callback ~a->~b maps a sequence [~a] to [~b]. Mapping table rows yields a sequence; mapping dictionary values retains the keys. Dense mapping preserves dimensions. Mapping an optional or result preserves its outer constructor, skipping absence and failure. Mapping over !~a constructs !~b; the source and callback are run only when it is forced with !. Returned actions are never implicitly forced.",
-                Some(r#"@: (\x -> * x x) [1 2 3];"#),
+                Some("squares := @: &(* . .) [1z 2z 3z]"),
             ),
             ContextApply => (
                 "Apply a contextual function to a value in the same context. Optional, result, action and Cartesian sequence apply use their existing qualified operations.",
-                Some("@:: (?1 (\\x -> + x 1z)) (?1 2z)"),
+                Some("out := @:: (?1 &(+ . 1z)) (?1 2z)"),
             ),
             ContextBind => (
                 "Bind a context-producing function over an optional, result, action or sequence, without adding another wrapper. Action bind remains suspended.",
-                Some("@>> (\\x -> ?1 (+ x 1z)) (?1 2z)"),
+                Some("next(x: z): ?z := ?1 (+ x 1z)\nout := @>> &next (?1 2z)"),
             ),
             ContextTraverse => (
                 "Traverse a sequence in source order with an optional-, result- or action-producing function. The existing context determines short-circuiting or suspension.",
-                Some("@>/ (\\x -> ?1 (+ x 1z)) [1z 2z]"),
+                Some("next(x: z): ?z := ?1 (+ x 1z)\nout := @>/ &next [1z 2z]"),
             ),
             ResultSuccess => (
                 "Wrap a value in a successful result without changing its type or executing it. Context supplies the error type.",
-                Some("out:z^s := ^1 42z;"),
+                Some("out : z^s := ^1 42z"),
             ),
             ResultFailure => (
                 "Construct a failed result from an error payload without transferring control. Context supplies the success type; use ^? for explicit propagation.",
-                Some(r#"out:z^s := ^0 "not found";"#),
+                Some(r#"out : z^s := ^0 "not found""#),
             ),
             ResOk => (
                 "Test whether a result succeeded without extracting its payload or transferring control. ^+ is its unqualified alias.",
@@ -165,15 +165,15 @@ impl Builtin {
             ),
             LinSolve => (
                 "Solve A x = B. A must be square and B must be a vector or a matrix of right-hand-side columns, with the same leading dimension as A. The output keeps B's rank. Exact input returns rationals; real input returns binary64. Shape errors, singularity and nonfinite real results are linerr values. Host resource failures remain fatal.",
-                Some(r#"lin.solve (form [2 2] [2z 1z 1z 2z]) (form [2] [1z 0z]);"#),
+                Some("<< \"lin\"\n\nout := lin.solve (form [2 2] [2z 1z 1z 2z]) (form [2] [1z 0z])"),
             ),
             MathSin => (
                 "Sine of a finite binary64 angle in radians. Exact operands require explicit :r conversion; ordinary literals can acquire r from context.",
-                Some("math.sin 0r;"),
+                Some("<< \"math\"\n\nout := math.sin 0r"),
             ),
             ArrayForm => (
                 "The shape is a sequence of natural dimensions. Its volume must equal the source element count; a mismatch is fatal. The source is a sequence or dense array in logical row order.",
-                Some("form [2 2] [1 2 3 4];"),
+                Some("matrix := form [2 2] [1z 2z 3z 4z]"),
             ),
             ArrayReshape => (
                 "Construct a dense array from a shape and a sequence. Shape dimensions are natural numbers, and their volume must match the input sequence length.",
@@ -181,15 +181,15 @@ impl Builtin {
             ),
             ArrayShape => (
                 "Return the dimensions of a dense array as [n], including [] for rank zero.",
-                Some("dim (form [2 2] [1 2 3 4]);"),
+                Some("shape := dim (form [2 2] [1z 2z 3z 4z])"),
             ),
             CheckedDiv => (
                 "Check scalar division and return a result with the numerr error type. Unlike /, a zero divisor is a recoverable error here.",
-                Some("math.div 1q 0q;"),
+                Some("<< \"math\"\n\nout := math.div 1q 0q"),
             ),
             Reduce => (
                 "Reduce left-to-right with a binary callback ~a->~a->~a, seeding from the first value. An empty lane yields absence. A dense reduction yields optional elements, without executing returned actions.",
-                Some("@/ &+ [1 2 3];"),
+                Some("total := @/ &+ [1z 2z 3z]"),
             ),
             ArrayReduce => (
                 "Reduce along the specified one-based axis using a binary callback ~a->~a->~a, seeding each lane from its first value. Empty lanes yield absence; the result is a dense array of optional elements.",
@@ -197,7 +197,7 @@ impl Builtin {
             ),
             IoPrint => (
                 "Construct an action returning ()^ioerr when executed. Constructing the action does not print; use ! inside an effect context.",
-                Some(r#"!^{ ! print "hello"; };"#),
+                Some("!^ =>\n    ! print \"hello\""),
             ),
             CsvRead => (
                 "Construct a suspended read action. In a checked table context, use its closed named schema to validate the header and convert cells. Without that context, produce a raw string grid. Both return csverr failures.",
