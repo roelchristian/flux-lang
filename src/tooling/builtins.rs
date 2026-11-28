@@ -399,7 +399,7 @@ mod tests {
         assert!(builtin_documentation(Some("not.a.builtin")).is_none());
         assert!(builtin_documentation(Some("cor"))
             .unwrap()
-            .contains("see `stat.cor`"));
+            .contains("Use `stat.cor` from the `stat` namespace."));
     }
 
     #[test]
@@ -419,7 +419,7 @@ mod tests {
         assert!(builtin_documentation(Some("stats"))
             .unwrap()
             .lines()
-            .any(|line| line == "stats.cor: arity 2 (recognized, not implemented)"));
+            .any(|line| line == "stats.cor: arity 2 (recognized, not implemented; use stat.cor)"));
         assert!(builtin_documentation(Some("unknown")).is_none());
         assert!(builtin_documentation(Some("stat.avg"))
             .unwrap()

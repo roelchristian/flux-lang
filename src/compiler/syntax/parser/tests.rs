@@ -720,7 +720,7 @@ fn callable_arity_is_honored_in_nested_groups_and_module_interfaces() {
 }
 
 #[test]
-fn callable_arity_rejects_non_addressable_headers_and_right_hand_sides() {
+fn callable_arity_rejects_invalid_headers_and_checks_expression_types() {
     for (source, fragment) in [
         ("f /2 := &+;", "adjacent"),
         ("f/ 2 := &+;", "adjacent"),
@@ -730,8 +730,6 @@ fn callable_arity_rejects_non_addressable_headers_and_right_hand_sides() {
         ("f/2:q -> q := &+;", "at least 2"),
         ("f/1:_ -> q := &.;", "complete type"),
         ("f/1 | num ~a := &.;", "complete named function"),
-        ("f/1 := 1z;", "right-hand side"),
-        ("f/1 := (&.,1z);", "right-hand side"),
     ] {
         assert!(
             parse(source).unwrap_err().message.contains(fragment),
@@ -739,6 +737,15 @@ fn callable_arity_rejects_non_addressable_headers_and_right_hand_sides() {
         );
     }
     assert!(parse("x := / 4z 2z; f/1 := (&.);").is_ok());
+    for source in ["f/1 := 1z", "f/1 := (&.,1z)"] {
+        let program = parse(source).expect("ordinary RHS parses before checking its type");
+        assert!(crate::semantic::prepare(
+            &program,
+            crate::semantic::Mode::Script,
+            crate::semantic::Policy::TypedOnly,
+        )
+        .is_err());
+    }
 }
 
 #[test]

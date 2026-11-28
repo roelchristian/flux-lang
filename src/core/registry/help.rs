@@ -165,7 +165,7 @@ impl Builtin {
             ),
             StatCumsum => (
                 "Prefix sums in logical input order, or [] for an empty sample. Exact inputs produce [q]. Real inputs accumulate the exact dyadic values, rounding each emitted prefix to r without feeding that rounding back into the next sum. df.cumsum instead performs ordered scalar addition.",
-                Some("stat.cumsum [1e16r 1r -1e16r]"),
+                Some("<< \"stat\"\nsums := stat.cumsum [1e16r 1r -1e16r]"),
             ),
             WindowCumsum => (
                 "Within each partition, add values by stable order with ordinary scalar addition and return results in original row order. This preserves the value domain, including decimal scale, and rounds r at every addition. An empty table produces []. For exact prefix accumulation before rounding real outputs, use stat.cumsum on an ordered numeric sample.",
