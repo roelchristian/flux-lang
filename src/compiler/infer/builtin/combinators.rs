@@ -19,14 +19,12 @@ impl Engine<'_> {
                 Some(Type::actres(t.actres_parts()?.0.clone(), self.cx.fresh()))
             }
             t if t.actopt_item().is_some() => Some(Type::actopt(self.cx.fresh())),
-            Type::Applied(owner, args)
-                if args.len() == 1
-                    && self
-                        .result
-                        .contextual_methods
-                        .contains_key(&(owner.clone(), ContextMethod::Map)) =>
+            Type::Applied(owner, mut args)
+                if self.result.nominal_payload_positions.contains_key(&owner) =>
             {
-                Some(Type::Applied(owner, vec![self.cx.fresh()]))
+                let position = self.result.nominal_payload_positions[&owner];
+                *args.get_mut(position)? = self.cx.fresh();
+                Some(Type::Applied(owner, args))
             }
             t if t.stream_element().is_some() => Some(Type::stream(self.cx.fresh())),
             t if t.array_element().is_some() => Some(Type::dense_array(self.cx.fresh())),
@@ -319,9 +317,9 @@ impl Engine<'_> {
         want: Option<&Type>,
     ) -> Option<(Vec<Type>, Type)> {
         let role = ContextMethod::from_form(form)?;
-        let (owner, [_]) = selector.nominal_parts()? else {
-            return None;
-        };
+        let (owner, fixed_template) = selector.nominal_parts()?;
+        let position = *self.result.nominal_payload_positions.get(owner)?;
+        fixed_template.get(position)?;
         if !self
             .result
             .contextual_methods
@@ -330,7 +328,7 @@ impl Engine<'_> {
             return None;
         }
         let payload = |ty: Type| match ty {
-            Type::Applied(other, args) if &other == owner => args.into_iter().next(),
+            Type::Applied(other, args) if &other == owner => args.into_iter().nth(position),
             _ => None,
         };
         let element = want
@@ -342,7 +340,11 @@ impl Engine<'_> {
             form,
             item,
             element,
-            |ty| Type::Applied(owner.clone(), vec![ty]),
+            |ty| {
+                let mut args = fixed_template.to_vec();
+                args[position] = ty;
+                Type::Applied(owner.clone(), args)
+            },
             |ty| ty,
         ))
     }

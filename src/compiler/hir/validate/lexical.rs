@@ -221,7 +221,7 @@ pub(super) fn validate_lexical_ownership(
             _ => nearest,
         };
     }
-    super::nominal_functors::validate(p)?;
+    super::nominal_functors::validate(capabilities)?;
     capabilities.check_scopes(&begins)?;
     *p.early_callables.borrow_mut() =
         super::nominal_dependencies::plan(p, &begins)?.map(std::rc::Rc::new);

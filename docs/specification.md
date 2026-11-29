@@ -652,9 +652,12 @@ variable. Supported heads are Optional, Sequence, Action, Result with a
 fixed error type, the explicit `actres[e,a]` and `actopt[a]` contexts, and
 other saturated types with one nominal parameter. The payload is the
 success slot for Result and the second parameter for `actres`; their
-error type stays fixed. Distinct nominal declarations are distinct heads.
-Tuples and arbitrary partial applications of multi-parameter nominal types
-are not eligible. Bare constructor values, arbitrary type-level functions and
+error type stays fixed. A multi-parameter nominal type is also eligible
+when its owner explicitly designates a payload position (see
+[nominal contextual instance declarations](#nominal-contextual-instance-declarations)).
+Its lexical declaration, payload slot, and fixed arguments together
+identify the constructor. Tuples and arbitrary partial applications are
+not eligible. Bare constructor values, arbitrary type-level functions and
 higher-kinded nominal parameters are not available. Constructor polymorphism
 alone does not give access to an operator on an abstract head. In particular,
 a wrapper cannot inspect a result or execute a suspension merely because a
@@ -2482,7 +2485,7 @@ Traversable is both Foldable and Functor, but need not be Applicative.
 | Action (`!a`) | Yes | Yes | Yes | No | No |
 | `actres[e,a]` (fixed `e`) | Yes | Yes | Yes | No | No |
 | `actopt[a]` | Yes | Yes | Yes | No | No |
-| Other unary nominal | With an explicit declaration | With an explicit declaration | With an explicit declaration | No | No |
+| Admitted source nominal | With an explicit declaration | With an explicit declaration | With an explicit declaration | No | No |
 
 Reusing one constructor variable never permits mixing contexts or changing
 a fixed error type. An action of type `!(a^e)` or `!(?a)` supplies only
@@ -2513,7 +2516,7 @@ unary. Type-level lambdas are not available.
 
 #### Nominal contextual instance declarations
 
-A source module may explicitly register **one** map method for a unary
+A source module may explicitly register **one** map method for a generic
 nominal type it declares, at module scope. Importing that type also makes its
 instance available; even two aliases of the same module share the same
 instance. The method itself need not be exported.
@@ -2547,7 +2550,7 @@ generic `functor ~m` instantiation; no runtime search or no-instance fallback
 is performed. A user method is checked for types and admission, not as an
 algebraic law or optimisation proof.
 
-A unary nominal type with a Functor declaration may also provide a local
+A nominal type with a Functor declaration may also provide a local
 Applicative. The complete declaration contains exactly `pure` and
 `apply`. The callable signatures are `~a -> T[~a]` and
 `T[~a -> ~b] -> T[~a] -> T[~b]`, respectively. Arguments and result
@@ -2615,6 +2618,27 @@ value := @ do_twice 4z
 
 Nominal Applicative and Monad do not provide the ordered traversal-effect
 capability.
+
+For a multi-parameter owner use a one-based payload position. Every other
+parameter must be independently quantified and remain unchanged in every
+occurrence of the context. A declaration may not specialize or equate fixed
+arguments or use a payload variable as a fixed argument. A unary owner
+defaults to position one. The position cannot change at uses or through
+module aliases. Applicative and Monad declarations inherit their owner's
+Functor position; an explicit position on either must agree. Each method's
+signature preserves its fixed arguments through the contextual inputs,
+callback results, and result context.
+
+```flux
+tagged[~key, ~value] ::
+    | tagged_value ~key ~value
+
+functor tagged[2] ::
+    map := &tagged_map
+
+tagged_map(f: ~a -> ~b, x: tagged[~key, ~a]): tagged[~key, ~b] := ?= x =>
+    tagged_value key v : tagged_value key (@ f v)
+```
 
 #### Constructor-polymorphic folds and traversal
 

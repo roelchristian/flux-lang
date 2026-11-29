@@ -20,13 +20,61 @@ impl Engine<'_> {
                 _ => None,
             })
             .collect();
+        // Every capability of a nominal type shares the one owner-designated
+        // payload. Discover the map declaration first, irrespective of order.
+        for declaration in &program.context_instances {
+            if !declaration
+                .methods
+                .iter()
+                .any(|(role, _)| *role == ContextMethod::Map)
+            {
+                continue;
+            }
+            self.start = declaration.start;
+            let owner = self
+                .schema_id(&declaration.owner)
+                .cloned()
+                .ok_or_else(|| self.err("context owner must be a generic nominal type"))?;
+            let arity = self.nominal_arities.get(&owner).copied().unwrap_or(0);
+            let position = match declaration.payload {
+                Some(position) if position < arity => position,
+                None if arity == 1 => 0,
+                _ => {
+                    return Err(self
+                        .err("a multi-parameter Functor must designate a valid payload position"))
+                }
+            };
+            if self
+                .result
+                .nominal_payload_positions
+                .insert(owner, position)
+                .is_some()
+            {
+                return Err(self.err("duplicate Functor declaration for this nominal type"));
+            }
+        }
         for declaration in &program.context_instances {
             self.start = declaration.start;
             let owner = self
                 .schema_id(&declaration.owner)
                 .cloned()
-                .filter(|owner| self.nominal_arities.get(owner) == Some(&1))
-                .ok_or_else(|| self.err("context owner must be a unary nominal type"))?;
+                .filter(|owner| {
+                    self.nominal_arities
+                        .get(owner)
+                        .is_some_and(|&arity| arity > 0)
+                })
+                .ok_or_else(|| self.err("context owner must be a generic nominal type"))?;
+            let arity = self.nominal_arities[&owner];
+            let position = self.result.nominal_payload_positions.get(&owner).copied();
+            if let Some(supplied) = declaration.payload {
+                if Some(supplied) != position {
+                    return Err(self
+                        .err("context payload position must agree with its Functor declaration"));
+                }
+            }
+            // Existing hierarchy checks diagnose missing declarations. Keep
+            // unary legacy templates eligible for that specific diagnostic.
+            let position = position.unwrap_or(0);
             for (role, name) in &declaration.methods {
                 let method = *methods
                     .get(name.as_str())
@@ -48,7 +96,7 @@ impl Engine<'_> {
                     ContextMethod::Bind => "(~a -> T[~b]) -> T[~a] -> T[~b] for distinct ~a and ~b",
                 };
                 let invalid = format!(
-                    "{} needs an explicit unqualified signature {expected}",
+                    "{} needs an explicit unqualified signature {expected}, keeping any independently quantified fixed arguments unchanged",
                     role.name()
                 );
                 if params.len() != role.arity()
@@ -70,7 +118,7 @@ impl Engine<'_> {
                 vars.sort_unstable();
                 let mut scheme = Scheme::mono(function(signature.args.into_iter(), signature.out));
                 scheme.vars = vars;
-                if !valid_nominal_context_scheme(&owner, *role, &scheme) {
+                if !valid_nominal_context_scheme(&owner, arity, position, *role, &scheme) {
                     return Err(self.err(invalid));
                 }
                 let symbol = self
@@ -121,19 +169,23 @@ impl Engine<'_> {
                 );
             }
         }
-        std::sync::Arc::make_mut(&mut self.cx.capabilities)
-            .register_context_methods(self.result.contextual_methods.keys().cloned());
+        let capabilities = std::sync::Arc::make_mut(&mut self.cx.capabilities);
+        capabilities.register_context_methods(self.result.contextual_methods.keys().cloned());
+        capabilities.register_nominal_payloads(self.result.nominal_payload_positions.clone());
         Ok(())
     }
 
     pub(super) fn validate_nominal_contexts(&mut self) -> R<()> {
         for ((owner, role), id) in &self.result.contextual_methods {
-            if !self
-                .result
-                .bindings
-                .get(id)
-                .is_some_and(|scheme| valid_nominal_context_scheme(owner, *role, scheme))
-            {
+            if !self.result.bindings.get(id).is_some_and(|scheme| {
+                valid_nominal_context_scheme(
+                    owner,
+                    self.nominal_arities[owner],
+                    self.result.nominal_payload_positions[owner],
+                    *role,
+                    scheme,
+                )
+            }) {
                 self.start = self.resolver.symbol(*id).start;
                 return Err(self.err("the checked nominal context method is not polymorphic at its declared signature"));
             }

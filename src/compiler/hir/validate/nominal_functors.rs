@@ -1,15 +1,17 @@
 //! Independent HIR admission for source contextual method evidence.
-use super::{invalid, operations::relational_same, Error, HirProgram, Span};
+use super::{
+    capabilities::CheckedCapabilities, invalid, operations::relational_same, Error, HirProgram,
+    Span,
+};
 use crate::{
     core::operation::ContextMethod,
-    hir::program::NominalLayout,
     resolve::SymbolId,
-    types::{valid_nominal_context_scheme, NominalId, Type},
+    types::{checked_nominal_payload, valid_nominal_context_scheme, Type},
 };
 use std::collections::HashMap;
 
 pub(super) fn signature(
-    p: &HirProgram,
+    capabilities: &CheckedCapabilities<'_>,
     role: ContextMethod,
     method: SymbolId,
     inputs: &[&Type],
@@ -26,15 +28,22 @@ pub(super) fn signature(
             },
         )
     };
+    let p = capabilities.program;
     let selector = if role == ContextMethod::Pure {
         output
     } else {
-        inputs[1]
+        inputs.get(1).copied().ok_or_else(invalid)?
     };
-    let Some((owner, [_])) = selector.nominal_parts() else {
-        return Err(invalid());
-    };
-    if p.contextual_methods.get(&(owner.clone(), role)) != Some(&method) {
+    let (owner, fixed_template) = selector.nominal_parts().ok_or_else(invalid)?;
+    let position = p
+        .nominal_payload_positions
+        .get(owner)
+        .copied()
+        .ok_or_else(invalid)?;
+    if capabilities.nominal_arity(owner) != Some(fixed_template.len())
+        || position >= fixed_template.len()
+        || p.contextual_methods.get(&(owner.clone(), role)) != Some(&method)
+    {
         return Err(invalid());
     }
     if *output == Type::Never && inputs.contains(&&Type::Never) {
@@ -44,23 +53,17 @@ pub(super) fn signature(
         role.form(),
         inputs,
         output,
-        nominal_contextual_parts(owner, output).ok_or_else(invalid)?,
-        |ty| nominal_contextual_parts(owner, ty),
+        checked_nominal_payload(output, owner, position, fixed_template, relational_same)
+            .ok_or_else(invalid)?,
+        |ty| checked_nominal_payload(ty, owner, position, fixed_template, relational_same),
         |_| None,
         false,
     );
     (result == Some(true)).then_some(()).ok_or_else(invalid)
 }
 
-fn nominal_contextual_parts<'a>(owner: &NominalId, ty: &'a Type) -> Option<&'a Type> {
-    let (actual, [item]) = ty.nominal_parts()? else {
-        return None;
-    };
-    (actual == owner).then_some(item)
-}
-
 pub(super) fn reference(
-    p: &HirProgram,
+    capabilities: &CheckedCapabilities<'_>,
     role: ContextMethod,
     method: SymbolId,
     mut ty: &Type,
@@ -77,10 +80,20 @@ pub(super) fn reference(
         inputs.push(input.as_ref());
         ty = next;
     }
-    signature(p, role, method, &inputs, ty, at)
+    signature(capabilities, role, method, &inputs, ty, at)
 }
 
-pub(super) fn validate(p: &HirProgram) -> Result<(), Error> {
+pub(super) fn validate(capabilities: &CheckedCapabilities<'_>) -> Result<(), Error> {
+    let p = capabilities.program;
+    if p.nominal_payload_positions.keys().any(|owner| {
+        !p.contextual_methods
+            .contains_key(&(owner.clone(), ContextMethod::Map))
+    }) {
+        return Err(invalid(
+            Span::default(),
+            "unexpected nominal payload registration",
+        ));
+    }
     if p.contextual_methods.is_empty() {
         return Ok(());
     }
@@ -102,17 +115,14 @@ pub(super) fn validate(p: &HirProgram) -> Result<(), Error> {
         let def = roots
             .get(symbol)
             .ok_or_else(|| invalid(Span::default(), "nominal map has no root callable"))?;
-        let record = matches!(p.nominal_schemas.get(owner),
-            Some(NominalLayout::Parametric { params, .. }) if params.len() == 1);
-        let sum = p.constructors.iter().any(|(id, constructor)| {
-            &constructor.owner == owner
-                && p.constructor_parameters
-                    .get(id)
-                    .is_some_and(|params| params.len() == 1)
-        });
-        if !(record || sum)
-            || def.formals.len() != role.arity()
-            || !valid_nominal_context_scheme(owner, *role, &def.scheme)
+        let shape = capabilities
+            .nominal_arity(owner)
+            .zip(p.nominal_payload_positions.get(owner).copied());
+        if def.formals.len() != role.arity()
+            || !shape.is_some_and(|(arity, position)| {
+                position < arity
+                    && valid_nominal_context_scheme(owner, arity, position, *role, &def.scheme)
+            })
         {
             return Err(invalid(
                 def.span,

@@ -3,7 +3,9 @@ mod capabilities;
 mod constructors;
 mod context;
 pub(crate) use capabilities::{valid_nominal_context_scheme, Capabilities, CapabilityMember};
-pub(crate) use constructors::{ConstructorHead, ConstructorHeadRef};
+pub(crate) use constructors::{
+    checked_nominal_payload, ConstructorHead, ConstructorHeadRef, FixedNominalHead,
+};
 mod display;
 mod lens;
 

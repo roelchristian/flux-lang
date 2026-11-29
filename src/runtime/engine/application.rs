@@ -297,14 +297,22 @@ impl Eval<'_> {
                 }
                 let mut instances = None;
                 let admission = |reason| error(span, reason);
+                let payload_at = |owner: &crate::types::NominalId| {
+                    self.p.nominal_payload_positions.get(owner).copied()
+                };
                 for (i, arg) in types.iter().enumerate() {
                     if let Some(p) = fun_arg(&declared, i) {
-                        fit_instance(p, arg, &mut instances).map_err(admission)?;
+                        fit_instance(p, arg, &mut instances, &payload_at).map_err(admission)?;
                     }
                 }
                 if let Some(out) = out.as_ref() {
-                    fit_instance(result_type(&declared, arity), out, &mut instances)
-                        .map_err(admission)?;
+                    fit_instance(
+                        result_type(&declared, arity),
+                        out,
+                        &mut instances,
+                        &payload_at,
+                    )
+                    .map_err(admission)?;
                 }
                 let mut guarded = false;
                 if let Some(mark) = frame_mark {

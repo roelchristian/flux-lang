@@ -513,7 +513,7 @@ pub fn validate(p: &HirProgram) -> Result<(), Error> {
             ExprKind::Reference(t) => {
                 target(p, t, None, at, &mut references)?;
                 if let Target::NominalContext(role, method) = t {
-                    nominal_functors::reference(p, *role, *method, &node.ty, at)?;
+                    nominal_functors::reference(&capabilities, *role, *method, &node.ty, at)?;
                 }
                 if let Target::Contextual(op, head) = t {
                     let arity = builtins::for_operation(*op)
@@ -625,7 +625,14 @@ pub fn validate(p: &HirProgram) -> Result<(), Error> {
                 }
                 if let Target::NominalContext(role, method) = t {
                     let inputs: Vec<_> = ids.iter().map(|id| &p.node(*id).ty).collect();
-                    nominal_functors::signature(p, *role, *method, &inputs, &node.ty, at)?;
+                    nominal_functors::signature(
+                        &capabilities,
+                        *role,
+                        *method,
+                        &inputs,
+                        &node.ty,
+                        at,
+                    )?;
                 }
                 if let Target::Contextual(op, head) = t {
                     let inputs: Vec<_> = ids.iter().map(|id| &p.node(*id).ty).collect();

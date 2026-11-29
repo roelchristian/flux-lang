@@ -69,6 +69,7 @@ pub struct HirProgram {
     pub(super) nominal_schemas: HashMap<NominalId, NominalLayout>,
     pub(crate) contextual_methods:
         std::collections::BTreeMap<(NominalId, crate::core::operation::ContextMethod), SymbolId>,
+    pub(crate) nominal_payload_positions: std::collections::BTreeMap<NominalId, usize>,
     pub(super) standard_constructors: HashMap<(String, String), SymbolId>,
     /// Dependency order. All function symbols in a group are introduced before any initializer.
     pub groups: Vec<Vec<Definition>>,
@@ -89,6 +90,7 @@ impl fmt::Debug for HirProgram {
         }
         if !self.contextual_methods.is_empty() {
             dump.field("contextual_methods", &self.contextual_methods);
+            dump.field("nominal_payload_positions", &self.nominal_payload_positions);
         }
         dump.field("arena", &self.arena)
             .field("constructors", &self.constructors)

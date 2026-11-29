@@ -14,6 +14,7 @@ impl HirProgram {
             && self.constructor_parameters == other.constructor_parameters
             && self.nominal_schemas == other.nominal_schemas
             && self.contextual_methods == other.contextual_methods
+            && self.nominal_payload_positions == other.nominal_payload_positions
             && self.standard_constructors == other.standard_constructors
             && self.shape_inputs == other.shape_inputs
             && self.groups.len() == other.groups.len()

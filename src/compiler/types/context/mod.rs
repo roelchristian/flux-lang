@@ -111,6 +111,13 @@ impl InferCtx {
                 Some(ConstructorHead::ActRes(err)) => {
                     return ConstructorHead::ActRes(Box::new(self.resolve(err)));
                 }
+                Some(ConstructorHead::NamedFixed(head)) => {
+                    return ConstructorHead::NamedFixed(Box::new(super::FixedNominalHead {
+                        owner: head.owner.clone(),
+                        position: head.position,
+                        fixed: head.fixed.iter().map(|ty| self.resolve(ty)).collect(),
+                    }));
+                }
                 Some(head) => return head.clone(),
                 None => return ConstructorHead::Var(id),
             }
@@ -273,9 +280,11 @@ impl InferCtx {
     }
 
     fn unify_constructor_types(&mut self, a: &Type, b: &Type) -> R<()> {
-        let (Some((head_a, arg_a)), Some((head_b, arg_b))) =
-            (a.constructor_parts(), b.constructor_parts())
-        else {
+        let payload_at = |owner: &super::NominalId| self.capabilities.payload_position(owner);
+        let (Some((head_a, arg_a)), Some((head_b, arg_b))) = (
+            a.constructor_parts(payload_at),
+            b.constructor_parts(payload_at),
+        ) else {
             return Err(format!(
                 "cannot unify unary constructor application {a} with {b}"
             ));
@@ -308,6 +317,18 @@ impl InferCtx {
                 return Err(format!(
                     "occurs check failed: ~m{id} occurs in result error {err}"
                 ));
+            }
+        }
+        if let ConstructorHeadRef::NamedFixed(_, before, after) = target {
+            for fixed in before.iter().chain(after) {
+                if fixed
+                    .find_map(|t| (t.variable_id() == Some(id)).then_some(()))
+                    .is_some()
+                {
+                    return Err(format!(
+                        "occurs check failed: ~m{id} occurs in nominal fixed argument {fixed}"
+                    ));
+                }
             }
         }
         self.constructors.insert(id, target.owned());
