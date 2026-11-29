@@ -4,12 +4,13 @@
 bias := 2z
 adjust: z -> z -> z :=
     bias := 7z
-    &2:(+ (* $1 $2) (@= + bias 1z))
+    &(+ (* _ _) (@= + bias 1z))
 
---- /1 and &2: deliberately differ: add returns a function after one operand.
+--- /1 deliberately differs from the two-hole body: add returns a function
+--- after one operand. Removing the declared arity would change its interface.
 
 scale_by_three := @ adjust 3z
-add/1: z -> z -> z := &2:(+ $1 $2)
+add/1: z -> z -> z := &(+ _ _)
 plus_ten := add 10z
 
 !^ =>

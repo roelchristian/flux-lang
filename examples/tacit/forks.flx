@@ -11,8 +11,8 @@ magnitude_squared: point -> q := & =>
 
 --- Extrema return optionals. Guard the empty input before unwrapping.
 
-high/1 : [q] -> q => ?! >/
-low/1 : [q] -> q => ?! </
+high : [q] -> q => ?! >/
+low : [q] -> q => ?! </
 spread: [q] -> q := &(- high low)
 range(xs: [q]): ?q := ? =>
     = # xs 0n : ?0

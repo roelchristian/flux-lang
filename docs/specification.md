@@ -217,7 +217,7 @@ Declare a directly callable function without naming its inputs:
 sq => * . .
 cube => * . sq
 fourth => sq sq
-affine => + (* $1 $2) $3
+affine => + (* _ _) _
 difference => -
 ```
 
@@ -232,8 +232,10 @@ In `name/N => BODY`, N is both the
 direct call's operand count and the tacit body's input count, from 1 to
 64. For example, write `sq : ~a -> ~a | num ~a => * . .` with a complete
 annotation. When written, the slash, name and unsuffixed numeral are
-adjacent. Explicit arity is the input count even if some inputs go
-unused: `first/2 => $1` accepts and ignores a second operand. Interfaces
+adjacent. Prefer inferred arity when the body supplies sufficient
+lexical evidence. Keep explicit arity when ignoring inputs, as in
+`first/2 => $1` and `constant/3 => 42z`, or when returning a residual
+function, as in `difference/1 => -`. Interfaces
 publish the resolved count independently of type. Forward bare aliases
 are resolved lexically before parsing operands; a bare-alias cycle needs
 an explicit `/N` on a member. Inconsistent evidence is rejected instead
@@ -261,9 +263,10 @@ Bare `$` still belongs to a pipeline. In canonical tacit bodies,
 each `_` binds a different input in written order: `* _ _` multiplies
 two inputs, whereas `* . .` squares one. For duplicate or reordered
 inputs, use indexed projections. A tacit input scope cannot mix holes
-with either `.` or indexed projections. Nested anonymous functions
-and callback input scopes have independent inputs; computed captures
-do not contribute input evidence. Outside a tacit body, the meanings
+with either `.` or indexed projections. Grouping and indentation
+do not reset hole numbering within a body. Nested anonymous functions
+and callback slots start independent input scopes; computed captures
+are ordinary expressions and do not contribute input evidence. Outside a tacit body, the meanings
 of `_` in patterns and types are unchanged. A tuple is one argument,
 not an implicit list of arguments to spread.
 
@@ -284,17 +287,19 @@ or function value is a complete branch, applied to the enclosing inputs
 in order. For example, `+ sq sq` adds two squares of the same input;
 `+ (sq sq) .` adds its fourth power to the input; `+ sq (sq .)` adds two
 squares. `+ sq sq .` has an excess operand. A bare head without written
-operands also acts as a branch: `difference/2 => -` subtracts its second
-input from its first.
+operands also acts as a branch: `difference => -` inherits two inputs
+from `-` and subtracts the second from the first.
 
 Parentheses delimit a nested application. In a vertically laid-out
-application, each child margin delimits one branch:
+application, each child margin delimits one branch. Use `@, =>` or
+`@. =>` to open an explicit list of branches instead of relying on
+legacy hanging operands after an anonymous combinator:
 
 ```flux
 << "math"
 
-sq/1 : q -> q => * . .
-norm/2 : q -> q -> r =>
+sq : q -> q => * . .
+norm : q -> q -> r =>
     math.sqrt
         +
             sq $1

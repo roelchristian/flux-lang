@@ -319,8 +319,14 @@ impl Parser {
             Kind::Constant(scalar?)
         } else {
             match token.text.as_str() {
-                "." if cx.cx.arity == 1 => {
+                "." => {
                     self.mark_tacit_projection(cx)?;
+                    if cx.cx.arity != 1 {
+                        return Err(Error::new(
+                            start,
+                            "bare `.` needs a unary tacit input; use `$1` etc.",
+                        ));
+                    }
                     Kind::Input(0)
                 }
                 "_" if self.infer_tacit_inputs => {
@@ -339,12 +345,6 @@ impl Parser {
                     used.holes += 1;
                     cx.projections.set(used);
                     Kind::Input(index)
-                }
-                "." => {
-                    return Err(Error::new(
-                        start,
-                        "bare `.` needs a unary tacit input; use `$1` etc.",
-                    ))
                 }
                 "$" => {
                     self.mark_tacit_projection(cx)?;

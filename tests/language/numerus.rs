@@ -153,6 +153,93 @@ plus => + _ _
 }
 
 #[test]
+fn named_compact_and_layout_bodies_share_authored_hole_order() {
+    accepts(
+        r#"named => + (* _ _) _
+compact := &(+ (* _ _) _)
+layout := & =>
+    +
+        (* _ _)
+        _
+layout_pair := & =>
+    @, =>
+        + _ _
+        _
+legacy_hanging := & =>
+    @,
+        . .
+padded/3 => _
+residual/1 : z -> z -> z => -
+pad := &3:(_)
+
+!^ =>
+    ! print (named 2z 3z 4z, @@ compact (2z,3z,4z), @@ layout (2z,3z,4z))
+    ! print (@@ layout_pair (2z,3z,4z), @ legacy_hanging 1z)
+    ! print (padded 7z () "unused", @@ pad (7z,(),"unused"), @ (residual 9z) 2z)
+"#,
+        "(10, 10, 10)\n((5, 4), (1, 1))\n(7, 7, 7)\n",
+    );
+}
+
+#[test]
+fn nested_binders_and_captured_ordinary_names_do_not_change_the_parent_arity() {
+    accepts(
+        r#"name_and_sum =>
+    @, =>
+        /: (+ _ _) 0z $1
+        $2
+plus_each => @: &(+ _ _) .
+captured(u:()):(z,z) :=
+    value := 40z
+    choose => @, (@= @ . value) _
+    choose 2z
+
+!^ =>
+    pending := plus_each [2z 3z]
+    ! print (name_and_sum [1z 2z 3z] "kept", @ (?! .: 1n pending) 9z, captured ())
+"#,
+        "((6, kept), 11, (40, 2))\n",
+    );
+}
+
+#[test]
+fn identically_named_source_members_do_not_supply_native_callback_roles() {
+    let fixture = Fixture::new(
+        r#"<< "./ops.flx" : arr
+reused => arr.fold 10z _ _
+
+!^ =>
+    ! print reused 2z 3z
+"#,
+    );
+    fixture.write(
+        "ops.flx",
+        r#">> (fold)
+fold : z -> z -> z -> z => + _ (+ _ _)
+"#,
+    );
+    let out = script_output(fixture.path(), [CANONICAL, "run-hir"], "main.flx");
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(out.stdout, b"15\n");
+}
+
+#[test]
+fn fixed_unary_modifiers_do_not_occlude_mixed_binding_evidence() {
+    for body in [
+        "f =>\n    @, =>\n        .\n        @** 2n inc\n        _\n        _\n",
+        "f := & =>\n    @, =>\n        .\n        @** 2n inc\n        _\n        _\n",
+        "f =>\n    @, =>\n        _\n        @** 2n inc\n        .\n",
+    ] {
+        let source = format!("inc => + . 1z\n{body}");
+        let error = parse_with_syntax(&source, SyntaxPolicy::Canonical).unwrap_err();
+        assert!(
+            error.to_string().contains("cannot be mixed"),
+            "{body}: {error:?}"
+        );
+    }
+}
+
+#[test]
 fn deterministic_conflicts_and_scoped_hole_diagnostics() {
     for (source, message) in [
         ("loop => loop\n", "cyclic tacit arity inference"),
@@ -160,6 +247,11 @@ fn deterministic_conflicts_and_scoped_hole_diagnostics() {
         ("f => + . $2\n", "conflicting tacit arity evidence"),
         ("f => + . _\n", "cannot be mixed"),
         ("f/2 => + _ $2\n", "cannot be mixed"),
+        ("f/2 => + _ .\n", "cannot be mixed"),
+        ("f := &2:(+ _ .)\n", "cannot be mixed"),
+        ("f => /: (+ _ .) 0z .\n", "cannot be mixed"),
+        ("f => @: &(+ _ $1) .\n", "cannot be mixed"),
+        ("f/2 => .\n", "needs a unary tacit input"),
         ("f/1 => + _ _\n", "outside arity 1"),
         ("f => $65\n", "from 1 to 64"),
         ("f => _ _\n", "unexpected additional tacit operand"),
@@ -190,12 +282,16 @@ fn historical_residual_arity_can_be_pinned_in_canonical_source() {
 fn migration_pins_pre_numerus_binary_aliases_without_writing_files() {
     let source = r#"partial : z -> z -> z => (+)
 again => partial
+padded/3 : z -> s -> n -> z => $1
+anonymous := &2:($1)
+explicit/1 : z -> z -> z => -
 local(x:z):z :=
     inside : z -> z -> z => +
     @ (inside x) 5z
 
 !^ =>
     ! print (@ (again 3z) 4z, local 3z)
+    ! print (padded 6z "unused" 1n, @@ anonymous (6z,"unused"), @ (explicit 9z) 3z)
 "#;
     let fixture = Fixture::new(source);
     let output = script_output(fixture.path(), ["migrate", "--to", "0.46"], "main.flx");
@@ -211,7 +307,7 @@ local(x:z):z :=
         std::fs::read_to_string(fixture.path().join("main.flx")).unwrap(),
         source
     );
-    accepts(&rewritten, "(7, 8)\n");
+    accepts(&rewritten, "(7, 8)\n(6, 6, 6)\n");
 }
 
 #[test]
