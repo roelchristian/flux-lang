@@ -3,17 +3,46 @@ use crate::support::{flux, TempDir};
 use std::fs;
 
 #[test]
-fn native_discovery_shares_the_registry_and_reports_release() {
-    let release = format!(
-        "Draft {} {}",
-        flux_lang::LANGUAGE_DRAFT,
-        flux_lang::LANGUAGE_RELEASE
-    );
-    for (args, terms) in [
+fn language_release_is_consistent_across_the_public_surfaces() {
+    let release = include_str!("../../language-release.txt").trim_end();
+    let (draft, name) = release.split_once(' ').unwrap();
+    assert_eq!(flux_lang::LANGUAGE_DRAFT, draft);
+    assert_eq!(flux_lang::LANGUAGE_RELEASE, name);
+
+    let label = format!("**Draft {release}**");
+    for (filename, contents) in [
+        ("README.md", include_str!("../../README.md")),
         (
-            &["--version"][..],
-            &[release.as_str(), "Implementation:"][..],
+            "docs/specification.md",
+            include_str!("../../docs/specification.md"),
         ),
+    ] {
+        assert!(
+            contents.lines().take(8).any(|line| line.contains(&label)),
+            "{filename} must advertise the current language draft"
+        );
+    }
+    let changelog = include_str!("../../CHANGELOG.md");
+    let latest = changelog
+        .lines()
+        .find_map(|line| line.strip_prefix("## Draft "));
+    assert_eq!(latest, Some(release));
+
+    let version = flux().arg("--version").output().unwrap();
+    assert!(version.status.success() && version.stderr.is_empty());
+    let stdout = String::from_utf8(version.stdout).unwrap();
+    assert!(
+        stdout.lines().eq([
+            format!("Flux Draft {release}"),
+            format!("Implementation: {}", env!("CARGO_PKG_VERSION")),
+        ]),
+        "{stdout}"
+    );
+}
+
+#[test]
+fn native_discovery_shares_the_registry() {
+    for (args, terms) in [
         (
             &["--help"][..],
             &["doc [NAME]", "phases FILE", "plan FILE", "run-hir FILE"][..],

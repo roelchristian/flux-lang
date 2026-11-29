@@ -4,15 +4,79 @@ Current rules: [language reference](docs/specification.md). Early drafts, plans,
 reviews, and measurements survive in the [pinned archive index](https://github.com/roelchristian/flux-lang/blob/7562ea9f8b3048f92ce858d7646409f69f977d50/docs/archive/README.md).
 For later snapshots, use the [reference history](https://github.com/roelchristian/flux-lang/commits/main/docs/specification.md).
 
-## Unreleased
+## Draft 0.64 Consolidatio
 
-### Draft 0.56 Monas III — Genus
+- Use one language-release manifest for the embedding constants and CLI
+  banner, independently of the Cargo package version. Check the
+  advertised README, reference, and changelog labels in CI.
+- Reconcile the reference’s constructor-head and contextual capability
+  tables with the six built-in monadic contexts and source-declared
+  nominal Functor instances.
+
+## After Draft 0.63
+
+- Structura: use independent checked `foldable` or `traversable` source
+  evidence and `applicative` effect evidence for ordered folds, traversal,
+  and collection. Optional, Result and Sequence supply structural evidence.
+- Fides: let the owner of a unary nominal type register one independently
+  checked map method. Direct, reified and constructor-polymorphic mapping
+  use that same lexical instance, including through aliases.
+- Optimization: add a reproducible benchmark suite; avoid copying
+  enclosing inference scopes and allocating temporary closed types at
+  dispatch. Isolate contextual HIR admission without relaxing validation.
+
+## Draft 0.63 Algebra II — Contractio
+
+- Add source-library semiring dot products, matrix multiplication, and
+  general dense contraction. Validate the axes and shape before invoking
+  witness methods; visit products and sums in their specified order.
+  Leave builtin numerical contracts unchanged.
+
+## Draft 0.62 Algebra II — Anulus
+
+- Add explicit group, semiring, ring, and field witnesses and ordered
+  scalar algorithms. Supply natural and Boolean semirings, an integer
+  ring, and a rational field with optional reciprocal.
+
+## Draft 0.61 Algebra II — Monoides
+
+- Add explicit semigroup and monoid witnesses for ordered reductions
+  and scans, pure Writer logs, and accumulating Validation errors.
+  A witness supplies types, not optimiser permission to reassociate.
+
+## Draft 0.60 Effectus II — Transformatio
+
+- Add source modules for Reader and State, including both observable
+  orders of state and typed failure, and explicit Optional and Result
+  transformers over a checked outer context.
+
+## Draft 0.59 Effectus I — Contextus
+
+- Add explicit `actres[e,a]` and `actopt[a]` composed-action contexts with
+  short-circuiting symbolic and generic operations, recovery, and
+  explicit lift, wrap, and unwrap boundaries. Ordinary actions that
+  return an optional or a result keep their existing semantics.
+
+## Draft 0.58 Monas III — Traversatio
+
+- Extend ordered traversal, collection, and seeded folds to finite
+  Optional and Result source structures. Preserve their structural
+  absence or failure separately from the selected effect. Provide a
+  finite binary-tree source library.
+
+## Draft 0.57 Monas III — Testimonia
+
+- Add checked `functor`, `applicative` and `monad` qualifiers for unary
+  constructor variables. Select concrete operation identities or lexical
+  constructor evidence at checking time, not by runtime value dispatch.
+
+## Draft 0.56 Monas III — Genus
 
 - Quantify over unary type constructors with checked `~m[~a]` annotations.
   Preserve constructor identity, kind separation and fixed Result errors
   through scheme instantiation, module interfaces and execution.
 
-### Draft 0.53 Monas II
+## Draft 0.53 Monas II
 
 - Add checked contextual introduction with `@1` and ordered Cartesian
   sequence collection and traversal with `@//` and `@>/`.

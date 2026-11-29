@@ -2,7 +2,7 @@
 
 Flux is a statically typed, array-oriented language for exact arithmetic,
 data transformation, and scripting. Its strict prefix notation writes
-`+ 2 3` for addition. **Draft 0.53 Monas II** uses the same checked
+`+ 2 3` for addition. **Draft 0.64 Consolidatio** uses the same checked
 interpreter for scripts and the REPL.
 
 ## Quickstart
@@ -45,7 +45,8 @@ squares : [z] -> [z] => @: sq
 ```
 
 This prints `[1 4 9 16 25]`. Both tacit headers take one operand.
-Higher arities are explicit: `add/2 => + $1 $2` takes two operands.
+Lexical input use can infer higher arities, and `add/2 => + $1 $2`
+explicitly fixes two operands.
 In `sq`, both dots refer to its input; `squares` maps `sq` over the input
 sequence with `@:`. `!` explicitly executes the print action.
 See the [tacit algebra](docs/specification.md#tacit-function-algebra)
