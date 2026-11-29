@@ -456,9 +456,9 @@ impl Engine<'_> {
                     t
                 }
             }
-            "arrow.fold" => {
+            "arrow.fold" | "arrow.fold_until" => {
                 self.unify(&xs[0], &p(S))?;
-                self.binary_fold_type(&xs[1], &xs[2])?
+                self.binary_fold_type(&xs[1], &xs[2], n == "arrow.fold_until")?
             }
             "arrow.read" | "parquet.read" => {
                 self.unify(&xs[0], &p(S))?;

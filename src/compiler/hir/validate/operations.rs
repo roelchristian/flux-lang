@@ -536,6 +536,7 @@ fn seq_type(ty: &Type) -> Option<&Type> {
     }
 }
 pub(super) fn structured_signature(
+    program: &HirProgram,
     op: CoreOp,
     inputs: &[&Type],
     output: &Type,
@@ -570,13 +571,30 @@ pub(super) fn structured_signature(
             }
             return Some(match op {
                 ArrowRead | ParquetRead => table_type(ok).is_some(),
-                ArrowFold => {
+                ArrowFold | ArrowFoldUntil => {
                     let (seed, application) = fun_type(inputs.get(2)?)?;
                     let (table, result) = fun_type(application)?;
-                    table_type(table).is_some()
-                        && relational_same(inputs[1], seed)
-                        && relational_same(seed, result)
-                        && relational_same(ok, result)
+                    table_type(table)?;
+                    let accumulator = if op == ArrowFoldUntil {
+                        let Type::Tuple(items) = result else {
+                            return None;
+                        };
+                        let [accumulator, Type::Prim(Prim::B)] = items.as_slice() else {
+                            return None;
+                        };
+                        if !matches!(
+                            program.instance_schema(table).as_deref(),
+                            Some(TableSchema::Named(fields)) if !fields.is_empty()
+                        ) {
+                            return None;
+                        }
+                        accumulator
+                    } else {
+                        result
+                    };
+                    relational_same(inputs[1], seed)
+                        && relational_same(seed, accumulator)
+                        && relational_same(ok, accumulator)
                 }
                 _ => ok.as_ref() == &primitive(Prim::Unit) && table_type(inputs.get(1)?).is_some(),
             });

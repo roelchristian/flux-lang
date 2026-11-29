@@ -124,6 +124,7 @@ pub(in crate::hir_eval) struct DataFold {
     pub seed: V,
     pub batch: Type,
     pub accumulator: Type,
+    pub until: bool,
 }
 pub(in crate::hir_eval) enum Action {
     Context(super::engine::Suspension),

@@ -57,11 +57,28 @@ impl Engine<'_> {
         None
     }
 
-    pub(super) fn binary_fold_type(&mut self, seed: &Type, function: &Type) -> R<Type> {
+    pub(super) fn binary_fold_callback(seed: &Type, row: Type, until: bool) -> Type {
         use super::super::f;
+        let input = Type::Table(Box::new(row));
+        let step = if until {
+            Type::Tuple(vec![seed.clone(), p(Prim::B)])
+        } else {
+            seed.clone()
+        };
+        f(seed.clone(), f(input, step))
+    }
+
+    pub(super) fn binary_fold_type(
+        &mut self,
+        seed: &Type,
+        function: &Type,
+        until: bool,
+    ) -> R<Type> {
         let row = self.cx.fresh();
-        let input = Type::Table(Box::new(row.clone()));
-        self.unify(function, &f(seed.clone(), f(input, seed.clone())))?;
+        self.unify(
+            function,
+            &Self::binary_fold_callback(seed, row.clone(), until),
+        )?;
         let row = self.cx.resolve(&row);
         self.binary_row(&row)?;
         Ok(a(result(seed.clone(), Self::standard_type("dataerr"))))

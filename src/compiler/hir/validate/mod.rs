@@ -632,7 +632,7 @@ pub fn validate(p: &HirProgram) -> Result<(), Error> {
                             }
                             capabilities.structure(*op, &inputs, output, at)?;
                         } else if structured {
-                            structured_signature(*op, &inputs, output, at)?;
+                            structured_signature(p, *op, &inputs, output, at)?;
                         } else {
                             dense_signature(*op, &inputs, output, at)?;
                         }
@@ -759,7 +759,7 @@ pub fn validate(p: &HirProgram) -> Result<(), Error> {
                             }
                             capabilities.structure(*op, &inputs, &node.ty, at)?;
                         } else if structured {
-                            structured_signature(*op, &inputs, &node.ty, at)?;
+                            structured_signature(p, *op, &inputs, &node.ty, at)?;
                         } else {
                             dense_signature(*op, &inputs, &node.ty, at)?;
                         }

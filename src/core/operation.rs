@@ -349,6 +349,7 @@ pub enum CoreOp {
     ArrowRead,
     ArrowWrite,
     ArrowFold,
+    ArrowFoldUntil,
     ParquetRead,
     ParquetWrite,
     GroupCount,
@@ -673,6 +674,7 @@ impl CoreOp {
             Self::ArrowRead
                 | Self::ArrowWrite
                 | Self::ArrowFold
+                | Self::ArrowFoldUntil
                 | Self::ParquetRead
                 | Self::ParquetWrite
         )

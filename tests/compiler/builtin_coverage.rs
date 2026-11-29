@@ -1168,7 +1168,7 @@ fn every_runtime_registry_entry_has_a_strict_fixture() {
     .into_iter()
     .flat_map(|cases| cases.iter().map(|case| case.0))
     // Multi-batch execution fixture in data/tabula_exchange.rs.
-    .chain(["arrow.fold"])
+    .chain(["arrow.fold", "arrow.fold_until"])
     .chain(
         EFFECTS
             .iter()

@@ -29,7 +29,7 @@ pub(super) enum WitnessedOp {
     Statistica(CoreOp),
     Query(CoreOp),
     Stream(CoreOp),
-    DataFold,
+    DataFold(CoreOp),
     Tabular(CoreOp),
     ArrayOverload(CoreOp, usize),
 }
@@ -43,8 +43,8 @@ pub(super) fn witnessed_op(op: CoreOp) -> Option<WitnessedOp> {
         WitnessedOp::Indexed(op)
     } else if joins::handles(op) {
         WitnessedOp::Join(op)
-    } else if op == CoreOp::ArrowFold {
-        WitnessedOp::DataFold
+    } else if matches!(op, CoreOp::ArrowFold | CoreOp::ArrowFoldUntil) {
+        WitnessedOp::DataFold(op)
     } else if op.record_operation() {
         WitnessedOp::Record(op)
     } else if op.lazy_stream() {
@@ -178,7 +178,7 @@ impl Eval<'_> {
                     relational::inspection::apply(core, &args, output, self, span)
                 }
             }
-            WitnessedOp::DataFold => {
+            WitnessedOp::DataFold(core) => {
                 self.tick(span)?;
                 let [V::String(path), seed, callback] = args.as_slice() else {
                     return Err(invariant(
@@ -207,6 +207,7 @@ impl Eval<'_> {
                         seed: seed.clone(),
                         batch: batch.as_ref().clone(),
                         accumulator: accumulator.clone(),
+                        until: core == CoreOp::ArrowFoldUntil,
                     },
                 )))))
             }
@@ -825,7 +826,7 @@ impl Eval<'_> {
                 ));
             }
             Mean | Median | StdDev => return stats(op, a(), span),
-            ArrowFold => {
+            ArrowFold | ArrowFoldUntil => {
                 return Err(invariant(
                     span,
                     "Arrow stream fold requires checked operand evidence",

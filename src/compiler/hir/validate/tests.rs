@@ -925,3 +925,92 @@ fn forged_complex_arithmetic_and_projections_are_rejected() {
         );
     }
 }
+
+#[test]
+fn arrow_fold_until_admits_only_checked_accumulator_and_continuation_signatures() {
+    let hir = checked_hir(
+        r#"
+<< "arrow"
+row :: { id:z }
+all(a:z, batch:#row):z := + a (+/ .id batch)
+until(a:z, batch:#row):(z,b) := (+ a (+/ .id batch), 0b)
+always := arrow.fold "fixture.arrow" 0z &all
+limited := arrow.fold_until "fixture.arrow" 0z &until
+a : s -> z -> (z -> #row -> z) -> !(z^dataerr) := &arrow.fold
+b : s -> z -> (z -> #row -> (z,b)) -> !(z^dataerr) := &arrow.fold_until
+"#,
+    );
+    validate(&hir).unwrap();
+    for (operation, replacement) in [
+        (CoreOp::ArrowFold, CoreOp::ArrowFoldUntil),
+        (CoreOp::ArrowFoldUntil, CoreOp::ArrowFold),
+    ] {
+        for reference in [false, true] {
+            let mut forged = hir.clone();
+            let target = forged
+                .arena
+                .iter_mut()
+                .find_map(|node| match &mut node.kind {
+                    ExprKind::Reference(Target::Builtin(op)) if reference && *op == operation => {
+                        Some(op)
+                    }
+                    ExprKind::Call(Target::Builtin(op), _) if !reference && *op == operation => {
+                        Some(op)
+                    }
+                    _ => None,
+                })
+                .expect("the compiler selects the checked operation");
+            *target = replacement;
+            assert!(validate(&forged)
+                .unwrap_err()
+                .message
+                .contains("HIR relational or structured I/O signature"));
+        }
+    }
+
+    for (step, error) in [
+        (
+            Type::Tuple(vec![Type::Prim(Prim::Z), Type::Prim(Prim::N)]),
+            "non-Boolean continuation",
+        ),
+        (
+            Type::Tuple(vec![Type::Prim(Prim::N), Type::Prim(Prim::B)]),
+            "mismatched accumulator",
+        ),
+    ] {
+        let mut forged = hir.clone();
+        let reference = forged
+            .arena
+            .iter_mut()
+            .find(|node| {
+                matches!(
+                    node.kind,
+                    ExprKind::Reference(Target::Builtin(CoreOp::ArrowFoldUntil))
+                )
+            })
+            .unwrap();
+        let Type::Fun(_, tail) = &mut reference.ty else {
+            panic!("path operand absent");
+        };
+        let Type::Fun(_, tail) = tail.as_mut() else {
+            panic!("seed operand absent");
+        };
+        let Type::Fun(callback, _) = tail.as_mut() else {
+            panic!("callback operand absent");
+        };
+        let Type::Fun(_, tail) = callback.as_mut() else {
+            panic!("callback seed operand absent");
+        };
+        let Type::Fun(_, out) = tail.as_mut() else {
+            panic!("callback batch operand absent");
+        };
+        **out = step;
+        assert!(
+            validate(&forged)
+                .unwrap_err()
+                .message
+                .contains("HIR relational or structured I/O signature"),
+            "{error} did not fail structured signature admission",
+        );
+    }
+}

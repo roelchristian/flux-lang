@@ -6,7 +6,7 @@ use crate::{
 };
 use arrow_array::{ArrayRef, Float64Array, Int64Array, StringArray};
 use arrow_ipc::writer::StreamWriter;
-use std::io::Cursor;
+use std::{io::Cursor, ops::ControlFlow::Continue};
 
 #[derive(Default)]
 struct Source(Vec<u8>, Option<u64>);
@@ -430,7 +430,7 @@ fn stream_fold_consumes_before_reading_the_next_frame() {
             };
             rows.extend(batch.iter().map(|value| repr(&value)));
             first_batch_seen.set(rows.len() >= 2);
-            Ok(())
+            Ok(Continue(()))
         },
     )
     .unwrap();
@@ -464,7 +464,7 @@ fn stream_fold_bounds_memory_and_reports_late_errors_in_order() {
                 panic!("expected checked batch")
             };
             count += batch.len();
-            Ok(())
+            Ok(Continue(()))
         },
     )
     .unwrap();
@@ -483,7 +483,7 @@ fn stream_fold_bounds_memory_and_reports_late_errors_in_order() {
     };
     let mut count = 0;
     assert!(matches!(
-        fold_stream(open(), "truncated", &fields, |_| { count += 1; Ok(()) }),
+        fold_stream(open(), "truncated", &fields, |_| { count += 1; Ok(Continue(())) }),
         Err(Fault::Invalid(d)) if d.contains("truncated")
     ));
     assert_eq!(count, 1);
@@ -564,7 +564,7 @@ fn folded_ipc_quota_is_raw_wire_not_replayed_decoder_bytes() {
                 &schema,
                 |_| {
                     seen += 1;
-                    Ok(())
+                    Ok(Continue(()))
                 },
             );
             assert_eq!(seen, 2);
@@ -578,4 +578,253 @@ fn folded_ipc_quota_is_raw_wire_not_replayed_decoder_bytes() {
             assert_eq!(metrics().input_bytes, available);
         });
     }
+}
+
+#[derive(Default)]
+struct FoldTrace {
+    opened: usize,
+    closed_at: Vec<usize>,
+    eof_probes: usize,
+}
+
+struct FoldHost {
+    wire: Rc<[u8]>,
+    trace: Rc<std::cell::RefCell<FoldTrace>>,
+    cancel_at: Option<(usize, crate::CancellationToken)>,
+}
+
+impl FoldHost {
+    fn new(wire: &[u8]) -> Self {
+        Self {
+            wire: wire.into(),
+            trace: Default::default(),
+            cancel_at: None,
+        }
+    }
+}
+
+struct FoldReader {
+    wire: Rc<[u8]>,
+    trace: Rc<std::cell::RefCell<FoldTrace>>,
+    cancel_at: Option<(usize, crate::CancellationToken)>,
+    position: usize,
+}
+
+impl Drop for FoldReader {
+    fn drop(&mut self) {
+        self.trace.borrow_mut().closed_at.push(self.position);
+    }
+}
+
+impl Read for FoldReader {
+    fn read(&mut self, out: &mut [u8]) -> io::Result<usize> {
+        let start = self.position;
+        // The host can deliver short reads; no read prefetches into another frame.
+        let n = out.len().min(self.wire.len() - start).min(17);
+        if n == 0 {
+            self.trace.borrow_mut().eof_probes += 1;
+        }
+        self.position += n;
+        out[..n].copy_from_slice(&self.wire[start..self.position]);
+        if let Some((boundary, token)) = &self.cancel_at {
+            if self.position >= *boundary {
+                token.cancel();
+            }
+        }
+        Ok(n)
+    }
+}
+
+impl RuntimeInput for FoldHost {
+    fn open(&mut self, path: &str) -> io::Result<OpenedInput> {
+        assert_eq!(path, "inline-fixture.arrow");
+        self.trace.borrow_mut().opened += 1;
+        Ok(OpenedInput {
+            reader: Box::new(FoldReader {
+                wire: self.wire.clone(),
+                trace: self.trace.clone(),
+                position: 0,
+                cancel_at: self.cancel_at.clone(),
+            }),
+            byte_len: Some(self.wire.len() as u64),
+        })
+    }
+}
+
+struct FoldSink {
+    bytes: Vec<u8>,
+    trace: Rc<std::cell::RefCell<FoldTrace>>,
+}
+
+impl Write for FoldSink {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        // The source must be closed before the caller observes the outcome.
+        let trace = self.trace.borrow();
+        assert_eq!(trace.opened, trace.closed_at.len());
+        self.bytes.write(bytes)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+const FOLD_UNTIL: &str = r#"
+<< "arrow" : ipc
+row :: { id:z }
+step(a:z, batch:#row):(z,b) := (UPDATE, KEEP)
+chosen : s -> z -> (z -> #row -> (z,b)) -> !(z^dataerr) := &ipc.fold_until
+limited := @ chosen "inline-fixture.arrow"
+direct := ipc.fold_until "inline-fixture.arrow" 10z &step
+indirect := @ (@ limited 10z) &step
+"#;
+
+fn fold_hir(update: &str, keep: &str, suffix: &str) -> crate::hir::HirProgram {
+    use crate::semantic::{prepare, Mode, Policy};
+    let source = FOLD_UNTIL.replace("UPDATE", update).replace("KEEP", keep) + suffix;
+    let ast = crate::parser::parse(&source).unwrap();
+    prepare(&ast, Mode::Script, Policy::TypedOnly)
+        .unwrap()
+        .hir()
+        .unwrap()
+        .clone()
+}
+
+fn run_fold_host(
+    hir: &crate::hir::HirProgram,
+    host: &mut FoldHost,
+    optimize: bool,
+) -> std::result::Result<(Vec<u8>, crate::ResourceMetrics), crate::Error> {
+    let mut sink = FoldSink {
+        bytes: Vec::new(),
+        trace: host.trace.clone(),
+    };
+    let (_, metrics) = crate::hir_eval::run_with_host_resource_metrics(
+        hir,
+        host,
+        &mut io::empty(),
+        &[],
+        &mut sink,
+        crate::RuntimeOptions {
+            optimize,
+            ..Default::default()
+        },
+    )?;
+    Ok((sink.bytes, metrics))
+}
+
+#[test]
+fn arrow_fold_until_stops_after_the_current_frame_and_reopens_on_every_force() {
+    use crate::hir_eval::io_budget::IoLimits;
+
+    let (mut wire, boundary) = ipc_stream(2, 2);
+    wire.truncate(boundary);
+    wire.extend([255, 255]); // The following frame would report truncated.
+    let update = "+ a (+/ .id batch)";
+    let unforced = fold_hir(update, "0b", "");
+    let force = fold_hir(
+        update,
+        "0b",
+        "\n!^ =>\n    ! print (! direct)\n    ! print (! indirect)\n    ! print (! direct)\n",
+    );
+    for optimize in [false, true] {
+        let mut host = FoldHost::new(&wire);
+        let (out, metrics) = run_fold_host(&unforced, &mut host, optimize).unwrap();
+        assert!(out.is_empty());
+        assert_eq!(metrics.input_bytes, 0);
+        assert_eq!(host.trace.borrow().opened, 0);
+
+        let (out, metrics) = IoLimits {
+            max_input_bytes: Some(3 * boundary as u64),
+            max_output_bytes: None,
+        }
+        .during(|| run_fold_host(&force, &mut host, optimize))
+        .unwrap();
+        assert_eq!(out, b"ok 11\nok 11\nok 11\n");
+        assert_eq!(metrics.input_bytes, 3 * boundary as u64);
+        let trace = host.trace.borrow();
+        assert_eq!(trace.opened, 3);
+        assert_eq!(trace.closed_at, [boundary; 3]);
+        assert_eq!(trace.eof_probes, 0);
+
+        let mut host = FoldHost::new(&wire);
+        let error = IoLimits {
+            max_input_bytes: Some(boundary as u64 - 1),
+            max_output_bytes: None,
+        }
+        .during(|| run_fold_host(&force, &mut host, optimize))
+        .unwrap_err();
+        assert_eq!(error.message, "R0001: runtime input byte limit exceeded");
+        // The metered reader may inspect one rejected byte at the quota.
+        assert_eq!(host.trace.borrow().closed_at, [boundary]);
+    }
+}
+
+#[test]
+fn arrow_fold_until_keeps_demanded_faults_in_authored_order_and_closes() {
+    let (mut wire, boundary) = ipc_stream(2, 2);
+    wire.truncate(boundary);
+    wire.extend([255, 255]);
+    let force = "\n!^ =>\n    ! print (! direct)\n";
+    // A previous invalid frame remains typed and precedes even a callback
+    // that would have failed fatally with a successfully decoded batch.
+    let faulting = fold_hir("// a 0z", "0b", force);
+    let demanding = fold_hir("+ a (+/ .id batch)", "1b", force);
+    for optimize in [false, true] {
+        for (hir, bytes) in [
+            (&faulting, &wire[..boundary - 1]),
+            (&demanding, wire.as_slice()),
+        ] {
+            let mut host = FoldHost::new(bytes);
+            let (out, metrics) = run_fold_host(hir, &mut host, optimize).unwrap();
+            let out = String::from_utf8(out).unwrap();
+            assert!(
+                out.starts_with("err invaliddata") && out.contains("truncated"),
+                "{out}"
+            );
+            assert_eq!(metrics.input_bytes, bytes.len() as u64);
+            assert_eq!(host.trace.borrow().closed_at, [bytes.len()]);
+        }
+
+        let mut host = FoldHost::new(&wire);
+        let error = run_fold_host(&faulting, &mut host, optimize).unwrap_err();
+        assert!(error.message.contains("division by zero"));
+        assert_eq!(host.trace.borrow().closed_at, [boundary]);
+
+        let (complete, _) = ipc_stream(2, 2);
+        let mut host = FoldHost::new(&complete);
+        let (out, _) = run_fold_host(&demanding, &mut host, optimize).unwrap();
+        assert_eq!(out, b"ok 16\n");
+        assert_eq!(host.trace.borrow().closed_at, [complete.len()]);
+
+        let (empty, _) = ipc_stream(0, 2);
+        let mut host = FoldHost::new(&empty);
+        let (out, _) = run_fold_host(&faulting, &mut host, optimize).unwrap();
+        assert_eq!(out, b"ok 10\n"); // Never calls the callback for empty batches.
+        assert_eq!(host.trace.borrow().closed_at, [empty.len()]);
+    }
+}
+
+#[test]
+fn arrow_fold_until_cancellation_is_fatal_and_drops_the_open_reader() {
+    let (wire, boundary) = ipc_stream(2, 2);
+    let hir = fold_hir("// a 0z", "0b", "\n!^ =>\n    ! print (! direct)\n");
+    let mut host = FoldHost::new(&wire);
+    let token = crate::CancellationToken::new();
+    host.cancel_at = Some((boundary, token.clone()));
+    let mut out = Vec::new();
+    let error = crate::hir_eval::run_with_host_cancellation(
+        &hir,
+        &mut host,
+        &mut io::empty(),
+        &[],
+        &mut out,
+        crate::RuntimeOptions::default(),
+        &token,
+    )
+    .unwrap_err();
+    // Observe the signal at the host read boundary before entering F.
+    assert_eq!(error.message, "R0001: execution cancelled");
+    assert!(out.is_empty());
+    assert_eq!(host.trace.borrow().closed_at, [boundary]);
 }

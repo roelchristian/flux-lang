@@ -10,6 +10,7 @@ use arrow_schema::ArrowError;
 use std::{
     fmt,
     io::{self, Cursor, Read},
+    ops::ControlFlow,
     rc::Rc,
 };
 
@@ -17,7 +18,7 @@ pub(in crate::hir_eval) fn fold_stream(
     opened: OpenedInput,
     path: &str,
     schema: &Rc<TableSchema>,
-    mut consume: impl FnMut(V) -> Result<()>,
+    mut consume: impl FnMut(V) -> Result<ControlFlow<()>>,
 ) -> Result<()> {
     if opened.byte_len.is_some_and(|len| len > FILE_BYTES as u64) {
         return Err(Fault::resource(
@@ -58,7 +59,11 @@ pub(in crate::hir_eval) fn fold_stream(
             )?;
             // Wire/frame scratch and the Flux batch leases stay live through
             // the consumer. Any escaping table owns its reservations.
-            consume(batch)?;
+            if consume(batch)?.is_break() {
+                // Early success validates the demanded prefix only. Return
+                // before asking Arrow or the host for even the next header.
+                return Ok(());
+            }
             seen += height;
         }
     }
