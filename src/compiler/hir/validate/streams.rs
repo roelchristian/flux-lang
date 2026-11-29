@@ -45,7 +45,7 @@ pub(super) fn signature(op: CoreOp, xs: &[&Type], out: &Type, at: Span) -> Resul
         (StreamTake | StreamDrop, [limit, plan], out) => {
             *limit == natural && plan.stream_element().is_some() && same(plan, out)
         }
-        (StreamBatch, [size, plan], out) => {
+        (StreamBatch | StreamWindow, [size, plan], out) => {
             *size == natural
                 && matches!(out.stream_element(), Some(Type::Seq(elem)) if stream(plan, elem))
         }

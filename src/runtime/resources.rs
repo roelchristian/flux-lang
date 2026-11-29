@@ -414,6 +414,26 @@ impl<T> TrackedVec<T> {
         value: T,
         class: ReservationClass,
     ) -> super::NumericResult<()> {
+        self.try_push_with_ceiling(value, class, usize::MAX)
+    }
+
+    pub(super) fn try_push_bounded(
+        &mut self,
+        value: T,
+        ceiling: usize,
+    ) -> super::NumericResult<()> {
+        self.try_push_with_ceiling(value, ReservationClass::Other, ceiling)
+    }
+
+    fn try_push_with_ceiling(
+        &mut self,
+        value: T,
+        class: ReservationClass,
+        ceiling: usize,
+    ) -> super::NumericResult<()> {
+        if self.items.len() >= ceiling {
+            return Err(TRACKED_MEMORY_LIMIT);
+        }
         if self.items.len() == self.items.capacity() {
             let cap = self.items.capacity();
             let minimum = cap.checked_add(1).ok_or(TRACKED_MEMORY_LIMIT)?;
@@ -421,7 +441,8 @@ impl<T> TrackedVec<T> {
             let target = cap
                 .saturating_mul(2)
                 .max(minimum)
-                .min(cap.saturating_add(slots_left));
+                .min(cap.saturating_add(slots_left))
+                .min(ceiling);
             if target < minimum {
                 return Err(TRACKED_MEMORY_LIMIT);
             }

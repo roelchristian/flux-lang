@@ -554,3 +554,166 @@ scan_ref : (n -> n -> n) -> n -> stream[n] -> stream[n] := &stream.scan
         }
     }
 }
+
+#[test]
+fn stream_windows_replay_full_immutable_snapshots_and_respect_composition() {
+    super::specialised_arrays::equivalent_canonical(
+        r#"
+<< "stream" : s
+
+window : n -> stream[n] -> stream[[n]] := &s.window
+width_two := @ window 2n
+base := s.concat (s.range 1n 2n) (s.range 3n 3n)
+windows := @ width_two base
+
+!^ =>
+    retained := s.collect windows
+    ! print (retained, s.collect windows)
+    ! print (s.collect (s.window 1n (s.take 2n base)), s.collect (s.window 6n base))
+    ! print (s.collect (s.window 2n (s.batch 2n base)), s.collect (s.batch 3n windows))
+"#,
+        Outcome::Ok(concat!(
+            "([[1 2] [2 3] [3 4] [4 5]], [[1 2] [2 3] [3 4] [4 5]])\n",
+            "([[1] [2]], [])\n",
+            "([[[1 2] [3 4]] [[3 4] [5]]], [[[1 2] [2 3] [3 4]] [[4 5]]])\n",
+        )),
+        &[],
+    );
+}
+
+#[test]
+fn stream_windows_do_not_pull_past_their_last_demanded_item() {
+    use super::specialised_arrays::equivalent_canonical;
+    let source = r#"
+<< "stream"
+
+advance(x: n): n := ? (< x 3n) (+ x 1n) (// x 0n)
+fatal(x: n): n := // x 0n
+root := stream.iterate &advance 1n
+unrequested := stream.map &fatal (stream.repeat 1n)
+
+!^ =>
+    ! print (stream.collect (stream.take 0n (stream.window 3n unrequested)))
+    ! print (stream.collect (stream.take 1n (stream.window 3n root)))
+    ! print (stream.collect (stream.take 2n (stream.window 2n root)))
+    ! print (stream.collect (stream.take 1n (stream.window 4n root)))
+"#;
+    equivalent_canonical(
+        source,
+        Outcome::Fault {
+            stdout: "[]\n[[1 2 3]]\n[[1 2] [2 3]]\n",
+            diagnostic: &["R0001", "division by zero"],
+        },
+        &[],
+    );
+}
+
+#[test]
+fn stream_windows_enforce_width_memory_and_snapshot_work_limits() {
+    use super::specialised_arrays::equivalent_canonical;
+    for width in ["0n", "17n"] {
+        let source = format!(
+            r#"
+<< "stream"
+pending := stream.take 0n (stream.window {width} (stream.repeat 1n))
+
+!^ =>
+    ! print (stream.collect pending)
+"#
+        );
+        equivalent_canonical(
+            &source,
+            Outcome::Fault {
+                stdout: "",
+                diagnostic: &["R0001", "stream window width must be positive"],
+            },
+            &[("FLUX_MAX_ELEMENTS", "16")],
+        );
+    }
+    equivalent_canonical(
+        r#"
+<< "stream"
+
+short := stream.window 20000n (stream.range 1n 1n)
+unused := stream.take 0n (stream.window 20000n (stream.repeat 1n))
+
+!^ =>
+    ! print (stream.collect short, stream.collect unused)
+"#,
+        Outcome::Ok("([], [])\n"),
+        &[("FLUX_MAX_MEMORY", "16384")],
+    );
+
+    let demanded = r#"
+<< "stream"
+
+count(acc: n, window: [n]): n := + acc 1n
+one := stream.take 1n (stream.window 256n (stream.repeat 1n))
+
+!^ =>
+    ! print stream.foldwith &count 0n one
+"#;
+    equivalent_canonical(demanded, Outcome::Ok("1\n"), &[]);
+    // The no-copy batch path fits the same budget; a complete window
+    // separately meters the width slots copied for its immutable snapshot.
+    equivalent_canonical(
+        &demanded.replace("stream.window", "stream.batch"),
+        Outcome::Ok("1\n"),
+        &[("FLUX_MAX_WORK", "700")],
+    );
+    equivalent_canonical(
+        demanded,
+        Outcome::Fault {
+            stdout: "",
+            diagnostic: &["R0001", "execution limit exhausted"],
+        },
+        &[("FLUX_MAX_WORK", "700")],
+    );
+    equivalent_canonical(
+        &demanded.replace("256n", "20000n"),
+        Outcome::Fault {
+            stdout: "",
+            diagnostic: &["R0001", "tracked runtime memory limit"],
+        },
+        &[("FLUX_MAX_MEMORY", "16384")],
+    );
+}
+
+#[test]
+fn stream_window_result_type_is_independently_validated() {
+    for (source, reference) in [
+        (
+            r#"<< "stream"
+values := stream.window 2n (stream.range 1n 5n)"#,
+            false,
+        ),
+        (
+            r#"<< "stream"
+window : n -> stream[n] -> stream[[n]] := &stream.window"#,
+            true,
+        ),
+    ] {
+        let ast = parser::parse(source).unwrap();
+        let prepared = prepare(&ast, Mode::Script, Policy::TypedOnly).unwrap();
+        let mut hir = prepared.hir().unwrap().clone();
+        let node = hir
+            .arena
+            .iter_mut()
+            .find(|node| match node.kind {
+                ExprKind::Call(Target::Builtin(CoreOp::StreamWindow), _) => !reference,
+                ExprKind::Reference(Target::Builtin(CoreOp::StreamWindow)) => reference,
+                _ => false,
+            })
+            .expect("checked window operation");
+        let mut result = &mut node.ty;
+        while let Type::Fun(_, next) = result {
+            result = next;
+        }
+        *result = Type::stream(Type::Seq(Box::new(Type::Prim(Prim::B))));
+        let error = hir_eval::run(&hir).unwrap_err();
+        assert!(
+            error.message.contains("HIR stream operation disagrees"),
+            "{error}"
+        );
+    }
+}

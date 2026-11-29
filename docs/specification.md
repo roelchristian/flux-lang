@@ -1960,10 +1960,19 @@ items, call callbacks or perform I/O.
 | `stream.zip A B` | Pull left, then right, yielding a pair until one side ends. If right ends first, the already pulled left item is discarded; its work and failures remain observable. Left exhaustion does not probe right. |
 | `stream.concat A B` | Drain the left stream before opening the right. |
 | `stream.interleave A B` | Alternate left then right; once one side ends, drain the other. A pull may still be unproductive or exhaust work on its chosen side. |
+| `stream.window N S` | Yield full, overlapping, unit-stride sequences of width N, without padding or a trailing partial window. N must be positive and within the element limit. |
 | `stream.batch N S` | Yield consecutive sequences of at most N items. N must be positive and within the collection element limit. Emit a final nonempty partial batch. |
 | `stream.foldwith F SEED S` | Fold incrementally with a curried callback `acc -> a -> acc`, in upstream order. Callback-first order matches `/:` and `arr.fold AXIS F SEED A`. |
 | `stream.fold SEED F S` | The same stream fold with the original seed-first operand order. |
 | `stream.collect S` | Materialize as `[a]`, subject to the configured element and memory limits. |
+
+A window asks its immediate upstream for exactly N items on its first
+successful pull and one item per later window. A short source yields no
+windows. `take 0n` downstream makes no upstream requests and does not
+allocate the ring. Each cursor grows a tracked ring up to its admitted
+width and gives each window its own immutable slots; those slots and the
+copy work count against the runtime limits. Replaying a plan opens a
+new ring and leaves earlier snapshots unchanged.
 
 A callback may return an action as an ordinary value; stream execution does
 not force it. Streams are opaque to printing, comparison and hashing. The

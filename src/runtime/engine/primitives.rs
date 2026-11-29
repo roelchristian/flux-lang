@@ -407,9 +407,9 @@ impl Eval<'_> {
                 ));
             }
             StreamFrom | StreamRange | StreamMap | StreamFilter | StreamTake | StreamBatch
-            | StreamFold | StreamFoldWith | StreamCollect | StreamUnfold | StreamIterate
-            | StreamRepeat | StreamDrop | StreamTakeWhile | StreamScan | StreamZip
-            | StreamConcat | StreamInterleave => {
+            | StreamWindow | StreamFold | StreamFoldWith | StreamCollect | StreamUnfold
+            | StreamIterate | StreamRepeat | StreamDrop | StreamTakeWhile | StreamScan
+            | StreamZip | StreamConcat | StreamInterleave => {
                 return Err(invariant(span, "stream requires checked operand evidence"));
             }
             QueryFrom | QuerySelect | QueryFilter | QuerySort | QueryLimit | QueryDistinct

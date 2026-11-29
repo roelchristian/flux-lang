@@ -14,10 +14,9 @@ impl Engine<'_> {
         let stream_item = want.as_ref().and_then(Type::stream_element);
         let hinted = match (op, want.as_ref(), stream_item) {
             (StreamMap | StreamFold | StreamFoldWith | StreamScan, _, _) => None,
-            (StreamBatch, _, Some(Type::Seq(item))) | (StreamCollect, Some(Type::Seq(item)), _) => {
-                Some(item.as_ref())
-            }
-            (StreamBatch | StreamCollect, _, _) => None,
+            (StreamBatch | StreamWindow, _, Some(Type::Seq(item)))
+            | (StreamCollect, Some(Type::Seq(item)), _) => Some(item.as_ref()),
+            (StreamBatch | StreamWindow | StreamCollect, _, _) => None,
             (_, _, item) => item,
         };
         let item = hinted.cloned().unwrap_or_else(|| self.cx.fresh());
@@ -54,7 +53,7 @@ impl Engine<'_> {
             }
             StreamFilter | StreamTakeWhile => (vec![f(item, p(Prim::B)), source.clone()], source),
             StreamTake | StreamDrop => (vec![natural, source.clone()], source),
-            StreamBatch => (vec![natural, source], Type::stream(s(item))),
+            StreamBatch | StreamWindow => (vec![natural, source], Type::stream(s(item))),
             StreamScan => {
                 let acc = stream_item.cloned().unwrap_or_else(|| self.cx.fresh());
                 let callback = f(acc.clone(), f(item, acc.clone()));
@@ -98,8 +97,8 @@ impl Engine<'_> {
             StreamMap | StreamFilter | StreamTakeWhile | StreamIterate => &[1, 0],
             StreamFold => &[2, 0, 1],
             StreamFoldWith | StreamScan => &[2, 1, 0],
-            StreamTake | StreamDrop | StreamBatch | StreamRange | StreamUnfold | StreamZip
-            | StreamConcat | StreamInterleave => &[0, 1],
+            StreamTake | StreamDrop | StreamBatch | StreamWindow | StreamRange | StreamUnfold
+            | StreamZip | StreamConcat | StreamInterleave => &[0, 1],
             _ => &[0],
         };
         let mut never = false;

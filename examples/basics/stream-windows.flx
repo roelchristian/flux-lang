@@ -1,0 +1,9 @@
+<< "stream"
+
+root := stream.range 1n 10n
+windows := stream.window 3n root
+first := stream.take 3n windows
+
+!^ =>
+    ! print stream.collect first
+    ! print stream.collect (stream.window 5n (stream.take 2n root))

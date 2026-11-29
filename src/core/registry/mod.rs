@@ -568,6 +568,7 @@ pub static REGISTRY: &[Builtin] = with_math_catalog!(math_registry(
     internal!(StreamConcat, "stream.concat", 2, Concat, Dependent),
     internal!(StreamInterleave, "stream.interleave", 2, Concat, Dependent),
     internal!(StreamBatch, "stream.batch", 2, Conversion, Dependent),
+    internal!(StreamWindow, "stream.window", 2, Conversion, Dependent),
     internal!(StreamFold, "stream.fold", 3, Fold, Dependent),
     internal!(StreamFoldWith, "stream.foldwith", 3, Fold, Dependent),
     internal!(StreamCollect, "stream.collect", 1, Conversion, Dependent),

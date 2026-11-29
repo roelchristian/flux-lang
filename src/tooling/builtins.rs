@@ -132,6 +132,9 @@ fn rule(info: &Builtin) -> &'static str {
             "checked row, table schema or nullable column types, depending on the operator"
         }
         Rule::Effect => "checked action or action constructor",
+        Rule::Conversion if info.op == Some(CoreOp::StreamWindow) => {
+            "natural width and stream[a]; return stream[[a]]"
+        }
         Rule::Conversion => "explicit numeric conversion; domain errors are checked",
     }
 }
