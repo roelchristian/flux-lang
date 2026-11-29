@@ -35,6 +35,19 @@ impl Engine<'_> {
             }
             StreamIterate => (vec![f(item.clone(), item.clone()), item], source),
             StreamRepeat => (vec![item], source),
+            StreamConcat | StreamInterleave => (vec![source.clone(), source.clone()], source),
+            StreamZip => {
+                let (left, right) = match stream_item {
+                    Some(Type::Tuple(items)) if items.len() == 2 => {
+                        (items[0].clone(), items[1].clone())
+                    }
+                    _ => (self.cx.fresh(), self.cx.fresh()),
+                };
+                (
+                    vec![Type::stream(left.clone()), Type::stream(right.clone())],
+                    Type::stream(Type::Tuple(vec![left, right])),
+                )
+            }
             StreamMap => {
                 let mapped = stream_item.cloned().unwrap_or_else(|| self.cx.fresh());
                 (vec![f(item, mapped.clone()), source], Type::stream(mapped))
@@ -85,7 +98,8 @@ impl Engine<'_> {
             StreamMap | StreamFilter | StreamTakeWhile | StreamIterate => &[1, 0],
             StreamFold => &[2, 0, 1],
             StreamFoldWith | StreamScan => &[2, 1, 0],
-            StreamTake | StreamDrop | StreamBatch | StreamRange | StreamUnfold => &[0, 1],
+            StreamTake | StreamDrop | StreamBatch | StreamRange | StreamUnfold | StreamZip
+            | StreamConcat | StreamInterleave => &[0, 1],
             _ => &[0],
         };
         let mut never = false;

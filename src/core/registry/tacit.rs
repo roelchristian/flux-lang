@@ -66,7 +66,8 @@ impl Builtin {
             ) => (&[(0, 1)], true),
             Some(
                 ContextApply | OptAp | ResAp | ActionAp | ActionApResult | ActionApOptional
-                | ActResApply | ActOptApply | SeqAp | StreamDrop,
+                | ActResApply | ActOptApply | SeqAp | StreamDrop | StreamZip | StreamConcat
+                | StreamInterleave,
             ) => (&[], true),
             Some(Reduce | Fold | Scan | ArrayScan | StreamFoldWith | StreamScan) => {
                 (&[(0, 2)], true)

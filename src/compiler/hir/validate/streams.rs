@@ -29,6 +29,13 @@ pub(super) fn signature(op: CoreOp, xs: &[&Type], out: &Type, at: Span) -> Resul
             same(input, seed) && same(seed, output) && stream(out, seed)
         }
         (StreamRepeat, [item], out) => stream(out, item),
+        (StreamZip, [left, right], out) => {
+            matches!(out.stream_element(), Some(Type::Tuple(items))
+                if matches!(items.as_slice(), [a, b] if stream(left, a) && stream(right, b)))
+        }
+        (StreamConcat | StreamInterleave, [left, right], out) => {
+            left.stream_element().is_some() && same(left, right) && same(left, out)
+        }
         (StreamMap, [Type::Fun(input, output), plan], out) => {
             stream(plan, input) && stream(out, output)
         }

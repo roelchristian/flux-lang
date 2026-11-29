@@ -1,0 +1,12 @@
+<< "stream" : s
+
+base := s.range 1n 3n
+words := s.from ["one" "two"]
+paired := s.zip base words
+woven := s.interleave base (s.range 10n 2n)
+joined := s.concat (s.take 1n base) (s.drop 1n base)
+
+!^ =>
+    ! print (s.collect paired)
+    ! print (s.collect woven, s.collect joined)
+    ! print (s.collect paired)
