@@ -1,0 +1,73 @@
+-- Explicit structures do not change the meaning of built-in arithmetic.
+
+<< "monoid.flx" : m
+<< "stream"
+>> (group, semiring, ring, field, sum_witness, product_witness, additive_group, ring_semiring, field_ring, difference, divide, power, polynomial, natural, boolean, integer, rational)
+
+group[~a] ::
+    combine/2 : ~a -> ~a -> ~a
+    identity  : ~a
+    inverse/1 : ~a -> ~a
+
+semiring[~a] ::
+    add/2      : ~a -> ~a -> ~a
+    multiply/2 : ~a -> ~a -> ~a
+    zero       : ~a
+    one        : ~a
+
+ring[~a] ::
+    base       : semiring[~a]
+    negative/1 : ~a -> ~a
+
+field[~a] ::
+    base         : ring[~a]
+    reciprocal/1 : ~a -> ?~a
+
+sum_witness(w: semiring[~a]): m.monoid[~a] :=
+    m.monoid { combine := .add w, identity := .zero w }
+
+product_witness(w: semiring[~a]): m.monoid[~a] :=
+    m.monoid { combine := .multiply w, identity := .one w }
+
+additive_group(w: ring[~a]): group[~a] :=
+    base := .base w
+    group { combine := .add base, identity := .zero base, inverse := .negative w }
+
+ring_semiring(w: ring[~a]): semiring[~a] := .base w
+field_ring(w: field[~a]): ring[~a] := .base w
+
+difference(w: group[~a], x: ~a, y: ~a): ~a :=
+    @@ (.combine w) (x, @ (.inverse w) y)
+
+divide(w: field[~a], x: ~a, y: ~a): ?~a :=
+    reciprocal := @ (.reciprocal w) y
+    mul := .multiply (.base (.base w))
+    @: (\ inv -> @@ mul (x, inv)) reciprocal
+
+-- Keep multiplication in first-to-last order, including the identity seed.
+
+power(w: semiring[~a], x: ~a, exponent: n): ~a :=
+    mul := .multiply w
+    stream.foldwith (\ acc -> \ unused -> @@ mul (acc, x)) (.one w) (stream.range 0n exponent)
+
+-- Horner consumes highest-degree coefficients first with bounded left folding.
+
+polynomial(w: semiring[~a], x: ~a, coefficients: [~a]): ~a :=
+    mul := .multiply w
+    add := .add w
+    /: (\ acc -> \ coeff -> @@ add (@@ mul (acc, x), coeff)) (.zero w) coefficients
+
+natural : semiring[n] := semiring { add := &+, multiply := &*, zero := 0n, one := 1n }
+boolean : semiring[b] := semiring { add := &(|| _ _), multiply := &(&& _ _), zero := 0b, one := 1b }
+integer : ring[z] := ring {
+    base := semiring { add := &+, multiply := &*, zero := 0z, one := 1z },
+    negative := &-:
+}
+rational_inverse(x: q): ?q := ? (= x 0q) ?0 (?1 (/ 1q x))
+rational : field[q] := field {
+    base := ring {
+        base := semiring { add := &+, multiply := &*, zero := 0q, one := 1q },
+        negative := &-:
+    },
+    reciprocal := &rational_inverse
+}

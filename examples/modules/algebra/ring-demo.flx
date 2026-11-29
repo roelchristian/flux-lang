@@ -1,0 +1,10 @@
+<< "monoid.flx" : m
+<< "ring.flx" : a
+
+!^ =>
+    g := a.additive_group a.integer
+    qi := a.ring_semiring (a.field_ring a.rational)
+    ! print (a.difference g 3z 8z, a.power a.natural 3n 4n, a.power a.boolean 0b 0n)
+    ! print (a.polynomial qi 2q [3q 4q 5q], a.polynomial qi 9q [])
+    ! print (a.divide a.rational 1q 3q, a.divide a.rational 1q 0q)
+    ! print (m.reduce (a.sum_witness qi) [1q (/ 1q 2q)], m.reduce (a.product_witness qi) [])

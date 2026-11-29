@@ -74,3 +74,49 @@ fn witnesses_reject_wrong_callback_types_and_implicit_conversion() {
         assert!(stderr.contains("E0200"), "{stderr}");
     }
 }
+
+fn with_ring(source: &str) -> Fixture {
+    let fixture = with_monoid(source);
+    fixture.write(
+        "ring.flx",
+        include_str!("../../examples/modules/algebra/ring.flx"),
+    );
+    fixture
+}
+
+#[test]
+fn explicit_ring_projections_use_the_declared_domains() {
+    with_ring(
+        r#"
+<< "ring.flx" : a
+<< "monoid.flx" : m
+rational_semiring := a.ring_semiring (a.field_ring a.rational)
+integer_group := a.additive_group a.integer
+!^ =>
+    ! print (a.difference integer_group 2z 3z, a.power a.natural 2n 8n)
+    ! print (a.polynomial rational_semiring (/ 1q 2q) [1q 2q 3q], a.polynomial a.natural 9n [])
+    ! print (a.power a.boolean 0b 0n, a.power a.boolean 0b 1n, a.polynomial a.boolean 1b [0b 1b])
+    ! print (a.divide a.rational 1q 0q, a.divide a.rational 1q 3q)
+    ! print (m.reduce (a.sum_witness rational_semiring) [], m.reduce (a.product_witness rational_semiring) [])
+"#,
+    )
+    .accepts(
+        "",
+        "(-1, 256)\n(17/4, 0)\n(1b, 0b, 1b)\n(?0, ?1 1/3)\n(0, 1)\n",
+    );
+}
+
+#[test]
+fn ordered_power_never_reassociates_user_methods() {
+    with_ring(
+        r#"
+<< "ring.flx" : a
+parenthesize : s -> s -> s => &"({:s}{:s})"
+marked : a.semiring[s] := a.semiring { add := &+, multiply := &parenthesize, zero := "", one := "i" }
+!^ =>
+    ! print (a.power marked "x" 0n, a.power marked "x" 3n)
+    ! print (a.power a.boolean 1b 500n)
+"#,
+    )
+    .accepts("", "(i, (((ix)x)x))\n1b\n");
+}

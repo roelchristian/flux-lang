@@ -37,3 +37,28 @@ There is no accumulating bind.
 A checked witness proves method types, not associativity, identity or closure
 under resource bounds. Ordered evaluation is normative; user callbacks do not
 authorize reassociation, parallelism, or exemption from execution limits.
+
+## Group, semiring, ring, and field
+
+Run `flux examples/modules/algebra/ring-demo.flx`. A `group[a]` carries
+combine, identity, and inverse. A `semiring[a]` carries separate addition
+and multiplication with their zero and one. A `ring[a]` adds additive
+negation by containing a semiring witness; a `field[a]` adds a partial
+reciprocal by containing a ring witness. Explicit projections expose
+a ring's semiring and additive group, a field's ring, or either of a
+semiring's monoids without implicit instance selection.
+
+Constructing a witness does not overload the built-in operations and
+does not allow unchecked numeric promotion. Concrete witnesses cover
+the natural and Boolean semirings, the integer ring, and the rational
+field. Divide via the rational witness to get an optional exact result;
+a zero divisor gives absence. This is separate from the built-in exact
+division relation, and fatal diagnostics still propagate. The module
+does not claim field laws for approximate reals or complex numbers.
+
+`power W X N` starts at one and multiplies by X exactly N times in order,
+without regrouping. It folds a lazy count, avoiding a recursive frame
+chain or an allocated sequence of N inputs. `polynomial W X COEFFICIENTS` uses Horner's method:
+it starts at zero, visits highest-degree coefficients first, and applies
+`add (multiply ACC X) COEFFICIENT` at each step. An empty polynomial
+returns the zero witness. Work and arithmetic limits still apply.
