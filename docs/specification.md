@@ -19,9 +19,9 @@ standalone `---` is a documentation convention. Comments do not affect execution
 
 ### Canonical declaration forms
 
-Prefer a direct tacit declaration for a function that reads as a prefix
-expression. Use named parameters when a name clarifies the computation.
-Neither form infers a direct arity from the type or the body.
+Use tacit declarations for direct prefix compositions, and name
+parameters when they clarify the computation. Neither form derives
+direct arity from the inferred type.
 
 | Form | Contract |
 | --- | --- |
@@ -29,7 +29,7 @@ Neither form infers a direct arity from the type or the body.
 | `f => BODY`, `f/N => BODY` | Declare a direct callable. An explicit N fixes the input count; otherwise lexical evidence determines it (unary by default). |
 | `f(x, y) := EXPR` | Declare a direct callable. The parameter list determines its arity. |
 | `t :: SCHEMA` | Declare a nominal record or sum type, optionally with type parameters. |
-| `f/N := FUNCTION` | Declare a direct callable backed by a tacit function, reference or lambda. Useful when N is smaller than the function's full curried arity. |
+| `f/N := EXPR` | Declare a direct callable backed by any expression whose checked type supports N curried applications. |
 
 The following grammar describes declaration heads. Quoted punctuation
 denotes source tokens; unquoted brackets enclose optional syntax and
@@ -43,64 +43,54 @@ value           = name [ ":" TYPE ] ":=" expression ;
 named           = name "(" parameters ")" [ ":" TYPE ] [ qualifiers ] ":=" expression ;
 tacit           = name [ "/" arity ] [ ":" TYPE ] [ qualifiers ] "=>" tacit-body ;
 nominal         = name [ "[" type-parameters "]" ] "::" schema ;
-callable-value  = arity-head ":=" function-form ;
+callable-value  = arity-head ":=" expression ;
 arity-head      = name "/" arity [ ":" TYPE ] [ qualifiers ] ;
 parameters      = parameter { "," parameter } ;
 parameter       = name [ ":" TYPE ] ;
 ```
 
-A file contains imports, exports and declarations, with an optional
-anonymous action as its last item. Libraries have no entry, and `main`
-is not special. Type and value namespaces are distinct. Named parameters
-may share types (`add(x, y: z): z`) or all omit them. A declared result
-requires types on all named parameters; qualifiers require a complete
-callable signature. In an arity head the name, slash and unsuffixed arity
-numeral are adjacent; N is 1–64. Modules publish the lexical arity
-separately from the type. Value and callable headers are not interchangeable
-even if their inferred function types are equal.
+A file contains imports, exports, declarations and an optional final
+anonymous action. Libraries have no entry; `main` is not special. Type
+and value namespaces are distinct. Named parameters are either all
+typed (several may share a type, as in `add(x, y: z): z`) or all
+unannotated. A declared result needs typed parameters; qualifiers
+require a complete signature.
+In `f/N`, keep the name, slash and unsuffixed N (1–64) adjacent.
+Exported callable arity is separate from the type.
 
-Use four spaces per level, vertical operands for long expressions and aligned
-guards and fields. `flux fmt FILE` prints one file without editing it or its
-imports. `flux fmt --check FILE` is quiet on success and reports noncanonical
-or invalid input. Formatting is idempotent; it preserves tokens, parentheses,
-literals and comment wording while adjusting whitespace.
+Use four spaces per level, vertical operands for long expressions, and
+aligned guards and fields. The [formatter](#native-environment) preserves
+tokens, parentheses, literals and comment wording; formatting is
+idempotent and is not migration.
 
 ### Ordo canonical syntax
 
-Use newlines between computational items and commas between fields or
-entries in compact data. Array dimensions follow `|`, as in
-`array[z | 2 4]`; rank zero is `array[z |]`. The semicolon is reserved
-and has no operator meaning. It remains ordinary text inside literals and
-comments.
+Use newlines between computational items, commas in compact data, and
+`|` before array dimensions (`array[z | 2 4]`; rank zero `array[z |]`).
+Semicolons are reserved except as ordinary text in comments and literals.
 
-Canonical syntax is the default for the CLI, formatter, REPL and imported
-source. Use indented computational scopes, not authored computational braces
-or the historical inline `=> (...)` scope. Braces still delimit data and type
-forms. To admit an unmigrated file graph, put `--historical-syntax` before the
-command. Both policies share the same checked parser and runtime; Rust
-embeddings opt into canonical parsing with `parser::SyntaxPolicy::Canonical`.
+The CLI, formatter, REPL and imports default to canonical syntax:
+computational scopes use indentation, not authored braces or inline
+`=> (...)`. Braces still delimit data and types. Use
+`flux --historical-syntax COMMAND` for an unmigrated graph; Rust
+embeddings select `parser::SyntaxPolicy::Canonical` explicitly. Both
+policies share checking and execution.
 
-Canonical mode also retires builtin uses of `^`, `^/`, `&:`, `take`,
-`drop`, `slice`, `flat`, and `tr` (see the [migration table](#canonical-spelling-and-compatibility)).
-Only genuine builtin bindings are affected: user declarations can still
-use those names, qualified library members such as `stream.take` keep their
-identity, and type and failure uses of `^` are unchanged. Replace the old
-tacit hook `@?` with an explicit identity branch. The explicit fork `@*`
-remains available for a computed combiner.
+Only genuine builtin bindings are retired by the
+[spelling rules](#canonical-spelling-and-compatibility). Shadowing and
+qualified library members such as `stream.take` are unaffected; caret
+type and failure forms are still valid.
 
 ### Restricted offside syntax
 
-An offside block uses a line-ending `=>` and a more-indented body rather than
-explicit braces. The first nonblank, noncomment body line establishes the
-block's margin. Another line at that margin starts a new item; deeper lines
-can continue a prefix expression or open a nested body. A dedent closes
-the block and returns to an enclosing margin. Use spaces, not tabs, for
-indentation. Blank lines and comments do not start items, and an arrow inside
-a literal or comment is only text. Explicit delimiters protect their contents
-from the enclosing offside margin.
-The explicit grammar still decides call arity, where a value is required and
-which forms may execute effects. The reserved `=>` is not the comparison
-tokens `= >`; put a space between those tokens.
+A line-ending `=>` opens an indented block. The first significant line
+sets the margin; aligned lines start items, deeper lines continue
+expressions or open bodies, and a dedent closes the block. Indent with
+spaces, not tabs. Blank lines and comments do not start items; arrows in
+literals or comments are text. Explicit delimiters protect their
+contents from the surrounding margin. Layout does not change arity,
+value requirements or effect boundaries. Write `= >` to separate the
+comparison tokens.
 
 | Offside opener | Body |
 | --- | --- |
@@ -112,15 +102,12 @@ tokens `= >`; put a space between those tokens.
 | `@ =>`, `@. =>`, `@, =>` | Generalized fork, composition and pairing in a tacit body |
 | `. =>`, `record =>` | Structural or nominal record fields |
 
-An indented multiline declaration body after `:=` can contain local
-declarations followed by its value. A deeper continuation of one prefix
-expression needs no block. A dedent before all operands have been supplied
-is an error. After `::`, indent fields or sum variants to omit the type's
-braces. Group a match or recovery subject that itself begins with `=>`
-so its body is distinct from the arms. Newlines at an offside margin and
-between top-level declarations establish grammatical item boundaries.
-A nested arrow body can establish its own margin in a tuple, sequence or
-table literal; its siblings do not fill an unfinished prefix application.
+An indented `:=` body may contain local declarations and a final value;
+deeper operands of one prefix expression need no block. A dedent before
+all operands is an error. Indent fields or variants after `::` to omit
+type braces. Group arrow-bodied match or recovery subjects to separate
+them from the arms. An arrow body can set its own margin within a tuple,
+sequence or table; sibling elements do not fill its unfinished calls.
 
 ```flux
 sq/1 : z -> z => * . .
@@ -134,62 +121,37 @@ total := | =>
     ! print total
 ```
 
-This prints `55`. In `!^ =>`, a line starting with a bare execution
-`!` is a statement, even at the end; its unit success is discarded and
-failure propagates. Use a grouped expression such as `(! action)` for a
-final value instead. In an ordinary `! =>` block the final expression
-retains its usual value. Modules handle layout independently and report
-errors at the authored location, including in imports. The formatter
-preserves meaningful margins and comments. It does not migrate old syntax.
+This prints `55`; see [fallible action tails](#combined-fallible-actions)
+for the final statement's propagation rule.
 
 ### Concordia source migration
 
-Use `flux migrate --to 0.40 FILE` to print a migration candidate without
-modifying files or executing actions. It replaces resolved builtin occurrences
-of `^`, `^/`, `&:`, `take`, `drop`, `slice`, `flat` and `tr` with
-`**`, `math.sqrt`, `*.`, `[:`, `:]`, `sect`, `,.` and `|:`, respectively.
-Type and error uses of the caret, names bound by the program, literal contents
-and comments are untouched. The root file is the only file transformed;
-relative imports are loaded to resolve lexical identity and callable arity.
-Square root uses the root's existing native math alias or adds a fresh one.
-The command refuses a rewrite if its replacement binds to a different
-callable or the added import could change a native error constructor.
+Migration prints a root-file candidate without running or overwriting
+any file. Import graphs supply lexical identities and arities. Migrate
+dependencies first, inspect the candidate at its original module
+location, then run `flux fmt` and `flux check`. Comments and literal
+contents are preserved.
 
-Write compounds as a single token and separate adjacent independent operators
-with spaces: `@ &square x`, `@ .method row x`, `* .field .`, and `| :q x`.
-The canonical scanner matches registered compounds longest-first; the
-compatibility scanner recognizes earlier compact boundaries. Migration and
-formatting insert a space when needed to carry those original tokens over to
-canonical scanning. Selector, type-variable, numeric-sign and reification
-adjacency such as `.field`, `~a`, `-2` and `&square` remains meaningful.
-
-Compatibility spellings remain accepted in historical mode. Prefer direct
-prefix syntax over redundant tacit `@*`, and an explicit identity branch instead of `@?`.
-The migrator reports legacy forks and hooks for review rather than changing
-which function value is called, capture timing, or evaluation order. Use
-`@ =>` for a generalized fork when the combiner is a computed function.
-First-class composition `@.` is not deprecated.
+`flux migrate --to 0.40 FILE` rewrites the resolved builtin arithmetic
+and collection spellings in the
+[compatibility table](#canonical-spelling-and-compatibility). It leaves
+shadowed names and caret type/failure uses alone. Square root uses an
+existing Math alias or adds a fresh one, unless that could rebind a
+native error constructor. The tool refuses changes to callable identity
+and reports legacy forks or hooks that need manual review.
 
 ### Ordo source migration
 
-Use `flux migrate --to 0.41 FILE` to print a canonical candidate. The
-command checks the historical module graph without evaluating it, rewrites
-authored separator and scope spans, applies Concordia's unambiguous
-spelling changes, and checks the candidate with the canonical grammar.
-It compares typed HIR, ignoring source locations but retaining types,
-operation evidence, ordering and shape guards. Neither the input nor any
-imported file is overwritten. Migrate imported modules first, save the
-candidate at its original module location after review, then format and check it with
-`flux fmt FILE` and `flux check FILE`.
+`flux migrate --to 0.41 FILE` rewrites historical scopes and separators,
+applies safe Concordia spelling changes, and compares checked HIR under
+the two grammars. Source locations may change; types, operation evidence,
+ordering and shape guards may not.
 
-The tool preserves literal contents and comment wording. Cases without a
-proven automatic rewrite are refused rather than emitted: in particular,
-legacy anonymous tacit bodies with different operand grammars, the inline
-computational `=> (...)` form, and ambiguous legacy hooks. Spell ordinary
-identity followed by a separate pure block as `(.) =>`, not `. =>`; group a
-reified identity as `(&.) =>` when needed in the historical policy. If
-`^/` needs a new math import, first run the 0.40 migration and review
-the import before migrating the result to 0.41.
+Manual conversion may be needed for legacy anonymous operand grammars,
+inline `=> (...)` scopes or ambiguous hooks. Write `(.) =>` for identity
+followed by a separate pure scope; group reified identity as `(&.) =>`
+when needed in historical source. If `^/` requires a new Math import,
+run the 0.40 migration and review that import first.
 
 ## Expressions and evaluation
 
@@ -203,10 +165,9 @@ including strict Boolean `&&` and `||`. Control forms are exceptions:
   Only the selected value is evaluated. A final `_ : DEFAULT` is required.
 - `?? FALLBACK OPTIONAL` evaluates OPTIONAL first and FALLBACK only on absence.
 
-A pure block ends with an expression. An indented `| =>` pipeline evaluates
-its source once, then at least one stage. In stages, each `$` denotes the
-preceding value; it is not bound in the source. The last stage supplies the
-result. See
+A pure block ends in a value. An indented `| =>` pipeline runs its
+source once, then one or more stages, returning the last value.
+`$` denotes the preceding value in stages only. See
 [pipelines](../examples/basics/pipeline.flx).
 
 ## Tacit function algebra
@@ -222,53 +183,41 @@ difference => -
 ```
 
 In canonical source, `name => BODY` takes its direct arity from the
-body's lexical input evidence. It can be inferred from the highest
-positional index, the number of argument holes, the arity of a complete
-bare callable body, or a modifier with a fixed invocation arity. Bare `.`
-requires one input. Without evidence the default is one. An explicit
-annotation describes the resulting type; it never supplies direct arity.
+body's lexical input evidence: highest positional index, number of
+holes, the arity of a complete bare callable, or a modifier's fixed
+invocation arity. Bare `.` requires one input; absent evidence defaults
+to unary. Types do not resolve inconsistent arity evidence. Forward
+bare aliases resolve before operand parsing; a bare-alias cycle needs
+an explicit arity on one member.
 
-In `name/N => BODY`, N is both the
-direct call's operand count and the tacit body's input count, from 1 to
-64. For example, write `sq : ~a -> ~a | num ~a => * . .` with a complete
-annotation. When written, the slash, name and unsuffixed numeral are
-adjacent. Prefer inferred arity when the body supplies sufficient
-lexical evidence. Keep explicit arity when ignoring inputs, as in
-`first/2 => $1` and `constant/3 => 42z`, or when returning a residual
-function, as in `difference/1 => -`. Interfaces
-publish the resolved count independently of type. Forward bare aliases
-are resolved lexically before parsing operands; a bare-alias cycle needs
-an explicit `/N` on a member. Inconsistent evidence is rejected instead
-of selecting an interpretation by type. Historical mode still treats
-an omitted arity as one: preserve the prior residual function meaning
-of a declaration such as `difference => -` by writing
-`difference/1 => -` when migrating. To preserve that behavior
-mechanically in canonical pre-Numerus source, use
-`flux migrate --to 0.46 FILE` to print a checked candidate with explicit
-unary arities. Migrate dependencies first. A line-ending
-`Name =>` followed by field assignments in expression position still
-constructs a nominal record only if Name resolves to its constructor. A body can follow `=>` on the same line or start
-on the next line at a deeper margin. Direct operands evaluate once, left
-to right, before the body is constructed. Partial application does not
-evaluate the body's captures early. See [direct calls](../examples/tacit/callable.flx)
-and [an imported callable](../examples/modules/callables/demo.flx).
+In `name/N => BODY`, N fixes both direct operands and tacit inputs.
+Keep it when ignoring inputs (`first/2 => $1`, `constant/3 => 42z`) or
+returning a residual function (`difference/1 => -`). Historical mode
+defaults omitted arities to one regardless of evidence; use
+`flux migrate --to 0.46 FILE` on canonical pre-Numerus source to make
+formerly implicit unary arities explicit where needed.
+
+The body can be inline or indented. A line-ending `Name =>` in
+expression position constructs a nominal record only if Name resolves
+to its constructor. Direct operands run once left to right before body
+construction; partial application does not evaluate captures early.
+See [direct calls](../examples/tacit/callable.flx) and
+[an imported callable](../examples/modules/callables/demo.flx).
 
 ### Inputs, constants and captures
 
-Inside a unary tacit expression, `.` supplies its input. In an ordinary
-expression, `.` is the first-class polymorphic identity; `&.` remains
-compatible. `.field` and `.1` are unchanged. In a tacit body, `$1` through
-`$N` select its arguments; the numeral must be adjacent and unsuffixed.
-Bare `$` still belongs to a pipeline. In canonical tacit bodies,
-each `_` binds a different input in written order: `* _ _` multiplies
-two inputs, whereas `* . .` squares one. For duplicate or reordered
-inputs, use indexed projections. A tacit input scope cannot mix holes
-with either `.` or indexed projections. Grouping and indentation
-do not reset hole numbering within a body. Nested anonymous functions
-and callback slots start independent input scopes; computed captures
-are ordinary expressions and do not contribute input evidence. Outside a tacit body, the meanings
-of `_` in patterns and types are unchanged. A tuple is one argument,
-not an implicit list of arguments to spread.
+In a unary tacit body, `.` is the input; in ordinary expressions it is
+the first-class identity (`&.` is also accepted). Selectors `.field`
+and `.1` remain distinct. `$1` through `$N` use adjacent unsuffixed
+indices; bare `$` is for pipelines. Each canonical tacit `_` consumes
+a distinct input in written order: `* _ _` multiplies two inputs, while
+`* . .` squares one. Use indices for repeated or reordered inputs;
+holes cannot mix with identity or indices in one input scope.
+
+Grouping and indentation do not reset numbering. Nested anonymous
+functions and callback slots start new input scopes; ordinary computed
+captures contribute no input evidence. Other uses of `_` in patterns
+and types are unchanged. Tuples remain single arguments.
 
 Numerical, string, character, Boolean and unit literals are constant
 branches and use ordinary literal typing. A name is not an implicit
@@ -306,11 +255,9 @@ norm : q -> q -> r =>
             sq $2
 ```
 
-Lexical declarations, imports, builtins, constructors and selectors
-supply head arities before type inference. A function-valued binding
-does not gain a syntactic arity from its type. Use a general fork when
-the combiner's syntactic arity is not known. In this schematic fork,
-`COMBINER` and `BRANCH` are placeholders:
+Declarations, imports, builtins, constructors and selectors supply head
+arities before inference. Use a general fork for a function value or
+other combiner without known syntactic arity:
 
 ```text
 @ =>
@@ -357,82 +304,58 @@ function to the enclosing inputs:
 | `@[] 3n +/` | Apply the sum callback to each full width-three window of the unary sequence input. |
 | `? (> . 0z) . -:` | Evaluate the condition, then only the chosen branch. |
 
-This rule also applies to the corresponding qualified native operations,
-for example `opt.map sq`, `stream.filter (> . 0z)` and `arr.fold 1n + 0z`.
-Import aliases do not change operand roles. These operations use their
-registered callback position and arity; source-module functions still
-treat ordinary operands as branches. Use `@=` to capture a computed
-function at construction time. For example, a qualified fold retains the
-one-based axis convention and its callback position:
+Qualified native calls (including import aliases) keep their registered
+callback positions and arities; source-module calls treat ordinary
+operands as branches. A qualified fold still takes a one-based axis:
 
 ```flux
 << "arr"
 axis_total : array[z] -> array[z] => arr.fold 1n + 0z
 ```
 
-Operations that allow an implicit unary source take a written source
-branch when the body has more than one input. They retain the ordinary operators'
-types, ordering and failure rules; none implicitly executes actions
-or unwraps optionals or results.
+Write the source branch explicitly when the body has multiple inputs.
+The ordinary operation's types, evaluation order and failure rules
+still apply.
 
 ### Anonymous tacit arity
 
-Write `&(BODY)` for a compact first-class tacit function with inferred
-arity, or `&N:(BODY)` for an explicit count from 1 to 64. The prefix
-punctuation is adjacent. For example, `&(* . .)` squares its input, and
-`&(- $2 $1)` subtracts the first argument from the second.
-The parentheses delimit a single modern tacit expression: they do not
-denote an ordinary tuple or an additional call. A compact function may
-itself be an operand, for example `@: &(* . .) xs`. Compact and layout
-bodies use the same lexical references, capture timing and generalization
-rules.
+`&(BODY)` constructs a first-class function with inferred arity;
+`&N:(BODY)` fixes it (1–64). Keep the prefix punctuation adjacent.
+Parentheses delimit one tacit body, not a tuple or call. For example,
+`&(- $2 $1)` subtracts the first argument from the second and
+`@: &(* . .) xs` maps a square callback. Layout equivalents
+`& =>` and `&N: =>` use the same lexical, capture and generalization
+rules. Braced anonymous functions and forks require historical syntax.
 
-A contextual operation can construct a reusable function without another
-modifier: omit the unary source in `&(@: sq)`, `&(?: (> . 0z))`,
-`&(@[] 3n +/)`, `&(@[ +/)`, `&(@] +/)`, `&(@][ 3n +/)` or
-`&(/: + 0z)`. In a registered callback slot, a
-previously bound function is itself the callback, whether the surrounding
-body is named, compact or laid out. A configuration value is not an
-implicit constant: capture it explicitly with `@=`:
+Omit the unary source to build reusable transforms:
+`&(@: sq)`, `&(?: (> . 0z))`, `&(@[] 3n +/)`, `&(@[ +/)`,
+`&(@] +/)`, `&(@][ 3n +/)` or `&(/: + 0z)`. A previously
+bound function in a registered callback slot is the callback in all
+body forms. Use `@=` for a computed configuration or callback:
 
 ```flux
 width := 3n
 rolling := &(@[] (@= width) +/)
 ```
 
-Use the same capture when an ordinary expression computes the callback
-at construction. The width and callback captures run in written order,
-before any invocation; supplying a callback does not execute it.
-
-`& =>` uses the same lexical inference rules for a layout body;
-`&N: =>` fixes the number of inputs. Neither declares a directly callable
-name. Braced anonymous functions and forks belong to the historical
-policy. Use a nested explicit-arity tacit function as a combiner when
-operands need independent input arities.
-See [multiple inputs](../examples/tacit/nary.flx) and
+Use a nested explicit-arity function for a combiner with independent
+inputs. See [multiple inputs](../examples/tacit/nary.flx) and
 [partial application](../examples/tacit/partial.flx).
 
 ### Combinators outside tacit blocks
 
-`@. G H`, `@, F G`, and `@& F G` take two ordinary function values
-and return a first-class unary function. They are referenceable as
-`&@.`, `&@,`, and `&@&`. Construction evaluates operands once, left to
-right, without invoking them. Invocation follows the composition,
-pairing and product order above. In compatibility source, `@.field` and
-`@.1` split as application followed by a selector. For a callable field,
-write `@ .field ROW X` to call the selected value. To apply the selector
-itself, write `@ &.field ROW`. Use `@& &f &g` for product mapping and
-`@ &f X` for application to a function reference.
-See [the combinator example](../examples/tacit/combinators.flx).
+`@. G H`, `@, F G` and `@& F G` consume two function values and
+return a unary function; reference them with `&@.`, `&@,`, `&@&`.
+Construction evaluates operands once left to right without invoking
+them. Invocation follows the [same combinator order](#composition-and-products).
+Use `@ .field ROW X` to call a selected function and `@ &.field ROW`
+to call the selector itself. See [combinators](../examples/tacit/combinators.flx).
 
 ### Operatoria: function modifiers
 
-Modifiers are ordinary first-class, curried functions. Constructing a
-modifier's result evaluates its written operands left to right, once.
-It does not invoke the supplied callback. Apply or compose the modified
-function using the usual `@`, `@@` and `@.` operators, or pass it as a
-callback. The corresponding references (for example, `&@~`) allow the
-modifiers themselves to be passed around and partially applied.
+A modifier evaluates its operands once, left to right, without calling
+its callback. Apply or compose the resulting curried function normally.
+References such as `&@~` permit partial application of the modifier.
 
 | Construction | Invocation |
 | --- | --- |
@@ -442,63 +365,36 @@ modifiers themselves to be passed around and partially applied.
 | `@*: F` | Apply the binary F to the Cartesian pairs of two dense arrays, as in `arr.outer F A B`. |
 | `@>[] W F` | Construct a unary sequence function; on input XS, apply `@[] W F XS`. |
 
-In a modern tacit body these forms designate the same modifiers, using
-the enclosing input(s) when a modified function is the body or a branch.
-Write `back/2 => @~ -`, `offset/1 => @** 3n inc` or
-`row_totals/1 => @# 1n row_total`. Callback operands denote functions,
-not all-input tacit branches. A tacit count or rank is a literal or an
-explicit `@=` capture. A callback failure stops iteration at that
-step; actions returned as values remain suspended. Use the ordinary
-modifier form when constructing a function with a computed count. The
-same tacit literal-or-capture rule applies to the width in `@>[]`.
-Prefer `rollsum => @[] 3n +/` for a direct declaration, or
-`rollsum := &(@[] 3n +/)` for a reusable function value. Existing
-`@>[] W F` and its curried reference `&@>[]` remain available with
-their original operand and construction rules.
+A tacit modifier used as a body or branch receives the enclosing
+inputs: `back/2 => @~ -`, `offset/1 => @** 3n inc` or
+`row_totals/1 => @# 1n row_total`. Tacit counts, ranks and widths are
+literals or `@=` captures; ordinary constructors accept computed
+operands. Iteration stops at a fatal callback error and does not
+force returned actions. Prefer `rollsum => @[] 3n +/` or
+`rollsum := &(@[] 3n +/)`; `@>[]` and `&@>[]` still work.
 
-`@:: MF MX` is contextual application, `@>> F MX` is bind, and
-`@>/ F XS` traverses a sequence with a contextual callback.
-Application and bind admit optionals, results, suspended actions and
-sequences; traversal admits optional, result and action callbacks.
-These spellings select their existing qualified operation before HIR
-execution. Composition laws and evaluation boundaries are described under
-[contextual calculus](#contextual-calculus). A concrete contextual input,
-callback or result annotation must determine the operation. References such as `&@::` also need a
-checked context; there is no runtime overload search. Result error
-types and action suspension, Cartesian sequence ordering and failure
-rules remain those of the [contextual operations](#actions-and-sequence-composition).
-In a unary tacit body the source branch can be omitted, for example
-`collect/1 : [z] -> ?[z] => @>/ next`. The old standalone `@>` remains
-retired. See [the modifier example](../examples/tacit/modifiers.flx).
+For contextual apply, bind and traversal, see
+[contextual calculus](#contextual-calculus). Calls and references must
+select a concrete operation from checked input, callback or result types,
+not runtime overload search. Unary tacit bodies can omit the source:
+`collect/1 : [z] -> ?[z] => @>/ next`. See
+[modifiers](../examples/tacit/modifiers.flx).
 
 ### Compositio
 
-`@>. G F` constructs a function equivalent to applying bind as
-`@>> G (@ F X)` when called with `X`. The expressions supplying G and F
-are evaluated exactly once, in written order (G, then F); neither
-callable is invoked until the resulting function receives its input.
-An optional absence or result failure skips G; a Result uses a common
-error type. Action composition suspends both effects, runs F's action
-before G's action on each explicit force, and treats an inner Result
-as a payload, not an automatic short circuit. Sequence composition
-concatenates G's returned sequences in F's output order.
+`@>. G F` constructs a function calling `@>> G (@ F X)` on input
+X. Construction evaluates G then F once without invoking them.
+Invocation follows the concrete [bind contract](#contextual-calculus).
+In a tacit body, G is a unary continuation; F receives the original
+inputs. `&@>.` needs a context from its type or supplied functions.
 
-In a tacit body, `@>. G F` uses the same bind contract: G is a unary
-continuation, and F is a branch receiving the original tacit input
-bundle. Ordinary `&@>.` needs a checked context from its type annotation
-or supplied functions. The schematic `_M_` used in help denotes a
-concrete supported context, not a source-language type constructor.
-
-`@// XS` and references `&@//` select `opt.collect`, `res.collect` or
-`act.collect` from the checked item type or an expected contextual
-result. An empty sequence with no contextual evidence is ambiguous.
-The input sequence is already evaluated before collection: optional and
-result collection return the first absence/failure, while action collection
-constructs an action that executes every item from left to right on each
-force, without unwrapping Results produced by the actions. There is no
-sequence-context collect overload. These compounds are spellings in
-canonical syntax; the historical scanner keeps the former punctuation
-boundaries.
+`@// XS` and `&@//` select `opt.collect`, `res.collect` or
+`act.collect` from the checked item or result type; an unconstrained
+empty sequence is ambiguous. The input is already evaluated. Optional
+and result collection preserve the first absence or error; action
+collection runs all items left to right on each force without unwrapping
+inner Results. There is no sequence-context collect overload. These
+compound spellings are canonical-only.
 
 ## Named and first-class functions
 
@@ -730,45 +626,31 @@ not a set of automatic rewrites or parsing rules:
 | `0`, `1`, `+` | Negative alternative, positive alternative, and positive-alternative test | `?0`, `?1`, `?+`, `^0`, `^1`, `^+` |
 | Reduplication | Extended operation within the family | `**`, `@@`, `==` |
 
-[Operatoria](#operatoria-function-modifiers) belongs to the `@` family.
-`@::`, `@>>`, `@>/`, `@>.` and `@//` are checked contextual application,
-bind, traversal, composition and collection, respectively. `@~`, `@**`, `@#` and `@*:` construct function modifiers.
-Repeated composition `@**` derives from power, and outer application
-`@*:` from the Cartesian product. The explicit fork `@*` stays distinct.
-`@[]` applies a function to successive full windows; `@>[]` fixes its
-width and callback to make a reusable function.
-Standalone `@>` remains retired. `~=` is recognized for diagnostics but
-is not implemented and is not part of the canonical calculus. [Fluxus](#lazy-sequences-and-bounded-batches-fluxus) provides
-namespace-qualified `stream.*` operations. Do not spell a lazy pull or
-collector with an eager sequence symbol; the operations have different
-evaluation boundaries.
+See [modifiers](#operatoria-function-modifiers),
+[contextual operations](#contextual-calculus) and
+[window application](#window-application) for the `@` family.
+Repeated composition `@**` derives from power; `@*:` derives from
+Cartesian product and is distinct from the explicit fork `@*`.
+Lazy sources and collection use the separate
+[stream namespace](#lazy-sequences-and-bounded-batches-fluxus).
 
 ### Canonical spelling and compatibility
 
-Write standalone compound operators as one token. Separate adjacent independent
-operators and operands: use `* .` for multiplication followed by an
-identity branch, `* *` for two multiplications, `@ &f X` for application
-to a reference and `@ &.field X` for application to a reified selector. Use `*.`,
-`**`, `@&` and `@.` when the compound operator is intended. Preserve
-the meaningful adjacency of `$1`, `.field`, `~a`, `:q`, `&f`,
-`f/2` and `-2z`. These forms attach a position, label, type, reference,
-arity or sign; they do not invent a new standalone operator. The tacit
-capture `@=` likewise attaches `@` to `=` in tacit grammar rather than
-introducing a standalone callable token. Use `@ #`
-and `@ ~` where application to an independent operator is intended, and
-`@* *` when multiplying in an explicit fork. Accepted compatibility tokenizations such as
-`@.field` and `@&f` are not the preferred way to spell these calls.
-Write `@[]` and `@>[]` without spaces for window application and
-its modifier. Separate independent symbols, such as `@ []`, when
-application punctuation and an empty bracket pair are intended.
-Always separate the short prefix-window operator `@[` from its first
-operand, as in `@[ &+/ XS`. The compact `@[:` still means application
-`@` followed by the take operator `[:`: for example,
-`cut : () -> ([z] -> [z]) => @[: 1n` returns a function taking one item.
-`@][` is the block operator; write `@] [` for a suffix operator followed
-by a separate opening bracket. The existing `@[]` wins over `@[`
-when the closing bracket is adjacent: write `[&@[ ]` for a sequence
-containing a prefix-window reference, or `[&@[]]` for a window reference.
+Write compounds as one token; the longest eligible spelling wins.
+Separate independent tokens: `* .` versus `*.`, `* *` versus `**`,
+`@ &f X` versus product mapping `@&`, `@ .field` versus composition
+`@.`, and `@ #`, `@ ~` or `@* *` versus the corresponding compounds.
+Historical `@.field`, `@.1` and `@&f` split into separate tokens.
+Migration and formatting preserve meaningful adjacency in `$1`,
+`.field`, `~a`, `:q`, `&f`, `f/2` and `-2z`. Tacit capture
+`@=` also uses adjacent punctuation, not an ordinary callable token.
+
+Keep `@[]`, `@>[]` and `@][` contiguous; write `@ []` or `@] [`
+for separate brackets. Put a space before the first operand of `@[`,
+as in `@[ &+/ XS`. Compact `@[:` remains `@` then `[:`:
+`cut : () -> ([z] -> [z]) => @[: 1n` returns a function taking one
+item. An adjacent `]` makes `@[]`: use `[&@[ ]` for a sequence
+containing a prefix-window reference, or `[&@[]]` for a full-window reference.
 
 | Compatibility spelling | Prefer in new source |
 | --- | --- |
@@ -781,56 +663,34 @@ containing a prefix-window reference, or `[&@[]]` for a window reference.
 | `@. F G` inside a tacit body | `F G` when F is a known unary head and the branch grouping is preserved. Keep ordinary first-class `@.`. |
 | Unqualified `take`, `drop`, `slice`, `flat`, `tr` | `[:`, `:]`, `sect`, `,.`, `\|:`, respectively. |
 
-These preferences do not change the arity of `sect` or retire `rev`,
-`form` or `dim`. The table is not a blind substitution rule: imports
-and lexical shadowing matter, and a capture, nested branch or function
-value is not necessarily a direct prefix head. Rewrite only when
-construction, invocation and operand evaluation order stay the same. Use the historical policy
-to read unmigrated programs. No new operator is assigned to `;`.
+`sect` retains its arity; `rev`, `form` and `dim` remain available.
+Manual rewrites must respect shadowing, capture timing and evaluation
+order. Keep explicit `@ =>` forks for computed combiners.
 
-Use `flux migrate --to 0.42 FILE` on canonical **0.41** source; convert
-earlier syntax to 0.41 first. Migrate local dependencies before their
-importers. The command prints a checked candidate without writing or
-running the program. It rewrites only authored modifier tokens, preserves
-comments and literals, and adds boundaries wherever a new compound would
-otherwise consume an independent older token. Already migrated source
-should be passed to `flux fmt` or `flux check`, not interpreted as 0.41 again.
+`flux migrate --to 0.42 FILE` reads canonical **0.41** input, changes
+authored modifier tokens, and separates older compact tokens that would
+otherwise fuse. Use the earlier migrations for pre-Ordo input and
+`flux check` for already migrated source.
 
 ### Constantia source migration
 
-`flux migrate --to 0.45 FILE` reads the root using canonical **0.41**
-grammar and prints an equivalent candidate using the current grammar.
-Use the earlier migrations for pre-Ordo source. The input version is not
-guessed from whether parsing succeeds: an attached form such as `@**`
-can be two independent tokens in 0.41 and one modifier in current source.
-Use `flux check` for files already using Signa or later syntax.
+`flux migrate --to 0.45 FILE` also reads **0.41** input; it does not
+guess the version from parse success (`@**` can be two older tokens).
+It includes Signa's modifier changes and rewrites resolved calls and
+references: `dim` and native `arr.shape` to `#.`, `form` to `#*`, and
+native `arr.dot`, `arr.mul`, `arr.contract` to `*/.`, `*/:`, `*/#`.
+It resolves native aliases without removing imports, and does not
+rewrite shadowed names, source-module operations, effect composition,
+or `arr.reshape` (which accepts sequences, unlike the broader `#*`).
+Named array operations remain executable.
 
-Constantia includes the Signa modifier changes and rewrites resolved
-builtin calls and references: `dim` and native `arr.shape` become `#.`,
-`form` becomes `#*`, and native `arr.dot`, `arr.mul` and `arr.contract`
-become `*/.`, `*/:` and `*/#`. These are spellings of the same checked
-operations. User-defined names, source modules, comments and literals are
-unchanged. Native aliases are resolved, but no import is removed. In
-particular `arr.reshape` is **not** rewritten, since it takes a sequence
-where `#*` accepts a sequence or an array. Named array forms remain
-executable. Migration does not infer a different way to combine effects
-or turn bind chains into `@>.`.
+Write `# .field X` and `*/ .field X` for separate selectors, distinct
+from `#.` and `*/.`. The attached table type `#.{ field : z }` remains
+valid. See the [migration workflow](#concordia-source-migration).
 
-For an existing sequence of independent tokens, keep their boundary:
-write `# .field X` to count a projected payload, `*/ .field X` to multiply
-its elements, and `@* *` for a tacit fork whose combiner is multiplication.
-These differ from the indivisible operators `#.`, `*/.` and `@**`.
-The attached structural table type `#.{ field : z }` remains valid.
-The command preserves its checked meaning, does not execute the source,
-and never edits any file. Migrate local dependencies before importers.
-Inspect the candidate, then run `flux fmt` and `flux check` on the result.
-
-The help catalogue distinguishes callable operations and function
-constructors from grammatical forms. For example, `flux doc '$'` explains
-the pipeline/positional marker without presenting it as an operator with
-an arity. The semicolon `;` is reserved, `@>` is retired,
-`~=` is recognized but unimplemented,
-and `~:` is not assigned to reversal. Use `rev` for reversal.
+Help distinguishes operations, function constructors and grammatical
+forms (for example, `flux doc '$'`). `;` is reserved, `@>` retired,
+and `~=` recognized but unimplemented. Use `rev` for reversal, not `~:`.
 
 ## Exact and approximate numerics
 
@@ -1274,28 +1134,23 @@ and [axis reductions](../examples/mathematics/axis-reduction.flx).
 
 ### Window application
 
-`@[] W F XS` evaluates its operands once, from left to right. W is a
-positive natural. After the operands have been evaluated, admit the
-same full, overlapping windows as `arr.windows W XS`. Invoke F once per
-window, from the first start position to the last, passing it an ordinary
-sequence of W consecutive elements in source order. The step is one.
-There is no padding, partial prefix or suffix, or block partitioning.
-Zero width is a diagnostic. A width larger than the source length,
-including every valid width for an empty source, yields an empty sequence
-without calling F. Existing resource limits apply to window admission and
-callback work.
+`@[] W F XS` takes the same full, overlapping, unit-stride windows as
+`arr.windows W XS`. W is a positive natural; zero is a diagnostic
+and a width greater than the source length yields no windows, even for
+an empty source. There is no padding or partial window. Operands
+evaluate exactly once, left to right, before window admission. After
+admission, the generic path calls F once per window in source order.
+The [checked shortcut](implementation.md#numerical-execution-plans)
+retains the result, ordering and logical work.
 
-F may return any checked value. Optionals and Results are collected as
-values without unwrapping, and an action returned by F remains suspended.
-A fatal callback error stops the traversal at the first failing window.
-For a reusable function, prefer `&(@[] 3n +/)`; use `@=` to capture
-computed configuration or callbacks at construction. The existing
-`@>[] W F` still evaluates W and F when constructed and invokes no
-callback until applied to a source sequence. A direct tacit body can
-omit XS for a unary input, or specify a branch explicitly, as in
-`roll/2 => @[] 3n +/ $2`. The [moving summaries example](../examples/tacit/windows.flx)
-shows both the direct declaration and anonymous construction and compares
-the separate dense-array operation.
+The window and neighborhood operations collect callback values
+without unwrapping optionals or results or forcing actions. Fatal
+callback errors stop traversal. Prefer `&(@[] 3n +/)` for a reusable
+function (use `@=` for computed captures); `@>[] W F` still evaluates
+W then F at construction, deferring callbacks until invocation.
+Omit the source in a unary tacit body or write it explicitly, as in
+`roll/2 => @[] 3n +/ $2`. See [moving summaries](../examples/tacit/windows.flx)
+for sequence and dense windows.
 
 ### Sequence neighborhoods (Vicinitas)
 
@@ -1316,13 +1171,10 @@ Prefixes and suffixes copy `n(n + 1) / 2` element slots in total for
 length n; blocks copy n slots. Ordinary callback work and result
 allocation remain subject to the evaluator's limits.
 
-Callbacks run once per slice, in the order above. A fatal callback error
-stops traversal. A callback may return any checked value: its optionals
-and Results remain payloads, and its actions stay suspended. These
-operators neither infer a dense counterpart nor lift to arrays; the
-existing `arr.@[]` continues to apply to full dense windows only.
-The final source may be omitted in a unary tacit body, for example
-`totals => @[ +/` or `chunk_totals => @][ 2n +/`. See
+These are sequence-only operators; `arr.@[]` is for full dense windows.
+They use the [same callback and payload rules](#window-application).
+Omit the source in unary tacit bodies, as in `totals => @[ +/` or
+`chunk_totals => @][ 2n +/`. See
 [sequence neighborhoods](../examples/tacit/neighborhoods.flx).
 
 ## Relational operations
@@ -1409,16 +1261,18 @@ not recoverable. Failure does not undo completed effects.
 only by explicit execution or as the final entry. With no tail, success is unit;
 otherwise the tail supplies success without flattening a result.
 
-A line beginning with `! ACTION` at the body margin propagates failures from
-`()^e` automatically; an infallible unit action is also accepted.
-Bind or handle non-unit successes. This shorthand does not apply in
-initializers, arguments, pipelines, arbitrary result-valued statements
-or nested ordinary blocks. Explicit `^?`, `^:` and `^=` still apply;
-nested suspended actions have independent boundaries.
+Bare `! ACTION` at the body margin is a statement even at the end:
+propagate failure from `()^e`, discard unit success, or accept an
+infallible unit action. Bind or handle non-unit successes; use a grouped
+expression such as `(! action)` for a final value. In an ordinary
+`! =>` body the final expression retains its value. This shorthand does
+not apply in initializers, arguments, pipelines, arbitrary result-valued
+statements or nested ordinary blocks. Explicit `^?`, `^:` and `^=`
+still apply; nested suspended actions start independent boundaries.
 
 Convert heterogeneous errors explicitly. An unconstrained error type
-defaults to unit. The first propagated failure keeps its origin and
-stops later statements without undoing completed effects. See
+defaults to unit. The first propagated failure keeps its origin and stops later
+statements without undoing completed effects. See
 [fallible actions](../examples/io/fallible-actions.flx) and
 [array-and-tacit script](../examples/mathematics/array-tacit-script.flx).
 
@@ -1471,11 +1325,10 @@ See [geometry](../examples/modules/geometry/demo.flx) and
 These signatures list fixed operands in call order, not annotation
 syntax. See the [registry](../src/core/registry/mod.rs) for names and aliases,
 and [relational operations](#relational-operations) for `df`.
-`stat` is the canonical statistics namespace. Legacy statistics spellings
-remain subject to their separate [compatibility contracts](#statistical-compatibility-operations).
-`cor`, `stats.cor` and `statistics.cor` are recognized but not implemented; use
-`stat.cor`. The `flux doc` index lists these and the unavailable `~=` separately
-from canonical operations and historical spellings.
+Use `stat` for statistics; see
+[compatibility contracts](#statistical-compatibility-operations) for
+older spellings. The `flux doc` index separates current, historical
+and unavailable operations.
 
 | Operation | Type |
 |---|---|
@@ -2078,12 +1931,9 @@ boundary. Use `**` for arithmetic power. Legacy compact power starting
 with `^0`, `^1` or `^+` needs whitespace after the caret, since those forms
 now name result operations.
 
-`@: F VALUE` maps an optional on presence and a result on success. It
-retains the same context and error type, and does not flatten a callback's
-returned context. Failures keep their original provenance. Neither form
-runs a suspended action. Use `opt.bind` or `res.bind` when the callback
-already returns the corresponding context. `@>>` selects the same bind
-operation when its context is statically determined; standalone `@>` remains retired.
+`@:` selects optional or result map from checked types; `@>>`
+likewise selects bind. Map preserves the context, error type and
+original failure provenance, leaving callback contexts nested.
 
 | Operation | Type |
 |---|---|
@@ -2122,10 +1972,8 @@ selected branch and preserves the original provenance for mapped failures.
 
 ### Actions and sequence composition
 
-`@: F ACTION` has type `(a->b) !a -> !b`, like `act.map`. It constructs
-a new suspension. Its callback and source action run only when the new
-action is executed. An inner result is data, whether successful or
-failed; use explicit propagation to handle it.
+`@: F ACTION` selects `act.map`: forcing the new suspension runs the
+source followed by the callback.
 
 | Operation | Type |
 |---|---|
@@ -2157,13 +2005,10 @@ These operations do not execute actions stored as values. See the
 
 #### Fallible action composition
 
-Ordinary action bind passes the entire payload to its callback, even if
-the payload is an error result. Ordinary action traversal with a
-result-producing action returns `![b^e]`: a typed failure is one result
-in the sequence, not a reason to skip subsequent callbacks or actions.
-The symbolic `@>>` and `@>/` retain these outer-action meanings.
-
-Use these qualified operations to stop at an inner typed failure:
+Ordinary action bind (including `@>>`) passes the whole payload.
+Ordinary action traversal (including `@>/`) over result-producing
+actions produces `![b^e]`; typed failures do not skip later actions.
+Use qualified operations to stop at an inner typed failure:
 
 - **`act.map_result F A`** runs A when forced. It returns an original
   error unchanged or maps F over the successful payload, wrapping F's
@@ -2181,21 +2026,15 @@ Use these qualified operations to stop at an inner typed failure:
   collection limit and reserves output capacity for the input length when
   forced, before invoking any callback.
 
-These operations construct suspensions. Their arguments are evaluated
-strictly at construction, but the operations do not invoke callbacks or
-execute actions until forced. A bind chain keeps the same error type
-throughout; convert errors explicitly if the stages use different types.
-A fatal diagnostic is not converted into a result. Effects already
-performed are not rolled back, and forcing the same suspension again
-repeats its computation. See the
-[fallible action pipelines example](../examples/io/fallible-action-pipelines.flx).
+These suspensions follow the ordinary construction and replay rules;
+fatal diagnostics remain outside results. A bind chain uses one error
+type; convert different errors explicitly. See
+[fallible action pipelines](../examples/io/fallible-action-pipelines.flx).
 
 ### Contextual calculus
 
-In the schemata below, `_M_` stands for a single fixed context. It is
-notation for this explanation only. It does not introduce a reserved
-spelling or a constructor variable into Flux. Flux checks each concrete context
-statically; it does not quantify over type constructors.
+`_M_` is schematic notation for one statically checked context,
+not a reserved spelling or a type-constructor variable in Flux.
 
 ```text
 pure : a -> _M_ a
@@ -2205,16 +2044,12 @@ bind : (a -> _M_ b) -> _M_ a -> _M_ b             @>>
 traverse : (a -> _M_ b) -> [a] -> _M_ [b]         @>/
 ```
 
-For optionals, results, actions and sequences, the concrete introductions
-are `?1 X`, `^1 X`, `act.pure X` and `[X]` respectively. A result keeps
-its error type fixed. Map retains the callback output as payload, so an
-optional-valued callback can make a nested optional; bind uses the
-callback's returned optional as the continuation result. In a tacit body,
-`@>> G F` composes contextual stages by applying F to the input, then
-binding G to the result. It does not execute suspended actions. Mapping
-also supports collections that do not have these bind semantics; the
-symbolic traversal supports optional, result and action callbacks, not
-sequence callbacks.
+Apply and bind support optional, result, action and sequence contexts,
+introduced respectively by `?1 X`, `^1 X`, `act.pure X` and `[X]`.
+Result bind fixes the error type. Map keeps callback results nested;
+bind uses the returned context. In a tacit body, `@>> G F` applies F
+to the input before binding G. Mapping also supports other collections;
+symbolic traversal supports optional, result and action callbacks only.
 
 For each of these bind contexts the laws, using function-first bind, are:
 
@@ -2295,9 +2130,7 @@ in the shell.
 | `flux FILE [-- ARGS...]`, `flux run-hir FILE [-- ARGS...]` | Run a checked script; the latter explicitly requires checked HIR |
 | `flux check FILE`, `flux hir FILE`, `flux interface FILE` | Check, inspect HIR or list exports without running the script |
 | `flux fmt FILE`, `flux fmt --check FILE` | Print formatted source or check it without rewriting files |
-| `flux migrate --to 0.41 FILE` | Print a checked 0.41 candidate; see [Ordo migration](#ordo-source-migration) |
-| `flux migrate --to 0.42 FILE` | Print a checked Signa candidate from canonical 0.41 source; see [Symbolic families and migration](#symbolic-families-and-migration) |
-| `flux migrate --to 0.45 FILE` | Print a checked Constantia candidate from canonical 0.41 source; see [Constantia source migration](#constantia-source-migration) |
+| `flux migrate --to VERSION FILE` | Print converted source. Targets: [0.40](#concordia-source-migration), [0.41](#ordo-source-migration), [0.42](#canonical-spelling-and-compatibility), [0.45](#constantia-source-migration), [0.46](#tacit-function-algebra). |
 | `flux --historical-syntax COMMAND` | Explicitly admit historical source for this command and its imports |
 | `flux doc [NAME]` | List native operations or explain a namespace or operation, e.g. `flux doc lin` or `flux doc '@:'` |
 | `flux plan FILE` | Inspect candidate numerical plans without executing |

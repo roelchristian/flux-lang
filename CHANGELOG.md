@@ -1,43 +1,12 @@
 # Flux changelog
 
-Current rules: [language reference](docs/specification.md). Detailed release
-notes and superseded specifications are in [Git history](https://github.com/roelchristian/flux-lang/commits/main/).
+Current rules: [language reference](docs/specification.md). Early drafts, plans,
+reviews, and measurements survive in the [pinned archive index](https://github.com/roelchristian/flux-lang/blob/7562ea9f8b3048f92ce858d7646409f69f977d50/docs/archive/README.md).
+For later snapshots, use the [reference history](https://github.com/roelchristian/flux-lang/commits/main/docs/specification.md).
 
 ## Unreleased
 
-See [runtime policy](docs/implementation.md#runtime-policy) for the current
-Custodia limits and profiling interface.
-
-- Add explicit bind and traversal for actions that stop at the first typed
-  failure, without changing ordinary action composition.
-- Nexus: checked scalar square root, logarithms and exponential; pure typed CSV
-  codecs sharing the file format without external I/O.
-- Custodia IV: cumulative script I/O caps, bounded printing, host deadlines
-  and one-run resource profiles without changing the phase timing protocol.
-- Custodia III: share logical work across execution paths, with weighted wide
-  arithmetic and scratch admission, structural comparison, text and sorting.
-- Custodia II: reclaim proven non-escaping activation frames, detach admitted
-  root-only captures, and track lexical storage under an independent frame cap.
-- Custodia I: retain runtime allocation leases across aggregate values, wide
-  exact numbers, strings, and row-backed or extracted table data. Copies are
-  charged independently; aliases and views share their backing charge.
-- Consolidate project documentation without changing the language or examples.
-- Retire the original checker and interpreter and their opt-in `legacy-oracle`
-  Rust feature and API. The CLI, checked Rust entry points and Flux programs
-  keep their existing semantics.
-- Infer local declarations in dependency order so polymorphic forward calls
-  work without changing lexical capture, initialization or effect order.
-- Canonicalize zip as `*.`, power as `**`, and square root as `math.sqrt`,
-  retaining compatibility aliases and documenting compact-token migration.
-- Extend `@:` to optionals and results; add `^0`, `^1`, `^+` and
-  `res.bind` without implicit effects or changing retired `@>`.
-- Add scoped indentation with `=>` and indented definition bodies. Use it
-  throughout the public examples; keep explicit computational delimiters
-  available for existing programs.
-- Add `name/N =>` for directly callable tacit bodies, grouped and vertical
-  prefix application, bare identity, constant branches, contextual
-  collection operators, and multi-branch tuples and composition. Refresh
-  the example corpus without changing its expected outputs.
+No unreleased language changes recorded.
 
 ## Draft 0.51
 
@@ -79,6 +48,13 @@ Custodia limits and profiling interface.
 
 - Signa: short canonical function modifiers, a shared modifier catalogue and checked migration from Ordo.
 
+## Between Drafts 0.41 and 0.42
+
+- Nexus: checked scalar square root, logarithms and exponential; pure typed CSV
+  codecs sharing the file format without external I/O.
+- Monas: add explicit bind and traversal for actions that stop at the first typed
+  failure, without changing ordinary action composition.
+
 ## Draft 0.41
 
 - Ordo: check canonical offside syntax by default, reserve semicolons,
@@ -113,6 +89,22 @@ Custodia limits and profiling interface.
 
 - Universalia: checked explicit interface records, container/result parameters, and polymorphic exact division without dynamic overload lookup.
 
+## Custodia (after Draft 0.34)
+
+See [runtime policy](docs/implementation.md#runtime-policy) for the current
+limits and profiling interface.
+
+- Custodia IV: cumulative script I/O caps, bounded printing, host deadlines
+  and one-run resource profiles without changing the phase timing protocol.
+- Custodia III: share logical work across execution paths, with weighted wide
+  arithmetic and scratch admission, structural comparison, text and sorting.
+- Custodia II: reclaim proven non-escaping activation frames, detach admitted
+  root-only captures, and track lexical storage under an independent frame cap.
+- Custodia I: retain runtime allocation leases across aggregate values, wide
+  exact numbers, strings, and row-backed or extracted table data. Copies are
+  charged independently; aliases and views share their backing charge.
+- Consolidate project documentation without changing the language or examples.
+
 ## Draft 0.34
 
 - Structura: parameterize nominal records, use eligible records and sums as
@@ -146,6 +138,25 @@ Custodia limits and profiling interface.
   first-class overloads through monomorphic partial applications when a
   later use settles the checked type. Syntax, value restriction, and
   execution order are unchanged.
+
+## Between Drafts 0.29 and 0.30
+
+- Add `name/N =>` for directly callable tacit bodies, grouped and vertical
+  prefix application, bare identity, constant branches, contextual
+  collection operators, and multi-branch tuples and composition. Refresh
+  the example corpus without changing its expected outputs.
+- Add scoped indentation with `=>` and indented definition bodies. Use it
+  throughout the public examples; keep explicit computational delimiters
+  available for existing programs.
+- Extend `@:` to optionals and results; add `^0`, `^1`, `^+` and
+  `res.bind` without implicit effects or changing retired `@>`.
+- Canonicalize zip as `*.`, power as `**`, and square root as `math.sqrt`,
+  retaining compatibility aliases and documenting compact-token migration.
+- Infer local declarations in dependency order so polymorphic forward calls
+  work without changing lexical capture, initialization or effect order.
+- Retire the original checker and interpreter and their opt-in `legacy-oracle`
+  Rust feature and API. The CLI, checked Rust entry points and Flux programs
+  keep their existing semantics.
 
 ## Draft 0.29
 
