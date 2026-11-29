@@ -1,6 +1,6 @@
 --- To keep the input on the left, write its branch explicitly as a dot.
 
-scale/1 : z -> z => * 3z .
+scale : z -> z => * 3z .
 add_scaled: z -> z := &(+ . scale)
 subtract_scaled: z -> z := &(- . scale)
 

@@ -35,22 +35,23 @@ type ScanResult<T> = Result<T, ScanFailure>;
 struct Evidence {
     index: usize,
     holes: usize,
-    fixed: Option<(usize, usize)>,
+    shared_input: bool,
+    fixed: Option<usize>,
     last_required: usize,
 }
 
 impl Evidence {
     fn require(&mut self, p: &Parser, count: usize, at: usize) -> PResult<()> {
-        if self.fixed.is_some_and(|(other, _)| other != count) {
+        if self.fixed.is_some_and(|other| other != count) {
             return Err(p.arity_error(at, "conflicting tacit arity evidence"));
         }
-        self.fixed = Some((count, at));
+        self.fixed = Some(count);
         Ok(())
     }
 
     fn count(self, p: &Parser) -> PResult<usize> {
         let minimum = self.index.max(self.holes).max(1);
-        if let Some((fixed, _)) = self.fixed {
+        if let Some(fixed) = self.fixed {
             if minimum > fixed {
                 return Err(p.arity_error(
                     self.last_required,
@@ -150,12 +151,7 @@ impl Analyzer<'_> {
                 }
             }
             "_" if collect => {
-                if self.evidence.index != 0
-                    || self
-                        .evidence
-                        .fixed
-                        .is_some_and(|(_, at)| self.parser.at(at) == ".")
-                {
+                if self.evidence.index != 0 || self.evidence.shared_input {
                     return Err(self.parser.mixed_tacit_inputs(start).into());
                 }
                 self.evidence.holes += 1;
@@ -176,6 +172,9 @@ impl Analyzer<'_> {
                 if self.evidence.holes > 0 {
                     return Err(self.parser.mixed_tacit_inputs(start).into());
                 }
+                // Binding mode and fixed arity are independent evidence.
+                // A later unary modifier must not hide an earlier dot.
+                self.evidence.shared_input = true;
                 self.evidence.require(self.parser, 1, start)?;
             }
             "@" if self.text() == "="

@@ -1,21 +1,22 @@
-sq/1 : z -> z => * . .
-sum3/3 : z -> z -> z -> z => + $1 (+ $2 $3)
+sq : z -> z => * . .
+sum3 : z -> z -> z -> z => + _ (+ _ _)
 
 --- The curried combiner receives the three branch results in order.
 
-sumsq3/3 : z -> z -> z -> z =>
+sumsq3 : z -> z -> z -> z =>
     @ =>
         sum3
-        sq $1
-        sq $2
-        sq $3
+        sq _
+        sq _
+        sq _
 
---- An explicit tacit function may itself be a combiner.
+--- The anonymous combiner has its own independent holes.
+--- Only the outer projections determine the surrounding function arity.
 
-reverse_sqdiff/2 : z -> z -> z =>
+reverse_sqdiff : z -> z -> z =>
     @ =>
-        &2: =>
-            - $1 $2
+        & =>
+            - _ _
         sq $2
         sq $1
 
