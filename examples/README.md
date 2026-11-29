@@ -39,6 +39,8 @@ Fibonacci prefix and groups it into batches.
 settling overloaded calls without conversions.
 [Explicit interfaces](tacit/universalia.flx) reuse one checked callable over
 container types with explicitly selected implementations.
+[Algebra witnesses](modules/algebra/monoid-demo.flx) select addition or multiplication
+explicitly, collect pure Writer logs, and accumulate independent validation errors.
 [Operatoria](tacit/modifiers.flx) composes reusable modifiers, contextual
 application and traversal, and rank-sensitive array computations.
 [Contextual choices](tacit/contextual-choices.flx) traverses ordered sequence

@@ -245,6 +245,10 @@
     "stdout": "([1b 1b 1b 1b], [1b 1b 1b 1b])\n"
   },
   {
+    "entry": "examples/modules/algebra/monoid-demo.flx",
+    "stdout": "(9, 24)\n(0, 1, [0 2 5 9])\n(?1 leftright, ?0)\n{value := 2; log := first:second}\nvalid 2\ninvalid missing customer, negative quantity\n"
+  },
+  {
     "entry": "examples/modules/callables/demo.flx",
     "stdout": "(25, 5, 12)\n[1 4 9]\n"
   },
