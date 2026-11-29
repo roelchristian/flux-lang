@@ -219,6 +219,14 @@ impl Builtin {
                 "View overlapping valid windows along distinct one-based axes. Append the window dimensions in the listed axis order, without padding or copying the input payload.",
                 None,
             ),
+            SequenceWindowMap => (
+                "Map a unary callback over full overlapping sequence windows in source order. Width is positive, wide windows produce no callback calls, and returned actions stay suspended.",
+                Some("totals := @[] 2n &+/ [1z 2z 3z]"),
+            ),
+            ArrayWindowMap => (
+                "Map a unary callback over valid dense-array windows. Match one positive width with each distinct one-based axis. Window cells share the input storage, and the output is a dense array of callback values in frame order.",
+                Some("<< \"arr\"\n\na := #* [3n] [1z 2z 3z]\ntotals := arr.@[] [1n] [2n] &(+/ ,.) a"),
+            ),
             ArrayConvolve => (
                 "Compute valid convolution over distinct one-based axes. A kernel axis corresponds to the axis in the same list position. Flipped kernel weights are accumulated in checked numeric order without intermediate windows.",
                 None,

@@ -100,9 +100,9 @@ impl Eval<'_> {
                     return Err(invariant(span, "invalid checked array arity"));
                 }
                 if matches!(op, WitnessedOp::Dense(_)) {
-                    array::apply(core, &args, inputs, output, self, span)
+                    array::apply(core, args, inputs, output, self, span)
                 } else {
-                    array_sequences::apply(core, &args, inputs, self, span)
+                    array_sequences::apply(core, args, inputs, output, self, span)
                 }
             }
             WitnessedOp::Join(core) | WitnessedOp::Relation(core) => {
@@ -210,7 +210,7 @@ impl Eval<'_> {
             WitnessedOp::ArrayOverload(core, index) => {
                 if inputs.get(index).and_then(Type::array_element).is_some() {
                     self.tick(span)?;
-                    array::apply(core, &args, inputs, output, self, span)
+                    array::apply(core, args, inputs, output, self, span)
                 } else if core == CoreOp::Reduce {
                     reduction::apply(&args, inputs, output, self, span)
                 } else if core == CoreOp::Map
@@ -385,11 +385,11 @@ impl Eval<'_> {
                 ));
             }
             ArrayReshape | ArrayForm | ArrayShape | ArrayRavel | ArrayAt | ArrayMap | ArrayZip
-            | ArrayOuter | ArrayRankMap | ArrayScan | ArrayWindows | ArraySelect | ArrayGrade
-            | ArrayPermute | ArrayAxes | ArraySection | ArrayReduce | ArrayFold | ArrayScanAxis
-            | ArrayDot | ArrayMatMul | ArrayDiag | ArrayRankPair | ArrayStack | ArrayReduceAxes
-            | ArrayFoldAxes | ArrayContract | ArrayGather | ArrayScatter | ArrayWindow
-            | ArrayConvolve => {
+            | ArrayOuter | ArrayRankMap | ArrayScan | ArrayWindows | SequenceWindowMap
+            | ArraySelect | ArrayGrade | ArrayPermute | ArrayAxes | ArraySection | ArrayReduce
+            | ArrayFold | ArrayScanAxis | ArrayDot | ArrayMatMul | ArrayDiag | ArrayRankPair
+            | ArrayStack | ArrayReduceAxes | ArrayFoldAxes | ArrayContract | ArrayGather
+            | ArrayScatter | ArrayWindow | ArrayWindowMap | ArrayConvolve => {
                 return Err(invariant(
                     span,
                     "checked array operation requires operand evidence",

@@ -25,6 +25,7 @@ pub(crate) use syntax::{
     COMPOSITIO_SYMBOLS,
 };
 pub use syntax::{syntax_form, syntax_status, SyntaxForm, SyntaxStatus, FUNCTION_SYNTAX};
+pub(crate) use syntax::{VICINIA_SYMBOLS, WINDOW_MAP};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Availability {
@@ -249,6 +250,7 @@ pub static REGISTRY: &[Builtin] = with_math_catalog!(math_registry(
     internal!(ArrayGather, "arr.gather", 3, Lookup, Collection),
     internal!(ArrayScatter, "arr.scatter", 4, Household, Collection),
     internal!(ArrayWindow, "arr.window", 3, Household, Collection),
+    internal!(ArrayWindowMap, "arr.@[]", 4, Household, Collection),
     internal!(ArrayConvolve, "arr.conv", 3, Arithmetic, Collection),
     internal!(ArrayScan, "arr.scan", 3, Household, Collection),
     internal!(ArrayWindows, "arr.windows", 2, Household, Collection),
@@ -299,6 +301,7 @@ pub static REGISTRY: &[Builtin] = with_math_catalog!(math_registry(
     prelude!(ContextBind, "@>>", 2, Apply, Dependent),
     prelude!(ContextTraverse, "@>/", 2, Apply, Dependent),
     prelude!(ContextCollect, "@//", 1, Apply, Dependent),
+    prelude!(SequenceWindowMap, "@[]", 3, Household, Collection),
     internal!(Iterate, "iter.repeat", 3, Apply, Dependent),
     prelude!(Filter, "?:", 2, Filter, Collection),
     prelude!(Group, "=:", 2, Group, Collection, equality: Equality::Structural),

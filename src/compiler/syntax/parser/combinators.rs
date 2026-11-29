@@ -53,13 +53,15 @@ pub(super) fn reference(op: Combinator, span: Range<usize>, origins: &mut Vec<Or
             let args = originated(Expr::Tuple(vec![second, first]), None, origins);
             application("@@", vec![f, args], &span, origins)
         }
-        Combinator::Iterate | Combinator::Rank => {
+        Combinator::Iterate | Combinator::Rank | Combinator::WindowMap => {
             let count = name(LEFT, &span, origins);
             let callback = name(RIGHT, &span, origins);
             let seed = name(INPUT, &span, origins);
             let operation = match op {
                 Combinator::Iterate => "iter.repeat",
-                _ => "arr.rankmap",
+                Combinator::Rank => "arr.rankmap",
+                Combinator::WindowMap => crate::builtins::WINDOW_MAP,
+                _ => unreachable!("counted modifier"),
             };
             application(operation, vec![count, callback, seed], &span, origins)
         }

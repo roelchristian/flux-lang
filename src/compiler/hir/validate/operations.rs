@@ -244,6 +244,7 @@ fn is_tensor_operation(op: CoreOp) -> bool {
             | ArrayGather
             | ArrayScatter
             | ArrayWindow
+            | ArrayWindowMap
             | ArrayConvolve
     )
 }
@@ -325,6 +326,13 @@ fn tensor_signature(op: CoreOp, inputs: &[&Type], output: &Type) -> Option<bool>
         }
         (ArrayWindow, [order, widths, array]) => {
             axes(order) && axes(widths) && same_array(output, array.array_element()?)
+        }
+        (ArrayWindowMap, [order, widths, callback, array]) => {
+            let (cell, result) = fun_type(callback)?;
+            axes(order)
+                && axes(widths)
+                && same_array(cell, array.array_element()?)
+                && same_array(output, result)
         }
         _ => false,
     })
@@ -481,6 +489,7 @@ pub(super) fn uses_contextual_signature(op: CoreOp) -> bool {
                 | ResultSuccess
                 | ResultFailure
                 | Iterate
+                | SequenceWindowMap
         )
 }
 
@@ -533,6 +542,11 @@ pub(super) fn contextual_signature(
         (ResBind, [Type::Fun(a, b), Type::Result(incoming, old)], Type::Result(_, new)) => {
             relational_same(a, incoming) && relational_same(b, output) && relational_same(old, new)
         }
+        (
+            SequenceWindowMap,
+            [Type::Prim(Prim::N), callback, source @ Type::Seq(_)],
+            Type::Seq(out),
+        ) => unary(callback, source, out),
         (Iterate, [Type::Prim(Prim::N), callback, seed], out) => {
             relational_same(seed, out) && unary(callback, seed, out)
         }

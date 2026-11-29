@@ -174,19 +174,37 @@ fn grade(selector: &V, input: &V, types: &[Type], eval: &mut Eval<'_>, span: Spa
 pub(in crate::hir_eval) fn handles(op: CoreOp) -> bool {
     matches!(
         op,
-        CoreOp::ArrayWindows | CoreOp::ArraySelect | CoreOp::ArrayGrade | CoreOp::ArrayPermute
+        CoreOp::ArrayWindows
+            | CoreOp::SequenceWindowMap
+            | CoreOp::ArraySelect
+            | CoreOp::ArrayGrade
+            | CoreOp::ArrayPermute
     )
 }
 
 pub(in crate::hir_eval) fn apply(
     op: CoreOp,
-    args: &[V],
+    args: Vec<V>,
     types: &[Type],
+    output: &Type,
     eval: &mut Eval<'_>,
     span: Span,
 ) -> R<V> {
     use CoreOp::*;
-    let [a, b] = args else {
+    if op == SequenceWindowMap {
+        let [width, callback, input]: [V; 3] = args
+            .try_into()
+            .map_err(|_| invariant(span, "invalid checked window-map arity"))?;
+        // Keep allocation and collection-limit admission ahead of every
+        // callback. Producing one window at a time could hide a later
+        // allocation failure behind an earlier callback failure.
+        let windows = windows(&width, &input, span)?;
+        // Like a separate windows call, release the consumed values before
+        // admitting the mapped result or entering callbacks.
+        drop((width, input));
+        return eval.core(Map, vec![callback, windows], output, None, None, span);
+    }
+    let [a, b] = args.as_slice() else {
         return Err(invariant(span, "invalid checked indexed sequence arity"));
     };
     match op {

@@ -411,5 +411,9 @@
   {
     "entry": "examples/tacit/projection.flx",
     "stdout": "(2, 8)\n"
+  },
+  {
+    "entry": "examples/tacit/windows.flx",
+    "stdout": "([12 21 30], [12 21 30])\n([(2, 5) (2, 11) (2, 17) (2, 23)], [])\n(4, [2 2], [3 5 30 50])\n"
   }
 ]

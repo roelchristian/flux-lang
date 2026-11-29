@@ -133,6 +133,12 @@ uses one checked endomorphism signature, advances sequentially, and
 charges work/checks cancellation before each callback. No modifier
 forces an action.
 
+Window application reuses indexed sequence windows and the ordered
+sequence callback path. The window modifier lowers to a hygienic unary
+function targeting the same operation. The dense qualified operation
+retains the window-view and rank-map contracts; neither form requires
+a new execution mode or an optimizing rewrite.
+
 Contextual symbols choose the same qualified operation identities as
 Contextus. Type inference fixes the context and HIR lowering resolves
 the corresponding alias; HIR validation disallows an unresolved alias.

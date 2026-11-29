@@ -423,6 +423,8 @@ pub enum CoreOp {
     InferMeanciWith,
     ActionMapResult,
     ContextCollect,
+    SequenceWindowMap,
+    ArrayWindowMap,
 }
 
 impl CoreOp {
