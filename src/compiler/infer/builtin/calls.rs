@@ -194,6 +194,34 @@ impl Engine<'_> {
         })
     }
 
+    /// The parser's two-stage Kleisli constructor needs checked callback
+    /// types before its generated bind can select an outer context. Preserve
+    /// expected argument/result types without changing runtime evaluation.
+    fn context_composition_bundle(
+        &mut self,
+        env: &Env,
+        callee: &Expr,
+        bundle: &Expr,
+        out: Type,
+        effect: bool,
+    ) -> R<Type> {
+        let (input, output) = match self.cx.resolve(&out) {
+            Type::Fun(input, output) => (*input, *output),
+            _ => (self.cx.fresh(), self.cx.fresh()),
+        };
+        let left = f(self.cx.fresh(), output);
+        let right = f(input, self.cx.fresh());
+        let pair = Type::Tuple(vec![left.clone(), right.clone()]);
+        let operands = self.expr(env, bundle, Some(&pair), effect)?;
+        let expected = function([left, right].into_iter(), out.clone());
+        let constructor = self.expr(env, callee, Some(&expected), effect)?;
+        Ok(if operands == Type::Never || constructor == Type::Never {
+            Type::Never
+        } else {
+            out
+        })
+    }
+
     fn unary_fn(
         &mut self,
         env: &Env,
@@ -326,7 +354,7 @@ impl Engine<'_> {
             }
 
             "^0" | "^1" | "opt.map" | "opt.bind" | "opt.result" | "res.map" | "res.bind"
-            | "res.maperr" | "res.collect" | "res.partition" | "res.ok" | "res.optional" => {
+            | "res.maperr" | "res.partition" | "res.ok" | "res.optional" => {
                 self.native_combinator(env, n, args, want, effect)?
             }
             "@" => {
@@ -349,7 +377,9 @@ impl Engine<'_> {
             "@@" => {
                 let out = want.cloned().unwrap_or_else(|| self.cx.fresh());
                 if let Expr::Tuple(xs) = &args[1] {
-                    if self.known_callee(env, &args[0])
+                    if xs.len() == 2 && crate::parser::is_context_composition(&args[0]) {
+                        self.context_composition_bundle(env, &args[0], &args[1], out, effect)?
+                    } else if self.known_callee(env, &args[0])
                         || crate::parser::combinator_operands(call).is_some()
                     {
                         let params = (0..xs.len()).map(|_| self.cx.fresh()).collect::<Vec<_>>();

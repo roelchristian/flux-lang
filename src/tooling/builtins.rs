@@ -104,6 +104,9 @@ fn rule(info: &Builtin) -> &'static str {
         Rule::Boolean => "Boolean operand values",
         Rule::Cardinality => "sized value, natural count",
         Rule::Range => "scalar exact integer endpoints, inclusive ascending sequence",
+        Rule::Apply if info.op == Some(CoreOp::ContextCollect) => {
+            "statically checked optional, result or action items, collected into the same context"
+        }
         Rule::Apply => "checked callable applied to its argument or tuple of arguments",
         Rule::Map => "unary callback with input type matching the item, row or value",
         Rule::Filter => "Boolean mask or a predicate returning b; preserve source type",

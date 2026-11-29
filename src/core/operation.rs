@@ -422,6 +422,7 @@ pub enum CoreOp {
     RegOlsWith,
     InferMeanciWith,
     ActionMapResult,
+    ContextCollect,
 }
 
 impl CoreOp {
@@ -429,19 +430,27 @@ impl CoreOp {
     pub(crate) const fn context_alias(self) -> bool {
         matches!(
             self,
-            Self::ContextApply | Self::ContextBind | Self::ContextTraverse
+            Self::ContextApply | Self::ContextBind | Self::ContextTraverse | Self::ContextCollect
         )
     }
 
     pub(crate) fn context_selector<'a>(
         self,
         first: &'a Type,
-        second: &'a Type,
+        second: Option<&'a Type>,
     ) -> Option<&'a Type> {
         use CoreOp::*;
-        if first == &Type::Never || second == &Type::Never {
+        if first == &Type::Never || second == Some(&Type::Never) {
             return Some(&Type::Never);
         }
+        if self == ContextCollect {
+            return match first {
+                Type::Seq(items) => Some(items),
+                Type::Var(_) => Some(first),
+                _ => None,
+            };
+        }
+        let second = second?;
         match self {
             ContextApply if matches!(second, Type::Var(_)) && !matches!(first, Type::Var(_)) => {
                 Some(first)
@@ -480,10 +489,14 @@ impl CoreOp {
             (ContextTraverse, Type::Optional(_)) => OptTraverse,
             (ContextTraverse, Type::Result(..)) => ResTraverse,
             (ContextTraverse, Type::Action(_)) => ActionTraverse,
+            (ContextCollect, Type::Optional(_)) => OptCollect,
+            (ContextCollect, Type::Result(..)) => ResCollect,
+            (ContextCollect, Type::Action(_)) => ActionCollect,
             // Unproductive calls with bottom operands never dispatch.
             (ContextApply, Type::Never) if output == Some(&Type::Never) => OptAp,
             (ContextBind, Type::Never) if output == Some(&Type::Never) => OptBind,
             (ContextTraverse, Type::Never) if output == Some(&Type::Never) => OptTraverse,
+            (ContextCollect, Type::Never) if output == Some(&Type::Never) => OptCollect,
             _ => return None,
         };
         Some(matches)
@@ -544,8 +557,12 @@ impl CoreOp {
         )
     }
 
+    /// Contextual signature checking. Result collection keeps its existing
+    /// evaluator path and allocation policy instead of the traversal kernel.
     pub(crate) const fn context_combinator(self) -> bool {
-        self.action_combinator() || self.pure_context_combinator()
+        self.action_combinator()
+            || self.pure_context_combinator()
+            || matches!(self, Self::ResCollect)
     }
 
     pub(crate) fn record_operation(self) -> bool {

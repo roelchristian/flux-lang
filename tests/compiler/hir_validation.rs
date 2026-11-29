@@ -255,6 +255,7 @@ step(x:z):z^s := ^1 x;
 out:z^s := res.bind &step src;
 identity(x:z):z := x;
 mapped:z^s := @: &identity out;
+collected := res.collect [src out];
 mapper:(z->z)->(z^s)->(z^s) := &@:;
 check := ^+ mapped;
 "#,
@@ -291,6 +292,7 @@ check := ^+ mapped;
     for op in [
         CoreOp::ResultSuccess,
         CoreOp::ResBind,
+        CoreOp::ResCollect,
         CoreOp::Map,
         CoreOp::ResOk,
     ] {

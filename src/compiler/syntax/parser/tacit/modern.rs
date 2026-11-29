@@ -112,9 +112,10 @@ fn validate_expansion(root: &Tacit, surrounding_depth: usize) -> PResult<()> {
                 (yes.as_ref(), depth),
                 (no.as_ref(), depth),
             ]),
-            Kind::Compose(f, g) | Kind::Product(f, g) | Kind::Hook(f, g) => {
-                pending.extend([(f.as_ref(), depth), (g.as_ref(), depth)])
-            }
+            Kind::Compose(f, g)
+            | Kind::BindCompose(f, g)
+            | Kind::Product(f, g)
+            | Kind::Hook(f, g) => pending.extend([(f.as_ref(), depth), (g.as_ref(), depth)]),
             _ => {}
         }
     }
@@ -384,7 +385,7 @@ impl Parser {
                     )?;
                     Kind::Modifier(op, count, Box::new(callback))
                 }
-                "@." | "@," | "@&" | "@*" | "@?" => {
+                "@." | "@>." | "@," | "@&" | "@*" | "@?" => {
                     self.modern_operator(&token, level, cx, captures)?
                 }
                 "?" => {
@@ -554,7 +555,7 @@ impl Parser {
         }
         let (first_cx, first_role) = match op {
             "@*" | "@?" if !cx.anonymous_compat => (cx.arity(2), Position::Callback),
-            "@." | "@&" | "@*" | "@?" => (cx.unary(), Position::Callback),
+            "@." | "@>." | "@&" | "@*" | "@?" => (cx.unary(), Position::Callback),
             _ => (cx, Position::Branch),
         };
         let mut first = self.modern_term(level, first_cx, first_role, captures)?;
@@ -572,6 +573,7 @@ impl Parser {
         };
         let kind = match op {
             "@." => Kind::Compose(Box::new(first), Box::new(second)),
+            "@>." => Kind::BindCompose(Box::new(first), Box::new(second)),
             "@," => Kind::Pair(vec![first, second]),
             "@&" => Kind::Product(Box::new(first), Box::new(second)),
             "@*" => {

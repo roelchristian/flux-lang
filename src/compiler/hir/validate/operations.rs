@@ -610,6 +610,12 @@ pub(super) fn contextual_signature(
         ) => {
             unary(fun, arg, out) && relational_same(first, error) && relational_same(second, error)
         }
+        (ResCollect, [Type::Seq(items)], Type::Result(out, error)) => match items.as_ref() {
+            Type::Result(item, incoming) => {
+                same(seq_type(out), item) && relational_same(error, incoming)
+            }
+            _ => false,
+        },
         (ResTraverse, [Type::Fun(input, next), Type::Seq(source)], Type::Result(out, error)) => {
             match next.as_ref() {
                 Type::Result(mapped, current) => {

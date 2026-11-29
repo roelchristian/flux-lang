@@ -21,7 +21,7 @@ pub use exports::module_items;
 pub(crate) use math::{MathFamily, MathShape, MathType};
 pub(crate) use syntax::{
     combinator, historical_function_spellings, historical_modifier_at,
-    historical_modifier_replacement, signa_modifier_at, Combinator,
+    historical_modifier_replacement, signa_modifier_at, Combinator, COMPOSITIO_SYMBOLS,
 };
 pub use syntax::{syntax_form, syntax_status, SyntaxForm, SyntaxStatus, FUNCTION_SYNTAX};
 
@@ -297,6 +297,7 @@ pub static REGISTRY: &[Builtin] = with_math_catalog!(math_registry(
     prelude!(ContextApply, "@::", 2, Apply, Dependent),
     prelude!(ContextBind, "@>>", 2, Apply, Dependent),
     prelude!(ContextTraverse, "@>/", 2, Apply, Dependent),
+    prelude!(ContextCollect, "@//", 1, Apply, Dependent),
     internal!(Iterate, "iter.repeat", 3, Apply, Dependent),
     prelude!(Filter, "?:", 2, Filter, Collection),
     prelude!(Group, "=:", 2, Group, Collection, equality: Equality::Structural),

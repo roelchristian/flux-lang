@@ -1,5 +1,5 @@
 use super::{run_script, script};
-use crate::support::flux;
+use crate::support::{canonical_flux, flux};
 use flux_lang::builtins::{Availability, REGISTRY};
 use std::{collections::BTreeSet, fs};
 
@@ -106,6 +106,8 @@ const ACTION_CONTEXTS: &[Case] = &[
     ("@:", "! (@: &inc (act.pure 4z))", "5"),
     ("@:", "! (@ (@ action_map &inc) (act.pure 7z))", "8"),
 ];
+
+const CANONICAL_CONTEXTS: &[Case] = &[("@//", "@// [?1 3z ?1 4z]", "?1 [3 4]")];
 
 const PURE_CONTEXTS: &[Case] = &[
     ("@::", "@:: (?1 &inc) (?1 4z)", "?1 5"),
@@ -962,6 +964,7 @@ fn every_runtime_registry_entry_has_a_strict_fixture() {
         RESULT_CONSTRUCTORS,
         ACTION_CONTEXTS,
         PURE_CONTEXTS,
+        CANONICAL_CONTEXTS,
         COLLECTIONS,
         REDUCTIONS,
         RECORDS,
@@ -1001,6 +1004,31 @@ fn every_runtime_registry_entry_has_a_strict_fixture() {
         .map(|entry| entry.canonical)
         .collect();
     assert_eq!(covered, registered);
+}
+
+#[test]
+fn canonical_contextual_builtins_execute_in_hir() {
+    // Historical compact @ + // remains two tokens; use the canonical CLI.
+    for &(op, expr, expected) in CANONICAL_CONTEXTS {
+        let f = script(
+            "builtin-canonical-contexts",
+            &format!("!^ =>\n    ! print ({expr})\n"),
+        );
+        let output = canonical_flux()
+            .current_dir(f.path())
+            .args(["run-hir", "test.flx"])
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{op}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(
+            String::from_utf8_lossy(&output.stdout),
+            format!("{expected}\n")
+        );
+    }
 }
 
 #[test]

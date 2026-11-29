@@ -418,6 +418,35 @@ In a unary tacit body the source branch can be omitted, for example
 `collect/1 : [z] -> ?[z] => @>/ next`. The old standalone `@>` remains
 retired. See [the modifier example](../examples/tacit/modifiers.flx).
 
+### Compositio
+
+`@>. G F` constructs a function equivalent to applying bind as
+`@>> G (@ F X)` when called with `X`. The expressions supplying G and F
+are evaluated exactly once, in written order (G, then F); neither
+callable is invoked until the resulting function receives its input.
+An optional absence or result failure skips G; a Result uses a common
+error type. Action composition suspends both effects, runs F's action
+before G's action on each explicit force, and treats an inner Result
+as a payload, not an automatic short circuit. Sequence composition
+concatenates G's returned sequences in F's output order.
+
+In a tacit body, `@>. G F` uses the same bind contract: G is a unary
+continuation, and F is a branch receiving the original tacit input
+bundle. Ordinary `&@>.` needs a checked context from its type annotation
+or supplied functions. The schematic `_M_` used in help denotes a
+concrete supported context, not a source-language type constructor.
+
+`@// XS` and references `&@//` select `opt.collect`, `res.collect` or
+`act.collect` from the checked item type or an expected contextual
+result. An empty sequence with no contextual evidence is ambiguous.
+The input sequence is already evaluated before collection: optional and
+result collection return the first absence/failure, while action collection
+constructs an action that executes every item from left to right on each
+force, without unwrapping Results produced by the actions. There is no
+sequence-context collect overload. These compounds are spellings in
+canonical syntax; the historical scanner keeps the former punctuation
+boundaries.
+
 ## Named and first-class functions
 
 Named parameters remain useful for pattern matching, substantial local
@@ -649,8 +678,8 @@ not a set of automatic rewrites or parsing rules:
 | Reduplication | Extended operation within the family | `**`, `@@`, `==` |
 
 [Operatoria](#operatoria-function-modifiers) belongs to the `@` family.
-`@::`, `@>>` and `@>/` are checked contextual application, bind and
-traverse. `@~`, `@**`, `@#` and `@*:` construct function modifiers.
+`@::`, `@>>`, `@>/`, `@>.` and `@//` are checked contextual application,
+bind, traversal, composition and collection, respectively. `@~`, `@**`, `@#` and `@*:` construct function modifiers.
 Repeated composition `@**` derives from power, and outer application
 `@*:` from the Cartesian product. The explicit fork `@*` stays distinct.
 Standalone `@>` remains retired. `~=` is recognized for diagnostics but

@@ -133,6 +133,15 @@ fn canonical_symbol_at(bytes: &[u8]) -> Option<&'static str> {
             return Some(modifier);
         }
     }
+    if matches!(bytes, [b'@', b'>' | b'/', ..]) {
+        if let Some(operator) = crate::builtins::COMPOSITIO_SYMBOLS
+            .iter()
+            .copied()
+            .find(|op| bytes.starts_with(op.as_bytes()))
+        {
+            return Some(operator);
+        }
+    }
     tensor_symbol_at(bytes).or_else(|| pre_signa_symbol_at(bytes))
 }
 
@@ -150,7 +159,7 @@ fn tensor_symbol_at(bytes: &[u8]) -> Option<&'static str> {
 }
 
 // The compatibility scanner recognizes older compact boundaries for migration.
-// Outside the exceptions, use the pre-Signa and pre-Tensor inventory.
+// Outside the exceptions, use the pre-Signa inventory.
 fn symbol_at(bytes: &[u8]) -> Option<&'static str> {
     Some(match bytes.first().copied()? {
         // Preserve compact multiplication followed by a selector, an

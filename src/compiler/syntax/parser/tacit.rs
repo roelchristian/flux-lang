@@ -53,6 +53,7 @@ enum Kind {
     Nested(Expr, Vec<Origin>),
     Capture(String),
     Compose(Box<Tacit>, Box<Tacit>),
+    BindCompose(Box<Tacit>, Box<Tacit>),
     Chain(Vec<Tacit>),
     Pair(Vec<Tacit>),
     Product(Box<Tacit>, Box<Tacit>),
@@ -142,6 +143,13 @@ fn branch(tacit: Tacit, cx: Context, origins: &mut Vec<Origin>) -> Expr {
             let g = function(*g, cx.function(), origins, true);
             let h = branch(*h, cx, origins);
             apply(g, vec![h], origins)
+        }
+        Kind::BindCompose(g, h) => {
+            // The continuation is a unary function, not an eagerly evaluated
+            // branch. The final branch receives the normal input bundle.
+            let g = function(*g, cx.function(), origins, true);
+            let h = branch(*h, cx, origins);
+            Expr::Call("@>>".into(), vec![g, h])
         }
         Kind::Chain(mut terms) => {
             // Parse storage stays flat. Emit postorder in the same order as
