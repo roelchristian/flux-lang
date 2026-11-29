@@ -1,7 +1,9 @@
 //! Public canonical types and the inference context.
 mod capabilities;
+mod constructors;
 mod context;
 pub(crate) use capabilities::{Capabilities, CapabilityMember};
+pub(crate) use constructors::{ConstructorHead, ConstructorHeadRef};
 mod display;
 mod lens;
 
@@ -42,6 +44,8 @@ pub enum Type {
     /// A saturated application of a parameterized nominal type or builtin type constructor.
     Applied(NominalId, Vec<Type>),
     Record(Row),
+    /// A saturated application of a unary constructor variable.
+    ApplyCtor(u32, Box<Type>),
 }
 
 /// Identity and user-facing spelling of a lexical schema declaration.
@@ -177,6 +181,15 @@ impl Type {
         }
     }
 
+    /// An identifier bound in an ordinary type, row or constructor position.
+    pub(crate) fn variable_id(&self) -> Option<u32> {
+        match self {
+            Self::Var(id) | Self::ApplyCtor(id, _) => Some(*id),
+            Self::Record(row) => row.tail,
+            _ => None,
+        }
+    }
+
     /// Select the first matching node in preorder, including record fields.
     pub(crate) fn find_map<'a, B>(
         &'a self,
@@ -189,7 +202,11 @@ impl Type {
     fn walk<'a, B>(&'a self, visit: &mut impl FnMut(&'a Type) -> ControlFlow<B>) -> ControlFlow<B> {
         visit(self)?;
         match self {
-            Self::Seq(t) | Self::Optional(t) | Self::Action(t) | Self::Table(t) => t.walk(visit),
+            Self::Seq(t)
+            | Self::Optional(t)
+            | Self::Action(t)
+            | Self::Table(t)
+            | Self::ApplyCtor(_, t) => t.walk(visit),
             Self::Dict(a, b) | Self::Fun(a, b) | Self::Result(a, b) => {
                 a.walk(visit)?;
                 b.walk(visit)

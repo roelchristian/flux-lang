@@ -349,6 +349,10 @@
     "stdout": "#[{station := ridge; kelvin := 268.65} {station := marsh; kelvin := 289.90}]\n"
   },
   {
+    "entry": "examples/tacit/genus.flx",
+    "stdout": "(?1 7, [2])\nerr missing\n9\n"
+  },
+  {
     "entry": "examples/tacit/contextual-choices.flx",
     "stdout": "(1b, [[1 2] [1 5/2] [3/2 2] [3/2 5/2]])\n(?1 3/2, ok 3/2)\n"
   },

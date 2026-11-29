@@ -20,7 +20,7 @@ use lexical::validate_lexical_ownership;
 use operations::{
     algebra_signature, complex_arithmetic_signature, contextual_signature, dense_signature,
     is_complex_arithmetic, is_new_dense_operation, layout_matches, mathesis_signature,
-    structured_signature, text_monoid_signature, uses_contextual_signature,
+    relational_same, structured_signature, text_monoid_signature, uses_contextual_signature,
 };
 use std::collections::{HashMap, HashSet};
 
@@ -54,6 +54,39 @@ fn definition(
 ) -> Result<(), Error> {
     edge(def.body, limit, def.span)?;
     introduce(symbols, def.symbol, def.span)?;
+    if def.scheme.ty.contains_abstract_constructor() {
+        let bad = || invalid(def.span, "invalid constructor-polymorphic HIR declaration");
+        let ty = &def.scheme.ty;
+        let mut heads = HashSet::new();
+        ty.visit(|node| {
+            if let Type::ApplyCtor(id, _) = node {
+                heads.insert(*id);
+            }
+        });
+        // Row and ordinary substitutions occupy disjoint spaces even when
+        // untrusted HIR tries to reuse a raw identifier.
+        if ty
+            .find_map(|node| match node {
+                Type::Var(id) if heads.contains(id) => Some(()),
+                Type::Record(row) if row.tail.is_some_and(|id| heads.contains(&id)) => Some(()),
+                _ => None,
+            })
+            .is_some()
+        {
+            return Err(bad());
+        }
+        let mut result = ty;
+        for _ in &def.formals {
+            let Type::Fun(_, out) = result else {
+                return Err(bad());
+            };
+            result = out;
+        }
+        let body = &p.node(def.body).ty;
+        if *body != Type::Never && !relational_same(body, result) {
+            return Err(bad());
+        }
+    }
     if let Some(inputs) = p.shape_inputs(def.symbol) {
         let bad = || invalid(def.span, "invalid HIR array shape input contract");
         if inputs.len() != def.formals.len() || inputs.iter().all(Option::is_none) {

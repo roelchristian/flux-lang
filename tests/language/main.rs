@@ -12,6 +12,7 @@ mod dictionaries;
 mod fallible_actions;
 mod fixture;
 mod inference_basics;
+mod kinds;
 mod nary_tacit;
 mod numerus;
 mod offside_layout;

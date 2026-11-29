@@ -557,6 +557,7 @@ An annotation is not a conversion.
 | `{k:v}` | Dictionary keyed by `k`, with values of type `v` |
 | `a->b` | Function taking one `a` and returning `b`; arrows associate to the right |
 | `?a`, `a^e`, `!a` | Optional, typed result, suspended action |
+| `~m[a]` | Application of an abstract unary type constructor to `a` |
 
 Prefix type constructors bind before `^`, which binds before `->`.
 `?q^e` means `(?q)^e`; `!q^e` wraps an action, whereas `!(q^e)` is an
@@ -566,7 +567,10 @@ nested results; bare carets cannot chain.
 ### Schemes, constraints and recursion
 
 A named variable is adjacent `~name`; repeated names within a signature
-share a variable. A row tail gives it row kind. Use `_` for inference.
+share a variable. An attached `~m[a]` gives `~m` unary constructor kind;
+the argument must be a complete type. A row tail gives a variable row kind.
+A name cannot have different kinds within one signature. Use `_` for
+ordinary type inference where allowed.
 Old apostrophe variables are rejected with a migration diagnostic, without
 changing character literals or tilde operators.
 
@@ -626,6 +630,31 @@ annotation, including inside a recursive group or when multiple closures
 capture the same unknown type. Type checking does not reorder local
 initialization or effects.
 
+### Unary constructor polymorphism
+
+An annotation may quantify over the outer constructor while retaining its
+payload type. Kind and constructor bindings are determined during checking,
+not by inspecting runtime values.
+
+```flux
+keep(x: ~m[~a]): ~m[~a] := x
+nested(x: ~m[~m[~a]]): ~m[~m[~a]] := x
+maybe : ?z := keep (?1 7z)
+items : [z] := keep [2z 5z]
+```
+
+Each instantiation picks one head for every occurrence of that constructor
+variable. Supported heads are Optional, Sequence, Action, the success slot
+of Result with a fixed error type, and saturated types with one nominal
+parameter. Distinct nominal declarations are distinct heads. Tuples and
+arbitrary partial applications of multi-parameter nominal types are not
+eligible. Bare constructor values, arbitrary type-level functions and
+higher-kinded nominal parameters are not available. Constructor polymorphism
+alone does not give access to an operator on an abstract head. In particular,
+a wrapper cannot inspect a result or execute a suspension merely because a
+concrete instantiation might use that context. An abstract head used to
+instantiate another callable must belong to a quantified lexical signature. See [Genus](../examples/tacit/genus.flx).
+
 ### Checking and elaboration
 
 Lexical identity, structural requirements and numeric domains and lifts
@@ -672,7 +701,7 @@ constrained generic witness constructor. Input and output container
 types can be inferred independently from the chosen witness and call.
 A witness for a distinct nominal declaration is not interchangeable,
 even if its methods have the same types. There is no implicit
-instance search, declaration-order priority, higher-kinded parameter,
+instance search, declaration-order priority, higher-kinded witness parameter,
 or associated-type projection. Explicitly supplied first-order
 parameters represent the associated types.
 
@@ -877,8 +906,8 @@ annotate a phantom parameter that neither determines. A projection substitutes
 the actual arguments, so `.item` on `box[z]` yields `z` and on `box[s]`
 yields `s`. The declaration fixes field order and nominal identity even in
 an empty table or across a module boundary. Unrelated records are never
-interchangeable merely because their fields coincide. Higher-kinded types
-and GADTs are unavailable.
+interchangeable merely because their fields coincide. Nominal parameters
+range over complete types; GADTs are unavailable.
 
 `?= VALUE =>` evaluates VALUE once, then runs the first matching indented
 `PATTERN : BODY` arm with fresh immutable bindings. The arms must accept VALUE's

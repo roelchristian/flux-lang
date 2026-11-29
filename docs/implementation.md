@@ -120,6 +120,16 @@ the selected result element domain, operand capability obligations and
 collection lift. The evaluator still executes the ordinary rational
 division primitive using its checked result type.
 
+Unary constructor variables are a kind distinct from ordinary and row
+variables. A complete type carries a saturated head occurrence and its
+payload. Head unification may use an approved unary slot only; for Result,
+the error type belongs to the head and participates in the occurs check.
+Generalization and freshening preserve head identity under repeated and
+nested use. Directional HIR instance matching checks consistency against the
+declared type. Runtime specialization substitutes type-constructor evidence
+through the existing lexical type scope; fixed parameter data and map
+entries have tracked leases, and no dispatch searches runtime values.
+
 ### Checked function modifiers
 
 Modifiers lower through the same hygienic curried-function path as
