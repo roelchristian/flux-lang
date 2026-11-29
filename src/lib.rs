@@ -57,8 +57,8 @@ pub use tooling::{
 };
 
 /// Current language release, independent of the Cargo package version.
-pub const LANGUAGE_DRAFT: &str = "0.44";
-pub const LANGUAGE_RELEASE: &str = "Compositio";
+pub const LANGUAGE_DRAFT: &str = "0.45";
+pub const LANGUAGE_RELEASE: &str = "Constantia";
 
 pub(crate) use core::standard_errors;
 pub(crate) use symbol_name::visible_symbol;

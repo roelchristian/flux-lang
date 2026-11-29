@@ -4,6 +4,7 @@ mod support;
 mod aesthetics;
 mod canon;
 mod cli;
+mod constantia;
 mod instrumenta;
 mod layout;
 mod repl;

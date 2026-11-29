@@ -215,6 +215,40 @@ pub(crate) fn historical_function_spellings() -> impl Iterator<Item = &'static s
     })
 }
 
+/// Syntax forms that have no independently callable operation or arity.
+/// Keep authored computation openers distinct from delimiters reused for
+/// structural data; for example `{` remains active for record schemas.
+pub(crate) fn structural_syntax(spelling: &str) -> Option<(SyntaxStatus, &'static str)> {
+    let active = SyntaxStatus::Canonical;
+    let historical = |replacement| SyntaxStatus::Historical {
+        replacement: Some(replacement),
+    };
+    Some(match spelling {
+        "=>" => (active, "Introduce a body whose grammar is determined by its header."),
+        ":=" => (active, "Introduce an immutable value or callable body."),
+        "::" => (active, "Declare a type or schema."),
+        "->" => (active, "Separate a function input from its result in a type, or introduce a lambda body."),
+        "<<" => (active, "Import a native namespace or a source module."),
+        ">>" => (active, "Export declarations from a source module."),
+        "&" => (active, "Reify a callable or introduce an anonymous tacit body."),
+        "." => (active, "Identity in a unary tacit body or as a first-class value."),
+        "$" => (active, "Refer to the previous pipeline stage's result or introduce an attached tacit argument index."),
+        ".{" => (active, "Introduce a compact structural record."),
+        "#{" => (active, "Introduce a compact dictionary."),
+        "?=" => (active, "Match a value against a sequence of patterns."),
+        "^=" => (active, "Recover from a typed failure using authored arms."),
+        "^:" => (active, "Raise a typed failure to the nearest fallible boundary."),
+        "^?" => (active, "Extract success or propagate failure to the nearest fallible boundary."),
+        "?{" => (historical("? =>"), "Historical guard block."),
+        "^{" => (historical("^ =>"), "Historical fallible block."),
+        "!{" => (historical("! =>"), "Historical suspended action block."),
+        "!^{" => (historical("!^ =>"), "Historical fallible action block."),
+        "|{" => (historical("| =>"), "Historical pipeline block."),
+        "&{" => (historical("& =>"), "Historical anonymous tacit body; compact bodies can also use &(BODY)."),
+        _ => return None,
+    })
+}
+
 /// Status of a symbolic spelling recognized by the lexer or registry.
 ///
 /// This is a closed catalogue, not a grammar for composing glyphs. The
@@ -228,6 +262,9 @@ pub fn syntax_status(spelling: &str) -> Option<SyntaxStatus> {
         } else {
             entry.status
         });
+    }
+    if let Some((status, _)) = structural_syntax(spelling) {
+        return Some(status);
     }
     Some(match spelling {
         "@>" | "<@" | "!>" | "+//" | "?/" | "~/" | "~:" => SyntaxStatus::Retired,

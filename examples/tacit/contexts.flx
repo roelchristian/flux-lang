@@ -1,12 +1,16 @@
 << "act"
-<< "opt"
 
-double/1 : z -> z => + . .
+double : z -> z => + . .
 increment(n: z): !z := act.pure (+ n 1z)
 positive(x: z): ?z := ? (> x 0z) (?1 x) ?0
+next(x: z): ?z := ?1 (+ x 1z)
 
 pending := act.bind &increment (@: &double (act.pure 5z))
-accepted := opt.traverse &positive [2z 3z]
+
+-- Compose optional-producing callables, then collect their computed results.
+
+checked := @>. &next &positive
+accepted := @// (@: checked [1z 2z])
 
 !^ =>
     n := ! pending
