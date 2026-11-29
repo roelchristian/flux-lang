@@ -156,6 +156,11 @@ impl Parser {
                     "a computed capture cannot access tacit arguments",
                 ))
             }
+            "_" if self.capture_depth > 0 && self.infer_tacit_inputs => Err(Error::new(
+                t.start,
+                "a computed capture cannot access tacit arguments",
+            )
+            .with_excerpt(t.end)),
             "$" if matches!(self.lookup("$"), Some(Binding::Value)) => Ok(Expr::Name(t.text)),
             "$" => Err(Error::new(
                 t.start,

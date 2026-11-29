@@ -519,12 +519,32 @@ impl Parser {
         captures: &mut Vec<Capture>,
     ) -> PResult<Tacit> {
         let projections = Cell::default();
-        self.modern_term(
+        let mut callback = self.modern_term(
             level,
             cx.with_arity(arity, &projections),
             Position::Callback,
             captures,
-        )
+        )?;
+        if self.syntax == SyntaxPolicy::Canonical && !cx.cx.extended {
+            // The older extended contexts already use the value directly.
+            // Root and imported values are dependency-ordered, but a hoisted
+            // local callable can run before an enclosing local is initialized.
+            // Keep the old wrapper there: an empty/absent input may never
+            // actually need the local callback.
+            callback.kind = match callback.kind {
+                Kind::Value(name)
+                    if !self
+                        .scopes
+                        .iter()
+                        .skip(1)
+                        .any(|scope| scope.contains_key(&name)) =>
+                {
+                    Kind::Nested(Expr::Name(name), Vec::new())
+                }
+                kind => kind,
+            };
+        }
+        Ok(callback)
     }
 
     fn modern_capture(&mut self, start: usize, captures: &mut Vec<Capture>) -> PResult<Kind> {
