@@ -76,10 +76,11 @@ computational scopes use indentation, not authored braces or inline
 embeddings select `parser::SyntaxPolicy::Canonical` explicitly. Both
 policies share checking and execution.
 
-Only genuine builtin bindings are retired by the
-[spelling rules](#canonical-spelling-and-compatibility). Shadowing and
-qualified library members such as `stream.take` are unaffected; caret
-type and failure forms are still valid.
+In canonical source, genuine builtin uses of `^`, `^/`, `&:`, and
+unqualified `take`, `drop`, `slice`, `flat`, and `tr` require the
+[replacement spellings](#canonical-spelling-and-compatibility).
+Shadowed names, qualified members such as `stream.take`, and caret
+type and failure forms are unaffected.
 
 ### Restricted offside syntax
 
@@ -331,7 +332,9 @@ Omit the unary source to build reusable transforms:
 `&(@: sq)`, `&(?: (> . 0z))`, `&(@[] 3n +/)`, `&(@[ +/)`,
 `&(@] +/)`, `&(@][ 3n +/)` or `&(/: + 0z)`. A previously
 bound function in a registered callback slot is the callback in all
-body forms. Use `@=` for a computed configuration or callback:
+body forms. An inferred unary anonymous body defers reading a captured
+local callback until invocation, so an empty input does not read an
+uninitialized local. Use `@=` for a computed configuration or callback:
 
 ```flux
 width := 3n
@@ -645,14 +648,18 @@ Migration and formatting preserve meaningful adjacency in `$1`,
 `.field`, `~a`, `:q`, `&f`, `f/2` and `-2z`. Tacit capture
 `@=` also uses adjacent punctuation, not an ordinary callable token.
 
-Keep `@[]`, `@>[]` and `@][` contiguous; write `@ []` or `@] [`
-for separate brackets. Put a space before the first operand of `@[`,
-as in `@[ &+/ XS`. Compact `@[:` remains `@` then `[:`:
+Keep `@[]`, `@>[]` and `@][` contiguous. Write `@ [ ... ]` for
+ordinary application before a bracketed operand, or `@] [` when a
+suffix-window operator precedes an independent bracket. When migrating
+pre-0.48 source, separate compact `@[` if it meant application to a
+sequence literal, including a literal whose evaluation raises with `^:`.
+Write the prefix-window operator and its first operand separately, as
+in `@[ &+/ XS`. Compact `@[:` remains `@` then `[:`:
 `cut : () -> ([z] -> [z]) => @[: 1n` returns a function taking one
 item. An adjacent `]` makes `@[]`: use `[&@[ ]` for a sequence
 containing a prefix-window reference, or `[&@[]]` for a full-window reference.
 
-| Compatibility spelling | Prefer in new source |
+| Compatibility spelling | Canonical spelling or idiom |
 | --- | --- |
 | `^ BASE N` | `** BASE N` (natural exponent); keep caret in result types and failure forms. |
 | `^/ X` | Import `math` and use `math.sqrt X`. |
@@ -664,8 +671,10 @@ containing a prefix-window reference, or `[&@[]]` for a full-window reference.
 | Unqualified `take`, `drop`, `slice`, `flat`, `tr` | `[:`, `:]`, `sect`, `,.`, `\|:`, respectively. |
 
 `sect` retains its arity; `rev`, `form` and `dim` remain available.
-Manual rewrites must respect shadowing, capture timing and evaluation
-order. Keep explicit `@ =>` forks for computed combiners.
+The old modifier spellings and the tacit hook `@?` require historical
+syntax. Rewriting tacit `@*` or `@.` is optional: both remain valid
+in canonical source. Respect shadowing, capture timing and evaluation order.
+Keep explicit `@ =>` forks for computed combiners.
 
 `flux migrate --to 0.42 FILE` reads canonical **0.41** input, changes
 authored modifier tokens, and separates older compact tokens that would
@@ -1176,6 +1185,14 @@ They use the [same callback and payload rules](#window-application).
 Omit the source in unary tacit bodies, as in `totals => @[ +/` or
 `chunk_totals => @][ 2n +/`. See
 [sequence neighborhoods](../examples/tacit/neighborhoods.flx).
+
+In canonical 0.47 source, an adjacent `@[` could instead start an
+ordinary application whose first operand is a sequence literal. Keep
+the older boundary by writing `@ [`. Use `flux migrate --to 0.48 FILE`
+to print a checked candidate that inserts this space at affected
+authored boundaries. It leaves `@[]`, `@[:`, comments, and literals
+unchanged, and does not edit or execute any file. Migrate affected
+dependencies first.
 
 ## Relational operations
 
@@ -2130,7 +2147,7 @@ in the shell.
 | `flux FILE [-- ARGS...]`, `flux run-hir FILE [-- ARGS...]` | Run a checked script; the latter explicitly requires checked HIR |
 | `flux check FILE`, `flux hir FILE`, `flux interface FILE` | Check, inspect HIR or list exports without running the script |
 | `flux fmt FILE`, `flux fmt --check FILE` | Print formatted source or check it without rewriting files |
-| `flux migrate --to VERSION FILE` | Print converted source. Targets: [0.40](#concordia-source-migration), [0.41](#ordo-source-migration), [0.42](#canonical-spelling-and-compatibility), [0.45](#constantia-source-migration), [0.46](#tacit-function-algebra). |
+| `flux migrate --to VERSION FILE` | Print converted source. Targets: [0.40](#concordia-source-migration), [0.41](#ordo-source-migration), [0.42](#canonical-spelling-and-compatibility), [0.45](#constantia-source-migration), [0.46](#tacit-function-algebra), [0.48](#sequence-neighborhoods-vicinitas). |
 | `flux --historical-syntax COMMAND` | Explicitly admit historical source for this command and its imports |
 | `flux doc [NAME]` | List native operations or explain a namespace or operation, e.g. `flux doc lin` or `flux doc '@:'` |
 | `flux plan FILE` | Inspect candidate numerical plans without executing |
