@@ -371,3 +371,41 @@ norm/2  : z -> z -> z =>
         "25\n"
     );
 }
+
+#[test]
+fn unchanged_formatting_and_changed_line_endings_share_the_same_result() {
+    let directory = TempDir::new("format-identical");
+    for (policy, clean) in [
+        ("--historical-syntax", "value := + 1z 2z;\n"),
+        (
+            "--canonical-syntax",
+            "increment : z -> z =>\n    +\n        .\n        1z\n",
+        ),
+    ] {
+        let original = directory.write("clean.flx", clean);
+        assert_eq!(
+            success(script_output(directory.path(), [policy, "fmt"], &original)),
+            clean
+        );
+        assert!(success(script_output(
+            directory.path(),
+            [policy, "fmt", "--check"],
+            &original
+        ))
+        .is_empty());
+
+        let dirty = clean.replace('\n', "  \r\n");
+        let crlf = directory.write("dirty.flx", &dirty);
+        assert_eq!(
+            script_output(directory.path(), [policy, "fmt", "--check"], &crlf)
+                .status
+                .code(),
+            Some(1)
+        );
+        assert_eq!(
+            success(script_output(directory.path(), [policy, "fmt"], &crlf)),
+            clean
+        );
+        assert_eq!(fs::read(&crlf).unwrap(), dirty.as_bytes());
+    }
+}

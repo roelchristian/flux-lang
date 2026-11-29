@@ -540,6 +540,11 @@ fn format_offside(
     // If a compact horizontal spelling is sensitive, retain its original gaps.
     for candidate in [&spaced, source] {
         let candidate = normalize_line_endings(candidate);
+        // The original bytes have already passed this lexer and layout
+        // translation. Only changed text needs independent validation.
+        if candidate == source {
+            return Ok(candidate);
+        }
         if syntax.lex(&candidate).is_ok_and(|tokens_after| {
             token_structure_matches(tokens, &tokens_after, true)
                 && crate::layout::translate_with_syntax(&candidate, tokens_after, syntax)
@@ -588,6 +593,9 @@ pub(crate) fn format(
     );
     structure(source, &tokens, &widths, &mut layout, &mut delta);
     let result = render(source, &tokens, &layout, &delta);
+    if result == source {
+        return Ok(result);
+    }
     if !syntax.lex(&result).is_ok_and(|new| {
         token_structure_matches(&tokens, &new, false)
             && crate::layout::translate_with_syntax(&result, new, syntax)
