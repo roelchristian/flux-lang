@@ -62,3 +62,30 @@ chain or an allocated sequence of N inputs. `polynomial W X COEFFICIENTS` uses H
 it starts at zero, visits highest-degree coefficients first, and applies
 `add (multiply ACC X) COEFFICIENT` at each step. An empty polynomial
 returns the zero witness. Work and arithmetic limits still apply.
+
+## Dense contraction
+
+Run `flux examples/modules/algebra/contraction-demo.flx`. The same
+ordered algorithm handles exact matrix multiplication and Boolean
+path composition. Use `dot W A B` for vectors, `matmul W A B` for
+matrices, or `contract W LEFT_AXES RIGHT_AXES A B` for explicit
+one-based axes. These are qualified source callables; `*/.`, `*/:` and
+`*/#` still select their established native numerical contracts.
+
+Both lists of axes must have the same length; each must contain distinct
+in-range axes, and each paired dimension must agree. Inputs never
+broadcast over contracted dimensions. Validation occurs before invoking
+any witness method. Shape mismatch produces a typed `contracterr`.
+Unselected axes of the left and right operands form the output shape in
+their respective original orders. The generic contract preserves a
+rank-zero array even when no free axes remain; `dot` returns a scalar.
+
+The output cells are visited in row-major order. Within each cell, the
+last listed contracted axis varies fastest. Each term multiplies the
+paired inputs and then immediately combines that product with the
+accumulator. On an empty contraction cell the accumulator stays at the
+witness's zero. With *no contracted axes*, the operation is a tensor
+product: one multiply and no addition per cell. Empty output shapes
+trigger no witness callbacks. Existing native output-volume admission,
+tracked buffers, work limits, and fatal errors apply. User witnesses are
+neither fused nor reordered.

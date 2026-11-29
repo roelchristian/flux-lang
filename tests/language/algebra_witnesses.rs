@@ -120,3 +120,99 @@ marked : a.semiring[s] := a.semiring { add := &+, multiply := &parenthesize, zer
     )
     .accepts("", "(i, (((ix)x)x))\n1b\n");
 }
+
+fn with_contraction(source: &str) -> Fixture {
+    let fixture = with_ring(source);
+    fixture.write(
+        "contraction.flx",
+        include_str!("../../examples/modules/algebra/contraction.flx"),
+    );
+    fixture
+}
+
+#[test]
+fn generic_contractions_follow_the_supplied_axis_order_and_zero_contracts() {
+    with_contraction(
+        r#"
+<< "ring.flx" : a
+<< "contraction.flx" : c
+mark : s -> s -> s => &"<{:s}/{:s}>"
+w : a.semiring[s] := a.semiring { add := &+, multiply := &mark, zero := "seed:", one := "" }
+l := #* [2n 2n] ["a" "b" "c" "d"]
+r := #* [2n 2n] ["w" "x" "y" "z"]
+x0 : array[s] := #* [2n 0n] []
+y0 : array[s] := #* [0n 3n] []
+z0 : array[s] := #* [0n 2n] []
+view(a:array[s]):([n],[s]) := (#. a, ,. a)
+!^ =>
+    ! print (@: &view (c.contract w [1n 2n] [1n 2n] l r))
+    ! print (@: &view (c.contract w [2n 1n] [2n 1n] l r))
+    ! print (@: &view (c.contract w [] [] (#* [] ["a"]) (#* [2n] ["w" "x"])))
+    ! print (@: &view (c.matmul w x0 y0))
+    ! print (@: &view (c.matmul w z0 l))
+"#,
+    )
+    .accepts(
+        "",
+        "ok ([], [seed:<a/w><b/x><c/y><d/z>])\nok ([], [seed:<a/w><c/y><b/x><d/z>])\nok ([2], [<a/w> <a/x>])\nok ([2 3], [seed: seed: seed: seed: seed: seed:])\nok ([0 2], [])\n",
+    );
+}
+
+#[test]
+fn generic_contractions_reject_invalid_shapes_before_callback_invocation() {
+    with_contraction(
+        r#"
+<< "ring.flx" : a
+<< "contraction.flx" : c
+fault(x:z,y:z):z := :z (/ x (- y y))
+w : a.semiring[z] := a.semiring { add := &+, multiply := &fault, zero := 0z, one := 1z }
+v := #* [2n] [1z 2z]
+m := #* [2n 3n] [1z 2z 3z 4z 5z 6z]
+!^ =>
+    ! print (c.contract w [] [1n] v v)
+    ! print (c.contract w [1n 1n] [1n 2n] m m)
+    ! print (c.contract w [1n] [0n] m m)
+    ! print (c.contract w [2n] [1n] m m)
+    ! print (c.dot w m v)
+    ! print (c.matmul w m v)
+"#,
+    )
+    .accepts(
+        "",
+        "err axis_count 0 1\nerr invalid_left [1 1] [2 3]\nerr invalid_right [0] [2 3]\nerr incompatible [3] [2]\nerr rank_left 1 2\nerr rank_right 2 1\n",
+    );
+}
+
+#[test]
+fn generic_contractions_preflight_output_volume_before_callback_invocation() {
+    let fixture = with_contraction(
+        r#"
+<< "ring.flx" : a
+<< "contraction.flx" : c
+fault(x:z,y:z):z := :z (/ x (- y y))
+w : a.semiring[z] := a.semiring { add := &+, multiply := &fault, zero := 0z, one := 1z }
+left := #* [3n 2n] [1z 2z 3z 4z 5z 6z]
+right := #* [2n 3n] [1z 2z 3z 4z 5z 6z]
+!^ =>
+    ! print (c.matmul w left right)
+"#,
+    );
+    for generic in [false, true] {
+        let mut cmd = crate::support::canonical_flux();
+        crate::support::configure_execution(&mut cmd, generic, &[("FLUX_MAX_ELEMENTS", "6")]);
+        let output = cmd
+            .args(["run-hir"])
+            .arg(fixture.path().join("main.flx"))
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            !output.status.success() && output.stdout.is_empty(),
+            "{stderr}"
+        );
+        assert!(
+            stderr.contains("element") && !stderr.contains("division by zero"),
+            "{stderr}"
+        );
+    }
+}
