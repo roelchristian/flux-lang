@@ -6,7 +6,8 @@ For later snapshots, use the [reference history](https://github.com/roelchristia
 
 ## Unreleased
 
-No unreleased language changes recorded.
+### Draft 0.52 Textus
+- Textus I: Permit direct UTF-8 in string and character literals and in comments; keep the program grammar ASCII and require escaping bidi controls.
 
 ## Draft 0.51
 
