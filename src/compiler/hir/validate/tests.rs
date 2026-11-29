@@ -1,0 +1,927 @@
+//! Admission tests, including forged witnesses rejected before execution.
+use super::*;
+use crate::hir::{lower, LiftMode};
+
+fn checked_hir(source: &str) -> HirProgram {
+    let program = crate::parser::parse(source).unwrap();
+    let names = crate::resolve::resolve(&program).unwrap();
+    let types = crate::infer::infer(&program, &names).unwrap();
+    lower(&program, &types, &names).unwrap()
+}
+
+#[test]
+fn shaped_input_admission_checks_each_result_branch_against_its_own_type() {
+    use crate::core::shape::{Dimension, Refinement};
+
+    let mut ir = checked_hir("echo(x: ?(array[z | 2] ^ s)): ?(array[z] ^ s) := x");
+    validate(&ir).unwrap();
+    let &id = ir.shape_inputs.keys().next().unwrap();
+    let array = Box::new(Refinement::Array(Box::new([Dimension::Exact(2)])));
+    ir.shape_inputs.insert(
+        id,
+        [Some(Refinement::Optional(Box::new(Refinement::Result {
+            success: None,
+            failure: Some(array),
+        })))]
+        .into(),
+    );
+    assert!(validate(&ir)
+        .unwrap_err()
+        .message
+        .contains("invalid HIR array shape input contract"));
+}
+
+#[test]
+fn dense_pointwise_plans_are_checked_before_execution() {
+    let ir = checked_hir("a := form [1n] [1z]; b := + a a; c := + a 1z; d := + 1z a; e := -: a;");
+    validate(&ir).unwrap();
+    let modes = ir
+        .groups
+        .iter()
+        .flatten()
+        .filter_map(|d| ir.node(d.body).lift_mode)
+        .collect::<Vec<_>>();
+    assert_eq!(
+        modes,
+        [
+            LiftMode::ArrayPair,
+            LiftMode::LeftArray,
+            LiftMode::RightArray,
+            LiftMode::LeftArray
+        ]
+    );
+    let mut forged = ir.clone();
+    let i = forged
+        .arena
+        .iter()
+        .position(|node| node.lift_mode == Some(LiftMode::ArrayPair))
+        .unwrap();
+    forged.arena[i].lift_mode = Some(LiftMode::Pairwise);
+    assert!(validate(&forged)
+        .unwrap_err()
+        .message
+        .contains("lifting evidence"));
+    forged.arena[i].lift_mode = Some(LiftMode::ArrayPair);
+    forged.arena[i].ty = Type::Prim(Prim::Z);
+    assert!(validate(&forged)
+        .unwrap_err()
+        .message
+        .contains("result shape"));
+}
+
+#[test]
+fn a_forged_array_callable_signature_is_not_admitted() {
+    let mut ir = checked_hir("f:[n]->[z]->array[z] := &form; g:array[z]->[n] := &dim;");
+    validate(&ir).unwrap();
+    let node = ir
+        .arena
+        .iter_mut()
+        .find(|node| {
+            matches!(
+                node.kind,
+                ExprKind::Reference(Target::Builtin(CoreOp::ArrayForm))
+            )
+        })
+        .unwrap();
+    node.ty = Type::Fun(Box::new(Type::Prim(Prim::N)), Box::new(Type::Prim(Prim::Z)));
+    assert!(validate(&ir)
+        .unwrap_err()
+        .message
+        .contains("incomplete HIR dense-array callable type"));
+}
+#[test]
+fn symbolic_action_map_is_lowered_and_admitted_by_its_static_context() {
+    let ir = checked_hir(
+        r#"<< "act";
+                inc(x:z):z := + x 1z;
+                mapped:!z := @: &inc (act.pure 2z);
+                mapper:(z->z)->!z->!z := &@:;"#,
+    );
+    validate(&ir).unwrap();
+    for reference in [false, true] {
+        let mut forged = ir.clone();
+        let target = forged
+            .arena
+            .iter_mut()
+            .find_map(|node| match &mut node.kind {
+                ExprKind::Reference(t @ Target::Builtin(CoreOp::ActionMap)) if reference => Some(t),
+                ExprKind::Call(t @ Target::Builtin(CoreOp::ActionMap), _) if !reference => Some(t),
+                _ => None,
+            })
+            .expect("action map operation must be statically selected");
+        *target = Target::Builtin(CoreOp::Map);
+        assert!(validate(&forged)
+            .unwrap_err()
+            .message
+            .contains("HIR contextual operation"));
+    }
+}
+
+#[test]
+fn contextual_unit_lowers_to_concrete_checked_calls_and_references() {
+    let ir = checked_hir(
+        "a:?z := @1 3z; b:z^s := @1 4z; c:!z := @1 5z; d:[z] := @1 6z; unit:z->[z] := &@1;",
+    );
+    validate(&ir).unwrap();
+    for expected in [
+        CoreOp::Present,
+        CoreOp::ResultSuccess,
+        CoreOp::ActionPure,
+        CoreOp::SequencePure,
+    ] {
+        assert!(ir.arena.iter().any(|node| matches!(
+            node.kind,
+            ExprKind::Call(Target::Builtin(op), _) if op == expected
+        )));
+    }
+
+    let mut forged = ir.clone();
+    let reference = forged
+        .arena
+        .iter_mut()
+        .find(|node| {
+            matches!(
+                node.kind,
+                ExprKind::Reference(Target::Builtin(CoreOp::SequencePure))
+            )
+        })
+        .expect("first-class contextual unit selects a concrete sequence operation");
+    reference.ty = Type::Fun(Box::new(Type::Prim(Prim::Z)), Box::new(Type::Prim(Prim::S)));
+    assert!(validate(&forged)
+        .unwrap_err()
+        .message
+        .contains("HIR contextual operation"));
+
+    let mut forged = ir;
+    let target = forged
+        .arena
+        .iter_mut()
+        .find_map(|node| match &mut node.kind {
+            ExprKind::Call(target @ Target::Builtin(CoreOp::SequencePure), _) => Some(target),
+            _ => None,
+        })
+        .unwrap();
+    *target = Target::Builtin(CoreOp::ContextPure);
+    assert!(validate(&forged)
+        .unwrap_err()
+        .message
+        .contains("concrete identity"));
+}
+
+#[test]
+fn operatoria_admission_rejects_unresolved_aliases_and_wrong_endomorphisms() {
+    let ir = checked_hir(
+        "step(x:z):z := + x 1z; modify := @>^ 3n &step; applied := @:: (?1 &step) (?1 7z);",
+    );
+    validate(&ir).unwrap();
+    let mut forged = ir.clone();
+    let apply = forged
+        .arena
+        .iter_mut()
+        .find_map(|node| match &mut node.kind {
+            ExprKind::Call(target @ Target::Builtin(CoreOp::OptAp), _) => Some(target),
+            _ => None,
+        })
+        .expect("contextual application must select optional apply");
+    *apply = Target::Builtin(CoreOp::ContextApply);
+    assert!(validate(&forged)
+        .unwrap_err()
+        .message
+        .contains("concrete identity"));
+
+    let mut forged = ir;
+    let iteration = forged
+        .arena
+        .iter_mut()
+        .find(|n| matches!(n.kind, ExprKind::Call(Target::Builtin(CoreOp::Iterate), _)))
+        .expect("modifier must contain a checked iteration");
+    iteration.ty = Type::Prim(Prim::S);
+    assert!(validate(&forged)
+        .unwrap_err()
+        .message
+        .contains("checked signature"));
+}
+
+#[test]
+fn forged_contextus_callback_payloads_and_error_arms_are_rejected() {
+    let ir = checked_hir(
+        r#"<< "act"; << "res";
+                inc(x:z):z := + x 1z;
+                ready_fn:(z->z)^s := ^1 &inc;
+                ready_arg:z^s := ^1 4z;
+                applied:z^s := res.ap ready_fn ready_arg;
+                apply:((z->z)^s)->(z^s)->(z^s) := &res.ap;
+                bind:(z->!z)->!z->!z := &act.bind;"#,
+    );
+    validate(&ir).unwrap();
+    for (op, reference) in [
+        (CoreOp::ResAp, false),
+        (CoreOp::ResAp, true),
+        (CoreOp::ActionBind, true),
+    ] {
+        let mut forged = ir.clone();
+        let node = forged
+            .arena
+            .iter_mut()
+            .find(|node| match node.kind {
+                ExprKind::Call(Target::Builtin(target), _) => !reference && target == op,
+                ExprKind::Reference(Target::Builtin(target)) => reference && target == op,
+                _ => false,
+            })
+            .unwrap();
+        let mut ty = &mut node.ty;
+        if reference {
+            for _ in 0..2 {
+                let Type::Fun(_, next) = ty else {
+                    panic!("expected fully checked callable type")
+                };
+                ty = next;
+            }
+        }
+        match ty {
+            Type::Result(_, err) | Type::Action(err) => **err = Type::Prim(Prim::R),
+            _ => panic!("expected contextual output type"),
+        }
+        assert!(validate(&forged)
+            .unwrap_err()
+            .message
+            .contains("HIR contextual operation"));
+    }
+}
+
+#[test]
+fn optional_choice_rejects_forged_callback_evidence() {
+    let ir = checked_hir(
+        r#"<< "opt";
+                fallback(u:()):?z := ?1 9z;
+                result := opt.or_else &fallback (?1 7z);
+                reference:(()->?z)->?z->?z := &opt.or_else;"#,
+    );
+    validate(&ir).unwrap();
+    for reference in [false, true] {
+        let mut forged = ir.clone();
+        let node = forged
+            .arena
+            .iter_mut()
+            .find(|node| match node.kind {
+                ExprKind::Call(Target::Builtin(CoreOp::OptOrElse), _) => !reference,
+                ExprKind::Reference(Target::Builtin(CoreOp::OptOrElse)) => reference,
+                _ => false,
+            })
+            .unwrap();
+        let mut output = &mut node.ty;
+        if reference {
+            for _ in 0..2 {
+                let Type::Fun(_, rest) = output else {
+                    panic!("expected fully checked optional-or-else signature")
+                };
+                output = rest;
+            }
+        }
+        let Type::Optional(item) = output else {
+            panic!("expected optional result")
+        };
+        **item = Type::Prim(Prim::S);
+        assert!(validate(&forged)
+            .unwrap_err()
+            .message
+            .contains("HIR contextual operation"));
+    }
+}
+
+#[test]
+fn derived_contextual_operations_reject_forged_return_payloads() {
+    let ir = checked_hir(
+        r#"
+<< "res" : result
+<< "act"
+both(a:z, b:z):z := + a b
+item : z^s := ^1 3z
+lifted : z^s := result.lift2 &both item item
+nested : !(!z) := act.pure (act.pure 1z)
+joined : !z := act.join nested
+lift : (z->z->z) -> (z^s) -> (z^s) -> (z^s) := &result.lift2
+join : !(!z) -> !z := &act.join
+"#,
+    );
+    validate(&ir).unwrap();
+    for (op, reference, arity) in [
+        (CoreOp::ResLift2, false, 3),
+        (CoreOp::ResLift2, true, 3),
+        (CoreOp::ActionJoin, false, 1),
+        (CoreOp::ActionJoin, true, 1),
+    ] {
+        let mut forged = ir.clone();
+        let node = forged
+            .arena
+            .iter_mut()
+            .find(|node| match node.kind {
+                ExprKind::Call(Target::Builtin(target), _) => !reference && target == op,
+                ExprKind::Reference(Target::Builtin(target)) => reference && target == op,
+                _ => false,
+            })
+            .unwrap();
+        let mut ty = &mut node.ty;
+        if reference {
+            for _ in 0..arity {
+                let Type::Fun(_, next) = ty else {
+                    panic!("expected fully checked callable type")
+                };
+                ty = next;
+            }
+        }
+        match ty {
+            Type::Result(ok, _) | Type::Action(ok) => **ok = Type::Prim(Prim::R),
+            _ => panic!("expected contextual output type"),
+        }
+        assert!(validate(&forged)
+            .unwrap_err()
+            .message
+            .contains("HIR contextual operation"));
+    }
+}
+
+#[test]
+fn fallible_action_signatures_validate_directly_and_as_references() {
+    let ir = checked_hir(
+        r#"
+<< "act"
+render(x:z):s := "mapped"
+next(x:z):!(s^s) := act.pure (^1 "next")
+source:!(z^s) := act.pure (^1 7z)
+mapped:!(s^s) := act.map_result &render source
+bound:!(s^s) := act.bind_result &next source
+traversed:!([s]^s) := act.traverse_result &next [7z]
+map:(z->s)->!(z^s)->!(s^s) := &act.map_result
+bind:(z->!(s^s))->!(z^s)->!(s^s) := &act.bind_result
+traverse:(z->!(s^s))->[z]->!([s]^s) := &act.traverse_result
+"#,
+    );
+    validate(&ir).unwrap();
+
+    for (op, reference) in [
+        (CoreOp::ActionMapResult, false),
+        (CoreOp::ActionMapResult, true),
+        (CoreOp::ActionBindResult, false),
+        (CoreOp::ActionBindResult, true),
+        (CoreOp::ActionTraverseResult, false),
+        (CoreOp::ActionTraverseResult, true),
+    ] {
+        for forge_error in [false, true] {
+            let mut forged = ir.clone();
+            let node = forged
+                .arena
+                .iter_mut()
+                .find(|node| match node.kind {
+                    ExprKind::Call(Target::Builtin(target), _) => !reference && target == op,
+                    ExprKind::Reference(Target::Builtin(target)) => reference && target == op,
+                    _ => false,
+                })
+                .unwrap();
+            let mut ty = &mut node.ty;
+            if reference {
+                for _ in 0..2 {
+                    let Type::Fun(_, next) = ty else {
+                        panic!("expected fully checked callable type");
+                    };
+                    ty = next;
+                }
+            }
+            let Type::Action(inner) = ty else {
+                panic!("expected action output");
+            };
+            let Type::Result(payload, error) = inner.as_mut() else {
+                panic!("expected result payload");
+            };
+            if forge_error {
+                **error = Type::Prim(Prim::R);
+            } else {
+                **payload = Type::Prim(Prim::Z);
+            }
+            assert!(validate(&forged)
+                .unwrap_err()
+                .message
+                .contains("HIR contextual operation"));
+        }
+    }
+}
+
+#[test]
+fn nominal_action_conversion_and_forcing_require_independent_evidence() {
+    let ir = checked_hir(
+        r#"
+<< "actopt"
+<< "act"
+raw : !(?z) := act.pure (?1 1z)
+wrapped := actopt.wrap raw
+!^ =>
+    ! print (! actopt.unwrap wrapped)
+"#,
+    );
+    validate(&ir).unwrap();
+
+    let mut confuse_conversion = ir.clone();
+    let wrap = confuse_conversion
+        .arena
+        .iter_mut()
+        .find(|node| {
+            matches!(
+                node.kind,
+                ExprKind::Call(Target::Builtin(CoreOp::ActOptWrap), _)
+            )
+        })
+        .unwrap();
+    let ExprKind::Call(target, _) = &mut wrap.kind else {
+        unreachable!()
+    };
+    *target = Target::Builtin(CoreOp::ActOptUnwrap);
+    assert!(validate(&confuse_conversion)
+        .unwrap_err()
+        .message
+        .contains("HIR contextual operation"));
+
+    let mut force_wrapper = ir.clone();
+    let direct_force = force_wrapper
+        .arena
+        .iter_mut()
+        .find(|node| {
+            node.ty == Type::Optional(Box::new(Type::Prim(Prim::Z)))
+                && matches!(
+                    node.kind,
+                    ExprKind::Call(Target::Builtin(CoreOp::Execute), _)
+                )
+        })
+        .unwrap();
+    let ExprKind::Call(_, args) = &direct_force.kind else {
+        unreachable!()
+    };
+    let unwrap_id = args[0];
+    force_wrapper.arena[unwrap_id.0].ty = Type::actopt(Type::Prim(Prim::Z));
+    assert!(validate(&force_wrapper)
+        .unwrap_err()
+        .message
+        .contains("HIR contextual operation"));
+}
+#[test]
+fn composed_action_signatures_reject_forged_direct_and_first_class_outputs() {
+    let ir = checked_hir(
+        r#"
+<< "act" : effects
+render(x:z):s := "rendered"
+next(x:z):!(?s) := effects.pure (?1 "next")
+optional:!(?z) := effects.pure (?1 7z)
+function:!(?(z->s)) := effects.pure (?1 &render)
+result:!(z^s) := effects.pure (^1 7z)
+result_function:!((z->s)^s) := effects.pure (^1 &render)
+
+mapped := effects.map_optional &render optional
+bound := effects.bind_optional &next optional
+applied := effects.ap_optional function optional
+traversed := effects.traverse_optional &next [7z]
+collected := effects.collect_optional [optional]
+result_applied := effects.ap_result result_function result
+result_collected := effects.collect_result [result]
+
+map:(z->s)->!(?z)->!(?s) := &effects.map_optional
+bind:(z->!(?s))->!(?z)->!(?s) := &effects.bind_optional
+apply:!(?(z->s))->!(?z)->!(?s) := &effects.ap_optional
+traverse:(z->!(?s))->[z]->!(?[s]) := &effects.traverse_optional
+collect:[!(?z)]->!(?[z]) := &effects.collect_optional
+apply_result:!((z->s)^s)->!(z^s)->!(s^s) := &effects.ap_result
+collect_result:[!(z^s)]->!([z]^s) := &effects.collect_result
+"#,
+    );
+    validate(&ir).unwrap();
+
+    for (op, arity) in [
+        (CoreOp::ActionMapOptional, 2),
+        (CoreOp::ActionBindOptional, 2),
+        (CoreOp::ActionApOptional, 2),
+        (CoreOp::ActionTraverseOptional, 2),
+        (CoreOp::ActionCollectOptional, 1),
+        (CoreOp::ActionApResult, 2),
+        (CoreOp::ActionCollectResult, 1),
+    ] {
+        for reference in [false, true] {
+            let mut forged = ir.clone();
+            let node = forged
+                .arena
+                .iter_mut()
+                .find(|node| match node.kind {
+                    ExprKind::Call(Target::Builtin(target), _) => !reference && target == op,
+                    ExprKind::Reference(Target::Builtin(target)) => reference && target == op,
+                    _ => false,
+                })
+                .unwrap();
+            let mut ty = &mut node.ty;
+            if reference {
+                for _ in 0..arity {
+                    let Type::Fun(_, next) = ty else {
+                        panic!("expected fully checked callable type")
+                    };
+                    ty = next;
+                }
+            }
+            let Type::Action(inner) = ty else {
+                panic!("expected action output");
+            };
+            match inner.as_mut() {
+                Type::Optional(item) => **item = Type::Prim(Prim::R),
+                Type::Result(_, error) => **error = Type::Prim(Prim::R),
+                _ => panic!("expected composed action"),
+            }
+            assert!(validate(&forged)
+                .unwrap_err()
+                .message
+                .contains("HIR contextual operation"));
+        }
+    }
+}
+
+#[test]
+fn sequence_product_signatures_reject_forged_output_shapes_or_payloads() {
+    let ir = checked_hir(
+        r#"
+<< "seq" : alternatives
+choose(x:z):[s] := ["x"]
+collected := alternatives.collect [[1z] [2z]]
+traversed := @>/ &choose [1z 2z]
+collect : [[z]] -> [[z]] := &alternatives.collect
+traverse : (z -> [s]) -> [z] -> [[s]] := &alternatives.traverse
+"#,
+    );
+    validate(&ir).unwrap();
+    for (op, arity) in [(CoreOp::SeqCollect, 1), (CoreOp::SeqTraverse, 2)] {
+        for reference in [false, true] {
+            for forged_output in [
+                Type::Seq(Box::new(Type::Prim(Prim::Z))),
+                Type::Seq(Box::new(Type::Seq(Box::new(Type::Prim(Prim::R))))),
+            ] {
+                let mut forged = ir.clone();
+                let node = forged
+                    .arena
+                    .iter_mut()
+                    .find(|node| match node.kind {
+                        ExprKind::Call(Target::Builtin(target), _) => !reference && target == op,
+                        ExprKind::Reference(Target::Builtin(target)) => reference && target == op,
+                        _ => false,
+                    })
+                    .unwrap();
+                let mut ty = &mut node.ty;
+                if reference {
+                    for _ in 0..arity {
+                        let Type::Fun(_, next) = ty else {
+                            panic!("expected checked callable");
+                        };
+                        ty = next;
+                    }
+                }
+                *ty = forged_output;
+                assert!(validate(&forged)
+                    .unwrap_err()
+                    .message
+                    .contains("HIR contextual operation"));
+            }
+        }
+    }
+}
+
+#[test]
+fn traversal_shape_and_result_error_layers_are_independently_admitted() {
+    let ir = checked_hir(
+        r#"
+<< "res"
+callback(x:z):q^z := ^1 1q
+source:z^s := ^1 3z
+direct := @>/ &callback source
+reference : (z -> q^z) -> (z^s) -> (q^s)^z := &res.traverse
+"#,
+    );
+    validate(&ir).unwrap();
+    for reference in [false, true] {
+        for forged in [
+            Type::Result(
+                Box::new(Type::Optional(Box::new(Type::Prim(Prim::Q)))),
+                Box::new(Type::Prim(Prim::Z)),
+            ),
+            Type::Result(
+                Box::new(Type::Result(
+                    Box::new(Type::Prim(Prim::Q)),
+                    Box::new(Type::Prim(Prim::Z)),
+                )),
+                Box::new(Type::Prim(Prim::Z)),
+            ),
+            Type::Result(
+                Box::new(Type::Result(
+                    Box::new(Type::Prim(Prim::Q)),
+                    Box::new(Type::Prim(Prim::S)),
+                )),
+                Box::new(Type::Prim(Prim::S)),
+            ),
+        ] {
+            let mut modified = ir.clone();
+            let node = modified
+                .arena
+                .iter_mut()
+                .find(|node| match node.kind {
+                    ExprKind::Call(Target::Builtin(CoreOp::ResTraverse), _) => !reference,
+                    ExprKind::Reference(Target::Builtin(CoreOp::ResTraverse)) => reference,
+                    _ => false,
+                })
+                .unwrap();
+            let mut ty = &mut node.ty;
+            if reference {
+                for _ in 0..2 {
+                    let Type::Fun(_, next) = ty else {
+                        panic!("expected checked callable");
+                    };
+                    ty = next;
+                }
+            }
+            *ty = forged;
+            assert!(validate(&modified)
+                .unwrap_err()
+                .message
+                .contains("HIR contextual operation"));
+        }
+    }
+}
+
+#[test]
+fn selected_fold_rejects_forged_accumulator_type() {
+    let ir = checked_hir(
+        r#"
+chosen : ?z := ?1 3z
+direct := /: &+ 1z chosen
+reference : (z -> z -> z) -> z -> ?z -> z := &/:
+"#,
+    );
+    validate(&ir).unwrap();
+    for reference in [false, true] {
+        let mut modified = ir.clone();
+        let node = modified
+            .arena
+            .iter_mut()
+            .find(|node| match node.kind {
+                ExprKind::Call(Target::Builtin(CoreOp::Fold), _) => !reference,
+                ExprKind::Reference(Target::Builtin(CoreOp::Fold)) => reference,
+                _ => false,
+            })
+            .unwrap();
+        let mut ty = &mut node.ty;
+        if reference {
+            for _ in 0..3 {
+                let Type::Fun(_, next) = ty else {
+                    panic!("expected fold callable");
+                };
+                ty = next;
+            }
+        }
+        *ty = Type::Prim(Prim::S);
+        assert!(validate(&modified)
+            .unwrap_err()
+            .message
+            .contains("HIR contextual operation"));
+    }
+}
+
+#[test]
+fn forged_tensor_outputs_cannot_fool_direct_or_reference_admission() {
+    let ir = checked_hir(
+        r#"<< "arr";
+                a:array[z] := form [1] [2z];
+                b:array[d] := form [1] [2.50d];
+                selected:?array[z] := arr.gather 1 [1] a;
+                gather:n->[n]->array[z]->?array[z] := &arr.gather;
+                contracted:array[d] := arr.contract [1] [1] a b;
+                contract:[n]->[n]->array[z]->array[d]->array[d] := &arr.contract;"#,
+    );
+    validate(&ir).unwrap();
+    for (target, reference, forged_output) in [
+        (
+            CoreOp::ArrayGather,
+            false,
+            Type::dense_array(Type::Prim(Prim::Z)),
+        ),
+        (
+            CoreOp::ArrayGather,
+            true,
+            Type::Optional(Box::new(Type::dense_array(Type::Prim(Prim::R)))),
+        ),
+        (
+            CoreOp::ArrayContract,
+            false,
+            Type::dense_array(Type::Prim(Prim::R)),
+        ),
+        (
+            CoreOp::ArrayContract,
+            true,
+            Type::dense_array(Type::Prim(Prim::Z)),
+        ),
+    ] {
+        let mut forged = ir.clone();
+        let node = forged
+            .arena
+            .iter_mut()
+            .find(|node| match node.kind {
+                ExprKind::Reference(Target::Builtin(op)) => reference && op == target,
+                ExprKind::Call(Target::Builtin(op), _) => !reference && op == target,
+                _ => false,
+            })
+            .unwrap();
+        let mut ty = &mut node.ty;
+        if reference {
+            let arity = builtins::for_operation(target).unwrap().arity;
+            for _ in 0..arity {
+                let Type::Fun(_, next) = ty else {
+                    panic!("expected callable type");
+                };
+                ty = next;
+            }
+        }
+        *ty = forged_output;
+        let diagnostic = validate(&forged).unwrap_err();
+        assert!(
+            diagnostic.message.contains("HIR tensor operation"),
+            "{diagnostic}"
+        );
+    }
+}
+
+#[test]
+fn tensor_admission_links_callback_inputs_to_array_element_types() {
+    let ir = checked_hir(
+        r#"<< "arr";
+                an:array[n] := form [1] [1n];
+                az:array[z] := form [1] [2z];
+                convert(x:array[n], y:array[z]):s := "cell";
+                cells:array[s] := arr.rank2 [0 0] &convert an az;
+                rank:[n]->(array[n]->array[z]->s)->array[n]->array[z]->array[s] := &arr.rank2;"#,
+    );
+    validate(&ir).unwrap();
+    for reference in [false, true] {
+        let mut forged = ir.clone();
+        let callback = if reference {
+            let node = forged
+                .arena
+                .iter_mut()
+                .find(|node| {
+                    matches!(
+                        node.kind,
+                        ExprKind::Reference(Target::Builtin(CoreOp::ArrayRankPair))
+                    )
+                })
+                .unwrap();
+            let Type::Fun(_, args) = &mut node.ty else {
+                panic!("expected checked ranks");
+            };
+            let Type::Fun(callback, _) = args.as_mut() else {
+                panic!("expected checked callback");
+            };
+            callback.as_mut()
+        } else {
+            let callback = forged
+                .arena
+                .iter()
+                .find_map(|node| match &node.kind {
+                    ExprKind::Call(Target::Builtin(CoreOp::ArrayRankPair), args) => Some(args[1]),
+                    _ => None,
+                })
+                .unwrap();
+            &mut forged.arena[callback.0].ty
+        };
+        let Type::Fun(_, rest) = callback else {
+            panic!("expected curried callback");
+        };
+        let Type::Fun(right, _) = rest.as_mut() else {
+            panic!("expected second callback input");
+        };
+        **right = Type::dense_array(Type::Prim(Prim::R));
+        let diagnostic = validate(&forged).unwrap_err();
+        assert!(
+            diagnostic.message.contains("HIR tensor operation"),
+            "{diagnostic}"
+        );
+    }
+}
+
+#[test]
+fn forged_algebra_result_and_reference_domains_are_rejected() {
+    let ir = checked_hir(
+        r#"<<"lin"; m:array[n] := form [1 1] [2];
+                det:z^linerr := lin.det m; f:array[n]->z^linerr := &lin.det;"#,
+    );
+    validate(&ir).unwrap();
+    for reference in [false, true] {
+        let mut forged = ir.clone();
+        let node = forged
+            .arena
+            .iter_mut()
+            .find(|node| match node.kind {
+                ExprKind::Reference(Target::Builtin(CoreOp::LinDet)) => reference,
+                ExprKind::Call(Target::Builtin(CoreOp::LinDet), _) => !reference,
+                _ => false,
+            })
+            .unwrap();
+        let value = match &mut node.ty {
+            Type::Fun(_, out) => out.as_mut(),
+            result => result,
+        };
+        let Type::Result(ok, _) = value else {
+            panic!("expected a checked fallible determinant")
+        };
+        **ok = Type::Prim(Prim::Q);
+        let diagnostic = validate(&forged).unwrap_err();
+        assert!(
+            diagnostic.message.contains("HIR lin.det signature"),
+            "{diagnostic}"
+        );
+    }
+}
+#[test]
+fn forged_string_arithmetic_witnesses_are_rejected() {
+    let base = checked_hir(
+        r#"a := + "x" "y"; b := +/ ["z"];
+                add:s->s->s := &+; cat:[s]->s := &+/;"#,
+    );
+    validate(&base).unwrap();
+    for op in [CoreOp::Add, CoreOp::Sum] {
+        let mut forged = base.clone();
+        let call = forged
+                .arena
+                .iter_mut()
+                .find(|node| matches!(node.kind, ExprKind::Call(Target::Builtin(actual), _) if actual == op))
+                .unwrap();
+        let at = call.span;
+        call.ty = Type::Prim(Prim::Z);
+        if op == CoreOp::Add {
+            call.evidence = Some(Operation::Numeric {
+                operator: "+".into(),
+                result: call.ty.clone(),
+            });
+        }
+        let diagnostic = validate(&forged).unwrap_err();
+        assert!(
+            diagnostic.message.contains("HIR string monoid signature"),
+            "{diagnostic}"
+        );
+        assert_eq!(diagnostic.structured().unwrap().primary, at);
+
+        let mut forged = base.clone();
+        let reference = forged
+                .arena
+                .iter_mut()
+                .find(|node| matches!(node.kind, ExprKind::Reference(Target::Builtin(actual)) if actual == op))
+                .unwrap();
+        let Type::Fun(first, _) = &mut reference.ty else {
+            panic!("a checked reference must have a function type");
+        };
+        **first = Type::Prim(Prim::Z);
+        let at = reference.span;
+        let diagnostic = validate(&forged).unwrap_err();
+        assert!(
+            diagnostic.message.contains("HIR string monoid signature"),
+            "{diagnostic}"
+        );
+        assert_eq!(diagnostic.structured().unwrap().primary, at);
+    }
+}
+
+#[test]
+fn forged_complex_arithmetic_and_projections_are_rejected() {
+    let base = checked_hir(
+        r#"<<"cx"; a := cx.make 1 2; b := + a a;
+                f:cx->cx->cx := &/; re:cx->r := &cx.re;"#,
+    );
+    validate(&base).unwrap();
+    for variant in [CoreOp::Add, CoreOp::Div, CoreOp::CxRe] {
+        let mut forged = base.clone();
+        let node = forged
+            .arena
+            .iter_mut()
+            .find(|node| match node.kind {
+                ExprKind::Reference(Target::Builtin(op))
+                | ExprKind::Call(Target::Builtin(op), _) => op == variant,
+                _ => false,
+            })
+            .unwrap();
+        let real = Type::Prim(Prim::R);
+        match (&mut node.kind, &mut node.ty) {
+            (ExprKind::Call(_, _), ty) => {
+                *ty = real.clone();
+                let Some(Operation::Numeric { result, .. }) = &mut node.evidence else {
+                    panic!("expected arithmetic witness")
+                };
+                *result = real;
+            }
+            (ExprKind::Reference(_), Type::Fun(first, _)) => **first = real,
+            _ => panic!("expected a checked complex operation"),
+        }
+        let diagnostic = validate(&forged).unwrap_err();
+        assert!(
+            diagnostic.message.contains("HIR complex arithmetic")
+                || diagnostic.message.contains("HIR cx.re signature"),
+            "{diagnostic}"
+        );
+    }
+}
