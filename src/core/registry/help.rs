@@ -116,6 +116,30 @@ impl Builtin {
                 "Apply an optional callable to an optional argument only when both are present; otherwise yield absence.",
                 None,
             ),
+            OptOrElse => (
+                "Return the optional unchanged when present. Otherwise invoke the deferred ()->?a alternative once. Both operand expressions are evaluated strictly before selection.",
+                None,
+            ),
+            OptFilter => (
+                "Retain a present payload only when the predicate returns true. An absent input skips the predicate.",
+                None,
+            ),
+            OptFold => (
+                "Eliminate an optional using a deferred unit callback on absence or a payload callback on presence. Only the selected callable is invoked.",
+                None,
+            ),
+            OptJoin => (
+                "Remove one layer of optionality without forcing the payload. Outer absence or present absence both become absence.",
+                None,
+            ),
+            OptZip => (
+                "Pair two present payloads. If either operand is absent, return absence. Both operands are evaluated strictly.",
+                None,
+            ),
+            OptGuard => (
+                "Turn true into present unit and false into absence.",
+                None,
+            ),
             OptCollect | OptTraverse => (
                 "Collect present payloads in input order, yielding absence on the first absent item. opt.traverse applies its optional-valued callback left to right and stops invoking it at the first absence.",
                 None,

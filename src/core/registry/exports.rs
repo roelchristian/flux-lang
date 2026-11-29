@@ -31,7 +31,10 @@ const LEGACY_TABLE: &[Member] = exports!(
 const STATISTICS: &[Member] = exports!("stat": "avg", "pct");
 const LEGACY_STATISTICS: &[Member] = exports!("stats": "avg", "mean", "pct", "sd", "cor");
 
-const OPT: &[Member] = exports!("opt": "map", "bind", "result", "ap", "collect", "traverse");
+const OPT: &[Member] = exports!(
+    "opt": "map", "bind", "result", "ap", "collect", "traverse",
+    "or_else", "filter", "fold", "join", "zip", "guard"
+);
 const RES: &[Member] = exports!(
     "res": "map", "bind", "maperr", "collect", "partition", "ok", "optional", "ap", "traverse", "bimap"
 );

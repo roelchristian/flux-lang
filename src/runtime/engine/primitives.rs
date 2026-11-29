@@ -424,6 +424,12 @@ impl Eval<'_> {
                     "checked relation requires operand evidence",
                 ));
             }
+            OptOrElse | OptFilter | OptFold | OptJoin | OptZip | OptGuard => {
+                return Err(invariant(
+                    span,
+                    "checked optional operation requires operand evidence",
+                ));
+            }
             OptMap | OptBind | OptResult | ResMap | ResMapErr | ResCollect | ResPartition
             | ResOk | ResOptional | ResBind | ResultSuccess | ResultFailure | ReadLine | FsList
             | OptAp | OptCollect | OptTraverse | ResAp | ResTraverse | ResBimap | SeqAp

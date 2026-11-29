@@ -514,6 +514,7 @@ pub(super) fn relational_same(left: &Type, right: &Type) -> bool {
 pub(super) fn uses_contextual_signature(op: CoreOp) -> bool {
     use CoreOp::*;
     op.context_signature().is_some()
+        || op.optional_utility()
         || op.sequence_window_map()
         || matches!(op, Map | ResOk | ResultFailure | Iterate)
 }
@@ -592,6 +593,23 @@ pub(super) fn contextual_signature(
         check() == Some(true)
     } else {
         match (op, inputs, output) {
+            (OptOrElse, [deferred, source @ Type::Optional(_)], Type::Optional(_)) => {
+                relational_same(source, output) && unary(deferred, &Type::Prim(Prim::Unit), output)
+            }
+            (OptFilter, [predicate, source @ Type::Optional(item)], Type::Optional(_)) => {
+                relational_same(source, output) && unary(predicate, item, &Type::Prim(Prim::B))
+            }
+            (OptFold, [absent, present, Type::Optional(item)], _) => {
+                unary(absent, &Type::Prim(Prim::Unit), output) && unary(present, item, output)
+            }
+            (OptJoin, [Type::Optional(inner)], Type::Optional(_)) => relational_same(inner, output),
+            (OptZip, [Type::Optional(left), Type::Optional(right)], Type::Optional(item)) => {
+                matches!(item.as_ref(), Type::Tuple(items) if matches!(items.as_slice(),
+                    [a, b] if relational_same(a, left) && relational_same(b, right)))
+            }
+            (OptGuard, [Type::Prim(Prim::B)], Type::Optional(item)) => {
+                item.as_ref() == &Type::Prim(Prim::Unit)
+            }
             (ResultFailure, [item], Type::Result(_, err)) => relational_same(item, err),
             (ResOk, [Type::Result(..)], Type::Prim(Prim::B)) => true,
             (

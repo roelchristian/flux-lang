@@ -2077,6 +2077,12 @@ original failure provenance, leaving callback contexts nested.
 | `opt.ap MF MX` | `?(a->b) ?a -> ?b` |
 | `opt.collect VALUES` | `[?a] -> ?[a]` |
 | `opt.traverse F XS` | `(a->?b) [a] -> ?[b]` |
+| `opt.or_else DEFERRED VALUE` | `(()->?a) ?a -> ?a` |
+| `opt.filter PRED VALUE` | `(a->b) ?a -> ?a`, where `b` is Boolean |
+| `opt.fold ABSENT PRESENT VALUE` | `(()->v) (a->v) ?a -> v` |
+| `opt.join VALUE` | `?(?a) -> ?a` |
+| `opt.zip MX MY` | `?a ?b -> ?(a,b)` |
+| `opt.guard BOOL` | `b -> ?()` |
 | `opt.result ERROR VALUE` | `e ?a -> a^e` |
 | `res.map F RESULT` | `(a->b) (a^e) -> b^e` |
 | `res.bind F RESULT` | `(a->b^e) (a^e) -> b^e` |
@@ -2088,8 +2094,19 @@ original failure provenance, leaving callback contexts nested.
 | `res.partition RESULTS` | `[a^e] -> ([a],[e])` |
 | `res.ok RESULT`, `res.optional RESULT` | `(a^e) -> b`, `(a^e) -> ?a` respectively |
 
-Optional callbacks run on presence only; bind adds no wrapper.
-`opt.result` evaluates ERROR normally and uses it on absence.
+Optional map, bind and filter call their callback only on presence; bind
+adds no wrapper. `opt.or_else` returns a present optional unchanged or
+calls DEFERRED once with unit on absence. `opt.fold` invokes only the
+chosen callback: ABSENT receives unit, PRESENT receives the payload.
+The callback *expressions* are still evaluated strictly, in written
+order. Put delayed work inside a callback's body, not in its
+construction. Neither operation forces a returned action.
+
+`opt.join` removes one optional layer, equivalently optional bind with
+identity. `opt.zip` pairs the payloads when both are present; it does not
+defer either operand. `opt.guard` returns present unit for true and
+absence for false. `opt.result` evaluates ERROR normally and uses it on
+absence.
 Result maps run on their matching branch; `res.maperr` keeps provenance.
 `res.bind` returns the callback result on success or the existing failure
 unchanged. The input and callback results must share an error type.

@@ -247,6 +247,67 @@ fn sequence_product(
     Ok(V::Sequence(product))
 }
 
+fn optional_utility(
+    op: CoreOp,
+    values: &[V],
+    types: &[Type],
+    output: &Type,
+    eval: &mut Eval<'_>,
+    span: Span,
+) -> R<V> {
+    use crate::types::Prim;
+    use CoreOp::*;
+    let optional = Partial::Option;
+    let unit = Type::Prim(Prim::Unit);
+    match (op, values, types) {
+        (OptOrElse, [deferred, source], [_, Type::Optional(_)]) => {
+            match optional.open(source, span)? {
+                Ok(_) => Ok(source.clone()),
+                Err(_) => invoke(eval, deferred, &V::Unit, &unit, output, span),
+            }
+        }
+        (OptFilter, [predicate, source], [_, Type::Optional(item)]) => {
+            let value = match optional.open(source, span)? {
+                Ok(value) => value,
+                Err(absent) => return Ok(absent),
+            };
+            match invoke(eval, predicate, value, item, &Type::Prim(Prim::B), span)? {
+                V::Bool(true) => Ok(source.clone()),
+                V::Bool(false) => Ok(V::Optional(None)),
+                _ => Err(invalid(span)),
+            }
+        }
+        (OptFold, [absent, present, source], [_, _, Type::Optional(item)]) => {
+            match optional.open(source, span)? {
+                Ok(value) => invoke(eval, present, value, item, output, span),
+                Err(_) => invoke(eval, absent, &V::Unit, &unit, output, span),
+            }
+        }
+        (OptJoin, [source], [_]) => match optional.open(source, span)? {
+            Ok(inner @ V::Optional(_)) => Ok(inner.clone()),
+            Ok(_) => Err(invalid(span)),
+            Err(absent) => Ok(absent),
+        },
+        (OptZip, [left, right], [_, _]) => {
+            let Ok(left) = optional.open(left, span)? else {
+                return Ok(V::Optional(None));
+            };
+            let Ok(right) = optional.open(right, span)? else {
+                return Ok(V::Optional(None));
+            };
+            let fields = resources::SharedValues::try_collect(
+                2,
+                span,
+                [Ok(left.clone()), Ok(right.clone())],
+            )?;
+            Ok(optional.close(V::Tuple(fields)))
+        }
+        (OptGuard, [V::Bool(true)], [_]) => Ok(optional.close(V::Unit)),
+        (OptGuard, [V::Bool(false)], [_]) => Ok(V::Optional(None)),
+        _ => Err(invalid(span)),
+    }
+}
+
 pub(super) fn apply(
     op: CoreOp,
     values: &[V],
@@ -256,6 +317,9 @@ pub(super) fn apply(
     span: Span,
 ) -> R<V> {
     use CoreOp::*;
+    if op.optional_utility() {
+        return optional_utility(op, values, types, output, eval, span);
+    }
     match (op, values, types, output) {
         (OptAp, [f, x], [_, Type::Optional(input)], Type::Optional(output)) => {
             apply_partial(Partial::Option, (f, x), (input, output), eval, span)

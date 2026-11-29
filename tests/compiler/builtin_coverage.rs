@@ -138,6 +138,12 @@ const PURE_CONTEXTS: &[Case] = &[
     ("@>/", "@>/ &maybe [4z 7z]", "?1 [5 8]"),
     // This identity is reached through the written modifier, never an import.
     ("iter.repeat", "@ (@>^ 3n &inc) 2z", "5"),
+    ("opt.or_else", "opt.or_else &fallback ?0", "?1 9"),
+    ("opt.filter", "opt.filter &positive (?1 -2z)", "?0"),
+    ("opt.fold", "opt.fold &empty_value &inc (?1 4z)", "5"),
+    ("opt.join", "opt.join (?1 (?1 4z))", "?1 4"),
+    ("opt.zip", "opt.zip (?1 4z) (?1 9z)", "?1 (4, 9)"),
+    ("opt.guard", "opt.guard 1b", "?1 ()"),
     ("opt.ap", "opt.ap (?1 &inc) (?1 4z)", "?1 5"),
     ("opt.collect", "opt.collect [?1 3z ?1 4z]", "?1 [3 4]"),
     ("opt.traverse", "opt.traverse &maybe [3z 4z]", "?1 [4 5]"),
@@ -1101,6 +1107,9 @@ result_plus_ten(x:z):!(z^s) := act.pure (^1 (+ x 10z));
 maybe(x:z):?z := ?1 (inc x);
 success(x:z):z^s := ^1 (inc x);
 code(x:s):z := 23z;
+fallback(u:()):?z := ?1 9z;
+positive(x:z):b := > x 0z;
+empty_value(u:()):z := 9z;
 ready_fn:(z->z)^s := ^1 &inc;
 ready_arg:z^s := ^1 4z;
 failed_arg:z^s := ^0 "missing";
