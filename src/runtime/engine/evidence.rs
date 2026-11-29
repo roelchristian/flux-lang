@@ -6,7 +6,7 @@ use crate::{
     hir_eval::{resources, NumericResult, V},
     types::{ConstructorHead, ConstructorHeadRef, Row, Type},
 };
-use std::rc::Rc;
+use std::{borrow::Cow, rc::Rc};
 
 #[derive(Default)]
 pub(super) struct Instances {
@@ -339,6 +339,10 @@ pub(super) enum ContextualMethod {
     NominalMap(crate::resolve::SymbolId),
 }
 
+fn needs_lexical_instance(ty: &Type) -> bool {
+    ty.find_map(Type::variable_id).is_some()
+}
+
 impl Eval<'_> {
     /// Resolve a checked method from lexically supplied constructor evidence.
     /// There is no runtime instance search or inspection of operand values.
@@ -384,6 +388,16 @@ impl Eval<'_> {
             return form.builtin_kernel(kind).map(ContextualMethod::Native);
         }
         None
+    }
+
+    /// Borrow checked types that dispatch only reads. Closed types are
+    /// independent of the active evidence, even within a polymorphic frame.
+    pub(super) fn type_for_dispatch<'ty>(&self, ty: &'ty Type, env: usize) -> Cow<'ty, Type> {
+        if self.frames[env].type_scope.is_none() || !needs_lexical_instance(ty) {
+            Cow::Borrowed(ty)
+        } else {
+            Cow::Owned(self.type_at(ty, env))
+        }
     }
 
     pub(super) fn type_at(&self, ty: &Type, env: usize) -> Type {
@@ -544,6 +558,25 @@ mod tests {
             ..Default::default()
         })
         .unwrap()
+    }
+
+    #[test]
+    fn dispatch_instantiation_detects_nested_type_row_and_constructor_variables() {
+        let z = Type::Prim(Prim::Z);
+        let record = |field, tail| {
+            Type::Record(Row {
+                fields: vec![("field".into(), field)],
+                tail,
+            })
+        };
+        let wrap = |item| Type::actres(z.clone(), Type::Optional(Box::new(item)));
+        assert!(!needs_lexical_instance(&wrap(record(z.clone(), None))));
+        assert!(needs_lexical_instance(&wrap(record(Type::Var(1), None))));
+        assert!(needs_lexical_instance(&wrap(record(z.clone(), Some(2)))));
+        assert!(needs_lexical_instance(&wrap(record(
+            Type::ApplyCtor(3, Box::new(Type::Prim(Prim::Z))),
+            None
+        ))));
     }
 
     #[test]
