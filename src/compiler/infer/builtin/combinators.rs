@@ -104,6 +104,9 @@ impl Engine<'_> {
         op: CoreOp,
         want: Option<&Type>,
     ) -> (Vec<Type>, Type) {
+        if op.optional_utility() {
+            return self.optional_signature(op, want);
+        }
         use ContextForm::*;
         let signature = op
             .context_signature()
@@ -166,6 +169,50 @@ impl Engine<'_> {
                 )
             }
         }
+    }
+
+    fn optional_signature(&mut self, op: CoreOp, want: Option<&Type>) -> (Vec<Type>, Type) {
+        use CoreOp::*;
+        let want = want.map(|ty| self.cx.resolve(ty));
+        let unit = p(Prim::Unit);
+        if op == OptFold {
+            let input = self.cx.fresh();
+            let output = want.unwrap_or_else(|| self.cx.fresh());
+            return (
+                vec![
+                    f(unit, output.clone()),
+                    f(input.clone(), output.clone()),
+                    o(input),
+                ],
+                output,
+            );
+        }
+        if op == OptGuard {
+            return (vec![p(Prim::B)], o(unit));
+        }
+        let item = match want {
+            Some(Type::Optional(inner)) => *inner,
+            _ => self.cx.fresh(),
+        };
+        let output = o(item.clone());
+        let inputs = match op {
+            OptOrElse => vec![f(unit, output.clone()), output.clone()],
+            OptFilter => vec![f(item, p(Prim::B)), output.clone()],
+            OptJoin => vec![o(output.clone())],
+            OptZip => {
+                let (left, right) = match item {
+                    Type::Tuple(mut items) if items.len() == 2 => {
+                        let right = items.pop().unwrap();
+                        (items.pop().unwrap(), right)
+                    }
+                    _ => (self.cx.fresh(), self.cx.fresh()),
+                };
+                let output = o(Type::Tuple(vec![left.clone(), right.clone()]));
+                return (vec![o(left), o(right)], output);
+            }
+            _ => unreachable!("registered optional utility"),
+        };
+        (inputs, output)
     }
 
     pub(super) fn context_call(

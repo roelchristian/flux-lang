@@ -15,6 +15,7 @@ mod nary_tacit;
 mod numerus;
 mod offside_layout;
 mod operatoria;
+mod optio;
 mod ordo_structura;
 mod patterns;
 mod sequence_patterns;

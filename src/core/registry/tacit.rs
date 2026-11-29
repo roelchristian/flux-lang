@@ -39,7 +39,8 @@ impl Builtin {
                 ArrayReduce | ArrayReduceAxes | ArrayFold | ArrayFoldAxes | ArrayScanAxis
                 | StreamFold,
             ) => (&[(1, 2)], true),
-            Some(ResBimap) => (&[(0, 1), (1, 1)], true),
+            Some(ResBimap | OptFold) => (&[(0, 1), (1, 1)], true),
+            Some(OptOrElse | OptFilter) => (&[(0, 1)], true),
             Some(PrefixWindowMap | SuffixWindowMap) => (&[(0, 1)], true),
             Some(ArrayRankMap | SequenceWindowMap | SequenceBlockMap) => (&[(1, 1)], true),
             Some(ArrayWindowMap) => (&[(2, 1)], true),

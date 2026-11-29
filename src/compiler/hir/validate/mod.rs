@@ -1113,6 +1113,46 @@ mod tests {
     }
 
     #[test]
+    fn optional_choice_rejects_forged_callback_evidence() {
+        let ir = checked_hir(
+            r#"<< "opt";
+                fallback(u:()):?z := ?1 9z;
+                result := opt.or_else &fallback (?1 7z);
+                reference:(()->?z)->?z->?z := &opt.or_else;"#,
+        );
+        validate(&ir).unwrap();
+        for reference in [false, true] {
+            let mut forged = ir.clone();
+            let node = forged
+                .arena
+                .iter_mut()
+                .find(|node| match node.kind {
+                    ExprKind::Call(Target::Builtin(CoreOp::OptOrElse), _) => !reference,
+                    ExprKind::Reference(Target::Builtin(CoreOp::OptOrElse)) => reference,
+                    _ => false,
+                })
+                .unwrap();
+            let mut output = &mut node.ty;
+            if reference {
+                for _ in 0..2 {
+                    let Type::Fun(_, rest) = output else {
+                        panic!("expected fully checked optional-or-else signature")
+                    };
+                    output = rest;
+                }
+            }
+            let Type::Optional(item) = output else {
+                panic!("expected optional result")
+            };
+            **item = Type::Prim(Prim::S);
+            assert!(validate(&forged)
+                .unwrap_err()
+                .message
+                .contains("HIR contextual operation"));
+        }
+    }
+
+    #[test]
     fn fallible_action_signatures_validate_directly_and_as_references() {
         let ir = checked_hir(
             r#"

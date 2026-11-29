@@ -443,6 +443,12 @@ pub enum CoreOp {
     SequencePure,
     SeqCollect,
     SeqTraverse,
+    OptOrElse,
+    OptFilter,
+    OptFold,
+    OptJoin,
+    OptZip,
+    OptGuard,
 }
 
 impl CoreOp {
@@ -571,7 +577,24 @@ impl CoreOp {
         }
     }
 
+    /// Optional-specific choice, elimination and derived operations, not
+    /// optimizations or extensions of ordinary outer-context binding.
+    pub(crate) const fn optional_utility(self) -> bool {
+        matches!(
+            self,
+            Self::OptOrElse
+                | Self::OptFilter
+                | Self::OptFold
+                | Self::OptJoin
+                | Self::OptZip
+                | Self::OptGuard
+        )
+    }
+
     pub(crate) const fn pure_context_combinator(self) -> bool {
+        if self.optional_utility() {
+            return true;
+        }
         match self.context_signature() {
             Some(signature) => signature.shared_pure_kernel(),
             None => false,
@@ -581,6 +604,9 @@ impl CoreOp {
     /// Contextual signature checking. Result collection keeps its existing
     /// evaluator path and allocation policy instead of the traversal kernel.
     pub(crate) const fn context_combinator(self) -> bool {
+        if self.optional_utility() {
+            return true;
+        }
         match self.context_signature() {
             Some(signature) => signature.shared_inference(),
             None => false,
