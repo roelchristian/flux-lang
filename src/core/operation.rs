@@ -1,6 +1,9 @@
 //! Checked primitive identities shared by the registry, HIR and runtime.
 use crate::types::Type;
 
+mod context;
+pub(crate) use context::{ContextForm, ContextKind};
+
 #[repr(usize)]
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
 pub enum CoreOp {
@@ -452,10 +455,7 @@ impl CoreOp {
 
     /// Surface aliases replaced with concrete, checked operations before HIR admission.
     pub(crate) const fn context_alias(self) -> bool {
-        matches!(
-            self,
-            Self::ContextApply | Self::ContextBind | Self::ContextTraverse | Self::ContextCollect
-        )
+        ContextForm::alias(self).is_some()
     }
 
     pub(crate) fn context_selector<'a>(
@@ -496,34 +496,18 @@ impl CoreOp {
     }
 
     pub(crate) fn context_identity(self, argument: &Type, output: Option<&Type>) -> Option<Self> {
-        use CoreOp::*;
+        let form = ContextForm::alias(self)?;
         let argument = match (argument, output) {
             (Type::Var(_), Some(output)) => output,
             _ => argument,
         };
-        let matches = match (self, argument) {
-            (ContextApply, Type::Optional(_)) => OptAp,
-            (ContextApply, Type::Result(..)) => ResAp,
-            (ContextApply, Type::Action(_)) => ActionAp,
-            (ContextApply, Type::Seq(_)) => SeqAp,
-            (ContextBind, Type::Optional(_)) => OptBind,
-            (ContextBind, Type::Result(..)) => ResBind,
-            (ContextBind, Type::Action(_)) => ActionBind,
-            (ContextBind, Type::Seq(_)) => SeqBind,
-            (ContextTraverse, Type::Optional(_)) => OptTraverse,
-            (ContextTraverse, Type::Result(..)) => ResTraverse,
-            (ContextTraverse, Type::Action(_)) => ActionTraverse,
-            (ContextCollect, Type::Optional(_)) => OptCollect,
-            (ContextCollect, Type::Result(..)) => ResCollect,
-            (ContextCollect, Type::Action(_)) => ActionCollect,
-            // Unproductive calls with bottom operands never dispatch.
-            (ContextApply, Type::Never) if output == Some(&Type::Never) => OptAp,
-            (ContextBind, Type::Never) if output == Some(&Type::Never) => OptBind,
-            (ContextTraverse, Type::Never) if output == Some(&Type::Never) => OptTraverse,
-            (ContextCollect, Type::Never) if output == Some(&Type::Never) => OptCollect,
-            _ => return None,
+        // Unproductive calls with bottom operands never dispatch.
+        let kind = if argument == &Type::Never && output == Some(&Type::Never) {
+            ContextKind::Optional
+        } else {
+            ContextKind::outer(argument)?
         };
-        Some(matches)
+        form.concrete(kind)
     }
 
     pub(crate) const fn lazy_stream(self) -> bool {
@@ -553,40 +537,26 @@ impl CoreOp {
     }
 
     pub(crate) const fn action_combinator(self) -> bool {
-        matches!(
-            self,
-            Self::ActionPure
-                | Self::ActionMap
-                | Self::ActionAp
-                | Self::ActionBind
-                | Self::ActionCollect
-                | Self::ActionTraverse
-                | Self::ActionBindResult
-                | Self::ActionTraverseResult
-                | Self::ActionMapResult
-        )
+        match self.context_signature() {
+            Some(signature) => signature.action(),
+            None => false,
+        }
     }
 
     pub(crate) const fn pure_context_combinator(self) -> bool {
-        matches!(
-            self,
-            Self::OptAp
-                | Self::OptCollect
-                | Self::OptTraverse
-                | Self::ResAp
-                | Self::ResTraverse
-                | Self::ResBimap
-                | Self::SeqAp
-                | Self::SeqBind
-        )
+        match self.context_signature() {
+            Some(signature) => signature.shared_pure_kernel(),
+            None => false,
+        }
     }
 
     /// Contextual signature checking. Result collection keeps its existing
     /// evaluator path and allocation policy instead of the traversal kernel.
     pub(crate) const fn context_combinator(self) -> bool {
-        self.action_combinator()
-            || self.pure_context_combinator()
-            || matches!(self, Self::ResCollect)
+        match self.context_signature() {
+            Some(signature) => signature.shared_inference(),
+            None => false,
+        }
     }
 
     pub(crate) fn record_operation(self) -> bool {

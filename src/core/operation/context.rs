@@ -1,0 +1,197 @@
+//! Concrete contextual capabilities shared by selection, inference and checked HIR.
+use super::{CoreOp, Type};
+
+/// A context constructor and, for Result, its fixed error parameter.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum ContextKind {
+    Optional,
+    Result,
+    Action,
+    Sequence,
+    /// Explicit qualified operations on an action that returns a Result.
+    ActionResult,
+}
+
+impl ContextKind {
+    /// The ordinary symbolic calculus selects only the *outer* context.
+    pub(crate) const fn outer(ty: &Type) -> Option<Self> {
+        match ty {
+            Type::Optional(_) => Some(Self::Optional),
+            Type::Result(..) => Some(Self::Result),
+            Type::Action(_) => Some(Self::Action),
+            Type::Seq(_) => Some(Self::Sequence),
+            _ => None,
+        }
+    }
+
+    pub(crate) const fn has_error(self) -> bool {
+        matches!(self, Self::Result | Self::ActionResult)
+    }
+
+    pub(crate) fn parts(self, ty: &Type) -> Option<(&Type, Option<&Type>)> {
+        match (self, ty) {
+            (Self::Optional, Type::Optional(item))
+            | (Self::Action, Type::Action(item))
+            | (Self::Sequence, Type::Seq(item)) => Some((item, None)),
+            (Self::Result, Type::Result(item, error)) => Some((item, Some(error))),
+            (Self::ActionResult, Type::Action(inner)) => Self::Result.parts(inner),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn wrap(self, item: Type, error: Option<&Type>) -> Type {
+        let item = Box::new(item);
+        match self {
+            Self::Optional => Type::Optional(item),
+            Self::Action => Type::Action(item),
+            Self::Sequence => Type::Seq(item),
+            Self::Result | Self::ActionResult => {
+                let result = Type::Result(
+                    item,
+                    Box::new(
+                        error
+                            .expect("result context has a fixed error type")
+                            .clone(),
+                    ),
+                );
+                if self == Self::ActionResult {
+                    Type::Action(Box::new(result))
+                } else {
+                    result
+                }
+            }
+        }
+    }
+}
+
+/// Algebraic operand roles, independent of representation and overload inference.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum ContextForm {
+    Pure,
+    Map,
+    Apply,
+    Bind,
+    Traverse,
+    Collect,
+    Bimap,
+}
+
+impl ContextForm {
+    pub(crate) const fn alias(op: CoreOp) -> Option<Self> {
+        match op {
+            CoreOp::ContextApply => Some(Self::Apply),
+            CoreOp::ContextBind => Some(Self::Bind),
+            CoreOp::ContextTraverse => Some(Self::Traverse),
+            CoreOp::ContextCollect => Some(Self::Collect),
+            _ => None,
+        }
+    }
+
+    pub(crate) const fn collects(self) -> bool {
+        matches!(self, Self::Traverse | Self::Collect)
+    }
+}
+
+/// Existing evaluator and inference paths are kept independent of the algebra.
+/// In particular, result collection keeps its own allocation policy.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum ContextPath {
+    Action,
+    SharedKernel,
+    ResultCollection,
+    Legacy,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct ContextSignature {
+    pub(crate) kind: ContextKind,
+    pub(crate) form: ContextForm,
+    path: ContextPath,
+}
+
+impl ContextSignature {
+    pub(crate) const fn action(self) -> bool {
+        matches!(self.path, ContextPath::Action)
+    }
+
+    pub(crate) const fn shared_pure_kernel(self) -> bool {
+        matches!(self.path, ContextPath::SharedKernel)
+    }
+
+    pub(crate) const fn shared_inference(self) -> bool {
+        !matches!(self.path, ContextPath::Legacy)
+    }
+}
+
+// One entry per admitted operation. It generates both directions so selection
+// and recognition remain constant time and cannot silently drift apart.
+macro_rules! contextual_operations {
+    ($($op:ident => $kind:ident $form:ident $path:ident,)*) => {
+        impl CoreOp {
+            pub(crate) const fn context_signature(self) -> Option<ContextSignature> {
+                match self {
+                    $(Self::$op => Some(ContextSignature {
+                        kind: ContextKind::$kind,
+                        form: ContextForm::$form,
+                        path: ContextPath::$path,
+                    }),)*
+                    _ => None,
+                }
+            }
+        }
+
+        impl ContextForm {
+            pub(crate) const fn concrete(self, kind: ContextKind) -> Option<CoreOp> {
+                match (kind, self) {
+                    $((ContextKind::$kind, Self::$form) => Some(CoreOp::$op),)*
+                    _ => None,
+                }
+            }
+        }
+    };
+}
+
+contextual_operations! {
+    OptMap => Optional Map Legacy,
+    OptAp => Optional Apply SharedKernel,
+    OptBind => Optional Bind Legacy,
+    OptTraverse => Optional Traverse SharedKernel,
+    OptCollect => Optional Collect SharedKernel,
+    ResMap => Result Map Legacy,
+    ResAp => Result Apply SharedKernel,
+    ResBind => Result Bind Legacy,
+    ResTraverse => Result Traverse SharedKernel,
+    ResCollect => Result Collect ResultCollection,
+    ResBimap => Result Bimap SharedKernel,
+    ActionPure => Action Pure Action,
+    ActionMap => Action Map Action,
+    ActionAp => Action Apply Action,
+    ActionBind => Action Bind Action,
+    ActionTraverse => Action Traverse Action,
+    ActionCollect => Action Collect Action,
+    SeqAp => Sequence Apply SharedKernel,
+    SeqBind => Sequence Bind SharedKernel,
+    ActionMapResult => ActionResult Map Action,
+    ActionBindResult => ActionResult Bind Action,
+    ActionTraverseResult => ActionResult Traverse Action,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn symbolic_selection_uses_only_the_outer_constructor() {
+        let unit = Type::Tuple(vec![]);
+        let inner = ContextKind::Result.wrap(unit.clone(), Some(&unit));
+        let action = ContextKind::Action.wrap(inner, None);
+        assert_eq!(
+            CoreOp::ContextBind.context_identity(&action, None),
+            Some(CoreOp::ActionBind)
+        );
+        assert_eq!(
+            ContextForm::Bind.concrete(ContextKind::ActionResult),
+            Some(CoreOp::ActionBindResult)
+        );
+    }
+}

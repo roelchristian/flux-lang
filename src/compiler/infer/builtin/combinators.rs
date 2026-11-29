@@ -1,6 +1,6 @@
 //! Contextual inference for native action, optional, result, and sequence combinators.
 use super::super::{a, b, f, o, p, result, s, Engine, Env, R};
-use crate::core::operation::CoreOp;
+use crate::core::operation::{ContextForm, CoreOp};
 use crate::parser::Expr;
 use crate::types::{Prim, Type};
 
@@ -104,146 +104,67 @@ impl Engine<'_> {
         op: CoreOp,
         want: Option<&Type>,
     ) -> (Vec<Type>, Type) {
-        use CoreOp::*;
+        use ContextForm::*;
+        let signature = op
+            .context_signature()
+            .expect("operation with a contextual signature");
+        let kind = signature.kind;
+        let form = signature.form;
         let wanted = want.map(|ty| self.cx.resolve(ty));
-        let fallible_action = matches!(
-            op,
-            ActionMapResult | ActionBindResult | ActionTraverseResult
-        );
-        let (payload, error) = match wanted {
-            Some(Type::Action(t)) if fallible_action => match *t {
-                Type::Result(ok, err) => (Some(*ok), Some(*err)),
-                _ => (None, None),
-            },
-            Some(Type::Action(t)) if op.action_combinator() => (Some(*t), None),
-            Some(Type::Optional(t)) if matches!(op, OptAp | OptBind | OptCollect | OptTraverse) => {
-                (Some(*t), None)
-            }
-            Some(Type::Result(ok, err))
-                if matches!(op, ResAp | ResBind | ResTraverse | ResCollect | ResBimap) =>
-            {
-                (Some(*ok), Some(*err))
-            }
-            Some(t @ Type::Seq(_)) if matches!(op, SeqAp | SeqBind) => (Some(t), None),
-            _ => (None, None),
-        };
-        let element = if matches!(
-            op,
-            ActionCollect
-                | ActionTraverse
-                | ActionTraverseResult
-                | OptCollect
-                | OptTraverse
-                | ResTraverse
-                | ResCollect
-                | SeqAp
-                | SeqBind
-        ) {
+        let (payload, error) = wanted
+            .as_ref()
+            .and_then(|ty| kind.parts(ty))
+            .map_or((None, None), |(item, error)| (Some(item), error));
+        let payload = if form.collects() {
             match payload {
-                Some(Type::Seq(item)) => *item,
-                _ => self.cx.fresh(),
+                Some(Type::Seq(item)) => Some(item.as_ref()),
+                _ => None,
             }
         } else {
-            payload.unwrap_or_else(|| self.cx.fresh())
+            payload
         };
+        let element = payload.cloned().unwrap_or_else(|| self.cx.fresh());
         let item = self.cx.fresh();
-        match op {
-            ActionPure => (vec![element.clone()], a(element)),
-            ActionMap => (vec![f(item.clone(), element.clone()), a(item)], a(element)),
-            ActionAp => (
-                vec![a(f(item.clone(), element.clone())), a(item)],
-                a(element),
+        let error = if kind.has_error() {
+            self.saw_result = true;
+            Some(error.cloned().unwrap_or_else(|| self.cx.fresh()))
+        } else {
+            None
+        };
+        let wrap = |ty| kind.wrap(ty, error.as_ref());
+        match form {
+            Pure => (vec![element.clone()], wrap(element)),
+            Map => (
+                vec![f(item.clone(), element.clone()), wrap(item)],
+                wrap(element),
             ),
-            ActionBind => (
-                vec![f(item.clone(), a(element.clone())), a(item)],
-                a(element),
+            Apply => (
+                vec![wrap(f(item.clone(), element.clone())), wrap(item)],
+                wrap(element),
             ),
-            ActionCollect => (vec![s(a(element.clone()))], a(s(element))),
-            ActionTraverse => (
-                vec![f(item.clone(), a(element.clone())), s(item)],
-                a(s(element)),
+            Bind => (
+                vec![f(item.clone(), wrap(element.clone())), wrap(item)],
+                wrap(element),
             ),
-            ActionMapResult | ActionBindResult | ActionTraverseResult => {
-                self.saw_result = true;
-                let error = error.unwrap_or_else(|| self.cx.fresh());
-                let mapped = if op == ActionMapResult {
-                    element.clone()
-                } else {
-                    a(result(element.clone(), error.clone()))
-                };
-                let next = f(item.clone(), mapped);
-                let (input, output) = if op == ActionTraverseResult {
-                    (s(item), s(element))
-                } else {
-                    (a(result(item, error.clone())), element)
-                };
-                (vec![next, input], a(result(output, error)))
+            Traverse => (
+                vec![f(item.clone(), wrap(element.clone())), s(item)],
+                wrap(s(element)),
+            ),
+            Collect => (vec![s(wrap(element.clone()))], wrap(s(element))),
+            Bimap => {
+                let incoming = self.cx.fresh();
+                (
+                    vec![
+                        f(item.clone(), element.clone()),
+                        f(
+                            incoming.clone(),
+                            error.as_ref().expect("result error").clone(),
+                        ),
+                        kind.wrap(item, Some(&incoming)),
+                    ],
+                    wrap(element),
+                )
             }
-            OptAp => (
-                vec![o(f(item.clone(), element.clone())), o(item)],
-                o(element),
-            ),
-            OptBind => (
-                vec![f(item.clone(), o(element.clone())), o(item)],
-                o(element),
-            ),
-            OptCollect => (vec![s(o(element.clone()))], o(s(element))),
-            OptTraverse => (
-                vec![f(item.clone(), o(element.clone())), s(item)],
-                o(s(element)),
-            ),
-            ResAp | ResBind | ResTraverse | ResCollect | ResBimap => {
-                self.saw_result = true;
-                let error = error.unwrap_or_else(|| self.cx.fresh());
-                match op {
-                    ResAp => (
-                        vec![
-                            result(f(item.clone(), element.clone()), error.clone()),
-                            result(item, error.clone()),
-                        ],
-                        result(element, error),
-                    ),
-                    ResBind => (
-                        vec![
-                            f(item.clone(), result(element.clone(), error.clone())),
-                            result(item, error.clone()),
-                        ],
-                        result(element, error),
-                    ),
-                    ResCollect => (
-                        vec![s(result(element.clone(), error.clone()))],
-                        result(s(element), error),
-                    ),
-                    ResTraverse => (
-                        vec![
-                            f(item.clone(), result(element.clone(), error.clone())),
-                            s(item),
-                        ],
-                        result(s(element), error),
-                    ),
-                    ResBimap => {
-                        let incoming = self.cx.fresh();
-                        (
-                            vec![
-                                f(item.clone(), element.clone()),
-                                f(incoming.clone(), error.clone()),
-                                result(item, incoming),
-                            ],
-                            result(element, error),
-                        )
-                    }
-                    _ => unreachable!(),
-                }
-            }
-            SeqAp => (
-                vec![s(f(item.clone(), element.clone())), s(item)],
-                s(element),
-            ),
-            SeqBind => (
-                vec![f(item.clone(), s(element.clone())), s(item)],
-                s(element),
-            ),
-            _ => unreachable!("operation with a contextual signature"),
         }
     }
 
