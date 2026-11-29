@@ -1,0 +1,20 @@
+<< "./reader.flx" : rd
+<< "./state.flx" : st
+
+abort_discard(s: z): ((z, z) ^ s) := ^0 "discard"
+abort_keep(s: z): ((z ^ s), z) := (^0 "keep", + s 1z)
+cannot_discard(x: z, state: z): ((z, z) ^ s) := ^1 (// 1z 0z, state)
+cannot_keep(x: z, state: z): ((z ^ s), z) := (^1 (// 1z 0z), state)
+add(x: z, y: z): z := + x y
+first(s: z): ((z -> z), z) := (@ &add s, + s 1z)
+second(s: z): (z, z) := (* s 2z, + s 3z)
+later(env: z): !z := ! =>
+    mark := ! print "deferred"
+    env
+
+!^ =>
+    ! print (st.bind_discard &cannot_discard &abort_discard 7z, st.bind_keep &cannot_keep &abort_keep 7z)
+    ! print (st.run (st.ap (st.from &first) (st.from &second)) 4z)
+    plan := rd.run (rd.from &later) 5z
+    ! print "still suspended"
+    ! print (! plan)
