@@ -167,6 +167,8 @@ libraries are checked through their consumers. See the
 [Textus literals](library/text-literals.flx) combine raw and multiline text,
 typed formatting, interpolation, and explicit Unicode normalization.
 
+[Ordered aggregation](modules/abstractiones/aggregation-demo.flx) combines independent summaries in a single ordered fold. See the [witness contract](modules/abstractiones/aggregation.md).
+
 [Reader and State](modules/effects/reader-state.flx) demonstrates reusable pure effects and the two observable orders of state and typed failure.
 
 [Context transformers](modules/effects/transformers.flx) uses explicit Optional and Result policies over checked outer contexts.
