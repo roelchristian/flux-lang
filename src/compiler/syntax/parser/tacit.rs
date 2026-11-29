@@ -9,7 +9,9 @@ use crate::{
 };
 use std::ops::Range;
 
+mod arity;
 mod modern;
+pub(super) use arity::PendingArities;
 
 const INPUT: &str = "\0tacit-input";
 const CAPTURE_PREFIX: &str = "\0tacit-capture:";

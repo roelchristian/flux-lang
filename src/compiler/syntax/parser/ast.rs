@@ -20,6 +20,7 @@ pub struct Program {
     pub(super) members: Vec<ModuleMember>,
     pub(super) formatting_applications: Vec<FormattingApplication>,
     pub(super) legacy_scopes: Vec<LegacyScope>,
+    pub(crate) legacy_tacit_residuals: Vec<usize>,
 }
 /// An authored computational opener recognized by the historical parser.
 #[derive(Debug, Clone, PartialEq, Eq)]

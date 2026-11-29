@@ -14,6 +14,8 @@ use super::super::{
     PResult, Parser, SyntaxPolicy, DIRECT_ARITY_LIMIT,
 };
 
+use std::cell::Cell;
+
 #[derive(Clone, Copy)]
 enum Position {
     Root,
@@ -21,25 +23,26 @@ enum Position {
     Callback,
 }
 
+#[derive(Clone, Copy, Default)]
+struct Projections {
+    holes: usize,
+    indexed_or_identity: bool,
+}
+
 #[derive(Clone, Copy)]
-struct Modern {
+struct Modern<'a> {
     cx: Context,
+    projections: &'a Cell<Projections>,
     // Old anonymous callback projections retain their lexical interpretation.
     anonymous_compat: bool,
 }
 
-impl Modern {
-    fn unary(self) -> Self {
-        Self {
-            cx: self.cx.function(),
-            ..self
-        }
-    }
-
-    fn arity(self, arity: usize) -> Self {
-        Self {
+impl Modern<'_> {
+    fn with_arity(self, arity: usize, projections: &Cell<Projections>) -> Modern<'_> {
+        Modern {
             cx: Context { arity, ..self.cx },
-            ..self
+            projections,
+            anonymous_compat: self.anonymous_compat,
         }
     }
 }
@@ -48,7 +51,6 @@ struct PrefixCall<'a> {
     operator: &'a Token,
     name: String,
     arity: usize,
-    builtin: bool,
 }
 
 const MAX_LOWERED_DEPTH: usize = 128;
@@ -122,26 +124,42 @@ fn validate_expansion(root: &Tacit, surrounding_depth: usize) -> PResult<()> {
     Ok(())
 }
 
-fn boundary(token: &str) -> bool {
+pub(super) fn boundary(token: &str) -> bool {
     matches!(
         token,
         "" | ")" | "]" | "}" | ";" | "," | crate::layout::ITEM_BOUNDARY
     )
 }
 
-fn modifier(spelling: &str) -> Option<(combinators::Combinator, usize)> {
-    let (op, _) = crate::builtins::combinator(spelling)?;
+pub(super) fn modifier(spelling: &str) -> Option<(combinators::Combinator, usize)> {
+    let (op, _) = builtins::combinator(spelling)?;
     Some((op, op.modifier_callback_arity()?))
 }
 
 impl Parser {
+    pub(super) fn tacit_operation(&self, head: &str) -> Option<&'static builtins::Builtin> {
+        let native = head
+            .split_once('.')
+            .is_some_and(|(alias, _)| self.aliases.contains_key(alias))
+            || !self
+                .scopes
+                .iter()
+                .rev()
+                .any(|scope| scope.contains_key(head));
+        native
+            .then(|| builtins::lookup(&self.canonical(head)))
+            .flatten()
+    }
+
     /// The declaration parser already consumed a virtual opening delimiter.
     pub(in super::super) fn modern_tacit_body(
         &mut self,
         arity: usize,
         level: usize,
     ) -> PResult<Expr> {
+        let projections = Cell::default();
         let cx = Modern {
+            projections: &projections,
             cx: Context {
                 arity,
                 extended: true,
@@ -158,12 +176,13 @@ impl Parser {
     /// Layout-delimited anonymous forms use the same modern body as the
     /// compact form. Historical mode keeps its legacy callback contexts.
     pub(in super::super) fn modern_anonymous_tacit(&mut self, level: usize) -> PResult<Expr> {
-        let cx = if self.at(self.pos + 1) == ":" {
-            self.anonymous_tacit_context()?
+        let implicit = self.at(self.pos + 1) != ":";
+        let cx = if implicit {
+            self.implicit_anonymous_context()?
         } else {
-            Context::LEGACY
+            self.anonymous_tacit_context()?
         };
-        self.anonymous_tacit(level, cx, "}")
+        self.anonymous_tacit(level, cx, "}", implicit)
     }
 
     /// An authored parenthesis delimitates the same anonymous tacit body
@@ -173,13 +192,23 @@ impl Parser {
         prefix_width: usize,
         level: usize,
     ) -> PResult<Expr> {
-        let cx = if prefix_width == 3 {
-            self.anonymous_tacit_context()?
-        } else {
-            Context::LEGACY
-        };
+        let explicit = (prefix_width == 3)
+            .then(|| self.anonymous_tacit_context())
+            .transpose()?;
         self.expect("(")?;
-        self.anonymous_tacit(level, cx, ")")
+        let cx = match explicit {
+            Some(cx) => cx,
+            None => self.implicit_anonymous_context()?,
+        };
+        self.anonymous_tacit(level, cx, ")", prefix_width != 3)
+    }
+
+    fn implicit_anonymous_context(&self) -> PResult<Context> {
+        let arity = self.infer_anonymous_arity()?;
+        Ok(Context {
+            arity,
+            extended: arity > 1,
+        })
     }
 
     fn anonymous_tacit_context(&mut self) -> PResult<Context> {
@@ -202,11 +231,19 @@ impl Parser {
         })
     }
 
-    fn anonymous_tacit(&mut self, level: usize, cx: Context, closing: &str) -> PResult<Expr> {
+    fn anonymous_tacit(
+        &mut self,
+        level: usize,
+        cx: Context,
+        closing: &str,
+        implicit: bool,
+    ) -> PResult<Expr> {
         let mut captures = Vec::new();
+        let projections = Cell::default();
         let tacit = self.modern_root(
             level,
             Modern {
+                projections: &projections,
                 cx,
                 anonymous_compat: self.syntax == SyntaxPolicy::Historical,
             },
@@ -214,11 +251,11 @@ impl Parser {
             closing,
             &mut captures,
         )?;
-        // Implicit-unary forms construct a function-valued root directly,
+        // Implicit forms construct a function-valued root directly,
         // even in canonical syntax: wrapping a nested function or modifier in
         // an invocation-time closure would delay its own eager captures.
         // The canonical callback parsing rules above are independent of this.
-        if captures.is_empty() && !cx.extended {
+        if captures.is_empty() && implicit {
             Ok(function(tacit, cx, &mut self.origins, false))
         } else {
             Ok(self.finish_tacit_closure(tacit, cx, captures))
@@ -282,7 +319,27 @@ impl Parser {
             Kind::Constant(scalar?)
         } else {
             match token.text.as_str() {
-                "." if cx.cx.arity == 1 => Kind::Input(0),
+                "." if cx.cx.arity == 1 => {
+                    self.mark_tacit_projection(cx)?;
+                    Kind::Input(0)
+                }
+                "_" if self.infer_tacit_inputs => {
+                    let mut used = cx.projections.get();
+                    if used.indexed_or_identity {
+                        return Err(self.mixed_tacit_inputs(self.pos - 1));
+                    }
+                    let index = used.holes;
+                    if index >= cx.cx.arity {
+                        return Err(Error::new(start, format!(
+                            "tacit argument hole {} is outside arity {}", index + 1, cx.cx.arity,
+                        ))
+                        .with_excerpt(token.end)
+                        .with_help("use an explicit arity or group a computed capture before more operands"));
+                    }
+                    used.holes += 1;
+                    cx.projections.set(used);
+                    Kind::Input(index)
+                }
                 "." => {
                     return Err(Error::new(
                         start,
@@ -290,6 +347,7 @@ impl Parser {
                     ))
                 }
                 "$" => {
+                    self.mark_tacit_projection(cx)?;
                     if matches!(position, Position::Callback) && !cx.anonymous_compat {
                         return Err(Error::new(start,
                             "a tacit argument projection is not an implicit callback; use an explicit application"));
@@ -345,8 +403,7 @@ impl Parser {
                 "@" if adjacent && self.eat("{") => {
                     let brace = &self.toks[self.pos - 1];
                     self.computational_scope(start, brace.start..brace.end, "=>")?;
-                    let combiner =
-                        self.modern_term(level, cx.unary(), Position::Callback, captures)?;
+                    let combiner = self.modern_callback(level, cx, 1, captures)?;
                     self.expect_item_boundary()?;
                     let branches = self.tacit_many(level, cx, 1, false, captures)?;
                     Kind::Fork(Box::new(combiner), branches)
@@ -377,12 +434,7 @@ impl Parser {
                     } else {
                         None
                     };
-                    let callback = self.modern_term(
-                        level,
-                        cx.arity(callback_arity),
-                        Position::Callback,
-                        captures,
-                    )?;
+                    let callback = self.modern_callback(level, cx, callback_arity, captures)?;
                     Kind::Modifier(op, count, Box::new(callback))
                 }
                 "@." | "@>." | "@," | "@&" | "@*" | "@?" => {
@@ -408,22 +460,11 @@ impl Parser {
                     Some(Binding::Callable(arity) | Binding::Constructor(arity)) => {
                         let name = self.canonical(atom);
                         if matches!(position, Position::Root) && !boundary(self.peek()) {
-                            // Native imports are present in the lexical scope, just
-                            // like source imports, but only they have native aliases.
-                            let builtin = atom
-                                .split_once('.')
-                                .is_some_and(|(alias, _)| self.aliases.contains_key(alias))
-                                || !self
-                                    .scopes
-                                    .iter()
-                                    .rev()
-                                    .any(|scope| scope.contains_key(atom));
                             self.modern_call(
                                 PrefixCall {
                                     operator: &token,
                                     name,
                                     arity,
-                                    builtin,
                                 },
                                 level,
                                 cx,
@@ -458,6 +499,34 @@ impl Parser {
         })
     }
 
+    fn mark_tacit_projection(&self, cx: Modern) -> PResult<()> {
+        if self.infer_tacit_inputs {
+            let mut used = cx.projections.get();
+            if used.holes > 0 {
+                return Err(self.mixed_tacit_inputs(self.pos - 1));
+            }
+            used.indexed_or_identity = true;
+            cx.projections.set(used);
+        }
+        Ok(())
+    }
+
+    fn modern_callback(
+        &mut self,
+        level: usize,
+        cx: Modern,
+        arity: usize,
+        captures: &mut Vec<Capture>,
+    ) -> PResult<Tacit> {
+        let projections = Cell::default();
+        self.modern_term(
+            level,
+            cx.with_arity(arity, &projections),
+            Position::Callback,
+            captures,
+        )
+    }
+
     fn modern_capture(&mut self, start: usize, captures: &mut Vec<Capture>) -> PResult<Kind> {
         let mark = self.origins.len();
         self.capture_depth += 1;
@@ -485,13 +554,11 @@ impl Parser {
             operator,
             name,
             arity,
-            builtin,
         } = call;
         let mut args = Vec::with_capacity(arity);
-        let roles = builtin
-            .then(|| builtins::lookup(&name))
-            .flatten()
-            .map_or_else(Default::default, |operation| operation.tacit_operands());
+        let roles = self
+            .tacit_operation(&operator.text)
+            .map_or_else(Default::default, builtins::Builtin::tacit_operands);
         for i in 0..arity {
             if boundary(self.peek()) {
                 if i + 1 == arity && cx.cx.arity == 1 && roles.implicit_unary_source {
@@ -512,7 +579,7 @@ impl Parser {
                 .with_excerpt(self.toks.get(self.pos).map_or(self.eof, |next| next.end)));
             }
             let arg = if let Some(count) = roles.callback_arity(i) {
-                let f = self.modern_term(level, cx.arity(count), Position::Callback, captures)?;
+                let f = self.modern_callback(level, cx, count, captures)?;
                 let span = f.span.clone();
                 Tacit {
                     kind: Kind::FunctionArg(Box::new(f), count),
@@ -553,21 +620,25 @@ impl Parser {
                 format!("tacit `{op}` requires unary input"),
             ));
         }
-        let (first_cx, first_role) = match op {
-            "@*" | "@?" if !cx.anonymous_compat => (cx.arity(2), Position::Callback),
-            "@." | "@>." | "@&" | "@*" | "@?" => (cx.unary(), Position::Callback),
-            _ => (cx, Position::Branch),
+        let callback = match op {
+            "@*" | "@?" if !cx.anonymous_compat => Some(2),
+            "@." | "@>." | "@&" | "@*" | "@?" => Some(1),
+            _ => None,
         };
-        let mut first = self.modern_term(level, first_cx, first_role, captures)?;
-        if first_cx.cx.arity != 1 && matches!(first_role, Position::Callback) {
+        let mut first = if let Some(count) = callback {
+            self.modern_callback(level, cx, count, captures)?
+        } else {
+            self.modern_term(level, cx, Position::Branch, captures)?
+        };
+        if let Some(count) = callback.filter(|&count| count != 1) {
             let span = first.span.clone();
             first = Tacit {
-                kind: Kind::FunctionArg(Box::new(first), first_cx.cx.arity),
+                kind: Kind::FunctionArg(Box::new(first), count),
                 span,
             };
         }
         let second = if op == "@&" {
-            self.modern_term(level, cx.unary(), Position::Callback, captures)?
+            self.modern_callback(level, cx, 1, captures)?
         } else {
             self.modern_term(level, cx, Position::Branch, captures)?
         };
@@ -603,12 +674,13 @@ impl Parser {
             }
             // Only the last composition operand receives the outer argument
             // bundle; preceding functions each receive one intermediate.
+            let projections = Cell::default();
             let item_cx = if compose
                 && self
                     .find(self.pos, crate::layout::ITEM_BOUNDARIES, &["}"])
                     .is_some_and(|sep| self.at(sep + 1) != "}")
             {
-                cx.unary()
+                cx.with_arity(1, &projections)
             } else {
                 cx
             };

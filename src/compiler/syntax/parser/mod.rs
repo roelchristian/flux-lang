@@ -97,11 +97,18 @@ enum Binding {
     Record,
 }
 
-type Prelude = (HashMap<String, Binding>, HashSet<String>);
+type Prelude = (
+    HashMap<String, Binding>,
+    HashSet<String>,
+    tacit::PendingArities,
+);
 struct Parser {
     syntax: SyntaxPolicy,
+    infer_tacit_inputs: bool,
+    legacy_tacit_residuals: Option<Vec<usize>>,
     legacy_scopes: Option<Vec<LegacyScope>>,
     toks: Vec<Token>,
+    group_ends: Vec<usize>,
     pos: usize,
     eof: usize,
     scopes: Vec<HashMap<String, Binding>>,

@@ -177,9 +177,13 @@ impl Parser {
             let header = self.declared_arity(head)?;
             self.pos += 2;
             Some(header)
-        } else if self.implicit_unary_header_at(head) {
+        } else if self.implicit_tacit_open_at(head).is_some() {
+            self.record_legacy_tacit_residual(head);
             let name = &self.toks[head];
-            Some((1, name.start..name.end))
+            let Some(Binding::Callable(arity)) = self.lookup(&surface) else {
+                unreachable!("implicit tacit declarations have a hoisted callable arity");
+            };
+            Some((arity, name.start..name.end))
         } else {
             None
         };

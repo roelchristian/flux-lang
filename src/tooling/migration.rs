@@ -21,6 +21,7 @@ pub enum MigrationTarget {
     Ordo,
     Signa,
     Constantia,
+    Numerus,
 }
 
 impl MigrationTarget {
@@ -30,6 +31,7 @@ impl MigrationTarget {
             "0.41" => Some(Self::Ordo),
             "0.42" => Some(Self::Signa),
             "0.45" => Some(Self::Constantia),
+            "0.46" => Some(Self::Numerus),
             _ => None,
         }
     }
@@ -346,6 +348,7 @@ pub fn migrate_path(path: impl AsRef<Path>, target: MigrationTarget) -> Result<S
         MigrationTarget::Ordo => ordo(path.as_ref()),
         MigrationTarget::Signa => symbolic(path.as_ref(), false),
         MigrationTarget::Constantia => symbolic(path.as_ref(), true),
+        MigrationTarget::Numerus => numerus(path.as_ref()),
     }
 }
 
@@ -357,6 +360,43 @@ fn checked(loaded: &LoadedProgram) -> Result<semantic::Prepared<'_>, PathError> 
         &loaded.module_inputs,
     )
     .map_err(|error| PathError::semantic(loaded, error))
+}
+
+fn numerus(path: &Path) -> Result<String, PathError> {
+    use crate::diagnostic::{Category, Diagnostic, Span};
+
+    let old = modules::load_for_numerus_migration(path)?;
+    let prepared = checked(&old)?;
+    let base = root_base(&old);
+    let source = old.root_source();
+    let mut edits: Vec<_> = old
+        .program
+        .legacy_tacit_residuals
+        .iter()
+        .filter_map(|at| at.checked_sub(base).filter(|at| *at < source.len()))
+        .map(|at| Edit {
+            span: at..at,
+            replacement: "/1".to_owned(),
+        })
+        .collect();
+    let migrated = apply_edits(source, &mut edits)
+        .map_err(|error| PathError::semantic(&old, error.offset_by(base)))?;
+    let candidate =
+        modules::load_virtual_with_syntax(&old.root, &migrated, SyntaxPolicy::Canonical)?;
+    let canonical = checked(&candidate)?;
+    if !prepared
+        .hir()
+        .expect("typed-only preparation")
+        .same_migration_execution(canonical.hir().expect("typed-only preparation"))
+    {
+        let diagnostic = Diagnostic::new(
+            Category::MigrationBoundary,
+            Span::at(base),
+            "Numerus migration could change checked execution; write the intended arity explicitly",
+        );
+        return Err(PathError::semantic(&old, diagnostic.into_error()));
+    }
+    Ok(migrated)
 }
 
 fn ordo(path: &Path) -> Result<String, PathError> {
@@ -497,8 +537,7 @@ fn symbolic(path: &Path, normalize_arrays: bool) -> Result<String, PathError> {
     }
     let migrated = apply_edits(source, &mut edits)
         .map_err(|error| PathError::semantic(&old, error.offset_by(base)))?;
-    let candidate =
-        modules::load_virtual_with_syntax(&old.root, &migrated, SyntaxPolicy::Canonical)?;
+    let candidate = modules::load_virtual_for_pre_numerus_migration(&old.root, &migrated)?;
     let canonical = checked(&candidate)?;
     if !prepared
         .hir()

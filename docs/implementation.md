@@ -7,9 +7,15 @@ the Rust crate and records how to verify and measure changes.
 
 Only admitted typed HIR executes, including in the REPL. The frontend
 discovers local and imported callable arities before parsing prefix
-operands; `name =>` declares arity one, while `name/N =>` supplies it explicitly.
-Grouping or indentation delimit nested branches without type-directed
-operand discovery. Tacit bodies lower to hygienic functions, and
+operands. In canonical syntax, `name =>` uses immediate lexical input
+evidence (unary by default); `name/N =>` fixes its arity. With imports
+resolved, the parser indexes normalized delimiters and resolves bare
+aliases and other pending call widths iteratively in each lexical
+scope. The pass respects sequential value shadowing and never uses
+inferred types to choose an operand boundary. Grouping or indentation
+delimits nested branches. Explicit holes are bound in written order;
+callbacks and nested tacit functions have separate inputs. Tacit
+bodies lower to hygienic functions, and
 `!^ =>` lowers to ordinary action and fallible nodes with checked
 unit-action propagation. The [reference](specification.md#tacit-function-algebra)
 gives branch and capture evaluation order.

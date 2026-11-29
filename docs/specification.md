@@ -26,7 +26,7 @@ Neither form infers a direct arity from the type or the body.
 | Form | Contract |
 | --- | --- |
 | `x := EXPR` | Bind an immutable value. A function value is invoked with `@` or `@@`, not direct prefix application to the binding. |
-| `f => BODY`, `f/N => BODY` | Declare a direct callable with N tacit inputs. An omitted suffix means exactly one input. |
+| `f => BODY`, `f/N => BODY` | Declare a direct callable. An explicit N fixes the input count; otherwise lexical evidence determines it (unary by default). |
 | `f(x, y) := EXPR` | Declare a direct callable. The parameter list determines its arity. |
 | `t :: SCHEMA` | Declare a nominal record or sum type, optionally with type parameters. |
 | `f/N := FUNCTION` | Declare a direct callable backed by a tacit function, reference or lambda. Useful when N is smaller than the function's full curried arity. |
@@ -217,16 +217,33 @@ Declare a directly callable function without naming its inputs:
 sq => * . .
 cube => * . sq
 fourth => sq sq
-affine/3 => + (* $1 $2) $3
+affine => + (* $1 $2) $3
+difference => -
 ```
 
-A declaration `name => BODY` has exactly one operand and one tacit input;
-nothing is inferred from its body. The explicit unary spelling
-`name/1 => BODY` remains valid. In `name/N => BODY`, N is both the
+In canonical source, `name => BODY` takes its direct arity from the
+body's lexical input evidence. It can be inferred from the highest
+positional index, the number of argument holes, the arity of a complete
+bare callable body, or a modifier with a fixed invocation arity. Bare `.`
+requires one input. Without evidence the default is one. An explicit
+annotation describes the resulting type; it never supplies direct arity.
+
+In `name/N => BODY`, N is both the
 direct call's operand count and the tacit body's input count, from 1 to
 64. For example, write `sq : ~a -> ~a | num ~a => * . .` with a complete
 annotation. When written, the slash, name and unsuffixed numeral are
-adjacent. Interfaces publish N independently of type. A line-ending
+adjacent. Explicit arity is the input count even if some inputs go
+unused: `first/2 => $1` accepts and ignores a second operand. Interfaces
+publish the resolved count independently of type. Forward bare aliases
+are resolved lexically before parsing operands; a bare-alias cycle needs
+an explicit `/N` on a member. Inconsistent evidence is rejected instead
+of selecting an interpretation by type. Historical mode still treats
+an omitted arity as one: preserve the prior residual function meaning
+of a declaration such as `difference => -` by writing
+`difference/1 => -` when migrating. To preserve that behavior
+mechanically in canonical pre-Numerus source, use
+`flux migrate --to 0.46 FILE` to print a checked candidate with explicit
+unary arities. Migrate dependencies first. A line-ending
 `Name =>` followed by field assignments in expression position still
 constructs a nominal record only if Name resolves to its constructor. A body can follow `=>` on the same line or start
 on the next line at a deeper margin. Direct operands evaluate once, left
@@ -240,8 +257,15 @@ Inside a unary tacit expression, `.` supplies its input. In an ordinary
 expression, `.` is the first-class polymorphic identity; `&.` remains
 compatible. `.field` and `.1` are unchanged. In a tacit body, `$1` through
 `$N` select its arguments; the numeral must be adjacent and unsuffixed.
-Bare `$` still belongs to a pipeline. A tuple is one argument, not an
-implicit list of arguments to spread.
+Bare `$` still belongs to a pipeline. In canonical tacit bodies,
+each `_` binds a different input in written order: `* _ _` multiplies
+two inputs, whereas `* . .` squares one. For duplicate or reordered
+inputs, use indexed projections. A tacit input scope cannot mix holes
+with either `.` or indexed projections. Nested anonymous functions
+and callback input scopes have independent inputs; computed captures
+do not contribute input evidence. Outside a tacit body, the meanings
+of `_` in patterns and types are unchanged. A tuple is one argument,
+not an implicit list of arguments to spread.
 
 Numerical, string, character, Boolean and unit literals are constant
 branches and use ordinary literal typing. A name is not an implicit
@@ -345,20 +369,20 @@ branch when the body has more than one input. They retain the ordinary operators
 types, ordering and failure rules; none implicitly executes actions
 or unwraps optionals or results.
 
-### Explicit tacit arity
+### Anonymous tacit arity
 
-Write `&(BODY)` for a compact first-class unary tacit function or
-`&N:(BODY)` for N inputs, where N is an unsuffixed integer from 1 to 64.
-The prefix punctuation is adjacent. For example, `&(* . .)` squares its
-input, and `&2:(- $2 $1)` subtracts the first argument from the second.
+Write `&(BODY)` for a compact first-class tacit function with inferred
+arity, or `&N:(BODY)` for an explicit count from 1 to 64. The prefix
+punctuation is adjacent. For example, `&(* . .)` squares its input, and
+`&(- $2 $1)` subtracts the first argument from the second.
 The parentheses delimit a single modern tacit expression: they do not
 denote an ordinary tuple or an additional call. A compact function may
 itself be an operand, for example `@: &(* . .) xs`. Compact and layout
 bodies use the same lexical references, capture timing and generalization
 rules.
 
-`& =>` constructs a first-class unary function and `&N: =>` constructs
-a first-class function of N inputs; neither declares a directly callable
+`& =>` uses the same lexical inference rules for a layout body;
+`&N: =>` fixes the number of inputs. Neither declares a directly callable
 name. Braced anonymous functions and forks belong to the historical
 policy. Use a nested explicit-arity tacit function as a combiner when
 operands need independent input arities.
