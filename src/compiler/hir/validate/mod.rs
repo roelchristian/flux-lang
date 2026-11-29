@@ -981,6 +981,57 @@ mod tests {
     }
 
     #[test]
+    fn contextual_unit_lowers_to_concrete_checked_calls_and_references() {
+        let ir = checked_hir(
+            "a:?z := @1 3z; b:z^s := @1 4z; c:!z := @1 5z; d:[z] := @1 6z; unit:z->[z] := &@1;",
+        );
+        validate(&ir).unwrap();
+        for expected in [
+            CoreOp::Present,
+            CoreOp::ResultSuccess,
+            CoreOp::ActionPure,
+            CoreOp::SequencePure,
+        ] {
+            assert!(ir.arena.iter().any(|node| matches!(
+                node.kind,
+                ExprKind::Call(Target::Builtin(op), _) if op == expected
+            )));
+        }
+
+        let mut forged = ir.clone();
+        let reference = forged
+            .arena
+            .iter_mut()
+            .find(|node| {
+                matches!(
+                    node.kind,
+                    ExprKind::Reference(Target::Builtin(CoreOp::SequencePure))
+                )
+            })
+            .expect("first-class contextual unit selects a concrete sequence operation");
+        reference.ty = Type::Fun(Box::new(Type::Prim(Prim::Z)), Box::new(Type::Prim(Prim::S)));
+        assert!(validate(&forged)
+            .unwrap_err()
+            .message
+            .contains("HIR contextual operation"));
+
+        let mut forged = ir;
+        let target = forged
+            .arena
+            .iter_mut()
+            .find_map(|node| match &mut node.kind {
+                ExprKind::Call(target @ Target::Builtin(CoreOp::SequencePure), _) => Some(target),
+                _ => None,
+            })
+            .unwrap();
+        *target = Target::Builtin(CoreOp::ContextPure);
+        assert!(validate(&forged)
+            .unwrap_err()
+            .message
+            .contains("concrete identity"));
+    }
+
+    #[test]
     fn operatoria_admission_rejects_unresolved_aliases_and_wrong_endomorphisms() {
         let ir = checked_hir(
             "step(x:z):z := + x 1z; modify := @>^ 3n &step; applied := @:: (?1 &step) (?1 7z);",

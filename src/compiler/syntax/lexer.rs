@@ -89,6 +89,15 @@ fn pre_signa_symbol_at(bytes: &[u8]) -> Option<&'static str> {
             return Some(previous);
         }
     }
+    // Keep adjacent larger or domain-suffixed numeric operands intact.
+    if let [b'@', b'1', after @ ..] = bytes {
+        if after
+            .first()
+            .is_none_or(|next| !next.is_ascii_alphanumeric() && !matches!(next, b'_' | b'.'))
+        {
+            return Some("@1");
+        }
+    }
     let candidates: &[&str] = match bytes.first().copied()? {
         b'!' => &["!^{", "!>", "!{", "!"],
         b'#' => &["#:", "#[", "#{", "#"],
@@ -864,6 +873,14 @@ mod tests {
                 "^", "12", "^", "1q", "^", "0.5q", "^", "1", "..", "3", "^", "+/", "^", "+:", "a",
                 "^", "z", "^0", "^1", "^+"
             ],
+        );
+    }
+
+    #[test]
+    fn contextual_unit_leaves_larger_adjacent_numeric_tokens_intact() {
+        assert_eq!(
+            parts("@1 5z &@1 @12 @1z @1.5q"),
+            ["@1", "5z", "&", "@1", "@", "12", "@", "1z", "@", "1.5q"]
         );
     }
 

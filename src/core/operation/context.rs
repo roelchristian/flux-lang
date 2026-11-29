@@ -79,6 +79,7 @@ pub(crate) enum ContextForm {
 impl ContextForm {
     pub(crate) const fn alias(op: CoreOp) -> Option<Self> {
         match op {
+            CoreOp::ContextPure => Some(Self::Pure),
             CoreOp::ContextApply => Some(Self::Apply),
             CoreOp::ContextBind => Some(Self::Bind),
             CoreOp::ContextTraverse => Some(Self::Traverse),
@@ -152,11 +153,13 @@ macro_rules! contextual_operations {
 }
 
 contextual_operations! {
+    Present => Optional Pure Legacy,
     OptMap => Optional Map Legacy,
     OptAp => Optional Apply SharedKernel,
     OptBind => Optional Bind Legacy,
     OptTraverse => Optional Traverse SharedKernel,
     OptCollect => Optional Collect SharedKernel,
+    ResultSuccess => Result Pure Legacy,
     ResMap => Result Map Legacy,
     ResAp => Result Apply SharedKernel,
     ResBind => Result Bind Legacy,
@@ -169,6 +172,7 @@ contextual_operations! {
     ActionBind => Action Bind Action,
     ActionTraverse => Action Traverse Action,
     ActionCollect => Action Collect Action,
+    SequencePure => Sequence Pure Legacy,
     SeqAp => Sequence Apply SharedKernel,
     SeqBind => Sequence Bind SharedKernel,
     ActionMapResult => ActionResult Map Action,

@@ -188,3 +188,78 @@ bound:z^s := res.bind &step mapped;
         assert_eq!(diagnostic.related[0].span.start, source.find("^?").unwrap());
     }
 }
+
+#[test]
+fn contextual_unit_uses_the_expected_outer_constructor() {
+    let source = r#"
+optional : ?z := @1 5z
+outcome : z^s := @1 6z
+pending : !z := @1 7z
+singleton : [z] := @1 8z
+by_ref : z -> [z] := &@1
+wrap : ~a -> ?~a => @1 .
+applied : ?z := @ &@1 10z
+nested : ?[z] := @1 singleton
+inc(z0:z):z := + z0 1z
+mapper : z -> ?z := @. &@1 &inc
+!^ =>
+    ! print (optional, outcome, ! pending, singleton)
+    ! print (@ by_ref 9z, wrap "text", applied, nested, @ mapper 11z)
+"#;
+    Fixture::canonical(source).accepts(
+        "",
+        "(?1 5, ok 6, 7, [8])\n([9], ?1 text, ?1 10, ?1 [8], ?1 12)\n",
+    );
+}
+
+#[test]
+fn contextual_unit_requires_an_expected_context_and_checks_the_payload() {
+    rejects("unit := @1 5z", &["ambiguous", "@1", "result context"]);
+    rejects("unit := @1 (?1 5z)", &["ambiguous", "@1"]);
+    rejects("unit := &@1", &["ambiguous", "@1"]);
+    rejects("unit : z := @1 5z", &["@1", "found z"]);
+    rejects("unit : [z] := @1 \"text\"", &["unify", "z", "s"]);
+}
+
+#[test]
+fn contextual_action_unit_is_strict_and_does_not_force_a_nested_action() {
+    let source = r#"
+nested : !(!(()^ioerr)) := @1 (print "later")
+!^ =>
+    first := ! nested
+    ! print "before"
+    ! first
+    second := ! nested
+    ! second
+"#;
+    Fixture::canonical(source).accepts("", "before\nlater\nlater\n");
+    let strict =
+        Fixture::canonical("pending : !z := @1 (// 1z 0z)\n!^ =>\n    ! print \"not reached\"\n");
+    for mode in ["", "run-hir"] {
+        let output = strict.cli(mode, "");
+        assert!(!output.status.success());
+        assert!(output.stdout.is_empty());
+        assert!(String::from_utf8_lossy(&output.stderr).contains("zero"));
+    }
+}
+
+#[test]
+fn contextual_unit_preserves_authored_failure_and_partial_application() {
+    let caller = Fixture::canonical(
+        r#"<< "./units.flx" : units
+answer : z^s := ^ =>
+    unused : ?z := @1 (^: "stop")
+    7z
+partial : z -> ?z := units.offset 10z
+!^ =>
+    ! print (answer, @ partial 2z)
+"#,
+    );
+    caller.write(
+        "units.flx",
+        r#">> (offset)
+offset/1 : z -> z -> ?z := \n -> \x -> @1 (+ n x)
+"#,
+    );
+    caller.accepts("", "(err stop, ?1 12)\n");
+}

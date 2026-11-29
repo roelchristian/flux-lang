@@ -515,7 +515,7 @@ pub(super) fn uses_contextual_signature(op: CoreOp) -> bool {
     use CoreOp::*;
     op.context_signature().is_some()
         || op.sequence_window_map()
-        || matches!(op, Map | ResOk | ResultSuccess | ResultFailure | Iterate)
+        || matches!(op, Map | ResOk | ResultFailure | Iterate)
 }
 
 pub(super) fn contextual_signature(
@@ -554,7 +554,11 @@ pub(super) fn contextual_signature(
         let check = || {
             let (payload, error) = kind.parts(output)?;
             Some(match (signature.form, inputs) {
-                (ContextForm::Pure, [value]) => relational_same(value, payload),
+                // The older optional constructor can retain its wrapper
+                // type for a diverging payload. A productive value must match.
+                (ContextForm::Pure, [value]) => {
+                    (op == Present && **value == Type::Never) || relational_same(value, payload)
+                }
                 (ContextForm::Map, [callback, source]) => {
                     unary(callback, contextual_payload(kind, source, error)?, payload)
                 }
@@ -588,7 +592,6 @@ pub(super) fn contextual_signature(
         check() == Some(true)
     } else {
         match (op, inputs, output) {
-            (ResultSuccess, [item], Type::Result(ok, _)) => relational_same(item, ok),
             (ResultFailure, [item], Type::Result(_, err)) => relational_same(item, err),
             (ResOk, [Type::Result(..)], Type::Prim(Prim::B)) => true,
             (

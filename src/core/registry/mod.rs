@@ -297,6 +297,7 @@ pub static REGISTRY: &[Builtin] = with_math_catalog!(math_registry(
     prelude!(Apply, "@", 2, Apply, Dependent),
     prelude!(ApplyTuple, "@@", 2, Apply, Dependent),
     prelude!(Map, "@:", 2, Map, Collection),
+    prelude!(ContextPure, "@1", 1, Apply, Dependent),
     prelude!(ContextApply, "@::", 2, Apply, Dependent),
     prelude!(ContextBind, "@>>", 2, Apply, Dependent),
     prelude!(ContextTraverse, "@>/", 2, Apply, Dependent),
@@ -394,6 +395,13 @@ pub static REGISTRY: &[Builtin] = with_math_catalog!(math_registry(
     internal!(ResAp, "res.ap", 2, Result, Dependent),
     internal!(ResTraverse, "res.traverse", 2, Result, Collection),
     internal!(ResBimap, "res.bimap", 3, Result, Dependent),
+    internal!(
+        SequencePure,
+        "\0monas.sequence-pure",
+        1,
+        Household,
+        Collection
+    ),
     internal!(SeqAp, "seq.ap", 2, Map, Collection),
     internal!(SeqBind, "seq.bind", 2, Map, Collection),
     action!(ActionPure, "act.pure", 1, Dependent),
