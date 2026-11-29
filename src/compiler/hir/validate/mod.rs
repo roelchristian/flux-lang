@@ -169,7 +169,11 @@ fn target(
             || matches!(
                 target,
                 Target::Builtin(
-                    CoreOp::Apply | CoreOp::ApplyTuple | CoreOp::Execute | CoreOp::Default
+                    CoreOp::Apply
+                        | CoreOp::ApplyTuple
+                        | CoreOp::Execute
+                        | CoreOp::Default
+                        | CoreOp::RenderScalar
                 )
             ))
     {
@@ -543,6 +547,15 @@ pub fn validate(p: &HirProgram) -> Result<(), Error> {
                 }
                 if let Target::Builtin(op) = t {
                     let spec = builtins::for_operation(*op).expect("validated target");
+                    if *op == CoreOp::RenderScalar {
+                        let input = &p.node(ids[0]).ty;
+                        if !((input == &Type::Never && node.ty == Type::Never)
+                            || (crate::core::textus::scalar(input)
+                                && node.ty == Type::Prim(Prim::S)))
+                        {
+                            return Err(invalid(at, "invalid HIR scalar render signature"));
+                        }
+                    }
                     if capabilities::has_class_contract(*op) {
                         let inputs: Vec<_> = ids.iter().map(|id| &p.node(*id).ty).collect();
                         capabilities.operation(*op, &inputs, &node.ty, at)?;

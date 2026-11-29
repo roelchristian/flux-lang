@@ -21,6 +21,7 @@ mod program;
 mod tacit;
 #[cfg(test)]
 mod tests;
+mod text_templates;
 
 pub use annotation::{
     parse_type_annotation, ArrayDimension, TypeAnnotation, TypeAnnotationKind, TypePrimitive,
@@ -141,7 +142,10 @@ pub fn needs_continuation(source: &str) -> bool {
 pub fn needs_continuation_with_syntax(source: &str, syntax: SyntaxPolicy) -> bool {
     let tokens = match syntax.lex(source) {
         Ok(tokens) => tokens,
-        Err(error) => return error.message == crate::lexer::UNTERMINATED_MULTILINE_LITERAL,
+        Err(error) => {
+            return error.message == crate::lexer::UNTERMINATED_MULTILINE_LITERAL
+                || super::text_template::is_unterminated_multiline(&error);
+        }
     };
     let mut stack = Vec::new();
     for token in &tokens {

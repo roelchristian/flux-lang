@@ -739,6 +739,7 @@ impl Eval<'_> {
                 return effects::csv_decode(self.p, &data, schema, span);
             }
             CsvEncode => return effects::csv_encode(self.p, &a(), span),
+            RenderScalar => return crate::hir_eval::value::display::render_text(a(), span),
             CsvWrite => {
                 let (path, t) = (a(), a());
                 let V::String(path) = path else {

@@ -89,6 +89,9 @@ impl Parser {
         if let Some(literal) = scalar_literal(&t) {
             return literal;
         }
+        if t.text.starts_with("$\"") {
+            return self.interpolated_string(&t);
+        }
         match t.text.as_str() {
             "(" => {
                 if self.eat(")") {

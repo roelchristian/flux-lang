@@ -94,6 +94,42 @@ pub(in crate::hir_eval) fn script_line(value: &V, maximum: usize, span: Span) ->
     }
 }
 
+/// An internal pure text renderer. Values cannot reach the script renderer's
+/// aggregate or inspection paths. Retain scratch until the tracked result
+/// has been copied into its own immutable backing allocation.
+pub(in crate::hir_eval) fn render_text(value: V, span: Span) -> R<V> {
+    let _scratch = match &value {
+        V::String(_) => return Ok(value),
+        V::Wide(number) => {
+            use resources::{charge_native_work, reserve, TRACKED_MEMORY_LIMIT, WORK_LIMIT};
+            // Reserve native base-10 conversion's scratch separately from
+            // the visible output. Decimal zero padding is charged by the
+            // output writer, without allocating a digit buffer for it.
+            let bits = match number.repr() {
+                Wide::Exact { ratio, .. } => {
+                    ratio.numer().bits().saturating_add(ratio.denom().bits())
+                }
+                Wide::Decimal(value) => value.storage_bits(),
+            };
+            let words = u128::from(bits).div_ceil(64);
+            let units = usize::try_from(words.div_ceil(16) + (words * words).div_ceil(4096))
+                .map_err(|_| error(span, WORK_LIMIT))?;
+            charge_native_work(units).map_err(|why| error(span, why))?;
+            let amount =
+                usize::try_from(words * 64).map_err(|_| error(span, TRACKED_MEMORY_LIMIT))?;
+            Some(reserve(amount).map_err(|why| error(span, why))?)
+        }
+        V::Exact(_) | V::Real(_) | V::Complex(_) | V::Bool(_) | V::Char(_) | V::Unit => None,
+        _ => return Err(invariant(span, "typed text hole is not scalar")),
+    };
+    let rendered = script_line(&value, usize::MAX, span)?;
+    let text = std::str::from_utf8(rendered.as_bytes())
+        .map_err(|_| invariant(span, "scalar formatter produced non-UTF-8 bytes"))?;
+    super::Text::copy(text)
+        .map(V::String)
+        .map_err(|why| error(span, why))
+}
+
 type Fields = SharedValues<(Box<str>, V)>;
 
 struct Printer {
@@ -627,6 +663,34 @@ mod script_output_tests {
                 .expect("short output budget must fail");
             assert!(fault.message.contains(OUTPUT_LIMIT), "{fault:?}");
         }
+    }
+
+    #[test]
+    fn scalar_text_preserves_output_spelling_but_never_renders_a_collection() {
+        let _scope = resources::enter(RuntimeOptions::default()).unwrap();
+        let wide = crate::hir_eval::parse_exact_value(
+            "2400000000000000000000000000000000000000000",
+            Domain::Integer,
+        )
+        .unwrap();
+        for value in [
+            wide,
+            V::String(Text::copy("é😀").unwrap()),
+            V::Char('猫'),
+            V::Bool(false),
+            V::Complex([2.0, -1.5]),
+            V::Unit,
+        ] {
+            let expected = repr(&value);
+            let V::String(actual) = render_text(value, Span::default())
+                .map_err(Control::into_error)
+                .unwrap()
+            else {
+                panic!("expected tracked text");
+            };
+            assert_eq!(actual.as_ref(), expected);
+        }
+        assert!(render_text(V::Optional(None), Span::default()).is_err());
     }
 
     #[test]

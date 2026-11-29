@@ -1,3 +1,4 @@
+use super::text_template;
 use crate::Error;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -480,7 +481,7 @@ pub(crate) fn line_break_len(bytes: &[u8], at: usize) -> usize {
 /// Visit dedented text chunks without disturbing authored internal line breaks.
 /// An empty line has no indentation requirement. Nonempty lines must have an
 /// ASCII space prefix at least as wide as the closing fence's indentation.
-fn block_text(
+pub(super) fn block_text(
     source: &str,
     start: usize,
     close: usize,
@@ -677,7 +678,9 @@ pub(crate) fn lex_pre_textus(source: &str) -> Result<Vec<Token>, Error> {
 }
 
 pub(crate) fn textus_boundary(left: &Token, right: &Token) -> bool {
-    left.text == "#" && left.end == right.start && is_ordinary_string_literal(&right.text)
+    matches!(left.text.as_str(), "#" | "$")
+        && left.end == right.start
+        && is_ordinary_string_literal(&right.text)
 }
 
 /// Keep the canonical 0.47 compounds, but not Vicinitas neighborhoods.
@@ -698,6 +701,18 @@ pub(crate) fn vicinitas_boundary(source: &str, left: &Token, right: &Token) -> b
 /// whether an old adjacent span was a modifier or two separate tokens.
 pub(crate) fn lex_ordo(source: &str) -> Result<Vec<Token>, Error> {
     lex_with::<false>(source, pre_signa_symbol_at)
+}
+
+pub(super) fn source_comment_end(source: &str, start: usize) -> Result<usize, Error> {
+    let content = start + 2;
+    let end = take_while(source.as_bytes(), content, |b| !matches!(b, b'\r' | b'\n'));
+    let comment = &source[content..end];
+    if !comment.is_ascii() {
+        if let Some((offset, scalar)) = comment.char_indices().find(|&(_, c)| bidi_control(c)) {
+            return Err(bidi_error(content + offset, scalar));
+        }
+    }
+    Ok(end)
 }
 
 fn lex_with<const TEXTUS: bool>(
@@ -721,20 +736,18 @@ fn lex_with<const TEXTUS: bool>(
             continue;
         }
         if bytes[i..].starts_with(b"--") {
-            let start = i + 2;
-            i = take_while(bytes, start, |b| !matches!(b, b'\r' | b'\n'));
-            let comment = &source[start..i];
-            if !comment.is_ascii() {
-                if let Some((offset, scalar)) =
-                    comment.char_indices().find(|&(_, c)| bidi_control(c))
-                {
-                    return Err(bidi_error(start + offset, scalar));
-                }
-            }
+            i = source_comment_end(source, i)?;
             continue;
         }
         let start = i;
-        let special = if TEXTUS && b == b'"' {
+        let template = if TEXTUS {
+            text_template::kind(&bytes[start..])
+        } else {
+            None
+        };
+        let special = if let Some(kind) = template {
+            Some(text_template::scan(source, start, kind, |_| {}).map(|template| template.end))
+        } else if TEXTUS && b == b'"' {
             special_string_end(source, start)
         } else if TEXTUS && b == b'#' && start >= hash_run_end {
             // Unattached hash runs remain independent cardinality operators.

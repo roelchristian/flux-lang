@@ -110,6 +110,7 @@ pub enum CoreOp {
     StrTrim,
     StrSplit,
     StrJoin,
+    RenderScalar,
     RxFind,
     DtDays,
     DtDate,

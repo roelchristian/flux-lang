@@ -11,6 +11,7 @@ mod nominal;
 mod numeric;
 mod relations;
 mod shapes;
+mod textus;
 
 #[cfg(test)]
 mod tests;
@@ -194,6 +195,7 @@ struct Engine<'r> {
     start: usize,
     literals: Vec<(Type, bool, usize, usize)>,
     active: Option<std::ops::Range<usize>>,
+    text_render_checks: Vec<textus::RenderCheck>,
     empty_sequences: Vec<(Type, usize, usize)>,
     empty_dictionaries: Vec<(Type, usize, usize)>,
     phantom_args: Vec<(Type, usize, usize)>,
@@ -287,6 +289,7 @@ pub(crate) fn infer_live(p: &Program, resolver: &Resolution) -> R<InferResult> {
         start: 0,
         literals: vec![],
         active: None,
+        text_render_checks: vec![],
         empty_sequences: vec![],
         empty_dictionaries: vec![],
         phantom_args: vec![],
@@ -308,6 +311,7 @@ pub(crate) fn infer_live(p: &Program, resolver: &Resolution) -> R<InferResult> {
         e.default_literals(pos)?;
     }
     e.finish_relations()?;
+    e.finish_text_render_checks()?;
     e.default_combined_errors(0, std::iter::empty(), &env)?;
     if e.saw_result {
         for (t, start, end) in &e.discarded_results {
