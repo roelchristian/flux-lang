@@ -5,36 +5,25 @@ the Rust crate and records how to verify and measure changes.
 
 ## Compiler and runtime
 
-Only admitted typed HIR executes, including in the REPL. The frontend
-discovers local and imported callable arities before parsing prefix
-operands. In canonical syntax, `name =>` uses immediate lexical input
-evidence (unary by default); `name/N =>` fixes its arity. With imports
-resolved, the parser indexes normalized delimiters and resolves bare
-aliases and other pending call widths iteratively in each lexical
-scope. The pass respects sequential value shadowing and never uses
-inferred types to choose an operand boundary. Grouping or indentation
-delimits nested branches. Explicit holes are bound in written order;
-callbacks and nested tacit functions have separate inputs. Tacit
-bodies lower to hygienic functions, and
-`!^ =>` lowers to ordinary action and fallible nodes with checked
-unit-action propagation. The [reference](specification.md#tacit-function-algebra)
-gives branch and capture evaluation order.
+Only admitted typed HIR executes, including in the REPL. Layout gives
+each file or REPL fragment zero-width tokens anchored to authored bytes
+before import discovery and arity scanning. The lexer cannot produce
+layout item boundaries. After resolving imports, the parser indexes
+normalized delimiters and solves pending lexical call widths and bare
+aliases iteratively, respecting sequential value shadowing.
+See the [tacit rules](specification.md#tacit-function-algebra) for
+arity evidence, scoped holes and evaluation order.
 
-Before import discovery and arity scanning, each file or REPL fragment
-gets zero-width layout tokens anchored at authored byte offsets. Layout
-item boundaries are distinct from authored punctuation; source lexing
-cannot produce them. The
-parser, inference and HIR reuse block operations. Stable syntax IDs
-associate occurrences with types and selected operations; metadata reuse
-also checks declaration and pattern offsets. The formatter uses authored
-tokens and parser ranges for explicit alignment. Offside formatting
-retains margins and line breaks, checking both raw and translated tokens.
+Tacit bodies lower to hygienic functions; `!^ =>` lowers to ordinary
+action and fallible nodes with checked unit-action propagation. Stable
+syntax IDs associate occurrences with types and operations; reuse also
+checks declaration and pattern offsets. The formatter uses authored
+tokens and parser ranges and validates both raw and translated streams
+when changing offside whitespace.
 
-Inference checks rank-one schemes, numeric domains, shapes and schemas.
-A shared iterative strongly connected component pass orders resolved
-symbol dependencies while checking recursive groups monomorphically.
-Generalization applies the value restriction; this check order does not
-reorder local initializers or effects.
+An iterative SCC pass orders resolved dependencies. Recursive groups
+are monomorphic during checking; subsequent generalization applies the
+value restriction without changing initialization or effect order.
 
 Nominal templates use lexical identity and simultaneous substitution of
 ordered arguments. Runtime layouts use checked types, never sample rows;
@@ -133,23 +122,16 @@ division primitive using its checked result type.
 
 ### Checked function modifiers
 
-Operatoria's modifier constructors lower to hygienic curried functions
-through the same parser and typed application paths as composition.
-Rank and outer modifiers reuse the existing dense operations. Iteration
-uses one checked endomorphism signature, advances sequentially, and
-charges work/checks cancellation before each callback. No modifier
-forces an action.
+Modifiers lower through the same hygienic curried-function path as
+composition. Rank and outer reuse dense kernels; iteration checks an
+endomorphism and meters work and cancellation before each call.
+Sequence window operators stage admitted slices before mapping, and the
+window modifier targets the same operation. The dense qualified form
+composes a window view with rank mapping.
 
-Window application reuses indexed sequence windows and the ordered
-sequence callback path. The window modifier lowers to a hygienic unary
-function targeting the same operation. The dense qualified operation
-retains the window-view and rank-map contracts; neither form requires
-a new execution mode or an optimizing rewrite.
-
-Contextual symbols choose the same qualified operation identities as
-Contextus. Type inference fixes the context and HIR lowering resolves
-the corresponding alias; HIR validation disallows an unresolved alias.
-Neither execution mode infers the context from runtime values.
+Inference chooses the concrete contextual operation, lowering resolves
+the alias, and HIR rejects unresolved aliases. The runtime does not
+infer a context from values.
 
 ## Runtime policy
 
@@ -310,6 +292,13 @@ unsupported callbacks, unsafe shapes and other unproven regions use existing
 execution paths. Packed matrix multiplication uses independent output-column
 panels only after an overflow proof; it never reassociates a dot product.
 
+Machina V specializes checked unbound `#` and natural/integer `+/`
+references over already admitted sequence windows, prefixes, suffixes
+and blocks. It preserves slice-copy and callback checkpoints; sum still
+reduces each slice left to right. Low exact-bit limits, insufficient
+native-leaf depth headroom or other callbacks use ordinary mapping.
+The shortcut does not fuse across slices or bypass memory admission.
+
 Pair `benchmarks/machina.py` with `benchmarks/machina_iii_oracle.py`;
 report materialization reductions and regressions, not just faster workloads.
 The `functional` group measures composed maps, ordered reductions with
@@ -396,20 +385,16 @@ an independent interchange check; ordinary runs need only Python.
 
 ### Algebra verification
 
-Algebra uses admitted domains and logical array views. The oracle
-checks exact systems with rationals and real factorizations through
-reconstruction, orthogonality and residuals. Mathematical and shape
-failures use `linerr`; host exhaustion remains fatal. Complex products
-and quotients round each component once from bounded exact intermediates.
+The oracle checks exact systems with rationals, and real factorizations
+with reconstruction, orthogonality and residuals. See the
+[linear and complex contracts](specification.md#linear-algebra-and-complex-numbers-algebra).
 
 ### Statistica verification
 
-The checked registry selects numeric domains and argument order. Descriptive
-real statistics use exact rational accumulation on stored binary64 values
-where applicable; estimates and probability tails remain real.
-Pure RNG states never read host entropy. Regression shares the checked QR
-implementation; inference consumes the distribution kernels. Numerical
-work, result allocations and sampling are limited by the host policy.
+Regression shares the checked QR implementation; inference reuses
+distribution kernels. See the
+[statistical contracts](specification.md#statistics-probability-and-inference-statistica)
+for numeric domains, accumulation and pure generator states.
 
 ```sh
 python3 -B benchmarks/statistica_oracle.py target/release/flux --rounds 16
@@ -420,17 +405,14 @@ probability tails and regression in both typed modes.
 
 ## Interactive inspection
 
-The REPL builds candidates with the ordinary loader and compiler. Check
-a declaration-only candidate before replacing the accepted snapshot;
-static inspection never evaluates it. Reuse checked metadata only for
-matching source and dependency identities. Never keep runtime frames
-across HIR generations.
-
-The terminal owns editing and completion; piped input uses a plain reader.
-The preview renderer reads logical array cells and table columns. `:time`
-measures evaluation and rendering separately and can report logical work and
-peak tracked bytes. [Display settings](specification.md#native-environment)
-do not change runtime policy.
+The ordinary loader and compiler check a declaration-only REPL
+candidate before replacing the accepted snapshot. Reuse checked metadata
+only when source and dependency identities match; never retain runtime
+frames across HIR generations. Editing and completion belong to the
+terminal; piped input uses a plain reader. Previews read logical array
+cells and table columns. `:time` separates evaluation from rendering and
+can report work and peak tracked bytes. See the
+[command and display reference](specification.md#native-environment).
 
 [Instrumenta](../benchmarks/instrumenta.py) checks piped transcripts for
 progressively larger loaded environments. Measurements include load,
