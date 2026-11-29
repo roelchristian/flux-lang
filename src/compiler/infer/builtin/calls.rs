@@ -725,7 +725,7 @@ impl Engine<'_> {
                     }
                 };
                 let acc = self.expr(env, &args[1], acc_expect, effect)?;
-                let (item, dense) = self.sequence_or_dense_element(&source)?;
+                let (item, dense) = self.fold_or_scan_element(n, &source)?;
                 self.expr(
                     env,
                     &args[0],

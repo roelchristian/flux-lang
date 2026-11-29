@@ -1,7 +1,8 @@
 //! Pure Option, Result and sequence contexts. These operations are dispatched
 //! by the checked CoreOp, never by searching runtime operand tags for a match.
+use crate::core::operation::{ContextKind, TraversalShape};
 use crate::hir_eval::{
-    error, invariant, resources, succeeded, Control, CoreOp, Eval, Rc, Span, Type, R, V,
+    error, invariant, resources, succeeded, traversal, Control, CoreOp, Eval, Rc, Span, Type, R, V,
 };
 
 #[derive(Clone, Copy)]
@@ -356,6 +357,74 @@ fn optional_utility(
     }
 }
 
+/// Seq kernels keep their established allocation/ordering semantics.
+pub(super) fn single_shape(op: CoreOp, types: &[Type]) -> Option<TraversalShape> {
+    op.context_signature()?
+        .traversal_shape(types.last()?)
+        .filter(|&shape| shape != TraversalShape::Sequence)
+}
+
+fn traverse_single(
+    op: CoreOp,
+    shape: TraversalShape,
+    values: &[V],
+    types: &[Type],
+    eval: &mut Eval<'_>,
+    span: Span,
+) -> R<V> {
+    let kind = op.context_signature().ok_or_else(|| invalid(span))?.kind;
+    let source = values.last().ok_or_else(|| invalid(span))?;
+    let Some(value) = traversal::selected(source, shape, span)? else {
+        // Inject an unchanged empty structure; this is never an empty
+        // applicative sequence or effect failure.
+        return match kind {
+            ContextKind::Optional => Ok(Partial::Option.close(source.clone())),
+            ContextKind::Result => Ok(succeeded(source.clone())),
+            ContextKind::Sequence => Ok(V::Sequence(resources::SharedValues::try_collect(
+                1,
+                span,
+                [Ok(source.clone())],
+            )?)),
+            _ => Err(invalid(span)),
+        };
+    };
+    eval.tick(span)?;
+    let projected = match (values, types) {
+        ([_], [_]) => value.clone(),
+        ([f, _], [Type::Fun(input, mapped), _]) => invoke(eval, f, value, input, mapped, span)?,
+        _ => return Err(invalid(span)),
+    };
+    match kind {
+        ContextKind::Optional | ContextKind::Result => {
+            let context = if kind == ContextKind::Optional {
+                Partial::Option
+            } else {
+                Partial::Result
+            };
+            match context.open(&projected, span)? {
+                Ok(value) => Ok(context.close(traversal::replace(shape, value.clone(), span)?)),
+                Err(failed) => Ok(failed),
+            }
+        }
+        ContextKind::Sequence => {
+            let xs = seq(&projected, span)?;
+            let mut output = OutputBuffer::default();
+            output.reserve(xs.len(), true, span)?;
+            eval.charge_work(xs.len(), span)?;
+            for (i, item) in xs.iter().enumerate() {
+                if i % 256 == 0 {
+                    eval.charge_work(0, span)?;
+                }
+                output
+                    .items
+                    .push(traversal::replace(shape, item.clone(), span)?);
+            }
+            Ok(output.finish())
+        }
+        _ => Err(invalid(span)),
+    }
+}
+
 pub(super) fn apply(
     op: CoreOp,
     values: &[V],
@@ -365,6 +434,9 @@ pub(super) fn apply(
     span: Span,
 ) -> R<V> {
     use CoreOp::*;
+    if let Some(shape) = single_shape(op, types) {
+        return traverse_single(op, shape, values, types, eval, span);
+    }
     if op.optional_utility() {
         return optional_utility(op, values, types, output, eval, span);
     }

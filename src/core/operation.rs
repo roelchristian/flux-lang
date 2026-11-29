@@ -2,7 +2,7 @@
 use crate::types::Type;
 
 mod context;
-pub(crate) use context::{ContextCapability, ContextForm, ContextKind};
+pub(crate) use context::{ContextCapability, ContextForm, ContextKind, TraversalShape};
 
 #[repr(usize)]
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
@@ -502,9 +502,10 @@ impl CoreOp {
         }
         if self == ContextCollect {
             return match first {
-                Type::Seq(items) => Some(items),
                 Type::Var(_) => Some(first),
-                _ => None,
+                input => TraversalShape::of(input)?
+                    .parts(input)
+                    .map(|(item, _)| item),
             };
         }
         let second = second?;

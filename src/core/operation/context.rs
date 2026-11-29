@@ -94,6 +94,52 @@ impl ContextCapability {
     }
 }
 
+/// The traversed structure is independent from the applicative effect.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum TraversalShape {
+    Sequence,
+    Optional,
+    Result,
+}
+
+impl TraversalShape {
+    pub(crate) const fn of(ty: &Type) -> Option<Self> {
+        match ty {
+            Type::Seq(_) => Some(Self::Sequence),
+            Type::Optional(_) => Some(Self::Optional),
+            Type::Result(..) => Some(Self::Result),
+            _ => None,
+        }
+    }
+
+    pub(crate) const fn single(ty: &Type) -> Option<Self> {
+        match Self::of(ty) {
+            Some(shape @ (Self::Optional | Self::Result)) => Some(shape),
+            _ => None,
+        }
+    }
+
+    const fn structure(self) -> ContextKind {
+        match self {
+            Self::Sequence => ContextKind::Sequence,
+            Self::Optional => ContextKind::Optional,
+            Self::Result => ContextKind::Result,
+        }
+    }
+
+    pub(crate) fn parts(self, ty: &Type) -> Option<(&Type, Option<&Type>)> {
+        self.structure().parts(ty)
+    }
+
+    pub(crate) fn wrap(self, item: Type, error: Option<&Type>) -> Type {
+        self.structure().wrap(item, error)
+    }
+
+    pub(crate) const fn has_error(self) -> bool {
+        self.structure().has_error()
+    }
+}
+
 /// Algebraic operand roles, independent of representation and overload inference.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum ContextForm {
@@ -178,6 +224,24 @@ pub(crate) struct ContextSignature {
 }
 
 impl ContextSignature {
+    pub(crate) fn traversal_shape(self, ty: &Type) -> Option<TraversalShape> {
+        if !self.form.collects() {
+            return None;
+        }
+        let shape = TraversalShape::of(ty)?;
+        // The separately selected composed effects keep their original
+        // sequence-only source type until they opt in explicitly.
+        (shape == TraversalShape::Sequence
+            || matches!(
+                self.kind,
+                ContextKind::Optional
+                    | ContextKind::Result
+                    | ContextKind::Sequence
+                    | ContextKind::Action
+            ))
+        .then_some(shape)
+    }
+
     pub(crate) const fn action(self) -> bool {
         matches!(self.path, ContextPath::Action)
     }

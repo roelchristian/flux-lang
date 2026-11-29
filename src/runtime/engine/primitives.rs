@@ -1,14 +1,15 @@
 //! Dispatch statically checked primitive operations and their operand evidence.
 use super::{evidence::inner_type, Eval};
 use crate::{
+    core::operation::TraversalShape,
     hir::{CoreOp, LiftMode, Span, TableSchema},
     hir_eval::{
         array, array_sequences, as_bool, as_seq, collection, collections, column_rows, combinators,
         data_exchange, decimal, domain, effects, equal_metered, error, exact_index, exact_unary,
         finite, invariant, joins, json, layout, lift, lift_one, math, named, native,
         numeric_reduce, order, order_metered, packed, range_with_fuel, real_of, reduction,
-        relational, relations, resources, scalar_binary, sort_work, stats, to_exact, wide,
-        wrap_shared, Action, Collection, Domain, Exact, Table, R, V,
+        relational, relations, resources, scalar_binary, sort_work, stats, to_exact, traversal,
+        wide, wrap_shared, Action, Collection, Domain, Exact, Table, R, V,
     },
     types::{Prim, Type},
 };
@@ -213,6 +214,13 @@ impl Eval<'_> {
                     array::apply(core, args, inputs, output, self, span)
                 } else if core == CoreOp::Reduce {
                     reduction::apply(&args, inputs, output, self, span)
+                } else if let Some((shape, source)) = inputs
+                    .get(index)
+                    .filter(|_| core == CoreOp::Fold)
+                    .and_then(|source| TraversalShape::single(source).map(|shape| (shape, source)))
+                {
+                    self.tick(span)?;
+                    traversal::fold_single(self, &args, (shape, source), output, span)
                 } else if core == CoreOp::Map
                     && matches!(
                         inputs.get(index),

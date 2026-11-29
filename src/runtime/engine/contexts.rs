@@ -2,8 +2,9 @@
 //! Only explicit forcing executes a plan. Only the fallible combinators unwrap outcomes.
 use super::{application::may_carry_recursive_value, succeeded, Eval};
 use crate::{
+    core::operation::TraversalShape,
     hir::{CoreOp, Span},
-    hir_eval::{as_seq, error, invariant, resources, Action, R, V},
+    hir_eval::{as_seq, error, invariant, resources, traversal, Action, R, V},
     types::Type,
 };
 use std::{cell::RefCell, mem::size_of, rc::Rc};
@@ -19,6 +20,12 @@ enum Operation {
     Ap {
         function: V,
         source: V,
+    },
+    TraverseOne {
+        function: Option<V>,
+        source: V,
+        shape: TraversalShape,
+        reclaim: bool,
     },
     Gather {
         function: Option<V>,
@@ -175,6 +182,35 @@ impl Eval<'_> {
         // Operation identity, never value shape, determines semantics. Input
         // and output relations have already been admitted by the HIR validator.
         let (op, signature) = match (op, args.as_slice(), inputs) {
+            (id @ (CoreOp::ActionCollect | CoreOp::ActionTraverse), values, types)
+                if types
+                    .last()
+                    .and_then(TraversalShape::of)
+                    .is_some_and(|shape| shape != TraversalShape::Sequence) =>
+            {
+                let shape = TraversalShape::of(types.last().expect("typed source"))
+                    .expect("checked traversal shape");
+                let (item, _) = shape
+                    .parts(payload)
+                    .ok_or_else(|| invariant(at, "action traversal changed its source shape"))?;
+                let (function, source, signature) = match (id, values, types) {
+                    (CoreOp::ActionTraverse, [f, source], [sig @ Type::Fun(..), _]) => {
+                        (Some(f.clone()), source, Some(sig))
+                    }
+                    (CoreOp::ActionCollect, [source], [_]) => (None, source, None),
+                    _ => return Err(invariant(at, "invalid checked single-payload traversal")),
+                };
+                (
+                    Operation::TraverseOne {
+                        function,
+                        source: source.clone(),
+                        shape,
+                        reclaim: !may_carry_recursive_value(item),
+                    },
+                    signature,
+                )
+            }
+
             (CoreOp::ActionPure, [value], [_]) => (Operation::Pure(value.clone()), None),
             (CoreOp::ActionJoin, [source], [Type::Action(_)]) => {
                 (Operation::Join(source.clone()), None)
@@ -301,6 +337,36 @@ impl Eval<'_> {
                             stack.push(Pending::Callback(a), self, at)?;
                             Cursor::Force(child)
                         }
+                        Operation::TraverseOne {
+                            function,
+                            source,
+                            shape,
+                            reclaim,
+                        } => match traversal::selected(source, *shape, node(&a).span)? {
+                            None => Cursor::Return(source.clone()),
+                            Some(value) => {
+                                let frame_mark = self.frames.len();
+                                stack.push(
+                                    Pending::RebuildTraversal {
+                                        shape: *shape,
+                                        reclaim: *reclaim,
+                                        frame_mark,
+                                        origin: node(&a).span,
+                                    },
+                                    self,
+                                    at,
+                                )?;
+                                let child = match function {
+                                    Some(callback) => self.invoke_context(
+                                        node(&a),
+                                        callback.clone(),
+                                        value.clone(),
+                                    )?,
+                                    None => value.clone(),
+                                };
+                                Cursor::Force(child)
+                            }
+                        },
                         Operation::Gather { values, .. } => {
                             let n = as_seq(values)
                                 .map_err(|_| invariant(at, "expected checked traversal sequence"))?
@@ -386,6 +452,17 @@ impl Eval<'_> {
                         Cursor::Return(self.invoke_context(node(&a), f, value)?)
                     }
                     Some(Pending::Gather(gather)) => gather.accept(value, self, &mut stack, at)?,
+                    Some(Pending::RebuildTraversal {
+                        shape,
+                        reclaim,
+                        frame_mark,
+                        origin,
+                    }) => {
+                        if reclaim {
+                            self.frames.truncate(frame_mark);
+                        }
+                        Cursor::Return(traversal::replace(shape, value, origin)?)
+                    }
                 },
             };
         }
@@ -486,6 +563,12 @@ enum Pending {
     Callback(Rc<Action>),
     Argument(Rc<Action>, V),
     Gather(Gather),
+    RebuildTraversal {
+        shape: TraversalShape,
+        reclaim: bool,
+        frame_mark: usize,
+        origin: Span,
+    },
 }
 // The small continuation buffer grows only as the actual frontier deepens.
 // A traversal of a million leaves reuses the same slot, not a million boxes.

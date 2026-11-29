@@ -495,13 +495,13 @@ Invocation follows the concrete [bind contract](#contextual-calculus).
 In a tacit body, G is a unary continuation; F receives the original
 inputs. `&@>.` needs a context from its type or supplied functions.
 
-`@// XS` and `&@//` select `opt.collect`, `res.collect`,
-`act.collect` or `seq.collect` from the checked item or result type;
-an unconstrained empty sequence is ambiguous. The input is already
-evaluated. Optional and result collection preserve the first absence
-or error. Action collection runs all items left to right on each force
-without unwrapping inner Results. Sequence collection produces the
-Cartesian combinations of the alternatives, not matrix transposition.
+`@// SOURCE` and `&@//` select `opt.collect`, `res.collect`,
+`act.collect` or `seq.collect` from the checked contextual item or result
+type. The input is already evaluated; an unconstrained empty sequence is
+ambiguous. Collection retains the source's structure. For a sequence
+source, `seq.collect` produces the Cartesian combinations of the
+alternatives, not matrix transposition. See the
+[traversal contract](#ordered-structural-traversal).
 These compound spellings are canonical-only.
 
 ## Named and first-class functions
@@ -1052,6 +1052,13 @@ nothing : s := +/ []
 ```
 `>/ X` and `</ X` return optional numeric extrema, absent on empty input.
 `/: F SEED XS` folds from SEED; `\: F SEED XS` scans including SEED.
+A seeded fold also admits an optional or Result source. It invokes
+`F SEED PAYLOAD` once for presence or success and yields SEED unchanged
+for absence or failure. All three operands are evaluated strictly;
+skipping a callback invocation does not skip constructing the callback.
+This folds over the success structure; it is not Result recovery and does
+not visit its error payload. Scans retain their sequence and array
+contracts.
 
 `@/ F XS` takes a curried `a->a->a` and `[a]`, evaluates both operands
 once in order, then folds left from the first element, calling F once
@@ -2270,8 +2277,8 @@ pure : a -> _M_ a                               @1
 map  : (a -> b) -> _M_ a -> _M_ b                 @:
 apply: _M_ (a -> b) -> _M_ a -> _M_ b             @::
 bind : (a -> _M_ b) -> _M_ a -> _M_ b             @>>
-collect : [_M_ a] -> _M_ [a]                     @//
-traverse : (a -> _M_ b) -> [a] -> _M_ [b]         @>/
+collect : T[_M_ a] -> _M_ T[a]                   @//
+traverse : (a -> _M_ b) -> T[a] -> _M_ T[b]       @>/
 ```
 
 `@1 X` injects a strictly evaluated value into the expected optional,
@@ -2296,8 +2303,41 @@ error type. Map keeps callback results nested; bind uses the returned
 context. In a tacit body, `@>> G F` applies F to the input before binding G.
 Map also supports other collections.
 
-For sequence contexts, collection and traversal enumerate the Cartesian
-product in input order: earlier inputs vary slowest. Zero inputs yield
+#### Ordered structural traversal
+
+`T` is the checked source structure: sequence, optional, or Result with
+a fixed error type. It is independent of the target `_M_`, which can be
+optional, Result, sequence, or action. The symbolic and corresponding
+qualified operations keep the source structure and transform its selected
+payloads; the explicitly fallible-action traversal remains sequence-only.
+
+- A present optional traverses its sole payload.
+- A successful structural Result traverses its sole success payload.
+  Its error type is preserved and can differ from the target Result's
+  error type. A failure from a visited callback belongs to the target.
+- An absent optional or failed structural Result has no payload to visit.
+  Its original empty structure is injected as a successful target value,
+  with its failure provenance unchanged if present. It is not an absence
+  or failure of the target context. A sequence effect therefore produces
+  one alternative containing this empty source structure.
+- An ordinary action target builds a suspension. Traversal callbacks run
+  only when forced, run again on replay, and never run for an empty source.
+  Collection strictly receives the source including any already
+  constructed action values, and forces only its selected action.
+
+```flux
+choices(x: z): [z] := [x (+ x 10z)]
+some : ?z := ?1 5z
+none : ?z := ?0
+present_choices := @>/ &choices some
+empty_choice := @>/ &choices none
+```
+
+Here `present_choices` is `[?1 5 ?1 15]`; `empty_choice` is `[?0]`.
+
+For sequence sources and sequence effects, collection and traversal
+enumerate the Cartesian product in input order: earlier inputs vary
+slowest. Zero inputs yield
 one empty choice; any empty branch yields no choices. Traversal invokes
 callbacks left to right and stops at the first empty branch, without
 calling a later callback. Collection takes already evaluated sequences
@@ -2337,10 +2377,26 @@ The compiler checks these obligations at each instantiation. Built-in
 calls use concrete operation identities; an abstract operation uses the
 constructor evidence passed to its lexical function. Dispatch never inspects
 a runtime value to choose an instance. `@>/` and `@//` also work with
-`applicative ~m` when the traversed structure is a sequence. They use
-the existing ordered kernels, not a strict expansion into repeated `@::`.
+`applicative ~m` when the traversed structure is a sequence, optional,
+or result with a fixed error type. They use the existing ordered kernels,
+not a strict expansion into repeated `@::`.
 A nominal constructor does not acquire a contextual instance just by being
 unary. Type-level lambdas and user-defined instances are not part of this pass.
+
+#### Ordered tree traversal in a source library
+
+The [tree module](../examples/modules/traversal/demo.flx) defines ordered
+map, fold and traversal over a finite binary sum. It does not register the
+nominal tree as a compiler instance. The traversal accepts any supported
+`applicative ~m`: it collects leaves left to right with a bounded work
+stack, uses the checked sequence traversal for the effect, and maps a
+pure decoder over each successful result to restore the original tree
+shape. It stops invoking the callback when the selected effect stops:
+a Result failure, Optional absence, empty sequence choice, or fatal error.
+The generic Action case calls no user callback until explicitly forced;
+a Result returned by an ordinary action remains data.
+Collecting the finite leaves is still strict, and normal structure,
+depth, memory and work limits apply.
 
 For each of these bind contexts the laws, using function-first bind, are:
 

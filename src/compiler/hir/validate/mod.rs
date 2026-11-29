@@ -1395,6 +1395,105 @@ traverse : (z -> [s]) -> [z] -> [[s]] := &alternatives.traverse
     }
 
     #[test]
+    fn traversal_shape_and_result_error_layers_are_independently_admitted() {
+        let ir = checked_hir(
+            r#"
+<< "res"
+callback(x:z):q^z := ^1 1q
+source:z^s := ^1 3z
+direct := @>/ &callback source
+reference : (z -> q^z) -> (z^s) -> (q^s)^z := &res.traverse
+"#,
+        );
+        validate(&ir).unwrap();
+        for reference in [false, true] {
+            for forged in [
+                Type::Result(
+                    Box::new(Type::Optional(Box::new(Type::Prim(Prim::Q)))),
+                    Box::new(Type::Prim(Prim::Z)),
+                ),
+                Type::Result(
+                    Box::new(Type::Result(
+                        Box::new(Type::Prim(Prim::Q)),
+                        Box::new(Type::Prim(Prim::Z)),
+                    )),
+                    Box::new(Type::Prim(Prim::Z)),
+                ),
+                Type::Result(
+                    Box::new(Type::Result(
+                        Box::new(Type::Prim(Prim::Q)),
+                        Box::new(Type::Prim(Prim::S)),
+                    )),
+                    Box::new(Type::Prim(Prim::S)),
+                ),
+            ] {
+                let mut modified = ir.clone();
+                let node = modified
+                    .arena
+                    .iter_mut()
+                    .find(|node| match node.kind {
+                        ExprKind::Call(Target::Builtin(CoreOp::ResTraverse), _) => !reference,
+                        ExprKind::Reference(Target::Builtin(CoreOp::ResTraverse)) => reference,
+                        _ => false,
+                    })
+                    .unwrap();
+                let mut ty = &mut node.ty;
+                if reference {
+                    for _ in 0..2 {
+                        let Type::Fun(_, next) = ty else {
+                            panic!("expected checked callable");
+                        };
+                        ty = next;
+                    }
+                }
+                *ty = forged;
+                assert!(validate(&modified)
+                    .unwrap_err()
+                    .message
+                    .contains("HIR contextual operation"));
+            }
+        }
+    }
+
+    #[test]
+    fn selected_fold_rejects_forged_accumulator_type() {
+        let ir = checked_hir(
+            r#"
+chosen : ?z := ?1 3z
+direct := /: &+ 1z chosen
+reference : (z -> z -> z) -> z -> ?z -> z := &/:
+"#,
+        );
+        validate(&ir).unwrap();
+        for reference in [false, true] {
+            let mut modified = ir.clone();
+            let node = modified
+                .arena
+                .iter_mut()
+                .find(|node| match node.kind {
+                    ExprKind::Call(Target::Builtin(CoreOp::Fold), _) => !reference,
+                    ExprKind::Reference(Target::Builtin(CoreOp::Fold)) => reference,
+                    _ => false,
+                })
+                .unwrap();
+            let mut ty = &mut node.ty;
+            if reference {
+                for _ in 0..3 {
+                    let Type::Fun(_, next) = ty else {
+                        panic!("expected fold callable");
+                    };
+                    ty = next;
+                }
+            }
+            *ty = Type::Prim(Prim::S);
+            assert!(validate(&modified)
+                .unwrap_err()
+                .message
+                .contains("HIR contextual operation"));
+        }
+    }
+
+    #[test]
     fn forged_tensor_outputs_cannot_fool_direct_or_reference_admission() {
         let ir = checked_hir(
             r#"<< "arr";

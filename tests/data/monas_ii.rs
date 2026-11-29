@@ -261,3 +261,137 @@ plan := act.lift2 &fail_first left right
         &[],
     );
 }
+
+#[test]
+fn traversal_preserves_source_shape_in_independent_effects() {
+    accepted(
+        r#"
+<< "opt" : maybe
+<< "res"
+<< "act"
+
+positive(x: z): ?z := ? (> x 0z) (?1 x) ?0
+absent : ?z := ?0
+rejected : z^s := ^0 "source"
+present : ?z := ?1 5z
+ok_input : z^s := ^1 5z
+from_optional(x: z): q^z := ^1 (/ x 2z)
+fail_effect(x: z): q^z := ^0 x
+panic_if_called(x: z): ?z := ?1 (// x 0z)
+choices(x: z): [z] := [x (+ x 10z)]
+no_choices(x: z): [z] := []
+traversal_ref : (z -> q^z) -> ?z -> (?q)^z := &@>/
+collect_ref : ?(q^z) -> (?q)^z := &res.collect
+tacit_traverse : ?z -> [?z] => @>/ choices
+
+optional_in_optional := @>/ &positive present
+legacy_shape := @>/ &positive (@1 4z)
+explicit_shape : ?(?z) := @>/ &positive (@1 4z)
+optional_skipped := maybe.traverse &panic_if_called absent
+empty_structure := @>/ &panic_if_called rejected
+shape_and_effect_error := @>/ &fail_effect ok_input
+source_error_is_data := @>/ &from_optional rejected
+no_alternatives := @>/ &no_choices ok_input
+one_empty_alternative := @>/ &no_choices absent
+optional_value : ?(q^z) := ?1 (^1 4q)
+action(x: z): !z := ! =>
+    notice := ! print "action"
+    + x 1z
+plan := @>/ &action present
+cold := @>/ &action rejected
+ready : ?(!z) := ?1 (act.pure 8z)
+collect_action := @// ready
+
+!^ =>
+    ! print (optional_in_optional, optional_skipped, empty_structure)
+    ! print (legacy_shape, explicit_shape)
+    ! print (shape_and_effect_error, source_error_is_data)
+    ! print (tacit_traverse present, no_alternatives, one_empty_alternative)
+    ! print ((@@ traversal_ref (&from_optional, present)), (@ collect_ref optional_value))
+    ! print "constructed"
+    ! print (! cold)
+    ! print (! plan)
+    ! print (! plan)
+    ! print (! collect_action)
+"#,
+        concat!(
+            "(?1 ?1 5, ?1 ?0, ?1 err source)\n",
+            "(?1 [4], ?1 ?1 4)\n",
+            "(err 5, ok err source)\n",
+            "([?1 5 ?1 15], [], [?0])\n",
+            "(ok ?1 5/2, ok ?1 4)\n",
+            "constructed\nerr source\naction\n?1 6\naction\n?1 6\n?1 8\n",
+        ),
+    );
+
+    fatal(
+        r#"
+callback(x: z): z -> ?z := \y -> ?1 (+ x y)
+absent : ?z := ?0
+!^ =>
+    ! print "before traversal"
+    result := @>/ (callback (// 1z 0z)) absent
+    ! print result
+"#,
+        "before traversal\n",
+        "division by zero",
+        &[],
+    );
+
+    fatal(
+        r#"
+choices(x: z): [z] := [x (+ x 10z)]
+input : ?z := ?1 3z
+!^ =>
+    ! print "before traversal"
+    result := @>/ &choices input
+    ! print result
+"#,
+        "before traversal\n",
+        "limit",
+        &[("FLUX_MAX_ELEMENTS", "1")],
+    );
+}
+
+#[test]
+fn seeded_fold_visits_only_selected_payload_and_preserves_callback_order() {
+    accepted(
+        r#"
+append(seed: s, value: z): s := $"{seed}:{value}"
+never(seed: s, value: z): s := $"{// value 0z}"
+present : ?z := ?1 4z
+absent : ?z := ?0
+success : z^s := ^1 6z
+failure : z^s := ^0 "source"
+fold : (s -> z -> s) -> s -> ?z -> s := &/:
+seeded : ?z -> s := @ (@ fold &append) "retained"
+
+!^ =>
+    ! print (/: &append "seed" present, /: &never "seed" absent)
+    ! print (/: &append "seed" success, /: &never "seed" failure)
+    ! print (@ seeded present, @ seeded absent)
+    ! print (/: &append "seed" [1z 2z], \: &append "seed" [1z 2z])
+"#,
+        concat!(
+            "(seed:4, seed)\n",
+            "(seed:6, seed)\n",
+            "(retained:4, retained)\n",
+            "(seed:1:2, [seed seed:1 seed:1:2])\n",
+        ),
+    );
+
+    fatal(
+        r#"
+callback(x: z): z -> z -> z := \a -> \b -> + a (+ b x)
+absent : ?z := ?0
+
+!^ =>
+    ! print "before fold"
+    result := /: (callback (// 1z 0z)) 0z absent
+    ! print result
+"#,
+        "before fold\n",
+        "division by zero",
+        &[],
+    );
+}

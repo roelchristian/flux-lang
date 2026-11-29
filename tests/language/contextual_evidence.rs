@@ -77,6 +77,28 @@ choices : [[z]] := collect [[1z 2z] [3z 4z]]
 }
 
 #[test]
+fn generic_effects_preserve_independent_optional_and_result_source_shapes() {
+    Fixture::canonical(
+        r#"
+collect_optional(x: ?(~m[~a])): ~m[?~a] | applicative ~m := @// x
+visit_result(f: ~a -> ~m[~b], x: ~a^~e): ~m[~b^~e] | applicative ~m := @>/ f x
+spread(x:z):[z] := [x (+ x 1z)]
+failure : z^s := ^0 "missing"
+sample : z^s := ^1 4z
+normal : [z^s] := visit_result &spread sample
+skipped : [z^s] := visit_result &spread failure
+alternatives : [?z] := collect_optional (?1 [3z 7z])
+absent : ?[z] := ?0
+kept : [?z] := collect_optional absent
+
+!^ =>
+    ! print (normal, skipped, alternatives, kept)
+"#,
+    )
+    .accepts("", "([ok 4 ok 5], [err missing], [?1 3 ?1 7], [?0])\n");
+}
+
+#[test]
 fn contextual_evidence_survives_module_aliases_and_curried_boundary() {
     let fixture = Fixture::canonical(
         r#"
