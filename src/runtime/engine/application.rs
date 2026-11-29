@@ -112,6 +112,11 @@ impl Eval<'_> {
                 Evaluation::Next(body, scope) | Evaluation::Guarded(body, scope) => {
                     (self.eval(body, scope)?, Some((body, scope)))
                 }
+                Evaluation::ShapeReturn(body, scope, mut guard) => {
+                    let value = self.eval(body, scope)?;
+                    self.check_shape_return(&mut guard, &value)?;
+                    (value, Some((body, scope)))
+                }
             };
         self.finish_frame_scope(mark, &value, |eval| {
             frame_free
@@ -119,87 +124,6 @@ impl Eval<'_> {
                     .is_some_and(|(body, env)| eval.frame_free_at(&eval.p.node(body).ty, env))
         });
         Ok(value)
-    }
-
-    fn check_shape_inputs(
-        &mut self,
-        inputs: &crate::core::shape::Inputs,
-        values: &[V],
-        span: Span,
-    ) -> R<()> {
-        use crate::core::shape::{Dimension, Refinement, MAX_VARIABLES};
-        let mut slots = [None; MAX_VARIABLES];
-        'argument: for (i, (input, value)) in inputs.iter().zip(values).enumerate() {
-            let (Some(mut input), mut value) = (input.as_ref(), value) else {
-                continue;
-            };
-            let (dims, array) = loop {
-                match (input, value) {
-                    (Refinement::Array(dims), V::Dense(array)) => break (dims, array),
-                    (Refinement::Optional(inner), V::Optional(Some(payload))) => {
-                        self.charge_work(1, span)?;
-                        input = inner;
-                        value = payload;
-                    }
-                    (Refinement::Optional(_), V::Optional(None)) => {
-                        self.charge_work(1, span)?;
-                        continue 'argument;
-                    }
-                    (Refinement::Result { success, failure }, V::Outcome(outcome)) => {
-                        self.charge_work(1, span)?;
-                        let (next, payload) = match outcome {
-                            Ok(value) => (success, value.as_ref()),
-                            Err(failure_value) => (failure, failure_value.payload.as_ref()),
-                        };
-                        let Some(next) = next else {
-                            continue 'argument;
-                        };
-                        input = next;
-                        value = payload;
-                    }
-                    _ => {
-                        return Err(crate::hir_eval::invariant(
-                            span,
-                            "checked shaped argument does not match its value contract",
-                        ))
-                    }
-                }
-            };
-            self.charge_work(dims.len() + 1, span)?;
-            let shape = array.shape();
-            if shape.len() != dims.len() {
-                return Err(error(
-                    span,
-                    format!(
-                        "array argument {} rank mismatch: expected {}, got {}",
-                        i + 1,
-                        dims.len(),
-                        shape.len(),
-                    ),
-                ));
-            }
-            for (axis, (&want, &actual)) in dims.iter().zip(shape).enumerate() {
-                let actual = actual as u64;
-                let expected = match want {
-                    Dimension::Any => continue,
-                    Dimension::Exact(n) => n,
-                    Dimension::Slot(j) => *slots[j].get_or_insert(actual),
-                };
-                if expected != actual {
-                    return Err(error(
-                        span,
-                        format!(
-                            "array argument {} axis {} dimension mismatch: expected {}, got {}",
-                            i + 1,
-                            axis + 1,
-                            expected,
-                            actual,
-                        ),
-                    ));
-                }
-            }
-        }
-        Ok(())
     }
 
     /// Evaluate operands before reaching this point. Native callbacks and
@@ -289,12 +213,13 @@ impl Eval<'_> {
                 body,
                 env,
                 declared,
-                shape_inputs,
+                shape_contracts,
                 ..
             } => {
-                if let Some(shape_inputs) = shape_inputs {
-                    self.check_shape_inputs(&shape_inputs, &values, span)?;
-                }
+                let shape_return = shape_contracts
+                    .map(|contract| self.shape_call(contract, &values, span))
+                    .transpose()?
+                    .flatten();
                 let mut instances = None;
                 let admission = |reason| error(span, reason);
                 let payload_at = |owner: &crate::types::NominalId| {
@@ -335,7 +260,9 @@ impl Eval<'_> {
                 for (s, v) in formals.iter().zip(values) {
                     self.put(scope, *s, v, span)?;
                 }
-                Ok(if guarded {
+                Ok(if let Some(guard) = shape_return {
+                    Evaluation::ShapeReturn(body, scope, guard)
+                } else if guarded {
                     Evaluation::Guarded(body, scope)
                 } else {
                     Evaluation::Next(body, scope)

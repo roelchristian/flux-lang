@@ -11,24 +11,49 @@ fn checked_hir(source: &str) -> HirProgram {
 
 #[test]
 fn shaped_input_admission_checks_each_result_branch_against_its_own_type() {
-    use crate::core::shape::{Dimension, Refinement};
+    use crate::core::shape::{CallableShape, Dimension, Refinement};
 
     let mut ir = checked_hir("echo(x: ?(array[z | 2] ^ s)): ?(array[z] ^ s) := x");
     validate(&ir).unwrap();
-    let &id = ir.shape_inputs.keys().next().unwrap();
+    let &id = ir.shape_contracts.keys().next().unwrap();
     let array = Box::new(Refinement::Array(Box::new([Dimension::Exact(2)])));
-    ir.shape_inputs.insert(
+    ir.shape_contracts.insert(
         id,
-        [Some(Refinement::Optional(Box::new(Refinement::Result {
-            success: None,
-            failure: Some(array),
-        })))]
+        CallableShape {
+            inputs: vec![Some(Refinement::Optional(Box::new(Refinement::Result {
+                success: None,
+                failure: Some(array),
+            })))],
+            output: None,
+        }
         .into(),
     );
     assert!(validate(&ir)
         .unwrap_err()
         .message
         .contains("invalid HIR array shape input contract"));
+}
+
+#[test]
+fn computed_result_require_witnesses_from_unconditional_input_slots() {
+    use crate::core::shape::{DimOp, Dimension, Operand, Refinement};
+
+    let mut ir = checked_hir("copy(x: array[z | ~n]): array[z | (+ ~n 0)] := x");
+    validate(&ir).unwrap();
+    let contract = ir.shape_contracts.values_mut().next().unwrap();
+    std::sync::Arc::make_mut(contract).output =
+        Some(Refinement::Array(Box::new([Dimension::Computed(
+            DimOp::Add,
+            Operand::Slot(1),
+            Operand::Exact(0),
+        )])));
+    assert!(validate(&ir)
+        .unwrap_err()
+        .message
+        .contains("invalid HIR computed array result contract"));
+    let mut output = Vec::new();
+    assert!(crate::hir_eval::run_with_output(&ir, &mut output).is_err());
+    assert!(output.is_empty());
 }
 
 #[test]
