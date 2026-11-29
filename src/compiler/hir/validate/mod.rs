@@ -524,6 +524,7 @@ pub fn validate(p: &HirProgram) -> Result<(), Error> {
                         output = tail;
                     }
                     let class = abstract_contextual_signature(*op, *head, &inputs, output, at)?;
+                    capabilities.structure(*op, &inputs, output, at)?;
                     capabilities.require(
                         class,
                         &crate::types::Class::constructor_obligation(*head),
@@ -597,6 +598,7 @@ pub fn validate(p: &HirProgram) -> Result<(), Error> {
                             text_monoid_signature(*op, &inputs, output, at)?;
                         } else if contextual {
                             contextual_signature(*op, &inputs, output, at)?;
+                            capabilities.structure(*op, &inputs, output, at)?;
                         } else if structured {
                             structured_signature(*op, &inputs, output, at)?;
                         } else {
@@ -613,6 +615,7 @@ pub fn validate(p: &HirProgram) -> Result<(), Error> {
                 if let Target::Contextual(op, head) = t {
                     let inputs: Vec<_> = ids.iter().map(|id| &p.node(*id).ty).collect();
                     let class = abstract_contextual_signature(*op, *head, &inputs, &node.ty, at)?;
+                    capabilities.structure(*op, &inputs, &node.ty, at)?;
                     capabilities.require(
                         class,
                         &crate::types::Class::constructor_obligation(*head),
@@ -688,6 +691,7 @@ pub fn validate(p: &HirProgram) -> Result<(), Error> {
                             algebra_signature(spec, &inputs, &node.ty, at)?;
                         } else if contextual {
                             contextual_signature(*op, &inputs, &node.ty, at)?;
+                            capabilities.structure(*op, &inputs, &node.ty, at)?;
                         } else if structured {
                             structured_signature(*op, &inputs, &node.ty, at)?;
                         } else {

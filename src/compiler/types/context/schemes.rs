@@ -186,13 +186,19 @@ impl InferCtx {
             .collect::<Vec<_>>();
         constraints.sort();
         constraints.dedup();
-        // The closed contextual classes sort superclass-first, so the last
-        // obligation per constructor entails the weaker ones.
-        let strongest_contextual = constraints
+        // A constructor can carry both computation and structural
+        // evidence. Keep incomparable requirements (e.g. Monad and
+        // Traversable) while omitting their implied superclasses.
+        let mut contextual_classes = BTreeMap::<_, Vec<_>>::new();
+        for c in constraints
             .iter()
             .filter(|c| c.class.contextual().is_some())
-            .map(|c| (c.ty.clone(), c.class))
-            .collect::<BTreeMap<_, _>>();
+        {
+            contextual_classes
+                .entry(c.ty.clone())
+                .or_default()
+                .push(c.class);
+        }
         let exact_types = constraints
             .iter()
             .filter(|c| c.class == super::super::Class::Exact)
@@ -200,7 +206,9 @@ impl InferCtx {
             .collect::<BTreeSet<_>>();
         constraints.retain(|c| {
             if c.class.contextual().is_some() {
-                strongest_contextual.get(&c.ty) == Some(&c.class)
+                !contextual_classes[&c.ty]
+                    .iter()
+                    .any(|&other| other != c.class && other.entails(c.class))
             } else {
                 c.class != super::super::Class::Num || !exact_types.contains(&c.ty)
             }

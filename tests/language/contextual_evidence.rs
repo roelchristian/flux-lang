@@ -181,3 +181,106 @@ fn hir_independently_checks_contextual_operation_scope_and_identity() {
     *target = u32::MAX;
     assert!(hir::validate(&forged).is_err());
 }
+
+#[test]
+fn closed_structural_evidence_supports_independent_source_and_effect_constructors() {
+    Fixture::canonical(
+        r#"
+walk/2 : (~a -> ~m[~b]) -> ~t[~a] -> ~m[~t[~b]] | traversable ~t, applicative ~m := &@>/
+gather(x: ~t[~m[~a]]): ~m[~t[~a]] | traversable ~t, applicative ~m :=
+    @// x
+gather_same(x: ~t[~t[~a]]): ~t[~t[~a]] | traversable ~t, applicative ~t :=
+    @// x
+fold/3 : (~b -> ~a -> ~b) -> ~b -> ~t[~a] -> ~b | foldable ~t := &/:
+choices(x:z):[z] := [x (+ x 1z)]
+skip(x:z):?z := ?1 (// x 0z)
+success : z^s := ^1 4z
+failure : z^s := ^0 "source"
+walked : [z^s] := walk &choices success
+kept_err : ?(z^s) := walk &skip failure
+absent_optional : ?z := ?0
+kept_absent : ?(?z) := walk &skip absent_optional
+collected : [?z] := gather (?1 [3z 7z])
+both : [[z]] := gather_same [[1z 2z] [3z 4z]]
+
+!^ =>
+    ! print (walked, kept_err, kept_absent, collected, both)
+    ! print (fold &- 10z [2z 3z], fold &- 10z (?1 2z), fold &- 10z failure)
+"#,
+    )
+    .accepts(
+        "",
+        "([ok 4 ok 5], ?1 err source, ?1 ?0, [?1 3 ?1 7], [[1 3] [1 4] [2 3] [2 4]])
+(5, 8, 10)
+",
+    );
+}
+
+#[test]
+fn structural_capabilities_are_not_inferred_from_effect_or_value() {
+    rejects_canonical(
+        "bad(f: z -> ?z, x: ~t[z]): ?(~t[z]) | monad ~t := @>/ f x
+",
+        &["lacks", "traversable"],
+    );
+    rejects_canonical(
+        concat!(
+            "<< \"act\"\n",
+            "walk(f: ~a -> ?~b, x: ~t[~a]): ?(~t[~b]) | traversable ~t := @>/ f x\n",
+            "callback(x:z):?z := ?1 x\n",
+            "bad := walk &callback (act.pure 1z)\n",
+        ),
+        &["does not satisfy traversable"],
+    );
+    rejects_canonical(
+        "bad(f: z -> z -> z, x: ~t[z]): z | functor ~t := /: f 0z x
+",
+        &["lacks", "foldable"],
+    );
+}
+
+#[test]
+fn hir_real_context_cannot_supply_a_forged_structural_witness() {
+    let source = "collect(f: z -> ?z, x: ~t[z]): ?(~t[z]) | traversable ~t := @>/ f x\n";
+    let parsed = parser::parse_with_syntax(source, parser::SyntaxPolicy::Canonical).unwrap();
+    let prepared = semantic::prepare(&parsed, semantic::Mode::Script, semantic::Policy::TypedOnly)
+        .expect("typed HIR");
+    let program = prepared.hir().unwrap();
+    hir::validate(program).unwrap();
+
+    let mut forged = program.clone();
+    let def = forged.groups.iter_mut().flatten().next().unwrap();
+    assert_eq!(def.scheme.constraints[0].class, Class::Traversable);
+    def.scheme.constraints[0].class = Class::Monad;
+    assert!(hir::validate(&forged).is_err());
+}
+
+#[test]
+fn generic_source_witness_preserves_the_nominal_action_effect_policy() {
+    Fixture::canonical(
+        r#"
+<< "actres"
+<< "actopt"
+
+walk/2 : (~a -> ~m[~b]) -> ~t[~a] -> ~m[~t[~b]] | traversable ~t, applicative ~m := &@>/
+gather(x: ~t[~m[~a]]): ~m[~t[~a]] | traversable ~t, applicative ~m := @// x
+fallible(x:z):actres[s,z] :=
+    result : z^s := ? (= x 0z) (^0 "stop") (^1 (// 10z (+ x 1z)))
+    actres.from_result result
+maybe(x:z):actopt[z] :=
+    actopt.from_optional (? (= x 0z) ?0 (?1 (// 10z (+ x 1z))))
+never(x:z):actres[s,z] := actres.pure (// x 0z)
+source_failure : z^s := ^0 "source"
+unchanged : actres[s,z^s] := walk &never source_failure
+stopped : actres[s,[z]] := walk &fallible [2z 0z -1z]
+absent : actopt[[z]] := walk &maybe [2z 0z -1z]
+sample : ?actres[s,z] := ?1 (actres.pure 8z)
+nested : actres[s,?z] := gather sample
+
+!^ =>
+    ! print (! (actres.unwrap unchanged), ! (actres.unwrap stopped))
+    ! print (! (actopt.unwrap absent), ! (actres.unwrap nested))
+"#,
+    )
+    .accepts("", "(ok err source, err stop)\n(?0, ok ?1 8)\n");
+}

@@ -19,7 +19,10 @@ pub(super) fn replace(shape: TraversalShape, value: V, span: Span) -> R<V> {
     match shape {
         TraversalShape::Optional => Ok(V::Optional(Some(Rc::new(value)))),
         TraversalShape::Result => Ok(succeeded(value)),
-        TraversalShape::Sequence => Err(invariant(span, "expected single-payload traversal shape")),
+        TraversalShape::Sequence | TraversalShape::Abstract(_) => Err(invariant(
+            span,
+            "expected a concrete single-payload traversal shape",
+        )),
     }
 }
 

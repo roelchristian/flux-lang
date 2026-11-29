@@ -72,6 +72,8 @@ pub enum Class {
     Functor,
     Applicative,
     Monad,
+    Foldable,
+    Traversable,
 }
 
 impl Class {
@@ -85,6 +87,8 @@ impl Class {
             "functor" => Self::Functor,
             "applicative" => Self::Applicative,
             "monad" => Self::Monad,
+            "foldable" => Self::Foldable,
+            "traversable" => Self::Traversable,
             _ => return None,
         })
     }
@@ -95,6 +99,8 @@ impl Class {
             Self::Functor => ContextCapability::Functor,
             Self::Applicative => ContextCapability::Applicative,
             Self::Monad => ContextCapability::Monad,
+            Self::Foldable => ContextCapability::Foldable,
+            Self::Traversable => ContextCapability::Traversable,
             _ => return None,
         })
     }
@@ -105,6 +111,8 @@ impl Class {
             ContextCapability::Functor => Self::Functor,
             ContextCapability::Applicative => Self::Applicative,
             ContextCapability::Monad => Self::Monad,
+            ContextCapability::Foldable => Self::Foldable,
+            ContextCapability::Traversable => Self::Traversable,
         }
     }
 

@@ -135,9 +135,9 @@ impl Engine<'_> {
         op: CoreOp,
         want: Option<&Type>,
         source: Option<&Type>,
-    ) -> (Vec<Type>, Type) {
+    ) -> R<(Vec<Type>, Type)> {
         if op.optional_utility() {
-            return self.optional_signature(op, want);
+            return Ok(self.optional_signature(op, want));
         }
         use ContextForm::*;
         let signature = op
@@ -159,6 +159,7 @@ impl Engine<'_> {
             .and_then(|ty| signature.traversal_shape(ty))
             .or_else(|| payload.and_then(|ty| signature.traversal_shape(ty)))
             .unwrap_or(TraversalShape::Sequence);
+        self.require_structure(shape)?;
         let (payload, shape_error) = if form.collects() {
             let shaped = payload.and_then(|ty| shape.parts(ty));
             (
@@ -188,7 +189,7 @@ impl Engine<'_> {
         let wrap = |ty| kind.wrap(ty, error.as_ref());
         if form == Bimap {
             let incoming = self.cx.fresh();
-            return (
+            return Ok((
                 vec![
                     f(item.clone(), element.clone()),
                     f(
@@ -198,9 +199,9 @@ impl Engine<'_> {
                     kind.wrap(item, Some(&incoming)),
                 ],
                 wrap(element),
-            );
+            ));
         }
-        match form {
+        Ok(match form {
             Wrap => {
                 let (raw, _) = kind.composed().expect("composed action wrap");
                 (
@@ -232,7 +233,14 @@ impl Engine<'_> {
                 )
             }
             _ => self.context_types(form, item, element, wrap, structure),
+        })
+    }
+
+    fn require_structure(&mut self, shape: TraversalShape) -> R<()> {
+        if let TraversalShape::Abstract(head) = shape {
+            self.req(Class::Traversable, &Class::constructor_obligation(head))?;
         }
+        Ok(())
     }
 
     fn abstract_context_signature(
@@ -277,6 +285,7 @@ impl Engine<'_> {
         } else {
             (payload, TraversalShape::Sequence, None)
         };
+        self.require_structure(shape)?;
         let element = element.unwrap_or_else(|| self.cx.fresh());
         let item = self.cx.fresh();
         Ok(self.context_types(
@@ -395,7 +404,7 @@ impl Engine<'_> {
         {
             return self.context_traversal_call(env, op, args, want, effect);
         }
-        let (input, output) = self.context_signature(op, want, None);
+        let (input, output) = self.context_signature(op, want, None)?;
         self.check_context_operands(env, op, args, (input, output), effect)
     }
 
@@ -489,7 +498,7 @@ impl Engine<'_> {
             Some(shape.wrap(self.cx.fresh(), error.as_ref()))
         });
         let (source_hint, callback_hint) = if let Some(target) = selected {
-            let (mut operands, _) = self.context_signature(target, want, outline.as_ref());
+            let (mut operands, _) = self.context_signature(target, want, outline.as_ref())?;
             let source = operands.pop();
             (source.filter(|_| outline.is_some()), operands.pop())
         } else if let Some(head) = abstract_head {
@@ -558,7 +567,7 @@ impl Engine<'_> {
             .filter(|sig| sig.form.collects())
             .and_then(|_| xs.last())
             .map(|ty| self.cx.resolve(ty));
-        let (input, output) = self.context_signature(op, want, source.as_ref());
+        let (input, output) = self.context_signature(op, want, source.as_ref())?;
         for (actual, expected) in xs.iter().zip(&input) {
             self.unify(actual, expected)?;
         }
@@ -674,7 +683,7 @@ impl Engine<'_> {
             let target = op
                 .context_identity(&source, None)
                 .ok_or_else(|| self.unknown_context(op))?;
-            self.context_signature(target, want, None)
+            self.context_signature(target, want, None)?
         };
         self.unify(&source, &input[1])?;
         if self.expr(env, &args[0], Some(&input[0]), effect)? == Type::Never {

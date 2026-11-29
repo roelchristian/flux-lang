@@ -58,6 +58,15 @@ impl ContextKind {
         }
     }
 
+    pub(crate) fn supports(self, required: ContextCapability) -> bool {
+        match required {
+            ContextCapability::Foldable | ContextCapability::Traversable => {
+                matches!(self, Self::Sequence | Self::Optional | Self::Result)
+            }
+            _ => self.capability().is_some_and(|have| have.entails(required)),
+        }
+    }
+
     pub(crate) fn parts(self, ty: &Type) -> Option<(&Type, Option<&Type>)> {
         match (self, ty) {
             (Self::Optional, Type::Optional(item))
@@ -110,14 +119,18 @@ pub(crate) enum ContextCapability {
     Functor,
     Applicative,
     Monad,
+    Foldable,
+    Traversable,
 }
 
 impl ContextCapability {
     pub(crate) const fn entails(self, required: Self) -> bool {
         match required {
-            Self::Functor => true,
+            Self::Functor => !matches!(self, Self::Foldable),
             Self::Applicative => matches!(self, Self::Applicative | Self::Monad),
             Self::Monad => matches!(self, Self::Monad),
+            Self::Foldable => matches!(self, Self::Foldable | Self::Traversable),
+            Self::Traversable => matches!(self, Self::Traversable),
         }
     }
 }
@@ -128,6 +141,8 @@ pub(crate) enum TraversalShape {
     Sequence,
     Optional,
     Result,
+    /// An admitted method uses this source witness before execution.
+    Abstract(u32),
 }
 
 impl TraversalShape {
@@ -136,6 +151,7 @@ impl TraversalShape {
             Type::Seq(_) => Some(Self::Sequence),
             Type::Optional(_) => Some(Self::Optional),
             Type::Result(..) => Some(Self::Result),
+            Type::ApplyCtor(id, _) => Some(Self::Abstract(*id)),
             _ => None,
         }
     }
@@ -147,24 +163,36 @@ impl TraversalShape {
         }
     }
 
-    const fn structure(self) -> ContextKind {
-        match self {
+    const fn concrete_kind(self) -> Option<ContextKind> {
+        Some(match self {
             Self::Sequence => ContextKind::Sequence,
             Self::Optional => ContextKind::Optional,
             Self::Result => ContextKind::Result,
-        }
+            Self::Abstract(_) => return None,
+        })
     }
 
     pub(crate) fn parts(self, ty: &Type) -> Option<(&Type, Option<&Type>)> {
-        self.structure().parts(ty)
+        match (self, ty) {
+            (Self::Abstract(head), Type::ApplyCtor(id, payload)) if head == *id => {
+                Some((payload, None))
+            }
+            _ => self.concrete_kind()?.parts(ty),
+        }
     }
 
     pub(crate) fn wrap(self, item: Type, error: Option<&Type>) -> Type {
-        self.structure().wrap(item, error)
+        match self {
+            Self::Abstract(id) => Type::ApplyCtor(id, Box::new(item)),
+            concrete => concrete
+                .concrete_kind()
+                .expect("known shape")
+                .wrap(item, error),
+        }
     }
 
     pub(crate) const fn has_error(self) -> bool {
-        self.structure().has_error()
+        matches!(self, Self::Result)
     }
 }
 

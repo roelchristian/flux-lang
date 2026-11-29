@@ -29,6 +29,8 @@ impl fmt::Display for Class {
             Self::Functor => "functor",
             Self::Applicative => "applicative",
             Self::Monad => "monad",
+            Self::Foldable => "foldable",
+            Self::Traversable => "traversable",
         })
     }
 }

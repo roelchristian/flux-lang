@@ -2487,6 +2487,29 @@ not a strict expansion into repeated `@::`.
 A nominal constructor does not acquire a contextual instance just by being
 unary. Type-level lambdas and user-defined instances are not part of this pass.
 
+The source structure can also be abstract: `foldable ~t` supplies a
+finite ordered structure for `/:`; `traversable ~t` supplies traversal
+and implies both foldability and mapping. These witnesses are distinct
+from the effect's `applicative ~m` evidence. Neither a monad qualification
+nor an arbitrary unary constructor implies that it can be traversed.
+Optional, Result with a fixed error type, and Sequence supply structural
+witnesses; Action does not. The source's fixed error type need not match the
+effect's error type. If both roles use the same constructor variable, retain
+both independent qualifications.
+
+```flux
+walk/2 : (~a -> ~m[~b]) -> ~t[~a] -> ~m[~t[~b]] | traversable ~t, applicative ~m := &@>/
+fold/3 : (~b -> ~a -> ~b) -> ~b -> ~t[~a] -> ~b | foldable ~t := &/:
+options(x:z):[z] := [x (+ x 1z)]
+from_optional : [?z] := walk &options (?1 4z)
+total := fold &+ 0z [1z 2z 3z]
+```
+
+These functions use the same ordered kernels after their lexical source and
+effect evidence has been resolved. Invalid evidence is rejected before
+execution; the runtime never falls back to evaluating an unavailable
+callback based on the value's representation.
+
 #### Ordered tree traversal in a source library
 
 The [tree module](../examples/modules/traversal/demo.flx) defines ordered
