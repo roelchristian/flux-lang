@@ -53,10 +53,13 @@ impl Engine<'_> {
         let right = self.cx.resolve(y);
         let action_result = matches!((&left, &right), (Type::Action(a), Type::Action(b))
             if matches!(a.as_ref(), Type::Result(..))
-                && !matches!(b.as_ref(), Type::Result(..) | Type::Var(_) | Type::Never));
+                && !matches!(b.as_ref(), Type::Result(..) | Type::ApplyCtor(..) | Type::Var(_) | Type::Never));
         if action_result
             || (matches!(left, Type::Result(..))
-                && !matches!(right, Type::Result(..) | Type::Var(_) | Type::Never))
+                && !matches!(
+                    right,
+                    Type::Result(..) | Type::ApplyCtor(..) | Type::Var(_) | Type::Never
+                ))
         {
             let mut e = self.err(format!(
                 "a fallible result cannot be used as {right} without handling its error"

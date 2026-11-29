@@ -124,9 +124,9 @@ impl Relations {
         }
         for ty in [left, right] {
             ty.visit(|ty| {
-                if let Type::Var(id) | Type::Record(Row { tail: Some(id), .. }) = ty {
-                    if let Some(entries) = self.watching.get(id) {
-                        if cx.variable_linked(*id) {
+                if let Some(id) = ty.variable_id() {
+                    if let Some(entries) = self.watching.get(&id) {
+                        if cx.variable_linked(id) {
                             for watcher in entries.iter() {
                                 if Some(watcher) != self.active {
                                     self.ready.insert(watcher);

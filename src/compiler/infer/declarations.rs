@@ -1,22 +1,10 @@
 //! Binding generalisation, local dependencies, and declaration groups.
-use super::{function, mono, p, Engine, Env, Operation, Signature, R};
+use super::{function, mono, p, AnnotationVariable, Engine, Env, Operation, Signature, R};
 use crate::parser::{Expr, Stmt};
 use crate::resolve::{strongly_connected_components, Resolution, SymbolId, SymbolKind};
-use crate::types::{Class, Constraint, Prim, Row, Scheme, Type};
+use crate::types::{Class, Constraint, Prim, Scheme, Type};
 use std::collections::{BTreeSet, HashMap};
 
-// The empty open-record marker is used only in the annotation variable
-// map. Row variables never inhabit ordinary Type::Var positions.
-fn explicit_variable_id(t: &Type) -> Option<u32> {
-    match t {
-        Type::Var(id) => Some(*id),
-        Type::Record(Row {
-            fields,
-            tail: Some(id),
-        }) if fields.is_empty() => Some(*id),
-        _ => None,
-    }
-}
 fn syntactic_value(e: &Expr) -> bool {
     match e {
         Expr::Int(_)
@@ -118,7 +106,8 @@ impl Engine<'_> {
         let ids = sig
             .explicit
             .values()
-            .filter_map(explicit_variable_id)
+            .copied()
+            .map(AnnotationVariable::id)
             .collect::<Vec<_>>();
         let outer_types = outer.values().cloned().collect::<Vec<_>>();
         if self.cx.rigid_escapes(&ids, &outer_types) {
@@ -137,7 +126,9 @@ impl Engine<'_> {
                 let name = sig
                     .explicit
                     .iter()
-                    .find_map(|(name, declared)| (declared == &t).then_some(name.as_str()))
+                    .find_map(|(name, declared)| {
+                        (t.variable_id() == Some(declared.id())).then_some(name.as_str())
+                    })
                     .map(str::to_owned)
                     .unwrap_or_else(|| t.to_string());
                 return Err(self.err(format!("annotated signature lacks {} {name}", c.class)));
@@ -180,22 +171,26 @@ impl Engine<'_> {
                     "exact" => Class::Exact,
                     _ => return Err(self.err(format!("unknown type constraint {c}"))),
                 };
-                let ty = sig
-                    .explicit
-                    .get(v)
-                    .ok_or_else(|| {
-                        self.err(format!("constraint variable {v} is not in the signature"))
-                    })?
-                    .clone();
-                if !matches!(ty, Type::Var(_)) {
+                let declared = *sig.explicit.get(v).ok_or_else(|| {
+                    self.err(format!("constraint variable {v} is not in the signature"))
+                })?;
+                let AnnotationVariable::Type(id) = declared else {
+                    let kind = match declared {
+                        AnnotationVariable::Row(_) => "row kind",
+                        AnnotationVariable::Constructor(_) => "unary constructor kind",
+                        _ => unreachable!("ordinary kind excluded"),
+                    };
                     return Err(self.err(format!(
-                        "class qualifier {c} expects an ordinary type variable; {v} has row kind"
+                        "class qualifier {c} expects an ordinary type variable; {v} has {kind}"
                     )));
-                }
-                sig.qualifiers.push(Constraint { class, ty });
+                };
+                sig.qualifiers.push(Constraint {
+                    class,
+                    ty: Type::Var(id),
+                });
             }
         }
-        for id in sig.explicit.values().filter_map(explicit_variable_id) {
+        for id in sig.explicit.values().copied().map(AnnotationVariable::id) {
             self.cx.mark_rigid(id);
             self.explicit_variables.insert(id);
         }
@@ -296,7 +291,8 @@ impl Engine<'_> {
                     let mut binders = sig
                         .explicit
                         .values()
-                        .filter_map(explicit_variable_id)
+                        .copied()
+                        .map(AnnotationVariable::id)
                         .collect::<BTreeSet<_>>();
                     if generalize && this.type_has_relations(&sig.out) {
                         binders.extend(this.scheme(env, &sig.out, true).vars);
@@ -396,7 +392,7 @@ impl Engine<'_> {
             let mut binders = BTreeSet::new();
             for member in &members {
                 if let Some(sig) = &member.signature {
-                    binders.extend(sig.explicit.values().filter_map(explicit_variable_id));
+                    binders.extend(sig.explicit.values().copied().map(AnnotationVariable::id));
                 }
                 if member.generalize && this.type_has_relations(&member.ty) {
                     binders.extend(this.scheme(env, &member.ty, true).vars);

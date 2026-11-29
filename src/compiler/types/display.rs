@@ -47,6 +47,7 @@ impl fmt::Display for Type {
         }
         match self {
             Self::Var(v) => write!(f, "~t{v}"),
+            Self::ApplyCtor(v, item) => write!(f, "~m{v}[{item}]"),
             Self::Prim(p) => write!(f, "{p}"),
             Self::Seq(t) => write!(f, "[{t}]"),
             Self::Tuple(ts) => {

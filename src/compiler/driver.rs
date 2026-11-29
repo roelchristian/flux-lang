@@ -481,7 +481,12 @@ fn annotated(t: &TypeAnnotation) -> bool {
     use TypeAnnotationKind::*;
     match &t.kind {
         Hole => false,
-        Optional(t) | Action(t) | Table(t) | Sequence(t) | ShapedArray(t, _) => annotated(t),
+        Optional(t)
+        | Action(t)
+        | Table(t)
+        | Sequence(t)
+        | ShapedArray(t, _)
+        | ConstructorApply(_, t) => annotated(t),
         Result(a, b) | Dictionary(a, b) => annotated(a) && annotated(b),
         Function(xs, out) => xs.iter().all(annotated) && annotated(out),
         PositionalTable(xs) | Tuple(xs) | NamedApply(_, xs) => xs.iter().all(annotated),

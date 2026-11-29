@@ -6,6 +6,7 @@ mod forma;
 mod generic_records;
 mod hir_validation;
 mod inference;
+mod kind_hir;
 mod local_dependency_inference;
 mod match_hir;
 mod modules;

@@ -168,11 +168,26 @@ fn mono(ty: Type) -> Scheme {
     Scheme::mono(ty)
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum AnnotationVariable {
+    Type(u32),
+    Row(u32),
+    Constructor(u32),
+}
+
+impl AnnotationVariable {
+    fn id(self) -> u32 {
+        match self {
+            Self::Type(id) | Self::Row(id) | Self::Constructor(id) => id,
+        }
+    }
+}
+
 #[derive(Clone)]
 struct Signature {
     args: Vec<Type>,
     out: Type,
-    explicit: HashMap<String, Type>,
+    explicit: HashMap<String, AnnotationVariable>,
     qualifiers: Vec<Constraint>,
 }
 struct Engine<'r> {
@@ -313,12 +328,24 @@ pub(crate) fn infer_live(p: &Program, resolver: &Resolution) -> R<InferResult> {
     e.finish_relations()?;
     e.finish_text_render_checks()?;
     e.default_combined_errors(0, std::iter::empty(), &env)?;
+    for (t, start, end) in &e.discarded_results {
+        let ty = e.cx.resolve(t);
+        let message = match ty {
+            Type::Result(..) if e.saw_result => "result-valued statement would discard a failure; propagate, recover, or bind its result",
+            Type::ApplyCtor(..) => "statement could discard a failure from an abstract constructor; use or explicitly bind its result",
+            _ => continue,
+        };
+        return Err(InferError {
+            kind: InferErrorKind::TypeError,
+            start: *start,
+            end: *end,
+            expected: None,
+            actual: None,
+            constraint: None,
+            message: message.into(),
+        });
+    }
     if e.saw_result {
-        for (t, start, end) in &e.discarded_results {
-            if matches!(e.cx.resolve(t), Type::Result(..)) {
-                return Err(InferError{kind:InferErrorKind::TypeError,start:*start,end:*end,expected:None,actual:None,constraint:None,message:"result-valued statement would discard a failure; propagate, recover, or bind its result".into()});
-            }
-        }
         let quantified = e
             .result
             .bindings
@@ -326,7 +353,9 @@ pub(crate) fn infer_live(p: &Program, resolver: &Resolution) -> R<InferResult> {
             .flat_map(|sc| sc.vars.iter().copied())
             .collect::<HashSet<_>>();
         visit_inference_exprs(p, |ex| {
-            if let Some(t @ (Type::Var(_) | Type::Result(..))) = e.result.type_of(ex) {
+            if let Some(t @ (Type::Var(_) | Type::Result(..) | Type::ApplyCtor(..))) =
+                e.result.type_of(ex)
+            {
                 let t = e.cx.resolve(t);
                 if matches!(t, Type::Result(..))
                     && e.cx.free_vars(&t).iter().any(|id| !quantified.contains(id))

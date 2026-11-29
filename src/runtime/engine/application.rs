@@ -459,7 +459,7 @@ pub(super) fn may_carry_recursive_value(ty: &Type) -> bool {
     ty.find_map(|node| {
         (matches!(
             node,
-            Type::Nominal(_) | Type::Fun(..) | Type::Action(_) | Type::Var(_)
+            Type::Nominal(_) | Type::Fun(..) | Type::Action(_) | Type::Var(_) | Type::ApplyCtor(..)
         ) || matches!(node, Type::Applied(..) if node.array_element().is_none())
             || matches!(node, Type::Record(row) if row.tail.is_some()))
         .then_some(())

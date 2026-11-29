@@ -3,7 +3,10 @@
 use super::{invalid, operations::relational_same, CoreOp, Error, HirProgram, Span};
 use crate::hir::{program::NominalLayout, Definition, ExprKind, ExprNode, Step, Target};
 use crate::resolve::SymbolId;
-use crate::types::{Capabilities, CapabilityMember, Class, Constraint, NominalId, Prim, Row, Type};
+use crate::types::{
+    Capabilities, CapabilityMember, Class, Constraint, ConstructorHeadRef, NominalId, Prim, Row,
+    Type,
+};
 use std::{
     cell::{Cell, OnceCell, RefCell},
     collections::{BTreeMap, HashMap},
@@ -137,19 +140,50 @@ impl<'a> CheckedCapabilities<'a> {
             .iter()
             .filter(|c| matches!(c.class, Class::Eq | Class::Hash | Class::Exact))
             .peekable();
-        if classes.peek().is_none() {
+        let has_constructor = def.scheme.ty.contains_abstract_constructor();
+        if classes.peek().is_none() && !has_constructor {
             return Ok(());
         }
         let bad = || {
             invalid(
                 node.span,
-                "invalid HIR instance of a capability-constrained definition",
+                "invalid HIR instance of a capability-constrained or constructor-polymorphic definition",
             )
         };
         let actual = actual.ok_or_else(bad)?;
+        if has_constructor {
+            if let ExprKind::Call(_, operands) = &node.kind {
+                let mut output = actual;
+                let mut bottom = false;
+                for operand in operands {
+                    let Type::Fun(input, rest) = output else {
+                        return Err(bad());
+                    };
+                    let operand = self.program.arena.get(operand.0).ok_or_else(bad)?;
+                    if operand.ty == Type::Never {
+                        bottom = true;
+                    } else if !relational_same(&operand.ty, input) {
+                        return Err(bad());
+                    }
+                    output = rest;
+                }
+                if (bottom && node.ty != Type::Never)
+                    || (!bottom && !relational_same(&node.ty, output))
+                {
+                    return Err(bad());
+                }
+            }
+        }
         let mut types = HashMap::new();
         let mut rows = HashMap::new();
-        if !match_instance(&def.scheme.ty, actual, &mut types, &mut rows) {
+        let mut constructors = HashMap::new();
+        if !match_instance(
+            &def.scheme.ty,
+            actual,
+            &mut types,
+            &mut rows,
+            &mut constructors,
+        ) {
             return Err(bad());
         }
         for c in classes {
@@ -382,36 +416,51 @@ fn match_instance<'a>(
     actual: &'a Type,
     types: &mut HashMap<u32, &'a Type>,
     rows: &mut HashMap<u32, Row>,
+    constructors: &mut HashMap<u32, ConstructorHeadRef<'a>>,
 ) -> bool {
     use Type::*;
     match (template, actual) {
         (Var(v), t) => relational_same(types.entry(*v).or_insert(t), t),
+        (ApplyCtor(v, item), t) => {
+            let Some((head, instance)) = t.constructor_parts() else {
+                return false;
+            };
+            let prior = *constructors.entry(*v).or_insert(head);
+            let same_head = match (prior, head) {
+                (ConstructorHeadRef::Result(a), ConstructorHeadRef::Result(b)) => {
+                    relational_same(a, b)
+                }
+                _ => prior == head,
+            };
+            same_head && match_instance(item, instance, types, rows, constructors)
+        }
         (Seq(a), Seq(b))
         | (Table(a), Table(b))
         | (Optional(a), Optional(b))
-        | (Action(a), Action(b)) => match_instance(a, b, types, rows),
+        | (Action(a), Action(b)) => match_instance(a, b, types, rows, constructors),
         (Fun(a, b), Fun(x, y)) | (Dict(a, b), Dict(x, y)) | (Result(a, b), Result(x, y)) => {
-            match_instance(a, x, types, rows) && match_instance(b, y, types, rows)
+            match_instance(a, x, types, rows, constructors)
+                && match_instance(b, y, types, rows, constructors)
         }
         (Tuple(a), Tuple(b)) => {
             a.len() == b.len()
                 && a.iter()
                     .zip(b)
-                    .all(|(a, b)| match_instance(a, b, types, rows))
+                    .all(|(a, b)| match_instance(a, b, types, rows, constructors))
         }
         (Applied(id, a), Applied(other, b)) => {
             id == other
                 && a.len() == b.len()
                 && a.iter()
                     .zip(b)
-                    .all(|(a, b)| match_instance(a, b, types, rows))
+                    .all(|(a, b)| match_instance(a, b, types, rows, constructors))
         }
         (Record(a), Record(b)) => {
             if !a.fields.iter().all(|(label, ty)| {
                 b.fields
                     .iter()
                     .find(|(l, _)| l == label)
-                    .is_some_and(|(_, t)| match_instance(ty, t, types, rows))
+                    .is_some_and(|(_, t)| match_instance(ty, t, types, rows, constructors))
             }) {
                 return false;
             }
