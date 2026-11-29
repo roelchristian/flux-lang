@@ -2171,16 +2171,31 @@ type; convert different errors explicitly. See
 not a reserved spelling or a type-constructor variable in Flux.
 
 ```text
-pure : a -> _M_ a
+pure : a -> _M_ a                              @1
 map  : (a -> b) -> _M_ a -> _M_ b                 @:
 apply: _M_ (a -> b) -> _M_ a -> _M_ b             @::
 bind : (a -> _M_ b) -> _M_ a -> _M_ b             @>>
 traverse : (a -> _M_ b) -> [a] -> _M_ [b]         @>/
 ```
 
-Apply and bind support optional, result, action and sequence contexts,
-introduced respectively by `?1 X`, `^1 X`, `act.pure X` and `[X]`.
-Result bind fixes the error type. Map keeps callback results nested;
+`@1 X` injects a strictly evaluated value into the expected optional,
+result, action or sequence type. It specializes before execution to
+`?1 X`, `^1 X`, `act.pure X` or the singleton `[X]` respectively.
+It never chooses the context from the operand. An unconstrained call or
+reference is ambiguous; annotate the expected result (or the return
+type of a function reference). The result context fixes the error type,
+and action injection constructs a suspension without forcing its payload.
+
+```flux
+optional : ?z := @1 5z
+outcome : z^s := @1 5z
+pending : !z := @1 5z
+singleton : [z] := @1 5z
+inject : z -> ?z := &@1
+wrap : z -> ?z => @1 .
+```
+
+Apply and bind support the same four contexts. Result bind fixes the error type. Map keeps callback results nested;
 bind uses the returned context. In a tacit body, `@>> G F` applies F
 to the input before binding G. Mapping also supports other collections;
 symbolic traversal supports optional, result and action callbacks only.

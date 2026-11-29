@@ -282,7 +282,7 @@ impl Eval<'_> {
         let mut a = || args.next().expect("arity checked");
         let fail = |message| error(span, message);
         let result = match op {
-            ContextApply | ContextBind | ContextTraverse | ContextCollect => {
+            ContextPure | ContextApply | ContextBind | ContextTraverse | ContextCollect => {
                 return Err(invariant(
                     span,
                     "unresolved contextual alias in checked HIR",
@@ -765,6 +765,16 @@ impl Eval<'_> {
                 return self.execute(a(), span);
             }
             Present => Ok(V::Optional(Some(Rc::new(a())))),
+            SequencePure => {
+                if resources::limits().max_elements == 0 {
+                    return Err(error(span, "sequence exceeds the collection limit"));
+                }
+                return Ok(V::Sequence(resources::SharedValues::try_collect(
+                    1,
+                    span,
+                    [Ok(a())],
+                )?));
+            }
             Absent => Ok(V::Optional(None)),
             Has => {
                 if let V::Optional(x) = a() {

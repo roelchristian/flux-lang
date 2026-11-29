@@ -40,6 +40,10 @@ impl Builtin {
                 "A unary callback ~a->~b maps a sequence [~a] to [~b]. Mapping table rows yields a sequence; mapping dictionary values retains the keys. Dense mapping preserves dimensions. Mapping an optional or result preserves its outer constructor, skipping absence and failure. Mapping over !~a constructs !~b; the source and callback are run only when it is forced with !. Mapping a stream constructs a fresh lazy plan, like stream.map. Returned actions are never implicitly forced.",
                 Some("squares := @: &(* . .) [1z 2z 3z]"),
             ),
+            ContextPure => (
+                "Wrap the strictly evaluated operand once in the expected optional, result, action or sequence type. A bare use without a concrete expected context is ambiguous. Action injection does not run the operand if it is itself an action.",
+                Some("out : ?z := @1 42z"),
+            ),
             ContextApply => (
                 "Apply a contextual function to a value in the same context. Optional, result, action and Cartesian sequence apply use their existing qualified operations.",
                 Some("out := @:: (?1 &(+ . 1z)) (?1 2z)"),

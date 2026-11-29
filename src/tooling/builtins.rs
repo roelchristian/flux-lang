@@ -104,6 +104,9 @@ fn rule(info: &Builtin) -> &'static str {
         Rule::Boolean => "Boolean operand values",
         Rule::Cardinality => "sized value, natural count",
         Rule::Range => "scalar exact integer endpoints, inclusive ascending sequence",
+        Rule::Apply if info.op == Some(CoreOp::ContextPure) => {
+            "contextual injection; the checked result type supplies the outer constructor"
+        }
         Rule::Apply if info.op == Some(CoreOp::ContextCollect) => {
             "statically checked optional, result or action items, collected into the same context"
         }

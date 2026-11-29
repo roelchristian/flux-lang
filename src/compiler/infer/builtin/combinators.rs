@@ -204,19 +204,34 @@ impl Engine<'_> {
         self.err(format!("{name} needs a concrete supported context; annotate the result or contextual source, or select a qualified operation"))
     }
 
+    fn expected_contextual_pure(&self, want: Option<&Type>) -> R<CoreOp> {
+        let wanted = want.map(|ty| self.cx.resolve(ty));
+        match wanted {
+            None | Some(Type::Var(_)) => {
+                Err(self.err("ambiguous @1 result context; annotate an optional, result, action or sequence type"))
+            }
+            Some(ty) => CoreOp::contextual_pure(&ty).ok_or_else(|| self.err(format!(
+                "@1 needs an optional, result, action or sequence result type, found {ty}"
+            ))),
+        }
+    }
+
     pub(super) fn context_alias_types(
         &mut self,
         op: CoreOp,
         xs: &[Type],
         want: Option<&Type>,
     ) -> R<Type> {
-        let first = self.cx.resolve(&xs[0]);
-        let second = xs.get(1).map(|ty| self.cx.resolve(ty));
-        let wanted = want.map(|ty| self.cx.resolve(ty));
-        let target = op
-            .context_selector(&first, second.as_ref())
-            .and_then(|selector| op.context_identity(selector, wanted.as_ref()))
-            .ok_or_else(|| self.unknown_context(op))?;
+        let target = if op == CoreOp::ContextPure {
+            self.expected_contextual_pure(want)?
+        } else {
+            let first = self.cx.resolve(&xs[0]);
+            let second = xs.get(1).map(|ty| self.cx.resolve(ty));
+            let wanted = want.map(|ty| self.cx.resolve(ty));
+            op.context_selector(&first, second.as_ref())
+                .and_then(|selector| op.context_identity(selector, wanted.as_ref()))
+                .ok_or_else(|| self.unknown_context(op))?
+        };
         let (input, output) = self.context_signature(target, want);
         for (actual, expected) in xs.iter().zip(&input) {
             self.unify(actual, expected)?;
@@ -232,6 +247,10 @@ impl Engine<'_> {
         want: Option<&Type>,
         effect: bool,
     ) -> R<Type> {
+        if op == CoreOp::ContextPure {
+            let target = self.expected_contextual_pure(want)?;
+            return self.context_call(env, target, args, want, effect);
+        }
         if let Some(target) = want
             .map(|ty| self.cx.resolve(ty))
             .and_then(|ty| op.context_identity(&ty, None))

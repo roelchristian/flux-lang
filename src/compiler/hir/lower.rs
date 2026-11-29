@@ -352,7 +352,7 @@ impl Lower<'_> {
         let (first, second, output) = match inputs {
             Some((first, second)) => (first, second, ty),
             None => match ty {
-                Type::Fun(first, output) if op == CoreOp::ContextCollect => {
+                Type::Fun(first, output) if op.contextual_unary_alias() => {
                     (first.as_ref(), None, output.as_ref())
                 }
                 Type::Fun(first, rest) => match rest.as_ref() {
@@ -444,10 +444,10 @@ impl Lower<'_> {
                 if let Target::Builtin(op) = target {
                     if op.context_alias() {
                         let inputs = match children.as_slice() {
-                            [first] if op == CoreOp::ContextCollect => {
+                            [first] if op.contextual_unary_alias() => {
                                 (&self.arena[first.0].ty, None)
                             }
-                            [first, second] if op != CoreOp::ContextCollect => {
+                            [first, second] if !op.contextual_unary_alias() => {
                                 (&self.arena[first.0].ty, Some(&self.arena[second.0].ty))
                             }
                             _ => return Err(Boundary::missing(span, "contextual operand arity")),

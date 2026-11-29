@@ -439,6 +439,8 @@ pub enum CoreOp {
     PrefixWindowMap,
     SuffixWindowMap,
     SequenceBlockMap,
+    ContextPure,
+    SequencePure,
 }
 
 impl CoreOp {
@@ -458,6 +460,19 @@ impl CoreOp {
         ContextForm::alias(self).is_some()
     }
 
+    pub(crate) const fn contextual_unary_alias(self) -> bool {
+        matches!(
+            ContextForm::alias(self),
+            Some(ContextForm::Pure | ContextForm::Collect)
+        )
+    }
+
+    /// The unit never infers its context from the operand. In particular, a
+    /// contextual payload may be wrapped in an entirely different context.
+    pub(crate) fn contextual_pure(output: &Type) -> Option<Self> {
+        ContextForm::Pure.concrete(ContextKind::outer(output)?)
+    }
+
     pub(crate) fn context_selector<'a>(
         self,
         first: &'a Type,
@@ -466,6 +481,9 @@ impl CoreOp {
         use CoreOp::*;
         if first == &Type::Never || second == Some(&Type::Never) {
             return Some(&Type::Never);
+        }
+        if self == ContextPure {
+            return Some(first);
         }
         if self == ContextCollect {
             return match first {
@@ -497,6 +515,14 @@ impl CoreOp {
 
     pub(crate) fn context_identity(self, argument: &Type, output: Option<&Type>) -> Option<Self> {
         let form = ContextForm::alias(self)?;
+        if form == ContextForm::Pure {
+            let output = output?;
+            // Unreachable calls can lose their expected types. The operand
+            // cannot return in this case, so this identity never dispatches.
+            return Self::contextual_pure(output).or_else(|| {
+                (argument == &Type::Never && output == &Type::Never).then_some(Self::Present)
+            });
+        }
         let argument = match (argument, output) {
             (Type::Var(_), Some(output)) => output,
             _ => argument,
