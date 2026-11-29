@@ -574,7 +574,7 @@ mod tests {
         assert!(needs_lexical_instance(&wrap(record(Type::Var(1), None))));
         assert!(needs_lexical_instance(&wrap(record(z.clone(), Some(2)))));
         assert!(needs_lexical_instance(&wrap(record(
-            Type::ApplyCtor(3, Box::new(z)),
+            Type::ApplyCtor(3, Box::new(Type::Prim(Prim::Z))),
             None
         ))));
     }
