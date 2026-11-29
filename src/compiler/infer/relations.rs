@@ -150,7 +150,7 @@ impl Engine<'_> {
     /// Initializer/application hints may not have fixed every operand yet.
     /// Retain the existing metavariables; neither clone typing state nor
     /// speculatively bind one of the alternative numeric/collection shapes.
-    pub(in crate::infer) fn defer_builtin(
+    pub(super) fn defer_builtin(
         &mut self,
         op: &'static str,
         operands: Vec<Type>,
@@ -323,7 +323,7 @@ impl Engine<'_> {
     }
 
     /// Run only obligations whose operands or output have changed.
-    pub(in crate::infer) fn settle_relations(&mut self) -> R<()> {
+    pub(super) fn settle_relations(&mut self) -> R<()> {
         while let Some(id) = self.relations.ready.pop_first() {
             self.process_relation(id, false)?;
         }

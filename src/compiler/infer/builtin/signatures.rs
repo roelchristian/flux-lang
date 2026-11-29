@@ -3,7 +3,7 @@ use super::super::{a, b, f, function, o, p, result, s, Engine, R};
 use crate::types::{Class, Prim, Type};
 
 impl Engine<'_> {
-    pub(in crate::infer) fn builtin_types(
+    pub(in super::super) fn builtin_types(
         &mut self,
         n: &str,
         xs: &[Type],

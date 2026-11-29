@@ -65,7 +65,7 @@ fn possible_numeric_operand(ty: &Type) -> bool {
 }
 
 impl Engine<'_> {
-    pub(in crate::infer) fn builtin_ref(&mut self, n: &str, want: Option<&Type>) -> R<Type> {
+    pub(in super::super) fn builtin_ref(&mut self, n: &str, want: Option<&Type>) -> R<Type> {
         if n.starts_with('.') && n != ".:" && n != ".." {
             let src = self.cx.fresh();
             let out = self.cx.fresh();
@@ -235,7 +235,7 @@ impl Engine<'_> {
         Ok(out)
     }
 
-    pub(in crate::infer) fn builtin_call(
+    pub(in super::super) fn builtin_call(
         &mut self,
         env: &Env,
         call: &Expr,

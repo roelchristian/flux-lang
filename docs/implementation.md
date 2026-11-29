@@ -70,12 +70,19 @@ Paths in this table are relative to `src/`.
 
 | Directory | Ownership |
 | --- | --- |
-| `compiler/{syntax,resolve,types,infer,hir}` | Parsing and source identity, lexical resolution, types and inference, typed lowering and admission |
-| `core` | Built-in registry, shared primitive and lifting contracts, standard error constructors |
+| `compiler/{syntax,resolve,types,infer,hir}` | Lexing, layout, parsing and source identity; lexical resolution, types and inference; typed lowering and admission |
+| `compiler/modules.rs`, `compiler/driver.rs`, `compiler/driver/inspection.rs` | Source loading and compiler orchestration; checked inspection shares the driver's pipeline |
+| `core/registry`, `core` | Built-in catalogue; shared primitive and lifting contracts and standard error constructors |
 | `runtime/{engine,host,value}` | Checked execution, host capabilities, values, comparison and structural keys |
 | `runtime/{array,numeric,table,relational}` | Dense and column storage, numerical kernels and plans, ordered table shortcuts |
 | `stdlib` | Library domains; dispatch and host services remain in the runtime |
-| `diagnostics`, `api`, `cli`, `tooling` | Source diagnostics, public entry points, CLI, REPL and formatter |
+| `api` | Host-facing checks and execution for paths and in-memory source |
+| `diagnostics`, `cli`, `tooling` | Source diagnostics, CLI and REPL, formatter, help and migration |
+
+The crate root reexports the embedding API, including `check`, `eval`,
+`parser`, `semantic` and `builtins`. The compiler, host API, and registry
+declare their modules in their owning directories. The public paths do
+not encode the internal directory structure.
 
 The registry is independent of HIR lowering. The runtime uses checked
 evidence rather than source syntax to select execution paths.

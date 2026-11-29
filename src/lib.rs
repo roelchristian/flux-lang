@@ -1,43 +1,30 @@
 //! Flux compiler and typed reference runtime.
 
 mod api;
+mod compiler;
 mod core;
+mod tooling;
+
+// These facade names intentionally differ from their source directories.
 #[path = "runtime/host/input.rs"]
 mod csv;
 #[path = "diagnostics/mod.rs"]
 pub mod diagnostic;
-#[path = "runtime/host/fault.rs"]
-mod host_fault;
-#[path = "compiler/symbol_name.rs"]
-mod symbol_name;
-mod tooling;
-
-#[path = "core/registry/mod.rs"]
-pub mod builtins;
-#[path = "api/check.rs"]
-pub mod check;
-#[path = "api/eval.rs"]
-pub mod eval;
-#[path = "compiler/hir/mod.rs"]
-pub mod hir;
 #[path = "runtime/mod.rs"]
 pub mod hir_eval;
-#[path = "compiler/infer/mod.rs"]
-pub mod infer;
-#[path = "compiler/syntax/layout.rs"]
-mod layout;
-#[path = "compiler/syntax/lexer.rs"]
-pub mod lexer;
-#[path = "compiler/modules.rs"]
-pub mod modules;
-#[path = "compiler/syntax/parser/mod.rs"]
-pub mod parser;
-#[path = "compiler/resolve/mod.rs"]
-pub mod resolve;
-#[path = "compiler/driver.rs"]
-pub mod semantic;
-#[path = "compiler/types/mod.rs"]
-pub mod types;
+#[path = "runtime/host/fault.rs"]
+mod host_fault;
+
+// Keep the embedding API's original paths while declaring modules inside
+// their owning subsystems.
+pub use api::{check, eval};
+pub use compiler::{
+    driver as semantic, hir, infer, modules, resolve,
+    syntax::{lexer, parser},
+    types,
+};
+pub(crate) use compiler::{symbol_name, syntax::layout};
+pub use core::registry as builtins;
 
 pub use api::{
     check_path, check_source, interface_path, interface_path_with_syntax, run_path,
