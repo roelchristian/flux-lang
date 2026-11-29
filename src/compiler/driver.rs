@@ -1,5 +1,4 @@
 //! Single production semantic frontend and typed HIR execution.
-#[path = "inspection.rs"]
 mod inspection;
 
 use crate::{

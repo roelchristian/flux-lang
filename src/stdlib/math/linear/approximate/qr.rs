@@ -3,7 +3,7 @@ use super::{
     bounded, charge, max_abs, negligible, Buffer, Ctx, Fault, Matrix, Result, Rhs, ScaledSquares,
 };
 use crate::hir_eval::{
-    math::linear::{real, record},
+    math::{linear::real, record},
     resources::MemoryReservation,
     Control, Eval, Span, V,
 };
@@ -203,6 +203,7 @@ pub(super) fn decompose(value: &V, ctx: &mut Ctx<'_, '_>) -> Result<V> {
         ],
         ctx.span,
     )
+    .map_err(Into::into)
 }
 
 pub(super) fn least_squares(tol: &V, a: &V, b: &V, ctx: &mut Ctx<'_, '_>) -> Result<V> {

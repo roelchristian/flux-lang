@@ -274,3 +274,90 @@ fn profile_preserves_authored_failures_without_emitting_a_success_report() {
         assert_eq!(profile.stderr, ordinary.stderr);
     }
 }
+
+fn wide_export_fixture(declarations: &str, exports: &str) -> String {
+    use std::fmt::Write;
+
+    let mut source = declarations.to_owned();
+    let mut names = exports.to_owned();
+    for i in 0..16 {
+        writeln!(source, "padding{i} : z := {i}z").unwrap();
+        write!(names, ", padding{i}").unwrap();
+    }
+    writeln!(source, ">> ({names})").unwrap();
+    source
+}
+
+#[test]
+fn wide_export_interfaces_keep_authored_and_same_name_declaration_order() {
+    use flux_lang::parser::{parse_with_syntax, MemberKind, SyntaxPolicy};
+
+    let source = r#"first : z := 1z
+shared ::
+    | empty
+    | present z
+second : s := "two"
+shared : z := 3z
+third(x:z):z := x
+point :: { x:z }
+unexported : z := 5z
+"#;
+    let source = wide_export_fixture(source, "third, shared, second, point, first");
+    let program = parse_with_syntax(&source, SyntaxPolicy::Canonical).unwrap();
+    let members = program.module_members();
+    let order: Vec<_> = members
+        .iter()
+        .map(|member| (member.name.as_str(), member.kind.clone()))
+        .collect();
+    assert_eq!(
+        order[..8],
+        [
+            ("third", MemberKind::Callable(1)),
+            ("empty", MemberKind::Constructor(0)),
+            ("present", MemberKind::Constructor(1)),
+            ("shared", MemberKind::Sum),
+            ("shared", MemberKind::Value),
+            ("second", MemberKind::Value),
+            ("point", MemberKind::Record),
+            ("first", MemberKind::Value),
+        ]
+    );
+
+    assert_eq!(order.len(), 24);
+    for (i, (name, kind)) in order[8..].iter().enumerate() {
+        assert_eq!(*name, format!("padding{i}"));
+        assert_eq!(*kind, MemberKind::Value);
+    }
+
+    let importer = script("<< \"./shared.flx\" : m\n");
+    importer.write("shared.flx", &source);
+    let checked = invoke(&importer, &["--canonical-syntax", "check"]);
+    assert!(
+        !checked.status.success() && checked.stdout.is_empty(),
+        "{checked:?}"
+    );
+    assert!(
+        text(&checked.stderr)
+            .contains("export shared has a different declaration kind or callable arity"),
+        "{checked:?}"
+    );
+}
+
+#[test]
+fn wide_export_index_preserves_the_first_authored_diagnostic() {
+    use flux_lang::parser::{parse_with_syntax, SyntaxPolicy};
+
+    let declarations = "a : z := 1z\nb : z := 2z\nc : z := 3z\nd : z := 4z\ne := 5z\n";
+    for (exports, expected) in [
+        ("a, missing, e, a, b", "unknown export `missing`"),
+        (
+            "a, e, missing, a, b",
+            "export `e` requires a complete signature",
+        ),
+        ("a, b, a, missing, e", "duplicate export `a`"),
+    ] {
+        let source = wide_export_fixture(declarations, exports);
+        let error = parse_with_syntax(&source, SyntaxPolicy::Canonical).unwrap_err();
+        assert!(error.to_string().contains(expected), "{error:?}");
+    }
+}

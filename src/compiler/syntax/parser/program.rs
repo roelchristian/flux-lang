@@ -313,14 +313,39 @@ impl Parser {
                 ));
             }
         }
+        // Small interfaces are cheap to scan directly. For wider ones,
+        // index definitions once rather than scanning the module at every
+        // export. Stable sorting retains the declaration order of a sum
+        // and a same-named value (their namespaces are distinct at parse).
+        let mut by_name = Vec::new();
+        let scan = if exports.len() <= 16 {
+            p.defs.as_slice()
+        } else {
+            by_name.extend(p.defs.iter().filter_map(|definition| {
+                let name = match definition {
+                    Stmt::Def { name, .. } | Stmt::Schema { name, .. } | Stmt::Sum { name, .. } => {
+                        name
+                    }
+                    Stmt::Effect { .. } => return None,
+                };
+                Some((name.as_str(), definition))
+            }));
+            by_name.sort_by_key(|&(name, _)| name);
+            &[]
+        };
         let mut seen = HashSet::new();
         for n in &exports {
-            if !seen.insert(n.clone()) {
+            if !seen.insert(n.as_str()) {
                 return self.err(format!("duplicate export `{n}`"));
             }
             let linked = self.own_name(n);
+            let first = by_name.partition_point(|&(name, _)| name < linked.as_str());
+            let matches = by_name[first..]
+                .iter()
+                .take_while(|&&(name, _)| name == linked)
+                .map(|&(_, definition)| definition);
             let mut found = false;
-            for d in &p.defs {
+            for d in scan.iter().chain(matches) {
                 let kind = match d {
                     Stmt::Def {
                         name,

@@ -1,6 +1,6 @@
 //! Bounded binary64 kernels. All traversals of input views are logical.
-use super::{bounded, natural, real, Ctx, Fault, Matrix, Result, Rhs, Vector};
-use crate::hir_eval::{resources::MemoryReservation, wide, CoreOp, V};
+use super::{bounded, real, Ctx, Fault, Matrix, Result, Rhs, Vector};
+use crate::hir_eval::{math::natural, resources::MemoryReservation, wide, CoreOp, V};
 
 mod lu;
 mod qr;

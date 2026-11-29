@@ -8,7 +8,7 @@ impl Engine<'_> {
     /// A sequence result is ambiguous: both sequences and tables map to it.
     /// The other supported result constructors each uniquely identify an
     /// input constructor, but not necessarily its payload.
-    pub(in crate::infer) fn map_container_hint(&mut self, want: Option<&Type>) -> Option<Type> {
+    pub(in super::super) fn map_container_hint(&mut self, want: Option<&Type>) -> Option<Type> {
         match want.map(|ty| self.cx.resolve(ty))? {
             Type::Optional(_) => Some(o(self.cx.fresh())),
             Type::Action(_) => Some(a(self.cx.fresh())),

@@ -1,8 +1,8 @@
 //! Pure checked statistics. Binary64 samples use their exact dyadic values as
 //! an accumulation representation; a result is rounded only when emitted.
+use super::natural;
 use crate::hir_eval::{
-    as_seq, error, exact_i128, resources, wide, CoreOp, Domain, Eval, NumericResult, Prim, Span,
-    Type, R, V,
+    as_seq, error, resources, wide, CoreOp, Domain, Eval, NumericResult, Prim, Span, Type, R, V,
 };
 use num_bigint::BigInt;
 use num_rational::BigRational as Q;
@@ -148,10 +148,6 @@ fn values(cells: Vec<V>, lease: MemoryReservation) -> V {
 
 fn empty_values() -> V {
     V::Sequence([].into())
-}
-
-fn natural(value: usize) -> V {
-    exact_i128(value as i128, Domain::Natural)
 }
 
 fn probability(ar: Arithmetic, p: &V) -> NumericResult<Q> {
@@ -355,7 +351,7 @@ pub(in crate::hir_eval) fn apply(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::hir_eval::repr;
+    use crate::hir_eval::{exact_i128, repr};
 
     fn numbers(values: &[i128]) -> Vec<V> {
         values

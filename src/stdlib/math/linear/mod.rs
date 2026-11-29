@@ -17,8 +17,6 @@ enum Fault {
     NotPositiveDefinite(&'static str),
     BadTolerance(&'static str),
     Nonfinite(&'static str),
-    #[allow(dead_code)] // Reserved for a method with a convergence test.
-    NoConvergence(&'static str),
     Host(Control),
 }
 type Result<T> = std::result::Result<T, Fault>;
@@ -202,22 +200,6 @@ impl<'a> Rhs<'a> {
     }
 }
 
-fn natural(n: usize) -> V {
-    exact_i128(n as i128, Domain::Natural)
-}
-
-fn record<const N: usize>(fields: [(&'static str, V); N], span: Span) -> Result<V> {
-    let lengths = fields.each_ref().map(|(name, _)| name.len());
-    Ok(V::Record(resources::SharedValues::try_named(
-        N,
-        lengths.into_iter(),
-        span,
-        fields
-            .into_iter()
-            .map(|(name, value)| Ok((name.into(), value))),
-    )?))
-}
-
 fn bounded(real: f64) -> Result<f64> {
     if real.is_finite() {
         Ok(real)
@@ -330,22 +312,19 @@ pub(in crate::hir_eval) fn apply(
         }
         _ => Err(ctx.invariant("unknown checked linear algebra operation")),
     };
-    match outcome {
-        Ok(value) => Ok(succeeded(value)),
-        Err(Fault::Host(control)) => Err(control),
-        Err(fault) => {
-            let (tag, detail) = match fault {
-                Fault::BadShape(detail) => ("badshape", detail),
-                Fault::Singular(detail) => ("singular", detail),
-                Fault::RankDeficient(detail) => ("rankdef", detail),
-                Fault::NotPositiveDefinite(detail) => ("nonposdef", detail),
-                Fault::BadTolerance(detail) => ("badtol", detail),
-                Fault::Nonfinite(detail) => ("nonfinite", detail),
-                Fault::NoConvergence(detail) => ("noconverge", detail),
-                Fault::Host(_) => unreachable!(),
-            };
-            let value = effects::variant(ctx.eval.p, "linerr", tag, vec![], span)?;
-            Ok(effects::failure(value, span, Some(detail.to_owned())))
-        }
-    }
+    let fault = match outcome {
+        Ok(value) => return Ok(succeeded(value)),
+        Err(fault) => fault,
+    };
+    let (tag, detail) = match fault {
+        Fault::Host(control) => return Err(control),
+        Fault::BadShape(detail) => ("badshape", detail),
+        Fault::Singular(detail) => ("singular", detail),
+        Fault::RankDeficient(detail) => ("rankdef", detail),
+        Fault::NotPositiveDefinite(detail) => ("nonposdef", detail),
+        Fault::BadTolerance(detail) => ("badtol", detail),
+        Fault::Nonfinite(detail) => ("nonfinite", detail),
+    };
+    let value = effects::variant(ctx.eval.p, "linerr", tag, vec![], span)?;
+    Ok(effects::failure(value, span, Some(detail.to_owned())))
 }
