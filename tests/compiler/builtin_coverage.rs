@@ -146,6 +146,16 @@ const PURE_CONTEXTS: &[Case] = &[
     ("res.bimap", "res.bimap &inc &code failed_arg", "err 23"),
     ("seq.ap", "seq.ap [&inc &halve] [4z 6z]", "[5 7 2 3]"),
     ("seq.bind", "seq.bind &twice [3z 4z]", "[3 3 4 4]"),
+    (
+        "seq.collect",
+        "seq.collect [[1z 2z] [3z 4z]]",
+        "[[1 3] [1 4] [2 3] [2 4]]",
+    ),
+    (
+        "seq.traverse",
+        "seq.traverse &twice [1z 2z]",
+        "[[1 2] [1 2] [1 2] [1 2]]",
+    ),
 ];
 
 const RESULT_CONSTRUCTORS: &[Case] = &[

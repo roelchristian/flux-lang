@@ -427,11 +427,12 @@ impl Eval<'_> {
             OptMap | OptBind | OptResult | ResMap | ResMapErr | ResCollect | ResPartition
             | ResOk | ResOptional | ResBind | ResultSuccess | ResultFailure | ReadLine | FsList
             | OptAp | OptCollect | OptTraverse | ResAp | ResTraverse | ResBimap | SeqAp
-            | SeqBind | ActionPure | ActionMap | ActionAp | ActionBind | ActionCollect
-            | ActionTraverse | ActionMapResult | ActionBindResult | ActionTraverseResult
-            | FsMkdir | FsBase | FsJoin | SysArgs | SysEnv | SysPid | StrUpper | StrLower
-            | StrTrim | StrSplit | StrJoin | StrGraphemes | StrGraphemeCount | StrNfc | StrNfd
-            | StrNfkc | StrNfkd | RxFind | DtDays | DtDate | JsonEncode | JsonDecode => {
+            | SeqBind | SeqCollect | SeqTraverse | ActionPure | ActionMap | ActionAp
+            | ActionBind | ActionCollect | ActionTraverse | ActionMapResult | ActionBindResult
+            | ActionTraverseResult | FsMkdir | FsBase | FsJoin | SysArgs | SysEnv | SysPid
+            | StrUpper | StrLower | StrTrim | StrSplit | StrJoin | StrGraphemes
+            | StrGraphemeCount | StrNfc | StrNfd | StrNfkc | StrNfkd | RxFind | DtDays | DtDate
+            | JsonEncode | JsonDecode => {
                 return Err(invariant(
                     span,
                     "checked standard library operation has no implementation",

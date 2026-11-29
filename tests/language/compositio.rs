@@ -96,6 +96,114 @@ empty : ?[z] := @// []
 }
 
 #[test]
+fn sequence_collection_and_traversal_work_in_every_callable_form() {
+    modes(
+        r#"
+<< "seq" : alternatives
+
+choices(x:z):[z] := [x -: x]
+source := [[1z 2z] [3z 4z]]
+qualified : (z -> [z]) -> [z] -> [[z]] := &alternatives.traverse
+from_ref : [[z]] -> [[z]] := &@//
+symbolic : [z] -> [[z]] => @>/ choices
+qualified_tacit : [z] -> [[z]] => alternatives.traverse choices
+partial := @ &@>/ &choices
+empty : [[z]] := @// []
+
+!^ =>
+    ! print (@// source, alternatives.collect source, @ from_ref source, @ &@// source)
+    ! print (@>/ &choices [1z 2z], symbolic [1z 2z], qualified_tacit [1z 2z])
+    ! print (@ partial [1z 2z], @@ qualified (&choices, [1z 2z]), empty)
+"#,
+        concat!(
+            "([[1 3] [1 4] [2 3] [2 4]], [[1 3] [1 4] [2 3] [2 4]], [[1 3] [1 4] [2 3] [2 4]], [[1 3] [1 4] [2 3] [2 4]])\n",
+            "([[1 2] [1 -2] [-1 2] [-1 -2]], [[1 2] [1 -2] [-1 2] [-1 -2]], [[1 2] [1 -2] [-1 2] [-1 -2]])\n",
+            "([[1 2] [1 -2] [-1 2] [-1 -2]], [[1 2] [1 -2] [-1 2] [-1 -2]], [[]])\n",
+        ),
+    );
+}
+
+#[test]
+fn sequence_collection_matches_a_prefix_expansion_oracle() {
+    let mut source = String::from("!^ =>\n");
+    let mut expected = String::new();
+    // Exhaust all three-dimensional cardinalities from zero through three.
+    // Grow rows prefix-first in the test to avoid duplicating the odometer.
+    for case in 0..64 {
+        let widths = [case / 16, case / 4 % 4, case % 4];
+        let mut rows = vec![String::new()];
+        let mut choices = Vec::new();
+        for (index, width) in widths.into_iter().enumerate() {
+            let alternatives = (0..width)
+                .map(|slot| (index + 1) * 10 + slot)
+                .collect::<Vec<_>>();
+            choices.push(format!(
+                "[{}]",
+                alternatives
+                    .iter()
+                    .map(|x| format!("{x}z"))
+                    .collect::<Vec<_>>()
+                    .join(" ")
+            ));
+            rows = rows
+                .into_iter()
+                .flat_map(|row| {
+                    alternatives.iter().map(move |item| {
+                        if row.is_empty() {
+                            item.to_string()
+                        } else {
+                            format!("{row} {item}")
+                        }
+                    })
+                })
+                .collect();
+        }
+        use std::fmt::Write as _;
+        writeln!(
+            source,
+            "    dimensions_{case} : [[z]] := [{}]",
+            choices.join(" ")
+        )
+        .unwrap();
+        writeln!(source, "    ! print @// dimensions_{case}").unwrap();
+        writeln!(
+            expected,
+            "[{}]",
+            rows.iter()
+                .map(|row| format!("[{row}]"))
+                .collect::<Vec<_>>()
+                .join(" ")
+        )
+        .unwrap();
+    }
+    modes(&source, &expected);
+}
+
+#[test]
+fn sequence_traversal_stops_at_empty_and_preserves_suspended_payloads() {
+    modes(
+        r#"
+<< "seq"
+
+choose(x:z):[z] := ? (= x 0z) [] [// 1z (- x 2z)]
+never(x:z):[z] := [// x 0z]
+defer(x:z):[!(()^ioerr)] := [print x]
+opt(x:z):[?z] := [?1 x ?0]
+empty:[z] := []
+
+!^ =>
+    ! print (@>/ &choose [1z 0z 2z], seq.traverse &never empty, @// [[0z] [] [1z 2z]])
+    saved := @>/ &defer [7z 8z]
+    ! print (@>/ &opt [1z], # saved)
+    ! print "before forcing"
+    row := ?! .: 1n saved
+    ! (?! .: 2n row)
+"#,
+        "([], [[]], [])\n([[?1 1] [?0]], 1)\nbefore forcing\n8\n",
+    );
+}
+
+#[test]
 fn construction_is_strict_and_action_payloads_are_never_implicitly_unwrapped() {
     modes(
         r#"
@@ -129,7 +237,7 @@ finish(value:z^s) : !z := ! =>
 fn ambiguity_effects_and_retired_tokens_do_not_change_semantics() {
     for (source, expected) in [
         ("x := @// []\n", "concrete supported context"),
-        ("x := @// [[1z]]\n", "concrete supported context"),
+        ("x := @// [1z]\n", "concrete supported context"),
         ("x := &@//\n", "concrete supported context"),
         ("x := &@>.\n", "concrete supported context"),
         (

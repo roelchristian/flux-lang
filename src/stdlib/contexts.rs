@@ -159,6 +159,94 @@ fn traverse(
     Ok(context.close(result.finish()))
 }
 
+struct Dimension {
+    choices: resources::SharedValues<V>,
+    at: usize,
+}
+
+/// Apply the ordered sequence applicative to an entire sequence. Gather the
+/// choices before expanding, so a later empty choice can annihilate an
+/// otherwise large product. Do not call anything to the right of that choice.
+fn sequence_product(
+    source: &[V],
+    mut project: impl FnMut(&mut Eval<'_>, &V) -> R<V>,
+    eval: &mut Eval<'_>,
+    span: Span,
+) -> R<V> {
+    let mut dimensions = resources::TrackedVec::new();
+    for value in source {
+        eval.tick(span)?;
+        let V::Sequence(choices) = project(eval, value)? else {
+            return Err(invalid(span));
+        };
+        if choices.is_empty() {
+            return Ok(V::Sequence(resources::SharedValues::try_collect(
+                0,
+                span,
+                [],
+            )?));
+        }
+        // Callback results may come from older native paths that did not
+        // account for their backing. Hold each distinct backing only once.
+        choices.track().map_err(|why| error(span, why))?;
+        dimensions
+            .try_push(Dimension { choices, at: 0 })
+            .map_err(|why| error(span, why))?;
+    }
+
+    let limit = resources::limits().max_elements;
+    let width = dimensions.len();
+    if width > limit {
+        return Err(sequence_limit(span));
+    }
+    let count = dimensions.iter().try_fold(1usize, |count, dim| {
+        count
+            .checked_mul(dim.choices.len())
+            .filter(|&count| count <= limit)
+            .ok_or_else(|| sequence_limit(span))
+    })?;
+    // Admit both the outer slots and all the row slots before allocating
+    // either. Each row takes its own lease, which survives if only the row
+    // escapes; reservation transfer does not charge it twice.
+    let slots = width
+        .checked_add(1)
+        .and_then(|width| width.checked_mul(count))
+        .ok_or_else(|| sequence_limit(span))?;
+    eval.charge_work(slots, span)?;
+    let mut memory = resources::reserve_for::<V>(slots).map_err(|why| error(span, why))?;
+    let outer = memory
+        .split_for::<V>(count)
+        .map_err(|why| error(span, why))?;
+    let rows = (0..count).map(|row| {
+        if row % 256 == 0 {
+            eval.charge_work(0, span)?;
+        }
+        let lease = memory
+            .split_for::<V>(width)
+            .map_err(|why| error(span, why))?;
+        let items = dimensions.iter().enumerate().map(|(index, dim)| {
+            if index != 0 && index % 256 == 0 {
+                eval.charge_work(0, span)?;
+            }
+            Ok(dim.choices[dim.at].clone())
+        });
+        let values = resources::SharedValues::try_build_with_slots(width, items, lease, |why| {
+            error(span, why)
+        })?;
+        for dim in dimensions.iter_mut().rev() {
+            dim.at += 1;
+            if dim.at < dim.choices.len() {
+                break;
+            }
+            dim.at = 0;
+        }
+        Ok(V::Sequence(values))
+    });
+    let product =
+        resources::SharedValues::try_build_with_slots(count, rows, outer, |why| error(span, why))?;
+    Ok(V::Sequence(product))
+}
+
 pub(super) fn apply(
     op: CoreOp,
     values: &[V],
@@ -230,6 +318,17 @@ pub(super) fn apply(
                 }
             }
             Ok(result.finish())
+        }
+        (SeqCollect, [xs], [Type::Seq(_)], Type::Seq(_)) => {
+            sequence_product(seq(xs, span)?, |_, x| Ok(x.clone()), eval, span)
+        }
+        (SeqTraverse, [f, xs], [Type::Fun(_, mapped), Type::Seq(input)], Type::Seq(_)) => {
+            sequence_product(
+                seq(xs, span)?,
+                |eval, x| invoke(eval, f, x, input, mapped, span),
+                eval,
+                span,
+            )
         }
         (SeqBind, [f, xs], [_, Type::Seq(input)], Type::Seq(_)) => {
             let mut result = OutputBuffer::default();

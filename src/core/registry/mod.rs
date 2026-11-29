@@ -404,6 +404,8 @@ pub static REGISTRY: &[Builtin] = with_math_catalog!(math_registry(
     ),
     internal!(SeqAp, "seq.ap", 2, Map, Collection),
     internal!(SeqBind, "seq.bind", 2, Map, Collection),
+    internal!(SeqCollect, "seq.collect", 1, Map, Collection),
+    internal!(SeqTraverse, "seq.traverse", 2, Map, Collection),
     action!(ActionPure, "act.pure", 1, Dependent),
     action!(ActionMap, "act.map", 2, Dependent),
     action!(ActionAp, "act.ap", 2, Dependent),

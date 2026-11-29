@@ -495,13 +495,14 @@ Invocation follows the concrete [bind contract](#contextual-calculus).
 In a tacit body, G is a unary continuation; F receives the original
 inputs. `&@>.` needs a context from its type or supplied functions.
 
-`@// XS` and `&@//` select `opt.collect`, `res.collect` or
-`act.collect` from the checked item or result type; an unconstrained
-empty sequence is ambiguous. The input is already evaluated. Optional
-and result collection preserve the first absence or error; action
-collection runs all items left to right on each force without unwrapping
-inner Results. There is no sequence-context collect overload. These
-compound spellings are canonical-only.
+`@// XS` and `&@//` select `opt.collect`, `res.collect`,
+`act.collect` or `seq.collect` from the checked item or result type;
+an unconstrained empty sequence is ambiguous. The input is already
+evaluated. Optional and result collection preserve the first absence
+or error. Action collection runs all items left to right on each force
+without unwrapping inner Results. Sequence collection produces the
+Cartesian combinations of the alternatives, not matrix transposition.
+These compound spellings are canonical-only.
 
 ## Named and first-class functions
 
@@ -2122,6 +2123,8 @@ source followed by the callback.
 | `act.traverse_result F XS` | `(a->!(b^e)) [a] -> !([b]^e)` |
 | `seq.ap FS XS` | `[a->b] [a] -> [b]` |
 | `seq.bind F XS` | `(a->[b]) [a] -> [b]` |
+| `seq.collect XSS` | `[[a]] -> [[a]]` |
+| `seq.traverse F XS` | `(a->[b]) [a] -> [[b]]` |
 
 Ordinary arguments are evaluated strictly when constructing an action.
 Execution of `act.ap` runs its function action, then its argument
@@ -2136,6 +2139,22 @@ Sequence apply is a Cartesian, function-major operation, not zip.
 Sequence bind concatenates the callback's sequences from left to right.
 These operations do not execute actions stored as values. See the
 [context example](../examples/tacit/contexts.flx).
+
+Sequence collect takes one alternative from each input sequence.
+Rows follow lexicographic **input order**, with the final dimension
+varying fastest: `@// [[1z 2z] [3z 4z]]` yields
+`[[1 3] [1 4] [2 3] [2 4]]`. Repeated alternatives remain distinct.
+Zero dimensions produce `[[]]`; an empty dimension produces `[]`.
+Collect does not skip evaluation of expressions that build its input.
+
+Sequence traverse obtains the dimensions by invoking F once per input,
+left to right, and does not invoke F after the first empty dimension.
+It preserves fatal errors from reached callbacks and never executes or
+unwraps alternatives. After gathering nonempty choices, it verifies
+the final combination count and row width and admits work and memory
+for all output slots before expansion. An empty choice thus annihilates
+the product even if the earlier dimensions alone would exceed the
+output cardinality limit; callback and staging limits still apply.
 
 #### Fallible action composition
 
@@ -2198,7 +2217,8 @@ wrap : z -> ?z => @1 .
 Apply and bind support the same four contexts. Result bind fixes the error type. Map keeps callback results nested;
 bind uses the returned context. In a tacit body, `@>> G F` applies F
 to the input before binding G. Mapping also supports other collections;
-symbolic traversal supports optional, result and action callbacks only.
+symbolic traversal supports optional, result, action and sequence
+callbacks.
 
 For each of these bind contexts the laws, using function-first bind, are:
 
