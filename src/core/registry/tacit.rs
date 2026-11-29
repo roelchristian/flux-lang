@@ -1,0 +1,82 @@
+//! Lexical operand roles for operations that support tacit callback shorthand.
+//! These supplement the registry's ordinary application arities; they are
+//! syntax metadata, not another source of runtime signatures or overloads.
+
+use super::{Builtin, CoreOp};
+
+#[derive(Clone, Copy, Default)]
+pub(crate) struct TacitOperands {
+    callbacks: &'static [(usize, usize)],
+    pub(crate) implicit_unary_source: bool,
+}
+
+impl TacitOperands {
+    pub(crate) fn callback_arity(self, index: usize) -> Option<usize> {
+        self.callbacks
+            .iter()
+            .find_map(|&(position, arity)| (position == index).then_some(arity))
+    }
+}
+
+impl Builtin {
+    pub(crate) fn tacit_operands(&self) -> TacitOperands {
+        use CoreOp::*;
+        // Group operations by (callback index, lexical callback arity) and
+        // whether the final written operand denotes the sole data source.
+        // Use operation identities so native import aliases agree, without
+        // interpreting a similarly named source-module member as a builtin.
+        let (callbacks, implicit_unary_source): (&'static [(usize, usize)], bool) = match self.op {
+            Some(Apply | ApplyTuple) => (&[(0, 1)], false),
+            Some(
+                Map | Filter | ContextBind | ContextTraverse | OptMap | OptBind | OptTraverse
+                | ResMap | ResMapErr | ResBind | ResTraverse | ActionMap | ActionBind
+                | ActionTraverse | ActionBindResult | ActionTraverseResult | SeqBind | ArrayMap
+                | StreamMap | StreamFilter,
+            ) => (&[(0, 1)], true),
+            Some(ContextApply | OptAp | ResAp | ActionAp | SeqAp) => (&[], true),
+            Some(Reduce | Fold | Scan | ArrayScan) => (&[(0, 2)], true),
+            Some(
+                ArrayReduce | ArrayReduceAxes | ArrayFold | ArrayFoldAxes | ArrayScanAxis
+                | StreamFold,
+            ) => (&[(1, 2)], true),
+            Some(ResBimap) => (&[(0, 1), (1, 1)], true),
+            Some(ArrayRankMap) => (&[(1, 1)], true),
+            Some(StreamUnfold) => (&[(1, 1)], false),
+            Some(ArrayZip | ArrayOuter) => (&[(0, 2)], false),
+            Some(ArrayRankPair) => (&[(1, 2)], false),
+            _ => (&[], false),
+        };
+        TacitOperands {
+            callbacks,
+            implicit_unary_source,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::builtins::REGISTRY;
+
+    #[test]
+    fn tacit_roles_fit_the_registered_ordinary_arities() {
+        for spec in REGISTRY {
+            let roles = spec.tacit_operands();
+            for (i, &(index, arity)) in roles.callbacks.iter().enumerate() {
+                assert!(index < spec.arity, "{}", spec.canonical);
+                assert!(arity > 0, "{}", spec.canonical);
+                assert!(roles.callbacks[..i]
+                    .iter()
+                    .all(|&(earlier, _)| earlier != index));
+            }
+            if roles.implicit_unary_source {
+                assert!(spec.arity > 1, "{}", spec.canonical);
+                assert_eq!(
+                    roles.callback_arity(spec.arity - 1),
+                    None,
+                    "{}",
+                    spec.canonical
+                );
+            }
+        }
+    }
+}

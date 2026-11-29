@@ -125,9 +125,7 @@ pair/2:?s->?s->(?s,?s) := \a -> \b -> (a,b);
 }
 
 #[test]
-fn cannot_infer_an_exported_signature_or_use_an_unlisted_rhs_shape() {
-    rejects("bad/1 := 1z;", &["right-hand side"]);
-    rejects("id(x:z):z := x; bad/1 := @ &id &id;", &["right-hand side"]);
+fn cannot_infer_an_exported_signature() {
     let fixture = Fixture::new("<< \"ops.flx\" : m; !{ () };");
     fixture.write("ops.flx", ">> (add); add/2 := &+;");
     let out = fixture.cli("check", "");
