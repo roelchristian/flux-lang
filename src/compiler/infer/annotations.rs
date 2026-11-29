@@ -47,6 +47,25 @@ impl Engine<'_> {
                 self.result.has_shape_annotations = true;
                 Type::dense_array(self.annotation(t, vars)?)
             }
+            K::Named(name)
+                if matches!(name.as_str(), "actres" | "actopt")
+                    && self.schema_id(name).is_none() =>
+            {
+                let arity = if name == "actres" { 2 } else { 1 };
+                return Err(self.err(format!("type {name} expects {arity} type argument(s)")));
+            }
+            K::NamedApply(name, args) if name == "actres" && self.schema_id(name).is_none() => {
+                let [error, item] = args.as_slice() else {
+                    return Err(self.err("type actres expects 2 type arguments"));
+                };
+                Type::actres(self.annotation(error, vars)?, self.annotation(item, vars)?)
+            }
+            K::NamedApply(name, args) if name == "actopt" && self.schema_id(name).is_none() => {
+                let [item] = args.as_slice() else {
+                    return Err(self.err("type actopt expects 1 type argument"));
+                };
+                Type::actopt(self.annotation(item, vars)?)
+            }
             K::Named(name) if name == "lens" && self.schema_id(name).is_none() => {
                 return Err(self.err("type lens expects 2 type arguments"));
             }

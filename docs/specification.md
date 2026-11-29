@@ -2174,6 +2174,13 @@ source followed by the callback.
 | `act.map_result F A` | `(a->b) !(a^e) -> !(b^e)` |
 | `act.bind_result F A` | `(a->!(b^e)) !(a^e) -> !(b^e)` |
 | `act.traverse_result F XS` | `(a->!(b^e)) [a] -> !([b]^e)` |
+| `act.ap_result AF AX` | `!((a->b)^e) !(a^e) -> !(b^e)` |
+| `act.collect_result AS` | `[!(a^e)] -> !([a]^e)` |
+| `act.map_optional F A` | `(a->b) !(?a) -> !(?b)` |
+| `act.bind_optional F A` | `(a->!(?b)) !(?a) -> !(?b)` |
+| `act.ap_optional AF AX` | `!(?(a->b)) !(?a) -> !(?b)` |
+| `act.traverse_optional F XS` | `(a->!(?b)) [a] -> !(?[b])` |
+| `act.collect_optional AS` | `[!(?a)] -> !(?[a])` |
 | `seq.ap FS XS` | `[a->b] [a] -> [b]` |
 | `seq.bind F XS` | `(a->[b]) [a] -> [b]` |
 | `seq.collect XSS` | `[[a]] -> [[a]]` |
@@ -2238,7 +2245,7 @@ defers both stages: on every force it runs the left action, the first
 callback stage, the right action, then the final callback stage. None of
 these operations unwraps an additional context returned by the callback.
 
-#### Fallible action composition
+#### Fallible and optional action composition
 
 Ordinary action bind (including `@>>`) passes the whole payload.
 Ordinary action traversal (including `@>/`) over result-producing
@@ -2261,10 +2268,72 @@ Use qualified operations to stop at an inner typed failure:
   collection limit and reserves output capacity for the input length when
   forced, before invoking any callback.
 
+- **`act.ap_result AF AX`** forces the function action first and
+  runs the argument action only on success. Applies the function once
+  when both succeed; otherwise returns the first typed failure unchanged.
+- **`act.collect_result AS`** forces already constructed actions in
+  order and stops at the first typed failure. Constructing the input
+  sequence is still strict, not deferred by collection.
+- **`act.map_optional`, `act.bind_optional`, `act.ap_optional`,
+  `act.traverse_optional`, `act.collect_optional`** use the same
+  ordering, but stop at the first absence. On successful traversal or
+  collection they return a present sequence, including a present empty
+  sequence for empty input. A mapped callback's optional or action
+  remains payload data. These operations do not change ordinary action
+  apply, bind or traversal over nested optionals.
+
+Both composed collection forms admit their output capacity before
+running any action. Unreached callbacks and action bodies do not run.
+
 These suspensions follow the ordinary construction and replay rules;
 fatal diagnostics remain outside results. A bind chain uses one error
 type; convert different errors explicitly. See
-[fallible action pipelines](../examples/io/fallible-action-pipelines.flx).
+[fallible action pipelines](../examples/io/fallible-action-pipelines.flx) and
+[optional action pipelines](../examples/io/optional-action-pipelines.flx).
+
+#### Explicit composed-action types
+
+Import `"actres"` for `actres[e,a]` or `"actopt"` for
+`actopt[a]`. These nominal types identify short-circuiting computations,
+distinct from ordinary `!(a^e)` and `!(?a)`. Their operations construct
+immutable plans; they do not execute the plan or force nested payloads.
+Use the corresponding `unwrap` before `!`.
+
+| Boundary | Result action | Optional action |
+|---|---|---|
+| Wrap an existing suspension | `actres.wrap : !(a^e) -> actres[e,a]` | `actopt.wrap : !(?a) -> actopt[a]` |
+| Expose the original suspension | `actres.unwrap : actres[e,a] -> !(a^e)` | `actopt.unwrap : actopt[a] -> !(?a)` |
+| Lift a plain suspension | `actres.lift : !a -> actres[e,a]` | `actopt.lift : !a -> actopt[a]` |
+| Suspend an existing outcome | `actres.from_result : (a^e) -> actres[e,a]` | `actopt.from_optional : ?a -> actopt[a]` |
+
+`wrap` and `unwrap` share the underlying suspension. They change the
+context recognised by checked operators, not what the suspension does
+on its own when explicitly run. `lift` yields a success or a present
+value when the source is forced. `from_result` preserves an original
+failure and its provenance. `from_optional` preserves absence.
+`actres.recover` runs its handler only on typed failure, passing the
+failure payload and allowing a different error type in the returned
+context. `actopt.recover` runs its handler with unit only on absence.
+In either case the handler returns another composed action, which is
+run as part of the same force. Neither catches cancellation, resource
+exhaustion, or other fatal diagnostics.
+
+`@1`, `@:`, `@::`, `@>>`, `@>.`, `@>/`, and `@//`
+select the composed operations only for these explicit types, with
+the same ordering as the corresponding qualified `act.*_result`
+or `act.*_optional` operations. In a Result chain, operations other
+than explicit recovery require one common fixed error type.
+Both nominal types supply built-in constructor evidence for generic
+`functor`, `applicative` and `monad` code. `actres` uses its second
+parameter as the payload and fixes its first parameter throughout an
+instantiation. This does not enable arbitrary partial type application.
+For Optional or Result source structure, absence or source failure is
+preserved as payload data without running a callback. Failure or absence
+in the *composed effect itself* still short-circuits. Raw qualified
+`act.*_result` and `act.*_optional` traversal remains sequence-only.
+Monadic collection and traversal of a sequence reserve output
+storage before running callbacks or actions. See
+[composed actions](../examples/io/composed-actions.flx) for a runnable example.
 
 ### Contextual calculus
 
@@ -2282,7 +2351,8 @@ traverse : (a -> _M_ b) -> T[a] -> _M_ T[b]       @>/
 ```
 
 `@1 X` injects a strictly evaluated value into the expected optional,
-result, action or sequence type. It specializes before execution to
+result, action, sequence or an explicit composed-action type. For the
+first four contexts it specializes before execution to
 `?1 X`, `^1 X`, `act.pure X` or the singleton `[X]` respectively.
 It never chooses the context from the operand. An unconstrained call or
 reference is ambiguous; annotate the expected result (or the return
@@ -2298,7 +2368,7 @@ inject : z -> ?z := &@1
 wrap : z -> ?z => @1 .
 ```
 
-Apply and bind support the same four contexts. Result bind fixes the
+Apply and bind support the same contexts. Result bind fixes the
 error type. Map keeps callback results nested; bind uses the returned
 context. In a tacit body, `@>> G F` applies F to the input before binding G.
 Map also supports other collections.

@@ -555,7 +555,8 @@ fn match_instance<'a>(
             };
             let prior = *constructors.entry(*v).or_insert(head);
             let same_head = match (prior, head) {
-                (ConstructorHeadRef::Result(a), ConstructorHeadRef::Result(b)) => {
+                (ConstructorHeadRef::Result(a), ConstructorHeadRef::Result(b))
+                | (ConstructorHeadRef::ActRes(a), ConstructorHeadRef::ActRes(b)) => {
                     relational_same(a, b)
                 }
                 _ => prior == head,

@@ -10,32 +10,51 @@ pub(crate) enum ContextKind {
     Sequence,
     /// Explicit qualified operations on an action that returns a Result.
     ActionResult,
+    /// Explicit qualified operations on an action that returns an Optional.
+    ActionOptional,
+    /// Explicit nominal wrappers alone admit short-circuiting alias dispatch.
+    ActRes,
+    ActOpt,
 }
 
 impl ContextKind {
     /// The ordinary symbolic calculus selects only the *outer* context.
-    pub(crate) const fn outer(ty: &Type) -> Option<Self> {
+    pub(crate) fn outer(ty: &Type) -> Option<Self> {
         match ty {
             Type::Optional(_) => Some(Self::Optional),
             Type::Result(..) => Some(Self::Result),
             Type::Action(_) => Some(Self::Action),
             Type::Seq(_) => Some(Self::Sequence),
+            ty if ty.actres_parts().is_some() => Some(Self::ActRes),
+            ty if ty.actopt_item().is_some() => Some(Self::ActOpt),
             _ => None,
         }
     }
 
     pub(crate) const fn has_error(self) -> bool {
-        matches!(self, Self::Result | Self::ActionResult)
+        matches!(self, Self::Result | Self::ActionResult | Self::ActRes)
+    }
+
+    /// The transparent representation and its inner short-circuit policy.
+    pub(crate) const fn composed(self) -> Option<(Self, Self)> {
+        match self {
+            Self::ActRes => Some((Self::ActionResult, Self::Result)),
+            Self::ActOpt => Some((Self::ActionOptional, Self::Optional)),
+            _ => None,
+        }
     }
 
     /// Algebraic instances of the *outer* constructors. Explicit policies on
     /// nested actions are not instances of an unwrapped nested type.
     pub(crate) const fn capability(self) -> Option<ContextCapability> {
         match self {
-            Self::Optional | Self::Result | Self::Action | Self::Sequence => {
-                Some(ContextCapability::Monad)
-            }
-            Self::ActionResult => None,
+            Self::Optional
+            | Self::Result
+            | Self::Action
+            | Self::Sequence
+            | Self::ActRes
+            | Self::ActOpt => Some(ContextCapability::Monad),
+            Self::ActionResult | Self::ActionOptional => None,
         }
     }
 
@@ -46,6 +65,9 @@ impl ContextKind {
             | (Self::Sequence, Type::Seq(item)) => Some((item, None)),
             (Self::Result, Type::Result(item, error)) => Some((item, Some(error))),
             (Self::ActionResult, Type::Action(inner)) => Self::Result.parts(inner),
+            (Self::ActionOptional, Type::Action(inner)) => Self::Optional.parts(inner),
+            (Self::ActRes, ty) => ty.actres_parts().map(|(error, item)| (item, Some(error))),
+            (Self::ActOpt, ty) => ty.actopt_item().map(|item| (item, None)),
             _ => None,
         }
     }
@@ -54,6 +76,12 @@ impl ContextKind {
         let item = Box::new(item);
         match self {
             Self::Optional => Type::Optional(item),
+            Self::ActionOptional => Type::Action(Box::new(Type::Optional(item))),
+            Self::ActRes => Type::actres(
+                error.expect("action result fixes the error type").clone(),
+                *item,
+            ),
+            Self::ActOpt => Type::actopt(*item),
             Self::Action => Type::Action(item),
             Self::Sequence => Type::Seq(item),
             Self::Result | Self::ActionResult => {
@@ -152,6 +180,11 @@ pub(crate) enum ContextForm {
     Traverse,
     Collect,
     Bimap,
+    Wrap,
+    Unwrap,
+    Lift,
+    FromInner,
+    Recover,
 }
 
 impl ContextForm {
@@ -188,7 +221,12 @@ impl ContextForm {
                 Some(Applicative)
             }
             Self::Bind | Self::Join => Some(Monad),
-            Self::Bimap => None,
+            Self::Bimap
+            | Self::Wrap
+            | Self::Unwrap
+            | Self::Lift
+            | Self::FromInner
+            | Self::Recover => None,
         }
     }
 
@@ -229,8 +267,9 @@ impl ContextSignature {
             return None;
         }
         let shape = TraversalShape::of(ty)?;
-        // The separately selected composed effects keep their original
-        // sequence-only source type until they opt in explicitly.
+        // Raw qualified short-circuit operations retain their original
+        // sequence contract. The nominal Monad instances support every
+        // finite structure admitted to abstract traversal.
         (shape == TraversalShape::Sequence
             || matches!(
                 self.kind,
@@ -238,6 +277,8 @@ impl ContextSignature {
                     | ContextKind::Result
                     | ContextKind::Sequence
                     | ContextKind::Action
+                    | ContextKind::ActRes
+                    | ContextKind::ActOpt
             ))
         .then_some(shape)
     }
@@ -318,6 +359,35 @@ contextual_operations! {
     ActionMapResult => ActionResult Map Action,
     ActionBindResult => ActionResult Bind Action,
     ActionTraverseResult => ActionResult Traverse Action,
+    ActionApResult => ActionResult Apply Action,
+    ActionCollectResult => ActionResult Collect Action,
+    ActionMapOptional => ActionOptional Map Action,
+    ActionBindOptional => ActionOptional Bind Action,
+    ActionApOptional => ActionOptional Apply Action,
+    ActionTraverseOptional => ActionOptional Traverse Action,
+    ActionCollectOptional => ActionOptional Collect Action,
+    ActResPure => ActRes Pure Action,
+    ActResMap => ActRes Map Action,
+    ActResApply => ActRes Apply Action,
+    ActResBind => ActRes Bind Action,
+    ActResTraverse => ActRes Traverse Action,
+    ActResCollect => ActRes Collect Action,
+    ActResWrap => ActRes Wrap Action,
+    ActResUnwrap => ActRes Unwrap Action,
+    ActResLift => ActRes Lift Action,
+    ActResFromInner => ActRes FromInner Action,
+    ActResRecover => ActRes Recover Action,
+    ActOptPure => ActOpt Pure Action,
+    ActOptMap => ActOpt Map Action,
+    ActOptApply => ActOpt Apply Action,
+    ActOptBind => ActOpt Bind Action,
+    ActOptTraverse => ActOpt Traverse Action,
+    ActOptCollect => ActOpt Collect Action,
+    ActOptWrap => ActOpt Wrap Action,
+    ActOptUnwrap => ActOpt Unwrap Action,
+    ActOptLift => ActOpt Lift Action,
+    ActOptFromInner => ActOpt FromInner Action,
+    ActOptRecover => ActOpt Recover Action,
 }
 
 #[cfg(test)]

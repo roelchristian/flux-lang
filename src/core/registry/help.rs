@@ -41,7 +41,7 @@ impl Builtin {
                 Some("squares := @: &(* . .) [1z 2z 3z]"),
             ),
             ContextPure => (
-                "Wrap the strictly evaluated operand once in the expected optional, result, action or sequence type. A bare use without a concrete expected context is ambiguous. Action injection does not run the operand if it is itself an action.",
+                "Wrap the strictly evaluated operand once in the expected optional, result, action, sequence or explicit composed-action type. A bare use without a concrete expected context is ambiguous. Action injection does not run the operand if it is itself an action.",
                 Some("out : ?z := @1 42z"),
             ),
             ContextApply => (
@@ -110,6 +110,58 @@ impl Builtin {
             ),
             ActionTraverseResult => (
                 "On each force, call the function and force its action for each input from left to right. Collect the successful payloads or return the first typed failure unchanged without visiting later inputs. Construction invokes no callbacks.",
+                None,
+            ),
+            ActionApResult => (
+                "On force, run the function action first and the argument action second. Return the first typed failure unchanged without executing any later action, or apply the callable once and wrap the value in success.",
+                None,
+            ),
+            ActionCollectResult => (
+                "On force, run the already constructed actions in order and collect their successful payloads, or return the first typed failure unchanged without running later actions.",
+                None,
+            ),
+            ActionMapOptional => (
+                "On force, run the source. Leave absence unchanged; otherwise map a callable over the present value and wrap its result in presence without forcing it.",
+                None,
+            ),
+            ActionBindOptional => (
+                "On force, run the source; only on presence call the continuation with its payload and run the returned optional action.",
+                None,
+            ),
+            ActionApOptional => (
+                "On force, run the function action first and the argument action only on presence. Apply the callable exactly once when both values are present.",
+                None,
+            ),
+            ActionTraverseOptional => (
+                "On force, call the function on each input and run its returned optional action before visiting the next input. Return the present ordered sequence or stop at the first absence.",
+                None,
+            ),
+            ActionCollectOptional => (
+                "On force, run already constructed optional actions in order; stop at the first absence or return a present sequence of their payloads.",
+                None,
+            ),
+            ActResWrap | ActOptWrap => (
+                "Select explicit short-circuiting composition for an existing action. Share the checked suspension without forcing it.",
+                None,
+            ),
+            ActResUnwrap | ActOptUnwrap => (
+                "Expose the ordinary suspension without running it. Use explicit ! afterward to execute the plan.",
+                None,
+            ),
+            ActResLift | ActOptLift => (
+                "Lift an ordinary action without running it. When forced, run the source and wrap the returned value in success or presence.",
+                None,
+            ),
+            ActResFromInner | ActOptFromInner => (
+                "Suspend an already constructed Result or Optional unchanged, retaining typed failure provenance.",
+                None,
+            ),
+            ActResRecover => (
+                "Run the recovery handler and its returned action only after a typed failure, passing the error payload. Does not catch fatal diagnostics.",
+                None,
+            ),
+            ActOptRecover => (
+                "Run the recovery handler and its returned action only on absence, passing unit. Does not catch fatal diagnostics.",
                 None,
             ),
             ActionJoin => (

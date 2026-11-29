@@ -1,0 +1,24 @@
+<< "act"
+
+--- Optional action stages stop on absence only when selected explicitly.
+
+sample(x: z): !(?z) := ! =>
+    notice := ! print ("sample", x)
+    ? (> x 0z) (?1 x) ?0
+
+increase(x: z): !(?z) := ! =>
+    notice := ! print ("increase", x)
+    ?1 (+ x 10z)
+
+inputs := [2z 0z 3z]
+whole := act.traverse &sample inputs
+short := act.traverse_optional &sample inputs
+present := act.bind_optional &increase (sample 2z)
+
+--- Constructing these three plans neither runs a callback nor prints.
+
+!^ =>
+    ! print "constructed"
+    ! print (! present)
+    ! print (! whole)
+    ! print (! short)

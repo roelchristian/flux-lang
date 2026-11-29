@@ -106,7 +106,10 @@ interval, and a reproducible percentile bootstrap.
 [Fallible actions](io/fallible-actions.flx) shows how `!` executes an action and
 when a failure propagates.
 [Fallible action pipelines](io/fallible-action-pipelines.flx) contrasts trying
-every reading with stopping on the first typed failure. Compare
+every reading with stopping on the first typed failure.
+[Optional action pipelines](io/optional-action-pipelines.flx) makes the same
+contrast for absence. [Composed actions](io/composed-actions.flx) uses explicit
+context types for the same short-circuiting traversal and deferred recovery. Compare
 [optional values](library/optionals.flx) with
 [typed results](library/results.flx), then browse [I/O](io/) for CSV and system
 examples or [library](library/) for text, dates and JSON.

@@ -519,7 +519,7 @@ pub(super) fn uses_contextual_signature(op: CoreOp) -> bool {
     op.context_signature().is_some()
         || op.optional_utility()
         || op.sequence_window_map()
-        || matches!(op, Map | ResOk | ResultFailure | Iterate | Fold)
+        || matches!(op, Map | ResOk | ResultFailure | Iterate | Fold | Execute)
 }
 
 pub(super) fn contextual_signature(
@@ -532,8 +532,10 @@ pub(super) fn contextual_signature(
     if *output == Type::Never && inputs.contains(&&Type::Never) {
         return Ok(());
     }
-    let contextual =
-        |ty: &Type| matches!(ty, Type::Optional(_) | Type::Result(..) | Type::Action(_));
+    let contextual = |ty: &Type| {
+        matches!(ty, Type::Optional(_) | Type::Result(..) | Type::Action(_))
+            || ContextKind::outer(ty).is_some_and(|kind| kind.composed().is_some())
+    };
     if op == Map {
         let needs_dispatch = |ty: &Type| contextual(ty) || ty.stream_element().is_some();
         if !inputs.get(1).is_some_and(|ty| needs_dispatch(ty)) && !needs_dispatch(output) {
@@ -556,25 +558,50 @@ pub(super) fn contextual_signature(
         // types. Never trust the inference path's operation selection.
         let kind = signature.kind;
         let check = || {
-            let (payload, error) = kind.parts(output)?;
-            if signature.form == ContextForm::Bimap {
-                let [success, failure, source] = inputs else {
-                    return Some(false);
-                };
-                let (input, incoming_error) = kind.parts(source)?;
-                return Some(
-                    unary(success, input, payload) && unary(failure, incoming_error?, error?),
-                );
-            }
-            contextual_equations(
-                signature.form,
-                inputs,
-                output,
-                payload,
-                |ty| contextual_payload(kind, ty, error),
-                |ty| signature.traversal_shape(ty),
-                op == Present,
-            )
+            let output_kind = if signature.form == ContextForm::Unwrap {
+                kind.composed()?.0
+            } else {
+                kind
+            };
+            let (payload, error) = output_kind.parts(output)?;
+            let valid = match (signature.form, inputs) {
+                (ContextForm::Wrap, [source]) => relational_same(
+                    contextual_payload(kind.composed()?.0, source, error)?,
+                    payload,
+                ),
+                (ContextForm::Unwrap, [source]) => {
+                    relational_same(contextual_payload(kind, source, error)?, payload)
+                }
+                (ContextForm::Lift, [Type::Action(source)]) if kind.composed().is_some() => {
+                    relational_same(source, payload)
+                }
+                (ContextForm::FromInner, [source]) => relational_same(
+                    contextual_payload(kind.composed()?.1, source, error)?,
+                    payload,
+                ),
+                (ContextForm::Recover, [handler, source]) if kind.composed().is_some() => {
+                    let (incoming, incoming_error) = kind.parts(source)?;
+                    let unit = Type::Prim(Prim::Unit);
+                    relational_same(incoming, payload)
+                        && unary(handler, incoming_error.unwrap_or(&unit), output)
+                }
+                (ContextForm::Bimap, [success, failure, source]) => {
+                    let (input, incoming_error) = kind.parts(source)?;
+                    unary(success, input, payload) && unary(failure, incoming_error?, error?)
+                }
+                _ => {
+                    return contextual_equations(
+                        signature.form,
+                        inputs,
+                        output,
+                        payload,
+                        |ty| contextual_payload(kind, ty, error),
+                        |ty| signature.traversal_shape(ty),
+                        op == Present,
+                    )
+                }
+            };
+            Some(valid)
         };
         check() == Some(true)
     } else {
@@ -608,6 +635,7 @@ pub(super) fn contextual_signature(
             (OptGuard, [Type::Prim(Prim::B)], Type::Optional(item)) => {
                 item.as_ref() == &Type::Prim(Prim::Unit)
             }
+            (Execute, [Type::Action(item)], _) => relational_same(item, output),
             (ResultFailure, [item], Type::Result(_, err)) => relational_same(item, err),
             (ResOk, [Type::Result(..)], Type::Prim(Prim::B)) => true,
             (

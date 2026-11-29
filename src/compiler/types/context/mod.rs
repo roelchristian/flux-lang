@@ -108,6 +108,9 @@ impl InferCtx {
                 Some(ConstructorHead::Result(err)) => {
                     return ConstructorHead::Result(Box::new(self.resolve(err)));
                 }
+                Some(ConstructorHead::ActRes(err)) => {
+                    return ConstructorHead::ActRes(Box::new(self.resolve(err)));
+                }
                 Some(head) => return head.clone(),
                 None => return ConstructorHead::Var(id),
             }
@@ -295,9 +298,9 @@ impl InferCtx {
                 "annotated constructor variable ~m{id} must remain distinct and general"
             ));
         }
-        // Result's error type is the one permitted fixed parameter and may
-        // itself contain this head. Check it before making the substitution.
-        if let ConstructorHeadRef::Result(err) = target {
+        // Result-like contexts each fix an error type which may itself contain
+        // this head. Check it before making the substitution.
+        if let ConstructorHeadRef::Result(err) | ConstructorHeadRef::ActRes(err) = target {
             if err
                 .find_map(|t| (t.variable_id() == Some(id)).then_some(()))
                 .is_some()

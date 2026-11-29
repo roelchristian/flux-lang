@@ -5,6 +5,7 @@ use super::{
     TableSchema, Target, ValuePattern, ValuePatternKind,
 };
 use crate::{
+    core::operation::{ContextForm, ContextKind},
     infer::InferResult,
     parser::{Expr, Program, RecoveryPattern as SyntaxPattern, Stmt},
     resolve::Resolution,
@@ -15,6 +16,15 @@ use std::{collections::HashMap, fmt, rc::Rc};
 fn specialize_map(target: Target, source: Option<&Type>) -> Target {
     match (target, source) {
         (Target::Builtin(CoreOp::Map), Some(Type::Action(_))) => Target::Builtin(CoreOp::ActionMap),
+        (Target::Builtin(CoreOp::Map), Some(source))
+            if ContextKind::outer(source).is_some_and(|kind| kind.composed().is_some()) =>
+        {
+            Target::Builtin(
+                ContextForm::Map
+                    .concrete(ContextKind::outer(source).unwrap())
+                    .unwrap(),
+            )
+        }
         (Target::Builtin(CoreOp::Map), Some(source)) if source.stream_element().is_some() => {
             Target::Builtin(CoreOp::StreamMap)
         }

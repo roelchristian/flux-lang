@@ -50,9 +50,11 @@ impl Instances {
         if self.constructors.get(&id).is_none() {
             self.constructors.prepare(&id)?;
             let bytes = match actual {
-                ConstructorHeadRef::Result(err) => size_of::<Type>()
-                    .checked_add(type_heap_bytes(err)?)
-                    .ok_or(resources::TRACKED_MEMORY_LIMIT)?,
+                ConstructorHeadRef::Result(err) | ConstructorHeadRef::ActRes(err) => {
+                    size_of::<Type>()
+                        .checked_add(type_heap_bytes(err)?)
+                        .ok_or(resources::TRACKED_MEMORY_LIMIT)?
+                }
                 ConstructorHeadRef::Named(name) => name.name.len(),
                 _ => 0,
             };
@@ -362,6 +364,8 @@ impl Eval<'_> {
                 ConstructorHead::Seq => ContextKind::Sequence,
                 ConstructorHead::Action => ContextKind::Action,
                 ConstructorHead::Result(_) => ContextKind::Result,
+                ConstructorHead::ActRes(_) => ContextKind::ActRes,
+                ConstructorHead::ActOpt => ContextKind::ActOpt,
                 ConstructorHead::Named(_) => return None,
             };
             return form.builtin_kernel(kind);
@@ -418,6 +422,9 @@ impl Eval<'_> {
                                     Box::new(value),
                                     Box::new(subst(e, err, cursor, steps)),
                                 );
+                            }
+                            ConstructorHead::ActRes(err) => {
+                                return Type::actres(subst(e, err, cursor, steps), value);
                             }
                             head => return head.clone().apply(value),
                         }

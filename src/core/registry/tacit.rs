@@ -28,12 +28,44 @@ impl Builtin {
         let (callbacks, implicit_unary_source): (&'static [(usize, usize)], bool) = match self.op {
             Some(Apply | ApplyTuple) => (&[(0, 1)], false),
             Some(
-                Map | Filter | ContextBind | ContextTraverse | OptMap | OptBind | OptTraverse
-                | ResMap | ResMapErr | ResBind | ResTraverse | ActionMap | ActionBind
-                | ActionTraverse | ActionMapResult | ActionBindResult | ActionTraverseResult
-                | SeqBind | SeqTraverse | ArrayMap | StreamMap | StreamFilter,
+                Map
+                | Filter
+                | ContextBind
+                | ContextTraverse
+                | OptMap
+                | OptBind
+                | OptTraverse
+                | ResMap
+                | ResMapErr
+                | ResBind
+                | ResTraverse
+                | ActionMap
+                | ActionBind
+                | ActionTraverse
+                | ActionMapResult
+                | ActionBindResult
+                | ActionTraverseResult
+                | ActResMap
+                | ActResBind
+                | ActResTraverse
+                | ActResRecover
+                | ActOptMap
+                | ActOptBind
+                | ActOptTraverse
+                | ActOptRecover
+                | ActionMapOptional
+                | ActionBindOptional
+                | ActionTraverseOptional
+                | SeqBind
+                | SeqTraverse
+                | ArrayMap
+                | StreamMap
+                | StreamFilter,
             ) => (&[(0, 1)], true),
-            Some(ContextApply | OptAp | ResAp | ActionAp | SeqAp) => (&[], true),
+            Some(
+                ContextApply | OptAp | ResAp | ActionAp | ActionApResult | ActionApOptional
+                | ActResApply | ActOptApply | SeqAp,
+            ) => (&[], true),
             Some(Reduce | Fold | Scan | ArrayScan | StreamFoldWith) => (&[(0, 2)], true),
             Some(
                 ArrayReduce | ArrayReduceAxes | ArrayFold | ArrayFoldAxes | ArrayScanAxis

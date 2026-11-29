@@ -1,6 +1,6 @@
 //! Contextual inference for native action, optional, result, and sequence combinators.
 use super::super::{a, b, f, o, p, result, s, Engine, Env, R};
-use crate::core::operation::{ContextForm, CoreOp, TraversalShape};
+use crate::core::operation::{ContextForm, ContextKind, CoreOp, TraversalShape};
 use crate::parser::Expr;
 use crate::types::{Class, Prim, Type};
 
@@ -15,6 +15,10 @@ impl Engine<'_> {
             Type::Action(_) => Some(a(self.cx.fresh())),
             Type::Result(_, err) => Some(result(self.cx.fresh(), *err)),
             Type::Dict(key, _) => Some(Type::Dict(key, b(self.cx.fresh()))),
+            t if t.actres_parts().is_some() => {
+                Some(Type::actres(t.actres_parts()?.0.clone(), self.cx.fresh()))
+            }
+            t if t.actopt_item().is_some() => Some(Type::actopt(self.cx.fresh())),
             t if t.stream_element().is_some() => Some(Type::stream(self.cx.fresh())),
             t if t.array_element().is_some() => Some(Type::dense_array(self.cx.fresh())),
             _ => None,
@@ -37,6 +41,20 @@ impl Engine<'_> {
             return Ok(Some((inputs.pop().expect("map callback"), output)));
         }
         let wanted = want.map(|ty| self.cx.resolve(ty));
+        if let Some(kind) = ContextKind::outer(input).filter(|kind| kind.composed().is_some()) {
+            let Some((item, error)) = kind.parts(input) else {
+                return Ok(None);
+            };
+            let output = wanted
+                .as_ref()
+                .and_then(|ty| kind.parts(ty))
+                .map(|(item, _)| item.clone())
+                .unwrap_or_else(|| self.cx.fresh());
+            return Ok(Some((
+                f(item.clone(), output.clone()),
+                kind.wrap(output, error),
+            )));
+        }
         if let Some(item) = input.stream_element() {
             let mapped = wanted
                 .as_ref()
@@ -128,9 +146,14 @@ impl Engine<'_> {
         let kind = signature.kind;
         let form = signature.form;
         let wanted = want.map(|ty| self.cx.resolve(ty));
+        let output_kind = if form == Unwrap {
+            kind.composed().expect("composed action unwrap").0
+        } else {
+            kind
+        };
         let (payload, error) = wanted
             .as_ref()
-            .and_then(|ty| kind.parts(ty))
+            .and_then(|ty| output_kind.parts(ty))
             .map_or((None, None), |(item, error)| (Some(item), error));
         let shape = source
             .and_then(|ty| signature.traversal_shape(ty))
@@ -177,7 +200,39 @@ impl Engine<'_> {
                 wrap(element),
             );
         }
-        self.context_types(form, item, element, wrap, structure)
+        match form {
+            Wrap => {
+                let (raw, _) = kind.composed().expect("composed action wrap");
+                (
+                    vec![raw.wrap(element.clone(), error.as_ref())],
+                    wrap(element),
+                )
+            }
+            Unwrap => (
+                vec![wrap(element.clone())],
+                output_kind.wrap(element, error.as_ref()),
+            ),
+            Lift => (vec![a(element.clone())], wrap(element)),
+            FromInner => {
+                let (_, inner) = kind.composed().expect("composed action lifting");
+                (
+                    vec![inner.wrap(element.clone(), error.as_ref())],
+                    wrap(element),
+                )
+            }
+            Recover => {
+                let incoming = error.as_ref().map(|_| self.cx.fresh());
+                let handler_input = incoming.as_ref().cloned().unwrap_or_else(|| p(Prim::Unit));
+                (
+                    vec![
+                        f(handler_input, wrap(element.clone())),
+                        kind.wrap(element.clone(), incoming.as_ref()),
+                    ],
+                    wrap(element),
+                )
+            }
+            _ => self.context_types(form, item, element, wrap, structure),
+        }
     }
 
     fn abstract_context_signature(
@@ -276,7 +331,9 @@ impl Engine<'_> {
                 vec![structure(wrap(element.clone()))],
                 wrap(structure(element)),
             ),
-            Bimap => unreachable!("Bimap changes the constructor's fixed error parameter"),
+            Bimap | Wrap | Unwrap | Lift | FromInner | Recover => {
+                unreachable!("explicit contextual transformation")
+            }
         }
     }
 

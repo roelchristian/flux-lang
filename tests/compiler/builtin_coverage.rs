@@ -109,6 +109,135 @@ const ACTION_CONTEXTS: &[Case] = &[
         "! (act.traverse_result &result_plus_ten [3z 4z])",
         "ok [13 14]",
     ),
+    (
+        "act.ap_result",
+        "! (act.ap_result (act.pure ready_fn) (act.pure ready_arg))",
+        "ok 5",
+    ),
+    (
+        "act.collect_result",
+        "! (act.collect_result [act.pure ready_arg act.pure ready_arg])",
+        "ok [4 4]",
+    ),
+    (
+        "act.map_optional",
+        "! (act.map_optional &inc (act.pure (?1 4z)))",
+        "?1 5",
+    ),
+    (
+        "act.bind_optional",
+        "! (act.bind_optional &optional_plus_ten (act.pure (?1 4z)))",
+        "?1 14",
+    ),
+    (
+        "act.ap_optional",
+        "! (act.ap_optional (act.pure (?1 &inc)) (act.pure (?1 4z)))",
+        "?1 5",
+    ),
+    (
+        "act.traverse_optional",
+        "! (act.traverse_optional &optional_plus_ten [3z 4z])",
+        "?1 [13 14]",
+    ),
+    (
+        "act.collect_optional",
+        "! (act.collect_optional [act.pure (?1 3z) act.pure (?1 4z)])",
+        "?1 [3 4]",
+    ),
+    ("actres.pure", "! unwrap_fixed (actres.pure 4z)", "ok 4"),
+    (
+        "actres.map",
+        "! actres.unwrap (actres.map &inc wrapped_res)",
+        "ok 5",
+    ),
+    (
+        "actres.ap",
+        "! actres.unwrap (actres.ap wrapped_res_fn wrapped_res)",
+        "ok 5",
+    ),
+    (
+        "actres.bind",
+        "! actres.unwrap (actres.bind &wrapped_res_next wrapped_res)",
+        "ok 14",
+    ),
+    (
+        "actres.traverse",
+        "! actres.unwrap (actres.traverse &wrapped_res_next [3z 4z])",
+        "ok [13 14]",
+    ),
+    (
+        "actres.collect",
+        "! actres.unwrap (actres.collect [wrapped_res wrapped_res])",
+        "ok [4 4]",
+    ),
+    (
+        "actres.wrap",
+        "! actres.unwrap (actres.wrap (act.pure ready_arg))",
+        "ok 4",
+    ),
+    ("actres.unwrap", "! actres.unwrap wrapped_res", "ok 4"),
+    (
+        "actres.lift",
+        "! unwrap_fixed (actres.lift (act.pure 4z))",
+        "ok 4",
+    ),
+    (
+        "actres.from_result",
+        "! actres.unwrap (actres.from_result ready_arg)",
+        "ok 4",
+    ),
+    (
+        "actres.recover",
+        "! actres.unwrap (actres.recover &recover_res wrapped_res_err)",
+        "ok 4",
+    ),
+    ("actopt.pure", "! actopt.unwrap (actopt.pure 4z)", "?1 4"),
+    (
+        "actopt.map",
+        "! actopt.unwrap (actopt.map &inc wrapped_opt)",
+        "?1 5",
+    ),
+    (
+        "actopt.ap",
+        "! actopt.unwrap (actopt.ap wrapped_opt_fn wrapped_opt)",
+        "?1 5",
+    ),
+    (
+        "actopt.bind",
+        "! actopt.unwrap (actopt.bind &wrapped_opt_next wrapped_opt)",
+        "?1 14",
+    ),
+    (
+        "actopt.traverse",
+        "! actopt.unwrap (actopt.traverse &wrapped_opt_next [3z 4z])",
+        "?1 [13 14]",
+    ),
+    (
+        "actopt.collect",
+        "! actopt.unwrap (actopt.collect [wrapped_opt wrapped_opt])",
+        "?1 [4 4]",
+    ),
+    (
+        "actopt.wrap",
+        "! actopt.unwrap (actopt.wrap (act.pure (?1 4z)))",
+        "?1 4",
+    ),
+    ("actopt.unwrap", "! actopt.unwrap wrapped_opt", "?1 4"),
+    (
+        "actopt.lift",
+        "! actopt.unwrap (actopt.lift (act.pure 4z))",
+        "?1 4",
+    ),
+    (
+        "actopt.from_optional",
+        "! actopt.unwrap (actopt.from_optional (?1 4z))",
+        "?1 4",
+    ),
+    (
+        "actopt.recover",
+        "! actopt.unwrap (actopt.recover &recover_opt wrapped_opt_absent)",
+        "?1 4",
+    ),
     ("@:", "! (@: &inc (act.pure 4z))", "5"),
     ("@:", "! (@ (@ action_map &inc) (act.pure 7z))", "8"),
 ];
@@ -1109,12 +1238,13 @@ step(x:z):z^s := ^1 (+ x 1z);
     );
 }
 
-const CONTEXT_DEFS: &str = r#"<< "act"; << "opt"; << "res"; << "seq";
+const CONTEXT_DEFS: &str = r#"<< "act"; << "opt"; << "res"; << "seq"; << "actres"; << "actopt";
 inc(x:z):z := + x 1z;
 halve(x:z):z := // x 2z;
 twice(x:z):[z] := [x x];
 plus_ten(x:z):!z := act.pure (+ x 10z);
 result_plus_ten(x:z):!(z^s) := act.pure (^1 (+ x 10z));
+optional_plus_ten(x:z):!(?z) := act.pure (?1 (+ x 10z));
 maybe(x:z):?z := ?1 (inc x);
 success(x:z):z^s := ^1 (inc x);
 code(x:s):z := 23z;
@@ -1126,6 +1256,17 @@ ready_arg:z^s := ^1 4z;
 nested_ready:(z^s)^s := ^1 ready_arg;
 failed_arg:z^s := ^0 "missing";
 action_map:(z->z)->!z->!z := &@:;
+wrapped_res:actres[s,z] := actres.from_result ready_arg;
+wrapped_res_err:actres[s,z] := actres.from_result failed_arg;
+wrapped_res_fn:actres[s,z->z] := actres.from_result ready_fn;
+wrapped_res_next(x:z):actres[s,z] := actres.pure (+ x 10z);
+recover_res(x:s):actres[n,z] := actres.pure 4z;
+unwrap_fixed(x:actres[s,z]):!(z^s) := actres.unwrap x;
+wrapped_opt:actopt[z] := actopt.pure 4z;
+wrapped_opt_absent:actopt[z] := actopt.from_optional ?0;
+wrapped_opt_fn:actopt[z->z] := actopt.pure &inc;
+wrapped_opt_next(x:z):actopt[z] := actopt.pure (+ x 10z);
+recover_opt(u:()):actopt[z] := actopt.pure 4z;
 "#;
 
 #[test]
