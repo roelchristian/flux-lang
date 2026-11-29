@@ -1,0 +1,10 @@
+>> (group, group_table)
+
+<< "./aggregation.flx" : agg
+
+group(w: agg.aggregation[~a, ~s, ~b], key: ~a -> ~k, source: [~a]): { ~k: ~b } | hash ~k :=
+    groups := =: key source
+    @: (@ &agg.run w) groups
+
+group_table(w: agg.aggregation[~row, ~s, ~b], key: ~row -> ~k, source: #~row): { ~k: ~b } | hash ~k :=
+    group w key (:# source)
