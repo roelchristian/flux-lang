@@ -92,6 +92,9 @@ impl Parser {
         if t.text.starts_with("$\"") {
             return self.interpolated_string(&t);
         }
+        if t.text.starts_with("&\"") {
+            return self.formatting_function(&t);
+        }
         match t.text.as_str() {
             "(" => {
                 if self.eat(")") {

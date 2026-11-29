@@ -11,6 +11,7 @@ For later snapshots, use the [reference history](https://github.com/roelchristia
 - Textus II: Add paired-hash raw strings and indentation-aware triple-quoted literals; migrate formerly compact cardinality at the lexical boundary.
 - Textus III: Add checked string concatenation with `+` and ordered linear concatenation of a sequence of strings with `+/`.
 - Textus IV: Add checked scalar interpolation in inline and multiline strings; expressions run once and in source order inside a pure boundary.
+- Textus V: Add first-class callable formatting literals with checked scalar holes, including indexed argument reuse.
 
 ## Draft 0.51
 

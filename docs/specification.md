@@ -90,6 +90,27 @@ version := 45n
     ! print $"{name} version {version}"
 ```
 
+### Formatting functions
+
+Attach `&` to a quoted template to construct an ordinary pure curried function.
+A hole `{}` introduces a new parameter in text order; `{:s}` requires a string
+parameter, and `{:z}` requires an integer. A parameter without an annotation
+needs a concrete scalar type from context. Each argument is supplied once; a
+repeated indexed hole renders that argument again without reevaluating it.
+
+Use `{2:s}` or `{2}` to select argument 2. Indexed templates must use all
+indices from 1 up to the highest, may repeat an index, and cannot mix indexing
+with anonymous holes. Repeated type annotations must agree. A formatting
+function needs at least one hole and accepts at most 64 arguments. Braces are
+escaped by doubling them, as in interpolation.
+
+```flux
+greet := &"Hello, {:s}!"
+!^ =>
+    ! print @ greet "Ada"
+    ! print @@ &"{2:s}, {1:s}" ("Ada", "Lovelace")
+```
+
 ### Canonical declaration forms
 
 Use tacit declarations for direct prefix compositions, and name
