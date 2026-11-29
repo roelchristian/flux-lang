@@ -519,12 +519,23 @@ impl Parser {
         captures: &mut Vec<Capture>,
     ) -> PResult<Tacit> {
         let projections = Cell::default();
-        self.modern_term(
+        let mut callback = self.modern_term(
             level,
             cx.with_arity(arity, &projections),
             Position::Callback,
             captures,
-        )
+        )?;
+        if self.syntax == SyntaxPolicy::Canonical {
+            // A lexical value in a callback slot already denotes the function.
+            // Do not eta-expand it just because an anonymous body inferred
+            // unary arity. Nested functions and explicit captures keep their
+            // own construction order and origins.
+            callback.kind = match callback.kind {
+                Kind::Value(name) => Kind::Nested(Expr::Name(name), Vec::new()),
+                kind => kind,
+            };
+        }
+        Ok(callback)
     }
 
     fn modern_capture(&mut self, start: usize, captures: &mut Vec<Capture>) -> PResult<Kind> {

@@ -1,6 +1,7 @@
 #[path = "../support/mod.rs"]
 mod support;
 
+mod abstractio;
 mod calculus;
 mod callable_declarations;
 mod compact_tacit;

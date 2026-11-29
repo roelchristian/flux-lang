@@ -382,6 +382,23 @@ itself be an operand, for example `@: &(* . .) xs`. Compact and layout
 bodies use the same lexical references, capture timing and generalization
 rules.
 
+A contextual operation can construct a reusable function without another
+modifier: omit the unary source in `&(@: sq)`, `&(?: (> . 0z))`,
+`&(@[] 3n +/)`, `&(@[ +/)`, `&(@] +/)`, `&(@][ 3n +/)` or
+`&(/: + 0z)`. In a registered callback slot, a
+previously bound function is itself the callback, whether the surrounding
+body is named, compact or laid out. A configuration value is not an
+implicit constant: capture it explicitly with `@=`:
+
+```flux
+width := 3n
+rolling := &(@[] (@= width) +/)
+```
+
+Use the same capture when an ordinary expression computes the callback
+at construction. The width and callback captures run in written order,
+before any invocation; supplying a callback does not execute it.
+
 `& =>` uses the same lexical inference rules for a layout body;
 `&N: =>` fixes the number of inputs. Neither declares a directly callable
 name. Braced anonymous functions and forks belong to the historical
@@ -428,9 +445,11 @@ not all-input tacit branches. A tacit count or rank is a literal or an
 explicit `@=` capture. A callback failure stops iteration at that
 step; actions returned as values remain suspended. Use the ordinary
 modifier form when constructing a function with a computed count. The
-same tacit literal-or-capture rule applies to the width in `@>[]`. For
-example, `rollsum => @>[] 3n +/` uses the modifier's result as a unary
-callable; the direct tacit form is `rollsum => @[] 3n +/`.
+same tacit literal-or-capture rule applies to the width in `@>[]`.
+Prefer `rollsum => @[] 3n +/` for a direct declaration, or
+`rollsum := &(@[] 3n +/)` for a reusable function value. Existing
+`@>[] W F` and its curried reference `&@>[]` remain available with
+their original operand and construction rules.
 
 `@:: MF MX` is contextual application, `@>> F MX` is bind, and
 `@>/ F XS` traverses a sequence with a contextual callback.
@@ -1264,12 +1283,14 @@ callback work.
 F may return any checked value. Optionals and Results are collected as
 values without unwrapping, and an action returned by F remains suspended.
 A fatal callback error stops the traversal at the first failing window.
-For a reusable function, `@>[] W F` evaluates W and F when constructed;
-it invokes no callback until applied to a source sequence, then follows
-the direct operation. A direct tacit body can omit XS for a unary input,
-or specify a branch explicitly, as in `roll/2 => @[] 3n +/ $2`.
-The [moving summaries example](../examples/tacit/windows.flx) uses both
-forms and compares the separate dense-array operation.
+For a reusable function, prefer `&(@[] 3n +/)`; use `@=` to capture
+computed configuration or callbacks at construction. The existing
+`@>[] W F` still evaluates W and F when constructed and invokes no
+callback until applied to a source sequence. A direct tacit body can
+omit XS for a unary input, or specify a branch explicitly, as in
+`roll/2 => @[] 3n +/ $2`. The [moving summaries example](../examples/tacit/windows.flx)
+shows both the direct declaration and anonymous construction and compares
+the separate dense-array operation.
 
 ### Sequence neighborhoods (Vicinitas)
 

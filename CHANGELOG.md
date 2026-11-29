@@ -39,6 +39,10 @@ Custodia limits and profiling interface.
   collection operators, and multi-branch tuples and composition. Refresh
   the example corpus without changing its expected outputs.
 
+## Draft 0.49
+
+- Abstractio: Normalizes anonymous contextual callbacks and prefers general tacit abstraction over a dedicated window modifier.
+
 ## Draft 0.48
 
 - Vicinitas: Adds checked prefix, suffix, and disjoint block application over ordinary sequences.
