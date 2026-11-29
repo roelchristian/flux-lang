@@ -29,7 +29,7 @@ impl Engine<'_> {
         want: Option<&Type>,
         effects: bool,
     ) -> R<Type> {
-        let mut nested = env.clone();
+        let mut nested = env.nested();
         self.schema_scopes.push(HashMap::new());
         let checked = (|| {
             self.schema_headers(defs)?;
@@ -266,7 +266,7 @@ impl Engine<'_> {
                 if let Some(w) = want {
                     self.unify(&t, w)?;
                 }
-                let mut nested = env.clone();
+                let mut nested = env.nested();
                 let ids = self.resolver.lambda_parameters(e);
                 if ids.len() != sig.args.len() {
                     return Err(self.err("missing lambda parameter symbols"));
@@ -369,7 +369,7 @@ impl Engine<'_> {
                     if tail.is_empty() { want } else { None },
                     effects,
                 )?;
-                let mut nested = env.clone();
+                let mut nested = env.nested();
                 let mut prev = head;
                 let mut terminal = t == Type::Never;
                 for (i, ex) in tail.iter().enumerate() {

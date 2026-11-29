@@ -350,7 +350,7 @@ impl Engine<'_> {
         let output = want.cloned().unwrap_or_else(|| self.cx.fresh());
         let mut returns = false;
         for case in cases {
-            let mut nested = env.clone();
+            let mut nested = env.nested();
             self.bind_pattern(&mut nested, &case.pattern, &subject)?;
             returns |= self.expr(&nested, &case.body, Some(&output), effects)? != Type::Never;
         }
