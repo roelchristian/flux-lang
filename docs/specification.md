@@ -652,7 +652,8 @@ eligible. Bare constructor values, arbitrary type-level functions and
 higher-kinded nominal parameters are not available. Constructor polymorphism
 alone does not give access to an operator on an abstract head. In particular,
 a wrapper cannot inspect a result or execute a suspension merely because a
-concrete instantiation might use that context. See [Genus](../examples/tacit/genus.flx).
+concrete instantiation might use that context. An abstract head used to
+instantiate another callable must belong to a quantified lexical signature. See [Genus](../examples/tacit/genus.flx).
 
 ### Checking and elaboration
 

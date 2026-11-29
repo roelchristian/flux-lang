@@ -7,9 +7,12 @@ use crate::types::{
     Capabilities, CapabilityMember, Class, Constraint, ConstructorHeadRef, NominalId, Prim, Row,
     Type,
 };
+const QUERY_TYPE_ID: usize = usize::MAX - 128;
+const STREAM_TYPE_ID: usize = usize::MAX - 130;
+
 use std::{
     cell::{Cell, OnceCell, RefCell},
-    collections::{BTreeMap, HashMap},
+    collections::{BTreeMap, HashMap, HashSet},
 };
 
 pub(super) struct CheckedCapabilities<'a> {
@@ -19,6 +22,9 @@ pub(super) struct CheckedCapabilities<'a> {
     current: Cell<usize>,
     pending: RefCell<Vec<(usize, Constraint)>>,
     declarations: OnceCell<HashMap<SymbolId, &'a Definition>>,
+    constructor_uses: RefCell<Vec<(usize, u32)>>,
+    unary_nominals: OnceCell<HashSet<&'a NominalId>>,
+    body_declarations: OnceCell<HashMap<usize, &'a Definition>>,
 }
 
 impl<'a> CheckedCapabilities<'a> {
@@ -30,6 +36,9 @@ impl<'a> CheckedCapabilities<'a> {
             current: Cell::new(0),
             pending: RefCell::default(),
             declarations: OnceCell::new(),
+            constructor_uses: RefCell::new(Vec::new()),
+            unary_nominals: OnceCell::new(),
+            body_declarations: OnceCell::new(),
         }
     }
 
@@ -124,6 +133,31 @@ impl<'a> CheckedCapabilities<'a> {
         })
     }
 
+    fn has_unary_nominal(&self, id: &NominalId) -> bool {
+        if matches!(
+            (id.id, id.name.as_str()),
+            (usize::MAX, "array") | (QUERY_TYPE_ID, "query") | (STREAM_TYPE_ID, "stream")
+        ) {
+            return true;
+        }
+        self.unary_nominals.get_or_init(|| {
+            let mut heads = HashSet::new();
+            for (owner, layout) in &self.program.nominal_schemas {
+                if matches!(layout, NominalLayout::Parametric { params, .. } if params.len() == 1) {
+                    heads.insert(owner);
+                }
+            }
+            for (id, constructor) in &self.program.constructors {
+                if self.program.constructor_parameters.get(id)
+                    .is_some_and(|params| params.len() == 1)
+                {
+                    heads.insert(&constructor.owner);
+                }
+            }
+            heads
+        }).contains(id)
+    }
+
     pub(super) fn visit(&self, i: usize, node: &ExprNode) -> Result<(), Error> {
         self.current.set(i);
         let (id, actual) = match &node.kind {
@@ -152,6 +186,32 @@ impl<'a> CheckedCapabilities<'a> {
         };
         let actual = actual.ok_or_else(bad)?;
         if has_constructor {
+            actual.visit(|t| {
+                if let Type::ApplyCtor(id, _) = t {
+                    self.constructor_uses.borrow_mut().push((i, *id));
+                }
+            });
+            let body_owner = self
+                .body_declarations
+                .get_or_init(|| {
+                    self.definitions()
+                        .values()
+                        .map(|&d| (d.body.0, d))
+                        .collect()
+                })
+                .get(&i);
+            if let Some(owner) = body_owner {
+                let mut expected = &owner.scheme.ty;
+                for _ in &owner.formals {
+                    let Type::Fun(_, out) = expected else {
+                        return Err(bad());
+                    };
+                    expected = out;
+                }
+                if node.ty != Type::Never && !relational_same(&node.ty, expected) {
+                    return Err(bad());
+                }
+            }
             if let ExprKind::Call(_, operands) = &node.kind {
                 let mut output = actual;
                 let mut bottom = false;
@@ -186,6 +246,14 @@ impl<'a> CheckedCapabilities<'a> {
         ) {
             return Err(bad());
         }
+        if constructors.values().any(
+            |head| matches!(head, ConstructorHeadRef::Named(id) if !self.has_unary_nominal(id)),
+        ) {
+            return Err(invalid(
+                node.span,
+                "unknown unary nominal constructor in HIR instance",
+            ));
+        }
         for c in classes {
             match &c.ty {
                 Type::Var(v) => {
@@ -212,13 +280,39 @@ impl<'a> CheckedCapabilities<'a> {
     /// appear in a published signature and cannot be specialized by a caller.
     pub(super) fn check_scopes(&self, begins: &[usize]) -> Result<(), Error> {
         let pending = self.pending.borrow();
-        if pending.is_empty() {
+        let constructor_uses = self.constructor_uses.borrow();
+        if pending.is_empty() && constructor_uses.is_empty() {
             return Ok(());
         }
         let mut owners: HashMap<u32, Vec<&Definition>> = HashMap::new();
         for &d in self.definitions().values() {
             for &v in &d.scheme.vars {
                 owners.entry(v).or_default().push(d);
+            }
+        }
+        let mut constructor_owners: HashMap<u32, Vec<&Definition>> = HashMap::new();
+        if !constructor_uses.is_empty() {
+            for &d in self.definitions().values() {
+                let mut found = HashSet::new();
+                d.scheme.ty.visit(|ty| {
+                    if let Type::ApplyCtor(id, _) = ty {
+                        if d.scheme.vars.contains(id) && found.insert(*id) {
+                            constructor_owners.entry(*id).or_default().push(d);
+                        }
+                    }
+                });
+            }
+        }
+        for (site, id) in constructor_uses.iter() {
+            if !constructor_owners.get(id).is_some_and(|owners| {
+                owners
+                    .iter()
+                    .any(|d| (begins[d.body.0]..=d.body.0).contains(site))
+            }) {
+                return Err(invalid(
+                    self.program.arena[*site].span,
+                    "unowned abstract constructor in HIR instance",
+                ));
             }
         }
         for (site, c) in pending.iter() {
