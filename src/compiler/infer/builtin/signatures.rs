@@ -169,6 +169,15 @@ impl Engine<'_> {
                     _ => p(S),
                 }
             }
+            "str.graphemes" | "str.grapheme_count" | "str.nfc" | "str.nfd" | "str.nfkc"
+            | "str.nfkd" => {
+                self.unify(&xs[0], &p(S))?;
+                match n {
+                    "str.graphemes" => s(p(S)),
+                    "str.grapheme_count" => p(N),
+                    _ => p(S),
+                }
+            }
             "str.join" => {
                 self.unify(&xs[0], &p(S))?;
                 self.unify(&xs[1], &s(p(S)))?;

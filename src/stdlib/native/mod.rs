@@ -7,6 +7,7 @@ mod calendar;
 mod host;
 mod regex;
 mod text;
+mod unicode;
 
 pub(super) use text::concatenate;
 
@@ -46,6 +47,9 @@ pub(super) fn apply_core(op: CoreOp, args: &[V], span: Span, program: &HirProgra
             host::construct(op, args, span)
         }
         StrUpper | StrLower | StrTrim | StrSplit | StrJoin => text::apply(op, args, span),
+        StrGraphemes | StrGraphemeCount | StrNfc | StrNfd | StrNfkc | StrNfkd => {
+            unicode::apply(op, args, span)
+        }
         RxFind => regex::apply(args, program, span),
         DtDays | DtDate => calendar::apply(op, args, program, span),
         _ => return None,

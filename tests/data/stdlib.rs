@@ -271,6 +271,85 @@ fn unicode_strings_and_regex_use_checked_pure_operations() {
 }
 
 #[test]
+fn unicode_graphemes_are_explicit_and_keep_original_scalars() {
+    let f = Script::canonical(
+        "flux-graphemes",
+        "test.flx",
+        r#"
+<< "str"
+decomposed := "e\u{0301}"
+emoji := "\u{1f469}\u{1f3fd}\u{200d}\u{1f4bb}"
+flag := "\u{1f1f5}\u{1f1ed}"
+indic := "\u{0915}\u{094d}\u{0937}"
+sample := "e\u{0301}\u{1f469}\u{1f3fd}\u{200d}\u{1f4bb}\u{1f1f5}\u{1f1ed}\u{0915}\u{094d}\u{0937}"
+empty : [s] := []
+!^ =>
+    ! print (# sample, @ &str.grapheme_count sample, == (str.graphemes sample) [decomposed emoji flag indic])
+    ! print (== (str.graphemes "\r\nx") ["\r\n" "x"], str.grapheme_count "", == (str.graphemes "") empty)
+"#,
+    );
+    f.accepts("(11, 4, 1b)\n(1b, 0, 1b)\n");
+}
+
+#[test]
+fn unicode_normalization_is_opt_in_and_supports_all_four_forms() {
+    let f = Script::canonical(
+        "flux-normalization",
+        "test.flx",
+        r#"
+<< "str"
+composed := "\u{00e9}"
+decomposed := "e\u{0301}"
+ligature := "\u{fb03}"
+!^ =>
+    ! print (== composed decomposed, == (str.nfc decomposed) composed, == (str.nfd composed) decomposed)
+    ! print (== (str.nfc ligature) ligature, == (str.nfkc ligature) "ffi", == (str.nfkd ligature) "ffi")
+    ! print (== (str.nfd "a\u{0301}\u{0327}") "a\u{0327}\u{0301}", == (str.nfc "\u{1100}\u{1161}") "\u{ac00}", == (str.nfkc "") "")
+"#,
+    );
+    f.accepts("(0b, 1b, 1b)\n(1b, 1b, 1b)\n(1b, 1b, 1b)\n");
+}
+
+#[test]
+fn unicode_grapheme_and_normalization_work_is_bounded() {
+    use super::specialised_arrays::{equivalent_canonical, Outcome};
+    let graphemes = r#"
+<< "str"
+!^ =>
+    ! print str.grapheme_count "abc"
+    ! print str.graphemes "abc"
+"#;
+    equivalent_canonical(
+        graphemes,
+        Outcome::Fault {
+            stdout: "3\n",
+            diagnostic: &["R0001", "grapheme result exceeds the collection limit"],
+        },
+        &[("FLUX_MAX_ELEMENTS", "2")],
+    );
+    let marks = r"\u{0315}\u{0300}".repeat(512);
+    let normalization = format!(
+        "<< \"str\"\n!^ =>\n    ! print \"before\"\n    ! print # (str.nfc \"a{marks}\")\n"
+    );
+    equivalent_canonical(
+        &normalization,
+        Outcome::Fault {
+            stdout: "before\n",
+            diagnostic: &["R0001", "tracked runtime memory limit", "str.nfc"],
+        },
+        &[("FLUX_MAX_MEMORY", "16384")],
+    );
+    equivalent_canonical(
+        &normalization,
+        Outcome::Fault {
+            stdout: "before\n",
+            diagnostic: &["R0001", "execution limit exhausted", "str.nfc"],
+        },
+        &[("FLUX_MAX_WORK", "100")],
+    );
+}
+
+#[test]
 fn gregorian_dates_use_unix_days_and_reject_invalid_leap_days() {
     let f = script(
         r#"

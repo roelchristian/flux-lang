@@ -2211,6 +2211,23 @@ rather than locale rules. `str.split DELIMITER TEXT : [s]` keeps empty fields, i
 endpoint empties for an empty delimiter; `str.join DELIMITER PARTS : s`
 inserts delimiters only between parts.
 
+`str.graphemes TEXT : [s]` splits into Unicode 17 extended grapheme clusters
+in input order, preserving the source bytes of each cluster.
+`str.grapheme_count TEXT : n` counts those clusters without building a sequence.
+Empty text yields `[]` or `0n`, respectively. The core string operations
+`#`, `[:`, `:]`, `sect` and `rev` still use Unicode scalars, not clusters.
+
+`str.nfc TEXT`, `str.nfd TEXT`, `str.nfkc TEXT` and `str.nfkd TEXT`
+all return `s` using Unicode 17 normalization. NFC and NFD preserve canonical
+equivalence; NFKC and NFKD also apply compatibility mappings.
+The composed forms are NFC and NFKC. Normalization is explicit: input
+literals, ordinary equality and the grapheme operations never normalize.
+
+These utilities check the 8 MiB input ceiling and meter UTF-8 processing;
+normalization also checks an 8 MiB output ceiling and admits scratch space
+for combining runs, while grapheme splitting checks the collection limit
+and tracks its result storage. Limit errors are fatal runtime diagnostics.
+
 `rx.find PATTERN TEXT : (?s)^rxerr` returns the first leftmost whole
 match or absence. Invalid or over-complex patterns give `badpattern s`
 carrying the pattern. Unicode regexes exclude backreferences and

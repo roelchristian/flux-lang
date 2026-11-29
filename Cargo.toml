@@ -28,4 +28,6 @@ regex = "1.12"
 rustyline = { version = "=15.0.0", default-features = false, features = ["custom-bindings"] }
 serde = "1.0.228"
 serde_json = { version = "1.0.145", features = ["arbitrary_precision", "raw_value"] }
+unicode-normalization = "=0.1.25"
+unicode-segmentation = "=1.13.3"
 unicode-width = "=0.2.3"

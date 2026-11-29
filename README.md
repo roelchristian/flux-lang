@@ -2,7 +2,7 @@
 
 Flux is a statically typed, array-oriented language for exact arithmetic,
 data transformation, and scripting. Its strict prefix notation writes
-`+ 2 3` for addition. **Draft 0.51 Machina V** uses the same checked
+`+ 2 3` for addition. **Draft 0.52 Textus** uses the same checked
 interpreter for scripts and the REPL.
 
 ## Quickstart
@@ -28,8 +28,9 @@ explicit random stream.
 
 Canonical syntax is the CLI default. For older code, migrate to 0.41
 first, then use `flux migrate --to 0.45 FILE` to update modifier and array
-spellings together. Migration prints a checked candidate without editing
-the file. Select
+spellings together. For compact cardinality or pipeline spellings in
+0.51 source, run `flux migrate --to 0.52 FILE`. Migration prints a checked
+candidate without editing the file. Select
 `flux --historical-syntax` to run compatibility source without migrating it.
 
 ## A small program
