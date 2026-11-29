@@ -525,13 +525,22 @@ impl Parser {
             Position::Callback,
             captures,
         )?;
-        if self.syntax == SyntaxPolicy::Canonical {
-            // A lexical value in a callback slot already denotes the function.
-            // Do not eta-expand it just because an anonymous body inferred
-            // unary arity. Nested functions and explicit captures keep their
-            // own construction order and origins.
+        if self.syntax == SyntaxPolicy::Canonical && !cx.cx.extended {
+            // The older extended contexts already use the value directly.
+            // Root and imported values are dependency-ordered, but a hoisted
+            // local callable can run before an enclosing local is initialized.
+            // Keep the old wrapper there: an empty/absent input may never
+            // actually need the local callback.
             callback.kind = match callback.kind {
-                Kind::Value(name) => Kind::Nested(Expr::Name(name), Vec::new()),
+                Kind::Value(name)
+                    if !self
+                        .scopes
+                        .iter()
+                        .skip(1)
+                        .any(|scope| scope.contains_key(&name)) =>
+                {
+                    Kind::Nested(Expr::Name(name), Vec::new())
+                }
                 kind => kind,
             };
         }

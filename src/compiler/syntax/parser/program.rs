@@ -62,6 +62,15 @@ impl ModuleSyntax {
         Ok(syntax)
     }
 
+    /// Canonical 0.47 layout and arity rules with the pre-neighborhood tokens.
+    pub(crate) fn new_vicinia(source: &str, base: usize) -> PResult<Self> {
+        let mut syntax = Self::empty(SyntaxPolicy::Canonical);
+        syntax.append_with(source, base, |source| {
+            super::canonical_tokens(crate::lexer::lex_vicinia(source)?, true)
+        })?;
+        Ok(syntax)
+    }
+
     pub(crate) fn keep_legacy_tacit_arity(&mut self) {
         self.0.infer_tacit_inputs = false;
     }

@@ -119,6 +119,46 @@ fn canonical_callback_values_have_no_implicit_unary_wrapper() {
 }
 
 #[test]
+fn inferred_anonymous_callbacks_defer_enclosing_local_lookup() {
+    for (constructor, deferred) in [
+        ("&(@: cb)", true),
+        ("& =>\n            @: cb", true),
+        ("&1:(@: cb)", false),
+        ("&1: =>\n            @: cb", false),
+    ] {
+        let fixture = Fixture::new(&format!(
+            r#"cb := &(+ . 100z)
+probe(u: ()): [z] :=
+    xs : [z] := []
+    before := later xs
+    cb := &(+ . 1z)
+    later(xs: [z]): [z] :=
+        mapped := {constructor}
+        @ mapped xs
+    before
+
+!^ =>
+    ! print probe ()
+"#,
+        ));
+        if deferred {
+            accepts(&fixture, b"[]\n");
+            let historical = run(&fixture, false, "run-hir", true);
+            assert!(historical.status.success(), "{historical:?}");
+            assert_eq!(historical.stdout, b"[]\n");
+        } else {
+            let output = run(&fixture, true, "check", true);
+            assert!(!output.status.success(), "{output:?}");
+            assert!(
+                String::from_utf8_lossy(&output.stderr)
+                    .contains("local `cb` is read before its initializer has finished"),
+                "{output:?}"
+            );
+        }
+    }
+}
+
+#[test]
 fn capturing_width_and_callback_constructs_before_invocation_in_written_order() {
     let fixture = Fixture::new(
         r#"width := 2n
