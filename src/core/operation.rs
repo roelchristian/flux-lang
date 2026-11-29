@@ -425,9 +425,23 @@ pub enum CoreOp {
     ContextCollect,
     SequenceWindowMap,
     ArrayWindowMap,
+    PrefixWindowMap,
+    SuffixWindowMap,
+    SequenceBlockMap,
 }
 
 impl CoreOp {
+    /// Ordinary sequence neighborhoods are not overloaded on dense arrays.
+    pub(crate) const fn sequence_window_map(self) -> bool {
+        matches!(
+            self,
+            Self::SequenceWindowMap
+                | Self::PrefixWindowMap
+                | Self::SuffixWindowMap
+                | Self::SequenceBlockMap
+        )
+    }
+
     /// Surface aliases replaced with concrete, checked operations before HIR admission.
     pub(crate) const fn context_alias(self) -> bool {
         matches!(

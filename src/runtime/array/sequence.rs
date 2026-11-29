@@ -57,6 +57,75 @@ fn windows(width: &V, input: &V, span: Span) -> R<V> {
     .map(V::Sequence)
 }
 
+fn stage_slices<'a>(count: usize, slices: impl Iterator<Item = &'a [V]>, span: Span) -> R<V> {
+    let checkpoint = crate::hir_eval::cancellation::Periodic::new();
+    SharedValues::try_collect(
+        count,
+        span,
+        slices.map(|slice| {
+            checkpoint.step().map_err(|why| error(span, why))?;
+            SharedValues::try_clone_slice(slice, span).map(V::Sequence)
+        }),
+    )
+    .map(V::Sequence)
+}
+
+fn triangular_slots(count: usize) -> Option<usize> {
+    let next = count.checked_add(1)?;
+    if count & 1 == 0 {
+        (count / 2).checked_mul(next)
+    } else {
+        count.checked_mul(next / 2)
+    }
+}
+
+fn edge_windows(
+    input: &V,
+    prefixes: bool,
+    admit_work: impl FnOnce(usize) -> R<()>,
+    span: Span,
+) -> R<V> {
+    let values = seq(input, span)?;
+    let count = values.len();
+    let Some(slots) = triangular_slots(count).filter(|&n| n <= resources::limits().max_elements)
+    else {
+        return Err(error(
+            span,
+            if prefixes {
+                "prefix windows output exceeds the collection limit"
+            } else {
+                "suffix windows output exceeds the collection limit"
+            },
+        ));
+    };
+    admit_work(slots)?;
+    stage_slices(
+        count,
+        (0..count).map(|i| {
+            if prefixes {
+                &values[..=i]
+            } else {
+                &values[i..]
+            }
+        }),
+        span,
+    )
+}
+
+fn blocks(width: &V, input: &V, admit_work: impl FnOnce(usize) -> R<()>, span: Span) -> R<V> {
+    let width = natural(width, span)?;
+    if width == 0 {
+        return Err(error(span, "block width must be positive"));
+    }
+    let values = seq(input, span)?;
+    let slices = values.chunks(width);
+    // The children partition the input, whose length already passed the
+    // collection limit. Chunks also reports the count without overflow for
+    // a saturated width or a short final block.
+    admit_work(values.len())?;
+    stage_slices(slices.len(), slices, span)
+}
+
 fn select(indices: &V, input: &V, span: Span) -> R<V> {
     let input = seq(input, span)?;
     let indices = seq(indices, span)?;
@@ -176,6 +245,9 @@ pub(in crate::hir_eval) fn handles(op: CoreOp) -> bool {
         op,
         CoreOp::ArrayWindows
             | CoreOp::SequenceWindowMap
+            | CoreOp::PrefixWindowMap
+            | CoreOp::SuffixWindowMap
+            | CoreOp::SequenceBlockMap
             | CoreOp::ArraySelect
             | CoreOp::ArrayGrade
             | CoreOp::ArrayPermute
@@ -202,6 +274,28 @@ pub(in crate::hir_eval) fn apply(
         // Like a separate windows call, release the consumed values before
         // admitting the mapped result or entering callbacks.
         drop((width, input));
+        return eval.core(Map, vec![callback, windows], output, None, None, span);
+    }
+    if matches!(op, PrefixWindowMap | SuffixWindowMap | SequenceBlockMap) {
+        // Admission charges the logical copied slots up front, after their
+        // collection-limit check and before any allocation or callback.
+        let admit_work = |slots| eval.charge_work(slots, span);
+        let (callback, windows) = if op == SequenceBlockMap {
+            let [width, callback, input]: [V; 3] = args
+                .try_into()
+                .map_err(|_| invariant(span, "invalid checked block-map arity"))?;
+            (callback, blocks(&width, &input, admit_work, span)?)
+        } else {
+            let [callback, input]: [V; 2] = args
+                .try_into()
+                .map_err(|_| invariant(span, "invalid checked edge window-map arity"))?;
+            (
+                callback,
+                edge_windows(&input, op == PrefixWindowMap, admit_work, span)?,
+            )
+        };
+        // All child slices are admitted and the consumed argument owners
+        // dropped before Map admits its result or calls any user code.
         return eval.core(Map, vec![callback, windows], output, None, None, span);
     }
     let [a, b] = args.as_slice() else {
@@ -248,6 +342,89 @@ mod tests {
         assert_eq!(repr(&value(windows(&n(i128::MAX), &source, span))), "[]");
         assert!(windows(&n(0), &source, span).is_err());
         assert!(windows(&n(400), &ns(&[1; 800]), span).is_err());
+    }
+
+    #[test]
+    fn edge_windows_and_blocks_stage_nonempty_children_in_source_order() {
+        let span = Span::at(0);
+        let source = ns(&[1, 2, 3]);
+        let empty = ns(&[]);
+        let admitted = |slots| {
+            assert_eq!(slots, 6);
+            Ok(())
+        };
+        let partitioned = |slots| {
+            assert_eq!(slots, 3);
+            Ok(())
+        };
+        let none = |slots| {
+            assert_eq!(slots, 0);
+            Ok(())
+        };
+        assert_eq!(
+            repr(&value(edge_windows(&source, true, admitted, span))),
+            "[[1] [1 2] [1 2 3]]"
+        );
+        assert_eq!(
+            repr(&value(edge_windows(&source, false, admitted, span))),
+            "[[1 2 3] [2 3] [3]]"
+        );
+        assert_eq!(
+            repr(&value(blocks(&n(2), &source, partitioned, span))),
+            "[[1 2] [3]]"
+        );
+        assert_eq!(
+            repr(&value(blocks(&n(i128::MAX), &source, partitioned, span))),
+            "[[1 2 3]]"
+        );
+        assert_eq!(repr(&value(edge_windows(&empty, true, none, span))), "[]");
+        assert_eq!(repr(&value(edge_windows(&empty, false, none, span))), "[]");
+        assert_eq!(repr(&value(blocks(&n(2), &empty, none, span))), "[]");
+        assert!(blocks(&n(0), &empty, |_| panic!("zero width admitted"), span).is_err());
+    }
+
+    #[test]
+    fn edge_window_child_counts_are_checked_and_all_staged_slots_are_tracked() {
+        assert_eq!(triangular_slots(0), Some(0));
+        assert_eq!(triangular_slots(2), Some(3));
+        assert_eq!(triangular_slots(3), Some(6));
+        assert_eq!(triangular_slots(usize::MAX - 1), None);
+        assert_eq!(triangular_slots(usize::MAX), None);
+
+        let source = ns(&[1, 2, 3]);
+        let span = Span::at(0);
+        for prefixes in [true, false] {
+            for (elements, bytes, accepted) in [(5, 9, false), (6, 8, false), (6, 9, true)] {
+                let budget = bytes * size_of::<V>();
+                let _scope = resources::enter(resources::RuntimeOptions {
+                    resources: resources::ResourcePolicy {
+                        max_elements: elements,
+                        max_memory: budget,
+                        ..Default::default()
+                    },
+                    ..Default::default()
+                })
+                .unwrap();
+                let charged = std::cell::Cell::new(0);
+                let result = edge_windows(
+                    &source,
+                    prefixes,
+                    |slots| {
+                        charged.set(slots);
+                        assert_eq!(resources::available_memory(), budget);
+                        Ok(())
+                    },
+                    span,
+                );
+                assert_eq!(charged.get(), if elements == 5 { 0 } else { 6 });
+                assert_eq!(result.is_ok(), accepted);
+                if result.is_ok() {
+                    assert_eq!(resources::available_memory(), 0);
+                }
+                drop(result);
+                assert_eq!(resources::available_memory(), budget);
+            }
+        }
     }
 
     #[test]

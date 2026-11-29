@@ -142,6 +142,9 @@ fn canonical_symbol_at(bytes: &[u8]) -> Option<&'static str> {
             return Some(operator);
         }
     }
+    if let Some(operator) = neighborhood_symbol_at(bytes) {
+        return Some(operator);
+    }
     if matches!(bytes, [b'@', b'>' | b'/', ..]) {
         if let Some(operator) = crate::builtins::COMPOSITIO_SYMBOLS
             .iter()
@@ -152,6 +155,25 @@ fn canonical_symbol_at(bytes: &[u8]) -> Option<&'static str> {
         }
     }
     tensor_symbol_at(bytes).or_else(|| pre_signa_symbol_at(bytes))
+}
+
+fn neighborhood_symbol_at(bytes: &[u8]) -> Option<&'static str> {
+    match bytes {
+        [b'@', b']', b'[', ..] => Some("@]["),
+        [b'@', b']', ..] => Some("@]"),
+        // @[] has already won longest match. Admit the shorter @[ only
+        // at an operand boundary, preserving old @[1z] and the checked
+        // tacit application @[: 1n (apply the take callback to 1n).
+        [b'@', b'[', rest @ ..]
+            if rest
+                .first()
+                .is_none_or(|b| b.is_ascii_whitespace() || matches!(b, b')' | b'}' | b','))
+                || rest.starts_with(b"--") =>
+        {
+            Some("@[")
+        }
+        _ => None,
+    }
 }
 
 fn tensor_symbol_at(bytes: &[u8]) -> Option<&'static str> {
@@ -722,6 +744,37 @@ mod tests {
                 ["@", "[", "]", "@>", "[", "]", "arr", ".", "@", "[", "]"]
             );
             assert!(legacy_boundary(old, &legacy[0], &legacy[1]));
+        }
+    }
+
+    #[test]
+    fn neighborhood_symbols_respect_longest_match_and_old_bracket_adjacencies() {
+        let source = "@[] @>[] @[ @] @][ @] [ @[1z] @[: &@[) &@[, &@[} @[-- comment\n&@[";
+        let canonical = lex_canonical(source).unwrap();
+        assert_eq!(
+            canonical
+                .iter()
+                .map(|token| token.text.as_str())
+                .collect::<Vec<_>>(),
+            [
+                "@[]", "@>[]", "@[", "@]", "@][", "@]", "[", "@", "[", "1z", "]", "@", "[:", "&",
+                "@[", ")", "&", "@[", ",", "&", "@[", "}", "@[", "&", "@[",
+            ]
+        );
+        assert!(canonical
+            .iter()
+            .all(|token| source[token.start..token.end] == token.text));
+
+        let old = "@[ @] @][ @[:";
+        for legacy in [lex(old).unwrap(), lex_ordo(old).unwrap()] {
+            assert_eq!(
+                legacy
+                    .iter()
+                    .map(|token| token.text.as_str())
+                    .collect::<Vec<_>>(),
+                ["@", "[", "@", "]", "@", "]", "[", "@", "[:"]
+            );
+            assert!(!legacy_boundary(old, &legacy[7], &legacy[8]));
         }
     }
 

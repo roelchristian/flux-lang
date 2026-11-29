@@ -39,6 +39,10 @@ Custodia limits and profiling interface.
   collection operators, and multi-branch tuples and composition. Refresh
   the example corpus without changing its expected outputs.
 
+## Draft 0.48
+
+- Vicinitas: Adds checked prefix, suffix, and disjoint block application over ordinary sequences.
+
 ## Draft 0.47
 
 - Vicinia: Adds ordered sequence-window application, reusable unary window transforms, and qualified dense-array window maps.

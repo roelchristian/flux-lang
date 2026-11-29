@@ -479,6 +479,7 @@ pub(super) fn relational_same(left: &Type, right: &Type) -> bool {
 pub(super) fn uses_contextual_signature(op: CoreOp) -> bool {
     use CoreOp::*;
     op.context_combinator()
+        || op.sequence_window_map()
         || matches!(
             op,
             Map | OptMap
@@ -489,7 +490,6 @@ pub(super) fn uses_contextual_signature(op: CoreOp) -> bool {
                 | ResultSuccess
                 | ResultFailure
                 | Iterate
-                | SequenceWindowMap
         )
 }
 
@@ -543,10 +543,13 @@ pub(super) fn contextual_signature(
             relational_same(a, incoming) && relational_same(b, output) && relational_same(old, new)
         }
         (
-            SequenceWindowMap,
+            SequenceWindowMap | SequenceBlockMap,
             [Type::Prim(Prim::N), callback, source @ Type::Seq(_)],
             Type::Seq(out),
-        ) => unary(callback, source, out),
+        )
+        | (PrefixWindowMap | SuffixWindowMap, [callback, source @ Type::Seq(_)], Type::Seq(out)) => {
+            unary(callback, source, out)
+        }
         (Iterate, [Type::Prim(Prim::N), callback, seed], out) => {
             relational_same(seed, out) && unary(callback, seed, out)
         }

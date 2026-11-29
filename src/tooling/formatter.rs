@@ -109,6 +109,11 @@ fn spacing(source: &str, tokens: &[Token], i: usize) -> usize {
     if legacy_boundary(source, &tokens[i - 1], &tokens[i]) {
         return 1;
     }
+    // A standalone prefix-window reference can sit directly before the
+    // end of a sequence. That boundary must not become the `@[]` operator.
+    if first == "@[" && second == "]" {
+        return 1;
+    }
 
     // Never fuse or separate reference/type punctuation whose parse may
     // depend on raw source adjacency, or manufacture a composite lexeme.
@@ -612,6 +617,18 @@ pub(crate) fn format(
 #[cfg(test)]
 mod callable_tests {
     use super::*;
+
+    #[test]
+    fn prefix_window_reference_keeps_space_before_sequence_closer() {
+        let input = "items := [&@[  ]\n";
+        let expected = "items := [&@[ ]\n";
+        let formatted = crate::format_source_with_syntax(input, SyntaxPolicy::Canonical).unwrap();
+        assert_eq!(formatted, expected);
+        assert_eq!(
+            crate::format_source_with_syntax(&formatted, SyntaxPolicy::Canonical).unwrap(),
+            expected
+        );
+    }
 
     #[test]
     fn header_gaps_survive_without_fusing_division_or_signed_literals() {
