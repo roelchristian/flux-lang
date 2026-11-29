@@ -75,7 +75,7 @@ impl Engine<'_> {
                     );
                 }
             }
-            let mut nested = env.clone();
+            let mut nested = env.nested();
             if let Some(id) = self.resolver.recovery_constructor(case) {
                 if !seen.insert(id) {
                     return Err(self.err("duplicate recovery constructor case"));

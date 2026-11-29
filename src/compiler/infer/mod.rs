@@ -5,6 +5,7 @@ mod collections;
 mod constraints;
 mod declarations;
 mod effects;
+mod environment;
 mod expressions;
 mod matches;
 mod nominal;
@@ -17,6 +18,7 @@ mod textus;
 #[cfg(test)]
 mod tests;
 
+use self::environment::Env;
 use crate::parser::{Expr, Program, Stmt, SyntaxId};
 use crate::resolve::{ProgramShape, Resolution, SymbolId, SyntaxLocator};
 use crate::types::{Constraint, InferCtx, NominalId, Prim, Row, Scheme, Type};
@@ -139,9 +141,6 @@ impl InferResult {
     }
 }
 type R<T> = Result<T, InferError>;
-// Inference may visit declarations out of source order. The resolver, not
-// the order of insertion here, determines which binding a use can see.
-type Env = HashMap<SymbolId, Scheme>;
 fn b(t: Type) -> Box<Type> {
     Box::new(t)
 }

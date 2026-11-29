@@ -256,3 +256,40 @@ fn exact_division_and_numeric_conversion_boundaries() {
         "0\n1\n1/2\n0.8574633481823224\n",
     );
 }
+
+#[test]
+fn nested_inference_scopes_keep_captures_and_shadowing_lexical() {
+    crate::fixture::Fixture::canonical(
+        r#"shift := 100z
+add_shift(x:z):z :=
+    local := & =>
+        + . (@= x)
+    missing : z^s := ^0 "missing"
+    | =>
+        ?= (?1 2z) =>
+            ?1 shift : @ local shift
+            ?0 : shift
+        ^= missing =>
+            message : ? (= message "missing") (+ $ x) $
+! =>
+    ! print (add_shift 3z, shift)
+"#,
+    )
+    .accepts("", "(8, 100)\n");
+}
+
+#[test]
+fn nested_inference_scopes_keep_captured_types_from_generalizing() {
+    crate::fixture::rejects_canonical(
+        r#"outer(f) :=
+    local := \y -> =>
+        pretend(x:~a):~a := @ f x
+        pretend y
+    local
+"#,
+        &[
+            ":3:9:",
+            "a quantified signature variable escapes into a captured outer binding",
+        ],
+    );
+}
