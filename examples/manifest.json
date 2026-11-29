@@ -77,6 +77,10 @@
     ]
   },
   {
+    "entry": "examples/io/composed-actions.flx",
+    "stdout": "constructed\n(read, 2)\n(read, 0)\nerr missing\n(observe, 4)\n(observe, 0)\n?1 [9]\n"
+  },
+  {
     "entry": "examples/io/csv-grid.flx",
     "stdout": "3\nquoted, comma\nsaid \"ready\"\n"
   },

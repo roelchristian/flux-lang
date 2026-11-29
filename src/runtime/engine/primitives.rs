@@ -477,6 +477,28 @@ impl Eval<'_> {
             | ActionApOptional
             | ActionTraverseOptional
             | ActionCollectOptional
+            | ActResPure
+            | ActResMap
+            | ActResApply
+            | ActResBind
+            | ActResTraverse
+            | ActResCollect
+            | ActResWrap
+            | ActResUnwrap
+            | ActResLift
+            | ActResFromInner
+            | ActResRecover
+            | ActOptPure
+            | ActOptMap
+            | ActOptApply
+            | ActOptBind
+            | ActOptTraverse
+            | ActOptCollect
+            | ActOptWrap
+            | ActOptUnwrap
+            | ActOptLift
+            | ActOptFromInner
+            | ActOptRecover
             | FsMkdir
             | FsBase
             | FsJoin

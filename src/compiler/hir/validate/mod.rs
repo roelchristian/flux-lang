@@ -1270,6 +1270,62 @@ traverse:(z->!(s^s))->[z]->!([s]^s) := &act.traverse_result
     }
 
     #[test]
+    fn nominal_action_conversion_and_forcing_require_independent_evidence() {
+        let ir = checked_hir(
+            r#"
+<< "actopt"
+<< "act"
+raw : !(?z) := act.pure (?1 1z)
+wrapped := actopt.wrap raw
+!^ =>
+    ! print (! actopt.unwrap wrapped)
+"#,
+        );
+        validate(&ir).unwrap();
+
+        let mut confuse_conversion = ir.clone();
+        let wrap = confuse_conversion
+            .arena
+            .iter_mut()
+            .find(|node| {
+                matches!(
+                    node.kind,
+                    ExprKind::Call(Target::Builtin(CoreOp::ActOptWrap), _)
+                )
+            })
+            .unwrap();
+        let ExprKind::Call(target, _) = &mut wrap.kind else {
+            unreachable!()
+        };
+        *target = Target::Builtin(CoreOp::ActOptUnwrap);
+        assert!(validate(&confuse_conversion)
+            .unwrap_err()
+            .message
+            .contains("HIR contextual operation"));
+
+        let mut force_wrapper = ir.clone();
+        let direct_force = force_wrapper
+            .arena
+            .iter_mut()
+            .find(|node| {
+                node.ty == Type::Optional(Box::new(Type::Prim(Prim::Z)))
+                    && matches!(
+                        node.kind,
+                        ExprKind::Call(Target::Builtin(CoreOp::Execute), _)
+                    )
+            })
+            .unwrap();
+        let ExprKind::Call(_, args) = &direct_force.kind else {
+            unreachable!()
+        };
+        let unwrap_id = args[0];
+        force_wrapper.arena[unwrap_id.0].ty = Type::actopt(Type::Prim(Prim::Z));
+        assert!(validate(&force_wrapper)
+            .unwrap_err()
+            .message
+            .contains("HIR contextual operation"));
+    }
+    #[test]
     fn composed_action_signatures_reject_forged_direct_and_first_class_outputs() {
         let ir = checked_hir(
             r#"

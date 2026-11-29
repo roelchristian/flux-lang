@@ -12,22 +12,36 @@ pub(crate) enum ContextKind {
     ActionResult,
     /// Explicit qualified operations on an action that returns an Optional.
     ActionOptional,
+    /// Explicit nominal wrappers alone admit short-circuiting alias dispatch.
+    ActRes,
+    ActOpt,
 }
 
 impl ContextKind {
     /// The ordinary symbolic calculus selects only the *outer* context.
-    pub(crate) const fn outer(ty: &Type) -> Option<Self> {
+    pub(crate) fn outer(ty: &Type) -> Option<Self> {
         match ty {
             Type::Optional(_) => Some(Self::Optional),
             Type::Result(..) => Some(Self::Result),
             Type::Action(_) => Some(Self::Action),
             Type::Seq(_) => Some(Self::Sequence),
+            ty if ty.actres_parts().is_some() => Some(Self::ActRes),
+            ty if ty.actopt_item().is_some() => Some(Self::ActOpt),
             _ => None,
         }
     }
 
     pub(crate) const fn has_error(self) -> bool {
-        matches!(self, Self::Result | Self::ActionResult)
+        matches!(self, Self::Result | Self::ActionResult | Self::ActRes)
+    }
+
+    /// The transparent representation and its inner short-circuit policy.
+    pub(crate) const fn composed(self) -> Option<(Self, Self)> {
+        match self {
+            Self::ActRes => Some((Self::ActionResult, Self::Result)),
+            Self::ActOpt => Some((Self::ActionOptional, Self::Optional)),
+            _ => None,
+        }
     }
 
     pub(crate) fn parts(self, ty: &Type) -> Option<(&Type, Option<&Type>)> {
@@ -38,6 +52,8 @@ impl ContextKind {
             (Self::Result, Type::Result(item, error)) => Some((item, Some(error))),
             (Self::ActionResult, Type::Action(inner)) => Self::Result.parts(inner),
             (Self::ActionOptional, Type::Action(inner)) => Self::Optional.parts(inner),
+            (Self::ActRes, ty) => ty.actres_parts().map(|(error, item)| (item, Some(error))),
+            (Self::ActOpt, ty) => ty.actopt_item().map(|item| (item, None)),
             _ => None,
         }
     }
@@ -47,6 +63,11 @@ impl ContextKind {
         match self {
             Self::Optional => Type::Optional(item),
             Self::ActionOptional => Type::Action(Box::new(Type::Optional(item))),
+            Self::ActRes => Type::actres(
+                error.expect("action result fixes the error type").clone(),
+                *item,
+            ),
+            Self::ActOpt => Type::actopt(*item),
             Self::Action => Type::Action(item),
             Self::Sequence => Type::Seq(item),
             Self::Result | Self::ActionResult => {
@@ -80,6 +101,11 @@ pub(crate) enum ContextForm {
     Traverse,
     Collect,
     Bimap,
+    Wrap,
+    Unwrap,
+    Lift,
+    FromInner,
+    Recover,
 }
 
 impl ContextForm {
@@ -200,6 +226,28 @@ contextual_operations! {
     ActionApOptional => ActionOptional Apply Action,
     ActionTraverseOptional => ActionOptional Traverse Action,
     ActionCollectOptional => ActionOptional Collect Action,
+    ActResPure => ActRes Pure Action,
+    ActResMap => ActRes Map Action,
+    ActResApply => ActRes Apply Action,
+    ActResBind => ActRes Bind Action,
+    ActResTraverse => ActRes Traverse Action,
+    ActResCollect => ActRes Collect Action,
+    ActResWrap => ActRes Wrap Action,
+    ActResUnwrap => ActRes Unwrap Action,
+    ActResLift => ActRes Lift Action,
+    ActResFromInner => ActRes FromInner Action,
+    ActResRecover => ActRes Recover Action,
+    ActOptPure => ActOpt Pure Action,
+    ActOptMap => ActOpt Map Action,
+    ActOptApply => ActOpt Apply Action,
+    ActOptBind => ActOpt Bind Action,
+    ActOptTraverse => ActOpt Traverse Action,
+    ActOptCollect => ActOpt Collect Action,
+    ActOptWrap => ActOpt Wrap Action,
+    ActOptUnwrap => ActOpt Unwrap Action,
+    ActOptLift => ActOpt Lift Action,
+    ActOptFromInner => ActOpt FromInner Action,
+    ActOptRecover => ActOpt Recover Action,
 }
 
 #[cfg(test)]

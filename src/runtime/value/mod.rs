@@ -50,6 +50,9 @@ pub(in crate::hir_eval) enum V {
     Outcome(Result<Rc<V>, Rc<Failure>>),
     Fun(Rc<Fun>),
     Action(Rc<Action>),
+    /// Same immutable plan storage as an ordinary suspension but cannot be
+    /// forced by `!` until explicitly unwrapped.
+    ComposedAction(ActionFlavor, Rc<Action>),
 }
 /// Keep sums off the hot path for ordinary sequence element layouts.
 pub(in crate::hir_eval) struct VariantValue {
@@ -58,6 +61,21 @@ pub(in crate::hir_eval) struct VariantValue {
     pub(in crate::hir_eval) fields: SharedValues<V>,
     // Maximum traversable aggregate depth rooted at this immutable node.
     pub(in crate::hir_eval) depth: u16,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(in crate::hir_eval) enum ActionFlavor {
+    Result,
+    Optional,
+}
+
+impl ActionFlavor {
+    pub(in crate::hir_eval) fn display(self) -> &'static str {
+        match self {
+            Self::Result => "<actres>",
+            Self::Optional => "<actopt>",
+        }
+    }
 }
 
 #[derive(Clone)]

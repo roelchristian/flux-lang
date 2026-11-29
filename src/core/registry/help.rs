@@ -41,7 +41,7 @@ impl Builtin {
                 Some("squares := @: &(* . .) [1z 2z 3z]"),
             ),
             ContextPure => (
-                "Wrap the strictly evaluated operand once in the expected optional, result, action or sequence type. A bare use without a concrete expected context is ambiguous. Action injection does not run the operand if it is itself an action.",
+                "Wrap the strictly evaluated operand once in the expected optional, result, action, sequence or explicit composed-action type. A bare use without a concrete expected context is ambiguous. Action injection does not run the operand if it is itself an action.",
                 Some("out : ?z := @1 42z"),
             ),
             ContextApply => (
@@ -138,6 +138,30 @@ impl Builtin {
             ),
             ActionCollectOptional => (
                 "On force, run already constructed optional actions in order; stop at the first absence or return a present sequence of their payloads.",
+                None,
+            ),
+            ActResWrap | ActOptWrap => (
+                "Select explicit short-circuiting composition for an existing action. Share the checked suspension without forcing it.",
+                None,
+            ),
+            ActResUnwrap | ActOptUnwrap => (
+                "Expose the ordinary suspension without running it. Use explicit ! afterward to execute the plan.",
+                None,
+            ),
+            ActResLift | ActOptLift => (
+                "Lift an ordinary action without running it. When forced, run the source and wrap the returned value in success or presence.",
+                None,
+            ),
+            ActResFromInner | ActOptFromInner => (
+                "Suspend an already constructed Result or Optional unchanged, retaining typed failure provenance.",
+                None,
+            ),
+            ActResRecover => (
+                "Run the recovery handler and its returned action only after a typed failure, passing the error payload. Does not catch fatal diagnostics.",
+                None,
+            ),
+            ActOptRecover => (
+                "Run the recovery handler and its returned action only on absence, passing unit. Does not catch fatal diagnostics.",
                 None,
             ),
             ActionJoin => (

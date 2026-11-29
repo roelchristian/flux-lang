@@ -4,14 +4,24 @@ use super::{application::may_carry_recursive_value, succeeded, Eval};
 use crate::{
     core::operation::{ContextForm, ContextKind},
     hir::{CoreOp, Span},
-    hir_eval::{as_seq, error, invariant, resources, Action, R, V},
+    hir_eval::{as_seq, error, invariant, resources, value::ActionFlavor, Action, R, V},
     types::Type,
 };
 use std::{cell::RefCell, mem::size_of, rc::Rc};
 
 enum Operation {
     Pure(V),
+    Inject(V, ContinuationPolicy),
     Join(V),
+    Lift {
+        source: V,
+        policy: ContinuationPolicy,
+    },
+    Recover {
+        function: V,
+        source: V,
+        policy: ContinuationPolicy,
+    },
     Map {
         function: V,
         source: V,
@@ -35,27 +45,50 @@ enum Operation {
 #[derive(Clone, Copy)]
 enum ContinuationPolicy {
     Ordinary,
-    Result,
-    Optional,
+    Result { nominal: bool },
+    Optional { nominal: bool },
 }
 
 impl ContinuationPolicy {
+    fn flavor(self) -> Option<ActionFlavor> {
+        match self {
+            Self::Result { nominal: true } => Some(ActionFlavor::Result),
+            Self::Optional { nominal: true } => Some(ActionFlavor::Optional),
+            _ => None,
+        }
+    }
+
+    fn force_operand(self, value: V, at: Span) -> R<V> {
+        match (self.flavor(), value) {
+            (None, value @ V::Action(_)) => Ok(value),
+            (Some(expected), V::ComposedAction(flavor, action)) if flavor == expected => {
+                Ok(V::Action(action))
+            }
+            _ => Err(invariant(at, "unexpected checked action representation")),
+        }
+    }
+
+    fn plan_value(self, action: Rc<Action>) -> V {
+        match self.flavor() {
+            Some(flavor) => V::ComposedAction(flavor, action),
+            None => V::Action(action),
+        }
+    }
+
     // Return an absorbing value as data, never as a runtime error. Returning
     // the original Outcome also preserves its authored failure provenance.
     fn peel(self, value: V, at: Span) -> R<Result<V, V>> {
         match (self, value) {
             (Self::Ordinary, v) => Ok(Ok(v)),
-            (Self::Result, V::Outcome(Ok(v))) | (Self::Optional, V::Optional(Some(v))) => {
-                Ok(Ok(v.as_ref().clone()))
-            }
-            (Self::Result, v @ V::Outcome(Err(_))) | (Self::Optional, v @ V::Optional(None)) => {
-                Ok(Err(v))
-            }
-            (Self::Result, _) => Err(invariant(
+            (Self::Result { .. }, V::Outcome(Ok(v)))
+            | (Self::Optional { .. }, V::Optional(Some(v))) => Ok(Ok(v.as_ref().clone())),
+            (Self::Result { .. }, v @ V::Outcome(Err(_)))
+            | (Self::Optional { .. }, v @ V::Optional(None)) => Ok(Err(v)),
+            (Self::Result { .. }, _) => Err(invariant(
                 at,
                 "expected checked Result from fallible action",
             )),
-            (Self::Optional, _) => Err(invariant(
+            (Self::Optional { .. }, _) => Err(invariant(
                 at,
                 "expected checked Optional from optional action",
             )),
@@ -65,8 +98,8 @@ impl ContinuationPolicy {
     fn wrap(self, value: V) -> V {
         match self {
             Self::Ordinary => value,
-            Self::Result => succeeded(value),
-            Self::Optional => V::Optional(Some(Rc::new(value))),
+            Self::Result { .. } => succeeded(value),
+            Self::Optional { .. } => V::Optional(Some(Rc::new(value))),
         }
     }
 }
@@ -193,17 +226,25 @@ impl Eval<'_> {
             return Err(invariant(at, "invalid checked action combinator evidence"));
         };
         let kind = context.kind;
+        let policy = match kind {
+            ContextKind::Action => ContinuationPolicy::Ordinary,
+            ContextKind::ActionResult => ContinuationPolicy::Result { nominal: false },
+            ContextKind::ActionOptional => ContinuationPolicy::Optional { nominal: false },
+            ContextKind::ActRes => ContinuationPolicy::Result { nominal: true },
+            ContextKind::ActOpt => ContinuationPolicy::Optional { nominal: true },
+            _ => return Err(invariant(at, "expected checked action context")),
+        };
+        if let (ContextForm::Wrap, [V::Action(action)]) = (context.form, args.as_slice()) {
+            return Ok(policy.plan_value(action.clone()));
+        }
+        if let (ContextForm::Unwrap, [source]) = (context.form, args.as_slice()) {
+            return policy.force_operand(source.clone(), at);
+        }
         let Some((payload, error_type)) = kind.parts(output) else {
             return Err(invariant(
                 at,
                 "context constructor requires checked action result",
             ));
-        };
-        let policy = match kind {
-            ContextKind::Action => ContinuationPolicy::Ordinary,
-            ContextKind::ActionResult => ContinuationPolicy::Result,
-            ContextKind::ActionOptional => ContinuationPolicy::Optional,
-            _ => return Err(invariant(at, "expected checked action context")),
         };
         // The final payload determines whether each completed leaf can
         // release its frames. Only a Result error may retain frames on stop.
@@ -217,31 +258,43 @@ impl Eval<'_> {
         // Checked identity, not the observed shape of a runtime value,
         // determines whether the suspension has a short-circuiting policy.
         let (op, signature) = match (context.form, args.as_slice(), inputs) {
-            (ContextForm::Pure, [value], [_]) => (Operation::Pure(value.clone()), None),
+            (ContextForm::Pure, [value], [_]) => (Operation::Inject(value.clone(), policy), None),
+            (ContextForm::FromInner, [value], [_]) => (Operation::Pure(value.clone()), None),
+            (ContextForm::Lift, [source @ V::Action(_)], [Type::Action(_)]) => (
+                Operation::Lift {
+                    source: source.clone(),
+                    policy,
+                },
+                None,
+            ),
+            (ContextForm::Recover, [handler, source], [sig @ Type::Fun(..), _]) => (
+                Operation::Recover {
+                    function: handler.clone(),
+                    source: policy.force_operand(source.clone(), at)?,
+                    policy,
+                },
+                Some(sig),
+            ),
             (ContextForm::Join, [source], [Type::Action(_)]) => {
                 (Operation::Join(source.clone()), None)
             }
-            (
-                form @ (ContextForm::Map | ContextForm::Bind),
-                [f, a],
-                [sig @ Type::Fun(..), Type::Action(_)],
-            ) => (
+            (form @ (ContextForm::Map | ContextForm::Bind), [f, a], [sig @ Type::Fun(..), _]) => (
                 Operation::Map {
                     function: f.clone(),
-                    source: a.clone(),
+                    source: policy.force_operand(a.clone(), at)?,
                     policy,
                     flatten: form == ContextForm::Bind,
                 },
                 Some(sig),
             ),
-            (ContextForm::Apply, [f, a], [function_ty, Type::Action(_)]) => {
+            (ContextForm::Apply, [f, a], [function_ty, _]) => {
                 let Some((sig @ Type::Fun(..), _)) = kind.parts(function_ty) else {
                     return Err(invariant(at, "missing checked action application evidence"));
                 };
                 (
                     Operation::Ap {
-                        function: f.clone(),
-                        source: a.clone(),
+                        function: policy.force_operand(f.clone(), at)?,
+                        source: policy.force_operand(a.clone(), at)?,
                         policy,
                     },
                     Some(sig),
@@ -254,15 +307,15 @@ impl Eval<'_> {
             _ => return Err(invariant(at, "invalid checked action combinator evidence")),
         };
         let storage = resources::reserve(storage_bytes(signature)).map_err(|m| error(at, m))?;
-        Ok(V::Action(Rc::new(Action::Context(Suspension(Some(
-            Box::new(Node {
+        Ok(
+            policy.plan_value(Rc::new(Action::Context(Suspension(Some(Box::new(Node {
                 op,
                 signature: signature.cloned(),
                 span: at,
                 _storage: storage,
                 next_drop: None,
-            }),
-        ))))))
+            })))))),
+        )
     }
 
     fn invoke_context(&mut self, plan: &Node, f: V, arg: V) -> R<V> {
@@ -301,7 +354,12 @@ impl Eval<'_> {
                 Cursor::Force(V::Action(a)) if matches!(a.as_ref(), Action::Context(_)) => {
                     match &node(&a).op {
                         Operation::Pure(value) => Cursor::Return(value.clone()),
+                        Operation::Inject(value, policy) => {
+                            Cursor::Return(policy.wrap(value.clone()))
+                        }
                         Operation::Join(source)
+                        | Operation::Lift { source, .. }
+                        | Operation::Recover { source, .. }
                         | Operation::Map { source, .. }
                         | Operation::Ap {
                             function: source, ..
@@ -347,6 +405,29 @@ impl Eval<'_> {
                         let plan = node(&a);
                         match &plan.op {
                             Operation::Join(_) => Cursor::Force(value),
+                            Operation::Lift { policy, .. } => Cursor::Return(policy.wrap(value)),
+                            Operation::Recover {
+                                function, policy, ..
+                            } => match policy.peel(value.clone(), plan.span)? {
+                                Ok(_) => Cursor::Return(value),
+                                Err(stop) => {
+                                    let payload = match stop {
+                                        V::Outcome(Err(failure)) => {
+                                            failure.payload.as_ref().clone()
+                                        }
+                                        V::Optional(None) => V::Unit,
+                                        _ => {
+                                            return Err(invariant(
+                                                plan.span,
+                                                "invalid checked recovery",
+                                            ))
+                                        }
+                                    };
+                                    let next =
+                                        self.invoke_context(plan, function.clone(), payload)?;
+                                    Cursor::Force(policy.force_operand(next, plan.span)?)
+                                }
+                            },
                             Operation::Map {
                                 function,
                                 policy,
@@ -358,7 +439,7 @@ impl Eval<'_> {
                                     let value =
                                         self.invoke_context(plan, function.clone(), payload)?;
                                     if *flatten {
-                                        Cursor::Force(value)
+                                        Cursor::Force(policy.force_operand(value, plan.span)?)
                                     } else {
                                         Cursor::Return(policy.wrap(value))
                                     }
@@ -464,11 +545,13 @@ impl Gather {
         let f = function.clone();
         let x = x.clone();
         let a = self.plan.clone();
+        let policy = *policy;
         stack.push(Pending::Gather(self), eval, at)?;
-        Ok(Cursor::Force(match f {
+        let child = match f {
             Some(f) => eval.invoke_context(node(&a), f, x)?,
             None => x,
-        }))
+        };
+        Ok(Cursor::Force(policy.force_operand(child, node(&a).span)?))
     }
 }
 

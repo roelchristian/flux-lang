@@ -9,6 +9,7 @@ mod contextus_actions;
 mod contextus_values;
 mod effectus;
 mod effectus_order;
+mod effectus_wrappers;
 mod linear_algebra;
 mod mathematical_library;
 mod monad_laws;

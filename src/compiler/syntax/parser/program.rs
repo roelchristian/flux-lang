@@ -458,6 +458,8 @@ pub(crate) fn standard_owners(module: &str) -> &'static [&'static str] {
         "rec" => &["lens"],
         "query" => &["query"],
         "stream" => &["stream"],
+        "actres" => &["actres"],
+        "actopt" => &["actopt"],
         "math" => &["numerr"],
         "num" => &["solvererr"],
         "lin" => &["linerr"],

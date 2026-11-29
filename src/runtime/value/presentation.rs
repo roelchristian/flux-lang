@@ -388,6 +388,7 @@ impl Presenter {
             },
             V::Fun(_) => self.output.write_str("<function>"),
             V::Action(_) => self.output.write_str("<action>"),
+            V::ComposedAction(flavor, _) => self.output.write_str(flavor.display()),
             V::Lens(_) => self.output.write_str("<lens>"),
             V::Query(_) => self.output.write_str("<query>"),
             V::Stream(_) => self.output.write_str("<stream>"),

@@ -45,6 +45,14 @@ impl Builtin {
                 | ActionMapResult
                 | ActionBindResult
                 | ActionTraverseResult
+                | ActResMap
+                | ActResBind
+                | ActResTraverse
+                | ActResRecover
+                | ActOptMap
+                | ActOptBind
+                | ActOptTraverse
+                | ActOptRecover
                 | ActionMapOptional
                 | ActionBindOptional
                 | ActionTraverseOptional
@@ -55,7 +63,8 @@ impl Builtin {
                 | StreamFilter,
             ) => (&[(0, 1)], true),
             Some(
-                ContextApply | OptAp | ResAp | ActionAp | ActionApResult | ActionApOptional | SeqAp,
+                ContextApply | OptAp | ResAp | ActionAp | ActionApResult | ActionApOptional
+                | ActResApply | ActOptApply | SeqAp,
             ) => (&[], true),
             Some(Reduce | Fold | Scan | ArrayScan | StreamFoldWith) => (&[(0, 2)], true),
             Some(

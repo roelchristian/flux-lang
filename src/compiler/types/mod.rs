@@ -177,6 +177,52 @@ impl Type {
         }
     }
 
+    /// Explicit short-circuiting Result action, distinct from an ordinary
+    /// action returning a Result. Store the fixed error parameter first.
+    pub fn actres(error: Type, item: Type) -> Self {
+        Self::Applied(
+            NominalId {
+                id: usize::MAX - 131,
+                name: "actres".into(),
+            },
+            vec![error, item],
+        )
+    }
+
+    pub fn actres_parts(&self) -> Option<(&Type, &Type)> {
+        if let Self::Applied(owner, args) = self {
+            if let [error, item] = args.as_slice() {
+                if owner.id == usize::MAX - 131 && owner.name == "actres" {
+                    return Some((error, item));
+                }
+            }
+        }
+        None
+    }
+
+    /// Explicit short-circuiting Optional action, distinct from an ordinary
+    /// action returning an Optional.
+    pub fn actopt(item: Type) -> Self {
+        Self::Applied(
+            NominalId {
+                id: usize::MAX - 132,
+                name: "actopt".into(),
+            },
+            vec![item],
+        )
+    }
+
+    pub fn actopt_item(&self) -> Option<&Type> {
+        if let Self::Applied(owner, args) = self {
+            if let [item] = args.as_slice() {
+                if owner.id == usize::MAX - 132 && owner.name == "actopt" {
+                    return Some(item);
+                }
+            }
+        }
+        None
+    }
+
     /// Select the first matching node in preorder, including record fields.
     pub(crate) fn find_map<'a, B>(
         &'a self,

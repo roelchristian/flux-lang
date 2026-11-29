@@ -2255,6 +2255,42 @@ type; convert different errors explicitly. See
 [fallible action pipelines](../examples/io/fallible-action-pipelines.flx) and
 [optional action pipelines](../examples/io/optional-action-pipelines.flx).
 
+#### Explicit composed-action types
+
+Import `"actres"` for `actres[e,a]` or `"actopt"` for
+`actopt[a]`. These nominal types identify short-circuiting computations,
+distinct from ordinary `!(a^e)` and `!(?a)`. Their operations construct
+immutable plans; they do not execute the plan or force nested payloads.
+Use the corresponding `unwrap` before `!`.
+
+| Boundary | Result action | Optional action |
+|---|---|---|
+| Wrap an existing suspension | `actres.wrap : !(a^e) -> actres[e,a]` | `actopt.wrap : !(?a) -> actopt[a]` |
+| Expose the original suspension | `actres.unwrap : actres[e,a] -> !(a^e)` | `actopt.unwrap : actopt[a] -> !(?a)` |
+| Lift a plain suspension | `actres.lift : !a -> actres[e,a]` | `actopt.lift : !a -> actopt[a]` |
+| Suspend an existing outcome | `actres.from_result : (a^e) -> actres[e,a]` | `actopt.from_optional : ?a -> actopt[a]` |
+
+`wrap` and `unwrap` share the underlying suspension. They change the
+context recognised by checked operators, not what the suspension does
+on its own when explicitly run. `lift` yields a success or a present
+value when the source is forced. `from_result` preserves an original
+failure and its provenance. `from_optional` preserves absence.
+`actres.recover` runs its handler only on typed failure, passing the
+failure payload and allowing a different error type in the returned
+context. `actopt.recover` runs its handler with unit only on absence.
+In either case the handler returns another composed action, which is
+run as part of the same force. Neither catches cancellation, resource
+exhaustion, or other fatal diagnostics.
+
+`@1`, `@:`, `@::`, `@>>`, `@>.`, `@>/`, and `@//`
+select the composed operations only for these explicit types, with
+the same ordering as the corresponding qualified `act.*_result`
+or `act.*_optional` operations. In a Result chain, operations other
+than explicit recovery require one common fixed error type.
+Monadic collection and traversal of a sequence reserve output
+storage before running callbacks or actions. See
+[composed actions](../examples/io/composed-actions.flx) for a runnable example.
+
 ### Contextual calculus
 
 `_M_` is schematic notation for one statically checked context,
@@ -2270,7 +2306,8 @@ traverse : (a -> _M_ b) -> [a] -> _M_ [b]         @>/
 ```
 
 `@1 X` injects a strictly evaluated value into the expected optional,
-result, action or sequence type. It specializes before execution to
+result, action, sequence or an explicit composed-action type. For the
+first four contexts it specializes before execution to
 `?1 X`, `^1 X`, `act.pure X` or the singleton `[X]` respectively.
 It never chooses the context from the operand. An unconstrained call or
 reference is ambiguous; annotate the expected result (or the return
@@ -2286,7 +2323,7 @@ inject : z -> ?z := &@1
 wrap : z -> ?z => @1 .
 ```
 
-Apply and bind support the same four contexts. Result bind fixes the
+Apply and bind support the same contexts. Result bind fixes the
 error type. Map keeps callback results nested; bind uses the returned
 context. In a tacit body, `@>> G F` applies F to the input before binding G.
 Map also supports other collections.
