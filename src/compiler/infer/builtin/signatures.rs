@@ -276,7 +276,7 @@ impl Engine<'_> {
                     }
                 }
                 let (callback, output) = self
-                    .map_signature(&src, want)
+                    .map_signature(&src, want)?
                     .ok_or_else(|| self.err("@: reference needs a known iterable type"))?;
                 self.unify(&xs[0], &callback)?;
                 output

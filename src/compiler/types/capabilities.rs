@@ -118,6 +118,23 @@ impl Capabilities {
         use Class::*;
         use Type::*;
         let fail = || Err(format!("{ty} does not satisfy {class}"));
+        if let Some(required) = class.contextual() {
+            use crate::core::operation::ContextKind;
+            let marker = Type::Prim(crate::types::Prim::Unit);
+            match ty {
+                ApplyCtor(_, payload) if **payload == marker => out.push(Constraint {
+                    class,
+                    ty: ty.clone(),
+                }),
+                _ if ContextKind::outer(ty)
+                    .and_then(|kind| kind.parts(ty).zip(kind.capability()))
+                    .is_some_and(|((payload, _), have)| {
+                        *payload == marker && have.entails(required)
+                    }) => {}
+                _ => return fail(),
+            }
+            return Ok(());
+        }
         match ty {
             Var(_) => out.push(Constraint {
                 class,

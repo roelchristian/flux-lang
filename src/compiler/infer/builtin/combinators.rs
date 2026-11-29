@@ -2,7 +2,7 @@
 use super::super::{a, b, f, o, p, result, s, Engine, Env, R};
 use crate::core::operation::{ContextForm, CoreOp};
 use crate::parser::Expr;
-use crate::types::{Prim, Type};
+use crate::types::{Class, Prim, Type};
 
 impl Engine<'_> {
     /// A sequence result is ambiguous: both sequences and tables map to it.
@@ -11,6 +11,7 @@ impl Engine<'_> {
     pub(in super::super) fn map_container_hint(&mut self, want: Option<&Type>) -> Option<Type> {
         match want.map(|ty| self.cx.resolve(ty))? {
             Type::Optional(_) => Some(o(self.cx.fresh())),
+            Type::ApplyCtor(head, _) => Some(Type::ApplyCtor(head, b(self.cx.fresh()))),
             Type::Action(_) => Some(a(self.cx.fresh())),
             Type::Result(_, err) => Some(result(self.cx.fresh(), *err)),
             Type::Dict(key, _) => Some(Type::Dict(key, b(self.cx.fresh()))),
@@ -27,7 +28,13 @@ impl Engine<'_> {
         &mut self,
         input: &Type,
         want: Option<&Type>,
-    ) -> Option<(Type, Type)> {
+    ) -> R<Option<(Type, Type)>> {
+        if let Type::ApplyCtor(head, _) = input {
+            let (mut inputs, output) = self.abstract_context_signature(CoreOp::Map, *head, want)?;
+            let source = inputs.pop().expect("map source");
+            self.unify(input, &source)?;
+            return Ok(Some((inputs.pop().expect("map callback"), output)));
+        }
         let wanted = want.map(|ty| self.cx.resolve(ty));
         if let Some(item) = input.stream_element() {
             let mapped = wanted
@@ -35,7 +42,10 @@ impl Engine<'_> {
                 .and_then(Type::stream_element)
                 .cloned()
                 .unwrap_or_else(|| self.cx.fresh());
-            return Some((f(item.clone(), mapped.clone()), Type::stream(mapped)));
+            return Ok(Some((
+                f(item.clone(), mapped.clone()),
+                Type::stream(mapped),
+            )));
         }
         let (source, output) = match input {
             Type::Action(item) => {
@@ -75,7 +85,9 @@ impl Engine<'_> {
                 (item.as_ref(), Type::Dict(key.clone(), mapped))
             }
             t => {
-                let item = t.array_element()?;
+                let Some(item) = t.array_element() else {
+                    return Ok(None);
+                };
                 let mapped = wanted
                     .as_ref()
                     .and_then(Type::array_element)
@@ -92,7 +104,7 @@ impl Engine<'_> {
             | Type::Dict(_, t) => t.as_ref(),
             t => t.array_element().expect("supported mapped output"),
         };
-        Some((f(source.clone(), mapped.clone()), output))
+        Ok(Some((f(source.clone(), mapped.clone()), output)))
     }
 
     /// Share the rank-one contract between direct calls and instantiation of
@@ -135,6 +147,63 @@ impl Engine<'_> {
             None
         };
         let wrap = |ty| kind.wrap(ty, error.as_ref());
+        if form == Bimap {
+            let incoming = self.cx.fresh();
+            return (
+                vec![
+                    f(item.clone(), element.clone()),
+                    f(
+                        incoming.clone(),
+                        error.as_ref().expect("result error").clone(),
+                    ),
+                    kind.wrap(item, Some(&incoming)),
+                ],
+                wrap(element),
+            );
+        }
+        self.context_types(form, item, element, wrap)
+    }
+
+    fn abstract_context_signature(
+        &mut self,
+        op: CoreOp,
+        head: u32,
+        want: Option<&Type>,
+    ) -> R<(Vec<Type>, Type)> {
+        let form = ContextForm::evidence_form(op).expect("contextual surface operator");
+        let capability = form
+            .capability()
+            .expect("supported contextual evidence form");
+        self.req(
+            Class::from_contextual(capability),
+            &Class::constructor_obligation(head),
+        )?;
+        let wanted = want.map(|ty| self.cx.resolve(ty));
+        let element = match wanted {
+            Some(Type::ApplyCtor(id, item)) if id == head => {
+                if form.collects() {
+                    match *item {
+                        Type::Seq(element) => *element,
+                        _ => self.cx.fresh(),
+                    }
+                } else {
+                    *item
+                }
+            }
+            _ => self.cx.fresh(),
+        };
+        let item = self.cx.fresh();
+        Ok(self.context_types(form, item, element, |ty| Type::ApplyCtor(head, b(ty))))
+    }
+
+    fn context_types(
+        &mut self,
+        form: ContextForm,
+        item: Type,
+        element: Type,
+        wrap: impl Fn(Type) -> Type,
+    ) -> (Vec<Type>, Type) {
+        use ContextForm::*;
         match form {
             Pure => (vec![element.clone()], wrap(element)),
             Map => (
@@ -166,20 +235,7 @@ impl Engine<'_> {
                 wrap(s(element)),
             ),
             Collect => (vec![s(wrap(element.clone()))], wrap(s(element))),
-            Bimap => {
-                let incoming = self.cx.fresh();
-                (
-                    vec![
-                        f(item.clone(), element.clone()),
-                        f(
-                            incoming.clone(),
-                            error.as_ref().expect("result error").clone(),
-                        ),
-                        kind.wrap(item, Some(&incoming)),
-                    ],
-                    wrap(element),
-                )
-            }
+            Bimap => unreachable!("Bimap changes the constructor's fixed error parameter"),
         }
     }
 
@@ -235,8 +291,19 @@ impl Engine<'_> {
         want: Option<&Type>,
         effect: bool,
     ) -> R<Type> {
-        use CoreOp::{ActionLift2, OptLift2, ResLift2, SeqLift2};
         let (input, output) = self.context_signature(op, want);
+        self.check_context_operands(env, op, args, (input, output), effect)
+    }
+
+    fn check_context_operands(
+        &mut self,
+        env: &Env,
+        op: CoreOp,
+        args: &[Expr],
+        (input, output): (Vec<Type>, Type),
+        effect: bool,
+    ) -> R<Type> {
+        use CoreOp::{ActionLift2, OptLift2, ResLift2, SeqLift2};
         // Only type-checking order changes; checked HIR preserves written
         // argument evaluation order. Concrete sources help overloaded refs.
         // Honor an explicitly typed callback first when it supplies a better
@@ -286,17 +353,30 @@ impl Engine<'_> {
         xs: &[Type],
         want: Option<&Type>,
     ) -> R<Type> {
-        let target = if op == CoreOp::ContextPure {
-            self.expected_contextual_pure(want)?
-        } else {
-            let first = self.cx.resolve(&xs[0]);
-            let second = xs.get(1).map(|ty| self.cx.resolve(ty));
-            let wanted = want.map(|ty| self.cx.resolve(ty));
-            op.context_selector(&first, second.as_ref())
-                .and_then(|selector| op.context_identity(selector, wanted.as_ref()))
-                .ok_or_else(|| self.unknown_context(op))?
+        let wanted = want.map(|ty| self.cx.resolve(ty));
+        let first = self.cx.resolve(&xs[0]);
+        let second = xs.get(1).map(|ty| self.cx.resolve(ty));
+        let selector = op.context_selector(&first, second.as_ref());
+        let abstract_head = match wanted.as_ref() {
+            Some(Type::ApplyCtor(head, _)) => Some(*head),
+            _ if op != CoreOp::ContextPure => match selector {
+                Some(Type::ApplyCtor(head, _)) => Some(*head),
+                _ => None,
+            },
+            _ => None,
         };
-        let (input, output) = self.context_signature(target, want);
+        let (input, output) = if let Some(head) = abstract_head {
+            self.abstract_context_signature(op, head, want)?
+        } else {
+            let target = if op == CoreOp::ContextPure {
+                self.expected_contextual_pure(want)?
+            } else {
+                selector
+                    .and_then(|src| op.context_identity(src, wanted.as_ref()))
+                    .ok_or_else(|| self.unknown_context(op))?
+            };
+            self.context_signature(target, want)
+        };
         for (actual, expected) in xs.iter().zip(&input) {
             self.unify(actual, expected)?;
         }
@@ -311,6 +391,10 @@ impl Engine<'_> {
         want: Option<&Type>,
         effect: bool,
     ) -> R<Type> {
+        if let Some(Type::ApplyCtor(head, _)) = want.map(|ty| self.cx.resolve(ty)) {
+            let signature = self.abstract_context_signature(op, head, want)?;
+            return self.check_context_operands(env, op, args, signature, effect);
+        }
         if op == CoreOp::ContextPure {
             let target = self.expected_contextual_pure(want)?;
             return self.context_call(env, target, args, want, effect);
@@ -358,10 +442,14 @@ impl Engine<'_> {
             }
             return self.context_alias_types(op, &[first, source], want);
         }
-        let target = op
-            .context_identity(&source, None)
-            .ok_or_else(|| self.unknown_context(op))?;
-        let (input, output) = self.context_signature(target, want);
+        let (input, output) = if let Type::ApplyCtor(head, _) = source {
+            self.abstract_context_signature(op, head, want)?
+        } else {
+            let target = op
+                .context_identity(&source, None)
+                .ok_or_else(|| self.unknown_context(op))?;
+            self.context_signature(target, want)
+        };
         self.unify(&source, &input[1])?;
         if self.expr(env, &args[0], Some(&input[0]), effect)? == Type::Never {
             Ok(Type::Never)

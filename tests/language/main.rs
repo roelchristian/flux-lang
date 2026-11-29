@@ -7,6 +7,7 @@ mod callable_declarations;
 mod compact_tacit;
 mod compositio;
 mod contextual_calculus;
+mod contextual_evidence;
 mod derived_contexts;
 mod dictionaries;
 mod fallible_actions;

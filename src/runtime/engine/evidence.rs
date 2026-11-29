@@ -1,6 +1,7 @@
 //! Instantiate checked type and row evidence for a lexical callable application.
 use super::Eval;
 use crate::{
+    core::operation::{ContextForm, ContextKind},
     hir::{CoreOp, LiftMode},
     hir_eval::{resources, NumericResult, V},
     types::{ConstructorHead, ConstructorHeadRef, Row, Type},
@@ -332,6 +333,42 @@ pub(super) fn result_type(mut t: &Type, n: usize) -> &Type {
 }
 
 impl Eval<'_> {
+    /// Resolve a checked method from lexically supplied constructor evidence.
+    /// There is no runtime instance search or inspection of operand values.
+    pub(super) fn contextual_kernel(
+        &self,
+        op: CoreOp,
+        mut head: u32,
+        env: usize,
+    ) -> Option<CoreOp> {
+        let form = ContextForm::evidence_form(op)?;
+        let mut cursor = self.frames[env].type_scope;
+        for _ in 0..64 {
+            let frame = &self.frames[cursor?];
+            cursor = frame.parent.and_then(|p| self.frames[p].type_scope);
+            let Some(witness) = frame
+                .instances
+                .as_ref()
+                .and_then(|i| i.constructors.get(&head))
+            else {
+                continue;
+            };
+            let kind = match &witness.value {
+                ConstructorHead::Var(next) => {
+                    head = *next;
+                    continue;
+                }
+                ConstructorHead::Optional => ContextKind::Optional,
+                ConstructorHead::Seq => ContextKind::Sequence,
+                ConstructorHead::Action => ContextKind::Action,
+                ConstructorHead::Result(_) => ContextKind::Result,
+                ConstructorHead::Named(_) => return None,
+            };
+            return form.builtin_kernel(kind);
+        }
+        None
+    }
+
     pub(super) fn type_at(&self, ty: &Type, env: usize) -> Type {
         fn subst(e: &Eval<'_>, ty: &Type, scope: Option<usize>, fuel: usize) -> Type {
             if scope.is_none() || fuel == 0 {

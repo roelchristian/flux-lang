@@ -166,7 +166,10 @@ impl Eval<'_> {
                 }
                 let f = match target {
                     Target::Symbol(sid) => Some(self.load(env, *sid, s)?),
-                    Target::Builtin(_) | Target::Projection(_) | Target::Constructor(_) => None,
+                    Target::Builtin(_)
+                    | Target::Contextual(..)
+                    | Target::Projection(_)
+                    | Target::Constructor(_) => None,
                 };
                 let mut args = Vec::with_capacity(ids.len());
                 for &operand in ids {
@@ -273,6 +276,17 @@ impl Eval<'_> {
                     )?
                 }
             }
+            Target::Contextual(op, head) => {
+                let op = self.contextual_kernel(*op, *head, env).ok_or_else(|| {
+                    invariant(s, "missing admitted contextual constructor witness")
+                })?;
+                let output = self.type_at(&n.ty, env);
+                if let Some(op) = witnessed_op(op) {
+                    self.witnessed_core(op, args, &arg_types(self), &output, None, s)?
+                } else {
+                    self.core(op, args, &output, None, None, s)?
+                }
+            }
             Target::Constructor(id) => self.make_variant(*id, args, s)?,
             Target::Projection(field) => {
                 let [v]: [V; 1] = args
@@ -358,6 +372,12 @@ impl Eval<'_> {
                 self.type_at(&n.ty, env),
                 n.table_schema.clone(),
             )),
+            ExprKind::Reference(Target::Contextual(op, head)) => {
+                let op = self.contextual_kernel(*op, *head, env).ok_or_else(|| {
+                    invariant(s, "missing admitted contextual constructor witness")
+                })?;
+                function(Function::Core(op, self.type_at(&n.ty, env), None))
+            }
             ExprKind::Call(..) => {
                 return Err(invariant(s, "checked call bypassed argument evaluation"))
             }

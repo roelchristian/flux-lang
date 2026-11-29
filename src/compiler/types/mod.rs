@@ -69,12 +69,58 @@ pub enum Class {
     Hash,
     /// The four exact scalar domains, independent of their representation.
     Exact,
+    Functor,
+    Applicative,
+    Monad,
 }
 
 impl Class {
-    /// An exact domain has all numeric capabilities, but not conversely.
+    pub(crate) fn parse(name: &str) -> Option<Self> {
+        Some(match name {
+            "num" => Self::Num,
+            "eq" => Self::Eq,
+            "ord" => Self::Ord,
+            "hash" => Self::Hash,
+            "exact" => Self::Exact,
+            "functor" => Self::Functor,
+            "applicative" => Self::Applicative,
+            "monad" => Self::Monad,
+            _ => return None,
+        })
+    }
+
+    pub(crate) fn contextual(self) -> Option<crate::core::operation::ContextCapability> {
+        use crate::core::operation::ContextCapability;
+        Some(match self {
+            Self::Functor => ContextCapability::Functor,
+            Self::Applicative => ContextCapability::Applicative,
+            Self::Monad => ContextCapability::Monad,
+            _ => return None,
+        })
+    }
+
+    pub(crate) fn from_contextual(capability: crate::core::operation::ContextCapability) -> Self {
+        use crate::core::operation::ContextCapability;
+        match capability {
+            ContextCapability::Functor => Self::Functor,
+            ContextCapability::Applicative => Self::Applicative,
+            ContextCapability::Monad => Self::Monad,
+        }
+    }
+
+    /// Class qualification entailment is available to both the inference
+    /// engine and the independent HIR admission pass.
     pub(crate) fn entails(self, other: Self) -> bool {
-        self == other || (self == Self::Exact && other == Self::Num)
+        self == other
+            || (self == Self::Exact && other == Self::Num)
+            || matches!((self.contextual(), other.contextual()),
+                        (Some(have), Some(need)) if have.entails(need))
+    }
+
+    /// Qualify a constructor head, not its payload. Unit is the fixed marker
+    /// in constraints so the ordinary scheme traversal sees the head ID.
+    pub(crate) fn constructor_obligation(id: u32) -> Type {
+        Type::ApplyCtor(id, Box::new(Type::Prim(Prim::Unit)))
     }
 }
 

@@ -186,18 +186,25 @@ impl InferCtx {
             .collect::<Vec<_>>();
         constraints.sort();
         constraints.dedup();
-        if constraints
+        // The closed contextual classes sort superclass-first, so the last
+        // obligation per constructor entails the weaker ones.
+        let strongest_contextual = constraints
             .iter()
-            .any(|c| c.class == super::super::Class::Exact)
-        {
-            use super::super::Class;
-            let exact_types = constraints
-                .iter()
-                .filter(|c| c.class == Class::Exact)
-                .map(|c| c.ty.clone())
-                .collect::<BTreeSet<_>>();
-            constraints.retain(|c| c.class != Class::Num || !exact_types.contains(&c.ty));
-        }
+            .filter(|c| c.class.contextual().is_some())
+            .map(|c| (c.ty.clone(), c.class))
+            .collect::<BTreeMap<_, _>>();
+        let exact_types = constraints
+            .iter()
+            .filter(|c| c.class == super::super::Class::Exact)
+            .map(|c| c.ty.clone())
+            .collect::<BTreeSet<_>>();
+        constraints.retain(|c| {
+            if c.class.contextual().is_some() {
+                strongest_contextual.get(&c.ty) == Some(&c.class)
+            } else {
+                c.class != super::super::Class::Num || !exact_types.contains(&c.ty)
+            }
+        });
         let mut row_lacks = BTreeMap::new();
         row_labels(&ty, &mut row_lacks);
         for c in &constraints {

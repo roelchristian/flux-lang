@@ -163,31 +163,33 @@ impl Engine<'_> {
         }
         if let Some(qs) = self.qualifiers.get(start) {
             for (c, v) in qs {
-                let class = match c.as_str() {
-                    "num" => Class::Num,
-                    "eq" => Class::Eq,
-                    "ord" => Class::Ord,
-                    "hash" => Class::Hash,
-                    "exact" => Class::Exact,
-                    _ => return Err(self.err(format!("unknown type constraint {c}"))),
-                };
+                let class = Class::parse(c)
+                    .ok_or_else(|| self.err(format!("unknown type constraint {c}")))?;
                 let declared = *sig.explicit.get(v).ok_or_else(|| {
                     self.err(format!("constraint variable {v} is not in the signature"))
                 })?;
-                let AnnotationVariable::Type(id) = declared else {
-                    let kind = match declared {
-                        AnnotationVariable::Row(_) => "row kind",
-                        AnnotationVariable::Constructor(_) => "unary constructor kind",
-                        _ => unreachable!("ordinary kind excluded"),
-                    };
-                    return Err(self.err(format!(
-                        "class qualifier {c} expects an ordinary type variable; {v} has {kind}"
-                    )));
+                let ty = match (class.contextual().is_some(), declared) {
+                    (true, AnnotationVariable::Constructor(id)) => {
+                        Class::constructor_obligation(id)
+                    }
+                    (false, AnnotationVariable::Type(id)) => Type::Var(id),
+                    (constructor, declared) => {
+                        let kind = match declared {
+                            AnnotationVariable::Row(_) => "row kind",
+                            AnnotationVariable::Constructor(_) => "unary constructor kind",
+                            AnnotationVariable::Type(_) => "ordinary type kind",
+                        };
+                        let expected = if constructor {
+                            "a unary constructor variable"
+                        } else {
+                            "an ordinary type variable"
+                        };
+                        return Err(self.err(format!(
+                            "class qualifier {c} expects {expected}; {v} has {kind}"
+                        )));
+                    }
                 };
-                sig.qualifiers.push(Constraint {
-                    class,
-                    ty: Type::Var(id),
-                });
+                sig.qualifiers.push(Constraint { class, ty });
             }
         }
         for id in sig.explicit.values().copied().map(AnnotationVariable::id) {

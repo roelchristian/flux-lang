@@ -301,7 +301,7 @@ impl Parser {
             let mut qualifiers = Vec::new();
             loop {
                 let class = self.ident()?;
-                if !matches!(class.as_str(), "num" | "eq" | "ord" | "hash" | "exact") {
+                if crate::types::Class::parse(&class).is_none() {
                     return self.err(format!("unknown type constraint `{class}`"));
                 }
                 let var = adjacent_type_variable(&self.toks, self.pos, self.eof)?;

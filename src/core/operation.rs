@@ -2,7 +2,7 @@
 use crate::types::Type;
 
 mod context;
-pub(crate) use context::{ContextForm, ContextKind};
+pub(crate) use context::{ContextCapability, ContextForm, ContextKind};
 
 #[repr(usize)]
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
@@ -485,7 +485,7 @@ impl CoreOp {
     /// The unit never infers its context from the operand. In particular, a
     /// contextual payload may be wrapped in an entirely different context.
     pub(crate) fn contextual_pure(output: &Type) -> Option<Self> {
-        ContextForm::Pure.concrete(ContextKind::outer(output)?)
+        ContextForm::Pure.builtin_kernel(ContextKind::outer(output)?)
     }
 
     pub(crate) fn context_selector<'a>(
@@ -548,7 +548,7 @@ impl CoreOp {
         } else {
             ContextKind::outer(argument)?
         };
-        form.concrete(kind)
+        form.builtin_kernel(kind)
     }
 
     pub(crate) const fn lazy_stream(self) -> bool {
