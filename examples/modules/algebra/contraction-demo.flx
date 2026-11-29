@@ -1,0 +1,18 @@
+<< "ring.flx" : a
+<< "contraction.flx" : t
+
+ints := a.ring_semiring a.integer
+left := #* [2n 3n] [1z 2z 3z 4z 5z 6z]
+right := #* [3n 2n] [7z 8z 9z 10z 11z 12z]
+graph := #* [3n 3n] [0b 1b 0b 0b 0b 1b 0b 0b 0b]
+
+view(a: array[~a]): ([n], [~a]) := (#. a, ,. a)
+
+!^ =>
+    ordinary := t.matmul ints left right
+    reachable := t.matmul a.boolean graph graph
+    reordered := t.contract ints [2n 1n] [1n 2n] left right
+    ! print (@: &view ordinary)
+    ! print (@: &view reachable)
+    ! print (@: &view reordered)
+    ! print (t.dot ints (#* [2n] [2z 3z]) (#* [2n] [5z 7z]))

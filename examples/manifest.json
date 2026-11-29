@@ -253,6 +253,10 @@
     "stdout": "([1b 1b 1b 1b], [1b 1b 1b 1b])\n"
   },
   {
+    "entry": "examples/modules/algebra/contraction-demo.flx",
+    "stdout": "ok ([2 2], [58 64 139 154])\nok ([3 3], [0b 0b 1b 0b 0b 0b 0b 0b 0b])\nok ([], [212])\nok 31\n"
+  },
+  {
     "entry": "examples/modules/algebra/monoid-demo.flx",
     "stdout": "(9, 24)\n(0, 1, [0 2 5 9])\n(?1 leftright, ?0)\n{value := 2; log := first:second}\nvalid 2\ninvalid missing customer, negative quantity\n"
   },
