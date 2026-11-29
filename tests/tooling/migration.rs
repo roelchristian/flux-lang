@@ -286,3 +286,77 @@ fn old_at_followed_by_an_empty_sequence_was_not_a_callable_form() {
         );
     }
 }
+
+#[test]
+fn vicinitas_migration_binds_only_old_application_and_list_tokens() {
+    let source = concat!(
+        "-- Leave @[ @[] @[: here untouched.\r\n",
+        "answer : z^s := ^ =>\r\n",
+        "    @[ ^: \"stop\"] 9z\r\n",
+        "commented : z^s := ^ =>\r\n",
+        "    @[-- Keep the comment at its authored boundary.\r\n",
+        "      ^: \"commented\"] 9z\r\n",
+        "clip : () -> ([z] -> [z]) => @[: 1n\r\n",
+        "windows := @[] 2n &+/ [1z 2z 4z]\r\n",
+        "words := \"@[ @[] @[:\"\r\n",
+        "!^ =>\r\n",
+        "    ! print (answer, commented, @ (clip ()) [7z 8z], windows, words)\r\n",
+    );
+    let directory = TempDir::with_script("flux-vicinitas-boundaries", "old.flx", source);
+    let output = script_output(&directory, ["migrate", "--to", "0.48"], "old.flx");
+    assert!(output.status.success(), "{output:?}");
+    let candidate = String::from_utf8(output.stdout).unwrap();
+    assert_eq!(
+        candidate,
+        source
+            .replace("    @[ ^:", "    @ [ ^:")
+            .replace("    @[--", "    @ [--")
+    );
+    assert_eq!(
+        fs::read(directory.join("old.flx")).unwrap(),
+        source.as_bytes()
+    );
+    directory.write("current.flx", candidate);
+    for mode in [
+        ["--canonical-syntax"].as_slice(),
+        &["--canonical-syntax", "run-hir"],
+    ] {
+        let run = script_output(&directory, mode.iter().copied(), "current.flx");
+        assert!(run.status.success() && run.stderr.is_empty(), "{run:?}");
+        assert_eq!(
+            run.stdout,
+            b"(err stop, err commented, [7], [3 6], @[ @[] @[:)\n"
+        );
+    }
+}
+
+#[test]
+fn vicinitas_migration_is_read_only_and_does_not_guess_new_syntax() {
+    let root = "<< \"./library.flx\" : old\n!^ =>\n    ! print old.answer\n";
+    let library = "answer : z^s := ^ =>\n    @[ ^: \"stop\"] 9z\n>> (answer)\n";
+    let directory = TempDir::with_script("flux-vicinitas-graph", "old.flx", root);
+    let lib_path = directory.write("library.flx", library);
+    let blocked = script_output(&directory, ["migrate", "--to", "0.48"], "old.flx");
+    assert!(
+        !blocked.status.success() && blocked.stdout.is_empty(),
+        "{blocked:?}"
+    );
+    assert!(String::from_utf8_lossy(&blocked.stderr).contains("library.flx:2"));
+    assert_eq!(fs::read_to_string(&lib_path).unwrap(), library);
+    let repaired = migrate_path(&lib_path, MigrationTarget::Vicinitas).unwrap();
+    assert_eq!(repaired, library.replace("@[ ^:", "@ [ ^:"));
+    assert_eq!(fs::read_to_string(&lib_path).unwrap(), library);
+    directory.write("library.flx", repaired);
+    assert_eq!(
+        migrate_path(directory.join("old.flx"), MigrationTarget::Vicinitas).unwrap(),
+        root
+    );
+
+    // Migration is deliberately a 0.47 reader, not a type-directed retry
+    // under current syntax. A new use of the operator needs no migration.
+    directory.write("new.flx", "total := @[ &+/ [1z 2z]\n");
+    let current = script_output(&directory, ["--canonical-syntax", "check"], "new.flx");
+    assert!(current.status.success(), "{current:?}");
+    let old = script_output(&directory, ["migrate", "--to", "0.48"], "new.flx");
+    assert!(!old.status.success() && old.stdout.is_empty(), "{old:?}");
+}
