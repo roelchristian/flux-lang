@@ -190,3 +190,93 @@ expected {hint}: {stderr}"
         );
     }
 }
+
+#[test]
+fn eager_instances_use_lexical_helpers_and_other_nominal_instances() {
+    let fixture = Fixture::canonical(
+        r#"<< "./layer.flx" : layer
+<< "./layer.flx" : same
+
+!^ =>
+    ! print (layer.read layer.eager, same.read same.eager)
+"#,
+    );
+    fixture.write(
+        "layer.flx",
+        r#">> (inner, outer, read, eager)
+
+inner[~a] ::
+    | wrap_inner ~a
+
+outer[~a] ::
+    | wrap_outer inner[~a] inner[~a]
+
+inc(x: z): z := + x 1z
+eager : outer[z] := @: &inc (wrap_outer (wrap_inner 4z) (wrap_inner 8z))
+
+functor inner ::
+    map := &inner_map
+
+functor outer ::
+    map := &outer_map
+
+inner_map(f: ~a -> ~b, x: inner[~a]): inner[~b] := ?= x =>
+    wrap_inner v : wrap_inner (apply_again f v 2n)
+
+outer_map(f: ~a -> ~b, x: outer[~a]): outer[~b] := ?= x =>
+    wrap_outer l r : wrap_outer (@: f l) (@ (abstract_map f) r)
+
+abstract_map(f: ~a -> ~b): ~m[~a] -> ~m[~b] | functor ~m := @ &@: f
+
+apply_again(f, x, count) :=
+    ? (= count 0n) (@ f x) (apply_once f x (- count 1n))
+
+apply_once(f, x, count) :=
+    ? (= count 0n) (@ f x) (apply_again f x (- count 1n))
+
+unpack(x: inner[z]): z := ?= x =>
+    wrap_inner v : v
+
+read(x: outer[z]): (z,z) := ?= x =>
+    wrap_outer l r : (unpack l, unpack r)
+"#,
+    );
+    fixture.accepts("", "((5, 9), (5, 9))\n");
+}
+
+#[test]
+fn a_hidden_eager_root_value_dependency_is_rejected() {
+    let fixture = Fixture::canonical(
+        r#"box[~a] ::
+    | boxed ~a
+
+inc(x: z): z := + x 1z
+seed : box[z] := @: &inc (boxed 9z)
+
+functor box ::
+    map := &map_box
+
+map_box(f: ~a -> ~b, x: box[~a]): box[~b] := ?= x =>
+    boxed v : boxed (helper (@ f v))
+
+helper(x: ~a): ~a :=
+    later := \u -> ?= seed =>
+        boxed _ : x
+    @ later ()
+
+!^ =>
+    ! print "cannot reach this effect"
+"#,
+    );
+    for mode in ["check", "", "run-hir"] {
+        let result = fixture.cli(mode, "");
+        assert!(!result.status.success());
+        assert!(result.stdout.is_empty());
+        assert!(
+            String::from_utf8_lossy(&result.stderr).contains("cannot capture another root binding"),
+            "{}: {}",
+            mode,
+            String::from_utf8_lossy(&result.stderr)
+        );
+    }
+}

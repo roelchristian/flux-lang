@@ -3,7 +3,12 @@ use crate::{
     resolve::SymbolId,
     types::{NominalId, Row, Type},
 };
-use std::{cell::RefCell, collections::HashMap, fmt, rc::Rc};
+use std::{
+    cell::RefCell,
+    collections::{HashMap, HashSet},
+    fmt,
+    rc::Rc,
+};
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(super) enum NominalLayout {
@@ -49,6 +54,12 @@ impl NominalLayout {
     }
 }
 
+/// Produced by independent admission, never supplied by the source checker.
+pub(crate) struct EarlyCallables {
+    pub(crate) positions: Vec<(usize, usize)>,
+    pub(crate) symbols: HashSet<SymbolId>,
+}
+
 #[derive(Clone)]
 pub struct HirProgram {
     pub arena: Vec<ExprNode>,
@@ -65,6 +76,7 @@ pub struct HirProgram {
     /// Derived by admission for the exact arena. Public raw HIR may be
     /// edited after lowering or cloning, so every admission refreshes it.
     pub(super) root_captures: RefCell<Option<Rc<[bool]>>>,
+    pub(super) early_callables: RefCell<Option<Rc<EarlyCallables>>>,
 }
 
 // Keep the public HIR dump about typed source, not cached admission facts.
@@ -152,20 +164,8 @@ impl HirProgram {
     pub(crate) fn instance_schema(&self, ty: &Type) -> Option<Rc<TableSchema>> {
         table_schema(ty, |ty| self.nominal_layout(ty))
     }
-    /// Constant-shape membership check; no extra runtime initialization table.
-    pub(crate) fn is_nominal_map_definition(&self, def: &Definition) -> bool {
-        if self.functor_methods.is_empty() {
-            return false;
-        }
-        let Type::Fun(_, rest) = &def.scheme.ty else {
-            return false;
-        };
-        let Type::Fun(input, _) = rest.as_ref() else {
-            return false;
-        };
-        input
-            .nominal_parts()
-            .is_some_and(|(owner, _)| self.functor_methods.get(owner) == Some(&def.symbol))
+    pub(crate) fn early_callables(&self) -> Option<Rc<EarlyCallables>> {
+        self.early_callables.borrow().clone()
     }
 
     pub fn node(&self, id: ExprId) -> &ExprNode {

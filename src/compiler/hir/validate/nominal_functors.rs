@@ -1,7 +1,7 @@
 //! Independent HIR admission for nominal Functor method evidence.
 use super::{invalid, operations::relational_same, Error, HirProgram, Span};
 use crate::{
-    hir::{program::NominalLayout, ExprKind, Target},
+    hir::program::NominalLayout,
     resolve::SymbolId,
     types::{valid_nominal_map_scheme, Type},
 };
@@ -52,7 +52,7 @@ pub(super) fn reference(
     signature(p, method, callback, input, output, at)
 }
 
-pub(super) fn validate(p: &HirProgram, begins: &[usize]) -> Result<(), Error> {
+pub(super) fn validate(p: &HirProgram) -> Result<(), Error> {
     if p.functor_methods.is_empty() {
         return Ok(());
     }
@@ -87,27 +87,6 @@ pub(super) fn validate(p: &HirProgram, begins: &[usize]) -> Result<(), Error> {
                 body.span,
                 "nominal map body disagrees with its checked signature",
             ));
-        }
-        // Methods may be called by an eager initializer without an authored
-        // dependency edge. They are preinstalled as closures, so a selected
-        // method cannot read any other root binding. Local lexical recursion,
-        // parameter-callback calls, constructors and direct self recursion are
-        // admitted. Opaque witness dispatch is not admitted inside a method.
-        for node in &p.arena[begins[def.body.0]..=def.body.0] {
-            let references_root = match &node.kind {
-                ExprKind::Load(id)
-                | ExprKind::Call(Target::Symbol(id), _)
-                | ExprKind::Reference(Target::Symbol(id)) => id != symbol && roots.contains_key(id),
-                ExprKind::Call(Target::NominalMap(_) | Target::Contextual(..), _)
-                | ExprKind::Reference(Target::NominalMap(_) | Target::Contextual(..)) => true,
-                _ => false,
-            };
-            if references_root {
-                return Err(invalid(
-                    node.span,
-                    "nominal Functor map cannot capture another root binding or contextual method",
-                ));
-            }
         }
     }
     Ok(())

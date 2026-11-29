@@ -165,23 +165,24 @@ fn evaluate_observed(
             peak_expression_depth: 0,
         }),
     };
-    // An admitted nominal map has no root dependency other than itself.
-    // Preinstall just those source closures before eager initializers: their
-    // implicit method edges are absent from the ordinary authored SCC graph.
-    if !program.functor_methods.is_empty() {
-        for def in program
-            .groups
-            .iter()
-            .flatten()
-            .filter(|def| program.is_nominal_map_definition(def))
-        {
+    // Type-directed contextual calls are not in the authored SCC graph.
+    // Install the independently admitted callable shells without evaluating
+    // any of their bodies, then keep the lexical initializer order intact.
+    let early = program.early_callables();
+    if let Some(plan) = &early {
+        for &(group, slot) in &plan.positions {
+            let def = &program.groups[group][slot];
             cancellation::checkpoint(def.span)?;
             eval.define_fun(def, 0)?;
         }
     }
     for group in &program.groups {
         for d in group {
-            if !d.formals.is_empty() && !program.is_nominal_map_definition(d) {
+            if !d.formals.is_empty()
+                && !early
+                    .as_ref()
+                    .is_some_and(|plan| plan.symbols.contains(&d.symbol))
+            {
                 eval.define_fun(d, 0)?;
             }
         }

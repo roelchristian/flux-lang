@@ -179,6 +179,7 @@ pub(crate) fn lower_live(
     Ok(HirProgram {
         arena: lower.arena,
         root_captures: Default::default(),
+        early_callables: Default::default(),
         shape_inputs: inference.shape_inputs.clone(),
         functor_methods: inference.functor_methods.clone(),
         constructors,
