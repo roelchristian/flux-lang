@@ -82,7 +82,12 @@ pub(crate) fn is_ident(s: &str) -> bool {
 }
 
 // Canonical candidates are longest-first within each first byte.
-fn canonical_symbol_at(bytes: &[u8]) -> Option<&'static str> {
+fn pre_signa_symbol_at(bytes: &[u8]) -> Option<&'static str> {
+    if bytes.starts_with(b"@>") {
+        if let Some(previous) = crate::builtins::historical_modifier_at(bytes) {
+            return Some(previous);
+        }
+    }
     let candidates: &[&str] = match bytes.first().copied()? {
         b'!' => &["!^{", "!>", "!{", "!"],
         b'#' => &["#:", "#[", "#{", "#"],
@@ -104,8 +109,7 @@ fn canonical_symbol_at(bytes: &[u8]) -> Option<&'static str> {
         b'>' => &[">/", ">:", ">=", ">>", ">"],
         b'?' => &["?!", "?+", "?/", "?0", "?1", "?:", "?=", "??", "?{", "?"],
         b'@' => &[
-            "@::", "@>>", "@>/", "@>~", "@>^", "@>#", "@>*", "@:", "@>", "@@", "@.", "@*", "@?",
-            "@/", "@,", "@&", "@",
+            "@::", "@>>", "@>/", "@:", "@>", "@@", "@.", "@*", "@?", "@/", "@,", "@&", "@",
         ],
         b'[' => &["[:", "["],
         b'\\' => &["\\:", "\\"],
@@ -121,6 +125,15 @@ fn canonical_symbol_at(bytes: &[u8]) -> Option<&'static str> {
         .iter()
         .copied()
         .find(|op| bytes.starts_with(op.as_bytes()))
+}
+
+fn canonical_symbol_at(bytes: &[u8]) -> Option<&'static str> {
+    if bytes.starts_with(b"@") && matches!(bytes.get(1), Some(b'~' | b'*' | b'#')) {
+        if let Some(modifier) = crate::builtins::signa_modifier_at(bytes) {
+            return Some(modifier);
+        }
+    }
+    pre_signa_symbol_at(bytes)
 }
 
 // The compatibility scanner recognizes older compact boundaries for migration.
@@ -206,15 +219,25 @@ fn symbol_at(bytes: &[u8]) -> Option<&'static str> {
         {
             "|"
         }
-        _ => return canonical_symbol_at(bytes),
+        _ => return pre_signa_symbol_at(bytes),
     })
 }
 
 /// An adjacent historical token pair needs a space to survive longest match.
 pub(crate) fn legacy_boundary(source: &str, left: &Token, right: &Token) -> bool {
-    left.end == right.start
-        && canonical_symbol_at(&source.as_bytes()[left.start..])
-            .is_some_and(|canonical| canonical.len() > left.text.len())
+    migration_boundary(source, left, right, true)
+}
+
+pub(crate) fn migration_boundary(source: &str, left: &Token, right: &Token, signa: bool) -> bool {
+    left.end == right.start && {
+        let head = &source.as_bytes()[left.start..];
+        let compound = if signa {
+            canonical_symbol_at(head)
+        } else {
+            pre_signa_symbol_at(head)
+        };
+        compound.is_some_and(|canonical| canonical.len() > left.text.len())
+    }
 }
 
 fn ident_start(b: u8) -> bool {
@@ -367,6 +390,12 @@ pub fn lex(source: &str) -> Result<Vec<Token>, Error> {
 /// migration before using this token stream.
 pub fn lex_canonical(source: &str) -> Result<Vec<Token>, Error> {
     lex_with(source, canonical_symbol_at)
+}
+
+/// The Ordo token stream is retained so migration never has to guess
+/// whether an old adjacent span was a modifier or two separate tokens.
+pub(crate) fn lex_ordo(source: &str) -> Result<Vec<Token>, Error> {
+    lex_with(source, pre_signa_symbol_at)
 }
 
 fn lex_with(

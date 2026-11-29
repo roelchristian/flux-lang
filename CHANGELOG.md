@@ -39,6 +39,10 @@ Custodia limits and profiling interface.
   collection operators, and multi-branch tuples and composition. Refresh
   the example corpus without changing its expected outputs.
 
+## Draft 0.42
+
+- Signa: short canonical function modifiers, a shared modifier catalogue and checked migration from Ordo.
+
 ## Draft 0.41
 
 - Ordo: check canonical offside syntax by default, reserve semicolons,

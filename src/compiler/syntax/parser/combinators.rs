@@ -7,31 +7,7 @@ const RIGHT: &str = "\0combinator:right";
 const INPUT: &str = "\0combinator:input";
 const SECOND: &str = "\0combinator:second";
 
-#[derive(Clone, Copy)]
-pub(super) enum Combinator {
-    Compose,
-    Pair,
-    Product,
-    Flip,
-    Iterate,
-    Rank,
-    Outer,
-}
-
-impl Combinator {
-    pub(super) fn spelling(token: &str) -> Option<Self> {
-        Some(match token {
-            "@." => Self::Compose,
-            "@," => Self::Pair,
-            "@&" => Self::Product,
-            "@>~" => Self::Flip,
-            "@>^" => Self::Iterate,
-            "@>#" => Self::Rank,
-            "@>*" => Self::Outer,
-            _ => return None,
-        })
-    }
-}
+pub(super) use crate::builtins::Combinator;
 
 impl Combinator {
     fn parameters(self) -> &'static [&'static str] {

@@ -19,7 +19,11 @@ use crate::types::Type;
 pub(crate) use algebra::AlgebraInput;
 pub use exports::module_items;
 pub(crate) use math::{MathFamily, MathShape, MathType};
-pub use syntax::{syntax_form, SyntaxForm, FUNCTION_SYNTAX};
+pub(crate) use syntax::{
+    combinator, historical_function_spellings, historical_modifier_at,
+    historical_modifier_replacement, signa_modifier_at, Combinator,
+};
+pub use syntax::{syntax_form, syntax_status, SyntaxForm, SyntaxStatus, FUNCTION_SYNTAX};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Availability {

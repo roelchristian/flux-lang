@@ -48,6 +48,11 @@ pub(super) fn scalar_literal(token: &Token) -> Option<PResult<Expr>> {
     })
 }
 
+fn ordinary_combinator(spelling: &str) -> Option<(combinators::Combinator, usize)> {
+    let (op, form) = crate::builtins::combinator(spelling)?;
+    Some((op, form.arity?))
+}
+
 impl Parser {
     pub(super) fn scoped_expression(
         &mut self,
@@ -249,12 +254,8 @@ impl Parser {
                 self.computational_opener(&t, "& =>")?;
                 self.tacit_block(0)
             }
-            "@." | "@," | "@&" | "@>~" | "@>^" | "@>#" | "@>*" => {
-                let op = combinators::Combinator::spelling(&t.text).expect("known combinator");
-                let arity = crate::builtins::syntax_form(&t.text)
-                    .filter(|form| form.ordinary)
-                    .and_then(|form| form.arity)
-                    .expect("ordinary combinator syntax");
+            op if op.starts_with('@') && ordinary_combinator(op).is_some() => {
+                let (op, arity) = ordinary_combinator(op).expect("ordinary combinator syntax");
                 let mark = self.origins.len();
                 let Expr::Call(_, operands) = self.call(t.text, arity, effect, t.start..t.end)?
                 else {
@@ -300,9 +301,9 @@ impl Parser {
                 if n.text == "." && t.end == n.start {
                     return Ok(tacit::identity(n.start..n.end, &mut self.origins));
                 }
-                if let Some(op) = combinators::Combinator::spelling(&n.text).filter(|_| {
-                    crate::builtins::syntax_form(&n.text).is_some_and(|form| form.referenceable)
-                }) {
+                if let Some((op, _)) =
+                    crate::builtins::combinator(&n.text).filter(|(_, form)| form.referenceable)
+                {
                     return Ok(combinators::reference(
                         op,
                         n.start..n.end,

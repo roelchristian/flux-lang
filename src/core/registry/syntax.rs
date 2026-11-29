@@ -1,4 +1,37 @@
-//! Parser-lowered function forms, distinct from native operations.
+//! Symbolic availability and parser-lowered function forms, distinct from native operations.
+
+/// Whether a registered symbolic form is usable in canonical source.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum SyntaxStatus {
+    Canonical,
+    Historical { replacement: Option<&'static str> },
+    Retired,
+    Reserved,
+    Unimplemented,
+}
+
+/// Stable lowering identity, independent of the spelling used in source.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum Combinator {
+    Compose,
+    Pair,
+    Product,
+    Flip,
+    Iterate,
+    Rank,
+    Outer,
+}
+
+impl Combinator {
+    pub(crate) fn modifier_callback_arity(self) -> Option<usize> {
+        match self {
+            Self::Flip | Self::Outer => Some(2),
+            Self::Iterate | Self::Rank => Some(1),
+            Self::Compose | Self::Pair | Self::Product => None,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct SyntaxForm {
     pub spelling: &'static str,
@@ -9,65 +42,112 @@ pub struct SyntaxForm {
     pub summary: &'static str,
 }
 
+struct FormEntry {
+    form: SyntaxForm,
+    historical_alias: Option<&'static str>,
+    status: SyntaxStatus,
+    combinator: Option<Combinator>,
+}
+
 const fn form(
     spelling: &'static str,
     arity: Option<usize>,
     signature: Option<&'static str>,
     summary: &'static str,
-) -> SyntaxForm {
-    SyntaxForm {
-        spelling,
-        arity,
-        ordinary: signature.is_some(),
-        referenceable: signature.is_some(),
-        signature,
-        summary,
+) -> FormEntry {
+    FormEntry {
+        form: SyntaxForm {
+            spelling,
+            arity,
+            ordinary: signature.is_some(),
+            referenceable: signature.is_some(),
+            signature,
+            summary,
+        },
+        historical_alias: None,
+        status: SyntaxStatus::Canonical,
+        combinator: None,
     }
 }
 
-pub const FUNCTION_SYNTAX: &[SyntaxForm] = &[
+impl FormEntry {
+    const fn lowering(mut self, combinator: Combinator) -> Self {
+        self.combinator = Some(combinator);
+        self
+    }
+
+    const fn alias(mut self, historical: &'static str) -> Self {
+        self.historical_alias = Some(historical);
+        self
+    }
+
+    const fn historical(mut self, replacement: Option<&'static str>) -> Self {
+        self.status = SyntaxStatus::Historical { replacement };
+        self
+    }
+}
+
+macro_rules! function_forms {
+    ($($entry:expr),+ $(,)?) => {
+        const FORMS: &[FormEntry] = &[$($entry),+];
+        pub const FUNCTION_SYNTAX: &[SyntaxForm] = &[$($entry.form),+];
+    };
+}
+
+function_forms! {
     form(
         "@.",
         Some(2),
         Some("(~b->~c) -> (~a->~b) -> ~a->~c"),
         "Compose g after f: apply f to the input and pass its output to g.",
-    ),
+    )
+    .lowering(Combinator::Compose),
     form(
         "@,",
         Some(2),
         Some("(~a->~b) -> (~a->~c) -> ~a->(~b,~c)"),
         "Pair two observations of the same input. The left observation runs first.",
-    ),
+    )
+    .lowering(Combinator::Pair),
     form(
         "@&",
         Some(2),
         Some("(~a->~b) -> (~c->~d) -> (~a,~c)->(~b,~d)"),
         "Map the two components of a pair independently, left component first.",
-    ),
+    )
+    .lowering(Combinator::Product),
     form(
-        "@>~",
+        "@~",
         Some(1),
         Some("(~a->~b->~c) -> ~b->~a->~c"),
         "Flip the first two arguments of a curried callable without invoking it at construction.",
-    ),
+    )
+    .lowering(Combinator::Flip)
+    .alias("@>~"),
     form(
-        "@>^",
+        "@**",
         Some(2),
         Some("n (~a->~a) -> ~a->~a"),
         "Construct a function that applies its endomorphism the given number of times under the work budget.",
-    ),
+    )
+    .lowering(Combinator::Iterate)
+    .alias("@>^"),
     form(
-        "@>#",
+        "@#",
         Some(2),
         Some("n (array[~a]->~b) -> array[~a]->array[~b]"),
         "Fix the cell rank and callback for arr.rank.",
-    ),
+    )
+    .lowering(Combinator::Rank)
+    .alias("@>#"),
     form(
-        "@>*",
+        "@*:",
         Some(1),
         Some("(~a->~b->~c) -> array[~a]->array[~b]->array[~c]"),
         "Construct a dyadic outer application using arr.outer.",
-    ),
+    )
+    .lowering(Combinator::Outer)
+    .alias("@>*"),
     form(
         "@*",
         Some(3),
@@ -78,8 +158,9 @@ pub const FUNCTION_SYNTAX: &[SyntaxForm] = &[
         "@?",
         Some(2),
         None,
-        "Unary hook; prefer the equivalent fork @* f . g.",
-    ),
+        "Unary hook; use an explicit identity branch, e.g. @* f . g.",
+    )
+    .historical(None),
     form(
         "@=",
         Some(1),
@@ -87,15 +168,84 @@ pub const FUNCTION_SYNTAX: &[SyntaxForm] = &[
         "Evaluate and capture a constant when constructing the tacit function.",
     ),
     form(
-        "@{",
+        "@ =>",
         None,
         None,
-        "Delimited fork; evaluate branches in source order before combining them.",
-    ),
-];
+        "Layout fork; evaluate branches in source order before combining them.",
+    )
+    .alias("@{"),
+}
+
+fn form_entry(spelling: &str) -> Option<&'static FormEntry> {
+    FORMS
+        .iter()
+        .find(|entry| entry.form.spelling == spelling || entry.historical_alias == Some(spelling))
+}
 
 pub fn syntax_form(spelling: &str) -> Option<&'static SyntaxForm> {
-    FUNCTION_SYNTAX
-        .iter()
-        .find(|form| form.spelling == spelling)
+    form_entry(spelling).map(|entry| &entry.form)
+}
+
+pub(crate) fn combinator(spelling: &str) -> Option<(Combinator, &'static SyntaxForm)> {
+    let entry = form_entry(spelling)?;
+    Some((entry.combinator?, &entry.form))
+}
+
+pub(crate) fn historical_modifier_replacement(spelling: &str) -> Option<&'static str> {
+    let entry = form_entry(spelling)?;
+    entry.combinator?.modifier_callback_arity()?;
+    (entry.historical_alias == Some(spelling)).then_some(entry.form.spelling)
+}
+
+pub(crate) fn historical_function_spellings() -> impl Iterator<Item = &'static str> {
+    FORMS.iter().filter_map(|entry| match entry.status {
+        SyntaxStatus::Historical { .. } => Some(entry.form.spelling),
+        _ => entry.historical_alias,
+    })
+}
+
+/// Status of a symbolic spelling recognized by the lexer or registry.
+///
+/// This is a closed catalogue, not a grammar for composing glyphs. The
+/// native registry still owns checked operation identities and arities.
+pub fn syntax_status(spelling: &str) -> Option<SyntaxStatus> {
+    if let Some(entry) = form_entry(spelling) {
+        return Some(if entry.historical_alias == Some(spelling) {
+            SyntaxStatus::Historical {
+                replacement: Some(entry.form.spelling),
+            }
+        } else {
+            entry.status
+        });
+    }
+    Some(match spelling {
+        "@>" | "<@" | "!>" | "+//" | "?/" | "~/" | "~:" => SyntaxStatus::Retired,
+        ";" => SyntaxStatus::Reserved,
+        _ if super::concordia_replacement(spelling).is_some() => SyntaxStatus::Historical {
+            replacement: super::concordia_replacement(spelling),
+        },
+        _ => match super::lookup(spelling)?.availability {
+            super::Availability::Runtime => SyntaxStatus::Canonical,
+            super::Availability::Recognized => SyntaxStatus::Unimplemented,
+        },
+    })
+}
+
+fn modifier_spelling_at(bytes: &[u8], signa: bool) -> Option<&'static str> {
+    FORMS.iter().find_map(|form| {
+        let alias = form.historical_alias?;
+        form.combinator?.modifier_callback_arity()?;
+        let spelling = if signa { form.form.spelling } else { alias };
+        bytes.starts_with(spelling.as_bytes()).then_some(spelling)
+    })
+}
+
+/// Only call for the shared @ prefix. Lexical policy chooses which
+/// attachment is admitted before falling back to the original vocabulary.
+pub(crate) fn signa_modifier_at(bytes: &[u8]) -> Option<&'static str> {
+    modifier_spelling_at(bytes, true)
+}
+
+pub(crate) fn historical_modifier_at(bytes: &[u8]) -> Option<&'static str> {
+    modifier_spelling_at(bytes, false)
 }
