@@ -102,6 +102,24 @@ impl Engine<'_> {
                 return Err(self
                     .err("nominal Applicative requires a Functor declaration for the same type"));
             }
+            if *role == ContextMethod::Bind
+                && ![
+                    ContextMethod::Map,
+                    ContextMethod::Pure,
+                    ContextMethod::Apply,
+                ]
+                .iter()
+                .all(|&needed| {
+                    self.result
+                        .contextual_methods
+                        .contains_key(&(owner.clone(), needed))
+                })
+            {
+                self.start = self.resolver.symbol(*symbol).start;
+                return Err(
+                    self.err("nominal Monad requires an Applicative declaration for the same type")
+                );
+            }
         }
         std::sync::Arc::make_mut(&mut self.cx.capabilities)
             .register_context_methods(self.result.contextual_methods.keys().cloned());
