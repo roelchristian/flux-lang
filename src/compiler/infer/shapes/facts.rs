@@ -1,6 +1,8 @@
 //! Abstract shape evidence and conservative assertions about normal values.
 use crate::{
-    core::shape::{DimOp, Dimension, Operand, Refinement, MAX_VARIABLES, MAX_WRAPPER_DEPTH},
+    core::shape::{
+        DimOp, Dimension, Operand, Refinement, MAX_RANK, MAX_VARIABLES, MAX_WRAPPER_DEPTH,
+    },
     hir::CoreOp,
     resolve::SymbolId,
 };
@@ -151,29 +153,48 @@ impl Fact {
     }
 }
 
-pub(super) fn fact(refinement: Option<&Refinement>, bind: &impl Fn(usize) -> Extent) -> Fact {
+pub(super) fn fact(
+    refinement: Option<&Refinement>,
+    bind: &impl Fn(usize) -> Extent,
+    frame: Option<&[Extent]>,
+) -> Fact {
     match refinement {
         None => Fact::Unknown,
-        Some(Refinement::Array(dims)) => Fact::Array(
-            dims.iter()
-                .map(|dim| match *dim {
-                    Dimension::Exact(n) => Extent::Exact(n),
-                    Dimension::Slot(i) => bind(i),
-                    Dimension::Computed(op, left, right) => {
-                        let value = |dim| match dim {
-                            Operand::Exact(n) => Extent::Exact(n),
-                            Operand::Slot(i) => bind(i),
-                        };
-                        Extent::compute(op, value(left), value(right))
-                    }
-                    Dimension::Any => Extent::Unknown,
-                })
-                .collect(),
-        ),
-        Some(Refinement::Optional(inner)) => Fact::optional(true, fact(Some(inner), bind)),
+        Some(shape @ (Refinement::Array(dims) | Refinement::FramedArray(dims))) => {
+            let frame = if shape.framed() {
+                let Some(frame) = frame else {
+                    return Fact::Unknown;
+                };
+                frame
+            } else {
+                &[]
+            };
+            if frame.len() + dims.len() > MAX_RANK {
+                return Fact::Unknown;
+            }
+            Fact::Array(
+                frame
+                    .iter()
+                    .copied()
+                    .chain(dims.iter().map(|dim| match *dim {
+                        Dimension::Exact(n) => Extent::Exact(n),
+                        Dimension::Slot(i) => bind(i),
+                        Dimension::Computed(op, left, right) => {
+                            let value = |dim| match dim {
+                                Operand::Exact(n) => Extent::Exact(n),
+                                Operand::Slot(i) => bind(i),
+                            };
+                            Extent::compute(op, value(left), value(right))
+                        }
+                        Dimension::Any => Extent::Unknown,
+                    }))
+                    .collect(),
+            )
+        }
+        Some(Refinement::Optional(inner)) => Fact::optional(true, fact(Some(inner), bind, frame)),
         Some(Refinement::Result { success, failure }) => Fact::result(
-            fact(success.as_deref(), bind),
-            fact(failure.as_deref(), bind),
+            fact(success.as_deref(), bind, frame),
+            fact(failure.as_deref(), bind, frame),
         ),
     }
 }
@@ -278,9 +299,45 @@ pub(super) fn match_argument(
     expected: &Refinement,
     got: &Fact,
     bindings: &mut [Extent; MAX_VARIABLES],
+    frame: &mut Option<Shape>,
 ) -> Result<(), String> {
     let (expected, got) = match (expected, got) {
-        (Refinement::Array(expected), Fact::Array(got)) => (expected, got),
+        (Refinement::Array(expected), Fact::Array(got)) => (expected, got.as_slice()),
+        (Refinement::FramedArray(expected), Fact::Array(got)) => {
+            let frame_rank = got.len().checked_sub(expected.len()).ok_or_else(|| {
+                format!(
+                    "array argument needs at least {} trailing axes, got rank {}",
+                    expected.len(),
+                    got.len()
+                )
+            })?;
+            let (leading, trailing) = got.split_at(frame_rank);
+            if let Some(bound) = frame {
+                if leading.len() != bound.len() {
+                    return Err(format!(
+                        "array argument frame rank mismatch: expected {}, got {}",
+                        bound.len(),
+                        leading.len()
+                    ));
+                }
+                for (axis, (slot, &dim)) in bound.iter_mut().zip(leading).enumerate() {
+                    if contradict(*slot, dim) {
+                        return Err(format!(
+                            "array argument frame axis {} dimension mismatch: expected {}, got {}",
+                            axis + 1,
+                            show_extent(*slot),
+                            show_extent(dim)
+                        ));
+                    }
+                    if *slot == Extent::Unknown || matches!(dim, Extent::Exact(_)) {
+                        *slot = dim;
+                    }
+                }
+            } else {
+                *frame = Some(leading.to_vec());
+            }
+            (expected, trailing)
+        }
         // A slot from a nested input can be learned only when its branch
         // is guaranteed active. An absent/inactive branch supplies no slot.
         (
@@ -290,7 +347,7 @@ pub(super) fn match_argument(
                 present,
             },
         ) => {
-            return match_argument(inner, present, bindings);
+            return match_argument(inner, present, bindings, frame);
         }
         (
             Refinement::Result { success, failure },
@@ -301,12 +358,12 @@ pub(super) fn match_argument(
         ) => {
             if let Some(inner) = success.as_deref() {
                 if matches!(err.as_ref(), Fact::Impossible) {
-                    match_argument(inner, ok, bindings)?;
+                    match_argument(inner, ok, bindings, frame)?;
                 }
             }
             if let Some(inner) = failure.as_deref() {
                 if matches!(ok.as_ref(), Fact::Impossible) {
-                    match_argument(inner, err, bindings)?;
+                    match_argument(inner, err, bindings, frame)?;
                 }
             }
             return Ok(());

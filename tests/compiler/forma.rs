@@ -498,3 +498,128 @@ x := form [1n] [7z]
         );
     }
 }
+
+#[test]
+fn variadic_frames_share_an_exact_leading_shape_and_preserve_known_results() {
+    pass_canonical(
+        r#"carry(x: array[z | ~fr... ~n]): array[z | ~fr... ~n] := x
+use(a: array[z | ~fr... 2], b: array[z | ~fr... 3]): array[z | ~fr... 2] := a
+bare(x: array[z | ~fr...]): array[z | ~fr...] := x
+scan(x: array[z | ~fr... ~n]): array[z | ~fr... (+ ~n 1)] := \: &+ 0z x
+keep(x: array[z | ~fr... 2]): array[z | ~fr... 2] ^ ioerr := ^1 x
+v := form [2n] [7z 8z]
+a := form [2n 2n] [1z 2z 3z 4z]
+b := form [2n 3n] [1z 2z 3z 4z 5z 6z]
+c : array[z | 2 2] := @ (@ &use a) b
+d : array[z | 2] := carry v
+scalar : array[z |] := bare (form [] [9z])
+grown : array[z | 2 3] := scan a
+!^ =>
+    ! print (dim c, dim d, dim scalar, dim (@@ &use (a, b)), dim grown)
+    ! print (dim (^? keep a))
+"#,
+        "([2 2], [2], [], [2 2], [2 3])\n[2 2]\n",
+    );
+}
+
+#[test]
+fn variadic_frame_mismatch_is_static_when_known_and_guarded_when_erased() {
+    let source = r#"erase(x: array[z]): array[z] := x
+use(a: array[z | ~fr... 2], b: array[z | ~fr... 3]): array[z | ~fr... 2] := a
+a := form [1n 2n] [1z 2z]
+b := form [2n 3n] [1z 2z 3z 4z 5z 6z]
+!^ =>
+    ! print (dim (use a b))
+"#;
+    let known = script("known-frame", source);
+    let output = canonical_flux()
+        .current_dir(known.path())
+        .args(["check", "test.flx"])
+        .output()
+        .unwrap();
+    assert!(!output.status.success(), "{output:?}");
+    assert!(String::from_utf8_lossy(&output.stderr)
+        .contains("array argument frame axis 1 dimension mismatch"));
+
+    let unknown = script(
+        "dynamic-frame",
+        &source.replace("use a b", "@ (@ &use a) (erase b)"),
+    );
+    let out = canonical_flux()
+        .current_dir(unknown.path())
+        .args(["check", "test.flx"])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    for mode in [&[][..], &["run-hir"][..]] {
+        let out = canonical_flux()
+            .current_dir(unknown.path())
+            .args(mode)
+            .arg("test.flx")
+            .output()
+            .unwrap();
+        assert!(!out.status.success() && out.stdout.is_empty(), "{out:?}");
+        assert!(String::from_utf8_lossy(&out.stderr)
+            .contains("array argument 2 frame axis 1 dimension mismatch"));
+    }
+}
+
+#[test]
+fn variadic_result_is_checked_and_frame_syntax_remains_restricted() {
+    let wrong = script(
+        "wrong-result-frame",
+        r#"wrong(a: array[z | ~fr... 2]): array[z | ~fr... 2] := form [2n] [0z 0z]
+x := form [1n 2n] [3z 4z]
+! =>
+    ! print (dim (wrong x))
+"#,
+    );
+    let output = canonical_flux()
+        .current_dir(wrong.path())
+        .args(["run-hir", "test.flx"])
+        .output()
+        .unwrap();
+    assert!(
+        !output.status.success() && output.stdout.is_empty(),
+        "{output:?}"
+    );
+    assert!(String::from_utf8_lossy(&output.stderr).contains("array result frame rank mismatch"));
+    for (source, hint) in [
+        (
+            "f(x: array[z | 2 ~fr...]): array[z] := x",
+            "must be the first",
+        ),
+        (
+            "f(x: array[z | ~fr...], y: array[z | ~other...]): array[z] := x",
+            "only one named",
+        ),
+        (
+            "f(x: ?array[z | ~fr...]): z := 0z",
+            "direct shaped array parameter",
+        ),
+        (
+            "f(x: array[z]): array[z | ~fr...] := x",
+            "direct framed array input",
+        ),
+        (
+            "f(x: array[z | ~fr... ~fr]): array[z] := x",
+            "also be used as a scalar",
+        ),
+        (
+            "f(x: array[z | ~fr ...]): array[z] := x",
+            "natural dimension or dimension variable",
+        ),
+    ] {
+        let f = script("restricted-frame", source);
+        let output = canonical_flux()
+            .current_dir(f.path())
+            .args(["check", "test.flx"])
+            .output()
+            .unwrap();
+        assert!(!output.status.success(), "{output:?}");
+        assert!(
+            String::from_utf8_lossy(&output.stderr).contains(hint),
+            "{output:?}"
+        );
+    }
+}

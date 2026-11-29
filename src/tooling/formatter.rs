@@ -100,12 +100,34 @@ fn tilde_identifier(left: &Token, right: &Token) -> bool {
     left.text == "~" && is_ident(&right.text)
 }
 
+// A shape annotation composes existing range and identity tokens into
+// an attached frame ellipsis. Preserve those exact lexical boundaries.
+fn shape_frame_edge(tokens: &[Token], i: usize) -> bool {
+    let back = match tokens[i].text.as_str() {
+        ".." => 2,
+        "." => 3,
+        _ => return false,
+    };
+    i.checked_sub(back)
+        .and_then(|start| tokens.get(start..start + 4))
+        .is_some_and(|t| {
+            t[0].text == "~"
+                && is_ident(&t[1].text)
+                && t[2].text == ".."
+                && t[3].text == "."
+                && t.windows(2).all(|pair| pair[0].end == pair[1].start)
+        })
+}
+
 fn spacing(source: &str, tokens: &[Token], i: usize) -> usize {
     let a = &tokens[i - 1].text;
     let b = &tokens[i].text;
     let first = a.as_str();
     let second = b.as_str();
     let adjacent = tokens[i - 1].end == tokens[i].start;
+    if shape_frame_edge(tokens, i) {
+        return 0;
+    }
     if legacy_boundary(source, &tokens[i - 1], &tokens[i]) {
         return 1;
     }

@@ -29,6 +29,7 @@ struct Contract {
     inputs: Vec<Option<Refinement>>,
     output: Option<Refinement>,
     variables: Vec<String>,
+    frame: Option<String>,
 }
 
 pub(super) fn check(p: &Program, names: &Resolution, inferred: &mut InferResult) -> R<()> {
@@ -62,7 +63,7 @@ pub(super) fn check(p: &Program, names: &Resolution, inferred: &mut InferResult)
         .contracts
         .into_iter()
         .filter_map(|(id, c)| {
-            let output = c.output.filter(Refinement::computed);
+            let output = c.output.filter(Refinement::requires_return_check);
             (output.is_some() || c.inputs.iter().any(Option::is_some)).then(|| {
                 let shape = CallableShape {
                     inputs: c.inputs,
@@ -120,13 +121,15 @@ impl Contract {
                     operand(err, failure.as_deref())
                 )
             }
-            (ty, Some(Refinement::Array(dims))) => {
+            (ty, Some(shape @ (Refinement::Array(dims) | Refinement::FramedArray(dims)))) => {
                 let Some(element) = ty.array_element() else {
                     return ty.to_string();
                 };
-                let dims = dims
-                    .iter()
-                    .map(|d| {
+                let frame = matches!(shape, Refinement::FramedArray(_))
+                    .then(|| format!("{}...", self.frame.as_ref().expect("checked frame name")));
+                let dims = frame
+                    .into_iter()
+                    .chain(dims.iter().map(|d| {
                         let operand = |op| match op {
                             Operand::Exact(n) => n.to_string(),
                             Operand::Slot(i) => self.variables[i].clone(),
@@ -139,7 +142,7 @@ impl Contract {
                             }
                             Dimension::Any => "_".into(),
                         }
-                    })
+                    }))
                     .collect::<Vec<_>>()
                     .join(" ");
                 if dims.is_empty() {
@@ -200,6 +203,7 @@ fn no_shape(t: &TypeAnnotation) -> R<()> {
 fn refinement(
     t: Option<&TypeAnnotation>,
     variables: &mut Vec<String>,
+    frame: &mut Option<String>,
     binder: bool,
     guaranteed_inputs: &[bool; MAX_VARIABLES],
     depth: usize,
@@ -211,16 +215,35 @@ fn refinement(
     }
     let dims = match &t.kind {
         K::Optional(inner) => {
-            return Ok(
-                refinement(Some(inner), variables, binder, guaranteed_inputs, depth + 1)?
-                    .map(|shape| Refinement::Optional(Box::new(shape))),
-            )
+            return Ok(refinement(
+                Some(inner),
+                variables,
+                frame,
+                binder,
+                guaranteed_inputs,
+                depth + 1,
+            )?
+            .map(|shape| Refinement::Optional(Box::new(shape))))
         }
         K::Result(ok, err) => {
-            let success = refinement(Some(ok), variables, binder, guaranteed_inputs, depth + 1)?
-                .map(Box::new);
-            let failure = refinement(Some(err), variables, binder, guaranteed_inputs, depth + 1)?
-                .map(Box::new);
+            let success = refinement(
+                Some(ok),
+                variables,
+                frame,
+                binder,
+                guaranteed_inputs,
+                depth + 1,
+            )?
+            .map(Box::new);
+            let failure = refinement(
+                Some(err),
+                variables,
+                frame,
+                binder,
+                guaranteed_inputs,
+                depth + 1,
+            )?
+            .map(Box::new);
             return Ok((success.is_some() || failure.is_some())
                 .then_some(Refinement::Result { success, failure }));
         }
@@ -233,10 +256,38 @@ fn refinement(
             return Ok(None);
         }
     };
-    let dims = dims
-        .iter()
-        .map(|dim| {
+    let (framed, dims) = if let [ArrayDimension::Frame(name), tail @ ..] = dims.as_slice() {
+        if binder && depth != 0 {
+            return Err(error(
+                t.span.clone(),
+                "a variadic input frame requires a direct shaped array parameter",
+            ));
+        }
+        match frame.as_ref() {
+            Some(known) if known != name => {
+                return Err(error(
+                    t.span.clone(),
+                    "a callable may use only one named variadic array frame",
+                ))
+            }
+            None if binder => *frame = Some(name.clone()),
+            None => {
+                return Err(error(
+                    t.span.clone(),
+                    "array result frame needs a direct framed array input",
+                ))
+            }
+            _ => {}
+        }
+        (true, tail)
+    } else {
+        (false, dims.as_slice())
+    };
+    let dims = dims.iter().map(|dim| {
             Ok(match dim {
+                ArrayDimension::Frame(_) => {
+                    return Err(error(t.span.clone(), "a variadic array frame must be first"))
+                }
                 ArrayDimension::Computed(op, left, right) => {
                     if binder {
                         return Err(error(t.span.clone(), "computed dimensions are allowed only in callable results"));
@@ -286,7 +337,11 @@ fn refinement(
             })
         })
         .collect::<R<Box<[_]>>>()?;
-    Ok(Some(Refinement::Array(dims)))
+    Ok(Some(if framed {
+        Refinement::FramedArray(dims)
+    } else {
+        Refinement::Array(dims)
+    }))
 }
 
 impl Pass<'_> {
@@ -317,6 +372,7 @@ impl Pass<'_> {
                             refinement(
                                 a.as_ref(),
                                 &mut c.variables,
+                                &mut c.frame,
                                 true,
                                 &[false; MAX_VARIABLES],
                                 0,
@@ -327,6 +383,7 @@ impl Pass<'_> {
                     c.output = refinement(
                         result_type.as_ref(),
                         &mut c.variables,
+                        &mut c.frame,
                         false,
                         &guaranteed_inputs,
                         0,
@@ -339,18 +396,28 @@ impl Pass<'_> {
                         ));
                     }
                     if c.output.as_ref().is_some_and(|output| {
-                        output.computed() && !output.slots_guaranteed(&guaranteed_inputs)
+                        output.requires_return_check()
+                            && !output.slots_guaranteed(&guaranteed_inputs)
                     }) {
                         let t = result_type.as_ref().expect("computed result annotation");
                         return Err(error(
                             t.span.clone(),
-                            "all slots in a computed result contract must bind unconditionally",
+                            "all slots in a checked result contract must bind unconditionally",
+                        ));
+                    }
+                    if c.frame
+                        .as_ref()
+                        .is_some_and(|name| c.variables.contains(name))
+                    {
+                        return Err(error(
+                            stmt.start()..stmt.start(),
+                            "a variadic frame name cannot also be used as a scalar dimension",
                         ));
                     }
                     for (&param, dims) in self.names.parameters(stmt).iter().zip(&c.inputs) {
                         if let Some(dims) = dims {
                             self.values
-                                .insert(param, fact(Some(dims), &|i| Extent::Symbol(id, i)));
+                                .insert(param, fact(Some(dims), &|i| Extent::Symbol(id, i), None));
                         }
                     }
                     if c.output.is_some() || c.inputs.iter().any(Option::is_some) {
@@ -398,8 +465,8 @@ impl Pass<'_> {
         if let Some(id) = self.names.declaration(stmt) {
             let declared = self.contracts.get(&id).and_then(|c| c.output.as_ref());
             if let Some(want) = declared {
-                let runtime_guard = want.computed();
-                let want = fact(Some(want), &|i| Extent::Symbol(id, i));
+                let runtime_guard = want.requires_return_check();
+                let want = fact(Some(want), &|i| Extent::Symbol(id, i), None);
                 if !proves(&want, &shape) && (!runtime_guard || facts_conflict(&want, &shape)) {
                     let mut failure =
                         error(self.span(body), "array result shape is not established");
@@ -648,9 +715,10 @@ impl Pass<'_> {
             return Ok(Fact::Unknown);
         }
         let mut bindings = [Extent::Unknown; MAX_VARIABLES];
+        let mut frame = None;
         for (i, (expected, got)) in c.inputs.iter().zip(facts).enumerate() {
             if let Some(expected) = expected {
-                if let Err(message) = match_argument(expected, got, &mut bindings) {
+                if let Err(message) = match_argument(expected, got, &mut bindings, &mut frame) {
                     if let Some(args) = authored_args {
                         return Err(error(self.span(&args[i]), message));
                     }
@@ -660,7 +728,7 @@ impl Pass<'_> {
                 }
             }
         }
-        Ok(fact(c.output.as_ref(), &|i| bindings[i]))
+        Ok(fact(c.output.as_ref(), &|i| bindings[i], frame.as_deref()))
     }
 
     fn apply_known(&self, function: &Fact, args: &[Fact]) -> Fact {

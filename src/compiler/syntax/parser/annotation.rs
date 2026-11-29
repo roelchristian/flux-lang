@@ -58,6 +58,7 @@ pub enum ArrayDimension {
     Exact(u64),
     Symbol(String),
     Computed(DimOp, DimOperand, DimOperand),
+    Frame(String),
     Any,
 }
 
@@ -138,8 +139,19 @@ pub(super) fn annotation_tokens(input: &[Token], end: usize) -> PResult<TypeAnno
     let mut i = 0;
     while let Some(token) = input.get(i) {
         if token.text == "~" {
-            ts.push(adjacent_type_variable(input, i, end)?);
+            let mut variable = adjacent_type_variable(input, i, end)?;
             i += 2;
+            if let Some(dots) = input.get(i..i + 2).filter(|dots| {
+                dots[0].text == ".."
+                    && dots[1].text == "."
+                    && variable.end == dots[0].start
+                    && dots[0].end == dots[1].start
+            }) {
+                variable.text.push_str("...");
+                variable.end = dots[1].end;
+                i += 2;
+            }
+            ts.push(variable);
             continue;
         }
         i += 1;
@@ -265,6 +277,15 @@ impl AnnotationParser<'_> {
             let right = self.dimension_operand()?;
             self.expect(")")?;
             return Ok(ArrayDimension::Computed(op, left, right));
+        }
+        if let Some(frame) = self
+            .peek()
+            .strip_suffix("...")
+            .filter(|name| name.strip_prefix('~').is_some_and(is_ident))
+        {
+            let name = frame.to_owned();
+            self.i += 1;
+            return Ok(ArrayDimension::Frame(name));
         }
         Ok(match self.dimension_operand()? {
             DimOperand::Exact(n) => ArrayDimension::Exact(n),
@@ -440,10 +461,17 @@ impl AnnotationParser<'_> {
                     if name == "array" && (self.eat("|") || self.eat(";")) {
                         let mut dims = Vec::new();
                         while !self.eat("]") {
-                            if dims.len() == crate::core::shape::MAX_RANK {
+                            let frame = matches!(dims.first(), Some(ArrayDimension::Frame(_)));
+                            if dims.len() - usize::from(frame) == crate::core::shape::MAX_RANK {
                                 return self.err("array shape rank exceeds 16");
                             }
-                            dims.push(self.array_dimension()?);
+                            let axis = self.array_dimension()?;
+                            if matches!(axis, ArrayDimension::Frame(_)) && !dims.is_empty() {
+                                return self.err(
+                                    "a variadic array frame must be the first shape component",
+                                );
+                            }
+                            dims.push(axis);
                         }
                         return Ok(self.node(start, ShapedArray(Box::new(first), dims)));
                     }

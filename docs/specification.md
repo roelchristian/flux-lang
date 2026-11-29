@@ -1189,6 +1189,23 @@ flat_matrix(x: array[z | ~m ~n]): array[z | (* ~m ~n)] :=
 prefixes(x: array[z | ~n]): array[z | (+ ~n 1)] := \: &+ 0z x
 ```
 
+A callable may use one named leading variadic frame, written
+`array[a | ~frame... SUFFIX]`. The ellipsis is attached to its name.
+A direct array input binds the frame to every axis before its fixed suffix;
+the frame may be empty. Other occurrences of that frame must match the
+same observed rank and extents exactly. The frame name cannot also name
+one scalar axis. A result can retain the frame behind Optional or Result,
+but a possibly inactive branch of an input cannot bind it. Known call
+sites propagate the frame and suffix of a successful result; dynamic
+inputs and returns are checked at saturation and return respectively.
+No implicit frame broadcast, multiple frame variables, or inferred
+variadic unification is performed.
+
+```flux
+carry(x: array[z | ~frame... ~n]): array[z | ~frame... ~n] := x
+compatible(a: array[z | ~frame... 2], b: array[z | ~frame... 3]): array[z | ~frame... 2] := a
+```
+
 Known named references, partial applications, literal tuple applications and
 recognised compositions can carry proven shapes through first-class calls.
 A literal-rank modifier preserves its known array frame. Mapping a known

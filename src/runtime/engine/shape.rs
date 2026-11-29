@@ -1,12 +1,35 @@
 //! Admission of checked array dimensions at saturated calls and their returns.
 use super::Eval;
 use crate::{
-    core::shape::{Contract, Dimension, Operand, Refinement, MAX_VARIABLES},
+    core::shape::{Contract, Dimension, Operand, Refinement, MAX_RANK, MAX_VARIABLES},
     hir::Span,
     hir_eval::{error, invariant, resources, R, V},
 };
 
-type Bindings = [Option<u64>; MAX_VARIABLES];
+struct Bindings {
+    dimensions: [Option<u64>; MAX_VARIABLES],
+    frame: Option<ObservedFrame>,
+}
+
+struct ObservedFrame {
+    extents: [usize; MAX_RANK],
+    rank: usize,
+}
+
+impl ObservedFrame {
+    fn new(leading: &[usize]) -> Self {
+        let mut extents = [0; MAX_RANK];
+        extents[..leading.len()].copy_from_slice(leading);
+        Self {
+            extents,
+            rank: leading.len(),
+        }
+    }
+
+    fn shape(&self) -> &[usize] {
+        &self.extents[..self.rank]
+    }
+}
 
 #[derive(Clone, Copy)]
 enum Site {
@@ -37,7 +60,10 @@ impl Eval<'_> {
         values: &[V],
         span: Span,
     ) -> R<Option<Box<ReturnShape>>> {
-        let mut bindings = [None; MAX_VARIABLES];
+        let mut bindings = Bindings {
+            dimensions: [None; MAX_VARIABLES],
+            frame: None,
+        };
         for (index, (shape, value)) in contract.inputs.iter().zip(values).enumerate() {
             if let Some(shape) = shape {
                 self.check_shape(shape, value, &mut bindings, Site::Argument(index), span)?;
@@ -68,13 +94,14 @@ impl Eval<'_> {
         &mut self,
         mut input: &Refinement,
         mut value: &V,
-        slots: &mut Bindings,
+        bindings: &mut Bindings,
         site: Site,
         span: Span,
     ) -> R<()> {
-        let (dims, array) = loop {
+        let (dims, array, framed) = loop {
             match (input, value) {
-                (Refinement::Array(dims), V::Dense(array)) => break (dims, array),
+                (Refinement::Array(dims), V::Dense(array)) => break (dims, array, false),
+                (Refinement::FramedArray(dims), V::Dense(array)) => break (dims, array, true),
                 (Refinement::Optional(inner), V::Optional(Some(payload))) => {
                     self.charge_work(1, span)?;
                     input = inner;
@@ -107,7 +134,53 @@ impl Eval<'_> {
         };
         self.charge_work(dims.len() + 1, span)?;
         let shape = array.shape();
-        if shape.len() != dims.len() {
+        let (axis_offset, shape) = if framed {
+            let frame_rank = shape.len().checked_sub(dims.len()).ok_or_else(|| {
+                error(
+                    span,
+                    format!(
+                        "array {} needs at least {} trailing axes, got rank {}",
+                        site.label(),
+                        dims.len(),
+                        shape.len()
+                    ),
+                )
+            })?;
+            let (leading, trailing) = shape.split_at(frame_rank);
+            self.charge_work(leading.len(), span)?;
+            if let Some(bound) = &bindings.frame {
+                if bound.rank != leading.len() {
+                    return Err(error(
+                        span,
+                        format!(
+                            "array {} frame rank mismatch: expected {}, got {}",
+                            site.label(),
+                            bound.rank,
+                            leading.len()
+                        ),
+                    ));
+                }
+                for (axis, (&expected, &actual)) in bound.shape().iter().zip(leading).enumerate() {
+                    if expected != actual {
+                        return Err(error(
+                            span,
+                            format!(
+                                "array {} frame axis {} dimension mismatch: expected {}, got {}",
+                                site.label(),
+                                axis + 1,
+                                expected,
+                                actual
+                            ),
+                        ));
+                    }
+                }
+            } else if matches!(site, Site::Argument(_)) {
+                bindings.frame = Some(ObservedFrame::new(leading));
+            } else {
+                return Err(invariant(span, "checked result frame was not bound"));
+            }
+            (frame_rank, trailing)
+        } else if shape.len() != dims.len() {
             return Err(error(
                 span,
                 format!(
@@ -117,7 +190,10 @@ impl Eval<'_> {
                     shape.len(),
                 ),
             ));
-        }
+        } else {
+            (0, shape)
+        };
+        let slots = &mut bindings.dimensions;
         for (axis, (&want, &actual)) in dims.iter().zip(shape).enumerate() {
             let actual = actual as u64;
             let missing = || invariant(span, "checked result dimension slot was not bound");
@@ -140,7 +216,7 @@ impl Eval<'_> {
                                 span,
                                 format!(
                             "array result axis {} computed dimension overflows native array size",
-                            axis + 1,
+                            axis + axis_offset + 1,
                         ),
                             )
                         })?
@@ -152,7 +228,7 @@ impl Eval<'_> {
                     format!(
                         "array {} axis {} dimension mismatch: expected {}, got {}",
                         site.label(),
-                        axis + 1,
+                        axis + axis_offset + 1,
                         expected,
                         actual,
                     ),
