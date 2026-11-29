@@ -17,24 +17,43 @@ fn prelude(name: &str) -> bool {
     builtins::prelude_arity(name).is_some()
 }
 
+fn historical_form_replacement(name: &str) -> Option<&'static str> {
+    match name {
+        "@?" => Some("an explicit identity branch (`.`)"),
+        "@{" => Some("an indented `@ =>` fork"),
+        _ => None,
+    }
+}
+
 fn list() -> String {
     let mut names = BTreeSet::new();
+    let mut historical = BTreeSet::new();
     let mut recognized = BTreeSet::new();
     for info in builtins::REGISTRY {
-        let visible = std::iter::once(info.canonical)
+        for name in std::iter::once(info.canonical)
             .chain(info.aliases.iter().copied())
-            .filter(|name| prelude(name) || namespace(name).is_some());
-        let target = if info.availability == Availability::Runtime {
-            &mut names
-        } else {
-            &mut recognized
-        };
-        target.extend(visible);
+            .filter(|name| prelude(name) || namespace(name).is_some())
+        {
+            if info.availability == Availability::Recognized {
+                recognized.insert(name);
+            } else if builtins::concordia_replacement(name).is_some() {
+                historical.insert(name);
+            } else {
+                names.insert(name);
+            }
+        }
     }
-    names.extend(builtins::FUNCTION_SYNTAX.iter().map(|form| form.spelling));
+    for form in builtins::FUNCTION_SYNTAX {
+        if historical_form_replacement(form.spelling).is_some() {
+            historical.insert(form.spelling);
+        } else {
+            names.insert(form.spelling);
+        }
+    }
     format!(
-        "Builtins (query a name for details):\n{}\n\nRecognized, not implemented:\n{}",
+        "Canonical builtins (query a name for details):\n{}\n\nHistorical spellings (require --historical-syntax):\n{}\n\nRecognized, not implemented:\n{}",
         names.into_iter().collect::<Vec<_>>().join(" "),
+        historical.into_iter().collect::<Vec<_>>().join(" "),
         recognized.into_iter().collect::<Vec<_>>().join(" "),
     )
 }
@@ -42,7 +61,7 @@ fn list() -> String {
 fn namespace_documentation(name: &str) -> Option<String> {
     let mut members: Vec<_> = builtins::module_items(name)?.collect();
     members.sort_unstable();
-    let mut out = format!("Namespace: {name}\nImport: << \"{name}\";\n");
+    let mut out = format!("Namespace: {name}\nImport: << \"{name}\"\n");
     for (member, arity) in members {
         let qualified = format!("{name}.{member}");
         let note = if builtins::lookup(&qualified)
@@ -182,10 +201,15 @@ pub fn builtin_documentation(name: Option<&str>) -> Option<String> {
         return Some(list());
     };
     if let Some(form) = builtins::syntax_form(name) {
-        let mut out = format!(
-            "{name}\nFamily: function algebra\nNotes: {}\n",
-            form.summary
-        );
+        let mut out = format!("{name}\nFamily: function algebra\n");
+        if let Some(replacement) = historical_form_replacement(name) {
+            writeln!(
+                &mut out,
+                "Availability: historical syntax only; use {replacement} in Ordo."
+            )
+            .unwrap();
+        }
+        writeln!(&mut out, "Notes: {}", form.summary).unwrap();
         if let Some(arity) = form.arity {
             writeln!(&mut out, "Arity: {arity}").unwrap();
         } else {
@@ -208,11 +232,20 @@ pub fn builtin_documentation(name: Option<&str>) -> Option<String> {
     let Some(info) = builtins::lookup(name) else {
         return namespace_documentation(name);
     };
+    let historical = builtins::concordia_replacement(name);
     let mut out = format!("{}\n", info.canonical);
     if name != info.canonical {
         writeln!(&mut out, "Requested alias: {name}").unwrap();
-        if let Some(canonical) = builtins::concordia_replacement(name) {
-            writeln!(&mut out, "Concordia: deprecated; use `{canonical}`.").unwrap();
+        if let Some(canonical) = historical {
+            write!(
+                &mut out,
+                "Availability: historical syntax only; in Ordo, use `{canonical}`"
+            )
+            .unwrap();
+            if let Some(module) = namespace(canonical) {
+                write!(&mut out, " after importing `{module}`").unwrap();
+            }
+            out.push_str(".\n");
         }
         if !prelude(name) && namespace(name).is_none() {
             out.push_str("Visibility: this alias is for registry lookup only.\n");
@@ -224,21 +257,12 @@ pub fn builtin_documentation(name: Option<&str>) -> Option<String> {
         .collect();
     let public_prelude = std::iter::once(info.canonical)
         .chain(info.aliases.iter().copied())
-        .any(prelude);
+        .any(|name| prelude(name) && builtins::concordia_replacement(name).is_none());
     if !namespaces.is_empty() {
         writeln!(
             &mut out,
             "Namespace: {}",
             namespaces.into_iter().collect::<Vec<_>>().join(", ")
-        )
-        .unwrap();
-    }
-    if public_prelude {
-        writeln!(&mut out, "Prelude: available without an import").unwrap();
-    } else if namespace(info.canonical).is_none() && namespace(name).is_none() {
-        writeln!(
-            &mut out,
-            "Visibility: registered syntax or internal spelling"
         )
         .unwrap();
     }
@@ -248,7 +272,27 @@ pub fn builtin_documentation(name: Option<&str>) -> Option<String> {
     writeln!(&mut out, "Arity: {}", info.arity).unwrap();
     if info.availability == Availability::Recognized {
         out.push_str("Availability: recognized but not implemented.\n");
+        if info.canonical == "cor" {
+            out.push_str("For the implemented correlation operation, see `stat.cor`.\n");
+        }
         return Some(out);
+    }
+    if public_prelude {
+        if let Some(canonical) = historical {
+            writeln!(
+                &mut out,
+                "Prelude: canonical spelling `{canonical}` is available without an import"
+            )
+            .unwrap();
+        } else {
+            out.push_str("Prelude: available without an import\n");
+        }
+    } else if namespace(info.canonical).is_none() && namespace(name).is_none() {
+        writeln!(
+            &mut out,
+            "Visibility: registered syntax or internal spelling"
+        )
+        .unwrap();
     }
     let effect = match info.effect {
         Effect::Pure => "pure",
@@ -276,7 +320,7 @@ pub fn builtin_documentation(name: Option<&str>) -> Option<String> {
     if let Some((notes, example)) = info.documentation_notes() {
         writeln!(&mut out, "Notes: {notes}").unwrap();
         if let Some(example) = example {
-            writeln!(&mut out, "Example: {example}").unwrap();
+            writeln!(&mut out, "Example:\n{example}").unwrap();
         }
     }
     Some(out)
@@ -289,27 +333,56 @@ mod tests {
     #[test]
     fn canonical_names_aliases_and_availability_follow_registry() {
         let catalogue = builtin_documentation(None).unwrap();
+        let mut sections = catalogue.split("\n\n");
+        let mut names = || {
+            let section = sections.next().unwrap();
+            section.lines().nth(1).unwrap().split_ascii_whitespace()
+        };
+        let active = names().collect::<BTreeSet<_>>();
+        let historical = names().collect::<BTreeSet<_>>();
+        let recognized = names().collect::<BTreeSet<_>>();
+        assert!(active.is_disjoint(&historical) && active.is_disjoint(&recognized));
+        assert!(historical.is_disjoint(&recognized));
         for info in builtins::REGISTRY {
             for name in std::iter::once(info.canonical).chain(info.aliases.iter().copied()) {
                 let help = builtin_documentation(Some(name)).unwrap();
                 assert_eq!(help.lines().next(), Some(info.canonical));
                 assert!(help.contains(&format!("Arity: {}\n", info.arity)));
                 if prelude(name) || namespace(name).is_some() {
-                    assert!(catalogue.split_ascii_whitespace().any(|item| item == name));
+                    let expected = if info.availability == Availability::Recognized {
+                        assert!(help.contains("recognized but not implemented"));
+                        assert!(!help.contains("available without an import"));
+                        &recognized
+                    } else if builtins::concordia_replacement(name).is_some() {
+                        assert!(help.contains("historical syntax only"));
+                        &historical
+                    } else {
+                        &active
+                    };
+                    assert!(expected.contains(name), "missing {name}");
                 }
             }
         }
+        for name in ["@?", "@{"] {
+            assert!(historical.contains(name));
+            assert!(builtin_documentation(Some(name))
+                .unwrap()
+                .contains("historical syntax only"));
+        }
+        assert!(active.contains("@*"));
+        assert!(active.contains("stat.cor"));
+        assert!(recognized.contains("stats.cor"));
         assert!(builtin_documentation(Some("not.a.builtin")).is_none());
         assert!(builtin_documentation(Some("cor"))
             .unwrap()
-            .contains("not implemented"));
+            .contains("see `stat.cor`"));
     }
 
     #[test]
     fn native_namespace_help_uses_the_visible_exports() {
         for (module, member) in [("lin", "solve"), ("stat", "avg"), ("num", "bisect")] {
             let help = builtin_documentation(Some(module)).unwrap();
-            assert!(help.starts_with(&format!("Namespace: {module}\n")));
+            assert!(help.starts_with(&format!("Namespace: {module}\nImport: << \"{module}\"\n")));
             assert!(help.contains(&format!("{module}.{member}: arity ")));
             assert_eq!(
                 help.lines().count() - 2,
@@ -319,6 +392,10 @@ mod tests {
         let stat = builtin_documentation(Some("stat")).unwrap();
         assert!(stat.lines().any(|line| line == "stat.cor: arity 2"));
         assert!(stat.lines().any(|line| line == "stat.var: arity 1"));
+        assert!(builtin_documentation(Some("stats"))
+            .unwrap()
+            .lines()
+            .any(|line| line == "stats.cor: arity 2 (recognized, not implemented)"));
         assert!(builtin_documentation(Some("unknown")).is_none());
         assert!(builtin_documentation(Some("stat.avg"))
             .unwrap()
@@ -336,27 +413,38 @@ mod tests {
         assert!(builtin_documentation(Some("math.div"))
             .unwrap()
             .contains("exact numeric operands"));
+        let old_sqrt = builtin_documentation(Some("^/")).unwrap();
+        assert!(old_sqrt.contains("use `math.sqrt` after importing `math`"));
+        for name in ["math.sqrt", "^/"] {
+            assert!(!builtin_documentation(Some(name))
+                .unwrap()
+                .contains("available without an import"));
+        }
     }
 
     #[test]
     fn documented_samples_pass_the_typed_frontend() {
-        for (name, import) in [("@:", ""), ("math.sin", "math"), ("lin.solve", "lin")] {
-            let builtin = builtins::lookup(name).unwrap();
-            let example = builtin.documentation_notes().unwrap().1.unwrap();
-            let import = if import.is_empty() {
-                String::new()
-            } else {
-                format!(r#"<< "{import}";"#)
+        use crate::parser::{parse_with_syntax, SyntaxPolicy};
+
+        let mut checked = 0;
+        for info in builtins::REGISTRY {
+            let Some((_, Some(_))) = info.documentation_notes() else {
+                continue;
             };
-            let source = format!("{import} value := {example}");
-            let program = crate::parser::parse(&source).unwrap();
+            let name = info.canonical;
+            let help = builtin_documentation(Some(name)).unwrap();
+            let (_, source) = help.split_once("\nExample:\n").expect("rendered example");
+            let program = parse_with_syntax(source, SyntaxPolicy::Canonical)
+                .unwrap_or_else(|error| panic!("{name} example: {error}\n{source}"));
             crate::semantic::prepare(
                 &program,
                 crate::semantic::Mode::Script,
                 crate::semantic::Policy::TypedOnly,
             )
-            .unwrap_or_else(|error| panic!("{name} example: {error}"));
+            .unwrap_or_else(|error| panic!("{name} example: {error}\n{source}"));
+            checked += 1;
         }
+        assert!(checked >= 13, "registry examples must stay checkable");
     }
 
     #[test]
