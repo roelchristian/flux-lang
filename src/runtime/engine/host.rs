@@ -165,9 +165,23 @@ fn evaluate_observed(
             peak_expression_depth: 0,
         }),
     };
+    // An admitted nominal map has no root dependency other than itself.
+    // Preinstall just those source closures before eager initializers: their
+    // implicit method edges are absent from the ordinary authored SCC graph.
+    if !program.functor_methods.is_empty() {
+        for def in program
+            .groups
+            .iter()
+            .flatten()
+            .filter(|def| program.is_nominal_map_definition(def))
+        {
+            cancellation::checkpoint(def.span)?;
+            eval.define_fun(def, 0)?;
+        }
+    }
     for group in &program.groups {
         for d in group {
-            if !d.formals.is_empty() {
+            if !d.formals.is_empty() && !program.is_nominal_map_definition(d) {
                 eval.define_fun(d, 0)?;
             }
         }

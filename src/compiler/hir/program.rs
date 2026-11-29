@@ -56,6 +56,7 @@ pub struct HirProgram {
     /// Checked template parameters, in the lexical sum type's argument order.
     pub(super) constructor_parameters: HashMap<SymbolId, Vec<u32>>,
     pub(super) nominal_schemas: HashMap<NominalId, NominalLayout>,
+    pub(crate) functor_methods: std::collections::BTreeMap<NominalId, SymbolId>,
     pub(super) standard_constructors: HashMap<(String, String), SymbolId>,
     /// Dependency order. All function symbols in a group are introduced before any initializer.
     pub groups: Vec<Vec<Definition>>,
@@ -72,6 +73,9 @@ impl fmt::Debug for HirProgram {
         let mut dump = f.debug_struct("HirProgram");
         if !self.shape_inputs.is_empty() {
             dump.field("shape_inputs", &self.shape_inputs);
+        }
+        if !self.functor_methods.is_empty() {
+            dump.field("functor_methods", &self.functor_methods);
         }
         dump.field("arena", &self.arena)
             .field("constructors", &self.constructors)
@@ -148,6 +152,22 @@ impl HirProgram {
     pub(crate) fn instance_schema(&self, ty: &Type) -> Option<Rc<TableSchema>> {
         table_schema(ty, |ty| self.nominal_layout(ty))
     }
+    /// Constant-shape membership check; no extra runtime initialization table.
+    pub(crate) fn is_nominal_map_definition(&self, def: &Definition) -> bool {
+        if self.functor_methods.is_empty() {
+            return false;
+        }
+        let Type::Fun(_, rest) = &def.scheme.ty else {
+            return false;
+        };
+        let Type::Fun(input, _) = rest.as_ref() else {
+            return false;
+        };
+        input
+            .nominal_parts()
+            .is_some_and(|(owner, _)| self.functor_methods.get(owner) == Some(&def.symbol))
+    }
+
     pub fn node(&self, id: ExprId) -> &ExprNode {
         &self.arena[id.0]
     }

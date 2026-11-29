@@ -180,6 +180,7 @@ pub(crate) fn lower_live(
         arena: lower.arena,
         root_captures: Default::default(),
         shape_inputs: inference.shape_inputs.clone(),
+        functor_methods: inference.functor_methods.clone(),
         constructors,
         constructor_parameters,
         nominal_schemas: inference
@@ -379,6 +380,11 @@ impl Lower<'_> {
             return Ok(Target::Contextual(op, *head));
         }
         if op == CoreOp::Map {
+            if let Some((owner, [_])) = second.and_then(Type::nominal_parts) {
+                if let Some(method) = self.inference.functor_methods.get(owner) {
+                    return Ok(Target::NominalMap(*method));
+                }
+            }
             return Ok(target);
         }
         op.context_selector(first, second)

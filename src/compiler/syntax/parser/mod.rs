@@ -26,6 +26,7 @@ mod text_templates;
 pub use annotation::{
     parse_type_annotation, ArrayDimension, TypeAnnotation, TypeAnnotationKind, TypePrimitive,
 };
+pub(crate) use ast::FunctorDecl;
 pub use ast::{
     Expr, FormattingApplication, ImportDecl, ImportedModule, LegacyScope, MatchCase, MatchPattern,
     MatchPatternKind, MemberKind, ModuleMember, Program, RecoveryCase, RecoveryPattern, Stmt,
