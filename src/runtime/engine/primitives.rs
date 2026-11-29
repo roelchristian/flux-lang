@@ -214,6 +214,13 @@ impl Eval<'_> {
                     array::apply(core, args, inputs, output, self, span)
                 } else if core == CoreOp::Reduce {
                     reduction::apply(&args, inputs, output, self, span)
+                } else if core == CoreOp::Fold
+                    && matches!(inputs.get(index), Some(Type::ApplyCtor(..)))
+                {
+                    return Err(invariant(
+                        span,
+                        "missing admitted structural constructor witness",
+                    ));
                 } else if let Some((shape, source)) = inputs
                     .get(index)
                     .filter(|_| core == CoreOp::Fold)

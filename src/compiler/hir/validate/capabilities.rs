@@ -110,6 +110,34 @@ impl<'a> CheckedCapabilities<'a> {
         Ok(())
     }
 
+    pub(super) fn structure(
+        &self,
+        op: CoreOp,
+        inputs: &[&Type],
+        output: &Type,
+        at: Span,
+    ) -> Result<(), Error> {
+        use crate::core::operation::ContextForm;
+
+        if *output == Type::Never && inputs.contains(&&Type::Never) {
+            return Ok(());
+        }
+        let Some(Type::ApplyCtor(head, _)) = inputs.last().copied() else {
+            return Ok(());
+        };
+        let required = if op == CoreOp::Fold {
+            Class::Foldable
+        } else if ContextForm::evidence_form(op)
+            .or_else(|| op.context_signature().map(|signature| signature.form))
+            .is_some_and(ContextForm::collects)
+        {
+            Class::Traversable
+        } else {
+            return Ok(());
+        };
+        self.require(required, &Class::constructor_obligation(*head), at)
+    }
+
     fn definitions(&self) -> &HashMap<SymbolId, &'a Definition> {
         self.declarations.get_or_init(|| {
             let mut defs: HashMap<_, _> = self

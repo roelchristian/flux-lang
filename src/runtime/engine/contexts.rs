@@ -275,6 +275,12 @@ impl Eval<'_> {
                 if single_shape.is_some() =>
             {
                 let shape = single_shape.expect("checked single-payload traversal shape");
+                if matches!(shape, TraversalShape::Abstract(_)) {
+                    return Err(invariant(
+                        at,
+                        "missing admitted structural constructor witness",
+                    ));
+                }
                 let (item, _) = shape
                     .parts(payload)
                     .ok_or_else(|| invariant(at, "action traversal changed its source shape"))?;

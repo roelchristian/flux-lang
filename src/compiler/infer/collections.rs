@@ -86,6 +86,11 @@ impl Engine<'_> {
         use crate::core::operation::TraversalShape;
         if op == "/:" {
             let ty = self.cx.resolve(source);
+            if let Type::ApplyCtor(head, item) = ty {
+                use crate::types::Class;
+                self.req(Class::Foldable, &Class::constructor_obligation(head))?;
+                return Ok((*item, false));
+            }
             if let Some((item, _)) = TraversalShape::single(&ty).and_then(|shape| shape.parts(&ty))
             {
                 return Ok((item.clone(), false));

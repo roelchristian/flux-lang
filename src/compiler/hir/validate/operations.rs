@@ -609,14 +609,16 @@ pub(super) fn contextual_signature(
             (Fold, [callback, seed, source], out) => {
                 // Existing sequence/dense admission stays untouched. The new
                 // source shapes use the accumulator-first callback contract.
-                TraversalShape::single(source).is_none_or(|shape| {
-                    shape.parts(source).is_some_and(|(item, _)| {
-                        relational_same(seed, out)
-                            && fun_type(callback).is_some_and(|(first, rest)| {
-                                relational_same(first, seed) && unary(rest, item, out)
-                            })
+                TraversalShape::of(source)
+                    .filter(|shape| *shape != TraversalShape::Sequence)
+                    .is_none_or(|shape| {
+                        shape.parts(source).is_some_and(|(item, _)| {
+                            relational_same(seed, out)
+                                && fun_type(callback).is_some_and(|(first, rest)| {
+                                    relational_same(first, seed) && unary(rest, item, out)
+                                })
+                        })
                     })
-                })
             }
             (OptOrElse, [deferred, source @ Type::Optional(_)], Type::Optional(_)) => {
                 relational_same(source, output) && unary(deferred, &Type::Prim(Prim::Unit), output)

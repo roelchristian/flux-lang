@@ -127,10 +127,9 @@ impl Capabilities {
                     ty: ty.clone(),
                 }),
                 _ if ContextKind::outer(ty)
-                    .and_then(|kind| kind.parts(ty).zip(kind.capability()))
-                    .is_some_and(|((payload, _), have)| {
-                        *payload == marker && have.entails(required)
-                    }) => {}
+                    .filter(|kind| kind.supports(required))
+                    .and_then(|kind| kind.parts(ty))
+                    .is_some_and(|(payload, _)| *payload == marker) => {}
                 _ => return fail(),
             }
             return Ok(());
