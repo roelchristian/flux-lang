@@ -220,6 +220,9 @@ impl Engine<'_> {
                 // These scalar results rule out lifted or mixed operands.
                 (relation.op != "-:" && matches!(output, Type::Prim(Prim::R | Prim::Cx)))
                     || (matches!(relation.op, "+" | "-" | "*") && output == Type::Prim(Prim::N))
+                    || (relation.op == "+"
+                        && (output == Type::Prim(Prim::S)
+                            || operands.contains(&Type::Prim(Prim::S))))
                     || operands.iter().all(|arg| {
                         arg.find_map(|ty| {
                             matches!(ty, Type::Var(_) | Type::Record(Row { tail: Some(_), .. }))

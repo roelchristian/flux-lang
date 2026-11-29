@@ -20,7 +20,15 @@ impl Builtin {
     pub(crate) fn documentation_notes(self) -> Option<(&'static str, Option<&'static str>)> {
         use CoreOp::*;
         Some(match self.op? {
-            Add | Sub | Mul | Div => (
+            Add => (
+                "Add compatible exact, real, or complex values. Two scalar strings concatenate without normalization or implicit conversion; string operands do not lift.",
+                Some(r#"greeting := + "hello" " world""#),
+            ),
+            Sum => (
+                "Sum numeric values in their checked domain. A sequence of strings concatenates in order, with the empty string as its identity.",
+                Some(r#"joined := +/ ["a" "b" "c"]"#),
+            ),
+            Sub | Mul | Div => (
                 "Compatible exact operands join without implicit conversion to r. Two real operands or two explicit cx operands are also supported. Ordinary division by zero is a fatal diagnostic.",
                 None,
             ),

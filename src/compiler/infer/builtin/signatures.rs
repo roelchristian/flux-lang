@@ -405,6 +405,16 @@ impl Engine<'_> {
                 } else {
                     self.sequence_or_dense_element(&xs[0])?
                 };
+                if n == "+/"
+                    && (self.cx.resolve(&elt) == p(S)
+                        || want.is_some_and(|t| self.cx.resolve(t) == p(S)))
+                {
+                    if dense {
+                        return Err(self.err("string +/ takes an ordinary sequence of strings"));
+                    }
+                    self.unify(&elt, &p(S))?;
+                    return Ok(p(S));
+                }
                 let ty = if matches!(n, "&&/" | "||/") {
                     self.unify(&elt, &p(B))?;
                     p(B)

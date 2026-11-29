@@ -742,6 +742,9 @@ impl Engine<'_> {
                     .map(|(i, x)| {
                         let context = match (n, i) {
                             ("**", 1) if matches!(x, Expr::Int(_) | Expr::Num(_)) => Some(p(N)),
+                            ("+", _) if want.is_some_and(|ty| self.cx.resolve(ty) == p(S)) => {
+                                Some(p(S))
+                            }
                             ("-:" | "|", 0) => self.unary_numeric_hint(n, want),
                             ("+/" | "*/" | ">/" | "</" | "&&/" | "||/", 0) => {
                                 self.reduction_source_hint(n, want)
@@ -792,7 +795,9 @@ impl Engine<'_> {
         };
         self.result.operations.insert(
             self.syntax_id(call),
-            if matches!(n, "+" | "-" | "*" | "/" | "//" | "%" | "**" | "-:" | "|") {
+            if matches!(n, "+" | "-" | "*" | "/" | "//" | "%" | "**" | "-:" | "|")
+                && !(n == "+" && result == p(S))
+            {
                 Operation::Numeric {
                     operator: n.to_owned(),
                     result: result.clone(),

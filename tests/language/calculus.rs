@@ -191,10 +191,15 @@ fn a_late_constraint_does_not_generalize_an_expansive_partial() {
 
 #[test]
 fn an_impossible_partial_is_reported_before_a_later_error() {
-    rejects(
-        "poison := @ &+ \"text\"\nfurther := .absent 2n\n",
-        &["main.flx:1:13", "E0200", "s does not satisfy num"],
-    );
+    for (operand, failure) in [
+        ("&+ 1b", "b does not satisfy num"),
+        ("&- \"text\"", "s does not satisfy num"),
+    ] {
+        rejects(
+            &format!("poison := @ {operand}\nfurther := .absent 2n\n"),
+            &["main.flx:1:13", "E0200", failure],
+        );
+    }
 }
 
 fn gcd(a: i64, b: i64) -> i64 {

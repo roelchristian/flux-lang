@@ -154,13 +154,28 @@ impl Engine<'_> {
             .ok_or_else(|| self.err(format!("missing numerical domain rule for {n}")))?;
         let ta = self.cx.resolve(ta);
         let tb = self.cx.resolve(tb);
+        let out = out.map(|t| self.cx.resolve(t));
+        if n == "+" {
+            let text = p(S);
+            let text_shaped =
+                |t: &Type| t == &text || matches!(t, Type::Seq(item) if **item == text);
+            if [&ta, &tb].into_iter().any(text_shaped) || out.as_ref().is_some_and(text_shaped) {
+                if [&ta, &tb].iter().any(|t| matches!(t, Type::Seq(_))) {
+                    return Err(self.err(
+                        "string + takes two scalar strings; use +/ or explicit mapping for sequences",
+                    ));
+                }
+                self.unify(&ta, &text)?;
+                self.unify(&tb, &text)?;
+                return Ok(text);
+            }
+        }
         if [&ta, &tb]
             .iter()
             .any(|t| matches!(t, Type::Seq(el) if matches!(el.as_ref(), Type::Seq(_))))
         {
             return Err(self.err("numeric lifting is limited to one sequence dimension"));
         }
-        let out = out.map(|t| self.cx.resolve(t));
         if let Type::Seq(a) = &ta {
             let se = match &out {
                 Some(Type::Seq(t)) => Some(t.as_ref()),

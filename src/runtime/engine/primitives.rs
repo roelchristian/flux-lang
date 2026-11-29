@@ -246,6 +246,16 @@ impl Eval<'_> {
         if args.len() != operation_arity(op, span)? {
             return Err(error(span, "invalid typed HIR operator arity"));
         }
+        if *ty == Type::Prim(Prim::S) {
+            match (op, args.as_slice()) {
+                (Add, [_, _]) => return native::concatenate(&args, span),
+                (Sum, [source]) => {
+                    let parts = as_seq(source).map_err(|why| invariant(span, why))?;
+                    return native::concatenate(parts, span);
+                }
+                _ => {}
+            }
+        }
         if let Some(work) =
             packed::dense_work(&args, mode).map_err(|message| error(span, message))?
         {

@@ -8,6 +8,8 @@ mod host;
 mod regex;
 mod text;
 
+pub(super) use text::concatenate;
+
 const TEXT_LIMIT: usize = 8 * 1024 * 1024;
 
 fn string(s: &str, span: Span) -> R<V> {

@@ -20,7 +20,7 @@ use lexical::validate_lexical_ownership;
 use operations::{
     algebra_signature, complex_arithmetic_signature, contextual_signature, dense_signature,
     is_complex_arithmetic, is_new_dense_operation, layout_matches, mathesis_signature,
-    structured_signature, uses_contextual_signature,
+    structured_signature, text_monoid_signature, uses_contextual_signature,
 };
 use std::collections::{HashMap, HashSet};
 
@@ -433,9 +433,17 @@ pub fn validate(p: &HirProgram) -> Result<(), Error> {
                 ),
                 _
             )
-        ) && !matches!(node.evidence, Some(Operation::Numeric { .. }))
-        {
-            return Err(invalid(at, "missing HIR arithmetic witness"));
+        ) {
+            let text = matches!(node.kind, ExprKind::Call(Target::Builtin(CoreOp::Add), _))
+                && node.ty == Type::Prim(Prim::S);
+            let valid_witness = if text {
+                matches!(&node.evidence, Some(Operation::Builtin(name)) if name == "+")
+            } else {
+                matches!(node.evidence, Some(Operation::Numeric { .. }))
+            };
+            if !valid_witness {
+                return Err(invalid(at, "missing HIR arithmetic witness"));
+            }
         }
         if let Some(Operation::Numeric { operator, result }) = &node.evidence {
             let expected = builtins::lookup(operator).and_then(|op| op.op);
@@ -465,6 +473,11 @@ pub fn validate(p: &HirProgram) -> Result<(), Error> {
                             .ty
                             .find_map(|t| matches!(t, Type::Prim(Prim::Cx)).then_some(()))
                             .is_some();
+                    let text_monoid = matches!(op, CoreOp::Add | CoreOp::Sum)
+                        && node
+                            .ty
+                            .find_map(|t| matches!(t, Type::Prim(Prim::S)).then_some(()))
+                            .is_some();
                     let structured = op.deferred_query() || op.structured_io();
                     let contextual = uses_contextual_signature(*op);
                     if op.lazy_stream()
@@ -473,6 +486,7 @@ pub fn validate(p: &HirProgram) -> Result<(), Error> {
                         || mathesis
                         || algebra
                         || complex
+                        || text_monoid
                         || structured
                         || contextual
                     {
@@ -490,6 +504,8 @@ pub fn validate(p: &HirProgram) -> Result<(), Error> {
                                         "incomplete HIR Mathesis callable type"
                                     } else if algebra || complex {
                                         "incomplete HIR Algebra callable type"
+                                    } else if text_monoid {
+                                        "incomplete HIR string monoid callable type"
                                     } else {
                                         "incomplete HIR dense-array callable type"
                                     },
@@ -508,6 +524,8 @@ pub fn validate(p: &HirProgram) -> Result<(), Error> {
                             algebra_signature(spec, &inputs, output, at)?;
                         } else if complex {
                             complex_arithmetic_signature([inputs[0], inputs[1]], output, at)?;
+                        } else if text_monoid {
+                            text_monoid_signature(*op, &inputs, output, at)?;
                         } else if contextual {
                             contextual_signature(*op, &inputs, output, at)?;
                         } else if structured {
@@ -535,11 +553,13 @@ pub fn validate(p: &HirProgram) -> Result<(), Error> {
                         let [left, right] = ids.as_slice() else {
                             return Err(invalid(at, "invalid HIR binary arithmetic arity"));
                         };
-                        complex_arithmetic_signature(
-                            [&p.arena[left.0].ty, &p.arena[right.0].ty],
-                            &node.ty,
-                            at,
-                        )?;
+                        let inputs = [&p.node(*left).ty, &p.node(*right).ty];
+                        complex_arithmetic_signature(inputs, &node.ty, at)?;
+                        if *op == CoreOp::Add {
+                            text_monoid_signature(*op, &inputs, &node.ty, at)?;
+                        }
+                    } else if let (CoreOp::Sum, [input]) = (op, ids.as_slice()) {
+                        text_monoid_signature(*op, &[&p.node(*input).ty], &node.ty, at)?;
                     }
                     let structured = op.deferred_query() || op.structured_io();
                     let contextual = uses_contextual_signature(*op);
@@ -1228,6 +1248,55 @@ traverse:(z->!(s^s))->[z]->!([s]^s) := &act.traverse_result
             );
         }
     }
+    #[test]
+    fn forged_string_arithmetic_witnesses_are_rejected() {
+        let base = checked_hir(
+            r#"a := + "x" "y"; b := +/ ["z"];
+                add:s->s->s := &+; cat:[s]->s := &+/;"#,
+        );
+        validate(&base).unwrap();
+        for op in [CoreOp::Add, CoreOp::Sum] {
+            let mut forged = base.clone();
+            let call = forged
+                .arena
+                .iter_mut()
+                .find(|node| matches!(node.kind, ExprKind::Call(Target::Builtin(actual), _) if actual == op))
+                .unwrap();
+            let at = call.span;
+            call.ty = Type::Prim(Prim::Z);
+            if op == CoreOp::Add {
+                call.evidence = Some(Operation::Numeric {
+                    operator: "+".into(),
+                    result: call.ty.clone(),
+                });
+            }
+            let diagnostic = validate(&forged).unwrap_err();
+            assert!(
+                diagnostic.message.contains("HIR string monoid signature"),
+                "{diagnostic}"
+            );
+            assert_eq!(diagnostic.structured().unwrap().primary, at);
+
+            let mut forged = base.clone();
+            let reference = forged
+                .arena
+                .iter_mut()
+                .find(|node| matches!(node.kind, ExprKind::Reference(Target::Builtin(actual)) if actual == op))
+                .unwrap();
+            let Type::Fun(first, _) = &mut reference.ty else {
+                panic!("a checked reference must have a function type");
+            };
+            **first = Type::Prim(Prim::Z);
+            let at = reference.span;
+            let diagnostic = validate(&forged).unwrap_err();
+            assert!(
+                diagnostic.message.contains("HIR string monoid signature"),
+                "{diagnostic}"
+            );
+            assert_eq!(diagnostic.structured().unwrap().primary, at);
+        }
+    }
+
     #[test]
     fn forged_complex_arithmetic_and_projections_are_rejected() {
         let base = checked_hir(

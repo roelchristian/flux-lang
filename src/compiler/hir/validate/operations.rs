@@ -156,6 +156,40 @@ pub(super) fn algebra_signature(
     Ok(())
 }
 
+fn text_shaped(ty: &Type) -> bool {
+    let text = Type::Prim(Prim::S);
+    *ty == text
+        || matches!(ty, Type::Seq(item) if **item == text)
+        || ty.array_element() == Some(&text)
+}
+
+pub(super) fn text_monoid_signature(
+    op: CoreOp,
+    inputs: &[&Type],
+    output: &Type,
+    span: Span,
+) -> Result<(), Error> {
+    let text = Type::Prim(Prim::S);
+    if !matches!(op, CoreOp::Add | CoreOp::Sum)
+        || !(text_shaped(output) || inputs.iter().any(|ty| text_shaped(ty)))
+        || (*output == Type::Never && inputs.contains(&&Type::Never))
+    {
+        return Ok(());
+    }
+    let valid = match (op, inputs) {
+        (CoreOp::Add, [left, right]) => **left == text && **right == text,
+        (CoreOp::Sum, [Type::Seq(item)]) => **item == text,
+        _ => false,
+    };
+    if !valid || *output != text {
+        return Err(invalid(
+            span,
+            "HIR string monoid signature disagrees with checked types",
+        ));
+    }
+    Ok(())
+}
+
 pub(super) fn is_complex_arithmetic(op: CoreOp) -> bool {
     matches!(op, CoreOp::Add | CoreOp::Sub | CoreOp::Mul | CoreOp::Div)
 }
