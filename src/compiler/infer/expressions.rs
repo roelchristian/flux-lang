@@ -373,8 +373,10 @@ impl Engine<'_> {
                 let mut prev = head;
                 let mut terminal = t == Type::Never;
                 for (i, ex) in tail.iter().enumerate() {
-                    let possibly_result =
-                        matches!(self.cx.resolve(&t), Type::Result(..) | Type::Var(_));
+                    let possibly_result = matches!(
+                        self.cx.resolve(&t),
+                        Type::Result(..) | Type::ApplyCtor(..) | Type::Var(_)
+                    );
                     let id = self
                         .resolver
                         .placeholder(ex)

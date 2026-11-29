@@ -30,6 +30,7 @@ pub enum TypeAnnotationKind {
     Primitive(TypePrimitive),
     Named(String),
     NamedApply(String, Vec<TypeAnnotation>),
+    ConstructorApply(String, Box<TypeAnnotation>),
     ShapedArray(Box<TypeAnnotation>, Vec<ArrayDimension>),
     Variable(String),
     Hole,
@@ -355,7 +356,24 @@ impl AnnotationParser<'_> {
                     }
                 }
             }
-            name if name.strip_prefix('~').is_some_and(is_ident) => Variable(name.to_owned()),
+            name if name.strip_prefix('~').is_some_and(is_ident) => {
+                if self.peek() == "[" && self.t[start].end == self.t[self.i].start {
+                    self.i += 1;
+                    if self.peek() == "]" {
+                        return self
+                            .err("a constructor variable expects exactly one type argument");
+                    }
+                    let payload = self.arrow(&[",", "]"])?;
+                    if self.peek() == "," {
+                        return self
+                            .err("a constructor variable expects exactly one type argument");
+                    }
+                    self.expect("]")?;
+                    ConstructorApply(name.to_owned(), Box::new(payload))
+                } else {
+                    Variable(name.to_owned())
+                }
+            }
             name if is_ident(name) || is_qualified_ident(name) => {
                 if self.peek() == "[" && self.t[start].end == self.t[self.i].start {
                     self.i += 1;
@@ -421,7 +439,12 @@ pub(super) fn split_callable_annotation(
         use TypeAnnotationKind::*;
         match &ty.kind {
             Hole => false,
-            Optional(t) | Action(t) | Table(t) | Sequence(t) | ShapedArray(t, _) => complete(t),
+            Optional(t)
+            | Action(t)
+            | Table(t)
+            | Sequence(t)
+            | ShapedArray(t, _)
+            | ConstructorApply(_, t) => complete(t),
             NamedApply(_, ts) | Tuple(ts) | PositionalTable(ts) => ts.iter().all(complete),
             Dictionary(a, b) | Result(a, b) => complete(a) && complete(b),
             Record(fields) | OpenRecord(fields, _) => fields.iter().all(|(_, t)| complete(t)),

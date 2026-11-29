@@ -18,6 +18,11 @@ initial : q ^ s := @1 4q
 offset : q ^ s := @1 (/ 5z 2z)
 corrected := res.lift2 &- initial offset
 
+--- Traverse a single selected payload without losing the source optional.
+
+options := @>/ &candidates reading
+
 !^ =>
     ! print (== from_readings from_choices, from_readings)
     ! print (selected, corrected)
+    ! print options

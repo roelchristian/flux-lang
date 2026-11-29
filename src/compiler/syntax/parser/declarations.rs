@@ -28,9 +28,12 @@ impl Parser {
                         return Err(Error::new(t.span.start, format!("unknown type {n}")));
                     }
                 }
-                Optional(t) | Action(t) | Table(t) | Sequence(t) | ShapedArray(t, _) => {
-                    rewrite(p, t)?
-                }
+                Optional(t)
+                | Action(t)
+                | Table(t)
+                | Sequence(t)
+                | ShapedArray(t, _)
+                | ConstructorApply(_, t) => rewrite(p, t)?,
                 PositionalTable(ts) | Tuple(ts) => {
                     for t in ts {
                         rewrite(p, t)?;
@@ -298,7 +301,7 @@ impl Parser {
             let mut qualifiers = Vec::new();
             loop {
                 let class = self.ident()?;
-                if !matches!(class.as_str(), "num" | "eq" | "ord" | "hash" | "exact") {
+                if crate::types::Class::parse(&class).is_none() {
                     return self.err(format!("unknown type constraint `{class}`"));
                 }
                 let var = adjacent_type_variable(&self.toks, self.pos, self.eof)?;

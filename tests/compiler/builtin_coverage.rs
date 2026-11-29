@@ -144,11 +144,7 @@ const ACTION_CONTEXTS: &[Case] = &[
         "! (act.collect_optional [act.pure (?1 3z) act.pure (?1 4z)])",
         "?1 [3 4]",
     ),
-    (
-        "actres.pure",
-        "! actres.unwrap (actres.pure 4z : actres[s,z])",
-        "ok 4",
-    ),
+    ("actres.pure", "! unwrap_fixed (actres.pure 4z)", "ok 4"),
     (
         "actres.map",
         "! actres.unwrap (actres.map &inc wrapped_res)",
@@ -182,7 +178,7 @@ const ACTION_CONTEXTS: &[Case] = &[
     ("actres.unwrap", "! actres.unwrap wrapped_res", "ok 4"),
     (
         "actres.lift",
-        "! actres.unwrap (actres.lift (act.pure 4z) : actres[s,z])",
+        "! unwrap_fixed (actres.lift (act.pure 4z))",
         "ok 4",
     ),
     (
@@ -1265,6 +1261,7 @@ wrapped_res_err:actres[s,z] := actres.from_result failed_arg;
 wrapped_res_fn:actres[s,z->z] := actres.from_result ready_fn;
 wrapped_res_next(x:z):actres[s,z] := actres.pure (+ x 10z);
 recover_res(x:s):actres[n,z] := actres.pure 4z;
+unwrap_fixed(x:actres[s,z]):!(z^s) := actres.unwrap x;
 wrapped_opt:actopt[z] := actopt.pure 4z;
 wrapped_opt_absent:actopt[z] := actopt.from_optional ?0;
 wrapped_opt_fn:actopt[z->z] := actopt.pure &inc;

@@ -412,10 +412,11 @@ impl Engine<'_> {
                 let src = self.expr(env, &args[1], hint.as_ref(), effect)?;
                 let mut source = self.cx.resolve(&src);
                 if src == Type::Never {
-                    if let Some((callback, _)) = hint
-                        .as_ref()
-                        .and_then(|hint| self.map_signature(hint, want))
-                    {
+                    let signature = match &hint {
+                        Some(hint) => self.map_signature(hint, want)?,
+                        None => None,
+                    };
+                    if let Some((callback, _)) = signature {
                         self.expr(env, &args[0], Some(&callback), effect)?;
                     } else {
                         self.expr(env, &args[0], None, effect)?;
@@ -427,7 +428,7 @@ impl Engine<'_> {
                         source = s(self.collection(&src)?);
                     }
                     let (callback, output) =
-                        self.map_signature(&source, want).ok_or_else(|| {
+                        self.map_signature(&source, want)?.ok_or_else(|| {
                             self.err(format!("expected a sequence or table, found {source}"))
                         })?;
                     if self.expr(env, &args[0], Some(&callback), effect)? == Type::Never {
@@ -724,7 +725,7 @@ impl Engine<'_> {
                     }
                 };
                 let acc = self.expr(env, &args[1], acc_expect, effect)?;
-                let (item, dense) = self.sequence_or_dense_element(&source)?;
+                let (item, dense) = self.fold_or_scan_element(n, &source)?;
                 self.expr(
                     env,
                     &args[0],

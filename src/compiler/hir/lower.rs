@@ -356,7 +356,8 @@ impl Lower<'_> {
         let Target::Builtin(op) = target else {
             return Ok(target);
         };
-        if !op.context_alias() {
+        use crate::core::operation::ContextForm;
+        if ContextForm::evidence_form(op).is_none() {
             return Ok(target);
         }
         let (first, second, output) = match inputs {
@@ -374,6 +375,12 @@ impl Lower<'_> {
                 _ => return Err(Boundary::missing(span, "contextual operator signature")),
             },
         };
+        if let Type::ApplyCtor(head, _) = output {
+            return Ok(Target::Contextual(op, *head));
+        }
+        if op == CoreOp::Map {
+            return Ok(target);
+        }
         op.context_selector(first, second)
             .and_then(|selector| op.context_identity(selector, Some(output)))
             .map(Target::Builtin)
@@ -432,7 +439,8 @@ impl Lower<'_> {
                         format!("first-class reference to special syntax `{s}`"),
                     ));
                 }
-                if matches!(target, Target::Builtin(op) if op.context_alias()) {
+                if matches!(target, Target::Builtin(op) if op.context_alias() || op == CoreOp::Map)
+                {
                     let ty = self
                         .inference
                         .type_of(e)
@@ -452,7 +460,7 @@ impl Lower<'_> {
                 }
                 let children = self.list(args, span)?;
                 if let Target::Builtin(op) = target {
-                    if op.context_alias() {
+                    if op.context_alias() || op == CoreOp::Map {
                         let inputs = match children.as_slice() {
                             [first] if op.contextual_unary_alias() => {
                                 (&self.arena[first.0].ty, None)

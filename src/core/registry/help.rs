@@ -93,11 +93,11 @@ impl Builtin {
                 None,
             ),
             ActionCollect => (
-                "Suspend execution of a sequence of actions. On force, execute them left to right and collect their returned values without unwrapping a result.",
+                "Suspend execution of actions inside a sequence, optional, or result. On force, execute selected actions in source order and rebuild the source structure without unwrapping any returned result.",
                 None,
             ),
             ActionTraverse => (
-                "On each force, apply the callable to each input from left to right and force its action before visiting the next input. Construction invokes no callbacks.",
+                "On each force, visit selected sequence, optional, or result payloads in source order. Force each callback action before visiting the next payload. Construction invokes no callbacks.",
                 None,
             ),
             ActionMapResult => (
@@ -217,7 +217,7 @@ impl Builtin {
                 None,
             ),
             OptCollect | OptTraverse => (
-                "Collect present payloads in input order, yielding absence on the first absent item. opt.traverse applies its optional-valued callback left to right and stops invoking it at the first absence.",
+                "Traverse or collect selected sequence, optional, or result payloads in source order, yielding absence on the first absent effect. Keep the source structure on success.",
                 None,
             ),
             ResAp => (
@@ -225,7 +225,7 @@ impl Builtin {
                 None,
             ),
             ResTraverse => (
-                "Apply a result-valued callable in input order. Collect successful payloads or preserve the first failure without invoking the callback for later items.",
+                "Apply a result-valued callable to selected payloads of a sequence, optional, or result. Preserve the source structure and stop on the first effect failure.",
                 None,
             ),
             ResBimap => (
@@ -241,7 +241,7 @@ impl Builtin {
                 None,
             ),
             SeqCollect | SeqTraverse => (
-                "Combine sequences of alternatives in lexicographic order, with the last input varying fastest. Empty input gives [[]]; a dimension with no alternatives gives []. seq.traverse stops invoking its callback at the first empty dimension.",
+                "Enumerate alternatives in source order, with the final sequence dimension varying fastest. An empty source structure gives one alternative; an empty choice gives none. seq.traverse skips callbacks after an empty choice.",
                 None,
             ),
             StreamFrom => ("Share a computed immutable sequence as a replayable lazy stream. No items are pulled.", None),

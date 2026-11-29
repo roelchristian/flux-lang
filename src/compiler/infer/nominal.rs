@@ -1,5 +1,5 @@
 //! Lexical schemas, nominal sums, constructors, and standard errors.
-use super::{function, mono, Constructor, Engine, R};
+use super::{function, mono, AnnotationVariable, Constructor, Engine, R};
 use crate::parser::{Expr, Stmt, TypeAnnotation};
 use crate::resolve::SymbolId;
 use crate::types::{NominalId, Row, Type};
@@ -158,11 +158,16 @@ impl Engine<'_> {
                         })?;
                         let mut vars = type_params
                             .iter()
-                            .map(|name| (name.clone(), self.cx.fresh()))
+                            .map(|name| {
+                                let Type::Var(id) = self.cx.fresh() else {
+                                    unreachable!("fresh ordinary variable");
+                                };
+                                (name.clone(), AnnotationVariable::Type(id))
+                            })
                             .collect::<HashMap<_, _>>();
                         let args = type_params
                             .iter()
-                            .map(|name| vars[name].clone())
+                            .map(|name| Type::Var(vars[name].id()))
                             .collect::<Vec<_>>();
                         let declared = args
                             .iter()
@@ -278,7 +283,7 @@ impl Engine<'_> {
         let mut vars = params
             .iter()
             .cloned()
-            .zip(formals.iter().copied().map(Type::Var))
+            .zip(formals.iter().copied().map(AnnotationVariable::Type))
             .collect();
         let declared: HashSet<_> = formals.iter().copied().collect();
         let mut row = Row {

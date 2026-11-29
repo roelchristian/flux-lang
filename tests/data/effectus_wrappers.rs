@@ -136,3 +136,100 @@ recovered := effect.recover &fallback (effect.wrap source)
         );
     }
 }
+
+#[test]
+fn constructor_witnesses_select_composed_plans_without_changing_the_fixed_error() {
+    equivalent_canonical(
+        r#"
+<< "actres" : result
+<< "actopt" : optional
+
+keep(x: ~m[~a]): ~m[~a] := x
+through/2 : (~a->~b) -> ~m[~a] -> ~m[~b] | functor ~m => @:
+follow/2 : (~a->~m[~b]) -> ~m[~a] -> ~m[~b] | monad ~m => @>>
+inject(x: ~a): ~m[~a] | applicative ~m := @1 x
+visit(f: ~a->~m[~b], xs: [~a]): ~m[[~b]] | applicative ~m := @>/ f xs
+
+inc : z -> z => + . 1z
+checked(x:z): actres[s,z] := result.pure (+ x 1z)
+observe(x:z): actopt[z] := optional.wrap (! =>
+    before := ! print ("checked", x)
+    ? (> x 0z) (?1 x) ?0
+)
+
+exact : actres[s,z] := inject 5z
+present : actopt[z] := inject 8z
+apply_result : (z->z) -> actres[s,z] -> actres[s,z] := &through
+sequence := visit &observe [4z 0z 9z]
+yes := follow &checked (@ (@ apply_result &inc) exact)
+value := through &inc (keep present)
+
+!^ =>
+    ! print "constructed"
+    ! print (! result.unwrap yes)
+    ! print (! optional.unwrap value)
+    ! print (! optional.unwrap sequence)
+"#,
+        Outcome::Ok("constructed\nok 7\n?1 9\n(checked, 4)\n(checked, 0)\n?0\n"),
+        &[],
+    );
+}
+
+#[test]
+fn a_constructor_witness_cannot_change_the_error_parameter_between_uses() {
+    let parsed = parse_with_syntax(
+        r#"
+<< "actres"
+
+choose(f: z->~m[z], x: ~m[z]): ~m[z] | monad ~m := @>> f x
+start : actres[s,z] := actres.pure 1z
+next(x:z): actres[n,z] := actres.pure x
+wrong := choose &next start
+"#,
+        SyntaxPolicy::Canonical,
+    )
+    .unwrap();
+    assert!(prepare(&parsed, Mode::Script, Policy::TypedOnly).is_err());
+}
+
+#[test]
+fn abstract_traversal_preserves_single_payload_structures_for_nominal_actions() {
+    equivalent_canonical(
+        r#"
+<< "actres" : result
+<< "actopt" : optional
+
+visit(f: ~a->~m[~b], xs: ?~a): ~m[?~b] | applicative ~m := @>/ f xs
+sequence(x: (~m[~a])^~e): ~m[~a^~e] | applicative ~m := @// x
+
+observe(x:z): actopt[z] := optional.wrap (! =>
+    before := ! print ("observe", x)
+    ? (> x 0z) (?1 x) ?0
+)
+absent : ?z := ?0
+preserve := visit &observe absent
+short := visit &observe (?1 0z)
+present := visit &observe (?1 2z)
+good : actres[s,z] := @1 3z
+bad_value : z^s := ^0 "inner"
+bad : actres[s,z] := result.from_result bad_value
+source_missing : (actres[s,z])^z := ^0 5z
+source_present : (actres[s,z])^z := ^1 good
+effect_missing : (actres[s,z])^z := ^1 bad
+
+!^ =>
+    ! print "constructed"
+    ! print (! optional.unwrap preserve)
+    ! print (! optional.unwrap short)
+    ! print (! optional.unwrap present)
+    ! print (! result.unwrap (sequence source_missing))
+    ! print (! result.unwrap (sequence source_present))
+    ! print (! result.unwrap (sequence effect_missing))
+"#,
+        Outcome::Ok(concat!(
+            "constructed\n?1 ?0\n(observe, 0)\n?0\n(observe, 2)\n?1 ?1 2\n",
+            "ok err 5\nok ok 3\nerr inner\n",
+        )),
+        &[],
+    );
+}

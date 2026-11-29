@@ -6,6 +6,12 @@ For later snapshots, use the [reference history](https://github.com/roelchristia
 
 ## Unreleased
 
+### Draft 0.56 Monas III — Genus
+
+- Quantify over unary type constructors with checked `~m[~a]` annotations.
+  Preserve constructor identity, kind separation and fixed Result errors
+  through scheme instantiation, module interfaces and execution.
+
 ### Draft 0.53 Monas II
 
 - Add checked contextual introduction with `@1` and ordered Cartesian

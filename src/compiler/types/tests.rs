@@ -402,3 +402,44 @@ fn result_types_substitute_and_preserve_precedence() {
     let chained = Type::Fun(Box::new(cx.resolve(&ty)), Box::new(inverse));
     assert_eq!(chained.to_string(), "q^s->!q^s");
 }
+
+#[test]
+fn constructor_schemes_freshen_heads_and_nested_payloads() {
+    let mut cx = InferCtx::new();
+    let head = cx.fresh_constructor();
+    let payload = cx.fresh();
+    let abstract_use = Type::ApplyCtor(head, Box::new(Type::ApplyCtor(head, Box::new(payload))));
+    let scheme = cx.generalize(&abstract_use, &[], &[]);
+    assert_eq!(scheme.vars.len(), 2);
+    let (first, _) = cx.instantiate(&scheme);
+    let (second, _) = cx.instantiate(&scheme);
+    let expected = Type::Optional(Box::new(Type::Optional(Box::new(t(Prim::Z)))));
+    cx.unify(&first, &expected).unwrap();
+    assert_eq!(cx.resolve(&first), expected);
+    assert_eq!(cx.resolve(&second), second);
+}
+
+#[test]
+fn constructor_kind_and_fixed_parameters_do_not_unify_cyclically() {
+    let mut cx = InferCtx::new();
+    let head = cx.fresh_constructor();
+    let use_head = Type::ApplyCtor(head, Box::new(t(Prim::Z)));
+    let recursive_error = Type::Result(Box::new(t(Prim::Z)), Box::new(use_head.clone()));
+    assert!(cx
+        .unify(&use_head, &recursive_error)
+        .unwrap_err()
+        .contains("occurs check"));
+    assert!(cx
+        .unify(&use_head, &Type::Var(head))
+        .unwrap_err()
+        .contains("constructor and non-constructor kind"));
+    assert_eq!(cx.resolve(&use_head), use_head);
+
+    let fixed = Type::Result(Box::new(t(Prim::Z)), Box::new(t(Prim::S)));
+    cx.unify(&use_head, &fixed).unwrap();
+    let other = Type::ApplyCtor(head, Box::new(t(Prim::B)));
+    assert_eq!(
+        cx.resolve(&other),
+        Type::Result(Box::new(t(Prim::B)), Box::new(t(Prim::S)))
+    );
+}

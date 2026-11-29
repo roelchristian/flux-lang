@@ -3,7 +3,7 @@
 
 --- A stage may report a recoverable failure or simply have no value.
 
-read(x: z): !(z^s) := ! =>
+read(x: z): !(z ^ s) := ! =>
     notice := ! print ("read", x)
     ? (> x 0z) (^1 x) (^0 "missing")
 
@@ -11,7 +11,7 @@ observe(x: z): !(?z) := ! =>
     notice := ! print ("observe", x)
     ? (> x 0z) (?1 x) ?0
 
-parse(x: z): actres[s,z] := checked.wrap (read x)
+parse(x: z): actres[s, z] := checked.wrap (read x)
 sample(x: z): actopt[z] := maybe.wrap (observe x)
 fallback(u: ()): actopt[[z]] := maybe.pure [9z]
 

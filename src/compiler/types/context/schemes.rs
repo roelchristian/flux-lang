@@ -5,8 +5,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 pub(super) fn free(t: &Type, out: &mut BTreeSet<u32>) {
     t.visit(|t| {
-        if let Type::Var(id) | Type::Record(Row { tail: Some(id), .. }) = t {
-            out.insert(*id);
+        if let Some(id) = t.variable_id() {
+            out.insert(id);
         }
     });
 }
@@ -29,6 +29,7 @@ fn remap(t: &Type, ids: &BTreeMap<u32, u32>) -> Type {
     map_type(
         t,
         &|v| Type::Var(ids.get(&v).copied().unwrap_or(v)),
+        &|v, item| Type::ApplyCtor(ids.get(&v).copied().unwrap_or(v), Box::new(item)),
         &|row| {
             Type::Record(Row {
                 fields: row
@@ -41,10 +42,16 @@ fn remap(t: &Type, ids: &BTreeMap<u32, u32>) -> Type {
         },
     )
 }
-pub(super) fn map_type(t: &Type, var: &impl Fn(u32) -> Type, row: &impl Fn(&Row) -> Type) -> Type {
-    let inner = |t: &Type| Box::new(map_type(t, var, row));
+pub(super) fn map_type(
+    t: &Type,
+    var: &impl Fn(u32) -> Type,
+    ctor: &impl Fn(u32, Type) -> Type,
+    row: &impl Fn(&Row) -> Type,
+) -> Type {
+    let inner = |t: &Type| Box::new(map_type(t, var, ctor, row));
     match t {
         Type::Var(v) => var(*v),
+        Type::ApplyCtor(id, item) => ctor(*id, map_type(item, var, ctor, row)),
         Type::Record(r) => row(r),
         Type::Prim(_) | Type::Nominal(_) | Type::Never => t.clone(),
         Type::Seq(x) => Type::Seq(inner(x)),
@@ -54,10 +61,10 @@ pub(super) fn map_type(t: &Type, var: &impl Fn(u32) -> Type, row: &impl Fn(&Row)
         Type::Table(x) => Type::Table(inner(x)),
         Type::Dict(a, b) => Type::Dict(inner(a), inner(b)),
         Type::Fun(a, b) => Type::Fun(inner(a), inner(b)),
-        Type::Tuple(ts) => Type::Tuple(ts.iter().map(|x| map_type(x, var, row)).collect()),
+        Type::Tuple(ts) => Type::Tuple(ts.iter().map(|x| map_type(x, var, ctor, row)).collect()),
         Type::Applied(n, ts) => Type::Applied(
             n.clone(),
-            ts.iter().map(|x| map_type(x, var, row)).collect(),
+            ts.iter().map(|x| map_type(x, var, ctor, row)).collect(),
         ),
     }
 }
@@ -74,6 +81,7 @@ fn template_application<'a>(
         map_type(
             t,
             &|id| actual.get(&id).map_or(Type::Var(id), |ty| (**ty).clone()),
+            &|id, item| Type::ApplyCtor(id, Box::new(item)),
             &|row| {
                 Type::Record(Row {
                     fields: row
@@ -178,18 +186,25 @@ impl InferCtx {
             .collect::<Vec<_>>();
         constraints.sort();
         constraints.dedup();
-        if constraints
+        // The closed contextual classes sort superclass-first, so the last
+        // obligation per constructor entails the weaker ones.
+        let strongest_contextual = constraints
             .iter()
-            .any(|c| c.class == super::super::Class::Exact)
-        {
-            use super::super::Class;
-            let exact_types = constraints
-                .iter()
-                .filter(|c| c.class == Class::Exact)
-                .map(|c| c.ty.clone())
-                .collect::<BTreeSet<_>>();
-            constraints.retain(|c| c.class != Class::Num || !exact_types.contains(&c.ty));
-        }
+            .filter(|c| c.class.contextual().is_some())
+            .map(|c| (c.ty.clone(), c.class))
+            .collect::<BTreeMap<_, _>>();
+        let exact_types = constraints
+            .iter()
+            .filter(|c| c.class == super::super::Class::Exact)
+            .map(|c| c.ty.clone())
+            .collect::<BTreeSet<_>>();
+        constraints.retain(|c| {
+            if c.class.contextual().is_some() {
+                strongest_contextual.get(&c.ty) == Some(&c.class)
+            } else {
+                c.class != super::super::Class::Num || !exact_types.contains(&c.ty)
+            }
+        });
         let mut row_lacks = BTreeMap::new();
         row_labels(&ty, &mut row_lacks);
         for c in &constraints {
@@ -217,12 +232,7 @@ impl InferCtx {
             let mut max = None;
             for ty in std::iter::once(&scheme.ty).chain(scheme.constraints.iter().map(|c| &c.ty)) {
                 ty.visit(|ty| {
-                    let id = match ty {
-                        Type::Var(id) => Some(*id),
-                        Type::Record(row) => row.tail,
-                        _ => None,
-                    };
-                    max = max.max(id);
+                    max = max.max(ty.variable_id());
                 });
             }
             if let Some(max) = max {
@@ -250,6 +260,14 @@ impl InferCtx {
         for c in &scheme.constraints {
             row_labels(&c.ty, &mut rows);
         }
+        let mut constructors = BTreeSet::new();
+        for ty in std::iter::once(&scheme.ty).chain(scheme.constraints.iter().map(|c| &c.ty)) {
+            ty.visit(|t| {
+                if let Type::ApplyCtor(id, _) = t {
+                    constructors.insert(*id);
+                }
+            });
+        }
         let ids = scheme
             .vars
             .iter()
@@ -258,6 +276,8 @@ impl InferCtx {
                 if let Some(labels) = rows.remove(&v) {
                     self.row_ids.insert(id);
                     self.lacks.insert(id, labels);
+                } else if constructors.contains(&v) {
+                    self.constructor_ids.insert(id);
                 } else {
                     self.type_ids.insert(id);
                 }

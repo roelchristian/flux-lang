@@ -495,13 +495,13 @@ Invocation follows the concrete [bind contract](#contextual-calculus).
 In a tacit body, G is a unary continuation; F receives the original
 inputs. `&@>.` needs a context from its type or supplied functions.
 
-`@// XS` and `&@//` select `opt.collect`, `res.collect`,
-`act.collect` or `seq.collect` from the checked item or result type;
-an unconstrained empty sequence is ambiguous. The input is already
-evaluated. Optional and result collection preserve the first absence
-or error. Action collection runs all items left to right on each force
-without unwrapping inner Results. Sequence collection produces the
-Cartesian combinations of the alternatives, not matrix transposition.
+`@// SOURCE` and `&@//` select `opt.collect`, `res.collect`,
+`act.collect` or `seq.collect` from the checked contextual item or result
+type. The input is already evaluated; an unconstrained empty sequence is
+ambiguous. Collection retains the source's structure. For a sequence
+source, `seq.collect` produces the Cartesian combinations of the
+alternatives, not matrix transposition. See the
+[traversal contract](#ordered-structural-traversal).
 These compound spellings are canonical-only.
 
 ## Named and first-class functions
@@ -557,6 +557,7 @@ An annotation is not a conversion.
 | `{k:v}` | Dictionary keyed by `k`, with values of type `v` |
 | `a->b` | Function taking one `a` and returning `b`; arrows associate to the right |
 | `?a`, `a^e`, `!a` | Optional, typed result, suspended action |
+| `~m[a]` | Application of an abstract unary type constructor to `a` |
 
 Prefix type constructors bind before `^`, which binds before `->`.
 `?q^e` means `(?q)^e`; `!q^e` wraps an action, whereas `!(q^e)` is an
@@ -566,7 +567,10 @@ nested results; bare carets cannot chain.
 ### Schemes, constraints and recursion
 
 A named variable is adjacent `~name`; repeated names within a signature
-share a variable. A row tail gives it row kind. Use `_` for inference.
+share a variable. An attached `~m[a]` gives `~m` unary constructor kind;
+the argument must be a complete type. A row tail gives a variable row kind.
+A name cannot have different kinds within one signature. Use `_` for
+ordinary type inference where allowed.
 Old apostrophe variables are rejected with a migration diagnostic, without
 changing character literals or tilde operators.
 
@@ -626,6 +630,31 @@ annotation, including inside a recursive group or when multiple closures
 capture the same unknown type. Type checking does not reorder local
 initialization or effects.
 
+### Unary constructor polymorphism
+
+An annotation may quantify over the outer constructor while retaining its
+payload type. Kind and constructor bindings are determined during checking,
+not by inspecting runtime values.
+
+```flux
+keep(x: ~m[~a]): ~m[~a] := x
+nested(x: ~m[~m[~a]]): ~m[~m[~a]] := x
+maybe : ?z := keep (?1 7z)
+items : [z] := keep [2z 5z]
+```
+
+Each instantiation picks one head for every occurrence of that constructor
+variable. Supported heads are Optional, Sequence, Action, the success slot
+of Result with a fixed error type, and saturated types with one nominal
+parameter. Distinct nominal declarations are distinct heads. Tuples and
+arbitrary partial applications of multi-parameter nominal types are not
+eligible. Bare constructor values, arbitrary type-level functions and
+higher-kinded nominal parameters are not available. Constructor polymorphism
+alone does not give access to an operator on an abstract head. In particular,
+a wrapper cannot inspect a result or execute a suspension merely because a
+concrete instantiation might use that context. An abstract head used to
+instantiate another callable must belong to a quantified lexical signature. See [Genus](../examples/tacit/genus.flx).
+
 ### Checking and elaboration
 
 Lexical identity, structural requirements and numeric domains and lifts
@@ -672,7 +701,7 @@ constrained generic witness constructor. Input and output container
 types can be inferred independently from the chosen witness and call.
 A witness for a distinct nominal declaration is not interchangeable,
 even if its methods have the same types. There is no implicit
-instance search, declaration-order priority, higher-kinded parameter,
+instance search, declaration-order priority, higher-kinded witness parameter,
 or associated-type projection. Explicitly supplied first-order
 parameters represent the associated types.
 
@@ -877,8 +906,8 @@ annotate a phantom parameter that neither determines. A projection substitutes
 the actual arguments, so `.item` on `box[z]` yields `z` and on `box[s]`
 yields `s`. The declaration fixes field order and nominal identity even in
 an empty table or across a module boundary. Unrelated records are never
-interchangeable merely because their fields coincide. Higher-kinded types
-and GADTs are unavailable.
+interchangeable merely because their fields coincide. Nominal parameters
+range over complete types; GADTs are unavailable.
 
 `?= VALUE =>` evaluates VALUE once, then runs the first matching indented
 `PATTERN : BODY` arm with fresh immutable bindings. The arms must accept VALUE's
@@ -1023,6 +1052,13 @@ nothing : s := +/ []
 ```
 `>/ X` and `</ X` return optional numeric extrema, absent on empty input.
 `/: F SEED XS` folds from SEED; `\: F SEED XS` scans including SEED.
+A seeded fold also admits an optional or Result source. It invokes
+`F SEED PAYLOAD` once for presence or success and yields SEED unchanged
+for absence or failure. All three operands are evaluated strictly;
+skipping a callback invocation does not skip constructing the callback.
+This folds over the success structure; it is not Result recovery and does
+not visit its error payload. Scans retain their sequence and array
+contracts.
 
 `@/ F XS` takes a curried `a->a->a` and `[a]`, evaluates both operands
 once in order, then folds left from the first element, calling F once
@@ -2287,6 +2323,14 @@ select the composed operations only for these explicit types, with
 the same ordering as the corresponding qualified `act.*_result`
 or `act.*_optional` operations. In a Result chain, operations other
 than explicit recovery require one common fixed error type.
+Both nominal types supply built-in constructor evidence for generic
+`functor`, `applicative` and `monad` code. `actres` uses its second
+parameter as the payload and fixes its first parameter throughout an
+instantiation. This does not enable arbitrary partial type application.
+For Optional or Result source structure, absence or source failure is
+preserved as payload data without running a callback. Failure or absence
+in the *composed effect itself* still short-circuits. Raw qualified
+`act.*_result` and `act.*_optional` traversal remains sequence-only.
 Monadic collection and traversal of a sequence reserve output
 storage before running callbacks or actions. See
 [composed actions](../examples/io/composed-actions.flx) for a runnable example.
@@ -2294,15 +2338,16 @@ storage before running callbacks or actions. See
 ### Contextual calculus
 
 `_M_` is schematic notation for one statically checked context,
-not a reserved spelling or a type-constructor variable in Flux.
+not a reserved spelling. In a Flux signature, write `~m[~a]` for an
+abstract unary constructor applied to a payload.
 
 ```text
 pure : a -> _M_ a                               @1
 map  : (a -> b) -> _M_ a -> _M_ b                 @:
 apply: _M_ (a -> b) -> _M_ a -> _M_ b             @::
 bind : (a -> _M_ b) -> _M_ a -> _M_ b             @>>
-collect : [_M_ a] -> _M_ [a]                     @//
-traverse : (a -> _M_ b) -> [a] -> _M_ [b]         @>/
+collect : T[_M_ a] -> _M_ T[a]                   @//
+traverse : (a -> _M_ b) -> T[a] -> _M_ T[b]       @>/
 ```
 
 `@1 X` injects a strictly evaluated value into the expected optional,
@@ -2328,8 +2373,41 @@ error type. Map keeps callback results nested; bind uses the returned
 context. In a tacit body, `@>> G F` applies F to the input before binding G.
 Map also supports other collections.
 
-For sequence contexts, collection and traversal enumerate the Cartesian
-product in input order: earlier inputs vary slowest. Zero inputs yield
+#### Ordered structural traversal
+
+`T` is the checked source structure: sequence, optional, or Result with
+a fixed error type. It is independent of the target `_M_`, which can be
+optional, Result, sequence, or action. The symbolic and corresponding
+qualified operations keep the source structure and transform its selected
+payloads; the explicitly fallible-action traversal remains sequence-only.
+
+- A present optional traverses its sole payload.
+- A successful structural Result traverses its sole success payload.
+  Its error type is preserved and can differ from the target Result's
+  error type. A failure from a visited callback belongs to the target.
+- An absent optional or failed structural Result has no payload to visit.
+  Its original empty structure is injected as a successful target value,
+  with its failure provenance unchanged if present. It is not an absence
+  or failure of the target context. A sequence effect therefore produces
+  one alternative containing this empty source structure.
+- An ordinary action target builds a suspension. Traversal callbacks run
+  only when forced, run again on replay, and never run for an empty source.
+  Collection strictly receives the source including any already
+  constructed action values, and forces only its selected action.
+
+```flux
+choices(x: z): [z] := [x (+ x 10z)]
+some : ?z := ?1 5z
+none : ?z := ?0
+present_choices := @>/ &choices some
+empty_choice := @>/ &choices none
+```
+
+Here `present_choices` is `[?1 5 ?1 15]`; `empty_choice` is `[?0]`.
+
+For sequence sources and sequence effects, collection and traversal
+enumerate the Cartesian product in input order: earlier inputs vary
+slowest. Zero inputs yield
 one empty choice; any empty branch yields no choices. Traversal invokes
 callbacks left to right and stops at the first empty branch, without
 calling a later callback. Collection takes already evaluated sequences
@@ -2345,6 +2423,50 @@ operations are strict, including callback construction. A callback that is
 not selected is not invoked. An action containing a result still returns
 the whole result unless the program explicitly chooses the combined
 fallible-action operations above.
+
+#### Constructor-polymorphic contextual operations
+
+A complete function signature can qualify a unary constructor variable:
+`functor ~m` admits map, `applicative ~m` adds injection and application,
+and `monad ~m` adds bind and Kleisli composition. Each stronger qualifier
+implies the weaker ones. The closed instances are optional, result with a
+fixed error type, action, and sequence. Reusing one constructor variable
+never permits mixing contexts or changing a result error type.
+
+```flux
+transform/2 : (~a -> ~b) -> ~m[~a] -> ~m[~b] | functor ~m => @:
+inject/1 : ~a -> ~m[~a] | applicative ~m => @1
+flatten/1 : ~m[~m[~a]] -> ~m[~a] | monad ~m => @>> .
+
+chosen : ?z := inject 7z
+double(x:z):z := * x 2z
+both := transform &double [2z 3z]
+```
+
+The compiler checks these obligations at each instantiation. Built-in
+calls use concrete operation identities; an abstract operation uses the
+constructor evidence passed to its lexical function. Dispatch never inspects
+a runtime value to choose an instance. `@>/` and `@//` also work with
+`applicative ~m` when the traversed structure is a sequence, optional,
+or result with a fixed error type. They use the existing ordered kernels,
+not a strict expansion into repeated `@::`.
+A nominal constructor does not acquire a contextual instance just by being
+unary. Type-level lambdas and user-defined instances are not part of this pass.
+
+#### Ordered tree traversal in a source library
+
+The [tree module](../examples/modules/traversal/demo.flx) defines ordered
+map, fold and traversal over a finite binary sum. It does not register the
+nominal tree as a compiler instance. The traversal accepts any supported
+`applicative ~m`: it collects leaves left to right with a bounded work
+stack, uses the checked sequence traversal for the effect, and maps a
+pure decoder over each successful result to restore the original tree
+shape. It stops invoking the callback when the selected effect stops:
+a Result failure, Optional absence, empty sequence choice, or fatal error.
+The generic Action case calls no user callback until explicitly forced;
+a Result returned by an ordinary action remains data.
+Collecting the finite leaves is still strict, and normal structure,
+depth, memory and work limits apply.
 
 For each of these bind contexts the laws, using function-first bind, are:
 

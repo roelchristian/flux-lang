@@ -3,7 +3,7 @@ mod constraints;
 mod rows;
 mod schemes;
 
-use super::{Constraint, Row, Type};
+use super::{Constraint, ConstructorHead, ConstructorHeadRef, Row, Type};
 use schemes::{free, map_type};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -14,6 +14,8 @@ pub struct InferCtx {
     types: BTreeMap<u32, Type>,
     type_ids: BTreeSet<u32>,
     row_ids: BTreeSet<u32>,
+    constructor_ids: BTreeSet<u32>,
+    constructors: BTreeMap<u32, ConstructorHead>,
     rigid: BTreeSet<u32>,
     rows: BTreeMap<u32, Row>,
     lacks: BTreeMap<u32, BTreeSet<String>>,
@@ -21,6 +23,13 @@ pub struct InferCtx {
 }
 
 type R<T> = Result<T, String>;
+
+#[derive(Clone, Copy)]
+enum Kind {
+    Type,
+    Row,
+    Constructor,
+}
 
 impl InferCtx {
     pub fn new() -> Self {
@@ -60,6 +69,12 @@ impl InferCtx {
         id
     }
 
+    pub(crate) fn fresh_constructor(&mut self) -> u32 {
+        let id = self.fresh_id();
+        self.constructor_ids.insert(id);
+        id
+    }
+
     fn fresh_id(&mut self) -> u32 {
         let id = self.next;
         self.next = self
@@ -72,15 +87,34 @@ impl InferCtx {
     /// Whether a formerly unresolved ordinary or row variable acquired a
     /// substitution. Inference uses this to wake only dependent obligations.
     pub(crate) fn variable_linked(&self, id: u32) -> bool {
-        self.types.contains_key(&id) || self.rows.contains_key(&id)
+        self.types.contains_key(&id)
+            || self.rows.contains_key(&id)
+            || self.constructors.contains_key(&id)
     }
 
     pub fn resolve(&self, ty: &Type) -> Type {
         map_type(
             ty,
             &|v| self.types.get(&v).map_or(Type::Var(v), |t| self.resolve(t)),
+            &|id, item| self.resolve_constructor(id).apply(item),
             &|row| Type::Record(self.resolve_row(row)),
         )
+    }
+
+    fn resolve_constructor(&self, mut id: u32) -> ConstructorHead {
+        loop {
+            match self.constructors.get(&id) {
+                Some(ConstructorHead::Var(next)) => id = *next,
+                Some(ConstructorHead::Result(err)) => {
+                    return ConstructorHead::Result(Box::new(self.resolve(err)));
+                }
+                Some(ConstructorHead::ActRes(err)) => {
+                    return ConstructorHead::ActRes(Box::new(self.resolve(err)));
+                }
+                Some(head) => return head.clone(),
+                None => return ConstructorHead::Var(id),
+            }
+        }
     }
 
     fn resolve_row(&self, row: &Row) -> Row {
@@ -135,14 +169,19 @@ impl InferCtx {
         self.check_pending()
     }
 
-    fn register_kind(&mut self, id: u32, row: bool) -> R<()> {
-        let (same, other) = if row {
-            (&mut self.row_ids, &self.type_ids)
-        } else {
-            (&mut self.type_ids, &self.row_ids)
+    fn register_kind(&mut self, id: u32, kind: Kind) -> R<()> {
+        let (same, other1, other2) = match kind {
+            Kind::Type => (&mut self.type_ids, &self.row_ids, &self.constructor_ids),
+            Kind::Row => (&mut self.row_ids, &self.type_ids, &self.constructor_ids),
+            Kind::Constructor => (&mut self.constructor_ids, &self.type_ids, &self.row_ids),
         };
-        if other.contains(&id) {
-            return Err(format!("variable {id} cannot have both type and row kind"));
+        if other1.contains(&id) || other2.contains(&id) {
+            let conflict = match kind {
+                Kind::Type if other1.contains(&id) => "both type and row kind",
+                Kind::Row if other1.contains(&id) => "both type and row kind",
+                _ => "both constructor and non-constructor kind",
+            };
+            return Err(format!("variable {id} cannot have {conflict}"));
         }
         self.next = self.next.max(
             id.checked_add(1)
@@ -154,10 +193,11 @@ impl InferCtx {
 
     pub(crate) fn register(&mut self, t: &Type) -> R<()> {
         t.try_visit(|t| match t {
-            Type::Var(id) => self.register_kind(*id, false),
+            Type::Var(id) => self.register_kind(*id, Kind::Type),
+            Type::ApplyCtor(id, _) => self.register_kind(*id, Kind::Constructor),
             Type::Record(row) => {
                 if let Some(id) = row.tail {
-                    self.register_kind(id, true)?;
+                    self.register_kind(id, Kind::Row)?;
                 }
                 self.register_row(&self.resolve_row(row))
             }
@@ -183,17 +223,14 @@ impl InferCtx {
                 if self.rigid.contains(v) {
                     return Err(format!("annotated type variable ~t{v} must remain distinct and general; cannot unify with {t}"));
                 }
-                let occurs = |ty: &Type| match ty {
-                    Var(id) => (id == v).then_some(()),
-                    Record(row) => (row.tail == Some(*v)).then_some(()),
-                    _ => None,
-                };
+                let occurs = |ty: &Type| (ty.variable_id() == Some(*v)).then_some(());
                 if t.find_map(occurs).is_some() {
                     return Err(format!("occurs check failed: ~t{v} occurs in {t}"));
                 }
                 self.types.insert(*v, t.clone());
                 Ok(())
             }
+            (ApplyCtor(..), _) | (_, ApplyCtor(..)) => self.unify_constructor_types(a, b),
             (Seq(x), Seq(y))
             | (Optional(x), Optional(y))
             | (Action(x), Action(y))
@@ -233,5 +270,47 @@ impl InferCtx {
             _ if a == b => Ok(()),
             _ => Err(format!("cannot unify {a} with {b}")),
         }
+    }
+
+    fn unify_constructor_types(&mut self, a: &Type, b: &Type) -> R<()> {
+        let (Some((head_a, arg_a)), Some((head_b, arg_b))) =
+            (a.constructor_parts(), b.constructor_parts())
+        else {
+            return Err(format!(
+                "cannot unify unary constructor application {a} with {b}"
+            ));
+        };
+        use ConstructorHeadRef::Var;
+        match (head_a, head_b) {
+            (Var(a), Var(b)) if a == b => {}
+            (Var(a), Var(b)) if self.rigid.contains(&a) && !self.rigid.contains(&b) => {
+                self.bind_constructor(b, head_a)?;
+            }
+            (Var(id), other) | (other, Var(id)) => self.bind_constructor(id, other)?,
+            _ => unreachable!("one operand has an abstract constructor head"),
+        }
+        self.unify_inner(arg_a, arg_b)
+    }
+
+    fn bind_constructor(&mut self, id: u32, target: ConstructorHeadRef<'_>) -> R<()> {
+        if self.rigid.contains(&id) {
+            return Err(format!(
+                "annotated constructor variable ~m{id} must remain distinct and general"
+            ));
+        }
+        // Result-like contexts each fix an error type which may itself contain
+        // this head. Check it before making the substitution.
+        if let ConstructorHeadRef::Result(err) | ConstructorHeadRef::ActRes(err) = target {
+            if err
+                .find_map(|t| (t.variable_id() == Some(id)).then_some(()))
+                .is_some()
+            {
+                return Err(format!(
+                    "occurs check failed: ~m{id} occurs in result error {err}"
+                ));
+            }
+        }
+        self.constructors.insert(id, target.owned());
+        Ok(())
     }
 }

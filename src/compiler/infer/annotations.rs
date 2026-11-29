@@ -1,5 +1,5 @@
 //! Canonical annotation conversion and callable signatures.
-use super::{a, b, function, o, p, result, s, Engine, Signature, R};
+use super::{a, b, function, o, p, result, s, AnnotationVariable, Engine, Signature, R};
 use crate::parser::{TypeAnnotation, TypeAnnotationKind, TypePrimitive};
 use crate::types::{Prim, Row, Type};
 use std::collections::HashMap;
@@ -8,7 +8,7 @@ impl Engine<'_> {
     pub(super) fn annotation(
         &mut self,
         t: &TypeAnnotation,
-        vars: &mut HashMap<String, Type>,
+        vars: &mut HashMap<String, AnnotationVariable>,
     ) -> R<Type> {
         let start = self.start;
         let active = self.active.take();
@@ -27,7 +27,7 @@ impl Engine<'_> {
     fn annotation_inner(
         &mut self,
         t: &TypeAnnotation,
-        vars: &mut HashMap<String, Type>,
+        vars: &mut HashMap<String, AnnotationVariable>,
     ) -> R<Type> {
         use TypeAnnotationKind as K;
         Ok(match &t.kind {
@@ -133,29 +133,46 @@ impl Engine<'_> {
                 )
             }
             K::Variable(name) => {
-                let t = vars
-                    .entry(name.clone())
-                    .or_insert_with(|| self.cx.fresh())
-                    .clone();
-                if !matches!(t, Type::Var(_)) {
-                    return Err(self.err(format!("{name} is a row variable, not an ordinary type")));
+                let variable = *vars.entry(name.clone()).or_insert_with(|| {
+                    let Type::Var(id) = self.cx.fresh() else {
+                        unreachable!("fresh ordinary variable");
+                    };
+                    AnnotationVariable::Type(id)
+                });
+                match variable {
+                    AnnotationVariable::Type(id) => Type::Var(id),
+                    AnnotationVariable::Row(_) => {
+                        return Err(
+                            self.err(format!("{name} is a row variable, not an ordinary type"))
+                        )
+                    }
+                    AnnotationVariable::Constructor(_) => {
+                        return Err(self.err(format!(
+                            "{name} has unary constructor kind, not an ordinary type"
+                        )))
+                    }
                 }
-                t
+            }
+            K::ConstructorApply(name, item) => {
+                let variable = *vars.entry(name.clone()).or_insert_with(|| {
+                    AnnotationVariable::Constructor(self.cx.fresh_constructor())
+                });
+                let AnnotationVariable::Constructor(id) = variable else {
+                    return Err(self.err(format!("{name} was already used as an ordinary type or row variable and cannot be a unary constructor")));
+                };
+                Type::ApplyCtor(id, b(self.annotation(item, vars)?))
             }
             K::OpenRecord(fs, name) => {
-                let marker = vars
+                let variable = *vars
                     .entry(name.clone())
-                    .or_insert_with(|| {
-                        Type::Record(Row {
-                            fields: vec![],
-                            tail: Some(self.cx.fresh_row()),
-                        })
-                    })
-                    .clone();
-                let Type::Record(Row { tail: Some(id), .. }) = marker else {
-                    return Err(self.err(format!(
-                        "{name} is an ordinary type variable, not a row variable"
-                    )));
+                    .or_insert_with(|| AnnotationVariable::Row(self.cx.fresh_row()));
+                let AnnotationVariable::Row(id) = variable else {
+                    let kind = match variable {
+                        AnnotationVariable::Type(_) => "an ordinary type variable",
+                        AnnotationVariable::Constructor(_) => "a unary constructor variable",
+                        _ => unreachable!("row case excluded"),
+                    };
+                    return Err(self.err(format!("{name} is {kind}, not a row variable")));
                 };
                 let ty = Type::Record(Row {
                     fields: fs

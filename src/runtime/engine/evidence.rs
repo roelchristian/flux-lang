@@ -1,9 +1,10 @@
 //! Instantiate checked type and row evidence for a lexical callable application.
 use super::Eval;
 use crate::{
+    core::operation::{ContextForm, ContextKind},
     hir::{CoreOp, LiftMode},
     hir_eval::{resources, NumericResult, V},
-    types::{Row, Type},
+    types::{ConstructorHead, ConstructorHeadRef, Row, Type},
 };
 use std::rc::Rc;
 
@@ -11,6 +12,7 @@ use std::rc::Rc;
 pub(super) struct Instances {
     types: resources::TrackedMap<u32, OwnedEvidence<Type>>,
     rows: resources::TrackedMap<u32, OwnedEvidence<RowInstance>>,
+    constructors: resources::TrackedMap<u32, OwnedEvidence<ConstructorHead>>,
     _header: Option<resources::MemoryReservation>,
 }
 
@@ -33,6 +35,34 @@ impl Instances {
                 id,
                 OwnedEvidence {
                     value: actual.clone(),
+                    _payload: memory,
+                },
+            )?;
+        }
+        Ok(())
+    }
+
+    fn capture_constructor(
+        &mut self,
+        id: u32,
+        actual: ConstructorHeadRef<'_>,
+    ) -> NumericResult<()> {
+        if self.constructors.get(&id).is_none() {
+            self.constructors.prepare(&id)?;
+            let bytes = match actual {
+                ConstructorHeadRef::Result(err) | ConstructorHeadRef::ActRes(err) => {
+                    size_of::<Type>()
+                        .checked_add(type_heap_bytes(err)?)
+                        .ok_or(resources::TRACKED_MEMORY_LIMIT)?
+                }
+                ConstructorHeadRef::Named(name) => name.name.len(),
+                _ => 0,
+            };
+            let memory = resources::reserve(bytes)?;
+            self.constructors.try_insert(
+                id,
+                OwnedEvidence {
+                    value: actual.owned(),
                     _payload: memory,
                 },
             )?;
@@ -126,9 +156,11 @@ impl EvidenceBytes {
 
     fn type_node(&mut self, node: &Type) -> NumericResult<()> {
         match node {
-            Type::Seq(_) | Type::Optional(_) | Type::Action(_) | Type::Table(_) => {
-                self.slots::<Type>(1)
-            }
+            Type::Seq(_)
+            | Type::Optional(_)
+            | Type::Action(_)
+            | Type::Table(_)
+            | Type::ApplyCtor(..) => self.slots::<Type>(1),
             Type::Dict(..) | Type::Fun(..) | Type::Result(..) => self.slots::<Type>(2),
             Type::Tuple(items) => self.slots::<Type>(items.len()),
             Type::Nominal(id) => self.add(id.name.len()),
@@ -170,7 +202,11 @@ pub(super) fn contains_open_row(ty: &Type) -> bool {
         Type::Record(row) => {
             row.tail.is_some() || row.fields.iter().any(|(_, ty)| contains_open_row(ty))
         }
-        Type::Seq(t) | Type::Table(t) | Type::Optional(t) | Type::Action(t) => contains_open_row(t),
+        Type::Seq(t)
+        | Type::Table(t)
+        | Type::Optional(t)
+        | Type::Action(t)
+        | Type::ApplyCtor(_, t) => contains_open_row(t),
         Type::Dict(a, b) | Type::Fun(a, b) | Type::Result(a, b) => {
             contains_open_row(a) || contains_open_row(b)
         }
@@ -199,6 +235,16 @@ pub(super) fn fit_instance(
         (Type::Var(i), t) if !matches!(t, Type::Var(_)) => instances
             .get_or_insert_with(Instances::default)
             .capture_type(*i, t)?,
+        (Type::ApplyCtor(id, item), actual) => {
+            if let Some((head, payload)) = actual.constructor_parts() {
+                if head != ConstructorHeadRef::Var(*id) {
+                    instances
+                        .get_or_insert_with(Instances::default)
+                        .capture_constructor(*id, head)?;
+                }
+                fit_instance(item, payload, instances)?;
+            }
+        }
         (Type::Seq(a), Type::Seq(b))
         | (Type::Table(a), Type::Table(b))
         | (Type::Optional(a), Type::Optional(b))
@@ -289,6 +335,44 @@ pub(super) fn result_type(mut t: &Type, n: usize) -> &Type {
 }
 
 impl Eval<'_> {
+    /// Resolve a checked method from lexically supplied constructor evidence.
+    /// There is no runtime instance search or inspection of operand values.
+    pub(super) fn contextual_kernel(
+        &self,
+        op: CoreOp,
+        mut head: u32,
+        env: usize,
+    ) -> Option<CoreOp> {
+        let form = ContextForm::evidence_form(op)?;
+        let mut cursor = self.frames[env].type_scope;
+        for _ in 0..64 {
+            let frame = &self.frames[cursor?];
+            cursor = frame.parent.and_then(|p| self.frames[p].type_scope);
+            let Some(witness) = frame
+                .instances
+                .as_ref()
+                .and_then(|i| i.constructors.get(&head))
+            else {
+                continue;
+            };
+            let kind = match &witness.value {
+                ConstructorHead::Var(next) => {
+                    head = *next;
+                    continue;
+                }
+                ConstructorHead::Optional => ContextKind::Optional,
+                ConstructorHead::Seq => ContextKind::Sequence,
+                ConstructorHead::Action => ContextKind::Action,
+                ConstructorHead::Result(_) => ContextKind::Result,
+                ConstructorHead::ActRes(_) => ContextKind::ActRes,
+                ConstructorHead::ActOpt => ContextKind::ActOpt,
+                ConstructorHead::Named(_) => return None,
+            };
+            return form.builtin_kernel(kind);
+        }
+        None
+    }
+
     pub(super) fn type_at(&self, ty: &Type, env: usize) -> Type {
         fn subst(e: &Eval<'_>, ty: &Type, scope: Option<usize>, fuel: usize) -> Type {
             if scope.is_none() || fuel == 0 {
@@ -311,6 +395,41 @@ impl Eval<'_> {
                         cursor = frame.parent.and_then(|p| e.frames[p].type_scope);
                     }
                     ty.clone()
+                }
+                Type::ApplyCtor(id, item) => {
+                    let mut wanted = *id;
+                    let mut cursor = scope;
+                    let mut steps = fuel;
+                    let value = recur(item);
+                    while let Some(i) = cursor {
+                        if steps == 0 {
+                            break;
+                        }
+                        steps -= 1;
+                        let frame = &e.frames[i];
+                        cursor = frame.parent.and_then(|p| e.frames[p].type_scope);
+                        let Some(witness) = frame
+                            .instances
+                            .as_ref()
+                            .and_then(|i| i.constructors.get(&wanted))
+                        else {
+                            continue;
+                        };
+                        match &witness.value {
+                            ConstructorHead::Var(next) => wanted = *next,
+                            ConstructorHead::Result(err) => {
+                                return Type::Result(
+                                    Box::new(value),
+                                    Box::new(subst(e, err, cursor, steps)),
+                                );
+                            }
+                            ConstructorHead::ActRes(err) => {
+                                return Type::actres(subst(e, err, cursor, steps), value);
+                            }
+                            head => return head.clone().apply(value),
+                        }
+                    }
+                    Type::ApplyCtor(wanted, Box::new(value))
                 }
                 Type::Seq(t) => Type::Seq(Box::new(recur(t))),
                 Type::Table(t) => Type::Table(Box::new(recur(t))),
@@ -412,6 +531,28 @@ mod tests {
             ..Default::default()
         })
         .unwrap()
+    }
+
+    #[test]
+    fn constructor_evidence_reserves_the_fixed_result_error_once() {
+        let _scope = scope(10_000);
+        let before = available_memory();
+        let actual = Type::Result(
+            Box::new(Type::Prim(Prim::Z)),
+            Box::new(Type::Record(Row {
+                fields: vec![("field".repeat(200), Type::Prim(Prim::S))],
+                tail: None,
+            })),
+        );
+        let template = Type::ApplyCtor(1, Box::new(Type::Prim(Prim::Z)));
+        let mut instances = None;
+        fit_instance(&template, &actual, &mut instances).unwrap();
+        let after = available_memory();
+        assert!(before - after >= 1_000);
+        fit_instance(&template, &actual, &mut instances).unwrap();
+        assert_eq!(available_memory(), after);
+        drop(instances);
+        assert_eq!(available_memory(), before);
     }
 
     #[test]

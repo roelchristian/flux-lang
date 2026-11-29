@@ -44,6 +44,9 @@ pub struct ExprNode {
 pub enum Target {
     Symbol(SymbolId),
     Builtin(CoreOp),
+    /// Invoke an admitted contextual method from the lexical constructor
+    /// witness. Ordinary builtin aliases are still not admitted HIR targets.
+    Contextual(CoreOp, u32),
     Constructor(SymbolId),
     Projection(Box<str>),
 }

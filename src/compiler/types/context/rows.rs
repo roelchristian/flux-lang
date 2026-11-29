@@ -6,7 +6,7 @@ use std::collections::BTreeSet;
 
 impl InferCtx {
     fn add_lacks(&mut self, id: u32, labels: BTreeSet<String>) -> R<()> {
-        self.register_kind(id, true)?;
+        self.register_kind(id, super::Kind::Row)?;
         let known = self.lacks.entry(id).or_default();
         if self.rigid.contains(&id) {
             if let Some(label) = labels.difference(known).next() {

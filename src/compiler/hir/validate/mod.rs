@@ -18,9 +18,10 @@ use crate::{
 use crate::{core::operation::Operation, resolve::SymbolId};
 use lexical::validate_lexical_ownership;
 use operations::{
-    algebra_signature, complex_arithmetic_signature, contextual_signature, dense_signature,
-    is_complex_arithmetic, is_new_dense_operation, layout_matches, mathesis_signature,
-    structured_signature, text_monoid_signature, uses_contextual_signature,
+    abstract_contextual_signature, algebra_signature, complex_arithmetic_signature,
+    contextual_signature, dense_signature, is_complex_arithmetic, is_new_dense_operation,
+    layout_matches, mathesis_signature, relational_same, structured_signature,
+    text_monoid_signature, uses_contextual_signature,
 };
 use std::collections::{HashMap, HashSet};
 
@@ -54,6 +55,39 @@ fn definition(
 ) -> Result<(), Error> {
     edge(def.body, limit, def.span)?;
     introduce(symbols, def.symbol, def.span)?;
+    if def.scheme.ty.contains_abstract_constructor() {
+        let bad = || invalid(def.span, "invalid constructor-polymorphic HIR declaration");
+        let ty = &def.scheme.ty;
+        let mut heads = HashSet::new();
+        ty.visit(|node| {
+            if let Type::ApplyCtor(id, _) = node {
+                heads.insert(*id);
+            }
+        });
+        // Row and ordinary substitutions occupy disjoint spaces even when
+        // untrusted HIR tries to reuse a raw identifier.
+        if ty
+            .find_map(|node| match node {
+                Type::Var(id) if heads.contains(id) => Some(()),
+                Type::Record(row) if row.tail.is_some_and(|id| heads.contains(&id)) => Some(()),
+                _ => None,
+            })
+            .is_some()
+        {
+            return Err(bad());
+        }
+        let mut result = ty;
+        for _ in &def.formals {
+            let Type::Fun(_, out) = result else {
+                return Err(bad());
+            };
+            result = out;
+        }
+        let body = &p.node(def.body).ty;
+        if *body != Type::Never && !relational_same(body, result) {
+            return Err(bad());
+        }
+    }
     if let Some(inputs) = p.shape_inputs(def.symbol) {
         let bad = || invalid(def.span, "invalid HIR array shape input contract");
         if inputs.len() != def.formals.len() || inputs.iter().all(Option::is_none) {
@@ -151,6 +185,13 @@ fn target(
             }
             builtins::for_operation(*op)
                 .ok_or_else(|| invalid(span, format!("unregistered HIR builtin {op:?}")))?
+                .arity
+        }
+        Target::Contextual(op, _) => {
+            crate::core::operation::ContextForm::evidence_form(*op)
+                .ok_or_else(|| invalid(span, "invalid HIR contextual witness operation"))?;
+            builtins::for_operation(*op)
+                .ok_or_else(|| invalid(span, "unregistered HIR contextual witness operation"))?
                 .arity
         }
         Target::Projection(_) => 1,
@@ -466,6 +507,29 @@ pub fn validate(p: &HirProgram) -> Result<(), Error> {
             ExprKind::Load(id) => references.push((*id, at, SymbolUse::Load)),
             ExprKind::Reference(t) => {
                 target(p, t, None, at, &mut references)?;
+                if let Target::Contextual(op, head) = t {
+                    let arity = builtins::for_operation(*op)
+                        .expect("validated contextual target")
+                        .arity;
+                    let mut inputs = Vec::with_capacity(arity);
+                    let mut output = &node.ty;
+                    for _ in 0..arity {
+                        let Type::Fun(arg, tail) = output else {
+                            return Err(invalid(
+                                at,
+                                "incomplete HIR constructor-evidence callable type",
+                            ));
+                        };
+                        inputs.push(arg.as_ref());
+                        output = tail;
+                    }
+                    let class = abstract_contextual_signature(*op, *head, &inputs, output, at)?;
+                    capabilities.require(
+                        class,
+                        &crate::types::Class::constructor_obligation(*head),
+                        at,
+                    )?;
+                }
                 if let Target::Builtin(op) = t {
                     let spec = builtins::for_operation(*op).expect("validated target");
                     if capabilities::has_class_contract(*op) {
@@ -545,6 +609,15 @@ pub fn validate(p: &HirProgram) -> Result<(), Error> {
                 target(p, t, Some(ids.len()), at, &mut references)?;
                 for &id in ids {
                     child(id)?;
+                }
+                if let Target::Contextual(op, head) = t {
+                    let inputs: Vec<_> = ids.iter().map(|id| &p.node(*id).ty).collect();
+                    let class = abstract_contextual_signature(*op, *head, &inputs, &node.ty, at)?;
+                    capabilities.require(
+                        class,
+                        &crate::types::Class::constructor_obligation(*head),
+                        at,
+                    )?;
                 }
                 if let Target::Builtin(op) = t {
                     let spec = builtins::for_operation(*op).expect("validated target");
@@ -1450,6 +1523,105 @@ traverse : (z -> [s]) -> [z] -> [[s]] := &alternatives.traverse
                         .contains("HIR contextual operation"));
                 }
             }
+        }
+    }
+
+    #[test]
+    fn traversal_shape_and_result_error_layers_are_independently_admitted() {
+        let ir = checked_hir(
+            r#"
+<< "res"
+callback(x:z):q^z := ^1 1q
+source:z^s := ^1 3z
+direct := @>/ &callback source
+reference : (z -> q^z) -> (z^s) -> (q^s)^z := &res.traverse
+"#,
+        );
+        validate(&ir).unwrap();
+        for reference in [false, true] {
+            for forged in [
+                Type::Result(
+                    Box::new(Type::Optional(Box::new(Type::Prim(Prim::Q)))),
+                    Box::new(Type::Prim(Prim::Z)),
+                ),
+                Type::Result(
+                    Box::new(Type::Result(
+                        Box::new(Type::Prim(Prim::Q)),
+                        Box::new(Type::Prim(Prim::Z)),
+                    )),
+                    Box::new(Type::Prim(Prim::Z)),
+                ),
+                Type::Result(
+                    Box::new(Type::Result(
+                        Box::new(Type::Prim(Prim::Q)),
+                        Box::new(Type::Prim(Prim::S)),
+                    )),
+                    Box::new(Type::Prim(Prim::S)),
+                ),
+            ] {
+                let mut modified = ir.clone();
+                let node = modified
+                    .arena
+                    .iter_mut()
+                    .find(|node| match node.kind {
+                        ExprKind::Call(Target::Builtin(CoreOp::ResTraverse), _) => !reference,
+                        ExprKind::Reference(Target::Builtin(CoreOp::ResTraverse)) => reference,
+                        _ => false,
+                    })
+                    .unwrap();
+                let mut ty = &mut node.ty;
+                if reference {
+                    for _ in 0..2 {
+                        let Type::Fun(_, next) = ty else {
+                            panic!("expected checked callable");
+                        };
+                        ty = next;
+                    }
+                }
+                *ty = forged;
+                assert!(validate(&modified)
+                    .unwrap_err()
+                    .message
+                    .contains("HIR contextual operation"));
+            }
+        }
+    }
+
+    #[test]
+    fn selected_fold_rejects_forged_accumulator_type() {
+        let ir = checked_hir(
+            r#"
+chosen : ?z := ?1 3z
+direct := /: &+ 1z chosen
+reference : (z -> z -> z) -> z -> ?z -> z := &/:
+"#,
+        );
+        validate(&ir).unwrap();
+        for reference in [false, true] {
+            let mut modified = ir.clone();
+            let node = modified
+                .arena
+                .iter_mut()
+                .find(|node| match node.kind {
+                    ExprKind::Call(Target::Builtin(CoreOp::Fold), _) => !reference,
+                    ExprKind::Reference(Target::Builtin(CoreOp::Fold)) => reference,
+                    _ => false,
+                })
+                .unwrap();
+            let mut ty = &mut node.ty;
+            if reference {
+                for _ in 0..3 {
+                    let Type::Fun(_, next) = ty else {
+                        panic!("expected fold callable");
+                    };
+                    ty = next;
+                }
+            }
+            *ty = Type::Prim(Prim::S);
+            assert!(validate(&modified)
+                .unwrap_err()
+                .message
+                .contains("HIR contextual operation"));
         }
     }
 
