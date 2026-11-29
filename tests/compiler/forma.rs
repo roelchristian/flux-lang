@@ -1,6 +1,6 @@
 use super::{run_script, script};
 use crate::support::{canonical_flux, flux, TempDir};
-use flux_lang::{hir, infer, parser, resolve};
+use flux_lang::{hir, infer, resolve};
 
 fn pass(source: &str, expected: &str) {
     pass_modes(source, expected, flux);
@@ -197,7 +197,8 @@ fn imported_shapes_are_visible_and_hir_validates_the_admitted_guards() {
     assert!(out.status.success(), "{out:?}");
     assert!(String::from_utf8_lossy(&out.stdout).contains("array[z | ~len]->array[z | ~len]"));
 
-    let p = parser::parse("id(x: array[z; 2]): array[z; 2] := x\n! => ()\n").unwrap();
+    let p = crate::support::parse_historical("id(x: array[z; 2]): array[z; 2] := x\n! => ()\n")
+        .unwrap();
     let n = resolve::resolve(&p).unwrap();
     let i = infer::infer(&p, &n).unwrap();
     let mut h = hir::lower(&p, &i, &n).unwrap();

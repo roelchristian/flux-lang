@@ -419,7 +419,7 @@ fn generated_exact_specimens_agree_with_named_and_legacy_hir_in_all_modes() {
 
 #[test]
 fn elaborated_callable_arity_and_inferred_schemes_match_named_equivalents() {
-    use flux_lang::{infer, parser, resolve};
+    use flux_lang::{infer, resolve};
     use std::collections::BTreeMap;
     let alpha = |scheme: &str| {
         let mut segments = scheme.split('~');
@@ -439,12 +439,12 @@ fn elaborated_callable_arity_and_inferred_schemes_match_named_equivalents() {
         canonical
     };
     let schemes = |src| {
-        let parsed = parser::parse(src).unwrap();
+        let parsed = crate::support::parse_historical(src).unwrap();
         let resolved = resolve::resolve(&parsed).unwrap();
         let checked = infer::infer(&parsed, &resolved).unwrap();
         assert_eq!(
             parsed.identified_expressions().collect::<Vec<_>>(),
-            parser::parse(src)
+            crate::support::parse_historical(src)
                 .unwrap()
                 .identified_expressions()
                 .collect::<Vec<_>>()

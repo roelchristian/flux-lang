@@ -173,7 +173,7 @@ fn render_visible(text: &str, preserve_lines: bool) -> String {
 
 impl Session {
     #[cfg(test)]
-    pub(super) fn new(options: RuntimeOptions, interactive: bool) -> Self {
+    pub(super) fn historical(options: RuntimeOptions, interactive: bool) -> Self {
         Self::with_syntax(options, interactive, SyntaxPolicy::Historical)
     }
 
@@ -316,12 +316,13 @@ impl Session {
         if last.text == ";" && tokens.len() == 1 {
             return Err("expected an expression".into());
         }
-        let expression =
-            if last.text == ";" && !flux_lang::parser::needs_continuation(original.trim_end()) {
-                format!("{} {}", &original[..last.start], &original[last.end..])
-            } else {
-                original.to_owned()
-            };
+        let expression = if last.text == ";"
+            && !flux_lang::parser::needs_continuation_with_syntax(original.trim_end(), self.syntax)
+        {
+            format!("{} {}", &original[..last.start], &original[last.end..])
+        } else {
+            original.to_owned()
+        };
         // Keep a comment from consuming the synthetic closing delimiter.
         let (source, prefix, indent) = if self.syntax == SyntaxPolicy::Canonical {
             const OPEN: &str = "! =>\n";
@@ -764,7 +765,7 @@ mod tests {
 
     #[test]
     fn transactions_and_introspection_do_not_run_initializers() {
-        let mut session = Session::new(RuntimeOptions::default(), false);
+        let mut session = Session::historical(RuntimeOptions::default(), false);
         let mut out = Vec::new();
         step(
             &mut session,
@@ -809,7 +810,7 @@ mod tests {
         let importer = temp.0.join("root.flx");
         fs::write(&dependency, ">> (n); n:z := 1z;").unwrap();
         fs::write(&importer, "<< \"./lib.flx\" : l;").unwrap();
-        let mut session = Session::new(RuntimeOptions::default(), false);
+        let mut session = Session::historical(RuntimeOptions::default(), false);
         let mut out = Vec::new();
         step(
             &mut session,
@@ -837,7 +838,7 @@ mod tests {
 
     #[test]
     fn interactive_diagnostic_uses_original_snippet_coordinates() {
-        let mut session = Session::new(RuntimeOptions::default(), true);
+        let mut session = Session::historical(RuntimeOptions::default(), true);
         let error = step(&mut session, ":type + 1", &mut Vec::new()).unwrap_err();
         assert!(error.contains("<repl>:1:4"), "{error}");
         assert!(error.contains("+ 1") && !error.contains("!{"), "{error}");
@@ -849,7 +850,7 @@ mod tests {
 
     #[test]
     fn history_contains_only_successes_and_reset_does_not_replay_effects() {
-        let mut session = Session::new(RuntimeOptions::default(), false);
+        let mut session = Session::historical(RuntimeOptions::default(), false);
         let mut out = Vec::new();
         step(&mut session, "n := 5z", &mut out).unwrap();
         step(&mut session, ":set precision 8", &mut out).unwrap();
@@ -867,7 +868,7 @@ mod tests {
 
     #[test]
     fn history_never_echoes_controls_from_unevaluated_comments() {
-        let mut session = Session::new(RuntimeOptions::default(), false);
+        let mut session = Session::historical(RuntimeOptions::default(), false);
         let mut out = Vec::new();
         let original = "12 -- \u{1b}[2J";
         step(&mut session, original, &mut out).unwrap();
@@ -883,7 +884,7 @@ mod tests {
 
     #[test]
     fn plain_view_is_still_bounded_and_safe() {
-        let mut session = Session::new(RuntimeOptions::default(), false);
+        let mut session = Session::historical(RuntimeOptions::default(), false);
         let mut out = Vec::new();
         step(&mut session, ":set display plain", &mut out).unwrap();
         step(&mut session, ":view .. 1 10000", &mut out).unwrap();

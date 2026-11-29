@@ -1,7 +1,7 @@
 //! Canonical annotation AST, token normalisation and type grammar.
 
-use super::{is_qualified_ident, PResult};
-use crate::lexer::{is_ident, lex, Token};
+use super::{is_qualified_ident, PResult, SyntaxPolicy};
+use crate::lexer::{is_ident, Token};
 use crate::Error;
 use std::{collections::HashSet, ops::Range};
 
@@ -88,7 +88,15 @@ impl std::fmt::Display for TypeAnnotation {
 /// Standalone type syntax for static library metadata. Program annotations
 /// consume their original tokens directly and retain program-relative spans.
 pub fn parse_type_annotation(source: &str) -> PResult<TypeAnnotation> {
-    let tokens = lex(source)?;
+    parse_type_annotation_with_syntax(source, SyntaxPolicy::default())
+}
+
+/// Parse a standalone type annotation under an explicit syntax policy.
+pub fn parse_type_annotation_with_syntax(
+    source: &str,
+    syntax: SyntaxPolicy,
+) -> PResult<TypeAnnotation> {
+    let tokens = syntax.lex(source)?;
     annotation_tokens(&tokens, source.len())
 }
 

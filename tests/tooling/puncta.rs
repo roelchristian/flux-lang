@@ -218,7 +218,10 @@ fn canonical_mode_rejects_only_legacy_builtin_occurrences_with_authored_spans() 
                 && error.message.contains(&format!("write `{replacement}`")),
             "{source:?}: {error:?}"
         );
-        assert!(flux_lang::parser::parse(source).is_ok(), "{source:?}");
+        assert!(
+            crate::support::parse_historical(source).is_ok(),
+            "{source:?}"
+        );
     }
 }
 
@@ -263,7 +266,10 @@ fn canonical_mode_retires_hooks_but_keeps_explicit_forks() {
         .unwrap_err();
         assert_eq!(error.start, source.find("@?").unwrap());
         assert!(error.message.contains("legacy tacit hook"));
-        assert!(flux_lang::parser::parse(source).is_ok(), "{source:?}");
+        assert!(
+            crate::support::parse_historical(source).is_ok(),
+            "{source:?}"
+        );
     }
     let dir = TempDir::with_script(
         "flux-ordo-forks",

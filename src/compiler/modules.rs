@@ -185,7 +185,7 @@ pub fn read_fragment(path: impl AsRef<Path>) -> Result<(PathBuf, String), LoadEr
 
 /// Load a root program and its explicit local source imports.
 pub fn load(path: impl AsRef<Path>) -> Result<LoadedProgram, LoadError> {
-    load_with_syntax(path, SyntaxPolicy::Historical)
+    load_with_syntax(path, SyntaxPolicy::default())
 }
 
 /// Load a file graph with an explicit surface syntax policy.
@@ -238,7 +238,7 @@ fn load_path(
 /// Load a source string with an explicit path identity and import base. The
 /// root file itself is not opened; only its declared dependencies are.
 pub fn load_virtual(path: impl AsRef<Path>, source: &str) -> Result<LoadedProgram, LoadError> {
-    load_virtual_with_syntax(path, source, SyntaxPolicy::Historical)
+    load_virtual_with_syntax(path, source, SyntaxPolicy::default())
 }
 
 /// Load an in-memory root source and its imports in the selected syntax.
@@ -342,7 +342,17 @@ pub fn load_virtual_parts(
     path: impl AsRef<Path>,
     parts: &[(PathBuf, String)],
 ) -> Result<LoadedProgram, LoadError> {
-    load_parts(path.as_ref(), parts, false, SyntaxPolicy::Historical)
+    load_virtual_parts_with_syntax(path, parts, SyntaxPolicy::default())
+}
+
+/// Assemble a virtual module with an explicit admission policy for all parts
+/// and imported modules.
+pub fn load_virtual_parts_with_syntax(
+    path: impl AsRef<Path>,
+    parts: &[(PathBuf, String)],
+    syntax: SyntaxPolicy,
+) -> Result<LoadedProgram, LoadError> {
+    load_parts(path.as_ref(), parts, false, syntax)
 }
 
 /// Assemble independently complete REPL submissions. Finish each part's
@@ -352,7 +362,7 @@ pub fn load_repl_parts(
     path: impl AsRef<Path>,
     parts: &[(PathBuf, String)],
 ) -> Result<LoadedProgram, LoadError> {
-    load_repl_parts_with_syntax(path, parts, SyntaxPolicy::Historical)
+    load_repl_parts_with_syntax(path, parts, SyntaxPolicy::default())
 }
 
 /// Assemble REPL fragments under a selected surface mode without mixing policies
@@ -798,7 +808,7 @@ mod tests {
             !{ + a.value b.value };
         "#,
         );
-        let loaded = load(main).unwrap();
+        let loaded = load_with_syntax(main, SyntaxPolicy::Historical).unwrap();
         assert_eq!(loaded.module_inputs.len(), 4);
         assert_eq!(loaded.sources.files().len(), 4);
         assert_eq!(loaded.program.defs.len(), 3);
@@ -817,7 +827,9 @@ mod tests {
         let fx = Fixture::new();
         let a = fx.put("a.flx", "\n<< \"./b.flx\";");
         fx.put("b.flx", "\n\n<< \"./a.flx\";");
-        let cycle = load(&a).unwrap_err().diagnostic();
+        let cycle = load_with_syntax(&a, SyntaxPolicy::Historical)
+            .unwrap_err()
+            .diagnostic();
         assert!(
             cycle.contains("b.flx:3:")
                 && cycle.contains("source import cycle")
@@ -826,7 +838,9 @@ mod tests {
         );
 
         fx.put("b.flx", "\n!{ (); };");
-        let entry = load(&a).unwrap_err().diagnostic();
+        let entry = load_with_syntax(&a, SyntaxPolicy::Historical)
+            .unwrap_err()
+            .diagnostic();
         assert!(
             entry.contains("b.flx:2:") && entry.contains("executable script entry"),
             "{entry}"
@@ -845,13 +859,16 @@ mod tests {
             "C:/flux-test-root/a.flx",
         ] {
             let source = format!("<< \"{target}\" : a;");
-            let err = load_virtual(&main, &source).unwrap_err().diagnostic();
+            let err = load_virtual_with_syntax(&main, &source, SyntaxPolicy::Historical)
+                .unwrap_err()
+                .diagnostic();
             assert!(err.contains("local relative .flx path"), "{err}");
         }
         fs::create_dir(fx.0.join("dir.flx")).unwrap();
-        let err = load_virtual(main, r#" << "./dir.flx" : d; "#)
-            .unwrap_err()
-            .diagnostic();
+        let err =
+            load_virtual_with_syntax(main, r#" << "./dir.flx" : d; "#, SyntaxPolicy::Historical)
+                .unwrap_err()
+                .diagnostic();
         assert!(err.contains("not a regular file"), "{err}");
     }
 
@@ -869,7 +886,7 @@ mod tests {
             !{ + a.x b.x };
         "#,
         );
-        let loaded = load(main).unwrap();
+        let loaded = load_with_syntax(main, SyntaxPolicy::Historical).unwrap();
         assert_eq!(loaded.sources.files().len(), 2);
         assert_eq!(loaded.module_inputs.last().unwrap().dependencies.len(), 1);
         assert_eq!(loaded.program.defs.len(), 1);
@@ -887,7 +904,8 @@ mod tests {
             (a, r#" << "./util.flx" : a; "#.into()),
             (b, r#" << "./util.flx" : b; !{ + a.val b.val }; "#.into()),
         ];
-        let loaded = load_virtual_parts(main, &parts).unwrap();
+        let loaded =
+            load_virtual_parts_with_syntax(main, &parts, SyntaxPolicy::Historical).unwrap();
         assert_eq!(loaded.module_inputs.len(), 3);
         assert_eq!(loaded.sources.files().len(), 4);
         let ready = semantic::prepare_modules(
@@ -932,7 +950,7 @@ mod tests {
             (fx.0.join("value.flx"), "    value:n := copy 7n;".into()),
             (fx.0.join("action.flx"), "!{ value };".into()),
         ];
-        let loaded = load_repl_parts(root, &parts).unwrap();
+        let loaded = load_repl_parts_with_syntax(root, &parts, SyntaxPolicy::Historical).unwrap();
         assert_eq!(loaded.program.defs.len(), 2);
         let ready = semantic::prepare_modules(
             &loaded.program,
@@ -956,7 +974,8 @@ mod tests {
             ),
             (fx.0.join("tail.flx"), "    next\n};\n!{ inc 5n };".into()),
         ];
-        let loaded = load_virtual_parts(root, &parts).unwrap();
+        let loaded =
+            load_virtual_parts_with_syntax(root, &parts, SyntaxPolicy::Historical).unwrap();
         let ready = semantic::prepare_modules(
             &loaded.program,
             Mode::Script,
@@ -974,7 +993,7 @@ mod tests {
         let source = "<< \"./library.flx\" : m; val := m.plus 1n (+ 2n 3n);";
         fx.put("root.flx", source);
         let root = fx.0.join("root.flx");
-        assert!(load(&root)
+        assert!(load_with_syntax(&root, SyntaxPolicy::Historical)
             .unwrap()
             .program
             .formatting_applications()

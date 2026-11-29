@@ -6,7 +6,7 @@ use flux_lang::{
 };
 
 pub(super) fn checked(source: &str) -> hir::HirProgram {
-    let program = parser::parse(source).unwrap();
+    let program = crate::support::parse_historical(source).unwrap();
     semantic::prepare(&program, Mode::Script, Policy::TypedOnly)
         .unwrap()
         .hir()

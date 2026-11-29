@@ -1,10 +1,10 @@
 use super::fixture::{rejects, Fixture};
 use crate::support::script_command;
-use flux_lang::{hir_eval, parser, semantic, RuntimeOptions};
+use flux_lang::{hir_eval, semantic, RuntimeOptions};
 
 fn modes(source: &str, expected: &str) {
     Fixture::new(source).accepts("", expected);
-    let parsed = parser::parse(source).unwrap();
+    let parsed = crate::support::parse_historical(source).unwrap();
     let prepared = semantic::prepare(&parsed, semantic::Mode::Script, semantic::Policy::TypedOnly)
         .expect("typed HIR preparation");
     for optimize in [false, true] {
@@ -144,7 +144,10 @@ choose(f: z -> z, x: z): z -> z := f
 "#;
     let output = "(1b, 1, [(1, 2)], 9)\n";
     modes(source, output);
-    let formatted = flux_lang::format_source(source).unwrap();
-    assert_eq!(flux_lang::format_source(&formatted).unwrap(), formatted);
+    let formatted = crate::support::format_historical(source).unwrap();
+    assert_eq!(
+        crate::support::format_historical(&formatted).unwrap(),
+        formatted
+    );
     modes(&formatted, output);
 }

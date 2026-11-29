@@ -327,9 +327,19 @@ mod tests {
                 optimize,
             };
             let alias = format!("xs := [{literal}]; ys := xs;");
-            crate::run_source_with_options(&alias, options).unwrap();
+            crate::run_source_with_options_and_syntax(
+                &alias,
+                options,
+                crate::SyntaxPolicy::Historical,
+            )
+            .unwrap();
             let two = format!("xs := [{literal}]; ys := [{literal}];");
-            let err = crate::run_source_with_options(&two, options).unwrap_err();
+            let err = crate::run_source_with_options_and_syntax(
+                &two,
+                options,
+                crate::SyntaxPolicy::Historical,
+            )
+            .unwrap_err();
             assert!(err.message.contains("tracked runtime memory"), "{err}");
         }
     }

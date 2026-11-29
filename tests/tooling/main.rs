@@ -13,3 +13,4 @@ mod migration;
 mod puncta;
 
 mod ordinatio;
+mod syntax_policy;

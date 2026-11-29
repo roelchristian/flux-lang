@@ -112,7 +112,9 @@ fn canonical_diamond_instantiates_the_dependency_once() {
 "#,
     );
     accept(&f, "", "root.flx", "(424243, 424243)\n");
-    let loaded = flux_lang::check_path(f.join("root.flx")).expect("checked diamond");
+    let loaded =
+        flux_lang::check_path_with_syntax(f.join("root.flx"), flux_lang::SyntaxPolicy::Historical)
+            .expect("checked diamond");
     let interfaces =
         flux_lang::semantic::check_module_interfaces(&loaded.program, &loaded.module_inputs)
             .expect("checked module interfaces");
@@ -335,8 +337,9 @@ fn default_module_namespace_and_public_path_api_share_the_same_loader() {
     );
     accept(&f, "", "app/edit.flx", "4\n");
     let path = f.join("app/edit.flx");
-    assert!(flux_lang::check_path(&path).is_ok());
-    let output = flux_lang::run_path(&path).expect("public typed path run");
+    assert!(flux_lang::check_path_with_syntax(&path, flux_lang::SyntaxPolicy::Historical).is_ok());
+    let output = flux_lang::run_path_with_syntax(&path, flux_lang::SyntaxPolicy::Historical)
+        .expect("public typed path run");
     assert_eq!(output.stdout, "4\n");
 }
 

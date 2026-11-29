@@ -7,7 +7,7 @@ use num_bigint::BigInt;
 use num_rational::BigRational;
 
 fn compile(source: &str) -> HirProgram {
-    let p = crate::parser::parse(source).unwrap();
+    let p = crate::parser::parse_historical(source).unwrap();
     let names = crate::resolve::resolve(&p).unwrap();
     let types = crate::infer::infer(&p, &names).unwrap();
     crate::hir::lower(&p, &types, &names).unwrap()

@@ -89,7 +89,7 @@ mod tests {
     fn check_renderer(source: &str) -> Result<(), InferError> {
         // Exercise the exact synthetic call shape independently of the
         // interpolation parser; '#' is a unary stand-in in these fixtures.
-        let mut program = crate::parser::parse(source).unwrap();
+        let mut program = crate::parser::parse_historical(source).unwrap();
         let Some(Stmt::Def { body, .. }) = program.defs.last_mut() else {
             panic!("missing renderer fixture body");
         };

@@ -391,7 +391,7 @@ impl<'a> SourceIndex<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::modules::{load, load_virtual_parts};
+    use crate::{modules::load_with_syntax, SyntaxPolicy};
     use std::{
         fs,
         path::Path,
@@ -465,8 +465,12 @@ kind :: {
 };
 "#;
         let session = fx.0.join("<repl>");
-        let loaded =
-            load_virtual_parts(&session, &[(origin.clone(), fragment.to_owned())]).unwrap();
+        let loaded = crate::modules::load_virtual_parts_with_syntax(
+            &session,
+            &[(origin.clone(), fragment.to_owned())],
+            SyntaxPolicy::Historical,
+        )
+        .unwrap();
         let snapshot = inspect_session(&loaded).unwrap();
         assert_eq!(snapshot.imports.len(), 2);
         assert_eq!(snapshot.imports[0].alias, "data");
@@ -534,13 +538,18 @@ kind :: {
         let fx = Fixture::new();
         fx.put("inner.flx", ">> (x); x:z := 2;");
         let root = fx.put("root.flx", r#"<< "./inner.flx" : m; y := m.x;"#);
-        let snapshot = inspect_session(&load(&root).unwrap()).unwrap();
-        assert!(snapshot.matches_sources(&load(&root).unwrap()));
+        let snapshot =
+            inspect_session(&load_with_syntax(&root, SyntaxPolicy::Historical).unwrap()).unwrap();
+        assert!(
+            snapshot.matches_sources(&load_with_syntax(&root, SyntaxPolicy::Historical).unwrap())
+        );
         // Same size, path and public type. Exact comparison also notices doc edits.
         fx.put("inner.flx", ">> (x); x:z := 3;");
-        assert!(!snapshot.matches_sources(&load(&root).unwrap()));
+        assert!(
+            !snapshot.matches_sources(&load_with_syntax(&root, SyntaxPolicy::Historical).unwrap())
+        );
         fx.put("inner.flx", ">> (x); x:q := 3q;");
-        let edited = load(&root).unwrap();
+        let edited = load_with_syntax(&root, SyntaxPolicy::Historical).unwrap();
         assert!(!snapshot.matches_sources(&edited));
         let checked = inspect_session(&edited).unwrap();
         assert_eq!(binding(&checked, "y").signature.as_deref(), Some("q"));
@@ -562,10 +571,11 @@ kind :: {
         let alias = fx.0.join("alias.flx");
         symlink(&first, &alias).unwrap();
         let root = fx.put("root.flx", r#"<< "./alias.flx" : m; y := m.x;"#);
-        let snapshot = inspect_session(&load(&root).unwrap()).unwrap();
+        let snapshot =
+            inspect_session(&load_with_syntax(&root, SyntaxPolicy::Historical).unwrap()).unwrap();
         fs::remove_file(&alias).unwrap();
         symlink(&replacement, &alias).unwrap();
-        let changed = load(&root).unwrap();
+        let changed = load_with_syntax(&root, SyntaxPolicy::Historical).unwrap();
         assert!(!snapshot.matches_sources(&changed));
         assert_eq!(
             changed.imports()[0].target,

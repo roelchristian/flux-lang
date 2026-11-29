@@ -1,9 +1,9 @@
 use super::fixture::{rejects, Fixture};
-use flux_lang::{hir_eval, parser, semantic, RuntimeOptions};
+use flux_lang::{hir_eval, semantic, RuntimeOptions};
 
 fn modes(source: &str, output: &str) {
     Fixture::new(source).accepts("", output);
-    let parsed = parser::parse(source).unwrap();
+    let parsed = crate::support::parse_historical(source).unwrap();
     let prepared = semantic::prepare(&parsed, semantic::Mode::Script, semantic::Policy::TypedOnly)
         .expect("typed HIR preparation");
     let hir = prepared.hir().unwrap();
@@ -124,8 +124,11 @@ y:z^s := ^0 "missing";
 "#;
     let expected = "(144, 1, 1/4, 9, 0, 9, 1b, 0b)\n";
     modes(source, expected);
-    let formatted = flux_lang::format_source(source).unwrap();
-    assert_eq!(flux_lang::format_source(&formatted).unwrap(), formatted);
+    let formatted = crate::support::format_historical(source).unwrap();
+    assert_eq!(
+        crate::support::format_historical(&formatted).unwrap(),
+        formatted
+    );
     modes(&formatted, expected);
 }
 
@@ -164,7 +167,7 @@ mapped:z^s := @: &keep original;
 bound:z^s := res.bind &step mapped;
 !^{ ^? bound; };
 "#;
-    let parsed = parser::parse(source).unwrap();
+    let parsed = crate::support::parse_historical(source).unwrap();
     let prepared = semantic::prepare(&parsed, semantic::Mode::Script, semantic::Policy::TypedOnly)
         .expect("typed HIR preparation");
     let hir = prepared.hir().unwrap();

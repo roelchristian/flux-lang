@@ -175,12 +175,13 @@ Use newlines between computational items, commas in compact data, and
 `|` before array dimensions (`array[z | 2 4]`; rank zero `array[z |]`).
 Semicolons are reserved except as ordinary text in comments and literals.
 
-The CLI, formatter, REPL and imports default to canonical syntax:
-computational scopes use indentation, not authored braces or inline
-`=> (...)`. Braces still delimit data and types. Use
-`flux --historical-syntax COMMAND` for an unmigrated graph; Rust
-embeddings select `parser::SyntaxPolicy::Canonical` explicitly. Both
-policies share checking and execution.
+The CLI, formatter, REPL and Rust embedding APIs default to canonical
+syntax for the root source and its imports. Computational scopes use
+indentation, not authored braces or inline `=> (...)`. Braces still
+delimit data and types. Use `flux --historical-syntax COMMAND` or pass
+`SyntaxPolicy::Historical` to an explicit `*_with_syntax` embedding
+entry point for an unmigrated program. Both policies share checking and
+execution. Migration uses its own explicit version-specific readers.
 
 In canonical source, genuine builtin uses of `^`, `^/`, `&:`, and
 unqualified `take`, `drop`, `slice`, `flat`, and `tr` require the

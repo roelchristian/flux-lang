@@ -152,7 +152,7 @@ mod tests {
     use crate::infer::{infer, InferResult};
 
     fn prepare(source: &str) -> R<InferResult> {
-        let parsed = crate::parser::parse(source).unwrap();
+        let parsed = crate::parser::parse_historical(source).unwrap();
         let resolved = crate::resolve::resolve(&parsed).unwrap();
         infer(&parsed, &resolved)
     }
@@ -182,7 +182,7 @@ mod tests {
             recovered:r := ^= outcome { _ : 0r; };
         "#;
         prepare(source).unwrap();
-        let program = crate::parser::parse(source).unwrap();
+        let program = crate::parser::parse_historical(source).unwrap();
         crate::semantic::prepare(
             &program,
             crate::semantic::Mode::Script,
@@ -200,7 +200,7 @@ sample := @ wave form [2n] [0r 0r]
 exact := @ round_seq [1.25d -2.75d]
 approx := @ round_seq [1.25r -2.75r]
 "#;
-        let parsed = crate::parser::parse(source).unwrap();
+        let parsed = crate::parser::parse_historical(source).unwrap();
         crate::semantic::prepare(
             &parsed,
             crate::semantic::Mode::Script,

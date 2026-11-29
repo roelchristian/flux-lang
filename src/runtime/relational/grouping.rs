@@ -343,7 +343,7 @@ mod tests {
     };
 
     fn checked(source: &str) -> crate::hir::HirProgram {
-        let parsed = crate::parser::parse(source).unwrap();
+        let parsed = crate::parser::parse_historical(source).unwrap();
         semantic::prepare(&parsed, Mode::Script, Policy::TypedOnly)
             .unwrap()
             .hir()

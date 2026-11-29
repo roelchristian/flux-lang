@@ -52,7 +52,7 @@ fn rejects(source: &str, code: &str, detail: &str) {
 }
 
 fn schemes(source: &str, wanted: &[&str]) -> Vec<Scheme> {
-    let program = parser::parse(source).expect("parse");
+    let program = crate::support::parse_historical(source).expect("parse");
     let lexical = resolve::resolve(&program).expect("resolve");
     let inferred = infer::infer(&program, &lexical).expect("infer");
     wanted

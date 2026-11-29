@@ -97,7 +97,7 @@ mod tests {
                 _ : 0q;
             };
         "#;
-        let program = crate::parser::parse(source).unwrap();
+        let program = crate::parser::parse_historical(source).unwrap();
         prepare(&program, Mode::Script, Policy::TypedOnly).unwrap();
     }
 
@@ -123,7 +123,7 @@ mod tests {
                     new:z^linerr := ^{{ ^: la.nonfinite }};
                 "#
             );
-            let program = crate::parser::parse(&source).unwrap();
+            let program = crate::parser::parse_historical(&source).unwrap();
             prepare(&program, Mode::Script, Policy::TypedOnly).unwrap();
         }
     }
@@ -157,7 +157,7 @@ mod tests {
                 "fallible result",
             ),
         ] {
-            let program = crate::parser::parse(source).unwrap();
+            let program = crate::parser::parse_historical(source).unwrap();
             let resolved = crate::resolve::resolve(&program).unwrap();
             let err = crate::infer::infer(&program, &resolved).unwrap_err();
             assert!(err.message.contains(diagnostic), "{source}: {err}");
@@ -186,7 +186,7 @@ mod tests {
             right_alias:cx->cx := &{ cx.conj };
             components:array[r] := @: &cx.re array1;
         "#;
-        let program = crate::parser::parse(source).unwrap();
+        let program = crate::parser::parse_historical(source).unwrap();
         prepare(&program, Mode::Script, Policy::TypedOnly).unwrap();
 
         for (fragment, diagnostic) in [
@@ -198,12 +198,12 @@ mod tests {
             ("badmake := cx.make 1q 2r;", "cannot unify"),
         ] {
             let source = format!(r#"<< "cx"; left := cx.make 1 2; {fragment}"#);
-            let program = crate::parser::parse(&source).unwrap();
+            let program = crate::parser::parse_historical(&source).unwrap();
             let resolved = crate::resolve::resolve(&program).unwrap();
             let error = crate::infer::infer(&program, &resolved).unwrap_err();
             assert!(error.message.contains(diagnostic), "{source}: {error}");
         }
-        let redecl = crate::parser::parse("cx :: { num:r; };").unwrap_err();
+        let redecl = crate::parser::parse_historical("cx :: { num:r; };").unwrap_err();
         assert!(redecl.message.contains("built-in type name"));
     }
 }

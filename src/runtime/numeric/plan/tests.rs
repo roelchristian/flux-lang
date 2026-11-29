@@ -4,7 +4,7 @@ use crate::hir_eval::{run_with_options, ResourcePolicy, RuntimeOptions};
 
 fn checked(source: &str) -> HirProgram {
     use crate::semantic::{self, Mode, Policy};
-    let program = crate::parser::parse(source).unwrap();
+    let program = crate::parser::parse_historical(source).unwrap();
     semantic::prepare(&program, Mode::Script, Policy::TypedOnly)
         .unwrap()
         .hir()

@@ -685,12 +685,15 @@ a := ~= 1q 1q;
     #[test]
     fn tilde_row_tail_does_not_break_field_alignment() {
         let src = "id(x:.{ value:q; station:s; | ~r }):.{ value:q; station:s; | ~r } := x;\n";
-        let out = crate::format_source(src).unwrap();
+        let out = crate::format_source_with_syntax(src, SyntaxPolicy::Historical).unwrap();
         assert!(
             out.contains("value   : q;\n    station : s;\n    | ~r"),
             "{out}"
         );
-        assert_eq!(crate::format_source(&out).unwrap(), out);
+        assert_eq!(
+            crate::format_source_with_syntax(&out, SyntaxPolicy::Historical).unwrap(),
+            out
+        );
     }
     #[test]
     fn sequence_calculus_tokens_survive_formatter_margins() {

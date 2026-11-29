@@ -7,7 +7,7 @@ use crate::{
 use std::collections::HashMap;
 
 fn program(source: &str) -> HirProgram {
-    let syntax = crate::parser::parse(source).unwrap();
+    let syntax = crate::parser::parse_historical(source).unwrap();
     crate::semantic::prepare(
         &syntax,
         crate::semantic::Mode::Script,

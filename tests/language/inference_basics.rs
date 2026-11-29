@@ -231,9 +231,9 @@ a := |{ 4; |{ + $ 1; twice $ }; + $ 2 };
 
 #[test]
 fn generic_core_executes_through_a_typed_only_preparation() {
-    use flux_lang::{parser, semantic};
+    use flux_lang::semantic;
     let source = r#"<< "io"; id(x) := x; !{ ^= ! io.print id 4 { _ : (); }; ^= ! io.print id "x" { _ : (); }; };"#;
-    let parsed = parser::parse(source).expect("parse");
+    let parsed = crate::support::parse_historical(source).expect("parse");
     let prepared = semantic::prepare(&parsed, semantic::Mode::Script, semantic::Policy::TypedOnly)
         .expect("typed preparation without fallback");
     assert!(prepared.hir().is_some());

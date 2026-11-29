@@ -36,7 +36,7 @@ pub(super) fn cli() -> Result<u8, String> {
         _ if std::env::var_os("FLUX_HISTORICAL_SYNTAX").is_some_and(|mode| mode == "1") => {
             (SyntaxPolicy::Historical, args.as_slice())
         }
-        _ => (SyntaxPolicy::Canonical, args.as_slice()),
+        _ => (SyntaxPolicy::default(), args.as_slice()),
     };
     let separator = args.iter().position(|arg| arg == "--");
     let arguments = match separator {

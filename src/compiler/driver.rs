@@ -708,7 +708,7 @@ mod tests {
 
     #[test]
     fn module_interfaces_use_resolved_symbols_and_checked_schemes() {
-        let p = parser::parse(
+        let p = parser::parse_historical(
             r#"
             row :: { value:z; };
             issue :: { | bad row; };
@@ -764,7 +764,7 @@ mod tests {
                 member("container", MemberKind::Record),
             ),
         ] {
-            let p = parser::parse(src).unwrap();
+            let p = parser::parse_historical(src).unwrap();
             let meta = input(vec![public], &["hidden", "container"]);
             let e = check_module_interfaces(&p, &[meta]).unwrap_err();
             assert!(e.message.contains("private nominal type hidden"), "{e:?}");
@@ -773,7 +773,8 @@ mod tests {
 
     #[test]
     fn permits_signatures_over_imported_public_type_without_reexport() {
-        let p = parser::parse("upstream :: { n:z; }; local(x:upstream):z := .n x;").unwrap();
+        let p =
+            parser::parse_historical("upstream :: { n:z; }; local(x:upstream):z := .n x;").unwrap();
         let mut a = input(vec![member("upstream", MemberKind::Record)], &["upstream"]);
         a.path = PathBuf::from("/fixture/other.flx");
         a.dependencies.clear();

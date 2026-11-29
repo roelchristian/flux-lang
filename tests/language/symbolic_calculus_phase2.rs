@@ -110,8 +110,11 @@ parallel := @& &inc &twice;
 "#;
     const STDOUT: &str = "(5, 7, 10)\n((4, 4), (3, 8))\n";
     Fixture::new(SOURCE).accepts("", STDOUT);
-    let formatted = flux_lang::format_source(SOURCE).unwrap();
-    assert_eq!(flux_lang::format_source(&formatted).unwrap(), formatted);
+    let formatted = crate::support::format_historical(SOURCE).unwrap();
+    assert_eq!(
+        crate::support::format_historical(&formatted).unwrap(),
+        formatted
+    );
     let tokens = |source| {
         flux_lang::lexer::lex(source)
             .unwrap()

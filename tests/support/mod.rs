@@ -11,6 +11,16 @@ use std::{
     sync::atomic::{AtomicU64, Ordering},
 };
 
+/// Parse a fixture whose authored syntax intentionally uses compatibility forms.
+pub fn parse_historical(source: &str) -> Result<flux_lang::parser::Program, flux_lang::Error> {
+    flux_lang::parser::parse_with_syntax(source, flux_lang::SyntaxPolicy::Historical)
+}
+
+/// Format a compatibility fixture without silently migrating its syntax.
+pub fn format_historical(source: &str) -> Result<String, flux_lang::Error> {
+    flux_lang::format_source_with_syntax(source, flux_lang::SyntaxPolicy::Historical)
+}
+
 /// Existing regression fixtures intentionally exercise historical source.
 pub fn flux() -> Command {
     let mut command = canonical_flux();
