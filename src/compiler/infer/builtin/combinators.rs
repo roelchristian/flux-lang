@@ -20,7 +20,10 @@ impl Engine<'_> {
             }
             t if t.actopt_item().is_some() => Some(Type::actopt(self.cx.fresh())),
             Type::Applied(owner, mut args)
-                if self.result.nominal_payload_positions.contains_key(&owner) =>
+                if self
+                    .result
+                    .contextual_methods
+                    .contains_key(&(owner.clone(), ContextMethod::Map)) =>
             {
                 let position = self.result.nominal_payload_positions[&owner];
                 *args.get_mut(position)? = self.cx.fresh();
@@ -585,8 +588,13 @@ impl Engine<'_> {
         let source = self.cx.resolve(&source);
         let callback = if let (None, Some(hint @ Type::Fun(input, _))) = (&callback, &callback_hint)
         {
-            if let Some((actual, _)) =
-                TraversalShape::of(&source).and_then(|shape| shape.parts(&source))
+            if let Some(actual) = self
+                .nominal_structure_item(ContextMethod::Traverse, &source)
+                .or_else(|| {
+                    TraversalShape::of(&source)
+                        .and_then(|shape| shape.parts(&source))
+                        .map(|(item, _)| item)
+                })
             {
                 self.unify(input, actual)?;
             }
@@ -652,6 +660,11 @@ impl Engine<'_> {
         want: Option<&Type>,
     ) -> R<Type> {
         let wanted = want.map(|ty| self.cx.resolve(ty));
+        if let Some(form) = ContextForm::alias(op).filter(|form| form.collects()) {
+            if let Some(output) = self.nominal_traversal_type(form, xs, wanted.as_ref())? {
+                return Ok(output);
+            }
+        }
         let first = self.cx.resolve(&xs[0]);
         let second = xs.get(1).map(|ty| self.cx.resolve(ty));
         let selector = op.context_selector(&first, second.as_ref());

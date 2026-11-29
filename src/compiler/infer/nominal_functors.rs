@@ -3,7 +3,7 @@ use super::{function, AnnotationVariable, Engine, R};
 use crate::{
     core::operation::ContextMethod,
     parser::{Program, Stmt},
-    types::{valid_nominal_context_scheme, Scheme},
+    types::{valid_nominal_context_scheme, Class, Constraint, Scheme},
 };
 use std::collections::HashMap;
 
@@ -20,37 +20,49 @@ impl Engine<'_> {
                 _ => None,
             })
             .collect();
-        // Every capability of a nominal type shares the one owner-designated
-        // payload. Discover the map declaration first, irrespective of order.
-        for declaration in &program.context_instances {
-            if !declaration
-                .methods
-                .iter()
-                .any(|(role, _)| *role == ContextMethod::Map)
-            {
-                continue;
-            }
-            self.start = declaration.start;
-            let owner = self
-                .schema_id(&declaration.owner)
-                .cloned()
-                .ok_or_else(|| self.err("context owner must be a generic nominal type"))?;
-            let arity = self.nominal_arities.get(&owner).copied().unwrap_or(0);
-            let position = match declaration.payload {
-                Some(position) if position < arity => position,
-                None if arity == 1 => 0,
-                _ => {
-                    return Err(self
-                        .err("a multi-parameter Functor must designate a valid payload position"))
+        // Each nominal type has one source payload position. Map supplies it
+        // first; a standalone Fold can also designate the varying argument.
+        for family in [ContextMethod::Map, ContextMethod::Fold] {
+            for declaration in &program.context_instances {
+                if !declaration.methods.iter().any(|(role, _)| *role == family) {
+                    continue;
                 }
-            };
-            if self
-                .result
-                .nominal_payload_positions
-                .insert(owner, position)
-                .is_some()
-            {
-                return Err(self.err("duplicate Functor declaration for this nominal type"));
+                self.start = declaration.start;
+                let owner = self
+                    .schema_id(&declaration.owner)
+                    .cloned()
+                    .ok_or_else(|| self.err("context owner must be a generic nominal type"))?;
+                let arity = self.nominal_arities.get(&owner).copied().unwrap_or(0);
+                if let Some(&prior) = self.result.nominal_payload_positions.get(&owner) {
+                    if family == ContextMethod::Map {
+                        return Err(self.err("duplicate Functor declaration for this nominal type"));
+                    }
+                    if declaration
+                        .payload
+                        .is_some_and(|supplied| supplied != prior)
+                    {
+                        return Err(self.err(
+                            "context payload position must agree with its Functor declaration",
+                        ));
+                    }
+                    continue;
+                }
+                let position =
+                    match declaration.payload {
+                        Some(position) if position < arity => position,
+                        None if arity == 1 => 0,
+                        _ if family == ContextMethod::Map => {
+                            return Err(self.err(
+                                "a multi-parameter Functor must designate a valid payload position",
+                            ))
+                        }
+                        _ => return Err(self.err(
+                            "a multi-parameter Foldable must designate a valid payload position",
+                        )),
+                    };
+                self.result
+                    .nominal_payload_positions
+                    .insert(owner, position);
             }
         }
         for declaration in &program.context_instances {
@@ -94,15 +106,20 @@ impl Engine<'_> {
                     ContextMethod::Pure => "~a -> T[~a]",
                     ContextMethod::Apply => "T[~a -> ~b] -> T[~a] -> T[~b] for distinct ~a and ~b",
                     ContextMethod::Bind => "(~a -> T[~b]) -> T[~a] -> T[~b] for distinct ~a and ~b",
+                    ContextMethod::Fold => "(~b -> ~a -> ~b) -> ~b -> T[~a] -> ~b",
+                    ContextMethod::Traverse => {
+                        "(~a -> ~m[~b]) -> T[~a] -> ~m[T[~b]] | traversal ~m"
+                    }
                 };
                 let invalid = format!(
-                    "{} needs an explicit unqualified signature {expected}, keeping any independently quantified fixed arguments unchanged",
-                    role.name()
+                    "{} needs an explicit {}signature {expected}, keeping any independently quantified fixed arguments unchanged",
+                    role.name(),
+                    if *role == ContextMethod::Traverse { "" } else { "unqualified " }
                 );
                 if params.len() != role.arity()
                     || param_types.iter().any(Option::is_none)
                     || result_type.is_none()
-                    || self.qualifiers.contains_key(start)
+                    || (*role != ContextMethod::Traverse && self.qualifiers.contains_key(start))
                 {
                     return Err(self.err(invalid));
                 }
@@ -111,13 +128,32 @@ impl Engine<'_> {
                     .explicit
                     .values()
                     .filter_map(|v| match *v {
-                        AnnotationVariable::Type(id) => Some(id),
+                        AnnotationVariable::Type(id) | AnnotationVariable::Constructor(id) => {
+                            Some(id)
+                        }
                         _ => None,
                     })
                     .collect::<Vec<_>>();
                 vars.sort_unstable();
                 let mut scheme = Scheme::mono(function(signature.args.into_iter(), signature.out));
                 scheme.vars = vars;
+                if *role == ContextMethod::Traverse {
+                    let Some([(qualifier, name)]) = self.qualifiers.get(start).map(Vec::as_slice)
+                    else {
+                        return Err(self.err(invalid));
+                    };
+                    let Some(AnnotationVariable::Constructor(head)) = signature.explicit.get(name)
+                    else {
+                        return Err(self.err(invalid));
+                    };
+                    if Class::parse(qualifier) != Some(Class::TraversalEffect) {
+                        return Err(self.err(invalid));
+                    }
+                    scheme.constraints.push(Constraint {
+                        class: Class::TraversalEffect,
+                        ty: Class::constructor_obligation(*head),
+                    });
+                }
                 if !valid_nominal_context_scheme(&owner, arity, position, *role, &scheme) {
                     return Err(self.err(invalid));
                 }
@@ -140,6 +176,19 @@ impl Engine<'_> {
             }
         }
         for ((owner, role), symbol) in &self.result.contextual_methods {
+            if *role == ContextMethod::Traverse
+                && [ContextMethod::Map, ContextMethod::Fold]
+                    .iter()
+                    .any(|method| {
+                        !self
+                            .result
+                            .contextual_methods
+                            .contains_key(&(owner.clone(), *method))
+                    })
+            {
+                self.start = self.resolver.symbol(*symbol).start;
+                return Err(self.err("nominal Traversable requires Functor and Foldable declarations for the same type"));
+            }
             if *role == ContextMethod::Pure
                 && !self
                     .result

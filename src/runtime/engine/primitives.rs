@@ -1,7 +1,7 @@
 //! Dispatch statically checked primitive operations and their operand evidence.
 use super::{evidence::inner_type, Eval};
 use crate::{
-    core::operation::TraversalShape,
+    core::operation::{ContextForm, ContextMethod, TraversalShape},
     hir::{CoreOp, LiftMode, Span, TableSchema},
     hir_eval::{
         array, array_sequences, as_bool, as_seq, collection, collections, column_rows, combinators,
@@ -94,6 +94,39 @@ impl Eval<'_> {
         schema: Option<&Rc<TableSchema>>,
         span: Span,
     ) -> R<V> {
+        let structural = match &op {
+            WitnessedOp::ArrayOverload(CoreOp::Fold, _) => Some((ContextMethod::Fold, false)),
+            WitnessedOp::Combinator(core) | WitnessedOp::Action(core) => core
+                .context_signature()
+                .filter(|sig| sig.form.collects())
+                .map(|sig| (ContextMethod::Traverse, sig.form == ContextForm::Collect)),
+            _ => None,
+        };
+        if let Some((role, collect)) = structural {
+            let selected =
+                inputs
+                    .last()
+                    .and_then(Type::nominal_parts)
+                    .and_then(|(owner, arguments)| {
+                        let position = *self.p.nominal_payload_positions.get(owner)?;
+                        let symbol = *self.p.contextual_methods.get(&(owner.clone(), role))?;
+                        Some((symbol, arguments, position))
+                    });
+            if let Some((symbol, arguments, position)) = selected {
+                let item = arguments
+                    .get(position)
+                    .ok_or_else(|| invariant(span, "missing nominal structural payload"))?;
+                let mut args = args;
+                let mut types = inputs.to_vec();
+                if collect {
+                    use crate::hir_eval::value::{function, Function};
+                    args.insert(0, function(Function::Identity));
+                    types.insert(0, Type::Fun(Box::new(item.clone()), Box::new(item.clone())));
+                }
+                let callable = self.load(0, symbol, span)?;
+                return self.apply_checked(callable, args, Some(types), Some(output.clone()), span);
+            }
+        }
         match op {
             WitnessedOp::Dense(core) | WitnessedOp::Indexed(core) => {
                 self.tick(span)?;

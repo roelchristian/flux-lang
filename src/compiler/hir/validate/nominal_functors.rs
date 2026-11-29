@@ -50,7 +50,7 @@ pub(super) fn signature(
         return Ok(());
     }
     let result = super::contextual::contextual_equations(
-        role.form(),
+        role.form().ok_or_else(invalid)?,
         inputs,
         output,
         checked_nominal_payload(output, owner, position, fixed_template, relational_same)
@@ -86,8 +86,9 @@ pub(super) fn reference(
 pub(super) fn validate(capabilities: &CheckedCapabilities<'_>) -> Result<(), Error> {
     let p = capabilities.program;
     if p.nominal_payload_positions.keys().any(|owner| {
-        !p.contextual_methods
-            .contains_key(&(owner.clone(), ContextMethod::Map))
+        ![ContextMethod::Map, ContextMethod::Fold]
+            .iter()
+            .any(|role| p.contextual_methods.contains_key(&(owner.clone(), *role)))
     }) {
         return Err(invalid(
             Span::default(),
@@ -100,6 +101,15 @@ pub(super) fn validate(capabilities: &CheckedCapabilities<'_>) -> Result<(), Err
     let roots: HashMap<_, _> = p.groups.iter().flatten().map(|d| (d.symbol, d)).collect();
     for ((owner, role), symbol) in &p.contextual_methods {
         let registered = |method| p.contextual_methods.contains_key(&(owner.clone(), method));
+
+        if *role == ContextMethod::Traverse
+            && !(registered(ContextMethod::Map) && registered(ContextMethod::Fold))
+        {
+            return Err(invalid(
+                Span::default(),
+                "incomplete checked nominal Traversable instance",
+            ));
+        }
         if matches!(
             role,
             ContextMethod::Pure | ContextMethod::Apply | ContextMethod::Bind

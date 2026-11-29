@@ -210,6 +210,8 @@ pub enum ContextMethod {
     Pure,
     Apply,
     Bind,
+    Fold,
+    Traverse,
 }
 
 impl ContextMethod {
@@ -218,6 +220,8 @@ impl ContextMethod {
             b"functor" => Some(&[Self::Map]),
             b"applicative" => Some(&[Self::Pure, Self::Apply]),
             b"monad" => Some(&[Self::Bind]),
+            b"foldable" => Some(&[Self::Fold]),
+            b"traversable" => Some(&[Self::Traverse]),
             _ => None,
         }
     }
@@ -228,23 +232,27 @@ impl ContextMethod {
             Self::Pure => "pure",
             Self::Apply => "apply",
             Self::Bind => "bind",
+            Self::Fold => "fold",
+            Self::Traverse => "traverse",
         }
     }
 
     pub(crate) const fn arity(self) -> usize {
         match self {
             Self::Pure => 1,
-            Self::Map | Self::Apply | Self::Bind => 2,
+            Self::Map | Self::Apply | Self::Bind | Self::Traverse => 2,
+            Self::Fold => 3,
         }
     }
 
-    pub(crate) const fn form(self) -> ContextForm {
-        match self {
+    pub(crate) const fn form(self) -> Option<ContextForm> {
+        Some(match self {
             Self::Map => ContextForm::Map,
             Self::Pure => ContextForm::Pure,
             Self::Apply => ContextForm::Apply,
             Self::Bind => ContextForm::Bind,
-        }
+            Self::Fold | Self::Traverse => return None,
+        })
     }
 
     pub(crate) const fn from_form(form: ContextForm) -> Option<Self> {

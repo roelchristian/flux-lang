@@ -10,6 +10,7 @@ mod expressions;
 mod matches;
 mod nominal;
 mod nominal_functors;
+mod nominal_structures;
 mod numeric;
 mod relations;
 mod shapes;
