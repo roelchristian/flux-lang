@@ -2,6 +2,7 @@
 //! Only explicit forcing executes a plan. Only the fallible combinators unwrap outcomes.
 use super::{application::may_carry_recursive_value, succeeded, Eval};
 use crate::{
+    core::operation::{ContextForm, ContextKind},
     hir::{CoreOp, Span},
     hir_eval::{as_seq, error, invariant, resources, Action, R, V},
     types::Type,
@@ -14,31 +15,60 @@ enum Operation {
     Map {
         function: V,
         source: V,
-        mode: MapMode,
+        policy: ContinuationPolicy,
+        flatten: bool,
     },
     Ap {
         function: V,
         source: V,
+        policy: ContinuationPolicy,
     },
     Gather {
         function: Option<V>,
         values: V,
-        mode: GatherMode,
+        policy: ContinuationPolicy,
+        reclaim_item: bool,
+        reclaim_stop: bool,
     },
 }
 
 #[derive(Clone, Copy)]
-enum MapMode {
-    Value,
-    Action,
-    FallibleValue,
-    FallibleAction,
+enum ContinuationPolicy {
+    Ordinary,
+    Result,
+    Optional,
 }
 
-#[derive(Clone, Copy)]
-enum GatherMode {
-    Values { reclaim: bool },
-    Results { reclaim_ok: bool, reclaim_err: bool },
+impl ContinuationPolicy {
+    // Return an absorbing value as data, never as a runtime error. Returning
+    // the original Outcome also preserves its authored failure provenance.
+    fn peel(self, value: V, at: Span) -> R<Result<V, V>> {
+        match (self, value) {
+            (Self::Ordinary, v) => Ok(Ok(v)),
+            (Self::Result, V::Outcome(Ok(v))) | (Self::Optional, V::Optional(Some(v))) => {
+                Ok(Ok(v.as_ref().clone()))
+            }
+            (Self::Result, v @ V::Outcome(Err(_))) | (Self::Optional, v @ V::Optional(None)) => {
+                Ok(Err(v))
+            }
+            (Self::Result, _) => Err(invariant(
+                at,
+                "expected checked Result from fallible action",
+            )),
+            (Self::Optional, _) => Err(invariant(
+                at,
+                "expected checked Optional from optional action",
+            )),
+        }
+    }
+
+    fn wrap(self, value: V) -> V {
+        match self {
+            Self::Ordinary => value,
+            Self::Result => succeeded(value),
+            Self::Optional => V::Optional(Some(Rc::new(value))),
+        }
+    }
 }
 
 struct Node {
@@ -159,88 +189,67 @@ impl Eval<'_> {
             );
         }
         self.tick(at)?;
-        let Type::Action(payload) = output else {
+        let Some(context) = op.context_signature().filter(|sig| sig.action()) else {
+            return Err(invariant(at, "invalid checked action combinator evidence"));
+        };
+        let kind = context.kind;
+        let Some((payload, error_type)) = kind.parts(output) else {
             return Err(invariant(
                 at,
                 "context constructor requires checked action result",
             ));
         };
-        // The final traversal payload, not the transient callback action,
-        // determines whether each completed leaf can release its frames.
-        let reclaim_sequence =
-            |ty: &Type| matches!(ty, Type::Seq(item) if !may_carry_recursive_value(item));
-        let values_mode = GatherMode::Values {
-            reclaim: reclaim_sequence(payload),
+        let policy = match kind {
+            ContextKind::Action => ContinuationPolicy::Ordinary,
+            ContextKind::ActionResult => ContinuationPolicy::Result,
+            ContextKind::ActionOptional => ContinuationPolicy::Optional,
+            _ => return Err(invariant(at, "expected checked action context")),
         };
-        // Operation identity, never value shape, determines semantics. Input
-        // and output relations have already been admitted by the HIR validator.
-        let (op, signature) = match (op, args.as_slice(), inputs) {
-            (CoreOp::ActionPure, [value], [_]) => (Operation::Pure(value.clone()), None),
-            (CoreOp::ActionJoin, [source], [Type::Action(_)]) => {
+        // The final payload determines whether each completed leaf can
+        // release its frames. Only a Result error may retain frames on stop.
+        let gather = |function: Option<V>, values: V| Operation::Gather {
+            function,
+            values,
+            policy,
+            reclaim_item: matches!(payload, Type::Seq(item) if !may_carry_recursive_value(item)),
+            reclaim_stop: error_type.is_none_or(|ty| !may_carry_recursive_value(ty)),
+        };
+        // Checked identity, not the observed shape of a runtime value,
+        // determines whether the suspension has a short-circuiting policy.
+        let (op, signature) = match (context.form, args.as_slice(), inputs) {
+            (ContextForm::Pure, [value], [_]) => (Operation::Pure(value.clone()), None),
+            (ContextForm::Join, [source], [Type::Action(_)]) => {
                 (Operation::Join(source.clone()), None)
             }
             (
-                id @ (CoreOp::ActionMap
-                | CoreOp::ActionBind
-                | CoreOp::ActionMapResult
-                | CoreOp::ActionBindResult),
+                form @ (ContextForm::Map | ContextForm::Bind),
                 [f, a],
                 [sig @ Type::Fun(..), Type::Action(_)],
             ) => (
                 Operation::Map {
                     function: f.clone(),
                     source: a.clone(),
-                    mode: match id {
-                        CoreOp::ActionMap => MapMode::Value,
-                        CoreOp::ActionBind => MapMode::Action,
-                        CoreOp::ActionMapResult => MapMode::FallibleValue,
-                        _ => MapMode::FallibleAction,
-                    },
+                    policy,
+                    flatten: form == ContextForm::Bind,
                 },
                 Some(sig),
             ),
-            (CoreOp::ActionAp, [f, a], [Type::Action(sig), Type::Action(_)])
-                if matches!(sig.as_ref(), Type::Fun(..)) =>
-            {
+            (ContextForm::Apply, [f, a], [function_ty, Type::Action(_)]) => {
+                let Some((sig @ Type::Fun(..), _)) = kind.parts(function_ty) else {
+                    return Err(invariant(at, "missing checked action application evidence"));
+                };
                 (
                     Operation::Ap {
                         function: f.clone(),
                         source: a.clone(),
-                    },
-                    Some(sig.as_ref()),
-                )
-            }
-            (CoreOp::ActionCollect, [xs], [Type::Seq(_)]) => (
-                Operation::Gather {
-                    function: None,
-                    values: xs.clone(),
-                    mode: values_mode,
-                },
-                None,
-            ),
-            (CoreOp::ActionTraverse, [f, xs], [sig @ Type::Fun(..), Type::Seq(_)]) => (
-                Operation::Gather {
-                    function: Some(f.clone()),
-                    values: xs.clone(),
-                    mode: values_mode,
-                },
-                Some(sig),
-            ),
-            (CoreOp::ActionTraverseResult, [f, xs], [sig @ Type::Fun(..), Type::Seq(_)]) => {
-                let Type::Result(values, failure) = payload.as_ref() else {
-                    return Err(invariant(at, "missing checked fallible traversal evidence"));
-                };
-                (
-                    Operation::Gather {
-                        function: Some(f.clone()),
-                        values: xs.clone(),
-                        mode: GatherMode::Results {
-                            reclaim_ok: reclaim_sequence(values),
-                            reclaim_err: !may_carry_recursive_value(failure),
-                        },
+                        policy,
                     },
                     Some(sig),
                 )
+            }
+            (ContextForm::Collect, [xs], [Type::Seq(_)]) => (gather(None, xs.clone()), None),
+            (ContextForm::Traverse, [f, xs], [sig @ Type::Fun(..), Type::Seq(_)]) => {
+                (gather(Some(f.clone()), xs.clone()), Some(sig))
             }
             _ => return Err(invariant(at, "invalid checked action combinator evidence")),
         };
@@ -338,52 +347,47 @@ impl Eval<'_> {
                         let plan = node(&a);
                         match &plan.op {
                             Operation::Join(_) => Cursor::Force(value),
-                            Operation::Map { function, mode, .. } => match (mode, value) {
-                                (
-                                    kind @ (MapMode::FallibleValue | MapMode::FallibleAction),
-                                    V::Outcome(Ok(payload)),
-                                ) => {
-                                    let result = self.invoke_context(
-                                        plan,
-                                        function.clone(),
-                                        payload.as_ref().clone(),
-                                    )?;
-                                    if matches!(kind, MapMode::FallibleValue) {
-                                        Cursor::Return(succeeded(result))
+                            Operation::Map {
+                                function,
+                                policy,
+                                flatten,
+                                ..
+                            } => match policy.peel(value, plan.span)? {
+                                Err(stop) => Cursor::Return(stop),
+                                Ok(payload) => {
+                                    let value =
+                                        self.invoke_context(plan, function.clone(), payload)?;
+                                    if *flatten {
+                                        Cursor::Force(value)
                                     } else {
-                                        Cursor::Force(result)
-                                    }
-                                }
-                                (
-                                    MapMode::FallibleValue | MapMode::FallibleAction,
-                                    failure @ V::Outcome(Err(_)),
-                                ) => Cursor::Return(failure),
-                                (MapMode::FallibleValue | MapMode::FallibleAction, _) => {
-                                    return Err(invariant(
-                                        plan.span,
-                                        "expected checked Result from fallible action",
-                                    ));
-                                }
-                                (mode, value) => {
-                                    let result =
-                                        self.invoke_context(plan, function.clone(), value)?;
-                                    if matches!(mode, MapMode::Value) {
-                                        Cursor::Return(result)
-                                    } else {
-                                        Cursor::Force(result)
+                                        Cursor::Return(policy.wrap(value))
                                     }
                                 }
                             },
-                            Operation::Ap { source, .. } => {
-                                let child = source.clone();
-                                stack.push(Pending::Argument(a, value), self, at)?;
-                                Cursor::Force(child)
+                            Operation::Ap { source, policy, .. } => {
+                                match policy.peel(value, plan.span)? {
+                                    Err(stop) => Cursor::Return(stop),
+                                    Ok(f) => {
+                                        let child = source.clone();
+                                        stack.push(Pending::Argument(a, f), self, at)?;
+                                        Cursor::Force(child)
+                                    }
+                                }
                             }
                             _ => unreachable!("callback continuation"),
                         }
                     }
                     Some(Pending::Argument(a, f)) => {
-                        Cursor::Return(self.invoke_context(node(&a), f, value)?)
+                        let plan = node(&a);
+                        let Operation::Ap { policy, .. } = plan.op else {
+                            unreachable!("argument continuation")
+                        };
+                        match policy.peel(value, plan.span)? {
+                            Err(stop) => Cursor::Return(stop),
+                            Ok(payload) => {
+                                Cursor::Return(policy.wrap(self.invoke_context(plan, f, payload)?))
+                            }
+                        }
                     }
                     Some(Pending::Gather(gather)) => gather.accept(value, self, &mut stack, at)?,
                 },
@@ -408,34 +412,29 @@ struct Gather {
 impl Gather {
     fn accept(mut self, value: V, eval: &mut Eval<'_>, stack: &mut Stack, at: Span) -> R<Cursor> {
         let plan = node(&self.plan);
-        let Operation::Gather { mode, .. } = plan.op else {
+        let Operation::Gather {
+            policy,
+            reclaim_item,
+            reclaim_stop,
+            ..
+        } = plan.op
+        else {
             unreachable!("gather continuation")
         };
-        let (value, reclaim) = match (mode, value) {
-            (GatherMode::Values { reclaim }, value) => (value, reclaim),
-            (GatherMode::Results { reclaim_ok, .. }, V::Outcome(Ok(value))) => {
-                (value.as_ref().clone(), reclaim_ok)
-            }
-            (GatherMode::Results { reclaim_err, .. }, failure @ V::Outcome(Err(_))) => {
+        let value = match policy.peel(value, plan.span)? {
+            Err(stop) => {
                 let mark = self.frame_mark;
                 // Drop abandoned values before reclaiming the frames they
-                // might capture. Immutable earlier bindings cannot acquire
-                // newer environments, so only the error could retain one.
+                // might capture. Only the absorbing value could retain one.
                 drop(self);
-                if reclaim_err {
+                if reclaim_stop {
                     eval.frames.truncate(mark);
                 }
-                // Return the failure verbatim, including its authored origin.
-                return Ok(Cursor::Return(failure));
+                return Ok(Cursor::Return(stop));
             }
-            (GatherMode::Results { .. }, _) => {
-                return Err(invariant(
-                    plan.span,
-                    "expected checked Result from fallible traversal",
-                ))
-            }
+            Ok(value) => value,
         };
-        if reclaim {
+        if reclaim_item {
             eval.frames.truncate(self.frame_mark);
         }
         self.output.push(value);
@@ -447,7 +446,8 @@ impl Gather {
         let Operation::Gather {
             function,
             values,
-            mode,
+            policy,
+            ..
         } = &plan.op
         else {
             unreachable!("gather continuation")
@@ -456,15 +456,11 @@ impl Gather {
             as_seq(values).map_err(|_| invariant(at, "expected checked traversal sequence"))?;
         let Some(x) = xs.get(self.output.len()) else {
             let output = seal_output(self.output, self.storage);
-            let result = match mode {
-                GatherMode::Values { .. } => output,
-                GatherMode::Results { .. } => succeeded(output),
-            };
-            return Ok(Cursor::Return(result));
+            return Ok(Cursor::Return(policy.wrap(output)));
         };
         // Interleave callback construction and effect execution in source
-        // order; the continuation decides whether a failed Outcome is data
-        // or an absorbing Result before constructing another callback.
+        // order; the continuation can stop before constructing another
+        // callback, depending on the explicitly selected context policy.
         let f = function.clone();
         let x = x.clone();
         let a = self.plan.clone();

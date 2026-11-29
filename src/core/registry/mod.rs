@@ -428,6 +428,18 @@ pub static REGISTRY: &[Builtin] = with_math_catalog!(math_registry(
     action!(ActionMapResult, "act.map_result", 2, Dependent),
     action!(ActionBindResult, "act.bind_result", 2, Dependent),
     action!(ActionTraverseResult, "act.traverse_result", 2, Collection),
+    action!(ActionApResult, "act.ap_result", 2, Dependent),
+    action!(ActionCollectResult, "act.collect_result", 1, Collection),
+    action!(ActionMapOptional, "act.map_optional", 2, Dependent),
+    action!(ActionBindOptional, "act.bind_optional", 2, Dependent),
+    action!(ActionApOptional, "act.ap_optional", 2, Dependent),
+    action!(
+        ActionTraverseOptional,
+        "act.traverse_optional",
+        2,
+        Collection
+    ),
+    action!(ActionCollectOptional, "act.collect_optional", 1, Collection),
     action!(ReadLine, "io.readln", 0, Scalar),
     action!(FsList, "fs.ls", 1, Scalar),
     action!(FsMkdir, "fs.mkdir", 1, Scalar),

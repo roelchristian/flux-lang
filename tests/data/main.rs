@@ -7,6 +7,8 @@ mod arrays;
 mod cancellation;
 mod contextus_actions;
 mod contextus_values;
+mod effectus;
+mod effectus_order;
 mod linear_algebra;
 mod mathematical_library;
 mod monad_laws;

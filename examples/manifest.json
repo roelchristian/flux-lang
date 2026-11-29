@@ -100,6 +100,10 @@
     }
   },
   {
+    "entry": "examples/io/optional-action-pipelines.flx",
+    "stdout": "constructed\n(sample, 2)\n(increase, 2)\n?1 12\n(sample, 2)\n(sample, 0)\n(sample, 3)\n[?1 2 ?0 ?1 3]\n(sample, 2)\n(sample, 0)\n?0\n"
+  },
+  {
     "entry": "examples/io/streams.flx",
     "stdout": "(first, 1b, 0)\n(last, 0b)\n",
     "stdin": "first\r\n\nlast\n"

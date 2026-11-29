@@ -10,6 +10,8 @@ pub(crate) enum ContextKind {
     Sequence,
     /// Explicit qualified operations on an action that returns a Result.
     ActionResult,
+    /// Explicit qualified operations on an action that returns an Optional.
+    ActionOptional,
 }
 
 impl ContextKind {
@@ -35,6 +37,7 @@ impl ContextKind {
             | (Self::Sequence, Type::Seq(item)) => Some((item, None)),
             (Self::Result, Type::Result(item, error)) => Some((item, Some(error))),
             (Self::ActionResult, Type::Action(inner)) => Self::Result.parts(inner),
+            (Self::ActionOptional, Type::Action(inner)) => Self::Optional.parts(inner),
             _ => None,
         }
     }
@@ -43,6 +46,7 @@ impl ContextKind {
         let item = Box::new(item);
         match self {
             Self::Optional => Type::Optional(item),
+            Self::ActionOptional => Type::Action(Box::new(Type::Optional(item))),
             Self::Action => Type::Action(item),
             Self::Sequence => Type::Seq(item),
             Self::Result | Self::ActionResult => {
@@ -189,6 +193,13 @@ contextual_operations! {
     ActionMapResult => ActionResult Map Action,
     ActionBindResult => ActionResult Bind Action,
     ActionTraverseResult => ActionResult Traverse Action,
+    ActionApResult => ActionResult Apply Action,
+    ActionCollectResult => ActionResult Collect Action,
+    ActionMapOptional => ActionOptional Map Action,
+    ActionBindOptional => ActionOptional Bind Action,
+    ActionApOptional => ActionOptional Apply Action,
+    ActionTraverseOptional => ActionOptional Traverse Action,
+    ActionCollectOptional => ActionOptional Collect Action,
 }
 
 #[cfg(test)]

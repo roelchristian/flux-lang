@@ -112,6 +112,34 @@ impl Builtin {
                 "On each force, call the function and force its action for each input from left to right. Collect the successful payloads or return the first typed failure unchanged without visiting later inputs. Construction invokes no callbacks.",
                 None,
             ),
+            ActionApResult => (
+                "On force, run the function action first and the argument action second. Return the first typed failure unchanged without executing any later action, or apply the callable once and wrap the value in success.",
+                None,
+            ),
+            ActionCollectResult => (
+                "On force, run the already constructed actions in order and collect their successful payloads, or return the first typed failure unchanged without running later actions.",
+                None,
+            ),
+            ActionMapOptional => (
+                "On force, run the source. Leave absence unchanged; otherwise map a callable over the present value and wrap its result in presence without forcing it.",
+                None,
+            ),
+            ActionBindOptional => (
+                "On force, run the source; only on presence call the continuation with its payload and run the returned optional action.",
+                None,
+            ),
+            ActionApOptional => (
+                "On force, run the function action first and the argument action only on presence. Apply the callable exactly once when both values are present.",
+                None,
+            ),
+            ActionTraverseOptional => (
+                "On force, call the function on each input and run its returned optional action before visiting the next input. Return the present ordered sequence or stop at the first absence.",
+                None,
+            ),
+            ActionCollectOptional => (
+                "On force, run already constructed optional actions in order; stop at the first absence or return a present sequence of their payloads.",
+                None,
+            ),
             ActionJoin => (
                 "Suspend a nested action. On each force, run the outer action and then its returned action exactly once.",
                 None,

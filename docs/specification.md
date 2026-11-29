@@ -2138,6 +2138,13 @@ source followed by the callback.
 | `act.map_result F A` | `(a->b) !(a^e) -> !(b^e)` |
 | `act.bind_result F A` | `(a->!(b^e)) !(a^e) -> !(b^e)` |
 | `act.traverse_result F XS` | `(a->!(b^e)) [a] -> !([b]^e)` |
+| `act.ap_result AF AX` | `!((a->b)^e) !(a^e) -> !(b^e)` |
+| `act.collect_result AS` | `[!(a^e)] -> !([a]^e)` |
+| `act.map_optional F A` | `(a->b) !(?a) -> !(?b)` |
+| `act.bind_optional F A` | `(a->!(?b)) !(?a) -> !(?b)` |
+| `act.ap_optional AF AX` | `!(?(a->b)) !(?a) -> !(?b)` |
+| `act.traverse_optional F XS` | `(a->!(?b)) [a] -> !(?[b])` |
+| `act.collect_optional AS` | `[!(?a)] -> !(?[a])` |
 | `seq.ap FS XS` | `[a->b] [a] -> [b]` |
 | `seq.bind F XS` | `(a->[b]) [a] -> [b]` |
 | `seq.collect XSS` | `[[a]] -> [[a]]` |
@@ -2202,7 +2209,7 @@ defers both stages: on every force it runs the left action, the first
 callback stage, the right action, then the final callback stage. None of
 these operations unwraps an additional context returned by the callback.
 
-#### Fallible action composition
+#### Fallible and optional action composition
 
 Ordinary action bind (including `@>>`) passes the whole payload.
 Ordinary action traversal (including `@>/`) over result-producing
@@ -2225,10 +2232,28 @@ Use qualified operations to stop at an inner typed failure:
   collection limit and reserves output capacity for the input length when
   forced, before invoking any callback.
 
+- **`act.ap_result AF AX`** forces the function action first and
+  runs the argument action only on success. Applies the function once
+  when both succeed; otherwise returns the first typed failure unchanged.
+- **`act.collect_result AS`** forces already constructed actions in
+  order and stops at the first typed failure. Constructing the input
+  sequence is still strict, not deferred by collection.
+- **`act.map_optional`, `act.bind_optional`, `act.ap_optional`,
+  `act.traverse_optional`, `act.collect_optional`** use the same
+  ordering, but stop at the first absence. On successful traversal or
+  collection they return a present sequence, including a present empty
+  sequence for empty input. A mapped callback's optional or action
+  remains payload data. These operations do not change ordinary action
+  apply, bind or traversal over nested optionals.
+
+Both composed collection forms admit their output capacity before
+running any action. Unreached callbacks and action bodies do not run.
+
 These suspensions follow the ordinary construction and replay rules;
 fatal diagnostics remain outside results. A bind chain uses one error
 type; convert different errors explicitly. See
-[fallible action pipelines](../examples/io/fallible-action-pipelines.flx).
+[fallible action pipelines](../examples/io/fallible-action-pipelines.flx) and
+[optional action pipelines](../examples/io/optional-action-pipelines.flx).
 
 ### Contextual calculus
 

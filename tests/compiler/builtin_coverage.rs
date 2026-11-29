@@ -109,6 +109,41 @@ const ACTION_CONTEXTS: &[Case] = &[
         "! (act.traverse_result &result_plus_ten [3z 4z])",
         "ok [13 14]",
     ),
+    (
+        "act.ap_result",
+        "! (act.ap_result (act.pure ready_fn) (act.pure ready_arg))",
+        "ok 5",
+    ),
+    (
+        "act.collect_result",
+        "! (act.collect_result [act.pure ready_arg act.pure ready_arg])",
+        "ok [4 4]",
+    ),
+    (
+        "act.map_optional",
+        "! (act.map_optional &inc (act.pure (?1 4z)))",
+        "?1 5",
+    ),
+    (
+        "act.bind_optional",
+        "! (act.bind_optional &optional_plus_ten (act.pure (?1 4z)))",
+        "?1 14",
+    ),
+    (
+        "act.ap_optional",
+        "! (act.ap_optional (act.pure (?1 &inc)) (act.pure (?1 4z)))",
+        "?1 5",
+    ),
+    (
+        "act.traverse_optional",
+        "! (act.traverse_optional &optional_plus_ten [3z 4z])",
+        "?1 [13 14]",
+    ),
+    (
+        "act.collect_optional",
+        "! (act.collect_optional [act.pure (?1 3z) act.pure (?1 4z)])",
+        "?1 [3 4]",
+    ),
     ("@:", "! (@: &inc (act.pure 4z))", "5"),
     ("@:", "! (@ (@ action_map &inc) (act.pure 7z))", "8"),
 ];
@@ -1115,6 +1150,7 @@ halve(x:z):z := // x 2z;
 twice(x:z):[z] := [x x];
 plus_ten(x:z):!z := act.pure (+ x 10z);
 result_plus_ten(x:z):!(z^s) := act.pure (^1 (+ x 10z));
+optional_plus_ten(x:z):!(?z) := act.pure (?1 (+ x 10z));
 maybe(x:z):?z := ?1 (inc x);
 success(x:z):z^s := ^1 (inc x);
 code(x:s):z := 23z;
