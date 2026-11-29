@@ -10,8 +10,25 @@ fn cli(file: &TempDir, mode: &str) -> Output {
 }
 
 fn strict(script: &TempDir, expected: &str) {
+    strict_modes(|mode| cli(script, mode), expected);
+}
+
+fn strict_canonical(script: &TempDir, expected: &str) {
+    strict_modes(
+        |mode| {
+            crate::support::canonical_flux()
+                .current_dir(script.path())
+                .args([mode, "test.flx"])
+                .output()
+                .expect("run canonical Flux")
+        },
+        expected,
+    );
+}
+
+fn strict_modes(run: impl Fn(&str) -> Output, expected: &str) {
     for mode in ["check", "hir", "run-hir"] {
-        let out = cli(script, mode);
+        let out = run(mode);
         assert!(
             out.status.success(),
             "{mode}: {}",
@@ -434,4 +451,224 @@ row :: { value:z; };
     let stderr = String::from_utf8(out.stderr).unwrap();
     assert!(stderr.contains("without handling its error"));
     assert!(stderr.contains("use ^= to recover or ^? inside a fallible boundary"));
+}
+
+#[test]
+fn checked_elementary_numeric_siblings_preserve_direct_and_reference_domains() {
+    let source = r#"
+<< "math"
+root : q -> r^numerr := &math.sqrt_checked
+logarithm : r -> r -> r^numerr := &math.log_checked
+logged : r -> r^numerr := @ logarithm 2r
+!^ =>
+    ! print (@ root (/ 81q 16q), math.sqrt_checked -1q)
+    ! print (@ logged 8r, math.ln_checked 0r, math.log_checked 1r 9r)
+    ! print (math.exp_checked 1000r, math.exp_checked -1000r)
+    root_wide := ^= math.sqrt_checked (** 2z 2044n) =>
+        _ : 0r
+    ! print (= root_wide (math.sqrt (** 2z 2044n)), math.sqrt_checked (** 2z 2050n))
+"#;
+    strict_canonical(
+        &script(source),
+        "(ok 2.25, err range)\n(ok 3, err range, err range)\n(err range, ok 0)\n(1b, err range)\n",
+    );
+
+    rejected(
+        r#"<< "math"
+bad := math.sqrt_checked [1q 4q]
+"#,
+        &["num", "scalar", "type"],
+    );
+}
+
+#[test]
+fn checked_numeric_siblings_do_not_catch_operand_or_unchecked_runtime_failures() {
+    for (expression, expected) in [
+        ("math.sqrt -1q", "square root of a negative number"),
+        ("math.ln 0r", "logarithm requires a positive argument"),
+        ("math.exp 1000r", "nonfinite real result"),
+        ("math.sqrt_checked (/ 1q 0q)", "division by zero"),
+    ] {
+        let source = format!("<< \"math\"\n!^ =>\n    ! print {expression}\n");
+        let file = script(&source);
+        let checked = cli(&file, "check");
+        assert!(checked.status.success(), "{checked:?}");
+        let output = cli(&file, "run-hir");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            !output.status.success() && output.stdout.is_empty() && stderr.contains(expected),
+            "{expression}: {stderr}"
+        );
+    }
+}
+
+#[test]
+fn pure_csv_codecs_preserve_shuffled_headers_exact_values_and_wire_quoting() {
+    let source = r#"
+<< "csv" : codec
+<< "res"
+
+sample ::
+    site  : s
+    ratio : q
+    scale : ?d
+parse : s -> #sample^csverr := &codec.decode
+render : #sample -> s^csverr := &codec.encode
+decoded : #sample^csverr := @ parse "ratio,scale,site\n17/6,2.50,\"Fen, north\"\n1/3,,\"Marsh\"\"south\"\n"
+empty : #sample^csverr := codec.decode "scale,site,ratio\n"
+bad : #sample^csverr := codec.decode "site,ratio,scale\nfen,n/a,?\n"
+bad_success(t:#sample):b := 0b
+!^ =>
+    data := ^= decoded =>
+        _ : #[]
+    ! print (.site data, .ratio data, .scale data)
+    encoded := ^= @ render data =>
+        _ : ""
+    ! print == encoded "site,ratio,scale\r\n\"Fen, north\",17/6,2.50\r\n\"Marsh\"\"south\",1/3,\r\n"
+    no_rows := ^= empty =>
+        _ : data
+    ! print # no_rows
+    ! print ^= res.map &bad_success bad =>
+        cellerr row col val : == (row,col,val) (2n,"ratio","n/a")
+        _                   : 0b
+"#;
+    strict_canonical(
+        &script(source),
+        "([Fen, north Marsh\"south], [17/6 1/3], [?1 2.50 ?0])\n1b\n0\n1b\n",
+    );
+
+    rejected(
+        r#"<< "csv"
+bad := csv.decode "site\nfen\n"
+"#,
+        &["closed named table success type annotation"],
+    );
+    rejected(
+        r#"<< "csv"
+bad := csv.encode #[(3z,4z)]
+"#,
+        &["expected a record", "named", "row"],
+    );
+}
+
+#[test]
+fn pure_csv_structural_faults_precede_cell_faults_and_blank_optionals_are_not_lossy() {
+    let source = r#"
+<< "csv"
+<< "res"
+
+sample ::
+    key   : z
+    note  : ?s
+malformed : #sample^csverr := csv.decode "note,key\na,not-int\nmissing-key\n"
+present_empty := #: .{note := [?1 ""]}
+rowcount(t:#sample):n := # t
+!^ =>
+    ! print ^= res.map &rowcount malformed =>
+        rowerr row : row
+        _          : 0n
+    ! print csv.encode present_empty
+"#;
+    strict_canonical(&script(source), "3\nerr cellerr 2 note \n");
+}
+
+#[test]
+fn pure_csv_cannot_recover_runtime_budget_exhaustion() {
+    let source = r#"
+<< "csv"
+<< "res"
+
+obs ::
+    value : q
+decoded : #obs^csverr := csv.decode "value\n4294967297/1\ninvalid\n"
+count(t:#obs):n := # t
+!^ =>
+    ! print ^= res.map &count decoded =>
+        _ : 0n
+"#;
+    let file = script(source);
+    for generic in [false, true] {
+        for (variable, value, diagnostic) in [
+            (
+                "FLUX_MAX_EXACT_BITS",
+                "32",
+                "exact numeric resource bit limit exceeded",
+            ),
+            (
+                "FLUX_MAX_ELEMENTS",
+                "1",
+                "CSV result exceeds the collection limit",
+            ),
+        ] {
+            let mut command = crate::support::canonical_flux();
+            command
+                .current_dir(file.path())
+                .args(["run-hir", "test.flx"]);
+            crate::support::configure_execution(&mut command, generic, &[(variable, value)]);
+            let output = command.output().unwrap();
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            assert!(
+                !output.status.success() && output.stdout.is_empty() && stderr.contains(diagnostic),
+                "{variable}, generic={generic}: {stderr}"
+            );
+        }
+    }
+}
+
+#[test]
+fn pure_csv_distinguishes_malformed_exact_cells_from_decimal_budget_exhaustion() {
+    let source = r#"
+<< "csv"
+
+obs ::
+    value : TYPE
+parse : s -> #obs^csverr := &csv.decode
+result : #obs^csverr := DECODE "value\nCELL\n"
+!^ =>
+    ! print result
+"#;
+    for (ty, cell, fatal) in [
+        ("z", "this-is-not-an-integer", false),
+        ("n", "this-is-not-a-natural", false),
+        ("q", "this-is-not-a-number/1", false),
+        ("q", "1/this-is-not-a-number", false),
+        ("d", "4294967297.00", true),
+    ] {
+        for decoder in ["csv.decode", "@ parse"] {
+            let file = script(
+                &source
+                    .replace("TYPE", ty)
+                    .replace("DECODE", decoder)
+                    .replace("CELL", cell),
+            );
+            for generic in [false, true] {
+                let mut command = crate::support::canonical_flux();
+                command
+                    .current_dir(file.path())
+                    .args(["run-hir", "test.flx"]);
+                crate::support::configure_execution(
+                    &mut command,
+                    generic,
+                    &[("FLUX_MAX_EXACT_BITS", "32")],
+                );
+                let output = command.output().unwrap();
+                if fatal {
+                    assert!(
+                        !output.status.success()
+                            && output.stdout.is_empty()
+                            && String::from_utf8_lossy(&output.stderr)
+                                .contains("decimal coefficient exceeds the resource bit limit"),
+                        "{decoder}, generic={generic}: {output:?}"
+                    );
+                } else {
+                    assert!(
+                        output.status.success()
+                            && output.stderr.is_empty()
+                            && output.stdout == format!("err cellerr 2 value {cell}\n").as_bytes(),
+                        "{decoder}, generic={generic}: {output:?}"
+                    );
+                }
+            }
+        }
+    }
 }

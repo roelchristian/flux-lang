@@ -187,6 +187,7 @@ pub(super) fn dynamic_schema_operation(op: CoreOp) -> bool {
             | CoreOp::Extend
             | CoreOp::Cartesian
             | CoreOp::CsvRead
+            | CoreOp::CsvDecode
     )
 }
 pub(super) fn fit_instance(

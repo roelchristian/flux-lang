@@ -35,6 +35,7 @@ pub(crate) enum MathType {
     FnR,
     Options,
     SolverResult,
+    CheckedReal,
     T,
     SeqT,
     QuotientT,
@@ -103,6 +104,7 @@ impl MathType {
                 fields: vec![("tol".into(), p(Prim::R)), ("max".into(), p(Prim::N))],
                 tail: None,
             }),
+            CheckedReal => Type::Result(Box::new(p(Prim::R)), Box::new(nominal("numerr"))),
             SolverResult => Type::Result(
                 Box::new(p(Prim::R)),
                 Box::new(Type::Nominal(NominalId {
@@ -180,6 +182,7 @@ impl MathType {
         matches!(
             self,
             Self::SolverResult
+                | Self::CheckedReal
                 | Self::DistResult
                 | Self::StatRealResult
                 | Self::RngResult
@@ -260,6 +263,10 @@ macro_rules! with_math_catalog {
             MathFrac, "math.frac", Elementwise, Elementary, [T] -> T;
             MathRecip, "math.recip", Elementwise, Elementary, [T] -> QuotientT;
             MathExp, "math.exp", Elementwise, Transcendental, [R] -> R;
+            CheckedSqrt, "math.sqrt_checked", Scalar, Transcendental, [T] -> CheckedReal;
+            CheckedLn, "math.ln_checked", Scalar, Transcendental, [R] -> CheckedReal;
+            CheckedLog, "math.log_checked", Scalar, Transcendental, [R, R] -> CheckedReal;
+            CheckedExp, "math.exp_checked", Scalar, Transcendental, [R] -> CheckedReal;
             MathExpm1, "math.expm1", Elementwise, Transcendental, [R] -> R;
             MathLn, "math.ln", Elementwise, Transcendental, [R] -> R;
             MathLog10, "math.log10", Elementwise, Transcendental, [R] -> R;

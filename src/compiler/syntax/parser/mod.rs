@@ -30,7 +30,7 @@ pub use ast::{
     MatchPatternKind, MemberKind, ModuleMember, Program, RecoveryCase, RecoveryPattern, Stmt,
     SyntaxId, Variant,
 };
-pub(crate) use combinators::combinator_operands;
+pub(crate) use combinators::{combinator_operands, shape_combinator, ShapeCombinator};
 use origins::{originated, Origin};
 pub use program::{
     discover_imports, parse, parse_module, parse_with_layout, parse_with_layout_and_syntax,

@@ -318,17 +318,7 @@ impl Eval<'_> {
                     scalar_binary(op, x, y, inner_type(ty))
                 })
             }
-            Sqrt => lift_one(a(), mode, &|v| {
-                if matches!(v, V::Wide(_)) {
-                    return finite(wide::sqrt(&wide::ratio(&v)?)?);
-                }
-                let x = real_of(&v)?;
-                if x < 0.0 {
-                    Err("square root of a negative number")
-                } else {
-                    finite(x.sqrt())
-                }
-            }),
+            Sqrt => lift_one(a(), mode, &|v| crate::hir_eval::arithmetic::sqrt(&v)),
             IoRead | IoWrite | IoExists | IoPrint | CheckedDiv => {
                 return Err(invariant(span, "checked operation has no implementation"))
             }
@@ -427,9 +417,9 @@ impl Eval<'_> {
             | ResOk | ResOptional | ResBind | ResultSuccess | ResultFailure | ReadLine | FsList
             | OptAp | OptCollect | OptTraverse | ResAp | ResTraverse | ResBimap | SeqAp
             | SeqBind | ActionPure | ActionMap | ActionAp | ActionBind | ActionCollect
-            | ActionTraverse | ActionBindResult | ActionTraverseResult | FsMkdir | FsBase
-            | FsJoin | SysArgs | SysEnv | SysPid | StrUpper | StrLower | StrTrim | StrSplit
-            | StrJoin | RxFind | DtDays | DtDate | JsonEncode | JsonDecode => {
+            | ActionTraverse | ActionMapResult | ActionBindResult | ActionTraverseResult
+            | FsMkdir | FsBase | FsJoin | SysArgs | SysEnv | SysPid | StrUpper | StrLower
+            | StrTrim | StrSplit | StrJoin | RxFind | DtDays | DtDate | JsonEncode | JsonDecode => {
                 return Err(invariant(
                     span,
                     "checked standard library operation has no implementation",
@@ -728,6 +718,16 @@ impl Eval<'_> {
                 };
                 Ok(V::Action(Rc::new(Action::CsvRead(path, schema.cloned()))))
             }
+            CsvDecode => {
+                let (V::String(data), Some(schema)) = (a(), schema) else {
+                    return Err(invariant(
+                        span,
+                        "CSV decode needs checked text and table schema",
+                    ));
+                };
+                return effects::csv_decode(self.p, &data, schema, span);
+            }
+            CsvEncode => return effects::csv_encode(self.p, &a(), span),
             CsvWrite => {
                 let (path, t) = (a(), a());
                 let V::String(path) = path else {
@@ -778,7 +778,8 @@ impl Eval<'_> {
             | MathFact | MathChoose | MathPerm | MathModPow | MathIsqrt | MathPrime
             | MathFactor | MathDivisors | MathFib | MathGamma | MathLgamma | MathErf | MathErfc
             | MathBeta | PolyEval | PolyAdd | PolySub | PolyMul | PolyDeriv | PolyInteg
-            | PolyDegree | NumBisect | NumNewton | NumIntegrate | NumInterp | NumDiff => {
+            | PolyDegree | NumBisect | NumNewton | NumIntegrate | NumInterp | NumDiff
+            | CheckedSqrt | CheckedLn | CheckedLog | CheckedExp => {
                 return math::apply(op, args.as_slice(), ty, mode, self, span)
             }
             ToNatural | ToInteger | ToRational | ToDecimal | ToReal => lift_one(a(), mode, &|v| {

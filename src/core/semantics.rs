@@ -108,6 +108,10 @@ fn callback_free(op: CoreOp) -> bool {
             | MathLn
             | Sqrt
             | CheckedDiv
+            | CheckedSqrt
+            | CheckedLn
+            | CheckedLog
+            | CheckedExp
             | IoPrint
             | IoRead
             | IoWrite
@@ -120,6 +124,8 @@ fn callback_free(op: CoreOp) -> bool {
             | SysArgs
             | CsvRead
             | CsvWrite
+            | CsvDecode
+            | CsvEncode
             | Present
             | Absent
             | Has

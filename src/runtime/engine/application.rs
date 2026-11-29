@@ -127,32 +127,58 @@ impl Eval<'_> {
         values: &[V],
         span: Span,
     ) -> R<()> {
-        use crate::core::shape::{Dimension, MAX_VARIABLES};
+        use crate::core::shape::{Dimension, Refinement, MAX_VARIABLES};
         let mut slots = [None; MAX_VARIABLES];
-        for (i, (input, value)) in inputs.iter().zip(values).enumerate() {
-            let Some(input) = input else {
+        'argument: for (i, (input, value)) in inputs.iter().zip(values).enumerate() {
+            let (Some(mut input), mut value) = (input.as_ref(), value) else {
                 continue;
             };
-            self.charge_work(input.len() + 1, span)?;
-            let V::Dense(array) = value else {
-                return Err(crate::hir_eval::invariant(
-                    span,
-                    "checked shaped argument is not an array",
-                ));
+            let (dims, array) = loop {
+                match (input, value) {
+                    (Refinement::Array(dims), V::Dense(array)) => break (dims, array),
+                    (Refinement::Optional(inner), V::Optional(Some(payload))) => {
+                        self.charge_work(1, span)?;
+                        input = inner;
+                        value = payload;
+                    }
+                    (Refinement::Optional(_), V::Optional(None)) => {
+                        self.charge_work(1, span)?;
+                        continue 'argument;
+                    }
+                    (Refinement::Result { success, failure }, V::Outcome(outcome)) => {
+                        self.charge_work(1, span)?;
+                        let (next, payload) = match outcome {
+                            Ok(value) => (success, value.as_ref()),
+                            Err(failure_value) => (failure, failure_value.payload.as_ref()),
+                        };
+                        let Some(next) = next else {
+                            continue 'argument;
+                        };
+                        input = next;
+                        value = payload;
+                    }
+                    _ => {
+                        return Err(crate::hir_eval::invariant(
+                            span,
+                            "checked shaped argument does not match its value contract",
+                        ))
+                    }
+                }
             };
+            self.charge_work(dims.len() + 1, span)?;
             let shape = array.shape();
-            if shape.len() != input.len() {
+            if shape.len() != dims.len() {
                 return Err(error(
                     span,
                     format!(
                         "array argument {} rank mismatch: expected {}, got {}",
                         i + 1,
-                        input.len(),
+                        dims.len(),
                         shape.len(),
                     ),
                 ));
             }
-            for (axis, (&want, &actual)) in input.iter().zip(shape).enumerate() {
+            for (axis, (&want, &actual)) in dims.iter().zip(shape).enumerate() {
                 let actual = actual as u64;
                 let expected = match want {
                     Dimension::Any => continue,

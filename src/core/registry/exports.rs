@@ -14,7 +14,7 @@ const IO: &[Member] = exports!(
     "io": "print", "println", "readln", "read",
     "write", "exists", "read_csv", "write_csv"
 );
-const CSV: &[Member] = exports!("csv": "read", "write");
+const CSV: &[Member] = exports!("csv": "read", "write", "decode", "encode");
 const TABLE: &[Member] = exports!(
     "df": "agg", "extend", "semi", "anti", "union",
     "distinct", "select", "structural", "dropna", "fill", "present",
@@ -36,7 +36,8 @@ const RES: &[Member] = exports!(
     "res": "map", "bind", "maperr", "collect", "partition", "ok", "optional", "ap", "traverse", "bimap"
 );
 const ACTIONS: &[Member] = exports!(
-    "act": "pure", "map", "ap", "bind", "collect", "traverse", "bind_result", "traverse_result"
+    "act": "pure", "map", "ap", "bind", "collect", "traverse", "map_result", "bind_result",
+           "traverse_result"
 );
 const SEQUENCE: &[Member] = exports!("seq": "ap", "bind");
 const FS: &[Member] = exports!("fs": "ls", "mkdir", "base", "join", "exists");

@@ -58,6 +58,8 @@ pub enum CoreOp {
     Scan,
     CsvRead,
     CsvWrite,
+    CsvDecode,
+    CsvEncode,
     Mean,
     Median,
     StdDev,
@@ -70,6 +72,10 @@ pub enum CoreOp {
     IoExists,
     IoPrint,
     CheckedDiv,
+    CheckedSqrt,
+    CheckedLn,
+    CheckedLog,
+    CheckedExp,
     Quantize,
     Sqrt,
     Present,
@@ -415,6 +421,7 @@ pub enum CoreOp {
     StreamFoldWith,
     RegOlsWith,
     InferMeanciWith,
+    ActionMapResult,
 }
 
 impl CoreOp {
@@ -519,6 +526,7 @@ impl CoreOp {
                 | Self::ActionTraverse
                 | Self::ActionBindResult
                 | Self::ActionTraverseResult
+                | Self::ActionMapResult
         )
     }
 

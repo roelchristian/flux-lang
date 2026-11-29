@@ -558,16 +558,23 @@ pub(super) fn contextual_signature(
                 _ => false,
             }
         }
-        (ActionBindResult, [Type::Fun(input, next), Type::Action(source)], Type::Action(out)) => {
-            match (source.as_ref(), out.as_ref()) {
-                (Type::Result(incoming, old), Type::Result(_, new)) => {
-                    relational_same(input, incoming)
-                        && relational_same(old, new)
-                        && relational_same(next, output)
-                }
-                _ => false,
+        (
+            ActionMapResult | ActionBindResult,
+            [Type::Fun(input, next), Type::Action(source)],
+            Type::Action(out),
+        ) => match (source.as_ref(), out.as_ref()) {
+            (Type::Result(incoming, old), Type::Result(outgoing, new)) => {
+                let callback_output = if op == ActionMapResult {
+                    outgoing
+                } else {
+                    output
+                };
+                relational_same(input, incoming)
+                    && relational_same(old, new)
+                    && relational_same(next, callback_output)
             }
-        }
+            _ => false,
+        },
         (ActionTraverseResult, [Type::Fun(input, next), Type::Seq(source)], Type::Action(out)) => {
             match (next.as_ref(), out.as_ref()) {
                 (Type::Action(mapped), Type::Result(items, error)) => match mapped.as_ref() {

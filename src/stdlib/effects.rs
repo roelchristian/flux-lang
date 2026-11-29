@@ -1,12 +1,12 @@
 //! Effect construction and typed recoverable failures in the standard library.
 use super::{
-    check_write_cell, error, exact_binary, exact_i128, invariant, read_cell, repr, resources,
-    succeeded, wide, write_cell, Action, CoreOp, Domain, Eval, Failure, HirProgram, ResourcePolicy,
-    Span, Table, TableSchema, Type, VariantValue, DIV_BY_ZERO, R, V,
+    check_write_cell, error, exact_binary, exact_i128, invariant, read_cell, read_memory_cell,
+    repr, resources, succeeded, wide, write_cell, Action, CoreOp, Domain, Eval, Failure,
+    HirProgram, ResourcePolicy, Span, Table, TableSchema, Type, VariantValue, DIV_BY_ZERO, R, V,
 };
 use crate::{
     csv::{self, CsvFault, CsvFaultKind, RuntimeInput},
-    hir_eval::{resources::SharedValues, value::Text},
+    hir_eval::{decimal::COEFFICIENT_LIMIT, resources::SharedValues, value::Text},
     host_fault::{FileFault, IoFault, IoKind},
     standard_errors,
 };
@@ -103,6 +103,15 @@ impl From<FileFault> for CsvFailure {
     }
 }
 
+impl From<csv::CsvWireFault> for CsvFailure {
+    fn from(fault: csv::CsvWireFault) -> Self {
+        match fault {
+            csv::CsvWireFault::File(fault) => fault.into(),
+            csv::CsvWireFault::Format(fault) => Self::Format(fault),
+        }
+    }
+}
+
 fn on_csv(program: &HirProgram, result: Result<V, CsvFailure>, span: Span) -> R<V> {
     let (value, diagnostic) = match result {
         Ok(v) => return Ok(succeeded(v)),
@@ -184,18 +193,54 @@ fn csv_read(
         )
         .map(V::Sequence);
     };
+    csv_decode_typed(&data, schema, false)
+}
+
+fn csv_decode_typed(
+    data: &str,
+    schema: &Rc<TableSchema>,
+    in_memory: bool,
+) -> Result<V, CsvFailure> {
     let TableSchema::Named(names) = schema.as_ref() else {
         return Err(CsvFailure::Shape(
             "typed CSV read requires a named row schema",
         ));
     };
     let header: Vec<_> = names.iter().map(|(name, _)| name.clone()).collect();
-    let grid = csv::checked_typed_grid(&data, &header).map_err(CsvFailure::Format)?;
+    let grid = csv::checked_typed_grid(data, &header).map_err(CsvFailure::Format)?;
+    if in_memory {
+        let max_elements = resources::limits().max_elements;
+        if grid.len() > max_elements || names.len() > max_elements {
+            return Err(CsvFailure::Resource(
+                "CSV result exceeds the collection limit",
+            ));
+        }
+        // Charge the validated grid once, regardless of whether the physical
+        // column layout can be admitted or we fall back to row storage.
+        csv_codec_work(grid.len().saturating_mul(names.len()))?;
+    }
     let decode = |row, slot: usize| {
         let (name, ty) = &names[slot];
         let raw = grid.cell(row, slot);
-        read_cell(raw, ty).map_err(|detail| {
-            if detail == resources::TRACKED_MEMORY_LIMIT {
+        if in_memory {
+            crate::hir_eval::cancellation::poll().map_err(CsvFailure::Resource)?;
+        }
+        let cell = if in_memory {
+            read_memory_cell(raw, ty)
+        } else {
+            read_cell(raw, ty)
+        };
+        cell.map_err(|detail| {
+            if detail == resources::TRACKED_MEMORY_LIMIT
+                || in_memory
+                    && matches!(
+                        detail,
+                        wide::RESOURCE
+                            | COEFFICIENT_LIMIT
+                            | resources::WORK_LIMIT
+                            | crate::hir_eval::cancellation::CANCELLED
+                    )
+            {
                 CsvFailure::Resource(detail)
             } else {
                 CsvFailure::Cell {
@@ -208,7 +253,7 @@ fn csv_read(
         })
     };
     match Table::from_checked_cells(schema.clone(), grid.len(), decode) {
-        Some(Err(CsvFailure::Resource(_))) | None => (),
+        Some(Err(CsvFailure::Resource(resources::TRACKED_MEMORY_LIMIT))) | None => (),
         Some(result) => return result,
     }
     // Physical layout admission may fail (or a wide exact value may need
@@ -230,7 +275,15 @@ fn csv_read(
         }),
         CsvFailure::Resource,
     ) {
-        Err(failure @ CsvFailure::Resource(_)) => {
+        Err(failure @ CsvFailure::Resource(reason))
+            if !matches!(
+                reason,
+                wide::RESOURCE
+                    | COEFFICIENT_LIMIT
+                    | resources::WORK_LIMIT
+                    | crate::hir_eval::cancellation::CANCELLED
+            ) =>
+        {
             // A physical layout rejection must not replace a typed cell
             // fault. The checked grid already bounds this ordered walk, no
             // file is reopened, and at most one decoded cell stays live.
@@ -247,7 +300,12 @@ fn csv_read(
     Ok(Table::from_rows(rows, schema.clone()))
 }
 
-fn csv_write(path: &str, value: &V) -> Result<V, CsvFailure> {
+fn csv_codec_work(units: usize) -> Result<(), CsvFailure> {
+    crate::hir_eval::cancellation::poll().map_err(CsvFailure::Resource)?;
+    resources::charge_native_work(units).map_err(CsvFailure::Resource)
+}
+
+fn csv_cells(path: Option<&str>, value: &V) -> Result<(Vec<Vec<String>>, usize), CsvFailure> {
     let V::Table(table) = value else {
         return Err(CsvFailure::Shape("CSV write expects a table"));
     };
@@ -259,6 +317,9 @@ fn csv_write(path: &str, value: &V) -> Result<V, CsvFailure> {
     let mut size = csv::CsvWireSize::new(path, table.len().saturating_add(1), fields.len());
     let mut cells = Vec::new();
     size.row()?;
+    if path.is_none() {
+        csv_codec_work(fields.len())?;
+    }
     let mut header = Vec::new();
     for (slot, (name, _)) in fields.iter().enumerate() {
         size.field(name, 0, slot)?;
@@ -271,6 +332,9 @@ fn csv_write(path: &str, value: &V) -> Result<V, CsvFailure> {
     }
     for i in 0..table.len() {
         size.row()?;
+        if path.is_none() {
+            csv_codec_work(fields.len())?;
+        }
         if !size.staging() {
             cells.clear();
         }
@@ -326,9 +390,45 @@ fn csv_write(path: &str, value: &V) -> Result<V, CsvFailure> {
             cells.push(cells_in_row);
         }
     }
-    size.finish()?;
+    let bytes = size.finish()?;
+    Ok((cells, bytes))
+}
+
+fn csv_write(path: &str, value: &V) -> Result<V, CsvFailure> {
+    let (cells, _) = csv_cells(Some(path), value)?;
     csv::write041(path, &cells)?;
     Ok(V::Unit)
+}
+
+pub(super) fn csv_decode(
+    program: &HirProgram,
+    data: &str,
+    schema: &Rc<TableSchema>,
+    span: Span,
+) -> R<V> {
+    on_csv(
+        program,
+        (|| {
+            csv::check_memory_input(data).map_err(CsvFailure::Format)?;
+            csv_codec_work(resources::byte_work(data.len()))?;
+            csv_decode_typed(data, schema, true)
+        })(),
+        span,
+    )
+}
+
+pub(super) fn csv_encode(program: &HirProgram, table: &V, span: Span) -> R<V> {
+    on_csv(
+        program,
+        (|| {
+            let (cells, bytes) = csv_cells(None, table)?;
+            csv_codec_work(resources::byte_work(bytes))?;
+            Text::build(bytes, |out| csv::encode_into(out, &cells))
+                .map(V::String)
+                .map_err(CsvFailure::Resource)
+        })(),
+        span,
+    )
 }
 
 fn data_outcome(
@@ -635,7 +735,7 @@ fn execute(
     })
 }
 
-fn numeric_failure(program: &HirProgram, fault: &str, span: Span) -> R<V> {
+pub(super) fn numeric_failure(program: &HirProgram, fault: &str, span: Span) -> R<V> {
     let name = if fault == DIV_BY_ZERO {
         "divzero"
     } else {

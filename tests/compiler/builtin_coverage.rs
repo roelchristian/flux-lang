@@ -31,6 +31,14 @@ const ARITHMETIC: &[Case] = &[
     ("**", "** 2 4", "16"),
     ("-:", "-: 4", "-4"),
     ("math.sqrt", "math.sqrt 81", "9"),
+    (
+        "math.sqrt_checked",
+        "math.sqrt_checked (/ 81q 16q)",
+        "ok 2.25",
+    ),
+    ("math.ln_checked", "math.ln_checked 1r", "ok 0"),
+    ("math.log_checked", "math.log_checked 1r 2r", "err range"),
+    ("math.exp_checked", "math.exp_checked 1000r", "err range"),
     ("|", "| -4", "4"),
     (":n", ":n 4z", "4"),
     (":z", ":z 4n", "4"),
@@ -63,6 +71,16 @@ const LOGIC: &[Case] = &[
 const ACTION_CONTEXTS: &[Case] = &[
     ("act.pure", "! (act.pure 4z)", "4"),
     ("act.map", "! (act.map &inc (act.pure 4z))", "5"),
+    (
+        "act.map_result",
+        "! (act.map_result &inc (act.pure ready_arg))",
+        "ok 5",
+    ),
+    (
+        "act.map_result",
+        "! (act.map_result &inc (act.pure failed_arg))",
+        "err missing",
+    ),
     ("act.ap", "! (act.ap (act.pure &inc) (act.pure 4z))", "5"),
     ("act.bind", "! (act.bind &plus_ten (act.pure 4z))", "14"),
     (
@@ -181,6 +199,28 @@ const REDUCTIONS: &[Case] = &[
     ("sd", "sd [4q 4q]", "?1 0"),
     ("var", "var [1q 3q]", "?1 1"),
 ];
+
+const CSV_CODECS: &[Case] = &[
+    ("csv.decode", ".value decoded_rows", "[17/6]"),
+    ("csv.encode", "== (csv.encode rows) wire", "1b"),
+];
+
+#[test]
+fn pure_csv_codecs_execute_in_hir() {
+    assert_cases_with(
+        r#"<< "csv"
+
+sample ::
+    value : q
+empty:#sample := #[]
+decoded:#sample^csverr := csv.decode "value\n17/6\n"
+decoded_rows := ^= decoded =>
+    _ : empty
+wire:s^csverr := ^1 "k,value\r\n1,2\r\n1,3\r\n"
+"#,
+        CSV_CODECS,
+    );
+}
 
 const TABLES: &[Case] = &[
     ("#[", "# #[.{ x := 2z; }]", "1"),
@@ -926,6 +966,7 @@ fn every_runtime_registry_entry_has_a_strict_fixture() {
         REDUCTIONS,
         RECORDS,
         TABLES,
+        CSV_CODECS,
         DENSE_ARRAYS,
         MATHESIS,
         ALGEBRA,

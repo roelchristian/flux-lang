@@ -456,6 +456,11 @@ impl Engine<'_> {
                 self.unify(&xs[0], &p(S))?;
                 self.csv_read_type(want)?
             }
+            "csv.decode" => {
+                self.unify(&xs[0], &p(S))?;
+                self.csv_decode_type(want)?
+            }
+            "csv.encode" => self.csv_encode_type(&xs[0])?,
             "csv.write" => {
                 self.unify(&xs[0], &p(S))?;
                 let Type::Table(row) = self.cx.resolve(&xs[1]) else {
