@@ -1426,6 +1426,40 @@ Discarded results are static errors, including unused pipeline results.
 Fatal errors (e.g. division by zero and forcing an absent optional) are
 not recoverable. Failure does not undo completed effects.
 
+### Pure environment and state
+
+The reusable source modules in the [Reader and State example](../examples/modules/effects/reader-state.flx)
+encode a Reader as `env -> a` and State as `s -> (a, s)`. Reader bind
+supplies the same immutable environment to both stages; `local` adapts the
+environment before running the inner computation. State bind sends the state
+returned by the first stage to the continuation. Its applicative runs the
+function transition before the argument transition. Neither module introduces
+mutable bindings or executes a returned action.
+
+The explicit state and Result encodings distinguish discarding state on
+typed failure (`s -> ((a, s)^e)`) from retaining state alongside a typed
+failure (`s -> ((a^e), s)`). Both stop dependent continuation on failure
+and neither rolls back host effects. These source modules use ordinary
+checked functions, not implicit contextual instances or a generic transformer.
+
+### Explicit transformers for a checked outer context
+
+The [transformer source modules](../examples/modules/effects/transformers.flx)
+provide qualified `pure`, `lift`, `map`, `ap`, `bind`, and `recover` for
+`~m[?~a]` and `~m[~a^~e]`. The outer context is selected statically; the
+qualified operation explicitly chooses the inner policy. An inner absence or
+failure skips its continuation; an outer absence or failure follows the
+outer context's usual rule. For example, Sequence preserves a single failed
+inner element as an alternative, and Action defers all execution and runs
+the function side of applicative application first. Insertion of existing
+values through `pure` is strict. `lift` changes the payload under the outer
+context without executing an action. Result recovery may explicitly change
+the error type; fatal diagnostics are not recoverable by these modules.
+
+These are generic source operations over ordinary nested types, not new
+nominal constructor-transformer types. Ordinary symbolic bind remains
+outer-only, including when used with the same nested type.
+
 ### Combined fallible actions
 
 `!^ =>` constructs a suspended `!(a^e)` from its indented body; it runs

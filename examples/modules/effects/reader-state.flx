@@ -1,0 +1,21 @@
+<< "./reader.flx" : rd
+<< "./state.flx" : st
+
+threshold : rd.reader[z, z] := rd.from &rd.ask
+offset(x: z): rd.reader[z, z] := rd.map (\ y -> + x y) threshold
+configured : rd.reader[z, z] := rd.bind &offset threshold
+
+advance(s: z): (z, z) := (s, + s 1z)
+next(x: z): st.state[z, z] :=
+    st.from (\ s -> (* x s, + s 2z))
+program : st.state[z, z] := st.bind &next (st.from &advance)
+
+abort(s: z): ((z, z) ^ s) := ^0 "halt"
+discard_next(x: z, s: z): ((z, z) ^ s) := ^1 (+ x s, s)
+record_abort(s: z): ((z ^ s), z) := (^0 "halt", + s 1z)
+keep_next(x: z, s: z): ((z ^ s), z) := (^1 (+ x s), s)
+
+!^ =>
+    ! print (rd.run configured 6z, rd.run (rd.local &(+ . 2z) configured) 6z)
+    ! print (st.run program 4z, st.run program 4z)
+    ! print (st.bind_discard &discard_next &abort 4z, st.bind_keep &keep_next &record_abort 4z)

@@ -163,3 +163,7 @@ libraries are checked through their consumers. See the
 
 [Textus literals](library/text-literals.flx) combine raw and multiline text,
 typed formatting, interpolation, and explicit Unicode normalization.
+
+[Reader and State](modules/effects/reader-state.flx) demonstrates reusable pure effects and the two observable orders of state and typed failure.
+
+[Context transformers](modules/effects/transformers.flx) uses explicit Optional and Result policies over checked outer contexts.

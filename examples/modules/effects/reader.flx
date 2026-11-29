@@ -1,0 +1,33 @@
+>> (reader, from, run, pure, ask, map, ap, bind, local)
+
+reader[~env, ~a] ::
+    run/1 : ~env -> ~a
+
+from(f: ~env -> ~a): reader[~env, ~a] :=
+    reader =>
+        run := f
+
+run(m: reader[~env, ~a], env: ~env): ~a :=
+    @ (.run m) env
+
+pure(x: ~a): reader[~env, ~a] :=
+    reader =>
+        run := \ unused -> x
+
+ask(env: ~env): ~env := env
+
+map(f: ~a -> ~b, m: reader[~env, ~a]): reader[~env, ~b] :=
+    reader =>
+        run := \ env -> @ f (run m env)
+
+ap(mf: reader[~env, ~a -> ~b], mx: reader[~env, ~a]): reader[~env, ~b] :=
+    reader =>
+        run := \ env -> @ (run mf env) (run mx env)
+
+bind(f: ~a -> reader[~env, ~b], m: reader[~env, ~a]): reader[~env, ~b] :=
+    reader =>
+        run := \ env -> run (@ f (run m env)) env
+
+local(f: ~new -> ~old, m: reader[~old, ~a]): reader[~new, ~a] :=
+    reader =>
+        run := \ env -> run m (@ f env)
