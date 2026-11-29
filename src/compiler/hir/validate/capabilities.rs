@@ -172,7 +172,10 @@ impl<'a> CheckedCapabilities<'a> {
             .scheme
             .constraints
             .iter()
-            .filter(|c| matches!(c.class, Class::Eq | Class::Hash | Class::Exact))
+            .filter(|c| {
+                matches!(c.class, Class::Eq | Class::Hash | Class::Exact)
+                    || c.class.contextual().is_some()
+            })
             .peekable();
         let has_constructor = def.scheme.ty.contains_abstract_constructor();
         if classes.peek().is_none() && !has_constructor {
@@ -256,6 +259,17 @@ impl<'a> CheckedCapabilities<'a> {
         }
         for c in classes {
             match &c.ty {
+                Type::ApplyCtor(head, payload)
+                    if c.class.contextual().is_some() && **payload == Type::Prim(Prim::Unit) =>
+                {
+                    let witness = constructors
+                        .get(head)
+                        .copied()
+                        .ok_or_else(bad)?
+                        .owned()
+                        .apply(Type::Prim(Prim::Unit));
+                    self.require(c.class, &witness, node.span)?;
+                }
                 Type::Var(v) => {
                     self.require(c.class, types.get(v).copied().ok_or_else(bad)?, node.span)?
                 }
@@ -319,6 +333,7 @@ impl<'a> CheckedCapabilities<'a> {
             let var = match &c.ty {
                 Type::Var(v) => *v,
                 Type::Record(Row { tail: Some(v), .. }) => *v,
+                Type::ApplyCtor(v, _) if c.class.contextual().is_some() => *v,
                 _ => {
                     return Err(invalid(
                         self.program.arena[*site].span,
@@ -334,6 +349,20 @@ impl<'a> CheckedCapabilities<'a> {
                 .filter(|d| (begins[d.body.0]..=d.body.0).contains(site))
                 .min_by_key(|d| d.body.0 - begins[d.body.0])
             {
+                if c.class.contextual().is_some()
+                    && owner
+                        .scheme
+                        .ty
+                        .find_map(|ty| {
+                            matches!(ty, Type::ApplyCtor(id, _) if *id == var).then_some(())
+                        })
+                        .is_none()
+                {
+                    return Err(invalid(
+                        self.program.arena[*site].span,
+                        "HIR constructor witness cannot be supplied by the declaration signature",
+                    ));
+                }
                 if !owner
                     .scheme
                     .constraints
@@ -348,6 +377,11 @@ impl<'a> CheckedCapabilities<'a> {
                         ),
                     ));
                 }
+            } else if c.class.contextual().is_some() {
+                return Err(invalid(
+                    self.program.arena[*site].span,
+                    "HIR contextual operation has no lexical constructor witness",
+                ));
             }
         }
         Ok(())

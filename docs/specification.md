@@ -2262,7 +2262,8 @@ type; convert different errors explicitly. See
 ### Contextual calculus
 
 `_M_` is schematic notation for one statically checked context,
-not a reserved spelling or a type-constructor variable in Flux.
+not a reserved spelling. In a Flux signature, write `~m[~a]` for an
+abstract unary constructor applied to a payload.
 
 ```text
 pure : a -> _M_ a                               @1
@@ -2312,6 +2313,34 @@ operations are strict, including callback construction. A callback that is
 not selected is not invoked. An action containing a result still returns
 the whole result unless the program explicitly chooses the combined
 fallible-action operations above.
+
+#### Constructor-polymorphic contextual operations
+
+A complete function signature can qualify a unary constructor variable:
+`functor ~m` admits map, `applicative ~m` adds injection and application,
+and `monad ~m` adds bind and Kleisli composition. Each stronger qualifier
+implies the weaker ones. The closed instances are optional, result with a
+fixed error type, action, and sequence. Reusing one constructor variable
+never permits mixing contexts or changing a result error type.
+
+```flux
+transform/2 : (~a -> ~b) -> ~m[~a] -> ~m[~b] | functor ~m => @:
+inject/1 : ~a -> ~m[~a] | applicative ~m => @1
+flatten/1 : ~m[~m[~a]] -> ~m[~a] | monad ~m => @>> .
+
+chosen : ?z := inject 7z
+double(x:z):z := * x 2z
+both := transform &double [2z 3z]
+```
+
+The compiler checks these obligations at each instantiation. Built-in
+calls use concrete operation identities; an abstract operation uses the
+constructor evidence passed to its lexical function. Dispatch never inspects
+a runtime value to choose an instance. `@>/` and `@//` also work with
+`applicative ~m` when the traversed structure is a sequence. They use
+the existing ordered kernels, not a strict expansion into repeated `@::`.
+A nominal constructor does not acquire a contextual instance just by being
+unary. Type-level lambdas and user-defined instances are not part of this pass.
 
 For each of these bind contexts the laws, using function-first bind, are:
 

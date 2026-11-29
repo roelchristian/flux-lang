@@ -28,6 +28,17 @@ impl ContextKind {
         matches!(self, Self::Result | Self::ActionResult)
     }
 
+    /// Algebraic instances of the *outer* constructors. Explicit policies on
+    /// nested actions are not instances of an unwrapped nested type.
+    pub(crate) const fn capability(self) -> Option<ContextCapability> {
+        match self {
+            Self::Optional | Self::Result | Self::Action | Self::Sequence => {
+                Some(ContextCapability::Monad)
+            }
+            Self::ActionResult => None,
+        }
+    }
+
     pub(crate) fn parts(self, ty: &Type) -> Option<(&Type, Option<&Type>)> {
         match (self, ty) {
             (Self::Optional, Type::Optional(item))
@@ -64,6 +75,25 @@ impl ContextKind {
     }
 }
 
+/// Closed capabilities for the built-in contextual calculus. The order is
+/// superclasses first: every Monad supplies Applicative and Functor evidence.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum ContextCapability {
+    Functor,
+    Applicative,
+    Monad,
+}
+
+impl ContextCapability {
+    pub(crate) const fn entails(self, required: Self) -> bool {
+        match required {
+            Self::Functor => true,
+            Self::Applicative => matches!(self, Self::Applicative | Self::Monad),
+            Self::Monad => matches!(self, Self::Monad),
+        }
+    }
+}
+
 /// Algebraic operand roles, independent of representation and overload inference.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum ContextForm {
@@ -90,8 +120,43 @@ impl ContextForm {
         }
     }
 
+    /// The public @: also has non-contextual overloads; only a checked
+    /// constructor variable selects its evidence-bearing form.
+    pub(crate) const fn evidence_form(op: CoreOp) -> Option<Self> {
+        if matches!(op, CoreOp::Map) {
+            Some(Self::Map)
+        } else {
+            Self::alias(op)
+        }
+    }
+
     pub(crate) const fn collects(self) -> bool {
         matches!(self, Self::Traverse | Self::Collect)
+    }
+
+    pub(crate) const fn capability(self) -> Option<ContextCapability> {
+        use ContextCapability::*;
+        match self {
+            Self::Map => Some(Functor),
+            Self::Pure | Self::Apply | Self::Lift2 | Self::Traverse | Self::Collect => {
+                Some(Applicative)
+            }
+            Self::Bind | Self::Join => Some(Monad),
+            Self::Bimap => None,
+        }
+    }
+
+    /// Select a concrete kernel from a checked outer constructor. Traversal
+    /// deliberately selects the dedicated ordered kernel, not a strict
+    /// expansion into repeated applicative application.
+    pub(crate) fn builtin_kernel(self, kind: ContextKind) -> Option<CoreOp> {
+        if !kind.capability()?.entails(self.capability()?) {
+            return None;
+        }
+        match (self, kind) {
+            (Self::Map, ContextKind::Sequence) => Some(CoreOp::Map),
+            _ => self.concrete(kind),
+        }
     }
 }
 
@@ -208,5 +273,28 @@ mod tests {
             ContextForm::Bind.concrete(ContextKind::ActionResult),
             Some(CoreOp::ActionBindResult)
         );
+    }
+
+    #[test]
+    fn built_in_instances_admit_exactly_their_checked_kernels() {
+        use ContextCapability::*;
+        use ContextForm::*;
+        use ContextKind::*;
+        assert!(Monad.entails(Applicative));
+        assert!(Applicative.entails(Functor));
+        assert!(!Functor.entails(Applicative));
+        assert!(!Applicative.entails(Monad));
+        for kind in [Optional, Result, Sequence, Action] {
+            for form in [Pure, Map, Apply, Bind, Traverse, Collect] {
+                assert!(form.builtin_kernel(kind).is_some(), "{form:?} {kind:?}");
+            }
+        }
+        assert_eq!(
+            Traverse.builtin_kernel(Action),
+            Some(CoreOp::ActionTraverse)
+        );
+        assert_eq!(Map.builtin_kernel(Sequence), Some(CoreOp::Map));
+        assert_eq!(Bind.builtin_kernel(ActionResult), None);
+        assert_eq!(Bimap.builtin_kernel(Result), None);
     }
 }

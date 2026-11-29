@@ -26,6 +26,9 @@ impl fmt::Display for Class {
             Self::Ord => "ord",
             Self::Hash => "hash",
             Self::Exact => "exact",
+            Self::Functor => "functor",
+            Self::Applicative => "applicative",
+            Self::Monad => "monad",
         })
     }
 }
@@ -127,6 +130,11 @@ impl fmt::Display for Row {
 }
 impl fmt::Display for Constraint {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if self.class.contextual().is_some() {
+            if let Type::ApplyCtor(id, _) = self.ty {
+                return write!(f, "{} ~m{id}", self.class);
+            }
+        }
         write!(f, "{} {}", self.class, self.ty)
     }
 }

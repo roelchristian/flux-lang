@@ -18,9 +18,10 @@ use crate::{
 use crate::{core::operation::Operation, resolve::SymbolId};
 use lexical::validate_lexical_ownership;
 use operations::{
-    algebra_signature, complex_arithmetic_signature, contextual_signature, dense_signature,
-    is_complex_arithmetic, is_new_dense_operation, layout_matches, mathesis_signature,
-    relational_same, structured_signature, text_monoid_signature, uses_contextual_signature,
+    abstract_contextual_signature, algebra_signature, complex_arithmetic_signature,
+    contextual_signature, dense_signature, is_complex_arithmetic, is_new_dense_operation,
+    layout_matches, mathesis_signature, relational_same, structured_signature,
+    text_monoid_signature, uses_contextual_signature,
 };
 use std::collections::{HashMap, HashSet};
 
@@ -184,6 +185,13 @@ fn target(
             }
             builtins::for_operation(*op)
                 .ok_or_else(|| invalid(span, format!("unregistered HIR builtin {op:?}")))?
+                .arity
+        }
+        Target::Contextual(op, _) => {
+            crate::core::operation::ContextForm::evidence_form(*op)
+                .ok_or_else(|| invalid(span, "invalid HIR contextual witness operation"))?;
+            builtins::for_operation(*op)
+                .ok_or_else(|| invalid(span, "unregistered HIR contextual witness operation"))?
                 .arity
         }
         Target::Projection(_) => 1,
@@ -499,6 +507,29 @@ pub fn validate(p: &HirProgram) -> Result<(), Error> {
             ExprKind::Load(id) => references.push((*id, at, SymbolUse::Load)),
             ExprKind::Reference(t) => {
                 target(p, t, None, at, &mut references)?;
+                if let Target::Contextual(op, head) = t {
+                    let arity = builtins::for_operation(*op)
+                        .expect("validated contextual target")
+                        .arity;
+                    let mut inputs = Vec::with_capacity(arity);
+                    let mut output = &node.ty;
+                    for _ in 0..arity {
+                        let Type::Fun(arg, tail) = output else {
+                            return Err(invalid(
+                                at,
+                                "incomplete HIR constructor-evidence callable type",
+                            ));
+                        };
+                        inputs.push(arg.as_ref());
+                        output = tail;
+                    }
+                    let class = abstract_contextual_signature(*op, *head, &inputs, output, at)?;
+                    capabilities.require(
+                        class,
+                        &crate::types::Class::constructor_obligation(*head),
+                        at,
+                    )?;
+                }
                 if let Target::Builtin(op) = t {
                     let spec = builtins::for_operation(*op).expect("validated target");
                     if capabilities::has_class_contract(*op) {
@@ -578,6 +609,15 @@ pub fn validate(p: &HirProgram) -> Result<(), Error> {
                 target(p, t, Some(ids.len()), at, &mut references)?;
                 for &id in ids {
                     child(id)?;
+                }
+                if let Target::Contextual(op, head) = t {
+                    let inputs: Vec<_> = ids.iter().map(|id| &p.node(*id).ty).collect();
+                    let class = abstract_contextual_signature(*op, *head, &inputs, &node.ty, at)?;
+                    capabilities.require(
+                        class,
+                        &crate::types::Class::constructor_obligation(*head),
+                        at,
+                    )?;
                 }
                 if let Target::Builtin(op) = t {
                     let spec = builtins::for_operation(*op).expect("validated target");
