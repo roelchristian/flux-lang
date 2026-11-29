@@ -2,10 +2,31 @@
 use super::{function, mono, AnnotationVariable, Constructor, Engine, R};
 use crate::parser::{Expr, Stmt, TypeAnnotation};
 use crate::resolve::SymbolId;
-use crate::types::{NominalId, Row, Type};
+use crate::types::{ConstructorHead, InferCtx, NominalId, Row, Type};
 use std::collections::{HashMap, HashSet};
 
 impl Engine<'_> {
+    fn nominal_parameter(cx: &mut InferCtx, constructor: bool) -> AnnotationVariable {
+        if constructor {
+            AnnotationVariable::Constructor(cx.fresh_constructor())
+        } else {
+            let Type::Var(id) = cx.fresh() else {
+                unreachable!("fresh ordinary type")
+            };
+            AnnotationVariable::Type(id)
+        }
+    }
+
+    fn parameter_type(v: AnnotationVariable) -> Type {
+        match v {
+            AnnotationVariable::Constructor(id) => {
+                Type::Constructor(Box::new(ConstructorHead::Var(id)))
+            }
+            AnnotationVariable::Type(id) => Type::Var(id),
+            AnnotationVariable::Row(_) => unreachable!("row is not a nominal parameter"),
+        }
+    }
+
     pub(super) fn standard_type(name: &str) -> Type {
         Type::Nominal(NominalId {
             id: crate::standard_errors::owner_id(name).expect("known standard error type"),
@@ -96,26 +117,41 @@ impl Engine<'_> {
                     .last_mut()
                     .expect("lexical schema scope")
                     .insert(name.clone(), id.clone());
-                let type_params = match stmt {
-                    Stmt::Schema { type_params, .. } | Stmt::Sum { type_params, .. } => type_params,
+                let (type_params, constructor_params) = match stmt {
+                    Stmt::Schema {
+                        type_params,
+                        constructor_params,
+                        ..
+                    }
+                    | Stmt::Sum {
+                        type_params,
+                        constructor_params,
+                        ..
+                    } => (type_params, constructor_params),
                     _ => unreachable!(),
                 };
+                if !constructor_params.is_empty() {
+                    self.result
+                        .nominal_constructor_positions
+                        .insert(id.clone(), constructor_params.clone());
+                }
                 self.nominal_arities.insert(id.clone(), type_params.len());
                 if type_params.iter().collect::<HashSet<_>>().len() != type_params.len() {
                     return Err(self.err("duplicate nominal type parameter"));
                 }
-                let args = type_params
-                    .iter()
-                    .map(|_| self.cx.fresh())
+                let args = (0..type_params.len())
+                    .map(|i| {
+                        Self::parameter_type(Self::nominal_parameter(
+                            &mut self.cx,
+                            constructor_params.contains(&i),
+                        ))
+                    })
                     .collect::<Vec<_>>();
                 if matches!(stmt, Stmt::Schema { .. }) {
                     self.result.schema_params.insert(
                         id.clone(),
                         args.iter()
-                            .map(|t| match t {
-                                Type::Var(v) => *v,
-                                _ => unreachable!(),
-                            })
+                            .map(|t| t.variable_id().expect("nominal parameter variable"))
                             .collect(),
                     );
                 }
@@ -133,6 +169,7 @@ impl Engine<'_> {
                     name,
                     fields,
                     type_params,
+                    constructor_params,
                     start,
                 } => {
                     self.start = *start;
@@ -140,11 +177,12 @@ impl Engine<'_> {
                         .schema_id(name)
                         .expect("schema header installed")
                         .clone();
-                    self.install_schema(id, type_params, fields)?;
+                    self.install_schema(id, type_params, constructor_params, fields)?;
                 }
                 Stmt::Sum {
                     name,
                     type_params,
+                    constructor_params,
                     variants,
                     start,
                 } => {
@@ -158,16 +196,20 @@ impl Engine<'_> {
                         })?;
                         let mut vars = type_params
                             .iter()
-                            .map(|name| {
-                                let Type::Var(id) = self.cx.fresh() else {
-                                    unreachable!("fresh ordinary variable");
-                                };
-                                (name.clone(), AnnotationVariable::Type(id))
+                            .enumerate()
+                            .map(|(i, name)| {
+                                (
+                                    name.clone(),
+                                    Self::nominal_parameter(
+                                        &mut self.cx,
+                                        constructor_params.contains(&i),
+                                    ),
+                                )
                             })
                             .collect::<HashMap<_, _>>();
                         let args = type_params
                             .iter()
-                            .map(|name| Type::Var(vars[name].id()))
+                            .map(|name| Self::parameter_type(vars[name]))
                             .collect::<Vec<_>>();
                         let declared = args
                             .iter()
@@ -277,13 +319,20 @@ impl Engine<'_> {
         &mut self,
         id: NominalId,
         params: &[String],
+        constructors: &std::collections::BTreeSet<usize>,
         fields: &[(String, TypeAnnotation)],
     ) -> R<()> {
         let formals = &self.result.schema_params[&id];
         let mut vars = params
             .iter()
             .cloned()
-            .zip(formals.iter().copied().map(AnnotationVariable::Type))
+            .zip(formals.iter().copied().enumerate().map(|(i, id)| {
+                if constructors.contains(&i) {
+                    AnnotationVariable::Constructor(id)
+                } else {
+                    AnnotationVariable::Type(id)
+                }
+            }))
             .collect();
         let declared: HashSet<_> = formals.iter().copied().collect();
         let mut row = Row {
@@ -339,7 +388,20 @@ impl Engine<'_> {
         if params.is_empty() {
             return Ok((Type::Nominal(id), template.clone()));
         }
-        let args: Vec<_> = params.iter().map(|_| self.cx.fresh()).collect();
+        let constructors = self
+            .result
+            .nominal_constructor_positions
+            .get(&id)
+            .cloned()
+            .unwrap_or_default();
+        let args: Vec<_> = (0..params.len())
+            .map(|i| {
+                Self::parameter_type(Self::nominal_parameter(
+                    &mut self.cx,
+                    constructors.contains(&i),
+                ))
+            })
+            .collect();
         {
             let used: HashSet<_> = template
                 .fields

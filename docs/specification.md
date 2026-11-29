@@ -650,19 +650,56 @@ items : [z] := keep [2z 5z]
 Each instantiation picks one head for every occurrence of that constructor
 variable. Supported heads are Optional, Sequence, Action, Result with a
 fixed error type, the explicit `actres[e,a]` and `actopt[a]` contexts, and
-other saturated types with one nominal parameter. The payload is the
+other saturated types with one ordinary nominal parameter. The payload is the
 success slot for Result and the second parameter for `actres`; their
 error type stays fixed. A multi-parameter nominal type is also eligible
 when its owner explicitly designates a payload position (see
 [nominal contextual instance declarations](#nominal-contextual-instance-declarations)).
 Its lexical declaration, payload slot, and fixed arguments together
 identify the constructor. Tuples and arbitrary partial applications are
-not eligible. Bare constructor values, arbitrary type-level functions and
-higher-kinded nominal parameters are not available. Constructor polymorphism
-alone does not give access to an operator on an abstract head. In particular,
+not eligible. Bare constructor values and arbitrary type-level functions
+are not available. Constructor polymorphism alone does not give access to
+an operator on an abstract head. In particular,
 a wrapper cannot inspect a result or execute a suspension merely because a
 concrete instantiation might use that context. An abstract head used to
 instantiate another callable must belong to a quantified lexical signature. See [Genus](../examples/tacit/genus.flx).
+
+### Unary constructor parameters on nominal types
+
+In a nominal record or sum header, `~m/1` declares one unary
+constructor parameter and `~a` declares an ordinary type parameter.
+A field can form the complete type `~m[?~a]`. When applying the nominal
+type, a constructor slot takes a bare constructor variable (such as
+`~m`) or a native head spelling `!_`, `?_`, or `[_]`. These spellings
+denote Action, Optional, and Sequence heads **in a constructor slot only**;
+in an ordinary type annotation, the same forms retain their usual
+underspecified payload. The value payloads in a nominal application
+must still be complete types.
+
+```flux
+<< "act"
+
+optional_t[~m/1, ~a] ::
+    value : ~m[?~a]
+
+pack(x: ~m[?~a]): optional_t[~m, ~a] := optional_t =>
+    value := x
+
+unpack(x: optional_t[~m, ~a]): ~m[?~a] := .value x
+
+pending : optional_t[!_, z] := pack (act.pure (?1 7z))
+
+! =>
+    ! print (! (unpack pending))
+```
+
+Several declared constructor parameters can be used in a single field,
+such as `~f[~g[~a]]`. A head written or inferred in one occurrence
+must stay the same in every occurrence of its variable. This is
+first-order constructor substitution, not inference of type lambdas
+or arbitrary unsaturated constructor applications. Declaring such a
+schema does not register it as a contextual instance, infer any
+algebraic capability for its wrapped effect, or execute it.
 
 ### Checking and elaboration
 

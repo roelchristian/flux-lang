@@ -54,6 +54,33 @@ impl fmt::Display for Type {
         match self {
             Self::Var(v) => write!(f, "~t{v}"),
             Self::ApplyCtor(v, item) => write!(f, "~m{v}[{item}]"),
+            Self::Constructor(head) => {
+                use super::ConstructorHead::*;
+                match head.as_ref() {
+                    Var(v) => write!(f, "~m{v}"),
+                    Optional => f.write_str("?_"),
+                    Seq => f.write_str("[_]"),
+                    Action => f.write_str("!_"),
+                    Result(error) => write!(f, "_^{error}"),
+                    ActRes(error) => write!(f, "actres[{error},_]"),
+                    ActOpt => f.write_str("actopt[_]"),
+                    Named(owner) => write!(f, "{}[_]", owner.name),
+                    NamedFixed(head) => {
+                        write!(f, "{}[", head.owner.name)?;
+                        for i in 0..=head.fixed.len() {
+                            if i > 0 {
+                                f.write_str(",")?;
+                            }
+                            if i == head.position {
+                                f.write_str("_")?;
+                            } else {
+                                write!(f, "{}", head.fixed[i - usize::from(i > head.position)])?;
+                            }
+                        }
+                        f.write_str("]")
+                    }
+                }
+            }
             Self::Prim(p) => write!(f, "{p}"),
             Self::Seq(t) => write!(f, "[{t}]"),
             Self::Tuple(ts) => {

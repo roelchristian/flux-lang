@@ -96,7 +96,7 @@ impl InferCtx {
         map_type(
             ty,
             &|v| self.types.get(&v).map_or(Type::Var(v), |t| self.resolve(t)),
-            &|id, item| self.resolve_constructor(id).apply(item),
+            &|id| self.resolve_constructor(id),
             &|row| Type::Record(self.resolve_row(row)),
         )
     }
@@ -201,7 +201,10 @@ impl InferCtx {
     pub(crate) fn register(&mut self, t: &Type) -> R<()> {
         t.try_visit(|t| match t {
             Type::Var(id) => self.register_kind(*id, Kind::Type),
-            Type::ApplyCtor(id, _) => self.register_kind(*id, Kind::Constructor),
+            t if t.constructor_variable_id().is_some() => self.register_kind(
+                t.constructor_variable_id().expect("constructor variable"),
+                Kind::Constructor,
+            ),
             Type::Record(row) => {
                 if let Some(id) = row.tail {
                     self.register_kind(id, Kind::Row)?;
@@ -221,6 +224,10 @@ impl InferCtx {
     fn unify_resolved(&mut self, a: &Type, b: &Type) -> R<()> {
         use Type::*;
         match (a, b) {
+            (Constructor(a), Constructor(b)) => self.unify_heads(a.borrowed(), b.borrowed()),
+            (Constructor(_), _) | (_, Constructor(_)) => Err(format!(
+                "cannot unify an unapplied unary constructor with a value type: {a} and {b}"
+            )),
             (Var(x), Var(y)) if x == y => Ok(()),
             (Var(x), Var(y)) if self.rigid.contains(x) && !self.rigid.contains(y) => {
                 self.types.insert(*y, a.clone());
@@ -289,16 +296,32 @@ impl InferCtx {
                 "cannot unify unary constructor application {a} with {b}"
             ));
         };
-        use ConstructorHeadRef::Var;
-        match (head_a, head_b) {
-            (Var(a), Var(b)) if a == b => {}
-            (Var(a), Var(b)) if self.rigid.contains(&a) && !self.rigid.contains(&b) => {
-                self.bind_constructor(b, head_a)?;
-            }
-            (Var(id), other) | (other, Var(id)) => self.bind_constructor(id, other)?,
-            _ => unreachable!("one operand has an abstract constructor head"),
-        }
+        self.unify_heads(head_a, head_b)?;
         self.unify_inner(arg_a, arg_b)
+    }
+
+    fn unify_heads(&mut self, a: ConstructorHeadRef<'_>, b: ConstructorHeadRef<'_>) -> R<()> {
+        use ConstructorHeadRef::*;
+        match (a, b) {
+            (Var(a), Var(b)) if a == b => Ok(()),
+            (Var(a), Var(b)) if self.rigid.contains(&a) && !self.rigid.contains(&b) => {
+                self.bind_constructor(b, Var(a))
+            }
+            (Var(id), other) | (other, Var(id)) => self.bind_constructor(id, other),
+            (Result(a), Result(b)) | (ActRes(a), ActRes(b)) => self.unify_inner(a, b),
+            (NamedFixed(a, left1, right1), NamedFixed(b, left2, right2))
+                if a == b && left1.len() == left2.len() && right1.len() == right2.len() =>
+            {
+                for (x, y) in left1.iter().chain(right1).zip(left2.iter().chain(right2)) {
+                    self.unify_inner(x, y)?;
+                }
+                Ok(())
+            }
+            _ if a == b => Ok(()),
+            _ => Err(format!(
+                "cannot unify distinct unary constructor heads {a:?} and {b:?}"
+            )),
+        }
     }
 
     fn bind_constructor(&mut self, id: u32, target: ConstructorHeadRef<'_>) -> R<()> {

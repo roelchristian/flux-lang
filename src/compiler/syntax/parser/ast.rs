@@ -2,7 +2,7 @@
 
 use super::{Origin, TypeAnnotation};
 use std::{
-    collections::{BTreeMap, HashSet},
+    collections::{BTreeMap, BTreeSet, HashSet},
     ops::Range,
 };
 
@@ -66,12 +66,16 @@ pub enum Stmt {
     Sum {
         name: String,
         type_params: Vec<String>,
+        /// Indices of explicit /1 parameters; all other parameters are value types.
+        constructor_params: BTreeSet<usize>,
         variants: Vec<Variant>,
         start: usize,
     },
     Schema {
         name: String,
         type_params: Vec<String>,
+        /// Indices of explicit /1 parameters; all other parameters are value types.
+        constructor_params: BTreeSet<usize>,
         fields: Vec<(String, TypeAnnotation)>,
         start: usize,
     },

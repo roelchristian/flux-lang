@@ -182,6 +182,7 @@ pub(crate) fn lower_live(
         early_callables: Default::default(),
         shape_inputs: inference.shape_inputs.clone(),
         contextual_methods: inference.contextual_methods.clone(),
+        nominal_constructor_positions: inference.nominal_constructor_positions.clone(),
         nominal_payload_positions: inference.nominal_payload_positions.clone(),
         constructors,
         constructor_parameters,
