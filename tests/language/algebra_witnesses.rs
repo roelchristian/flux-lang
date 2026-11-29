@@ -71,6 +71,6 @@ fn witnesses_reject_wrong_callback_types_and_implicit_conversion() {
         let output = fixture.cli("check", "");
         assert!(!output.status.success() && output.stdout.is_empty());
         let stderr = String::from_utf8_lossy(&output.stderr);
-        assert!(stderr.contains("type"), "{stderr}");
+        assert!(stderr.contains("E0200"), "{stderr}");
     }
 }
