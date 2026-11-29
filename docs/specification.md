@@ -9,11 +9,16 @@ standalone source files.
 
 ## Source, grammar and layout
 
-Source is ASCII. Identifiers match `[a-z][a-z0-9_]*`; `_` is a wildcard.
+Source is UTF-8. Identifiers match `[a-z][a-z0-9_]*`; `_` is a wildcard.
+Syntax outside string and character literals and comments is ASCII.
 Qualified names (`csv.read`) and selectors (`.reading`, `.1`) have distinct
 tokens. Longest applicable token wins: `-2z` is a literal, `- 2z 1z` a call.
 Strings use double quotes and characters single quotes. Escapes include
 `\n`, `\t` and `\u{HEX}` (a Unicode scalar); unescaped controls are forbidden.
+Literal characters are not normalized. A character literal holds exactly one
+Unicode scalar, not one grapheme cluster. Direct bidirectional control
+characters are rejected in all source, even in comments; use Unicode escapes
+for intentional bidirectional control inside escaped literals.
 Booleans are `0b` and `1b`. Outside literals, `--` starts a line comment;
 standalone `---` is a documentation convention. Comments do not affect execution.
 

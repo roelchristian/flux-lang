@@ -68,10 +68,10 @@ one(x:(q,q)):q := + .1 x .2 x;
 
 #[test]
 fn non_ascii_error_reports_byte_position_via_cli() {
-    let output = invoke(&script("x := 1;\n-- comment eé\n"), &["check"]);
+    let output = invoke(&script("x := 1;\nnameé := 2;\n"), &["check"]);
     assert!(!output.status.success());
     assert!(
-        text(&output.stderr).contains(":2:13:"),
+        text(&output.stderr).contains(":2:5:"),
         "{}",
         text(&output.stderr)
     );

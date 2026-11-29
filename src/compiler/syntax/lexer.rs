@@ -310,7 +310,7 @@ fn take_while(bytes: &[u8], mut i: usize, pred: impl Fn(u8) -> bool) -> usize {
     i
 }
 
-fn escape(bytes: &[u8], start: usize) -> Result<(usize, char), Error> {
+pub(super) fn escape(bytes: &[u8], start: usize) -> Result<(usize, char), Error> {
     let code = bytes
         .get(start + 1)
         .copied()
@@ -338,11 +338,46 @@ fn escape(bytes: &[u8], start: usize) -> Result<(usize, char), Error> {
                 .map(|c| (i + 1, c))
                 .ok_or_else(|| Error::new(start, "Unicode escape does not encode a scalar"))
         }
-        _ => Err(Error::new(start, "unknown escape").with_excerpt(start + 2)),
+        _ => {
+            // The unknown escape's next scalar may use more than one byte.
+            let end = take_while(bytes, start + 2, |b| b & 0xc0 == 0x80);
+            Err(Error::new(start, "unknown escape").with_excerpt(end))
+        }
     }
 }
 
-fn literal_end(bytes: &[u8], start: usize, quote: u8) -> Result<usize, Error> {
+fn bidi_control(c: char) -> bool {
+    matches!(
+        c,
+        '\u{061c}' | '\u{200e}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}'
+    )
+}
+
+fn bidi_error(start: usize, scalar: char) -> Error {
+    Error::new(
+        start,
+        "unescaped bidirectional control character; use a Unicode escape in a string or character literal",
+    )
+    .with_excerpt(start + scalar.len_utf8())
+}
+
+pub(super) fn source_scalar(source: &str, start: usize) -> Result<char, Error> {
+    let scalar = source[start..]
+        .chars()
+        .next()
+        .expect("scanner is on a scalar");
+    if bidi_control(scalar) {
+        return Err(bidi_error(start, scalar));
+    }
+    if scalar.is_control() {
+        return Err(Error::new(start, "unescaped control character in literal")
+            .with_excerpt(start + scalar.len_utf8()));
+    }
+    Ok(scalar)
+}
+
+fn literal_end(source: &str, start: usize, quote: u8) -> Result<usize, Error> {
+    let bytes = source.as_bytes();
     let mut i = start + 1;
     let mut count = 0;
     while let Some(&b) = bytes.get(i) {
@@ -350,7 +385,7 @@ fn literal_end(bytes: &[u8], start: usize, quote: u8) -> Result<usize, Error> {
             if quote == b'\'' && count != 1 {
                 return Err(Error::new(
                     start,
-                    "character literal must contain exactly one character",
+                    "character literal must contain exactly one Unicode scalar",
                 ));
             }
             return Ok(i + 1);
@@ -360,30 +395,33 @@ fn literal_end(bytes: &[u8], start: usize, quote: u8) -> Result<usize, Error> {
         }
         i = if b == b'\\' {
             escape(bytes, i)?.0
-        } else {
+        } else if b.is_ascii() {
             i + 1
+        } else {
+            i + source_scalar(source, i)?.len_utf8()
         };
         count += 1;
     }
     Err(Error::new(start, "unterminated literal"))
 }
 
-// The lexer has already validated the ASCII spelling and character count.
-// Decode only after parsing establishes that this token is a literal.
+// The lexer already validated the UTF-8 spelling and scalar count.
 pub(crate) fn decode_literal(token: &Token) -> Result<String, Error> {
-    let bytes = &token.text.as_bytes()[1..token.text.len() - 1];
-    let mut out = String::with_capacity(bytes.len());
-    let mut i = 0;
-    while let Some(&b) = bytes.get(i) {
-        if b == b'\\' {
-            let (next, c) = escape(bytes, i).map_err(|err| err.offset_by(token.start + 1))?;
-            out.push(c);
-            i = next;
-        } else {
-            out.push(b as char);
-            i += 1;
-        }
+    let text = &token.text[1..token.text.len() - 1];
+    if !text.contains('\\') {
+        return Ok(text.to_owned());
     }
+    let mut out = String::with_capacity(text.len());
+    let mut i = 0;
+    while let Some(slash) = text[i..].find('\\') {
+        let at = i + slash;
+        out.push_str(&text[i..at]);
+        let (next, c) =
+            escape(text.as_bytes(), at).map_err(|err| err.offset_by(token.start + 1))?;
+        out.push(c);
+        i = next;
+    }
+    out.push_str(&text[i..]);
     Ok(out)
 }
 
@@ -471,15 +509,6 @@ fn lex_with(
     source: &str,
     symbol: impl Fn(&[u8]) -> Option<&'static str>,
 ) -> Result<Vec<Token>, Error> {
-    // Enforce ASCII across comments and literals too, and before slicing.
-    if let Some(start) = source.bytes().position(|b| !b.is_ascii()) {
-        let width = source[start..].chars().next().map_or(1, char::len_utf8);
-        return Err(Error::new(
-            start,
-            "source must be ASCII; use Unicode escapes in literals",
-        )
-        .with_excerpt(start + width));
-    }
     let bytes = source.as_bytes();
     let mut tokens = Vec::new();
     let mut i = 0;
@@ -489,16 +518,28 @@ fn lex_with(
             continue;
         }
         if bytes[i..].starts_with(b"--") {
-            i = take_while(bytes, i + 2, |b| !matches!(b, b'\r' | b'\n'));
+            let start = i + 2;
+            i = take_while(bytes, start, |b| !matches!(b, b'\r' | b'\n'));
+            let comment = &source[start..i];
+            if !comment.is_ascii() {
+                if let Some((offset, scalar)) =
+                    comment.char_indices().find(|&(_, c)| bidi_control(c))
+                {
+                    return Err(bidi_error(start + offset, scalar));
+                }
+            }
             continue;
         }
         let start = i;
         i = match b {
-            b'"' => literal_end(bytes, start, b'"')?,
+            b'"' => literal_end(source, start, b'"')?,
             b'\'' => {
                 if bytes.get(i + 1).is_some_and(|b| ident_start(*b)) {
                     let end = take_while(bytes, i + 2, ident_continue);
-                    if bytes.get(end) != Some(&b'\'') {
+                    if bytes
+                        .get(end)
+                        .is_none_or(|b| b.is_ascii() && !matches!(b, b'\'' | b'\\'))
+                    {
                         return Err(Error::new(
                             start,
                             format!(
@@ -509,7 +550,7 @@ fn lex_with(
                         .with_excerpt(end));
                     }
                 }
-                literal_end(bytes, i, b'\'')?
+                literal_end(source, i, b'\'')?
             }
             b'0'..=b'9' => numeral_end(bytes, i)?,
             b'-' if bytes.get(i + 1).is_some_and(u8::is_ascii_digit) => numeral_end(bytes, i)?,
@@ -540,6 +581,20 @@ fn lex_with(
             }
             b'.' if bytes.get(i + 1).is_some_and(u8::is_ascii_digit) => {
                 take_while(bytes, i + 2, |b| b.is_ascii_digit())
+            }
+            _ if !b.is_ascii() => {
+                let scalar = source[start..]
+                    .chars()
+                    .next()
+                    .expect("scanner is on a scalar");
+                if bidi_control(scalar) {
+                    return Err(bidi_error(start, scalar));
+                }
+                return Err(Error::new(
+                    start,
+                    "non-ASCII source is only permitted in literals and comments",
+                )
+                .with_excerpt(start + scalar.len_utf8()));
             }
             _ => {
                 let op = symbol(&bytes[i..]).ok_or_else(|| {
@@ -676,7 +731,7 @@ mod tests {
         assert!(lex("2b").is_err());
         assert!(lex("+// [1 2]").is_err());
         assert!(lex("Upper").is_err());
-        assert!(lex("-- Montréal").is_err());
+        assert!(lex("-- Montréal").unwrap().is_empty());
     }
 
     #[test]
@@ -698,6 +753,25 @@ mod tests {
         for bad in [r#""\u{d800}""#, r#""\x""#, "'xy'", "_name", "\"no close"] {
             assert!(lex(bad).is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn direct_unicode_and_escapes_keep_byte_spans_and_scalars() {
+        let source = "-- Reykjavík\r\n\"é\\n日本語\" '𐐷' \"\\u{202e}\"";
+        for tokens in [lex(source).unwrap(), lex_canonical(source).unwrap()] {
+            assert_eq!(tokens.len(), 3);
+            for token in &tokens {
+                assert_eq!(token.text, source[token.start..token.end]);
+            }
+            for (token, decoded) in tokens.iter().zip(["é\n日本語", "𐐷", "\u{202e}"]) {
+                assert_eq!(decode_literal(token).unwrap(), decoded);
+            }
+        }
+        let error = lex("x := \"é\u{202e}\"").unwrap_err();
+        assert_eq!(error.start, 8);
+        assert_eq!(error.context().unwrap().primary.end, 11);
+        let error = lex("x := \"\\é\"").unwrap_err();
+        assert_eq!(error.context().unwrap().primary.end, 9);
     }
 
     #[test]
