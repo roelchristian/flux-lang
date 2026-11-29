@@ -41,6 +41,7 @@ impl Builtin {
             ) => (&[(1, 2)], true),
             Some(ResBimap | OptFold) => (&[(0, 1), (1, 1)], true),
             Some(OptOrElse | OptFilter) => (&[(0, 1)], true),
+            Some(OptLift2 | ResLift2 | SeqLift2 | ActionLift2) => (&[(0, 2)], false),
             Some(PrefixWindowMap | SuffixWindowMap) => (&[(0, 1)], true),
             Some(ArrayRankMap | SequenceWindowMap | SequenceBlockMap) => (&[(1, 1)], true),
             Some(ArrayWindowMap) => (&[(2, 1)], true),

@@ -82,6 +82,12 @@ const ACTION_CONTEXTS: &[Case] = &[
         "err missing",
     ),
     ("act.ap", "! (act.ap (act.pure &inc) (act.pure 4z))", "5"),
+    ("act.join", "! (act.join (act.pure (act.pure 4z)))", "4"),
+    (
+        "act.lift2",
+        "! (act.lift2 &- (act.pure 4z) (act.pure 1z))",
+        "3",
+    ),
     ("act.bind", "! (act.bind &plus_ten (act.pure 4z))", "14"),
     (
         "act.collect",
@@ -147,6 +153,11 @@ const PURE_CONTEXTS: &[Case] = &[
     ("opt.ap", "opt.ap (?1 &inc) (?1 4z)", "?1 5"),
     ("opt.collect", "opt.collect [?1 3z ?1 4z]", "?1 [3 4]"),
     ("opt.traverse", "opt.traverse &maybe [3z 4z]", "?1 [4 5]"),
+    ("res.join", "res.join nested_ready", "ok 4"),
+    ("seq.join", "seq.join [[1z] [] [2z 3z]]", "[1 2 3]"),
+    ("opt.lift2", "opt.lift2 &- (?1 4z) (?1 1z)", "?1 3"),
+    ("res.lift2", "res.lift2 &+ ready_arg ready_arg", "ok 8"),
+    ("seq.lift2", "seq.lift2 &- [10z 20z] [1z 2z]", "[9 8 19 18]"),
     ("res.ap", "res.ap ready_fn ready_arg", "ok 5"),
     ("res.traverse", "res.traverse &success [3z 4z]", "ok [4 5]"),
     ("res.bimap", "res.bimap &inc &code failed_arg", "err 23"),
@@ -1112,6 +1123,7 @@ positive(x:z):b := > x 0z;
 empty_value(u:()):z := 9z;
 ready_fn:(z->z)^s := ^1 &inc;
 ready_arg:z^s := ^1 4z;
+nested_ready:(z^s)^s := ^1 ready_arg;
 failed_arg:z^s := ^0 "missing";
 action_map:(z->z)->!z->!z := &@:;
 "#;

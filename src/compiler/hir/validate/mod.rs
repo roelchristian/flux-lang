@@ -1153,6 +1153,58 @@ mod tests {
     }
 
     #[test]
+    fn derived_contextual_operations_reject_forged_return_payloads() {
+        let ir = checked_hir(
+            r#"
+<< "res" : result
+<< "act"
+both(a:z, b:z):z := + a b
+item : z^s := ^1 3z
+lifted : z^s := result.lift2 &both item item
+nested : !(!z) := act.pure (act.pure 1z)
+joined : !z := act.join nested
+lift : (z->z->z) -> (z^s) -> (z^s) -> (z^s) := &result.lift2
+join : !(!z) -> !z := &act.join
+"#,
+        );
+        validate(&ir).unwrap();
+        for (op, reference, arity) in [
+            (CoreOp::ResLift2, false, 3),
+            (CoreOp::ResLift2, true, 3),
+            (CoreOp::ActionJoin, false, 1),
+            (CoreOp::ActionJoin, true, 1),
+        ] {
+            let mut forged = ir.clone();
+            let node = forged
+                .arena
+                .iter_mut()
+                .find(|node| match node.kind {
+                    ExprKind::Call(Target::Builtin(target), _) => !reference && target == op,
+                    ExprKind::Reference(Target::Builtin(target)) => reference && target == op,
+                    _ => false,
+                })
+                .unwrap();
+            let mut ty = &mut node.ty;
+            if reference {
+                for _ in 0..arity {
+                    let Type::Fun(_, next) = ty else {
+                        panic!("expected fully checked callable type")
+                    };
+                    ty = next;
+                }
+            }
+            match ty {
+                Type::Result(ok, _) | Type::Action(ok) => **ok = Type::Prim(Prim::R),
+                _ => panic!("expected contextual output type"),
+            }
+            assert!(validate(&forged)
+                .unwrap_err()
+                .message
+                .contains("HIR contextual operation"));
+        }
+    }
+
+    #[test]
     fn fallible_action_signatures_validate_directly_and_as_references() {
         let ir = checked_hir(
             r#"

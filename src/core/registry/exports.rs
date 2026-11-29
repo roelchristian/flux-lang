@@ -33,16 +33,16 @@ const LEGACY_STATISTICS: &[Member] = exports!("stats": "avg", "mean", "pct", "sd
 
 const OPT: &[Member] = exports!(
     "opt": "map", "bind", "result", "ap", "collect", "traverse",
-    "or_else", "filter", "fold", "join", "zip", "guard"
+    "or_else", "filter", "fold", "join", "zip", "guard", "lift2"
 );
 const RES: &[Member] = exports!(
-    "res": "map", "bind", "maperr", "collect", "partition", "ok", "optional", "ap", "traverse", "bimap"
+    "res": "map", "bind", "maperr", "collect", "partition", "ok", "optional", "ap", "traverse", "bimap", "join", "lift2"
 );
 const ACTIONS: &[Member] = exports!(
     "act": "pure", "map", "ap", "bind", "collect", "traverse", "map_result", "bind_result",
-           "traverse_result"
+           "traverse_result", "join", "lift2"
 );
-const SEQUENCE: &[Member] = exports!("seq": "ap", "bind", "collect", "traverse");
+const SEQUENCE: &[Member] = exports!("seq": "ap", "bind", "collect", "traverse", "join", "lift2");
 const FS: &[Member] = exports!("fs": "ls", "mkdir", "base", "join", "exists");
 const SYS: &[Member] = exports!("sys": "args", "env", "pid");
 const STR: &[Member] = exports!(

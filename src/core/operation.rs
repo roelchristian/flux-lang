@@ -449,6 +449,13 @@ pub enum CoreOp {
     OptJoin,
     OptZip,
     OptGuard,
+    ResJoin,
+    SeqJoin,
+    ActionJoin,
+    OptLift2,
+    ResLift2,
+    SeqLift2,
+    ActionLift2,
 }
 
 impl CoreOp {

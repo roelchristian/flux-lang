@@ -2173,6 +2173,35 @@ for all output slots before expansion. An empty choice thus annihilates
 the product even if the earlier dimensions alone would exceed the
 output cardinality limit; callback and staging limits still apply.
 
+#### Derived contextual operations
+
+| Operation | Type |
+|---|---|
+| `res.join R` | `((a^e)^e) -> a^e` |
+| `seq.join XS` | `[[a]] -> [a]` |
+| `act.join A` | `!(!a) -> !a` |
+| `opt.lift2 F L R` | `(a->b->c) ?a ?b -> ?c` |
+| `res.lift2 F L R` | `(a->b->c) (a^e) (b^e) -> c^e` |
+| `seq.lift2 F L R` | `(a->b->c) [a] [b] -> [c]` |
+| `act.lift2 F L R` | `(a->b->c) !a !b -> !c` |
+
+Join removes exactly one layer, like binding the identity. Result join
+returns the outer failure unchanged if present, otherwise the inner result
+unchanged. Sequence join concatenates in order. Action join builds a
+suspension; forcing runs its outer action and then the action it returns.
+
+Lift2 uses a curried binary callback. After evaluating all three operands
+normally, it maps the first application over the left context, then
+applicatively applies the resulting functions to the right context. An
+absent or failed left context skips the callback; if the left succeeded,
+its callback stage runs before inspecting the right context, even when the
+right is absent or failed. Left Result failures take precedence over right
+failures. Sequence lift2 applies all left callback stages first, then
+returns the Cartesian result in left-major order (not zip). Action lift2
+defers both stages: on every force it runs the left action, the first
+callback stage, the right action, then the final callback stage. None of
+these operations unwraps an additional context returned by the callback.
+
 #### Fallible action composition
 
 Ordinary action bind (including `@>>`) passes the whole payload.

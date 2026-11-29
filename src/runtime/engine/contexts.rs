@@ -10,6 +10,7 @@ use std::{cell::RefCell, mem::size_of, rc::Rc};
 
 enum Operation {
     Pure(V),
+    Join(V),
     Map {
         function: V,
         source: V,
@@ -132,6 +133,31 @@ impl Eval<'_> {
         output: &Type,
         at: Span,
     ) -> R<V> {
+        if op == CoreOp::ActionLift2 {
+            let [callback, left, right] = args.as_slice() else {
+                return Err(invariant(at, "invalid checked action lift2 arity"));
+            };
+            let [signature @ Type::Fun(_, remaining), left_ty, right_ty] = inputs else {
+                return Err(invariant(at, "missing checked action lift2 evidence"));
+            };
+            let intermediate = Type::Action(remaining.clone());
+            // Reuse precisely the checked map and apply plan, including force
+            // order, cancellation checkpoints and storage admission.
+            let functions = self.suspend_context(
+                CoreOp::ActionMap,
+                vec![callback.clone(), left.clone()],
+                &[signature.clone(), left_ty.clone()],
+                &intermediate,
+                at,
+            )?;
+            return self.suspend_context(
+                CoreOp::ActionAp,
+                vec![functions, right.clone()],
+                &[intermediate, right_ty.clone()],
+                output,
+                at,
+            );
+        }
         self.tick(at)?;
         let Type::Action(payload) = output else {
             return Err(invariant(
@@ -150,6 +176,9 @@ impl Eval<'_> {
         // and output relations have already been admitted by the HIR validator.
         let (op, signature) = match (op, args.as_slice(), inputs) {
             (CoreOp::ActionPure, [value], [_]) => (Operation::Pure(value.clone()), None),
+            (CoreOp::ActionJoin, [source], [Type::Action(_)]) => {
+                (Operation::Join(source.clone()), None)
+            }
             (
                 id @ (CoreOp::ActionMap
                 | CoreOp::ActionBind
@@ -263,7 +292,8 @@ impl Eval<'_> {
                 Cursor::Force(V::Action(a)) if matches!(a.as_ref(), Action::Context(_)) => {
                     match &node(&a).op {
                         Operation::Pure(value) => Cursor::Return(value.clone()),
-                        Operation::Map { source, .. }
+                        Operation::Join(source)
+                        | Operation::Map { source, .. }
                         | Operation::Ap {
                             function: source, ..
                         } => {
@@ -307,6 +337,7 @@ impl Eval<'_> {
                     Some(Pending::Callback(a)) => {
                         let plan = node(&a);
                         match &plan.op {
+                            Operation::Join(_) => Cursor::Force(value),
                             Operation::Map { function, mode, .. } => match (mode, value) {
                                 (
                                     kind @ (MapMode::FallibleValue | MapMode::FallibleAction),

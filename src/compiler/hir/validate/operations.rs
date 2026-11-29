@@ -543,6 +543,10 @@ pub(super) fn contextual_signature(
         fun_type(function)
             .is_some_and(|(a, b)| relational_same(a, input) && relational_same(b, output))
     };
+    let binary = |function: &Type, first: &Type, second: &Type, output: &Type| {
+        fun_type(function)
+            .is_some_and(|(a, b)| relational_same(a, first) && unary(b, second, output))
+    };
     let op = match (op, output) {
         (Map, Type::Optional(_)) => OptMap,
         (Map, Type::Result(..)) => ResMap,
@@ -566,6 +570,15 @@ pub(super) fn contextual_signature(
                 (ContextForm::Apply, [function, argument]) => unary(
                     contextual_payload(kind, function, error)?,
                     contextual_payload(kind, argument, error)?,
+                    payload,
+                ),
+                (ContextForm::Join, [source]) => {
+                    relational_same(contextual_payload(kind, source, error)?, output)
+                }
+                (ContextForm::Lift2, [callback, left, right]) => binary(
+                    callback,
+                    contextual_payload(kind, left, error)?,
+                    contextual_payload(kind, right, error)?,
                     payload,
                 ),
                 (ContextForm::Bind, [callback, source]) => {

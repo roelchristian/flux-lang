@@ -145,6 +145,18 @@ impl Engine<'_> {
                 vec![wrap(f(item.clone(), element.clone())), wrap(item)],
                 wrap(element),
             ),
+            Join => (vec![wrap(wrap(element.clone()))], wrap(element)),
+            Lift2 => {
+                let right = self.cx.fresh();
+                (
+                    vec![
+                        f(item.clone(), f(right.clone(), element.clone())),
+                        wrap(item),
+                        wrap(right),
+                    ],
+                    wrap(element),
+                )
+            }
             Bind => (
                 vec![f(item.clone(), wrap(element.clone())), wrap(item)],
                 wrap(element),
@@ -223,6 +235,7 @@ impl Engine<'_> {
         want: Option<&Type>,
         effect: bool,
     ) -> R<Type> {
+        use CoreOp::{ActionLift2, OptLift2, ResLift2, SeqLift2};
         let (input, output) = self.context_signature(op, want);
         // Only type-checking order changes; checked HIR preserves written
         // argument evaluation order. Concrete sources help overloaded refs.
@@ -234,6 +247,10 @@ impl Engine<'_> {
             1 => &[0],
             2 if first_typed => &[0, 1],
             2 => &[1, 0],
+            3 if first_typed && matches!(op, ActionLift2 | OptLift2 | ResLift2 | SeqLift2) => {
+                &[0, 1, 2]
+            }
+            3 if matches!(op, ActionLift2 | OptLift2 | ResLift2 | SeqLift2) => &[1, 2, 0],
             3 => &[2, 0, 1],
             _ => unreachable!("registered contextual arity"),
         };

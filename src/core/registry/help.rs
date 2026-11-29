@@ -112,6 +112,30 @@ impl Builtin {
                 "On each force, call the function and force its action for each input from left to right. Collect the successful payloads or return the first typed failure unchanged without visiting later inputs. Construction invokes no callbacks.",
                 None,
             ),
+            ActionJoin => (
+                "Suspend a nested action. On each force, run the outer action and then its returned action exactly once.",
+                None,
+            ),
+            ResJoin => (
+                "Flatten one layer of nested results with the same error type. Return the original outer failure or the inner result unchanged.",
+                None,
+            ),
+            SeqJoin => (
+                "Concatenate a sequence of sequences from left to right, flattening precisely one layer without forcing values.",
+                None,
+            ),
+            OptLift2 | ResLift2 => (
+                "Map a curried callable over the left context and apply to the right context. An absent or failed left context skips the callback. A left Result failure takes precedence.",
+                None,
+            ),
+            SeqLift2 => (
+                "Map the first stage of a curried callable over every left element before applying the remaining stages to the right elements in left-major Cartesian order.",
+                None,
+            ),
+            ActionLift2 => (
+                "Suspend binary applicative combination. On force, run the left action, first callback stage, right action, then final callback stage.",
+                None,
+            ),
             OptAp => (
                 "Apply an optional callable to an optional argument only when both are present; otherwise yield absence.",
                 None,
