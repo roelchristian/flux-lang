@@ -418,6 +418,7 @@ pub static REGISTRY: &[Builtin] = with_math_catalog!(math_registry(
     internal!(StrTrim, "str.trim", 1, Household, Scalar),
     internal!(StrSplit, "str.split", 2, Household, Collection),
     internal!(StrJoin, "str.join", 2, Household, Collection),
+    internal!(RenderScalar, "\0textus.scalar", 1, Household, Scalar),
     internal!(RxFind, "rx.find", 2, Result, Scalar),
     internal!(DtDays, "dt.days", 1, Result, Scalar),
     internal!(DtDate, "dt.date", 1, Result, Scalar),

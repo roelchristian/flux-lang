@@ -10,6 +10,7 @@ For later snapshots, use the [reference history](https://github.com/roelchristia
 - Textus I: Permit direct UTF-8 in string and character literals and in comments; keep the program grammar ASCII and require escaping bidi controls.
 - Textus II: Add paired-hash raw strings and indentation-aware triple-quoted literals; migrate formerly compact cardinality at the lexical boundary.
 - Textus III: Add checked string concatenation with `+` and ordered linear concatenation of a sequence of strings with `+/`.
+- Textus IV: Add checked scalar interpolation in inline and multiline strings; expressions run once and in source order inside a pure boundary.
 
 ## Draft 0.51
 

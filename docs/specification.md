@@ -68,6 +68,28 @@ print a checked, equivalent candidate with a separating space. It does
 not execute or edit the file. Migrate affected imported source files
 first. The historical scanner retains its old boundaries.
 
+### Checked interpolation
+
+Attach `$` to an ordinary or triple-quoted opening delimiter: `$"text {EXPR}"`
+or `$"""`. The latter follows the multiline opening and closing margin rules.
+Each field contains exactly one ordinary pure expression in the containing
+lexical scope. Fields are evaluated once, from left to right. Only checked
+scalars have implicit rendering; a field does not execute actions, unwrap
+Optional or Result values, or render arbitrary aggregate values.
+Write `{{` and `}}` for literal braces; braces in ordinary strings remain literal.
+Within a field, quotes, comments and delimiters follow the ordinary expression
+grammar. Outside a field they are string data. In canonical syntax, write a
+separate pipeline placeholder and string with a space (`$ "..."`), not as an
+attached interpolation opener. For old compact pipeline syntax,
+`flux migrate --to 0.52 FILE` also inserts this separating space.
+
+```flux
+name := "Flux"
+version := 45n
+!^ =>
+    ! print $"{name} version {version}"
+```
+
 ### Canonical declaration forms
 
 Use tacit declarations for direct prefix compositions, and name

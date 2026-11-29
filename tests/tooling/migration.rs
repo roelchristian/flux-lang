@@ -409,3 +409,28 @@ fn textus_migration_checks_the_import_graph_without_editing_it() {
         root
     );
 }
+
+#[test]
+fn textus_migration_separates_a_compact_pipeline_placeholder_from_a_string() {
+    let source = concat!(
+        "repeat(x: s): s := x\r\n",
+        "message := | =>\r\n",
+        "    &repeat\r\n",
+        "    @ $\"hello\" -- a pre-Textus placeholder followed by text\r\n",
+        "!^ =>\r\n",
+        "    ! print message\r\n",
+    );
+    let dir = TempDir::with_script("flux-textus-dollar-migration", "old.flx", source);
+    let old = script_output(&dir, ["--historical-syntax"], "old.flx");
+    assert!(old.status.success(), "{old:?}");
+    assert_eq!(old.stdout, b"hello\n");
+    let output = script_output(&dir, ["migrate", "--to", "0.52"], "old.flx");
+    assert!(output.status.success(), "{output:?}");
+    let updated = String::from_utf8(output.stdout).unwrap();
+    assert_eq!(updated, source.replace("@ $\"hello\"", "@ $ \"hello\""));
+    assert_eq!(fs::read(dir.join("old.flx")).unwrap(), source.as_bytes());
+    dir.write("new.flx", updated);
+    let new = script_output(&dir, ["--canonical-syntax", "run-hir"], "new.flx");
+    assert!(new.status.success(), "{new:?}");
+    assert_eq!(new.stdout, old.stdout);
+}

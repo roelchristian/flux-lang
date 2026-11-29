@@ -1,11 +1,20 @@
 use crate::support::{piped_output, script_command, TempDir};
 use std::{path::Path, process::Output};
 
-pub(super) struct Fixture(TempDir);
+pub(super) struct Fixture(TempDir, bool);
 
 impl Fixture {
     pub(super) fn new(source: &str) -> Self {
-        Self(TempDir::with_script("flux-language", "main.flx", source))
+        Self(
+            TempDir::with_script("flux-language", "main.flx", source),
+            false,
+        )
+    }
+
+    pub(super) fn canonical(source: &str) -> Self {
+        let mut fixture = Self::new(source);
+        fixture.1 = true;
+        fixture
     }
 
     pub(super) fn path(&self) -> &Path {
@@ -20,7 +29,10 @@ impl Fixture {
         piped_output(
             &mut script_command(
                 self.path(),
-                Some(mode).filter(|mode| !mode.is_empty()),
+                self.1
+                    .then_some("--canonical-syntax")
+                    .into_iter()
+                    .chain(Some(mode).filter(|mode| !mode.is_empty())),
                 "main.flx",
             ),
             input.as_bytes(),
@@ -53,7 +65,15 @@ impl Fixture {
 }
 
 pub(super) fn rejects(source: &str, words: &[&str]) {
-    let out = Fixture::new(source).cli("check", "");
+    rejects_case(Fixture::new(source), source, words);
+}
+
+pub(super) fn rejects_canonical(source: &str, words: &[&str]) {
+    rejects_case(Fixture::canonical(source), source, words);
+}
+
+fn rejects_case(fixture: Fixture, source: &str, words: &[&str]) {
+    let out = fixture.cli("check", "");
     let error = String::from_utf8_lossy(&out.stderr);
     assert!(!out.status.success() && out.stdout.is_empty(), "{source}");
     assert!(

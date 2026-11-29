@@ -3,3 +3,4 @@
 pub(crate) mod layout;
 pub mod lexer;
 pub mod parser;
+mod text_template;
