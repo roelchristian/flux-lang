@@ -347,3 +347,43 @@ block : n -> ([z] -> z) -> [z] -> [z] := &@][
         }
     }
 }
+
+#[test]
+fn composed_action_witness_keeps_the_nested_result_error_type_fixed() {
+    use flux_lang::types::{Prim, Type};
+
+    let source = r#"
+<< "act"
+out : (z -> z) -> !(z^s) -> !(z^s) := &act.map_result
+"#;
+    let mut program = checked(source);
+    let node = program
+        .arena
+        .iter_mut()
+        .find(|node| {
+            matches!(
+                node.kind,
+                ExprKind::Reference(Target::Builtin(CoreOp::ActionMapResult))
+            )
+        })
+        .expect("qualified fallible map identity");
+    let Type::Fun(_, tail) = &mut node.ty else {
+        panic!("contextual callback operand");
+    };
+    let Type::Fun(_, output) = tail.as_mut() else {
+        panic!("contextual source operand");
+    };
+    let Type::Action(result) = output.as_mut() else {
+        panic!("suspended contextual output");
+    };
+    let Type::Result(_, error) = result.as_mut() else {
+        panic!("typed failure context");
+    };
+    **error = Type::Prim(Prim::Z);
+    let error = hir::validate(&program).unwrap_err();
+    assert_eq!(error.structured().unwrap().category, Category::InvalidHir);
+    assert!(
+        error.message.contains("contextual operation disagrees"),
+        "{error}"
+    );
+}
