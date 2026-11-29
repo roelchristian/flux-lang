@@ -419,4 +419,5 @@ pub(super) fn regress(
         ],
         span,
     )
+    .map_err(Into::into)
 }

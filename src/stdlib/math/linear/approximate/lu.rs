@@ -2,8 +2,8 @@
 use super::{
     bounded, charge, max_abs, negligible, relative_epsilon, Buffer, Ctx, Fault, Matrix, Result, Rhs,
 };
-use crate::hir_eval::math::linear::{natural, record};
 use crate::hir_eval::{
+    math::{natural, record},
     resources::{MemoryReservation, SharedValues},
     V,
 };
@@ -199,6 +199,7 @@ pub(super) fn decompose(value: &V, ctx: &mut Ctx<'_, '_>) -> Result<V> {
         ],
         ctx.span,
     )
+    .map_err(Into::into)
 }
 
 pub(super) fn solve(value: &V, rhs: Option<&V>, ctx: &mut Ctx<'_, '_>) -> Result<V> {

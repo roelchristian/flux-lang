@@ -1,14 +1,14 @@
 //! Checked regression and statistical inference over explicit binary64 data.
 use crate::hir_eval::{
     array::{self, Dense},
-    error, exact_i128, invariant, resources, Control, CoreOp, Domain, Eval, Span, R, V,
+    error, invariant, resources, Control, CoreOp, Eval, Span, R, V,
 };
 
 mod bootstrap;
 mod fit;
 mod inference;
 
-use super::statistica;
+use super::{natural, record, statistica};
 enum Failure {
     Statistical(&'static str, &'static str),
     Host(Control),
@@ -43,22 +43,6 @@ fn real(value: &V, span: Span) -> Result<f64> {
         return Err(invariant(span, "checked statistics expected a real").into());
     };
     bounded(*x, "statistics received a nonfinite real")
-}
-
-fn record<const N: usize>(fields: [(&'static str, V); N], span: Span) -> Result<V> {
-    let lengths = fields.each_ref().map(|(name, _)| name.len());
-    Ok(V::Record(resources::SharedValues::try_named(
-        N,
-        lengths.into_iter(),
-        span,
-        fields
-            .into_iter()
-            .map(|(name, value)| Ok((name.into(), value))),
-    )?))
-}
-
-fn natural(n: usize) -> V {
-    exact_i128(n as i128, Domain::Natural)
 }
 
 fn optional(value: Option<V>) -> V {

@@ -17,6 +17,24 @@ pub(super) mod statistica;
 pub(in crate::hir_eval) mod statistical;
 mod transcendental;
 
+fn natural(n: usize) -> V {
+    exact_i128(n as i128, Domain::Natural)
+}
+
+/// Construct a checked math result record, reserving field-label and slot
+/// bytes before allocating either. Keep the caller's field order and span.
+fn record<const N: usize>(fields: [(&'static str, V); N], span: Span) -> R<V> {
+    let lengths = fields.each_ref().map(|(name, _)| name.len());
+    Ok(V::Record(resources::SharedValues::try_named(
+        N,
+        lengths.into_iter(),
+        span,
+        fields
+            .into_iter()
+            .map(|(name, value)| Ok((name.into(), value))),
+    )?))
+}
+
 pub(super) fn apply(
     op: CoreOp,
     args: &[V],

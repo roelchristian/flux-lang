@@ -94,3 +94,26 @@ z := cx.conj (cx.make 1r 0r)
         &[],
     );
 }
+
+#[test]
+fn reserved_linear_error_constructor_remains_available_and_distinct() {
+    equivalent(
+        r#"
+<< "lin"
+<< "num"
+
+in_linear(err: linerr): b := ?= err =>
+    lin.noconverge : 1b
+    _ : 0b
+
+in_solver(err: solvererr): b := ?= err =>
+    num.noconverge : 1b
+    _ : 0b
+
+!^ =>
+    ! print (in_linear lin.noconverge, in_linear lin.singular, in_solver num.noconverge)
+"#,
+        Outcome::Ok("(1b, 0b, 1b)\n"),
+        &[],
+    );
+}

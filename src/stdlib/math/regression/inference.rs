@@ -199,6 +199,7 @@ fn test_result(stat: f64, p: f64, df: f64, span: Span) -> Result<V> {
         ],
         span,
     )
+    .map_err(Into::into)
 }
 
 fn t_result(t: f64, df: f64, alt: Alternative, eval: &mut Eval<'_>, span: Span) -> Result<V> {
