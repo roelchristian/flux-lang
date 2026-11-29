@@ -2,7 +2,7 @@
 mod capabilities;
 mod constructors;
 mod context;
-pub(crate) use capabilities::{valid_nominal_map_scheme, Capabilities, CapabilityMember};
+pub(crate) use capabilities::{valid_nominal_context_scheme, Capabilities, CapabilityMember};
 pub(crate) use constructors::{ConstructorHead, ConstructorHeadRef};
 mod display;
 mod lens;
@@ -74,6 +74,7 @@ pub enum Class {
     Monad,
     Foldable,
     Traversable,
+    TraversalEffect,
 }
 
 impl Class {
@@ -89,6 +90,7 @@ impl Class {
             "monad" => Self::Monad,
             "foldable" => Self::Foldable,
             "traversable" => Self::Traversable,
+            "traversal" => Self::TraversalEffect,
             _ => return None,
         })
     }
@@ -101,6 +103,7 @@ impl Class {
             Self::Monad => ContextCapability::Monad,
             Self::Foldable => ContextCapability::Foldable,
             Self::Traversable => ContextCapability::Traversable,
+            Self::TraversalEffect => ContextCapability::TraversalEffect,
             _ => return None,
         })
     }
@@ -113,6 +116,7 @@ impl Class {
             ContextCapability::Monad => Self::Monad,
             ContextCapability::Foldable => Self::Foldable,
             ContextCapability::Traversable => Self::Traversable,
+            ContextCapability::TraversalEffect => Self::TraversalEffect,
         }
     }
 

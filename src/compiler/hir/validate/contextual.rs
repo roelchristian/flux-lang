@@ -161,7 +161,7 @@ pub(super) fn contextual_signature(
 /// Re-derive the equations of a same-constructor operation independently of
 /// the inference signature. The supplied projection must verify the complete
 /// context identity, including fixed type parameters, at each occurrence.
-fn contextual_equations<'a>(
+pub(super) fn contextual_equations<'a>(
     form: ContextForm,
     inputs: &[&'a Type],
     output: &Type,

@@ -280,3 +280,95 @@ helper(x: ~a): ~a :=
         );
     }
 }
+
+const BOX_APPLICATIVE: &str = r#">> (box, reveal)
+
+box[~a] ::
+    | boxed ~a
+
+functor box ::
+    map := &mapper
+
+applicative box ::
+    pure := &inject
+    apply := &apply_box
+
+mapper(f: ~a -> ~b, x: box[~a]): box[~b] := ?= x =>
+    boxed item : boxed (@ f item)
+
+inject(x: ~a): box[~a] := boxed x
+
+apply_box(f: box[~a -> ~b], x: box[~a]): box[~b] := ?= f =>
+    boxed callback : ?= x =>
+        boxed item : boxed (@ callback item)
+
+reveal(x: box[~a]): ~a := ?= x =>
+    boxed item : item
+"#;
+
+#[test]
+fn nominal_applicative_dispatch_matches_direct_and_generic_references() {
+    let fixture = Fixture::canonical(
+        r#"<< "./box.flx" : left
+<< "./box.flx" : right
+
+increment(x: z): z := + x 1z
+inj(x: ~a): ~m[~a] | applicative ~m := @1 x
+ap(f: ~m[~a -> ~b], x: ~m[~a]): ~m[~b] | applicative ~m := @:: f x
+abstract_ref/2 : ~m[~a -> ~b] -> ~m[~a] -> ~m[~b] | applicative ~m := &@::
+pure_ref : z -> left.box[z] := &@1
+apply_ref : left.box[z -> z] -> left.box[z] -> left.box[z] := &@::
+
+from_pure : left.box[z] := @1 3z
+method : left.box[z -> z] := inj &increment
+from_app : left.box[z] := @:: method from_pure
+from_ref := @ (@ apply_ref method) (@ pure_ref 9z)
+from_generic := ap method (@1 7z)
+from_generic_ref := abstract_ref method (@1 15z)
+
+! =>
+    ! print (left.reveal from_pure, right.reveal from_app, left.reveal from_ref, right.reveal from_generic, left.reveal from_generic_ref)
+"#,
+    );
+    fixture.write("box.flx", BOX_APPLICATIVE);
+    fixture.accepts("", "(3, 4, 10, 8, 16)\n");
+}
+
+#[test]
+fn applicative_registration_requires_complete_local_methods_and_functor() {
+    let absent_functor = BOX_APPLICATIVE.replace("functor box ::\n    map := &mapper\n", "");
+    let absent_apply = BOX_APPLICATIVE.replace("    apply := &apply_box\n", "");
+    let narrowed = BOX_APPLICATIVE.replace("inject(x: ~a): box[~a]", "inject(x: z): box[z]");
+    for (source, hint) in [
+        (absent_functor, "requires a Functor"),
+        (absent_apply, "misses the apply method"),
+        (narrowed, "pure needs an explicit unqualified signature"),
+    ] {
+        let fixture = Fixture::canonical(&source);
+        let out = fixture.cli("check", "");
+        assert!(!out.status.success());
+        assert!(
+            String::from_utf8_lossy(&out.stderr).contains(hint),
+            "{:?}",
+            out
+        );
+    }
+}
+
+#[test]
+fn open_applicative_evidence_cannot_use_the_closed_ordered_kernel() {
+    let source = r#"<< "./box.flx" : b
+visit(f: ~a -> ~m[~b], xs: [~a]): ~m[[~b]] | traversal ~m := @>/ f xs
+lift(x:z): b.box[z] := @1 x
+bad := visit &lift [1z 2z]
+"#;
+    let fixture = Fixture::canonical(source);
+    fixture.write("box.flx", BOX_APPLICATIVE);
+    let out = fixture.cli("check", "");
+    assert!(!out.status.success());
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains("does not satisfy traversal"),
+        "{:?}",
+        out
+    );
+}

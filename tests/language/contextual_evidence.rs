@@ -66,8 +66,8 @@ from_scope : ?z := delegate &doubled (?1 2z)
 fn ordered_generic_traversal_uses_context_kernels_and_preserves_suspension() {
     let fixture = Fixture::canonical(
         r#"
-collect(xs: [~m[~a]]): ~m[[~a]] | applicative ~m := @// xs
-visit(f: ~a -> ~m[~b], xs: [~a]): ~m[[~b]] | applicative ~m := @>/ f xs
+collect(xs: [~m[~a]]): ~m[[~a]] | traversal ~m := @// xs
+visit(f: ~a -> ~m[~b], xs: [~a]): ~m[[~b]] | traversal ~m := @>/ f xs
 select(x:z):?z := ? (= x 0z) ?0 (?1 (// 10z 0z))
 branch(x:z):[z] := ? (= x 0z) [] [x (// 10z (+ x 1z))]
 observe(x:z):!z := ! =>
@@ -98,8 +98,8 @@ choices : [[z]] := collect [[1z 2z] [3z 4z]]
 fn generic_effects_preserve_independent_optional_and_result_source_shapes() {
     Fixture::canonical(
         r#"
-collect_optional(x: ?(~m[~a])): ~m[?~a] | applicative ~m := @// x
-visit_result(f: ~a -> ~m[~b], x: ~a^~e): ~m[~b^~e] | applicative ~m := @>/ f x
+collect_optional(x: ?(~m[~a])): ~m[?~a] | traversal ~m := @// x
+visit_result(f: ~a -> ~m[~b], x: ~a^~e): ~m[~b^~e] | traversal ~m := @>/ f x
 spread(x:z):[z] := [x (+ x 1z)]
 failure : z^s := ^0 "missing"
 sample : z^s := ^1 4z
@@ -204,10 +204,10 @@ fn hir_independently_checks_contextual_operation_scope_and_identity() {
 fn closed_structural_evidence_supports_independent_source_and_effect_constructors() {
     Fixture::canonical(
         r#"
-walk/2 : (~a -> ~m[~b]) -> ~t[~a] -> ~m[~t[~b]] | traversable ~t, applicative ~m := &@>/
-gather(x: ~t[~m[~a]]): ~m[~t[~a]] | traversable ~t, applicative ~m :=
+walk/2 : (~a -> ~m[~b]) -> ~t[~a] -> ~m[~t[~b]] | traversable ~t, traversal ~m := &@>/
+gather(x: ~t[~m[~a]]): ~m[~t[~a]] | traversable ~t, traversal ~m :=
     @// x
-gather_same(x: ~t[~t[~a]]): ~t[~t[~a]] | traversable ~t, applicative ~t :=
+gather_same(x: ~t[~t[~a]]): ~t[~t[~a]] | traversable ~t, traversal ~t :=
     @// x
 fold/3 : (~b -> ~a -> ~b) -> ~b -> ~t[~a] -> ~b | foldable ~t := &/:
 choices(x:z):[z] := [x (+ x 1z)]
@@ -280,8 +280,8 @@ fn generic_source_witness_preserves_the_nominal_action_effect_policy() {
 << "actres"
 << "actopt"
 
-walk/2 : (~a -> ~m[~b]) -> ~t[~a] -> ~m[~t[~b]] | traversable ~t, applicative ~m := &@>/
-gather(x: ~t[~m[~a]]): ~m[~t[~a]] | traversable ~t, applicative ~m := @// x
+walk/2 : (~a -> ~m[~b]) -> ~t[~a] -> ~m[~t[~b]] | traversable ~t, traversal ~m := &@>/
+gather(x: ~t[~m[~a]]): ~m[~t[~a]] | traversable ~t, traversal ~m := @// x
 fallible(x:z):actres[s,z] :=
     result : z^s := ? (= x 0z) (^0 "stop") (^1 (// 10z (+ x 1z)))
     actres.from_result result

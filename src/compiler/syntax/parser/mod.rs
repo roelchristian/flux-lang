@@ -27,7 +27,7 @@ pub use annotation::{
     parse_type_annotation, parse_type_annotation_with_syntax, ArrayDimension, TypeAnnotation,
     TypeAnnotationKind, TypePrimitive,
 };
-pub(crate) use ast::FunctorDecl;
+pub(crate) use ast::ContextDecl;
 pub use ast::{
     Expr, FormattingApplication, ImportDecl, ImportedModule, LegacyScope, MatchCase, MatchPattern,
     MatchPatternKind, MemberKind, ModuleMember, Program, RecoveryCase, RecoveryPattern, Stmt,

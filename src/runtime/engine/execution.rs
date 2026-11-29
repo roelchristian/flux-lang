@@ -169,7 +169,7 @@ impl Eval<'_> {
                     Target::Symbol(sid) => Some(self.load(env, *sid, s)?),
                     Target::Builtin(_)
                     | Target::Contextual(..)
-                    | Target::NominalMap(_)
+                    | Target::NominalContext(..)
                     | Target::Projection(_)
                     | Target::Constructor(_) => None,
                 };
@@ -284,7 +284,7 @@ impl Eval<'_> {
                 })?;
                 let op = match method {
                     ContextualMethod::Native(op) => op,
-                    ContextualMethod::NominalMap(method) => {
+                    ContextualMethod::Source(method) => {
                         let output = self.type_at(&n.ty, env);
                         let callable = self.load(0, method, s)?;
                         let input = arg_types(self);
@@ -305,7 +305,7 @@ impl Eval<'_> {
                     self.core(op, args, &output, None, None, s)?
                 }
             }
-            Target::NominalMap(method) => {
+            Target::NominalContext(_, method) => {
                 let callable = self.load(0, *method, s)?;
                 let input = arg_types(self);
                 let output = self.type_at(&n.ty, env);
@@ -411,13 +411,13 @@ impl Eval<'_> {
                     ContextualMethod::Native(op) => {
                         function(Function::Core(op, self.type_at(&n.ty, env), None))
                     }
-                    ContextualMethod::NominalMap(method) => {
+                    ContextualMethod::Source(method) => {
                         let callable = self.load(0, method, s)?;
                         self.specialize_fun(callable, &n.ty, env)
                     }
                 }
             }
-            ExprKind::Reference(Target::NominalMap(method)) => {
+            ExprKind::Reference(Target::NominalContext(_, method)) => {
                 let callable = self.load(0, *method, s)?;
                 self.specialize_fun(callable, &n.ty, env)
             }

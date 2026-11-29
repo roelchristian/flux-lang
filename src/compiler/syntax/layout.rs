@@ -244,8 +244,8 @@ fn declaration_head(
     if !is_ident(&tokens[first].text) {
         return None;
     }
-    // A Functor body uses schema layout, but is not itself a type or value.
-    if tokens[first].text == "functor"
+    // An instance body uses schema layout, but is not itself a type or value.
+    if crate::core::operation::ContextMethod::declaration(&tokens[first].text).is_some()
         && rows[line].end == first + 3
         && tokens[first + 2].text == "::"
     {

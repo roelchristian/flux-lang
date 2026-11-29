@@ -1,7 +1,7 @@
 //! Instantiate checked type and row evidence for a lexical callable application.
 use super::Eval;
 use crate::{
-    core::operation::{ContextForm, ContextKind},
+    core::operation::{ContextForm, ContextKind, ContextMethod},
     hir::{CoreOp, LiftMode},
     hir_eval::{resources, NumericResult, V},
     types::{ConstructorHead, ConstructorHeadRef, Row, Type},
@@ -336,7 +336,7 @@ pub(super) fn result_type(mut t: &Type, n: usize) -> &Type {
 
 pub(super) enum ContextualMethod {
     Native(CoreOp),
-    NominalMap(crate::resolve::SymbolId),
+    Source(crate::resolve::SymbolId),
 }
 
 fn needs_lexical_instance(ty: &Type) -> bool {
@@ -375,15 +375,15 @@ impl Eval<'_> {
                 ConstructorHead::Result(_) => ContextKind::Result,
                 ConstructorHead::ActRes(_) => ContextKind::ActRes,
                 ConstructorHead::ActOpt => ContextKind::ActOpt,
-                ConstructorHead::Named(owner) if form == ContextForm::Map => {
+                ConstructorHead::Named(owner) => {
+                    let role = ContextMethod::from_form(form)?;
                     return self
                         .p
-                        .functor_methods
-                        .get(owner)
+                        .contextual_methods
+                        .get(&(owner.clone(), role))
                         .copied()
-                        .map(ContextualMethod::NominalMap);
+                        .map(ContextualMethod::Source);
                 }
-                ConstructorHead::Named(_) => return None,
             };
             return form.builtin_kernel(kind).map(ContextualMethod::Native);
         }

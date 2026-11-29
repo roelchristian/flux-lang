@@ -1,63 +1,102 @@
-//! Independent HIR admission for nominal Functor method evidence.
+//! Independent HIR admission for source contextual method evidence.
 use super::{invalid, operations::relational_same, Error, HirProgram, Span};
 use crate::{
+    core::operation::ContextMethod,
     hir::program::NominalLayout,
     resolve::SymbolId,
-    types::{valid_nominal_map_scheme, Type},
+    types::{valid_nominal_context_scheme, NominalId, Type},
 };
 use std::collections::HashMap;
 
 pub(super) fn signature(
     p: &HirProgram,
+    role: ContextMethod,
     method: SymbolId,
-    callback: &Type,
-    input: &Type,
+    inputs: &[&Type],
     output: &Type,
     span: Span,
 ) -> Result<(), Error> {
-    let invalid = || invalid(span, "invalid nominal Functor map instance");
-    let Some((owner, [source])) = input.nominal_parts() else {
+    let invalid = || {
+        invalid(
+            span,
+            if role == ContextMethod::Map {
+                "invalid nominal Functor map instance"
+            } else {
+                "invalid nominal contextual method instance"
+            },
+        )
+    };
+    let selector = if role == ContextMethod::Pure {
+        output
+    } else {
+        inputs[1]
+    };
+    let Some((owner, [_])) = selector.nominal_parts() else {
         return Err(invalid());
     };
-    if p.functor_methods.get(owner) != Some(&method) {
+    if p.contextual_methods.get(&(owner.clone(), role)) != Some(&method) {
         return Err(invalid());
     }
-    if *callback == Type::Never && *output == Type::Never {
+    if *output == Type::Never && inputs.contains(&&Type::Never) {
         return Ok(());
     }
-    let Type::Fun(a, b) = callback else {
-        return Err(invalid());
+    let result = super::contextual::contextual_equations(
+        role.form(),
+        inputs,
+        output,
+        nominal_contextual_parts(owner, output).ok_or_else(invalid)?,
+        |ty| nominal_contextual_parts(owner, ty),
+        |_| None,
+        false,
+    );
+    (result == Some(true)).then_some(()).ok_or_else(invalid)
+}
+
+fn nominal_contextual_parts<'a>(owner: &NominalId, ty: &'a Type) -> Option<&'a Type> {
+    let (actual, [item]) = ty.nominal_parts()? else {
+        return None;
     };
-    let Some((actual, [mapped])) = output.nominal_parts() else {
-        return Err(invalid());
-    };
-    if actual != owner || !relational_same(source, a) || !relational_same(mapped, b) {
-        return Err(invalid());
-    }
-    Ok(())
+    (actual == owner).then_some(item)
 }
 
 pub(super) fn reference(
     p: &HirProgram,
+    role: ContextMethod,
     method: SymbolId,
-    ty: &Type,
+    mut ty: &Type,
     at: Span,
 ) -> Result<(), Error> {
-    let Type::Fun(callback, rest) = ty else {
-        return Err(invalid(at, "nominal map reference needs two arguments"));
-    };
-    let Type::Fun(input, output) = rest.as_ref() else {
-        return Err(invalid(at, "nominal map reference needs two arguments"));
-    };
-    signature(p, method, callback, input, output, at)
+    let mut inputs = Vec::with_capacity(role.arity());
+    for _ in 0..role.arity() {
+        let Type::Fun(input, next) = ty else {
+            return Err(invalid(
+                at,
+                "incomplete nominal contextual method reference",
+            ));
+        };
+        inputs.push(input.as_ref());
+        ty = next;
+    }
+    signature(p, role, method, &inputs, ty, at)
 }
 
 pub(super) fn validate(p: &HirProgram) -> Result<(), Error> {
-    if p.functor_methods.is_empty() {
+    if p.contextual_methods.is_empty() {
         return Ok(());
     }
     let roots: HashMap<_, _> = p.groups.iter().flatten().map(|d| (d.symbol, d)).collect();
-    for (owner, symbol) in &p.functor_methods {
+    for ((owner, role), symbol) in &p.contextual_methods {
+        let registered = |method| p.contextual_methods.contains_key(&(owner.clone(), method));
+        if matches!(role, ContextMethod::Pure | ContextMethod::Apply)
+            && !(registered(ContextMethod::Map)
+                && registered(ContextMethod::Pure)
+                && registered(ContextMethod::Apply))
+        {
+            return Err(invalid(
+                Span::default(),
+                "incomplete checked nominal Applicative instance",
+            ));
+        }
         let def = roots
             .get(symbol)
             .ok_or_else(|| invalid(Span::default(), "nominal map has no root callable"))?;
@@ -70,17 +109,21 @@ pub(super) fn validate(p: &HirProgram) -> Result<(), Error> {
                     .is_some_and(|params| params.len() == 1)
         });
         if !(record || sum)
-            || def.formals.len() != 2
-            || !valid_nominal_map_scheme(owner, &def.scheme)
+            || def.formals.len() != role.arity()
+            || !valid_nominal_context_scheme(owner, *role, &def.scheme)
         {
-            return Err(invalid(def.span, "invalid checked nominal Functor method"));
+            return Err(invalid(
+                def.span,
+                "invalid checked nominal contextual method",
+            ));
         }
-        let Type::Fun(_, rest) = &def.scheme.ty else {
-            unreachable!("admitted map scheme")
-        };
-        let Type::Fun(_, output) = rest.as_ref() else {
-            unreachable!("admitted map arity")
-        };
+        let mut output = &def.scheme.ty;
+        for _ in &def.formals {
+            let Type::Fun(_, next) = output else {
+                unreachable!("admitted context method arity")
+            };
+            output = next;
+        }
         let body = &p.arena[def.body.0];
         if body.ty != Type::Never && !relational_same(&body.ty, output) {
             return Err(invalid(
@@ -102,9 +145,10 @@ pub(super) fn reject_native_fallback(
         return Ok(());
     }
     let source = inputs[1];
-    let registered = source
-        .nominal_parts()
-        .is_some_and(|(owner, _)| p.functor_methods.contains_key(owner));
+    let registered = source.nominal_parts().is_some_and(|(owner, _)| {
+        p.contextual_methods
+            .contains_key(&(owner.clone(), ContextMethod::Map))
+    });
     if matches!(source, Type::ApplyCtor(..)) || registered {
         return Err(invalid(
             span,

@@ -2482,7 +2482,7 @@ Traversable is both Foldable and Functor, but need not be Applicative.
 | Action (`!a`) | Yes | Yes | Yes | No | No |
 | `actres[e,a]` (fixed `e`) | Yes | Yes | Yes | No | No |
 | `actopt[a]` | Yes | Yes | Yes | No | No |
-| Other unary nominal | With an explicit declaration | No | No | No | No |
+| Other unary nominal | With an explicit declaration | With an explicit declaration | No | No | No |
 
 Reusing one constructor variable never permits mixing contexts or changing
 a fixed error type. An action of type `!(a^e)` or `!(?a)` supplies only
@@ -2501,14 +2501,17 @@ both := transform &double [2z 3z]
 The compiler checks these obligations at each instantiation. Built-in
 calls use concrete operation identities; an abstract operation uses the
 constructor evidence passed to its lexical function. Dispatch never inspects
-a runtime value to choose an instance. `@>/` and `@//` also work with
-`applicative ~m` when the traversed structure is a sequence, optional,
-or result with a fixed error type. They use the existing ordered kernels,
-not a strict expansion into repeated `@::`.
+a runtime value to choose an instance. For the effect of `@>/` and `@//`,
+qualify an abstract constructor as `traversal ~m`. This implies Applicative
+and Functor, but is not implied by either Applicative or Monad. Only the
+six native contextual effects supply the existing ordered kernels, which
+do not expand to repeated strict `@::`. When updating source written for
+the earlier built-in-only calculus, change an effect's `applicative`
+qualifier to `traversal` if its body uses an ordered traversal or collection.
 A nominal constructor does not acquire a contextual instance just by being
 unary. Type-level lambdas are not available.
 
-#### Nominal Functor declarations
+#### Nominal contextual instance declarations
 
 A source module may explicitly register **one** map method for a unary
 nominal type it declares, at module scope. Importing that type also makes its
@@ -2542,15 +2545,50 @@ their bodies before the lexical order of value initializers. The same
 method backs direct map, `&@:` and
 generic `functor ~m` instantiation; no runtime search or no-instance fallback
 is performed. A user method is checked for types and admission, not as an
-algebraic law or optimisation proof. Nominal declarations do not yet provide
-Applicative, Monad, Foldable or Traversable instances.
+algebraic law or optimisation proof.
+
+A unary nominal type with a Functor declaration may also provide a local
+Applicative. The complete declaration contains exactly `pure` and
+`apply`. The callable signatures are `~a -> T[~a]` and
+`T[~a -> ~b] -> T[~a] -> T[~b]`, respectively. Arguments and result
+must use the same nominal constructor, and the two variables in
+`apply` must be distinct and unconstrained. The method provides `@1`
+or `@::` in concrete, first-class, and constructor-polymorphic code.
+As for the native unit, `@1` requires an expected output constructor.
+
+```flux
+box[~a] ::
+    | boxed ~a
+
+functor box ::
+    map := &map_box
+
+applicative box ::
+    pure := &box_pure
+    apply := &box_apply
+
+map_box(f: ~a -> ~b, b: box[~a]): box[~b] := ?= b =>
+    boxed x : boxed (@ f x)
+
+box_pure(x: ~a): box[~a] := boxed x
+
+box_apply(f: box[~a -> ~b], b: box[~a]): box[~b] := ?= f =>
+    boxed g : ?= b =>
+        boxed x : boxed (@ g x)
+
+inc(x: z): z := + x 1z
+unit : box[z] := @1 2z
+mapped := @:: (boxed &inc) unit
+```
+
+Nominal Applicative does not provide the ordered traversal-effect capability.
 
 #### Constructor-polymorphic folds and traversal
 
 The source structure can also be abstract: `foldable ~t` supplies a
 finite ordered structure for `/:`; `traversable ~t` supplies traversal
 and implies both foldability and mapping. These witnesses are distinct
-from the effect's `applicative ~m` evidence. Neither a monad qualification
+from the effect's `traversal ~m` evidence. Neither a monad qualification
 nor an arbitrary unary constructor implies that it can be traversed.
 Optional, Result with a fixed error type, and Sequence supply structural
 witnesses; none of the action contexts does. The source's fixed error type
@@ -2558,7 +2596,7 @@ need not match the effect's error type. If both roles use the same
 constructor variable, retain both independent qualifications.
 
 ```flux
-walk/2 : (~a -> ~m[~b]) -> ~t[~a] -> ~m[~t[~b]] | traversable ~t, applicative ~m := &@>/
+walk/2 : (~a -> ~m[~b]) -> ~t[~a] -> ~m[~t[~b]] | traversable ~t, traversal ~m := &@>/
 fold/3 : (~b -> ~a -> ~b) -> ~b -> ~t[~a] -> ~b | foldable ~t := &/:
 options(x:z):[z] := [x (+ x 1z)]
 from_optional : [?z] := walk &options (?1 4z)
@@ -2575,7 +2613,7 @@ callback based on the value's representation.
 The [tree module](../examples/modules/traversal/demo.flx) defines ordered
 map, fold and traversal over a finite binary sum. It does not register the
 nominal tree as a Traversable compiler instance. The traversal accepts any supported
-`applicative ~m`: it collects leaves left to right with a bounded work
+`traversal ~m`: it collects leaves left to right with a bounded work
 stack, uses the checked sequence traversal for the effect, and maps a
 pure decoder over each successful result to restore the original tree
 shape. It stops invoking the callback when the selected effect stops:
