@@ -18,11 +18,15 @@ struct Summary {
 }
 
 #[derive(Clone, Default, Debug)]
-pub(crate) struct Capabilities(BTreeMap<NominalId, Summary>);
+pub(crate) struct Capabilities(BTreeMap<NominalId, Summary>, BTreeSet<NominalId>);
 
 type ResultSet = Result<BTreeSet<usize>, String>;
 
 impl Capabilities {
+    pub(crate) fn register_functors(&mut self, owners: impl IntoIterator<Item = NominalId>) {
+        self.1.extend(owners);
+    }
+
     /// A monotone finite fixed point: every successful update adds a required
     /// formal, or changes the result to permanently unavailable. This also
     /// handles swapped and nested type arguments without unfolding recursive
@@ -126,6 +130,10 @@ impl Capabilities {
                     class,
                     ty: ty.clone(),
                 }),
+                Applied(owner, args)
+                    if args.as_slice() == [marker.clone()]
+                        && required == crate::core::operation::ContextCapability::Functor
+                        && self.1.contains(owner) => {}
                 _ if ContextKind::outer(ty)
                     .filter(|kind| kind.supports(required))
                     .and_then(|kind| kind.parts(ty))
@@ -233,4 +241,28 @@ impl Capabilities {
         }
         Ok(())
     }
+}
+
+/// Only explicit rank-one polymorphism: no narrowing to one payload or
+/// equalizing otherwise independent input and result payload types.
+pub(crate) fn valid_nominal_map_scheme(owner: &NominalId, scheme: &super::Scheme) -> bool {
+    use Type::*;
+    let Fun(callback, rest) = &scheme.ty else {
+        return false;
+    };
+    let (Fun(from, to), Fun(input, output)) = (callback.as_ref(), rest.as_ref()) else {
+        return false;
+    };
+    let (Var(a), Var(b)) = (from.as_ref(), to.as_ref()) else {
+        return false;
+    };
+    let has_owner = |ty: &Type, id| matches!(ty, Applied(candidate, args) if candidate == owner && args.as_slice() == [Var(id)]);
+    a != b
+        && scheme.vars.len() == 2
+        && scheme.vars.contains(a)
+        && scheme.vars.contains(b)
+        && scheme.constraints.is_empty()
+        && scheme.row_lacks.is_empty()
+        && has_owner(input, *a)
+        && has_owner(output, *b)
 }

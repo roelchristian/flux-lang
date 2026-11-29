@@ -221,6 +221,7 @@ pub(super) fn validate_lexical_ownership(
             _ => nearest,
         };
     }
+    super::nominal_functors::validate(p, &begins)?;
     capabilities.check_scopes(&begins)?;
     if let Some(mut last_introducer) = last_introducer {
         for (i, parent) in parents.into_iter().enumerate() {

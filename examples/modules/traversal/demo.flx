@@ -18,7 +18,7 @@ choices : [trees.tree[z]] := trees.traverse &alternatives sample
 deferred : !trees.tree[z] := trees.traverse &observe sample
 
 !^ =>
-    ! print (trees.fold &+ 0z sample, trees.fold &+ 0z (trees.map &inc sample))
+    ! print (trees.fold &+ 0z sample, trees.fold &+ 0z (@: &inc sample))
     ! print (ordered_text (?! checked))
     ! print (@: &ordered_text choices)
     ! print "action remains suspended"

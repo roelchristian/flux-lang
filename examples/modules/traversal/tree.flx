@@ -5,6 +5,9 @@ tree[~a] ::
     | leaf ~a
     | node tree[~a] tree[~a]
 
+functor tree ::
+    map := &map
+
 map(f: ~a -> ~b, t: tree[~a]): tree[~b] := ?= t =>
     leaf x   : leaf (@ f x)
     node l r : node (map f l) (map f r)

@@ -19,6 +19,11 @@ impl Engine<'_> {
                 Some(Type::actres(t.actres_parts()?.0.clone(), self.cx.fresh()))
             }
             t if t.actopt_item().is_some() => Some(Type::actopt(self.cx.fresh())),
+            Type::Applied(owner, args)
+                if args.len() == 1 && self.result.functor_methods.contains_key(&owner) =>
+            {
+                Some(Type::Applied(owner, vec![self.cx.fresh()]))
+            }
             t if t.stream_element().is_some() => Some(Type::stream(self.cx.fresh())),
             t if t.array_element().is_some() => Some(Type::dense_array(self.cx.fresh())),
             _ => None,
@@ -54,6 +59,21 @@ impl Engine<'_> {
                 f(item.clone(), output.clone()),
                 kind.wrap(output, error),
             )));
+        }
+        if let Type::Applied(owner, args) = input {
+            if let [item] = args.as_slice() {
+                if self.result.functor_methods.contains_key(owner) {
+                    let output = match wanted.as_ref() {
+                        Some(Type::Applied(other, args)) if owner == other => args.first().cloned(),
+                        _ => None,
+                    }
+                    .unwrap_or_else(|| self.cx.fresh());
+                    return Ok(Some((
+                        f(item.clone(), output.clone()),
+                        Type::Applied(owner.clone(), vec![output]),
+                    )));
+                }
+            }
         }
         if let Some(item) = input.stream_element() {
             let mapped = wanted

@@ -8,6 +8,7 @@ mod effects;
 mod expressions;
 mod matches;
 mod nominal;
+mod nominal_functors;
 mod numeric;
 mod relations;
 mod shapes;
@@ -63,6 +64,7 @@ pub struct InferResult {
     /// Template variables in declaration (type argument) order.
     pub(crate) schema_params: HashMap<NominalId, Vec<u32>>,
     pub constructors: HashMap<SymbolId, Constructor>,
+    pub(crate) functor_methods: std::collections::BTreeMap<NominalId, SymbolId>,
     pub boundaries: HashMap<SyntaxId, SyntaxId>,
     has_shape_annotations: bool,
     shape_signatures: HashMap<SymbolId, String>,
@@ -314,9 +316,11 @@ pub(crate) fn infer_live(p: &Program, resolver: &Resolution) -> R<InferResult> {
     let mut env = Env::new();
     e.install_standard_errors(&p.imports)?;
     e.schema_headers(&p.defs)?;
+    e.install_nominal_functors(p)?;
     for group in &resolver.groups {
         e.group(group.iter().map(|i| &p.defs[*i]).collect(), &mut env, false)?;
     }
+    e.validate_nominal_functors()?;
     if let Some(entry) = &p.entry {
         e.start = p.entry_start.unwrap_or(0);
         let pos = e.literals.len();

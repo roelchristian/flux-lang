@@ -2485,7 +2485,40 @@ a runtime value to choose an instance. `@>/` and `@//` also work with
 or result with a fixed error type. They use the existing ordered kernels,
 not a strict expansion into repeated `@::`.
 A nominal constructor does not acquire a contextual instance just by being
-unary. Type-level lambdas and user-defined instances are not part of this pass.
+unary. Type-level lambdas are not available.
+
+#### Nominal Functor declarations
+
+A source module may explicitly register **one** map method for a unary
+nominal type it declares, at module scope. Importing that type also makes its
+instance available; even two aliases of the same module share the same
+instance. The method itself need not be exported.
+
+```flux
+sample[~a] ::
+    | sample_value ~a
+
+functor sample ::
+    map := &sample_map
+
+sample_map(f: ~a -> ~b, x: sample[~a]): sample[~b] := ?= x =>
+    sample_value v : sample_value (@ f v)
+
+positive(x: z): b := > x 0z
+mapped := @: &positive (sample_value 7z)
+```
+
+The referenced local direct callable must have arity two, complete unqualified
+signature `(~a -> ~b) -> T[~a] -> T[~b]`, and separately quantified, distinct
+payload variables. The method can refer to its own binding recursively,
+use lexical locals, constructors, and concrete builtins, but cannot
+capture another root binding or dispatch to other contextual evidence.
+This ensures a method used by an eager initializer has no hidden
+initialization dependency. The same method backs direct map, `&@:` and
+generic `functor ~m` instantiation; no runtime search or no-instance fallback
+is performed. A user method is checked for types and admission, not as an
+algebraic law or optimisation proof. Nominal declarations do not yet provide
+Applicative, Monad or Traversable instances.
 
 The source structure can also be abstract: `foldable ~t` supplies a
 finite ordered structure for `/:`; `traversable ~t` supplies traversal
@@ -2514,7 +2547,7 @@ callback based on the value's representation.
 
 The [tree module](../examples/modules/traversal/demo.flx) defines ordered
 map, fold and traversal over a finite binary sum. It does not register the
-nominal tree as a compiler instance. The traversal accepts any supported
+nominal tree as a Traversable compiler instance. The traversal accepts any supported
 `applicative ~m`: it collects leaves left to right with a bounded work
 stack, uses the checked sequence traversal for the effect, and maps a
 pure decoder over each successful result to restore the original tree

@@ -1,4 +1,5 @@
 //! Strict expression, block, pattern and suspended-action execution.
+use super::evidence::ContextualMethod;
 use super::{
     array_builder,
     control::{succeeded, Control, Failure},
@@ -168,6 +169,7 @@ impl Eval<'_> {
                     Target::Symbol(sid) => Some(self.load(env, *sid, s)?),
                     Target::Builtin(_)
                     | Target::Contextual(..)
+                    | Target::NominalMap(_)
                     | Target::Projection(_)
                     | Target::Constructor(_) => None,
                 };
@@ -277,15 +279,43 @@ impl Eval<'_> {
                 }
             }
             Target::Contextual(op, head) => {
-                let op = self.contextual_kernel(*op, *head, env).ok_or_else(|| {
+                let method = self.contextual_method(*op, *head, env).ok_or_else(|| {
                     invariant(s, "missing admitted contextual constructor witness")
                 })?;
                 let output = self.type_at(&n.ty, env);
+                let op = match method {
+                    ContextualMethod::Native(op) => op,
+                    ContextualMethod::NominalMap(method) => {
+                        let callable = self.load(0, method, s)?;
+                        let input = arg_types(self);
+                        return self.prepare_apply(
+                            callable,
+                            args,
+                            Some(input),
+                            Some(output),
+                            s,
+                            Some(mark),
+                        );
+                    }
+                };
                 if let Some(op) = witnessed_op(op) {
                     self.witnessed_core(op, args, &arg_types(self), &output, None, s)?
                 } else {
                     self.core(op, args, &output, None, None, s)?
                 }
+            }
+            Target::NominalMap(method) => {
+                let callable = self.load(0, *method, s)?;
+                let input = arg_types(self);
+                let output = self.type_at(&n.ty, env);
+                return self.prepare_apply(
+                    callable,
+                    args,
+                    Some(input),
+                    Some(output),
+                    s,
+                    Some(mark),
+                );
             }
             Target::Constructor(id) => self.make_variant(*id, args, s)?,
             Target::Projection(field) => {
@@ -373,10 +403,22 @@ impl Eval<'_> {
                 n.table_schema.clone(),
             )),
             ExprKind::Reference(Target::Contextual(op, head)) => {
-                let op = self.contextual_kernel(*op, *head, env).ok_or_else(|| {
+                let method = self.contextual_method(*op, *head, env).ok_or_else(|| {
                     invariant(s, "missing admitted contextual constructor witness")
                 })?;
-                function(Function::Core(op, self.type_at(&n.ty, env), None))
+                match method {
+                    ContextualMethod::Native(op) => {
+                        function(Function::Core(op, self.type_at(&n.ty, env), None))
+                    }
+                    ContextualMethod::NominalMap(method) => {
+                        let callable = self.load(0, method, s)?;
+                        self.specialize_fun(callable, &n.ty, env)
+                    }
+                }
+            }
+            ExprKind::Reference(Target::NominalMap(method)) => {
+                let callable = self.load(0, *method, s)?;
+                self.specialize_fun(callable, &n.ty, env)
             }
             ExprKind::Call(..) => {
                 return Err(invariant(s, "checked call bypassed argument evaluation"))

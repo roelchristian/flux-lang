@@ -15,6 +15,7 @@ mod fixture;
 mod inference_basics;
 mod kinds;
 mod nary_tacit;
+mod nominal_functors;
 mod numerus;
 mod offside_layout;
 mod operatoria;

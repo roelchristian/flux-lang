@@ -334,15 +334,20 @@ pub(super) fn result_type(mut t: &Type, n: usize) -> &Type {
     t
 }
 
+pub(super) enum ContextualMethod {
+    Native(CoreOp),
+    NominalMap(crate::resolve::SymbolId),
+}
+
 impl Eval<'_> {
     /// Resolve a checked method from lexically supplied constructor evidence.
     /// There is no runtime instance search or inspection of operand values.
-    pub(super) fn contextual_kernel(
+    pub(super) fn contextual_method(
         &self,
         op: CoreOp,
         mut head: u32,
         env: usize,
-    ) -> Option<CoreOp> {
+    ) -> Option<ContextualMethod> {
         let form = ContextForm::evidence_form(op)?;
         let mut cursor = self.frames[env].type_scope;
         for _ in 0..64 {
@@ -366,9 +371,17 @@ impl Eval<'_> {
                 ConstructorHead::Result(_) => ContextKind::Result,
                 ConstructorHead::ActRes(_) => ContextKind::ActRes,
                 ConstructorHead::ActOpt => ContextKind::ActOpt,
+                ConstructorHead::Named(owner) if form == ContextForm::Map => {
+                    return self
+                        .p
+                        .functor_methods
+                        .get(owner)
+                        .copied()
+                        .map(ContextualMethod::NominalMap);
+                }
                 ConstructorHead::Named(_) => return None,
             };
-            return form.builtin_kernel(kind);
+            return form.builtin_kernel(kind).map(ContextualMethod::Native);
         }
         None
     }

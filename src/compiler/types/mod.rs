@@ -2,7 +2,7 @@
 mod capabilities;
 mod constructors;
 mod context;
-pub(crate) use capabilities::{Capabilities, CapabilityMember};
+pub(crate) use capabilities::{valid_nominal_map_scheme, Capabilities, CapabilityMember};
 pub(crate) use constructors::{ConstructorHead, ConstructorHeadRef};
 mod display;
 mod lens;

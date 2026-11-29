@@ -1,6 +1,7 @@
 //! Structural admission checks for stand-alone typed HIR.
 mod capabilities;
 mod lexical;
+mod nominal_functors;
 mod operations;
 mod records;
 mod streams;
@@ -195,6 +196,7 @@ fn target(
                 .arity
         }
         Target::Projection(_) => 1,
+        Target::NominalMap(_) => 2,
         Target::Constructor(id) => constructor(p, *id, span)?.payload.len(),
         Target::Symbol(id) => {
             references.push((
@@ -507,6 +509,9 @@ pub fn validate(p: &HirProgram) -> Result<(), Error> {
             ExprKind::Load(id) => references.push((*id, at, SymbolUse::Load)),
             ExprKind::Reference(t) => {
                 target(p, t, None, at, &mut references)?;
+                if let Target::NominalMap(method) = t {
+                    nominal_functors::reference(p, *method, &node.ty, at)?;
+                }
                 if let Target::Contextual(op, head) = t {
                     let arity = builtins::for_operation(*op)
                         .expect("validated contextual target")
@@ -584,6 +589,9 @@ pub fn validate(p: &HirProgram) -> Result<(), Error> {
                             inputs.push(input.as_ref());
                             output = next;
                         }
+                        if *op == CoreOp::Map {
+                            nominal_functors::reject_native_fallback(p, &inputs, output, at)?;
+                        }
                         if op.lazy_stream() {
                             streams::signature(*op, &inputs, output, at)?;
                         } else if op.record_operation() {
@@ -611,6 +619,19 @@ pub fn validate(p: &HirProgram) -> Result<(), Error> {
                 target(p, t, Some(ids.len()), at, &mut references)?;
                 for &id in ids {
                     child(id)?;
+                }
+                if let Target::NominalMap(method) = t {
+                    let [callback, input] = ids.as_slice() else {
+                        return Err(invalid(at, "invalid nominal map arity"));
+                    };
+                    nominal_functors::signature(
+                        p,
+                        *method,
+                        &p.node(*callback).ty,
+                        &p.node(*input).ty,
+                        &node.ty,
+                        at,
+                    )?;
                 }
                 if let Target::Contextual(op, head) = t {
                     let inputs: Vec<_> = ids.iter().map(|id| &p.node(*id).ty).collect();
@@ -681,6 +702,9 @@ pub fn validate(p: &HirProgram) -> Result<(), Error> {
                         || contextual
                     {
                         let inputs: Vec<_> = ids.iter().map(|id| &p.arena[id.0].ty).collect();
+                        if *op == CoreOp::Map {
+                            nominal_functors::reject_native_fallback(p, &inputs, &node.ty, at)?;
+                        }
                         if op.lazy_stream() {
                             streams::signature(*op, &inputs, &node.ty, at)?;
                         } else if op.record_operation() {

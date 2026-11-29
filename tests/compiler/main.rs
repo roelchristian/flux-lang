@@ -11,6 +11,7 @@ mod local_dependency_inference;
 mod match_hir;
 mod modules;
 mod nominal_capabilities;
+mod nominal_functor_hir;
 mod regressions;
 mod runtime_regressions;
 mod syntax_identity;
