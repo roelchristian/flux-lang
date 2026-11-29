@@ -137,6 +137,54 @@ fn apply_partial(
     Ok(context.close(invoke(eval, f, value, types.0, types.1, span)?))
 }
 
+fn lift_partial(
+    context: Partial,
+    callback: &V,
+    (left, right): (&V, &V),
+    (first, remaining): (&Type, &Type),
+    (second, output): (&Type, &Type),
+    eval: &mut Eval<'_>,
+    span: Span,
+) -> R<V> {
+    let x = match context.open(left, span)? {
+        Ok(x) => x,
+        Err(failed) => return Ok(failed),
+    };
+    // The first curried stage is the map. In a strict language it can fail
+    // before the right context is examined, even if that context is empty.
+    let f = invoke(eval, callback, x, first, remaining, span)?;
+    let y = match context.open(right, span)? {
+        Ok(y) => y,
+        Err(failed) => return Ok(failed),
+    };
+    Ok(context.close(invoke(eval, &f, y, second, output, span)?))
+}
+
+fn sequence_apply(
+    functions: &[V],
+    xs: &[V],
+    input: &Type,
+    output: &Type,
+    eval: &mut Eval<'_>,
+    span: Span,
+) -> R<V> {
+    let count = functions
+        .len()
+        .checked_mul(xs.len())
+        .ok_or_else(|| sequence_limit(span))?;
+    let mut result = OutputBuffer::default();
+    result.reserve(count, true, span)?;
+    if count != 0 {
+        for f in functions {
+            for x in xs {
+                eval.tick(span)?;
+                result.items.push(invoke(eval, f, x, input, output, span)?);
+            }
+        }
+    }
+    Ok(result.finish())
+}
+
 fn traverse(
     context: Partial,
     values: &[V],
@@ -365,21 +413,79 @@ pub(super) fn apply(
             }
         },
         (SeqAp, [functions, xs], [Type::Seq(_), Type::Seq(input)], Type::Seq(output)) => {
-            let functions = seq(functions, span)?;
-            let xs = seq(xs, span)?;
-            let count = functions
-                .len()
-                .checked_mul(xs.len())
-                .ok_or_else(|| sequence_limit(span))?;
+            sequence_apply(
+                seq(functions, span)?,
+                seq(xs, span)?,
+                input,
+                output,
+                eval,
+                span,
+            )
+        }
+        (
+            SeqLift2,
+            [f, left, right],
+            [Type::Fun(first, remaining), Type::Seq(_), Type::Seq(second)],
+            Type::Seq(output),
+        ) => {
+            let left = seq(left, span)?;
+            let mut functions = OutputBuffer::default();
+            functions.reserve(left.len(), true, span)?;
+            // All left stages precede every right-stage callback invocation.
+            // Do not fuse this into a single loop: callback failure order matters.
+            for item in left {
+                eval.tick(span)?;
+                functions
+                    .items
+                    .push(invoke(eval, f, item, first, remaining, span)?);
+            }
+            sequence_apply(
+                &functions.items,
+                seq(right, span)?,
+                second,
+                output,
+                eval,
+                span,
+            )
+        }
+        (
+            OptLift2,
+            [f, left, right],
+            [Type::Fun(first, remaining), Type::Optional(_), Type::Optional(second)],
+            Type::Optional(output),
+        ) => lift_partial(
+            Partial::Option,
+            f,
+            (left, right),
+            (first, remaining),
+            (second, output),
+            eval,
+            span,
+        ),
+        (
+            ResLift2,
+            [f, left, right],
+            [Type::Fun(first, remaining), Type::Result(..), Type::Result(second, _)],
+            Type::Result(output, _),
+        ) => lift_partial(
+            Partial::Result,
+            f,
+            (left, right),
+            (first, remaining),
+            (second, output),
+            eval,
+            span,
+        ),
+        (ResJoin, [source], _, Type::Result(..)) => match Partial::Result.open(source, span)? {
+            Ok(inner @ V::Outcome(_)) => Ok(inner.clone()),
+            Err(failed) => Ok(failed),
+            _ => Err(invalid(span)),
+        },
+        (SeqJoin, [source], _, Type::Seq(_)) => {
             let mut result = OutputBuffer::default();
-            result.reserve(count, true, span)?;
-            if count != 0 {
-                for f in functions {
-                    for x in xs {
-                        eval.tick(span)?;
-                        result.items.push(invoke(eval, f, x, input, output, span)?);
-                    }
-                }
+            for inner in seq(source, span)? {
+                eval.tick(span)?;
+                result.append(seq(inner, span)?, eval, span)?;
             }
             Ok(result.finish())
         }

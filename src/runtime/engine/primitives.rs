@@ -433,6 +433,7 @@ impl Eval<'_> {
             OptMap | OptBind | OptResult | ResMap | ResMapErr | ResCollect | ResPartition
             | ResOk | ResOptional | ResBind | ResultSuccess | ResultFailure | ReadLine | FsList
             | OptAp | OptCollect | OptTraverse | ResAp | ResTraverse | ResBimap | SeqAp
+            | ResJoin | SeqJoin | ActionJoin | OptLift2 | ResLift2 | SeqLift2 | ActionLift2
             | SeqBind | SeqCollect | SeqTraverse | ActionPure | ActionMap | ActionAp
             | ActionBind | ActionCollect | ActionTraverse | ActionMapResult | ActionBindResult
             | ActionTraverseResult | FsMkdir | FsBase | FsJoin | SysArgs | SysEnv | SysPid
