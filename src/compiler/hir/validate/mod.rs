@@ -174,6 +174,7 @@ fn target(
                         | CoreOp::Execute
                         | CoreOp::Default
                         | CoreOp::RenderScalar
+                        | CoreOp::RenderFormat
                 )
             ))
     {
@@ -547,13 +548,32 @@ pub fn validate(p: &HirProgram) -> Result<(), Error> {
                 }
                 if let Target::Builtin(op) = t {
                     let spec = builtins::for_operation(*op).expect("validated target");
-                    if *op == CoreOp::RenderScalar {
+                    if matches!(op, CoreOp::RenderScalar | CoreOp::RenderFormat) {
+                        use crate::core::textus;
                         let input = &p.node(ids[0]).ty;
                         if !((input == &Type::Never && node.ty == Type::Never)
-                            || (crate::core::textus::scalar(input)
-                                && node.ty == Type::Prim(Prim::S)))
+                            || (textus::scalar(input) && node.ty == Type::Prim(Prim::S)))
                         {
                             return Err(invalid(at, "invalid HIR scalar render signature"));
+                        }
+                        if *op == CoreOp::RenderFormat {
+                            let settings = p.node(ids[1]);
+                            let ExprKind::Literal(super::Literal::String(options)) = &settings.kind
+                            else {
+                                return Err(invalid(
+                                    settings.span,
+                                    "HIR text format options must be literal",
+                                ));
+                            };
+                            let options = textus::parse_options(options)
+                                .map_err(|reason| invalid(settings.span, reason))?;
+                            if settings.ty != Type::Prim(Prim::S)
+                                || (options.precision.is_some()
+                                    && input != &Type::Never
+                                    && !textus::supports_precision(input))
+                            {
+                                return Err(invalid(at, "invalid HIR text format options type"));
+                            }
                         }
                     }
                     if capabilities::has_class_contract(*op) {

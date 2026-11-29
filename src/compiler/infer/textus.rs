@@ -8,11 +8,29 @@ use crate::{
 
 pub(super) struct RenderCheck {
     value: Type,
+    precision: bool,
     span: std::ops::Range<usize>,
 }
 
 impl Engine<'_> {
-    pub(super) fn text_render_call(&mut self, env: &Env, operand: &Expr) -> R<Type> {
+    pub(super) fn text_render_call(
+        &mut self,
+        env: &Env,
+        operand: &Expr,
+        options: Option<&Expr>,
+    ) -> R<Type> {
+        let precision = if let Some(options) = options {
+            let Expr::Str(specification) = options else {
+                return Err(self.err("text format options must be a literal"));
+            };
+            self.expr(env, options, Some(&p(Prim::S)), false)?;
+            textus::parse_options(specification)
+                .map_err(|reason| self.err(reason))?
+                .precision
+                .is_some()
+        } else {
+            false
+        };
         // An authored renderer must be pure even if placed inside an action.
         // This does not forbid the construction of an explicitly suspended
         // subexpression whose value is not itself rendered.
@@ -25,20 +43,34 @@ impl Engine<'_> {
             .span(operand)
             .or_else(|| self.active.clone())
             .unwrap_or(self.start..self.start);
-        self.text_render_checks.push(RenderCheck { value, span });
+        self.text_render_checks.push(RenderCheck {
+            value,
+            span,
+            precision,
+        });
         Ok(p(Prim::S))
     }
 
     pub(super) fn finish_text_render_checks(&mut self) -> R<()> {
         for check in &self.text_render_checks {
             let actual = self.cx.resolve(&check.value);
-            if !textus::scalar(&actual) {
-                let detail = if matches!(actual, Type::Var(_)) {
+            let detail = if matches!(actual, Type::Var(_)) {
+                Some(
                     "text hole has no concrete scalar type; annotate the expression or format hole"
-                        .to_owned()
-                } else {
-                    format!("text hole expects a scalar; found {actual}; handle or convert it explicitly")
-                };
+                        .to_owned(),
+                )
+            } else if !textus::scalar(&actual) {
+                Some(format!(
+                    "text hole expects a scalar; found {actual}; handle or convert it explicitly"
+                ))
+            } else if check.precision && !textus::supports_precision(&actual) {
+                Some(format!(
+                    "text format precision expects s or r; found {actual}"
+                ))
+            } else {
+                None
+            };
+            if let Some(detail) = detail {
                 let mut error = self.err(detail);
                 error.start = check.span.start;
                 error.end = check.span.end;

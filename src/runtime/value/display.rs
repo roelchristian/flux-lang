@@ -48,14 +48,7 @@ const INCLUDED_BYTES: usize = 64;
 /// Render only ordinary print output. Unlike repr, this expands at most one
 /// child at a time and never produces an intermediate String per container.
 pub(in crate::hir_eval) fn script_line(value: &V, maximum: usize, span: Span) -> R<ScriptLine> {
-    let mut printer = Printer {
-        bytes: TrackedVec::new(),
-        maximum,
-        fault: None,
-        span,
-        poll: cancellation::Periodic::new(),
-        basic_visits: Cell::new(INCLUDED_NODES),
-    };
+    let mut printer = Printer::new(maximum, span);
     let mut cursors = TrackedVec::<Follow>::new();
     let mut next = Some((Child::Value(value.clone()), 0));
     loop {
@@ -130,6 +123,70 @@ pub(in crate::hir_eval) fn render_text(value: V, span: Span) -> R<V> {
         .map_err(|why| error(span, why))
 }
 
+/// Apply a checked format option using deterministic scalar-width semantics.
+pub(in crate::hir_eval) fn format_text(value: V, source: &str, span: Span) -> R<V> {
+    use crate::core::textus::{self, Alignment};
+    let mut options = textus::parse_options(source).map_err(|why| invariant(span, why))?;
+    let rendered = match (&value, options.precision) {
+        (V::Real(number), Some(precision)) => {
+            // A finite binary64's integer part fits within 309 base-10
+            // digits. Sign, decimal point, and requested fractional digits
+            // add at most two plus the precision to the scratch ceiling.
+            let mut printer = Printer::new(311 + precision, span);
+            printer.format(format_args!("{number:.precision$}"))?;
+            options.precision = None;
+            printer.into_text()?
+        }
+        (V::String(text), _) => text.clone(),
+        (_, None) => match render_text(value, span)? {
+            V::String(text) => text,
+            _ => return Err(invariant(span, "typed scalar renderer did not return text")),
+        },
+        (_, Some(_)) => return Err(invariant(span, "checked format precision requires s or r")),
+    };
+    let Some(scan_limit) = options
+        .precision
+        .or((options.width != 0).then_some(options.width))
+    else {
+        return Ok(V::String(rendered));
+    };
+
+    // Only scan the bounded prefix needed to decide padding/truncation,
+    // rather than traversing an arbitrarily long existing string.
+    let mut count = 0;
+    let mut scanned_bytes = rendered.len();
+    for (start, _) in rendered.char_indices() {
+        if count == scan_limit {
+            scanned_bytes = start;
+            break;
+        }
+        count += 1;
+    }
+    resources::charge_native_work(resources::byte_work(scanned_bytes))
+        .map_err(|why| error(span, why))?;
+    let end = options.precision.map_or(rendered.len(), |_| scanned_bytes);
+    let padding = options.width.saturating_sub(count);
+    if padding == 0 && end == rendered.len() {
+        return Ok(V::String(rendered));
+    }
+    let before = match options.alignment {
+        Alignment::Left => 0,
+        Alignment::Center => padding / 2,
+        Alignment::Right => padding,
+    };
+    let length = end
+        .checked_add(padding)
+        .ok_or_else(|| error(span, resources::TRACKED_MEMORY_LIMIT))?;
+    resources::charge_native_work(resources::byte_work(length)).map_err(|why| error(span, why))?;
+    super::Text::build(length, |out| {
+        out.extend(std::iter::repeat_n(' ', before));
+        out.push_str(&rendered[..end]);
+        out.extend(std::iter::repeat_n(' ', padding - before));
+    })
+    .map(V::String)
+    .map_err(|why| error(span, why))
+}
+
 type Fields = SharedValues<(Box<str>, V)>;
 
 struct Printer {
@@ -142,6 +199,23 @@ struct Printer {
 }
 
 impl Printer {
+    fn new(maximum: usize, span: Span) -> Self {
+        Self {
+            bytes: TrackedVec::new(),
+            maximum,
+            fault: None,
+            span,
+            poll: cancellation::Periodic::new(),
+            basic_visits: Cell::new(INCLUDED_NODES),
+        }
+    }
+
+    fn into_text(self) -> R<super::Text> {
+        let text = std::str::from_utf8(&self.bytes)
+            .map_err(|_| invariant(self.span, "scalar formatter produced non-UTF-8 bytes"))?;
+        super::Text::copy(text).map_err(|why| error(self.span, why))
+    }
+
     fn visit(&self) -> R<()> {
         self.poll.step().map_err(|why| error(self.span, why))?;
         // The print dispatch already charges its initial fixed allowance.
@@ -691,6 +765,31 @@ mod script_output_tests {
             assert_eq!(actual.as_ref(), expected);
         }
         assert!(render_text(V::Optional(None), Span::default()).is_err());
+    }
+
+    #[test]
+    fn scalar_width_centering_and_precision_are_deterministic() {
+        let _scope = resources::enter(RuntimeOptions::default()).unwrap();
+        let string = |s: &str| V::String(Text::copy(s).unwrap());
+        for (value, options, expected) in [
+            (string("é猫X"), "^6.2", "  é猫  "),
+            (string("é猫X"), "^5.2", " é猫  "),
+            (string("é猫X"), "<4", "é猫X "),
+            (string("é猫X"), ">1", "é猫X"),
+            (string("é猫X"), ".0", ""),
+            (string("e\u{0301}"), ".1", "e"),
+            (V::Real(0.125), "7.2", "   0.12"),
+            (V::Real(0.375), ".2", "0.38"),
+        ] {
+            let V::String(actual) = format_text(value, options, Span::default())
+                .map_err(Control::into_error)
+                .unwrap()
+            else {
+                panic!("expected tracked text");
+            };
+            assert_eq!(actual.as_ref(), expected);
+        }
+        assert!(format_text(V::Bool(true), ".1", Span::default()).is_err());
     }
 
     #[test]

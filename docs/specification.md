@@ -111,6 +111,16 @@ greet := &"Hello, {:s}!"
     ! print @@ &"{2:s}, {1:s}" ("Ada", "Lovelace")
 ```
 
+A format hole may also give a fixed width and precision, as in `{:s:<12}`,
+`{2:r:^12.3}` or `{:>8}` (infer the type). Width is a minimum of 0 through
+4096 Unicode scalars, padded with spaces: `<` left, `>` right (the default),
+or `^` centered, with any extra space on the right. Precision is 0 through
+1024: for `s`, keep the first N Unicode scalars; for `r`, render N fractional
+digits, rounded to nearest with ties to even. Other types do not support
+precision. Omit width with `.N` alone. Counts are ASCII decimal digits.
+Interpolation expressions do not have a separate formatting mini-language;
+apply a formatting function explicitly.
+
 ### Canonical declaration forms
 
 Use tacit declarations for direct prefix compositions, and name
