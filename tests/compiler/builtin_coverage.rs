@@ -109,6 +109,7 @@ const ACTION_CONTEXTS: &[Case] = &[
 
 const CANONICAL_SYMBOLIC: &[Case] = &[
     ("\0textus.scalar", r#"$"integer {7z}""#, "integer 7"),
+    ("\0textus.format", r#"@ &"{:z:>3}" 7z"#, "  7"),
     ("@//", "@// [?1 3z ?1 4z]", "?1 [3 4]"),
     ("@[]", "@[] 2n &+/ [1z 2z 3z]", "[3 5]"),
     ("@[", "@[ &+/ [1z 2z 4z]", "[1 3 7]"),

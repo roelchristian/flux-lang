@@ -740,6 +740,13 @@ impl Eval<'_> {
             }
             CsvEncode => return effects::csv_encode(self.p, &a(), span),
             RenderScalar => return crate::hir_eval::value::display::render_text(a(), span),
+            RenderFormat => {
+                let value = a();
+                let V::String(options) = a() else {
+                    return Err(invariant(span, "checked text format lacks literal options"));
+                };
+                return crate::hir_eval::value::display::format_text(value, &options, span);
+            }
             CsvWrite => {
                 let (path, t) = (a(), a());
                 let V::String(path) = path else {

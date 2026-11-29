@@ -6,7 +6,7 @@ use super::{
 };
 use crate::{
     compiler::syntax::text_template::{decode_text, scan, Kind, Part},
-    core::textus::RENDER_SCALAR,
+    core::textus::{parse_options, RENDER_FORMAT, RENDER_SCALAR},
     layout,
     lexer::Token,
     Error,
@@ -109,6 +109,12 @@ impl Parser {
         self.formatting_applications = old_formatting;
         parsed
     }
+}
+
+struct FormatHole {
+    index: Option<usize>,
+    annotation: Option<TypeAnnotation>,
+    options: Option<(String, Range<usize>)>,
 }
 
 struct FormatParameter {
@@ -231,15 +237,22 @@ impl Parser {
                 }
                 Part::Field(range) => {
                     let span = (token.start + range.start - 1)..(token.start + range.end + 1);
-                    let (index, annotation) =
+                    let hole =
                         self.format_hole(&token.text[range.clone()], token.start + range.start)?;
-                    let index = parameters.add(index, annotation, span.clone())?;
+                    let index = parameters.add(hole.index, hole.annotation, span.clone())?;
                     let arg = originated(
                         Expr::Name(parameter_name(index)),
                         Some(span.clone()),
                         &mut self.origins,
                     );
-                    (Expr::Call(RENDER_SCALAR.to_owned(), vec![arg]), span)
+                    let render = if let Some((options, option_span)) = hole.options {
+                        let options =
+                            originated(Expr::Str(options), Some(option_span), &mut self.origins);
+                        Expr::Call(RENDER_FORMAT.to_owned(), vec![arg, options])
+                    } else {
+                        Expr::Call(RENDER_SCALAR.to_owned(), vec![arg])
+                    };
+                    (render, span)
                 }
             };
             segments.push(originated(segment, Some(span), &mut self.origins));
@@ -258,15 +271,25 @@ impl Parser {
         }
     }
 
-    fn format_hole(
-        &self,
-        source: &str,
-        base: usize,
-    ) -> PResult<(Option<usize>, Option<TypeAnnotation>)> {
-        let (index, annotation) = match source.split_once(':') {
-            Some((index, annotation)) => (index, Some(annotation)),
+    fn format_hole(&self, source: &str, base: usize) -> PResult<FormatHole> {
+        let (index, specification) = match source.split_once(':') {
+            Some((index, specification)) => (index, Some(specification)),
             None => (source, None),
         };
+        let (annotation, options) = match specification {
+            Some(specification) => match specification.split_once(':') {
+                Some((annotation, options)) => (Some(annotation), Some(options)),
+                None if specification.as_bytes().first().is_some_and(|byte| {
+                    matches!(byte, b'<' | b'^' | b'>' | b'.' | b'0'..=b'9')
+                }) =>
+                {
+                    (None, Some(specification))
+                }
+                None => (Some(specification), None),
+            },
+            None => (None, None),
+        };
+        let annotation_start = base + index.len() + 1;
         let position = index.trim_ascii();
         let index = if position.is_empty() {
             None
@@ -280,7 +303,7 @@ impl Parser {
         };
         let annotation = annotation
             .map(|annotation| {
-                let offset = base + source.len() - annotation.len();
+                let offset = annotation_start;
                 let mut tokens = self
                     .syntax
                     .lex(annotation)
@@ -300,6 +323,19 @@ impl Parser {
                 Ok(ann)
             })
             .transpose()?;
-        Ok((index, annotation))
+        let options = options
+            .map(|source_options| {
+                let end = base + source.len();
+                let span = (end - source_options.len())..end;
+                parse_options(source_options)
+                    .map_err(|why| Error::new(span.start, why).with_excerpt(span.end))?;
+                Ok((source_options.to_owned(), span))
+            })
+            .transpose()?;
+        Ok(FormatHole {
+            index,
+            annotation,
+            options,
+        })
     }
 }

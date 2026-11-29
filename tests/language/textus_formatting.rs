@@ -55,3 +55,29 @@ fn formatting_rejects_invalid_numbering_and_unrenderable_annotations() {
         rejects(&format!("f := &{lit}\n"), &[message]);
     }
 }
+
+#[test]
+fn bounded_format_options_support_type_context_and_unicode_scalar_width() {
+    Fixture::canonical(
+        r#"
+!^ =>
+    ! print @ &"|{:s:^6.2}|" "e\u{0301}é"
+    ! print @ &"|{:r:>9.2}|" 1.125r
+    ! print @ &"|{:<4}|" 'é'
+    ! print @ &"{1:s:<4}/{1:>4}" "xy"
+"#,
+    )
+    .accepts("", "|  é  |\n|     1.12|\n|é   |\nxy  /  xy\n");
+}
+
+#[test]
+fn malformed_format_options_and_unsupported_precision_are_rejected() {
+    for (hole, diagnostic) in [
+        ("{:s:>4097}", "format width"),
+        ("{:s:.1025}", "format precision"),
+        ("{:s:>}", "requires a decimal width"),
+        ("{:q:.2}", "precision expects s or r"),
+    ] {
+        rejects(&format!("f := &\"{hole}\"\n"), &[diagnostic]);
+    }
+}

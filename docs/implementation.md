@@ -133,6 +133,18 @@ Inference chooses the concrete contextual operation, lowering resolves
 the alias, and HIR rejects unresolved aliases. The runtime does not
 infer a context from values.
 
+### Checked text rendering
+
+The parser lowers template fields to internal direct calls and assembles their
+text pieces with the checked string reduction. These operations are not
+referenceable builtins. The checker evaluates a field in a pure typing context
+and requires a concrete scalar after numeric defaults and overload resolution.
+HIR admission rechecks the scalar/result boundary and requires constant,
+bounded width and precision operands. Reusing the script scalar spelling does
+not charge the host output budget or grant I/O privileges to a template.
+Formatting accounts for text copies, padding and wide-number conversion before
+allocating, and reuses immutable string storage when no adjustment is needed.
+
 ## Runtime policy
 
 Hosts pass `RuntimeOptions { resources, optimize }` with a

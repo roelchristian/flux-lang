@@ -262,7 +262,10 @@ impl Engine<'_> {
             self.saw_result = true;
         }
         let result = match n {
-            crate::core::textus::RENDER_SCALAR => self.text_render_call(env, &args[0])?,
+            crate::core::textus::RENDER_SCALAR => self.text_render_call(env, &args[0], None)?,
+            crate::core::textus::RENDER_FORMAT => {
+                self.text_render_call(env, &args[0], Some(&args[1]))?
+            }
             _ if spec
                 .and_then(|s| s.op)
                 .is_some_and(|op| op.record_operation()) =>

@@ -12,6 +12,7 @@ For later snapshots, use the [reference history](https://github.com/roelchristia
 - Textus III: Add checked string concatenation with `+` and ordered linear concatenation of a sequence of strings with `+/`.
 - Textus IV: Add checked scalar interpolation in inline and multiline strings; expressions run once and in source order inside a pure boundary.
 - Textus V: Add first-class callable formatting literals with checked scalar holes, including indexed argument reuse.
+- Textus VI: Add bounded width, alignment and precision options for callable formatting literals.
 
 ## Draft 0.51
 

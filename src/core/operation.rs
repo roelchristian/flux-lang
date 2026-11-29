@@ -111,6 +111,7 @@ pub enum CoreOp {
     StrSplit,
     StrJoin,
     RenderScalar,
+    RenderFormat,
     RxFind,
     DtDays,
     DtDate,
