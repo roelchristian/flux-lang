@@ -3,10 +3,16 @@
 use super::{invalid, operations::relational_same, CoreOp, Error, HirProgram, Span};
 use crate::hir::{program::NominalLayout, Definition, ExprKind, ExprNode, Step, Target};
 use crate::resolve::SymbolId;
-use crate::types::{Capabilities, CapabilityMember, Class, Constraint, NominalId, Prim, Row, Type};
+use crate::types::{
+    Capabilities, CapabilityMember, Class, Constraint, ConstructorHeadRef, NominalId, Prim, Row,
+    Type,
+};
+const QUERY_TYPE_ID: usize = usize::MAX - 128;
+const STREAM_TYPE_ID: usize = usize::MAX - 130;
+
 use std::{
     cell::{Cell, OnceCell, RefCell},
-    collections::{BTreeMap, HashMap},
+    collections::{BTreeMap, HashMap, HashSet},
 };
 
 pub(super) struct CheckedCapabilities<'a> {
@@ -16,6 +22,9 @@ pub(super) struct CheckedCapabilities<'a> {
     current: Cell<usize>,
     pending: RefCell<Vec<(usize, Constraint)>>,
     declarations: OnceCell<HashMap<SymbolId, &'a Definition>>,
+    constructor_uses: RefCell<Vec<(usize, u32)>>,
+    unary_nominals: OnceCell<HashSet<&'a NominalId>>,
+    body_declarations: OnceCell<HashMap<usize, &'a Definition>>,
 }
 
 impl<'a> CheckedCapabilities<'a> {
@@ -27,6 +36,9 @@ impl<'a> CheckedCapabilities<'a> {
             current: Cell::new(0),
             pending: RefCell::default(),
             declarations: OnceCell::new(),
+            constructor_uses: RefCell::new(Vec::new()),
+            unary_nominals: OnceCell::new(),
+            body_declarations: OnceCell::new(),
         }
     }
 
@@ -71,6 +83,7 @@ impl<'a> CheckedCapabilities<'a> {
         }
         let mut catalogue = Capabilities::default();
         catalogue.extend(group);
+        catalogue.register_functors(self.program.functor_methods.keys().cloned());
         catalogue
     }
 
@@ -98,6 +111,34 @@ impl<'a> CheckedCapabilities<'a> {
         Ok(())
     }
 
+    pub(super) fn structure(
+        &self,
+        op: CoreOp,
+        inputs: &[&Type],
+        output: &Type,
+        at: Span,
+    ) -> Result<(), Error> {
+        use crate::core::operation::ContextForm;
+
+        if *output == Type::Never && inputs.contains(&&Type::Never) {
+            return Ok(());
+        }
+        let Some(Type::ApplyCtor(head, _)) = inputs.last().copied() else {
+            return Ok(());
+        };
+        let required = if op == CoreOp::Fold {
+            Class::Foldable
+        } else if ContextForm::evidence_form(op)
+            .or_else(|| op.context_signature().map(|signature| signature.form))
+            .is_some_and(ContextForm::collects)
+        {
+            Class::Traversable
+        } else {
+            return Ok(());
+        };
+        self.require(required, &Class::constructor_obligation(*head), at)
+    }
+
     fn definitions(&self) -> &HashMap<SymbolId, &'a Definition> {
         self.declarations.get_or_init(|| {
             let mut defs: HashMap<_, _> = self
@@ -121,6 +162,31 @@ impl<'a> CheckedCapabilities<'a> {
         })
     }
 
+    fn has_unary_nominal(&self, id: &NominalId) -> bool {
+        if matches!(
+            (id.id, id.name.as_str()),
+            (usize::MAX, "array") | (QUERY_TYPE_ID, "query") | (STREAM_TYPE_ID, "stream")
+        ) {
+            return true;
+        }
+        self.unary_nominals.get_or_init(|| {
+            let mut heads = HashSet::new();
+            for (owner, layout) in &self.program.nominal_schemas {
+                if matches!(layout, NominalLayout::Parametric { params, .. } if params.len() == 1) {
+                    heads.insert(owner);
+                }
+            }
+            for (id, constructor) in &self.program.constructors {
+                if self.program.constructor_parameters.get(id)
+                    .is_some_and(|params| params.len() == 1)
+                {
+                    heads.insert(&constructor.owner);
+                }
+            }
+            heads
+        }).contains(id)
+    }
+
     pub(super) fn visit(&self, i: usize, node: &ExprNode) -> Result<(), Error> {
         self.current.set(i);
         let (id, actual) = match &node.kind {
@@ -135,25 +201,104 @@ impl<'a> CheckedCapabilities<'a> {
             .scheme
             .constraints
             .iter()
-            .filter(|c| matches!(c.class, Class::Eq | Class::Hash | Class::Exact))
+            .filter(|c| {
+                matches!(c.class, Class::Eq | Class::Hash | Class::Exact)
+                    || c.class.contextual().is_some()
+            })
             .peekable();
-        if classes.peek().is_none() {
+        let has_constructor = def.scheme.ty.contains_abstract_constructor();
+        if classes.peek().is_none() && !has_constructor {
             return Ok(());
         }
         let bad = || {
             invalid(
                 node.span,
-                "invalid HIR instance of a capability-constrained definition",
+                "invalid HIR instance of a capability-constrained or constructor-polymorphic definition",
             )
         };
         let actual = actual.ok_or_else(bad)?;
+        if has_constructor {
+            actual.visit(|t| {
+                if let Type::ApplyCtor(id, _) = t {
+                    self.constructor_uses.borrow_mut().push((i, *id));
+                }
+            });
+            let body_owner = self
+                .body_declarations
+                .get_or_init(|| {
+                    self.definitions()
+                        .values()
+                        .map(|&d| (d.body.0, d))
+                        .collect()
+                })
+                .get(&i);
+            if let Some(owner) = body_owner {
+                let mut expected = &owner.scheme.ty;
+                for _ in &owner.formals {
+                    let Type::Fun(_, out) = expected else {
+                        return Err(bad());
+                    };
+                    expected = out;
+                }
+                if node.ty != Type::Never && !relational_same(&node.ty, expected) {
+                    return Err(bad());
+                }
+            }
+            if let ExprKind::Call(_, operands) = &node.kind {
+                let mut output = actual;
+                let mut bottom = false;
+                for operand in operands {
+                    let Type::Fun(input, rest) = output else {
+                        return Err(bad());
+                    };
+                    let operand = self.program.arena.get(operand.0).ok_or_else(bad)?;
+                    if operand.ty == Type::Never {
+                        bottom = true;
+                    } else if !relational_same(&operand.ty, input) {
+                        return Err(bad());
+                    }
+                    output = rest;
+                }
+                if (bottom && node.ty != Type::Never)
+                    || (!bottom && !relational_same(&node.ty, output))
+                {
+                    return Err(bad());
+                }
+            }
+        }
         let mut types = HashMap::new();
         let mut rows = HashMap::new();
-        if !match_instance(&def.scheme.ty, actual, &mut types, &mut rows) {
+        let mut constructors = HashMap::new();
+        if !match_instance(
+            &def.scheme.ty,
+            actual,
+            &mut types,
+            &mut rows,
+            &mut constructors,
+        ) {
             return Err(bad());
+        }
+        if constructors.values().any(
+            |head| matches!(head, ConstructorHeadRef::Named(id) if !self.has_unary_nominal(id)),
+        ) {
+            return Err(invalid(
+                node.span,
+                "unknown unary nominal constructor in HIR instance",
+            ));
         }
         for c in classes {
             match &c.ty {
+                Type::ApplyCtor(head, payload)
+                    if c.class.contextual().is_some() && **payload == Type::Prim(Prim::Unit) =>
+                {
+                    let witness = constructors
+                        .get(head)
+                        .copied()
+                        .ok_or_else(bad)?
+                        .owned()
+                        .apply(Type::Prim(Prim::Unit));
+                    self.require(c.class, &witness, node.span)?;
+                }
                 Type::Var(v) => {
                     self.require(c.class, types.get(v).copied().ok_or_else(bad)?, node.span)?
                 }
@@ -178,7 +323,8 @@ impl<'a> CheckedCapabilities<'a> {
     /// appear in a published signature and cannot be specialized by a caller.
     pub(super) fn check_scopes(&self, begins: &[usize]) -> Result<(), Error> {
         let pending = self.pending.borrow();
-        if pending.is_empty() {
+        let constructor_uses = self.constructor_uses.borrow();
+        if pending.is_empty() && constructor_uses.is_empty() {
             return Ok(());
         }
         let mut owners: HashMap<u32, Vec<&Definition>> = HashMap::new();
@@ -187,10 +333,36 @@ impl<'a> CheckedCapabilities<'a> {
                 owners.entry(v).or_default().push(d);
             }
         }
+        let mut constructor_owners: HashMap<u32, Vec<&Definition>> = HashMap::new();
+        if !constructor_uses.is_empty() {
+            for &d in self.definitions().values() {
+                let mut found = HashSet::new();
+                d.scheme.ty.visit(|ty| {
+                    if let Type::ApplyCtor(id, _) = ty {
+                        if d.scheme.vars.contains(id) && found.insert(*id) {
+                            constructor_owners.entry(*id).or_default().push(d);
+                        }
+                    }
+                });
+            }
+        }
+        for (site, id) in constructor_uses.iter() {
+            if !constructor_owners.get(id).is_some_and(|owners| {
+                owners
+                    .iter()
+                    .any(|d| (begins[d.body.0]..=d.body.0).contains(site))
+            }) {
+                return Err(invalid(
+                    self.program.arena[*site].span,
+                    "unowned abstract constructor in HIR instance",
+                ));
+            }
+        }
         for (site, c) in pending.iter() {
             let var = match &c.ty {
                 Type::Var(v) => *v,
                 Type::Record(Row { tail: Some(v), .. }) => *v,
+                Type::ApplyCtor(v, _) if c.class.contextual().is_some() => *v,
                 _ => {
                     return Err(invalid(
                         self.program.arena[*site].span,
@@ -206,6 +378,20 @@ impl<'a> CheckedCapabilities<'a> {
                 .filter(|d| (begins[d.body.0]..=d.body.0).contains(site))
                 .min_by_key(|d| d.body.0 - begins[d.body.0])
             {
+                if c.class.contextual().is_some()
+                    && owner
+                        .scheme
+                        .ty
+                        .find_map(|ty| {
+                            matches!(ty, Type::ApplyCtor(id, _) if *id == var).then_some(())
+                        })
+                        .is_none()
+                {
+                    return Err(invalid(
+                        self.program.arena[*site].span,
+                        "HIR constructor witness cannot be supplied by the declaration signature",
+                    ));
+                }
                 if !owner
                     .scheme
                     .constraints
@@ -220,6 +406,11 @@ impl<'a> CheckedCapabilities<'a> {
                         ),
                     ));
                 }
+            } else if c.class.contextual().is_some() {
+                return Err(invalid(
+                    self.program.arena[*site].span,
+                    "HIR contextual operation has no lexical constructor witness",
+                ));
             }
         }
         Ok(())
@@ -382,36 +573,52 @@ fn match_instance<'a>(
     actual: &'a Type,
     types: &mut HashMap<u32, &'a Type>,
     rows: &mut HashMap<u32, Row>,
+    constructors: &mut HashMap<u32, ConstructorHeadRef<'a>>,
 ) -> bool {
     use Type::*;
     match (template, actual) {
         (Var(v), t) => relational_same(types.entry(*v).or_insert(t), t),
+        (ApplyCtor(v, item), t) => {
+            let Some((head, instance)) = t.constructor_parts() else {
+                return false;
+            };
+            let prior = *constructors.entry(*v).or_insert(head);
+            let same_head = match (prior, head) {
+                (ConstructorHeadRef::Result(a), ConstructorHeadRef::Result(b))
+                | (ConstructorHeadRef::ActRes(a), ConstructorHeadRef::ActRes(b)) => {
+                    relational_same(a, b)
+                }
+                _ => prior == head,
+            };
+            same_head && match_instance(item, instance, types, rows, constructors)
+        }
         (Seq(a), Seq(b))
         | (Table(a), Table(b))
         | (Optional(a), Optional(b))
-        | (Action(a), Action(b)) => match_instance(a, b, types, rows),
+        | (Action(a), Action(b)) => match_instance(a, b, types, rows, constructors),
         (Fun(a, b), Fun(x, y)) | (Dict(a, b), Dict(x, y)) | (Result(a, b), Result(x, y)) => {
-            match_instance(a, x, types, rows) && match_instance(b, y, types, rows)
+            match_instance(a, x, types, rows, constructors)
+                && match_instance(b, y, types, rows, constructors)
         }
         (Tuple(a), Tuple(b)) => {
             a.len() == b.len()
                 && a.iter()
                     .zip(b)
-                    .all(|(a, b)| match_instance(a, b, types, rows))
+                    .all(|(a, b)| match_instance(a, b, types, rows, constructors))
         }
         (Applied(id, a), Applied(other, b)) => {
             id == other
                 && a.len() == b.len()
                 && a.iter()
                     .zip(b)
-                    .all(|(a, b)| match_instance(a, b, types, rows))
+                    .all(|(a, b)| match_instance(a, b, types, rows, constructors))
         }
         (Record(a), Record(b)) => {
             if !a.fields.iter().all(|(label, ty)| {
                 b.fields
                     .iter()
                     .find(|(l, _)| l == label)
-                    .is_some_and(|(_, t)| match_instance(ty, t, types, rows))
+                    .is_some_and(|(_, t)| match_instance(ty, t, types, rows, constructors))
             }) {
                 return false;
             }

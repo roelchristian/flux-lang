@@ -39,6 +39,8 @@ Fibonacci prefix and groups it into batches.
 settling overloaded calls without conversions.
 [Explicit interfaces](tacit/universalia.flx) reuse one checked callable over
 container types with explicitly selected implementations.
+[Unary constructor polymorphism](tacit/genus.flx) reuses one checked
+declaration with optionals, sequences, results and suspended actions.
 [Algebra witnesses](modules/algebra/monoid-demo.flx) select addition or multiplication
 explicitly, collect pure Writer logs, and accumulate independent validation errors.
 [Operatoria](tacit/modifiers.flx) composes reusable modifiers, contextual
@@ -106,7 +108,10 @@ interval, and a reproducible percentile bootstrap.
 [Fallible actions](io/fallible-actions.flx) shows how `!` executes an action and
 when a failure propagates.
 [Fallible action pipelines](io/fallible-action-pipelines.flx) contrasts trying
-every reading with stopping on the first typed failure. Compare
+every reading with stopping on the first typed failure.
+[Optional action pipelines](io/optional-action-pipelines.flx) makes the same
+contrast for absence. [Composed actions](io/composed-actions.flx) uses explicit
+context types for the same short-circuiting traversal and deferred recovery. Compare
 [optional values](library/optionals.flx) with
 [typed results](library/results.flx), then browse [I/O](io/) for CSV and system
 examples or [library](library/) for text, dates and JSON.
@@ -160,3 +165,7 @@ libraries are checked through their consumers. See the
 
 [Textus literals](library/text-literals.flx) combine raw and multiline text,
 typed formatting, interpolation, and explicit Unicode normalization.
+
+[Reader and State](modules/effects/reader-state.flx) demonstrates reusable pure effects and the two observable orders of state and typed failure.
+
+[Context transformers](modules/effects/transformers.flx) uses explicit Optional and Result policies over checked outer contexts.

@@ -82,6 +82,23 @@ impl Engine<'_> {
         Ok((self.seq_element(ty)?, false))
     }
 
+    pub(super) fn fold_or_scan_element(&mut self, op: &str, source: &Type) -> R<(Type, bool)> {
+        use crate::core::operation::TraversalShape;
+        if op == "/:" {
+            let ty = self.cx.resolve(source);
+            if let Type::ApplyCtor(head, item) = ty {
+                use crate::types::Class;
+                self.req(Class::Foldable, &Class::constructor_obligation(head))?;
+                return Ok((*item, false));
+            }
+            if let Some((item, _)) = TraversalShape::single(&ty).and_then(|shape| shape.parts(&ty))
+            {
+                return Ok((item.clone(), false));
+            }
+        }
+        self.sequence_or_dense_element(source)
+    }
+
     /// Only specialized reductions, unseeded reduction, and scans have a
     /// dense result which proves a dense source. A fold can return a dense
     /// seed from a sequence and must not infer its source this way.

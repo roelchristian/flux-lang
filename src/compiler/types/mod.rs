@@ -1,7 +1,9 @@
 //! Public canonical types and the inference context.
 mod capabilities;
+mod constructors;
 mod context;
-pub(crate) use capabilities::{Capabilities, CapabilityMember};
+pub(crate) use capabilities::{valid_nominal_map_scheme, Capabilities, CapabilityMember};
+pub(crate) use constructors::{ConstructorHead, ConstructorHeadRef};
 mod display;
 mod lens;
 
@@ -42,6 +44,8 @@ pub enum Type {
     /// A saturated application of a parameterized nominal type or builtin type constructor.
     Applied(NominalId, Vec<Type>),
     Record(Row),
+    /// A saturated application of a unary constructor variable.
+    ApplyCtor(u32, Box<Type>),
 }
 
 /// Identity and user-facing spelling of a lexical schema declaration.
@@ -65,12 +69,66 @@ pub enum Class {
     Hash,
     /// The four exact scalar domains, independent of their representation.
     Exact,
+    Functor,
+    Applicative,
+    Monad,
+    Foldable,
+    Traversable,
 }
 
 impl Class {
-    /// An exact domain has all numeric capabilities, but not conversely.
+    pub(crate) fn parse(name: &str) -> Option<Self> {
+        Some(match name {
+            "num" => Self::Num,
+            "eq" => Self::Eq,
+            "ord" => Self::Ord,
+            "hash" => Self::Hash,
+            "exact" => Self::Exact,
+            "functor" => Self::Functor,
+            "applicative" => Self::Applicative,
+            "monad" => Self::Monad,
+            "foldable" => Self::Foldable,
+            "traversable" => Self::Traversable,
+            _ => return None,
+        })
+    }
+
+    pub(crate) fn contextual(self) -> Option<crate::core::operation::ContextCapability> {
+        use crate::core::operation::ContextCapability;
+        Some(match self {
+            Self::Functor => ContextCapability::Functor,
+            Self::Applicative => ContextCapability::Applicative,
+            Self::Monad => ContextCapability::Monad,
+            Self::Foldable => ContextCapability::Foldable,
+            Self::Traversable => ContextCapability::Traversable,
+            _ => return None,
+        })
+    }
+
+    pub(crate) fn from_contextual(capability: crate::core::operation::ContextCapability) -> Self {
+        use crate::core::operation::ContextCapability;
+        match capability {
+            ContextCapability::Functor => Self::Functor,
+            ContextCapability::Applicative => Self::Applicative,
+            ContextCapability::Monad => Self::Monad,
+            ContextCapability::Foldable => Self::Foldable,
+            ContextCapability::Traversable => Self::Traversable,
+        }
+    }
+
+    /// Class qualification entailment is available to both the inference
+    /// engine and the independent HIR admission pass.
     pub(crate) fn entails(self, other: Self) -> bool {
-        self == other || (self == Self::Exact && other == Self::Num)
+        self == other
+            || (self == Self::Exact && other == Self::Num)
+            || matches!((self.contextual(), other.contextual()),
+                        (Some(have), Some(need)) if have.entails(need))
+    }
+
+    /// Qualify a constructor head, not its payload. Unit is the fixed marker
+    /// in constraints so the ordinary scheme traversal sees the head ID.
+    pub(crate) fn constructor_obligation(id: u32) -> Type {
+        Type::ApplyCtor(id, Box::new(Type::Prim(Prim::Unit)))
     }
 }
 
@@ -177,6 +235,61 @@ impl Type {
         }
     }
 
+    /// An identifier bound in an ordinary type, row or constructor position.
+    pub(crate) fn variable_id(&self) -> Option<u32> {
+        match self {
+            Self::Var(id) | Self::ApplyCtor(id, _) => Some(*id),
+            Self::Record(row) => row.tail,
+            _ => None,
+        }
+    }
+
+    /// Explicit short-circuiting Result action, distinct from an ordinary
+    /// action returning a Result. Store the fixed error parameter first.
+    pub fn actres(error: Type, item: Type) -> Self {
+        Self::Applied(
+            NominalId {
+                id: usize::MAX - 131,
+                name: "actres".into(),
+            },
+            vec![error, item],
+        )
+    }
+
+    pub fn actres_parts(&self) -> Option<(&Type, &Type)> {
+        if let Self::Applied(owner, args) = self {
+            if let [error, item] = args.as_slice() {
+                if owner.id == usize::MAX - 131 && owner.name == "actres" {
+                    return Some((error, item));
+                }
+            }
+        }
+        None
+    }
+
+    /// Explicit short-circuiting Optional action, distinct from an ordinary
+    /// action returning an Optional.
+    pub fn actopt(item: Type) -> Self {
+        Self::Applied(
+            NominalId {
+                id: usize::MAX - 132,
+                name: "actopt".into(),
+            },
+            vec![item],
+        )
+    }
+
+    pub fn actopt_item(&self) -> Option<&Type> {
+        if let Self::Applied(owner, args) = self {
+            if let [item] = args.as_slice() {
+                if owner.id == usize::MAX - 132 && owner.name == "actopt" {
+                    return Some(item);
+                }
+            }
+        }
+        None
+    }
+
     /// Select the first matching node in preorder, including record fields.
     pub(crate) fn find_map<'a, B>(
         &'a self,
@@ -189,7 +302,11 @@ impl Type {
     fn walk<'a, B>(&'a self, visit: &mut impl FnMut(&'a Type) -> ControlFlow<B>) -> ControlFlow<B> {
         visit(self)?;
         match self {
-            Self::Seq(t) | Self::Optional(t) | Self::Action(t) | Self::Table(t) => t.walk(visit),
+            Self::Seq(t)
+            | Self::Optional(t)
+            | Self::Action(t)
+            | Self::Table(t)
+            | Self::ApplyCtor(_, t) => t.walk(visit),
             Self::Dict(a, b) | Self::Fun(a, b) | Self::Result(a, b) => {
                 a.walk(visit)?;
                 b.walk(visit)

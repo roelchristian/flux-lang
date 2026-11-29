@@ -2,7 +2,7 @@
 use crate::types::Type;
 
 mod context;
-pub(crate) use context::{ContextForm, ContextKind};
+pub(crate) use context::{ContextCapability, ContextForm, ContextKind, TraversalShape};
 
 #[repr(usize)]
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
@@ -433,6 +433,13 @@ pub enum CoreOp {
     RegOlsWith,
     InferMeanciWith,
     ActionMapResult,
+    ActionApResult,
+    ActionCollectResult,
+    ActionMapOptional,
+    ActionBindOptional,
+    ActionApOptional,
+    ActionTraverseOptional,
+    ActionCollectOptional,
     ContextCollect,
     SequenceWindowMap,
     ArrayWindowMap,
@@ -456,6 +463,28 @@ pub enum CoreOp {
     ResLift2,
     SeqLift2,
     ActionLift2,
+    ActResPure,
+    ActResMap,
+    ActResApply,
+    ActResBind,
+    ActResTraverse,
+    ActResCollect,
+    ActResWrap,
+    ActResUnwrap,
+    ActResLift,
+    ActResFromInner,
+    ActResRecover,
+    ActOptPure,
+    ActOptMap,
+    ActOptApply,
+    ActOptBind,
+    ActOptTraverse,
+    ActOptCollect,
+    ActOptWrap,
+    ActOptUnwrap,
+    ActOptLift,
+    ActOptFromInner,
+    ActOptRecover,
 }
 
 impl CoreOp {
@@ -485,7 +514,7 @@ impl CoreOp {
     /// The unit never infers its context from the operand. In particular, a
     /// contextual payload may be wrapped in an entirely different context.
     pub(crate) fn contextual_pure(output: &Type) -> Option<Self> {
-        ContextForm::Pure.concrete(ContextKind::outer(output)?)
+        ContextForm::Pure.builtin_kernel(ContextKind::outer(output)?)
     }
 
     pub(crate) fn context_selector<'a>(
@@ -502,9 +531,10 @@ impl CoreOp {
         }
         if self == ContextCollect {
             return match first {
-                Type::Seq(items) => Some(items),
                 Type::Var(_) => Some(first),
-                _ => None,
+                input => TraversalShape::of(input)?
+                    .parts(input)
+                    .map(|(item, _)| item),
             };
         }
         let second = second?;
@@ -548,7 +578,7 @@ impl CoreOp {
         } else {
             ContextKind::outer(argument)?
         };
-        form.concrete(kind)
+        form.builtin_kernel(kind)
     }
 
     pub(crate) const fn lazy_stream(self) -> bool {

@@ -38,6 +38,7 @@ mod resources;
 #[path = "../stdlib/streams.rs"]
 mod streams;
 mod table;
+mod traversal;
 use array::{packed, sequence as array_sequences};
 use numeric::{arithmetic, decimal, plan as numerical_plan, wide};
 use table::Table;

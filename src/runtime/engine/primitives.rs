@@ -1,14 +1,15 @@
 //! Dispatch statically checked primitive operations and their operand evidence.
 use super::{evidence::inner_type, Eval};
 use crate::{
+    core::operation::TraversalShape,
     hir::{CoreOp, LiftMode, Span, TableSchema},
     hir_eval::{
         array, array_sequences, as_bool, as_seq, collection, collections, column_rows, combinators,
         data_exchange, decimal, domain, effects, equal_metered, error, exact_index, exact_unary,
         finite, invariant, joins, json, layout, lift, lift_one, math, named, native,
         numeric_reduce, order, order_metered, packed, range_with_fuel, real_of, reduction,
-        relational, relations, resources, scalar_binary, sort_work, stats, to_exact, wide,
-        wrap_shared, Action, Collection, Domain, Exact, Table, R, V,
+        relational, relations, resources, scalar_binary, sort_work, stats, to_exact, traversal,
+        wide, wrap_shared, Action, Collection, Domain, Exact, Table, R, V,
     },
     types::{Prim, Type},
 };
@@ -213,6 +214,20 @@ impl Eval<'_> {
                     array::apply(core, args, inputs, output, self, span)
                 } else if core == CoreOp::Reduce {
                     reduction::apply(&args, inputs, output, self, span)
+                } else if core == CoreOp::Fold
+                    && matches!(inputs.get(index), Some(Type::ApplyCtor(..)))
+                {
+                    return Err(invariant(
+                        span,
+                        "missing admitted structural constructor witness",
+                    ));
+                } else if let Some((shape, source)) = inputs
+                    .get(index)
+                    .filter(|_| core == CoreOp::Fold)
+                    .and_then(|source| TraversalShape::single(source).map(|shape| (shape, source)))
+                {
+                    self.tick(span)?;
+                    traversal::fold_single(self, &args, (shape, source), output, span)
                 } else if core == CoreOp::Map
                     && matches!(
                         inputs.get(index),
@@ -430,16 +445,97 @@ impl Eval<'_> {
                     "checked optional operation requires operand evidence",
                 ));
             }
-            OptMap | OptBind | OptResult | ResMap | ResMapErr | ResCollect | ResPartition
-            | ResOk | ResOptional | ResBind | ResultSuccess | ResultFailure | ReadLine | FsList
-            | OptAp | OptCollect | OptTraverse | ResAp | ResTraverse | ResBimap | SeqAp
-            | ResJoin | SeqJoin | ActionJoin | OptLift2 | ResLift2 | SeqLift2 | ActionLift2
-            | SeqBind | SeqCollect | SeqTraverse | ActionPure | ActionMap | ActionAp
-            | ActionBind | ActionCollect | ActionTraverse | ActionMapResult | ActionBindResult
-            | ActionTraverseResult | FsMkdir | FsBase | FsJoin | SysArgs | SysEnv | SysPid
-            | StrUpper | StrLower | StrTrim | StrSplit | StrJoin | StrGraphemes
-            | StrGraphemeCount | StrNfc | StrNfd | StrNfkc | StrNfkd | RxFind | DtDays | DtDate
-            | JsonEncode | JsonDecode => {
+            OptMap
+            | OptBind
+            | OptResult
+            | ResMap
+            | ResMapErr
+            | ResCollect
+            | ResPartition
+            | ResOk
+            | ResOptional
+            | ResBind
+            | ResultSuccess
+            | ResultFailure
+            | ReadLine
+            | FsList
+            | OptAp
+            | OptCollect
+            | OptTraverse
+            | ResAp
+            | ResTraverse
+            | ResBimap
+            | SeqAp
+            | ResJoin
+            | SeqJoin
+            | ActionJoin
+            | OptLift2
+            | ResLift2
+            | SeqLift2
+            | ActionLift2
+            | SeqBind
+            | SeqCollect
+            | SeqTraverse
+            | ActionPure
+            | ActionMap
+            | ActionAp
+            | ActionBind
+            | ActionCollect
+            | ActionTraverse
+            | ActionMapResult
+            | ActionBindResult
+            | ActionTraverseResult
+            | ActionApResult
+            | ActionCollectResult
+            | ActionMapOptional
+            | ActionBindOptional
+            | ActionApOptional
+            | ActionTraverseOptional
+            | ActionCollectOptional
+            | ActResPure
+            | ActResMap
+            | ActResApply
+            | ActResBind
+            | ActResTraverse
+            | ActResCollect
+            | ActResWrap
+            | ActResUnwrap
+            | ActResLift
+            | ActResFromInner
+            | ActResRecover
+            | ActOptPure
+            | ActOptMap
+            | ActOptApply
+            | ActOptBind
+            | ActOptTraverse
+            | ActOptCollect
+            | ActOptWrap
+            | ActOptUnwrap
+            | ActOptLift
+            | ActOptFromInner
+            | ActOptRecover
+            | FsMkdir
+            | FsBase
+            | FsJoin
+            | SysArgs
+            | SysEnv
+            | SysPid
+            | StrUpper
+            | StrLower
+            | StrTrim
+            | StrSplit
+            | StrJoin
+            | StrGraphemes
+            | StrGraphemeCount
+            | StrNfc
+            | StrNfd
+            | StrNfkc
+            | StrNfkd
+            | RxFind
+            | DtDays
+            | DtDate
+            | JsonEncode
+            | JsonDecode => {
                 return Err(invariant(
                     span,
                     "checked standard library operation has no implementation",

@@ -5,6 +5,7 @@ use super::{
     TableSchema, Target, ValuePattern, ValuePatternKind,
 };
 use crate::{
+    core::operation::{ContextForm, ContextKind},
     infer::InferResult,
     parser::{Expr, Program, RecoveryPattern as SyntaxPattern, Stmt},
     resolve::Resolution,
@@ -15,6 +16,15 @@ use std::{collections::HashMap, fmt, rc::Rc};
 fn specialize_map(target: Target, source: Option<&Type>) -> Target {
     match (target, source) {
         (Target::Builtin(CoreOp::Map), Some(Type::Action(_))) => Target::Builtin(CoreOp::ActionMap),
+        (Target::Builtin(CoreOp::Map), Some(source))
+            if ContextKind::outer(source).is_some_and(|kind| kind.composed().is_some()) =>
+        {
+            Target::Builtin(
+                ContextForm::Map
+                    .concrete(ContextKind::outer(source).unwrap())
+                    .unwrap(),
+            )
+        }
         (Target::Builtin(CoreOp::Map), Some(source)) if source.stream_element().is_some() => {
             Target::Builtin(CoreOp::StreamMap)
         }
@@ -170,6 +180,7 @@ pub(crate) fn lower_live(
         arena: lower.arena,
         root_captures: Default::default(),
         shape_inputs: inference.shape_inputs.clone(),
+        functor_methods: inference.functor_methods.clone(),
         constructors,
         constructor_parameters,
         nominal_schemas: inference
@@ -346,7 +357,8 @@ impl Lower<'_> {
         let Target::Builtin(op) = target else {
             return Ok(target);
         };
-        if !op.context_alias() {
+        use crate::core::operation::ContextForm;
+        if ContextForm::evidence_form(op).is_none() {
             return Ok(target);
         }
         let (first, second, output) = match inputs {
@@ -364,6 +376,17 @@ impl Lower<'_> {
                 _ => return Err(Boundary::missing(span, "contextual operator signature")),
             },
         };
+        if let Type::ApplyCtor(head, _) = output {
+            return Ok(Target::Contextual(op, *head));
+        }
+        if op == CoreOp::Map {
+            if let Some((owner, [_])) = second.and_then(Type::nominal_parts) {
+                if let Some(method) = self.inference.functor_methods.get(owner) {
+                    return Ok(Target::NominalMap(*method));
+                }
+            }
+            return Ok(target);
+        }
         op.context_selector(first, second)
             .and_then(|selector| op.context_identity(selector, Some(output)))
             .map(Target::Builtin)
@@ -422,7 +445,8 @@ impl Lower<'_> {
                         format!("first-class reference to special syntax `{s}`"),
                     ));
                 }
-                if matches!(target, Target::Builtin(op) if op.context_alias()) {
+                if matches!(target, Target::Builtin(op) if op.context_alias() || op == CoreOp::Map)
+                {
                     let ty = self
                         .inference
                         .type_of(e)
@@ -442,7 +466,7 @@ impl Lower<'_> {
                 }
                 let children = self.list(args, span)?;
                 if let Target::Builtin(op) = target {
-                    if op.context_alias() {
+                    if op.context_alias() || op == CoreOp::Map {
                         let inputs = match children.as_slice() {
                             [first] if op.contextual_unary_alias() => {
                                 (&self.arena[first.0].ty, None)

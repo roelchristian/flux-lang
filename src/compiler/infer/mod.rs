@@ -8,6 +8,7 @@ mod effects;
 mod expressions;
 mod matches;
 mod nominal;
+mod nominal_functors;
 mod numeric;
 mod relations;
 mod shapes;
@@ -63,6 +64,7 @@ pub struct InferResult {
     /// Template variables in declaration (type argument) order.
     pub(crate) schema_params: HashMap<NominalId, Vec<u32>>,
     pub constructors: HashMap<SymbolId, Constructor>,
+    pub(crate) functor_methods: std::collections::BTreeMap<NominalId, SymbolId>,
     pub boundaries: HashMap<SyntaxId, SyntaxId>,
     has_shape_annotations: bool,
     shape_signatures: HashMap<SymbolId, String>,
@@ -168,11 +170,26 @@ fn mono(ty: Type) -> Scheme {
     Scheme::mono(ty)
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum AnnotationVariable {
+    Type(u32),
+    Row(u32),
+    Constructor(u32),
+}
+
+impl AnnotationVariable {
+    fn id(self) -> u32 {
+        match self {
+            Self::Type(id) | Self::Row(id) | Self::Constructor(id) => id,
+        }
+    }
+}
+
 #[derive(Clone)]
 struct Signature {
     args: Vec<Type>,
     out: Type,
-    explicit: HashMap<String, Type>,
+    explicit: HashMap<String, AnnotationVariable>,
     qualifiers: Vec<Constraint>,
 }
 struct Engine<'r> {
@@ -299,9 +316,11 @@ pub(crate) fn infer_live(p: &Program, resolver: &Resolution) -> R<InferResult> {
     let mut env = Env::new();
     e.install_standard_errors(&p.imports)?;
     e.schema_headers(&p.defs)?;
+    e.install_nominal_functors(p)?;
     for group in &resolver.groups {
         e.group(group.iter().map(|i| &p.defs[*i]).collect(), &mut env, false)?;
     }
+    e.validate_nominal_functors()?;
     if let Some(entry) = &p.entry {
         e.start = p.entry_start.unwrap_or(0);
         let pos = e.literals.len();
@@ -313,12 +332,24 @@ pub(crate) fn infer_live(p: &Program, resolver: &Resolution) -> R<InferResult> {
     e.finish_relations()?;
     e.finish_text_render_checks()?;
     e.default_combined_errors(0, std::iter::empty(), &env)?;
+    for (t, start, end) in &e.discarded_results {
+        let ty = e.cx.resolve(t);
+        let message = match ty {
+            Type::Result(..) if e.saw_result => "result-valued statement would discard a failure; propagate, recover, or bind its result",
+            Type::ApplyCtor(..) => "statement could discard a failure from an abstract constructor; use or explicitly bind its result",
+            _ => continue,
+        };
+        return Err(InferError {
+            kind: InferErrorKind::TypeError,
+            start: *start,
+            end: *end,
+            expected: None,
+            actual: None,
+            constraint: None,
+            message: message.into(),
+        });
+    }
     if e.saw_result {
-        for (t, start, end) in &e.discarded_results {
-            if matches!(e.cx.resolve(t), Type::Result(..)) {
-                return Err(InferError{kind:InferErrorKind::TypeError,start:*start,end:*end,expected:None,actual:None,constraint:None,message:"result-valued statement would discard a failure; propagate, recover, or bind its result".into()});
-            }
-        }
         let quantified = e
             .result
             .bindings
@@ -326,7 +357,9 @@ pub(crate) fn infer_live(p: &Program, resolver: &Resolution) -> R<InferResult> {
             .flat_map(|sc| sc.vars.iter().copied())
             .collect::<HashSet<_>>();
         visit_inference_exprs(p, |ex| {
-            if let Some(t @ (Type::Var(_) | Type::Result(..))) = e.result.type_of(ex) {
+            if let Some(t @ (Type::Var(_) | Type::Result(..) | Type::ApplyCtor(..))) =
+                e.result.type_of(ex)
+            {
                 let t = e.cx.resolve(t);
                 if matches!(t, Type::Result(..))
                     && e.cx.free_vars(&t).iter().any(|id| !quantified.contains(id))

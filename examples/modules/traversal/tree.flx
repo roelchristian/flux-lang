@@ -1,0 +1,43 @@
+>> (tree, map, fold, traverse)
+<< "stream"
+
+tree[~a] ::
+    | leaf ~a
+    | node tree[~a] tree[~a]
+
+functor tree ::
+    map := &map
+
+map(f: ~a -> ~b, t: tree[~a]): tree[~b] := ?= t =>
+    leaf x   : leaf (@ f x)
+    node l r : node (map f l) (map f r)
+
+fold(f: ~b -> ~a -> ~b, seed: ~b, t: tree[~a]): ~b := ?= t =>
+    leaf x   : @ (@ f seed) x
+    node l r : fold f (fold f seed l) r
+
+pending[~a] ::
+    | done
+    | more tree[~a] pending[~a]
+
+next(todo: pending[~a]): ?(~a, pending[~a]) := ?= todo =>
+    done               : ?0
+    more (leaf x) tail   : ?1 (x, tail)
+    more (node l r) tail : next (more l (more r tail))
+
+leaves(t: tree[~a]): [~a] := stream.collect (stream.unfold (more t done) &next)
+
+restore(t: tree[~a], xs: [~b], start: n): (tree[~b], n) := ?= t =>
+    leaf _   : (leaf (?! .: start xs), + start 1n)
+    node l r : =>
+        left := restore l xs start
+        right := restore r xs (.2 left)
+        (node (.1 left) (.1 right), .2 right)
+
+decoder(t: tree[~a]): [~b] -> tree[~b] := \ xs -> .1 (restore t xs 1n)
+
+--- Gather in left-to-right order before asking the effect to traverse.
+--- Mapping the decoder never invokes the user's callback again.
+
+traverse(f: ~a -> ~m[~b], t: tree[~a]): ~m[tree[~b]] | applicative ~m :=
+    @: (decoder t) (@>/ f (leaves t))

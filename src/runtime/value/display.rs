@@ -331,6 +331,7 @@ impl Printer {
             }
             V::Fun(_) => self.text("<function>")?,
             V::Action(_) => self.text("<action>")?,
+            V::ComposedAction(flavor, _) => self.text(flavor.display())?,
             V::Lens(_) => self.text("<lens>")?,
             V::Query(_) => self.text("<query>")?,
             V::Stream(_) => self.text("<stream>")?,
@@ -607,6 +608,7 @@ fn render(value: &V, style: Style) -> String {
         V::Outcome(Err(f)) => format!("err {}", show(&f.payload)),
         V::Fun(_) => "<function>".into(),
         V::Action(_) => "<action>".into(),
+        V::ComposedAction(flavor, _) => flavor.display().into(),
         V::Lens(_) => "<lens>".into(),
         V::Query(_) => "<query>".into(),
         V::Stream(_) => "<stream>".into(),

@@ -41,7 +41,7 @@ impl Builtin {
                 Some("squares := @: &(* . .) [1z 2z 3z]"),
             ),
             ContextPure => (
-                "Wrap the strictly evaluated operand once in the expected optional, result, action or sequence type. A bare use without a concrete expected context is ambiguous. Action injection does not run the operand if it is itself an action.",
+                "Wrap the strictly evaluated operand once in the expected optional, result, action, sequence or explicit composed-action type. A bare use without a concrete expected context is ambiguous. Action injection does not run the operand if it is itself an action.",
                 Some("out : ?z := @1 42z"),
             ),
             ContextApply => (
@@ -93,11 +93,11 @@ impl Builtin {
                 None,
             ),
             ActionCollect => (
-                "Suspend execution of a sequence of actions. On force, execute them left to right and collect their returned values without unwrapping a result.",
+                "Suspend execution of actions inside a sequence, optional, or result. On force, execute selected actions in source order and rebuild the source structure without unwrapping any returned result.",
                 None,
             ),
             ActionTraverse => (
-                "On each force, apply the callable to each input from left to right and force its action before visiting the next input. Construction invokes no callbacks.",
+                "On each force, visit selected sequence, optional, or result payloads in source order. Force each callback action before visiting the next payload. Construction invokes no callbacks.",
                 None,
             ),
             ActionMapResult => (
@@ -110,6 +110,58 @@ impl Builtin {
             ),
             ActionTraverseResult => (
                 "On each force, call the function and force its action for each input from left to right. Collect the successful payloads or return the first typed failure unchanged without visiting later inputs. Construction invokes no callbacks.",
+                None,
+            ),
+            ActionApResult => (
+                "On force, run the function action first and the argument action second. Return the first typed failure unchanged without executing any later action, or apply the callable once and wrap the value in success.",
+                None,
+            ),
+            ActionCollectResult => (
+                "On force, run the already constructed actions in order and collect their successful payloads, or return the first typed failure unchanged without running later actions.",
+                None,
+            ),
+            ActionMapOptional => (
+                "On force, run the source. Leave absence unchanged; otherwise map a callable over the present value and wrap its result in presence without forcing it.",
+                None,
+            ),
+            ActionBindOptional => (
+                "On force, run the source; only on presence call the continuation with its payload and run the returned optional action.",
+                None,
+            ),
+            ActionApOptional => (
+                "On force, run the function action first and the argument action only on presence. Apply the callable exactly once when both values are present.",
+                None,
+            ),
+            ActionTraverseOptional => (
+                "On force, call the function on each input and run its returned optional action before visiting the next input. Return the present ordered sequence or stop at the first absence.",
+                None,
+            ),
+            ActionCollectOptional => (
+                "On force, run already constructed optional actions in order; stop at the first absence or return a present sequence of their payloads.",
+                None,
+            ),
+            ActResWrap | ActOptWrap => (
+                "Select explicit short-circuiting composition for an existing action. Share the checked suspension without forcing it.",
+                None,
+            ),
+            ActResUnwrap | ActOptUnwrap => (
+                "Expose the ordinary suspension without running it. Use explicit ! afterward to execute the plan.",
+                None,
+            ),
+            ActResLift | ActOptLift => (
+                "Lift an ordinary action without running it. When forced, run the source and wrap the returned value in success or presence.",
+                None,
+            ),
+            ActResFromInner | ActOptFromInner => (
+                "Suspend an already constructed Result or Optional unchanged, retaining typed failure provenance.",
+                None,
+            ),
+            ActResRecover => (
+                "Run the recovery handler and its returned action only after a typed failure, passing the error payload. Does not catch fatal diagnostics.",
+                None,
+            ),
+            ActOptRecover => (
+                "Run the recovery handler and its returned action only on absence, passing unit. Does not catch fatal diagnostics.",
                 None,
             ),
             ActionJoin => (
@@ -165,7 +217,7 @@ impl Builtin {
                 None,
             ),
             OptCollect | OptTraverse => (
-                "Collect present payloads in input order, yielding absence on the first absent item. opt.traverse applies its optional-valued callback left to right and stops invoking it at the first absence.",
+                "Traverse or collect selected sequence, optional, or result payloads in source order, yielding absence on the first absent effect. Keep the source structure on success.",
                 None,
             ),
             ResAp => (
@@ -173,7 +225,7 @@ impl Builtin {
                 None,
             ),
             ResTraverse => (
-                "Apply a result-valued callable in input order. Collect successful payloads or preserve the first failure without invoking the callback for later items.",
+                "Apply a result-valued callable to selected payloads of a sequence, optional, or result. Preserve the source structure and stop on the first effect failure.",
                 None,
             ),
             ResBimap => (
@@ -189,7 +241,7 @@ impl Builtin {
                 None,
             ),
             SeqCollect | SeqTraverse => (
-                "Combine sequences of alternatives in lexicographic order, with the last input varying fastest. Empty input gives [[]]; a dimension with no alternatives gives []. seq.traverse stops invoking its callback at the first empty dimension.",
+                "Enumerate alternatives in source order, with the final sequence dimension varying fastest. An empty source structure gives one alternative; an empty choice gives none. seq.traverse skips callbacks after an empty choice.",
                 None,
             ),
             StreamFrom => ("Share a computed immutable sequence as a replayable lazy stream. No items are pulled.", None),

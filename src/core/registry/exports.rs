@@ -40,7 +40,8 @@ const RES: &[Member] = exports!(
 );
 const ACTIONS: &[Member] = exports!(
     "act": "pure", "map", "ap", "bind", "collect", "traverse", "map_result", "bind_result",
-           "traverse_result", "join", "lift2"
+           "traverse_result", "ap_result", "collect_result", "map_optional", "bind_optional",
+           "ap_optional", "traverse_optional", "collect_optional", "join", "lift2"
 );
 const SEQUENCE: &[Member] = exports!("seq": "ap", "bind", "collect", "traverse", "join", "lift2");
 const FS: &[Member] = exports!("fs": "ls", "mkdir", "base", "join", "exists");
@@ -72,6 +73,8 @@ pub fn module_items(path: &str) -> Option<impl Iterator<Item = (&'static str, us
         "reg" => Some("reg."),
         "infer" => Some("infer."),
         "rec" => Some("rec."),
+        "actres" => Some("actres."),
+        "actopt" => Some("actopt."),
         "query" => Some("query."),
         "stream" => Some("stream."),
         "arrow" => Some("arrow."),
@@ -80,7 +83,7 @@ pub fn module_items(path: &str) -> Option<impl Iterator<Item = (&'static str, us
     };
     let members: &[Member] = match path {
         "io" => IO,
-        "rec" | "query" | "stream" | "arrow" | "parquet" => &[],
+        "rec" | "query" | "stream" | "arrow" | "parquet" | "actres" | "actopt" => &[],
         "csv" => CSV,
         "math" | "poly" | "num" | "lin" | "cx" | "dist" | "rng" | "reg" | "infer" => &[],
         "df" => TABLE,

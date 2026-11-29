@@ -1,0 +1,39 @@
+<< "act"
+<< "./optional-transformer.flx" : ot
+<< "./result-transformer.flx" : rt
+
+choose(x: z): [?z] := [?1 x ?1 (+ x 1z)]
+kept : [?z] := ot.bind &choose [?1 2z ?0 ?1 6z]
+
+done(x: z): !(z ^ s) := ! =>
+    mark := ! print "continued"
+    ^1 (+ x 1z)
+
+unavailable : !(z ^ s) := ! =>
+    mark := ! print "first"
+    ^0 "missing"
+
+available : !(z ^ s) := rt.lift (act.pure 8z)
+skipped : !(z ^ s) := rt.bind &done unavailable
+continued : !(z ^ s) := rt.bind &done available
+
+fallback(error: s): !(z ^ s) := rt.pure (: z (# error))
+recover_plan : !(z ^ s) := rt.recover &fallback unavailable
+
+function_fails : !((z -> z) ^ s) := ! =>
+    mark := ! print "function first"
+    ^0 "no function"
+
+argument : !(z ^ s) := ! =>
+    mark := ! print "argument ran"
+    ^1 10z
+
+applicative_failure : !(z ^ s) := rt.ap function_fails argument
+
+!^ =>
+    ! print kept
+    ! print "constructed"
+    ! print (! skipped)
+    ! print (! continued)
+    ! print (! recover_plan)
+    ! print (! applicative_failure)

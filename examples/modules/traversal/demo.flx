@@ -1,0 +1,25 @@
+<< "./tree.flx" : trees
+
+inc(x: z): z := + x 1z
+positive(x: z): ?z := ? (> x 0z) (?1 x) ?0
+alternatives(x: z): [z] := [x (+ x 10z)]
+render(seed: s, x: z): s := $"{seed}{x},"
+ordered_text(t: trees.tree[z]): s := trees.fold &render "" t
+observe(x: z): !z := ! =>
+    notice := ! print x
+    * x 2z
+
+sample := trees.node (trees.leaf 3z) (trees.node (trees.leaf 5z) (trees.leaf 7z))
+
+--- Use the same traversal with three checked effects, not three tree instances.
+
+checked : ?trees.tree[z] := trees.traverse &positive sample
+choices : [trees.tree[z]] := trees.traverse &alternatives sample
+deferred : !trees.tree[z] := trees.traverse &observe sample
+
+!^ =>
+    ! print (trees.fold &+ 0z sample, trees.fold &+ 0z (@: &inc sample))
+    ! print (ordered_text (?! checked))
+    ! print (@: &ordered_text choices)
+    ! print "action remains suspended"
+    ! print (trees.fold &+ 0z (! deferred))

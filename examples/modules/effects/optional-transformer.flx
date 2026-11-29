@@ -1,0 +1,30 @@
+>> (pure, lift, map, ap, bind, recover)
+
+pure(value: ~a): ~m[?~a] | applicative ~m :=
+    @1 (?1 value)
+
+lift(value: ~m[~a]): ~m[?~a] | functor ~m :=
+    @: &?1 value
+
+map(f: ~a -> ~b, value: ~m[?~a]): ~m[?~b] | functor ~m :=
+    @: (\ inner -> @: f inner) value
+
+step(f: ~a -> ~m[?~b], value: ?~a): ~m[?~b] | applicative ~m := ?= value =>
+    ?1 item : @ f item
+    ?0 : @1 ?0
+
+bind(f: ~a -> ~m[?~b], value: ~m[?~a]): ~m[?~b] | monad ~m :=
+    @>> (\ inner -> step f inner) value
+
+apply_inner(value: ~m[?~a], f: ~a -> ~b): ~m[?~b] | functor ~m :=
+    map f value
+
+ap(f: ~m[?(~a -> ~b)], value: ~m[?~a]): ~m[?~b] | monad ~m :=
+    bind (\ callback -> apply_inner value callback) f
+
+recover_step(f: () -> ~m[?~a], value: ?~a): ~m[?~a] | applicative ~m := ?= value =>
+    ?1 item : pure item
+    ?0 : @ f ()
+
+recover(f: () -> ~m[?~a], value: ~m[?~a]): ~m[?~a] | monad ~m :=
+    @>> (\ inner -> recover_step f inner) value

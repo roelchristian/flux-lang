@@ -45,11 +45,7 @@ impl Engine<'_> {
             .and_then(|entry| entry.op)
             .filter(|op| op.context_combinator())
         {
-            let (input, output) = self.context_signature(op, want);
-            for (actual, expected) in xs.iter().zip(&input) {
-                self.unify(actual, expected)?;
-            }
-            return Ok(output);
+            return self.concrete_context_types(op, xs, want);
         }
         if let Some(op) = spec
             .and_then(|entry| entry.op)
@@ -238,7 +234,7 @@ impl Engine<'_> {
             }
             "/:" | "\\:" => {
                 self.hint_reduction_source(n, &xs[2], want)?;
-                let (item, dense) = self.sequence_or_dense_element(&xs[2])?;
+                let (item, dense) = self.fold_or_scan_element(n, &xs[2])?;
                 self.unify(&xs[0], &f(xs[1].clone(), f(item, xs[1].clone())))?;
                 if dense {
                     Type::dense_array(xs[1].clone())
@@ -276,7 +272,7 @@ impl Engine<'_> {
                     }
                 }
                 let (callback, output) = self
-                    .map_signature(&src, want)
+                    .map_signature(&src, want)?
                     .ok_or_else(|| self.err("@: reference needs a known iterable type"))?;
                 self.unify(&xs[0], &callback)?;
                 output

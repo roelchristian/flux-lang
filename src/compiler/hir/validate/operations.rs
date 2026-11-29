@@ -1,6 +1,6 @@
 //! Static operation signatures and schema witnesses.
 use super::{builtins, invalid, CoreOp, Error, HirProgram, Prim, Span, TableSchema, Type};
-use crate::core::operation::{ContextForm, ContextKind};
+use crate::core::operation::{ContextForm, ContextKind, TraversalShape};
 
 pub(super) fn mathesis_signature(
     spec: &builtins::Builtin,
@@ -497,6 +497,9 @@ pub(super) fn relational_same(left: &Type, right: &Type) -> bool {
         | (Type::Seq(a), Type::Seq(b))
         | (Type::Optional(a), Type::Optional(b))
         | (Type::Action(a), Type::Action(b)) => relational_same(a, b),
+        (Type::ApplyCtor(a, item), Type::ApplyCtor(b, other)) => {
+            a == b && relational_same(item, other)
+        }
         (Type::Tuple(a), Type::Tuple(b)) => {
             a.len() == b.len() && a.iter().zip(b).all(|(l, r)| relational_same(l, r))
         }
@@ -516,7 +519,7 @@ pub(super) fn uses_contextual_signature(op: CoreOp) -> bool {
     op.context_signature().is_some()
         || op.optional_utility()
         || op.sequence_window_map()
-        || matches!(op, Map | ResOk | ResultFailure | Iterate)
+        || matches!(op, Map | ResOk | ResultFailure | Iterate | Fold | Execute)
 }
 
 pub(super) fn contextual_signature(
@@ -529,8 +532,10 @@ pub(super) fn contextual_signature(
     if *output == Type::Never && inputs.contains(&&Type::Never) {
         return Ok(());
     }
-    let contextual =
-        |ty: &Type| matches!(ty, Type::Optional(_) | Type::Result(..) | Type::Action(_));
+    let contextual = |ty: &Type| {
+        matches!(ty, Type::Optional(_) | Type::Result(..) | Type::Action(_))
+            || ContextKind::outer(ty).is_some_and(|kind| kind.composed().is_some())
+    };
     if op == Map {
         let needs_dispatch = |ty: &Type| contextual(ty) || ty.stream_element().is_some();
         if !inputs.get(1).is_some_and(|ty| needs_dispatch(ty)) && !needs_dispatch(output) {
@@ -543,69 +548,78 @@ pub(super) fn contextual_signature(
         fun_type(function)
             .is_some_and(|(a, b)| relational_same(a, input) && relational_same(b, output))
     };
-    let binary = |function: &Type, first: &Type, second: &Type, output: &Type| {
-        fun_type(function)
-            .is_some_and(|(a, b)| relational_same(a, first) && unary(b, second, output))
-    };
     let op = match (op, output) {
         (Map, Type::Optional(_)) => OptMap,
         (Map, Type::Result(..)) => ResMap,
         _ => op,
     };
     let valid = if let Some(signature) = op.context_signature() {
-        // Validate the recorded concrete identity independently of inference:
-        // extract the actual constructor payloads and verify all equations.
+        // Independently extract the constructor payloads from the admitted
+        // types. Never trust the inference path's operation selection.
         let kind = signature.kind;
         let check = || {
-            let (payload, error) = kind.parts(output)?;
-            Some(match (signature.form, inputs) {
-                // The older optional constructor can retain its wrapper
-                // type for a diverging payload. A productive value must match.
-                (ContextForm::Pure, [value]) => {
-                    (op == Present && **value == Type::Never) || relational_same(value, payload)
-                }
-                (ContextForm::Map, [callback, source]) => {
-                    unary(callback, contextual_payload(kind, source, error)?, payload)
-                }
-                (ContextForm::Apply, [function, argument]) => unary(
-                    contextual_payload(kind, function, error)?,
-                    contextual_payload(kind, argument, error)?,
+            let output_kind = if signature.form == ContextForm::Unwrap {
+                kind.composed()?.0
+            } else {
+                kind
+            };
+            let (payload, error) = output_kind.parts(output)?;
+            let valid = match (signature.form, inputs) {
+                (ContextForm::Wrap, [source]) => relational_same(
+                    contextual_payload(kind.composed()?.0, source, error)?,
                     payload,
                 ),
-                (ContextForm::Join, [source]) => {
-                    relational_same(contextual_payload(kind, source, error)?, output)
+                (ContextForm::Unwrap, [source]) => {
+                    relational_same(contextual_payload(kind, source, error)?, payload)
                 }
-                (ContextForm::Lift2, [callback, left, right]) => binary(
-                    callback,
-                    contextual_payload(kind, left, error)?,
-                    contextual_payload(kind, right, error)?,
+                (ContextForm::Lift, [Type::Action(source)]) if kind.composed().is_some() => {
+                    relational_same(source, payload)
+                }
+                (ContextForm::FromInner, [source]) => relational_same(
+                    contextual_payload(kind.composed()?.1, source, error)?,
                     payload,
                 ),
-                (ContextForm::Bind, [callback, source]) => {
-                    unary(callback, contextual_payload(kind, source, error)?, output)
+                (ContextForm::Recover, [handler, source]) if kind.composed().is_some() => {
+                    let (incoming, incoming_error) = kind.parts(source)?;
+                    let unit = Type::Prim(Prim::Unit);
+                    relational_same(incoming, payload)
+                        && unary(handler, incoming_error.unwrap_or(&unit), output)
                 }
-                (ContextForm::Traverse, [callback, source]) => {
-                    let (input, next) = fun_type(callback)?;
-                    relational_same(input, seq_type(source)?)
-                        && relational_same(
-                            contextual_payload(kind, next, error)?,
-                            seq_type(payload)?,
-                        )
-                }
-                (ContextForm::Collect, [items]) => relational_same(
-                    contextual_payload(kind, seq_type(items)?, error)?,
-                    seq_type(payload)?,
-                ),
                 (ContextForm::Bimap, [success, failure, source]) => {
                     let (input, incoming_error) = kind.parts(source)?;
                     unary(success, input, payload) && unary(failure, incoming_error?, error?)
                 }
-                _ => false,
-            })
+                _ => {
+                    return contextual_equations(
+                        signature.form,
+                        inputs,
+                        output,
+                        payload,
+                        |ty| contextual_payload(kind, ty, error),
+                        |ty| signature.traversal_shape(ty),
+                        op == Present,
+                    )
+                }
+            };
+            Some(valid)
         };
         check() == Some(true)
     } else {
         match (op, inputs, output) {
+            (Fold, [callback, seed, source], out) => {
+                // Existing sequence/dense admission stays untouched. The new
+                // source shapes use the accumulator-first callback contract.
+                TraversalShape::of(source)
+                    .filter(|shape| *shape != TraversalShape::Sequence)
+                    .is_none_or(|shape| {
+                        shape.parts(source).is_some_and(|(item, _)| {
+                            relational_same(seed, out)
+                                && fun_type(callback).is_some_and(|(first, rest)| {
+                                    relational_same(first, seed) && unary(rest, item, out)
+                                })
+                        })
+                    })
+            }
             (OptOrElse, [deferred, source @ Type::Optional(_)], Type::Optional(_)) => {
                 relational_same(source, output) && unary(deferred, &Type::Prim(Prim::Unit), output)
             }
@@ -623,6 +637,7 @@ pub(super) fn contextual_signature(
             (OptGuard, [Type::Prim(Prim::B)], Type::Optional(item)) => {
                 item.as_ref() == &Type::Prim(Prim::Unit)
             }
+            (Execute, [Type::Action(item)], _) => relational_same(item, output),
             (ResultFailure, [item], Type::Result(_, err)) => relational_same(item, err),
             (ResOk, [Type::Result(..)], Type::Prim(Prim::B)) => true,
             (
@@ -651,6 +666,96 @@ pub(super) fn contextual_signature(
     }
 }
 
+/// Re-derive the equations of a same-constructor operation independently of
+/// the inference signature. The supplied projection must verify the complete
+/// context identity, including fixed type parameters, at each occurrence.
+fn contextual_equations<'a>(
+    form: ContextForm,
+    inputs: &[&'a Type],
+    output: &Type,
+    payload: &Type,
+    contextual: impl Fn(&'a Type) -> Option<&'a Type>,
+    structure: impl Fn(&'a Type) -> Option<TraversalShape>,
+    allow_bottom_pure: bool,
+) -> Option<bool> {
+    let unary = |function: &Type, input: &Type, output: &Type| {
+        fun_type(function)
+            .is_some_and(|(a, b)| relational_same(a, input) && relational_same(b, output))
+    };
+    Some(match (form, inputs) {
+        // The historical optional constructor can retain its wrapper type
+        // for a diverging payload. A productive value must always match.
+        (ContextForm::Pure, [value]) => {
+            (allow_bottom_pure && **value == Type::Never) || relational_same(value, payload)
+        }
+        (ContextForm::Map, [callback, source]) => unary(callback, contextual(source)?, payload),
+        (ContextForm::Apply, [function, argument]) => {
+            unary(contextual(function)?, contextual(argument)?, payload)
+        }
+        (ContextForm::Join, [source]) => relational_same(contextual(source)?, output),
+        (ContextForm::Lift2, [callback, left, right]) => {
+            let (first, rest) = fun_type(callback)?;
+            relational_same(first, contextual(left)?) && unary(rest, contextual(right)?, payload)
+        }
+        (ContextForm::Bind, [callback, source]) => unary(callback, contextual(source)?, output),
+        (ContextForm::Traverse, [callback, source]) => {
+            let shape = structure(source)?;
+            let (source_item, source_fixed) = shape.parts(source)?;
+            let (output_item, output_fixed) = shape.parts(payload)?;
+            let (input, next) = fun_type(callback)?;
+            same_fixed_parameter(source_fixed, output_fixed)
+                && relational_same(input, source_item)
+                && relational_same(contextual(next)?, output_item)
+        }
+        (ContextForm::Collect, [source]) => {
+            let shape = structure(source)?;
+            let (source_item, source_fixed) = shape.parts(source)?;
+            let (output_item, output_fixed) = shape.parts(payload)?;
+            same_fixed_parameter(source_fixed, output_fixed)
+                && relational_same(contextual(source_item)?, output_item)
+        }
+        _ => false,
+    })
+}
+
+/// An abstract target never carries a concrete identity. Check the head against
+/// every contextual occurrence; the lexical capability is admitted separately.
+pub(super) fn abstract_contextual_signature(
+    op: CoreOp,
+    head: u32,
+    inputs: &[&Type],
+    output: &Type,
+    at: Span,
+) -> Result<crate::types::Class, Error> {
+    let bad = || {
+        invalid(
+            at,
+            "invalid HIR constructor evidence or contextual signature",
+        )
+    };
+    let form = ContextForm::evidence_form(op).ok_or_else(bad)?;
+    let capability = form.capability().ok_or_else(bad)?;
+    fn payload(ty: &Type, head: u32) -> Option<&Type> {
+        match ty {
+            Type::ApplyCtor(actual, item) if *actual == head => Some(item.as_ref()),
+            _ => None,
+        }
+    }
+    if contextual_equations(
+        form,
+        inputs,
+        output,
+        payload(output, head).ok_or_else(bad)?,
+        |ty| payload(ty, head),
+        TraversalShape::of,
+        false,
+    ) != Some(true)
+    {
+        return Err(bad());
+    }
+    Ok(crate::types::Class::from_contextual(capability))
+}
+
 /// Read a concrete context without losing its fixed error parameter.
 fn contextual_payload<'a>(
     kind: ContextKind,
@@ -658,10 +763,16 @@ fn contextual_payload<'a>(
     error: Option<&Type>,
 ) -> Option<&'a Type> {
     let (item, fixed) = kind.parts(ty)?;
-    match (fixed, error) {
-        (Some(first), Some(second)) if relational_same(first, second) => Some(item),
-        (None, None) => Some(item),
-        _ => None,
+    same_fixed_parameter(fixed, error).then_some(item)
+}
+
+// A structural Result and an effect Result each keep their own fixed
+// error type. Compare the two instances *within* each layer only.
+fn same_fixed_parameter(left: Option<&Type>, right: Option<&Type>) -> bool {
+    match (left, right) {
+        (Some(left), Some(right)) => relational_same(left, right),
+        (None, None) => true,
+        _ => false,
     }
 }
 

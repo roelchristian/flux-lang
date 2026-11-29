@@ -1,0 +1,15 @@
+<< "act"
+
+-- The callback's payload may change, but all occurrences choose the same head.
+
+through(f: ~m[~a] -> ~m[~b], x: ~m[~a]): ~m[~b] := @ f x
+keep : ~m[~a] -> ~m[~a] => .
+
+record_count(xs: [z]): [n] := [# xs]
+mismatch : z ^ s := ^0 "missing"
+pending : !z := act.pure 9z
+
+!^ =>
+    ! print (keep (?1 7z), through &record_count [2z 5z])
+    ! print keep mismatch
+    ! print (! (keep pending))

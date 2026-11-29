@@ -1,5 +1,6 @@
 //! Parser entry points, module interfaces and whole-program assembly.
 
+use super::ast::FunctorDecl;
 use super::{
     Binding, Expr, ImportDecl, ImportedModule, MemberKind, ModuleMember, PResult, Parser, Program,
     Stmt, SyntaxPolicy,
@@ -213,6 +214,7 @@ impl Parser {
             entry_start: None,
             constraints: BTreeMap::new(),
             exports: Vec::new(),
+            functors: Vec::new(),
             origins: Vec::new(),
             members: Vec::new(),
             formatting_applications: Vec::new(),
@@ -322,6 +324,8 @@ impl Parser {
                 }
                 p.entry = Some(e);
                 p.entry_start = Some(start);
+            } else if self.peek() == "functor" && self.at(self.pos + 2) == "::" {
+                p.functors.push(self.functor_declaration()?);
             } else if self.def_at(self.pos) {
                 p.defs.push(self.definition(false)?);
             } else {
@@ -418,6 +422,56 @@ impl Parser {
         p.legacy_tacit_residuals = self.legacy_tacit_residuals.unwrap_or_default();
         Ok(p)
     }
+    fn functor_declaration(&mut self) -> PResult<FunctorDecl> {
+        let start = self.next()?.start;
+        let owner = self.next()?;
+        let bad = || {
+            Error::new(
+                owner.start,
+                "functor owner must be declared in this source module",
+            )
+        };
+        if !is_ident(&owner.text) {
+            return Err(bad());
+        }
+        let linked = self.own_name(&owner.text);
+        if self.type_scopes[0].get(&owner.text) != Some(&linked) {
+            return Err(bad());
+        }
+        self.expect("::")?;
+        let opener = self.next()?;
+        if opener.text != "{" || opener.start != opener.end {
+            return Err(Error::new(
+                opener.start,
+                "a functor declaration requires an indented body",
+            ));
+        }
+        self.expect("map")?;
+        self.expect(":=")?;
+        let amp = self.next()?;
+        let method = self.next()?;
+        if amp.text != "&"
+            || amp.end != method.start
+            || !is_ident(&method.text)
+            || !matches!(self.scopes[0].get(&method.text), Some(Binding::Callable(2)))
+        {
+            return Err(Error::new(
+                method.start,
+                "map must reference a local direct arity-two callable",
+            ));
+        }
+        if self.peek() != "}" {
+            self.expect_item_boundary()?;
+        }
+        self.expect("}")?;
+        self.expect_item_boundary()?;
+        Ok(FunctorDecl {
+            owner: linked,
+            method: self.own_name(&method.text),
+            start,
+        })
+    }
+
     fn import_decl(&mut self) -> PResult<(String, String, usize)> {
         let t = self.next()?;
         let raw = if is_ordinary_string_literal(&t.text) {
@@ -458,6 +512,8 @@ pub(crate) fn standard_owners(module: &str) -> &'static [&'static str] {
         "rec" => &["lens"],
         "query" => &["query"],
         "stream" => &["stream"],
+        "actres" => &["actres"],
+        "actopt" => &["actopt"],
         "math" => &["numerr"],
         "num" => &["solvererr"],
         "lin" => &["linerr"],

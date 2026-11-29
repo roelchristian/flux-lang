@@ -2,43 +2,114 @@
 //! Only explicit forcing executes a plan. Only the fallible combinators unwrap outcomes.
 use super::{application::may_carry_recursive_value, succeeded, Eval};
 use crate::{
+    core::operation::{ContextForm, ContextKind, TraversalShape},
     hir::{CoreOp, Span},
-    hir_eval::{as_seq, error, invariant, resources, Action, R, V},
+    hir_eval::{as_seq, error, invariant, resources, traversal, value::ActionFlavor, Action, R, V},
     types::Type,
 };
 use std::{cell::RefCell, mem::size_of, rc::Rc};
 
 enum Operation {
     Pure(V),
+    Inject(V, ContinuationPolicy),
     Join(V),
+    Lift {
+        source: V,
+        policy: ContinuationPolicy,
+    },
+    Recover {
+        function: V,
+        source: V,
+        policy: ContinuationPolicy,
+    },
     Map {
         function: V,
         source: V,
-        mode: MapMode,
+        policy: ContinuationPolicy,
+        flatten: bool,
     },
     Ap {
         function: V,
         source: V,
+        policy: ContinuationPolicy,
+    },
+    TraverseOne {
+        function: Option<V>,
+        source: V,
+        shape: TraversalShape,
+        policy: ContinuationPolicy,
+        reclaim_item: bool,
+        reclaim_stop: bool,
     },
     Gather {
         function: Option<V>,
         values: V,
-        mode: GatherMode,
+        policy: ContinuationPolicy,
+        reclaim_item: bool,
+        reclaim_stop: bool,
     },
 }
 
 #[derive(Clone, Copy)]
-enum MapMode {
-    Value,
-    Action,
-    FallibleValue,
-    FallibleAction,
+enum ContinuationPolicy {
+    Ordinary,
+    Result { nominal: bool },
+    Optional { nominal: bool },
 }
 
-#[derive(Clone, Copy)]
-enum GatherMode {
-    Values { reclaim: bool },
-    Results { reclaim_ok: bool, reclaim_err: bool },
+impl ContinuationPolicy {
+    fn flavor(self) -> Option<ActionFlavor> {
+        match self {
+            Self::Result { nominal: true } => Some(ActionFlavor::Result),
+            Self::Optional { nominal: true } => Some(ActionFlavor::Optional),
+            _ => None,
+        }
+    }
+
+    fn force_operand(self, value: V, at: Span) -> R<V> {
+        match (self.flavor(), value) {
+            (None, value @ V::Action(_)) => Ok(value),
+            (Some(expected), V::ComposedAction(flavor, action)) if flavor == expected => {
+                Ok(V::Action(action))
+            }
+            _ => Err(invariant(at, "unexpected checked action representation")),
+        }
+    }
+
+    fn plan_value(self, action: Rc<Action>) -> V {
+        match self.flavor() {
+            Some(flavor) => V::ComposedAction(flavor, action),
+            None => V::Action(action),
+        }
+    }
+
+    // Return an absorbing value as data, never as a runtime error. Returning
+    // the original Outcome also preserves its authored failure provenance.
+    fn peel(self, value: V, at: Span) -> R<Result<V, V>> {
+        match (self, value) {
+            (Self::Ordinary, v) => Ok(Ok(v)),
+            (Self::Result { .. }, V::Outcome(Ok(v)))
+            | (Self::Optional { .. }, V::Optional(Some(v))) => Ok(Ok(v.as_ref().clone())),
+            (Self::Result { .. }, v @ V::Outcome(Err(_)))
+            | (Self::Optional { .. }, v @ V::Optional(None)) => Ok(Err(v)),
+            (Self::Result { .. }, _) => Err(invariant(
+                at,
+                "expected checked Result from fallible action",
+            )),
+            (Self::Optional { .. }, _) => Err(invariant(
+                at,
+                "expected checked Optional from optional action",
+            )),
+        }
+    }
+
+    fn wrap(self, value: V) -> V {
+        match self {
+            Self::Ordinary => value,
+            Self::Result { .. } => succeeded(value),
+            Self::Optional { .. } => V::Optional(Some(Rc::new(value))),
+        }
+    }
 }
 
 struct Node {
@@ -159,101 +230,137 @@ impl Eval<'_> {
             );
         }
         self.tick(at)?;
-        let Type::Action(payload) = output else {
+        let Some(context) = op.context_signature().filter(|sig| sig.action()) else {
+            return Err(invariant(at, "invalid checked action combinator evidence"));
+        };
+        let kind = context.kind;
+        let policy = match kind {
+            ContextKind::Action => ContinuationPolicy::Ordinary,
+            ContextKind::ActionResult => ContinuationPolicy::Result { nominal: false },
+            ContextKind::ActionOptional => ContinuationPolicy::Optional { nominal: false },
+            ContextKind::ActRes => ContinuationPolicy::Result { nominal: true },
+            ContextKind::ActOpt => ContinuationPolicy::Optional { nominal: true },
+            _ => return Err(invariant(at, "expected checked action context")),
+        };
+        if let (ContextForm::Wrap, [V::Action(action)]) = (context.form, args.as_slice()) {
+            return Ok(policy.plan_value(action.clone()));
+        }
+        if let (ContextForm::Unwrap, [source]) = (context.form, args.as_slice()) {
+            return policy.force_operand(source.clone(), at);
+        }
+        let Some((payload, error_type)) = kind.parts(output) else {
             return Err(invariant(
                 at,
                 "context constructor requires checked action result",
             ));
         };
-        // The final traversal payload, not the transient callback action,
-        // determines whether each completed leaf can release its frames.
-        let reclaim_sequence =
-            |ty: &Type| matches!(ty, Type::Seq(item) if !may_carry_recursive_value(item));
-        let values_mode = GatherMode::Values {
-            reclaim: reclaim_sequence(payload),
+        // The final payload determines whether each completed leaf can
+        // release its frames. Only a Result error may retain frames on stop.
+        let gather = |function: Option<V>, values: V| Operation::Gather {
+            function,
+            values,
+            policy,
+            reclaim_item: matches!(payload, Type::Seq(item) if !may_carry_recursive_value(item)),
+            reclaim_stop: error_type.is_none_or(|ty| !may_carry_recursive_value(ty)),
         };
-        // Operation identity, never value shape, determines semantics. Input
-        // and output relations have already been admitted by the HIR validator.
-        let (op, signature) = match (op, args.as_slice(), inputs) {
-            (CoreOp::ActionPure, [value], [_]) => (Operation::Pure(value.clone()), None),
-            (CoreOp::ActionJoin, [source], [Type::Action(_)]) => {
-                (Operation::Join(source.clone()), None)
-            }
-            (
-                id @ (CoreOp::ActionMap
-                | CoreOp::ActionBind
-                | CoreOp::ActionMapResult
-                | CoreOp::ActionBindResult),
-                [f, a],
-                [sig @ Type::Fun(..), Type::Action(_)],
-            ) => (
-                Operation::Map {
-                    function: f.clone(),
-                    source: a.clone(),
-                    mode: match id {
-                        CoreOp::ActionMap => MapMode::Value,
-                        CoreOp::ActionBind => MapMode::Action,
-                        CoreOp::ActionMapResult => MapMode::FallibleValue,
-                        _ => MapMode::FallibleAction,
-                    },
-                },
-                Some(sig),
-            ),
-            (CoreOp::ActionAp, [f, a], [Type::Action(sig), Type::Action(_)])
-                if matches!(sig.as_ref(), Type::Fun(..)) =>
+        // The descriptor decides whether the checked source is traversed as a
+        // sequence or as an at-most-one structure. The plan retains its
+        // explicitly selected effect policy in either case.
+        let single_shape = inputs
+            .last()
+            .and_then(|source| context.traversal_shape(source))
+            .filter(|shape| *shape != TraversalShape::Sequence);
+        let (op, signature) = match (context.form, args.as_slice(), inputs) {
+            (form @ (ContextForm::Collect | ContextForm::Traverse), values, types)
+                if single_shape.is_some() =>
             {
+                let shape = single_shape.expect("checked single-payload traversal shape");
+                if matches!(shape, TraversalShape::Abstract(_)) {
+                    return Err(invariant(
+                        at,
+                        "missing admitted structural constructor witness",
+                    ));
+                }
+                let (item, _) = shape
+                    .parts(payload)
+                    .ok_or_else(|| invariant(at, "action traversal changed its source shape"))?;
+                let (function, source, signature) = match (form, values, types) {
+                    (ContextForm::Traverse, [f, source], [sig @ Type::Fun(..), _]) => {
+                        (Some(f.clone()), source, Some(sig))
+                    }
+                    (ContextForm::Collect, [source], [_]) => (None, source, None),
+                    _ => return Err(invariant(at, "invalid checked single-payload traversal")),
+                };
                 (
-                    Operation::Ap {
-                        function: f.clone(),
-                        source: a.clone(),
+                    Operation::TraverseOne {
+                        function,
+                        source: source.clone(),
+                        shape,
+                        policy,
+                        reclaim_item: !may_carry_recursive_value(item),
+                        reclaim_stop: error_type.is_none_or(|ty| !may_carry_recursive_value(ty)),
                     },
-                    Some(sig.as_ref()),
+                    signature,
                 )
             }
-            (CoreOp::ActionCollect, [xs], [Type::Seq(_)]) => (
-                Operation::Gather {
-                    function: None,
-                    values: xs.clone(),
-                    mode: values_mode,
+            (ContextForm::Pure, [value], [_]) => (Operation::Inject(value.clone(), policy), None),
+            (ContextForm::FromInner, [value], [_]) => (Operation::Pure(value.clone()), None),
+            (ContextForm::Lift, [source @ V::Action(_)], [Type::Action(_)]) => (
+                Operation::Lift {
+                    source: source.clone(),
+                    policy,
                 },
                 None,
             ),
-            (CoreOp::ActionTraverse, [f, xs], [sig @ Type::Fun(..), Type::Seq(_)]) => (
-                Operation::Gather {
-                    function: Some(f.clone()),
-                    values: xs.clone(),
-                    mode: values_mode,
+            (ContextForm::Recover, [handler, source], [sig @ Type::Fun(..), _]) => (
+                Operation::Recover {
+                    function: handler.clone(),
+                    source: policy.force_operand(source.clone(), at)?,
+                    policy,
                 },
                 Some(sig),
             ),
-            (CoreOp::ActionTraverseResult, [f, xs], [sig @ Type::Fun(..), Type::Seq(_)]) => {
-                let Type::Result(values, failure) = payload.as_ref() else {
-                    return Err(invariant(at, "missing checked fallible traversal evidence"));
+            (ContextForm::Join, [source], [Type::Action(_)]) => {
+                (Operation::Join(source.clone()), None)
+            }
+            (form @ (ContextForm::Map | ContextForm::Bind), [f, a], [sig @ Type::Fun(..), _]) => (
+                Operation::Map {
+                    function: f.clone(),
+                    source: policy.force_operand(a.clone(), at)?,
+                    policy,
+                    flatten: form == ContextForm::Bind,
+                },
+                Some(sig),
+            ),
+            (ContextForm::Apply, [f, a], [function_ty, _]) => {
+                let Some((sig @ Type::Fun(..), _)) = kind.parts(function_ty) else {
+                    return Err(invariant(at, "missing checked action application evidence"));
                 };
                 (
-                    Operation::Gather {
-                        function: Some(f.clone()),
-                        values: xs.clone(),
-                        mode: GatherMode::Results {
-                            reclaim_ok: reclaim_sequence(values),
-                            reclaim_err: !may_carry_recursive_value(failure),
-                        },
+                    Operation::Ap {
+                        function: policy.force_operand(f.clone(), at)?,
+                        source: policy.force_operand(a.clone(), at)?,
+                        policy,
                     },
                     Some(sig),
                 )
             }
+            (ContextForm::Collect, [xs], [Type::Seq(_)]) => (gather(None, xs.clone()), None),
+            (ContextForm::Traverse, [f, xs], [sig @ Type::Fun(..), Type::Seq(_)]) => {
+                (gather(Some(f.clone()), xs.clone()), Some(sig))
+            }
             _ => return Err(invariant(at, "invalid checked action combinator evidence")),
         };
         let storage = resources::reserve(storage_bytes(signature)).map_err(|m| error(at, m))?;
-        Ok(V::Action(Rc::new(Action::Context(Suspension(Some(
-            Box::new(Node {
+        Ok(
+            policy.plan_value(Rc::new(Action::Context(Suspension(Some(Box::new(Node {
                 op,
                 signature: signature.cloned(),
                 span: at,
                 _storage: storage,
                 next_drop: None,
-            }),
-        ))))))
+            })))))),
+        )
     }
 
     fn invoke_context(&mut self, plan: &Node, f: V, arg: V) -> R<V> {
@@ -292,7 +399,12 @@ impl Eval<'_> {
                 Cursor::Force(V::Action(a)) if matches!(a.as_ref(), Action::Context(_)) => {
                     match &node(&a).op {
                         Operation::Pure(value) => Cursor::Return(value.clone()),
+                        Operation::Inject(value, policy) => {
+                            Cursor::Return(policy.wrap(value.clone()))
+                        }
                         Operation::Join(source)
+                        | Operation::Lift { source, .. }
+                        | Operation::Recover { source, .. }
                         | Operation::Map { source, .. }
                         | Operation::Ap {
                             function: source, ..
@@ -301,6 +413,40 @@ impl Eval<'_> {
                             stack.push(Pending::Callback(a), self, at)?;
                             Cursor::Force(child)
                         }
+                        Operation::TraverseOne {
+                            function,
+                            source,
+                            shape,
+                            policy,
+                            reclaim_item,
+                            reclaim_stop,
+                        } => match traversal::selected(source, *shape, node(&a).span)? {
+                            None => Cursor::Return(policy.wrap(source.clone())),
+                            Some(value) => {
+                                let frame_mark = self.frames.len();
+                                stack.push(
+                                    Pending::RebuildTraversal {
+                                        shape: *shape,
+                                        policy: *policy,
+                                        reclaim_item: *reclaim_item,
+                                        reclaim_stop: *reclaim_stop,
+                                        frame_mark,
+                                        origin: node(&a).span,
+                                    },
+                                    self,
+                                    at,
+                                )?;
+                                let child = match function {
+                                    Some(callback) => self.invoke_context(
+                                        node(&a),
+                                        callback.clone(),
+                                        value.clone(),
+                                    )?,
+                                    None => value.clone(),
+                                };
+                                Cursor::Force(policy.force_operand(child, node(&a).span)?)
+                            }
+                        },
                         Operation::Gather { values, .. } => {
                             let n = as_seq(values)
                                 .map_err(|_| invariant(at, "expected checked traversal sequence"))?
@@ -338,54 +484,93 @@ impl Eval<'_> {
                         let plan = node(&a);
                         match &plan.op {
                             Operation::Join(_) => Cursor::Force(value),
-                            Operation::Map { function, mode, .. } => match (mode, value) {
-                                (
-                                    kind @ (MapMode::FallibleValue | MapMode::FallibleAction),
-                                    V::Outcome(Ok(payload)),
-                                ) => {
-                                    let result = self.invoke_context(
-                                        plan,
-                                        function.clone(),
-                                        payload.as_ref().clone(),
-                                    )?;
-                                    if matches!(kind, MapMode::FallibleValue) {
-                                        Cursor::Return(succeeded(result))
-                                    } else {
-                                        Cursor::Force(result)
-                                    }
+                            Operation::Lift { policy, .. } => Cursor::Return(policy.wrap(value)),
+                            Operation::Recover {
+                                function, policy, ..
+                            } => match policy.peel(value.clone(), plan.span)? {
+                                Ok(_) => Cursor::Return(value),
+                                Err(stop) => {
+                                    let payload = match stop {
+                                        V::Outcome(Err(failure)) => {
+                                            failure.payload.as_ref().clone()
+                                        }
+                                        V::Optional(None) => V::Unit,
+                                        _ => {
+                                            return Err(invariant(
+                                                plan.span,
+                                                "invalid checked recovery",
+                                            ))
+                                        }
+                                    };
+                                    let next =
+                                        self.invoke_context(plan, function.clone(), payload)?;
+                                    Cursor::Force(policy.force_operand(next, plan.span)?)
                                 }
-                                (
-                                    MapMode::FallibleValue | MapMode::FallibleAction,
-                                    failure @ V::Outcome(Err(_)),
-                                ) => Cursor::Return(failure),
-                                (MapMode::FallibleValue | MapMode::FallibleAction, _) => {
-                                    return Err(invariant(
-                                        plan.span,
-                                        "expected checked Result from fallible action",
-                                    ));
-                                }
-                                (mode, value) => {
-                                    let result =
-                                        self.invoke_context(plan, function.clone(), value)?;
-                                    if matches!(mode, MapMode::Value) {
-                                        Cursor::Return(result)
+                            },
+                            Operation::Map {
+                                function,
+                                policy,
+                                flatten,
+                                ..
+                            } => match policy.peel(value, plan.span)? {
+                                Err(stop) => Cursor::Return(stop),
+                                Ok(payload) => {
+                                    let value =
+                                        self.invoke_context(plan, function.clone(), payload)?;
+                                    if *flatten {
+                                        Cursor::Force(policy.force_operand(value, plan.span)?)
                                     } else {
-                                        Cursor::Force(result)
+                                        Cursor::Return(policy.wrap(value))
                                     }
                                 }
                             },
-                            Operation::Ap { source, .. } => {
-                                let child = source.clone();
-                                stack.push(Pending::Argument(a, value), self, at)?;
-                                Cursor::Force(child)
+                            Operation::Ap { source, policy, .. } => {
+                                match policy.peel(value, plan.span)? {
+                                    Err(stop) => Cursor::Return(stop),
+                                    Ok(f) => {
+                                        let child = source.clone();
+                                        stack.push(Pending::Argument(a, f), self, at)?;
+                                        Cursor::Force(child)
+                                    }
+                                }
                             }
                             _ => unreachable!("callback continuation"),
                         }
                     }
                     Some(Pending::Argument(a, f)) => {
-                        Cursor::Return(self.invoke_context(node(&a), f, value)?)
+                        let plan = node(&a);
+                        let Operation::Ap { policy, .. } = plan.op else {
+                            unreachable!("argument continuation")
+                        };
+                        match policy.peel(value, plan.span)? {
+                            Err(stop) => Cursor::Return(stop),
+                            Ok(payload) => {
+                                Cursor::Return(policy.wrap(self.invoke_context(plan, f, payload)?))
+                            }
+                        }
                     }
                     Some(Pending::Gather(gather)) => gather.accept(value, self, &mut stack, at)?,
+                    Some(Pending::RebuildTraversal {
+                        shape,
+                        policy,
+                        reclaim_item,
+                        reclaim_stop,
+                        frame_mark,
+                        origin,
+                    }) => match policy.peel(value, origin)? {
+                        Ok(value) => {
+                            if reclaim_item {
+                                self.frames.truncate(frame_mark);
+                            }
+                            Cursor::Return(policy.wrap(traversal::replace(shape, value, origin)?))
+                        }
+                        Err(stop) => {
+                            if reclaim_stop {
+                                self.frames.truncate(frame_mark);
+                            }
+                            Cursor::Return(stop)
+                        }
+                    },
                 },
             };
         }
@@ -408,34 +593,29 @@ struct Gather {
 impl Gather {
     fn accept(mut self, value: V, eval: &mut Eval<'_>, stack: &mut Stack, at: Span) -> R<Cursor> {
         let plan = node(&self.plan);
-        let Operation::Gather { mode, .. } = plan.op else {
+        let Operation::Gather {
+            policy,
+            reclaim_item,
+            reclaim_stop,
+            ..
+        } = plan.op
+        else {
             unreachable!("gather continuation")
         };
-        let (value, reclaim) = match (mode, value) {
-            (GatherMode::Values { reclaim }, value) => (value, reclaim),
-            (GatherMode::Results { reclaim_ok, .. }, V::Outcome(Ok(value))) => {
-                (value.as_ref().clone(), reclaim_ok)
-            }
-            (GatherMode::Results { reclaim_err, .. }, failure @ V::Outcome(Err(_))) => {
+        let value = match policy.peel(value, plan.span)? {
+            Err(stop) => {
                 let mark = self.frame_mark;
                 // Drop abandoned values before reclaiming the frames they
-                // might capture. Immutable earlier bindings cannot acquire
-                // newer environments, so only the error could retain one.
+                // might capture. Only the absorbing value could retain one.
                 drop(self);
-                if reclaim_err {
+                if reclaim_stop {
                     eval.frames.truncate(mark);
                 }
-                // Return the failure verbatim, including its authored origin.
-                return Ok(Cursor::Return(failure));
+                return Ok(Cursor::Return(stop));
             }
-            (GatherMode::Results { .. }, _) => {
-                return Err(invariant(
-                    plan.span,
-                    "expected checked Result from fallible traversal",
-                ))
-            }
+            Ok(value) => value,
         };
-        if reclaim {
+        if reclaim_item {
             eval.frames.truncate(self.frame_mark);
         }
         self.output.push(value);
@@ -447,7 +627,8 @@ impl Gather {
         let Operation::Gather {
             function,
             values,
-            mode,
+            policy,
+            ..
         } = &plan.op
         else {
             unreachable!("gather continuation")
@@ -456,23 +637,21 @@ impl Gather {
             as_seq(values).map_err(|_| invariant(at, "expected checked traversal sequence"))?;
         let Some(x) = xs.get(self.output.len()) else {
             let output = seal_output(self.output, self.storage);
-            let result = match mode {
-                GatherMode::Values { .. } => output,
-                GatherMode::Results { .. } => succeeded(output),
-            };
-            return Ok(Cursor::Return(result));
+            return Ok(Cursor::Return(policy.wrap(output)));
         };
         // Interleave callback construction and effect execution in source
-        // order; the continuation decides whether a failed Outcome is data
-        // or an absorbing Result before constructing another callback.
+        // order; the continuation can stop before constructing another
+        // callback, depending on the explicitly selected context policy.
         let f = function.clone();
         let x = x.clone();
         let a = self.plan.clone();
+        let policy = *policy;
         stack.push(Pending::Gather(self), eval, at)?;
-        Ok(Cursor::Force(match f {
+        let child = match f {
             Some(f) => eval.invoke_context(node(&a), f, x)?,
             None => x,
-        }))
+        };
+        Ok(Cursor::Force(policy.force_operand(child, node(&a).span)?))
     }
 }
 
@@ -486,6 +665,14 @@ enum Pending {
     Callback(Rc<Action>),
     Argument(Rc<Action>, V),
     Gather(Gather),
+    RebuildTraversal {
+        shape: TraversalShape,
+        policy: ContinuationPolicy,
+        reclaim_item: bool,
+        reclaim_stop: bool,
+        frame_mark: usize,
+        origin: Span,
+    },
 }
 // The small continuation buffer grows only as the actual frontier deepens.
 // A traversal of a million leaves reuses the same slot, not a million boxes.

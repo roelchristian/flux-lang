@@ -1,0 +1,37 @@
+<< "res"
+>> (pure, lift, map, ap, bind, recover)
+
+pure(value: ~a): ~m[~a ^ ~e] | applicative ~m :=
+    @1 (^1 value)
+
+lift(value: ~m[~a]): ~m[~a ^ ~e] | functor ~m :=
+    @: &^1 value
+
+map(f: ~a -> ~b, value: ~m[~a ^ ~e]): ~m[~b ^ ~e] | functor ~m :=
+    @: (\ inner -> res.map f inner) value
+
+-- In the absent branch, Result map retains the original failure and never
+-- invokes its success callback. Reconstructing the error would lose its origin.
+
+step(f: ~a -> ~m[~b ^ ~e], value: ~a ^ ~e): ~m[~b ^ ~e] | applicative ~m := ?= res.optional value =>
+    ?1 item : @ f item
+    ?0 : @1 (res.map (\ item -> ?! ?0) value)
+
+bind(f: ~a -> ~m[~b ^ ~e], value: ~m[~a ^ ~e]): ~m[~b ^ ~e] | monad ~m :=
+    @>> (\ inner -> step f inner) value
+
+apply_inner(value: ~m[~a ^ ~e], f: ~a -> ~b): ~m[~b ^ ~e] | functor ~m :=
+    map f value
+
+ap(f: ~m[(~a -> ~b) ^ ~e], value: ~m[~a ^ ~e]): ~m[~b ^ ~e] | monad ~m :=
+    bind (\ callback -> apply_inner value callback) f
+
+inject_success(value: ~a): ~m[~a ^ ~out] | applicative ~m := pure value
+
+recover_step(f: ~in -> ~m[~a ^ ~out], value: ~a ^ ~in): ~m[~a ^ ~out] | applicative ~m :=
+    wrapped := res.map &inject_success value
+    ^= wrapped =>
+        error : @ f error
+
+recover(f: ~in -> ~m[~a ^ ~out], value: ~m[~a ^ ~in]): ~m[~a ^ ~out] | monad ~m :=
+    @>> (\ inner -> recover_step f inner) value
