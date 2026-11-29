@@ -179,6 +179,53 @@ loop(n:n, acc:n):n := ? =>
     }
 
     #[test]
+    fn staged_native_window_leaves_keep_every_controlled_checkpoint() {
+        use crate::{
+            parser::{parse_with_syntax, SyntaxPolicy},
+            semantic::{prepare, Mode, Policy},
+            FsInput, RuntimeOptions,
+        };
+        let source = r#"xs : [z] := [0z 1z 2z 3z 4z]
+!^ =>
+    ! print "before"
+    ! print (@[ &# xs)
+    ! print (@][ 2n &+/ xs)
+"#;
+        let parsed = parse_with_syntax(source, SyntaxPolicy::Canonical).unwrap();
+        let prepared = prepare(&parsed, Mode::Script, Policy::TypedOnly).unwrap();
+        let run = |optimize, cutoff| {
+            CANCEL_IN_POLLS.set(Some(cutoff));
+            let token = CancellationToken::new();
+            let mut sink = Vec::new();
+            let result = prepared.run_with_host_cancellation(
+                &mut FsInput,
+                &mut std::io::empty(),
+                &[],
+                &mut sink,
+                RuntimeOptions {
+                    optimize,
+                    ..Default::default()
+                },
+                &token,
+            );
+            CANCEL_IN_POLLS.set(None);
+            (sink, result.err().map(|err| (err.start, err.message)))
+        };
+        let mut cancelled_after_first_effect = false;
+        for cutoff in 0..256 {
+            let ordinary = run(false, cutoff);
+            assert_eq!(ordinary, run(true, cutoff), "checkpoint {cutoff}");
+            if ordinary.1.is_none() {
+                assert!(cancelled_after_first_effect);
+                assert_eq!(ordinary.0, b"before\n[1 2 3 4 5]\n[1 5 4]\n");
+                return;
+            }
+            cancelled_after_first_effect |= ordinary.0.starts_with(b"before\n");
+        }
+        panic!("the small admitted specimen never ran to completion");
+    }
+
+    #[test]
     fn ordinary_and_controlled_nested_scopes_restore_the_outer_signal() {
         let outer = CancellationToken::new();
         let inner = CancellationToken::new();

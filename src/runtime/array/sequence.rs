@@ -1,10 +1,13 @@
 //! Explicit indexed sequence operations. Unlike dense-array operations these
 //! consume and produce ordinary, potentially nested Flux sequences.
 use super::super::{
-    error, exact_i128, exact_index, invariant, order, order_metered, resources, sort_work, CoreOp,
-    Domain, Eval, Ordering, Rc, Span, Type, R, V,
+    error, exact_i128, exact_index, invariant, numeric_reduce, order, order_metered, resources,
+    sort_work, wide, CoreOp, Domain, Eval, Function, Ordering, Rc, Span, Type, R, V,
 };
-use crate::hir_eval::resources::{SharedValues, TrackedVec};
+use crate::{
+    hir_eval::resources::{SharedValues, TrackedVec},
+    types::Prim,
+};
 
 fn seq(value: &V, span: Span) -> R<&[V]> {
     let V::Sequence(values) = value else {
@@ -124,6 +127,73 @@ fn blocks(width: &V, input: &V, admit_work: impl FnOnce(usize) -> R<()>, span: S
     // a saturated width or a short final block.
     admit_work(values.len())?;
     stage_slices(slices.len(), slices, span)
+}
+
+/// Compile only a checked, native sequence leaf after every slice has been
+/// admitted. In particular, do not run arithmetic or reserve output before
+/// the original window, element, work and memory checks have all succeeded.
+#[inline(never)]
+fn try_map_staged(
+    callback: &V,
+    windows: &V,
+    output: &Type,
+    eval: &mut Eval<'_>,
+    span: Span,
+) -> Option<R<V>> {
+    let (V::Fun(callback), V::Sequence(windows), Type::Seq(result)) = (callback, windows, output)
+    else {
+        return None;
+    };
+    let Function::Core(op @ (CoreOp::Count | CoreOp::Sum), declared, None) = &callback.code else {
+        return None;
+    };
+    let Type::Fun(input, output) = callback.instance.as_ref().unwrap_or(declared) else {
+        return None;
+    };
+    let Type::Seq(item) = input.as_ref() else {
+        return None;
+    };
+    let natural = Type::Prim(Prim::N);
+    if callback.bound.is_some()
+        || output != result
+        || match op {
+            CoreOp::Count => **result != natural,
+            CoreOp::Sum => item != result || !matches!(**result, Type::Prim(Prim::N | Prim::Z)),
+            _ => true,
+        }
+        || !resources::optimized()
+        || wide::max_bits() < 128
+        || !eval.native_leaf_headroom()
+    {
+        return None;
+    }
+
+    Some((|| {
+        eval.tick(span)?; // ordinary Map dispatch
+        SharedValues::try_collect(
+            windows.len(),
+            span,
+            windows.iter().map(|window| {
+                let V::Sequence(items) = window else {
+                    return Err(invariant(span, "missing admitted window sequence"));
+                };
+                // Native leaves neither allocate a user frame nor increase
+                // expression depth. Retain both existing work/cancellation
+                // checkpoints of application and the primitive itself.
+                eval.tick(span)?;
+                eval.tick(span)?;
+                if *op == CoreOp::Count {
+                    Ok(exact_i128(items.len() as i128, Domain::Natural))
+                } else {
+                    // Exactly the ordinary ordered reduction in this slice;
+                    // no reassociation, virtual widening or prefix recurrence.
+                    numeric_reduce(CoreOp::Sum, items.iter().cloned(), result)
+                        .map_err(|why| error(span, why))
+                }
+            }),
+        )
+        .map(V::Sequence)
+    })())
 }
 
 fn select(indices: &V, input: &V, span: Span) -> R<V> {
@@ -274,6 +344,9 @@ pub(in crate::hir_eval) fn apply(
         // Like a separate windows call, release the consumed values before
         // admitting the mapped result or entering callbacks.
         drop((width, input));
+        if let Some(mapped) = try_map_staged(&callback, &windows, output, eval, span) {
+            return mapped;
+        }
         return eval.core(Map, vec![callback, windows], output, None, None, span);
     }
     if matches!(op, PrefixWindowMap | SuffixWindowMap | SequenceBlockMap) {
@@ -296,6 +369,9 @@ pub(in crate::hir_eval) fn apply(
         };
         // All child slices are admitted and the consumed argument owners
         // dropped before Map admits its result or calls any user code.
+        if let Some(mapped) = try_map_staged(&callback, &windows, output, eval, span) {
+            return mapped;
+        }
         return eval.core(Map, vec![callback, windows], output, None, None, span);
     }
     let [a, b] = args.as_slice() else {

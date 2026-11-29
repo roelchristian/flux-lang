@@ -39,6 +39,10 @@ Custodia limits and profiling interface.
   collection operators, and multi-branch tuples and composition. Refresh
   the example corpus without changing its expected outputs.
 
+## Draft 0.51
+
+- Machina V: Specializes checked count and ordered integer sums over admitted sequence neighborhoods without changing resource or callback order.
+
 ## Draft 0.50
 
 - Numerus II: Makes lexical input binding diagnostics consistent and uses inferred tacit arities in canonical examples.

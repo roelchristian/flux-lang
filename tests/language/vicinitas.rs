@@ -56,6 +56,42 @@ fn sequence_neighborhoods_preserve_order_and_blocks_keep_the_short_tail() {
 }
 
 #[test]
+fn native_count_and_integer_sum_keep_the_staged_sequence_contracts() {
+    accepts(
+        r#"xs : [z] := [4z 6z 8z 10z 12z]
+wide : [z] := [170141183460469231731687303715884105727z 1z -170141183460469231731687303715884105727z]
+rounding : [r] := [1e16r 1r -1e16r]
+!^ =>
+    ! print (@[ &# xs, @] &# xs, @][ 2n &# xs, @[] 2n &# xs)
+    ! print (== (@[ &+/ wide) [170141183460469231731687303715884105727z 170141183460469231731687303715884105728z 1z])
+    ! print (== (@[ &+/ rounding) [1e16r 1e16r 0r], == (@] &+/ rounding) [0r -1e16r -1e16r])
+"#,
+        &[],
+        "([1 2 3 4 5], [5 4 3 2 1], [2 2 1], [2 2 2 2])\n1b\n(1b, 1b)\n",
+    );
+
+    faults(
+        r#"xs : [z] := [0z 0z]
+!^ =>
+    ! print "before"
+    ! print @[ &# xs
+"#,
+        &[("FLUX_MAX_EXACT_BITS", "1")],
+        "exact numeric resource bit limit exceeded",
+    );
+
+    faults(
+        r#"xs : [z] := [170141183460469231731687303715884105727z 170141183460469231731687303715884105727z 170141183460469231731687303715884105727z]
+!^ =>
+    ! print "before"
+    ! print @[ &+/ xs
+"#,
+        &[("FLUX_MAX_EXACT_BITS", "128")],
+        "exact numeric resource bit limit exceeded",
+    );
+}
+
+#[test]
 fn first_class_and_partially_applied_neighborhood_operators_keep_their_checked_types() {
     accepts(
         r#"total(items:[z]):z := +/ items
