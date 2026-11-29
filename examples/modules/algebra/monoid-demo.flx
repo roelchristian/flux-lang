@@ -1,0 +1,20 @@
+<< "monoid.flx" : a
+
+-- One integer type admits different monoids.
+
+sum : a.monoid[z] := a.monoid { combine := &+, identity := 0z }
+product : a.monoid[z] := a.monoid { combine := &*, identity := 1z }
+text : a.monoid[s] := a.monoid { combine := &+, identity := "" }
+join : a.semigroup[s] := a.semigroup { combine := &+ }
+inc : z -> z => + . 1z
+record(x: z): a.writer[s, z] :=
+    a.writer { value := inc x, log := "second" }
+
+!^ =>
+    ! print (a.reduce sum [2z 3z 4z], a.reduce product [2z 3z 4z])
+    ! print (a.reduce sum [], a.reduce product [], a.scan sum [2z 3z 4z])
+    ! print (a.reduce1 join ["left" "right"], a.reduce1 join [])
+    ! print (a.writer_bind text &record (a.writer { value := 1z, log := "first:" }))
+    ! print (a.validate_ap join (a.valid &inc) (a.valid 1z))
+    pending : a.validation[s, z -> z] := a.invalid "missing customer, "
+    ! print (a.validate_ap join pending (a.invalid "negative quantity"))

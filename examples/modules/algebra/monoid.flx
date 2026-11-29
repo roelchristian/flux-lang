@@ -1,0 +1,58 @@
+-- Every combination is selected by a checked witness, not by the payload type.
+
+>> (semigroup, monoid, reduce1, reduce, scan, writer, tell, writer_pure, writer_map, writer_bind, validation, validate_map, validate_ap)
+
+semigroup[~a] ::
+    combine/2 : ~a -> ~a -> ~a
+
+monoid[~a] ::
+    combine/2 : ~a -> ~a -> ~a
+    identity  : ~a
+
+reduce1(w: semigroup[~a], xs: [~a]): ?~a :=
+    @/ (.combine w) xs
+
+reduce(w: monoid[~a], xs: [~a]): ~a :=
+    /: (.combine w) (.identity w) xs
+
+scan(w: monoid[~a], xs: [~a]): [~a] :=
+    \: (.combine w) (.identity w) xs
+
+-- Writer threads an explicit log. No operation writes to an external stream.
+
+writer[~w, ~a] ::
+    value : ~a
+    log   : ~w
+
+tell(log: ~w): writer[~w, ()] :=
+    writer { value := (), log := log }
+
+writer_pure(w: monoid[~w], x: ~a): writer[~w, ~a] :=
+    writer { value := x, log := .identity w }
+
+writer_map(f: ~a -> ~b, x: writer[~w, ~a]): writer[~w, ~b] :=
+    writer { value := @ f (.value x), log := .log x }
+
+writer_bind(w: monoid[~w], f: ~a -> writer[~w, ~b], x: writer[~w, ~a]): writer[~w, ~b] :=
+    next := @ f (.value x)
+    log := @@ (.combine w) (.log x, .log next)
+    writer { value := .value next, log := log }
+
+-- Accumulating Validation is an applicative, not a fail-fast Result monad.
+
+validation[~e, ~a] ::
+    | invalid ~e
+    | valid ~a
+
+validate_map(f: ~a -> ~b, x: validation[~e, ~a]): validation[~e, ~b] := ?= x =>
+    invalid err : invalid err
+    valid val   : valid (@ f val)
+
+validate_ap(w: semigroup[~e], vf: validation[~e, ~a -> ~b], vx: validation[~e, ~a]): validation[~e, ~b] :=
+    ?= vf =>
+        invalid ef : ?= vx =>
+            invalid ex : invalid (@@ (.combine w) (ef, ex))
+            valid _    : invalid ef
+        valid f : ?= vx =>
+            invalid ex : invalid ex
+            valid x    : valid (@ f x)

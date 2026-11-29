@@ -41,6 +41,8 @@ settling overloaded calls without conversions.
 container types with explicitly selected implementations.
 [Unary constructor polymorphism](tacit/genus.flx) reuses one checked
 declaration with optionals, sequences, results and suspended actions.
+[Algebra witnesses](modules/algebra/monoid-demo.flx) select addition or multiplication
+explicitly, collect pure Writer logs, and accumulate independent validation errors.
 [Operatoria](tacit/modifiers.flx) composes reusable modifiers, contextual
 application and traversal, and rank-sensitive array computations.
 [Contextual choices](tacit/contextual-choices.flx) traverses ordered sequence
