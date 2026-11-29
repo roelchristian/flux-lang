@@ -1,4 +1,4 @@
->> (aggregation, run, run_stream, map, contramap, filter, product)
+>> (aggregation, run, run_stream, scan, window, map, contramap, filter, product)
 
 << "stream"
 
@@ -14,6 +14,13 @@ run(w: aggregation[~a, ~s, ~b], source: ~t[~a]): ~b | foldable ~t :=
 run_stream(w: aggregation[~a, ~s, ~b], source: stream[~a]): ~b :=
     final := stream.foldwith (.step w) (.initial w) source
     @ (.finish w) final
+
+scan(w: aggregation[~a, ~s, ~b], source: [~a]): [~b] :=
+    states := \: (.step w) (.initial w) source
+    @: (.finish w) states
+
+window(width: n, w: aggregation[~a, ~s, ~b], source: [~a]): [~b] :=
+    @[] width (@ &run w) source
 
 map(f: ~b -> ~c, w: aggregation[~a, ~s, ~b]): aggregation[~a, ~s, ~c] :=
     aggregation =>
