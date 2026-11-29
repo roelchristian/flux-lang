@@ -350,15 +350,16 @@ impl Eval<'_> {
             | DistChisq | DistF | DistBernoulli | DistBinomial | DistPoisson | DistGeometric
             | DistPdf | DistCdf | DistSf | DistQuantile | DistMean | DistVar | RngSeed
             | RngDerive | RngUint | RngReal | RngPerm | RngIndices | RngBootstrap | RngSample
-            | RngShuffle | RngPick | RegOls | RegWls | RegSimple | RegMultiple | InferMeanci
-            | InferTtest | InferWelch | InferPaired | InferChisq | InferCorr | InferBootstrap => {
+            | RngShuffle | RngPick | RegOls | RegOlsWith | RegWls | RegSimple | RegMultiple
+            | InferMeanci | InferMeanciWith | InferTtest | InferWelch | InferPaired
+            | InferChisq | InferCorr | InferBootstrap => {
                 return Err(invariant(
                     span,
                     "checked statistical operation requires operand evidence",
                 ));
             }
             StreamFrom | StreamRange | StreamMap | StreamFilter | StreamTake | StreamBatch
-            | StreamFold | StreamCollect | StreamUnfold => {
+            | StreamFold | StreamFoldWith | StreamCollect | StreamUnfold => {
                 return Err(invariant(span, "stream requires checked operand evidence"));
             }
             QueryFrom | QuerySelect | QueryFilter | QuerySort | QueryLimit | QueryDistinct

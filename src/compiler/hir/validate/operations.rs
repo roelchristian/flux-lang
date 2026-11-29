@@ -496,10 +496,13 @@ pub(super) fn contextual_signature(
     }
     let contextual =
         |ty: &Type| matches!(ty, Type::Optional(_) | Type::Result(..) | Type::Action(_));
-    if op == Map && !inputs.get(1).is_some_and(|ty| contextual(ty)) && !contextual(output) {
-        // The other existing map overloads keep their present validator.
-        // An action context must have been lowered to the ActionMap identity.
-        return Ok(());
+    if op == Map {
+        let needs_dispatch = |ty: &Type| contextual(ty) || ty.stream_element().is_some();
+        if !inputs.get(1).is_some_and(|ty| needs_dispatch(ty)) && !needs_dispatch(output) {
+            // Other existing overloads keep their present validator. Action
+            // and stream mapping have their own admitted operation identities.
+            return Ok(());
+        }
     }
     let same = |actual: Option<&Type>, expected: &Type| {
         actual.is_some_and(|ty| relational_same(ty, expected))

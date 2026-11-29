@@ -38,9 +38,12 @@ pub(super) fn signature(op: CoreOp, xs: &[&Type], out: &Type, at: Span) -> Resul
             *size == natural
                 && matches!(out.stream_element(), Some(Type::Seq(elem)) if stream(plan, elem))
         }
-        (StreamFold, [seed, Type::Fun(acc, next), plan], out) => {
-            same(seed, acc)
-                && matches!(next.as_ref(), Type::Fun(input, output) if stream(plan, input) && same(seed, output) && same(seed, out))
+        (StreamFold | StreamFoldWith, [_, _, plan], out) => {
+            let seed_position = op.stream_fold_seed().expect("fold operand roles");
+            let (seed, callback) = (xs[seed_position], xs[1 - seed_position]);
+            matches!(callback, Type::Fun(acc, next)
+                if same(seed, acc) && matches!(next.as_ref(), Type::Fun(input, output)
+                    if stream(plan, input) && same(seed, output) && same(seed, out)))
         }
         (StreamCollect, [plan], Type::Seq(elem)) => stream(plan, elem),
         _ => false,

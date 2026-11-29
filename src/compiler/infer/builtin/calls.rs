@@ -3,6 +3,14 @@ use super::super::{a, b, f, function, numeric::num, o, p, result, s, Engine, Env
 use crate::parser::Expr;
 use crate::types::{Class, Prim, Row, Type};
 
+fn unavailable_builtin(spec: &crate::builtins::Builtin) -> String {
+    let message = format!("{} is recognized but not implemented", spec.canonical);
+    match spec.statistica_successor() {
+        Some(successor) => format!("{message}; import `stat` and use `{successor}`"),
+        None => message,
+    }
+}
+
 fn fallible_builtin(spec: &crate::builtins::Builtin) -> bool {
     spec.math_signature()
         .is_some_and(|sig| sig.output.fallible())
@@ -74,10 +82,7 @@ impl Engine<'_> {
             self.saw_result = true;
         }
         if spec.op.is_none() || spec.availability != crate::builtins::Availability::Runtime {
-            return Err(self.unsupported(format!(
-                "{} is recognized but not implemented",
-                spec.canonical
-            )));
+            return Err(self.unsupported(unavailable_builtin(spec)));
         }
         if spec.effect == crate::builtins::Effect::ExecuteAction
             || matches!(spec.canonical, "??" | "@" | "@@" | "rec.path" | "rec.drop")
@@ -219,10 +224,7 @@ impl Engine<'_> {
                 )));
             }
             if spec.availability == crate::builtins::Availability::Recognized || spec.op.is_none() {
-                return Err(self.unsupported(format!(
-                    "{} is recognized but not implemented",
-                    spec.canonical
-                )));
+                return Err(self.unsupported(unavailable_builtin(spec)));
             }
         }
         let n = spec.map_or(n, |s| s.canonical);
@@ -695,7 +697,7 @@ impl Engine<'_> {
                     .map(|(i, x)| {
                         let context = match (n, i) {
                             ("**", 1) if matches!(x, Expr::Int(_) | Expr::Num(_)) => Some(p(N)),
-                            ("-:" | "|" | "math.sqrt", 0) => self.unary_numeric_hint(n, want),
+                            ("-:" | "|", 0) => self.unary_numeric_hint(n, want),
                             ("+/" | "*/" | ">/" | "</" | "&&/" | "||/", 0) => {
                                 self.reduction_source_hint(n, want)
                             }

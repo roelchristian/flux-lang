@@ -1,4 +1,5 @@
 << "df"
+<< "stat"
 
 obs ::
     site   : s
@@ -10,7 +11,7 @@ report(k: (s, ?s), t:#obs) :=
         site  := .1 k,
         band  := .2 k,
         count := # t,
-        mean  := avg .signal t
+        mean  := stat.mean .signal t
     }
 
 ! =>

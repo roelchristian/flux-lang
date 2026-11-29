@@ -2,6 +2,21 @@
 use super::{Builtin, CoreOp};
 
 impl Builtin {
+    /// Preferred Statistica spelling, not a dispatch alias or a claim of
+    /// identical algorithms, accepted domains, or failure behavior.
+    pub(crate) fn statistica_successor(self) -> Option<&'static str> {
+        use CoreOp::*;
+        Some(match self.op {
+            Some(Mean) => "stat.mean",
+            Some(Median) => "stat.median",
+            Some(Variance) => "stat.var",
+            Some(StdDev) => "stat.sd",
+            Some(Percentile) => "stat.percentile",
+            None if self.canonical == "cor" => "stat.cor",
+            _ => return None,
+        })
+    }
+
     pub(crate) fn documentation_notes(self) -> Option<(&'static str, Option<&'static str>)> {
         use CoreOp::*;
         Some(match self.op? {
@@ -9,8 +24,12 @@ impl Builtin {
                 "Compatible exact operands join without implicit conversion to r. Two real operands or two explicit cx operands are also supported. Ordinary division by zero is a fatal diagnostic.",
                 None,
             ),
+            Sqrt => (
+                "Square root of a nonnegative numeric value, returning r. It lifts once over sequences and dense arrays, preserving shape and using the same scalar kernel for each element.",
+                Some("<< \"math\"\n\nroots := math.sqrt [1q 4q 9q]"),
+            ),
             Map => (
-                "A unary callback ~a->~b maps a sequence [~a] to [~b]. Mapping table rows yields a sequence; mapping dictionary values retains the keys. Dense mapping preserves dimensions. Mapping an optional or result preserves its outer constructor, skipping absence and failure. Mapping over !~a constructs !~b; the source and callback are run only when it is forced with !. Returned actions are never implicitly forced.",
+                "A unary callback ~a->~b maps a sequence [~a] to [~b]. Mapping table rows yields a sequence; mapping dictionary values retains the keys. Dense mapping preserves dimensions. Mapping an optional or result preserves its outer constructor, skipping absence and failure. Mapping over !~a constructs !~b; the source and callback are run only when it is forced with !. Mapping a stream constructs a fresh lazy plan, like stream.map. Returned actions are never implicitly forced.",
                 Some("squares := @: &(* . .) [1z 2z 3z]"),
             ),
             ContextApply => (
@@ -108,7 +127,12 @@ impl Builtin {
             StreamFilter => ("Visit values in order and yield only items whose checked predicate is true.", None),
             StreamTake => ("Yield at most N items. Zero does not pull from the original stream, and a satisfied limit never reads ahead.", None),
             StreamBatch => ("Group successive items into batches with a positive maximum size. At the end emit any final nonempty partial batch.", None),
-            StreamFold => ("Fold a fresh traversal from a seed, applying a curried accumulator-first callback. No full collection is allocated.", None),
+            StreamFold => ("stream.fold SEED F S folds incrementally with an accumulator-first callback. For callback-first order, use stream.foldwith F SEED S.", None),
+            StreamFoldWith => ("stream.foldwith F SEED S folds incrementally, with the callback before the seed as in /:. The historical stream.fold SEED F S retains its original operand order.", None),
+            RegOls => ("reg.ols X Y TOL fits by QR with the design and response first. For tolerance-first configuration, use reg.olswith TOL X Y.", None),
+            RegOlsWith => ("reg.olswith TOL X Y fits by the same QR algorithm as reg.ols X Y TOL, with the relative rank tolerance first.", None),
+            InferMeanci => ("infer.meanci X LEVEL computes a Student-t mean interval. For confidence-level-first configuration, use infer.meanciwith LEVEL X.", None),
+            InferMeanciWith => ("infer.meanciwith LEVEL X computes the same Student-t mean interval as infer.meanci X LEVEL, with the confidence level first.", None),
             StreamCollect => ("Explicitly materialize a fresh traversal as an ordinary sequence, subject to element and memory limits.", None),
             RecMerge => ("Merge disjoint structural records in left-then-right field order. The right row may be open; an open left row requires an empty right.",None),
             RecDrop => ("Remove a named field from a structural record. The first operand must be an authored &.field selector.",None),
@@ -125,6 +149,26 @@ impl Builtin {
             ),
             ArrayRankMap => (
                 "Apply a unary callable to each trailing rank-K cell of a dense array. Cells are dense views (rank-zero cells are not scalars); the result has the frame shape and does not implicitly stack array-valued callback results. arr.rank is an alias for arr.rankmap.",
+                None,
+            ),
+            Mean | Median | Variance => (
+                "Accepts only an exact numeric sequence and returns ?q, absent on empty input. The canonical stat operation also supports real samples and rank-one dense arrays.",
+                None,
+            ),
+            StdDev => (
+                "Accepts an exact or real numeric sequence and returns optional population standard deviation in ?r. Keeps the historical calculation; stat.sd uses an exact accumulator and can differ on large or closely spaced values.",
+                None,
+            ),
+            Percentile => (
+                "Takes an exact percentage in [0,100] and an exact numeric sequence. Interpolates in sorted order and returns ?q, absent on empty input. When moving an exact sample to stat.percentile, pass its percentage in q.",
+                None,
+            ),
+            StatCumsum => (
+                "Prefix sums in logical input order, or [] for an empty sample. Exact inputs produce [q]. Real inputs accumulate the exact dyadic values, rounding each emitted prefix to r without feeding that rounding back into the next sum. df.cumsum instead performs ordered scalar addition.",
+                Some("<< \"stat\"\nsums := stat.cumsum [1e16r 1r -1e16r]"),
+            ),
+            WindowCumsum => (
+                "Within each partition, add values by stable order with ordinary scalar addition and return results in original row order. This preserves the value domain, including decimal scale, and rounds r at every addition. An empty table produces []. For exact prefix accumulation before rounding real outputs, use stat.cumsum on an ordered numeric sample.",
                 None,
             ),
             ArrayRankPair => (

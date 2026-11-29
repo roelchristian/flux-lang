@@ -25,8 +25,7 @@ impl Engine<'_> {
         if let Some(spec) = spec.filter(|spec| spec.math_signature().is_some()) {
             return self.mathesis_types(spec, xs, want);
         }
-        if matches!(n, "-:" | "|" | "math.sqrt") && matches!(self.cx.resolve(&xs[0]), Type::Var(_))
-        {
+        if matches!(n, "-:" | "|") && matches!(self.cx.resolve(&xs[0]), Type::Var(_)) {
             if let Some(hint) = self.unary_numeric_hint(n, want) {
                 self.unify(&xs[0], &hint)?;
             }
@@ -367,10 +366,9 @@ impl Engine<'_> {
                     bsh
                 }
             }
-            "-:" | "|" | "math.sqrt" => {
+            "-:" | "|" => {
                 self.req(Class::Num, &xs[0])?;
                 match (n, self.cx.resolve(&xs[0])) {
-                    ("math.sqrt", _) => p(R),
                     ("-:", Type::Prim(N)) => p(Z),
                     ("-:", t @ Type::Var(_)) => {
                         self.require_exact_numeric(&t, "negation")?;

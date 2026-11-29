@@ -239,3 +239,123 @@ fibonacci/1 : (n,n) -> ?(n,(n,n)) =>
         &[],
     );
 }
+
+#[test]
+fn symbolic_stream_map_replays_and_leaves_unrequested_work_and_actions_suspended() {
+    equivalent(
+        r#"
+<< "stream"
+<< "act"
+reciprocal : n -> n => // 12n .
+emit(x:n):!(()^ioerr) := print x
+mapper : (n -> n) -> stream[n] -> stream[n] := &@:
+xs := stream.from [2n 3n 0n]
+symbolic := stream.take 2n (@: &reciprocal xs)
+qualified := stream.take 2n (stream.map &reciprocal xs)
+referenced := stream.take 2n (@@ mapper (&reciprocal, xs))
+held := @: &emit symbolic
+!^ =>
+    ! print (stream.collect symbolic, stream.collect qualified)
+    ! print (stream.collect referenced, stream.collect symbolic)
+    actions := stream.collect held
+    ! print "before"
+    done := ! act.collect actions
+"#,
+        Outcome::Ok("([6 4], [6 4])\n([6 4], [6 4])\nbefore\n6\n4\n"),
+        &[],
+    );
+}
+
+#[test]
+fn symbolic_stream_map_requires_the_concrete_hir_operation() {
+    let source = r#"
+<< "stream"
+next : n -> n => + . 1n
+direct := @: &next (stream.range 0n 1n)
+mapper : (n -> n) -> stream[n] -> stream[n] := &@:
+"#;
+    let ast = parser::parse(source).unwrap();
+    let prepared = prepare(&ast, Mode::Script, Policy::TypedOnly).unwrap();
+    let hir = prepared.hir().unwrap();
+    for reference in [false, true] {
+        let mut forged = hir.clone();
+        let target = forged
+            .arena
+            .iter_mut()
+            .find_map(|node| match &mut node.kind {
+                ExprKind::Reference(target @ Target::Builtin(CoreOp::StreamMap)) if reference => {
+                    Some(target)
+                }
+                ExprKind::Call(target @ Target::Builtin(CoreOp::StreamMap), _) if !reference => {
+                    Some(target)
+                }
+                _ => None,
+            })
+            .expect("a checked stream operand selects StreamMap");
+        *target = Target::Builtin(CoreOp::Map);
+        assert!(hir_eval::run(&forged)
+            .unwrap_err()
+            .message
+            .contains("HIR contextual operation"));
+    }
+}
+
+#[test]
+fn ordered_stream_folds_share_checked_fold_semantics_but_keep_written_operand_order() {
+    equivalent(
+        r#"
+<< "stream"
+digits(acc:n, digit:n):n := + (* 10n acc) digit
+fold : (n -> n -> n) -> n -> stream[n] -> n := &stream.foldwith
+compact : stream[n] -> n => stream.foldwith digits 4n
+source := stream.range 1n 3n
+!^ =>
+    ! print (stream.fold 4n &digits source, stream.foldwith &digits 4n source)
+    seed := @ fold &digits
+    evaluate := @ seed 4n
+    ! print (@ evaluate source)
+    ! print compact source
+"#,
+        Outcome::Ok("(4123, 4123)\n4123\n4123\n"),
+        &[],
+    );
+
+    let template = r#"
+<< "stream"
+<< "math"
+step(bad:r):n -> n -> n := &+
+!^ =>
+    ! print (VALUE)
+"#;
+    for (call, failure) in [
+        (
+            "stream.fold (// 1n 0n) (step (math.sqrt -1r)) (stream.range 0n 1n)",
+            "division by zero",
+        ),
+        (
+            "stream.foldwith (step (math.sqrt -1r)) (// 1n 0n) (stream.range 0n 1n)",
+            "square root of a negative number",
+        ),
+    ] {
+        equivalent(
+            &template.replace("VALUE", call),
+            Outcome::Fault {
+                stdout: "",
+                diagnostic: &[failure, "R0001"],
+            },
+            &[],
+        );
+    }
+
+    for call in [
+        "stream.foldwith 4n &+ (stream.range 0n 1n)",
+        "stream.fold &+ 4n (stream.range 0n 1n)",
+    ] {
+        let source = format!(
+            r#"<< "stream"
+bad := {call}
+"#
+        );
+        assert!(flux_lang::check_source(&source).is_err(), "{source}");
+    }
+}

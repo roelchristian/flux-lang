@@ -11,4 +11,4 @@ batches := stream.batch 3n prefix
 !^ =>
     ! print (stream.collect prefix)
     ! print (stream.collect batches)
-    ! print (stream.collect (stream.map &total batches))
+    ! print (stream.collect (@: &total batches))

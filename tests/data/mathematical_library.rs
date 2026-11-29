@@ -273,3 +273,79 @@ derive/1:[q]->[q] := &{ @. poly.deriv . };
         "([0 2 7/4], [0 1 1.75], [])\n(?0, ?1 1, ?0, [])\n(7.20, [3.60 6.0])\n"
     ));
 }
+
+#[test]
+fn square_root_lifts_one_level_with_the_scalar_domain_and_failure_policy() {
+    use super::specialised_arrays::{equivalent, Outcome};
+
+    equivalent(
+        r#"
+<< "math"
+roots : [q] -> [r] := &math.sqrt
+input := [1q 4q 9q]
+wide := [** 2z 1200n]
+empty : [q] := []
+!^ =>
+    ! print (math.sqrt input, @ roots input, @: &math.sqrt input)
+    ! print (math.sqrt [2.25d], math.sqrt empty)
+    ! print (== (math.sqrt wide) (@: &math.sqrt wide))
+    ! print (dim (math.sqrt (form [1n 3n] input)))
+"#,
+        Outcome::Ok("([1 2 3], [1 2 3], [1 2 3])\n([1.5], [])\n1b\n[1 3]\n"),
+        &[],
+    );
+    equivalent(
+        r#"
+<< "math"
+!^ =>
+    ! print (math.sqrt [4q -1q 9q])
+"#,
+        Outcome::Fault {
+            stdout: "",
+            diagnostic: &["square root of a negative number", "R0001"],
+        },
+        &[],
+    );
+    for invalid in [r#"["text"]"#, "[[4q]]", "[?1 4q]"] {
+        let source = format!("<< \"math\"\nbad := math.sqrt {invalid}\n");
+        script::rejects(&specimen(&source), &source, &["E0200"]);
+    }
+}
+
+#[test]
+fn role_aligned_regression_and_mean_interval_support_configured_references() {
+    use super::specialised_arrays::{equivalent, Outcome};
+
+    equivalent(
+        r#"
+<< "reg"
+<< "infer"
+x := form [4n 2n] [1r 0r 1r 1r 1r 2r 1r 3r]
+y := form [4n] [1r 3r 5r 7r]
+sample := [4r 4r 4r]
+interval := &infer.meanciwith
+regress := &reg.olswith
+fit := @ regress 1e-10r
+ci := @ interval 0.95r
+fits := ^ =>
+    old := ^? reg.ols x y 1e-10r
+    new := ^? (@@ fit (x, y))
+    (.rank old, .rank new, == .coef old .coef new)
+!^ =>
+    ! print fits
+    ! print (infer.meanci sample 0.95r, @ ci sample)
+    ! print (reg.ols x y 2r, reg.olswith 2r x y)
+"#,
+        Outcome::Ok("ok (2, 2, 1b)\n(ok (4, 4), ok (4, 4))\n(err badparams, err badparams)\n"),
+        &[],
+    );
+
+    for invalid in [
+        "reg.olswith (form [1n 1n] [1r]) (form [1n] [1r]) 0.01r",
+        "infer.meanciwith [2r 2r] 0.95r",
+        "infer.meanci 0.95r [2r 2r]",
+    ] {
+        let source = format!("<< \"reg\"\n<< \"infer\"\nbad := {invalid}\n");
+        script::rejects(&specimen(&source), &source, &["E0200"]);
+    }
+}

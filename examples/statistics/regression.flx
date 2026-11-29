@@ -3,13 +3,13 @@
 
 near/2 : r -> r -> b => < (| (- $1 $2)) 1e-10r
 
---- A predictor and a response are real vectors; the simple fit adds an intercept.
+--- The design matrix has an explicit intercept column; choose the tolerance first.
 
-x := form [4n] [0r 1r 2r 3r]
+x := form [4n 2n] [1r 0r 1r 1r 1r 2r 1r 3r]
 y := form [4n] [1r 3r 5r 7r]
 
 report := ^ =>
-    line := ^? reg.simple x y 1e-12r
+    line := ^? reg.olswith 1e-12r x y
     a := ?! (.: [1n] .coef line)
     b := ?! (.: [2n] .coef line)
     (near a 1r, near b 2r, .rank line, .df line, ?+ .se line)
