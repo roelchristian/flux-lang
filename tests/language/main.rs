@@ -17,6 +17,7 @@ mod fixed_nominal_heads;
 mod fixture;
 mod inference_basics;
 mod kinds;
+mod mergeable_aggregation;
 mod nary_tacit;
 mod nominal_functors;
 mod nominal_traversal;
