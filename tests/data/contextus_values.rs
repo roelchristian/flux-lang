@@ -1,4 +1,4 @@
-use super::specialised_arrays::{equivalent, Outcome};
+use super::specialised_arrays::{equivalent, equivalent_canonical, Outcome};
 use flux_lang::{
     diagnostic::Category,
     hir_eval, parser,
@@ -175,6 +175,83 @@ inc(x:z):z := + x 1z
             diagnostic: &["prototype execution limit exhausted"],
         },
         &[("FLUX_MAX_WORK", "100")],
+    );
+}
+
+#[test]
+fn sequence_product_limits_are_checked_before_expanding_rows() {
+    let product = ["[1z 2z]"; 14].join(" ");
+    let source = format!("!^ =>\n    ! print # (@// [{product}])\n");
+    for (limit, value, diagnostic) in [
+        (
+            "FLUX_MAX_ELEMENTS",
+            "1000",
+            "output exceeds the collection limit",
+        ),
+        (
+            "FLUX_MAX_MEMORY",
+            "65536",
+            "tracked runtime memory limit exceeded",
+        ),
+        (
+            "FLUX_MAX_WORK",
+            "1000",
+            "prototype execution limit exhausted",
+        ),
+    ] {
+        equivalent_canonical(
+            &source,
+            Outcome::Fault {
+                stdout: "",
+                diagnostic: &[diagnostic],
+            },
+            &[(limit, value)],
+        );
+    }
+}
+
+#[test]
+fn sequence_product_applies_strict_collect_and_left_to_right_traverse() {
+    equivalent_canonical(
+        r#"
+<< "seq"
+
+expand(x:z):[z] := ? (= x 0z) [] [x -: x]
+
+!^ =>
+    ! print (@// [[1z 2z] [1z 2z] [1z 2z] []], seq.traverse &expand [1z 2z 3z 0z])
+"#,
+        Outcome::Ok("([], [])\n"),
+        &[("FLUX_MAX_ELEMENTS", "4")],
+    );
+
+    // Collect does not itself invoke callbacks but its operand is strict:
+    // a fatal expression in a later row runs before it can see an empty row.
+    equivalent_canonical(
+        "!^ =>\n    ! print @// [[] [// 1z 0z]]\n",
+        Outcome::Fault {
+            stdout: "",
+            diagnostic: &["division by zero"],
+        },
+        &[],
+    );
+
+    // Traversal visits reached callbacks before final cardinality admission;
+    // the already large prefix never masks the first callback diagnostic.
+    equivalent_canonical(
+        r#"
+<< "seq"
+
+expand(x:z):[z] := [x (// 1z x)]
+
+!^ =>
+    ! print seq.traverse &expand [1z 1z 1z 0z]
+"#,
+        Outcome::Fault {
+            stdout: "",
+            diagnostic: &["division by zero"],
+        },
+        &[("FLUX_MAX_ELEMENTS", "4")],
     );
 }
 

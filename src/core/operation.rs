@@ -441,6 +441,8 @@ pub enum CoreOp {
     SequenceBlockMap,
     ContextPure,
     SequencePure,
+    SeqCollect,
+    SeqTraverse,
 }
 
 impl CoreOp {

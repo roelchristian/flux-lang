@@ -175,6 +175,8 @@ contextual_operations! {
     SequencePure => Sequence Pure Legacy,
     SeqAp => Sequence Apply SharedKernel,
     SeqBind => Sequence Bind SharedKernel,
+    SeqCollect => Sequence Collect SharedKernel,
+    SeqTraverse => Sequence Traverse SharedKernel,
     ActionMapResult => ActionResult Map Action,
     ActionBindResult => ActionResult Bind Action,
     ActionTraverseResult => ActionResult Traverse Action,

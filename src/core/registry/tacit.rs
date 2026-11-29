@@ -31,7 +31,7 @@ impl Builtin {
                 Map | Filter | ContextBind | ContextTraverse | OptMap | OptBind | OptTraverse
                 | ResMap | ResMapErr | ResBind | ResTraverse | ActionMap | ActionBind
                 | ActionTraverse | ActionMapResult | ActionBindResult | ActionTraverseResult
-                | SeqBind | ArrayMap | StreamMap | StreamFilter,
+                | SeqBind | SeqTraverse | ArrayMap | StreamMap | StreamFilter,
             ) => (&[(0, 1)], true),
             Some(ContextApply | OptAp | ResAp | ActionAp | SeqAp) => (&[], true),
             Some(Reduce | Fold | Scan | ArrayScan | StreamFoldWith) => (&[(0, 2)], true),

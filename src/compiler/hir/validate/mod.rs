@@ -1178,6 +1178,58 @@ traverse:(z->!(s^s))->[z]->!([s]^s) := &act.traverse_result
     }
 
     #[test]
+    fn sequence_product_signatures_reject_forged_output_shapes_or_payloads() {
+        let ir = checked_hir(
+            r#"
+<< "seq" : alternatives
+choose(x:z):[s] := ["x"]
+collected := alternatives.collect [[1z] [2z]]
+traversed := @>/ &choose [1z 2z]
+collect : [[z]] -> [[z]] := &alternatives.collect
+traverse : (z -> [s]) -> [z] -> [[s]] := &alternatives.traverse
+"#,
+        );
+        validate(&ir).unwrap();
+        for (op, arity) in [(CoreOp::SeqCollect, 1), (CoreOp::SeqTraverse, 2)] {
+            for reference in [false, true] {
+                for forged_output in [
+                    Type::Seq(Box::new(Type::Prim(Prim::Z))),
+                    Type::Seq(Box::new(Type::Seq(Box::new(Type::Prim(Prim::R))))),
+                ] {
+                    let mut forged = ir.clone();
+                    let node = forged
+                        .arena
+                        .iter_mut()
+                        .find(|node| match node.kind {
+                            ExprKind::Call(Target::Builtin(target), _) => {
+                                !reference && target == op
+                            }
+                            ExprKind::Reference(Target::Builtin(target)) => {
+                                reference && target == op
+                            }
+                            _ => false,
+                        })
+                        .unwrap();
+                    let mut ty = &mut node.ty;
+                    if reference {
+                        for _ in 0..arity {
+                            let Type::Fun(_, next) = ty else {
+                                panic!("expected checked callable");
+                            };
+                            ty = next;
+                        }
+                    }
+                    *ty = forged_output;
+                    assert!(validate(&forged)
+                        .unwrap_err()
+                        .message
+                        .contains("HIR contextual operation"));
+                }
+            }
+        }
+    }
+
+    #[test]
     fn forged_tensor_outputs_cannot_fool_direct_or_reference_admission() {
         let ir = checked_hir(
             r#"<< "arr";

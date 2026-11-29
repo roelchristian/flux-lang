@@ -53,11 +53,11 @@ impl Builtin {
                 Some("next(x: z): ?z := ?1 (+ x 1z)\nout := @>> &next (?1 2z)"),
             ),
             ContextTraverse => (
-                "Traverse a sequence in source order with an optional-, result- or action-producing function. The existing context determines short-circuiting or suspension.",
+                "Traverse a sequence in source order with an optional-, result-, action- or sequence-producing function. The checked context determines short-circuiting, suspension or Cartesian combinations.",
                 Some("next(x: z): ?z := ?1 (+ x 1z)\nout := @>/ &next [1z 2z]"),
             ),
             ContextCollect => (
-                "Collect a sequence of optionals, results or actions into the same outer context. Input expressions evaluate strictly; action payloads remain suspended until forced.",
+                "Collect a sequence of optionals, results, actions or sequences into the same outer context. Input expressions evaluate strictly; action payloads remain suspended until forced. Sequence collect gives Cartesian combinations, not transposition.",
                 Some("collected := @// [?1 1z ?1 2z]"),
             ),
             ResultSuccess => (
@@ -138,6 +138,10 @@ impl Builtin {
             ),
             SeqBind => (
                 "Map a sequence-producing callable in input order and concatenate its returned sequences without forcing or unwrapping their elements.",
+                None,
+            ),
+            SeqCollect | SeqTraverse => (
+                "Combine sequences of alternatives in lexicographic order, with the last input varying fastest. Empty input gives [[]]; a dimension with no alternatives gives []. seq.traverse stops invoking its callback at the first empty dimension.",
                 None,
             ),
             StreamFrom => ("Share a computed immutable sequence as a replayable lazy stream. No items are pulled.", None),

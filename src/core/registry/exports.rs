@@ -39,7 +39,7 @@ const ACTIONS: &[Member] = exports!(
     "act": "pure", "map", "ap", "bind", "collect", "traverse", "map_result", "bind_result",
            "traverse_result"
 );
-const SEQUENCE: &[Member] = exports!("seq": "ap", "bind");
+const SEQUENCE: &[Member] = exports!("seq": "ap", "bind", "collect", "traverse");
 const FS: &[Member] = exports!("fs": "ls", "mkdir", "base", "join", "exists");
 const SYS: &[Member] = exports!("sys": "args", "env", "pid");
 const STR: &[Member] = exports!(

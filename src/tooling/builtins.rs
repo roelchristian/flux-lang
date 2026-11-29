@@ -108,7 +108,10 @@ fn rule(info: &Builtin) -> &'static str {
             "contextual injection; the checked result type supplies the outer constructor"
         }
         Rule::Apply if info.op == Some(CoreOp::ContextCollect) => {
-            "statically checked optional, result or action items, collected into the same context"
+            "optional, result, action or sequence items, collected into their checked context"
+        }
+        Rule::Apply if info.op == Some(CoreOp::ContextTraverse) => {
+            "context-valued callback over a sequence; the checked context determines the traversal"
         }
         Rule::Apply => "checked callable applied to its argument or tuple of arguments",
         Rule::Map => "unary callback with input type matching the item, row or value",
