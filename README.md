@@ -2,7 +2,7 @@
 
 Flux is a statically typed, array-oriented language for exact arithmetic,
 data transformation, and scripting. Its strict prefix notation writes
-`+ 2 3` for addition. **Draft 0.52 Textus** uses the same checked
+`+ 2 3` for addition. **Draft 0.53 Monas II** uses the same checked
 interpreter for scripts and the REPL.
 
 ## Quickstart
@@ -24,7 +24,8 @@ formatting, native documentation and profiling.
 For statistics, try
 `flux examples/statistics/exact-summary.flx` for exact weighted summaries
 or `flux examples/statistics/inference.flx` for real inference with an
-explicit random stream.
+explicit random stream. For contextual programming,
+try [contextual choices](examples/tacit/contextual-choices.flx).
 
 Canonical syntax is the CLI default. For older code, migrate to 0.41
 first, then use `flux migrate --to 0.45 FILE` to update modifier and array
