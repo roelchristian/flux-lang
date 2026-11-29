@@ -223,6 +223,18 @@ impl Builtin {
                 "Map a unary callback over full overlapping sequence windows in source order. Width is positive, wide windows produce no callback calls, and returned actions stay suspended.",
                 Some("totals := @[] 2n &+/ [1z 2z 3z]"),
             ),
+            PrefixWindowMap => (
+                "Map a unary callback over nonempty prefixes, from the first item to the full sequence. An empty source invokes no callback; returned actions remain suspended.",
+                Some("running_totals := @[ &+/ [1z 2z 3z]"),
+            ),
+            SuffixWindowMap => (
+                "Map a unary callback over nonempty suffixes, from the full sequence to the last item. An empty source invokes no callback; returned actions remain suspended.",
+                Some("remaining_totals := @] &+/ [1z 2z 3z]"),
+            ),
+            SequenceBlockMap => (
+                "Map a unary callback over consecutive nonoverlapping blocks, including the last short block if nonempty. The natural width must be positive, even for an empty source. Returned actions remain suspended.",
+                Some("block_totals := @][ 2n &+/ [1z 2z 3z]")
+            ),
             ArrayWindowMap => (
                 "Map a unary callback over valid dense-array windows. Match one positive width with each distinct one-based axis. Window cells share the input storage, and the output is a dense array of callback values in frame order.",
                 Some("<< \"arr\"\n\na := #* [3n] [1z 2z 3z]\ntotals := arr.@[] [1n] [2n] &(+/ ,.) a"),

@@ -386,10 +386,11 @@ impl Eval<'_> {
             }
             ArrayReshape | ArrayForm | ArrayShape | ArrayRavel | ArrayAt | ArrayMap | ArrayZip
             | ArrayOuter | ArrayRankMap | ArrayScan | ArrayWindows | SequenceWindowMap
-            | ArraySelect | ArrayGrade | ArrayPermute | ArrayAxes | ArraySection | ArrayReduce
-            | ArrayFold | ArrayScanAxis | ArrayDot | ArrayMatMul | ArrayDiag | ArrayRankPair
-            | ArrayStack | ArrayReduceAxes | ArrayFoldAxes | ArrayContract | ArrayGather
-            | ArrayScatter | ArrayWindow | ArrayWindowMap | ArrayConvolve => {
+            | PrefixWindowMap | SuffixWindowMap | SequenceBlockMap | ArraySelect | ArrayGrade
+            | ArrayPermute | ArrayAxes | ArraySection | ArrayReduce | ArrayFold | ArrayScanAxis
+            | ArrayDot | ArrayMatMul | ArrayDiag | ArrayRankPair | ArrayStack | ArrayReduceAxes
+            | ArrayFoldAxes | ArrayContract | ArrayGather | ArrayScatter | ArrayWindow
+            | ArrayWindowMap | ArrayConvolve => {
                 return Err(invariant(
                     span,
                     "checked array operation requires operand evidence",

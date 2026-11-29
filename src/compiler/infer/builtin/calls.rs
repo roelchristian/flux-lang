@@ -308,7 +308,12 @@ impl Engine<'_> {
             _ if spec.is_some_and(|b| b.math_signature().is_some()) => {
                 self.mathesis_call(env, spec.unwrap(), args, want, effect)?
             }
-            op if matches!(op, "form" | "@[]") || (op.starts_with("arr.") && spec.is_some()) => {
+            op if op == "form"
+                || (op.starts_with("arr.") && spec.is_some())
+                || spec
+                    .and_then(|entry| entry.op)
+                    .is_some_and(|op| op.sequence_window_map()) =>
+            {
                 self.array_call(env, op, args, want, effect)?
             }
             "*=" | "*?" | "df.semi" | "df.anti" | "df.right" | "df.full" | "df.cross"

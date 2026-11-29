@@ -1,0 +1,11 @@
+samples := [1z 2z 3z 4z 5z]
+
+--- Prefixes grow, suffixes shrink, and blocks retain a short final chunk.
+
+prefix_total : [z] -> [z] => @[ +/
+suffix_total : [z] -> [z] => @] +/
+block_total : [z] -> [z] => @][ 2n +/
+
+!^ =>
+    ! print (prefix_total samples, suffix_total samples, block_total samples)
+    ! print @][ 2n &. samples

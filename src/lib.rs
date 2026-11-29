@@ -44,8 +44,8 @@ pub use tooling::{
 };
 
 /// Current language release, independent of the Cargo package version.
-pub const LANGUAGE_DRAFT: &str = "0.47";
-pub const LANGUAGE_RELEASE: &str = "Vicinia";
+pub const LANGUAGE_DRAFT: &str = "0.48";
+pub const LANGUAGE_RELEASE: &str = "Vicinitas";
 
 pub(crate) use core::standard_errors;
 pub(crate) use symbol_name::visible_symbol;

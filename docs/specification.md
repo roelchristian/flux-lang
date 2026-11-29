@@ -737,6 +737,14 @@ and `@ ~` where application to an independent operator is intended, and
 Write `@[]` and `@>[]` without spaces for window application and
 its modifier. Separate independent symbols, such as `@ []`, when
 application punctuation and an empty bracket pair are intended.
+Always separate the short prefix-window operator `@[` from its first
+operand, as in `@[ &+/ XS`. The compact `@[:` still means application
+`@` followed by the take operator `[:`: for example,
+`cut : () -> ([z] -> [z]) => @[: 1n` returns a function taking one item.
+`@][` is the block operator; write `@] [` for a suffix operator followed
+by a separate opening bracket. The existing `@[]` wins over `@[`
+when the closing bracket is adjacent: write `[&@[ ]` for a sequence
+containing a prefix-window reference, or `[&@[]]` for a window reference.
 
 | Compatibility spelling | Prefer in new source |
 | --- | --- |
@@ -1262,6 +1270,42 @@ the direct operation. A direct tacit body can omit XS for a unary input,
 or specify a branch explicitly, as in `roll/2 => @[] 3n +/ $2`.
 The [moving summaries example](../examples/tacit/windows.flx) uses both
 forms and compares the separate dense-array operation.
+
+### Sequence neighborhoods (Vicinitas)
+
+These operators apply a unary callback `[~a] -> ~b` to ordinary sequence
+slices and collect the resulting values in an ordinary `[~b]`.
+
+| Operation | Callback order and slices |
+| --- | --- |
+| `@[ F XS` | Nonempty prefixes from shortest to longest: first the initial item, then add one item on the right each time. |
+| `@] F XS` | Nonempty suffixes from longest to shortest: start with the complete input, then omit one more item from the left each time. |
+| `@][ W F XS` | Consecutive nonoverlapping blocks from left to right. W is a positive natural width; keep the final short block if there is one. |
+
+An empty source produces no slices and makes no callback calls. Zero block
+width is a diagnostic, including for an empty source. The operands
+evaluate once from left to right. After that, aggregate element and
+memory admission and logical slice-copy work precede all callbacks.
+Prefixes and suffixes copy `n(n + 1) / 2` element slots in total for
+length n; blocks copy n slots. Ordinary callback work and result
+allocation remain subject to the evaluator's limits.
+
+Callbacks run once per slice, in the order above. A fatal callback error
+stops traversal. A callback may return any checked value: its optionals
+and Results remain payloads, and its actions stay suspended. These
+operators neither infer a dense counterpart nor lift to arrays; the
+existing `arr.@[]` continues to apply to full dense windows only.
+The final source may be omitted in a unary tacit body, for example
+`totals => @[ +/` or `chunk_totals => @][ 2n +/`. See
+[sequence neighborhoods](../examples/tacit/neighborhoods.flx).
+
+In canonical 0.47 source, an adjacent `@[` could instead start an
+ordinary application whose first operand is a sequence literal. Keep
+the older boundary by writing `@ [`. Use `flux migrate --to 0.48 FILE`
+to print a checked candidate that inserts this space at affected
+authored boundaries. It leaves `@[]`, `@[:`, comments, and literals
+unchanged, and does not edit or execute any file. Migrate affected
+dependencies first.
 
 ## Relational operations
 
@@ -2236,6 +2280,7 @@ in the shell.
 | `flux migrate --to 0.41 FILE` | Print a checked 0.41 candidate; see [Ordo migration](#ordo-source-migration) |
 | `flux migrate --to 0.42 FILE` | Print a checked Signa candidate from canonical 0.41 source; see [Symbolic families and migration](#symbolic-families-and-migration) |
 | `flux migrate --to 0.45 FILE` | Print a checked Constantia candidate from canonical 0.41 source; see [Constantia source migration](#constantia-source-migration) |
+| `flux migrate --to 0.48 FILE` | Print a checked Vicinitas candidate from canonical 0.47 source; see [Sequence neighborhoods](#sequence-neighborhoods-vicinitas) |
 | `flux --historical-syntax COMMAND` | Explicitly admit historical source for this command and its imports |
 | `flux doc [NAME]` | List native operations or explain a namespace or operation, e.g. `flux doc lin` or `flux doc '@:'` |
 | `flux plan FILE` | Inspect candidate numerical plans without executing |

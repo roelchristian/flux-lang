@@ -25,4 +25,5 @@ mod tacit_first;
 mod type_variables;
 mod typed_errors;
 mod vicinia;
+mod vicinitas;
 mod vocatio;

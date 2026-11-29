@@ -44,6 +44,8 @@ application and traversal, and rank-sensitive array computations.
 [Moving summaries](tacit/windows.flx) apply a callback to each full
 overlapping window, reuse the window modifier, and compare sequence
 windows with window cells in a dense array.
+[Sequence neighborhoods](tacit/neighborhoods.flx) compute prefix, suffix,
+and block totals, including the short final block.
 
 [Functions](basics/functions.flx) contrasts direct calls, named parameters
 and `@ f x` for function values. [Trees](basics/trees.flx) keep names for

@@ -300,3 +300,50 @@ check := ^+ mapped;
     }
     invalid(CoreOp::Map, true);
 }
+
+#[test]
+fn sequence_neighborhood_admission_rechecks_direct_and_reference_result_types() {
+    use flux_lang::types::{Prim, Type};
+
+    let source = r#"
+src := [1z 2z 4z]
+prefix := @[ &+/ src
+suffix := @] &+/ src
+blocks := @][ 2n &+/ src
+pref : ([z] -> z) -> [z] -> [z] := &@[
+suff : ([z] -> z) -> [z] -> [z] := &@]
+block : n -> ([z] -> z) -> [z] -> [z] := &@][
+"#;
+    let parsed = parser::parse_with_syntax(source, parser::SyntaxPolicy::Canonical).unwrap();
+    let prepared = semantic::prepare(&parsed, Mode::Script, Policy::TypedOnly).unwrap();
+    let valid = prepared.hir().unwrap();
+    for op in [
+        CoreOp::PrefixWindowMap,
+        CoreOp::SuffixWindowMap,
+        CoreOp::SequenceBlockMap,
+    ] {
+        for reference in [false, true] {
+            let mut forged = valid.clone();
+            let node = forged
+                .arena
+                .iter_mut()
+                .find(|node| match node.kind {
+                    ExprKind::Call(Target::Builtin(target), _) => !reference && target == op,
+                    ExprKind::Reference(Target::Builtin(target)) => reference && target == op,
+                    _ => false,
+                })
+                .expect("checked neighborhood identity");
+            let mut result = &mut node.ty;
+            while let Type::Fun(_, next) = result {
+                result = next;
+            }
+            *result = Type::Seq(Box::new(Type::Prim(Prim::B)));
+            let error = hir::validate(&forged).unwrap_err();
+            assert_eq!(error.structured().unwrap().category, Category::InvalidHir);
+            assert!(
+                error.message.contains("contextual operation disagrees"),
+                "{op:?} (reference={reference}): {error}"
+            );
+        }
+    }
+}
