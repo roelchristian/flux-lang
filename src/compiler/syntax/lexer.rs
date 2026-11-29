@@ -133,6 +133,15 @@ fn canonical_symbol_at(bytes: &[u8]) -> Option<&'static str> {
             return Some(modifier);
         }
     }
+    if matches!(bytes, [b'@', b'[' | b'>', ..]) {
+        if let Some(operator) = crate::builtins::VICINIA_SYMBOLS
+            .iter()
+            .copied()
+            .find(|op| bytes.starts_with(op.as_bytes()))
+        {
+            return Some(operator);
+        }
+    }
     if matches!(bytes, [b'@', b'>' | b'/', ..]) {
         if let Some(operator) = crate::builtins::COMPOSITIO_SYMBOLS
             .iter()
@@ -468,10 +477,17 @@ fn lex_with(
             b'-' if bytes.get(i + 1).is_some_and(u8::is_ascii_digit) => numeral_end(bytes, i)?,
             b'a'..=b'z' => {
                 let mut end = take_while(bytes, i + 1, ident_continue);
-                if bytes.get(end) == Some(&b'.')
-                    && bytes.get(end + 1).is_some_and(|b| ident_start(*b))
-                {
-                    end = take_while(bytes, end + 2, ident_continue);
+                if bytes.get(end) == Some(&b'.') {
+                    if bytes.get(end + 1).is_some_and(|b| ident_start(*b)) {
+                        end = take_while(bytes, end + 2, ident_continue);
+                    } else if bytes.get(end + 1) == Some(&b'@')
+                        && symbol(&bytes[end + 1..]) == Some(crate::builtins::WINDOW_MAP)
+                    {
+                        // A symbolic native member is qualified exactly like a
+                        // named one. Only the canonical scanner recognizes it;
+                        // resolution still checks which namespace was imported.
+                        end += 1 + crate::builtins::WINDOW_MAP.len();
+                    }
                 }
                 end
             }
@@ -676,6 +692,36 @@ mod tests {
             "340282366920938463463374607431768211456é",
         ] {
             assert!(lex(malformed).is_err(), "{malformed}");
+        }
+    }
+
+    #[test]
+    fn window_compounds_are_canonical_without_consuming_sequence_delimiters() {
+        let source = "@[] @>[] arr.@[] a.@[] @[1z] @ [] &a.@[] a.@[1z]";
+        let canonical = lex_canonical(source).unwrap();
+        assert_eq!(
+            canonical
+                .iter()
+                .map(|token| token.text.as_str())
+                .collect::<Vec<_>>(),
+            [
+                "@[]", "@>[]", "arr.@[]", "a.@[]", "@", "[", "1z", "]", "@", "[", "]", "&",
+                "a.@[]", "a", ".", "@", "[", "1z", "]",
+            ]
+        );
+        for token in &canonical {
+            assert_eq!(&source[token.start..token.end], token.text);
+        }
+        let old = "@[] @>[] arr.@[]";
+        for legacy in [lex(old).unwrap(), lex_ordo(old).unwrap()] {
+            assert_eq!(
+                legacy
+                    .iter()
+                    .map(|token| token.text.as_str())
+                    .collect::<Vec<_>>(),
+                ["@", "[", "]", "@>", "[", "]", "arr", ".", "@", "[", "]"]
+            );
+            assert!(legacy_boundary(old, &legacy[0], &legacy[1]));
         }
     }
 

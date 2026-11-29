@@ -321,7 +321,7 @@ pub(super) fn handles(op: CoreOp) -> bool {
 
 pub(super) fn apply(
     op: CoreOp,
-    args: &[V],
+    args: Vec<V>,
     types: &[Type],
     output: &Type,
     eval: &mut Eval<'_>,
@@ -332,6 +332,7 @@ pub(super) fn apply(
     if tensor::handles(op) {
         return tensor::apply(op, args, types, output, eval, span);
     }
+    let args = args.as_slice();
     match (op, args, types) {
         (ArrayReshape, [dims, xs], [_, _]) => Dense::pack(shape(dims, span)?, seq(xs, span)?, span),
         (ArrayForm, [dims, xs], [_, input]) => {

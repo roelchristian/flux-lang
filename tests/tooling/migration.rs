@@ -225,3 +225,64 @@ fn lexis_separates_historical_punctuation_without_editing_trivia() {
     );
     assert_eq!(flux_lang::format_source(&formatted).unwrap(), formatted);
 }
+
+#[test]
+fn vicinia_compound_does_not_change_preexisting_migration_candidates() {
+    let source = concat!(
+        "count(xs:[z]):n := # xs\r\n",
+        "\r\n",
+        "!^ =>\r\n",
+        "    ! print (\"@[]\", @ &count[]) -- @[] here is comment text\r\n",
+    );
+    let directory = TempDir::with_script("flux-vicinia-migration", "old.flx", source);
+    for version in ["0.40", "0.41", "0.42", "0.45", "0.46"] {
+        let output = script_output(&directory, ["migrate", "--to", version], "old.flx");
+        assert!(output.status.success(), "{version}: {output:?}");
+        assert_eq!(output.stdout, source.as_bytes(), "{version}");
+    }
+    assert_eq!(
+        fs::read(directory.join("old.flx")).unwrap(),
+        source.as_bytes()
+    );
+    let output = script_output(&directory, ["--canonical-syntax", "run-hir"], "old.flx");
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(output.stdout, b"(@[], 0)\n");
+}
+
+#[test]
+fn old_at_followed_by_an_empty_sequence_was_not_a_callable_form() {
+    let plain = "output := @[] 1z\n";
+    let reified = concat!(
+        "keep(f:(z -> z) -> z -> z, xs:[z]):[z] := xs\n",
+        "output := keep &@[]\n",
+    );
+    let raised = concat!("output := ^ =>\n", "    @[] (^: \"stopped\")\n",);
+    for (source, message) in [
+        (plain, "cannot unify ["),
+        (reified, "@ is a special form, not a function reference"),
+        (raised, "cannot unify ["),
+    ] {
+        let directory = TempDir::with_script("flux-vicinia-old-apply", "old.flx", source);
+        let output = script_output(&directory, ["--historical-syntax", "check"], "old.flx");
+        assert!(
+            !output.status.success() && output.stdout.is_empty(),
+            "{output:?}"
+        );
+        assert!(
+            String::from_utf8_lossy(&output.stderr).contains(message),
+            "{output:?}"
+        );
+        // Spacing is still the explicit way to request ordinary application
+        // rather than the canonical contiguous window operator.
+        directory.write("spaced.flx", source.replace("@[]", "@ []"));
+        let spaced = script_output(&directory, ["--canonical-syntax", "check"], "spaced.flx");
+        assert!(
+            !spaced.status.success() && spaced.stdout.is_empty(),
+            "{spaced:?}"
+        );
+        assert!(
+            String::from_utf8_lossy(&spaced.stderr).contains(message),
+            "{spaced:?}"
+        );
+    }
+}

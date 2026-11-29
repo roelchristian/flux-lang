@@ -107,7 +107,15 @@ const ACTION_CONTEXTS: &[Case] = &[
     ("@:", "! (@ (@ action_map &inc) (act.pure 7z))", "8"),
 ];
 
-const CANONICAL_CONTEXTS: &[Case] = &[("@//", "@// [?1 3z ?1 4z]", "?1 [3 4]")];
+const CANONICAL_SYMBOLIC: &[Case] = &[
+    ("@//", "@// [?1 3z ?1 4z]", "?1 [3 4]"),
+    ("@[]", "@[] 2n &+/ [1z 2z 3z]", "[3 5]"),
+    (
+        "arr.@[]",
+        ",. (arr.@[] [1n] [2n] &(+/ ,.) (#* [3n] [1z 2z 3z]))",
+        "[3 5]",
+    ),
+];
 
 const PURE_CONTEXTS: &[Case] = &[
     ("@::", "@:: (?1 &inc) (?1 4z)", "?1 5"),
@@ -964,7 +972,7 @@ fn every_runtime_registry_entry_has_a_strict_fixture() {
         RESULT_CONSTRUCTORS,
         ACTION_CONTEXTS,
         PURE_CONTEXTS,
-        CANONICAL_CONTEXTS,
+        CANONICAL_SYMBOLIC,
         COLLECTIONS,
         REDUCTIONS,
         RECORDS,
@@ -1007,12 +1015,12 @@ fn every_runtime_registry_entry_has_a_strict_fixture() {
 }
 
 #[test]
-fn canonical_contextual_builtins_execute_in_hir() {
-    // Historical compact @ + // remains two tokens; use the canonical CLI.
-    for &(op, expr, expected) in CANONICAL_CONTEXTS {
+fn canonical_symbolic_builtins_execute_in_hir() {
+    // Newly registered compounds intentionally have different historical boundaries.
+    for &(op, expr, expected) in CANONICAL_SYMBOLIC {
         let f = script(
-            "builtin-canonical-contexts",
-            &format!("!^ =>\n    ! print ({expr})\n"),
+            "builtin-canonical-symbolic",
+            &format!("<< \"arr\"\n\n!^ =>\n    ! print ({expr})\n"),
         );
         let output = canonical_flux()
             .current_dir(f.path())

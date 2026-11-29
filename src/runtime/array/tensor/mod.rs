@@ -1,5 +1,5 @@
 //! Checked rank, cell, frame, and axis operations.
-use super::{dense, element, invariant, CoreOp, Eval, Span, Type, R, V};
+use super::{dense, element, invariant, rankmap, CoreOp, Eval, Span, Type, R, V};
 
 mod contract;
 mod index;
@@ -21,20 +21,44 @@ pub(super) fn handles(op: CoreOp) -> bool {
             | ArrayGather
             | ArrayScatter
             | ArrayWindow
+            | ArrayWindowMap
             | ArrayConvolve
     )
 }
 
 pub(super) fn apply(
     op: CoreOp,
-    args: &[V],
+    args: Vec<V>,
     types: &[Type],
     output: &Type,
     eval: &mut Eval<'_>,
     span: Span,
 ) -> R<V> {
     use CoreOp::*;
-    match (op, args, types) {
+    if op == ArrayWindowMap {
+        let [axes, widths, f, a]: [V; 4] = args
+            .try_into()
+            .map_err(|_| invariant(span, "invalid checked tensor window-map arity"))?;
+        let [_, _, _, t] = types else {
+            return Err(invariant(span, "missing checked tensor window-map inputs"));
+        };
+        let input = dense(&a, span)?;
+        let view = window::window(&axes, &widths, input, span)?;
+        // The validated window view appends one cell dimension per
+        // supplied axis, in axis-list order. Rank mapping uses the
+        // remaining dimensions as its logical row-major frame.
+        let view = dense(&view, span)?;
+        let rank = view.shape().len() - input.shape().len();
+        // The view retains shared backing, not the consumed argument
+        // wrappers or the now-unused axis and width sequences.
+        drop((axes, widths, a));
+        // Retain the work checkpoints of a separate dense rank-map
+        // dispatch and kernel entry, after successful window admission.
+        eval.tick(span)?;
+        eval.tick(span)?;
+        return rankmap(rank, &f, view, t, element(output, span)?, eval, span);
+    }
+    match (op, args.as_slice(), types) {
         (ArrayRankPair, [ranks, f, a, b], [_, _, ta, tb]) => rank::rank2(
             ranks,
             f,

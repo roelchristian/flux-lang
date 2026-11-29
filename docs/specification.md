@@ -349,6 +349,7 @@ function to the enclosing inputs:
 | `?: (> . 0z)` | Filter the unary input with a positive element predicate. |
 | `@/ *` | Reduce the unary input without a seed; the result is optional. |
 | `/: + 0z`, `\: + 0z` | Fold or scan the unary input using a seed. |
+| `@[] 3n +/` | Apply the sum callback to each full width-three window of the unary sequence input. |
 | `? (> . 0z) . -:` | Evaluate the condition, then only the chosen branch. |
 
 This rule also applies to the corresponding qualified native operations,
@@ -417,6 +418,7 @@ modifiers themselves to be passed around and partially applied.
 | `@** N F` | Apply F successively N times to one input. F preserves the input type; N is a natural. Zero steps return the original input. Iterations and callback work are metered. |
 | `@# K F` | Apply F to rank-K cells of an array, as in `arr.rank K F ARRAY`. |
 | `@*: F` | Apply the binary F to the Cartesian pairs of two dense arrays, as in `arr.outer F A B`. |
+| `@>[] W F` | Construct a unary sequence function; on input XS, apply `@[] W F XS`. |
 
 In a modern tacit body these forms designate the same modifiers, using
 the enclosing input(s) when a modified function is the body or a branch.
@@ -425,7 +427,10 @@ Write `back/2 => @~ -`, `offset/1 => @** 3n inc` or
 not all-input tacit branches. A tacit count or rank is a literal or an
 explicit `@=` capture. A callback failure stops iteration at that
 step; actions returned as values remain suspended. Use the ordinary
-modifier form when constructing a function with a computed count.
+modifier form when constructing a function with a computed count. The
+same tacit literal-or-capture rule applies to the width in `@>[]`. For
+example, `rollsum => @>[] 3n +/` uses the modifier's result as a unary
+callable; the direct tacit form is `rollsum => @[] 3n +/`.
 
 `@:: MF MX` is contextual application, `@>> F MX` is bind, and
 `@>/ F XS` traverses a sequence with a contextual callback.
@@ -706,6 +711,8 @@ not a set of automatic rewrites or parsing rules:
 bind, traversal, composition and collection, respectively. `@~`, `@**`, `@#` and `@*:` construct function modifiers.
 Repeated composition `@**` derives from power, and outer application
 `@*:` from the Cartesian product. The explicit fork `@*` stays distinct.
+`@[]` applies a function to successive full windows; `@>[]` fixes its
+width and callback to make a reusable function.
 Standalone `@>` remains retired. `~=` is recognized for diagnostics but
 is not implemented and is not part of the canonical calculus. [Fluxus](#lazy-sequences-and-bounded-batches-fluxus) provides
 namespace-qualified `stream.*` operations. Do not spell a lazy pull or
@@ -727,6 +734,9 @@ introducing a standalone callable token. Use `@ #`
 and `@ ~` where application to an independent operator is intended, and
 `@* *` when multiplying in an explicit fork. Accepted compatibility tokenizations such as
 `@.field` and `@&f` are not the preferred way to spell these calls.
+Write `@[]` and `@>[]` without spaces for window application and
+its modifier. Separate independent symbols, such as `@ []`, when
+application punctuation and an empty bracket pair are intended.
 
 | Compatibility spelling | Prefer in new source |
 | --- | --- |
@@ -1113,11 +1123,15 @@ leading axes form its *frame*. Rank-zero cells are arrays of shape
 | `arr.rank2 [KA KB] F A B` | Pass trailing rank-KA and rank-KB cells to a checked binary function. Broadcast only the two frames, using the ordinary trailing-axis rule. The two cell shapes and element types need not match. Collect results in the broadcast frame shape. |
 | `arr.stack S CELLS` | Append cell shape S to the frame shape of the dense array of dense cells. Every present cell must have exactly shape S. The explicit shape remains meaningful even for an empty frame. |
 | `arr.window AXES WIDTHS A` | Take a shared-storage view of every full unit-stride window. AXES lists distinct one-based axes; WIDTHS supplies one positive natural width per axis. Shorten each selected axis to `max(length - width + 1, 0)`, then append the window widths in their supplied order. No axes returns a view of the original shape. |
+| `arr.@[] AXES WIDTHS F A` | Apply a unary callback to each dense window cell. Use the same axes, widths, frame shape and cell order as windowing followed by rank mapping. The callback's result is one element of the frame, not an extra axis. |
 
 Rank callbacks run once per frame coordinate in logical row-major order.
 An empty frame makes no calls; an existing coordinate with a zero-width
 cell supplies an empty array. Use rank mapping on window cells, as in the
-[sampled sensor example](../examples/mathematics/tensor.flx).
+[sampled sensor example](../examples/mathematics/tensor.flx), or use
+`arr.@[]` when only the callback results are needed. The qualified form
+requires importing `arr` (an import alias can replace that qualifier);
+the sequence form `@[]` requires no import.
 
 | Operation | Contract |
 | --- | --- |
@@ -1209,6 +1223,7 @@ count toward the execution budget.
 | Operation | Contract |
 | --- | --- |
 | `arr.windows W XS` | Return full, overlapping windows of positive natural width W in input order. A wide window yields no rows. |
+| `@[] W F XS` | Apply a unary callback of type `[~a] -> ~b` to each full window in sequence XS. Return the ordinary sequence of results `[~b]`. |
 | `arr.select IS XS` | Gather by one-based natural indices, allowing duplicates and reordering. Return absence if any index is invalid. |
 | `arr.grade KEY XS` | Return a stable ascending permutation of one-based indices. Evaluate KEY once per item; keys must satisfy `ord`. |
 | `arr.permute IS XS` | Reorder by a complete permutation. Reject missing, repeated or invalid positions. |
@@ -1224,6 +1239,29 @@ before execution, including rank, dimensions and logical elements.
 choice. See [dense views](../examples/mathematics/dense-views.flx),
 [checked contractions](../examples/mathematics/matrix-contraction.flx)
 and [axis reductions](../examples/mathematics/axis-reduction.flx).
+
+### Window application
+
+`@[] W F XS` evaluates its operands once, from left to right. W is a
+positive natural. After the operands have been evaluated, admit the
+same full, overlapping windows as `arr.windows W XS`. Invoke F once per
+window, from the first start position to the last, passing it an ordinary
+sequence of W consecutive elements in source order. The step is one.
+There is no padding, partial prefix or suffix, or block partitioning.
+Zero width is a diagnostic. A width larger than the source length,
+including every valid width for an empty source, yields an empty sequence
+without calling F. Existing resource limits apply to window admission and
+callback work.
+
+F may return any checked value. Optionals and Results are collected as
+values without unwrapping, and an action returned by F remains suspended.
+A fatal callback error stops the traversal at the first failing window.
+For a reusable function, `@>[] W F` evaluates W and F when constructed;
+it invokes no callback until applied to a source sequence, then follows
+the direct operation. A direct tacit body can omit XS for a unary input,
+or specify a branch explicitly, as in `roll/2 => @[] 3n +/ $2`.
+The [moving summaries example](../examples/tacit/windows.flx) uses both
+forms and compares the separate dense-array operation.
 
 ## Relational operations
 

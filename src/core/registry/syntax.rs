@@ -13,6 +13,10 @@ pub enum SyntaxStatus {
 /// New contextual compounds leave historical lexical boundaries untouched.
 pub(crate) const COMPOSITIO_SYMBOLS: &[&str] = &["@>.", "@//"];
 
+pub(crate) const WINDOW_MAP: &str = "@[]";
+const WINDOW_MODIFIER: &str = "@>[]";
+pub(crate) const VICINIA_SYMBOLS: &[&str] = &[WINDOW_MODIFIER, WINDOW_MAP];
+
 /// Stable lowering identity, independent of the spelling used in source.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Combinator {
@@ -24,13 +28,14 @@ pub(crate) enum Combinator {
     Iterate,
     Rank,
     Outer,
+    WindowMap,
 }
 
 impl Combinator {
     pub(crate) fn modifier_callback_arity(self) -> Option<usize> {
         match self {
             Self::Flip | Self::Outer => Some(2),
-            Self::Iterate | Self::Rank => Some(1),
+            Self::Iterate | Self::Rank | Self::WindowMap => Some(1),
             Self::Compose | Self::BindCompose | Self::Pair | Self::Product => None,
         }
     }
@@ -159,6 +164,13 @@ function_forms! {
     )
     .lowering(Combinator::Outer)
     .alias("@>*"),
+    form(
+        WINDOW_MODIFIER,
+        Some(2),
+        Some("n -> ([~a] -> ~b) -> [~a] -> [~b]"),
+        "Construct a unary sequence-window transform. Evaluate the width and callback at construction; visit windows only when the resulting function is applied.",
+    )
+    .lowering(Combinator::WindowMap),
     form(
         "@*",
         Some(3),
