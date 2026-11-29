@@ -127,7 +127,7 @@ fn pre_signa_symbol_at(bytes: &[u8]) -> Option<&'static str> {
         .find(|op| bytes.starts_with(op.as_bytes()))
 }
 
-fn canonical_symbol_at(bytes: &[u8]) -> Option<&'static str> {
+fn canonical_symbol_at<const NEIGHBORHOODS: bool>(bytes: &[u8]) -> Option<&'static str> {
     if bytes.starts_with(b"@") && matches!(bytes.get(1), Some(b'~' | b'*' | b'#')) {
         if let Some(modifier) = crate::builtins::signa_modifier_at(bytes) {
             return Some(modifier);
@@ -142,8 +142,10 @@ fn canonical_symbol_at(bytes: &[u8]) -> Option<&'static str> {
             return Some(operator);
         }
     }
-    if let Some(operator) = neighborhood_symbol_at(bytes) {
-        return Some(operator);
+    if NEIGHBORHOODS {
+        if let Some(operator) = neighborhood_symbol_at(bytes) {
+            return Some(operator);
+        }
     }
     if matches!(bytes, [b'@', b'>' | b'/', ..]) {
         if let Some(operator) = crate::builtins::COMPOSITIO_SYMBOLS
@@ -285,7 +287,7 @@ pub(crate) fn migration_boundary(source: &str, left: &Token, right: &Token, sign
     left.end == right.start && {
         let head = &source.as_bytes()[left.start..];
         let compound = if signa {
-            canonical_symbol_at(head)
+            canonical_symbol_at::<true>(head)
         } else {
             pre_signa_symbol_at(head)
         };
@@ -442,7 +444,21 @@ pub fn lex(source: &str) -> Result<Vec<Token>, Error> {
 /// operators must be separated explicitly. Historical source may require
 /// migration before using this token stream.
 pub fn lex_canonical(source: &str) -> Result<Vec<Token>, Error> {
-    lex_with(source, canonical_symbol_at)
+    lex_with(source, canonical_symbol_at::<true>)
+}
+
+/// Keep the canonical 0.47 compounds, but not Vicinitas neighborhoods.
+pub(crate) fn lex_vicinia(source: &str) -> Result<Vec<Token>, Error> {
+    lex_with(source, canonical_symbol_at::<false>)
+}
+
+/// A legacy list opener would be subsumed by the new prefix operator.
+/// Call only on adjacent token pairs from the canonical 0.47 scanner.
+pub(crate) fn vicinitas_boundary(source: &str, left: &Token, right: &Token) -> bool {
+    left.text == "@"
+        && right.text == "["
+        && left.end == right.start
+        && canonical_symbol_at::<true>(&source.as_bytes()[left.start..]) == Some("@[")
 }
 
 /// The Ordo token stream is retained so migration never has to guess
