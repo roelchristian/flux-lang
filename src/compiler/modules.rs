@@ -164,6 +164,7 @@ enum MigrationLex {
     OrdoRoot,
     OrdoGraph,
     ViciniaGraph,
+    PreTextusGraph,
 }
 
 /// Read a bounded, regular UTF-8 source fragment without parsing or executing it.
@@ -218,6 +219,11 @@ fn load_path(
         formatting,
         syntax,
         keep_legacy_tacit_arity,
+        migration_lex: if keep_legacy_tacit_arity {
+            MigrationLex::PreTextusGraph
+        } else {
+            MigrationLex::Current
+        },
         ..Loader::default()
     };
     let begin =
@@ -260,6 +266,11 @@ fn load_virtual_with_arity_policy(
     let mut loader = Loader {
         syntax,
         keep_legacy_tacit_arity,
+        migration_lex: if keep_legacy_tacit_arity {
+            MigrationLex::PreTextusGraph
+        } else {
+            MigrationLex::Current
+        },
         ..Loader::default()
     };
     let result = virtual_path(path).and_then(|root| {
@@ -301,6 +312,24 @@ pub(crate) fn load_vicinia_for_migration(path: &Path) -> Result<LoadedProgram, L
     };
     let result = virtual_path(path).and_then(|root| {
         let root_index = loader.visit(root.clone(), None, None, None)?;
+        Ok((root, root_index))
+    });
+    finish(path, loader, result)
+}
+
+/// Read an entire canonical 0.51 graph, or check a prior draft migration
+/// candidate as that version admitted it, without interpreting Textus fences.
+pub(crate) fn load_pre_textus_for_migration(
+    path: &Path,
+    overlay: Option<&str>,
+) -> Result<LoadedProgram, LoadError> {
+    let mut loader = Loader {
+        syntax: SyntaxPolicy::Canonical,
+        migration_lex: MigrationLex::PreTextusGraph,
+        ..Loader::default()
+    };
+    let result = virtual_path(path).and_then(|root| {
+        let root_index = loader.visit(root.clone(), None, overlay.map(Arc::from), None)?;
         Ok((root, root_index))
     });
     finish(path, loader, result)
@@ -639,7 +668,10 @@ impl Loader {
                         ModuleSyntax::new_ordo(&text, base)?
                     }
                     MigrationLex::ViciniaGraph => ModuleSyntax::new_vicinia(&text, base)?,
-                    _ => ModuleSyntax::new(&text, base, self.syntax)?,
+                    MigrationLex::PreTextusGraph | MigrationLex::OrdoRoot => {
+                        ModuleSyntax::new_pre_textus(&text, base)?
+                    }
+                    MigrationLex::Current => ModuleSyntax::new(&text, base, self.syntax)?,
                 };
                 (base, syntax)
             }

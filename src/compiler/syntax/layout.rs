@@ -4,7 +4,7 @@
 //! zero-width anchors in the original source; neither text nor offsets shift.
 
 use crate::{
-    lexer::{compact_tacit_opening, is_ident, Delimiter, Token},
+    lexer::{compact_tacit_opening, is_ident, is_string_literal, Delimiter, Token},
     parser::SyntaxPolicy,
     Error,
 };
@@ -106,10 +106,17 @@ fn lines(source: &str, tokens: &[Token]) -> Vec<Line> {
         .peekable();
     let mut start = 0;
     let mut result: Vec<Line> = Vec::new();
+    let mut previous_end = 0;
     for (i, token) in tokens.iter().enumerate() {
         while breaks.peek().is_some_and(|&next| next <= token.start) {
-            start = breaks.next().unwrap();
+            let next = breaks.next().unwrap();
+            // A multiline literal occupies one logical line. In particular,
+            // punctuation following its closing quote is on that same line.
+            if next > previous_end {
+                start = next;
+            }
         }
+        previous_end = token.end;
         if let Some(line) = result.last_mut().filter(|line| line.start == start) {
             line.end = i + 1;
         } else {
@@ -534,10 +541,11 @@ fn clear_root_tail<'a>(tokens: impl DoubleEndedIterator<Item = Lexeme<'a>> + Clo
                 return false;
             };
             let text = token.text;
-            let literal = text
-                .as_bytes()
-                .first()
-                .is_some_and(|b| b.is_ascii_digit() || matches!(b, b'"' | b'\''))
+            let literal = is_string_literal(text)
+                || text
+                    .as_bytes()
+                    .first()
+                    .is_some_and(|b| b.is_ascii_digit() || *b == b'\'')
                 || text.starts_with('-') && text.as_bytes().get(1).is_some_and(u8::is_ascii_digit);
             if literal {
                 debt = remain;

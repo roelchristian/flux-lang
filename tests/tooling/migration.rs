@@ -360,3 +360,52 @@ fn vicinitas_migration_is_read_only_and_does_not_guess_new_syntax() {
     let old = script_output(&directory, ["migrate", "--to", "0.48"], "new.flx");
     assert!(!old.status.success() && old.stdout.is_empty(), "{old:?}");
 }
+
+#[test]
+fn textus_migration_separates_old_cardinality_without_rewriting_literal_text() {
+    let source = concat!(
+        "-- Preserve #\"in a comment\".\r\n",
+        "length := #\"café\"\r\n",
+        "quoted := \"inside #\\\"a string\\\"\"\r\n",
+        "adjacent := [\"\"\"a\"]\r\n",
+        "!^ =>\r\n",
+        "    ! print (length, quoted, # adjacent)\r\n",
+    );
+    let dir = TempDir::with_script("flux-textus-migration", "old.flx", source);
+    let output = script_output(&dir, ["migrate", "--to", "0.52"], "old.flx");
+    assert!(output.status.success(), "{output:?}");
+    let updated = String::from_utf8(output.stdout).unwrap();
+    assert_eq!(updated, source.replace("#\"café\"", "# \"café\""));
+    assert_eq!(fs::read(dir.join("old.flx")).unwrap(), source.as_bytes());
+    dir.write("new.flx", updated);
+    for mode in [
+        ["--canonical-syntax"].as_slice(),
+        &["--canonical-syntax", "run-hir"],
+    ] {
+        let run = script_output(&dir, mode.iter().copied(), "new.flx");
+        assert!(run.status.success() && run.stderr.is_empty(), "{run:?}");
+        assert_eq!(run.stdout, b"(4, inside #\"a string\", 2)\n");
+    }
+}
+
+#[test]
+fn textus_migration_checks_the_import_graph_without_editing_it() {
+    let root = "<< \"./library.flx\" : old\n!^ =>\n    ! print old.size\n";
+    let library = "size : n := #\"old\"\n>> (size)\n";
+    let dir = TempDir::with_script("flux-textus-migration-graph", "old.flx", root);
+    let lib = dir.write("library.flx", library);
+    let blocked = script_output(&dir, ["migrate", "--to", "0.52"], "old.flx");
+    assert!(
+        !blocked.status.success() && blocked.stdout.is_empty(),
+        "{blocked:?}"
+    );
+    assert!(String::from_utf8_lossy(&blocked.stderr).contains("library.flx:1"));
+    assert_eq!(fs::read_to_string(&lib).unwrap(), library);
+    let repaired = migrate_path(&lib, MigrationTarget::Textus).unwrap();
+    assert_eq!(repaired, "size : n := # \"old\"\n>> (size)\n");
+    dir.write("library.flx", repaired);
+    assert_eq!(
+        migrate_path(dir.join("old.flx"), MigrationTarget::Textus).unwrap(),
+        root
+    );
+}

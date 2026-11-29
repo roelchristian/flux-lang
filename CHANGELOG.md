@@ -8,6 +8,7 @@ For later snapshots, use the [reference history](https://github.com/roelchristia
 
 ### Draft 0.52 Textus
 - Textus I: Permit direct UTF-8 in string and character literals and in comments; keep the program grammar ASCII and require escaping bidi controls.
+- Textus II: Add paired-hash raw strings and indentation-aware triple-quoted literals; migrate formerly compact cardinality at the lexical boundary.
 
 ## Draft 0.51
 
