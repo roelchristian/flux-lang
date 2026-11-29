@@ -153,16 +153,17 @@ struct Loader {
     root_text: Option<Arc<str>>,
     formatting: bool,
     syntax: SyntaxPolicy,
-    ordo_admission: OrdoAdmission,
+    migration_lex: MigrationLex,
     keep_legacy_tacit_arity: bool,
 }
 
 #[derive(Clone, Copy, Default)]
-enum OrdoAdmission {
+enum MigrationLex {
     #[default]
-    None,
-    RootOnly,
-    Graph,
+    Current,
+    OrdoRoot,
+    OrdoGraph,
+    ViciniaGraph,
 }
 
 /// Read a bounded, regular UTF-8 source fragment without parsing or executing it.
@@ -276,15 +277,30 @@ pub(crate) fn load_ordo_for_migration(
     let mut loader = Loader {
         syntax: SyntaxPolicy::Canonical,
         keep_legacy_tacit_arity: true,
-        ordo_admission: if overlay.is_some() {
-            OrdoAdmission::Graph
+        migration_lex: if overlay.is_some() {
+            MigrationLex::OrdoGraph
         } else {
-            OrdoAdmission::RootOnly
+            MigrationLex::OrdoRoot
         },
         ..Loader::default()
     };
     let result = virtual_path(path).and_then(|root| {
         let root_index = loader.visit(root.clone(), None, overlay.map(Arc::from), None)?;
+        Ok((root, root_index))
+    });
+    finish(path, loader, result)
+}
+
+/// Read the complete input graph using canonical 0.47 tokens, never guessing
+/// whether a new neighborhood sign was meant as a legacy application.
+pub(crate) fn load_vicinia_for_migration(path: &Path) -> Result<LoadedProgram, LoadError> {
+    let mut loader = Loader {
+        syntax: SyntaxPolicy::Canonical,
+        migration_lex: MigrationLex::ViciniaGraph,
+        ..Loader::default()
+    };
+    let result = virtual_path(path).and_then(|root| {
+        let root_index = loader.visit(root.clone(), None, None, None)?;
         Ok((root, root_index))
     });
     finish(path, loader, result)
@@ -617,15 +633,13 @@ impl Loader {
             Some(overlay) => overlay,
             None => {
                 let base = self.source(path.clone(), text.clone(), at)?;
-                let ordo = match self.ordo_admission {
-                    OrdoAdmission::None => false,
-                    OrdoAdmission::RootOnly => import.is_none(),
-                    OrdoAdmission::Graph => true,
-                };
-                let syntax = if ordo {
-                    ModuleSyntax::new_ordo(&text, base)?
-                } else {
-                    ModuleSyntax::new(&text, base, self.syntax)?
+                let syntax = match self.migration_lex {
+                    MigrationLex::OrdoGraph => ModuleSyntax::new_ordo(&text, base)?,
+                    MigrationLex::OrdoRoot if import.is_none() => {
+                        ModuleSyntax::new_ordo(&text, base)?
+                    }
+                    MigrationLex::ViciniaGraph => ModuleSyntax::new_vicinia(&text, base)?,
+                    _ => ModuleSyntax::new(&text, base, self.syntax)?,
                 };
                 (base, syntax)
             }

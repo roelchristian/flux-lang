@@ -2,7 +2,9 @@
 //! uses bound expression origins, not substrings or reconstructed source.
 use crate::{
     builtins,
-    lexer::{legacy_boundary, lex, lex_ordo, migration_boundary, Token},
+    lexer::{
+        legacy_boundary, lex, lex_ordo, lex_vicinia, migration_boundary, vicinitas_boundary, Token,
+    },
     modules::{self, ImportTarget, LoadedProgram},
     parser::{standard_owners, Expr, SyntaxId, SyntaxPolicy},
     resolve::{resolve_live, SymbolKind},
@@ -22,6 +24,7 @@ pub enum MigrationTarget {
     Signa,
     Constantia,
     Numerus,
+    Vicinitas,
 }
 
 impl MigrationTarget {
@@ -32,6 +35,7 @@ impl MigrationTarget {
             "0.42" => Some(Self::Signa),
             "0.45" => Some(Self::Constantia),
             "0.46" => Some(Self::Numerus),
+            "0.48" => Some(Self::Vicinitas),
             _ => None,
         }
     }
@@ -349,6 +353,7 @@ pub fn migrate_path(path: impl AsRef<Path>, target: MigrationTarget) -> Result<S
         MigrationTarget::Signa => symbolic(path.as_ref(), false),
         MigrationTarget::Constantia => symbolic(path.as_ref(), true),
         MigrationTarget::Numerus => numerus(path.as_ref()),
+        MigrationTarget::Vicinitas => vicinitas(path.as_ref()),
     }
 }
 
@@ -395,6 +400,46 @@ fn numerus(path: &Path) -> Result<String, PathError> {
             "Numerus migration could change checked execution; write the intended arity explicitly",
         );
         return Err(PathError::semantic(&old, diagnostic.into_error()));
+    }
+    Ok(migrated)
+}
+
+fn vicinitas(path: &Path) -> Result<String, PathError> {
+    use crate::diagnostic::{Category, Diagnostic, Span};
+
+    let old = modules::load_vicinia_for_migration(path)?;
+    let original = checked(&old)?;
+    let source = old.root_source();
+    let base = root_base(&old);
+    let tokens =
+        lex_vicinia(source).map_err(|error| PathError::semantic(&old, error.offset_by(base)))?;
+    let mut edits: Vec<_> = tokens
+        .windows(2)
+        .filter(|pair| vicinitas_boundary(source, &pair[0], &pair[1]))
+        .map(|pair| Edit {
+            span: pair[1].start..pair[1].start,
+            replacement: " ".to_owned(),
+        })
+        .collect();
+    let migrated = apply_edits(source, &mut edits)
+        .map_err(|error| PathError::semantic(&old, error.offset_by(base)))?;
+    let candidate =
+        modules::load_virtual_with_syntax(&old.root, &migrated, SyntaxPolicy::Canonical)?;
+    let canonical = checked(&candidate)?;
+    if !original
+        .hir()
+        .expect("typed-only preparation")
+        .same_migration_execution(canonical.hir().expect("typed-only preparation"))
+    {
+        let at = base + edits.first().map_or(0, |edit| edit.span.start);
+        let error = Diagnostic::new(
+            Category::MigrationBoundary,
+            Span::at(at),
+            "Vicinitas migration could change checked execution",
+        )
+        .into_error()
+        .with_help("separate the legacy application and list opener as `@ [`");
+        return Err(PathError::semantic(&old, error));
     }
     Ok(migrated)
 }
