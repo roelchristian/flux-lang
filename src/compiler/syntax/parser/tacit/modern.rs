@@ -375,6 +375,11 @@ impl Parser {
                     self.expect(")")?;
                     inner.kind
                 }
+                spelling if spelling.starts_with("&\"") => {
+                    let mark = self.origins.len();
+                    let nested = self.formatting_function(&token)?;
+                    Kind::Nested(nested, self.origins.split_off(mark))
+                }
                 "&{" => {
                     self.computational_opener(&token, "& =>")?;
                     let mark = self.origins.len();

@@ -14,6 +14,7 @@ const MAX_NESTED_TEMPLATES: usize = 16;
 #[derive(Clone, Copy, Eq, PartialEq)]
 pub(super) enum Kind {
     Interpolation,
+    Formatting,
 }
 
 pub(super) enum Part {
@@ -27,7 +28,11 @@ pub(super) struct Template {
 }
 
 pub(super) fn kind(bytes: &[u8]) -> Option<Kind> {
-    bytes.starts_with(b"$\"").then_some(Kind::Interpolation)
+    match bytes {
+        [b'$', b'"', ..] => Some(Kind::Interpolation),
+        [b'&', b'"', ..] => Some(Kind::Formatting),
+        _ => None,
+    }
 }
 
 fn line_start(bytes: &[u8], before: usize) -> usize {
@@ -193,12 +198,24 @@ fn unclosed_field(start: usize, multiline: bool) -> Error {
 fn field_end(
     source: &str,
     start: usize,
-    _kind: Kind,
+    kind: Kind,
     multiline: bool,
     level: usize,
 ) -> Result<usize, Error> {
     let bytes = source.as_bytes();
     let mut pos = start + 1;
+    if kind == Kind::Formatting {
+        while let Some(&b) = bytes.get(pos) {
+            match b {
+                b'}' => return Ok(pos),
+                b'{' | b'"' | b'\r' | b'\n' => break,
+                _ => pos += source_scalar(source, pos)?.len_utf8(),
+            }
+        }
+        return Err(
+            Error::new(start, "invalid or unterminated format hole").with_excerpt(start + 1)
+        );
+    }
     let mut braces = 0usize;
     while let Some(&b) = bytes.get(pos) {
         let next = match b {
