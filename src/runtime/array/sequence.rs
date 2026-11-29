@@ -50,9 +50,9 @@ fn windows(width: &V, input: &V, span: Span) -> R<V> {
     SharedValues::try_collect(
         count,
         span,
-        input.windows(width).map(|window| {
-            SharedValues::try_collect(width, span, window.iter().cloned().map(Ok)).map(V::Sequence)
-        }),
+        input
+            .windows(width)
+            .map(|window| SharedValues::try_clone_slice(window, span).map(V::Sequence)),
     )
     .map(V::Sequence)
 }
@@ -248,6 +248,32 @@ mod tests {
         assert_eq!(repr(&value(windows(&n(i128::MAX), &source, span))), "[]");
         assert!(windows(&n(0), &source, span).is_err());
         assert!(windows(&n(400), &ns(&[1; 800]), span).is_err());
+    }
+
+    #[test]
+    fn window_copies_admit_and_release_the_same_nested_slot_budget() {
+        let source = ns(&[1, 2, 3, 4]);
+        let span = Span::at(0);
+        for slots in [7, 8] {
+            let budget = slots * size_of::<V>();
+            let _scope = resources::enter(resources::RuntimeOptions {
+                resources: resources::ResourcePolicy {
+                    max_memory: budget,
+                    ..Default::default()
+                },
+                ..Default::default()
+            })
+            .unwrap();
+            let result = windows(&n(3), &source, span);
+            if slots == 8 {
+                let windows = value(result);
+                assert_eq!(resources::available_memory(), 0);
+                assert_eq!(repr(&windows), "[[1 2 3] [2 3 4]]");
+            } else {
+                assert!(result.is_err());
+            }
+            assert_eq!(resources::available_memory(), budget);
+        }
     }
 
     #[test]
