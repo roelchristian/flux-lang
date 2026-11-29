@@ -204,6 +204,23 @@ macro_rules! math_registry {
     };
 }
 
+const SHAPE_SYMBOL: &str = "#.";
+const FORM_SYMBOL: &str = "#*";
+const DOT_SYMBOL: &str = "*/.";
+const MAT_MUL_SYMBOL: &str = "*/:";
+const CONTRACT_SYMBOL: &str = "*/#";
+
+/// Import-free spellings first recognized by the canonical Tensor II scanner.
+/// Keep these attached to the existing operation entries; qualified names do
+/// not become implicit prelude bindings.
+pub(crate) const TENSOR_SYMBOLS: &[&str] = &[
+    SHAPE_SYMBOL,
+    FORM_SYMBOL,
+    DOT_SYMBOL,
+    MAT_MUL_SYMBOL,
+    CONTRACT_SYMBOL,
+];
+
 /// Registry of exact names; selectors such as .field are generated forms, not entries.
 pub static REGISTRY: &[Builtin] = with_math_catalog!(math_registry(
     internal!(RecMerge, "rec.merge", 2, Household, Dependent),
@@ -216,7 +233,7 @@ pub static REGISTRY: &[Builtin] = with_math_catalog!(math_registry(
     internal!(RecPreview, "rec.preview", 2, Household, Dependent),
     internal!(RecOverSome, "rec.over_some", 3, Household, Dependent),
     internal!(ArrayReshape, "arr.reshape", 2, Household, Collection),
-    internal!(ArrayShape, "arr.shape", 1, Household, Collection, aliases: &["dim"]),
+    internal!(ArrayShape, "arr.shape", 1, Household, Collection, aliases: &["dim", SHAPE_SYMBOL]),
     internal!(ArrayRavel, "arr.ravel", 1, Household, Collection),
     internal!(ArrayAt, "arr.at", 2, Household, Collection),
     internal!(ArrayMap, "arr.map", 2, Household, Collection),
@@ -227,7 +244,7 @@ pub static REGISTRY: &[Builtin] = with_math_catalog!(math_registry(
     internal!(ArrayStack, "arr.stack", 2, Household, Collection),
     internal!(ArrayReduceAxes, "arr.reds", 3, Fold, Reduction),
     internal!(ArrayFoldAxes, "arr.folds", 4, Fold, Reduction),
-    internal!(ArrayContract, "arr.contract", 4, Arithmetic, Collection),
+    internal!(ArrayContract, "arr.contract", 4, Arithmetic, Collection, aliases: &[CONTRACT_SYMBOL]),
     internal!(ArrayGather, "arr.gather", 3, Lookup, Collection),
     internal!(ArrayScatter, "arr.scatter", 4, Household, Collection),
     internal!(ArrayWindow, "arr.window", 3, Household, Collection),
@@ -237,14 +254,14 @@ pub static REGISTRY: &[Builtin] = with_math_catalog!(math_registry(
     internal!(ArraySelect, "arr.select", 2, Household, Collection),
     internal!(ArrayGrade, "arr.grade", 2, Household, Collection),
     internal!(ArrayPermute, "arr.permute", 2, Household, Collection),
-    prelude!(ArrayForm, "form", 2, Household, Collection),
+    prelude!(ArrayForm, "form", 2, Household, Collection, aliases: &[FORM_SYMBOL]),
     internal!(ArrayAxes, "arr.axes", 2, Household, Collection),
     internal!(ArraySection, "arr.sect", 3, Household, Collection),
     internal!(ArrayReduce, "arr.red", 3, Fold, Reduction),
     internal!(ArrayFold, "arr.fold", 4, Fold, Reduction),
     internal!(ArrayScanAxis, "arr.scana", 4, Fold, Collection),
-    internal!(ArrayDot, "arr.dot", 2, Arithmetic, Reduction),
-    internal!(ArrayMatMul, "arr.mul", 2, Arithmetic, Collection),
+    internal!(ArrayDot, "arr.dot", 2, Arithmetic, Reduction, aliases: &[DOT_SYMBOL]),
+    internal!(ArrayMatMul, "arr.mul", 2, Arithmetic, Collection, aliases: &[MAT_MUL_SYMBOL]),
     internal!(ArrayDiag, "arr.diag", 1, Household, Collection),
     prelude!(Add, "+", 2, Arithmetic, Elementwise),
     prelude!(Sub, "-", 2, Arithmetic, Elementwise),
@@ -541,7 +558,11 @@ const PRELUDE_ALIASES: &[&str] = &[
 
 pub fn prelude_arity(name: &str) -> Option<usize> {
     lookup(name)
-        .filter(|b| (b.prelude && b.canonical == name) || PRELUDE_ALIASES.contains(&name))
+        .filter(|b| {
+            (b.prelude && b.canonical == name)
+                || PRELUDE_ALIASES.contains(&name)
+                || TENSOR_SYMBOLS.contains(&name)
+        })
         .map(|b| b.arity)
 }
 
@@ -576,7 +597,9 @@ mod tests {
                 assert!(names.insert(*a), "duplicate {a}");
                 assert_eq!(lookup(a), Some(b));
                 assert!(
-                    PRELUDE_ALIASES.contains(a) || prelude_arity(a).is_none(),
+                    PRELUDE_ALIASES.contains(a)
+                        || TENSOR_SYMBOLS.contains(a)
+                        || prelude_arity(a).is_none(),
                     "alias should not leak into prelude"
                 );
             }
@@ -654,6 +677,28 @@ mod tests {
         assert_eq!(prelude_arity("@/"), Some(2));
         assert_eq!(for_operation(CoreOp::Reduce), lookup("@/"));
         assert_eq!(prelude_arity("statistics.mean"), None);
+    }
+
+    #[test]
+    fn tensor_symbols_reuse_registered_operations_without_exporting_qualified_names() {
+        assert_eq!(TENSOR_SYMBOLS.len(), 5);
+        for (symbol, name, op, arity) in [
+            ("#.", "arr.shape", CoreOp::ArrayShape, 1),
+            ("#*", "form", CoreOp::ArrayForm, 2),
+            ("*/.", "arr.dot", CoreOp::ArrayDot, 2),
+            ("*/:", "arr.mul", CoreOp::ArrayMatMul, 2),
+            ("*/#", "arr.contract", CoreOp::ArrayContract, 4),
+        ] {
+            assert!(TENSOR_SYMBOLS.contains(&symbol));
+            assert_eq!(lookup(symbol), for_operation(op));
+            assert_eq!(lookup(symbol), lookup(name));
+            assert_eq!(prelude_arity(symbol), Some(arity));
+            assert_eq!(runtime_arity(symbol), Some(arity));
+            if name.starts_with("arr.") {
+                assert_eq!(prelude_arity(name), None);
+            }
+        }
+        assert_ne!(lookup("#*"), lookup("arr.reshape"));
     }
 
     #[test]
