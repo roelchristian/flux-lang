@@ -3,6 +3,24 @@ use super::fixture::{rejects_canonical, Fixture};
 use flux_lang::{hir, parser, semantic, types::Class};
 
 #[test]
+fn closed_builtin_outputs_inside_a_polymorphic_scope() {
+    Fixture::canonical(
+        r#"
+<< "act"
+
+inc(x: z): z := + x 1z
+make(x: ~a): (~a, ?z, !z) :=
+    (x, @: &inc (?1 2z), act.map &inc (act.pure 3z))
+checked := make "payload"
+
+!^ =>
+    ! print (.1 checked, .2 checked, ! (.3 checked))
+"#,
+    )
+    .accepts("", "(payload, ?1 3, 4)\n");
+}
+
+#[test]
 fn one_tacit_definition_maps_and_binds_all_builtin_instances() {
     Fixture::canonical(
         r#"

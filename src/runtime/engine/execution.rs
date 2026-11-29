@@ -251,7 +251,7 @@ impl Eval<'_> {
                     Some(crate::core::operation::Operation::Numeric { result, .. }) => result,
                     _ => &n.ty,
                 };
-                let ty = self.type_at(ty, env);
+                let ty = self.type_for_dispatch(ty, env);
                 if let Some(op) = witnessed_op(*op) {
                     self.witnessed_core(
                         op,
@@ -282,10 +282,10 @@ impl Eval<'_> {
                 let method = self.contextual_method(*op, *head, env).ok_or_else(|| {
                     invariant(s, "missing admitted contextual constructor witness")
                 })?;
-                let output = self.type_at(&n.ty, env);
                 let op = match method {
                     ContextualMethod::Native(op) => op,
                     ContextualMethod::NominalMap(method) => {
+                        let output = self.type_at(&n.ty, env);
                         let callable = self.load(0, method, s)?;
                         let input = arg_types(self);
                         return self.prepare_apply(
@@ -298,6 +298,7 @@ impl Eval<'_> {
                         );
                     }
                 };
+                let output = self.type_for_dispatch(&n.ty, env);
                 if let Some(op) = witnessed_op(op) {
                     self.witnessed_core(op, args, &arg_types(self), &output, None, s)?
                 } else {
