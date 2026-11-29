@@ -207,6 +207,9 @@ impl Engine<'_> {
         }
         let expected = want.map(|ty| self.cx.resolve(ty));
         let expected = expected.as_ref().and_then(Type::array_element);
+        if op == "+" && (elems.contains(&p(Prim::S)) || expected == Some(&p(Prim::S))) {
+            return Err(self.err("string + takes two scalar strings, not dense arrays"));
+        }
         Ok(Some(Type::dense_array(
             self.builtin_types(op, &elems, expected)?,
         )))

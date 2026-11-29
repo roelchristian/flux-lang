@@ -87,6 +87,9 @@ impl Engine<'_> {
     /// seed from a sequence and must not infer its source this way.
     pub(super) fn reduction_source_hint(&mut self, n: &str, want: Option<&Type>) -> Option<Type> {
         let output = self.cx.resolve(want?);
+        if n == "+/" && output == p(Prim::S) {
+            return Some(s(output));
+        }
         let element = output.array_element()?;
         let item = match n {
             "+/" | "*/" => element.clone(),

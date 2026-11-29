@@ -952,8 +952,21 @@ sort ascending and descending, respectively, preserving ties' input order.
 
 Sequence reductions require sequences (project table columns first).
 [Dense forms](#reduction-scan-and-contraction) reduce an axis.
-`+/ X`, `*/ X`, `&&/ X` and `||/ X` have empty identities zero, one, true and
-false, respectively. Numeric reductions use the checked domain.
+Numeric `+/ X`, `*/ X` and Boolean `&&/ X`, `||/ X` have empty identities
+zero, one, true and false, respectively. Numeric reductions use the checked domain.
+`+ A B` also concatenates two scalar strings, and `+/ XS` concatenates
+a sequence of strings in order. The empty `[s]` reduces to `""`. These
+overloads do not coerce other values or add pointwise string lifting.
+Without a string operand or result type, numeric inference still applies.
+Text concatenation preserves all scalars without normalization. Output
+is subject to the 8 MiB text-operation limit, work budget and tracked
+memory admission.
+
+```flux
+greeting := + "hello" " world"
+letters := +/ ["a" "b" "c"]
+nothing : s := +/ []
+```
 `>/ X` and `</ X` return optional numeric extrema, absent on empty input.
 `/: F SEED XS` folds from SEED; `\: F SEED XS` scans including SEED.
 

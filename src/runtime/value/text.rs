@@ -29,12 +29,23 @@ impl Text {
         len: usize,
         write: impl FnOnce(&mut String),
     ) -> NumericResult<Self> {
+        Self::try_build(len, |out| {
+            write(out);
+            Ok(())
+        })
+    }
+
+    /// As `build`, but drop both the buffer and reservation if writing fails.
+    pub(in crate::hir_eval) fn try_build(
+        len: usize,
+        write: impl FnOnce(&mut String) -> NumericResult<()>,
+    ) -> NumericResult<Self> {
         let memory = Self::reserve(len)?;
         let mut bytes = String::new();
         bytes
             .try_reserve_exact(len)
             .map_err(|_| resources::TRACKED_MEMORY_LIMIT)?;
-        write(&mut bytes);
+        write(&mut bytes)?;
         debug_assert_eq!(bytes.len(), len);
         Ok(Self(Rc::new(Storage {
             bytes,
@@ -144,6 +155,22 @@ mod tests {
         assert_eq!(alias.len(), 1500);
         assert!(Text::copy(&"x".repeat(1500)).is_err());
         drop(alias);
+        assert_eq!(resources::available_memory(), before);
+    }
+
+    #[test]
+    fn failed_text_write_releases_live_reservation() {
+        let _scope = resources::enter(RuntimeOptions::default()).unwrap();
+        let before = resources::available_memory();
+        assert_eq!(
+            Text::try_build(1024, |out| {
+                assert!(resources::available_memory() < before);
+                out.push_str("partial");
+                Err("test write interrupted")
+            })
+            .unwrap_err(),
+            "test write interrupted"
+        );
         assert_eq!(resources::available_memory(), before);
     }
 
