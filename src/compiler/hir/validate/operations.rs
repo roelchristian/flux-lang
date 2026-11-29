@@ -1,6 +1,6 @@
 //! Static operation signatures and schema witnesses.
 use super::{builtins, invalid, CoreOp, Error, HirProgram, Prim, Span, TableSchema, Type};
-use crate::core::operation::{ContextForm, ContextKind};
+use crate::core::operation::{ContextForm, ContextKind, TraversalShape};
 
 pub(super) fn mathesis_signature(
     spec: &builtins::Builtin,
@@ -519,7 +519,7 @@ pub(super) fn uses_contextual_signature(op: CoreOp) -> bool {
     op.context_signature().is_some()
         || op.optional_utility()
         || op.sequence_window_map()
-        || matches!(op, Map | ResOk | ResultFailure | Iterate)
+        || matches!(op, Map | ResOk | ResultFailure | Iterate | Fold)
 }
 
 pub(super) fn contextual_signature(
@@ -572,12 +572,25 @@ pub(super) fn contextual_signature(
                 output,
                 payload,
                 |ty| contextual_payload(kind, ty, error),
+                |ty| signature.traversal_shape(ty),
                 op == Present,
             )
         };
         check() == Some(true)
     } else {
         match (op, inputs, output) {
+            (Fold, [callback, seed, source], out) => {
+                // Existing sequence/dense admission stays untouched. The new
+                // source shapes use the accumulator-first callback contract.
+                TraversalShape::single(source).is_none_or(|shape| {
+                    shape.parts(source).is_some_and(|(item, _)| {
+                        relational_same(seed, out)
+                            && fun_type(callback).is_some_and(|(first, rest)| {
+                                relational_same(first, seed) && unary(rest, item, out)
+                            })
+                    })
+                })
+            }
             (OptOrElse, [deferred, source @ Type::Optional(_)], Type::Optional(_)) => {
                 relational_same(source, output) && unary(deferred, &Type::Prim(Prim::Unit), output)
             }
@@ -632,6 +645,7 @@ fn contextual_equations<'a>(
     output: &Type,
     payload: &Type,
     contextual: impl Fn(&'a Type) -> Option<&'a Type>,
+    structure: impl Fn(&'a Type) -> Option<TraversalShape>,
     allow_bottom_pure: bool,
 ) -> Option<bool> {
     let unary = |function: &Type, input: &Type, output: &Type| {
@@ -655,12 +669,20 @@ fn contextual_equations<'a>(
         }
         (ContextForm::Bind, [callback, source]) => unary(callback, contextual(source)?, output),
         (ContextForm::Traverse, [callback, source]) => {
+            let shape = structure(source)?;
+            let (source_item, source_fixed) = shape.parts(source)?;
+            let (output_item, output_fixed) = shape.parts(payload)?;
             let (input, next) = fun_type(callback)?;
-            relational_same(input, seq_type(source)?)
-                && relational_same(contextual(next)?, seq_type(payload)?)
+            same_fixed_parameter(source_fixed, output_fixed)
+                && relational_same(input, source_item)
+                && relational_same(contextual(next)?, output_item)
         }
-        (ContextForm::Collect, [items]) => {
-            relational_same(contextual(seq_type(items)?)?, seq_type(payload)?)
+        (ContextForm::Collect, [source]) => {
+            let shape = structure(source)?;
+            let (source_item, source_fixed) = shape.parts(source)?;
+            let (output_item, output_fixed) = shape.parts(payload)?;
+            same_fixed_parameter(source_fixed, output_fixed)
+                && relational_same(contextual(source_item)?, output_item)
         }
         _ => false,
     })
@@ -695,6 +717,7 @@ pub(super) fn abstract_contextual_signature(
         output,
         payload(output, head).ok_or_else(bad)?,
         |ty| payload(ty, head),
+        TraversalShape::of,
         false,
     ) != Some(true)
     {
@@ -710,10 +733,16 @@ fn contextual_payload<'a>(
     error: Option<&Type>,
 ) -> Option<&'a Type> {
     let (item, fixed) = kind.parts(ty)?;
-    match (fixed, error) {
-        (Some(first), Some(second)) if relational_same(first, second) => Some(item),
-        (None, None) => Some(item),
-        _ => None,
+    same_fixed_parameter(fixed, error).then_some(item)
+}
+
+// A structural Result and an effect Result each keep their own fixed
+// error type. Compare the two instances *within* each layer only.
+fn same_fixed_parameter(left: Option<&Type>, right: Option<&Type>) -> bool {
+    match (left, right) {
+        (Some(left), Some(right)) => relational_same(left, right),
+        (None, None) => true,
+        _ => false,
     }
 }
 

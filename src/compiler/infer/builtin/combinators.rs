@@ -1,6 +1,6 @@
 //! Contextual inference for native action, optional, result, and sequence combinators.
 use super::super::{a, b, f, o, p, result, s, Engine, Env, R};
-use crate::core::operation::{ContextForm, CoreOp};
+use crate::core::operation::{ContextForm, CoreOp, TraversalShape};
 use crate::parser::Expr;
 use crate::types::{Class, Prim, Type};
 
@@ -30,7 +30,8 @@ impl Engine<'_> {
         want: Option<&Type>,
     ) -> R<Option<(Type, Type)>> {
         if let Type::ApplyCtor(head, _) = input {
-            let (mut inputs, output) = self.abstract_context_signature(CoreOp::Map, *head, want)?;
+            let (mut inputs, output) =
+                self.abstract_context_signature(CoreOp::Map, *head, want, None)?;
             let source = inputs.pop().expect("map source");
             self.unify(input, &source)?;
             return Ok(Some((inputs.pop().expect("map callback"), output)));
@@ -115,6 +116,7 @@ impl Engine<'_> {
         &mut self,
         op: CoreOp,
         want: Option<&Type>,
+        source: Option<&Type>,
     ) -> (Vec<Type>, Type) {
         if op.optional_utility() {
             return self.optional_signature(op, want);
@@ -130,16 +132,30 @@ impl Engine<'_> {
             .as_ref()
             .and_then(|ty| kind.parts(ty))
             .map_or((None, None), |(item, error)| (Some(item), error));
-        let payload = if form.collects() {
-            match payload {
-                Some(Type::Seq(item)) => Some(item.as_ref()),
-                _ => None,
-            }
+        let shape = source
+            .and_then(|ty| signature.traversal_shape(ty))
+            .or_else(|| payload.and_then(|ty| signature.traversal_shape(ty)))
+            .unwrap_or(TraversalShape::Sequence);
+        let (payload, shape_error) = if form.collects() {
+            let shaped = payload.and_then(|ty| shape.parts(ty));
+            (
+                shaped.map(|(item, _)| item),
+                shaped.and_then(|(_, error)| error).or_else(|| {
+                    source
+                        .and_then(|ty| shape.parts(ty))
+                        .and_then(|(_, error)| error)
+                }),
+            )
         } else {
-            payload
+            (payload, None)
         };
         let element = payload.cloned().unwrap_or_else(|| self.cx.fresh());
         let item = self.cx.fresh();
+        let shape_error = shape.has_error().then(|| {
+            self.saw_result = true;
+            shape_error.cloned().unwrap_or_else(|| self.cx.fresh())
+        });
+        let structure = |ty| shape.wrap(ty, shape_error.as_ref());
         let error = if kind.has_error() {
             self.saw_result = true;
             Some(error.cloned().unwrap_or_else(|| self.cx.fresh()))
@@ -161,7 +177,7 @@ impl Engine<'_> {
                 wrap(element),
             );
         }
-        self.context_types(form, item, element, wrap)
+        self.context_types(form, item, element, wrap, structure)
     }
 
     fn abstract_context_signature(
@@ -169,6 +185,7 @@ impl Engine<'_> {
         op: CoreOp,
         head: u32,
         want: Option<&Type>,
+        source: Option<&Type>,
     ) -> R<(Vec<Type>, Type)> {
         let form = ContextForm::evidence_form(op).expect("contextual surface operator");
         let capability = form
@@ -178,22 +195,42 @@ impl Engine<'_> {
             Class::from_contextual(capability),
             &Class::constructor_obligation(head),
         )?;
-        let wanted = want.map(|ty| self.cx.resolve(ty));
-        let element = match wanted {
-            Some(Type::ApplyCtor(id, item)) if id == head => {
-                if form.collects() {
-                    match *item {
-                        Type::Seq(element) => *element,
-                        _ => self.cx.fresh(),
-                    }
-                } else {
-                    *item
-                }
-            }
-            _ => self.cx.fresh(),
+        let payload = match want.map(|ty| self.cx.resolve(ty)) {
+            Some(Type::ApplyCtor(id, item)) if id == head => Some(*item),
+            _ => None,
         };
+        let (element, shape, shape_error) = if form.collects() {
+            let shape = source
+                .and_then(TraversalShape::of)
+                .or_else(|| payload.as_ref().and_then(TraversalShape::of))
+                .unwrap_or(TraversalShape::Sequence);
+            let shaped = payload.as_ref().and_then(|ty| shape.parts(ty));
+            let element = shaped.map(|(item, _)| item.clone());
+            let error = shape.has_error().then(|| {
+                self.saw_result = true;
+                shaped
+                    .and_then(|(_, error)| error)
+                    .or_else(|| {
+                        source
+                            .and_then(|ty| shape.parts(ty))
+                            .and_then(|(_, error)| error)
+                    })
+                    .cloned()
+                    .unwrap_or_else(|| self.cx.fresh())
+            });
+            (element, shape, error)
+        } else {
+            (payload, TraversalShape::Sequence, None)
+        };
+        let element = element.unwrap_or_else(|| self.cx.fresh());
         let item = self.cx.fresh();
-        Ok(self.context_types(form, item, element, |ty| Type::ApplyCtor(head, b(ty))))
+        Ok(self.context_types(
+            form,
+            item,
+            element,
+            |ty| Type::ApplyCtor(head, b(ty)),
+            |ty| shape.wrap(ty, shape_error.as_ref()),
+        ))
     }
 
     fn context_types(
@@ -202,6 +239,7 @@ impl Engine<'_> {
         item: Type,
         element: Type,
         wrap: impl Fn(Type) -> Type,
+        structure: impl Fn(Type) -> Type,
     ) -> (Vec<Type>, Type) {
         use ContextForm::*;
         match form {
@@ -231,10 +269,13 @@ impl Engine<'_> {
                 wrap(element),
             ),
             Traverse => (
-                vec![f(item.clone(), wrap(element.clone())), s(item)],
-                wrap(s(element)),
+                vec![f(item.clone(), wrap(element.clone())), structure(item)],
+                wrap(structure(element)),
             ),
-            Collect => (vec![s(wrap(element.clone()))], wrap(s(element))),
+            Collect => (
+                vec![structure(wrap(element.clone()))],
+                wrap(structure(element)),
+            ),
             Bimap => unreachable!("Bimap changes the constructor's fixed error parameter"),
         }
     }
@@ -291,7 +332,13 @@ impl Engine<'_> {
         want: Option<&Type>,
         effect: bool,
     ) -> R<Type> {
-        let (input, output) = self.context_signature(op, want);
+        if op
+            .context_signature()
+            .is_some_and(|sig| sig.form.collects())
+        {
+            return self.context_traversal_call(env, op, args, want, effect);
+        }
+        let (input, output) = self.context_signature(op, want, None);
         self.check_context_operands(env, op, args, (input, output), effect)
     }
 
@@ -326,6 +373,139 @@ impl Engine<'_> {
             bottom |= self.expr(env, &args[i], Some(&input[i]), effect)? == Type::Never;
         }
         Ok(if bottom { Type::Never } else { output })
+    }
+
+    fn context_traversal_call(
+        &mut self,
+        env: &Env,
+        op: CoreOp,
+        args: &[Expr],
+        want: Option<&Type>,
+        effect: bool,
+    ) -> R<Type> {
+        let alias = op.context_alias();
+        let source_index = args.len() - 1;
+        let wanted = want.map(|ty| self.cx.resolve(ty));
+        let selected = if alias {
+            wanted.as_ref().and_then(|ty| op.context_identity(ty, None))
+        } else {
+            Some(op)
+        };
+        let abstract_head = match wanted.as_ref() {
+            Some(Type::ApplyCtor(id, _)) if alias => Some(*id),
+            _ => None,
+        };
+        let raw_source = &args[source_index];
+        let hinted = selected
+            .and_then(CoreOp::context_signature)
+            .and_then(|sig| {
+                let (source_shape, _) = sig.kind.parts(wanted.as_ref()?)?;
+                sig.traversal_shape(source_shape)
+                    .map(|_| source_shape.clone())
+            })
+            .or_else(|| match wanted.as_ref() {
+                Some(Type::ApplyCtor(_, shape))
+                    if abstract_head.is_some() && TraversalShape::of(shape).is_some() =>
+                {
+                    Some((**shape).clone())
+                }
+                _ => None,
+            });
+        let outline = hinted.or_else(|| {
+            let mut constructor = raw_source;
+            while let Expr::Block(_, Some(tail)) = constructor {
+                constructor = tail;
+            }
+            let shape = match constructor {
+                Expr::Array(_) => TraversalShape::Sequence,
+                // Before shape overloading, traversal supplied Sequence as
+                // the expected type for this otherwise ambiguous injection.
+                Expr::Call(name, _) if name == "@1" => TraversalShape::Sequence,
+                Expr::Call(name, _) if name == "?1" => TraversalShape::Optional,
+                Expr::Name(name) if name == "?0" => TraversalShape::Optional,
+                Expr::Call(name, _) if matches!(name.as_str(), "^0" | "^1") => {
+                    TraversalShape::Result
+                }
+                _ => return None,
+            };
+            let error = shape.has_error().then(|| self.cx.fresh());
+            Some(shape.wrap(self.cx.fresh(), error.as_ref()))
+        });
+        let (source_hint, callback_hint) = if let Some(target) = selected {
+            let (mut operands, _) = self.context_signature(target, want, outline.as_ref());
+            let source = operands.pop();
+            (source.filter(|_| outline.is_some()), operands.pop())
+        } else if let Some(head) = abstract_head {
+            let (mut operands, _) =
+                self.abstract_context_signature(op, head, want, outline.as_ref())?;
+            let source = operands.pop();
+            (source.filter(|_| outline.is_some()), operands.pop())
+        } else {
+            let element = self.cx.fresh();
+            let source_hint = outline.as_ref().and_then(|ty| {
+                let shape = TraversalShape::of(ty)?;
+                let (_, error) = shape.parts(ty)?;
+                Some(shape.wrap(element.clone(), error))
+            });
+            (
+                source_hint,
+                (source_index == 1).then(|| f(element, self.cx.fresh())),
+            )
+        };
+        // Known callbacks can fix numeric literals in a sequence, optional
+        // or successful result before its source is checked. A callback
+        // whose overload needs the source is typed after it.
+        let callback_first = callback_hint.is_some()
+            && (self.known_callee(env, &args[0])
+                || matches!(&args[0], Expr::TypedLambda(_, ts, _) if ts.iter().all(Option::is_some)));
+        let callback = if callback_first {
+            Some(self.expr(env, &args[0], callback_hint.as_ref(), effect)?)
+        } else {
+            None
+        };
+        let source = self.expr(env, raw_source, source_hint.as_ref(), effect)?;
+        let source = self.cx.resolve(&source);
+        let callback = if let (None, Some(hint @ Type::Fun(input, _))) = (&callback, &callback_hint)
+        {
+            if let Some((actual, _)) =
+                TraversalShape::of(&source).and_then(|shape| shape.parts(&source))
+            {
+                self.unify(input, actual)?;
+            }
+            Some(self.expr(env, &args[0], Some(hint), effect)?)
+        } else {
+            callback
+        };
+        if source == Type::Never || callback == Some(Type::Never) {
+            return Ok(Type::Never);
+        }
+        let inputs = match callback {
+            Some(callback) => vec![callback, source],
+            None => vec![source],
+        };
+        if alias {
+            self.context_alias_types(op, &inputs, want)
+        } else {
+            self.concrete_context_types(op, &inputs, want)
+        }
+    }
+
+    pub(super) fn concrete_context_types(
+        &mut self,
+        op: CoreOp,
+        xs: &[Type],
+        want: Option<&Type>,
+    ) -> R<Type> {
+        let source = op
+            .context_signature()
+            .filter(|sig| sig.form.collects())
+            .and_then(|_| xs.last())
+            .map(|ty| self.cx.resolve(ty));
+        let (input, output) = self.context_signature(op, want, source.as_ref());
+        for (actual, expected) in xs.iter().zip(&input) {
+            self.unify(actual, expected)?;
+        }
+        Ok(output)
     }
 
     fn unknown_context(&self, op: CoreOp) -> super::super::InferError {
@@ -366,7 +546,12 @@ impl Engine<'_> {
             _ => None,
         };
         let (input, output) = if let Some(head) = abstract_head {
-            self.abstract_context_signature(op, head, want)?
+            let source = if matches!(op, CoreOp::ContextTraverse | CoreOp::ContextCollect) {
+                Some(second.as_ref().unwrap_or(&first))
+            } else {
+                None
+            };
+            self.abstract_context_signature(op, head, want, source)?
         } else {
             let target = if op == CoreOp::ContextPure {
                 self.expected_contextual_pure(want)?
@@ -375,7 +560,7 @@ impl Engine<'_> {
                     .and_then(|src| op.context_identity(src, wanted.as_ref()))
                     .ok_or_else(|| self.unknown_context(op))?
             };
-            self.context_signature(target, want)
+            return self.concrete_context_types(target, xs, want);
         };
         for (actual, expected) in xs.iter().zip(&input) {
             self.unify(actual, expected)?;
@@ -391,8 +576,11 @@ impl Engine<'_> {
         want: Option<&Type>,
         effect: bool,
     ) -> R<Type> {
+        if matches!(op, CoreOp::ContextTraverse | CoreOp::ContextCollect) {
+            return self.context_traversal_call(env, op, args, want, effect);
+        }
         if let Some(Type::ApplyCtor(head, _)) = want.map(|ty| self.cx.resolve(ty)) {
-            let signature = self.abstract_context_signature(op, head, want)?;
+            let signature = self.abstract_context_signature(op, head, want, None)?;
             return self.check_context_operands(env, op, args, signature, effect);
         }
         if op == CoreOp::ContextPure {
@@ -404,25 +592,6 @@ impl Engine<'_> {
             .and_then(|ty| op.context_identity(&ty, None))
         {
             return self.context_call(env, target, args, want, effect);
-        }
-        if op == CoreOp::ContextCollect {
-            let input = self.expr(env, &args[0], None, effect)?;
-            return if input == Type::Never {
-                Ok(Type::Never)
-            } else {
-                self.context_alias_types(op, &[input], want)
-            };
-        }
-        if op == CoreOp::ContextTraverse {
-            // Supply input evidence before examining the callback's returned context.
-            let element = self.cx.fresh();
-            let output = self.cx.fresh();
-            let source = self.expr(env, &args[1], Some(&s(element.clone())), effect)?;
-            let callback = self.expr(env, &args[0], Some(&f(element, output)), effect)?;
-            if source == Type::Never || callback == Type::Never {
-                return Ok(Type::Never);
-            }
-            return self.context_alias_types(op, &[callback, source], want);
         }
         let source = self.expr(env, &args[1], None, effect)?;
         if source == Type::Never {
@@ -443,12 +612,12 @@ impl Engine<'_> {
             return self.context_alias_types(op, &[first, source], want);
         }
         let (input, output) = if let Type::ApplyCtor(head, _) = source {
-            self.abstract_context_signature(op, head, want)?
+            self.abstract_context_signature(op, head, want, None)?
         } else {
             let target = op
                 .context_identity(&source, None)
                 .ok_or_else(|| self.unknown_context(op))?;
-            self.context_signature(target, want)
+            self.context_signature(target, want, None)
         };
         self.unify(&source, &input[1])?;
         if self.expr(env, &args[0], Some(&input[0]), effect)? == Type::Never {

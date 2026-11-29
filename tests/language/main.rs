@@ -32,6 +32,7 @@ mod textus_interpolation;
 mod textus_literals;
 mod textus_monoid;
 mod textus_unicode;
+mod tree_traversal;
 mod type_variables;
 mod typed_errors;
 mod vicinia;
