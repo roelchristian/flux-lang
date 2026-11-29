@@ -1949,9 +1949,14 @@ items, call callbacks or perform I/O.
 | `stream.from XS` | Share an already evaluated sequence `[a]`. |
 | `stream.range START COUNT` | Yield COUNT successive naturals beginning at START. Compute and check each exact value only on demand. |
 | `stream.unfold SEED STEP` | Pull from a function of type `s -> ?(a,s)`. Each present pair gives the next item and state; absence ends the stream. |
+| `stream.iterate F SEED` | An open stream starting with SEED. The first pull does not call `F:a -> a`; every later pull calls it once on the previous element. |
+| `stream.repeat X` | An open stream yielding the already evaluated X on every pull. |
 | `stream.map F S`, `@: F S` | Map a unary function in pull order. Both use the same checked lazy plan, including first-class references with a stream operand. |
 | `stream.filter P S` | Keep only items with a true predicate. |
 | `stream.take N S` | Yield at most N items; zero never pulls. A limit prevents evaluation of an unrequested suffix, unlike the eager semantics of `query.limit`. |
+| `stream.drop N S` | Lazily discard the first N items or end if the source is exhausted. The discarded prefix still incurs its upstream work and can fail. |
+| `stream.takewhile P S` | Yield items up to the first false result of `P:a -> b`. Inspect and discard that item, then stop pulling from upstream. An earlier downstream limit may prevent reaching it. |
+| `stream.scan F SEED S` | Yield SEED without pulling upstream, then give one new accumulator per demanded item using `F:s -> a -> s`. An empty source still emits the seed. |
 | `stream.batch N S` | Yield consecutive sequences of at most N items. N must be positive and within the collection element limit. Emit a final nonempty partial batch. |
 | `stream.foldwith F SEED S` | Fold incrementally with a curried callback `acc -> a -> acc`, in upstream order. Callback-first order matches `/:` and `arr.fold AXIS F SEED A`. |
 | `stream.fold SEED F S` | The same stream fold with the original seed-first operand order. |
@@ -1962,8 +1967,12 @@ not force it. Streams are opaque to printing, comparison and hashing. The
 stage limit is 128 transformations per plan. Work (including rejected
 items), exact sizes, tracked memory, live frames and cancellation stay
 under the ordinary runtime policy. A streaming fold may visit more items
-than may be materialized at once. An open unfold should be consumed through
-`take` or an independently finite termination condition.
+than may be materialized at once. Bound `iterate`, `repeat`, and an open
+`unfold` with a downstream finite demand (such as `take`) or a stopping
+predicate known to become false. `drop` by itself does not bound an open
+stream. A first false `takewhile` closes the upstream cursor: a batch
+after it can still flush a partial group, but earlier unrequested items
+are not pulled. Downstream limits also suppress unrequested scan seeds.
 
 See [lazy sequences](../examples/basics/lazy-sequences.flx). File-backed
 sources are not a part of the pure stream API. `arrow.fold` remains the
