@@ -3,7 +3,8 @@
 use crate::{
     builtins,
     lexer::{
-        legacy_boundary, lex, lex_ordo, lex_vicinia, migration_boundary, vicinitas_boundary, Token,
+        legacy_boundary, lex, lex_ordo, lex_pre_textus, lex_vicinia, migration_boundary,
+        textus_boundary, vicinitas_boundary, Token,
     },
     modules::{self, ImportTarget, LoadedProgram},
     parser::{standard_owners, Expr, SyntaxId, SyntaxPolicy},
@@ -25,6 +26,7 @@ pub enum MigrationTarget {
     Constantia,
     Numerus,
     Vicinitas,
+    Textus,
 }
 
 impl MigrationTarget {
@@ -36,6 +38,7 @@ impl MigrationTarget {
             "0.45" => Some(Self::Constantia),
             "0.46" => Some(Self::Numerus),
             "0.48" => Some(Self::Vicinitas),
+            "0.52" => Some(Self::Textus),
             _ => None,
         }
     }
@@ -354,6 +357,7 @@ pub fn migrate_path(path: impl AsRef<Path>, target: MigrationTarget) -> Result<S
         MigrationTarget::Constantia => symbolic(path.as_ref(), true),
         MigrationTarget::Numerus => numerus(path.as_ref()),
         MigrationTarget::Vicinitas => vicinitas(path.as_ref()),
+        MigrationTarget::Textus => textus(path.as_ref()),
     }
 }
 
@@ -386,8 +390,7 @@ fn numerus(path: &Path) -> Result<String, PathError> {
         .collect();
     let migrated = apply_edits(source, &mut edits)
         .map_err(|error| PathError::semantic(&old, error.offset_by(base)))?;
-    let candidate =
-        modules::load_virtual_with_syntax(&old.root, &migrated, SyntaxPolicy::Canonical)?;
+    let candidate = modules::load_pre_textus_for_migration(&old.root, Some(&migrated))?;
     let canonical = checked(&candidate)?;
     if !prepared
         .hir()
@@ -405,26 +408,54 @@ fn numerus(path: &Path) -> Result<String, PathError> {
 }
 
 fn vicinitas(path: &Path) -> Result<String, PathError> {
+    let old = modules::load_vicinia_for_migration(path)?;
+    migrate_compact_boundaries(
+        &old,
+        lex_vicinia,
+        vicinitas_boundary,
+        |path, source| modules::load_pre_textus_for_migration(path, Some(source)),
+        "Vicinitas migration could change checked execution",
+        "separate the legacy application and list opener as `@ [`",
+    )
+}
+
+fn textus(path: &Path) -> Result<String, PathError> {
+    let old = modules::load_pre_textus_for_migration(path, None)?;
+    migrate_compact_boundaries(
+        &old,
+        lex_pre_textus,
+        |_, left, right| textus_boundary(left, right),
+        |path, source| modules::load_virtual_with_syntax(path, source, SyntaxPolicy::Canonical),
+        "Textus migration could change checked execution",
+        "separate the legacy cardinality and string opener, including in imported files",
+    )
+}
+
+fn migrate_compact_boundaries(
+    old: &LoadedProgram,
+    lex: impl Fn(&str) -> Result<Vec<Token>, Error>,
+    boundary: impl Fn(&str, &Token, &Token) -> bool,
+    load: impl Fn(&Path, &str) -> Result<LoadedProgram, modules::LoadError>,
+    failure: &str,
+    help: &str,
+) -> Result<String, PathError> {
     use crate::diagnostic::{Category, Diagnostic, Span};
 
-    let old = modules::load_vicinia_for_migration(path)?;
-    let original = checked(&old)?;
+    let original = checked(old)?;
     let source = old.root_source();
-    let base = root_base(&old);
-    let tokens =
-        lex_vicinia(source).map_err(|error| PathError::semantic(&old, error.offset_by(base)))?;
+    let base = root_base(old);
+    let tokens = lex(source).map_err(|error| PathError::semantic(old, error.offset_by(base)))?;
     let mut edits: Vec<_> = tokens
         .windows(2)
-        .filter(|pair| vicinitas_boundary(source, &pair[0], &pair[1]))
+        .filter(|pair| boundary(source, &pair[0], &pair[1]))
         .map(|pair| Edit {
             span: pair[1].start..pair[1].start,
             replacement: " ".to_owned(),
         })
         .collect();
     let migrated = apply_edits(source, &mut edits)
-        .map_err(|error| PathError::semantic(&old, error.offset_by(base)))?;
-    let candidate =
-        modules::load_virtual_with_syntax(&old.root, &migrated, SyntaxPolicy::Canonical)?;
+        .map_err(|error| PathError::semantic(old, error.offset_by(base)))?;
+    let candidate = load(&old.root, &migrated)?;
     let canonical = checked(&candidate)?;
     if !original
         .hir()
@@ -432,14 +463,10 @@ fn vicinitas(path: &Path) -> Result<String, PathError> {
         .same_migration_execution(canonical.hir().expect("typed-only preparation"))
     {
         let at = base + edits.first().map_or(0, |edit| edit.span.start);
-        let error = Diagnostic::new(
-            Category::MigrationBoundary,
-            Span::at(at),
-            "Vicinitas migration could change checked execution",
-        )
-        .into_error()
-        .with_help("separate the legacy application and list opener as `@ [`");
-        return Err(PathError::semantic(&old, error));
+        let error = Diagnostic::new(Category::MigrationBoundary, Span::at(at), failure)
+            .into_error()
+            .with_help(help);
+        return Err(PathError::semantic(old, error));
     }
     Ok(migrated)
 }

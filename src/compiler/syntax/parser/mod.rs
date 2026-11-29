@@ -139,8 +139,9 @@ pub fn needs_continuation(source: &str) -> bool {
 
 /// Like `needs_continuation`, using the selected syntax admission policy.
 pub fn needs_continuation_with_syntax(source: &str, syntax: SyntaxPolicy) -> bool {
-    let Ok(tokens) = syntax.lex(source) else {
-        return false;
+    let tokens = match syntax.lex(source) {
+        Ok(tokens) => tokens,
+        Err(error) => return error.message == crate::lexer::UNTERMINATED_MULTILINE_LITERAL,
     };
     let mut stack = Vec::new();
     for token in &tokens {

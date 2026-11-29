@@ -376,7 +376,7 @@ pub(super) fn source_scalar(source: &str, start: usize) -> Result<char, Error> {
     Ok(scalar)
 }
 
-fn literal_end(source: &str, start: usize, quote: u8) -> Result<usize, Error> {
+pub(super) fn literal_end(source: &str, start: usize, quote: u8) -> Result<usize, Error> {
     let bytes = source.as_bytes();
     let mut i = start + 1;
     let mut count = 0;
@@ -406,8 +406,7 @@ fn literal_end(source: &str, start: usize, quote: u8) -> Result<usize, Error> {
 }
 
 // The lexer already validated the UTF-8 spelling and scalar count.
-pub(crate) fn decode_literal(token: &Token) -> Result<String, Error> {
-    let text = &token.text[1..token.text.len() - 1];
+fn decode_escapes(text: &str, base: usize) -> Result<String, Error> {
     if !text.contains('\\') {
         return Ok(text.to_owned());
     }
@@ -416,13 +415,200 @@ pub(crate) fn decode_literal(token: &Token) -> Result<String, Error> {
     while let Some(slash) = text[i..].find('\\') {
         let at = i + slash;
         out.push_str(&text[i..at]);
-        let (next, c) =
-            escape(text.as_bytes(), at).map_err(|err| err.offset_by(token.start + 1))?;
+        let (next, c) = escape(text.as_bytes(), at).map_err(|err| err.offset_by(base))?;
         out.push(c);
         i = next;
     }
     out.push_str(&text[i..]);
     Ok(out)
+}
+
+pub(super) const UNTERMINATED_MULTILINE_LITERAL: &str = "unterminated multiline string literal";
+
+#[derive(Clone, Copy)]
+struct StringFence {
+    hashes: usize,
+    quotes: usize,
+}
+
+impl StringFence {
+    fn at(bytes: &[u8]) -> Option<Self> {
+        let hashes = take_while(bytes, 0, |b| b == b'#');
+        let quote = &bytes[hashes..];
+        if quote.first() != Some(&b'"') {
+            return None;
+        }
+        // Only a line-ending triple quote starts a block. In particular,
+        // old adjacent ordinary strings such as ["""x"] remain unchanged.
+        let quotes =
+            if quote.starts_with(b"\"\"\"") && (quote.len() == 3 || line_break_len(quote, 3) > 0) {
+                3
+            } else if hashes > 0 {
+                1
+            } else {
+                return None;
+            };
+        Some(Self { hashes, quotes })
+    }
+
+    fn width(self) -> usize {
+        self.hashes + self.quotes
+    }
+
+    fn multiline(self) -> bool {
+        self.quotes == 3
+    }
+
+    fn content_start(self, bytes: &[u8], start: usize) -> usize {
+        let at = start + self.width();
+        at + if self.multiline() {
+            line_break_len(bytes, at)
+        } else {
+            0
+        }
+    }
+}
+
+pub(crate) fn line_break_len(bytes: &[u8], at: usize) -> usize {
+    match bytes.get(at..) {
+        Some([b'\r', b'\n', ..]) => 2,
+        Some([b'\r' | b'\n', ..]) => 1,
+        _ => 0,
+    }
+}
+
+/// Visit dedented text chunks without disturbing authored internal line breaks.
+/// An empty line has no indentation requirement. Nonempty lines must have an
+/// ASCII space prefix at least as wide as the closing fence's indentation.
+fn block_text(
+    source: &str,
+    start: usize,
+    close: usize,
+    mut each: impl FnMut(&str, usize) -> Result<(), Error>,
+) -> Result<(), Error> {
+    let closing_line = source[..close]
+        .rfind(['\r', '\n'])
+        .expect("block opener has a newline")
+        + 1;
+    let margin = close - closing_line;
+    let end = closing_line
+        - if source[..closing_line].ends_with("\r\n") {
+            2
+        } else {
+            1
+        };
+    let mut at = start;
+    while at < end {
+        let line_end = source[at..end]
+            .find(['\r', '\n'])
+            .map_or(end, |offset| at + offset);
+        let indent = take_while(source.as_bytes(), at, |b| b == b' ');
+        if line_end > at && indent - at < margin {
+            return Err(
+                Error::new(indent, "multiline string content is underindented").with_excerpt(
+                    source[indent..]
+                        .chars()
+                        .next()
+                        .map_or(indent, |c| indent + c.len_utf8()),
+                ),
+            );
+        }
+        let chunk_start = line_end.min(at + margin);
+        let chunk_end = if line_end < end {
+            line_end + line_break_len(source.as_bytes(), line_end)
+        } else {
+            line_end
+        };
+        each(&source[chunk_start..chunk_end], chunk_start)?;
+        at = chunk_end;
+    }
+    Ok(())
+}
+
+/// Canonical attached raw fences and line-ending triple quotes.
+/// The returned span is contiguous and opaque to the offside translator.
+pub(super) fn special_string_end(source: &str, start: usize) -> Option<Result<usize, Error>> {
+    let bytes = source.as_bytes();
+    let fence = StringFence::at(&bytes[start..])?;
+    Some(scan_special_string(source, start, fence))
+}
+
+fn scan_special_string(source: &str, start: usize, fence: StringFence) -> Result<usize, Error> {
+    let bytes = source.as_bytes();
+    let content_start = fence.content_start(bytes, start);
+    let mut i = content_start;
+    let mut at_margin = true;
+    let closing_quotes = &b"\"\"\""[..fence.quotes];
+    while let Some(&b) = bytes.get(i) {
+        if b == b'"' && (!fence.multiline() || at_margin) && bytes[i..].starts_with(closing_quotes)
+        {
+            let quoted = i + fence.quotes;
+            let end = if fence.hashes == 0 {
+                quoted
+            } else {
+                take_while(bytes, quoted, |b| b == b'#')
+            };
+            if end - quoted == fence.hashes {
+                if fence.multiline() {
+                    block_text(source, content_start, i, |_, _| Ok(()))?;
+                }
+                return Ok(end);
+            }
+        }
+        let newline = line_break_len(bytes, i);
+        if newline > 0 {
+            if !fence.multiline() {
+                break;
+            }
+            at_margin = true;
+            i += newline;
+            continue;
+        }
+        at_margin &= b == b' ';
+        i = match b {
+            b'\\' if fence.hashes == 0 => escape(bytes, i)?.0,
+            b'\t' if fence.multiline() => i + 1,
+            b if b.is_ascii() && !b.is_ascii_control() => i + 1,
+            _ => i + source_scalar(source, i)?.len_utf8(),
+        };
+    }
+    let message = if fence.multiline() {
+        UNTERMINATED_MULTILINE_LITERAL
+    } else {
+        "unterminated raw string literal; use matching closing hashes or separate cardinality as `# \"…\"`"
+    };
+    Err(Error::new(start, message).with_excerpt(start + fence.width()))
+}
+
+pub(crate) fn is_string_literal(text: &str) -> bool {
+    text.starts_with('"') || text.starts_with('#') && StringFence::at(text.as_bytes()).is_some()
+}
+
+pub(crate) fn is_ordinary_string_literal(text: &str) -> bool {
+    text.starts_with('"') && StringFence::at(text.as_bytes()).is_none()
+}
+
+pub(crate) fn decode_literal(token: &Token) -> Result<String, Error> {
+    let text = &token.text;
+    let Some(fence) = StringFence::at(text.as_bytes()) else {
+        return decode_escapes(&text[1..text.len() - 1], token.start + 1);
+    };
+    let close = text.len() - fence.width();
+    let content_start = fence.content_start(text.as_bytes(), 0);
+    if !fence.multiline() {
+        return Ok(text[content_start..close].to_owned());
+    }
+    let mut result = String::with_capacity(close - content_start);
+    block_text(text, content_start, close, |chunk, at| {
+        if fence.hashes > 0 || !chunk.contains('\\') {
+            result.push_str(chunk);
+        } else {
+            result.push_str(&decode_escapes(chunk, at)?);
+        }
+        Ok(())
+    })
+    .map_err(|error| error.offset_by(token.start))?;
+    Ok(result)
 }
 
 fn numeral_end(bytes: &[u8], start: usize) -> Result<usize, Error> {
@@ -475,19 +661,28 @@ fn numeral_end(bytes: &[u8], start: usize) -> Result<usize, Error> {
 }
 
 pub fn lex(source: &str) -> Result<Vec<Token>, Error> {
-    lex_with(source, symbol_at)
+    lex_with::<false>(source, symbol_at)
 }
 
 /// Scan using canonical longest-match punctuation; adjacent independent
 /// operators must be separated explicitly. Historical source may require
 /// migration before using this token stream.
 pub fn lex_canonical(source: &str) -> Result<Vec<Token>, Error> {
-    lex_with(source, canonical_symbol_at::<true>)
+    lex_with::<true>(source, canonical_symbol_at::<true>)
+}
+
+/// Keep canonical 0.51 boundaries when migrating to attached Textus fences.
+pub(crate) fn lex_pre_textus(source: &str) -> Result<Vec<Token>, Error> {
+    lex_with::<false>(source, canonical_symbol_at::<true>)
+}
+
+pub(crate) fn textus_boundary(left: &Token, right: &Token) -> bool {
+    left.text == "#" && left.end == right.start && is_ordinary_string_literal(&right.text)
 }
 
 /// Keep the canonical 0.47 compounds, but not Vicinitas neighborhoods.
 pub(crate) fn lex_vicinia(source: &str) -> Result<Vec<Token>, Error> {
-    lex_with(source, canonical_symbol_at::<false>)
+    lex_with::<false>(source, canonical_symbol_at::<false>)
 }
 
 /// A legacy list opener would be subsumed by the new prefix operator.
@@ -502,16 +697,24 @@ pub(crate) fn vicinitas_boundary(source: &str, left: &Token, right: &Token) -> b
 /// The Ordo token stream is retained so migration never has to guess
 /// whether an old adjacent span was a modifier or two separate tokens.
 pub(crate) fn lex_ordo(source: &str) -> Result<Vec<Token>, Error> {
-    lex_with(source, pre_signa_symbol_at)
+    lex_with::<false>(source, pre_signa_symbol_at)
 }
 
-fn lex_with(
+fn lex_with<const TEXTUS: bool>(
     source: &str,
     symbol: impl Fn(&[u8]) -> Option<&'static str>,
 ) -> Result<Vec<Token>, Error> {
     let bytes = source.as_bytes();
     let mut tokens = Vec::new();
+    let mut emit = |start: usize, end: usize| {
+        tokens.push(Token {
+            text: source[start..end].to_owned(),
+            start,
+            end,
+        });
+    };
     let mut i = 0;
+    let mut hash_run_end = 0;
     while let Some(&b) = bytes.get(i) {
         if matches!(b, b' ' | b'\t' | b'\r' | b'\n') {
             i += 1;
@@ -531,6 +734,25 @@ fn lex_with(
             continue;
         }
         let start = i;
+        let special = if TEXTUS && b == b'"' {
+            special_string_end(source, start)
+        } else if TEXTUS && b == b'#' && start >= hash_run_end {
+            // Unattached hash runs remain independent cardinality operators.
+            // Do not rescan the whole remaining suffix at each hash.
+            hash_run_end = take_while(bytes, start + 1, |b| b == b'#');
+            if bytes.get(hash_run_end) == Some(&b'"') {
+                special_string_end(source, start)
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+        if let Some(end) = special {
+            i = end?;
+            emit(start, i);
+            continue;
+        }
         i = match b {
             b'"' => literal_end(source, start, b'"')?,
             b'\'' => {
@@ -608,11 +830,7 @@ fn lex_with(
                 i + op.len()
             }
         };
-        tokens.push(Token {
-            text: source[start..i].to_owned(),
-            start,
-            end: i,
-        });
+        emit(start, i);
     }
     Ok(tokens)
 }
@@ -772,6 +990,17 @@ mod tests {
         assert_eq!(error.context().unwrap().primary.end, 11);
         let error = lex("x := \"\\é\"").unwrap_err();
         assert_eq!(error.context().unwrap().primary.end, 9);
+    }
+
+    #[test]
+    fn non_fence_hash_runs_keep_linear_token_boundaries() {
+        let run = 65_536;
+        let source = format!("{} @##\"x\"#", "#".repeat(run));
+        let tokens = lex_canonical(&source).unwrap();
+        assert_eq!(tokens.len(), run + 2);
+        assert!(tokens[..run].iter().all(|token| token.text == "#"));
+        assert_eq!(tokens[run].text, "@#");
+        assert_eq!(tokens[run + 1].text, "#\"x\"#");
     }
 
     #[test]

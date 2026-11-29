@@ -3,7 +3,7 @@
 use super::{combinators, tacit, Binding, Expr, FormattingApplication, Origin, PResult, Parser};
 use crate::{
     diagnostic::Span,
-    lexer::{compact_tacit_prefix, decode_literal, Token},
+    lexer::{compact_tacit_prefix, decode_literal, is_string_literal, Token},
     visible_symbol, Error,
 };
 use std::{
@@ -17,7 +17,7 @@ pub(super) fn scalar_literal(token: &Token) -> Option<PResult<Expr>> {
     Some(match text {
         "0b" => Ok(Expr::Bool(false)),
         "1b" => Ok(Expr::Bool(true)),
-        s if s.starts_with('"') => decode_literal(token).map(Expr::Str),
+        s if is_string_literal(s) => decode_literal(token).map(Expr::Str),
         s if s.starts_with('\'') && s.ends_with('\'') && s.len() >= 3 => decode_literal(token)
             .and_then(|decoded| {
                 let mut chars = decoded.chars();

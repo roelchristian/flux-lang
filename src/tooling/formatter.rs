@@ -503,14 +503,41 @@ fn token_structure_matches(old: &[Token], new: &[Token], offside: bool) -> bool 
             })
 }
 
-fn normalize_line_endings(source: &str) -> String {
-    let mut output = String::with_capacity(source.len());
-    logical_lines(source, |line, newline| {
-        output.push_str(line.trim_end_matches([' ', '\t']));
+/// Normalize only the whitespace and comments between authored tokens.
+fn normalize_gap(output: &mut String, gap: &str, final_gap: bool) {
+    logical_lines(gap, |line, newline| {
+        output.push_str(if newline || final_gap {
+            line.trim_end_matches([' ', '\t'])
+        } else {
+            line
+        });
         if newline {
             output.push('\n');
         }
     });
+}
+
+fn offside_candidate(source: &str, tokens: &[Token], space: bool) -> String {
+    let mut output = String::with_capacity(source.len());
+    for (i, token) in tokens.iter().enumerate() {
+        let gap = original_gap(source, tokens, i);
+        let aligned = matches!(token.text.as_str(), ":" | ":=" | ":#" | "=>")
+            && gap.len() > 1
+            && gap.bytes().all(|byte| byte == b' ');
+        if !space || i == 0 || line_break(gap) || gap.contains("--") || aligned {
+            normalize_gap(&mut output, gap, false);
+        } else {
+            output.extend(std::iter::repeat_n(' ', spacing(source, tokens, i)));
+        }
+        // Triple-quoted strings can contain meaningful whitespace and CRLF.
+        // Reconstruct source gaps, never rewrite a literal's token bytes.
+        output.push_str(&token.text);
+    }
+    normalize_gap(
+        &mut output,
+        original_gap(source, tokens, tokens.len()),
+        true,
+    );
     if !output.is_empty() && !output.ends_with('\n') {
         output.push('\n');
     }
@@ -524,27 +551,12 @@ fn format_offside(
     base: usize,
     syntax: SyntaxPolicy,
 ) -> Result<String, Error> {
-    let mut spaced = String::with_capacity(source.len());
-    for (i, token) in tokens.iter().enumerate() {
-        let gap = original_gap(source, tokens, i);
-        let aligned = matches!(token.text.as_str(), ":" | ":=" | ":#" | "=>")
-            && gap.len() > 1
-            && gap.bytes().all(|byte| byte == b' ');
-        if i == 0 || line_break(gap) || gap.contains("--") || aligned {
-            spaced.push_str(gap);
-        } else {
-            spaced.extend(std::iter::repeat_n(' ', spacing(source, tokens, i)));
-        }
-        spaced.push_str(&token.text);
-    }
-    spaced.push_str(original_gap(source, tokens, tokens.len()));
-
     // Formatting layout source must not alter either its visible lexemes or
     // the implicit punctuation admitted by the parser. Keep authored margins
     // and break positions, including within explicitly delimited islands.
     // If a compact horizontal spelling is sensitive, retain its original gaps.
-    for candidate in [&spaced, source] {
-        let candidate = normalize_line_endings(candidate);
+    for space in [true, false] {
+        let candidate = offside_candidate(source, tokens, space);
         // The original bytes have already passed this lexer and layout
         // translation. Only changed text needs independent validation.
         if candidate == source {

@@ -23,6 +23,7 @@ mod symbolic_calculus_phase1;
 mod symbolic_calculus_phase2;
 mod tacit;
 mod tacit_first;
+mod textus_literals;
 mod textus_unicode;
 mod type_variables;
 mod typed_errors;

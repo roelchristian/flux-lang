@@ -22,6 +22,52 @@ for intentional bidirectional control inside escaped literals.
 Booleans are `0b` and `1b`. Outside literals, `--` starts a line comment;
 standalone `---` is a documentation convention. Comments do not affect execution.
 
+### Raw and multiline strings
+
+Attach one or more hashes to the opening double quote for a raw string,
+and place exactly as many just after its closing quote. Backslashes are
+ordinary characters. To include a would-be closing fence in the body,
+choose a different number of hashes. A single-line raw string cannot
+contain a direct line break. For cardinality, separate the operator from
+the ordinary string: `# "hello"`, not `#"hello"#`.
+
+```flux
+path := #"C:\Users\Documents"#
+pattern := #"\d{4}-\d{2}-\d{2}"#
+example := ##"A string containing "# inside."##
+query := """
+    SELECT customer_id,
+           SUM(revenue)
+    FROM transactions
+    GROUP BY customer_id
+    """
+raw_query := #"""
+    -- This is SQL text, not a Flux comment.
+    SELECT '\w+'
+    """#
+
+!^ =>
+    ! print (path, pattern, example, query, raw_query)
+```
+
+An immediate line break after three opening double quotes starts a
+multiline literal (ordinary or hash-fenced). The closing delimiter is the
+first non-space text on its line. Its indentation determines the number
+of ASCII spaces removed from every content line. Truly empty lines need
+no indentation; any other underindented line is an error. Tabs after
+the margin and relative indentation stay in the content. The line break
+after the opener and the one immediately before the closer are not part
+of the value; other authored LF, CRLF or CR bytes are preserved. Escapes
+are processed in the ordinary form only. The layout engine ignores
+delimiters, indentation, arrows and comments inside the literal. Module
+paths still use ordinary single-line quoted strings.
+
+Pre-Textus canonical programs can write compact cardinality like
+`#"hello"`. Run `flux migrate --to 0.52 FILE` on that 0.51 source to
+print a checked, equivalent candidate with a separating space. It does
+not execute or edit the file. Migrate affected imported source files
+first. The historical scanner retains its old boundaries.
+
 ### Canonical declaration forms
 
 Use tacit declarations for direct prefix compositions, and name
@@ -2152,7 +2198,7 @@ in the shell.
 | `flux FILE [-- ARGS...]`, `flux run-hir FILE [-- ARGS...]` | Run a checked script; the latter explicitly requires checked HIR |
 | `flux check FILE`, `flux hir FILE`, `flux interface FILE` | Check, inspect HIR or list exports without running the script |
 | `flux fmt FILE`, `flux fmt --check FILE` | Print formatted source or check it without rewriting files |
-| `flux migrate --to VERSION FILE` | Print converted source. Targets: [0.40](#concordia-source-migration), [0.41](#ordo-source-migration), [0.42](#canonical-spelling-and-compatibility), [0.45](#constantia-source-migration), [0.46](#tacit-function-algebra), [0.48](#sequence-neighborhoods-vicinitas). |
+| `flux migrate --to VERSION FILE` | Print converted source. Targets: [0.40](#concordia-source-migration), [0.41](#ordo-source-migration), [0.42](#canonical-spelling-and-compatibility), [0.45](#constantia-source-migration), [0.46](#tacit-function-algebra), [0.48](#sequence-neighborhoods-vicinitas), [0.52](#raw-and-multiline-strings). |
 | `flux --historical-syntax COMMAND` | Explicitly admit historical source for this command and its imports |
 | `flux doc [NAME]` | List native operations or explain a namespace or operation, e.g. `flux doc lin` or `flux doc '@:'` |
 | `flux plan FILE` | Inspect candidate numerical plans without executing |

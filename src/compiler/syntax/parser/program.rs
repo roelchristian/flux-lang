@@ -6,7 +6,7 @@ use super::{
 };
 use crate::{
     builtins, layout,
-    lexer::{decode_literal, is_ident},
+    lexer::{decode_literal, is_ident, is_ordinary_string_literal},
     standard_errors, Error,
 };
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -67,6 +67,15 @@ impl ModuleSyntax {
         let mut syntax = Self::empty(SyntaxPolicy::Canonical);
         syntax.append_with(source, base, |source| {
             super::canonical_tokens(crate::lexer::lex_vicinia(source)?, true)
+        })?;
+        Ok(syntax)
+    }
+
+    /// Keep Draft 0.51 lexical boundaries while checking a Textus migration.
+    pub(crate) fn new_pre_textus(source: &str, base: usize) -> PResult<Self> {
+        let mut syntax = Self::empty(SyntaxPolicy::Canonical);
+        syntax.append_with(source, base, |source| {
+            super::canonical_tokens(crate::lexer::lex_pre_textus(source)?, true)
         })?;
         Ok(syntax)
     }
@@ -411,7 +420,7 @@ impl Parser {
     }
     fn import_decl(&mut self) -> PResult<(String, String, usize)> {
         let t = self.next()?;
-        let raw = if t.text.starts_with('"') {
+        let raw = if is_ordinary_string_literal(&t.text) {
             decode_literal(&t)?
         } else if is_ident(&t.text) {
             t.text

@@ -60,7 +60,7 @@ pub(super) fn cli() -> Result<u8, String> {
     let (mode, path) = match cli_args {
         [] => return execution_scope(|| repl(syntax))?,
         [flag] if flag == "--help" || flag == "-h" => {
-            println!("Flux Draft {LANGUAGE_DRAFT} {LANGUAGE_RELEASE}\n\nUsage: {USAGE}\n\nRun without arguments for the REPL.\nCanonical syntax is the default; --historical-syntax explicitly accepts compatibility forms.\ncheck FILE validates without evaluation.\nfmt FILE writes formatted source to stdout; --check verifies it.\nmigrate --to 0.40, 0.41, 0.42, 0.45, 0.46 or 0.48 FILE writes a migration candidate without editing files.\ndoc [NAME] lists native documentation or explains a name (quote symbols).\ninterface FILE lists exports; hir FILE displays checked HIR.\nphases FILE reports compiler and evaluation timings on stderr.\nprofile FILE reports execution resource use on stderr.\nrun-hir FILE explicitly requests checked HIR execution.");
+            println!("Flux Draft {LANGUAGE_DRAFT} {LANGUAGE_RELEASE}\n\nUsage: {USAGE}\n\nRun without arguments for the REPL.\nCanonical syntax is the default; --historical-syntax explicitly accepts compatibility forms.\ncheck FILE validates without evaluation.\nfmt FILE writes formatted source to stdout; --check verifies it.\nmigrate --to 0.40, 0.41, 0.42, 0.45, 0.46, 0.48 or 0.52 FILE writes a migration candidate without editing files.\ndoc [NAME] lists native documentation or explains a name (quote symbols).\ninterface FILE lists exports; hir FILE displays checked HIR.\nphases FILE reports compiler and evaluation timings on stderr.\nprofile FILE reports execution resource use on stderr.\nrun-hir FILE explicitly requests checked HIR execution.");
             return Ok(0);
         }
         [flag] if flag == "--version" || flag == "-V" => {
@@ -96,7 +96,7 @@ pub(super) fn cli() -> Result<u8, String> {
                 .to_str()
                 .and_then(MigrationTarget::from_version)
                 .ok_or_else(|| {
-                    "unsupported migration target; available: 0.40, 0.41, 0.42, 0.45, 0.46, 0.48"
+                    "unsupported migration target; available: 0.40, 0.41, 0.42, 0.45, 0.46, 0.48, 0.52"
                         .to_owned()
                 })?;
             let source = migrate_path(file, target).map_err(|error| error.diagnostic())?;
