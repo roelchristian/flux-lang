@@ -1,0 +1,18 @@
+<< "str"
+
+-- The same visible letter can have one or two Unicode scalars.
+
+decomposed := "e\u{0301}"
+display := &"{:s}: {:n}"
+pattern := #"\d{4}-\d{2}-\d{2}"#
+report := """
+    Flux text report
+      Unicode stays in the original normalization.
+    """
+
+!^ =>
+    ! print report
+    ! print (@ (@ display "scalars") (# decomposed))
+    ! print (@ (@ display "graphemes") (str.grapheme_count decomposed))
+    ! print ($"NFC: {str.nfc decomposed}")
+    ! print (+/ ["Date pattern: " pattern])

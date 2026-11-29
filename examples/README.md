@@ -152,3 +152,6 @@ This changes limits, not the fixture size. Consult the
 in ordinary and strict HIR modes with optimization on and off. Source
 libraries are checked through their consumers. See the
 [language reference](../docs/specification.md) for the rules behind the examples.
+
+[Textus literals](library/text-literals.flx) combine raw and multiline text,
+typed formatting, interpolation, and explicit Unicode normalization.

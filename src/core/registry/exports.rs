@@ -42,7 +42,10 @@ const ACTIONS: &[Member] = exports!(
 const SEQUENCE: &[Member] = exports!("seq": "ap", "bind");
 const FS: &[Member] = exports!("fs": "ls", "mkdir", "base", "join", "exists");
 const SYS: &[Member] = exports!("sys": "args", "env", "pid");
-const STR: &[Member] = exports!("str": "upper", "lower", "trim", "split", "join");
+const STR: &[Member] = exports!(
+    "str": "upper", "lower", "trim", "split", "join",
+           "graphemes", "grapheme_count", "nfc", "nfd", "nfkc", "nfkd"
+);
 const RX: &[Member] = exports!("rx": "find");
 const DT: &[Member] = exports!("dt": "days", "date");
 const JSON: &[Member] = exports!("json": "encode", "decode");
