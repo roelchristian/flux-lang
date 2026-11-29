@@ -132,6 +132,57 @@ choices : [[z]] := @>/ &branch (.. 1z 1000z)
     yield "monas-traverse-empty-prefix", source, "[]\n"
 
 
+def p2_workloads():
+    """Separate lexical arity, scope and contextual evidence from forcing actions."""
+    for n in (128, 512, 2048):
+        yield f"p2-named-{n}", "".join(f"f{i}(x:z):z := x\n" for i in range(n)), ""
+        yield f"p2-tacit-{n}", "".join(f"f{i} : z -> z => .\n" for i in range(n)), ""
+        aliases = "".join(f"f{i} => f{i + 1}\n" for i in range(n - 1))
+        yield f"p2-forward-arity-{n}", aliases + f"f{n - 1}(x:z,y:z):z := * x y\n", ""
+    for n in (128, 2048):
+        outer = "".join(f"outer{i} := {i}z\n" for i in range(n))
+        nested = "".join(
+            f"f{i}(x:z):z :=\n"
+            "    local := & =>\n"
+            f"        + . (@= outer{n - 1})\n"
+            "    @ local x\n"
+            for i in range(128)
+        )
+        yield f"p2-captured-outer-{n}", outer + nested, ""
+    for n in (128, 512):
+        header = "id(x) := x\n"
+        for name, signature in (
+            ("concrete", "(x:?z):?z"),
+            ("generic", "(x:~m[~a]):~m[~a] | functor ~m"),
+        ):
+            source = header + "".join(f"f{i}{signature} := @: &id x\n" for i in range(n))
+            yield f"p2-context-{name}-{n}", source, ""
+        source = header + "mapid(x:~m[~a]):~m[~a] | functor ~m := @: &id x\n"
+        source += "".join(f"v{i} : ?z := mapid (?1 {i}z)\n" for i in range(n))
+        yield f"p2-context-instances-{n}", source, ""
+    for name, signature in (
+        ("concrete", "(f:z -> z, x:?z):?z"),
+        ("generic", "(f:~a -> ~b, x:~m[~a]):~m[~b] | functor ~m"),
+    ):
+        yield f"p2-evidence-{name}-10000", f"""inc(x:z):z := + x 1z
+mapvalue{signature} := @: f x
+step(x:z):z := ?! (mapvalue &inc (?1 x))
+!^ =>
+    ! print (+/ (@: &step (.. 1z 10000z)))
+""", "50015000\n"
+    for name, build in (
+        ("replay", "base : !z := /: &extend (act.pure 0z) (.. 1n 64n)\nrepeat(ignore:n):!z := base"),
+        ("rebuild", "repeat(ignore:n):!z := /: &extend (act.pure 0z) (.. 1n 64n)"),
+    ):
+        yield f"p2-action-{name}-64x150", f"""<< "act"
+inc(x:z):z := + x 1z
+extend(acc:!z, ignore:n):!z := act.map &inc acc
+{build}
+!^ =>
+    ! print (+/ (! (act.traverse &repeat (.. 1n 150n))))
+""", "9600\n"
+
+
 def sample(binary, script, timeout, expected=None, overrides=None):
     result = run_fixture(binary, script, mode="phases", text=True, timeout=timeout, env=process_env(overrides))
     result.check_returncode()
@@ -160,6 +211,8 @@ def main():
                           help="verify and time inference, sequence tails and dictionary equality")
     families.add_argument("--monas", action="store_true",
                           help="verify and time ordered contextual sequence choices")
+    families.add_argument("--p2", action="store_true",
+                          help="verify and time arity, contextual evidence and action plans")
     parser.add_argument("--reference", action="store_true", help="disable runtime optimisations")
     parser.add_argument("--metrics", action="store_true", help="include work and tracked allocation counters")
     parser.add_argument("--work-limit", type=int, help="override the logical work allowance in both arms")
@@ -180,11 +233,12 @@ def main():
     specs = (
         post_structura_workloads() if cli.post_structura
         else monas_workloads() if cli.monas
+        else p2_workloads() if cli.p2
         else ((name, source, None) for name, source in specimens)
     )
-    # The legacy fixture families keep their historical lexer. Monas exercises
-    # canonical compound spellings not available in that mode.
-    overrides = {"FLUX_HISTORICAL_SYNTAX": "0"} if cli.monas else {}
+    # Keep the legacy workloads in compatibility mode, not the newer suites.
+    canonical = cli.monas or cli.p2
+    overrides = {"FLUX_HISTORICAL_SYNTAX": "0"} if canonical else {}
     if cli.work_limit is not None:
         overrides["FLUX_MAX_WORK"] = str(cli.work_limit)
     elif cli.post_structura:
@@ -198,7 +252,7 @@ def main():
         for name, source, expected in specs:
             script = Path(directory) / (name + ".flx")
             script.write_text(source, encoding="ascii")
-            timeout = 60 if cli.local_dependencies or cli.layout or cli.tacit_layout or cli.post_structura or cli.monas else None
+            timeout = 60 if cli.local_dependencies or cli.layout or cli.tacit_layout or cli.post_structura or canonical else None
             probe = partial(sample, path, script, timeout, expected, overrides)
             try:
                 warmup = probe()
@@ -209,11 +263,11 @@ def main():
                     probes.append(reference)
                 runs, *other = paired_samples(probes, cli.runs, warmup=False)
             except subprocess.TimeoutExpired:
-                if cli.post_structura or cli.monas:
+                if cli.post_structura or canonical:
                     raise
                 print(f"{name}: individual run exceeded 60 s", flush=True)
             except subprocess.CalledProcessError as error:
-                if cli.post_structura or cli.monas:
+                if cli.post_structura or canonical:
                     raise RuntimeError(f"{name}: {error.stderr.strip()}") from error
                 print(f"{name}: {error.stderr.strip()}", flush=True)
             else:
@@ -221,6 +275,10 @@ def main():
                 metrics = [f"{k}={v:.0f}" for k, v in candidate.items()]
                 if other:
                     reference = {k: median(x[k] for x in other[0]) for k in warmup}
+                    if cli.p2 and cli.metrics:
+                        work = {sample["work_units"] for sample in (*runs, *other[0])}
+                        if len(work) != 1:
+                            raise RuntimeError(f"{name}: logical work differs across samples: {sorted(work)}")
                     metrics.extend(f"baseline_{k}={v:.0f}" for k, v in reference.items())
                 print(name, *metrics, flush=True)
 

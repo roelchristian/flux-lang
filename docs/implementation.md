@@ -485,6 +485,19 @@ independent execution-mode check.
 python3 -B benchmarks/phases.py target/release/flux --runs 3 --monas --metrics
 ```
 
+Use `--p2` to compare named and tacit inference, forward lexical arity
+resolution, generic contextual declarations and concrete instantiations.
+It also checks the output of generic and concrete Optional mapping and
+benchmarks building versus replaying an action chain. Read the runtime
+work and allocation counters per workload; rebuilding and replaying do
+not have the same logical work contract. Record both revision IDs and the
+local release build settings before comparing.
+
+```sh
+python3 -B benchmarks/phases.py target/release/flux --p2 --metrics --runs 7 \
+  --baseline /path/to/baseline/flux
+```
+
 Use `BEFORE` from the [verification baseline](#verification) or another
 locked release with the same supported workload.
 
