@@ -456,6 +456,16 @@ Read the parse phase rather than treating elapsed time as parser time.
 python3 -B benchmarks/phases.py target/release/flux --runs 3 --local-dependencies
 ```
 
+Use `--monas` to check and time sequence collection, traversal saturation,
+and the empty branch cutoff. The values and ordering are verified before
+a sample is accepted; the benchmark does not claim equivalent allocation
+or work between collection and traversal. Repeat with `--reference` for an
+independent execution-mode check.
+
+```sh
+python3 -B benchmarks/phases.py target/release/flux --runs 3 --monas --metrics
+```
+
 Use `BEFORE` from the [verification baseline](#verification) or another
 locked release with the same supported workload.
 

@@ -2236,10 +2236,11 @@ type; convert different errors explicitly. See
 not a reserved spelling or a type-constructor variable in Flux.
 
 ```text
-pure : a -> _M_ a                              @1
+pure : a -> _M_ a                               @1
 map  : (a -> b) -> _M_ a -> _M_ b                 @:
 apply: _M_ (a -> b) -> _M_ a -> _M_ b             @::
 bind : (a -> _M_ b) -> _M_ a -> _M_ b             @>>
+collect : [_M_ a] -> _M_ [a]                     @//
 traverse : (a -> _M_ b) -> [a] -> _M_ [b]         @>/
 ```
 
@@ -2260,11 +2261,28 @@ inject : z -> ?z := &@1
 wrap : z -> ?z => @1 .
 ```
 
-Apply and bind support the same four contexts. Result bind fixes the error type. Map keeps callback results nested;
-bind uses the returned context. In a tacit body, `@>> G F` applies F
-to the input before binding G. Mapping also supports other collections;
-symbolic traversal supports optional, result, action and sequence
-callbacks.
+Apply and bind support the same four contexts. Result bind fixes the
+error type. Map keeps callback results nested; bind uses the returned
+context. In a tacit body, `@>> G F` applies F to the input before binding G.
+Map also supports other collections.
+
+For sequence contexts, collection and traversal enumerate the Cartesian
+product in input order: earlier inputs vary slowest. Zero inputs yield
+one empty choice; any empty branch yields no choices. Traversal invokes
+callbacks left to right and stops at the first empty branch, without
+calling a later callback. Collection takes already evaluated sequences
+and does not defer constructing their contents. The runtime checks
+collection size, tracked memory and work budgets; those failures are
+fatal. See [contextual choices](../examples/tacit/contextual-choices.flx)
+for a runnable exact-arithmetic example.
+
+See [optionals and results](#optionals-and-results) for lazy branch
+selection, and [derived contextual operations](#derived-contextual-operations)
+for single-layer joins and binary lifting. The operands of these
+operations are strict, including callback construction. A callback that is
+not selected is not invoked. An action containing a result still returns
+the whole result unless the program explicitly chooses the combined
+fallible-action operations above.
 
 For each of these bind contexts the laws, using function-first bind, are:
 

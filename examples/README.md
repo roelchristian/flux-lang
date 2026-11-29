@@ -41,6 +41,9 @@ settling overloaded calls without conversions.
 container types with explicitly selected implementations.
 [Operatoria](tacit/modifiers.flx) composes reusable modifiers, contextual
 application and traversal, and rank-sensitive array computations.
+[Contextual choices](tacit/contextual-choices.flx) traverses ordered sequence
+choices, introduces exact values into contexts, and combines optional and
+fallible observations without manually extracting their payloads.
 [Moving summaries](tacit/windows.flx) apply a callback to each full
 overlapping window, reuse the window modifier, and compare sequence
 windows with window cells in a dense array.

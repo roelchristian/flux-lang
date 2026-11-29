@@ -6,7 +6,16 @@ For later snapshots, use the [reference history](https://github.com/roelchristia
 
 ## Unreleased
 
-### Draft 0.52 Textus
+### Draft 0.53 Monas II
+
+- Add checked contextual introduction with `@1` and ordered Cartesian
+  sequence collection and traversal with `@//` and `@>/`.
+- Add lazy optional fallback and folds, single-layer contextual joins, and
+  binary lifting for optionals, results, sequences, and suspended actions.
+- Check contextual signatures consistently and test effect order, recoverable
+  errors, strict construction, and resource failures across execution modes.
+
+## Draft 0.52 Textus
 - Textus I: Permit direct UTF-8 in string and character literals and in comments; keep the program grammar ASCII and require escaping bidi controls.
 - Textus II: Add paired-hash raw strings and indentation-aware triple-quoted literals; migrate formerly compact cardinality at the lexical boundary.
 - Textus III: Add checked string concatenation with `+` and ordered linear concatenation of a sequence of strings with `+/`.

@@ -108,6 +108,30 @@ def post_structura_workloads():
         ), "1b\n"
 
 
+def monas_workloads():
+    for n in (6, 10):
+        lo = n * (n + 1) // 2
+        for mode, expression in (
+            ("collect", f"@// (@: &branch (.. 1z {n}z))"),
+            ("traverse", f"@>/ &branch (.. 1z {n}z)"),
+        ):
+            source = f"""branch(x: z): [z] := [x (+ x 1z)]
+choices : [[z]] := {expression}
+!^ =>
+    ! print (# choices, +/ (?! .: 1n choices), +/ (?! .: (# choices) choices))
+"""
+            yield f"monas-{mode}-{n}", source, f"({2**n}, {lo}, {lo + n})\n"
+    source = """branch(x: z): [z] := ? =>
+    = x 1z : [x]
+    = x 2z : []
+    _      : [// 1z 0z]
+choices : [[z]] := @>/ &branch (.. 1z 1000z)
+!^ =>
+    ! print choices
+"""
+    yield "monas-traverse-empty-prefix", source, "[]\n"
+
+
 def sample(binary, script, timeout, expected=None, overrides=None):
     result = run_fixture(binary, script, mode="phases", text=True, timeout=timeout, env=process_env(overrides))
     result.check_returncode()
@@ -134,6 +158,8 @@ def main():
                           help="profile offside parsing including tacit prefix trees")
     families.add_argument("--post-structura", action="store_true",
                           help="verify and time inference, sequence tails and dictionary equality")
+    families.add_argument("--monas", action="store_true",
+                          help="verify and time ordered contextual sequence choices")
     parser.add_argument("--reference", action="store_true", help="disable runtime optimisations")
     parser.add_argument("--metrics", action="store_true", help="include work and tracked allocation counters")
     parser.add_argument("--work-limit", type=int, help="override the logical work allowance in both arms")
@@ -151,10 +177,14 @@ def main():
         else layout_workloads(cli.tacit_layout) if cli.layout or cli.tacit_layout
         else workloads()
     )
-    specs = post_structura_workloads() if cli.post_structura else (
-        (name, source, None) for name, source in specimens
+    specs = (
+        post_structura_workloads() if cli.post_structura
+        else monas_workloads() if cli.monas
+        else ((name, source, None) for name, source in specimens)
     )
-    overrides = {}
+    # The legacy fixture families keep their historical lexer. Monas exercises
+    # canonical compound spellings not available in that mode.
+    overrides = {"FLUX_HISTORICAL_SYNTAX": "0"} if cli.monas else {}
     if cli.work_limit is not None:
         overrides["FLUX_MAX_WORK"] = str(cli.work_limit)
     elif cli.post_structura:
@@ -168,7 +198,7 @@ def main():
         for name, source, expected in specs:
             script = Path(directory) / (name + ".flx")
             script.write_text(source, encoding="ascii")
-            timeout = 60 if cli.local_dependencies or cli.layout or cli.tacit_layout or cli.post_structura else None
+            timeout = 60 if cli.local_dependencies or cli.layout or cli.tacit_layout or cli.post_structura or cli.monas else None
             probe = partial(sample, path, script, timeout, expected, overrides)
             try:
                 warmup = probe()
@@ -179,11 +209,11 @@ def main():
                     probes.append(reference)
                 runs, *other = paired_samples(probes, cli.runs, warmup=False)
             except subprocess.TimeoutExpired:
-                if cli.post_structura:
+                if cli.post_structura or cli.monas:
                     raise
                 print(f"{name}: individual run exceeded 60 s", flush=True)
             except subprocess.CalledProcessError as error:
-                if cli.post_structura:
+                if cli.post_structura or cli.monas:
                     raise RuntimeError(f"{name}: {error.stderr.strip()}") from error
                 print(f"{name}: {error.stderr.strip()}", flush=True)
             else:

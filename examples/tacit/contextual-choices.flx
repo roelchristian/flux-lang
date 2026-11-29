@@ -1,0 +1,23 @@
+<< "opt"
+<< "res"
+
+--- Each observation offers its raw value and a half-unit correction.
+
+candidates(value: q): [q] := [value (+ value (/ 1z 2z))]
+
+from_readings : [[q]] := @>/ &candidates [1q 2q]
+from_choices : [[q]] := @// [[1q (/ 3z 2z)] [2q (/ 5z 2z)]]
+
+--- Choose a default lazily, and combine two exact successful values.
+
+reading : ?q := @1 (/ 3z 2z)
+default(u: ()): ?q := @1 0q
+selected := opt.or_else &default reading
+
+initial : q ^ s := @1 4q
+offset : q ^ s := @1 (/ 5z 2z)
+corrected := res.lift2 &- initial offset
+
+!^ =>
+    ! print (== from_readings from_choices, from_readings)
+    ! print (selected, corrected)

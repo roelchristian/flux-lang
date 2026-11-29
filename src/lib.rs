@@ -44,8 +44,8 @@ pub use tooling::{
 };
 
 /// Current language release, independent of the Cargo package version.
-pub const LANGUAGE_DRAFT: &str = "0.52";
-pub const LANGUAGE_RELEASE: &str = "Textus";
+pub const LANGUAGE_DRAFT: &str = "0.53";
+pub const LANGUAGE_RELEASE: &str = "Monas II";
 
 pub(crate) use core::standard_errors;
 pub(crate) use symbol_name::visible_symbol;
