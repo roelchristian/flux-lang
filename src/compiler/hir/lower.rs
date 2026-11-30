@@ -13,7 +13,35 @@ use crate::{
 };
 use std::{collections::HashMap, fmt, rc::Rc};
 
-fn specialize_map(target: Target, source: Option<&Type>) -> Target {
+fn specialize_collection<'a>(
+    target: Target,
+    source_at: impl Fn(usize) -> Option<&'a Type>,
+) -> Target {
+    let Target::Builtin(op) = target else {
+        return target;
+    };
+    for &i in op.collection_operands() {
+        if let Some(kernel) = source_at(i).and_then(|source| op.collection_kernel(source)) {
+            return Target::Builtin(kernel);
+        }
+    }
+    specialize_action_map(target, source_at(1))
+}
+
+fn function_operand(mut ty: &Type, index: usize) -> Option<&Type> {
+    for i in 0..=index {
+        let Type::Fun(arg, tail) = ty else {
+            return None;
+        };
+        if i == index {
+            return Some(arg);
+        }
+        ty = tail;
+    }
+    None
+}
+
+fn specialize_action_map(target: Target, source: Option<&Type>) -> Target {
     match (target, source) {
         (Target::Builtin(CoreOp::Map), Some(Type::Action(_))) => Target::Builtin(CoreOp::ActionMap),
         (Target::Builtin(CoreOp::Map), Some(source))
@@ -24,9 +52,6 @@ fn specialize_map(target: Target, source: Option<&Type>) -> Target {
                     .concrete(ContextKind::outer(source).unwrap())
                     .unwrap(),
             )
-        }
-        (Target::Builtin(CoreOp::Map), Some(source)) if source.stream_element().is_some() => {
-            Target::Builtin(CoreOp::StreamMap)
         }
         (target, _) => target,
     }
@@ -450,17 +475,11 @@ impl Lower<'_> {
                 }
             }
             Expr::Ref(s) => {
-                let mut target = self.target(e, s, span)?;
-                if matches!(target, Target::Builtin(CoreOp::Map)) {
-                    let source = match self.inference.type_of(e) {
-                        Some(Type::Fun(_, tail)) => match tail.as_ref() {
-                            Type::Fun(input, _) => Some(input.as_ref()),
-                            _ => None,
-                        },
-                        _ => None,
-                    };
-                    target = specialize_map(target, source);
-                }
+                let mut target = specialize_collection(self.target(e, s, span)?, |index| {
+                    self.inference
+                        .type_of(e)
+                        .and_then(|ty| function_operand(ty, index))
+                });
                 if matches!(
                     target,
                     Target::Builtin(
@@ -483,14 +502,10 @@ impl Lower<'_> {
                 Reference(target)
             }
             Expr::Call(s, args) => {
-                let mut target = self.target(e, s, span)?;
-                if matches!(target, Target::Builtin(CoreOp::Map)) {
-                    target = specialize_map(
-                        target,
-                        args.get(1)
-                            .and_then(|source| self.inference.type_of(source)),
-                    );
-                }
+                let mut target = specialize_collection(self.target(e, s, span)?, |index| {
+                    args.get(index)
+                        .and_then(|source| self.inference.type_of(source))
+                });
                 let children = self.list(args, span)?;
                 if let Target::Builtin(op) = target {
                     if op.context_alias() || op == CoreOp::Map {

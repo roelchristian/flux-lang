@@ -668,7 +668,8 @@ pub(super) fn structured_signature(
                     }
                     QueryLimit => inputs[0] == &primitive(Prim::N) && same(output.query_row(), row),
                     QueryDistinct => same(output.query_row(), row),
-                    QuerySelect | QueryFilter | QuerySort | QueryAggregate => {
+                    QuerySelect | QueryFilter | QuerySort | QuerySortAsc | QuerySortDesc
+                    | QueryAggregate => {
                         let (a, b) = fun_type(inputs[0])?;
                         if !relational_same(a, row) {
                             return None;
@@ -678,6 +679,7 @@ pub(super) fn structured_signature(
                             QueryFilter => {
                                 b == &primitive(Prim::B) && same(output.query_row(), row)
                             }
+                            QuerySortAsc | QuerySortDesc => same(output.query_row(), row),
                             QuerySort => {
                                 inputs[1] == &primitive(Prim::B) && same(output.query_row(), row)
                             }

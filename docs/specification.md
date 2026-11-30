@@ -2288,19 +2288,25 @@ items, call callbacks or perform I/O.
 | `stream.iterate F SEED` | An open stream starting with SEED. The first pull does not call `F:a -> a`; every later pull calls it once on the previous element. |
 | `stream.repeat X` | An open stream yielding the already evaluated X on every pull. |
 | `stream.map F S`, `@: F S` | Map a unary function in pull order. Both use the same checked lazy plan, including first-class references with a stream operand. |
-| `stream.filter P S` | Keep only items with a true predicate. |
-| `stream.take N S` | Yield at most N items; zero never pulls. A limit prevents evaluation of an unrequested suffix, unlike the eager semantics of `query.limit`. |
-| `stream.drop N S` | Lazily discard the first N items or end if the source is exhausted. The discarded prefix still incurs its upstream work and can fail. |
+| `stream.filter P S`, `?: P S` | Keep only items with a true predicate. |
+| `stream.take N S`, `[: N S` | Yield at most N items; zero never pulls. A limit prevents evaluation of an unrequested suffix, unlike the eager semantics of `query.limit`. |
+| `stream.drop N S`, `:] N S` | Lazily discard the first N items or end if the source is exhausted. The discarded prefix still incurs its upstream work and can fail. |
 | `stream.takewhile P S` | Yield items up to the first false result of `P:a -> b`. Inspect and discard that item, then stop pulling from upstream. An earlier downstream limit may prevent reaching it. |
-| `stream.scan F SEED S` | Yield SEED without pulling upstream, then give one new accumulator per demanded item using `F:s -> a -> s`. An empty source still emits the seed. |
+| `stream.scan F SEED S`, `\: F SEED S` | Yield SEED without pulling upstream, then give one new accumulator per demanded item using `F:s -> a -> s`. An empty source still emits the seed. |
 | `stream.zip A B` | Pull left, then right, yielding a pair until one side ends. If right ends first, the already pulled left item is discarded; its work and failures remain observable. Left exhaustion does not probe right. |
-| `stream.concat A B` | Drain the left stream before opening the right. |
+| `stream.concat A B`, `+: A B` | Drain the left stream before opening the right. |
 | `stream.interleave A B` | Alternate left then right; once one side ends, drain the other. A pull may still be unproductive or exhaust work on its chosen side. |
 | `stream.window N S` | Yield full, overlapping, unit-stride sequences of width N, without padding or a trailing partial window. N must be positive and within the element limit. |
 | `stream.batch N S` | Yield consecutive sequences of at most N items. N must be positive and within the collection element limit. Emit a final nonempty partial batch. |
-| `stream.foldwith F SEED S` | Fold incrementally with a curried callback `acc -> a -> acc`, in upstream order. Callback-first order matches `/:` and `arr.fold AXIS F SEED A`. |
+| `stream.foldwith F SEED S`, `/: F SEED S` | Fold incrementally with a curried callback `acc -> a -> acc`, in upstream order. Callback-first order matches `/:` and `arr.fold AXIS F SEED A`. |
 | `stream.fold SEED F S` | The same stream fold with the original seed-first operand order. |
 | `stream.collect S` | Materialize as `[a]`, subject to the configured element and memory limits. |
+
+With a checked stream source, `@[] N F S` maps F over full windows and
+`@][ N F S` maps F over batches, including any final nonempty partial
+batch. Both construct the same two lazy stages as the named width operation
+followed by `stream.map`; neither executes the callback at plan construction.
+In both forms, use `.` to retain the neighborhood as a sequence.
 
 A window asks its immediate upstream for exactly N items on its first
 successful pull and one item per later window. A short source yields no
@@ -2366,7 +2372,10 @@ together.
 `query.from TABLE` captures a typed immutable table as `query[Row]`.
 `query.select F Q`, `query.filter F Q`, `query.sort F DESC Q`,
 `query.limit N Q`, and `query.distinct Q` build stages without running
-callbacks. DESC is Boolean and sort is stable. `query.join`, `query.left`,
+callbacks. With a checked query operand, `?: F Q` builds the same
+deferred filter, and `>: F Q` and `<: F Q` build ascending and descending
+sorts. DESC is Boolean and sort is stable in either spelling.
+`query.join`, `query.left`,
 `query.semi` and `query.anti` take two key functions followed by two plans.
 `query.aggregate KEY SUMMARY Q` follows `df.agg`'s curried callback
 contract. `query.window F Q` attaches one value per original row as a

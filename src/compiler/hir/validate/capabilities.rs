@@ -628,6 +628,7 @@ impl<'a> CheckedCapabilities<'a> {
                 }
                 hash(0)?;
             }
+            QuerySort | QuerySortAsc | QuerySortDesc => self.require(Class::Ord, key(0)?, at)?,
             QueryAggregate | Aggregate | TablePivot | WindowRownum | WindowRank
             | WindowDenseRank | WindowCumsum => hash(0)?,
             WindowLag | WindowLead | WindowRollMean => hash(1)?,
@@ -791,6 +792,9 @@ pub(super) fn has_class_contract(op: CoreOp) -> bool {
                 | QuerySemi
                 | QueryAnti
                 | QueryAggregate
+                | QuerySort
+                | QuerySortAsc
+                | QuerySortDesc
                 | TablePivot
                 | WindowRownum
                 | WindowRank

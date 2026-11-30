@@ -49,6 +49,11 @@ pub(super) fn signature(op: CoreOp, xs: &[&Type], out: &Type, at: Span) -> Resul
             *size == natural
                 && matches!(out.stream_element(), Some(Type::Seq(elem)) if stream(plan, elem))
         }
+        (StreamWindowMap | StreamBatchMap, [size, Type::Fun(input, mapped), plan], out) => {
+            *size == natural
+                && matches!(input.as_ref(), Type::Seq(item) if stream(plan, item))
+                && stream(out, mapped)
+        }
         (StreamScan, [Type::Fun(acc, next), seed, plan], out) => {
             same(seed, acc)
                 && stream(out, seed)

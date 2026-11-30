@@ -4,6 +4,49 @@ use crate::parser::Expr;
 use crate::types::{Class, Prim, Row, Type};
 
 impl Engine<'_> {
+    pub(super) fn query_collection_types(
+        &mut self,
+        op: crate::hir::CoreOp,
+        inputs: &[Type],
+    ) -> R<Type> {
+        use crate::hir::CoreOp::*;
+        let row = self.query_row(&inputs[1], "query collection stage")?;
+        let result = if op == QueryFilter {
+            p(Prim::B)
+        } else {
+            self.cx.fresh()
+        };
+        self.unify(&inputs[0], &f(row.clone(), result.clone()))?;
+        if matches!(op, QuerySortAsc | QuerySortDesc) {
+            self.req(Class::Ord, &result)?;
+        }
+        Ok(Type::query(row))
+    }
+
+    pub(super) fn query_collection_call(
+        &mut self,
+        env: &Env,
+        op: crate::hir::CoreOp,
+        callback: &Expr,
+        source: Type,
+        effect: bool,
+    ) -> R<Type> {
+        use crate::hir::CoreOp::*;
+        let row = self.query_row(&source, "query collection stage")?;
+        let result = if op == QueryFilter {
+            p(Prim::B)
+        } else {
+            self.cx.fresh()
+        };
+        let expected = f(row, result);
+        let callback = self.expr(env, callback, Some(&expected), effect)?;
+        if callback == Type::Never {
+            Ok(Type::Never)
+        } else {
+            self.query_collection_types(op, &[callback, source])
+        }
+    }
+
     fn query_row(&mut self, actual: &Type, op: &str) -> R<Type> {
         let actual = self.resolve(actual)?;
         if let Some(row) = actual.query_row() {

@@ -13,7 +13,12 @@ impl Engine<'_> {
         let want = want.and_then(|ty| self.resolve_hint(ty));
         let stream_item = want.as_ref().and_then(Type::stream_element);
         let hinted = match (op, want.as_ref(), stream_item) {
-            (StreamMap | StreamFold | StreamFoldWith | StreamScan, _, _) => None,
+            (
+                StreamMap | StreamFold | StreamFoldWith | StreamScan | StreamWindowMap
+                | StreamBatchMap,
+                _,
+                _,
+            ) => None,
             (StreamBatch | StreamWindow, _, Some(Type::Seq(item)))
             | (StreamCollect, Some(Type::Seq(item)), _) => Some(item.as_ref()),
             (StreamBatch | StreamWindow | StreamCollect, _, _) => None,
@@ -54,6 +59,13 @@ impl Engine<'_> {
             StreamFilter | StreamTakeWhile => (vec![f(item, p(Prim::B)), source.clone()], source),
             StreamTake | StreamDrop => (vec![natural, source.clone()], source),
             StreamBatch | StreamWindow => (vec![natural, source], Type::stream(s(item))),
+            StreamWindowMap | StreamBatchMap => {
+                let mapped = stream_item.cloned().unwrap_or_else(|| self.cx.fresh());
+                (
+                    vec![natural, f(s(item), mapped.clone()), source],
+                    Type::stream(mapped),
+                )
+            }
             StreamFold | StreamFoldWith | StreamScan => {
                 let (hint, seed_position) = if op == StreamScan {
                     (stream_item.cloned(), 1)
@@ -92,6 +104,18 @@ impl Engine<'_> {
         want: Option<&Type>,
         effect: bool,
     ) -> R<Type> {
+        self.stream_call_with_source(env, op, args, None, want, effect)
+    }
+
+    pub(super) fn stream_call_with_source(
+        &mut self,
+        env: &Env,
+        op: CoreOp,
+        args: &[Expr],
+        source: Option<(usize, &Type)>,
+        want: Option<&Type>,
+        effect: bool,
+    ) -> R<Type> {
         use CoreOp::*;
         let (expected, out) = self.stream_signature(op, want);
         // Infer the source before its callback, so an overloaded reference
@@ -100,14 +124,20 @@ impl Engine<'_> {
             StreamMap | StreamFilter | StreamTakeWhile | StreamIterate => &[1, 0],
             StreamFold => &[2, 0, 1],
             StreamFoldWith | StreamScan => &[2, 1, 0],
+            StreamWindowMap | StreamBatchMap => &[2, 0, 1],
             StreamTake | StreamDrop | StreamBatch | StreamWindow | StreamRange | StreamUnfold
             | StreamZip | StreamConcat | StreamInterleave => &[0, 1],
             _ => &[0],
         };
         let mut never = false;
         for &i in order {
-            let ty = self.expr(env, &args[i], Some(&expected[i]), effect)?;
-            never |= ty == Type::Never;
+            if let Some((_, checked)) = source.filter(|(index, _)| *index == i) {
+                self.unify(checked, &expected[i])?;
+                never |= checked == &Type::Never;
+            } else {
+                let ty = self.expr(env, &args[i], Some(&expected[i]), effect)?;
+                never |= ty == Type::Never;
+            }
         }
         Ok(if never { Type::Never } else { out })
     }

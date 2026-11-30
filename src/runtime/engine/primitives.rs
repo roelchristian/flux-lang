@@ -408,14 +408,15 @@ impl Eval<'_> {
                 ));
             }
             StreamFrom | StreamRange | StreamMap | StreamFilter | StreamTake | StreamBatch
-            | StreamWindow | StreamFold | StreamFoldWith | StreamCollect | StreamUnfold
-            | StreamIterate | StreamRepeat | StreamDrop | StreamTakeWhile | StreamScan
-            | StreamZip | StreamConcat | StreamInterleave => {
+            | StreamWindow | StreamWindowMap | StreamBatchMap | StreamFold | StreamFoldWith
+            | StreamCollect | StreamUnfold | StreamIterate | StreamRepeat | StreamDrop
+            | StreamTakeWhile | StreamScan | StreamZip | StreamConcat | StreamInterleave => {
                 return Err(invariant(span, "stream requires checked operand evidence"));
             }
-            QueryFrom | QuerySelect | QueryFilter | QuerySort | QueryLimit | QueryDistinct
-            | QueryMaterialize | QueryExplain | QueryJoin | QueryLeft | QuerySemi | QueryAnti
-            | QueryAggregate | QueryProfile | QueryWindow | QueryReshape => {
+            QueryFrom | QuerySelect | QueryFilter | QuerySort | QuerySortAsc | QuerySortDesc
+            | QueryLimit | QueryDistinct | QueryMaterialize | QueryExplain | QueryJoin
+            | QueryLeft | QuerySemi | QueryAnti | QueryAggregate | QueryProfile | QueryWindow
+            | QueryReshape => {
                 return Err(invariant(
                     span,
                     "deferred query requires checked operand evidence",

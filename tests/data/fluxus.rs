@@ -1,4 +1,4 @@
-use super::specialised_arrays::{equivalent, Outcome};
+use super::specialised_arrays::{equivalent, equivalent_canonical, Outcome};
 use flux_lang::{
     hir::{CoreOp, ExprKind, Target},
     hir_eval, parser,
@@ -716,4 +716,93 @@ window : n -> stream[n] -> stream[[n]] := &stream.window"#,
             "{error}"
         );
     }
+}
+
+#[test]
+fn symbolic_stream_operations_preserve_order_and_plan_boundaries() {
+    equivalent_canonical(
+        r#"
+<< "stream"
+odd(x:n):b := = (% x 2n) 1n
+danger(x:n):n := // 10n x
+src := stream.range 1n 5n
+left := [: 2n (?: &odd src)
+right := :] 3n src
+joined := +: left right
+take : n -> stream[n] -> stream[n] := &[:
+!^ =>
+    ! print (stream.collect joined, stream.collect joined)
+    ! print /: &+ 0n joined
+    ! print stream.collect (\: &+ 0n joined)
+    ! print stream.collect (@@ take (1n, joined))
+    ! print stream.collect ([: 0n (@: &danger (stream.from [0n])))
+    ! print stream.collect ([: 1n (+: (stream.repeat 1n) (@: &danger (stream.from [0n]))))
+"#,
+        Outcome::Ok("([1 3 4 5], [1 3 4 5])\n13\n[0 1 4 8 13]\n[1]\n[]\n[1]\n"),
+        &[],
+    );
+}
+
+#[test]
+fn symbolic_stream_windows_are_lazy_and_retain_partial_final_batches() {
+    equivalent_canonical(
+        r#"
+<< "stream"
+sum : [n] -> n => +/
+danger(xs:[n]):n := // 1n (+/ xs)
+src := stream.range 1n 5n
+!^ =>
+    ! print stream.collect (@[] 3n &sum src)
+    ! print @[] 1n &sum (@1 17n)
+    ! print stream.collect (@][ 3n &sum src)
+    ! print stream.collect (@[] 3n . (stream.range 1n 2n))
+    ! print stream.collect (@][ 3n . (stream.range 1n 2n))
+    ! print stream.collect ([: 0n (@[] 1n &danger (stream.from [0n])))
+"#,
+        Outcome::Ok("[6 9 12]\n[17]\n[6 9]\n[]\n[[1 2]]\n[]\n"),
+        &[],
+    );
+}
+
+#[test]
+fn symbolic_stream_map_and_batch_kernels_admit_checked_hir_only() {
+    let source = r#"
+<< "stream"
+batch : n -> ([n] -> [n]) -> stream[n] -> stream[[n]] := &@][
+items := @[] 2n . (stream.range 1n 3n)
+"#;
+    let ast = parser::parse(source).unwrap();
+    let prepared = prepare(&ast, Mode::Script, Policy::TypedOnly).unwrap();
+    let hir = prepared.hir().unwrap();
+    for kernel in [CoreOp::StreamWindowMap, CoreOp::StreamBatchMap] {
+        let mut forged = hir.clone();
+        let node = forged
+            .arena
+            .iter_mut()
+            .find(|node| match &node.kind {
+                ExprKind::Reference(Target::Builtin(op))
+                | ExprKind::Call(Target::Builtin(op), _) => *op == kernel,
+                _ => false,
+            })
+            .expect("typed lowering must select the stream kernel");
+        node.ty = Type::stream(Type::Prim(Prim::B));
+        assert!(hir_eval::run(&forged).unwrap_err().message.contains("HIR"));
+    }
+}
+
+#[test]
+fn symbolic_neighborhood_validates_width_even_without_demand() {
+    equivalent_canonical(
+        r#"
+<< "stream"
+never := [: 0n (@[] 0n . (stream.range 1n 3n))
+!^ =>
+    ! print stream.collect never
+"#,
+        Outcome::Fault {
+            stdout: "",
+            diagnostic: &["R0001", "stream window width must be positive"],
+        },
+        &[],
+    );
 }
