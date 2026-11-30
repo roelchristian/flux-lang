@@ -122,8 +122,9 @@ division primitive using its checked result type.
 
 Unary constructor variables are a kind distinct from ordinary and row
 variables. A complete type carries a saturated head occurrence and its
-payload. Head unification may use an approved unary slot only; for Result,
-the error type belongs to the head and participates in the occurs check.
+payload. Head unification may use an approved unary slot only; for Result
+and explicit Result actions, the error type belongs to the head and
+participates in the occurs check.
 Generalization and freshening preserve head identity under repeated and
 nested use. Directional HIR instance matching checks consistency against the
 declared type. Runtime specialization substitutes type-constructor evidence
@@ -392,6 +393,13 @@ Integration targets are `compiler`, `language`, `data`, `tooling` and
 ordinary and strict HIR with both policies in isolated directories.
 Prefer canonical syntax in new fixtures. Keep historical spellings where
 fixtures test compatibility, migration, or run against older releases.
+
+To change the advertised language draft, edit
+[`language-release.txt`](../language-release.txt), the opening draft label
+in the README and language reference, and the latest numbered changelog
+heading. The tooling tests compare those labels against the manifest and
+the actual CLI banner. The Cargo package version tracks the Rust
+implementation independently.
 
 For before/after checks, build a locked release from the
 [pre-cleanup typed baseline](https://github.com/roelchristian/flux-lang/tree/cbb2e915087f7d6437d7e5e9d572430d640426dc)

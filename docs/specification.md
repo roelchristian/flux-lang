@@ -1,5 +1,7 @@
 # Flux language reference
 
+**Draft 0.64 Consolidatio**
+
 Normative language and library rules, with reference implementation limits
 identified separately. See [examples](../examples/README.md),
 [Rust implementation](implementation.md) and [changes](../CHANGELOG.md).
@@ -482,8 +484,9 @@ force returned actions. Prefer `rollsum => @[] 3n +/` or
 
 For contextual apply, bind and traversal, see
 [contextual calculus](#contextual-calculus). Calls and references must
-select a concrete operation from checked input, callback or result types,
-not runtime overload search. Unary tacit bodies can omit the source:
+select a concrete operation or use qualified constructor evidence from
+checked input, callback or result types, not runtime overload search.
+Unary tacit bodies can omit the source:
 `collect/1 : [z] -> ?[z] => @>/ next`. See
 [modifiers](../examples/tacit/modifiers.flx).
 
@@ -495,12 +498,12 @@ Invocation follows the concrete [bind contract](#contextual-calculus).
 In a tacit body, G is a unary continuation; F receives the original
 inputs. `&@>.` needs a context from its type or supplied functions.
 
-`@// SOURCE` and `&@//` select `opt.collect`, `res.collect`,
-`act.collect` or `seq.collect` from the checked contextual item or result
-type. The input is already evaluated; an unconstrained empty sequence is
-ambiguous. Collection retains the source's structure. For a sequence
-source, `seq.collect` produces the Cartesian combinations of the
-alternatives, not matrix transposition. See the
+`@// SOURCE` and `&@//` select the collection operation from the
+checked contextual item or result type, or use the enclosing signature's
+applicative evidence. The input is already evaluated; an unconstrained
+empty sequence is ambiguous. Collection retains the source's structure.
+With a sequence of sequence choices, it produces Cartesian combinations,
+not matrix transposition. See the
 [traversal contract](#ordered-structural-traversal).
 These compound spellings are canonical-only.
 
@@ -644,11 +647,13 @@ items : [z] := keep [2z 5z]
 ```
 
 Each instantiation picks one head for every occurrence of that constructor
-variable. Supported heads are Optional, Sequence, Action, the success slot
-of Result with a fixed error type, and saturated types with one nominal
-parameter. Distinct nominal declarations are distinct heads. Tuples and
-arbitrary partial applications of multi-parameter nominal types are not
-eligible. Bare constructor values, arbitrary type-level functions and
+variable. Supported heads are Optional, Sequence, Action, Result with a
+fixed error type, the explicit `actres[e,a]` and `actopt[a]` contexts, and
+other saturated types with one nominal parameter. The payload is the
+success slot for Result and the second parameter for `actres`; their
+error type stays fixed. Distinct nominal declarations are distinct heads.
+Tuples and arbitrary partial applications of multi-parameter nominal types
+are not eligible. Bare constructor values, arbitrary type-level functions and
 higher-kinded nominal parameters are not available. Constructor polymorphism
 alone does not give access to an operator on an abstract head. In particular,
 a wrapper cannot inspect a result or execute a suspension merely because a
@@ -2380,6 +2385,7 @@ pure : a -> _M_ a                               @1
 map  : (a -> b) -> _M_ a -> _M_ b                 @:
 apply: _M_ (a -> b) -> _M_ a -> _M_ b             @::
 bind : (a -> _M_ b) -> _M_ a -> _M_ b             @>>
+compose : (b -> _M_ c) -> (a -> _M_ b) -> (a -> _M_ c)  @>.
 collect : T[_M_ a] -> _M_ T[a]                   @//
 traverse : (a -> _M_ b) -> T[a] -> _M_ T[b]       @>/
 ```
@@ -2411,9 +2417,10 @@ Map also supports other collections.
 
 `T` is the checked source structure: sequence, optional, or Result with
 a fixed error type. It is independent of the target `_M_`, which can be
-optional, Result, sequence, or action. The symbolic and corresponding
-qualified operations keep the source structure and transform its selected
-payloads; the explicitly fallible-action traversal remains sequence-only.
+Optional, Result, Sequence, Action, `actres[e,a]`, or `actopt[a]`.
+These operations keep the source structure and transform its selected
+payloads. The raw qualified `act.*_result` and `act.*_optional`
+traversal and collection operations remain sequence-only.
 
 - A present optional traverses its sole payload.
 - A successful structural Result traverses its sole success payload.
@@ -2462,10 +2469,23 @@ fallible-action operations above.
 
 A complete function signature can qualify a unary constructor variable:
 `functor ~m` admits map, `applicative ~m` adds injection and application,
-and `monad ~m` adds bind and Kleisli composition. Each stronger qualifier
-implies the weaker ones. The closed instances are optional, result with a
-fixed error type, action, and sequence. Reusing one constructor variable
-never permits mixing contexts or changing a result error type.
+and `monad ~m` adds bind and Kleisli composition. A Monad is also
+Applicative and Functor; an Applicative is also Functor. Separately, a
+Traversable is both Foldable and Functor, but need not be Applicative.
+
+| Constructor | Functor | Applicative | Monad | Foldable | Traversable |
+| --- | --- | --- | --- | --- | --- |
+| Optional (`?a`) | Yes | Yes | Yes | Yes | Yes |
+| Result (`a^e`, fixed `e`) | Yes | Yes | Yes | Yes | Yes |
+| Sequence (`[a]`) | Yes | Yes | Yes | Yes | Yes |
+| Action (`!a`) | Yes | Yes | Yes | No | No |
+| `actres[e,a]` (fixed `e`) | Yes | Yes | Yes | No | No |
+| `actopt[a]` | Yes | Yes | Yes | No | No |
+| Other unary nominal | With an explicit declaration | No | No | No | No |
+
+Reusing one constructor variable never permits mixing contexts or changing
+a fixed error type. An action of type `!(a^e)` or `!(?a)` supplies only
+ordinary Action evidence until explicitly wrapped.
 
 ```flux
 transform/2 : (~a -> ~b) -> ~m[~a] -> ~m[~b] | functor ~m => @:
@@ -2518,7 +2538,9 @@ initialization dependency. The same method backs direct map, `&@:` and
 generic `functor ~m` instantiation; no runtime search or no-instance fallback
 is performed. A user method is checked for types and admission, not as an
 algebraic law or optimisation proof. Nominal declarations do not yet provide
-Applicative, Monad or Traversable instances.
+Applicative, Monad, Foldable or Traversable instances.
+
+#### Constructor-polymorphic folds and traversal
 
 The source structure can also be abstract: `foldable ~t` supplies a
 finite ordered structure for `/:`; `traversable ~t` supplies traversal
@@ -2526,9 +2548,9 @@ and implies both foldability and mapping. These witnesses are distinct
 from the effect's `applicative ~m` evidence. Neither a monad qualification
 nor an arbitrary unary constructor implies that it can be traversed.
 Optional, Result with a fixed error type, and Sequence supply structural
-witnesses; Action does not. The source's fixed error type need not match the
-effect's error type. If both roles use the same constructor variable, retain
-both independent qualifications.
+witnesses; none of the action contexts does. The source's fixed error type
+need not match the effect's error type. If both roles use the same
+constructor variable, retain both independent qualifications.
 
 ```flux
 walk/2 : (~a -> ~m[~b]) -> ~t[~a] -> ~m[~t[~b]] | traversable ~t, applicative ~m := &@>/
