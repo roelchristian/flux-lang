@@ -368,6 +368,13 @@ impl Parser {
         self.pos += 1;
         Ok(t)
     }
+    fn callable_name(&mut self) -> PResult<String> {
+        if self.syntax == SyntaxPolicy::Canonical && self.peek() == crate::lexer::NOTATIO_SYMBOL {
+            return Ok(self.next()?.text);
+        }
+        self.ident()
+    }
+
     fn ident(&mut self) -> PResult<String> {
         if is_ident(self.peek()) {
             Ok(self.next()?.text)

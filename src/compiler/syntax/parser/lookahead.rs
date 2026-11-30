@@ -119,6 +119,9 @@ impl Parser {
         Ok((arity, count.start..count.end))
     }
     pub(super) fn def_at(&self, i: usize) -> bool {
+        if self.at(i) == crate::lexer::NOTATIO_SYMBOL {
+            return self.syntax == super::SyntaxPolicy::Canonical && self.arity_header_at(i);
+        }
         if !is_ident(self.at(i)) {
             return false;
         }

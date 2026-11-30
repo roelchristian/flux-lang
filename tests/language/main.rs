@@ -42,6 +42,7 @@ mod monas_v;
 mod nary_tacit;
 mod nominal_functors;
 mod nominal_traversal;
+mod notatio;
 mod numerus;
 mod offside_layout;
 mod operatoria;

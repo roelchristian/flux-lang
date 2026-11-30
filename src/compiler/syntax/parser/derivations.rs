@@ -5,15 +5,15 @@ use super::{
 };
 use crate::{
     core::derivatio,
-    lexer::{is_ident, Token},
+    lexer::{is_callable_name, is_ident, Token},
     Error,
 };
 use std::ops::Range;
 
 fn derivation_head(name: &str) -> bool {
     name.split_once('.').map_or_else(
-        || is_ident(name),
-        |(module, member)| is_ident(module) && is_ident(member),
+        || is_callable_name(name),
+        |(module, member)| is_ident(module) && is_callable_name(member),
     )
 }
 

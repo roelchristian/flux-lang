@@ -247,7 +247,10 @@ fn declaration_head(
     mut line: usize,
     groups: &[usize],
 ) -> Option<usize> {
-    if !is_ident(&tokens[first].text) {
+    if !crate::lexer::is_callable_name(&tokens[first].text)
+        || (tokens[first].text == crate::lexer::NOTATIO_SYMBOL
+            && tokens.get(first + 1).is_none_or(|next| next.text != "/"))
+    {
         return None;
     }
     // An instance body uses schema layout, but is not itself a type or value.
@@ -780,7 +783,7 @@ fn process<'a>(
             let position = line.first + i;
             // An authored brace body can start a declaration after its opener
             // or a same-depth authored semicolon, including inline scopes.
-            if is_ident(&tok.text)
+            if crate::lexer::is_callable_name(&tok.text)
                 && row
                     .get(i + 1)
                     .is_some_and(|token| matches!(token.text.as_str(), "/" | "=>" | ":" | ":#"))

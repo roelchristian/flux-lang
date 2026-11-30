@@ -111,6 +111,22 @@ pub(crate) fn is_ident(s: &str) -> bool {
     bytes.next().is_some_and(ident_start) && bytes.all(ident_continue)
 }
 
+pub(crate) const NOTATIO_SYMBOL: &str = "%%";
+
+pub(crate) fn is_callable_name(name: &str) -> bool {
+    is_ident(name) || name == NOTATIO_SYMBOL
+}
+
+// Group the reserved spelling only when it is the entire percent run.
+// Longer compact sequences keep their independent primitive tokens.
+fn notatio_at(bytes: &[u8], start: usize) -> bool {
+    (start == 0 || bytes[start - 1] != b'%')
+        && bytes.get(start..).is_some_and(|tail| {
+            tail.starts_with(NOTATIO_SYMBOL.as_bytes())
+                && tail.get(NOTATIO_SYMBOL.len()) != Some(&b'%')
+        })
+}
+
 // Canonical candidates are longest-first within each first byte.
 fn pre_signa_symbol_at(bytes: &[u8]) -> Option<&'static str> {
     if bytes.starts_with(b"@>") {
@@ -802,6 +818,11 @@ fn lex_with<const TEXTUS: bool>(
         }
         let start = i;
         if TEXTUS {
+            if b == b'%' && notatio_at(bytes, start) {
+                i += NOTATIO_SYMBOL.len();
+                emit(start, i);
+                continue;
+            }
             if let Some(op) = [".={", ".@{", ".=", "*=:", "*?:", "=:/"]
                 .into_iter()
                 .find(|op| bytes[i..].starts_with(op.as_bytes()))
@@ -865,6 +886,8 @@ fn lex_with<const TEXTUS: bool>(
                 if bytes.get(end) == Some(&b'.') {
                     if bytes.get(end + 1).is_some_and(|b| ident_start(*b)) {
                         end = take_while(bytes, end + 2, ident_continue);
+                    } else if TEXTUS && notatio_at(bytes, end + 1) {
+                        end += 1 + NOTATIO_SYMBOL.len();
                     } else if bytes.get(end + 1) == Some(&b'@')
                         && symbol(&bytes[end + 1..]) == Some(crate::builtins::WINDOW_MAP)
                     {

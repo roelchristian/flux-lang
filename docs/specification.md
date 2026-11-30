@@ -1,6 +1,6 @@
 # Flux language reference
 
-**Draft 0.83 Clausula**
+**Draft 0.84 Notatio**
 
 Normative language and library rules, with reference implementation limits
 identified separately. See [examples](../examples/README.md),
@@ -368,6 +368,25 @@ error type. Optional absence and typed failure skip the continuation
 according to `@>>`'s contract; constructing an Action pipeline does
 not execute it. Ordinary positional and contextual operations are
 unchanged.
+
+The reserved source symbol `%%` can name an ordinary callable with an
+explicit adjacent arity. It introduces no precedence or infix grammar and
+does not replace the built-in `%`. It is a local declaration unless
+exported explicitly; write `>> %%` in the providing source module
+and `alias.%%` after importing it. Reify with `&%%` or
+`&alias.%%`. Attached derivatives use the same fixed-arity rules as
+named callables.
+
+```flux
+%%/2 : z -> z -> z => +
+sum := &%%
+value := %% 4z 3z
+```
+
+Canonical lexing reserves an attached run of exactly two percent signs
+for this spelling. Write `% %` for two adjacent primitive uses.
+Historical syntax still treats the compact percent pair as two primitive
+tokens. Longer percent runs are not additional source operators.
 
 ## Tacit function algebra
 

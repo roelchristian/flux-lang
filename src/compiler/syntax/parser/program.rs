@@ -333,7 +333,7 @@ impl Parser {
             } else if self.eat(">>") {
                 if self.eat("(") {
                     loop {
-                        exports.push(self.ident()?);
+                        exports.push(self.callable_name()?);
                         if !self.eat(",") {
                             break;
                         }
@@ -342,9 +342,9 @@ impl Parser {
                 } else {
                     // A module item boundary makes the compact list
                     // unambiguous without consulting a symbol's arity.
-                    exports.push(self.ident()?);
-                    while is_ident(self.peek()) {
-                        exports.push(self.ident()?);
+                    exports.push(self.callable_name()?);
+                    while crate::lexer::is_callable_name(self.peek()) {
+                        exports.push(self.callable_name()?);
                     }
                 }
                 self.expect_item_boundary()?;

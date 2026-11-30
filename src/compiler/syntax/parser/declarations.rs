@@ -179,7 +179,7 @@ impl Parser {
     pub(super) fn definition(&mut self, effect: bool) -> PResult<Stmt> {
         let start = self.offset();
         let head = self.pos;
-        let surface = self.ident()?;
+        let surface = self.callable_name()?;
         let name = self.decl_link(&surface);
         let arity_header = if self.arity_header_at(head) {
             let header = self.declared_arity(head)?;
