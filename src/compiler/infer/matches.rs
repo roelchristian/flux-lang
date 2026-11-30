@@ -90,7 +90,7 @@ impl Engine<'_> {
                 }
             }
             Record(fields) => {
-                if matches!(self.cx.resolve(ty), Type::Var(_)) {
+                if matches!(self.resolve(ty)?, Type::Var(_)) {
                     let row = Row {
                         fields: fields
                             .iter()
@@ -124,7 +124,7 @@ impl Engine<'_> {
     /// A finite outer constructor family, when known. Recursive payload types
     /// are not enumerated until a pattern actually descends into them.
     fn pattern_family(&mut self, ty: &Type) -> R<Vec<(Tag, Vec<Type>)>> {
-        Ok(match self.cx.resolve(ty) {
+        Ok(match self.resolve(ty)? {
             Type::Prim(Prim::B) => vec![(Tag::Bool(false), vec![]), (Tag::Bool(true), vec![])],
             Type::Prim(Prim::Unit) => vec![(Tag::Unit, vec![])],
             Type::Optional(inner) => vec![
@@ -191,7 +191,7 @@ impl Engine<'_> {
             ),
             Tuple(xs) => (Tag::Tuple, xs.iter().map(Some).collect()),
             Sequence { prefix, rest } => {
-                let Type::Seq(inner) = self.cx.resolve(ty) else {
+                let Type::Seq(inner) = self.resolve(ty)? else {
                     return Err(self.err("missing checked sequence match pattern family"));
                 };
                 // Build a shared Cons spine only for coverage. Its expanded

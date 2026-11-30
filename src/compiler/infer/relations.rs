@@ -178,7 +178,7 @@ impl Engine<'_> {
         operands
             .iter()
             .chain([output])
-            .flat_map(|ty| self.cx.free_vars(ty))
+            .flat_map(|ty| self.free_vars(ty))
             .collect()
     }
 
@@ -187,9 +187,9 @@ impl Engine<'_> {
         let mut operands = relation
             .operands
             .iter()
-            .map(|ty| self.cx.resolve(ty))
-            .collect::<Vec<_>>();
-        let output = self.cx.resolve(&relation.output);
+            .map(|ty| self.resolve(ty))
+            .collect::<R<Vec<_>>>()?;
+        let output = self.resolve(&relation.output)?;
         let start = std::mem::replace(&mut self.start, relation.span.start);
         let span = self.active.replace(relation.span.clone());
         let committed = (|| {
@@ -200,7 +200,7 @@ impl Engine<'_> {
                 if matches!(operands[1], Type::Var(_)) {
                     if let Some(hint) = self.map_container_hint(Some(&output)) {
                         self.unify(&operands[1], &hint)?;
-                        operands[1] = self.cx.resolve(&hint);
+                        operands[1] = self.resolve(&hint)?;
                         true
                     } else {
                         false
@@ -214,7 +214,7 @@ impl Engine<'_> {
                 if relation.op == "-:" && matches!(operands[0], Type::Var(_)) {
                     if let Some(hint) = self.unary_numeric_hint("-:", Some(&output)) {
                         self.unify(&operands[0], &hint)?;
-                        operands[0] = self.cx.resolve(&hint);
+                        operands[0] = self.resolve(&hint)?;
                     }
                 }
                 // These scalar results rule out lifted or mixed operands.
@@ -273,7 +273,7 @@ impl Engine<'_> {
         }
         let literal_ids = self.literals[from..]
             .iter()
-            .filter_map(|(ty, _, _, _)| match self.cx.resolve(ty) {
+            .filter_map(|(ty, _, _, _)| match self.resolve_hint(ty)? {
                 Type::Var(id) => Some(id),
                 _ => None,
             })
@@ -292,16 +292,16 @@ impl Engine<'_> {
                 continue;
             }
             let args = [
-                self.cx.resolve(&relation.operands[0]),
-                self.cx.resolve(&relation.operands[1]),
+                self.resolve(&relation.operands[0])?,
+                self.resolve(&relation.operands[1])?,
             ];
-            let output = self.cx.resolve(&relation.output);
+            let output = self.resolve(&relation.output)?;
             for (i, arg) in args.iter().enumerate() {
                 let Type::Var(var) = arg else {
                     continue;
                 };
                 if literal_ids.contains(var) && !self.cx.variable_linked(*var) {
-                    let peer = self.cx.resolve(&args[1 - i]);
+                    let peer = self.resolve(&args[1 - i])?;
                     let hint = numeric_leaf(&peer).or_else(|| {
                         if op != "/" && matches!(output, Type::Prim(_)) {
                             numeric_leaf(&output)
@@ -320,9 +320,7 @@ impl Engine<'_> {
     }
 
     pub(super) fn type_has_relations(&self, ty: &Type) -> bool {
-        self.relations
-            .watching_any(&self.cx.free_vars(ty))
-            .is_some()
+        self.relations.watching_any(&self.free_vars(ty)).is_some()
     }
 
     /// Run only obligations whose operands or output have changed.
@@ -337,10 +335,10 @@ impl Engine<'_> {
     /// variable watched here, apply an existing type rule (or report its
     /// ambiguity). A monomorphic continuation may still provide evidence
     /// later, but an instance must never lose an unresolved obligation.
-    pub(super) fn seal_relations(&mut self, binders: impl Fn(&Self) -> BTreeSet<u32>) -> R<()> {
+    pub(super) fn seal_relations(&mut self, binders: impl Fn(&Self) -> R<BTreeSet<u32>>) -> R<()> {
         self.settle_relations()?;
         while !self.relations.is_empty() {
-            let Some(id) = self.relations.watching_any(&binders(self)) else {
+            let Some(id) = self.relations.watching_any(&binders(self)?) else {
                 break;
             };
             self.process_relation(id, true)?;

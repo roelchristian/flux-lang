@@ -111,6 +111,9 @@ impl Type {
         params: &[u32],
         args: &[Self],
     ) -> Option<Vec<Self>> {
+        InferCtx::new()
+            .admit_instantiation(fields, params, args)
+            .ok()?;
         if params.is_empty() && args.is_empty() {
             return Some(fields.to_vec());
         }
@@ -127,6 +130,9 @@ impl Row {
         if args.len() != params.len() || self.tail.is_some() {
             return None;
         }
+        InferCtx::new()
+            .admit_instantiation(self.fields.iter().map(|(_, ty)| ty), params, args)
+            .ok()?;
         if params.is_empty() {
             return Some(self.clone());
         }
@@ -164,6 +170,7 @@ impl InferCtx {
 
     /// Generalize variables free in this type, excluding variables free in the environment.
     /// Constraints belong to a scheme when they refer to one of its quantified variables.
+    /// Use [`Self::try_generalize`] to admit externally supplied type graphs first.
     pub fn generalize(&self, ty: &Type, env: &[Scheme], constraints: &[Constraint]) -> Scheme {
         let ty = self.resolve(ty);
         let mut vars = BTreeSet::new();
@@ -240,6 +247,7 @@ impl InferCtx {
     }
 
     /// Return a freshly renamed type and constraints for the caller to enforce.
+    /// Use [`Self::try_instantiate`] before copying externally supplied schemes.
     pub fn instantiate(&mut self, scheme: &Scheme) -> (Type, Vec<Constraint>) {
         if scheme.vars.is_empty() {
             // Unquantified schemes need no remapping or row-label cloning, but

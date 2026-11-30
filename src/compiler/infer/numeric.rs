@@ -37,7 +37,7 @@ impl Engine<'_> {
     /// Unary result-to-input implications which don't select between
     /// competing overloads. In particular -: z cannot distinguish n/z.
     pub(super) fn unary_numeric_hint(&mut self, n: &str, want: Option<&Type>) -> Option<Type> {
-        let output = self.cx.resolve(want?);
+        let output = self.resolve_hint(want?)?;
         let dense = output.array_element();
         let leaf = dense.unwrap_or(&output);
         let input = match (n, leaf) {
@@ -59,7 +59,7 @@ impl Engine<'_> {
     }
 
     pub(super) fn int_signed(&mut self, negative: bool, want: Option<&Type>) -> R<Type> {
-        match want.map(|w| self.cx.resolve(w)) {
+        match want.map(|w| self.resolve(w)).transpose()? {
             Some(Type::Prim(Prim::N)) if negative => {
                 Err(self.err("negative integer literal cannot have type n"))
             }
@@ -81,7 +81,7 @@ impl Engine<'_> {
     pub(super) fn default_literals(&mut self, from: usize) -> R<()> {
         let entries = self.literals[from..].to_vec();
         for (t, negative, start, end) in entries {
-            match self.cx.resolve(&t) {
+            match self.resolve(&t)? {
                 Type::Var(_) => {
                     self.unify(&t, &p(Prim::Z)).map_err(|mut failure| {
                         failure.start = start;
@@ -107,7 +107,7 @@ impl Engine<'_> {
     }
 
     pub(super) fn require_exact_numeric(&mut self, t: &Type, n: &str) -> R<()> {
-        let t = self.cx.resolve(t);
+        let t = self.resolve(t)?;
         match t {
             Type::Prim(p) if exact(p) => Ok(()),
             Type::Var(_)
@@ -115,7 +115,7 @@ impl Engine<'_> {
                     .literals
                     .iter()
                     .rev()
-                    .any(|(lit, _, _, _)| self.cx.resolve(lit) == t) =>
+                    .any(|(lit, _, _, _)| self.resolve_hint(lit).as_ref() == Some(&t)) =>
             {
                 self.unify(&t, &p(Prim::Z))
             }
@@ -152,9 +152,9 @@ impl Engine<'_> {
         let rule = lookup(n)
             .and_then(|entry| BinaryDomain::from_rule(entry.rule))
             .ok_or_else(|| self.err(format!("missing numerical domain rule for {n}")))?;
-        let ta = self.cx.resolve(ta);
-        let tb = self.cx.resolve(tb);
-        let out = out.map(|t| self.cx.resolve(t));
+        let ta = self.resolve(ta)?;
+        let tb = self.resolve(tb)?;
+        let out = out.map(|t| self.resolve(t)).transpose()?;
         if n == "+" {
             let text = p(S);
             let text_shaped =
@@ -243,14 +243,14 @@ impl Engine<'_> {
             }
             _ => return Err(self.err("expected numerical operands")),
         };
-        let mut k = self.cx.resolve(&k);
+        let mut k = self.resolve(&k)?;
         if rule == BinaryDomain::Integral && matches!(k, Type::Var(_)) {
             self.unify(&k, &p(Z))?;
             k = p(Z);
         }
         if rule == BinaryDomain::Division && matches!(k, Type::Var(_)) {
             self.require_exact_numeric(&k, "division")?;
-            k = self.cx.resolve(&k);
+            k = self.resolve(&k)?;
         }
         if let Type::Prim(t) = k {
             let domain = numeric_kind(t).ok_or_else(|| self.err("expected numerical operands"))?;
@@ -263,8 +263,8 @@ impl Engine<'_> {
     }
 
     pub(super) fn binary_rel(&mut self, n: &str, a: &Type, b: &Type) -> R<Type> {
-        let at = self.cx.resolve(a);
-        let bt = self.cx.resolve(b);
+        let at = self.resolve(a)?;
+        let bt = self.resolve(b)?;
         if n != "==" {
             if [&at, &bt]
                 .iter()

@@ -105,7 +105,7 @@ impl Engine<'_> {
     ) -> R<Type> {
         if op == "form" {
             let shape = self.expr(env, &args[0], Some(&s(p(Prim::N))), effect)?;
-            let target = want.map(|w| self.cx.resolve(w));
+            let target = want.map(|w| self.resolve(w)).transpose()?;
             let item_type = target.as_ref().and_then(Type::array_element).cloned();
             let items = if matches!(&args[1], Expr::Array(_)) {
                 let expected = item_type.map(s);
@@ -185,8 +185,8 @@ impl Engine<'_> {
         }
         let args = operands
             .iter()
-            .map(|ty| self.cx.resolve(ty))
-            .collect::<Vec<_>>();
+            .map(|ty| self.resolve(ty))
+            .collect::<R<Vec<_>>>()?;
         if !args.iter().any(|ty| ty.array_element().is_some()) {
             return Ok(None);
         }
@@ -205,7 +205,7 @@ impl Engine<'_> {
                 "{op} does not lift recursively into array elements"
             )));
         }
-        let expected = want.map(|ty| self.cx.resolve(ty));
+        let expected = want.map(|ty| self.resolve(ty)).transpose()?;
         let expected = expected.as_ref().and_then(Type::array_element);
         if op == "+" && (elems.contains(&p(Prim::S)) || expected == Some(&p(Prim::S))) {
             return Err(self.err("string + takes two scalar strings, not dense arrays"));
@@ -216,7 +216,7 @@ impl Engine<'_> {
     }
 
     fn form_type(&self, items: &Type) -> R<Type> {
-        let ty = self.cx.resolve(items);
+        let ty = self.resolve(items)?;
         match ty {
             Type::Seq(elem) => Ok(Type::dense_array(*elem)),
             t if t.array_element().is_some() => Ok(t),
@@ -235,7 +235,7 @@ impl Engine<'_> {
         }
         self.unify(&args[axes], &Type::dense_array(a.clone()))?;
         self.unify(&args[axes + 1], &Type::dense_array(b.clone()))?;
-        let desired = want.map(|t| self.cx.resolve(t));
+        let desired = want.map(|t| self.resolve(t)).transpose()?;
         let want = if op != "arr.dot" {
             desired.as_ref().and_then(Type::array_element)
         } else {
