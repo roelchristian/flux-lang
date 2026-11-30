@@ -116,6 +116,9 @@ impl Analyzer<'_> {
                 if let Some(close) = self.group(start, end) {
                     if let Some(stage) = self.parser.find(self.at, &[";"], &["]"]) {
                         self.at = stage + 1;
+                        if self.parser.at(self.at + 1) == ":" {
+                            self.at += 2; // first named generator's source
+                        }
                         self.grouped_item(close, depth, collect)?;
                     } else {
                         while self.at < close && !boundary(self.text()) {

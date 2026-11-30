@@ -1,0 +1,16 @@
+--- The inner range depends on the outer binding.
+--- The local binding computes a value once per surviving pair.
+
+xs := [1z 2z 3z]
+pairs := [
+    (x, y, total)
+    ; x: xs,
+      y: .. 1z x,
+      total := + x y,
+      > total 2z
+]
+filtered := [(x, y) ; x: xs, y: xs, < x y ; < .2 3z]
+
+!^ =>
+    ! print pairs
+    ! print filtered
