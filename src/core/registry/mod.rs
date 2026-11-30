@@ -513,6 +513,7 @@ pub static REGISTRY: &[Builtin] = with_math_catalog!(math_registry(
     action!(ArrowRead, "arrow.read", 1, Dependent),
     action!(ArrowWrite, "arrow.write", 2, Scalar),
     action!(ArrowFold, "arrow.fold", 3, Dependent),
+    action!(ArrowFoldUntil, "arrow.fold_until", 3, Dependent),
     action!(ParquetRead, "parquet.read", 1, Dependent),
     action!(ParquetWrite, "parquet.write", 2, Scalar),
     internal!(GroupCount, "df.countby", 2, Table, Collection),

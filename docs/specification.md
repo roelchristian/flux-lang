@@ -2059,9 +2059,10 @@ are not pulled. Downstream limits also suppress unrequested scan seeds.
 
 See [lazy sequences](../examples/basics/lazy-sequences.flx) and
 [composed streams](../examples/basics/stream-composition.flx). File-backed
-sources are not a part of the pure stream API. `arrow.fold` remains the
-separate effectful IPC stream fold; incremental CSV and Parquet scans and
-out-of-core relational operators are not provided here.
+sources are not a part of the pure stream API. `arrow.fold` and
+`arrow.fold_until` are separate effectful IPC stream folds. Incremental
+CSV and Parquet scans and out-of-core relational operators are not provided
+here.
 
 ### Operand-order compatibility
 
@@ -2178,8 +2179,25 @@ is passed to a pure curried accumulator F of type `A->#Row->A`, and the
 action returns `!(A^dataerr)`. F runs once per nonempty batch in source
 order. It can project/filter batches or update a bounded aggregate;
 the action does not buffer the whole wire stream. A callback failure
-stops the fold at that batch. There is no general external query scan,
-Parquet stream folding or out-of-core sorting/join.
+stops the fold at that batch.
+
+`arrow.fold_until PATH SEED F` uses the same stream decoder and returns
+`!(A^dataerr)`, but F has type `A->#Row->(A,b)`. The callback runs
+once per nonempty batch in source order, after that batch's wire frame
+and values have been admitted and decoded. It returns the next accumulator
+and a continuation flag: true requests the next batch, while false
+keeps the updated accumulator and immediately closes the host reader.
+The unread suffix, including any later frame or terminator, is not read
+or validated. The current frame and the opening size limit still apply.
+If no nonempty batch is present, the fold returns the seed after normal
+end-of-stream validation. Each explicit execution reopens the input and
+starts again at the original seed; construction opens nothing, and no
+reader escapes as a Flux value. Demanded format/I/O errors remain typed
+`dataerr`; callback faults, resource exhaustion and cancellation remain
+fatal, not early successes.
+
+There is no general external query scan, Parquet stream folding or
+out-of-core sorting/join.
 
 ### CSV
 

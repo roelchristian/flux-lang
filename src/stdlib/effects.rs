@@ -513,6 +513,7 @@ fn write_data(
 
 fn fold_data(spec: &super::value::DataFold, eval: &mut Eval<'_>, span: Span) -> R<V> {
     use super::data_exchange::{fold_stream, Fault};
+    use std::ops::ControlFlow::{Break, Continue};
     let opened = match eval.input.open(&spec.path) {
         Ok(input) => input,
         Err(e) => {
@@ -525,9 +526,17 @@ fn fold_data(spec: &super::value::DataFold, eval: &mut Eval<'_>, span: Span) -> 
     };
     let mut accumulator = spec.seed.clone();
     let mut stop = None;
+    let callback_output = if spec.until {
+        Type::Tuple(vec![
+            spec.accumulator.clone(),
+            Type::Prim(crate::types::Prim::B),
+        ])
+    } else {
+        spec.accumulator.clone()
+    };
     let callback_tail = Type::Fun(
         Box::new(spec.batch.clone()),
-        Box::new(spec.accumulator.clone()),
+        Box::new(callback_output.clone()),
     );
     let result = fold_stream(opened, &spec.path, &spec.schema, |batch| {
         let step = |eval: &mut Eval<'_>| {
@@ -545,19 +554,34 @@ fn fold_data(spec: &super::value::DataFold, eval: &mut Eval<'_>, span: Span) -> 
                 partial,
                 batch,
                 spec.batch.clone(),
-                spec.accumulator.clone(),
+                callback_output.clone(),
                 span,
             )
         };
-        match eval.stream_frame_scope(&spec.accumulator, step) {
-            Ok(value) => {
-                accumulator = value;
-                Ok(())
-            }
+        // The Boolean flag cannot retain an environment. Use the type of
+        // the accumulator for the same reclamation policy as a plain fold.
+        let value = match eval.stream_frame_scope(&spec.accumulator, step) {
+            Ok(value) => value,
             Err(control) => {
                 stop = Some(control);
-                Err(Fault::Resource("stream consumer stopped".into()))
+                return Ok(Break(()));
             }
+        };
+        if spec.until {
+            if let V::Tuple(items) = value {
+                if let [next, V::Bool(keep_going)] = &items[..] {
+                    accumulator = next.clone();
+                    return Ok(if *keep_going { Continue(()) } else { Break(()) });
+                }
+            }
+            stop = Some(invariant(
+                span,
+                "checked Arrow fold_until returned an invalid step",
+            ));
+            Ok(Break(()))
+        } else {
+            accumulator = value;
+            Ok(Continue(()))
         }
     });
     if let Some(control) = stop {

@@ -26,6 +26,7 @@ fn fallible_builtin(spec: &crate::builtins::Builtin) -> bool {
                 | "csv.decode"
                 | "csv.encode"
                 | "arrow.fold"
+                | "arrow.fold_until"
                 | "arrow.read"
                 | "arrow.write"
                 | "parquet.read"
@@ -564,17 +565,18 @@ impl Engine<'_> {
                     out
                 }
             }
-            "arrow.fold" => {
+            "arrow.fold" | "arrow.fold_until" => {
+                let until = n == "arrow.fold_until";
                 let path = self.expr(env, &args[0], Some(&p(S)), effect)?;
                 let wanted = self.binary_fold_seed(want);
                 let seed = self.expr(env, &args[1], wanted.as_ref(), effect)?;
                 let row = self.cx.fresh();
-                let callback_type = f(seed.clone(), f(Type::Table(b(row)), seed.clone()));
+                let callback_type = Self::binary_fold_callback(&seed, row, until);
                 let callback = self.expr(env, &args[2], Some(&callback_type), effect)?;
                 if [path, seed.clone(), callback.clone()].contains(&Type::Never) {
                     Type::Never
                 } else {
-                    self.binary_fold_type(&seed, &callback)?
+                    self.binary_fold_type(&seed, &callback, until)?
                 }
             }
             "arrow.read" | "parquet.read" => {
