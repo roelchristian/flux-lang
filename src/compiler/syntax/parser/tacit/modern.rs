@@ -126,7 +126,7 @@ fn validate_expansion(root: &Tacit, surrounding_depth: usize) -> PResult<()> {
                         .map(|t| (t.as_ref(), depth + 4)),
                 );
             }
-            Kind::Conditional(c, yes, no) => pending.extend([
+            Kind::Conditional(c, yes, no) | Kind::SameKeyJoin(_, c, yes, no) => pending.extend([
                 (c.as_ref(), depth),
                 (yes.as_ref(), depth),
                 (no.as_ref(), depth),
@@ -193,16 +193,26 @@ impl Parser {
         Ok(originated(root, Some(span), &mut self.origins))
     }
 
-    pub(in super::super) fn compact_callback_section(&mut self, arity: usize) -> PResult<Expr> {
-        self.anonymous_tacit(
+    pub(in super::super) fn standalone_tacit_operand(&mut self) -> PResult<Expr> {
+        let cx = Context::LEGACY;
+        let projections = Cell::default();
+        let mut captures = Vec::new();
+        let term = self.modern_term(
             0,
-            Context {
-                arity,
-                extended: arity > 1,
+            Modern {
+                projections: &projections,
+                cx,
+                anonymous_compat: false,
             },
-            ")",
-            true,
-        )
+            Position::Callback,
+            &mut captures,
+        )?;
+        self.validate_tacit_closure(&term, 0, &captures)?;
+        if captures.is_empty() {
+            Ok(function(term, cx, &mut self.origins, false))
+        } else {
+            Ok(self.finish_tacit_closure(term, cx, captures))
+        }
     }
 
     /// Layout-delimited anonymous forms use the same modern body as the
@@ -617,6 +627,37 @@ impl Parser {
                         self.data_separator()?;
                     }
                     Kind::Record(fields)
+                }
+                "*=:" | "*?:" => {
+                    let key = self.modern_callback(level, cx, 1, captures)?;
+                    let as_table = |mut term: Tacit| {
+                        if let Kind::Value(name) = term.kind {
+                            term.kind = Kind::Constant(Expr::Name(name));
+                        }
+                        term
+                    };
+                    let first =
+                        as_table(self.modern_term(level, cx, Position::Branch, captures)?);
+                    let (left, right) = if boundary(self.peek()) && cx.cx.arity == 1 {
+                        (
+                            Tacit {
+                                kind: Kind::Input(0),
+                                span: token.start..token.end,
+                            },
+                            first,
+                        )
+                    } else {
+                        (
+                            first,
+                            as_table(self.modern_term(level, cx, Position::Branch, captures)?),
+                        )
+                    };
+                    Kind::SameKeyJoin(
+                        token.text.clone(),
+                        Box::new(key),
+                        Box::new(left),
+                        Box::new(right),
+                    )
                 }
                 ".=" | ".@" => {
                     let field = self.next()?;

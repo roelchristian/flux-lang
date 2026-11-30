@@ -600,6 +600,34 @@ impl<'a> CheckedCapabilities<'a> {
                 }
                 hash(0)?;
             }
+            GroupedReduce => {
+                let ok = match (inputs, output) {
+                    (
+                        [Type::Fun(row, key), Type::Fun(groups, summary), source @ Type::Table(input)],
+                        Type::Table(out),
+                    ) => match out.as_ref() {
+                        Type::Record(result) if result.tail.is_none() => {
+                            match result.fields.as_slice() {
+                                [(k, k_ty), (s, s_ty)] => {
+                                    k == "key"
+                                        && s == "summary"
+                                        && relational_same(row, input)
+                                        && relational_same(groups, source)
+                                        && relational_same(key, k_ty)
+                                        && relational_same(summary, s_ty)
+                                }
+                                _ => false,
+                            }
+                        }
+                        _ => false,
+                    },
+                    _ => false,
+                };
+                if !ok {
+                    return Err(bad());
+                }
+                hash(0)?;
+            }
             QueryAggregate | Aggregate | TablePivot | WindowRownum | WindowRank
             | WindowDenseRank | WindowCumsum => hash(0)?,
             WindowLag | WindowLead | WindowRollMean => hash(1)?,
@@ -751,6 +779,7 @@ pub(super) fn has_class_contract(op: CoreOp) -> bool {
                 | EqualWhole
                 | Group
                 | Aggregate
+                | GroupedReduce
                 | InnerJoin
                 | LeftJoin
                 | SemiJoin

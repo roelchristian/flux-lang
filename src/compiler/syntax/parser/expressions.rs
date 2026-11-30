@@ -354,6 +354,13 @@ impl Parser {
                 operands.push(args);
                 Ok(Expr::Call("@@".into(), operands))
             }
+            "*=:" | "*?:" => self.ordinary_same_key_join(&t, effect),
+            "=:/" => {
+                let key = self.callback_operand(effect)?;
+                let summary = self.callback_operand(effect)?;
+                let input = self.expr(effect)?;
+                Ok(Expr::Call(t.text, vec![key, summary, input]))
+            }
             ".=" | ".@" => self.structural_update(&t, effect),
             p if structural::path(p) => {
                 structural::check_path(p, t.start..t.end)?;
@@ -563,6 +570,16 @@ impl Parser {
     /// expression computing a function value.
     pub(super) fn callback_operand(&mut self, effect: bool) -> PResult<Expr> {
         if self.syntax == SyntaxPolicy::Canonical {
+            if self.peek() == ".{" {
+                let start = self.offset();
+                let expression = self.standalone_tacit_operand()?;
+                let end = self.toks[self.pos - 1].end;
+                return Ok(super::originated(
+                    expression,
+                    Some(start..end),
+                    &mut self.origins,
+                ));
+            }
             if self.peek() == "(" && self.section_here() {
                 let start = self.offset();
                 let expression = self.implicit_callback_section()?;

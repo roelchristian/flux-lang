@@ -490,6 +490,15 @@ impl Engine<'_> {
                 self.csv_row(&row)?;
                 a(result(p(Unit), Self::standard_type("csverr")))
             }
+            "=:/" => {
+                let row = self.table_row(&xs[2], n)?;
+                let key = self.cx.fresh();
+                let summary = self.cx.fresh();
+                self.unify(&xs[0], &f(row.clone(), key.clone()))?;
+                self.req(Class::Hash, &key)?;
+                self.unify(&xs[1], &f(Type::Table(b(row)), summary.clone()))?;
+                Self::grouped_output(key, summary)
+            }
             "df.agg" => {
                 let src = self.resolve(&xs[2])?;
                 let Type::Table(row) = &src else {

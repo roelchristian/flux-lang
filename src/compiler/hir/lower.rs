@@ -676,6 +676,7 @@ impl Lower<'_> {
                     CoreOp::TableRows
                         | CoreOp::TableFrom
                         | CoreOp::Aggregate
+                        | CoreOp::GroupedReduce
                         | CoreOp::Extend
                         | CoreOp::InnerJoin
                         | CoreOp::LeftJoin
@@ -689,7 +690,14 @@ impl Lower<'_> {
             )
         ) && table_schema.is_none()
             && !deferred
-            && !(ty == Type::Never && matches!(&kind, Call(Target::Builtin(CoreOp::TableRows), _)))
+            && !(ty == Type::Never
+                && matches!(
+                    &kind,
+                    Call(
+                        Target::Builtin(CoreOp::TableRows | CoreOp::GroupedReduce),
+                        _
+                    )
+                ))
         {
             return Err(Boundary::unsupported(
                 span,

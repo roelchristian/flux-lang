@@ -1,5 +1,5 @@
 //! Attached structural syntax lowers to checked projections and lenses.
-use super::{originated, Expr, Origin, PResult, Parser};
+use super::{originated, Expr, Origin, PResult, Parser, Stmt};
 use crate::{
     lexer::{is_ident, Token},
     Error,
@@ -96,7 +96,93 @@ pub(super) fn lens(token: &Token, origins: &mut Vec<Origin>) -> PResult<Expr> {
     Ok(result.expect("nonempty field path"))
 }
 
+const SAME_KEY_BINDING: &str = "\0same-key:";
+
+pub(crate) fn is_same_key_scope(definitions: &[Stmt]) -> bool {
+    matches!(definitions, [Stmt::Def { name, params, .. }]
+        if params.is_empty() && name.starts_with(SAME_KEY_BINDING))
+}
+
+// A static selector or selector-product can be checked separately against
+// two nominal row layouts. It has no captures and executes no user code
+// when reified. Computed callbacks use one ordinary eager binding instead.
+fn projection_expression(expr: &Expr, input: Option<&str>) -> bool {
+    match expr {
+        Expr::Name(name) => input == Some(name),
+        Expr::Ref(name) => selector(name),
+        Expr::Call(name, args) if name == "@" => {
+            matches!(args.as_slice(), [f, x]
+                if projection_expression(f, None) && projection_expression(x, input))
+        }
+        Expr::Call(name, args) if selector(name) => {
+            matches!(args.as_slice(), [x] if projection_expression(x, input))
+        }
+        Expr::Tuple(fields) if fields.len() > 1 => {
+            input.is_some() && fields.iter().all(|x| projection_expression(x, input))
+        }
+        Expr::Lambda(params, body) => {
+            matches!(params.as_slice(), [param] if projection_expression(body, Some(param)))
+        }
+        _ => false,
+    }
+}
+
+pub(super) fn same_key_join(
+    name: &str,
+    key: Expr,
+    [left, right]: [Expr; 2],
+    at: usize,
+    key_marks: Range<usize>,
+    origins: &mut Vec<Origin>,
+) -> Expr {
+    let base = name.strip_suffix(':').expect("same-key suffix");
+    let operands = origins.split_off(key_marks.end);
+    if projection_expression(&key, None) {
+        origins.extend_from_within(key_marks);
+        origins.extend(operands);
+        return Expr::Call(base.into(), vec![key.clone(), key, left, right]);
+    }
+    let key_name = format!("{SAME_KEY_BINDING}{at}");
+    // Emit both generated reads before the detached operand origins in
+    // checked AST postorder.
+    let first = originated(Expr::Name(key_name.clone()), None, origins);
+    let second = originated(Expr::Name(key_name.clone()), None, origins);
+    origins.extend(operands);
+    let result = originated(
+        Expr::Call(base.into(), vec![first, second, left, right]),
+        None,
+        origins,
+    );
+    Expr::Block(
+        vec![Stmt::Def {
+            name: key_name,
+            params: Vec::new(),
+            param_types: Vec::new(),
+            result_type: None,
+            body: key,
+            start: at,
+        }],
+        Some(Box::new(result)),
+    )
+}
+
 impl Parser {
+    pub(super) fn ordinary_same_key_join(&mut self, t: &Token, effect: bool) -> PResult<Expr> {
+        let key_start = self.origins.len();
+        let key = self.callback_operand(effect)?;
+        let operand_mark = self.origins.len();
+        let left = self.expr(effect)?;
+        let right = self.expr(effect)?;
+        Ok(same_key_join(
+            &t.text,
+            key,
+            [left, right],
+            t.start,
+            key_start..operand_mark,
+            &mut self.origins,
+        ))
+    }
+
     pub(super) fn structural_update(&mut self, token: &Token, effect: bool) -> PResult<Expr> {
         let field = self.next()?;
         if self.depth + segments(&field.text) >= 256 {

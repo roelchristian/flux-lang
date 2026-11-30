@@ -103,6 +103,7 @@ impl Builtin {
             Some(ArrayWindowMap) => (&[(2, 1)], true),
             Some(StreamUnfold) => (&[(1, 1)], false),
             Some(ArrayZip | ArrayOuter) => (&[(0, 2)], false),
+            Some(GroupedReduce) => (&[(0, 1), (1, 1)], true),
             Some(ArrayRankPair) => (&[(1, 2)], false),
             _ => (&[], false),
         };

@@ -292,7 +292,15 @@ impl Engine<'_> {
                 self.reset_boundary(|this| this.expr(&nested, body, Some(&sig.out), false))?;
                 t
             }
-            Expr::Block(defs, tail) => self.block_body(env, defs, tail.as_deref(), want, false)?,
+            // This block is administrative: the join operands remain in
+            // the authored action boundary, unlike a written pure block.
+            Expr::Block(defs, tail) => self.block_body(
+                env,
+                defs,
+                tail.as_deref(),
+                want,
+                effects && crate::parser::is_same_key_scope(defs),
+            )?,
             Expr::Action(defs, tail) => {
                 let expected = match want.map(|x| self.resolve(x)).transpose()? {
                     Some(Type::Action(t)) => Some(*t),

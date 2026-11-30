@@ -517,6 +517,33 @@ impl Engine<'_> {
                     }
                 }
             }
+            "=:/" => {
+                let src = self.expr(env, &args[2], None, effect)?;
+                let row = if src == Type::Never {
+                    self.cx.fresh()
+                } else {
+                    self.table_row(&src, n)?
+                };
+                let key = self.cx.fresh();
+                let summary = self.cx.fresh();
+                if let Some(want) = want {
+                    self.unify(want, &Self::grouped_output(key.clone(), summary.clone()))?;
+                }
+                let key_fn =
+                    self.expr(env, &args[0], Some(&f(row.clone(), key.clone())), effect)?;
+                let summary_fn = self.expr(
+                    env,
+                    &args[1],
+                    Some(&f(Type::Table(b(row)), summary.clone())),
+                    effect,
+                )?;
+                if [src, key_fn, summary_fn].contains(&Type::Never) {
+                    Type::Never
+                } else {
+                    self.req(Class::Hash, &key)?;
+                    Self::grouped_output(key, summary)
+                }
+            }
             "df.agg" => {
                 let src = self.expr(env, &args[2], None, effect)?;
                 let Type::Table(row) = self.resolve(&src)? else {

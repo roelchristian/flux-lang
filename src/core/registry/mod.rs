@@ -310,6 +310,7 @@ pub static REGISTRY: &[Builtin] = with_math_catalog!(math_registry(
     internal!(Iterate, "iter.repeat", 3, Apply, Dependent),
     prelude!(Filter, "?:", 2, Filter, Collection),
     prelude!(Group, "=:", 2, Group, Collection, equality: Equality::Structural),
+    prelude!(GroupedReduce, "=:/", 3, Group, Collection, equality: Equality::Structural),
     prelude!(SortAsc, ">:", 2, Sort, Collection, aliases: &["df.sort", "table.sort"]),
     prelude!(SortDesc, "<:", 2, Sort, Collection),
     prelude!(Concat, "+:", 2, Concat, Collection, aliases: &["df.concat", "table.concat"]),
