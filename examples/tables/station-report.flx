@@ -31,7 +31,7 @@ samples := #[
 
 signal := | =>
     samples
-    ?: .usable $ $
+    ?: (.usable $) $
     :# $
     @: &adjust $
 
