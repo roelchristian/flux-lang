@@ -1025,6 +1025,21 @@ const FLUXUS: &[Case] = &[
         "[4 5 7 10]",
     ),
     (
+        "stream.zip",
+        "stream.collect (stream.zip xs (stream.range 5n 2n))",
+        "[(1, 5) (2, 6)]",
+    ),
+    (
+        "stream.concat",
+        "stream.collect (stream.concat xs (stream.range 5n 2n))",
+        "[1 2 3 5 6]",
+    ),
+    (
+        "stream.interleave",
+        "stream.collect (stream.interleave xs (stream.range 5n 2n))",
+        "[1 5 2 6 3]",
+    ),
+    (
         "stream.batch",
         "stream.collect (stream.batch 2n xs)",
         "[[1 2] [3]]",

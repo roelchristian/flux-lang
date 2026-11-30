@@ -1996,6 +1996,9 @@ items, call callbacks or perform I/O.
 | `stream.drop N S` | Lazily discard the first N items or end if the source is exhausted. The discarded prefix still incurs its upstream work and can fail. |
 | `stream.takewhile P S` | Yield items up to the first false result of `P:a -> b`. Inspect and discard that item, then stop pulling from upstream. An earlier downstream limit may prevent reaching it. |
 | `stream.scan F SEED S` | Yield SEED without pulling upstream, then give one new accumulator per demanded item using `F:s -> a -> s`. An empty source still emits the seed. |
+| `stream.zip A B` | Pull left, then right, yielding a pair until one side ends. If right ends first, the already pulled left item is discarded; its work and failures remain observable. Left exhaustion does not probe right. |
+| `stream.concat A B` | Drain the left stream before opening the right. |
+| `stream.interleave A B` | Alternate left then right; once one side ends, drain the other. A pull may still be unproductive or exhaust work on its chosen side. |
 | `stream.batch N S` | Yield consecutive sequences of at most N items. N must be positive and within the collection element limit. Emit a final nonempty partial batch. |
 | `stream.foldwith F SEED S` | Fold incrementally with a curried callback `acc -> a -> acc`, in upstream order. Callback-first order matches `/:` and `arr.fold AXIS F SEED A`. |
 | `stream.fold SEED F S` | The same stream fold with the original seed-first operand order. |
@@ -2003,7 +2006,11 @@ items, call callbacks or perform I/O.
 
 A callback may return an action as an ordinary value; stream execution does
 not force it. Streams are opaque to printing, comparison and hashing. The
-stage limit is 128 transformations per plan. Work (including rejected
+stage limit is 128 transformations or composition edges on any path.
+A plan admits at most 4,096 expanded source and stage occurrences; shared
+plans count once per pull position, not once per alias. Each occurrence has
+fresh cursor state on every terminal run, and unused branches do not open.
+Composition does not prefetch or use length hints to reorder pulls. Work (including rejected
 items), exact sizes, tracked memory, live frames and cancellation stay
 under the ordinary runtime policy. A streaming fold may visit more items
 than may be materialized at once. Bound `iterate`, `repeat`, and an open
@@ -2013,7 +2020,8 @@ stream. A first false `takewhile` closes the upstream cursor: a batch
 after it can still flush a partial group, but earlier unrequested items
 are not pulled. Downstream limits also suppress unrequested scan seeds.
 
-See [lazy sequences](../examples/basics/lazy-sequences.flx). File-backed
+See [lazy sequences](../examples/basics/lazy-sequences.flx) and
+[composed streams](../examples/basics/stream-composition.flx). File-backed
 sources are not a part of the pure stream API. `arrow.fold` remains the
 separate effectful IPC stream fold; incremental CSV and Parquet scans and
 out-of-core relational operators are not provided here.
