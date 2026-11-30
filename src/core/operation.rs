@@ -340,6 +340,8 @@ pub enum CoreOp {
     QuerySelect,
     QueryFilter,
     QuerySort,
+    QuerySortAsc,
+    QuerySortDesc,
     QueryLimit,
     QueryDistinct,
     QueryMaterialize,
@@ -433,6 +435,8 @@ pub enum CoreOp {
     StreamTake,
     StreamBatch,
     StreamWindow,
+    StreamWindowMap,
+    StreamBatchMap,
     StreamFold,
     StreamCollect,
     StreamUnfold,
@@ -598,6 +602,45 @@ impl CoreOp {
         form.builtin_kernel(kind)
     }
 
+    /// Lexical operand positions that may select a collection implementation.
+    pub(crate) const fn collection_operands(self) -> &'static [usize] {
+        use CoreOp::*;
+        match self {
+            Concat => &[0, 1],
+            Map | Filter | Take | Drop | SortAsc | SortDesc => &[1],
+            Fold | Scan | SequenceWindowMap | SequenceBlockMap => &[2],
+            _ => &[],
+        }
+    }
+
+    /// Select only from an already checked collection type, never its value.
+    pub(crate) fn collection_kernel(self, source: &Type) -> Option<Self> {
+        use CoreOp::*;
+        if source.stream_element().is_some() {
+            return Some(match self {
+                Map => StreamMap,
+                Filter => StreamFilter,
+                Take => StreamTake,
+                Drop => StreamDrop,
+                Concat => StreamConcat,
+                Fold => StreamFoldWith,
+                Scan => StreamScan,
+                SequenceWindowMap => StreamWindowMap,
+                SequenceBlockMap => StreamBatchMap,
+                _ => return None,
+            });
+        }
+        if source.query_row().is_some() {
+            return Some(match self {
+                Filter => QueryFilter,
+                SortAsc => QuerySortAsc,
+                SortDesc => QuerySortDesc,
+                _ => return None,
+            });
+        }
+        None
+    }
+
     pub(crate) const fn lazy_stream(self) -> bool {
         matches!(
             self,
@@ -608,6 +651,8 @@ impl CoreOp {
                 | Self::StreamTake
                 | Self::StreamBatch
                 | Self::StreamWindow
+                | Self::StreamWindowMap
+                | Self::StreamBatchMap
                 | Self::StreamFold
                 | Self::StreamFoldWith
                 | Self::StreamCollect
@@ -711,6 +756,8 @@ impl CoreOp {
                 | Self::QuerySelect
                 | Self::QueryFilter
                 | Self::QuerySort
+                | Self::QuerySortAsc
+                | Self::QuerySortDesc
                 | Self::QueryLimit
                 | Self::QueryDistinct
                 | Self::QueryMaterialize

@@ -593,16 +593,43 @@ pub static REGISTRY: &[Builtin] = with_math_catalog!(math_registry(
     internal!(StreamCollect, "stream.collect", 1, Conversion, Dependent),
 ));
 
+// Typed lowering targets only; no new source or module-export spellings.
+static COLLECTION_KERNELS: &[Builtin] = &[
+    internal!(
+        StreamWindowMap,
+        "<stream window map>",
+        3,
+        Household,
+        Dependent
+    ),
+    internal!(
+        StreamBatchMap,
+        "<stream batch map>",
+        3,
+        Household,
+        Dependent
+    ),
+    internal!(QuerySortAsc, "<query ascending sort>", 2, Table, Collection),
+    internal!(
+        QuerySortDesc,
+        "<query descending sort>",
+        2,
+        Table,
+        Collection
+    ),
+];
+
 // Indexed by the operation discriminant; aliases share the same execution contract.
 static OPERATIONS: LazyLock<Vec<Option<&'static Builtin>>> = LazyLock::new(|| {
     let len = REGISTRY
         .iter()
+        .chain(COLLECTION_KERNELS)
         .filter_map(|meta| meta.op)
         .map(|op| op as usize + 1)
         .max()
         .unwrap_or(0);
     let mut operations: Vec<Option<&'static Builtin>> = vec![None; len];
-    for meta in REGISTRY {
+    for meta in REGISTRY.iter().chain(COLLECTION_KERNELS) {
         if let Some(op) = meta.op {
             let slot = &mut operations[op as usize];
             if let Some(other) = slot {

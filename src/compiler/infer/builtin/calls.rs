@@ -244,6 +244,26 @@ impl Engine<'_> {
         Ok(out)
     }
 
+    pub(super) fn collection_output_hint(
+        &mut self,
+        op: crate::hir::CoreOp,
+        want: Option<&Type>,
+    ) -> Option<Type> {
+        use crate::hir::CoreOp::*;
+        let ty = self.resolve_hint(want?)?;
+        if ty.stream_element().is_some() && matches!(op, Filter | Take | Drop | Concat)
+            || ty.query_row().is_some() && matches!(op, Filter | SortAsc | SortDesc)
+        {
+            Some(ty)
+        } else if ty.stream_element().is_some()
+            && matches!(op, SequenceWindowMap | SequenceBlockMap | Scan)
+        {
+            Some(Type::stream(self.cx.fresh()))
+        } else {
+            None
+        }
+    }
+
     pub(in super::super) fn builtin_call(
         &mut self,
         env: &Env,
@@ -485,7 +505,29 @@ impl Engine<'_> {
                 }
             }
             "?:" | "=:" | ">:" | "<:" => {
-                let src = self.expr(env, &args[1], None, effect)?;
+                let op = spec
+                    .and_then(|entry| entry.op)
+                    .expect("collection operation");
+                let hint = self.collection_output_hint(op, want);
+                let src = self.expr(env, &args[1], hint.as_ref(), effect)?;
+                if let Some(kernel) = op.collection_kernel(&self.resolve(&src)?) {
+                    let id = self.syntax_id(call);
+                    self.result
+                        .operations
+                        .insert(id, Operation::Builtin(n.to_owned()));
+                    return if kernel.lazy_stream() {
+                        self.stream_call_with_source(
+                            env,
+                            kernel,
+                            args,
+                            Some((1, &src)),
+                            want,
+                            effect,
+                        )
+                    } else {
+                        self.query_collection_call(env, kernel, &args[0], src, effect)
+                    };
+                }
                 let elt = self.collection(&src)?;
                 match n {
                     "?:" => {
@@ -788,8 +830,27 @@ impl Engine<'_> {
                     .and_then(Type::array_element)
                     .filter(|_| n == "\\:")
                     .map(|_| Type::dense_array(self.cx.fresh()));
+                let op = spec
+                    .and_then(|entry| entry.op)
+                    .expect("fold or scan operation");
+                let source_hint = source_hint.or_else(|| self.collection_output_hint(op, want));
                 let source = self.expr(env, &args[2], source_hint.as_ref(), effect)?;
-                let dense = self.resolve(&source)?.array_element().is_some();
+                let resolved = self.resolve(&source)?;
+                if let Some(kernel) = op.collection_kernel(&resolved) {
+                    let id = self.syntax_id(call);
+                    self.result
+                        .operations
+                        .insert(id, Operation::Builtin(n.to_owned()));
+                    return self.stream_call_with_source(
+                        env,
+                        kernel,
+                        args,
+                        Some((2, &source)),
+                        want,
+                        effect,
+                    );
+                }
+                let dense = resolved.array_element().is_some();
                 let acc_expect = if dense {
                     wanted.as_ref().and_then(Type::array_element)
                 } else {
@@ -835,6 +896,10 @@ impl Engine<'_> {
                             ("[:" | ":]", 1) | ("sect", 2) | ("rev" | "=.", 0) | ("+:", 0 | 1) => {
                                 want.map(|w| self.resolve(w)).transpose()?.filter(|t| {
                                     matches!(t, Type::Seq(_) | Type::Table(_) | Type::Prim(Prim::S))
+                                        || (n != "sect"
+                                            && n != "rev"
+                                            && n != "=."
+                                            && t.stream_element().is_some())
                                 })
                             }
                             ("|:", 0) => want.map(|w| self.resolve(w)).transpose()?.filter(|t| {

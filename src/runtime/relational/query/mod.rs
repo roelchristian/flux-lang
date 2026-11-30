@@ -474,6 +474,12 @@ pub(in crate::hir_eval) fn apply(
             Plan::Sort(mapper(callback, 0)?, *descending, input.clone()),
             span,
         ),
+        (QuerySortAsc | QuerySortDesc, [callback, V::Query(input)]) => Query::make(
+            checked_row()?,
+            input.schema().clone(),
+            Plan::Sort(mapper(callback, 0)?, op == QuerySortDesc, input.clone()),
+            span,
+        ),
         (QueryLimit, [count, V::Query(input)]) => Query::make(
             checked_row()?,
             input.schema().clone(),

@@ -131,6 +131,40 @@ impl Engine<'_> {
             }
             return self.contraction_type(op, &args, want);
         }
+        let spec = crate::builtins::lookup(op).and_then(|spec| spec.op);
+        let checked_source = if let Some(
+            kind @ (crate::hir::CoreOp::SequenceWindowMap | crate::hir::CoreOp::SequenceBlockMap),
+        ) = spec
+        {
+            let mut source_form = &args[2];
+            while let Expr::Block(_, Some(tail)) = source_form {
+                source_form = tail;
+            }
+            let hint = self.collection_output_hint(kind, want);
+            if hint.is_none()
+                && (matches!(source_form, Expr::Array(_))
+                    || matches!(source_form, Expr::Call(name, _) if name == "@1")
+                    || want.is_some_and(|ty| matches!(self.resolve_hint(ty), Some(Type::Seq(_)))))
+            {
+                // Keep eager bidirectional context for literals and injections.
+                None
+            } else {
+                let source = self.expr(env, &args[2], hint.as_ref(), effect)?;
+                if let Some(kernel) = kind.collection_kernel(&self.resolve(&source)?) {
+                    return self.stream_call_with_source(
+                        env,
+                        kernel,
+                        args,
+                        Some((2, &source)),
+                        want,
+                        effect,
+                    );
+                }
+                Some(source)
+            }
+        } else {
+            None
+        };
         let (inputs, output, order_key) = self.array_signature(op);
         if let Some(w) = want {
             self.unify(&output, w)?;
@@ -138,7 +172,10 @@ impl Engine<'_> {
         let callback = CALLBACKS.iter().find_map(|&(n, i)| (n == op).then_some(i));
         let mut bottom = false;
         for (i, (arg, expected)) in args.iter().zip(&inputs).enumerate() {
-            if callback != Some(i) {
+            if let (2, Some(source)) = (i, &checked_source) {
+                self.unify(source, expected)?;
+                bottom |= source == &Type::Never;
+            } else if callback != Some(i) {
                 bottom |= self.expr(env, arg, Some(expected), effect)? == Type::Never;
             }
         }

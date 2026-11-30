@@ -681,6 +681,28 @@ pub(super) fn apply(
                 step,
             })
         }
+        (StreamWindowMap | StreamBatchMap, [width, callback, plan @ V::Stream(_)]) => {
+            // Operands have already been evaluated strictly in written order.
+            // Construct and charge the same two lazy stages as the named form.
+            let windows = apply(
+                if op == StreamWindowMap {
+                    StreamWindow
+                } else {
+                    StreamBatch
+                },
+                vec![width.clone(), plan.clone()],
+                &[],
+                eval,
+                span,
+            )?;
+            apply(
+                StreamMap,
+                vec![callback.clone(), windows],
+                &inputs[1..2],
+                eval,
+                span,
+            )
+        }
         (StreamScan, [callback, seed, V::Stream(from)]) => Plan::make_with_extra(
             from.node().shape.then(),
             Some(&inputs[0]),

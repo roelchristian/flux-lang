@@ -349,7 +349,7 @@ impl Builtin {
                 None,
             ),
             SequenceWindowMap => (
-                "Map a unary callback over full overlapping sequence windows in source order. Width is positive, wide windows produce no callback calls, and returned actions stay suspended.",
+                "Map a unary callback over full overlapping windows in source order. Width is positive, wide windows produce no callback calls, and returned actions stay suspended. A stream source builds a lazy plan.",
                 Some("totals := @[] 2n &+/ [1z 2z 3z]"),
             ),
             PrefixWindowMap => (
@@ -361,7 +361,7 @@ impl Builtin {
                 Some("remaining_totals := @] &+/ [1z 2z 3z]"),
             ),
             SequenceBlockMap => (
-                "Map a unary callback over consecutive nonoverlapping blocks, including the last short block if nonempty. The natural width must be positive, even for an empty source. Returned actions remain suspended.",
+                "Map a unary callback over consecutive nonoverlapping blocks, including the last short block if nonempty. The natural width must be positive, even for an empty source. Returned actions remain suspended. A stream source builds a lazy plan.",
                 Some("block_totals := @][ 2n &+/ [1z 2z 3z]")
             ),
             ArrayWindowMap => (

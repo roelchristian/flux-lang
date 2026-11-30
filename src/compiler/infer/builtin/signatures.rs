@@ -19,6 +19,18 @@ impl Engine<'_> {
                 return Err(self.err(format!("{n} expects {arity} operands")));
             }
         }
+        if let Some(op) = spec.and_then(|spec| spec.op) {
+            for &i in op.collection_operands() {
+                let source = self.resolve(&xs[i])?;
+                if let Some(kernel) = op.collection_kernel(&source) {
+                    return if kernel.lazy_stream() {
+                        self.stream_types(kernel, xs, want)
+                    } else {
+                        self.query_collection_types(kernel, xs)
+                    };
+                }
+            }
+        }
         if let Some(spec) = spec.filter(|spec| spec.algebra_signature().is_some()) {
             return self.algebra_types(spec, xs);
         }
