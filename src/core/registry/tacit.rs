@@ -62,7 +62,11 @@ impl Builtin {
                 | StreamMap
                 | StreamFilter
                 | StreamTakeWhile
-                | StreamIterate,
+                | StreamIterate
+                | SortAsc
+                | SortDesc
+                | Group
+                | QueryFilter,
             ) => (&[(0, 1)], true),
             Some(
                 ContextApply | OptAp | ResAp | ActionAp | ActionApResult | ActionApOptional
@@ -76,6 +80,10 @@ impl Builtin {
                 ArrayReduce | ArrayReduceAxes | ArrayFold | ArrayFoldAxes | ArrayScanAxis
                 | StreamFold,
             ) => (&[(1, 2)], true),
+            Some(InnerJoin | LeftJoin | RightJoin | FullJoin | SemiJoin | AntiJoin) => {
+                (&[(0, 1), (1, 1)], false)
+            }
+            Some(QuerySort) => (&[(0, 1)], true),
             Some(ResBimap | OptFold) => (&[(0, 1), (1, 1)], true),
             Some(OptOrElse | OptFilter) => (&[(0, 1)], true),
             Some(OptLift2 | ResLift2 | SeqLift2 | ActionLift2) => (&[(0, 2)], false),

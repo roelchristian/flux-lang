@@ -879,7 +879,14 @@ fn lex_with<const TEXTUS: bool>(
                         Error::new(i, format!("retired operator {op}")).with_excerpt(i + op.len())
                     );
                 }
-                i + op.len()
+                let end = i + op.len();
+                if op == "@@" && bytes.get(end).is_some_and(u8::is_ascii_digit) {
+                    // Keep the lexical operand count in the operator token.
+                    // An invalid numeric suffix is diagnosed by the parser.
+                    numeral_end(bytes, end)?
+                } else {
+                    end
+                }
             }
         };
         emit(start, i);

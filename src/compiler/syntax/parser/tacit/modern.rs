@@ -139,7 +139,10 @@ pub(super) fn modifier(spelling: &str) -> Option<(combinators::Combinator, usize
 }
 
 impl Parser {
-    pub(super) fn tacit_operation(&self, head: &str) -> Option<&'static builtins::Builtin> {
+    pub(in super::super) fn tacit_operation(
+        &self,
+        head: &str,
+    ) -> Option<&'static builtins::Builtin> {
         let native = head
             .split_once('.')
             .is_some_and(|(alias, _)| self.aliases.contains_key(alias))
@@ -203,6 +206,37 @@ impl Parser {
             None => self.implicit_anonymous_context()?,
         };
         self.anonymous_tacit(level, cx, ")", prefix_width != 3)
+    }
+
+    pub(in super::super) fn implicit_callback_section(&mut self) -> PResult<Expr> {
+        let start = self.offset();
+        let arity = self.infer_callback_section_arity()?;
+        let cx = Context {
+            arity,
+            extended: arity > 1,
+        };
+        let projections = Cell::default();
+        let mut captures = Vec::new();
+        self.expect("(")?;
+        let kind = self.modern_parenthesized(
+            0,
+            Modern {
+                projections: &projections,
+                cx,
+                anonymous_compat: false,
+            },
+            &mut captures,
+        )?;
+        let tacit = Tacit {
+            kind,
+            span: start..self.toks[self.pos - 1].end,
+        };
+        self.validate_tacit_closure(&tacit, 0, &captures)?;
+        if captures.is_empty() {
+            Ok(function(tacit, cx, &mut self.origins, false))
+        } else {
+            Ok(self.finish_tacit_closure(tacit, cx, captures))
+        }
     }
 
     fn implicit_anonymous_context(&self) -> PResult<Context> {
@@ -413,26 +447,7 @@ impl Parser {
                     Kind::Input(index - 1)
                 }
                 "(" if self.eat(")") => Kind::Constant(Expr::Unit),
-                "(" => {
-                    let first = self.modern_term(level, cx, Position::Root, captures)?;
-                    if self.eat(",") {
-                        let mut terms = vec![first];
-                        loop {
-                            if terms.len() >= MAX_BRANCHES {
-                                return self.err("tacit tuple arity limit exceeded");
-                            }
-                            terms.push(self.modern_term(level, cx, Position::Root, captures)?);
-                            if !self.eat(",") {
-                                break;
-                            }
-                        }
-                        self.expect(")")?;
-                        Kind::Pair(terms)
-                    } else {
-                        self.expect(")")?;
-                        first.kind
-                    }
-                }
+                "(" => self.modern_parenthesized(level, cx, captures)?,
                 spelling
                     if (matches!(spelling, "[" | "#[")
                         && self.comprehension_separator("]").is_some())
@@ -492,6 +507,27 @@ impl Parser {
                     let expr = self.expr(false)?;
                     self.origins.pop();
                     Kind::Nested(expr, self.origins.split_off(mark))
+                }
+                op if super::super::expressions::counted_application(op).is_some() => {
+                    let n = super::super::expressions::application_count(&token)?;
+                    let f = self.modern_callback(level, cx, n, captures)?;
+                    let f = Tacit {
+                        span: f.span.clone(),
+                        kind: Kind::FunctionArg(Box::new(f), n),
+                    };
+                    let mut args = Vec::with_capacity(n + 1);
+                    args.push(f);
+                    for _ in 0..n {
+                        args.push(self.modern_term(level, cx, Position::Branch, captures)?);
+                    }
+                    self.format_modern_call(&token, &args);
+                    let terms = args.split_off(1);
+                    let span = terms[0].span.start..terms[n - 1].span.end;
+                    args.push(Tacit {
+                        kind: Kind::Pair(terms),
+                        span,
+                    });
+                    Kind::Direct("@@".into(), args)
                 }
                 "@" if adjacent && self.eat("=") => self.modern_capture(start, captures)?,
                 "@" if adjacent && self.eat("{") => {
@@ -591,6 +627,32 @@ impl Parser {
             kind,
             span: start..self.toks[self.pos - 1].end,
         })
+    }
+
+    fn modern_parenthesized(
+        &mut self,
+        level: usize,
+        cx: Modern,
+        captures: &mut Vec<Capture>,
+    ) -> PResult<Kind> {
+        let first = self.modern_term(level, cx, Position::Root, captures)?;
+        if self.eat(",") {
+            let mut terms = vec![first];
+            loop {
+                if terms.len() >= MAX_BRANCHES {
+                    return self.err("tacit tuple arity limit exceeded");
+                }
+                terms.push(self.modern_term(level, cx, Position::Root, captures)?);
+                if !self.eat(",") {
+                    break;
+                }
+            }
+            self.expect(")")?;
+            Ok(Kind::Pair(terms))
+        } else {
+            self.expect(")")?;
+            Ok(first.kind)
+        }
     }
 
     fn mark_tacit_projection(&self, cx: Modern) -> PResult<()> {

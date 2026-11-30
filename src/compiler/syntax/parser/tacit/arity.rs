@@ -252,6 +252,14 @@ impl Analyzer<'_> {
                     self.term(end, depth + 1, false, collect && !callback)?;
                 }
             }
+            _ if super::super::expressions::counted_application(word).is_some() => {
+                if let Some(n) = super::super::expressions::counted_application(word).flatten() {
+                    self.term(end, depth + 1, false, false)?;
+                    for _ in 0..n {
+                        self.term(end, depth + 1, false, collect)?;
+                    }
+                }
+            }
             _ if modifier(word).is_some() => {
                 let (op, callback_arity) = modifier(word).expect("checked modifier spelling");
                 if collect {
@@ -391,14 +399,41 @@ impl Analyzer<'_> {
         let width = match (word, binding) {
             ("?", _) => 3,
             ("^:" | "^?", _) => 1,
+            (head, _) if super::super::expressions::counted_application(head).is_some() => {
+                super::super::expressions::counted_application(head)
+                    .flatten()
+                    .map_or(0, |n| n + 1)
+            }
             (_, Some(Binding::Callable(n) | Binding::Constructor(n))) => n,
             _ => builtins::syntax_form(word)
                 .filter(|form| form.ordinary)
                 .and_then(|form| form.arity)
                 .unwrap_or(0),
         };
-        for _ in 0..width {
+        let roles = self
+            .parser
+            .tacit_operation(word)
+            .map_or_else(Default::default, builtins::Builtin::tacit_operands);
+        for i in 0..width {
             let before = self.at;
+            if self.at < end
+                && self.parser.syntax == super::super::SyntaxPolicy::Canonical
+                && (roles.callback_arity(i).is_some()
+                    || i == 0 && super::super::expressions::counted_application(word).is_some())
+            {
+                let name = self.text();
+                let shadowed = self
+                    .ordinary_shadows
+                    .iter()
+                    .any(|&j| self.parser.at(j) == name);
+                if !shadowed
+                    && (matches!((self.lookup)(name), Some(Binding::Callable(n) | Binding::Constructor(n)) if n > 0)
+                        || (self.unresolved)(name).is_some())
+                {
+                    self.at += 1;
+                    continue;
+                }
+            }
             self.ordinary(end, depth + 1)?;
             if self.at == before {
                 break;
@@ -488,6 +523,26 @@ impl Parser {
         };
         scan.term(end, 0, true, true)?;
         Ok(scan.evidence.count(self)?)
+    }
+
+    pub(super) fn infer_callback_section_arity(&self) -> PResult<usize> {
+        let end = self.end_of_group(self.pos).unwrap_or(self.pos);
+        let mut scan = Analyzer {
+            parser: self,
+            lookup: &|name| self.lookup(name),
+            unresolved: &|_| None,
+            ordinary_shadows: Vec::new(),
+            at: self.pos,
+            evidence: Evidence::default(),
+        };
+        // Start on the parenthesis so tuple members participate in one
+        // evidence scope. The analyzer already walks grouped tacit terms.
+        scan.term(end + 1, 0, false, true)
+            .map_err(|error| match error {
+                ScanFailure::Invalid(error) => error,
+                ScanFailure::Depends(_) => unreachable!("callback section has a published scope"),
+            })?;
+        scan.evidence.count(self)
     }
 
     pub(super) fn infer_anonymous_arity(&self) -> PResult<usize> {
