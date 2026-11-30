@@ -21,7 +21,7 @@ measurements := #:
 !^ =>
     ordered := | =>
         measurements
-        ?: .keep $ $
+        ?: (.keep $) $
         df.select &reading $
         df.sort &.site $
     preview := df.take 2 ordered

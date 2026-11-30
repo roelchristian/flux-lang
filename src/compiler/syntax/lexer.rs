@@ -725,6 +725,8 @@ pub fn lex_canonical(source: &str) -> Result<Vec<Token>, Error> {
             // A structural update requires an attached selector, not an array
             // argument. Retain the old dot/application boundary for this form.
             Some(".")
+        } else if bytes.starts_with(b".@") {
+            Some(".@")
         } else {
             canonical_symbol_at::<true>(bytes)
         }
@@ -800,7 +802,7 @@ fn lex_with<const TEXTUS: bool>(
         }
         let start = i;
         if TEXTUS {
-            if let Some(op) = [".=", ".@", "*=:", "*?:", "=:/"]
+            if let Some(op) = [".=", "*=:", "*?:", "=:/"]
                 .into_iter()
                 .find(|op| bytes[i..].starts_with(op.as_bytes()))
             {
@@ -1146,6 +1148,22 @@ mod tests {
         ] {
             assert!(lex(malformed).is_err(), "{malformed}");
         }
+    }
+
+    #[test]
+    fn structural_over_does_not_consume_compact_sequence_application() {
+        let source = ".@ .field f row .@.field f row a.@[1z]";
+        let tokens = lex_canonical(source).unwrap();
+        assert_eq!(
+            tokens
+                .iter()
+                .map(|token| token.text.as_str())
+                .collect::<Vec<_>>(),
+            [
+                ".@", ".field", "f", "row", ".@", ".field", "f", "row", "a", ".", "@", "[", "1z",
+                "]"
+            ]
+        );
     }
 
     #[test]
