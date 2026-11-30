@@ -11,7 +11,7 @@ acquire : !(z ^ s) := ! =>
 cannot_continue(x: z): rt.result_t[!_, s, z] := rt.pure (// x 0z)
 stopped : rt.result_t[!_, s, z] := rt.bind &cannot_continue (rt.wrap acquire)
 
-recover(error: s): rt.result_t[!_, z, z] := rt.pure (:z (# error))
+recover(error: s): rt.result_t[!_, z, z] := rt.pure (: z (# error))
 recovered : rt.result_t[!_, z, z] := rt.recover &recover stopped
 
 !^ =>
