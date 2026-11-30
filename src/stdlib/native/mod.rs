@@ -4,6 +4,7 @@ use crate::hir_eval::{resources::SharedValues, value::Text};
 use std::rc::Rc;
 
 mod calendar;
+mod clock;
 mod host;
 mod regex;
 mod text;
@@ -50,6 +51,7 @@ pub(super) fn apply_core(op: CoreOp, args: &[V], span: Span, program: &HirProgra
         StrGraphemes | StrGraphemeCount | StrNfc | StrNfd | StrNfkc | StrNfkd => {
             unicode::apply(op, args, span)
         }
+        ClockNow | ClockMonotonic => clock::construct(op, args, span),
         RxFind => regex::apply(args, program, span),
         DtDays | DtDate => calendar::apply(op, args, program, span),
         _ => return None,
@@ -60,6 +62,9 @@ pub(super) fn apply_action(action: &Action, eval: &mut Eval<'_>, span: Span) -> 
     let Action::Library(op, args) = action else {
         return None;
     };
+    if matches!(op, CoreOp::ClockNow | CoreOp::ClockMonotonic) {
+        return Some(clock::execute(*op, args, eval, span));
+    }
     Some(host::execute(
         *op,
         args,

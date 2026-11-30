@@ -11,6 +11,7 @@ pub enum HostCapability {
     Environment = 1 << 4,
     Arguments = 1 << 5,
     ProcessId = 1 << 6,
+    Clock = 1 << 7,
 }
 
 impl HostCapability {
@@ -23,6 +24,7 @@ impl HostCapability {
             Self::Environment => "environment",
             Self::Arguments => "arguments",
             Self::ProcessId => "process ID",
+            Self::Clock => "clock",
         }
     }
 
@@ -39,7 +41,7 @@ pub struct HostCapabilities(u16);
 
 impl HostCapabilities {
     pub const NONE: Self = Self(0);
-    pub const ALL: Self = Self((1 << 7) - 1);
+    pub const ALL: Self = Self((1 << 8) - 1);
 
     #[must_use]
     pub const fn with(self, capability: HostCapability) -> Self {
@@ -74,6 +76,7 @@ impl HostCapabilities {
 /// Input and console are injected. Granted metadata, directory, write,
 /// environment and process ID operations still use the current process host.
 pub struct HostEnvironment<'a> {
+    /// File service, optionally implementing the clock observation methods.
     pub files: &'a mut dyn crate::RuntimeInput,
     pub stdin: &'a mut dyn std::io::BufRead,
     pub arguments: &'a [String],
