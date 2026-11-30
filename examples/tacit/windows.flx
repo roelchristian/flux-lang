@@ -1,5 +1,3 @@
-<< "arr" : dense
-
 samples := [1z 4z 7z 10z 13z]
 rollsum : [z] -> [z] => @[] 3n +/
 rolling : [z] -> [z] := &(@[] 3n +/)
@@ -8,15 +6,18 @@ rolling : [z] -> [z] := &(@[] 3n +/)
 
 describe : [z] -> (n, z) => @, # +/
 report(window: [z]) := print (+/ window)
-pending := @[] 2n &report samples
+pending := @[] 2n report samples
 
 --- Dense windows are cells, so the callback receives an array rather than a sequence.
 
-cell_total : array[z] -> z => +/ ,.
-sensors := #* [2n 3n] [1z 2z 3z 10z 20z 30z]
-totals := dense.@[] [2n] [2n] &cell_total sensors
+cell_total : [|z] -> z => +/ ,.
+sensors := [|
+    [1z 2z 3z]
+    [10z 20z 30z]
+]
+totals := @[][2] [2n] cell_total sensors
 
 !^ =>
     ! print (rollsum samples, @ rolling samples)
-    ! print (@[] 2n &describe samples, @[] 6n &+/ samples)
+    ! print (@[] 2n describe samples, @[] 6n +/ samples)
     ! print (# pending, #. totals, ,. totals)

@@ -1,11 +1,15 @@
-<< "act"
+<< act
 
 double : z -> z => + . .
 increment(n: z): !z := act.pure (+ n 1z)
 positive(x: z): ?z := ? (> x 0z) (?1 x) ?0
 next(x: z): ?z := ?1 (+ x 1z)
 
-pending := act.bind &increment (@: &double (act.pure 5z))
+--- Construct the action plan without executing it.
+
+pending := |>> =>
+    @: double (act.pure 5z)
+    increment
 
 -- Compose optional-producing callables, then collect their computed results.
 

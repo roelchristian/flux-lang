@@ -1,5 +1,4 @@
-<< "actres" : checked
-<< "actopt" : maybe
+<< actopt : maybe
 
 --- A stage may report a recoverable failure or simply have no value.
 
@@ -11,17 +10,17 @@ observe(x: z): !(?z) := ! =>
     notice := ! print ("observe", x)
     ? (> x 0z) (?1 x) ?0
 
-parse(x: z): actres[s, z] := checked.wrap (read x)
-sample(x: z): actopt[z] := maybe.wrap (observe x)
-fallback(u: ()): actopt[[z]] := maybe.pure [9z]
+parse(x: z): !< z ^ s > := !< (read x)
+sample(x: z): !< ?z > := !< (observe x)
+fallback(u: ()): !< ?[z] > := @1 [9z]
 
-failed := @>/ &parse [2z 0z 3z]
-optional := @>/ &sample [4z 0z 5z]
-recovered := maybe.recover &fallback optional
+failed := @>/ parse [2z 0z 3z]
+optional := @>/ sample [4z 0z 5z]
+recovered := maybe.recover fallback optional
 
---- Ordinary action execution still requires an explicit boundary.
+--- Composed actions remain suspended until explicitly executed.
 
 !^ =>
     ! print "constructed"
-    ! print (! checked.unwrap failed)
-    ! print (! maybe.unwrap recovered)
+    ! print (! failed)
+    ! print (! recovered)

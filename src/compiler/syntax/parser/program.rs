@@ -325,14 +325,22 @@ impl Parser {
             if self.eat("<<") {
                 self.import_decl()?;
             } else if self.eat(">>") {
-                self.expect("(")?;
-                loop {
+                if self.eat("(") {
+                    loop {
+                        exports.push(self.ident()?);
+                        if !self.eat(",") {
+                            break;
+                        }
+                    }
+                    self.expect(")")?;
+                } else {
+                    // A module item boundary makes the compact list
+                    // unambiguous without consulting a symbol's arity.
                     exports.push(self.ident()?);
-                    if !self.eat(",") {
-                        break;
+                    while is_ident(self.peek()) {
+                        exports.push(self.ident()?);
                     }
                 }
-                self.expect(")")?;
                 self.expect_item_boundary()?;
             } else if matches!(self.peek(), "!" | "!{" | "!^{") {
                 let start = self.offset();
@@ -586,12 +594,22 @@ impl Parser {
         let raw = if is_ordinary_string_literal(&t.text) {
             decode_literal(&t)?
         } else if is_ident(&t.text) {
+            if builtins::module_items(&t.text).is_none() {
+                return Err(Error::new(
+                    t.start,
+                    format!(
+                        "unknown native namespace `{}`; quote a relative source module path",
+                        t.text
+                    ),
+                )
+                .with_excerpt(t.end));
+            }
             t.text
         } else {
-            return Err(Error::new(
-                t.start,
-                "expected module name or quoted module path",
-            ));
+            return Err(
+                Error::new(t.start, "expected module name or quoted module path")
+                    .with_excerpt(t.end),
+            );
         };
         let stem = std::path::Path::new(&raw)
             .file_stem()

@@ -264,6 +264,29 @@ followed by a separate pure scope; group reified identity as `(&.) =>`
 when needed in historical source. If `^/` requires a new Math import,
 run the 0.40 migration and review that import first.
 
+### Brevitas spelling changes
+
+Compact exports and unquoted native imports are optional; quoted source
+paths and parenthesised export lists do not need conversion.
+
+Review adjacent selectors before switching historical source to canonical
+Brevitas. In older source `.outer.inner root` was two prefix selectors,
+equivalent to `.outer .inner root`. In canonical Brevitas it instead
+denotes a single attached path, equivalent to `.inner (.outer root)`.
+Separate the two old selectors with whitespace to preserve their order.
+Review other adjacent independent operators before applying longest-match
+admission of new compound symbols. For example, write `+/ [1z 2z]` for a
+sum over a sequence literal, not the attached axis form `+/[1z 2z]`.
+Keep literals and comments unchanged.
+
+In a registered callback position, group a computed function such as
+`@: (make 1z) xs`; an ungrouped callable head is reified by the
+canonical parser. A lone `.` inside the group marks a tacit section.
+When it is an identity function value passed into an ordinary computed
+callback, write `@: (make &.) xs` explicitly. Explicit `&` remains valid
+for callable references; do not mechanically remove it from ordinary
+function-valued expressions.
+
 ## Expressions and evaluation
 
 Calls are strictly prefix. Parentheses group an expression; `()` is unit,
@@ -1831,14 +1854,17 @@ on stderr; recovered errors produce no terminal diagnostic. See
 
 ## Source modules and native namespaces
 
-`<< "module" : alias` imports one namespace with an unambiguous alias.
-A valid registry name or source basename supplies the default. Native
-imports use the registry; source imports resolve relative `.flx` paths
+`<< math : alias` imports a registered native namespace. Quoted native
+names also remain valid. Source module paths must be quoted, as in
+`<< "./geometry.flx" : geometry`. A valid registry name or source basename
+supplies the default alias. Source imports resolve relative `.flx` paths
 from the importing file's canonical directory, not the working directory.
 Dot and parent segments are allowed; absolute paths, remote downloads
 and packages are not.
 
-`>> (NAME, ...)` exports names. Public callables need complete
+`>> name` or `>> first second third` exports one or more names.
+The parenthesised list `>> (first, second, third)` remains valid.
+Public callables need complete
 signatures, public values need annotations, and public nominal types
 expose their schema or alternatives. Interfaces cannot expose private
 nominal types. Exported function values remain values, requiring `@`
@@ -1850,8 +1876,8 @@ Private and transitive names are not implicitly re-exported.
 A module can use a native alias and export its own typed wrapper:
 
 ```flux
-<< "math" : m
->> (root)
+<< math : m
+>> root
 
 root : q -> r => m.sqrt
 ```
