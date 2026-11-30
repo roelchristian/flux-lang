@@ -68,6 +68,7 @@ pub struct InferResult {
     pub constructors: HashMap<SymbolId, Constructor>,
     pub(crate) contextual_methods:
         std::collections::BTreeMap<(NominalId, crate::core::operation::ContextMethod), SymbolId>,
+    pub(crate) nominal_payload_positions: std::collections::BTreeMap<NominalId, usize>,
     pub boundaries: HashMap<SyntaxId, SyntaxId>,
     has_shape_annotations: bool,
     shape_signatures: HashMap<SymbolId, String>,

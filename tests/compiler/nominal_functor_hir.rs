@@ -182,3 +182,89 @@ applied := @:: (boxed &inc) (boxed 2z)
     *apply = mapper;
     reject(&forged, "invalid nominal contextual method instance");
 }
+
+#[test]
+fn an_admitted_fixed_head_rejects_erased_or_changed_fixed_arguments() {
+    let source = r#"
+tag[~k, ~a] ::
+    | tagged ~k ~a
+
+other[~a] ::
+    | other_tag ~a
+
+mapper(f: ~a -> ~b, x: tag[~k, ~a]): tag[~k, ~b] := ?= x =>
+    tagged k v : tagged k (@ f v)
+
+functor tag[2] ::
+    map := &mapper
+
+lift(f: ~a -> ~b, x: ~m[~a]): ~m[~b] | functor ~m := @: f x
+mapping : (z -> s) -> tag[b, z] -> tag[b, s] := &@:
+generic : (z -> s) -> tag[b, z] -> tag[b, s] := &lift
+
+!^ =>
+    ! print "not printed with forged fixed arguments"
+"#;
+
+    let parsed = parser::parse_with_syntax(source, parser::SyntaxPolicy::Canonical).unwrap();
+    let ready = semantic::prepare(&parsed, Mode::Script, Policy::TypedOnly).unwrap();
+    let valid = ready.hir().unwrap();
+    hir::validate(valid).unwrap();
+
+    let mut forged_owner = valid.clone();
+    let tag_owner = forged_owner
+        .constructors
+        .values()
+        .find(|ctor| &*ctor.name == "tagged")
+        .unwrap()
+        .owner
+        .clone();
+    forged_owner
+        .constructors
+        .values_mut()
+        .find(|ctor| &*ctor.name == "other_tag")
+        .unwrap()
+        .owner = tag_owner;
+    let failure = hir::validate(&forged_owner).unwrap_err();
+    assert_eq!(failure.structured().unwrap().category, Category::InvalidHir);
+    let mut stdout = Vec::new();
+    hir_eval::run_with_output(&forged_owner, &mut stdout).unwrap_err();
+    assert!(stdout.is_empty());
+
+    for direct_map in [true, false] {
+        for erase in [true, false] {
+            let mut forged = valid.clone();
+            let node = forged
+                .arena
+                .iter_mut()
+                .find(|node| match node.kind {
+                    ExprKind::Reference(Target::NominalContext(_, _)) => direct_map,
+                    ExprKind::Reference(Target::Symbol(_)) => !direct_map,
+                    _ => false,
+                })
+                .unwrap();
+            let Type::Fun(_, outer) = &mut node.ty else {
+                unreachable!()
+            };
+            let Type::Fun(_, output) = outer.as_mut() else {
+                unreachable!()
+            };
+            let Type::Applied(_, args) = output.as_mut() else {
+                unreachable!()
+            };
+            if erase {
+                args.remove(0);
+            } else {
+                args[0] = Type::Prim(Prim::N);
+            }
+            reject(
+                &forged,
+                if direct_map {
+                    "nominal Functor map instance"
+                } else {
+                    "invalid HIR instance"
+                },
+            );
+        }
+    }
+}

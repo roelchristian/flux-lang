@@ -245,11 +245,16 @@ fn declaration_head(
         return None;
     }
     // An instance body uses schema layout, but is not itself a type or value.
-    if crate::core::operation::ContextMethod::declaration(&tokens[first].text).is_some()
-        && rows[line].end == first + 3
-        && tokens[first + 2].text == "::"
-    {
-        return Some(first + 2);
+    if crate::core::operation::ContextMethod::declaration(&tokens[first].text).is_some() {
+        match &tokens[first..rows[line].end] {
+            [_, _, scope] if scope.text == "::" => return Some(first + 2),
+            [_, _, left, _, right, scope]
+                if left.text == "[" && right.text == "]" && scope.text == "::" =>
+            {
+                return Some(first + 5);
+            }
+            _ => {}
+        }
     }
     let next = tokens.get(first + 1)?.text.as_str();
     if !matches!(next, ":=" | "::" | ":" | ":#" | "(" | "[" | "/" | "=>") {

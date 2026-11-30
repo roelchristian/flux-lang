@@ -4,7 +4,7 @@ use crate::{
     core::operation::{ContextForm, ContextKind, ContextMethod},
     hir::{CoreOp, LiftMode},
     hir_eval::{resources, NumericResult, V},
-    types::{ConstructorHead, ConstructorHeadRef, Row, Type},
+    types::{ConstructorHead, ConstructorHeadRef, FixedNominalHead, NominalId, Row, Type},
 };
 use std::{borrow::Cow, rc::Rc};
 
@@ -56,6 +56,16 @@ impl Instances {
                         .ok_or(resources::TRACKED_MEMORY_LIMIT)?
                 }
                 ConstructorHeadRef::Named(name) => name.name.len(),
+                ConstructorHeadRef::NamedFixed(name, before, after) => {
+                    let mut bytes = EvidenceBytes::default();
+                    bytes.slots::<FixedNominalHead>(1)?;
+                    bytes.add(name.name.len())?;
+                    bytes.slots::<Type>(before.len() + after.len())?;
+                    for fixed in before.iter().chain(after) {
+                        bytes.add(type_heap_bytes(fixed)?)?;
+                    }
+                    bytes.0
+                }
                 _ => 0,
             };
             let memory = resources::reserve(bytes)?;
@@ -230,41 +240,42 @@ pub(super) fn fit_instance(
     pattern: &Type,
     actual: &Type,
     instances: &mut Option<Instances>,
+    payload_at: &impl Fn(&NominalId) -> Option<usize>,
 ) -> NumericResult<()> {
     match (pattern, actual) {
         (Type::Var(i), t) if !matches!(t, Type::Var(_)) => instances
             .get_or_insert_with(Instances::default)
             .capture_type(*i, t)?,
         (Type::ApplyCtor(id, item), actual) => {
-            if let Some((head, payload)) = actual.constructor_parts() {
+            if let Some((head, payload)) = actual.constructor_parts(payload_at) {
                 if head != ConstructorHeadRef::Var(*id) {
                     instances
                         .get_or_insert_with(Instances::default)
                         .capture_constructor(*id, head)?;
                 }
-                fit_instance(item, payload, instances)?;
+                fit_instance(item, payload, instances, payload_at)?;
             }
         }
         (Type::Seq(a), Type::Seq(b))
         | (Type::Table(a), Type::Table(b))
         | (Type::Optional(a), Type::Optional(b))
-        | (Type::Action(a), Type::Action(b)) => fit_instance(a, b, instances)?,
+        | (Type::Action(a), Type::Action(b)) => fit_instance(a, b, instances, payload_at)?,
         (Type::Dict(a, b), Type::Dict(c, d))
         | (Type::Fun(a, b), Type::Fun(c, d))
         | (Type::Result(a, b), Type::Result(c, d)) => {
-            fit_instance(a, c, instances)?;
-            fit_instance(b, d, instances)?;
+            fit_instance(a, c, instances, payload_at)?;
+            fit_instance(b, d, instances, payload_at)?;
         }
         (Type::Applied(a, args), Type::Applied(b, actual))
             if a == b && args.len() == actual.len() =>
         {
             for (arg, actual) in args.iter().zip(actual) {
-                fit_instance(arg, actual, instances)?;
+                fit_instance(arg, actual, instances, payload_at)?;
             }
         }
         (Type::Tuple(a), Type::Tuple(b)) => {
             for (a, b) in a.iter().zip(b) {
-                fit_instance(a, b, instances)?;
+                fit_instance(a, b, instances, payload_at)?;
             }
         }
         (Type::Record(a), Type::Record(b)) => {
@@ -282,7 +293,7 @@ pub(super) fn fit_instance(
             }
             for (n, a) in &a.fields {
                 if let Some((_, b)) = b.fields.iter().find(|(m, _)| m == n) {
-                    fit_instance(a, b, instances)?;
+                    fit_instance(a, b, instances, payload_at)?;
                 }
             }
         }
@@ -375,7 +386,12 @@ impl Eval<'_> {
                 ConstructorHead::Result(_) => ContextKind::Result,
                 ConstructorHead::ActRes(_) => ContextKind::ActRes,
                 ConstructorHead::ActOpt => ContextKind::ActOpt,
-                ConstructorHead::Named(owner) => {
+                ConstructorHead::Named(_) | ConstructorHead::NamedFixed(_) => {
+                    let owner = match &witness.value {
+                        ConstructorHead::Named(owner) => owner,
+                        ConstructorHead::NamedFixed(head) => &head.owner,
+                        _ => unreachable!(),
+                    };
                     let role = ContextMethod::from_form(form)?;
                     return self
                         .p
@@ -452,6 +468,21 @@ impl Eval<'_> {
                             }
                             ConstructorHead::ActRes(err) => {
                                 return Type::actres(subst(e, err, cursor, steps), value);
+                            }
+                            ConstructorHead::NamedFixed(head) => {
+                                let mut args = Vec::with_capacity(head.fixed.len() + 1);
+                                args.extend(
+                                    head.fixed[..head.position]
+                                        .iter()
+                                        .map(|ty| subst(e, ty, cursor, steps)),
+                                );
+                                args.push(value);
+                                args.extend(
+                                    head.fixed[head.position..]
+                                        .iter()
+                                        .map(|ty| subst(e, ty, cursor, steps)),
+                                );
+                                return Type::Applied(head.owner.clone(), args);
                             }
                             head => return head.clone().apply(value),
                         }
@@ -592,10 +623,10 @@ mod tests {
         );
         let template = Type::ApplyCtor(1, Box::new(Type::Prim(Prim::Z)));
         let mut instances = None;
-        fit_instance(&template, &actual, &mut instances).unwrap();
+        fit_instance(&template, &actual, &mut instances, &|_| None).unwrap();
         let after = available_memory();
         assert!(before - after >= 1_000);
-        fit_instance(&template, &actual, &mut instances).unwrap();
+        fit_instance(&template, &actual, &mut instances, &|_| None).unwrap();
         assert_eq!(available_memory(), after);
         drop(instances);
         assert_eq!(available_memory(), before);
@@ -610,10 +641,10 @@ mod tests {
             tail: None,
         })));
         let mut instances = None;
-        fit_instance(&Type::Var(1), &actual, &mut instances).unwrap();
+        fit_instance(&Type::Var(1), &actual, &mut instances, &|_| None).unwrap();
         let remaining = available_memory();
         assert!(cap - remaining >= 2_000);
-        fit_instance(&Type::Var(1), &actual, &mut instances).unwrap();
+        fit_instance(&Type::Var(1), &actual, &mut instances, &|_| None).unwrap();
         assert_eq!(available_memory(), remaining);
         let frame = instances.unwrap().into_frame().unwrap();
         assert_eq!(
@@ -643,10 +674,10 @@ mod tests {
             })
         };
         let mut instances = None;
-        fit_instance(&pattern, &input(Some(2)), &mut instances).unwrap();
+        fit_instance(&pattern, &input(Some(2)), &mut instances, &|_| None).unwrap();
         let remaining = available_memory();
         assert!(cap - remaining >= 900); // input order, fixed key and residual labels
-        fit_instance(&pattern, &input(None), &mut instances).unwrap();
+        fit_instance(&pattern, &input(None), &mut instances, &|_| None).unwrap();
         let instance = instances.unwrap();
         assert_eq!(available_memory(), remaining);
         let row = &instance.rows.get(&1).unwrap().value;
@@ -667,7 +698,7 @@ mod tests {
         });
         let mut instances = None;
         assert_eq!(
-            fit_instance(&Type::Var(1), &actual, &mut instances),
+            fit_instance(&Type::Var(1), &actual, &mut instances, &|_| None),
             Err(resources::TRACKED_MEMORY_LIMIT)
         );
         assert!(instances.as_ref().unwrap().types.get(&1).is_none());

@@ -16,14 +16,14 @@ use std::{
 };
 
 pub(super) struct CheckedCapabilities<'a> {
-    program: &'a HirProgram,
+    pub(super) program: &'a HirProgram,
     scalar: Capabilities,
     nominal: OnceCell<Capabilities>,
     current: Cell<usize>,
     pending: RefCell<Vec<(usize, Constraint)>>,
     declarations: OnceCell<HashMap<SymbolId, &'a Definition>>,
     constructor_uses: RefCell<Vec<(usize, u32)>>,
-    unary_nominals: OnceCell<HashSet<&'a NominalId>>,
+    nominal_arities: OnceCell<HashMap<&'a NominalId, Option<usize>>>,
     body_declarations: OnceCell<HashMap<usize, &'a Definition>>,
 }
 
@@ -37,7 +37,7 @@ impl<'a> CheckedCapabilities<'a> {
             pending: RefCell::default(),
             declarations: OnceCell::new(),
             constructor_uses: RefCell::new(Vec::new()),
-            unary_nominals: OnceCell::new(),
+            nominal_arities: OnceCell::new(),
             body_declarations: OnceCell::new(),
         }
     }
@@ -84,6 +84,7 @@ impl<'a> CheckedCapabilities<'a> {
         let mut catalogue = Capabilities::default();
         catalogue.extend(group);
         catalogue.register_context_methods(self.program.contextual_methods.keys().cloned());
+        catalogue.register_nominal_payloads(self.program.nominal_payload_positions.clone());
         catalogue
     }
 
@@ -162,29 +163,50 @@ impl<'a> CheckedCapabilities<'a> {
         })
     }
 
-    fn has_unary_nominal(&self, id: &NominalId) -> bool {
+    pub(super) fn nominal_arity(&self, id: &NominalId) -> Option<usize> {
         if matches!(
             (id.id, id.name.as_str()),
             (usize::MAX, "array") | (QUERY_TYPE_ID, "query") | (STREAM_TYPE_ID, "stream")
         ) {
-            return true;
+            return Some(1);
         }
-        self.unary_nominals.get_or_init(|| {
-            let mut heads = HashSet::new();
-            for (owner, layout) in &self.program.nominal_schemas {
-                if matches!(layout, NominalLayout::Parametric { params, .. } if params.len() == 1) {
-                    heads.insert(owner);
+        self.nominal_arities
+            .get_or_init(|| {
+                let mut heads = HashMap::new();
+                let mut include = |owner: &'a NominalId, arity| {
+                    heads
+                        .entry(owner)
+                        .and_modify(|prior| {
+                            // Public constructor owners can be edited after lowering.
+                            // Conflicting arities invalidate the owner regardless of order.
+                            if *prior != Some(arity) {
+                                *prior = None;
+                            }
+                        })
+                        .or_insert(Some(arity));
+                };
+                for (owner, layout) in &self.program.nominal_schemas {
+                    include(
+                        owner,
+                        match layout {
+                            NominalLayout::Parametric { params, .. } => params.len(),
+                            NominalLayout::Closed(_) => 0,
+                        },
+                    );
                 }
-            }
-            for (id, constructor) in &self.program.constructors {
-                if self.program.constructor_parameters.get(id)
-                    .is_some_and(|params| params.len() == 1)
-                {
-                    heads.insert(&constructor.owner);
+                for (id, constructor) in &self.program.constructors {
+                    let arity = self
+                        .program
+                        .constructor_parameters
+                        .get(id)
+                        .map_or(0, Vec::len);
+                    include(&constructor.owner, arity);
                 }
-            }
-            heads
-        }).contains(id)
+                heads
+            })
+            .get(id)
+            .copied()
+            .flatten()
     }
 
     pub(super) fn visit(&self, i: usize, node: &ExprNode) -> Result<(), Error> {
@@ -275,15 +297,26 @@ impl<'a> CheckedCapabilities<'a> {
             &mut types,
             &mut rows,
             &mut constructors,
+            &|owner| self.program.nominal_payload_positions.get(owner).copied(),
         ) {
             return Err(bad());
         }
         if constructors.values().any(
-            |head| matches!(head, ConstructorHeadRef::Named(id) if !self.has_unary_nominal(id)),
+            |head| matches!(head, ConstructorHeadRef::Named(id) if self.nominal_arity(id) != Some(1)),
         ) {
             return Err(invalid(
                 node.span,
                 "unknown unary nominal constructor in HIR instance",
+            ));
+        }
+        if constructors.values().any(|head| {
+            matches!(head,
+            ConstructorHeadRef::NamedFixed(owner, before, after)
+                if self.nominal_arity(owner) != Some(before.len() + 1 + after.len()))
+        }) {
+            return Err(invalid(
+                node.span,
+                "invalid fixed nominal constructor in HIR instance",
             ));
         }
         for c in classes {
@@ -574,12 +607,13 @@ fn match_instance<'a>(
     types: &mut HashMap<u32, &'a Type>,
     rows: &mut HashMap<u32, Row>,
     constructors: &mut HashMap<u32, ConstructorHeadRef<'a>>,
+    payload_at: &impl Fn(&NominalId) -> Option<usize>,
 ) -> bool {
     use Type::*;
     match (template, actual) {
         (Var(v), t) => relational_same(types.entry(*v).or_insert(t), t),
         (ApplyCtor(v, item), t) => {
-            let Some((head, instance)) = t.constructor_parts() else {
+            let Some((head, instance)) = t.constructor_parts(payload_at) else {
                 return false;
             };
             let prior = *constructors.entry(*v).or_insert(head);
@@ -588,37 +622,52 @@ fn match_instance<'a>(
                 | (ConstructorHeadRef::ActRes(a), ConstructorHeadRef::ActRes(b)) => {
                     relational_same(a, b)
                 }
+                (
+                    ConstructorHeadRef::NamedFixed(a, before_a, after_a),
+                    ConstructorHeadRef::NamedFixed(b, before_b, after_b),
+                ) => {
+                    a == b
+                        && before_a.len() == before_b.len()
+                        && after_a.len() == after_b.len()
+                        && before_a
+                            .iter()
+                            .chain(after_a)
+                            .zip(before_b.iter().chain(after_b))
+                            .all(|(a, b)| relational_same(a, b))
+                }
                 _ => prior == head,
             };
-            same_head && match_instance(item, instance, types, rows, constructors)
+            same_head && match_instance(item, instance, types, rows, constructors, payload_at)
         }
         (Seq(a), Seq(b))
         | (Table(a), Table(b))
         | (Optional(a), Optional(b))
-        | (Action(a), Action(b)) => match_instance(a, b, types, rows, constructors),
+        | (Action(a), Action(b)) => match_instance(a, b, types, rows, constructors, payload_at),
         (Fun(a, b), Fun(x, y)) | (Dict(a, b), Dict(x, y)) | (Result(a, b), Result(x, y)) => {
-            match_instance(a, x, types, rows, constructors)
-                && match_instance(b, y, types, rows, constructors)
+            match_instance(a, x, types, rows, constructors, payload_at)
+                && match_instance(b, y, types, rows, constructors, payload_at)
         }
         (Tuple(a), Tuple(b)) => {
             a.len() == b.len()
                 && a.iter()
                     .zip(b)
-                    .all(|(a, b)| match_instance(a, b, types, rows, constructors))
+                    .all(|(a, b)| match_instance(a, b, types, rows, constructors, payload_at))
         }
         (Applied(id, a), Applied(other, b)) => {
             id == other
                 && a.len() == b.len()
                 && a.iter()
                     .zip(b)
-                    .all(|(a, b)| match_instance(a, b, types, rows, constructors))
+                    .all(|(a, b)| match_instance(a, b, types, rows, constructors, payload_at))
         }
         (Record(a), Record(b)) => {
             if !a.fields.iter().all(|(label, ty)| {
                 b.fields
                     .iter()
                     .find(|(l, _)| l == label)
-                    .is_some_and(|(_, t)| match_instance(ty, t, types, rows, constructors))
+                    .is_some_and(|(_, t)| {
+                        match_instance(ty, t, types, rows, constructors, payload_at)
+                    })
             }) {
                 return false;
             }

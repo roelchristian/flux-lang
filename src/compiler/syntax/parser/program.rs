@@ -346,8 +346,11 @@ impl Parser {
                 }
                 p.entry = Some(e);
                 p.entry_start = Some(start);
-            } else if self.at(self.pos + 2) == "::"
-                && ContextMethod::declaration(self.peek()).is_some()
+            } else if ContextMethod::declaration(self.peek()).is_some()
+                && (self.at(self.pos + 2) == "::"
+                    || (self.at(self.pos + 2) == "["
+                        && self.at(self.pos + 4) == "]"
+                        && self.at(self.pos + 5) == "::"))
             {
                 p.context_instances.push(self.context_declaration()?);
             } else if self.def_at(self.pos) {
@@ -464,6 +467,23 @@ impl Parser {
         if self.type_scopes[0].get(&owner.text) != Some(&linked) {
             return Err(bad());
         }
+        let payload = if self.peek() == "[" {
+            self.next()?;
+            let slot = self.next()?;
+            let zero_based = slot
+                .text
+                .parse::<usize>()
+                .ok()
+                .filter(|_| slot.text.bytes().all(|b| b.is_ascii_digit()))
+                .and_then(|index| index.checked_sub(1))
+                .ok_or_else(|| {
+                    Error::new(slot.start, "payload position must be a positive integer")
+                })?;
+            self.expect("]")?;
+            Some(zero_based)
+        } else {
+            None
+        };
         self.expect("::")?;
         let opener = self.next()?;
         if opener.text != "{" || opener.start != opener.end {
@@ -530,6 +550,7 @@ impl Parser {
         }
         Ok(ContextDecl {
             owner: linked,
+            payload,
             methods,
             start: kind.start,
         })

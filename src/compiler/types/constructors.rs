@@ -11,6 +11,15 @@ pub(crate) enum ConstructorHead {
     ActRes(Box<Type>),
     ActOpt,
     Named(NominalId),
+    /// Non-payload type arguments are stored in declaration order.
+    NamedFixed(Box<FixedNominalHead>),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct FixedNominalHead {
+    pub(crate) owner: NominalId,
+    pub(crate) position: usize,
+    pub(crate) fixed: Vec<Type>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -23,6 +32,8 @@ pub(crate) enum ConstructorHeadRef<'a> {
     ActRes(&'a Type),
     ActOpt,
     Named(&'a NominalId),
+    /// Split around the designated slot without cloning or comparing its payload.
+    NamedFixed(&'a NominalId, &'a [Type], &'a [Type]),
 }
 
 impl ConstructorHeadRef<'_> {
@@ -37,6 +48,11 @@ impl ConstructorHeadRef<'_> {
             Self::ActRes(err) => H::ActRes(Box::new(err.clone())),
             Self::ActOpt => H::ActOpt,
             Self::Named(id) => H::Named(id.clone()),
+            Self::NamedFixed(id, before, after) => H::NamedFixed(Box::new(FixedNominalHead {
+                owner: id.clone(),
+                position: before.len(),
+                fixed: before.iter().chain(after).cloned().collect(),
+            })),
         }
     }
 }
@@ -52,8 +68,42 @@ impl ConstructorHead {
             Self::ActRes(err) => Type::actres(*err, payload),
             Self::ActOpt => Type::actopt(payload),
             Self::Named(id) => Type::Applied(id, vec![payload]),
+            Self::NamedFixed(head) => {
+                let FixedNominalHead {
+                    owner,
+                    position,
+                    fixed,
+                } = *head;
+                let mut fixed = fixed.into_iter();
+                let mut args = Vec::with_capacity(fixed.len() + 1);
+                args.extend(fixed.by_ref().take(position));
+                args.push(payload);
+                args.extend(fixed);
+                Type::Applied(owner, args)
+            }
         }
     }
+}
+
+/// Extract a payload without allowing its surrounding nominal identity or
+/// any fixed type arguments to change. `same` may ignore structural record order.
+pub(crate) fn checked_nominal_payload<'a>(
+    ty: &'a Type,
+    owner: &NominalId,
+    position: usize,
+    template: &[Type],
+    same: impl Fn(&Type, &Type) -> bool,
+) -> Option<&'a Type> {
+    let (candidate, args) = ty.nominal_parts()?;
+    (candidate == owner
+        && args.len() == template.len()
+        && args
+            .iter()
+            .zip(template)
+            .enumerate()
+            .all(|(index, (actual, fixed))| index == position || same(actual, fixed)))
+    .then(|| args.get(position))
+    .flatten()
 }
 
 impl Type {
@@ -62,10 +112,12 @@ impl Type {
             .is_some()
     }
 
-    /// No arbitrary type lambdas or guessing which argument of a multi-parameter
-    /// nominal constructor is abstracted. Result and the native Result action
-    /// each have one designated payload and one fixed error parameter.
-    pub(crate) fn constructor_parts(&self) -> Option<(ConstructorHeadRef<'_>, &Type)> {
+    /// Never infer a payload position from unification. Multi-argument nominal
+    /// constructors can be abstracted only with a lexically declared position.
+    pub(crate) fn constructor_parts(
+        &self,
+        payload_at: impl FnOnce(&NominalId) -> Option<usize>,
+    ) -> Option<(ConstructorHeadRef<'_>, &Type)> {
         use ConstructorHeadRef as H;
         Some(match self {
             Self::ApplyCtor(id, value) => (H::Var(*id), value),
@@ -79,6 +131,11 @@ impl Type {
             }
             ty if ty.actopt_item().is_some() => (H::ActOpt, ty.actopt_item()?),
             Self::Applied(id, args) if args.len() == 1 => (H::Named(id), &args[0]),
+            Self::Applied(id, args) => {
+                let position = payload_at(id)?;
+                let (payload, after) = args.get(position..)?.split_first()?;
+                (H::NamedFixed(id, &args[..position], after), payload)
+            }
             _ => return None,
         })
     }

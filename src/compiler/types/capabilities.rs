@@ -1,6 +1,6 @@
 //! Finite structural capability summaries. A nominal application contributes
 //! only the argument positions which its stored representation actually uses.
-use super::{Class, Constraint, NominalId, Row, Type};
+use super::{checked_nominal_payload, Class, Constraint, NominalId, Row, Type};
 use crate::core::operation::{ContextCapability, ContextMethod};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -22,6 +22,7 @@ struct Summary {
 pub(crate) struct Capabilities(
     BTreeMap<NominalId, Summary>,
     BTreeMap<NominalId, BTreeSet<ContextMethod>>,
+    BTreeMap<NominalId, usize>,
 );
 
 type ResultSet = Result<BTreeSet<usize>, String>;
@@ -34,6 +35,17 @@ impl Capabilities {
         for (owner, method) in methods {
             self.1.entry(owner).or_default().insert(method);
         }
+    }
+
+    pub(crate) fn register_nominal_payloads(
+        &mut self,
+        positions: impl IntoIterator<Item = (NominalId, usize)>,
+    ) {
+        self.2.extend(positions);
+    }
+
+    pub(crate) fn payload_position(&self, owner: &NominalId) -> Option<usize> {
+        self.2.get(owner).copied()
     }
 
     fn supports_nominal(&self, owner: &NominalId, required: ContextCapability) -> bool {
@@ -155,7 +167,10 @@ impl Capabilities {
                     ty: ty.clone(),
                 }),
                 Applied(owner, args)
-                    if args.as_slice() == [marker.clone()]
+                    if self
+                        .payload_position(owner)
+                        .and_then(|position| args.get(position))
+                        == Some(&marker)
                         && self.supports_nominal(owner, required) => {}
                 _ if ContextKind::outer(ty)
                     .filter(|kind| kind.supports(required))
@@ -266,10 +281,12 @@ impl Capabilities {
     }
 }
 
-/// Check the exact independently quantified method template. A source
-/// method cannot fix, equate, or qualify the input/output payloads.
+/// Check the exact method template before any use can choose concrete fixed
+/// parameters. Fixed variables are independent of all of the payloads.
 pub(crate) fn valid_nominal_context_scheme(
     owner: &NominalId,
+    arity: usize,
+    position: usize,
     role: ContextMethod,
     scheme: &super::Scheme,
 ) -> bool {
@@ -277,52 +294,60 @@ pub(crate) fn valid_nominal_context_scheme(
     if !scheme.constraints.is_empty() || !scheme.row_lacks.is_empty() {
         return false;
     }
-    fn owner_arg<'a>(ty: &'a Type, owner: &NominalId) -> Option<&'a Type> {
-        match ty {
-            Applied(actual, args) if actual == owner => match args.as_slice() {
-                [item] => Some(item),
-                _ => None,
-            },
-            _ => None,
-        }
-    }
-    let params = || {
-        let Fun(first, rest) = &scheme.ty else {
-            return None;
-        };
-        if role == ContextMethod::Pure {
-            return Some((first.as_ref(), None, owner_arg(rest, owner)?));
-        }
-        let Fun(second, output) = rest.as_ref() else {
-            return None;
-        };
-        Some((
-            first.as_ref(),
-            Some(owner_arg(second, owner)?),
-            owner_arg(output, owner)?,
-        ))
-    };
-    let Some((first, second, Var(output))) = params() else {
+    let Fun(first, rest) = &scheme.ty else {
         return false;
     };
-    if role == ContextMethod::Pure {
-        return first == &Var(*output) && scheme.vars.as_slice() == [*output];
-    }
-    let Some(Var(input)) = second else {
+    let (second, output) = if role == ContextMethod::Pure {
+        (None, rest.as_ref())
+    } else if let Fun(second, output) = rest.as_ref() {
+        (Some(second.as_ref()), output.as_ref())
+    } else {
         return false;
     };
-    let f = |ty: Type| Fun(Box::new(Var(*input)), Box::new(ty));
-    let valid_first = match role {
-        ContextMethod::Pure => unreachable!("validated pure above"),
-        ContextMethod::Map => *first == f(Var(*output)),
-        ContextMethod::Apply => {
-            owner_arg(first, owner).is_some_and(|item| *item == f(Var(*output)))
-        }
-        ContextMethod::Bind => *first == f(Applied(owner.clone(), vec![Var(*output)])),
+    let Applied(result_owner, result_args) = output else {
+        return false;
     };
-    valid_first
-        && input != output
-        && scheme.vars.len() == 2
-        && scheme.vars.contains(input)
-        && scheme.vars.contains(output)
+    let Some(Var(result)) = result_args.get(position) else {
+        return false;
+    };
+    if result_owner != owner || result_args.len() != arity {
+        return false;
+    }
+    let mut variables = BTreeSet::from([*result]);
+    if !result_args
+        .iter()
+        .enumerate()
+        .all(|(index, arg)| index == position || matches!(arg, Var(v) if variables.insert(*v)))
+    {
+        return false;
+    }
+    let valid = if role == ContextMethod::Pure {
+        *first.as_ref() == Var(*result)
+    } else {
+        let Some(Var(input)) = second.and_then(|ty| {
+            checked_nominal_payload(ty, owner, position, result_args, PartialEq::eq)
+        }) else {
+            return false;
+        };
+        if !variables.insert(*input) {
+            return false;
+        }
+        let is_mapper = |ty: &Type| {
+            matches!(ty, Fun(from, to)
+            if **from == Var(*input) && **to == Var(*result))
+        };
+        match role {
+            ContextMethod::Pure => unreachable!("validated pure above"),
+            ContextMethod::Map => is_mapper(first),
+            ContextMethod::Apply => {
+                checked_nominal_payload(first, owner, position, result_args, PartialEq::eq)
+                    .is_some_and(is_mapper)
+            }
+            ContextMethod::Bind => matches!(first.as_ref(), Fun(from, to)
+                if **from == Var(*input) && to.as_ref() == output),
+        }
+    };
+    valid
+        && scheme.vars.len() == variables.len()
+        && scheme.vars.iter().copied().collect::<BTreeSet<_>>() == variables
 }

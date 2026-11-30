@@ -182,6 +182,7 @@ pub(crate) fn lower_live(
         early_callables: Default::default(),
         shape_inputs: inference.shape_inputs.clone(),
         contextual_methods: inference.contextual_methods.clone(),
+        nominal_payload_positions: inference.nominal_payload_positions.clone(),
         constructors,
         constructor_parameters,
         nominal_schemas: inference
@@ -386,7 +387,7 @@ impl Lower<'_> {
             } else {
                 second
             };
-            if let Some((owner, [_])) = selector.and_then(Type::nominal_parts) {
+            if let Some((owner, _)) = selector.and_then(Type::nominal_parts) {
                 if let Some(method) = self
                     .inference
                     .contextual_methods

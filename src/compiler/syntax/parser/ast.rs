@@ -27,6 +27,7 @@ pub struct Program {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ContextDecl {
     pub(crate) owner: String,
+    pub(crate) payload: Option<usize>,
     pub(crate) methods: Vec<(crate::core::operation::ContextMethod, String)>,
     pub(crate) start: usize,
 }
