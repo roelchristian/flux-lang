@@ -1044,6 +1044,11 @@ const FLUXUS: &[Case] = &[
         "stream.collect (stream.batch 2n xs)",
         "[[1 2] [3]]",
     ),
+    (
+        "stream.window",
+        "stream.collect (stream.window 2n xs)",
+        "[[1 2] [2 3]]",
+    ),
     ("stream.fold", "stream.fold 4n &+ xs", "10"),
     ("stream.foldwith", "stream.foldwith &+ 4n xs", "10"),
     ("stream.collect", "stream.collect xs", "[1 2 3]"),

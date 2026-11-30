@@ -258,6 +258,7 @@ impl Builtin {
             StreamConcat => ("Drain the left stream before opening the right. Both streams are replayed per terminal.", None),
             StreamInterleave => ("Alternate left then right; after one ends drain the other. No prefetch.", None),
             StreamScan => ("Yield the seed without pulling upstream, then apply the accumulator-first callback once per demanded upstream item.", None),
+            StreamWindow => ("Yield full overlapping, unit-stride windows of a positive width, on demand. Never emit a partial window.", None),
             StreamBatch => ("Group successive items into batches with a positive maximum size. At the end emit any final nonempty partial batch.", None),
             ArrowFoldUntil => (
                 "arrow.fold_until PATH SEED F suspends a fold over nonempty Arrow IPC batches. F returns (next accumulator, continue). On false, the current batch is included and the reader closes without reading another frame.",

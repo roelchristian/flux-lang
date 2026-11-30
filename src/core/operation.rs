@@ -426,6 +426,7 @@ pub enum CoreOp {
     StreamFilter,
     StreamTake,
     StreamBatch,
+    StreamWindow,
     StreamFold,
     StreamCollect,
     StreamUnfold,
@@ -600,6 +601,7 @@ impl CoreOp {
                 | Self::StreamFilter
                 | Self::StreamTake
                 | Self::StreamBatch
+                | Self::StreamWindow
                 | Self::StreamFold
                 | Self::StreamFoldWith
                 | Self::StreamCollect

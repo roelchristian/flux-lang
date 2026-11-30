@@ -100,6 +100,7 @@ enum Step {
     TakeWhile { callback: V, signature: Type },
     Scan(Box<ScanSpec>),
     Batch(usize),
+    Window(usize),
 }
 
 struct ScanSpec {
@@ -205,6 +206,49 @@ enum State {
     // None means the seed remains unrequested, even if upstream is empty.
     Scan(Option<V>),
     Buffer(TrackedVec<V>),
+    // Window has no trailer. Keep the ring unallocated until its first item.
+    Window(Option<Box<Window>>),
+}
+
+struct Window {
+    values: TrackedVec<V>,
+    head: usize,
+    _memory: MemoryReservation,
+}
+
+impl Window {
+    fn open(span: Span) -> R<Box<Self>> {
+        let memory = resources::reserve_for::<Self>(1).map_err(|why| error(span, why))?;
+        Ok(Box::new(Self {
+            values: TrackedVec::new(),
+            head: 0,
+            _memory: memory,
+        }))
+    }
+
+    fn advance(&mut self, width: usize, item: V, eval: &mut Eval<'_>, span: Span) -> R<Option<V>> {
+        if self.values.len() < width {
+            self.values
+                .try_push_bounded(item, width)
+                .map_err(|why| error(span, why))?;
+            if self.values.len() < width {
+                return Ok(None);
+            }
+        } else {
+            self.values[self.head] = item;
+            self.head += 1;
+            if self.head == width {
+                self.head = 0;
+            }
+        }
+        // Copies and the retained buffer are charged independently. A
+        // caller may keep an earlier snapshot while this cursor advances.
+        eval.charge_work(width, span)?;
+        let (tail, front) = self.values.split_at(self.head);
+        let snapshot =
+            SharedValues::try_collect(width, span, front.iter().chain(tail).cloned().map(Ok))?;
+        Ok(Some(V::Sequence(snapshot)))
+    }
 }
 
 struct Stage {
@@ -244,6 +288,7 @@ impl Cursor {
                 Step::Drop(n) => State::Drop(*n),
                 Step::Scan(_) => State::Scan(None),
                 Step::Batch(_) => State::Buffer(TrackedVec::new()),
+                Step::Window(_) => State::Window(None),
                 _ => State::Pass,
             };
             stages
@@ -491,6 +536,16 @@ impl Cursor {
                         }
                         item = freeze(values);
                     }
+                    (Step::Window(width), State::Window(ring)) => {
+                        if ring.is_none() {
+                            *ring = Some(Window::open(span)?);
+                        }
+                        let ring = ring.as_mut().expect("window ring opened");
+                        let Some(snapshot) = ring.advance(*width, item, eval, span)? else {
+                            continue 'pull;
+                        };
+                        item = snapshot;
+                    }
                     _ => unreachable!("checked stream cursor stage"),
                 }
             }
@@ -598,7 +653,7 @@ pub(super) fn apply(
                 }
             })
         }
-        (StreamTake | StreamDrop | StreamBatch, [count, V::Stream(from)]) => {
+        (StreamTake | StreamDrop | StreamBatch | StreamWindow, [count, V::Stream(from)]) => {
             let count = natural(count)?;
             let step = match op {
                 StreamTake => Step::Take(count),
@@ -611,6 +666,15 @@ pub(super) fn apply(
                         ));
                     }
                     Step::Batch(count)
+                }
+                StreamWindow => {
+                    if count == 0 || count > resources::limits().max_elements {
+                        return Err(error(
+                            span,
+                            "stream window width must be positive and within the collection element limit",
+                        ));
+                    }
+                    Step::Window(count)
                 }
                 _ => unreachable!("checked stream count operation"),
             };
