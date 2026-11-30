@@ -113,6 +113,146 @@ fn repl_tool_commands_stay_static_until_an_explicit_evaluation() {
 }
 
 #[test]
+fn checked_action_bounds_are_static_and_replay_remains_explicit() {
+    use crate::support::{canonical_flux, piped_output};
+
+    let transcript = concat!(
+        "<< \"act\"\n",
+        "quiet : !{} z := act.pure 5z\n",
+        "plan : !{console_output} (()^ioerr) := print \"visible effect\"\n",
+        "say(text:s): !{console_output} (()^ioerr) := print text\n",
+        "say_also(text:s, ignored:z): !{console_output} (()^ioerr) := print text\n",
+        "loose := plan\n",
+        ":sig quiet\n",
+        ":type quiet\n",
+        ":type quiet\n",
+        ":sig plan\n",
+        ":type plan\n",
+        ":sig say\n",
+        ":type &say\n",
+        ":type say \"inspect direct call\"\n",
+        ":type @ &say \"inspect first-class call\"\n",
+        ":type @@ &say_also (\"inspect tuple call\", 3z)\n",
+        ":sig loose\n",
+        ":type loose\n",
+        ":type ! plan\n",
+        ":type print \"inspect builtin\"\n",
+        ":history\n",
+        "! plan\n",
+        ":replay 1\n",
+        ":history\n",
+        ":quit\n",
+    );
+    let output = piped_output(&mut canonical_flux(), transcript.as_bytes());
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert!(
+        output.status.success() && stderr.is_empty(),
+        "{stderr}\n{stdout}"
+    );
+    let lines = stdout.lines().collect::<Vec<_>>();
+    assert!(lines[0].starts_with("quiet : ") && lines[0].ends_with("[value] [action effects: {}]"));
+    assert_eq!(lines[1], lines[2]); // Same checked-expression cache entry.
+    assert!(lines[1].ends_with("[action effects: {}]"), "{stdout}");
+    assert!(
+        lines[3].starts_with("plan : ")
+            && lines[3].ends_with("[value] [action effects: {console_output}]")
+    );
+    assert!(
+        lines[4].ends_with("[action effects: {console_output}]"),
+        "{stdout}"
+    );
+    assert!(
+        lines[5].starts_with("say : ")
+            && lines[5].ends_with("[callable/1] [action effects: {console_output}]")
+    );
+    for line in &lines[6..10] {
+        assert!(
+            line.ends_with("[action effects: {console_output}]"),
+            "{stdout}"
+        );
+    }
+    assert!(
+        lines[10].starts_with("loose : ") && lines[10].ends_with("[value]"),
+        "{stdout}"
+    );
+    for line in &lines[11..14] {
+        assert!(!line.contains("action effects"), "{stdout}");
+    }
+    assert_eq!(lines[14], "visible effect", "{stdout}");
+    assert_eq!(lines[16], "visible effect", "{stdout}");
+    assert_eq!(lines[18..], ["1  ! plan", "2  ! plan"], "{stdout}");
+    assert!(!stdout.contains("inspect "), "{stdout}");
+}
+
+#[test]
+fn quantified_action_bounds_are_visible_without_forcing() {
+    use crate::support::{canonical_flux, piped_output};
+
+    let dir = TempDir::with_script(
+        "repl-quantified-action",
+        "rows.flx",
+        concat!(
+            ">> (pass, total)\n",
+            "pass(plan:!{~e} z): !{~e} z := plan\n",
+            "total(a:!{~left} z, b:!{~right} z): !{~right,~left} z := @::2 + a b\n",
+        ),
+    );
+    let declarations = dir.join("session.flx");
+    fs::write(
+        &declarations,
+        concat!(
+            "<< \"./rows.flx\" : r\n",
+            "pending : !{console_output} z := ! =>\n",
+            "    logged := ! print \"never forced during inspection\"\n",
+            "    3z\n",
+        ),
+    )
+    .unwrap();
+    let input = format!(
+        concat!(
+            ":load \"{}\"\n",
+            ":sig r.pass\n",
+            ":sig r.total\n",
+            ":type &r.pass\n",
+            ":type r.total pending pending\n",
+            ":type ! (r.pass pending)\n",
+            ":history\n",
+            ":quit\n",
+        ),
+        declarations.display(),
+    );
+    let out = piped_output(&mut canonical_flux(), input.as_bytes());
+    let stdout = String::from_utf8(out.stdout).unwrap();
+    let stderr = String::from_utf8(out.stderr).unwrap();
+    assert!(
+        out.status.success() && stderr.is_empty(),
+        "{stderr}\n{stdout}"
+    );
+    let lines = stdout.lines().collect::<Vec<_>>();
+    assert_eq!(lines.len(), 6, "{stdout}");
+    assert!(lines[1].starts_with("r.pass : "), "{stdout}");
+    assert!(lines[2].starts_with("r.total : "), "{stdout}");
+    for (line, row, params) in [
+        (1, "~e", "1: ~e"),
+        (2, "~left, ~right", "1: ~left, 2: ~right"),
+        (3, "~e", "1: ~e"),
+    ] {
+        assert!(
+            lines[line].ends_with(&format!(
+                "[action effects: {{{row}}}] [action effect parameters: {{{params}}}]"
+            )),
+            "{stdout}"
+        );
+    }
+    assert_eq!(
+        lines[4], "!z [action effects: {console_output}]",
+        "{stdout}"
+    );
+    assert_eq!(lines[5], "z", "{stdout}");
+}
+
+#[test]
 fn static_inspection_does_not_evaluate_a_failing_initializer() {
     let out = repl_output(concat!(
         "trap:q := / 1q 0q;\n",
@@ -197,4 +337,38 @@ fn repl_presents_deferred_query_without_running_its_predicate() {
         "{stderr}\n{stdout}"
     );
     assert!(stdout.contains("<query>"), "{stdout}");
+}
+
+#[test]
+fn effect_row_inspection_distinguishes_declarations_and_applications() {
+    use crate::support::{canonical_flux, piped_output};
+
+    let transcript = concat!(
+        "<< \"act\"\n",
+        "pass(plan:!{~e} z): !{~e} z := plan\n",
+        ":sig pass\n",
+        ":type &pass\n",
+        ":type pass (act.pure 2z)\n",
+        ":type @ &pass (act.pure 2z)\n",
+        ":quit\n",
+    );
+    let output = piped_output(&mut canonical_flux(), transcript.as_bytes());
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert!(
+        output.status.success() && stderr.is_empty(),
+        "{stderr}\n{stdout}"
+    );
+    let lines = stdout.lines().collect::<Vec<_>>();
+    assert_eq!(lines.len(), 4, "{stdout}");
+    for declaration in &lines[..2] {
+        assert!(
+            declaration.ends_with("[action effects: {~e}] [action effect parameters: {1: ~e}]"),
+            "{declaration}",
+        );
+    }
+    assert_eq!(
+        &lines[2..],
+        ["!z [action effects: {}]", "!z [action effects: {}]"]
+    );
 }

@@ -200,6 +200,7 @@ pub(crate) fn lower_live(
         root_captures: Default::default(),
         early_callables: Default::default(),
         shape_contracts: inference.shape_contracts.clone(),
+        effect_contracts: inference.effect_contracts.clone(),
         ordered_effects: inference.ordered_effects.clone(),
         contextual_methods: inference.contextual_methods.clone(),
         nominal_constructor_positions: inference.nominal_constructor_positions.clone(),

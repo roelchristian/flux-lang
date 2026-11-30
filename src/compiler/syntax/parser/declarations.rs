@@ -30,6 +30,8 @@ impl Parser {
                 }
                 Optional(t)
                 | Action(t)
+                | EffectAction(_, t)
+                | EffectComposedAction(_, t)
                 | ComposedAction(t)
                 | Table(t)
                 | Sequence(t)

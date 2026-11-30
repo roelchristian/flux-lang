@@ -1,5 +1,5 @@
 //! Committed declarations and static metadata are separate from expression execution.
-use super::settings::Settings;
+use super::{super::action_effect_suffix, settings::Settings};
 use flux_lang::{
     check::Inspection,
     lexer,
@@ -51,15 +51,24 @@ pub(super) enum Expression {
 /// dependency can change even if the committed fragments and query match.
 struct InspectedExpression {
     value: Inspection,
+    action_effects: Option<Vec<String>>,
+    action_effect_parameters: Vec<(usize, String)>,
     root: PathBuf,
     sources: SourceMap,
     imports: Vec<LoadedImport>,
 }
 
 impl InspectedExpression {
-    fn new(loaded: &LoadedProgram, value: Inspection) -> Self {
+    fn new(
+        loaded: &LoadedProgram,
+        value: Inspection,
+        action_effects: Option<Vec<String>>,
+        action_effect_parameters: Vec<(usize, String)>,
+    ) -> Self {
         Self {
             value,
+            action_effects,
+            action_effect_parameters,
             root: loaded.root.clone(),
             sources: loaded.sources.clone(),
             imports: loaded.imports().to_vec(),
@@ -348,7 +357,7 @@ impl Session {
                 .as_ref()
                 .filter(|cached| cached.matches(&loaded))
             {
-                return show_inspection(host.output, mode, &cached.value);
+                return show_inspection(host.output, mode, cached);
             }
         }
         let load_time = started.elapsed();
@@ -369,8 +378,15 @@ impl Session {
         let write_error = |e: std::io::Error| e.to_string();
         match mode {
             Expression::Type | Expression::Schema => {
-                self.inspected = Some(InspectedExpression::new(&loaded, inspection.clone()));
-                show_inspection(out, mode, inspection)
+                let cached = InspectedExpression::new(
+                    &loaded,
+                    inspection.clone(),
+                    prepared.inspection_action_effects(),
+                    prepared.inspection_action_effect_parameters(),
+                );
+                let result = show_inspection(out, mode, &cached);
+                self.inspected = Some(cached);
+                result
             }
             Expression::Time | Expression::Present | Expression::View => {
                 let started = Instant::now();
@@ -578,7 +594,11 @@ impl Session {
             .iter()
             .find(|binding| binding.name == name)
             .ok_or_else(|| format!("unknown name `{}`", visible(name)))?;
-        show_binding(out, binding)
+        let effects = binding.symbol.and_then(|id| snapshot.action_effects(id));
+        let parameters = binding
+            .symbol
+            .map_or(&[][..], |id| snapshot.action_effect_parameters(id));
+        show_binding_with_effects(out, binding, effects, parameters)
     }
 
     pub(super) fn documentation(&mut self, name: &str, out: &mut dyn Write) -> Result<(), String> {
@@ -654,8 +674,9 @@ impl Session {
 fn show_inspection(
     out: &mut dyn Write,
     mode: Expression,
-    inspection: &Inspection,
+    inspected: &InspectedExpression,
 ) -> Result<(), String> {
+    let inspection = &inspected.value;
     let description = if matches!(mode, Expression::Schema) {
         inspection
             .schema
@@ -664,10 +685,27 @@ fn show_inspection(
     } else {
         &inspection.type_name
     };
-    writeln!(out, "{description}").map_err(|error| error.to_string())
+    let suffix = if matches!(mode, Expression::Type) {
+        action_effect_suffix(
+            inspected.action_effects.as_deref(),
+            &inspected.action_effect_parameters,
+        )
+    } else {
+        String::new()
+    };
+    writeln!(out, "{description}{suffix}").map_err(|error| error.to_string())
 }
 
 fn show_binding(out: &mut dyn Write, binding: &InspectionBinding) -> Result<(), String> {
+    show_binding_with_effects(out, binding, None, &[])
+}
+
+fn show_binding_with_effects(
+    out: &mut dyn Write,
+    binding: &InspectionBinding,
+    action_effects: Option<&[String]>,
+    action_effect_parameters: &[(usize, String)],
+) -> Result<(), String> {
     let kind = match binding.kind {
         MemberKind::Callable(n) => format!("callable/{n}"),
         MemberKind::Constructor(n) => format!("constructor/{n}"),
@@ -677,7 +715,10 @@ fn show_binding(out: &mut dyn Write, binding: &InspectionBinding) -> Result<(), 
     };
     let name = visible(&binding.name);
     match &binding.signature {
-        Some(signature) => writeln!(out, "{name} : {}  [{kind}]", visible(signature)),
+        Some(signature) => {
+            let effects = action_effect_suffix(action_effects, action_effect_parameters);
+            writeln!(out, "{name} : {}  [{kind}]{effects}", visible(signature))
+        }
         None => writeln!(out, "{name}  [{kind}]"),
     }
     .map_err(|e| e.to_string())
@@ -834,6 +875,71 @@ mod tests {
         assert!(!names.iter().any(|name| name == "l.n"));
         fs::write(&dependency, "invalid Flux source").unwrap();
         assert_eq!(session.completions(), names);
+    }
+
+    #[test]
+    fn checked_action_bounds_follow_imported_source_edits() {
+        static SERIAL: AtomicU64 = AtomicU64::new(0);
+        struct Temp(PathBuf);
+        impl Drop for Temp {
+            fn drop(&mut self) {
+                let _ = fs::remove_dir_all(&self.0);
+            }
+        }
+        let temp = Temp(std::env::temp_dir().join(format!(
+            "flux-repl-action-bounds-{}-{}",
+            std::process::id(),
+            SERIAL.fetch_add(1, Ordering::Relaxed),
+        )));
+        fs::create_dir(&temp.0).unwrap();
+        let dependency = temp.0.join("lib.flx");
+        let importer = temp.0.join("root.flx");
+        fs::write(&importer, "<< \"./lib.flx\" : l\n").unwrap();
+        let write_plan = |annotation: &str| {
+            fs::write(
+                &dependency,
+                format!(">> plan\nplan : {annotation} (()^ioerr) := print \"not forced\"\n"),
+            )
+            .unwrap();
+        };
+        write_plan("!{console_output,file_read}");
+        let mut session =
+            Session::with_syntax(RuntimeOptions::default(), false, SyntaxPolicy::Canonical);
+        let mut output = Vec::new();
+        step(
+            &mut session,
+            &format!(":load \"{}\"", importer.display()),
+            &mut output,
+        )
+        .unwrap();
+        let query = |session: &mut Session| {
+            let mut output = Vec::new();
+            step(session, ":type l.plan", &mut output)?;
+            step(session, ":sig l.plan", &mut output)?;
+            Ok::<_, String>(String::from_utf8(output).unwrap())
+        };
+        let old = query(&mut session).unwrap();
+        assert_eq!(old, query(&mut session).unwrap());
+        assert!(old
+            .lines()
+            .all(|line| line.ends_with("[action effects: {file_read, console_output}]")));
+
+        // An invalid edit cannot return a previously checked annotation.
+        write_plan("!{}");
+        let error = query(&mut session).unwrap_err();
+        assert!(error.contains("not listed"), "{error}");
+        let error = step(&mut session, ":sig l.plan", &mut output).unwrap_err();
+        assert!(error.contains("not listed"), "{error}");
+
+        write_plan("!{console_output}");
+        let updated = query(&mut session).unwrap();
+        assert!(updated
+            .lines()
+            .all(|line| line.ends_with("[action effects: {console_output}]")));
+        write_plan("!");
+        let unannotated = query(&mut session).unwrap();
+        assert!(!unannotated.contains("action effects"), "{unannotated}");
+        assert!(!unannotated.contains("not forced"), "{unannotated}");
     }
 
     #[test]

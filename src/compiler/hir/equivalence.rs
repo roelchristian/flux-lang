@@ -19,6 +19,7 @@ impl HirProgram {
             && self.nominal_payload_positions == other.nominal_payload_positions
             && self.standard_constructors == other.standard_constructors
             && self.shape_contracts == other.shape_contracts
+            && self.effect_contracts == other.effect_contracts
             && self.groups.len() == other.groups.len()
             && self.groups.iter().zip(&other.groups).all(|(a, b)| {
                 a.len() == b.len() && a.iter().zip(b).all(|(a, b)| definition(a) == definition(b))

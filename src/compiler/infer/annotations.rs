@@ -245,15 +245,17 @@ impl Engine<'_> {
             K::Hole => self.cx.fresh(),
             K::Optional(t) => o(self.annotation(t, vars)?),
             K::Action(t) => a(self.annotation(t, vars)?),
-            K::ComposedAction(t) => match self.annotation(t, vars)? {
-                Type::Optional(item) => Type::actopt(*item),
-                Type::Result(item, error) => Type::actres(*error, *item),
-                _ => {
+            K::EffectAction(row, _) | K::EffectComposedAction(row, _) => {
+                if !row.variables.is_empty() {
                     return Err(
-                        self.err("composed action type requires an Optional or Result payload")
-                    )
+                        self.err("action effect row variables require checked row elaboration")
+                    );
                 }
-            },
+                return Err(self.err(
+                    "effect requirements are supported only on an outer root declaration result",
+                ));
+            }
+            K::ComposedAction(t) => self.composed_action_annotation(t, vars)?,
             K::Table(t) => Type::Table(b(self.annotation(t, vars)?)),
             K::PositionalTable(ts) => Type::Table(b(Type::Tuple(
                 ts.iter()
@@ -294,24 +296,53 @@ impl Engine<'_> {
         })
     }
 
+    fn composed_action_annotation(
+        &mut self,
+        payload: &TypeAnnotation,
+        vars: &mut HashMap<String, AnnotationVariable>,
+    ) -> R<Type> {
+        match self.annotation(payload, vars)? {
+            Type::Optional(item) => Ok(Type::actopt(*item)),
+            Type::Result(item, error) => Ok(Type::actres(*error, *item)),
+            _ => Err(self.err("composed action type requires an Optional or Result payload")),
+        }
+    }
+
     pub(super) fn signature(
         &mut self,
         params: &[String],
         types: &[Option<TypeAnnotation>],
         out: Option<&TypeAnnotation>,
+        root_effect_contract: bool,
     ) -> R<Signature> {
         let mut vars = HashMap::new();
         let mut args = Vec::new();
         for (i, _) in params.iter().enumerate() {
             args.push(match types.get(i).and_then(Option::as_ref) {
+                Some(TypeAnnotation {
+                    kind: TypeAnnotationKind::EffectAction(row, payload),
+                    ..
+                }) if root_effect_contract
+                    && row.capabilities.is_empty()
+                    && row.variables.len() == 1 =>
+                {
+                    a(self.annotation(payload, &mut vars)?)
+                }
                 Some(t) => self.annotation(t, &mut vars)?,
                 None => self.cx.fresh(),
             })
         }
-        let out = if let Some(t) = out {
-            self.annotation(t, &mut vars)?
-        } else {
-            self.cx.fresh()
+        let out = match out {
+            Some(TypeAnnotation {
+                kind: TypeAnnotationKind::EffectAction(_, payload),
+                ..
+            }) if root_effect_contract => a(self.annotation(payload, &mut vars)?),
+            Some(TypeAnnotation {
+                kind: TypeAnnotationKind::EffectComposedAction(_, payload),
+                ..
+            }) if root_effect_contract => self.composed_action_annotation(payload, &mut vars)?,
+            Some(t) => self.annotation(t, &mut vars)?,
+            None => self.cx.fresh(),
         };
         self.cx
             .admit_function(&args, &out)

@@ -141,7 +141,7 @@ impl Engine<'_> {
                 {
                     return Err(self.err(invalid));
                 }
-                let signature = self.signature(params, param_types, result_type.as_ref())?;
+                let signature = self.signature(params, param_types, result_type.as_ref(), false)?;
                 let mut vars = signature
                     .explicit
                     .values()

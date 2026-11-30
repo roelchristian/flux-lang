@@ -43,6 +43,8 @@ mod operatoria;
 mod optio;
 mod ordo_structura;
 mod patterns;
+mod potestas_closed;
+mod potestas_row_admission;
 mod running_aggregation;
 mod sequence_patterns;
 mod sequences;

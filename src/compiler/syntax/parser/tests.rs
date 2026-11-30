@@ -870,3 +870,76 @@ fn data_record_literals_need_separators_only_between_fields() {
     .unwrap();
     assert!(parse_historical("a := .{ x := 3z y := 4z };").is_err());
 }
+
+#[test]
+fn parses_closed_and_open_action_effect_terms_as_distinct_ast_fields() {
+    use TypeAnnotationKind::{EffectAction, EffectComposedAction, Optional};
+    let node = parse_type_annotation("!{file_read, ~e, console_output, ~f} z").unwrap();
+    let EffectAction(row, _) = &node.kind else {
+        panic!("expected plain action: {node:?}");
+    };
+    assert_eq!(row.capabilities, ["file_read", "console_output"]);
+    assert_eq!(row.variables, ["e", "f"]);
+    assert!(matches!(
+        parse_type_annotation(node.source()).unwrap().kind,
+        EffectAction(normalized, _) if &normalized == row
+    ));
+
+    let node = parse_type_annotation("!{~e}<?z>").unwrap();
+    let EffectComposedAction(row, payload) = node.kind else {
+        panic!("expected composed action");
+    };
+    assert!(row.capabilities.is_empty());
+    assert_eq!(row.variables, ["e"]);
+    assert!(matches!(payload.kind, Optional(_)));
+}
+
+#[test]
+fn parses_row_templates_on_named_and_tacit_root_signatures() {
+    use TypeAnnotationKind::EffectAction;
+    for source in [
+        "adapt(x: !{~e} z): !{file_read, ~e} z := x\n",
+        "adapt/1 : !{~e} z -> !{file_read, ~e} z => .\n",
+    ] {
+        let parsed = parse_with_syntax(source, SyntaxPolicy::Canonical).unwrap();
+        let [Stmt::Def {
+            param_types,
+            result_type,
+            ..
+        }] = &parsed.defs[..]
+        else {
+            panic!("expected one declaration");
+        };
+        let EffectAction(input, _) = &param_types[0].as_ref().unwrap().kind else {
+            panic!("expected effect annotation on formal");
+        };
+        assert_eq!(input.variables, ["e"]);
+        assert!(input.capabilities.is_empty());
+        let EffectAction(output, _) = &result_type.as_ref().unwrap().kind else {
+            panic!("expected effect annotation on result");
+        };
+        assert_eq!(output.variables, ["e"]);
+        assert_eq!(output.capabilities, ["file_read"]);
+    }
+}
+
+#[test]
+fn malformed_action_effect_terms_reject_without_relaxing_closed_syntax() {
+    for source in [
+        "!{~e, ~e} z",
+        "!{file_read, file_read} z",
+        "!{~ e} z",
+        "!{~e...} z",
+        "!{~e,} z",
+        "!{file_read ~e} z",
+        "!{_, ~e} z",
+    ] {
+        assert!(parse_type_annotation(source).is_err(), "{source}");
+    }
+    // The same spelling may appear once in each separate namespace.
+    let node = parse_type_annotation("!{file_read, ~file_read} z").unwrap();
+    assert!(matches!(
+        node.kind,
+        TypeAnnotationKind::EffectAction(row, _) if row.capabilities == ["file_read"] && row.variables == ["file_read"]
+    ));
+}

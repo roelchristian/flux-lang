@@ -2,7 +2,7 @@
 use super::super::{
     effects, error, exact_i128, invariant, Action, CoreOp, Domain, Eval, Span, R, V,
 };
-use crate::{hir_eval::wide, host_fault::FileFault, HostCapability};
+use crate::{hir_eval::wide, host_fault::FileFault};
 use std::{io, rc::Rc};
 
 pub(super) fn construct(op: CoreOp, args: &[V], span: Span) -> R<V> {
@@ -21,7 +21,10 @@ pub(super) fn execute(op: CoreOp, args: &[V], eval: &mut Eval<'_>, span: Span) -
         CoreOp::ClockMonotonic => (Domain::Natural, "clock.monotonic"),
         _ => return Err(invariant(span, "invalid clock operation")),
     };
-    if let Some(denial) = eval.capabilities.denial(HostCapability::Clock, label) {
+    let effect = op
+        .native_host_effect()
+        .ok_or_else(|| invariant(span, "missing native host effect guard"))?;
+    if let Some(denial) = eval.capabilities.denial(effect.guard, label) {
         return effects::on_io(eval.p, Err(denial), span);
     }
     let observation = if op == CoreOp::ClockNow {

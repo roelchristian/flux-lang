@@ -84,6 +84,7 @@ pub struct HirProgram {
     /// Dependency order. All function symbols in a group are introduced before any initializer.
     pub groups: Vec<Vec<Definition>>,
     pub entry: Option<ExprId>,
+    pub(super) effect_contracts: HashMap<SymbolId, super::EffectContract>,
     pub(super) shape_contracts: HashMap<SymbolId, crate::core::shape::Contract>,
     /// Derived by admission for the exact arena. Public raw HIR may be
     /// edited after lowering or cloning, so every admission refreshes it.
@@ -95,6 +96,9 @@ pub struct HirProgram {
 impl fmt::Debug for HirProgram {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let mut dump = f.debug_struct("HirProgram");
+        if !self.effect_contracts.is_empty() {
+            dump.field("effect_contracts", &self.effect_contracts);
+        }
         if !self.shape_contracts.is_empty() {
             dump.field("shape_contracts", &self.shape_contracts);
         }
@@ -144,6 +148,14 @@ pub(super) fn table_schema(
 }
 
 impl HirProgram {
+    pub(crate) fn action_effect_contracts(&self) -> &HashMap<SymbolId, super::EffectContract> {
+        &self.effect_contracts
+    }
+
+    pub(crate) fn proved_action_effects(&self, id: super::ExprId) -> Option<Vec<String>> {
+        super::effect_requirements::proved_force_labels(self, id)
+    }
+
     pub(crate) fn shape_contracts(&self, id: SymbolId) -> Option<&crate::core::shape::Contract> {
         self.shape_contracts.get(&id)
     }

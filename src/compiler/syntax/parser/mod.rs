@@ -30,8 +30,8 @@ mod tests;
 mod text_templates;
 
 pub use annotation::{
-    parse_type_annotation, parse_type_annotation_with_syntax, ArrayDimension, DimOp, DimOperand,
-    TypeAnnotation, TypeAnnotationKind, TypePrimitive,
+    parse_type_annotation, parse_type_annotation_with_syntax, ActionEffectRow, ArrayDimension,
+    DimOp, DimOperand, TypeAnnotation, TypeAnnotationKind, TypePrimitive,
 };
 pub(crate) use ast::ContextDecl;
 pub use ast::{

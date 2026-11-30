@@ -276,7 +276,7 @@ impl Engine<'_> {
                     Expr::TypedLambda(_, ts, _) => ts.as_slice(),
                     _ => &[],
                 };
-                let sig = self.signature(ps, anns, None)?;
+                let sig = self.signature(ps, anns, None, false)?;
                 let t = function(sig.args.iter().cloned(), sig.out.clone());
                 if let Some(w) = want {
                     self.unify(&t, w)?;

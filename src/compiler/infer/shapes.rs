@@ -200,7 +200,7 @@ fn no_shape(t: &TypeAnnotation) -> R<()> {
             t.span.clone(),
             "shape annotations require a named declaration input or result array, optionally inside Optional or Result",
         )),
-        K::Optional(t) | K::Action(t) | K::ComposedAction(t) | K::Table(t) | K::Sequence(t) | K::ConstructorApply(_, t) => no_shape(t),
+        K::Optional(t) | K::Action(t) | K::EffectAction(_, t) | K::EffectComposedAction(_, t) | K::ComposedAction(t) | K::Table(t) | K::Sequence(t) | K::ConstructorApply(_, t) => no_shape(t),
         K::Dictionary(a, b) | K::Result(a, b) => {
             no_shape(a)?;
             no_shape(b)
