@@ -6,11 +6,12 @@ piped := | =>
     ?: &(> . 100z) $
     +/ $
 
---- Use the same compact callbacks to build a reusable tacit function.
+--- A reusable tacit pipeline takes its source from the function input.
 
-square : [z] -> [z] => @: &(* . .)
-large : [z] -> [z] => ?: &(> . 100z)
-sum_large_squares : [z] -> z => +/ (large square)
+sum_large_squares : [z] -> z => |> =>
+    @: (* . .)
+    ?: (> . 100z)
+    +/
 
 !^ =>
     numbers := .. 1z 100z

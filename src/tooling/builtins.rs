@@ -52,7 +52,7 @@ fn list() -> String {
 fn namespace_documentation(name: &str) -> Option<String> {
     let mut members: Vec<_> = builtins::module_items(name)?.collect();
     members.sort_unstable();
-    let mut out = format!("Namespace: {name}\nImport: << \"{name}\"\n");
+    let mut out = format!("Namespace: {name}\nImport: << {name}\n");
     for (member, arity) in members {
         let qualified = format!("{name}.{member}");
         let info = builtins::lookup(&qualified).expect("documented namespace member");
@@ -429,7 +429,7 @@ mod tests {
     fn native_namespace_help_uses_the_visible_exports() {
         for (module, member) in [("lin", "solve"), ("stat", "avg"), ("num", "bisect")] {
             let help = builtin_documentation(Some(module)).unwrap();
-            assert!(help.starts_with(&format!("Namespace: {module}\nImport: << \"{module}\"\n")));
+            assert!(help.starts_with(&format!("Namespace: {module}\nImport: << {module}\n")));
             assert!(help.contains(&format!("{module}.{member}: arity ")));
             assert_eq!(
                 help.lines().count() - 2,

@@ -7,6 +7,7 @@ mod aggregation;
 mod algebra_witnesses;
 mod brevitas_axes;
 mod brevitas_forma;
+mod brevitas_modules;
 mod brevitas_pipelines;
 mod calculus;
 mod callable_declarations;

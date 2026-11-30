@@ -1,34 +1,35 @@
-<< "arr"
-
 --- Reducing the first axis instead of the last leaves three cells.
 
-a := form [2n 3n] [1z 2z 3z 4z 5z 6z]
-differences := arr.red 1n &- a
-running := arr.scana 1n &+ 0z a
+a := [|
+    [1z 2z 3z]
+    [4z 5z 6z]
+]
+differences := @/[1] - a
+running := \:[1] + 0z a
 
 --- Shape [2 0] has two empty rows. Each gives zero for +/ and absence for @/.
 -- A seeded scan instead emits its seed for each row.
 
-empty: [z] := []
-no_columns := form [2n 0n] empty
+empty : [z] := []
+no_columns : [|z | 2 0] := [|[] []]
 totals := +/ no_columns
-without_seed := @/ &+ no_columns
-prefixes/1 : array[z] -> array[z] => \: + 7z
+without_seed := @/ + no_columns
+prefixes : [|z] -> [|z] => \: + 7z
 with_seed := prefixes no_columns
 
 --- Shape [0 2] has no rows to reduce.
 
-no_rows := form [0n 2n] empty
+no_rows := #* [0n 2n] empty
 no_totals := +/ no_rows
 
 -- Shape [] has rank zero but contains one element at the empty index [].
 
-scalar := form [] [42z]
+scalar := #* [] [42z]
 
 !^ =>
-    ! print (dim differences, ,. differences)
-    ! print (dim running, ,. running)
-    ! print (dim totals, ,. totals, ,. without_seed)
-    ! print (dim with_seed, ,. with_seed)
-    ! print (dim no_totals, ,. no_totals)
-    ! print (dim scalar, # scalar, .: [] scalar)
+    ! print (#. differences, ,. differences)
+    ! print (#. running, ,. running)
+    ! print (#. totals, ,. totals, ,. without_seed)
+    ! print (#. with_seed, ,. with_seed)
+    ! print (#. no_totals, ,. no_totals)
+    ! print (#. scalar, # scalar, .: [] scalar)

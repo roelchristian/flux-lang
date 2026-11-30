@@ -25,8 +25,8 @@ Browse [basics](basics/) for guards, collections and reductions.
 
 Start with [direct tacit functions](tacit/callable.flx): `sq => * . .`
 squares its one input. Higher arities remain explicit, as in `add/2`.
-The pipeline tutorial uses compact `&(BODY)` callbacks inline and in
-reusable tacit functions. Then compare
+The pipeline tutorial contrasts explicitly supplied `$` stages with a
+reusable tacit pipeline of unary stages. Then compare
 [constants and identity branches](tacit/combinators.flx),
 [multiple inputs](tacit/nary.flx) and [captures and partial application](tacit/partial.flx).
 [Projection](tacit/projection.flx) composes field access in compact and
@@ -49,8 +49,8 @@ application and traversal, and rank-sensitive array computations.
 choices, introduces exact values into contexts, and combines optional and
 fallible observations without manually extracting their payloads.
 [Moving summaries](tacit/windows.flx) apply a callback to each full
-overlapping window, reuse the window modifier, and compare sequence
-windows with window cells in a dense array.
+overlapping window and compare sequence windows with axis-qualified cells
+in a literal dense array.
 [Sequence neighborhoods](tacit/neighborhoods.flx) compute prefix, suffix,
 and block totals, including the short final block.
 
@@ -88,8 +88,9 @@ fields and sorts explicitly. [Open rows](tables/open-rows.flx) let one function
 work across schemas. Browse [tables](tables/) for joins, duplicate keys and
 missing values, then [statistics](statistics/) for distributions and grouping.
 
-[Deferred observations](tables/deferred-observations.flx) combines a checked
-query with native grouped means and partitioned windows.
+[Deferred observations](tables/deferred-observations.flx) uses a tacit
+pipeline to filter and sort a deferred query before materialising the
+table, then computes grouped means and partitioned windows.
 [Resampling](tables/resampling.flx) illustrates a tolerance-bounded as-of join.
 The station report calibrates filtered measurements and flags any that
 reach a configured limit.
@@ -111,8 +112,10 @@ when a failure propagates.
 [Fallible action pipelines](io/fallible-action-pipelines.flx) contrasts trying
 every reading with stopping on the first typed failure.
 [Optional action pipelines](io/optional-action-pipelines.flx) makes the same
-contrast for absence. [Composed actions](io/composed-actions.flx) uses explicit
-context types for the same short-circuiting traversal and deferred recovery. Compare
+contrast for absence. [Composed actions](io/composed-actions.flx) uses
+`!<…>` contexts for short-circuiting traversal and deferred recovery.
+[Tacit contexts](tacit/contexts.flx) also chains stages using a monadic
+pipeline. Compare
 [optional values](library/optionals.flx) with
 [typed results](library/results.flx), then browse [I/O](io/) for CSV and system
 examples or [library](library/) for text, dates and JSON.
