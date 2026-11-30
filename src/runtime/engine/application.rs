@@ -64,15 +64,25 @@ impl Eval<'_> {
             || (self.frames[env].type_scope.is_some() && frame_free_type(&self.type_at(ty, env)))
     }
 
+    /// Keep intermediate callback closures alive until the whole checked
+    /// operation succeeds, then release frames that cannot escape in its output.
+    pub(in crate::hir_eval) fn checked_frame_scope(
+        &mut self,
+        output: &Type,
+        run: impl FnOnce(&mut Self) -> R<V>,
+    ) -> R<V> {
+        let mark = self.frames.len();
+        let value = run(self)?;
+        self.finish_frame_scope(mark, &value, |_| frame_free_type(output));
+        Ok(value)
+    }
+
     pub(in crate::hir_eval) fn stream_frame_scope(
         &mut self,
         accumulator: &Type,
         run: impl FnOnce(&mut Self) -> R<V>,
     ) -> R<V> {
-        let mark = self.frames.len();
-        let value = run(self)?;
-        self.finish_frame_scope(mark, &value, |_| frame_free_type(accumulator));
-        Ok(value)
+        self.checked_frame_scope(accumulator, run)
     }
 
     /// Apply both stages of a curried callback, in order, without losing
@@ -85,9 +95,11 @@ impl Eval<'_> {
         out: &Type,
         span: Span,
     ) -> R<V> {
-        let residual = Type::Fun(Box::new(b.1.clone()), Box::new(out.clone()));
-        let partial = self.apply_unary(f.clone(), a.0, a.1.clone(), residual, span)?;
-        self.apply_unary(partial, b.0, b.1.clone(), out.clone(), span)
+        self.checked_frame_scope(out, |eval| {
+            let residual = Type::Fun(Box::new(b.1.clone()), Box::new(out.clone()));
+            let partial = eval.apply_unary(f.clone(), a.0, a.1.clone(), residual, span)?;
+            eval.apply_unary(partial, b.0, b.1.clone(), out.clone(), span)
+        })
     }
 
     pub(in crate::hir_eval) fn apply_checked(

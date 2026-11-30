@@ -64,7 +64,7 @@ impl Engine<'_> {
             if catchall {
                 return Err(self.err("unreachable recovery case after catchall"));
             }
-            if let Type::Nominal(owner) | Type::Applied(owner, _) = self.cx.resolve(&err) {
+            if let Type::Nominal(owner) | Type::Applied(owner, _) = self.resolve(&err)? {
                 if self
                     .sums
                     .get(&owner)
@@ -119,7 +119,7 @@ impl Engine<'_> {
             self.start = previous;
         }
         if !catchall {
-            let owner = match self.cx.resolve(&err) {
+            let owner = match self.resolve(&err)? {
                 Type::Nominal(owner) | Type::Applied(owner, _) => owner,
                 _ => return Err(self.err("nonexhaustive recovery; add a catchall")),
             };
@@ -154,21 +154,20 @@ impl Engine<'_> {
         // Let all contextual constraints in this inference scope settle first.
         // A parameter or a real raise may establish a generic error type.
         let protected = arguments
-            .flat_map(|ty| self.cx.free_vars(ty))
+            .flat_map(|ty| self.free_vars(ty))
             .chain(
                 self.raised_error_types
                     .iter()
-                    .flat_map(|ty| self.cx.free_vars(ty)),
+                    .flat_map(|ty| self.free_vars(ty)),
             )
             .chain(visible.values().flat_map(|scheme| {
-                self.cx
-                    .free_vars(&scheme.ty)
+                self.free_vars(&scheme.ty)
                     .into_iter()
                     .filter(|id| !scheme.vars.contains(id))
             }))
             .collect::<HashSet<_>>();
         for ty in self.combined_error_defaults.split_off(from) {
-            if let Type::Var(id) = self.cx.resolve(&ty) {
+            if let Type::Var(id) = self.resolve(&ty)? {
                 if !self.explicit_variables.contains(&id) && !protected.contains(&id) {
                     self.unify(&ty, &p(Prim::Unit))?;
                 }

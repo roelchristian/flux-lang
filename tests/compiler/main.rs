@@ -30,3 +30,4 @@ fn run_script(dir: &TempDir, args: &[&str]) -> Output {
 
 mod dictionary_hir;
 mod record_optics_hir;
+mod urgent_type_complexity;

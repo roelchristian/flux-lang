@@ -103,7 +103,10 @@ impl Engine<'_> {
         if let Some(w) = want {
             self.unify(&fun, w)?;
         }
-        let mut typed_args = args.iter().map(|t| self.cx.resolve(t)).collect::<Vec<_>>();
+        let mut typed_args = args
+            .iter()
+            .map(|t| self.resolve(t))
+            .collect::<R<Vec<_>>>()?;
         let op = spec.canonical;
         let pending = match op {
             "@:" if matches!(typed_args[1], Type::Var(_)) => {
@@ -185,9 +188,12 @@ impl Engine<'_> {
             self.expr(env, callee, None, effect)?;
             return Ok(Type::Never);
         }
-        let Type::Tuple(xs) = self.cx.resolve(&tuple) else {
+        let Type::Tuple(xs) = self.resolve(&tuple)? else {
             return Err(self.err("@@ requires a tuple bundle"));
         };
+        self.cx
+            .admit_function(&xs, &out)
+            .map_err(|error| self.err(error))?;
         let expected = function(xs.into_iter(), out.clone());
         let callee = self.expr(env, callee, Some(&expected), effect)?;
         Ok(if callee == Type::Never {
@@ -208,7 +214,7 @@ impl Engine<'_> {
         out: Type,
         effect: bool,
     ) -> R<Type> {
-        let (input, output) = match self.cx.resolve(&out) {
+        let (input, output) = match self.resolve(&out)? {
             Type::Fun(input, output) => (*input, *output),
             _ => (self.cx.fresh(), self.cx.fresh()),
         };
@@ -429,6 +435,9 @@ impl Engine<'_> {
                         || crate::parser::combinator_operands(call).is_some()
                     {
                         let params = (0..xs.len()).map(|_| self.cx.fresh()).collect::<Vec<_>>();
+                        self.cx
+                            .admit_function(&params, &out)
+                            .map_err(|error| self.err(error))?;
                         let expected = function(params.iter().cloned(), out.clone());
                         let callee = self.expr(env, &args[0], Some(&expected), effect)?;
                         let args = self.expr(env, &args[1], Some(&Type::Tuple(params)), effect)?;
@@ -447,7 +456,7 @@ impl Engine<'_> {
             "@:" => {
                 let hint = self.map_container_hint(want);
                 let src = self.expr(env, &args[1], hint.as_ref(), effect)?;
-                let mut source = self.cx.resolve(&src);
+                let mut source = self.resolve(&src)?;
                 if src == Type::Never {
                     let signature = match &hint {
                         Some(hint) => self.map_signature(hint, want)?,
@@ -488,7 +497,7 @@ impl Engine<'_> {
                             self.unary_fn(env, predicate, &elt, Some(&p(B)), effect)?;
                         } else {
                             let pred = self.expr(env, predicate, None, effect)?;
-                            match self.cx.resolve(&pred) {
+                            match self.resolve(&pred)? {
                                 Type::Never => return Ok(Type::Never),
                                 Type::Seq(_) => self.unify(&pred, &s(p(B)))?,
                                 _ => self.unify(&pred, &f(elt, p(B)))?,
@@ -510,12 +519,12 @@ impl Engine<'_> {
             }
             "df.agg" => {
                 let src = self.expr(env, &args[2], None, effect)?;
-                let Type::Table(row) = self.cx.resolve(&src) else {
+                let Type::Table(row) = self.resolve(&src)? else {
                     return Err(self.err("df.agg expects a table"));
                 };
                 let key = self.unary_fn(env, &args[0], &row, None, effect)?;
                 self.req(Class::Hash, &key)?;
-                let summary = match want.map(|x| self.cx.resolve(x)) {
+                let summary = match want.map(|x| self.resolve(x)).transpose()? {
                     Some(Type::Table(row)) => *row,
                     _ => self.cx.fresh(),
                 };
@@ -530,7 +539,7 @@ impl Engine<'_> {
             }
             "df.extend" => {
                 let src = self.expr(env, &args[1], None, effect)?;
-                let Type::Table(row) = self.cx.resolve(&src) else {
+                let Type::Table(row) = self.resolve(&src)? else {
                     return Err(self.err("df.extend expects a table"));
                 };
                 let out = self.row(&row)?;
@@ -538,7 +547,7 @@ impl Engine<'_> {
                 self.extend_columns(out, &columns)?
             }
             "#[" => {
-                let row = match want.map(|x| self.cx.resolve(x)) {
+                let row = match want.map(|x| self.resolve(x)).transpose()? {
                     Some(Type::Table(row)) => *row,
                     _ => self.cx.fresh(),
                 };
@@ -552,7 +561,7 @@ impl Engine<'_> {
                 } else if self.expr(env, &args[0], Some(&s(row.clone())), effect)? == Type::Never {
                     return Ok(Type::Never);
                 }
-                match self.cx.resolve(&row) {
+                match self.resolve(&row)? {
                     Type::Record(_) | Type::Tuple(_) => {}
                     ref ty if self.is_record_schema(ty) => {}
                     _ => return Err(self.err("table rows need a tuple or record schema")),
@@ -560,7 +569,7 @@ impl Engine<'_> {
                 Type::Table(b(row))
             }
             "#:" => {
-                let target = match want.map(|x| self.cx.resolve(x)) {
+                let target = match want.map(|x| self.resolve(x)).transpose()? {
                     Some(Type::Table(row)) => Some(*row),
                     _ => None,
                 };
@@ -578,8 +587,8 @@ impl Engine<'_> {
                     _ => None,
                 };
                 let src = self.expr(env, &args[0], struct_want.as_ref(), effect)?;
-                let r = match self.cx.resolve(&src) {
-                    Type::Seq(t) => match self.cx.resolve(&t) {
+                let r = match self.resolve(&src)? {
+                    Type::Seq(t) => match self.resolve(&t)? {
                         Type::Record(_) | Type::Tuple(_) => *t,
                         ref ty if self.is_record_schema(ty) => *t,
                         _ => return Err(self.err("#: expects tuple or record rows")),
@@ -655,7 +664,7 @@ impl Engine<'_> {
                 if path == Type::Never || tt == Type::Never {
                     Type::Never
                 } else {
-                    let Type::Table(row) = self.cx.resolve(&tt) else {
+                    let Type::Table(row) = self.resolve(&tt)? else {
                         return Err(self.err("csv.write expects a named or structural table"));
                     };
                     self.csv_row(&row)?;
@@ -667,7 +676,7 @@ impl Engine<'_> {
                 o(x)
             }
             "?1" => {
-                let x = match want.map(|t| self.cx.resolve(t)) {
+                let x = match want.map(|t| self.resolve(t)).transpose()? {
                     Some(Type::Optional(x)) => *x,
                     _ => self.cx.fresh(),
                 };
@@ -682,7 +691,7 @@ impl Engine<'_> {
             }
             ".:" => {
                 let t = self.expr(env, &args[1], None, effect)?;
-                match self.cx.resolve(&t) {
+                match self.resolve(&t)? {
                     Type::Dict(k, v) => {
                         self.expr(env, &args[0], Some(&k), effect)?;
                         o(*v)
@@ -699,7 +708,7 @@ impl Engine<'_> {
                 }
             }
             "@/" => {
-                let wanted = want.map(|w| self.cx.resolve(w));
+                let wanted = want.map(|w| self.resolve(w)).transpose()?;
                 let optional = wanted.as_ref().and_then(|t| t.array_element().or(Some(t)));
                 let item = match optional {
                     Some(Type::Optional(t)) => t.as_ref().clone(),
@@ -721,7 +730,7 @@ impl Engine<'_> {
                     bottom |= self.expr(env, &args[0], Some(&expected), effect)? == Type::Never;
                 }
                 let source = self.expr(env, &args[1], source_want.as_ref(), effect)?;
-                let dense = self.cx.resolve(&source).array_element().is_some();
+                let dense = self.resolve(&source)?.array_element().is_some();
                 if source == Type::Never {
                     bottom = true;
                 } else {
@@ -744,7 +753,7 @@ impl Engine<'_> {
                 }
             }
             "/:" | "\\:" => {
-                let wanted = want.map(|w| self.cx.resolve(w));
+                let wanted = want.map(|w| self.resolve(w)).transpose()?;
                 // A sequential fold can return an array-valued seed; only
                 // the scan result uniquely determines its input shape.
                 let source_hint = wanted
@@ -753,7 +762,7 @@ impl Engine<'_> {
                     .filter(|_| n == "\\:")
                     .map(|_| Type::dense_array(self.cx.fresh()));
                 let source = self.expr(env, &args[2], source_hint.as_ref(), effect)?;
-                let dense = self.cx.resolve(&source).array_element().is_some();
+                let dense = self.resolve(&source)?.array_element().is_some();
                 let acc_expect = if dense {
                     wanted.as_ref().and_then(Type::array_element)
                 } else {
@@ -786,7 +795,9 @@ impl Engine<'_> {
                     .map(|(i, x)| {
                         let context = match (n, i) {
                             ("**", 1) if matches!(x, Expr::Int(_) | Expr::Num(_)) => Some(p(N)),
-                            ("+", _) if want.is_some_and(|ty| self.cx.resolve(ty) == p(S)) => {
+                            ("+", _)
+                                if want.is_some_and(|ty| self.resolve_hint(ty) == Some(p(S))) =>
+                            {
                                 Some(p(S))
                             }
                             ("-:" | "|", 0) => self.unary_numeric_hint(n, want),
@@ -795,11 +806,11 @@ impl Engine<'_> {
                             }
                             ("[:" | ":]" | "math.quantize", 0) | ("sect", 0 | 1) => Some(p(N)),
                             ("[:" | ":]", 1) | ("sect", 2) | ("rev" | "=.", 0) | ("+:", 0 | 1) => {
-                                want.map(|w| self.cx.resolve(w)).filter(|t| {
+                                want.map(|w| self.resolve(w)).transpose()?.filter(|t| {
                                     matches!(t, Type::Seq(_) | Type::Table(_) | Type::Prim(Prim::S))
                                 })
                             }
-                            ("|:", 0) => want.map(|w| self.cx.resolve(w)).filter(|t| {
+                            ("|:", 0) => want.map(|w| self.resolve(w)).transpose()?.filter(|t| {
                                 t.array_element().is_some()
                                     || matches!(
                                         t,
@@ -807,24 +818,26 @@ impl Engine<'_> {
                                     )
                             }),
                             (",.", 0) if matches!(x, Expr::Array(_)) => {
-                                match want.map(|w| self.cx.resolve(w)) {
+                                match want.map(|w| self.resolve(w)).transpose()? {
                                     Some(t @ Type::Seq(_)) => Some(s(t)),
                                     _ => None,
                                 }
                             }
-                            ("*." | "*:", i @ (0 | 1)) => match want.map(|w| self.cx.resolve(w)) {
-                                Some(Type::Seq(pair)) => match *pair {
-                                    Type::Tuple(ts) if ts.len() == 2 => Some(s(ts[i].clone())),
+                            ("*." | "*:", i @ (0 | 1)) => {
+                                match want.map(|w| self.resolve(w)).transpose()? {
+                                    Some(Type::Seq(pair)) => match *pair {
+                                        Type::Tuple(ts) if ts.len() == 2 => Some(s(ts[i].clone())),
+                                        _ => None,
+                                    },
+                                    Some(Type::Table(pair)) if n == "*:" => match *pair {
+                                        Type::Tuple(ts) if ts.len() == 2 => {
+                                            Some(Type::Table(b(ts[i].clone())))
+                                        }
+                                        _ => None,
+                                    },
                                     _ => None,
-                                },
-                                Some(Type::Table(pair)) if n == "*:" => match *pair {
-                                    Type::Tuple(ts) if ts.len() == 2 => {
-                                        Some(Type::Table(b(ts[i].clone())))
-                                    }
-                                    _ => None,
-                                },
-                                _ => None,
-                            },
+                                }
+                            }
                             _ => None,
                         };
                         self.expr(env, x, context.as_ref(), effect)

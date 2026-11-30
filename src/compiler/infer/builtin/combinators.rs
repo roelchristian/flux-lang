@@ -9,7 +9,7 @@ impl Engine<'_> {
     /// The other supported result constructors each uniquely identify an
     /// input constructor, but not necessarily its payload.
     pub(in super::super) fn map_container_hint(&mut self, want: Option<&Type>) -> Option<Type> {
-        match want.map(|ty| self.cx.resolve(ty))? {
+        match self.resolve_hint(want?)? {
             Type::Optional(_) => Some(o(self.cx.fresh())),
             Type::ApplyCtor(head, _) => Some(Type::ApplyCtor(head, b(self.cx.fresh()))),
             Type::Action(_) => Some(a(self.cx.fresh())),
@@ -50,7 +50,7 @@ impl Engine<'_> {
             self.unify(input, &source)?;
             return Ok(Some((inputs.pop().expect("map callback"), output)));
         }
-        let wanted = want.map(|ty| self.cx.resolve(ty));
+        let wanted = want.map(|ty| self.resolve(ty)).transpose()?;
         if let Some(kind) = ContextKind::outer(input).filter(|kind| kind.composed().is_some()) {
             let Some((item, error)) = kind.parts(input) else {
                 return Ok(None);
@@ -168,7 +168,7 @@ impl Engine<'_> {
             .expect("operation with a contextual signature");
         let kind = signature.kind;
         let form = signature.form;
-        let wanted = want.map(|ty| self.cx.resolve(ty));
+        let wanted = want.map(|ty| self.resolve(ty)).transpose()?;
         let output_kind = if form == Unwrap {
             kind.composed().expect("composed action unwrap").0
         } else {
@@ -281,7 +281,7 @@ impl Engine<'_> {
             Class::from_contextual(capability),
             &Class::constructor_obligation(head),
         )?;
-        let payload = match want.map(|ty| self.cx.resolve(ty)) {
+        let payload = match want.map(|ty| self.resolve(ty)).transpose()? {
             Some(Type::ApplyCtor(id, item)) if id == head => Some(*item),
             _ => None,
         };
@@ -342,7 +342,7 @@ impl Engine<'_> {
             _ => None,
         };
         let element = want
-            .map(|ty| self.cx.resolve(ty))
+            .and_then(|ty| self.resolve_hint(ty))
             .and_then(payload)
             .unwrap_or_else(|| self.cx.fresh());
         let item = self.cx.fresh();
@@ -410,7 +410,7 @@ impl Engine<'_> {
 
     fn optional_signature(&mut self, op: CoreOp, want: Option<&Type>) -> (Vec<Type>, Type) {
         use CoreOp::*;
-        let want = want.map(|ty| self.cx.resolve(ty));
+        let want = want.and_then(|ty| self.resolve_hint(ty));
         let unit = p(Prim::Unit);
         if op == OptFold {
             let input = self.cx.fresh();
@@ -513,7 +513,7 @@ impl Engine<'_> {
     ) -> R<Type> {
         let alias = op.context_alias();
         let source_index = args.len() - 1;
-        let wanted = want.map(|ty| self.cx.resolve(ty));
+        let wanted = want.map(|ty| self.resolve(ty)).transpose()?;
         let selected = if alias {
             wanted.as_ref().and_then(|ty| op.context_identity(ty, None))
         } else {
@@ -592,7 +592,7 @@ impl Engine<'_> {
             None
         };
         let source = self.expr(env, raw_source, source_hint.as_ref(), effect)?;
-        let source = self.cx.resolve(&source);
+        let source = self.resolve(&source)?;
         let callback = if let (None, Some(hint @ Type::Fun(input, _))) = (&callback, &callback_hint)
         {
             if let Some(actual) = self
@@ -633,7 +633,8 @@ impl Engine<'_> {
             .context_signature()
             .filter(|sig| sig.form.collects())
             .and_then(|_| xs.last())
-            .map(|ty| self.cx.resolve(ty));
+            .map(|ty| self.resolve(ty))
+            .transpose()?;
         let (input, output) = self.context_signature(op, want, source.as_ref())?;
         for (actual, expected) in xs.iter().zip(&input) {
             self.unify(actual, expected)?;
@@ -649,7 +650,7 @@ impl Engine<'_> {
     }
 
     fn expected_contextual_pure(&self, want: Option<&Type>) -> R<CoreOp> {
-        let wanted = want.map(|ty| self.cx.resolve(ty));
+        let wanted = want.map(|ty| self.resolve(ty)).transpose()?;
         match wanted {
             None | Some(Type::Var(_)) => {
                 Err(self.err("ambiguous @1 result context; annotate an optional, result, action or sequence type"))
@@ -666,14 +667,14 @@ impl Engine<'_> {
         xs: &[Type],
         want: Option<&Type>,
     ) -> R<Type> {
-        let wanted = want.map(|ty| self.cx.resolve(ty));
+        let wanted = want.map(|ty| self.resolve(ty)).transpose()?;
         if let Some(form) = ContextForm::alias(op).filter(|form| form.collects()) {
             if let Some(output) = self.nominal_traversal_type(form, xs, wanted.as_ref())? {
                 return Ok(output);
             }
         }
-        let first = self.cx.resolve(&xs[0]);
-        let second = xs.get(1).map(|ty| self.cx.resolve(ty));
+        let first = self.resolve(&xs[0])?;
+        let second = xs.get(1).map(|ty| self.resolve(ty)).transpose()?;
         let selector = op.context_selector(&first, second.as_ref());
         let abstract_head = match wanted.as_ref() {
             Some(Type::ApplyCtor(head, _)) => Some(*head),
@@ -729,13 +730,14 @@ impl Engine<'_> {
         if matches!(op, CoreOp::ContextTraverse | CoreOp::ContextCollect) {
             return self.context_traversal_call(env, op, args, want, effect);
         }
-        if let Some(Type::ApplyCtor(head, _)) = want.map(|ty| self.cx.resolve(ty)) {
+        if let Some(Type::ApplyCtor(head, _)) = want.map(|ty| self.resolve(ty)).transpose()? {
             let signature = self.abstract_context_signature(op, head, want, None)?;
             return self.check_context_operands(env, op, args, signature, effect);
         }
         let form = ContextForm::alias(op).expect("context alias");
         if let Some(signature) = want
-            .map(|ty| self.cx.resolve(ty))
+            .map(|ty| self.resolve(ty))
+            .transpose()?
             .and_then(|ty| self.nominal_context_signature(form, &ty, want))
         {
             return self.check_context_operands(env, op, args, signature, effect);
@@ -745,7 +747,8 @@ impl Engine<'_> {
             return self.context_call(env, target, args, want, effect);
         }
         if let Some(target) = want
-            .map(|ty| self.cx.resolve(ty))
+            .map(|ty| self.resolve(ty))
+            .transpose()?
             .and_then(|ty| op.context_identity(&ty, None))
         {
             return self.context_call(env, target, args, want, effect);
@@ -755,7 +758,7 @@ impl Engine<'_> {
             self.expr(env, &args[0], None, effect)?;
             return Ok(Type::Never);
         }
-        let source = self.cx.resolve(&source);
+        let source = self.resolve(&source)?;
         if matches!(source, Type::Var(_)) {
             let expected = if op == CoreOp::ContextBind {
                 Some(f(self.cx.fresh(), self.cx.fresh()))
@@ -787,7 +790,7 @@ impl Engine<'_> {
     }
 
     pub(super) fn result_constructor(&mut self, op: &str, want: Option<&Type>) -> (Type, Type) {
-        let (ok, err) = match want.map(|ty| self.cx.resolve(ty)) {
+        let (ok, err) = match want.and_then(|ty| self.resolve_hint(ty)) {
             Some(Type::Result(ok, err)) => (*ok, *err),
             _ => (self.cx.fresh(), self.cx.fresh()),
         };
@@ -804,7 +807,7 @@ impl Engine<'_> {
         effect: bool,
     ) -> R<Type> {
         use Prim::*;
-        let wanted = want.map(|w| self.cx.resolve(w));
+        let wanted = want.map(|w| self.resolve(w)).transpose()?;
         let result_parts = match &wanted {
             Some(Type::Result(ok, err)) => Some((ok.as_ref().clone(), err.as_ref().clone())),
             _ => None,
