@@ -1,5 +1,5 @@
 //! Lexically attached derivatives of named binary functions and intrinsic scans.
-use super::{axes, originated, Binding, Expr, Origin, PResult, Parser, SyntaxPolicy};
+use super::{axes, originated, Binding, Expr, Origin, PResult, Parser};
 use crate::{core::derivatio, lexer::is_ident, Error};
 use std::ops::Range;
 
@@ -61,7 +61,7 @@ impl Derivative {
 
 impl Parser {
     pub(super) fn derivative_candidate(&self, start: usize) -> bool {
-        self.syntax == SyntaxPolicy::Canonical
+        self.current_morphology
             && derivation_pair(self.at(start), self.at(start + 1))
             && self.toks[start].end == self.toks[start + 1].start
             && !self.arity_header_at(start)

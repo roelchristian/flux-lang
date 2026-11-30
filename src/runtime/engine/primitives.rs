@@ -514,6 +514,7 @@ impl Eval<'_> {
             | ArrayReduceAxes
             | ArrayFoldAxes
             | ArrayContract
+            | ArrayDerivedContract
             | ArrayGather
             | ArrayScatter
             | ArrayWindow

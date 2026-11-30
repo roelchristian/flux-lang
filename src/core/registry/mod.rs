@@ -247,6 +247,13 @@ pub static REGISTRY: &[Builtin] = with_math_catalog!(math_registry(
     internal!(ArrayReduceAxes, "arr.reds", 3, Fold, Reduction),
     internal!(ArrayFoldAxes, "arr.folds", 4, Fold, Reduction),
     internal!(ArrayContract, "arr.contract", 4, Arithmetic, Collection, aliases: &[CONTRACT_SYMBOL]),
+    internal!(
+        ArrayDerivedContract,
+        "\0contractio.contract",
+        6,
+        Fold,
+        Collection
+    ),
     internal!(ArrayGather, "arr.gather", 3, Lookup, Collection),
     internal!(ArrayScatter, "arr.scatter", 4, Household, Collection),
     internal!(ArrayWindow, "arr.window", 3, Household, Collection),

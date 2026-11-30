@@ -58,6 +58,17 @@ impl Engine<'_> {
                 ],
                 array(c),
             ),
+            "\0contractio.contract" => (
+                vec![
+                    dims.clone(),
+                    dims,
+                    f(c.clone(), f(c.clone(), c.clone())),
+                    f(a, f(b.clone(), c.clone())),
+                    aa,
+                    array(b),
+                ],
+                array(o(c)),
+            ),
             "arr.stack" => (vec![dims, array(aa.clone())], aa),
             "arr.reds" => (
                 vec![dims, f(a.clone(), f(a.clone(), a.clone())), aa],
@@ -173,6 +184,19 @@ impl Engine<'_> {
         } else {
             None
         };
+        if op == "\0contractio.contract" {
+            let (inputs, output, _) = self.array_signature(op);
+            if let Some(w) = want {
+                self.unify(&output, w)?;
+            }
+            let mut bottom = false;
+            // Data first for inference only. The generated call still
+            // evaluates reducer, pair function, and operands in written order.
+            for i in [0, 1, 4, 5, 3, 2] {
+                bottom |= self.expr(env, &args[i], Some(&inputs[i]), effect)? == Type::Never;
+            }
+            return Ok(if bottom { Type::Never } else { output });
+        }
         let (inputs, output, order_key) = self.array_signature(op);
         if let Some(w) = want {
             self.unify(&output, w)?;

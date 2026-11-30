@@ -1,0 +1,79 @@
+use super::fixture::Fixture;
+
+#[test]
+fn paired_axis_contraction_distinguishes_intrinsic_identity_from_generic_optionals() {
+    Fixture::canonical(
+        r#"
+subtract/2 : z -> z -> z => -
+left := #* [2n 3n] [1z 2z 3z 4z 5z 6z]
+right := #* [3n 2n] [7z 8z 9z 10z 11z 12z]
+numeric := +/*[2 1] left right
+generic := subtract/*[2 1] left right
+empty_left : array[z] := #* [2n 0n] []
+empty_right : array[z] := #* [0n 3n] []
+empty_frame : array[z] := #* [0n 3n] []
+broken(a:z,b:z):z := :z (/ 1z 0z)
+zero := +/*[2 1] empty_left empty_right
+absent := broken/broken[2 1] empty_left empty_right
+empty := broken/broken[2 1] empty_frame right
+!^ =>
+    ! print (#. numeric, ,. numeric, #. generic, ,. generic)
+    ! print (#. zero, ,. zero, #. absent, ,. absent, #. empty, ,. empty)
+"#,
+    )
+    .accepts(
+        "",
+        "([2 2], [58 64 139 154], [2 2], [?1 -44 ?1 -48 ?1 -83 ?1 -90])\n([2 3], [0 0 0 0 0 0], [2 3], [?0 ?0 ?0 ?0 ?0 ?0], [0 2], [])\n",
+    );
+}
+
+#[test]
+fn generic_tensor_finishes_mapping_one_cell_before_reducing_that_cell() {
+    let make = |last| {
+        Fixture::canonical(&format!(
+            r#"
+none : ?z := ?0
+pair(a:z,b:z):z := ? (= b 3z) (?! none) (* a b)
+reduce(a:z,b:z):z := :z (/ 1z 0z)
+x := reduce/pair[1 1] [|1z 1z 1z] [|1z 2z {last}z]
+!^ =>
+    ! print x
+"#,
+        ))
+    };
+    for mode in ["run-hir", ""] {
+        let mapping = make(3).cli(mode, "");
+        let reducing = make(4).cli(mode, "");
+        assert!(!mapping.status.success() && mapping.stdout.is_empty());
+        assert!(!reducing.status.success() && reducing.stdout.is_empty());
+        let mapping = String::from_utf8_lossy(&mapping.stderr);
+        let reducing = String::from_utf8_lossy(&reducing.stderr);
+        assert!(mapping.contains("cannot unwrap ?0"), "{mapping}");
+        assert!(reducing.contains("division by zero"), "{reducing}");
+    }
+}
+
+#[test]
+fn projection_contraction_and_strict_sequence_zip_keep_their_lexical_roles() {
+    Fixture::canonical(
+        r#"
+rows := [.{amount := 2z} .{amount := 3z} .{amount := 7z}]
+sum_amount => +/.amount
+sum_ref := &+/.amount
+!^ =>
+    ! print (+/.amount rows, @ sum_ref rows, sum_amount rows)
+    ! print (+/* [2z 3z] [4z 5z])
+"#,
+    )
+    .accepts("", "(12, 12, 12)\n23\n");
+    let mismatch = Fixture::canonical("x := +/* [2z 3z] [4z]\n!^ =>\n    ! print x\n");
+    for mode in ["run-hir", ""] {
+        let output = mismatch.cli(mode, "");
+        assert!(!output.status.success() && output.stdout.is_empty());
+        assert!(
+            String::from_utf8_lossy(&output.stderr).contains("length"),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+}

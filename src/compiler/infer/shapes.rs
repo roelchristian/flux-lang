@@ -1145,8 +1145,9 @@ impl Pass<'_> {
                 }
                 Some(vec![m.clone(), n.clone()])
             }
-            ArrayContract => {
-                let (left, right) = both(2, 3)?;
+            ArrayContract | ArrayDerivedContract => {
+                let start = if op == ArrayDerivedContract { 4 } else { 2 };
+                let (left, right) = both(start, start + 1)?;
                 let (x, y) = (indices(0, left.len())?, indices(1, right.len())?);
                 if x.len() != y.len()
                     || x.iter()

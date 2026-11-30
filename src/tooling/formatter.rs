@@ -170,6 +170,7 @@ fn spacing(
         && (matches!(first, "&" | "#" | "!" | "?" | ":#")
             || second == "[" && crate::parser::axis_qualifier_head(first)
             || derivative_edge(tokens, i, syntax)
+            || syntax == SyntaxPolicy::Canonical && crate::parser::contraction_edge(tokens, i)
             || header_edge(tokens, i)
             || attached_type_suffix(tokens, i, ["/", "1"])
             || tilde_identifier(&tokens[i - 1], &tokens[i])
@@ -564,6 +565,8 @@ fn token_structure_matches(
                     || tilde_identifier(left, right)
                     || header_edge(old, j + 1)
                     || derivative_edge(old, j + 1, syntax)
+                    || syntax == SyntaxPolicy::Canonical
+                        && crate::parser::contraction_edge(old, j + 1)
                     || offside
                         && (left.text == "@" && matches!(right.text.as_str(), "{" | "=")
                             || left.text == "$" && right.text.bytes().all(|b| b.is_ascii_digit()));

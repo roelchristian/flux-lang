@@ -121,6 +121,29 @@ impl Parser {
         if t.text.starts_with("&\"") {
             return self.formatting_function(&t);
         }
+        if let Some(form) = self.resolved_contraction(self.pos - 1)? {
+            let mark = self.origins.len();
+            let mapper = self.contraction_mapper(&form)?;
+            let mapper = (mapper, self.origins.split_off(mark));
+            let mut inputs = Vec::with_capacity(form.arity);
+            let mut operands = Vec::with_capacity(form.arity);
+            for _ in 0..form.arity {
+                let start = self.offset();
+                let input = self.expr(effect)?;
+                inputs.push((input, self.origins.split_off(mark)));
+                operands.push(start..self.toks[self.pos - 1].end);
+            }
+            if let (Some(layout), Some(last)) = (&mut self.formatting_applications, operands.last())
+            {
+                layout.push(FormattingApplication {
+                    span: form.span.start..last.end,
+                    operator: form.span.clone(),
+                    operands,
+                    tacit: false,
+                });
+            }
+            return Ok(self.lower_contraction(&form, mapper, inputs));
+        }
         if self.derivative_candidate(self.pos - 1) {
             if let Some(derived) = self.derivative_at(self.pos - 1, self.expression_binding(&t)?)? {
                 self.pos = derived.end;
@@ -434,6 +457,12 @@ impl Parser {
                     return self.compact_anonymous_tacit(width, 0);
                 }
                 let n = self.next()?;
+                if let Some(form) = self.resolved_contraction(self.pos - 1)? {
+                    let mark = self.origins.len();
+                    let mapper = self.contraction_mapper(&form)?;
+                    let mapper = (mapper, self.origins.split_off(mark));
+                    return Ok(self.contraction_reference(&form, mapper));
+                }
                 if self.derivative_candidate(self.pos - 1) {
                     if let Some(derived) =
                         self.derivative_at(self.pos - 1, self.expression_binding(&n)?)?
@@ -677,6 +706,13 @@ impl Parser {
                     Some(start..self.toks[self.pos - 1].end),
                 ));
                 return Ok(expression);
+            }
+            if let Some(form) = self.resolved_contraction(self.pos)? {
+                let mark = self.origins.len();
+                let mapper = self.contraction_mapper(&form)?;
+                let mapper = (mapper, self.origins.split_off(mark));
+                let expr = self.contraction_reference(&form, mapper);
+                return Ok(super::originated(expr, Some(form.span), &mut self.origins));
             }
             if let Some(t) = self.toks.get(self.pos) {
                 if self.derivative_candidate(self.pos) {

@@ -275,6 +275,7 @@ fn is_tensor_operation(op: CoreOp) -> bool {
             | ArrayReduceAxes
             | ArrayFoldAxes
             | ArrayContract
+            | ArrayDerivedContract
             | ArrayGather
             | ArrayScatter
             | ArrayWindow
@@ -327,6 +328,20 @@ fn tensor_signature(op: CoreOp, inputs: &[&Type], output: &Type) -> Option<bool>
                 && relational_same(b, item)
                 && relational_same(result, seed)
                 && same_array(output, seed)
+        }
+        (ArrayDerivedContract, [left_axes, right_axes, reduce, pair, left, right]) => {
+            let (a, rest) = fun_type(pair)?;
+            let (b, item) = fun_type(rest)?;
+            let (r, rest) = fun_type(reduce)?;
+            let (other, out) = fun_type(rest)?;
+            axes(left_axes)
+                && axes(right_axes)
+                && relational_same(a, left.array_element()?)
+                && relational_same(b, right.array_element()?)
+                && relational_same(r, item)
+                && relational_same(other, item)
+                && relational_same(out, item)
+                && matches!(output.array_element(), Some(Type::Optional(t)) if relational_same(t, item))
         }
         (ArrayContract, [left_axes, right_axes, left, right]) => {
             axes(left_axes)
