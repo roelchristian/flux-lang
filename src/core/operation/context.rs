@@ -18,6 +18,28 @@ pub(crate) enum ContextKind {
 }
 
 impl ContextKind {
+    pub(crate) const OUTER: [Self; 6] = [
+        Self::Optional,
+        Self::Result,
+        Self::Sequence,
+        Self::Action,
+        Self::ActRes,
+        Self::ActOpt,
+    ];
+
+    pub(crate) const fn label(self) -> &'static str {
+        match self {
+            Self::Optional => "Optional",
+            Self::Result => "Result",
+            Self::Action => "Action",
+            Self::Sequence => "Sequence",
+            Self::ActionResult => "Action returning Result",
+            Self::ActionOptional => "Action returning Optional",
+            Self::ActRes => "actres",
+            Self::ActOpt => "actopt",
+        }
+    }
+
     /// The ordinary symbolic calculus selects only the *outer* context.
     pub(crate) fn outer(ty: &Type) -> Option<Self> {
         match ty {

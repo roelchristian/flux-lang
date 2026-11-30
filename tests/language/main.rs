@@ -15,6 +15,7 @@ mod compact_tacit;
 mod compositio;
 mod compositio_ii;
 mod comprehensio;
+mod consolidatio_brevitas;
 mod contextual_calculus;
 mod contextual_evidence;
 mod derived_contexts;

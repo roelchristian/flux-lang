@@ -4,6 +4,37 @@ Current rules: [language reference](docs/specification.md). Early drafts, plans,
 reviews, and measurements survive in the [pinned archive index](https://github.com/roelchristian/flux-lang/blob/7562ea9f8b3048f92ce858d7646409f69f977d50/docs/archive/README.md).
 For later snapshots, use the [reference history](https://github.com/roelchristian/flux-lang/commits/main/docs/specification.md).
 
+## Draft 0.72 Consolidatio II
+
+- Reconcile the release manifest, CLI banner, and language reference with
+  the merged Brevitas programme. The consolidation itself adds no
+  syntax or evaluation rules.
+- **B.01 Abstractio II:** admit lexical callback references and scoped
+  sections in registered operand positions; `@@N` applies a first-class
+  function to 2–64 operands with tuple-spreading order.
+- **B.02 Compositio II:** add unary tacit pipelines with `|> =>` and
+  contextual bind pipelines with `|>> =>`. Explicit `| =>` stages
+  still use `$`; an Action is still executed only by `!`.
+- **B.03 Forma III:** write rectangular dense literals with `[|` and
+  dense or shape-refined types with `[|a]` and `[|a | DIMS]`.
+- **B.04 Axes:** attach literal axis and rank qualifiers to selected
+  operators; keep named array operations for computed configurations.
+- **B.05 Structura II:** add attached projection paths, typed immutable
+  updates, and structural record puns.
+- **B.06 Relatio:** share a key in inner and left equijoins and compute
+  one ordered summary per table group.
+- **B.07 Fluxus III:** share selected eager, lazy, and deferred operator
+  spellings without moving materialisation or effect boundaries.
+- **B.08 Monas V:** write counted applicative lifting and explicit
+  composed-action contexts; preserve ordered, suspended action handling.
+- **B.09 Testimonia IV:** group nominal registrations by owner and
+  request inference of constructor-context qualifiers with `| _`.
+  Methods still name checked local callables and publish evidence in
+  exported interfaces.
+- **B.10 Concordia III:** accept compact export lists and document bare
+  registered namespace imports. Update canonical examples and give
+  manual migration guidance for changed lexical boundaries.
+
 ## Draft 0.71 Probatio II
 
 - Check observable nominal Functor, Applicative, Monad and traversal

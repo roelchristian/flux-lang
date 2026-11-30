@@ -3,6 +3,7 @@ use crate::{
     builtins::{
         self, AlgebraInput, Availability, Builtin, Effect, Equality, Rule, Shape, SyntaxStatus,
     },
+    core::operation::{CollectionFamily, ContextForm, ContextKind, ContextMethod},
     hir::CoreOp,
     types::{Prim, Type},
 };
@@ -205,6 +206,126 @@ fn signatures(info: &Builtin, out: &mut String) {
     }
 }
 
+/// Report semantic identities from the checked selectors. A surface spelling
+/// can name a registered operation without itself being the HIR target.
+fn operation_identity(info: &Builtin, out: &mut String) {
+    let Some(op) = info.op else {
+        return;
+    };
+    let form = ContextForm::evidence_form(op);
+    if let Some(role) = form {
+        writeln!(out, "Operation role: contextual {role:?}.").unwrap();
+        let qualifier = if op.context_alias() {
+            "Checked contextual dispatch"
+        } else {
+            "Checked contextual specializations"
+        };
+        let kernels: Vec<_> = ContextKind::OUTER
+            .iter()
+            .filter_map(|kind| {
+                let kernel = op.contextual_kernel_for(*kind)?;
+                Some(format!("{} -> {}", kind.label(), kernel_name(kernel)))
+            })
+            .collect();
+        if !kernels.is_empty() {
+            writeln!(out, "{qualifier}: {}.", kernels.join(", ")).unwrap();
+        }
+        if !op.context_alias() {
+            writeln!(
+                out,
+                "Shared builtin identity: {op:?}, for other admitted types."
+            )
+            .unwrap();
+        }
+        out.push_str("Abstract constructors use checked contextual evidence.\n");
+        if ContextMethod::from_form(role).is_some() {
+            out.push_str("A registered nominal context may supply the checked method.\n");
+        }
+    } else {
+        writeln!(out, "Builtin identity: {op:?}.").unwrap();
+        if let Some(signature) = op.context_signature() {
+            writeln!(
+                out,
+                "Context method: {:?} on {}.",
+                signature.form,
+                signature.kind.label(),
+            )
+            .unwrap();
+        }
+    }
+
+    let kernels: Vec<_> = CollectionFamily::ALL
+        .iter()
+        .filter_map(|family| {
+            let kernel = op.collection_kernel_for(*family)?;
+            Some(format!("{} -> {}", family.label(), kernel_name(kernel)))
+        })
+        .collect();
+    if !kernels.is_empty() {
+        writeln!(out, "Collection specializations: {}.", kernels.join(", ")).unwrap();
+    }
+
+    let roles = info.tacit_operands();
+    let ordinary_callbacks = (0..info.arity)
+        .filter_map(|i| {
+            Some(format!(
+                "{} (arity {})",
+                i + 1,
+                info.ordinary_callback_arity(i)?
+            ))
+        })
+        .collect::<Vec<_>>();
+    if !ordinary_callbacks.is_empty() {
+        writeln!(
+            out,
+            "Ordinary callback operands: {}.",
+            ordinary_callbacks.join(", ")
+        )
+        .unwrap();
+    }
+    let callbacks = (0..info.arity)
+        .filter_map(|i| Some(format!("{} (arity {})", i + 1, roles.callback_arity(i)?)))
+        .collect::<Vec<_>>();
+    if !callbacks.is_empty() {
+        writeln!(out, "Tacit callback operands: {}.", callbacks.join(", ")).unwrap();
+    }
+    if roles.implicit_unary_source {
+        out.push_str("Unary tacit bodies may omit the final source operand.\n");
+    }
+}
+
+fn kernel_name(op: CoreOp) -> String {
+    let builtin = builtins::for_operation(op).expect("checked kernel has registry metadata");
+    if builtin.canonical.starts_with('<') {
+        format!("{op:?} (internal)")
+    } else {
+        format!("`{}`", builtin.canonical)
+    }
+}
+
+fn axis_qualifiers(name: &str, out: &mut String) {
+    for form in crate::parser::axis_qualifier_forms(name) {
+        let builtin = builtins::lookup(form.builtin).expect("admitted axis lowering is registered");
+        let quantity = if form.exact {
+            form.minimum.to_string()
+        } else {
+            format!("{} to {}", form.minimum, crate::core::shape::MAX_RANK)
+        };
+        writeln!(
+            out,
+            "Attached axis/rank form: {quantity} {} -> `{}` ({} written operands).",
+            if form.exact && form.minimum == 1 {
+                "literal"
+            } else {
+                "literals"
+            },
+            builtin.canonical,
+            builtin.arity - 1,
+        )
+        .unwrap();
+    }
+}
+
 /// Builtin help from the authoritative registry. Without a name, list public
 /// spellings; with a canonical name or alias, describe the registered form.
 /// Otherwise, list exports if the name identifies a built-in namespace.
@@ -218,6 +339,16 @@ pub fn builtin_documentation(name: Option<&str>) -> Option<String> {
             "{name}\nFamily: function algebra\nNotes: {}\n",
             form.summary
         );
+        if let Some((lowering, _)) = builtins::combinator(name) {
+            writeln!(
+                &mut out,
+                "Identity: parser-lowered {lowering:?}; uses `{}` for checked application.",
+                lowering.lowering_head(),
+            )
+            .unwrap();
+        } else {
+            out.push_str("Identity: tacit syntax lowering, not a builtin operation.\n");
+        }
         if let Some(SyntaxStatus::Historical { replacement }) = builtins::syntax_status(name) {
             out.push_str("Availability: historical syntax only.\n");
             if let Some(replacement) = replacement {
@@ -243,6 +374,19 @@ pub fn builtin_documentation(name: Option<&str>) -> Option<String> {
         }
         return Some(out);
     }
+    if let Some(builtin) = crate::parser::structural_update_builtin(name) {
+        let (operation, operand) = if builtin.op == Some(CoreOp::RecOver) {
+            ("transformation", "unary callback")
+        } else {
+            ("replacement", "replacement value")
+        };
+        let mut out = format!(
+            "{name}\nForm: immutable structural {operation}; parser-lowered to `{}`.\nArity: {}\nOperands: attached named field path, {operand}, root record.\n",
+            builtin.canonical, builtin.arity,
+        );
+        axis_qualifiers(name, &mut out);
+        return Some(out);
+    }
     let Some(info) = builtins::lookup(name) else {
         if let Some((status, meaning)) = builtins::structural_syntax(name) {
             let mut out = format!("{name}\nForm: structural syntax, not a callable operator.\n");
@@ -253,6 +397,11 @@ pub fn builtin_documentation(name: Option<&str>) -> Option<String> {
                 }
             }
             writeln!(&mut out, "{meaning}").unwrap();
+            return Some(out);
+        }
+        if !crate::parser::axis_qualifier_forms(name).is_empty() {
+            let mut out = format!("{name}\nAxis-qualified operation syntax.\n");
+            axis_qualifiers(name, &mut out);
             return Some(out);
         }
         return match builtins::syntax_status(name) {
@@ -310,6 +459,8 @@ pub fn builtin_documentation(name: Option<&str>) -> Option<String> {
         }
         return Some(out);
     }
+    operation_identity(info, &mut out);
+    axis_qualifiers(name, &mut out);
     if let Some(target) = info.statistica_successor() {
         writeln!(
             &mut out,

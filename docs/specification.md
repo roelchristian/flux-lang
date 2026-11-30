@@ -1,6 +1,6 @@
 # Flux language reference
 
-**Draft 0.71 Probatio II**
+**Draft 0.72 Consolidatio II**
 
 Normative language and library rules, with reference implementation limits
 identified separately. See [examples](../examples/README.md),
@@ -207,7 +207,8 @@ comparison tokens.
 | --- | --- |
 | `=>` | Pure computation ending in a value |
 | `? =>`, `?= EXPR =>`, `^= EXPR =>` | Guard, match and recovery arms |
-| `\| =>` | Pipeline stages |
+| `\| =>` | Pipeline stages with explicit `$` |
+| `\|> =>`, `\|>> =>` | Unary tacit stages, with ordinary application or contextual bind |
 | `! =>`, `^ =>`, `!^ =>` | Suspended action, typed failure scope and suspended fallible action |
 | `& =>`, `&N: =>` | First-class tacit function |
 | `@ =>`, `@. =>`, `@, =>` | Generalized fork, composition and pairing in a tacit body |
@@ -264,10 +265,37 @@ followed by a separate pure scope; group reified identity as `(&.) =>`
 when needed in historical source. If `^/` requires a new Math import,
 run the 0.40 migration and review that import first.
 
+### Brevitas forms at a glance
+
+Draft 0.72 records the ten merged Brevitas steps. The crosswalk below
+compares their compact notation with the earlier forms. A name shown in
+an example stands for a binding with the required checked type.
+
+| Step | Earlier or expanded form | Compact canonical form | Boundary |
+| --- | --- | --- | --- |
+| B.01 [Abstractio II](#ordinary-callback-positions-and-counted-application) | `@: &sq xs`, `@: &(* _ 2z) xs`, `@@ f (x, y)` | `@: sq xs`, `@: (* _ 2z) xs`, `@@2 f x y` | Shorthand is lexical and restricted to registered positions. Plain `@` and `@@` still take ordinary callee expressions. |
+| B.02 [Compositio II](#expressions-and-evaluation) | `\| =>` with explicit `$`; nested `@>>` calls | `\|> =>`, `\|>> =>` | Unary stage scopes; the monadic form binds the checked context without executing an Action. |
+| B.03 [Forma III](#dense-arrays-and-indexed-sequences) | `#* [2n 2n] [1z 2z 3z 4z]`; `array[z \| 2 2]` | `[\|[1z 2z] [3z 4z]]`; `[\|z \| 2 2]` | Rectangular rows only. Use `#*` for computed and rank-zero shapes. |
+| B.04 [Axes](#attached-axis-and-rank-qualifiers) | `arr.fold 1n &+ 0z a`; `arr.rankmap 1n &f a` | `/:[1] + 0z a`; `@:[1] f a` | Axis and rank entries are static literals; cell ranks are not inferred from a callback. |
+| B.05 [Structura II](#collections-records-and-tables) | `.value (.latest x)`; `.{site := site}` | `.latest.value x`; `.{site}` | `.=` and `.@` change a named record field immutably; no automatic contextual traversal. |
+| B.06 [Relatio](#shared-key-joins-and-grouped-summaries) | `*= &.account &.account a b`; `df.agg KEY SUMMARY TABLE` for curried key-and-group summaries | `*=: .account a b`; `=:/ KEY SUMMARY TABLE` for a unary group summary | A computed shared key is constructed once; join order is unchanged. The group operators are not interchangeable: `=:/` passes only the group and returns fields `key` and `summary`. |
+| B.07 [Fluxus III](#lazy-sequences-and-bounded-batches-fluxus) | `stream.take n s`; `query.sort F 0b Q` | `[: n s`; `>: F Q` | The checked source selects the operation. Streams remain lazy, queries deferred, and terminal operations explicit. |
+| B.08 [Monas V](#derived-contextual-operations) | binary `opt.lift2 &+ a b`; `actres[e,a]` and `! (actres.unwrap x)` | `@::2 + a b`; `!<a^e>` and `! x` in an action block | Contextual lifting preserves operand order and the context; forcing still requires `!`. |
+| B.09 [Testimonia IV](#nominal-contextual-instance-declarations) | per-capability registrations; explicit constructor qualifiers | `instance OWNER ::` with symbolic roles; a full signature ending in `\| _` requests constructor qualifiers | Roles name checked local callables, not inline bodies. Ordinary class constraints stay explicit. |
+| B.10 [Concordia III](#source-modules-and-native-namespaces) | `<< "math"`; `>> (f, g)` | `<< math`; `>> f g` | Expanded forms remain valid. Source module paths still require quotes. |
+
+For runnable comparisons, see the [pipeline](../examples/basics/pipeline.flx),
+[axis reduction](../examples/mathematics/axis-reduction.flx), and
+[composed actions](../examples/io/composed-actions.flx) examples. Use
+`flux doc NAME` to inspect a registered operation and its reported
+constraints.
+
 ### Brevitas spelling changes
 
 Compact exports and unquoted native imports are optional; quoted source
-paths and parenthesised export lists do not need conversion.
+paths and parenthesised export lists do not need conversion. There is no
+automatic Brevitas migration target; review boundaries and compare checked
+and executed results when changing an existing program.
 
 Review adjacent selectors before switching historical source to canonical
 Brevitas. In older source `.outer.inner root` was two prefix selectors,
@@ -285,7 +313,9 @@ canonical parser. A lone `.` inside the group marks a tacit section.
 When it is an identity function value passed into an ordinary computed
 callback, write `@: (make &.) xs` explicitly. Explicit `&` remains valid
 for callable references; do not mechanically remove it from ordinary
-function-valued expressions.
+function-valued expressions. For example, the explicit pipeline mask
+`?: (.keep $) $` groups the computed column; `?: .keep $` instead
+selects a row callback. Neither spelling implicitly forces an effect.
 
 ## Expressions and evaluation
 
@@ -324,6 +354,11 @@ receives the entire preceding value once. The source is evaluated
 before constructing any stage; each stage's captures are evaluated
 before calling that stage and after the preceding stage completes.
 These pipelines do not bind `$` or implicitly unwrap a contextual value.
+When expanding them by hand, bind the source and intermediate results
+to names if callback construction has observable consequences. Nesting
+strict prefix calls can construct a later callback sooner.
+The implementation admits at most 24 stages after the source, subject
+also to the lowered expression depth limit.
 
 Use `|>> =>` for the same notation with checked `@>>` at each
 connection instead of ordinary function application. The source (or
@@ -740,14 +775,6 @@ error type stays fixed. A multi-parameter nominal type is also eligible
 when its owner explicitly designates a payload position (see
 [nominal contextual instance declarations](#nominal-contextual-instance-declarations)).
 
-A complete canonical function signature may request inferred contextual
-qualifications with `| _`. Only capabilities of the signature's own
-quantified constructor heads are inferred; ordinary constraints remain
-explicit. The checked module interface publishes the requirements, including
-the distinct roles of the traversed structure and the ordered traversal
-effect. A registered nominal method still has to declare its qualification
-explicitly so the method can be independently admitted before dispatch.
-
 Its lexical declaration, payload slot, and fixed arguments together
 identify the constructor. Tuples and arbitrary partial applications are
 not eligible. Bare constructor values and arbitrary type-level functions
@@ -868,9 +895,9 @@ This is a design charter, not a grammar for inventing operators. Use
 
 | Family | Governing idea | Examples |
 | --- | --- | --- |
-| `@` | Function application, transformation and contextual composition | `@`, `@@`, `@:`, `@.`, `@,`, `@&`, `@=` |
+| `@` | Function application, transformation and contextual composition | `@`, `@@`, `@@N`, `@:`, `@::N`, `@.`, `@,`, `@&`, `@=` |
 | `&` | Callable reification or construction of a function value | `&f`, `&+`, `&.field`, `&(BODY)`, `& =>`, `&N: =>` |
-| `.` | Identity, projection and access | `.`, `.field`, `.1`, `.:` |
+| `.` | Identity, projection, access and immutable update | `.`, `.field`, `.1`, `.outer.inner`, `.:`, `.=`, `.@` |
 | `+` | Addition and combination | `+`, `+/`, `+:` |
 | `-` | Subtraction and arithmetic negation | `-`, `-:` |
 | `*` | Multiplication, products and contraction | `*`, `**`, `*.`, `*:`, `*=`, `*/.`, `*/:`, `*/#` |
@@ -878,13 +905,13 @@ This is a design charter, not a grammar for inventing operators. Use
 | `\` | Scan and explicit abstraction | `\:`, `\ x -> EXPR` |
 | `?` | Choice, absence and selection | `?`, `?=`, `?:`, `??`, `?1` |
 | `^` | Typed failure, results and recovery | `^0`, `^1`, `^?`, `^=`, `^:` |
-| `!` | Suspension and explicit execution of effects | `!`, `! =>`, `!^ =>` |
+| `!` | Suspended contexts and explicit execution of effects | `!`, `! =>`, `!^ =>`, `!<`, `!>` |
 | `#` | Cardinality, shape and tables | `#`, `#.`, `#*`, `#:`, `:#`, `#[` |
 | `~` | Boolean negation and attached type variables | `~`, `~a` |
 | `:` | Types, definition and conversion | `:`, `::`, `:=`, `:q` |
-| `=` | Equality and equivalence classes | `=`, `==`, `=.`, `=:` |
+| `=` | Equality and equivalence classes | `=`, `==`, `=.`, `=:`, `=:/` |
 | `<`, `>` | Order, sorting and extremal reductions | `<`, `>=`, `<:`, `>:`, `</`, `>/` |
-| `\|` | Alternatives and delimiter-led transformations | `\| =>`, `\|:`, `\|\|`; standalone `\|` also denotes absolute value in expression position |
+| `\|` | Alternatives and delimiter-led transformations | `\| =>`, `\|> =>`, `\|>> =>`, `\|:`, `\|\|`; standalone `\|` also denotes absolute value in expression position |
 | `$` | Pipeline or tacit positional input | `$`, `$1`, `$2` |
 | `;` | Comprehension stage separator | `[PROJECTION ; SOURCE ; POSTPREDICATE]`; not callable. |
 
@@ -1386,7 +1413,7 @@ as indivisible tokens: separate distinct operators and selectors, for example
 its existing meaning. Shared operators keep their
 [sequence semantics](#sequence-operators-and-reductions) on sequences.
 
-A rectangular literal starts with `[|`. Its scalar cells are evaluated in
+A rectangular literal starts with `[|`. Its leaf cells are evaluated in
 row-major order, using the same checked element and allocation semantics as
 `#*`. Nested bracket rows must all have the same shape; ragged rows or a
 mixture of rows and cells at one depth are errors. Parenthesize a
@@ -1583,8 +1610,8 @@ the qualified `arr` functions.
 
 In particular, `@:[0]` passes rank-zero arrays rather than scalar elements.
 The rank forms retain the existing frame-shape checking and do not stack
-array-valued callback results. The number of entries fixes the number of
-array operands before inference. The attached forms do not require imports.
+array-valued callback results. One or two rank entries are supported,
+fixing the number of array operands before inference. The attached forms do not require imports.
 
 ### Reduction, scan and contraction
 
@@ -2775,7 +2802,8 @@ contexts `actres[e,a]` and `actopt[a]`. They are distinct from ordinary
 `!(a^e)` and `!(?a)`. Prefix `!<` wraps an ordinary suspension with
 the corresponding composed context and prefix `!>` exposes the underlying
 ordinary suspension. Neither executes anything. Import `"actres"` or
-`"actopt"` to use their qualified operations.
+`"actopt"` to use their qualified operations. Ordinary suspended types never
+automatically gain the short-circuiting rules of a composed context.
 
 Inside an action block, `! wrapped` explicitly forces a composed
 suspension and returns the corresponding Result or Optional outcome. It
@@ -2954,6 +2982,26 @@ qualifier to `traversal` if its body uses an ordered traversal or collection.
 A nominal constructor does not acquire a contextual instance just by being
 unary. Type-level lambdas are not available.
 
+A complete canonical function signature may request inferred contextual
+qualifications with `| _`. Only capabilities of the signature's own
+quantified constructor heads are inferred; ordinary constraints remain
+explicit. The checked module interface publishes the requirements, including
+the distinct roles of the traversed structure and the ordered traversal
+effect. A registered nominal method still has to declare its qualification
+explicitly so the method can be independently admitted before dispatch.
+
+```flux
+>> walk
+walk/2 : (~a -> ~m[~b]) -> ~t[~a] -> ~m[~t[~b]] | _ => @>/
+
+next(x: z): ?z := ?1 (+ x 1z)
+walked : ?[z] := walk &next [4z 7z]
+```
+
+The exported type of `walk` includes `traversable ~t` for the source and
+`traversal ~m` for the effect. At this call site the source is a sequence
+and the effect is Optional.
+
 #### Nominal contextual instance declarations
 
 An owner-scoped declaration can collect the same registrations under
@@ -2969,8 +3017,8 @@ instance box ::
     @>> := box_bind
 ```
 
-The right-hand sides name local direct callables. `/:` and `@>/`
-register the independent Foldable and Traversable methods;
+The right-hand sides name local direct callables; inline method bodies
+are not supported. `/:` and `@>/` register the independent Foldable and Traversable methods;
 `@1` and `@::` must be supplied together. An attached payload slot
 such as `instance reader[2] ::` fixes the other type parameters.
 No algebraic property is inferred from registering a method.

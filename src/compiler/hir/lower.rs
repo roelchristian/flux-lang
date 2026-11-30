@@ -5,7 +5,7 @@ use super::{
     TableSchema, Target, ValuePattern, ValuePatternKind,
 };
 use crate::{
-    core::operation::{ContextForm, ContextKind},
+    core::operation::ContextKind,
     infer::InferResult,
     parser::{Expr, Program, RecoveryPattern as SyntaxPattern, Stmt},
     resolve::Resolution,
@@ -42,19 +42,13 @@ fn function_operand(mut ty: &Type, index: usize) -> Option<&Type> {
 }
 
 fn specialize_action_map(target: Target, source: Option<&Type>) -> Target {
-    match (target, source) {
-        (Target::Builtin(CoreOp::Map), Some(Type::Action(_))) => Target::Builtin(CoreOp::ActionMap),
-        (Target::Builtin(CoreOp::Map), Some(source))
-            if ContextKind::outer(source).is_some_and(|kind| kind.composed().is_some()) =>
-        {
-            Target::Builtin(
-                ContextForm::Map
-                    .concrete(ContextKind::outer(source).unwrap())
-                    .unwrap(),
-            )
-        }
-        (target, _) => target,
+    if target != Target::Builtin(CoreOp::Map) {
+        return target;
     }
+    source
+        .and_then(ContextKind::outer)
+        .and_then(|kind| CoreOp::Map.contextual_kernel_for(kind))
+        .map_or(target, Target::Builtin)
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]

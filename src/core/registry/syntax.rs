@@ -32,6 +32,20 @@ pub(crate) enum Combinator {
 }
 
 impl Combinator {
+    /// The outer operation in the elaborated callable. Products and pairs
+    /// use this operation on each branch, then build ordinary tuples.
+    pub(crate) const fn lowering_head(self) -> &'static str {
+        match self {
+            Self::Compose | Self::Pair | Self::Product => "@",
+            Self::BindCompose => "@>>",
+            Self::Flip => "@@",
+            Self::Iterate => "iter.repeat",
+            Self::Rank => "arr.rankmap",
+            Self::Outer => "arr.outer",
+            Self::WindowMap => WINDOW_MAP,
+        }
+    }
+
     pub(crate) fn modifier_callback_arity(self) -> Option<usize> {
         match self {
             Self::Flip | Self::Outer => Some(2),
