@@ -1,0 +1,27 @@
+<< "res"
+
+>> (finalization_error, ensure, on_error)
+
+finalization_error[~e, ~c] ::
+    | primary_failed ~e
+    | cleanup_failed ~c
+    | both_failed ~e (() ^ ~c)
+
+-- Map the original primary failure so its provenance survives. On dual
+-- failure, keep the original cleanup Result within the combined error.
+
+settle(primary: ~a ^ ~e, cleanup: () ^ ~c): ~a ^ finalization_error[~e, ~c] := ?= res.optional primary =>
+    ?1 value : res.map (\ unused -> value) (res.maperr &cleanup_failed cleanup)
+    ?0 : ? (res.ok cleanup)
+        (res.maperr &primary_failed primary)
+        (res.maperr (\ error -> both_failed error cleanup) primary)
+
+ensure(primary: !(~a ^ ~e), cleanup: !(() ^ ~c)): !(~a ^ finalization_error[~e, ~c]) := ! =>
+    outcome := ! primary
+    final := ! cleanup
+    settle outcome final
+
+on_error(handler: ~e -> !(() ^ ~c), primary: !(~a ^ ~e)): !(~a ^ finalization_error[~e, ~c]) := ! =>
+    outcome := ! primary
+    ^= (res.map &^1 outcome) =>
+        error : settle outcome (! (@ handler error))

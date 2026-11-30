@@ -179,4 +179,6 @@ typed formatting, interpolation, and explicit Unicode normalization.
 
 [Context transformers](modules/effects/transformers.flx) uses explicit Optional and Result policies over checked outer contexts.
 
+[Typed action finalization](modules/effects/finalization-demo.flx) preserves primary and cleanup failures. See the [finalization contract](modules/effects/finalization.md).
+
 [Lazy stream windows](basics/stream-windows.flx) request only complete overlapping windows.

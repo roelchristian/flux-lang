@@ -209,3 +209,162 @@ s:!(()^ioerr) := wrap (!^{ ! print "unused"; });
     )
     .accepts("", "done\n");
 }
+
+const FINALIZATION: &str = include_str!("../../examples/modules/effects/finalization.flx");
+
+fn finalization_fixture(source: &str) -> Fixture {
+    let fixture = Fixture::canonical(source);
+    fixture.write("finalization.flx", FINALIZATION);
+    fixture
+}
+
+#[test]
+fn structured_finalization_keeps_order_across_typed_outcomes_and_replay() {
+    finalization_fixture(
+        r#"<< "./finalization.flx" : fin
+work(ok: b): !(z ^ s) := ! =>
+    mark := ! print "work"
+    ? ok (^1 19z) (^0 "primary")
+
+cleanup(ok: b): !(() ^ z) := ! =>
+    mark := ! print "cleanup"
+    ? ok (^1 ()) (^0 11z)
+
+one := fin.ensure (work 1b) (cleanup 1b)
+two := fin.ensure (work 0b) (cleanup 1b)
+three := fin.ensure (work 1b) (cleanup 0b)
+four := fin.ensure (work 0b) (cleanup 0b)
+
+!^ =>
+    ! print "suspended"
+    ! print (! one)
+    ! print (! two)
+    ! print (! three)
+    ! print (! four)
+    ! print (! four)
+"#
+        .trim_start(),
+    )
+    .accepts(
+        "",
+        concat!(
+            "suspended\n",
+            "work\ncleanup\nok 19\n",
+            "work\ncleanup\nerr primary_failed primary\n",
+            "work\ncleanup\nerr cleanup_failed 11\n",
+            "work\ncleanup\nerr both_failed primary err 11\n",
+            "work\ncleanup\nerr both_failed primary err 11\n",
+        ),
+    );
+}
+
+#[test]
+fn conditional_finalization_leaves_success_alone_and_observes_the_original_error() {
+    finalization_fixture(
+        r#"<< "./finalization.flx" : fin
+work(ok: b): !(z ^ s) := ! =>
+    mark := ! print "work"
+    ? ok (^1 19z) (^0 "primary")
+
+cleanup(error: s): !(() ^ z) := ! =>
+    mark := ! print ("handler", error)
+    ^0 11z
+
+one := fin.on_error &cleanup (work 1b)
+two := fin.on_error &cleanup (work 0b)
+
+!^ =>
+    ! print "suspended"
+    ! print (! one)
+    ! print (! two)
+"#
+        .trim_start(),
+    )
+    .accepts(
+        "",
+        "suspended\nwork\nok 19\nwork\n(handler, primary)\nerr both_failed primary err 11\n",
+    );
+}
+
+#[test]
+fn finalization_retains_primary_and_cleanup_failure_origins() {
+    let base = r#"<< "./finalization.flx" : fin
+primary(ok: b): !(z ^ s) := ! =>
+    ? ok (^1 19z) (^0 "primary-origin")
+cleanup : !(() ^ z) := ! =>
+    ^0 12z
+"#;
+    for (primary, origin, expected) in [
+        ("0b", "main.flx:3:", "both_failed primary-origin err 12"),
+        ("1b", "main.flx:5:", "cleanup_failed 12"),
+    ] {
+        let fixture = finalization_fixture(&format!(
+            "{base}!^ =>\n    value := ^? (! (fin.ensure (primary {primary}) cleanup))\n    ()\n"
+        ));
+        for mode in ["", "run-hir"] {
+            let output = fixture.cli(mode, "");
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            assert!(!output.status.success(), "{mode}");
+            assert!(
+                stderr.contains(origin) && stderr.contains(expected),
+                "{stderr}"
+            );
+        }
+    }
+    let fixture = finalization_fixture(&format!(
+        "{base}<< \"res\"\n!^ =>\n    ^= (res.map (\\ unused -> ()) (! (fin.ensure (primary 0b) cleanup))) =>\n        fin.both_failed _ secondary : ^? secondary\n        _ : ()\n"
+    ));
+    for mode in ["", "run-hir"] {
+        let output = fixture.cli(mode, "");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(!output.status.success(), "{mode}");
+        assert!(
+            stderr.contains("main.flx:5:")
+                && stderr.contains("uncaught operational failure: z: 12"),
+            "{stderr}"
+        );
+    }
+}
+
+#[test]
+fn fatal_diagnostics_bypass_user_finalization_and_do_not_become_typed_failures() {
+    for (primary, cleanup, expected) in [
+        ("bad_primary", "plain_cleanup", "before\n"),
+        ("typed_primary", "bad_cleanup", "primary\nbefore\n"),
+    ] {
+        let fixture = finalization_fixture(&format!(
+            r#"<< "./finalization.flx" : fin
+
+bad_primary : !(z ^ s) := ! =>
+    mark := ! print "before"
+    ^1 (// 1z 0z)
+
+typed_primary : !(z ^ s) := ! =>
+    mark := ! print "primary"
+    ^0 "typed"
+
+plain_cleanup : !(() ^ z) := ! =>
+    mark := ! print "cleanup"
+    ^1 ()
+
+bad_cleanup : !(() ^ z) := ! =>
+    mark := ! print "before"
+    ^0 (// 1z 0z)
+
+!^ =>
+    ! print (! (fin.ensure {primary} {cleanup}))
+"#
+        ));
+        for mode in ["", "run-hir"] {
+            let output = fixture.cli(mode, "");
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            assert!(!output.status.success(), "{mode}");
+            assert_eq!(output.stdout, expected.as_bytes(), "{stderr}");
+            assert!(
+                stderr.contains("division by zero")
+                    && !stderr.contains("uncaught operational failure"),
+                "{stderr}"
+            );
+        }
+    }
+}

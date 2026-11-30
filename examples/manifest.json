@@ -297,6 +297,10 @@
     "stdout": "(12, 14, 60)\n"
   },
   {
+    "entry": "examples/modules/effects/finalization-demo.flx",
+    "stdout": "suspended\nwork\nclose\nerr both_failed primary err 13\nwork\nclose\nerr both_failed primary err 13\n"
+  },
+  {
     "entry": "examples/modules/effects/reader-state-order.flx",
     "stdout": "(err discard, (err keep, 8))\n(14, 8)\nstill suspended\ndeferred\n5\n"
   },
