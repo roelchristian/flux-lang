@@ -50,7 +50,11 @@
   },
   {
     "entry": "examples/basics/lazy-sequences.flx",
-    "stdout": "[0 1 1 2 3 5 8 13]\n[[0 1 1] [2 3 5] [8 13]]\n[2 10 21]\n"
+    "stdout": "[0 1 1 2 3 5 8 13]\n[[0 1 1] [2 3 5] [8 13]]\n[2 10 21]\n([0 2 6 14], [7 7 7])\n"
+  },
+  {
+    "entry": "examples/basics/stream-composition.flx",
+    "stdout": "[(1, one) (2, two)]\n([1 10 2 11 3], [1 2 3])\n[(1, one) (2, two)]\n"
   },
   {
     "entry": "examples/basics/pipeline.flx",
@@ -251,6 +255,22 @@
   {
     "entry": "examples/mathematics/waves.flx",
     "stdout": "([1b 1b 1b 1b], [1b 1b 1b 1b])\n"
+  },
+  {
+    "entry": "examples/modules/abstractiones/aggregation-demo.flx",
+    "stdout": "((5, 2), (0, 0))\n(7, 0)\n(10, 4)\n"
+  },
+  {
+    "entry": "examples/modules/abstractiones/grouping-demo.flx",
+    "stdout": "#{Rome : 7; York : 3}\n"
+  },
+  {
+    "entry": "examples/modules/abstractiones/mergeable-demo.flx",
+    "stdout": "(?1 5/3, ?1 5/3)\n(?0, ?0)\n"
+  },
+  {
+    "entry": "examples/modules/abstractiones/running-demo.flx",
+    "stdout": "[[] [a] [ab] [abc] [abcd]]\n[[ab] [bc] [cd]]\n([[]], [])\n"
   },
   {
     "entry": "examples/modules/algebra/contraction-demo.flx",

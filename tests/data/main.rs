@@ -39,6 +39,7 @@ mod tabula_queries;
 mod tabula_windows;
 mod tail_execution;
 
+mod concursus;
 mod fluxus;
 mod instance_laws;
 mod record_optics;

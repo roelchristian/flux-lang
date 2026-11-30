@@ -2,6 +2,7 @@
 mod support;
 
 mod abstractio;
+mod aggregation;
 mod algebra_witnesses;
 mod calculus;
 mod callable_declarations;
@@ -14,8 +15,10 @@ mod dictionaries;
 mod fallible_actions;
 mod fixed_nominal_heads;
 mod fixture;
+mod grouped_aggregation;
 mod inference_basics;
 mod kinds;
+mod mergeable_aggregation;
 mod nary_tacit;
 mod nominal_functors;
 mod nominal_traversal;
@@ -25,6 +28,7 @@ mod operatoria;
 mod optio;
 mod ordo_structura;
 mod patterns;
+mod running_aggregation;
 mod sequence_patterns;
 mod sequences;
 mod symbolic_calculus_phase1;

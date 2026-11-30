@@ -7,6 +7,10 @@ fn assert_in_every_runtime(source: &str, expected: &str) {
         "tree.flx",
         include_str!("../../examples/modules/traversal/tree.flx"),
     );
+    fixture.write(
+        "ordered.flx",
+        include_str!("../../examples/modules/traversal/ordered.flx"),
+    );
     for mode in [None, Some("run-hir")] {
         for generic in [false, true] {
             let mut command = canonical_flux();

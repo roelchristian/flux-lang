@@ -428,6 +428,14 @@ pub enum CoreOp {
     StreamFold,
     StreamCollect,
     StreamUnfold,
+    StreamIterate,
+    StreamRepeat,
+    StreamDrop,
+    StreamTakeWhile,
+    StreamScan,
+    StreamZip,
+    StreamConcat,
+    StreamInterleave,
     ActionBindResult,
     ActionTraverseResult,
     StreamFoldWith,
@@ -595,6 +603,14 @@ impl CoreOp {
                 | Self::StreamFoldWith
                 | Self::StreamCollect
                 | Self::StreamUnfold
+                | Self::StreamIterate
+                | Self::StreamRepeat
+                | Self::StreamDrop
+                | Self::StreamTakeWhile
+                | Self::StreamScan
+                | Self::StreamZip
+                | Self::StreamConcat
+                | Self::StreamInterleave
         )
     }
 

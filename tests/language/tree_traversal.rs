@@ -1,6 +1,7 @@
 //! Source-library traversal delegates operational ordering to checked evidence.
 use crate::support::{canonical_flux, configure_execution, TempDir};
 
+const ORDERED: &str = include_str!("../../examples/modules/traversal/ordered.flx");
 const TREE: &str = include_str!("../../examples/modules/traversal/tree.flx");
 
 #[test]
@@ -32,6 +33,7 @@ deferred : !trees.tree[z] := trees.traverse &observe source
 "#,
     );
     fixture.write("tree.flx", TREE);
+    fixture.write("ordered.flx", ORDERED);
     let expected = "(?0, err left, [])\nconstructed\n0\n1\n2\n7\n0\n1\n2\n7\n";
     for generic in [false, true] {
         for mode in [None, Some("run-hir")] {
@@ -76,6 +78,7 @@ deferred : !trees.tree[z] := trees.traverse &observe source
 "#,
     );
     fixture.write("tree.flx", TREE);
+    fixture.write("ordered.flx", ORDERED);
     for generic in [false, true] {
         for mode in [None, Some("run-hir")] {
             let mut command = canonical_flux();

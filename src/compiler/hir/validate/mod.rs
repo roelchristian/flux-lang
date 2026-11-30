@@ -93,23 +93,42 @@ fn definition(
             return Err(bad());
         }
     }
-    if let Some(inputs) = p.shape_inputs(def.symbol) {
+    if let Some(contract) = p.shape_contracts(def.symbol) {
         let bad = || invalid(def.span, "invalid HIR array shape input contract");
-        if inputs.len() != def.formals.len() || inputs.iter().all(Option::is_none) {
+        if contract.inputs.len() != def.formals.len()
+            || (contract.inputs.iter().all(Option::is_none) && contract.output.is_none())
+        {
             return Err(bad());
         }
         let mut ty = &def.scheme.ty;
-        for input in inputs.iter() {
+        for input in &contract.inputs {
             let Type::Fun(arg, rest) = ty else {
                 return Err(bad());
             };
             if input
                 .as_ref()
-                .is_some_and(|input| !valid_shape_input(input, arg, 0))
+                .is_some_and(|input| !valid_shape(input, arg, 0, false))
             {
                 return Err(bad());
             }
             ty = rest;
+        }
+        if let Some(output) = &contract.output {
+            let known = crate::core::shape::unconditional_slots(&contract.inputs);
+            if def.formals.is_empty()
+                || !valid_shape(output, ty, 0, true)
+                || !output.requires_return_check()
+                || (output.framed()
+                    && !contract.inputs.iter().flatten().any(|input| {
+                        matches!(input, crate::core::shape::Refinement::FramedArray(_))
+                    }))
+                || !output.slots_guaranteed(&known)
+            {
+                return Err(invalid(
+                    def.span,
+                    "invalid HIR computed array result contract or frame",
+                ));
+            }
         }
     }
     if !def.formals.is_empty() {
@@ -121,31 +140,55 @@ fn definition(
     Ok(())
 }
 
-fn valid_shape_input(input: &crate::core::shape::Refinement, ty: &Type, depth: usize) -> bool {
-    use crate::core::shape::{Dimension, Refinement, MAX_RANK, MAX_VARIABLES, MAX_WRAPPER_DEPTH};
+fn valid_shape(
+    input: &crate::core::shape::Refinement,
+    ty: &Type,
+    depth: usize,
+    computed: bool,
+) -> bool {
+    use crate::core::shape::{
+        Dimension, Operand, Refinement, MAX_RANK, MAX_VARIABLES, MAX_WRAPPER_DEPTH,
+    };
 
     if depth > MAX_WRAPPER_DEPTH {
         return false;
     }
     match (input, ty) {
-        (Refinement::Array(dims), ty) => {
-            ty.array_element().is_some()
+        (Refinement::Array(dims) | Refinement::FramedArray(dims), ty) => {
+            (computed || depth == 0 || !input.framed())
+                && ty.array_element().is_some()
                 && dims.len() <= MAX_RANK
-                && dims
-                    .iter()
-                    .all(|d| !matches!(d, Dimension::Slot(i) if *i >= MAX_VARIABLES))
+                && dims.iter().all(|&d| match d {
+                    Dimension::Slot(i) => i < MAX_VARIABLES,
+                    Dimension::Computed(op, a, b) => {
+                        let valid = |term| match term {
+                            Operand::Exact(n) => usize::try_from(n).is_ok(),
+                            Operand::Slot(i) => i < MAX_VARIABLES,
+                        };
+                        computed
+                            && valid(a)
+                            && valid(b)
+                            && match (a, b) {
+                                (Operand::Exact(a), Operand::Exact(b)) => {
+                                    op.evaluate(a, b).is_some()
+                                }
+                                _ => true,
+                            }
+                    }
+                    _ => true,
+                })
         }
         (Refinement::Optional(inner), Type::Optional(ty)) => {
-            valid_shape_input(inner, ty, depth + 1)
+            valid_shape(inner, ty, depth + 1, computed)
         }
         (Refinement::Result { success, failure }, Type::Result(ok, err)) => {
             (success.is_some() || failure.is_some())
                 && success
                     .as_deref()
-                    .is_none_or(|shape| valid_shape_input(shape, ok, depth + 1))
+                    .is_none_or(|shape| valid_shape(shape, ok, depth + 1, computed))
                 && failure
                     .as_deref()
-                    .is_none_or(|shape| valid_shape_input(shape, err, depth + 1))
+                    .is_none_or(|shape| valid_shape(shape, err, depth + 1, computed))
         }
         _ => false,
     }
@@ -959,7 +1002,10 @@ pub fn validate(p: &HirProgram) -> Result<(), Error> {
             }
         }
     }
-    if p.shape_inputs.keys().any(|id| !callables.contains_key(id)) {
+    if p.shape_contracts
+        .keys()
+        .any(|id| !callables.contains_key(id))
+    {
         return Err(invalid(
             Span::default(),
             "HIR shape contract lacks a callable declaration",

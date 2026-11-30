@@ -1,0 +1,24 @@
+<< "./aggregation.flx" : agg
+<< "stream"
+
+count_step(count: n, unused: ~a): n := + count 1n
+to_integer(x: n): z := : z x
+
+total : agg.aggregation[z, z, z] := agg.aggregation =>
+    initial := 0z
+    step := &+
+    finish := &(.)
+
+count : agg.aggregation[z, n, n] := agg.aggregation =>
+    initial := 0n
+    step := &count_step
+    finish := &(.)
+
+positive(x: z): b := > x 0z
+empty : ?z := ?0
+gtotal := agg.filter &positive (agg.product total count)
+
+!^ =>
+    ! print (agg.run gtotal [1z -2z 4z 0z], agg.run gtotal [])
+    ! print (agg.run total (?1 7z), agg.run total empty)
+    ! print agg.run_stream (agg.product total count) (stream.map &to_integer (stream.range 1n 4n))

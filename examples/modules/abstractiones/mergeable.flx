@@ -1,0 +1,24 @@
+>> (mergeable, to_aggregation, run, run_chunks)
+
+<< "./aggregation.flx" : agg
+
+mergeable[~a, ~s, ~b] ::
+    identity : ~s
+    lift     : ~a -> ~s
+    merge/2  : ~s -> ~s -> ~s
+    finish   : ~s -> ~b
+
+to_aggregation(w: mergeable[~a, ~s, ~b]): agg.aggregation[~a, ~s, ~b] :=
+    agg.aggregation =>
+        initial := .identity w
+        step := \ (state, item) -> @@ (.merge w) (state, @ (.lift w) item)
+        finish := .finish w
+
+run(w: mergeable[~a, ~s, ~b], source: ~t[~a]): ~b | foldable ~t :=
+    agg.run (to_aggregation w) source
+
+run_chunks(w: mergeable[~a, ~s, ~b], chunks: [[~a]]): ~b :=
+    ordered := to_aggregation w
+    merge_chunk := \ (state, items) -> @@ (.merge w) (state, /: (.step ordered) (.initial ordered) items)
+    final := /: merge_chunk (.identity w) chunks
+    @ (.finish w) final

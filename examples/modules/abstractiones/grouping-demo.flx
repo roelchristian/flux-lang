@@ -1,0 +1,21 @@
+<< "./aggregation.flx" : agg
+<< "./grouping.flx" : grouped
+
+reading ::
+    city : s
+    value : z
+
+add_row(total: z, row: reading): z := + total (.value row)
+by_city : agg.aggregation[reading, z, z] := agg.aggregation =>
+    initial := 0z
+    step := &add_row
+    finish := &(.)
+
+measurements : #reading := #[
+    reading { city := "Rome", value := 2z }
+    reading { city := "York", value := 3z }
+    reading { city := "Rome", value := 5z }
+]
+
+!^ =>
+    ! print grouped.group_table by_city &.city measurements

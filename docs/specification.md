@@ -1187,7 +1187,8 @@ Guards visit only the actual Optional or Result payload: absence and a Result
 branch without a refinement bind no dimension slots. Wrappers on a shape path
 are limited to 16.
 
-Output refinements require a static proof: for example, literal `form` or
+An output refinement without computed dimensions requires a static proof:
+for example, literal `form` or
 `arr.reshape` shapes, permutations, trailing-axis broadcasts, reductions and
 matrix or explicit axis contractions can establish dimensions. A result marked
 with `_` requires proof of rank but not of that axis's size. If the compiler
@@ -1202,6 +1203,44 @@ right-hand side, or an ordinary typed error such as `singular`.
 << "lin"
 solve/2 : array[q | ~n ~n] -> array[q | ~n] -> array[q | ~n] ^ linerr =>
     lin.solve $1 $2
+```
+
+A callable result axis may also use one prefix computation:
+`(+ D1 D2)` or `(* D1 D2)`. Leaves are unsuffixed naturals or dimension
+variables bound by a direct shaped array input. There is no nesting,
+subtraction, wildcard operand, or dimension arithmetic in an input shape.
+A computed result contract may not use slots supplied only by an Optional
+or Result input branch, since that branch might not run. The type checker
+still rejects an established contradiction. It can track simple facts such
+as the extra seeded-scan cell. Every computed result contract checks
+the shape after a successful return, including when the same fact is
+available statically at a call site. The check uses native-index checked
+arithmetic, charges bounded work, and applies to saturated direct and
+first-class calls. It visits only shaped result branches present in the
+value. Existing constant/variable-only output contracts still need a
+static proof. These contracts do not introduce a general arithmetic solver.
+
+```flux
+flat_matrix(x: array[z | ~m ~n]): array[z | (* ~m ~n)] :=
+    form [# x] (,. x)
+prefixes(x: array[z | ~n]): array[z | (+ ~n 1)] := \: &+ 0z x
+```
+
+A callable may use one named leading variadic frame, written
+`array[a | ~frame... SUFFIX]`. The ellipsis is attached to its name.
+A direct array input binds the frame to every axis before its fixed suffix;
+the frame may be empty. Other occurrences of that frame must match the
+same observed rank and extents exactly. The frame name cannot also name
+one scalar axis. A result can retain the frame behind Optional or Result,
+but a possibly inactive branch of an input cannot bind it. Known call
+sites propagate the frame and suffix of a successful result; dynamic
+inputs and returns are checked at saturation and return respectively.
+No implicit frame broadcast, multiple frame variables, or inferred
+variadic unification is performed.
+
+```flux
+carry(x: array[z | ~frame... ~n]): array[z | ~frame... ~n] := x
+compatible(a: array[z | ~frame... 2], b: array[z | ~frame... 3]): array[z | ~frame... 2] := a
 ```
 
 Known named references, partial applications, literal tuple applications and
@@ -1986,9 +2025,17 @@ items, call callbacks or perform I/O.
 | `stream.from XS` | Share an already evaluated sequence `[a]`. |
 | `stream.range START COUNT` | Yield COUNT successive naturals beginning at START. Compute and check each exact value only on demand. |
 | `stream.unfold SEED STEP` | Pull from a function of type `s -> ?(a,s)`. Each present pair gives the next item and state; absence ends the stream. |
+| `stream.iterate F SEED` | An open stream starting with SEED. The first pull does not call `F:a -> a`; every later pull calls it once on the previous element. |
+| `stream.repeat X` | An open stream yielding the already evaluated X on every pull. |
 | `stream.map F S`, `@: F S` | Map a unary function in pull order. Both use the same checked lazy plan, including first-class references with a stream operand. |
 | `stream.filter P S` | Keep only items with a true predicate. |
 | `stream.take N S` | Yield at most N items; zero never pulls. A limit prevents evaluation of an unrequested suffix, unlike the eager semantics of `query.limit`. |
+| `stream.drop N S` | Lazily discard the first N items or end if the source is exhausted. The discarded prefix still incurs its upstream work and can fail. |
+| `stream.takewhile P S` | Yield items up to the first false result of `P:a -> b`. Inspect and discard that item, then stop pulling from upstream. An earlier downstream limit may prevent reaching it. |
+| `stream.scan F SEED S` | Yield SEED without pulling upstream, then give one new accumulator per demanded item using `F:s -> a -> s`. An empty source still emits the seed. |
+| `stream.zip A B` | Pull left, then right, yielding a pair until one side ends. If right ends first, the already pulled left item is discarded; its work and failures remain observable. Left exhaustion does not probe right. |
+| `stream.concat A B` | Drain the left stream before opening the right. |
+| `stream.interleave A B` | Alternate left then right; once one side ends, drain the other. A pull may still be unproductive or exhaust work on its chosen side. |
 | `stream.batch N S` | Yield consecutive sequences of at most N items. N must be positive and within the collection element limit. Emit a final nonempty partial batch. |
 | `stream.foldwith F SEED S` | Fold incrementally with a curried callback `acc -> a -> acc`, in upstream order. Callback-first order matches `/:` and `arr.fold AXIS F SEED A`. |
 | `stream.fold SEED F S` | The same stream fold with the original seed-first operand order. |
@@ -1996,13 +2043,22 @@ items, call callbacks or perform I/O.
 
 A callback may return an action as an ordinary value; stream execution does
 not force it. Streams are opaque to printing, comparison and hashing. The
-stage limit is 128 transformations per plan. Work (including rejected
+stage limit is 128 transformations or composition edges on any path.
+A plan admits at most 4,096 expanded source and stage occurrences; shared
+plans count once per pull position, not once per alias. Each occurrence has
+fresh cursor state on every terminal run, and unused branches do not open.
+Composition does not prefetch or use length hints to reorder pulls. Work (including rejected
 items), exact sizes, tracked memory, live frames and cancellation stay
 under the ordinary runtime policy. A streaming fold may visit more items
-than may be materialized at once. An open unfold should be consumed through
-`take` or an independently finite termination condition.
+than may be materialized at once. Bound `iterate`, `repeat`, and an open
+`unfold` with a downstream finite demand (such as `take`) or a stopping
+predicate known to become false. `drop` by itself does not bound an open
+stream. A first false `takewhile` closes the upstream cursor: a batch
+after it can still flush a partial group, but earlier unrequested items
+are not pulled. Downstream limits also suppress unrequested scan seeds.
 
-See [lazy sequences](../examples/basics/lazy-sequences.flx). File-backed
+See [lazy sequences](../examples/basics/lazy-sequences.flx) and
+[composed streams](../examples/basics/stream-composition.flx). File-backed
 sources are not a part of the pure stream API. `arrow.fold` remains the
 separate effectful IPC stream fold; incremental CSV and Parquet scans and
 out-of-core relational operators are not provided here.
