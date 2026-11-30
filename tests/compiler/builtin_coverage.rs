@@ -267,6 +267,11 @@ const CANONICAL_SYMBOLIC: &[Case] = &[
         ",. (arr.@[] [1n] [2n] &(+/ ,.) (#* [3n] [1z 2z 3z]))",
         "[3 5]",
     ),
+    (
+        "arr.sum_axis",
+        ",. (+/[1] (#* [2n 2n] [1z 2z 3z 4z]))",
+        "[4 6]",
+    ),
 ];
 
 const PURE_CONTEXTS: &[Case] = &[
