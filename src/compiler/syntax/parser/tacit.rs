@@ -62,6 +62,7 @@ enum Kind {
     Chain(Vec<Tacit>),
     Pair(Vec<Tacit>),
     Sequence(Vec<Tacit>),
+    Dense(Vec<usize>, Vec<Tacit>),
     Product(Box<Tacit>, Box<Tacit>),
     Modifier(combinators::Combinator, Option<Box<Tacit>>, Box<Tacit>),
     Fork(Box<Tacit>, Vec<Tacit>),
@@ -199,6 +200,15 @@ fn branch(tacit: Tacit, cx: Context, origins: &mut Vec<Origin>) -> Expr {
                 .map(|term| branch(term, cx, origins))
                 .collect(),
         ),
+        Kind::Dense(shape, terms) => {
+            let mark = origins.len();
+            let elements = terms
+                .into_iter()
+                .map(|term| branch(term, cx, origins))
+                .collect();
+            let detached = origins.split_off(mark);
+            super::dense_literals::lower(shape, elements, detached, origins)
+        }
         Kind::Product(f, g) => {
             let mark = origins.len();
             let f = function(*f, cx.function(), origins, true);

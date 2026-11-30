@@ -355,6 +355,22 @@ impl AnnotationParser<'_> {
             TypeAnnotationKind::Result(Box::new(lhs), Box::new(rhs)),
         ))
     }
+    fn array_shape(&mut self) -> PResult<Vec<ArrayDimension>> {
+        let mut dims = Vec::new();
+        while !self.eat("]") {
+            let frame = matches!(dims.first(), Some(ArrayDimension::Frame(_)));
+            if dims.len() - usize::from(frame) == crate::core::shape::MAX_RANK {
+                return self.err("array shape rank exceeds 16");
+            }
+            let axis = self.array_dimension()?;
+            if matches!(axis, ArrayDimension::Frame(_)) && !dims.is_empty() {
+                return self.err("a variadic array frame must be the first shape component");
+            }
+            dims.push(axis);
+        }
+        Ok(dims)
+    }
+
     fn atom(&mut self) -> PResult<TypeAnnotation> {
         self.nested(Self::atom_impl)
     }
@@ -384,6 +400,15 @@ impl AnnotationParser<'_> {
                 let v = self.arrow(&["]"])?;
                 self.expect("]")?;
                 Sequence(Box::new(v))
+            }
+            "[|" => {
+                let payload = Box::new(self.arrow(&["|", "]"])?);
+                if self.eat("|") {
+                    ShapedArray(payload, self.array_shape()?)
+                } else {
+                    self.expect("]")?;
+                    NamedApply("array".into(), vec![*payload])
+                }
             }
             "#[" => {
                 let mut fields = Vec::new();
@@ -480,20 +505,7 @@ impl AnnotationParser<'_> {
                     };
                     let first = self.arrow(ends)?;
                     if name == "array" && (self.eat("|") || self.eat(";")) {
-                        let mut dims = Vec::new();
-                        while !self.eat("]") {
-                            let frame = matches!(dims.first(), Some(ArrayDimension::Frame(_)));
-                            if dims.len() - usize::from(frame) == crate::core::shape::MAX_RANK {
-                                return self.err("array shape rank exceeds 16");
-                            }
-                            let axis = self.array_dimension()?;
-                            if matches!(axis, ArrayDimension::Frame(_)) && !dims.is_empty() {
-                                return self.err(
-                                    "a variadic array frame must be the first shape component",
-                                );
-                            }
-                            dims.push(axis);
-                        }
+                        let dims = self.array_shape()?;
                         return Ok(self.node(start, ShapedArray(Box::new(first), dims)));
                     }
                     let mut args = vec![first];

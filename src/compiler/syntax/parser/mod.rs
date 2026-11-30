@@ -14,6 +14,7 @@ mod blocks;
 mod combinators;
 mod comprehensions;
 mod declarations;
+mod dense_literals;
 mod expressions;
 mod lookahead;
 mod origins;

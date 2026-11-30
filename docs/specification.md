@@ -1309,6 +1309,28 @@ as indivisible tokens: separate distinct operators and selectors, for example
 its existing meaning. Shared operators keep their
 [sequence semantics](#sequence-operators-and-reductions) on sequences.
 
+A rectangular literal starts with `[|`. Its scalar cells are evaluated in
+row-major order, using the same checked element and allocation semantics as
+`#*`. Nested bracket rows must all have the same shape; ragged rows or a
+mixture of rows and cells at one depth are errors. Parenthesize a
+sequence-valued cell to distinguish it from a row. An empty literal denotes a
+length-zero vector; nested empty rows preserve their explicit zero extent.
+Use `#*` for a rank-zero value, a computed shape, or dimensions that cannot be
+conveyed by written rows.
+
+```flux
+v : [|z | 3] := [|1z 2z 3z]
+m : [|z | 2 3] := [|
+    [1z 2z 3z]
+    [4z 5z 6z]
+]
+scalar : [|z |] := #* [] [7z]
+```
+
+The type `[|a]` is equivalent to `array[a]`. An explicit shape section
+`[|a | DIMS]` uses the same refinements as `array[a | DIMS]`, including
+an empty section for rank zero. Ordinary `[a]` remains a sequence type.
+
 ### Optional shape refinements
 
 A named or tacit callable parameter, callable result, or immutable value may
