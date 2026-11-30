@@ -1,8 +1,12 @@
 //! Lower comprehensions to checked, ordered collection operations.
 
-use super::{originated, Binding, Expr, Origin, PResult, Parser, Stmt, TypeAnnotation};
+use super::{
+    originated, Binding, Expr, Origin, PResult, Parser, Stmt, SyntaxPolicy, TypeAnnotation,
+};
 use crate::{lexer::is_ident, Error};
 use std::{collections::HashMap, ops::Range};
+
+mod dense;
 
 // Generated nested closures have constant size per qualifier. Bound the
 // depth introduced by a long flat qualifier list before recursively checking it.
@@ -41,6 +45,28 @@ impl Parser {
         self.find(self.pos, &[";"], &[closing])
     }
 
+    /// A contextual opener is reserved only when adjacent to a bracket
+    /// containing a top-level stage separator. The same names remain ordinary
+    /// bindings and type names everywhere else; lexical bindings shadow it.
+    pub(super) fn attached_comprehension(&self, head: &crate::lexer::Token) -> bool {
+        self.lookup(&head.text).is_none() && self.attached_comprehension_at(head, self.pos)
+    }
+
+    /// Lexical test shared with the arity scan, which applies its own scope.
+    pub(super) fn attached_comprehension_at(
+        &self,
+        head: &crate::lexer::Token,
+        open: usize,
+    ) -> bool {
+        self.syntax == SyntaxPolicy::Canonical
+            && matches!(head.text.as_str(), "stream" | "context")
+            && self
+                .toks
+                .get(open)
+                .is_some_and(|next| next.text == "[" && head.end == next.start)
+            && self.find(open + 1, &[";"], &["]"]).is_some()
+    }
+
     fn comprehension_piece(
         &mut self,
         parse: impl FnOnce(&mut Self) -> PResult<Expr>,
@@ -76,6 +102,7 @@ impl Parser {
     ) -> PResult<Expr> {
         let dictionary = opener == "#{";
         let table = opener == "#[";
+        let lazy = opener == "stream[";
         let closing = if dictionary { "}" } else { "]" };
         let separator = self
             .comprehension_separator(closing)
@@ -96,7 +123,8 @@ impl Parser {
             self.scopes.pop();
             let (qualifiers, projection) = elements?;
             let span = opening..self.offset();
-            let generated = self.named_comprehension(first, input, qualifiers, projection, span);
+            let generated =
+                self.named_comprehension(first, input, qualifiers, projection, span, lazy);
             let pairs = push_stage(&mut stages, opening, generated);
             if dictionary {
                 let position = self.offset();
@@ -162,7 +190,7 @@ impl Parser {
         }
         self.expect(closing)?;
         let span = opening..self.toks[self.pos - 1].end;
-        let body = self.finish_comprehension(stages, span.clone());
+        let body = self.finish_comprehension(stages, span.clone(), lazy);
         let body = if table {
             self.origins.push(Origin::new(&body, Some(span.clone())));
             Expr::Call("#[".into(), vec![body])
@@ -189,15 +217,17 @@ impl Parser {
         qualifiers: Vec<Qualifier>,
         projection: Piece,
         span: Range<usize>,
+        lazy: bool,
     ) -> Piece {
         let mark = self.origins.len();
         let projection_span = projection.span.clone();
         let projected = projection.into_expr(&mut self.origins);
-        let mut body = originated(
-            Expr::Array(vec![projected]),
-            Some(projection_span),
-            &mut self.origins,
-        );
+        let mut body = self.comprehension_leaf(vec![projected], Some(projection_span), lazy);
+        let bind = if lazy {
+            crate::core::comprehensio::STREAM_FLATMAP
+        } else {
+            "@>>"
+        };
         for qualifier in qualifiers.into_iter().rev() {
             body = match qualifier {
                 Qualifier::Select(predicate) => {
@@ -205,7 +235,7 @@ impl Parser {
                     let span = predicate.span.clone();
                     let predicate = predicate.into_expr(&mut self.origins);
                     self.origins.extend(body_origins);
-                    let empty = originated(Expr::Array(vec![]), None, &mut self.origins);
+                    let empty = self.comprehension_leaf(Vec::new(), None, lazy);
                     originated(
                         Expr::Cases(vec![(predicate, body)], Box::new(empty)),
                         Some(span),
@@ -235,7 +265,7 @@ impl Parser {
                     let span = source.span.clone();
                     let source = source.into_expr(&mut self.origins);
                     originated(
-                        Expr::Call("@>>".into(), vec![callback, source]),
+                        Expr::Call(bind.into(), vec![callback, source]),
                         Some(span),
                         &mut self.origins,
                     )
@@ -249,11 +279,29 @@ impl Parser {
         );
         let input = self.comprehension_name(input);
         Piece::detach(
-            Expr::Call("@>>".into(), vec![callback, input]),
+            Expr::Call(bind.into(), vec![callback, input]),
             span,
             mark,
             &mut self.origins,
         )
+    }
+
+    fn comprehension_leaf(
+        &mut self,
+        items: Vec<Expr>,
+        span: Option<Range<usize>>,
+        lazy: bool,
+    ) -> Expr {
+        let array = originated(Expr::Array(items), span.clone(), &mut self.origins);
+        if lazy {
+            originated(
+                Expr::Call(crate::core::comprehensio::STREAM_LEAF.into(), vec![array]),
+                span,
+                &mut self.origins,
+            )
+        } else {
+            array
+        }
     }
 
     /// Application takes the whole stage as its operand before invoking the
@@ -264,13 +312,18 @@ impl Parser {
         &mut self,
         mut stages: Vec<(String, Piece)>,
         span: Range<usize>,
+        lazy: bool,
     ) -> Expr {
         let mark = self.origins.len();
         let (_, final_stage) = stages.pop().expect("comprehension has a projection");
         let mut body = final_stage.into_expr(&mut self.origins);
         for (name, input) in stages.into_iter().rev() {
             let source = input.span.clone();
-            let annotation = TypeAnnotation::sequence_of_hole(source.clone());
+            let annotation = if lazy {
+                TypeAnnotation::stream_of_hole(source.clone())
+            } else {
+                TypeAnnotation::sequence_of_hole(source.clone())
+            };
             let step = originated(
                 Expr::TypedLambda(vec![name], vec![Some(annotation)], Box::new(body)),
                 Some(source),
@@ -318,6 +371,11 @@ impl Parser {
                     Qualifier::Bind(name, value)
                 });
             } else {
+                if opener == "context[" {
+                    return self.err(
+                        "contextual comprehensions do not admit guards; express rejection in the chosen context",
+                    );
+                }
                 qualifiers.push(Qualifier::Select(self.ordinary_comprehension_piece(false)?));
             }
         }
@@ -454,6 +512,92 @@ impl Parser {
             return self.err("comprehension qualifier limit exceeded");
         }
         Ok(())
+    }
+
+    /// Expand an explicitly contextual comprehension into checked bind and
+    /// introduction. No operator or rejection behavior is inferred by syntax.
+    pub(super) fn contextual_comprehension(
+        &mut self,
+        opening: usize,
+        source: impl FnOnce(&mut Self) -> PResult<Expr>,
+    ) -> PResult<Expr> {
+        let Some(separator) = self.comprehension_separator("]") else {
+            return self.err("expected `;` and a named generator in contextual comprehension");
+        };
+        let projection_start = self.pos;
+        self.pos = separator + 1;
+        if !is_ident(self.peek()) || self.at(self.pos + 1) != ":" {
+            return self.err("contextual comprehension requires a named generator `NAME : SOURCE`");
+        }
+        let first = self.ident()?;
+        self.expect(":")?;
+        let input = self.comprehension_piece(source)?;
+        self.scopes
+            .push(HashMap::from([(first.clone(), Binding::Value)]));
+        let tail = self.named_comprehension_tail(projection_start, separator, "context[");
+        self.scopes.pop();
+        let (qualifiers, projection) = tail?;
+        if self.peek() == ";" {
+            return self.err("contextual comprehensions do not admit postselection");
+        }
+        self.expect("]")?;
+        let end = self.toks[self.pos - 1].end;
+        let mark = self.origins.len();
+        let projection_span = projection.span.clone();
+        let payload = projection.into_expr(&mut self.origins);
+        let mut body = originated(
+            Expr::Call("@1".into(), vec![payload]),
+            Some(projection_span),
+            &mut self.origins,
+        );
+        for qualifier in qualifiers.into_iter().rev() {
+            body = match qualifier {
+                Qualifier::Generate(name, input) => self.contextual_generator(name, input, body),
+                Qualifier::Bind(name, value) => {
+                    let body_origins = self.origins.split_off(mark);
+                    let span = value.span.clone();
+                    let value = value.into_expr(&mut self.origins);
+                    self.origins.extend(body_origins);
+                    originated(
+                        Expr::Block(
+                            vec![generated_binding(name, value, span.clone())],
+                            Some(Box::new(body)),
+                        ),
+                        Some(span),
+                        &mut self.origins,
+                    )
+                }
+                Qualifier::Select(_) => unreachable!("contextual parsing rejects guards"),
+            };
+        }
+        body = self.contextual_generator(first, input, body);
+        self.origins.pop(); // The ordinary or tacit parser owns the root.
+        let mut pending = vec![(&body, self.depth)];
+        while let Some((expr, depth)) = pending.pop() {
+            if depth >= MAX_EXPANSION {
+                return Err(
+                    Error::new(opening, "expanded comprehension depth limit exceeded")
+                        .with_excerpt(end),
+                );
+            }
+            expr.for_each_child(|child| pending.push((child, depth + 1)));
+        }
+        Ok(body)
+    }
+
+    fn contextual_generator(&mut self, name: String, source: Piece, body: Expr) -> Expr {
+        let callback = originated(
+            Expr::Lambda(vec![name], Box::new(body)),
+            None,
+            &mut self.origins,
+        );
+        let span = source.span.clone();
+        let source = source.into_expr(&mut self.origins);
+        originated(
+            Expr::Call("@>>".into(), vec![callback, source]),
+            Some(span),
+            &mut self.origins,
+        )
     }
 }
 

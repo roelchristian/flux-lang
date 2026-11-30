@@ -87,7 +87,7 @@ pub(crate) fn comprehension_separators(
     for (i, token) in tokens.iter().enumerate() {
         if let Some(delimiter) = Delimiter::opening(&token.text) {
             let candidate = match token.text.as_str() {
-                "#[" => true,
+                "#[" | "[|" => true,
                 "#{" => canonical_dictionary,
                 "[" => !i
                     .checked_sub(1)

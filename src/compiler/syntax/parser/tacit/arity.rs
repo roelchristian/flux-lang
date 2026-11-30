@@ -86,6 +86,25 @@ impl Analyzer<'_> {
         self.parser.end_of_group(at).filter(|close| *close < end)
     }
 
+    fn attached_comprehension_close(&self, head: usize, end: usize) -> Option<usize> {
+        let word = self.parser.at(head);
+        if !matches!(word, "stream" | "context")
+            || (self.lookup)(word).is_some()
+            || (self.unresolved)(word).is_some()
+            || self
+                .ordinary_shadows
+                .iter()
+                .rev()
+                .any(|&i| self.parser.at(i) == word)
+            || !self
+                .parser
+                .attached_comprehension_at(&self.parser.toks[head], head + 1)
+        {
+            return None;
+        }
+        self.group(head + 1, end)
+    }
+
     fn grouped_item(&mut self, close: usize, depth: usize, collect: bool) -> ScanResult<()> {
         self.term(close, depth + 1, true, collect)
     }
@@ -112,6 +131,19 @@ impl Analyzer<'_> {
                     collect && roles.callback_arity(i).is_none(),
                 )?;
             }
+            return Ok(());
+        }
+        if let Some(close) = self.attached_comprehension_close(start, end) {
+            let stage = self
+                .parser
+                .find(start + 2, &[";"], &["]"])
+                .expect("attached opener requires a stage separator");
+            self.at = stage + 1;
+            if is_ident(self.text()) && self.parser.at(self.at + 1) == ":" {
+                self.at += 2;
+            }
+            self.grouped_item(close, depth, collect)?;
+            self.at = close + 1;
             return Ok(());
         }
         let word = self.parser.at(start);
@@ -330,7 +362,10 @@ impl Analyzer<'_> {
             return Ok(());
         }
         let start = self.at;
-        if let Some(close) = self.group(start, end) {
+        if let Some(close) = self
+            .group(start, end)
+            .or_else(|| self.attached_comprehension_close(start, end))
+        {
             self.at = close + 1;
             return Ok(());
         }

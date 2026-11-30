@@ -36,6 +36,9 @@ pub(super) fn signature(op: CoreOp, xs: &[&Type], out: &Type, at: Span) -> Resul
         (StreamConcat | StreamInterleave, [left, right], out) => {
             left.stream_element().is_some() && same(left, right) && same(left, out)
         }
+        (StreamFlatMap, [Type::Fun(input, output), plan], out) => {
+            stream(plan, input) && out.stream_element().is_some() && same(out, output)
+        }
         (StreamMap, [Type::Fun(input, output), plan], out) => {
             stream(plan, input) && stream(out, output)
         }

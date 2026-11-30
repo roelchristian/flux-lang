@@ -806,3 +806,91 @@ never := [: 0n (@[] 0n . (stream.range 1n 3n))
         &[],
     );
 }
+
+#[test]
+fn lazy_comprehension_reuses_exhausted_generator_cursors_and_charges_empty_pulls() {
+    equivalent_canonical(
+        r#"
+<< "stream"
+xs := stream[x ; x: stream.range 1n 6000n, = x 6000n]
+!^ =>
+    ! print (stream.collect xs)
+"#,
+        Outcome::Ok("[6000]\n"),
+        &[],
+    );
+    equivalent_canonical(
+        r#"
+<< "stream"
+xs := stream[x ; x: stream.repeat 1n, 0b]
+!^ =>
+    ! print (stream.collect (stream.take 1n xs))
+"#,
+        Outcome::Fault {
+            stdout: "",
+            diagnostic: &["R0001", "execution limit exhausted"],
+        },
+        &[("FLUX_MAX_WORK", "400")],
+    );
+}
+
+#[test]
+fn lazy_generator_signature_is_independently_validated_before_execution() {
+    let source = r#"
+<< "stream"
+plan := stream[x ; x: stream.range 1n 3n]
+!^ =>
+    ! print (stream.collect plan)
+"#;
+    let ast = parser::parse_with_syntax(source, parser::SyntaxPolicy::Canonical).unwrap();
+    let prepared = prepare(&ast, Mode::Script, Policy::TypedOnly).unwrap();
+    let mut forged = prepared.hir().unwrap().clone();
+    let node = forged
+        .arena
+        .iter_mut()
+        .find(|node| {
+            matches!(
+                node.kind,
+                ExprKind::Call(Target::Builtin(CoreOp::StreamFlatMap), _)
+            )
+        })
+        .expect("dependent generator call");
+    node.ty = Type::stream(Type::Prim(Prim::B));
+    let error = flux_lang::hir::validate(&forged).unwrap_err();
+    assert!(error.message.contains("stream"), "{error}");
+    let mut stdout = Vec::new();
+    assert!(hir_eval::run_with_output(&forged, &mut stdout).is_err());
+    assert!(stdout.is_empty());
+}
+
+#[test]
+fn dependent_streams_count_every_stage_through_the_composed_cursor_route() {
+    use std::fmt::Write;
+
+    let mut source = String::from("<< \"stream\"\nid(x:z):z := x\ninside_0 := stream.from [7z]\n");
+    for n in 1..=63 {
+        writeln!(source, "inside_{n} := stream.map &id inside_{}", n - 1).unwrap();
+    }
+    source.push_str("outside_0 := stream[y ; x: stream.from [1z], y: inside_63]\n");
+    for n in 1..=62 {
+        writeln!(source, "outside_{n} := stream.map &id outside_{}", n - 1).unwrap();
+    }
+    // 63 inner maps + 62 outer maps + two generator edges + one concat edge.
+    source.push_str("merged := stream.concat outside_62 (stream.from [8z])\n");
+    equivalent_canonical(
+        &format!("{source}!^ =>\n    ! print (stream.collect merged)\n"),
+        Outcome::Ok("[7 8]\n"),
+        &[],
+    );
+    equivalent_canonical(
+        &format!("{source}!^ =>\n    ! print (stream.collect (stream.map &id merged))\n"),
+        Outcome::Fault {
+            stdout: "",
+            diagnostic: &[
+                "R0001",
+                "stream plan stage limit exceeded by a dependent generator",
+            ],
+        },
+        &[],
+    );
+}

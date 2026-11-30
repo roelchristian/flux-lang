@@ -133,6 +133,16 @@ impl Parser {
             }
             return Ok(Expr::Call(qualifier.builtin.canonical.into(), args));
         }
+        if self.attached_comprehension(&t) {
+            self.expect("[")?;
+            return if t.text == "stream" {
+                self.collection_comprehension(0, "stream[", |p| {
+                    p.ordinary_comprehension_source(effect)
+                })
+            } else {
+                self.contextual_comprehension(t.start, |p| p.ordinary_comprehension_source(effect))
+            };
+        }
         match t.text.as_str() {
             "(" => {
                 if self.eat(")") {
@@ -156,6 +166,9 @@ impl Parser {
                     self.origins.pop();
                     Ok(first)
                 }
+            }
+            "[|" if self.comprehension_separator("]").is_some() => {
+                self.dense_comprehension(0, effect, |p| p.ordinary_comprehension_source(effect))
             }
             "[|" => {
                 let mark = self.origins.len();
