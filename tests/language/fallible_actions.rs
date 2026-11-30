@@ -368,3 +368,161 @@ bad_cleanup : !(() ^ z) := ! =>
         }
     }
 }
+
+fn bracket_fixture(source: &str) -> Fixture {
+    let fixture = finalization_fixture(source);
+    fixture.write(
+        "bracket.flx",
+        include_str!("../../examples/modules/effects/bracket.flx"),
+    );
+    fixture
+}
+
+#[test]
+fn bracket_is_suspended_and_replays_acquisition_use_and_release_in_order() {
+    bracket_fixture(
+        r#"<< "./bracket.flx" : scope
+
+acquire(ok: b): !(z ^ s) := ! =>
+    mark := ! print "acquire"
+    ? ok (^1 7z) (^0 "acquire failed")
+
+consume(ok: b, token: z): !(z ^ z) := ! =>
+    mark := ! print ("use", token)
+    ? ok (^1 (+ token 2z)) (^0 token)
+
+release(ok: b, token: z): !(() ^ b) := ! =>
+    mark := ! print ("release", token)
+    ? ok (^1 ()) (^0 0b)
+
+one := scope.bracket (acquire 0b) (@ &consume 1b) (@ &release 1b)
+two := scope.bracket (acquire 1b) (@ &consume 1b) (@ &release 1b)
+three := scope.bracket (acquire 1b) (@ &consume 0b) (@ &release 1b)
+four := scope.bracket (acquire 1b) (@ &consume 1b) (@ &release 0b)
+five := scope.bracket (acquire 1b) (@ &consume 0b) (@ &release 0b)
+
+!^ =>
+    ! print "suspended"
+    ! print (! one)
+    ! print (! two)
+    ! print (! three)
+    ! print (! four)
+    ! print (! five)
+    ! print (! five)
+"#,
+    )
+    .accepts(
+        "",
+        concat!(
+            "suspended\n",
+            "acquire\nerr acquisition_failed acquire failed\n",
+            "acquire\n(use, 7)\n(release, 7)\nok 9\n",
+            "acquire\n(use, 7)\n(release, 7)\nerr after_acquisition primary_failed 7\n",
+            "acquire\n(use, 7)\n(release, 7)\nerr after_acquisition cleanup_failed 0b\n",
+            "acquire\n(use, 7)\n(release, 7)\nerr after_acquisition both_failed 7 err 0b\n",
+            "acquire\n(use, 7)\n(release, 7)\nerr after_acquisition both_failed 7 err 0b\n",
+        ),
+    );
+}
+
+#[test]
+fn bracket_retains_the_acquiring_or_using_origin() {
+    let base = r#"<< "./bracket.flx" : scope
+acquire(ok: b): !(z ^ s) := ! =>
+    ? ok (^1 7z) (^0 "acquire-origin")
+consume(token: z): !(z ^ z) := ! =>
+    ^0 token
+release(token: z): !(() ^ b) := ! =>
+    ^0 0b
+"#;
+    for (ok, origin, expected) in [
+        ("0b", "main.flx:3:", "acquisition_failed acquire-origin"),
+        (
+            "1b",
+            "main.flx:5:",
+            "after_acquisition both_failed 7 err 0b",
+        ),
+    ] {
+        let fixture = bracket_fixture(&format!(
+            "{base}!^ =>\n    value := ^? (! (scope.bracket (acquire {ok}) &consume &release))\n    ()\n"
+        ));
+        for mode in ["", "run-hir"] {
+            let output = fixture.cli(mode, "");
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            assert!(!output.status.success(), "{mode}");
+            assert!(
+                stderr.contains(origin) && stderr.contains(expected),
+                "{stderr}"
+            );
+        }
+    }
+}
+
+#[test]
+fn bracket_skips_callbacks_after_fatal_control_and_defers_the_release_factory() {
+    for (acquire, consume, release, origin, stdout) in [
+        (
+            "bad_acquire",
+            "consume",
+            "release",
+            "main.flx:4:",
+            "acquire\n",
+        ),
+        (
+            "good_acquire",
+            "bad_consume",
+            "bad_release_factory",
+            "main.flx:16:",
+            "acquire\nuse\n",
+        ),
+        (
+            "good_acquire",
+            "consume",
+            "bad_release_factory",
+            "main.flx:23:",
+            "acquire\nuse\n",
+        ),
+    ] {
+        let fixture = bracket_fixture(&format!(
+            r#"<< "./bracket.flx" : scope
+bad_acquire : !(z ^ s) := ! =>
+    mark := ! print "acquire"
+    ^1 (// 3z 0z)
+good_acquire : !(z ^ s) := ! =>
+    mark := ! print "acquire"
+    ^1 7z
+
+consume(token: z): !(z ^ z) := ! =>
+    mark := ! print "use"
+    ^1 token
+
+bad_consume(token: z): !(z ^ z) := ! =>
+    mark := ! print "use"
+
+    ^1 (// token 0z)
+
+release(token: z): !(() ^ b) := ! =>
+    mark := ! print "release"
+    ^1 ()
+
+bad_release_factory(token: z): !(() ^ b) :=
+    quotient := // token 0z
+    release quotient
+
+!^ =>
+    ! print (! (scope.bracket {acquire} &{consume} &{release}))
+"#
+        ));
+        for mode in ["", "run-hir"] {
+            let output = fixture.cli(mode, "");
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            assert!(!output.status.success(), "{mode}");
+            assert_eq!(output.stdout, stdout.as_bytes(), "{stderr}");
+            assert!(
+                stderr.contains(origin) && stderr.contains("division by zero"),
+                "{stderr}"
+            );
+            assert!(!stderr.contains("uncaught operational failure"), "{stderr}");
+        }
+    }
+}

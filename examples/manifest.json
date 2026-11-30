@@ -297,6 +297,10 @@
     "stdout": "(12, 14, 60)\n"
   },
   {
+    "entry": "examples/modules/effects/bracket-demo.flx",
+    "stdout": "suspended\nacquire\n(use, 7)\n(release, 7)\nerr after_acquisition both_failed 7 err release failed\nacquire\n(use, 7)\n(release, 7)\nerr after_acquisition both_failed 7 err release failed\n"
+  },
+  {
     "entry": "examples/modules/effects/finalization-demo.flx",
     "stdout": "suspended\nwork\nclose\nerr both_failed primary err 13\nwork\nclose\nerr both_failed primary err 13\n"
   },
