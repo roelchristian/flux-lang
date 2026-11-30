@@ -30,6 +30,7 @@ impl Engine<'_> {
         let Some(item) = self.nominal_structure_item(ContextMethod::Traverse, &source) else {
             return Ok(None);
         };
+        self.require_nominal_role(ContextMethod::Traverse, &source)?;
         let (owner, arguments) = source.nominal_parts().expect("nominal traversal source");
         let position = self.result.nominal_payload_positions[owner];
         let effect = if form == ContextForm::Traverse {

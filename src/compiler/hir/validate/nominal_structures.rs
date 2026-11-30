@@ -80,7 +80,9 @@ pub(super) fn signature(
         }
         _ => false,
     };
-    valid.then_some(true).ok_or_else(bad)
+    valid.then_some(()).ok_or_else(bad)?;
+    capabilities.require_nominal_role(role, source, at)?;
+    Ok(true)
 }
 
 fn effect_payload(op: CoreOp, head: Option<u32>, ty: &Type) -> Option<(&Type, Option<&Type>)> {

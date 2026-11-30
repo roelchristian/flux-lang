@@ -3,15 +3,15 @@
 inc => + . 1z
 
 choices : cx.compose[[_], ?_, z] := cx.wrap [?1 2z ?0 ?1 6z]
-mapped := cx.map &inc choices
-one : cx.compose[?_, [_], z] := cx.pure 9z
+mapped := @: inc choices
+one : cx.compose[?_, [_], z] := @1 9z
 
 pending : !?z := ! =>
     mark := ! print "running"
     ?1 10z
 
 wrapped : cx.compose[!_, ?_, z] := cx.wrap pending
-deferred := cx.unwrap (cx.map &inc wrapped)
+deferred := cx.unwrap (@: inc wrapped)
 
 !^ =>
     ! print (cx.unwrap mapped, cx.unwrap one)

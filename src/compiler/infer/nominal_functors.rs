@@ -4,13 +4,18 @@ use crate::{
     core::operation::ContextMethod,
     parser::{Program, Stmt},
     types::{
-        nominal_functor_requirements, valid_nominal_context_scheme, Class, Constraint, Scheme,
+        nominal_context_requirements, valid_nominal_context_scheme, Class, Constraint,
+        ContextRequirements, Scheme, Type,
     },
 };
-use std::collections::{BTreeMap, HashMap};
+use std::collections::HashMap;
 
 impl Engine<'_> {
-    pub(super) fn install_nominal_contexts(&mut self, program: &Program) -> R<()> {
+    pub(super) fn install_nominal_contexts(
+        &mut self,
+        program: &Program,
+        provisional: &ContextRequirements,
+    ) -> R<()> {
         if program.context_instances.is_empty() {
             return Ok(());
         }
@@ -68,7 +73,7 @@ impl Engine<'_> {
                     .insert(owner, position);
             }
         }
-        let mut conditional_maps = BTreeMap::new();
+        let mut requirements = ContextRequirements::new();
         for declaration in &program.context_instances {
             self.start = declaration.start;
             let owner = self
@@ -115,21 +120,20 @@ impl Engine<'_> {
                         "(~a -> ~m[~b]) -> T[~a] -> ~m[T[~b]] | traversal ~m"
                     }
                 };
-                let conditional_map = *role == ContextMethod::Map
-                    && self
-                        .result
-                        .nominal_constructor_positions
-                        .contains_key(&owner);
+                let conditional = self
+                    .result
+                    .nominal_constructor_positions
+                    .contains_key(&owner);
                 let invalid = format!(
                     "{} needs an explicit {}signature {expected}, keeping any independently quantified fixed arguments unchanged",
                     role.name(),
-                    if *role == ContextMethod::Traverse || conditional_map { "" } else { "unqualified " }
+                    if *role == ContextMethod::Traverse || conditional { "" } else { "unqualified " }
                 );
                 if params.len() != role.arity()
                     || param_types.iter().any(Option::is_none)
                     || result_type.is_none()
                     || (*role != ContextMethod::Traverse
-                        && !conditional_map
+                        && !conditional
                         && self.qualifiers.contains_key(start))
                 {
                     return Err(self.err(invalid));
@@ -148,38 +152,37 @@ impl Engine<'_> {
                 vars.sort_unstable();
                 let mut scheme = Scheme::mono(function(signature.args.into_iter(), signature.out));
                 scheme.vars = vars;
-                if *role == ContextMethod::Traverse {
-                    let Some([(qualifier, name)]) = self.qualifiers.get(start).map(Vec::as_slice)
-                    else {
-                        return Err(self.err(invalid));
-                    };
+                let qualifiers = self.qualifiers.get(start);
+                let infer = qualifiers.is_some_and(Vec::is_empty);
+                for (class, name) in qualifiers.into_iter().flatten() {
                     let Some(AnnotationVariable::Constructor(head)) = signature.explicit.get(name)
                     else {
-                        return Err(self.err(invalid));
+                        return Err(self.err(&invalid));
                     };
-                    if Class::parse(qualifier) != Some(Class::TraversalEffect) {
-                        return Err(self.err(invalid));
-                    }
+                    let class = Class::parse(class)
+                        .filter(|class| class.contextual().is_some())
+                        .ok_or_else(|| self.err(&invalid))?;
+                    scheme.constraints.push(Constraint {
+                        class,
+                        ty: Class::constructor_obligation(*head),
+                    });
+                }
+                if infer && *role == ContextMethod::Traverse {
+                    // A provisional registration only checks the role's
+                    // shape; the checked body must provide ordered evidence.
+                    let Type::Fun(_, rest) = &scheme.ty else {
+                        return Err(self.err(&invalid));
+                    };
+                    let Type::Fun(_, output) = rest.as_ref() else {
+                        return Err(self.err(&invalid));
+                    };
+                    let Type::ApplyCtor(head, _) = output.as_ref() else {
+                        return Err(self.err(&invalid));
+                    };
                     scheme.constraints.push(Constraint {
                         class: Class::TraversalEffect,
                         ty: Class::constructor_obligation(*head),
                     });
-                }
-                if conditional_map {
-                    for (class, name) in self.qualifiers.get(start).into_iter().flatten() {
-                        let Some(AnnotationVariable::Constructor(head)) =
-                            signature.explicit.get(name)
-                        else {
-                            return Err(self.err(&invalid));
-                        };
-                        if Class::parse(class) != Some(Class::Functor) {
-                            return Err(self.err(&invalid));
-                        }
-                        scheme.constraints.push(Constraint {
-                            class: Class::Functor,
-                            ty: Class::constructor_obligation(*head),
-                        });
-                    }
                 }
                 if !valid_nominal_context_scheme(
                     &owner,
@@ -191,17 +194,22 @@ impl Engine<'_> {
                 ) {
                     return Err(self.err(invalid));
                 }
-                if conditional_map {
-                    let slots = nominal_functor_requirements(
-                        position,
-                        self.result.nominal_constructor_positions.get(&owner),
-                        &scheme,
-                    )
-                    .expect("validated functor scheme");
-                    if !slots.is_empty() {
-                        conditional_maps.insert(owner.clone(), slots);
-                    }
-                }
+                let needs = nominal_context_requirements(
+                    position,
+                    self.result.nominal_constructor_positions.get(&owner),
+                    *role,
+                    &scheme,
+                )
+                .expect("validated contextual scheme");
+                let key = (owner.clone(), *role);
+                requirements.insert(
+                    key.clone(),
+                    if infer {
+                        provisional.get(&key).cloned().unwrap_or_default()
+                    } else {
+                        needs
+                    },
+                );
                 let symbol = self
                     .resolver
                     .declaration(method)
@@ -221,12 +229,6 @@ impl Engine<'_> {
             }
         }
         for ((owner, role), symbol) in &self.result.contextual_methods {
-            if *role != ContextMethod::Map && conditional_maps.contains_key(owner) {
-                self.start = self.resolver.symbol(*symbol).start;
-                return Err(self.err(
-                    "a conditional nominal Functor cannot register other contextual methods",
-                ));
-            }
             if *role == ContextMethod::Traverse
                 && [ContextMethod::Map, ContextMethod::Fold]
                     .iter()
@@ -272,37 +274,63 @@ impl Engine<'_> {
         let capabilities = std::sync::Arc::make_mut(&mut self.cx.capabilities);
         capabilities.register_context_methods(self.result.contextual_methods.keys().cloned());
         capabilities.register_nominal_payloads(self.result.nominal_payload_positions.clone());
-        for (owner, slots) in conditional_maps {
-            capabilities.register_functor_requirements(owner, slots);
+        for ((owner, role), needs) in requirements {
+            capabilities.register_context_requirements(owner, role, needs);
         }
         Ok(())
     }
 
-    pub(super) fn validate_nominal_contexts(&mut self) -> R<()> {
+    pub(super) fn validate_nominal_contexts(&self) -> R<ContextRequirements> {
+        let mut inferred = ContextRequirements::new();
         for ((owner, role), id) in &self.result.contextual_methods {
-            if !self.result.bindings.get(id).is_some_and(|scheme| {
-                let position = self.result.nominal_payload_positions[owner];
-                let slots = self.result.nominal_constructor_positions.get(owner);
-                let requirements_match = *role != ContextMethod::Map
-                    || nominal_functor_requirements(position, slots, scheme).is_some_and(|needs| {
-                        self.cx
-                            .capabilities
-                            .functor_requirements(owner)
-                            .map_or(needs.is_empty(), |declared| *declared == needs)
-                    });
-                requirements_match
-                    && valid_nominal_context_scheme(
-                        owner,
-                        self.nominal_arities[owner],
-                        self.result.nominal_payload_positions[owner],
-                        self.result.nominal_constructor_positions.get(owner),
-                        *role,
-                        scheme,
-                    )
-            }) {
-                self.start = self.resolver.symbol(*id).start;
-                return Err(self.err("the checked nominal context method is not polymorphic at its declared signature"));
+            let start = self.resolver.symbol(*id).start;
+            let position = self.result.nominal_payload_positions[owner];
+            let slots = self.result.nominal_constructor_positions.get(owner);
+            let error = || {
+                let mut error = self.err("the checked nominal context method is not polymorphic at its declared signature");
+                error.start = start;
+                error.end = start;
+                error
+            };
+            let scheme = self.result.bindings.get(id).ok_or_else(error)?;
+            if !valid_nominal_context_scheme(
+                owner,
+                self.nominal_arities[owner],
+                position,
+                slots,
+                *role,
+                scheme,
+            ) {
+                return Err(error());
             }
+            let needs = nominal_context_requirements(position, slots, *role, scheme)
+                .expect("validated contextual scheme");
+            if self.qualifiers.get(&start).is_some_and(Vec::is_empty) {
+                inferred.insert((owner.clone(), *role), needs);
+            } else if self
+                .cx
+                .capabilities
+                .context_requirements(owner, *role)
+                .map_or(!needs.is_empty(), |declared| *declared != needs)
+            {
+                return Err(error());
+            }
+        }
+        Ok(inferred)
+    }
+
+    pub(super) fn require_nominal_role(&mut self, role: ContextMethod, ty: &Type) -> R<()> {
+        let ty = self.resolve(ty)?;
+        let (owner, args) = ty
+            .nominal_parts()
+            .ok_or_else(|| self.err("expected nominal contextual owner"))?;
+        let mut leaves = Vec::new();
+        self.cx
+            .capabilities
+            .nominal_role_obligations(owner, role, args, &mut leaves)
+            .map_err(|why| self.err(why))?;
+        for constraint in leaves {
+            self.req(constraint.class, &constraint.ty)?;
         }
         Ok(())
     }

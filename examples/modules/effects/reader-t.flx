@@ -1,4 +1,4 @@
->> (reader_t, wrap, run, pure, lift, ask, local, map, bind)
+>> (reader_t, wrap, run, pure, lift, ask, local, map, ap, bind)
 
 reader_t[~m/1, ~r, ~a] ::
     run/1 : ~r -> ~m[~a]
@@ -22,5 +22,18 @@ local(f: ~r -> ~s, x: reader_t[~m, ~s, ~a]): reader_t[~m, ~r, ~a] :=
 map(f: ~a -> ~b, x: reader_t[~m, ~r, ~a]): reader_t[~m, ~r, ~b] | functor ~m :=
     wrap (\ env -> @: f (run x env))
 
+ap(f: reader_t[~m, ~r, ~a -> ~b], x: reader_t[~m, ~r, ~a]): reader_t[~m, ~r, ~b] | applicative ~m :=
+    wrap (\ env -> @:: (run f env) (run x env))
+
 bind(f: ~a -> reader_t[~m, ~r, ~b], x: reader_t[~m, ~r, ~a]): reader_t[~m, ~r, ~b] | monad ~m :=
     wrap (\ env -> @>> (\ item -> run (@ f item) env) (run x env))
+
+functor reader_t[3] ::
+    map := &map
+
+applicative reader_t ::
+    pure := &pure
+    apply := &ap
+
+monad reader_t ::
+    bind := &bind

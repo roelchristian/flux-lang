@@ -410,3 +410,93 @@ ref : (z -> z) -> wrap[?_, z] -> wrap[?_, z] := &@:
     hir_eval::run_with_output(&program, &mut stdout).unwrap_err();
     assert!(stdout.is_empty());
 }
+
+#[test]
+fn conditional_nominal_bind_rechecks_role_premises_and_declarations_before_execution() {
+    use flux_lang::{hir::ContextMethod, types::Class};
+    for body in ["@>> f x", "use_monad f x", "@ (reference f) x"] {
+        let source = r#"
+box[~m/1, ~a] ::
+    | boxed ~m[~a]
+
+get(x: box[~m, ~a]): ~m[~a] := ?= x =>
+    boxed item : item
+
+map_box(f: ~a -> ~b, x: box[~m, ~a]): box[~m, ~b] | functor ~m :=
+    boxed (@: f (get x))
+pure_box(x: ~a): box[~m, ~a] | applicative ~m := boxed (@1 x)
+ap_box(f: box[~m, ~a -> ~b], x: box[~m, ~a]): box[~m, ~b] | applicative ~m :=
+    boxed (@:: (get f) (get x))
+bind_box(f: ~a -> box[~m, ~b], x: box[~m, ~a]): box[~m, ~b] | monad ~m :=
+    boxed (@>> (\ item -> get (@ f item)) (get x))
+
+instance box[2] ::
+    @: := map_box
+    @1 := pure_box
+    @:: := ap_box
+    @>> := bind_box
+
+use_monad(f: ~a -> ~m[~b], x: ~m[~a]): ~m[~b] | monad ~m := @>> f x
+reference(f: ~a -> box[~m, ~b]): box[~m, ~a] -> box[~m, ~b] | monad ~m := @ &@>> f
+guard(f: ~a -> box[~m, ~b], x: box[~m, ~a]): box[~m, ~b] | monad ~m :=
+    BODY
+
+next(x: z): box[?_, z] := @1 (+ x 1z)
+x : box[?_, z] := boxed (?1 2z)
+y := guard &next x
+!^ =>
+    ! print "must not run"
+"#;
+        let original = checked(&source.replace("BODY", body));
+        let mut altered = original.clone();
+        let guard = altered
+            .groups
+            .iter_mut()
+            .flatten()
+            .find(|def| {
+                def.formals.len() == 2
+                    && def
+                        .scheme
+                        .constraints
+                        .first()
+                        .is_some_and(|c| c.class == Class::Monad)
+                    && altered.arena[def.body.0].span.start > source.find("guard(").unwrap_or(0)
+            })
+            .expect("checked nominal caller");
+        guard.scheme.constraints.clear();
+        let failure = hir::validate(&altered).unwrap_err();
+        assert_eq!(failure.structured().unwrap().category, Category::InvalidHir);
+        let expected = if body == "use_monad f x" {
+            "lacks functor"
+        } else {
+            "lacks monad"
+        };
+        assert!(failure.message.contains(expected), "{failure:?}");
+        let mut stdout = Vec::new();
+        hir_eval::run_with_output(&altered, &mut stdout).unwrap_err();
+        assert!(stdout.is_empty());
+
+        let mut altered = original;
+        let method = altered
+            .arena
+            .iter()
+            .find_map(|node| match node.kind {
+                ExprKind::Reference(Target::NominalContext(ContextMethod::Bind, method)) => {
+                    Some(method)
+                }
+                _ => None,
+            })
+            .expect("checked bind reference");
+        let def = altered
+            .groups
+            .iter_mut()
+            .flatten()
+            .find(|def| def.symbol == method)
+            .unwrap();
+        def.scheme.constraints.clear();
+        let failure = hir::validate(&altered).unwrap_err();
+        assert_eq!(failure.structured().unwrap().category, Category::InvalidHir);
+        hir_eval::run_with_output(&altered, &mut stdout).unwrap_err();
+        assert!(stdout.is_empty());
+    }
+}

@@ -4,7 +4,7 @@ use super::{invalid, operations::relational_same, CoreOp, Error, HirProgram, Spa
 use crate::hir::{program::NominalLayout, Definition, ExprKind, ExprNode, Step, Target};
 use crate::resolve::SymbolId;
 use crate::types::{
-    nominal_functor_requirements, Capabilities, CapabilityMember, Class, Constraint,
+    nominal_context_requirements, Capabilities, CapabilityMember, Class, Constraint,
     ConstructorHead, ConstructorHeadRef, NominalId, Prim, Row, Type,
 };
 const QUERY_TYPE_ID: usize = usize::MAX - 128;
@@ -86,19 +86,17 @@ impl<'a> CheckedCapabilities<'a> {
         catalogue.register_context_methods(self.program.contextual_methods.keys().cloned());
         catalogue.register_nominal_payloads(self.program.nominal_payload_positions.clone());
         for ((owner, role), id) in &self.program.contextual_methods {
-            if *role != crate::core::operation::ContextMethod::Map {
-                continue;
-            }
             if let (Some(&position), Some(def)) = (
                 self.program.nominal_payload_positions.get(owner),
                 self.definitions().get(id),
             ) {
-                if let Some(slots) = nominal_functor_requirements(
+                if let Some(slots) = nominal_context_requirements(
                     position,
                     self.program.nominal_constructor_positions.get(owner),
+                    *role,
                     &def.scheme,
                 ) {
-                    catalogue.register_functor_requirements(owner.clone(), slots);
+                    catalogue.register_context_requirements(owner.clone(), *role, slots);
                 }
             }
         }
@@ -121,12 +119,36 @@ impl<'a> CheckedCapabilities<'a> {
         catalogue
             .obligations(class, ty, &mut leaves)
             .map_err(|why| invalid(at, why))?;
-        if !leaves.is_empty() {
-            self.pending
-                .borrow_mut()
-                .extend(leaves.into_iter().map(|c| (self.current.get(), c)));
-        }
+        self.record_requirements(leaves);
         Ok(())
+    }
+
+    pub(super) fn require_nominal_role(
+        &self,
+        role: crate::core::operation::ContextMethod,
+        ty: &Type,
+        at: Span,
+    ) -> Result<(), Error> {
+        let (owner, args) = ty
+            .nominal_parts()
+            .ok_or_else(|| invalid(at, "expected nominal contextual owner"))?;
+        let mut leaves = Vec::new();
+        self.nominal
+            .get_or_init(|| self.derive())
+            .nominal_role_obligations(owner, role, args, &mut leaves)
+            .map_err(|why| invalid(at, why))?;
+        self.record_requirements(leaves);
+        Ok(())
+    }
+
+    fn record_requirements(&self, leaves: Vec<Constraint>) {
+        if !leaves.is_empty() {
+            self.pending.borrow_mut().extend(
+                leaves
+                    .into_iter()
+                    .map(|constraint| (self.current.get(), constraint)),
+            );
+        }
     }
 
     pub(super) fn structure(

@@ -4,6 +4,21 @@ Current rules: [language reference](docs/specification.md). Early drafts, plans,
 reviews, and measurements survive in the [pinned archive index](https://github.com/roelchristian/flux-lang/blob/7562ea9f8b3048f92ce858d7646409f69f977d50/docs/archive/README.md).
 For later snapshots, use the [reference history](https://github.com/roelchristian/flux-lang/commits/main/docs/specification.md).
 
+## Draft 0.73 Genera II
+
+- Extend existing nominal registrations so mapping, introduction,
+  application, bind, folding, and traversal methods on kinded owners
+  can require evidence from fixed unary constructor parameters. A concrete operation checks
+  the selected method's requirements; a polymorphic capability admits
+  the entire class, including its prerequisites.
+- Register the OptionalT, ResultT, ReaderT, and StateT source-library
+  wrappers. Application and bind retain the order and early-exit rules
+  of the chosen transformer. Generic Compose gains Applicative, not
+  Monad. WriterT still takes an explicit monoid witness.
+- Constructor selection is static. Only the existing native contexts
+  satisfy the ordered traversal-effect capability; wrapping or naming
+  a suspension does not execute it.
+
 ## Draft 0.72 Consolidatio II
 
 - Reconcile the release manifest, CLI banner, and language reference with

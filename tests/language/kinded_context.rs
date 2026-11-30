@@ -50,7 +50,7 @@ fn wrong_kinds_and_unsupported_qualifiers_are_not_registered() {
         (
             LIB.replace(
                 "tagged[~m, ~b] :=\n    wrap",
-                "tagged[~m, ~b] | monad ~m :=\n    wrap",
+                "tagged[~m, ~b] | eq ~a :=\n    wrap",
             ),
             "keeping any independently quantified fixed arguments unchanged",
         ),
@@ -184,5 +184,32 @@ bad(f: ~a -> ~b, x: w.wrapper[~m, ~a]): w.wrapper[~m, ~b] := {call}
         assert!(!out.status.success() && out.stdout.is_empty());
         let stderr = String::from_utf8_lossy(&out.stderr);
         assert!(stderr.contains("functor"), "{stderr}");
+    }
+}
+
+#[test]
+fn nominal_map_can_require_a_stronger_capability_of_its_fixed_head() {
+    let setup = r#"<< "./wrapper.flx" : w
+lift(f: ~a -> ~b, x: ~g[~a]): ~g[~b] | functor ~g := @: f x
+inc(x: z): z := + x 1z
+source := w.wrap (?1 4z)
+"#;
+    let conditional = CONDITIONAL.replace("| functor ~m :=", "| monad ~m :=");
+    let accepted = Fixture::canonical(&format!(
+        "{setup}result := @: inc source\n!^ =>\n    ! print (w.unwrap result)\n"
+    ));
+    accepted.write("wrapper.flx", &conditional);
+    accepted.accepts("", "?1 5\n");
+
+    // The inner wrapper is a Functor but has no registered Monad instance.
+    for call in ["@: inc nested", "lift &inc nested"] {
+        let rejected = Fixture::canonical(&format!(
+            "{setup}nested := w.wrap source\nresult := {call}\n"
+        ));
+        rejected.write("wrapper.flx", &conditional);
+        let out = rejected.cli("check", "");
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(!out.status.success() && out.stdout.is_empty(), "{stderr}");
+        assert!(stderr.contains("does not satisfy monad"), "{stderr}");
     }
 }

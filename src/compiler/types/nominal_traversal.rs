@@ -1,5 +1,5 @@
 //! Rank-one source contracts for structural contextual methods.
-use super::{Class, Constraint, NominalId, Scheme, Type};
+use super::{Class, ConstructorHead, NominalId, Scheme, Type};
 use std::collections::BTreeSet;
 
 /// The arity and single varying position of a nominal context.
@@ -19,8 +19,18 @@ impl PayloadSlot {
         Some((args.get(self.index)?, args))
     }
 
-    pub(crate) fn accepts_fold(self, owner: &NominalId, scheme: &Scheme) -> bool {
-        fn check(slot: PayloadSlot, owner: &NominalId, scheme: &Scheme) -> Option<bool> {
+    pub(crate) fn accepts_fold(
+        self,
+        owner: &NominalId,
+        kinded: Option<&BTreeSet<usize>>,
+        scheme: &Scheme,
+    ) -> bool {
+        fn check(
+            slot: PayloadSlot,
+            owner: &NominalId,
+            kinded: Option<&BTreeSet<usize>>,
+            scheme: &Scheme,
+        ) -> Option<bool> {
             let (f, rest) = arrow(&scheme.ty)?;
             let (seed, rest) = arrow(rest)?;
             let (source, out) = arrow(rest)?;
@@ -35,22 +45,29 @@ impl PayloadSlot {
                     && out == acc
                     && next == acc
                     && source_item == item
-                    && scheme.constraints.is_empty()
-                    && precisely_quantifies(scheme, &[*item_id, *acc_id], slot, source_args),
+                    && precisely_quantifies(
+                        scheme,
+                        &[*item_id, *acc_id],
+                        slot,
+                        kinded,
+                        source_args,
+                    ),
             )
         }
-        check(self, owner, scheme).unwrap_or(false)
+        check(self, owner, kinded, scheme).unwrap_or(false)
     }
 
     pub(crate) fn accepts_traverse(
         self,
         owner: &NominalId,
+        kinded: Option<&BTreeSet<usize>>,
         scheme: &Scheme,
         effect: Class,
     ) -> bool {
         fn check(
             slot: PayloadSlot,
             owner: &NominalId,
+            kinded: Option<&BTreeSet<usize>>,
             scheme: &Scheme,
             effect: Class,
         ) -> Option<bool> {
@@ -75,15 +92,20 @@ impl PayloadSlot {
                         .zip(result_args)
                         .enumerate()
                         .all(|(index, (a, b))| index == slot.index || a == b)
-                    && scheme.constraints.as_slice()
-                        == [Constraint {
-                            class: effect,
-                            ty: Class::constructor_obligation(*head),
-                        }]
-                    && precisely_quantifies(scheme, &[*a_id, *b_id, *head], slot, source_args),
+                    && scheme.constraints.iter().any(|constraint| {
+                        constraint.class == effect
+                            && constraint.ty == Class::constructor_obligation(*head)
+                    })
+                    && precisely_quantifies(
+                        scheme,
+                        &[*a_id, *b_id, *head],
+                        slot,
+                        kinded,
+                        source_args,
+                    ),
             )
         }
-        check(self, owner, scheme, effect).unwrap_or(false)
+        check(self, owner, kinded, scheme, effect).unwrap_or(false)
     }
 }
 
@@ -98,6 +120,7 @@ fn precisely_quantifies(
     scheme: &Scheme,
     method_vars: &[u32],
     slot: PayloadSlot,
+    kinded: Option<&BTreeSet<usize>>,
     source_args: &[Type],
 ) -> bool {
     if !scheme.row_lacks.is_empty() {
@@ -111,8 +134,15 @@ fn precisely_quantifies(
     }
     for (index, arg) in source_args.iter().enumerate() {
         if index != slot.index {
-            let Type::Var(id) = arg else {
-                return false;
+            let id = match arg {
+                Type::Constructor(head) if kinded.is_some_and(|slots| slots.contains(&index)) => {
+                    let ConstructorHead::Var(id) = head.as_ref() else {
+                        return false;
+                    };
+                    id
+                }
+                Type::Var(id) if !kinded.is_some_and(|slots| slots.contains(&index)) => id,
+                _ => return false,
             };
             if !vars.insert(*id) {
                 return false;
@@ -125,6 +155,7 @@ fn precisely_quantifies(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::types::Constraint;
 
     fn fun(a: Type, b: Type) -> Type {
         Type::Fun(Box::new(a), Box::new(b))
@@ -160,9 +191,9 @@ mod tests {
         };
         let mut scheme = Scheme::mono(fold(Type::Var(1)));
         scheme.vars = vec![0, 1, 2, 3];
-        assert!(slot.accepts_fold(&owner, &scheme));
+        assert!(slot.accepts_fold(&owner, None, &scheme));
         scheme.ty = fold(a.clone());
-        assert!(!slot.accepts_fold(&owner, &scheme));
+        assert!(!slot.accepts_fold(&owner, None, &scheme));
     }
 
     #[test]
@@ -187,11 +218,11 @@ mod tests {
             class: requirement,
             ty: Class::constructor_obligation(4),
         }];
-        assert!(slot.accepts_traverse(&owner, &scheme, requirement));
-        assert!(!slot.accepts_traverse(&owner, &scheme, Class::Applicative));
+        assert!(slot.accepts_traverse(&owner, None, &scheme, requirement));
+        assert!(!slot.accepts_traverse(&owner, None, &scheme, Class::Applicative));
         scheme.ty = traverse(5, Type::Var(1));
-        assert!(!slot.accepts_traverse(&owner, &scheme, requirement));
+        assert!(!slot.accepts_traverse(&owner, None, &scheme, requirement));
         scheme.ty = traverse(4, Type::Var(0));
-        assert!(!slot.accepts_traverse(&owner, &scheme, requirement));
+        assert!(!slot.accepts_traverse(&owner, None, &scheme, requirement));
     }
 }
