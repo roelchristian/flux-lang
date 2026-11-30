@@ -1,0 +1,21 @@
+<< "./optional-t.flx" : ot
+<< "./result-t.flx" : rt
+
+spread(x: z): ot.optional_t[[_], z] := ot.wrap [?1 x ?1 (+ x 1z)]
+optional : ot.optional_t[[_], z] := ot.bind &spread (ot.wrap [?1 2z ?0 ?1 6z])
+
+acquire : !(z ^ s) := ! =>
+    mark := ! print "acquired"
+    ^0 "missing"
+
+cannot_continue(x: z): rt.result_t[!_, s, z] := rt.pure (// x 0z)
+stopped : rt.result_t[!_, s, z] := rt.bind &cannot_continue (rt.wrap acquire)
+
+recover(error: s): rt.result_t[!_, z, z] := rt.pure (:z (# error))
+recovered : rt.result_t[!_, z, z] := rt.recover &recover stopped
+
+!^ =>
+    ! print (ot.unwrap optional)
+    ! print "constructed"
+    ! print (! (rt.unwrap stopped))
+    ! print (! (rt.unwrap recovered))

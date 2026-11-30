@@ -12,3 +12,16 @@ choose an effect order, or define bind for arbitrary pairs of monads.
 Use the separate `optional-transformer.flx` and `result-transformer.flx`
 modules when you explicitly want absence or typed failure to short-circuit an
 underlying monadic computation.
+
+## Nominal OptionalT and ResultT
+
+[Nominal transformers](nominal-transformers.flx) uses `optional_t` and
+`result_t` to distinguish different policies in signatures. Their qualified
+`wrap`, `unwrap`, `pure`, `lift`, `map`, `ap`, `bind`, and `recover`
+reuse the suspension and short-circuiting rules of the corresponding
+transparent modules. Only the underlying constructor supplies contextual
+evidence. The wrappers themselves have no automatic contextual instances.
+
+A ResultT recovery may change the error type. Wrapping or composing an
+Action does not force it; explicitly unwrap and force the underlying
+suspension. Each force repeats the effects.
