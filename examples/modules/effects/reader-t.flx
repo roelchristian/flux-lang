@@ -1,0 +1,26 @@
+>> (reader_t, wrap, run, pure, lift, ask, local, map, bind)
+
+reader_t[~m/1, ~r, ~a] ::
+    run/1 : ~r -> ~m[~a]
+
+wrap(f: ~r -> ~m[~a]): reader_t[~m, ~r, ~a] := reader_t =>
+    run := f
+
+run(x: reader_t[~m, ~r, ~a], env: ~r): ~m[~a] := @ (.run x) env
+
+pure(x: ~a): reader_t[~m, ~r, ~a] | applicative ~m :=
+    wrap (\ unused -> @1 x)
+
+lift(x: ~m[~a]): reader_t[~m, ~r, ~a] :=
+    wrap (\ unused -> x)
+
+ask(env: ~r): ~m[~r] | applicative ~m := @1 env
+
+local(f: ~r -> ~s, x: reader_t[~m, ~s, ~a]): reader_t[~m, ~r, ~a] :=
+    wrap (\ env -> run x (@ f env))
+
+map(f: ~a -> ~b, x: reader_t[~m, ~r, ~a]): reader_t[~m, ~r, ~b] | functor ~m :=
+    wrap (\ env -> @: f (run x env))
+
+bind(f: ~a -> reader_t[~m, ~r, ~b], x: reader_t[~m, ~r, ~a]): reader_t[~m, ~r, ~b] | monad ~m :=
+    wrap (\ env -> @>> (\ item -> run (@ f item) env) (run x env))

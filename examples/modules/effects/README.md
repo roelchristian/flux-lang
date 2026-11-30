@@ -25,3 +25,20 @@ evidence. The wrappers themselves have no automatic contextual instances.
 A ResultT recovery may change the error type. Wrapping or composing an
 Action does not force it; explicitly unwrap and force the underlying
 suspension. Each force repeats the effects.
+
+## Nominal ReaderT, StateT, and WriterT
+
+[Nominal environments](nominal-environments.flx) exercises reusable
+environment and state computations and explicit Writer log selection.
+ReaderT reuses the same environment for both stages of bind; StateT
+passes the successful next state to the continuation. StateT over
+Result returns the final state only on success. For a comparison with
+the order that retains state on failure, see
+[Reader and State order](reader-state-order.flx). Neither is a rollback
+mechanism.
+
+The WriterT witness chooses how logs combine, even for the same log
+type; bind always combines the preceding log before the following log.
+These wrappers use qualified operations, not registered instances.
+The examples use named head literals for Action, Optional and Sequence;
+a fixed-error Result head is inferred from the underlying computation.

@@ -1,0 +1,29 @@
+>> (state_t, wrap, run, pure, lift, get, put, modify, map, bind)
+
+state_t[~m/1, ~s, ~a] ::
+    run/1 : ~s -> ~m[(~a, ~s)]
+
+wrap(f: ~s -> ~m[(~a, ~s)]): state_t[~m, ~s, ~a] := state_t =>
+    run := f
+
+run(x: state_t[~m, ~s, ~a], initial: ~s): ~m[(~a, ~s)] := @ (.run x) initial
+
+pure(x: ~a): state_t[~m, ~s, ~a] | applicative ~m :=
+    wrap (\ initial -> @1 (x, initial))
+
+lift(x: ~m[~a]): state_t[~m, ~s, ~a] | functor ~m :=
+    wrap (\ initial -> @: (\ item -> (item, initial)) x)
+
+get(initial: ~s): ~m[(~s, ~s)] | applicative ~m := @1 (initial, initial)
+
+put(next: ~s): state_t[~m, ~s, ()] | applicative ~m :=
+    wrap (\ unused -> @1 ((), next))
+
+modify(f: ~s -> ~s): state_t[~m, ~s, ()] | applicative ~m :=
+    wrap (\ initial -> @1 ((), @ f initial))
+
+map(f: ~a -> ~b, x: state_t[~m, ~s, ~a]): state_t[~m, ~s, ~b] | functor ~m :=
+    wrap (\ initial -> @: (\ pair -> (@ f (.1 pair), .2 pair)) (run x initial))
+
+bind(f: ~a -> state_t[~m, ~s, ~b], x: state_t[~m, ~s, ~a]): state_t[~m, ~s, ~b] | monad ~m :=
+    wrap (\ initial -> @>> (\ pair -> run (@ f (.1 pair)) (.2 pair)) (run x initial))

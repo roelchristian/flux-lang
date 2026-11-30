@@ -1,0 +1,30 @@
+<< "./reader-t.flx" : rd
+<< "./state-t.flx" : st
+<< "./writer-t.flx" : wr
+<< "../algebra/monoid.flx" : algebra
+
+ask(env: z): ?z := rd.ask env
+use_shared(x: z, env: z): ?z := ?1 (+ x env)
+with_shared(x: z): rd.reader_t[?_, z, z] := rd.wrap (@ &use_shared x)
+doubled : rd.reader_t[?_, z, z] := rd.bind &with_shared (rd.wrap &ask)
+
+bump(state: z): (((), z) ^ s) := ^1 ((), + state 5z)
+finish(unit: (), state: z): ((z, z) ^ s) := ^1 (state, state)
+stop(unit: (), state: z): ((z, z) ^ s) := ^0 "halt"
+advance(f: () -> z -> ((z, z) ^ s), initial: z): (z, z) ^ s :=
+    st.run (st.bind (\ unit -> st.wrap (@ f unit)) (st.wrap &bump)) initial
+
+sum : algebra.monoid[z] := algebra.monoid { combine := &+, identity := 0z }
+product : algebra.monoid[z] := algebra.monoid { combine := &*, identity := 1z }
+first : wr.writer_t[[_], z, z] := wr.wrap [(1z, 2z)]
+second(x: z): wr.writer_t[[_], z, z] := wr.wrap [(+ x 1z, 3z)]
+
+text : algebra.monoid[s] := algebra.monoid { combine := &+, identity := "" }
+before : wr.writer_t[?_, s, z] := wr.wrap (?1 (1z, "first:"))
+after(x: z): wr.writer_t[?_, s, z] := wr.wrap (?1 (+ x 1z, "second"))
+
+!^ =>
+    ! print (rd.run doubled 4z, rd.run doubled 7z)
+    ! print (advance &finish 0z, advance &stop 0z)
+    ! print (wr.unwrap (wr.bind sum &second first), wr.unwrap (wr.bind product &second first))
+    ! print (wr.unwrap (wr.bind text &after before))
