@@ -18,6 +18,7 @@ mod expressions;
 mod lookahead;
 mod origins;
 mod patterns;
+mod pipelines;
 mod program;
 mod tacit;
 #[cfg(test)]

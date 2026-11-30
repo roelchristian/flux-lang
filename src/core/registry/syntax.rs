@@ -245,6 +245,8 @@ pub(crate) fn structural_syntax(spelling: &str) -> Option<(SyntaxStatus, &'stati
         "&" => (active, "Reify a callable or introduce an anonymous tacit body."),
         "." => (active, "Identity in a unary tacit body or as a first-class value."),
         ";" => (active, "Separate stages inside a collection comprehension, not statements."),
+        "|>" => (active, "Introduce a pipeline of unary tacit stages."),
+        "|>>" => (active, "Introduce a pipeline of ordered contextual bind stages."),
         "$" => (active, "Refer to the previous pipeline stage's result or introduce an attached tacit argument index."),
         ".{" => (active, "Introduce a compact structural record."),
         "#{" => (active, "Introduce a compact dictionary."),

@@ -305,6 +305,19 @@ impl Parser {
         level: usize,
         ends: &[&str],
     ) -> PResult<Expr> {
+        self.unary_stage_callback(
+            level,
+            ends,
+            "expected a comprehension qualifier or stage separator",
+        )
+    }
+
+    pub(in super::super) fn unary_stage_callback(
+        &mut self,
+        level: usize,
+        ends: &[&str],
+        expected_end: &'static str,
+    ) -> PResult<Expr> {
         let cx = Context::LEGACY;
         let projections = Cell::default();
         let mut captures = Vec::new();
@@ -319,7 +332,7 @@ impl Parser {
             &mut captures,
         )?;
         if !ends.contains(&self.peek()) {
-            return self.err("expected a comprehension qualifier or stage separator");
+            return self.err(expected_end);
         }
         self.validate_tacit_closure(&tacit, 0, &captures)?;
         if captures.is_empty() {
@@ -483,6 +496,15 @@ impl Parser {
                     let mark = self.origins.len();
                     let nested = self.formatting_function(&token)?;
                     Kind::Nested(nested, self.origins.split_off(mark))
+                }
+                "|>{" | "|>>{" => {
+                    if cx.cx.arity != 1 {
+                        return Err(Error::new(start, "a reusable pipeline needs one input"));
+                    }
+                    let mark = self.origins.len();
+                    let nested =
+                        self.implicit_pipeline(&token, false, Some(super::input_name(0)), level)?;
+                    Kind::Embedded(nested, self.origins.split_off(mark))
                 }
                 "&{" => {
                     self.computational_opener(&token, "& =>")?;

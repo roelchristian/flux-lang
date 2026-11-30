@@ -58,9 +58,8 @@ pub(crate) enum Delimiter {
 impl Delimiter {
     pub(crate) fn opening(text: &str) -> Option<Self> {
         match text {
-            "{" | "!{" | "!^{" | "#{" | "{." | "?{" | ".{" | "|{" | "^{" | "&{" => {
-                Some(Self::Brace)
-            }
+            "{" | "!{" | "!^{" | "#{" | "{." | "?{" | ".{" | "|{" | "|>{" | "|>>{" | "^{"
+            | "&{" => Some(Self::Brace),
             "[" | "#[" => Some(Self::Bracket),
             "(" => Some(Self::Paren),
             _ => None,
@@ -156,7 +155,7 @@ fn pre_signa_symbol_at(bytes: &[u8]) -> Option<&'static str> {
         b']' => &["]"],
         b'^' => &["^{", "^:", "^?", "^=", "^/", "^0", "^1", "^+", "^"],
         b'{' => &["{.", "{"],
-        b'|' => &["||/", "|{", "||", "|:", "|"],
+        b'|' => &["|>>", "||/", "|>", "|{", "||", "|:", "|"],
         b'}' => &["}"],
         b'~' => &["~/", "~:", "~=", "~"],
         _ => return None,
