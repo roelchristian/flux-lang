@@ -179,6 +179,52 @@ loop(n:n, acc:n):n := ? =>
     }
 
     #[test]
+    fn controlled_stream_cancels_while_discarding_an_open_scan() {
+        use crate::{
+            parser::{parse_with_syntax, SyntaxPolicy},
+            semantic::{prepare, Mode, Policy},
+            FsInput, RuntimeOptions,
+        };
+        let source = r#"<< "stream"
+advance(x: n): n := + x 1n
+input := stream.iterate &advance 1n
+scanned := stream.scan &+ 0n input
+skipped := stream.drop 20000n scanned
+!^ =>
+    ! print "before"
+    ! print (stream.collect (stream.take 1n skipped))
+"#;
+        let parsed = parse_with_syntax(source, SyntaxPolicy::Canonical).unwrap();
+        let prepared = prepare(&parsed, Mode::Script, Policy::TypedOnly).unwrap();
+        let run = |optimize| {
+            let token = CancellationToken::new();
+            let mut sink = Vec::new();
+            // Startup and the first print take only a few polls. Trigger at a
+            // deterministic checkpoint while the terminal is still skipping.
+            CANCEL_IN_POLLS.set(Some(4096));
+            let error = prepared
+                .run_with_host_cancellation(
+                    &mut FsInput,
+                    &mut std::io::empty(),
+                    &[],
+                    &mut sink,
+                    RuntimeOptions {
+                        optimize,
+                        ..Default::default()
+                    },
+                    &token,
+                )
+                .unwrap_err();
+            CANCEL_IN_POLLS.set(None);
+            assert_eq!(error.message, "R0001: execution cancelled");
+            assert_eq!(sink, b"before\n");
+            assert!(token.is_cancelled());
+            error.start
+        };
+        assert_eq!(run(false), run(true));
+    }
+
+    #[test]
     fn staged_native_window_leaves_keep_every_controlled_checkpoint() {
         use crate::{
             parser::{parse_with_syntax, SyntaxPolicy},

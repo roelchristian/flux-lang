@@ -25,6 +25,12 @@ impl NominalLayout {
                     && field
                         .find_map(|ty| match ty {
                             Type::Var(v) if !params.contains(v) => Some(()),
+                            ty if ty
+                                .constructor_variable_id()
+                                .is_some_and(|id| !params.contains(&id)) =>
+                            {
+                                Some(())
+                            }
                             Type::Record(row) if row.tail.is_some() => Some(()),
                             _ => None,
                         })
@@ -69,12 +75,14 @@ pub struct HirProgram {
     pub(super) nominal_schemas: HashMap<NominalId, NominalLayout>,
     pub(crate) contextual_methods:
         std::collections::BTreeMap<(NominalId, crate::core::operation::ContextMethod), SymbolId>,
+    pub(super) nominal_constructor_positions:
+        std::collections::BTreeMap<NominalId, std::collections::BTreeSet<usize>>,
     pub(crate) nominal_payload_positions: std::collections::BTreeMap<NominalId, usize>,
     pub(super) standard_constructors: HashMap<(String, String), SymbolId>,
     /// Dependency order. All function symbols in a group are introduced before any initializer.
     pub groups: Vec<Vec<Definition>>,
     pub entry: Option<ExprId>,
-    pub(super) shape_inputs: HashMap<SymbolId, crate::core::shape::Inputs>,
+    pub(super) shape_contracts: HashMap<SymbolId, crate::core::shape::Contract>,
     /// Derived by admission for the exact arena. Public raw HIR may be
     /// edited after lowering or cloning, so every admission refreshes it.
     pub(super) root_captures: RefCell<Option<Rc<[bool]>>>,
@@ -85,8 +93,14 @@ pub struct HirProgram {
 impl fmt::Debug for HirProgram {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let mut dump = f.debug_struct("HirProgram");
-        if !self.shape_inputs.is_empty() {
-            dump.field("shape_inputs", &self.shape_inputs);
+        if !self.shape_contracts.is_empty() {
+            dump.field("shape_contracts", &self.shape_contracts);
+        }
+        if !self.nominal_constructor_positions.is_empty() {
+            dump.field(
+                "nominal_constructor_positions",
+                &self.nominal_constructor_positions,
+            );
         }
         if !self.contextual_methods.is_empty() {
             dump.field("contextual_methods", &self.contextual_methods);
@@ -125,8 +139,8 @@ pub(super) fn table_schema(
 }
 
 impl HirProgram {
-    pub(crate) fn shape_inputs(&self, id: SymbolId) -> Option<&crate::core::shape::Inputs> {
-        self.shape_inputs.get(&id)
+    pub(crate) fn shape_contracts(&self, id: SymbolId) -> Option<&crate::core::shape::Contract> {
+        self.shape_contracts.get(&id)
     }
 
     pub(crate) fn root_only_capture(&self, id: ExprId) -> bool {

@@ -1,0 +1,14 @@
+<< "./aggregation.flx" : agg
+
+append(acc: s, item: s): s := + acc item
+bracket(total: s): s := $"[{total}]"
+
+text : agg.aggregation[s, s, s] := agg.aggregation =>
+    initial := ""
+    step := &append
+    finish := &bracket
+
+!^ =>
+    ! print agg.scan text ["a" "b" "c" "d"]
+    ! print agg.window 2n text ["a" "b" "c" "d"]
+    ! print (agg.scan text [], agg.window 5n text ["a" "b"])

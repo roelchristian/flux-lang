@@ -86,7 +86,7 @@ pub(in crate::hir_eval) enum Function {
         env: usize,
         declared: Type,
         open_rows: bool,
-        shape_inputs: Option<crate::core::shape::Inputs>,
+        shape_contracts: Option<crate::core::shape::Contract>,
     },
     Core(CoreOp, Type, Option<Rc<TableSchema>>),
     Constructor(SymbolId, usize),

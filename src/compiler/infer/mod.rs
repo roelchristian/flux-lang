@@ -69,11 +69,13 @@ pub struct InferResult {
     pub constructors: HashMap<SymbolId, Constructor>,
     pub(crate) contextual_methods:
         std::collections::BTreeMap<(NominalId, crate::core::operation::ContextMethod), SymbolId>,
+    pub(crate) nominal_constructor_positions:
+        std::collections::BTreeMap<NominalId, std::collections::BTreeSet<usize>>,
     pub(crate) nominal_payload_positions: std::collections::BTreeMap<NominalId, usize>,
     pub boundaries: HashMap<SyntaxId, SyntaxId>,
     has_shape_annotations: bool,
     shape_signatures: HashMap<SymbolId, String>,
-    pub(crate) shape_inputs: HashMap<SymbolId, crate::core::shape::Inputs>,
+    pub(crate) shape_contracts: HashMap<SymbolId, crate::core::shape::Contract>,
 }
 impl InferResult {
     pub(crate) fn constructor_parameters(&self, id: SymbolId) -> Option<Vec<u32>> {
@@ -92,6 +94,7 @@ impl InferResult {
         args.iter()
             .map(|arg| match arg {
                 Type::Var(v) => Some(*v),
+                Type::Constructor(_) => arg.constructor_variable_id(),
                 _ => None,
             })
             .collect()

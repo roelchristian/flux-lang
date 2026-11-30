@@ -8,7 +8,14 @@ total/1 : [n] -> n => +/
 prefix := stream.take 8n (stream.unfold (0n, 1n) &next)
 batches := stream.batch 3n prefix
 
+double(x: n): n := * x 2n
+small(x: n): b := < x 16n
+powers := stream.takewhile &small (stream.iterate &double 1n)
+partial_totals := stream.scan &+ 0n (stream.drop 1n powers)
+constant := stream.take 3n (stream.repeat 7n)
+
 !^ =>
     ! print (stream.collect prefix)
     ! print (stream.collect batches)
     ! print (stream.collect (@: &total batches))
+    ! print (stream.collect partial_totals, stream.collect constant)

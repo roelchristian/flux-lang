@@ -496,6 +496,9 @@ pub(super) fn relational_same(left: &Type, right: &Type) -> bool {
         | (Type::Seq(a), Type::Seq(b))
         | (Type::Optional(a), Type::Optional(b))
         | (Type::Action(a), Type::Action(b)) => relational_same(a, b),
+        (Type::Constructor(a), Type::Constructor(b)) => {
+            super::capabilities::same_head(a.borrowed(), b.borrowed())
+        }
         (Type::ApplyCtor(a, item), Type::ApplyCtor(b, other)) => {
             a == b && relational_same(item, other)
         }

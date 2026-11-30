@@ -363,3 +363,194 @@ bad := {call}
         assert!(flux_lang::check_source(&source).is_err(), "{source}");
     }
 }
+
+#[test]
+fn fluens_sources_replay_and_only_advance_on_demand() {
+    super::specialised_arrays::equivalent_canonical(
+        r#"
+<< "stream" : s
+<< "act"
+
+advance(x: n): n := + x 2n
+fatal(x: n): n := // x 0n
+next : n -> stream[n] => s.iterate advance
+drop_first : stream[n] -> stream[n] => s.drop 1n
+signed_scan : (z -> n -> z) -> z -> stream[n] -> stream[z] := &s.scan
+step(acc: z, x: n): z := + (* acc 10z) (:z x)
+from_bad := s.iterate &fatal 7n
+from_next := s.take 3n (next 1n)
+inert := s.repeat (act.pure 42n)
+
+!^ =>
+    ! print (s.collect from_next, s.collect from_next, s.collect (drop_first from_next))
+    ! print (s.collect (s.take 0n from_bad), s.collect (s.take 1n from_bad))
+    ! print (s.collect (@@ signed_scan (&step, 0z, from_next)))
+    ! print (s.collect (s.take 3n (s.repeat 7n)), s.collect (s.drop 4n from_next))
+    saved := s.collect (s.take 2n inert)
+    ! print "still suspended"
+    ! print (! act.collect saved)
+"#,
+        Outcome::Ok("([1 3 5], [1 3 5], [3 5])\n([], [7])\n[0 1 13 135]\n([7 7 7], [])\nstill suspended\n[42 42]\n"),
+        &[],
+    );
+}
+
+#[test]
+fn fluens_scan_yields_the_seed_before_upstream_and_respects_stage_cutoffs() {
+    super::specialised_arrays::equivalent_canonical(
+        r#"
+<< "stream"
+
+bad(x: n): n := // x 0n
+first(ignored: n, x: n): n := x
+needed := stream.map &bad (stream.repeat 1n)
+early := stream.scan &+ 10n needed
+outer := stream.scan &+ 100n (stream.scan &+ 10n (stream.range 1n 2n))
+
+!^ =>
+    ! print (stream.collect (stream.take 1n early), stream.collect (stream.take 0n early))
+    ! print (stream.collect (stream.scan &first 3n (stream.take 0n needed)))
+    ! print (stream.collect outer, stream.collect (stream.drop 1n outer))
+    ! print (stream.collect (stream.batch 2n (stream.take 3n outer)))
+    ! print (stream.collect (stream.scan &+ 51n (stream.take 0n early)))
+"#,
+        Outcome::Ok(
+            "([10], [])\n[3]\n([100 110 121 134], [110 121 134])\n[[100 110] [121]]\n[51]\n",
+        ),
+        &[],
+    );
+}
+
+#[test]
+fn fluens_takewhile_stops_at_false_and_flushes_only_downstream_buffers() {
+    super::specialised_arrays::equivalent_canonical(
+        r#"
+<< "stream"
+
+bound(x: n): b := ? (< x 2n) 1b (? (= x 2n) 0b (= (// x 0n) 0n))
+read(x: n): n := ? (< x 3n) x (// x 0n)
+until : stream[n] -> stream[n] => stream.takewhile bound
+source := stream.map &read (stream.range 0n 5n)
+selected := until source
+scanned := stream.scan &+ 9n selected
+
+!^ =>
+    ! print (stream.collect selected, stream.collect selected)
+    ! print (stream.collect (stream.batch 3n selected), stream.collect scanned)
+    ! print (stream.collect (stream.take 1n (stream.takewhile &bound source)))
+"#,
+        Outcome::Ok("([0 1], [0 1])\n([[0 1]], [9 9 10])\n[0]\n"),
+        &[],
+    );
+}
+
+#[test]
+fn fluens_discards_lazily_but_keeps_first_fault_and_honors_work_limits() {
+    use super::specialised_arrays::equivalent_canonical;
+    equivalent_canonical(
+        r#"
+<< "stream"
+bad(n: n): n := // n 0n
+x := stream.iterate &bad 7n
+!^ =>
+    ! print (stream.collect (stream.take 0n (stream.drop 100n x)))
+    ! print (stream.collect (stream.take 1n x))
+    ! print (stream.collect (stream.take 1n (stream.drop 2n x)))
+"#,
+        Outcome::Fault {
+            stdout: "[]\n[7]\n",
+            diagnostic: &["R0001", "division by zero"],
+        },
+        &[],
+    );
+    equivalent_canonical(
+        r#"
+<< "stream"
+xs := stream.drop 100000n (stream.repeat 1n)
+!^ =>
+    ! print (stream.collect (stream.take 1n xs))
+"#,
+        Outcome::Fault {
+            stdout: "",
+            diagnostic: &["R0001", "execution limit exhausted"],
+        },
+        &[("FLUX_MAX_WORK", "400")],
+    );
+}
+
+#[test]
+fn fluens_bounded_consumption_reclaims_scalar_scan_callback_frames() {
+    super::specialised_arrays::equivalent_canonical(
+        r#"
+<< "stream"
+advance(a: n, x: n): n :=
+    next := + a x
+    inner(delta: n): n := + next delta
+    inner 0n
+scanned := stream.scan &advance 0n (stream.repeat 1n)
+!^ =>
+    ! print (stream.collect (stream.take 2n (stream.drop 2048n scanned)))
+"#,
+        Outcome::Ok("[2048 2049]\n"),
+        &[("FLUX_MAX_ELEMENTS", "16"), ("FLUX_MAX_FRAMES", "16")],
+    );
+}
+
+#[test]
+fn fluens_rejects_forged_checked_stream_signatures_for_calls_and_references() {
+    use flux_lang::parser::SyntaxPolicy;
+    let source = r#"
+<< "stream"
+next(x: n): n := + x 1n
+always(x: n): b := 1b
+root := stream.iterate &next 0n
+constant := stream.repeat 3n
+trimmed := stream.drop 1n root
+prefix := stream.takewhile &always constant
+scanned := stream.scan &+ 0n trimmed
+
+iterate_ref : (n -> n) -> n -> stream[n] := &stream.iterate
+repeat_ref : n -> stream[n] := &stream.repeat
+drop_ref : n -> stream[n] -> stream[n] := &stream.drop
+takewhile_ref : (n -> b) -> stream[n] -> stream[n] := &stream.takewhile
+scan_ref : (n -> n -> n) -> n -> stream[n] -> stream[n] := &stream.scan
+!^ =>
+    ! print "must not execute before HIR validation"
+"#;
+    let ast = parser::parse_with_syntax(source, SyntaxPolicy::Canonical).unwrap();
+    let prepared = prepare(&ast, Mode::Script, Policy::TypedOnly).unwrap();
+    let hir = prepared.hir().unwrap();
+    for op in [
+        CoreOp::StreamIterate,
+        CoreOp::StreamRepeat,
+        CoreOp::StreamDrop,
+        CoreOp::StreamTakeWhile,
+        CoreOp::StreamScan,
+    ] {
+        for reference in [false, true] {
+            let mut forged = hir.clone();
+            let ty = &mut forged
+                .arena
+                .iter_mut()
+                .find(|node| match &node.kind {
+                    ExprKind::Reference(Target::Builtin(actual)) if reference => *actual == op,
+                    ExprKind::Call(Target::Builtin(actual), _) if !reference => *actual == op,
+                    _ => false,
+                })
+                .expect("checked stream operation")
+                .ty;
+            let mut tail = ty;
+            while let Type::Fun(_, rest) = tail {
+                tail = rest.as_mut();
+            }
+            *tail = Type::stream(Type::Prim(Prim::S));
+            let mut out = Vec::new();
+            let error = hir_eval::run_with_output(&forged, &mut out).unwrap_err();
+            assert!(
+                error.message.contains("HIR stream operation"),
+                "{op:?}: {error}"
+            );
+            assert!(out.is_empty(), "{op:?}");
+        }
+    }
+}

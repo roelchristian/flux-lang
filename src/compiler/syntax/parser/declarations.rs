@@ -141,22 +141,24 @@ impl Parser {
                     .end_of_group(j)
                     .map(|k| k + 1)
                     .ok_or_else(|| Error::new(start, "malformed constructor payload type"))?;
-            } else if self.at(j) == "~" {
-                adjacent_type_variable(&self.toks, j, self.eof)?;
-                j += 2;
-            } else if is_ident(self.at(j)) || is_qualified_ident(self.at(j)) {
-                j += 1;
+            } else {
+                if self.at(j) == "~" {
+                    adjacent_type_variable(&self.toks, j, self.eof)?;
+                    j += 2;
+                } else if is_ident(self.at(j)) || is_qualified_ident(self.at(j)) {
+                    j += 1;
+                } else {
+                    return Err(Error::new(
+                        self.toks.get(j).map_or(self.eof, |t| t.start),
+                        "expected a constructor payload type or item boundary",
+                    ));
+                }
                 if self.at(j) == "[" && self.toks[j - 1].end == self.toks[j].start {
                     j = self
                         .end_of_group(j)
                         .map(|k| k + 1)
                         .ok_or_else(|| Error::new(start, "unclosed applied constructor type"))?;
                 }
-            } else {
-                return Err(Error::new(
-                    self.toks.get(j).map_or(self.eof, |t| t.start),
-                    "expected a constructor payload type or item boundary",
-                ));
             }
             let end = self.toks.get(j).map_or(self.eof, |t| t.start);
             payload.push(annotation_tokens(&self.toks[a..j], end)?);
@@ -191,6 +193,7 @@ impl Parser {
             None
         };
         let mut type_params = Vec::new();
+        let mut constructor_params = std::collections::BTreeSet::new();
         if self.eat("[") {
             loop {
                 let param = adjacent_type_variable(&self.toks, self.pos, self.eof)?;
@@ -207,6 +210,17 @@ impl Parser {
                             "duplicate record type parameter"
                         },
                     ));
+                }
+                if self.peek() == "/" {
+                    let slash = self.next()?;
+                    let arity = self.next()?;
+                    if slash.start != param.end || arity.start != slash.end || arity.text != "1" {
+                        return Err(Error::new(
+                            slash.start,
+                            "only an adjacent /1 declares a unary constructor type parameter",
+                        ));
+                    }
+                    constructor_params.insert(type_params.len());
                 }
                 type_params.push(param.text);
                 if !self.eat(",") {
@@ -236,6 +250,7 @@ impl Parser {
                 return Ok(Stmt::Sum {
                     name,
                     type_params,
+                    constructor_params,
                     variants,
                     start,
                 });
@@ -270,6 +285,7 @@ impl Parser {
             return Ok(Stmt::Schema {
                 name,
                 type_params,
+                constructor_params,
                 fields,
                 start,
             });

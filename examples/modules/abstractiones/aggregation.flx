@@ -1,0 +1,47 @@
+>> (aggregation, run, run_stream, scan, window, map, contramap, filter, product)
+
+<< "stream"
+
+aggregation[~a, ~s, ~b] ::
+    initial : ~s
+    step/2  : ~s -> ~a -> ~s
+    finish : ~s -> ~b
+
+run(w: aggregation[~a, ~s, ~b], source: ~t[~a]): ~b | foldable ~t :=
+    final := /: (.step w) (.initial w) source
+    @ (.finish w) final
+
+run_stream(w: aggregation[~a, ~s, ~b], source: stream[~a]): ~b :=
+    final := stream.foldwith (.step w) (.initial w) source
+    @ (.finish w) final
+
+scan(w: aggregation[~a, ~s, ~b], source: [~a]): [~b] :=
+    states := \: (.step w) (.initial w) source
+    @: (.finish w) states
+
+window(width: n, w: aggregation[~a, ~s, ~b], source: [~a]): [~b] :=
+    @[] width (@ &run w) source
+
+map(f: ~b -> ~c, w: aggregation[~a, ~s, ~b]): aggregation[~a, ~s, ~c] :=
+    aggregation =>
+        initial := .initial w
+        step := .step w
+        finish := \ state -> @ f (@ (.finish w) state)
+
+contramap(f: ~c -> ~a, w: aggregation[~a, ~s, ~b]): aggregation[~c, ~s, ~b] :=
+    aggregation =>
+        initial := .initial w
+        step := \ (state, item) -> @@ (.step w) (state, @ f item)
+        finish := .finish w
+
+filter(keep: ~a -> b, w: aggregation[~a, ~s, ~b]): aggregation[~a, ~s, ~b] :=
+    aggregation =>
+        initial := .initial w
+        step := \ (state, item) -> ? (@ keep item) (@@ (.step w) (state, item)) state
+        finish := .finish w
+
+product(left: aggregation[~a, ~s, ~b], right: aggregation[~a, ~t, ~c]): aggregation[~a, (~s, ~t), (~b, ~c)] :=
+    aggregation =>
+        initial := (.initial left, .initial right)
+        step := \ (state, item) -> (@@ (.step left) (.1 state, item), @@ (.step right) (.2 state, item))
+        finish := \ state -> (@ (.finish left) (.1 state), @ (.finish right) (.2 state))

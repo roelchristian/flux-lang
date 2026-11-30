@@ -80,7 +80,7 @@ impl CallbackBody {
             body,
             declared,
             open_rows: false,
-            shape_inputs: None,
+            shape_contracts: None,
             ..
         } = &f.code
         else {

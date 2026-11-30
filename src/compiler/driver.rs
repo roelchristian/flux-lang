@@ -477,8 +477,11 @@ fn resolve_and_infer(
     };
     Ok((names, inferred))
 }
-fn annotated(t: &TypeAnnotation) -> bool {
+type ConstructorSlots<'a> = HashMap<&'a str, &'a std::collections::BTreeSet<usize>>;
+
+fn annotated(t: &TypeAnnotation, constructors: &ConstructorSlots<'_>) -> bool {
     use TypeAnnotationKind::*;
+    let complete = |t: &TypeAnnotation| annotated(t, constructors);
     match &t.kind {
         Hole => false,
         Optional(t)
@@ -486,17 +489,37 @@ fn annotated(t: &TypeAnnotation) -> bool {
         | Table(t)
         | Sequence(t)
         | ShapedArray(t, _)
-        | ConstructorApply(_, t) => annotated(t),
-        Result(a, b) | Dictionary(a, b) => annotated(a) && annotated(b),
-        Function(xs, out) => xs.iter().all(annotated) && annotated(out),
-        PositionalTable(xs) | Tuple(xs) | NamedApply(_, xs) => xs.iter().all(annotated),
-        Record(fields) | OpenRecord(fields, _) => fields.iter().all(|(_, t)| annotated(t)),
+        | ConstructorApply(_, t) => complete(t),
+        Result(a, b) | Dictionary(a, b) => complete(a) && complete(b),
+        Function(xs, out) => xs.iter().all(complete) && complete(out),
+        PositionalTable(xs) | Tuple(xs) => xs.iter().all(complete),
+        NamedApply(name, args) => args.iter().enumerate().all(|(i, arg)| {
+            if constructors
+                .get(name.as_str())
+                .is_some_and(|slots| slots.contains(&i))
+            {
+                matches!(arg.kind, Variable(_))
+                    || matches!(&arg.kind, Optional(item) | Action(item) | Sequence(item)
+                        if matches!(item.kind, Hole))
+            } else {
+                complete(arg)
+            }
+        }),
+        Record(fields) | OpenRecord(fields, _) => fields.iter().all(|(_, t)| complete(t)),
         Primitive(_) | Named(_) | Variable(_) => true,
     }
 }
 fn private_nominal<'a>(ty: &'a Type, private: &HashSet<&str>) -> Option<&'a NominalId> {
     ty.find_map(|t| match t {
         Type::Nominal(id) | Type::Applied(id, _) if private.contains(id.name.as_str()) => Some(id),
+        Type::Constructor(head) => {
+            let id = match head.as_ref() {
+                crate::types::ConstructorHead::Named(id) => id,
+                crate::types::ConstructorHead::NamedFixed(head) => &head.owner,
+                _ => return None,
+            };
+            private.contains(id.name.as_str()).then_some(id)
+        }
         _ => None,
     })
 }
@@ -509,6 +532,12 @@ fn checked_interfaces(
     if modules.is_empty() {
         return Ok(vec![]);
     }
+    let constructors: ConstructorSlots<'_> = inferred
+        .nominal_constructor_positions
+        .iter()
+        .map(|(owner, slots)| (owner.name.as_str(), slots))
+        .collect();
+    let complete = |annotation: &TypeAnnotation| annotated(annotation, &constructors);
     let requested = modules
         .iter()
         .flat_map(|m| m.exports.iter().map(|e| e.linked.as_str()))
@@ -534,17 +563,15 @@ fn checked_interfaces(
                     } else {
                         MemberKind::Callable(params.len())
                     };
-                    let explicit = result_type.as_ref().is_some_and(annotated)
+                    let explicit = result_type.as_ref().is_some_and(complete)
                         && params.len() == param_types.len()
-                        && param_types
-                            .iter()
-                            .all(|t| t.as_ref().is_some_and(annotated));
+                        && param_types.iter().all(|t| t.as_ref().is_some_and(complete));
                     (name, kind, explicit)
                 }
                 Stmt::Schema { name, fields, .. } => (
                     name,
                     MemberKind::Record,
-                    fields.iter().all(|(_, t)| annotated(t)),
+                    fields.iter().all(|(_, t)| complete(t)),
                 ),
                 Stmt::Sum { name, variants, .. } => {
                     for variant in variants
@@ -557,7 +584,7 @@ fn checked_interfaces(
                                 (
                                     id,
                                     MemberKind::Constructor(variant.payload.len()),
-                                    variant.payload.iter().all(annotated),
+                                    variant.payload.iter().all(complete),
                                 ),
                             );
                         }

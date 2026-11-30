@@ -167,6 +167,14 @@ libraries are checked through their consumers. See the
 [Textus literals](library/text-literals.flx) combine raw and multiline text,
 typed formatting, interpolation, and explicit Unicode normalization.
 
+[Ordered aggregation](modules/abstractiones/aggregation-demo.flx) combines independent summaries in a single ordered fold. See the [witness contract](modules/abstractiones/aggregation.md).
+
+[Mergeable summaries](modules/abstractiones/mergeable-demo.flx) use explicit ordered chunk merges for an exact mean. See the [merge contract](modules/abstractiones/mergeable.md).
+
+[Grouped aggregation](modules/abstractiones/grouping-demo.flx) folds rows in stable key and input order. See the [grouped contract](modules/abstractiones/grouping.md).
+
+[Running and rolling aggregation](modules/abstractiones/running-demo.flx) finishes each prefix state and restarts a fold per full window.
+
 [Reader and State](modules/effects/reader-state.flx) demonstrates reusable pure effects and the two observable orders of state and typed failure.
 
 [Context transformers](modules/effects/transformers.flx) uses explicit Optional and Result policies over checked outer contexts.

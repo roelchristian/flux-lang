@@ -1,6 +1,7 @@
 //! Canonical annotation AST, token normalisation and type grammar.
 
 use super::{is_qualified_ident, PResult, SyntaxPolicy};
+pub use crate::core::shape::DimOp;
 use crate::lexer::{is_ident, Token};
 use crate::Error;
 use std::{collections::HashSet, ops::Range};
@@ -46,11 +47,18 @@ pub enum TypeAnnotationKind {
     Result(Box<TypeAnnotation>, Box<TypeAnnotation>),
     Function(Vec<TypeAnnotation>, Box<TypeAnnotation>),
 }
-/// A constant dimension, a signature-local dimension variable, or an independent wildcard.
+/// An axis extent, including an optional computed result dimension.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum DimOperand {
+    Exact(u64),
+    Symbol(String),
+}
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum ArrayDimension {
     Exact(u64),
     Symbol(String),
+    Computed(DimOp, DimOperand, DimOperand),
+    Frame(String),
     Any,
 }
 
@@ -131,8 +139,19 @@ pub(super) fn annotation_tokens(input: &[Token], end: usize) -> PResult<TypeAnno
     let mut i = 0;
     while let Some(token) = input.get(i) {
         if token.text == "~" {
-            ts.push(adjacent_type_variable(input, i, end)?);
+            let mut variable = adjacent_type_variable(input, i, end)?;
             i += 2;
+            if let Some(dots) = input.get(i..i + 2).filter(|dots| {
+                dots[0].text == ".."
+                    && dots[1].text == "."
+                    && variable.end == dots[0].start
+                    && dots[0].end == dots[1].start
+            }) {
+                variable.text.push_str("...");
+                variable.end = dots[1].end;
+                i += 2;
+            }
+            ts.push(variable);
             continue;
         }
         i += 1;
@@ -224,6 +243,54 @@ impl AnnotationParser<'_> {
                 .collect::<Vec<_>>()
                 .join(" "),
         }
+    }
+    fn dimension_operand(&mut self) -> PResult<DimOperand> {
+        let word = self.peek();
+        let operand = if word.strip_prefix('~').is_some_and(is_ident) {
+            DimOperand::Symbol(word.to_owned())
+        } else if !word.is_empty() && word.bytes().all(|b| b.is_ascii_digit()) {
+            DimOperand::Exact(word.parse().map_err(|_| {
+                Error::new(
+                    self.t[self.i].start,
+                    "array dimension exceeds 64-bit natural range",
+                )
+            })?)
+        } else {
+            return self.err("expected a natural dimension or dimension variable");
+        };
+        self.i += 1;
+        Ok(operand)
+    }
+
+    fn array_dimension(&mut self) -> PResult<ArrayDimension> {
+        if self.eat("_") {
+            return Ok(ArrayDimension::Any);
+        }
+        if self.eat("(") {
+            let op = match self.peek() {
+                "+" => DimOp::Add,
+                "*" => DimOp::Multiply,
+                _ => return self.err("computed dimensions require `+` or `*`"),
+            };
+            self.i += 1;
+            let left = self.dimension_operand()?;
+            let right = self.dimension_operand()?;
+            self.expect(")")?;
+            return Ok(ArrayDimension::Computed(op, left, right));
+        }
+        if let Some(frame) = self
+            .peek()
+            .strip_suffix("...")
+            .filter(|name| name.strip_prefix('~').is_some_and(is_ident))
+        {
+            let name = frame.to_owned();
+            self.i += 1;
+            return Ok(ArrayDimension::Frame(name));
+        }
+        Ok(match self.dimension_operand()? {
+            DimOperand::Exact(n) => ArrayDimension::Exact(n),
+            DimOperand::Symbol(name) => ArrayDimension::Symbol(name),
+        })
     }
     fn nested<T>(&mut self, f: impl FnOnce(&mut Self) -> PResult<T>) -> PResult<T> {
         if self.depth >= 128 {
@@ -394,26 +461,17 @@ impl AnnotationParser<'_> {
                     if name == "array" && (self.eat("|") || self.eat(";")) {
                         let mut dims = Vec::new();
                         while !self.eat("]") {
-                            if dims.len() == crate::core::shape::MAX_RANK {
+                            let frame = matches!(dims.first(), Some(ArrayDimension::Frame(_)));
+                            if dims.len() - usize::from(frame) == crate::core::shape::MAX_RANK {
                                 return self.err("array shape rank exceeds 16");
                             }
-                            let word = self.peek();
-                            let dim = if word == "_" {
-                                ArrayDimension::Any
-                            } else if word.strip_prefix('~').is_some_and(is_ident) {
-                                ArrayDimension::Symbol(word.to_string())
-                            } else if !word.is_empty() && word.bytes().all(|b| b.is_ascii_digit()) {
-                                ArrayDimension::Exact(word.parse().map_err(|_| {
-                                    Error::new(
-                                        self.t[self.i].start,
-                                        "array dimension exceeds 64-bit natural range",
-                                    )
-                                })?)
-                            } else {
-                                return self.err("expected a natural dimension, variable, wildcard, or closing bracket");
-                            };
-                            dims.push(dim);
-                            self.i += 1;
+                            let axis = self.array_dimension()?;
+                            if matches!(axis, ArrayDimension::Frame(_)) && !dims.is_empty() {
+                                return self.err(
+                                    "a variadic array frame must be the first shape component",
+                                );
+                            }
+                            dims.push(axis);
                         }
                         return Ok(self.node(start, ShapedArray(Box::new(first), dims)));
                     }

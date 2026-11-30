@@ -1,0 +1,22 @@
+>> (checked_rebuild, traverse)
+
+--- The codec reports a zero-based count, not a trusted proof of its shape law.
+--- Invalid counts are fatal; they are not a new absorbing effect value.
+
+checked_rebuild(build: [~b] -> (~shape, n), expected: n, values: [~b]): ~shape :=
+    ? (= (# values) expected)
+        (=>
+            rebuilt := @ build values
+            ?! (? (= (.2 rebuilt) expected) (?1 (.1 rebuilt)) ?0))
+        (?! ?0)
+
+--- Decompose once in the source's chosen order. Native traversal controls
+--- callback application to the leaves. Only successful branches rebuild, and
+--- combining suspended actions does not run either callback or rebuild.
+
+traverse(f: ~a -> ~m[~b], split: ~t[~a] -> [~a], rebuild: ~t[~a] -> [~b] -> (~t[~b], n), source: ~t[~a]): ~m[~t[~b]] | traversal ~m :=
+    items := @ split source
+    expected := # items
+    build := \ values -> @ (@ rebuild source) values
+    decode := \ values -> checked_rebuild build expected values
+    @: decode (@>/ f items)

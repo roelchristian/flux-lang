@@ -185,6 +185,21 @@ impl EvidenceBytes {
                 }
                 Ok(())
             }
+            Type::Constructor(head) => {
+                self.slots::<ConstructorHead>(1)?;
+                match head.as_ref() {
+                    ConstructorHead::Result(_) | ConstructorHead::ActRes(_) => {
+                        self.slots::<Type>(1)
+                    }
+                    ConstructorHead::Named(owner) => self.add(owner.name.len()),
+                    ConstructorHead::NamedFixed(head) => {
+                        self.slots::<FixedNominalHead>(1)?;
+                        self.add(head.owner.name.len())?;
+                        self.slots::<Type>(head.fixed.len())
+                    }
+                    _ => Ok(()),
+                }
+            }
             Type::Var(_) | Type::Prim(_) | Type::Never => Ok(()),
         }
     }
@@ -221,6 +236,7 @@ pub(super) fn contains_open_row(ty: &Type) -> bool {
             contains_open_row(a) || contains_open_row(b)
         }
         Type::Tuple(ts) | Type::Applied(_, ts) => ts.iter().any(contains_open_row),
+        Type::Constructor(head) => head.fixed_arguments().iter().any(contains_open_row),
         _ => false,
     }
 }
@@ -243,7 +259,7 @@ pub(super) fn fit_instance(
     payload_at: &impl Fn(&NominalId) -> Option<usize>,
 ) -> NumericResult<()> {
     match (pattern, actual) {
-        (Type::Var(i), t) if !matches!(t, Type::Var(_)) => instances
+        (Type::Var(i), t) if !matches!(t, Type::Var(_) | Type::Constructor(_)) => instances
             .get_or_insert_with(Instances::default)
             .capture_type(*i, t)?,
         (Type::ApplyCtor(id, item), actual) => {
@@ -256,6 +272,25 @@ pub(super) fn fit_instance(
                 fit_instance(item, payload, instances, payload_at)?;
             }
         }
+        (Type::Constructor(a), Type::Constructor(b)) => match (a.as_ref(), b.as_ref()) {
+            (ConstructorHead::Var(id), actual) if actual != &ConstructorHead::Var(*id) => {
+                instances
+                    .get_or_insert_with(Instances::default)
+                    .capture_constructor(*id, actual.borrowed())?;
+            }
+            (ConstructorHead::Result(a), ConstructorHead::Result(b))
+            | (ConstructorHead::ActRes(a), ConstructorHead::ActRes(b)) => {
+                fit_instance(a, b, instances, payload_at)?;
+            }
+            (ConstructorHead::NamedFixed(a), ConstructorHead::NamedFixed(b))
+                if a.owner == b.owner && a.position == b.position =>
+            {
+                for (p, t) in a.fixed.iter().zip(&b.fixed) {
+                    fit_instance(p, t, instances, payload_at)?;
+                }
+            }
+            _ => {}
+        },
         (Type::Seq(a), Type::Seq(b))
         | (Type::Table(a), Type::Table(b))
         | (Type::Optional(a), Type::Optional(b))
@@ -417,6 +452,34 @@ impl Eval<'_> {
     }
 
     pub(super) fn type_at(&self, ty: &Type, env: usize) -> Type {
+        fn witness<'a>(
+            e: &'a Eval<'_>,
+            mut wanted: u32,
+            mut scope: Option<usize>,
+            mut steps: usize,
+        ) -> (Option<&'a ConstructorHead>, Option<usize>, usize, u32) {
+            while let Some(i) = scope {
+                if steps == 0 {
+                    break;
+                }
+                steps -= 1;
+                let frame = &e.frames[i];
+                scope = frame.parent.and_then(|p| e.frames[p].type_scope);
+                let Some(witness) = frame
+                    .instances
+                    .as_ref()
+                    .and_then(|i| i.constructors.get(&wanted))
+                else {
+                    continue;
+                };
+                match &witness.value {
+                    ConstructorHead::Var(next) => wanted = *next,
+                    other => return (Some(other), scope, steps, wanted),
+                }
+            }
+            (None, scope, steps, wanted)
+        }
+
         fn subst(e: &Eval<'_>, ty: &Type, scope: Option<usize>, fuel: usize) -> Type {
             if scope.is_none() || fuel == 0 {
                 return ty.clone();
@@ -440,55 +503,42 @@ impl Eval<'_> {
                     ty.clone()
                 }
                 Type::ApplyCtor(id, item) => {
-                    let mut wanted = *id;
-                    let mut cursor = scope;
-                    let mut steps = fuel;
                     let value = recur(item);
-                    while let Some(i) = cursor {
-                        if steps == 0 {
-                            break;
+                    let (head, cursor, steps, wanted) = witness(e, *id, scope, fuel);
+                    match head {
+                        Some(ConstructorHead::Result(err)) => {
+                            Type::Result(Box::new(value), Box::new(subst(e, err, cursor, steps)))
                         }
-                        steps -= 1;
-                        let frame = &e.frames[i];
-                        cursor = frame.parent.and_then(|p| e.frames[p].type_scope);
-                        let Some(witness) = frame
-                            .instances
-                            .as_ref()
-                            .and_then(|i| i.constructors.get(&wanted))
-                        else {
-                            continue;
-                        };
-                        match &witness.value {
-                            ConstructorHead::Var(next) => wanted = *next,
-                            ConstructorHead::Result(err) => {
-                                return Type::Result(
-                                    Box::new(value),
-                                    Box::new(subst(e, err, cursor, steps)),
-                                );
-                            }
-                            ConstructorHead::ActRes(err) => {
-                                return Type::actres(subst(e, err, cursor, steps), value);
-                            }
-                            ConstructorHead::NamedFixed(head) => {
-                                let mut args = Vec::with_capacity(head.fixed.len() + 1);
-                                args.extend(
-                                    head.fixed[..head.position]
-                                        .iter()
-                                        .map(|ty| subst(e, ty, cursor, steps)),
-                                );
-                                args.push(value);
-                                args.extend(
-                                    head.fixed[head.position..]
-                                        .iter()
-                                        .map(|ty| subst(e, ty, cursor, steps)),
-                                );
-                                return Type::Applied(head.owner.clone(), args);
-                            }
-                            head => return head.clone().apply(value),
+                        Some(ConstructorHead::ActRes(err)) => {
+                            Type::actres(subst(e, err, cursor, steps), value)
                         }
+                        Some(ConstructorHead::NamedFixed(head)) => {
+                            let mut args = Vec::with_capacity(head.fixed.len() + 1);
+                            args.extend(
+                                head.fixed[..head.position]
+                                    .iter()
+                                    .map(|ty| subst(e, ty, cursor, steps)),
+                            );
+                            args.push(value);
+                            args.extend(
+                                head.fixed[head.position..]
+                                    .iter()
+                                    .map(|ty| subst(e, ty, cursor, steps)),
+                            );
+                            Type::Applied(head.owner.clone(), args)
+                        }
+                        Some(head) => head.clone().apply(value),
+                        None => Type::ApplyCtor(wanted, Box::new(value)),
                     }
-                    Type::ApplyCtor(wanted, Box::new(value))
                 }
+                Type::Constructor(head) => Type::Constructor(Box::new(match head.as_ref() {
+                    ConstructorHead::Var(id) => {
+                        let (head, cursor, steps, wanted) = witness(e, *id, scope, fuel);
+                        head.map(|head| head.map_fixed(|ty| subst(e, ty, cursor, steps)))
+                            .unwrap_or(ConstructorHead::Var(wanted))
+                    }
+                    head => head.map_fixed(recur),
+                })),
                 Type::Seq(t) => Type::Seq(Box::new(recur(t))),
                 Type::Table(t) => Type::Table(Box::new(recur(t))),
                 Type::Optional(t) => Type::Optional(Box::new(recur(t))),

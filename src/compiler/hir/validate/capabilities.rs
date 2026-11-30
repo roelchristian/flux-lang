@@ -4,8 +4,8 @@ use super::{invalid, operations::relational_same, CoreOp, Error, HirProgram, Spa
 use crate::hir::{program::NominalLayout, Definition, ExprKind, ExprNode, Step, Target};
 use crate::resolve::SymbolId;
 use crate::types::{
-    Capabilities, CapabilityMember, Class, Constraint, ConstructorHeadRef, NominalId, Prim, Row,
-    Type,
+    Capabilities, CapabilityMember, Class, Constraint, ConstructorHead, ConstructorHeadRef,
+    NominalId, Prim, Row, Type,
 };
 const QUERY_TYPE_ID: usize = usize::MAX - 128;
 const STREAM_TYPE_ID: usize = usize::MAX - 130;
@@ -241,8 +241,8 @@ impl<'a> CheckedCapabilities<'a> {
         let actual = actual.ok_or_else(bad)?;
         if has_constructor {
             actual.visit(|t| {
-                if let Type::ApplyCtor(id, _) = t {
-                    self.constructor_uses.borrow_mut().push((i, *id));
+                if let Some(id) = t.constructor_variable_id() {
+                    self.constructor_uses.borrow_mut().push((i, id));
                 }
             });
             let body_owner = self
@@ -302,7 +302,8 @@ impl<'a> CheckedCapabilities<'a> {
             return Err(bad());
         }
         if constructors.values().any(
-            |head| matches!(head, ConstructorHeadRef::Named(id) if self.nominal_arity(id) != Some(1)),
+            |head| matches!(head, ConstructorHeadRef::Named(id) if self.nominal_arity(id) != Some(1)
+                || self.program.nominal_constructor_positions.get(id).is_some_and(|slots| slots.contains(&0))),
         ) {
             return Err(invalid(
                 node.span,
@@ -371,9 +372,9 @@ impl<'a> CheckedCapabilities<'a> {
             for &d in self.definitions().values() {
                 let mut found = HashSet::new();
                 d.scheme.ty.visit(|ty| {
-                    if let Type::ApplyCtor(id, _) = ty {
-                        if d.scheme.vars.contains(id) && found.insert(*id) {
-                            constructor_owners.entry(*id).or_default().push(d);
+                    if let Some(id) = ty.constructor_variable_id() {
+                        if d.scheme.vars.contains(&id) && found.insert(id) {
+                            constructor_owners.entry(id).or_default().push(d);
                         }
                     }
                 });
@@ -415,9 +416,7 @@ impl<'a> CheckedCapabilities<'a> {
                     && owner
                         .scheme
                         .ty
-                        .find_map(|ty| {
-                            matches!(ty, Type::ApplyCtor(id, _) if *id == var).then_some(())
-                        })
+                        .find_map(|ty| (ty.constructor_variable_id() == Some(var)).then_some(()))
                         .is_none()
                 {
                     return Err(invalid(
@@ -599,6 +598,32 @@ impl<'a> CheckedCapabilities<'a> {
     }
 }
 
+pub(super) fn same_head(a: ConstructorHeadRef<'_>, b: ConstructorHeadRef<'_>) -> bool {
+    use ConstructorHeadRef::*;
+    match (a, b) {
+        (Result(a), Result(b)) | (ActRes(a), ActRes(b)) => relational_same(a, b),
+        (NamedFixed(a, before_a, after_a), NamedFixed(b, before_b, after_b)) => {
+            a == b
+                && before_a.len() == before_b.len()
+                && after_a.len() == after_b.len()
+                && before_a
+                    .iter()
+                    .chain(after_a)
+                    .zip(before_b.iter().chain(after_b))
+                    .all(|(x, y)| relational_same(x, y))
+        }
+        _ => a == b,
+    }
+}
+
+fn establish_head<'a>(
+    id: u32,
+    head: ConstructorHeadRef<'a>,
+    constructors: &mut HashMap<u32, ConstructorHeadRef<'a>>,
+) -> bool {
+    same_head(*constructors.entry(id).or_insert(head), head)
+}
+
 /// Match a checked instance directionally; no metavariables are allocated and
 /// actual types never become more concrete merely to make a HIR call valid.
 fn match_instance<'a>(
@@ -611,34 +636,34 @@ fn match_instance<'a>(
 ) -> bool {
     use Type::*;
     match (template, actual) {
+        (Var(_), Constructor(_)) => false,
         (Var(v), t) => relational_same(types.entry(*v).or_insert(t), t),
         (ApplyCtor(v, item), t) => {
             let Some((head, instance)) = t.constructor_parts(payload_at) else {
                 return false;
             };
-            let prior = *constructors.entry(*v).or_insert(head);
-            let same_head = match (prior, head) {
-                (ConstructorHeadRef::Result(a), ConstructorHeadRef::Result(b))
-                | (ConstructorHeadRef::ActRes(a), ConstructorHeadRef::ActRes(b)) => {
-                    relational_same(a, b)
-                }
-                (
-                    ConstructorHeadRef::NamedFixed(a, before_a, after_a),
-                    ConstructorHeadRef::NamedFixed(b, before_b, after_b),
-                ) => {
-                    a == b
-                        && before_a.len() == before_b.len()
-                        && after_a.len() == after_b.len()
-                        && before_a
-                            .iter()
-                            .chain(after_a)
-                            .zip(before_b.iter().chain(after_b))
-                            .all(|(a, b)| relational_same(a, b))
-                }
-                _ => prior == head,
-            };
-            same_head && match_instance(item, instance, types, rows, constructors, payload_at)
+            establish_head(*v, head, constructors)
+                && match_instance(item, instance, types, rows, constructors, payload_at)
         }
+        (Constructor(a), Constructor(b)) => match (a.as_ref(), b.as_ref()) {
+            (ConstructorHead::Var(id), actual) => {
+                establish_head(*id, actual.borrowed(), constructors)
+            }
+            (ConstructorHead::Result(a), ConstructorHead::Result(b))
+            | (ConstructorHead::ActRes(a), ConstructorHead::ActRes(b)) => {
+                match_instance(a, b, types, rows, constructors, payload_at)
+            }
+            (ConstructorHead::NamedFixed(a), ConstructorHead::NamedFixed(b)) => {
+                a.owner == b.owner
+                    && a.position == b.position
+                    && a.fixed.len() == b.fixed.len()
+                    && a.fixed
+                        .iter()
+                        .zip(&b.fixed)
+                        .all(|(x, y)| match_instance(x, y, types, rows, constructors, payload_at))
+            }
+            _ => a == b,
+        },
         (Seq(a), Seq(b))
         | (Table(a), Table(b))
         | (Optional(a), Optional(b))

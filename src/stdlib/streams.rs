@@ -12,14 +12,58 @@ use crate::{
 };
 use std::{cell::RefCell, mem, rc::Rc};
 
+#[path = "stream_composition.rs"]
+mod composition;
+use composition::{Merge, MergePolicy, Reader};
+
 const STAGES: usize = 128;
+const PLAN_NODES: usize = 4096;
+// Admission happens after forming a candidate from two already bounded
+// operands. Keep this metadata within a single machine-word allocation.
+const _: () = {
+    assert!(STAGES < u16::MAX as usize);
+    assert!(2 * PLAN_NODES < u16::MAX as usize);
+};
+
+#[derive(Clone, Copy)]
+struct PlanShape {
+    depth: u16,
+    chain: u16,
+    nodes: u16,
+}
+
+impl PlanShape {
+    const LEAF: Self = Self {
+        depth: 0,
+        chain: 0,
+        nodes: 1,
+    };
+
+    fn then(self) -> Self {
+        Self {
+            depth: self.depth + 1,
+            chain: self.chain + 1,
+            nodes: self.nodes + 1,
+        }
+    }
+
+    fn merge(left: Self, right: Self) -> Self {
+        // Both operand shapes already passed admission. Count each occurrence
+        // even when the immutable branches share the same underlying plan.
+        Self {
+            depth: left.depth.max(right.depth) + 1,
+            chain: 0,
+            nodes: left.nodes + right.nodes + 1,
+        }
+    }
+}
 
 pub(in crate::hir_eval) struct Plan(Option<Box<Node>>);
 
 struct Node {
     kind: Kind,
     span: Span,
-    depth: usize,
+    shape: PlanShape,
     _memory: MemoryReservation,
     next_drop: Option<Box<Node>>,
 }
@@ -35,6 +79,13 @@ enum Kind {
         callback: V,
         signature: Type,
     },
+    Iterate {
+        seed: V,
+        callback: V,
+        signature: Type,
+    },
+    Repeat(V),
+    Merge(Merge),
     Then {
         from: Rc<Plan>,
         step: Step,
@@ -45,7 +96,16 @@ enum Step {
     Map { callback: V, signature: Type },
     Filter { callback: V, signature: Type },
     Take(usize),
+    Drop(usize),
+    TakeWhile { callback: V, signature: Type },
+    Scan(Box<ScanSpec>),
     Batch(usize),
+}
+
+struct ScanSpec {
+    seed: V,
+    callback: V,
+    signature: Type,
 }
 
 // Even unrelated plan roots may nest through sequence values or closures.
@@ -96,13 +156,26 @@ impl Plan {
     }
 
     fn make(
-        depth: usize,
+        shape: PlanShape,
         signature: Option<&Type>,
         span: Span,
         kind: impl FnOnce() -> Kind,
     ) -> R<V> {
-        if depth > STAGES {
+        Self::make_with_extra(shape, signature, 0, span, kind)
+    }
+
+    fn make_with_extra(
+        shape: PlanShape,
+        signature: Option<&Type>,
+        extra_bytes: usize,
+        span: Span,
+        kind: impl FnOnce() -> Kind,
+    ) -> R<V> {
+        if usize::from(shape.depth) > STAGES {
             return Err(error(span, "stream plan stage limit exceeded"));
+        }
+        if usize::from(shape.nodes) > PLAN_NODES {
+            return Err(error(span, "stream plan source graph limit exceeded"));
         }
         let signature = signature
             .map(type_heap_bytes)
@@ -112,12 +185,13 @@ impl Plan {
         let bytes = mem::size_of::<Node>()
             .checked_add(mem::size_of::<Plan>() + 2 * mem::size_of::<usize>())
             .and_then(|base| base.checked_add(signature))
+            .and_then(|base| base.checked_add(extra_bytes))
             .ok_or_else(|| error(span, resources::TRACKED_MEMORY_LIMIT))?;
         let memory = resources::reserve(bytes).map_err(|why| error(span, why))?;
         Ok(V::Stream(Rc::new(Self(Some(Box::new(Node {
             kind: kind(),
             span,
-            depth,
+            shape,
             _memory: memory,
             next_drop: None,
         }))))))
@@ -126,68 +200,85 @@ impl Plan {
 
 enum State {
     Pass,
-    Limit(usize),
+    Take(usize),
+    Drop(usize),
+    // None means the seed remains unrequested, even if upstream is empty.
+    Scan(Option<V>),
     Buffer(TrackedVec<V>),
 }
 
-struct Stage<'a> {
-    step: &'a Step,
-    span: Span,
+struct Stage {
+    plan: Rc<Plan>,
     state: State,
 }
 
-struct Cursor<'a> {
-    source: &'a Node,
-    stages: TrackedVec<Stage<'a>>,
+enum Pull {
+    Source,
+    Item(V),
+    End,
+}
+
+struct Cursor {
+    source: Rc<Plan>,
+    stages: TrackedVec<Stage>,
     index: usize,
-    unfold: Option<V>,
+    // The next Unfold input or the most recent Iterate output.
+    source_state: Option<V>,
+    // The downstream-most scan with an unrequested seed. It can yield
+    // before any upstream state is advanced, including another scan.
+    pending_scan: Option<usize>,
     // Stages before this boundary cannot supply more items. Buffered stages
     // after it must still drain; buffers before a closed take must not.
     closed_before: Option<usize>,
 }
 
-impl<'a> Cursor<'a> {
-    fn open(plan: &'a Plan, eval: &mut Eval<'_>, span: Span) -> R<Self> {
-        let mut node = plan.node();
-        let mut stages =
-            TrackedVec::try_with_capacity(node.depth).map_err(|why| error(span, why))?;
-        while let Kind::Then { from, step } = &node.kind {
-            eval.tick(node.span)?;
+impl Cursor {
+    fn open(plan: &Rc<Plan>, eval: &mut Eval<'_>, span: Span) -> R<Self> {
+        let mut source = plan.clone();
+        let mut stages = TrackedVec::try_with_capacity(usize::from(source.node().shape.chain))
+            .map_err(|why| error(span, why))?;
+        while let Kind::Then { from, step } = &source.node().kind {
+            eval.tick(source.node().span)?;
             let state = match step {
-                Step::Take(n) => State::Limit(*n),
+                Step::Take(n) => State::Take(*n),
+                Step::Drop(n) => State::Drop(*n),
+                Step::Scan(_) => State::Scan(None),
                 Step::Batch(_) => State::Buffer(TrackedVec::new()),
                 _ => State::Pass,
             };
             stages
                 .try_push(Stage {
-                    step,
-                    span: node.span,
+                    plan: source.clone(),
                     state,
                 })
                 .map_err(|why| error(span, why))?;
-            node = from.node();
+            source = from.clone();
         }
         stages.reverse();
+        let pending_scan = stages
+            .iter()
+            .rposition(|stage| matches!(stage.state, State::Scan(None)));
         let closed_before = stages
             .iter()
-            .rposition(|stage| matches!(stage.state, State::Limit(0)))
+            .rposition(|stage| matches!(stage.state, State::Take(0)))
             .map(|index| index + 1);
-        let unfold = match &node.kind {
+        let source_state = match &source.node().kind {
             Kind::Unfold { seed, .. } if closed_before.is_none() => Some(seed.clone()),
             _ => None,
         };
         Ok(Self {
-            source: node,
+            source,
             stages,
             index: 0,
-            unfold,
+            source_state,
+            pending_scan,
             closed_before,
         })
     }
 
     fn source_value(&mut self, eval: &mut Eval<'_>) -> R<Option<V>> {
-        let span = self.source.span;
-        let item = match &self.source.kind {
+        let span = self.source.node().span;
+        let item = match &self.source.node().kind {
             Kind::Sequence(values) => {
                 let Some(value) = values.get(self.index) else {
                     return Ok(None);
@@ -215,7 +306,7 @@ impl<'a> Cursor<'a> {
                 signature,
                 ..
             } => {
-                let Some(state) = self.unfold.take() else {
+                let Some(state) = self.source_state.take() else {
                     return Ok(None);
                 };
                 eval.tick(span)?;
@@ -224,7 +315,7 @@ impl<'a> Cursor<'a> {
                     V::Optional(Some(next)) => {
                         if let V::Tuple(items) = next.as_ref() {
                             if let [item, state] = &items[..] {
-                                self.unfold = Some(state.clone());
+                                self.source_state = Some(state.clone());
                                 return Ok(Some(item.clone()));
                             }
                         }
@@ -238,16 +329,70 @@ impl<'a> Cursor<'a> {
                     }
                 }
             }
-            Kind::Then { .. } => unreachable!("cursor has a root source"),
+            Kind::Iterate {
+                seed,
+                callback,
+                signature,
+            } => {
+                eval.tick(span)?;
+                let value = if let Some(previous) = self.source_state.take() {
+                    unary(eval, callback, signature, previous, span)?
+                } else {
+                    seed.clone()
+                };
+                self.source_state = Some(value.clone());
+                return Ok(Some(value));
+            }
+            Kind::Repeat(item) => {
+                eval.tick(span)?;
+                return Ok(Some(item.clone()));
+            }
+            Kind::Then { .. } | Kind::Merge(_) => unreachable!("cursor has a simple root source"),
         };
         self.index += 1;
         Ok(Some(item))
     }
 
-    fn next(&mut self, eval: &mut Eval<'_>) -> R<Option<V>> {
+    fn scan_seed(&mut self, eval: &mut Eval<'_>) -> R<Option<(V, usize)>> {
+        let start = self.closed_before.unwrap_or(0);
+        let Some(index) = self.pending_scan.take().filter(|&i| i >= start) else {
+            return Ok(None);
+        };
+        self.pending_scan = self.stages[start..index]
+            .iter()
+            .rposition(|stage| matches!(stage.state, State::Scan(None)))
+            .map(|earlier| start + earlier);
+        let stage = &mut self.stages[index];
+        let plan = stage.plan.clone();
+        let Kind::Then {
+            step: Step::Scan(scan),
+            ..
+        } = &plan.node().kind
+        else {
+            unreachable!("checked pending scan")
+        };
+        let State::Scan(value) = &mut stage.state else {
+            unreachable!("checked pending scan state")
+        };
+        eval.tick(plan.node().span)?;
+        *value = Some(scan.seed.clone());
+        Ok(Some((scan.seed.clone(), index + 1)))
+    }
+
+    fn pull(&mut self, eval: &mut Eval<'_>, mut delivered: Option<Option<V>>) -> R<Pull> {
         'pull: loop {
-            let (mut item, begin) = if self.closed_before.is_none() {
-                match self.source_value(eval)? {
+            let (mut item, begin) = if let Some(seed) = self.scan_seed(eval)? {
+                seed
+            } else if self.closed_before.is_none() {
+                let next = if matches!(&self.source.node().kind, Kind::Merge(_)) {
+                    let Some(next) = delivered.take() else {
+                        return Ok(Pull::Source);
+                    };
+                    next
+                } else {
+                    self.source_value(eval)?
+                };
+                match next {
                     Some(item) => (item, 0),
                     None => {
                         self.closed_before = Some(0);
@@ -267,14 +412,18 @@ impl<'a> Cursor<'a> {
                             _ => None,
                         })
                 else {
-                    return Ok(None);
+                    return Ok(Pull::End);
                 };
                 (freeze(values), start + index + 1)
             };
             for (offset, stage) in self.stages[begin..].iter_mut().enumerate() {
-                let span = stage.span;
+                let node = stage.plan.node();
+                let Kind::Then { step, .. } = &node.kind else {
+                    unreachable!("checked stream stage plan")
+                };
+                let span = node.span;
                 eval.tick(span)?;
-                match (stage.step, &mut stage.state) {
+                match (step, &mut stage.state) {
                     (
                         Step::Map {
                             callback,
@@ -300,12 +449,40 @@ impl<'a> Cursor<'a> {
                             }
                         }
                     }
-                    (Step::Take(_), State::Limit(left)) => {
+                    (
+                        Step::TakeWhile {
+                            callback,
+                            signature,
+                        },
+                        State::Pass,
+                    ) => match unary(eval, callback, signature, item.clone(), span)? {
+                        V::Bool(true) => {}
+                        V::Bool(false) => {
+                            self.closed_before = Some(begin + offset + 1);
+                            continue 'pull;
+                        }
+                        _ => {
+                            return Err(invariant(span, "stream takewhile returned a non-Boolean"))
+                        }
+                    },
+                    (Step::Take(_), State::Take(left)) => {
                         debug_assert!(*left > 0);
                         *left -= 1;
                         if *left == 0 {
                             self.closed_before = Some(begin + offset + 1);
                         }
+                    }
+                    (Step::Drop(_), State::Drop(left)) => {
+                        if *left > 0 {
+                            *left -= 1;
+                            continue 'pull;
+                        }
+                    }
+                    (Step::Scan(scan), State::Scan(accumulator)) => {
+                        let previous = accumulator.take().expect("scan seed emitted first");
+                        let next = scan.advance(eval, previous, item, span)?;
+                        *accumulator = Some(next.clone());
+                        item = next;
                     }
                     (Step::Batch(size), State::Buffer(values)) => {
                         values.try_push(item).map_err(|why| error(span, why))?;
@@ -317,8 +494,22 @@ impl<'a> Cursor<'a> {
                     _ => unreachable!("checked stream cursor stage"),
                 }
             }
-            return Ok(Some(item));
+            return Ok(Pull::Item(item));
         }
+    }
+}
+
+impl ScanSpec {
+    fn advance(&self, eval: &mut Eval<'_>, acc: V, item: V, span: Span) -> R<V> {
+        let Type::Fun(seed, next) = &self.signature else {
+            return Err(invariant(span, "stream scan lacks a checked signature"));
+        };
+        let Type::Fun(input, output) = next.as_ref() else {
+            return Err(invariant(span, "stream scan lacks a checked accumulator"));
+        };
+        eval.stream_frame_scope(output, |eval| {
+            eval.apply_dyadic(&self.callback, (acc, seed), (item, input), output, span)
+        })
     }
 }
 
@@ -354,35 +545,52 @@ pub(super) fn apply(
     match (op, args.as_slice()) {
         (StreamFrom, [V::Sequence(values)]) => {
             values.track().map_err(|why| error(span, why))?;
-            Plan::make(0, None, span, || Kind::Sequence(values.clone()))
+            Plan::make(PlanShape::LEAF, None, span, || {
+                Kind::Sequence(values.clone())
+            })
         }
         (StreamRange, [first, count]) => {
             let count = natural(count)?;
-            Plan::make(0, None, span, || Kind::Range {
+            Plan::make(PlanShape::LEAF, None, span, || Kind::Range {
                 first: first.clone(),
                 count,
             })
         }
         (StreamUnfold, [seed, callback]) => {
-            Plan::make(0, Some(&inputs[1]), span, || Kind::Unfold {
+            Plan::make(PlanShape::LEAF, Some(&inputs[1]), span, || Kind::Unfold {
                 seed: seed.clone(),
                 callback: callback.clone(),
                 signature: inputs[1].clone(),
             })
         }
-        (StreamMap | StreamFilter, [callback, V::Stream(from)]) => {
-            Plan::make(from.node().depth + 1, Some(&inputs[0]), span, || {
+        (StreamIterate, [callback, seed]) => {
+            Plan::make(PlanShape::LEAF, Some(&inputs[0]), span, || Kind::Iterate {
+                seed: seed.clone(),
+                callback: callback.clone(),
+                signature: inputs[0].clone(),
+            })
+        }
+        (StreamRepeat, [item]) => {
+            Plan::make(PlanShape::LEAF, None, span, || Kind::Repeat(item.clone()))
+        }
+        (StreamMap | StreamFilter | StreamTakeWhile, [callback, V::Stream(from)]) => {
+            Plan::make(from.node().shape.then(), Some(&inputs[0]), span, || {
                 let signature = inputs[0].clone();
-                let step = if op == StreamMap {
-                    Step::Map {
-                        callback: callback.clone(),
+                let callback = callback.clone();
+                let step = match op {
+                    StreamMap => Step::Map {
+                        callback,
                         signature,
-                    }
-                } else {
-                    Step::Filter {
-                        callback: callback.clone(),
+                    },
+                    StreamFilter => Step::Filter {
+                        callback,
                         signature,
-                    }
+                    },
+                    StreamTakeWhile => Step::TakeWhile {
+                        callback,
+                        signature,
+                    },
+                    _ => unreachable!("checked stream callback operation"),
                 };
                 Kind::Then {
                     from: from.clone(),
@@ -390,23 +598,54 @@ pub(super) fn apply(
                 }
             })
         }
-        (StreamTake | StreamBatch, [count, V::Stream(from)]) => {
+        (StreamTake | StreamDrop | StreamBatch, [count, V::Stream(from)]) => {
             let count = natural(count)?;
-            let step = if op == StreamTake {
-                Step::Take(count)
-            } else {
-                if count == 0 || count > resources::limits().max_elements {
-                    return Err(error(
-                        span,
-                        "stream batch size must be within the collection element limit",
-                    ));
+            let step = match op {
+                StreamTake => Step::Take(count),
+                StreamDrop => Step::Drop(count),
+                StreamBatch => {
+                    if count == 0 || count > resources::limits().max_elements {
+                        return Err(error(
+                            span,
+                            "stream batch size must be within the collection element limit",
+                        ));
+                    }
+                    Step::Batch(count)
                 }
-                Step::Batch(count)
+                _ => unreachable!("checked stream count operation"),
             };
-            Plan::make(from.node().depth + 1, None, span, || Kind::Then {
+            Plan::make(from.node().shape.then(), None, span, || Kind::Then {
                 from: from.clone(),
                 step,
             })
+        }
+        (StreamScan, [callback, seed, V::Stream(from)]) => Plan::make_with_extra(
+            from.node().shape.then(),
+            Some(&inputs[0]),
+            mem::size_of::<ScanSpec>(),
+            span,
+            || Kind::Then {
+                from: from.clone(),
+                step: Step::Scan(Box::new(ScanSpec {
+                    seed: seed.clone(),
+                    callback: callback.clone(),
+                    signature: inputs[0].clone(),
+                })),
+            },
+        ),
+        (StreamZip | StreamConcat | StreamInterleave, [V::Stream(left), V::Stream(right)]) => {
+            let policy = match op {
+                StreamZip => MergePolicy::Zip,
+                StreamConcat => MergePolicy::Concat,
+                StreamInterleave => MergePolicy::Interleave,
+                _ => unreachable!("checked binary stream source"),
+            };
+            Plan::make(
+                PlanShape::merge(left.node().shape, right.node().shape),
+                None,
+                span,
+                || Kind::Merge(Merge::new(policy, left.clone(), right.clone())),
+            )
         }
         (StreamFold | StreamFoldWith, [_, _, V::Stream(plan)]) => {
             let seed_position = op.stream_fold_seed().expect("fold operand roles");
@@ -418,7 +657,7 @@ pub(super) fn apply(
             let input = stream
                 .stream_element()
                 .ok_or_else(|| invariant(span, "stream fold lacks checked element type"))?;
-            let mut cursor = Cursor::open(plan, eval, span)?;
+            let mut cursor = Reader::open(plan, eval, span)?;
             let mut value = seed.clone();
             while let Some(item) = cursor.next(eval)? {
                 value = eval.stream_frame_scope(accumulator, |eval| {
@@ -434,7 +673,7 @@ pub(super) fn apply(
             Ok(value)
         }
         (StreamCollect, [V::Stream(plan)]) => {
-            let mut cursor = Cursor::open(plan, eval, span)?;
+            let mut cursor = Reader::open(plan, eval, span)?;
             let mut values = TrackedVec::new();
             while let Some(item) = cursor.next(eval)? {
                 if values.len() == resources::limits().max_elements {

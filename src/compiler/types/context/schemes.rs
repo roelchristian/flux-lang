@@ -1,5 +1,5 @@
 //! Capture-aware quantification, scheme instantiation, and type substitution.
-use super::super::{Constraint, Row, Scheme, Type};
+use super::super::{Constraint, ConstructorHead, Row, Scheme, Type};
 use super::InferCtx;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -29,7 +29,7 @@ fn remap(t: &Type, ids: &BTreeMap<u32, u32>) -> Type {
     map_type(
         t,
         &|v| Type::Var(ids.get(&v).copied().unwrap_or(v)),
-        &|v, item| Type::ApplyCtor(ids.get(&v).copied().unwrap_or(v), Box::new(item)),
+        &|v| ConstructorHead::Var(ids.get(&v).copied().unwrap_or(v)),
         &|row| {
             Type::Record(Row {
                 fields: row
@@ -45,13 +45,17 @@ fn remap(t: &Type, ids: &BTreeMap<u32, u32>) -> Type {
 pub(super) fn map_type(
     t: &Type,
     var: &impl Fn(u32) -> Type,
-    ctor: &impl Fn(u32, Type) -> Type,
+    ctor: &impl Fn(u32) -> ConstructorHead,
     row: &impl Fn(&Row) -> Type,
 ) -> Type {
     let inner = |t: &Type| Box::new(map_type(t, var, ctor, row));
     match t {
         Type::Var(v) => var(*v),
-        Type::ApplyCtor(id, item) => ctor(*id, map_type(item, var, ctor, row)),
+        Type::ApplyCtor(id, item) => ctor(*id).apply(map_type(item, var, ctor, row)),
+        Type::Constructor(head) => Type::Constructor(Box::new(match head.as_ref() {
+            ConstructorHead::Var(id) => ctor(*id),
+            head => head.map_fixed(|ty| map_type(ty, var, ctor, row)),
+        })),
         Type::Record(r) => row(r),
         Type::Prim(_) | Type::Nominal(_) | Type::Never => t.clone(),
         Type::Seq(x) => Type::Seq(inner(x)),
@@ -81,7 +85,10 @@ fn template_application<'a>(
         map_type(
             t,
             &|id| actual.get(&id).map_or(Type::Var(id), |ty| (**ty).clone()),
-            &|id, item| Type::ApplyCtor(id, Box::new(item)),
+            &|id| match actual.get(&id).copied() {
+                Some(Type::Constructor(head)) => (**head).clone(),
+                _ => ConstructorHead::Var(id),
+            },
             &|row| {
                 Type::Record(Row {
                     fields: row
@@ -271,8 +278,8 @@ impl InferCtx {
         let mut constructors = BTreeSet::new();
         for ty in std::iter::once(&scheme.ty).chain(scheme.constraints.iter().map(|c| &c.ty)) {
             ty.visit(|t| {
-                if let Type::ApplyCtor(id, _) = t {
-                    constructors.insert(*id);
+                if let Some(id) = t.constructor_variable_id() {
+                    constructors.insert(id);
                 }
             });
         }

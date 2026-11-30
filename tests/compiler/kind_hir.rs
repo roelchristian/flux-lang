@@ -98,3 +98,155 @@ fn consistent_concrete_head_cannot_forge_its_binding_type() {
     let error = hir::validate(&program).unwrap_err();
     assert_eq!(error.structured().unwrap().category, Category::InvalidHir);
 }
+
+#[test]
+fn nominal_constructor_argument_kind_is_independently_admitted() {
+    let program = checked(
+        r#"
+wrapper[~f/1, ~a] ::
+    value : ~f[~a]
+wrap(x: ~f[~a]): wrapper[~f, ~a] := wrapper =>
+    value := x
+original : wrapper[?_, z] := wrap (?1 5z)
+! =>
+    ! print "must not run"
+"#,
+    );
+    for slot in [0, 1] {
+        let mut altered = program.clone();
+        let node = altered
+            .arena
+            .iter_mut()
+            .find(|node| {
+                matches!(&node.ty, Type::Applied(owner, args)
+                if owner.name == "wrapper" && args.len() == 2 &&
+                    matches!(args[0], Type::Constructor(_)))
+                    && matches!(node.kind, ExprKind::Call(Target::Symbol(_), _))
+            })
+            .unwrap();
+        let Type::Applied(_, args) = &mut node.ty else {
+            unreachable!()
+        };
+        if slot == 0 {
+            args[0] = Type::Prim(Prim::Z);
+        } else {
+            args[1] = args[0].clone();
+        }
+        let error = hir::validate(&altered).unwrap_err();
+        assert!(
+            error
+                .message
+                .contains("invalid HIR unary constructor argument kind"),
+            "{error:?}"
+        );
+        assert_eq!(error.structured().unwrap().category, Category::InvalidHir);
+        let mut stdout = Vec::new();
+        hir_eval::run_with_output(&altered, &mut stdout).unwrap_err();
+        assert!(stdout.is_empty());
+    }
+}
+
+#[test]
+fn raw_nominal_constructor_cannot_apply_an_ordinary_parameter_as_a_head() {
+    let mut program = checked("old_box[~a] ::\n    | held_old ~a\n");
+    let ctor = program
+        .constructors
+        .values_mut()
+        .find(|ctor| ctor.name.as_ref() == "held_old")
+        .unwrap();
+    let Type::Var(id) = ctor.payload[0] else {
+        unreachable!()
+    };
+    ctor.payload[0] = Type::ApplyCtor(id, Box::new(Type::Prim(Prim::Z)));
+    let error = hir::validate(&program).unwrap_err();
+    assert_eq!(error.structured().unwrap().category, Category::InvalidHir);
+    assert!(
+        error
+            .message
+            .contains("variant uses the wrong parameter kind"),
+        "{error:?}"
+    );
+}
+
+#[test]
+fn a_nominal_taking_a_head_cannot_become_a_unary_value_constructor() {
+    let mut program = checked(
+        r#"
+slot[~f/1] ::
+    value : ~f[z]
+stored : slot[?_] := slot =>
+    value := ?1 5z
+keep(x: ~m[~a]): ~m[~a] := x
+reference : ?z -> ?z := &keep
+! =>
+    ! print "must not run"
+"#,
+    );
+    let slot_type = program
+        .arena
+        .iter()
+        .find_map(|node| {
+            matches!(&node.ty, Type::Applied(owner, _) if owner.name == "slot")
+                .then(|| node.ty.clone())
+        })
+        .unwrap();
+    let node = program
+        .arena
+        .iter_mut()
+        .find(|node| matches!(node.kind, ExprKind::Reference(Target::Symbol(_))))
+        .unwrap();
+    node.ty = Type::Fun(Box::new(slot_type.clone()), Box::new(slot_type));
+    let error = hir::validate(&program).unwrap_err();
+    assert!(
+        error.message.contains("constructor-polymorphic definition"),
+        "{error:?}"
+    );
+    let mut stdout = Vec::new();
+    hir_eval::run_with_output(&program, &mut stdout).unwrap_err();
+    assert!(stdout.is_empty());
+}
+
+#[test]
+fn raw_kinded_variant_payload_must_match_the_selected_head() {
+    use flux_lang::types::ConstructorHead;
+    let program = checked(
+        r#"
+carrier[~f/1, ~a] ::
+    | held ~f[~a]
+a : carrier[?_, z] := held (?1 5z)
+wrap : ?z -> carrier[?_, z] := &held
+! =>
+    ! print "must not run"
+"#,
+    );
+    for direct in [true, false] {
+        let mut altered = program.clone();
+        let node = altered
+            .arena
+            .iter_mut()
+            .find(|node| match node.kind {
+                ExprKind::Call(Target::Constructor(_), _) => direct,
+                ExprKind::Reference(Target::Constructor(_)) => !direct,
+                _ => false,
+            })
+            .unwrap();
+        let mut output = &mut node.ty;
+        if let Type::Fun(_, tail) = output {
+            output = tail;
+        }
+        let Type::Applied(_, args) = output else {
+            unreachable!()
+        };
+        args[0] = Type::Constructor(Box::new(ConstructorHead::Seq));
+        let error = hir::validate(&altered).unwrap_err();
+        assert!(
+            error
+                .message
+                .contains("variant payload does not match its kinded nominal instance"),
+            "{error:?}"
+        );
+        let mut stdout = Vec::new();
+        hir_eval::run_with_output(&altered, &mut stdout).unwrap_err();
+        assert!(stdout.is_empty());
+    }
+}

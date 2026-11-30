@@ -18,6 +18,7 @@ mod execution;
 mod frames;
 mod host;
 mod primitives;
+mod shape;
 
 pub(super) use contexts::Suspension;
 pub(super) use control::{error, invariant, succeeded, Control, Failure, R};
@@ -167,7 +168,7 @@ impl Eval<'_> {
             env,
             declared: d.scheme.ty.clone(),
             open_rows: contains_open_row(&d.scheme.ty),
-            shape_inputs: self.p.shape_inputs(d.symbol).cloned(),
+            shape_contracts: self.p.shape_contracts(d.symbol).cloned(),
         };
         self.put(env, d.symbol, function(code), d.span)
     }

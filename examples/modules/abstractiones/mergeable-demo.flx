@@ -1,0 +1,15 @@
+<< "./mergeable.flx" : agg
+
+lift_item(x: z): (z, n) := (x, 1n)
+merge_summaries(a: (z, n), b: (z, n)): (z, n) := (+ (.1 a) (.1 b), + (.2 a) (.2 b))
+mean(state: (z, n)): ?q := ? (= (.2 state) 0n) ?0 (?1 (/ (.1 state) (.2 state)))
+
+average : agg.mergeable[z, (z, n), ?q] := agg.mergeable =>
+    identity := (0z, 0n)
+    lift := &lift_item
+    merge := &merge_summaries
+    finish := &mean
+
+!^ =>
+    ! print (agg.run average [1z 2z 2z], agg.run_chunks average [[1z] [] [2z 2z]])
+    ! print (agg.run average [], agg.run_chunks average [])
