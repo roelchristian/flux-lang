@@ -1150,7 +1150,8 @@ Guards visit only the actual Optional or Result payload: absence and a Result
 branch without a refinement bind no dimension slots. Wrappers on a shape path
 are limited to 16.
 
-Output refinements require a static proof: for example, literal `form` or
+An output refinement without computed dimensions requires a static proof:
+for example, literal `form` or
 `arr.reshape` shapes, permutations, trailing-axis broadcasts, reductions and
 matrix or explicit axis contractions can establish dimensions. A result marked
 with `_` requires proof of rank but not of that axis's size. If the compiler
@@ -1165,6 +1166,27 @@ right-hand side, or an ordinary typed error such as `singular`.
 << "lin"
 solve/2 : array[q | ~n ~n] -> array[q | ~n] -> array[q | ~n] ^ linerr =>
     lin.solve $1 $2
+```
+
+A callable result axis may also use one prefix computation:
+`(+ D1 D2)` or `(* D1 D2)`. Leaves are unsuffixed naturals or dimension
+variables bound by a direct shaped array input. There is no nesting,
+subtraction, wildcard operand, or dimension arithmetic in an input shape.
+A computed result contract may not use slots supplied only by an Optional
+or Result input branch, since that branch might not run. The type checker
+still rejects an established contradiction. It can track simple facts such
+as the extra seeded-scan cell. Every computed result contract checks
+the shape after a successful return, including when the same fact is
+available statically at a call site. The check uses native-index checked
+arithmetic, charges bounded work, and applies to saturated direct and
+first-class calls. It visits only shaped result branches present in the
+value. Existing constant/variable-only output contracts still need a
+static proof. These contracts do not introduce a general arithmetic solver.
+
+```flux
+flat_matrix(x: array[z | ~m ~n]): array[z | (* ~m ~n)] :=
+    form [# x] (,. x)
+prefixes(x: array[z | ~n]): array[z | (+ ~n 1)] := \: &+ 0z x
 ```
 
 Known named references, partial applications, literal tuple applications and

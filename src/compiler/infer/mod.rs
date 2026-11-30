@@ -73,7 +73,7 @@ pub struct InferResult {
     pub boundaries: HashMap<SyntaxId, SyntaxId>,
     has_shape_annotations: bool,
     shape_signatures: HashMap<SymbolId, String>,
-    pub(crate) shape_inputs: HashMap<SymbolId, crate::core::shape::Inputs>,
+    pub(crate) shape_contracts: HashMap<SymbolId, crate::core::shape::Contract>,
 }
 impl InferResult {
     pub(crate) fn constructor_parameters(&self, id: SymbolId) -> Option<Vec<u32>> {

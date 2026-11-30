@@ -28,6 +28,8 @@ pub(super) enum Evaluation {
     /// escaping environment. Retain a checked bound until all heap-value
     /// destruction/formatting paths are themselves iterative.
     Guarded(ExprId, usize),
+    /// A completed shape check is pending on the result, not on the host stack.
+    ShapeReturn(ExprId, usize, Box<super::shape::ReturnShape>),
 }
 
 enum MatchBinding<'a> {
@@ -57,6 +59,7 @@ impl Eval<'_> {
         let mut retained = 0u16;
         let mut outer_instance = None;
         let mut embedded_guard = None;
+        let mut shape_returns = resources::TrackedVec::new();
         loop {
             let n = p.node(id);
             // The last (outermost) concrete function specialization wins when
@@ -85,10 +88,28 @@ impl Eval<'_> {
                     id = body;
                     env = scope;
                 }
+                Evaluation::ShapeReturn(body, scope, guard) => {
+                    retained += 1;
+                    if retained >= self.max_depth {
+                        return Err(error(
+                            guard.span,
+                            "pending result shape checks exceed the configured depth limit",
+                        ));
+                    }
+                    let span = guard.span;
+                    shape_returns
+                        .try_push(guard)
+                        .map_err(|why| error(span, why))?;
+                    id = body;
+                    env = scope;
+                }
                 Evaluation::Value(v) => {
                     let mut v = wide::guard_value(v).map_err(|m| error(n.span, m))?;
                     if let Some(span) = embedded_guard {
                         v = wide::guard_embedded(v).map_err(|m| error(span, m))?;
+                    }
+                    while let Some(mut guard) = shape_returns.pop() {
+                        self.check_shape_return(&mut guard, &v)?;
                     }
                     if let Some(instance) = outer_instance {
                         v = Self::specialize_result(v, instance);
@@ -467,7 +488,7 @@ impl Eval<'_> {
                 env: self.captured_env(id, env),
                 declared: n.ty.clone(),
                 open_rows: contains_open_row(&n.ty),
-                shape_inputs: None,
+                shape_contracts: None,
             }),
             ExprKind::Pipeline(stages) => {
                 let mut value = V::Unit;
@@ -698,6 +719,9 @@ impl Eval<'_> {
             Evaluation::Value(value) => (value, None),
             Evaluation::Next(body, scope) | Evaluation::Guarded(body, scope) => {
                 (self.eval(body, scope)?, Some((body, scope)))
+            }
+            Evaluation::ShapeReturn(..) => {
+                unreachable!("block preparation only yields a body or value")
             }
         };
         self.finish_frame_scope(mark, &value, |eval| {

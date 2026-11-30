@@ -1,16 +1,40 @@
 //! Abstract shape evidence and conservative assertions about normal values.
 use crate::{
-    core::shape::{Dimension, Refinement, MAX_VARIABLES, MAX_WRAPPER_DEPTH},
+    core::shape::{DimOp, Dimension, Operand, Refinement, MAX_VARIABLES, MAX_WRAPPER_DEPTH},
     hir::CoreOp,
     resolve::SymbolId,
 };
 use std::rc::Rc;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum Atom {
+    Exact(u64),
+    Symbol(SymbolId, usize),
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum Extent {
     Exact(u64),
     Symbol(SymbolId, usize),
+    Computed(DimOp, Atom, Atom),
     Unknown,
+}
+
+impl Extent {
+    pub(super) fn compute(op: DimOp, left: Self, right: Self) -> Self {
+        if let (Self::Exact(a), Self::Exact(b)) = (left, right) {
+            return op.evaluate(a, b).map_or(Self::Unknown, Self::Exact);
+        }
+        let atom = |x| match x {
+            Self::Exact(n) => Some(Atom::Exact(n)),
+            Self::Symbol(id, slot) => Some(Atom::Symbol(id, slot)),
+            _ => None,
+        };
+        match (atom(left), atom(right)) {
+            (Some(a), Some(b)) => Self::Computed(op, a, b),
+            _ => Self::Unknown,
+        }
+    }
 }
 pub(super) type Shape = Vec<Extent>;
 
@@ -135,6 +159,13 @@ pub(super) fn fact(refinement: Option<&Refinement>, bind: &impl Fn(usize) -> Ext
                 .map(|dim| match *dim {
                     Dimension::Exact(n) => Extent::Exact(n),
                     Dimension::Slot(i) => bind(i),
+                    Dimension::Computed(op, left, right) => {
+                        let value = |dim| match dim {
+                            Operand::Exact(n) => Extent::Exact(n),
+                            Operand::Slot(i) => bind(i),
+                        };
+                        Extent::compute(op, value(left), value(right))
+                    }
                     Dimension::Any => Extent::Unknown,
                 })
                 .collect(),
@@ -156,6 +187,13 @@ fn show_extent(e: Extent) -> String {
     match e {
         Extent::Exact(n) => n.to_string(),
         Extent::Symbol(_, index) => format!("~dim{}", index + 1),
+        Extent::Computed(op, left, right) => {
+            let show = |atom| match atom {
+                Atom::Exact(n) => n.to_string(),
+                Atom::Symbol(_, i) => format!("~dim{}", i + 1),
+            };
+            format!("({} {} {})", op.spelling(), show(left), show(right))
+        }
         Extent::Unknown => "_".into(),
     }
 }
@@ -183,6 +221,29 @@ pub(super) fn proves(required: &Fact, actual: &Fact) -> bool {
                 failure: got_err,
             },
         ) => proves(want_ok, got_ok) && proves(want_err, got_err),
+        _ => false,
+    }
+}
+
+/// Static contradictions cannot be deferred; lack of proof may be guarded.
+pub(super) fn facts_conflict(required: &Fact, actual: &Fact) -> bool {
+    match (required, actual) {
+        (Fact::Array(want), Fact::Array(got)) => {
+            want.len() != got.len() || want.iter().zip(got).any(|(&a, &b)| contradict(a, b))
+        }
+        (Fact::Optional { present: want, .. }, Fact::Optional { present: got, .. }) => {
+            facts_conflict(want, got)
+        }
+        (
+            Fact::Result {
+                success: want_ok,
+                failure: want_err,
+            },
+            Fact::Result {
+                success: got_ok,
+                failure: got_err,
+            },
+        ) => facts_conflict(want_ok, got_ok) || facts_conflict(want_err, got_err),
         _ => false,
     }
 }
@@ -271,7 +332,7 @@ pub(super) fn match_argument(
                 }
                 bound
             }
-            Dimension::Any => Extent::Unknown,
+            Dimension::Any | Dimension::Computed(..) => Extent::Unknown,
         };
         if contradict(required, actual) {
             return Err(format!(

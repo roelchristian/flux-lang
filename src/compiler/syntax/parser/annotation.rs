@@ -1,6 +1,7 @@
 //! Canonical annotation AST, token normalisation and type grammar.
 
 use super::{is_qualified_ident, PResult, SyntaxPolicy};
+pub use crate::core::shape::DimOp;
 use crate::lexer::{is_ident, Token};
 use crate::Error;
 use std::{collections::HashSet, ops::Range};
@@ -46,11 +47,17 @@ pub enum TypeAnnotationKind {
     Result(Box<TypeAnnotation>, Box<TypeAnnotation>),
     Function(Vec<TypeAnnotation>, Box<TypeAnnotation>),
 }
-/// A constant dimension, a signature-local dimension variable, or an independent wildcard.
+/// An axis extent, including an optional computed result dimension.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum DimOperand {
+    Exact(u64),
+    Symbol(String),
+}
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum ArrayDimension {
     Exact(u64),
     Symbol(String),
+    Computed(DimOp, DimOperand, DimOperand),
     Any,
 }
 
@@ -225,6 +232,45 @@ impl AnnotationParser<'_> {
                 .join(" "),
         }
     }
+    fn dimension_operand(&mut self) -> PResult<DimOperand> {
+        let word = self.peek();
+        let operand = if word.strip_prefix('~').is_some_and(is_ident) {
+            DimOperand::Symbol(word.to_owned())
+        } else if !word.is_empty() && word.bytes().all(|b| b.is_ascii_digit()) {
+            DimOperand::Exact(word.parse().map_err(|_| {
+                Error::new(
+                    self.t[self.i].start,
+                    "array dimension exceeds 64-bit natural range",
+                )
+            })?)
+        } else {
+            return self.err("expected a natural dimension or dimension variable");
+        };
+        self.i += 1;
+        Ok(operand)
+    }
+
+    fn array_dimension(&mut self) -> PResult<ArrayDimension> {
+        if self.eat("_") {
+            return Ok(ArrayDimension::Any);
+        }
+        if self.eat("(") {
+            let op = match self.peek() {
+                "+" => DimOp::Add,
+                "*" => DimOp::Multiply,
+                _ => return self.err("computed dimensions require `+` or `*`"),
+            };
+            self.i += 1;
+            let left = self.dimension_operand()?;
+            let right = self.dimension_operand()?;
+            self.expect(")")?;
+            return Ok(ArrayDimension::Computed(op, left, right));
+        }
+        Ok(match self.dimension_operand()? {
+            DimOperand::Exact(n) => ArrayDimension::Exact(n),
+            DimOperand::Symbol(name) => ArrayDimension::Symbol(name),
+        })
+    }
     fn nested<T>(&mut self, f: impl FnOnce(&mut Self) -> PResult<T>) -> PResult<T> {
         if self.depth >= 128 {
             return self.err("type annotation depth limit exceeded");
@@ -397,23 +443,7 @@ impl AnnotationParser<'_> {
                             if dims.len() == crate::core::shape::MAX_RANK {
                                 return self.err("array shape rank exceeds 16");
                             }
-                            let word = self.peek();
-                            let dim = if word == "_" {
-                                ArrayDimension::Any
-                            } else if word.strip_prefix('~').is_some_and(is_ident) {
-                                ArrayDimension::Symbol(word.to_string())
-                            } else if !word.is_empty() && word.bytes().all(|b| b.is_ascii_digit()) {
-                                ArrayDimension::Exact(word.parse().map_err(|_| {
-                                    Error::new(
-                                        self.t[self.i].start,
-                                        "array dimension exceeds 64-bit natural range",
-                                    )
-                                })?)
-                            } else {
-                                return self.err("expected a natural dimension, variable, wildcard, or closing bracket");
-                            };
-                            dims.push(dim);
-                            self.i += 1;
+                            dims.push(self.array_dimension()?);
                         }
                         return Ok(self.node(start, ShapedArray(Box::new(first), dims)));
                     }

@@ -180,7 +180,7 @@ pub(crate) fn lower_live(
         arena: lower.arena,
         root_captures: Default::default(),
         early_callables: Default::default(),
-        shape_inputs: inference.shape_inputs.clone(),
+        shape_contracts: inference.shape_contracts.clone(),
         contextual_methods: inference.contextual_methods.clone(),
         nominal_payload_positions: inference.nominal_payload_positions.clone(),
         constructors,

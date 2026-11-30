@@ -370,3 +370,131 @@ y : array[z | 2]^s := @ f (form [2] [3z 4z])
     assert!(out.status.success(), "{out:?}");
     assert!(String::from_utf8_lossy(&out.stdout).contains("array[z | ~len]->array[z | ~len]^s"));
 }
+
+#[test]
+fn computed_dimensions_check_scan_join_and_flatten() {
+    pass_canonical(
+        r#"scan(x: array[z | ~n]): array[z | (+ ~n 1)] := \: &+ 0z x
+join(a: array[z | ~m], b: array[z | ~n]): array[z | (+ ~m ~n)] :=
+    xs := +: (,. a) (,. b)
+    form [# xs] xs
+flatten(x: array[z | ~rows ~cols]): array[z | (* ~rows ~cols)] :=
+    form [# x] (,. x)
+a := form [2n] [1z 2z]
+b := form [1n] [3z]
+empty := form [0n 4n] []
+partial := @ &join a
+!^ =>
+    ! print (dim (scan a), dim (join a b), dim (@ partial b), dim (@@ &join (a, b)))
+    ! print (dim (flatten empty), dim (flatten (form [2n 2n] [1z 2z 3z 4z])))
+"#,
+        "([3], [3], [3], [3])\n([0], [4])\n",
+    );
+}
+
+#[test]
+fn computed_output_checks_a_dynamic_result_and_keeps_failure_order() {
+    let source = r#"erase(x: array[z]): array[z] := x
+wrong(a: array[z | ~n]): array[z | (+ ~n 1)] := erase a
+x := form [1n] [7z]
+via := &wrong
+!^ =>
+    ! print (dim (@ via x))
+"#;
+    let fixture = script("computed-shape-mismatch", source);
+    for mode in [&[][..], &["run-hir"][..]] {
+        let output = canonical_flux()
+            .current_dir(fixture.path())
+            .args(mode)
+            .arg("test.flx")
+            .output()
+            .unwrap();
+        assert!(
+            !output.status.success() && output.stdout.is_empty(),
+            "{output:?}"
+        );
+        assert!(
+            String::from_utf8_lossy(&output.stderr)
+                .contains("array result axis 1 dimension mismatch: expected 2, got 1"),
+            "{output:?}"
+        );
+    }
+}
+
+#[test]
+fn computed_dimensions_reject_unbound_slots_constants_and_input_expressions() {
+    for (source, hint) in [
+        (
+            "f(x: array[z | (+ ~n 1)]): array[z] := x",
+            "only in callable results",
+        ),
+        (
+            "f(x: ?array[z | ~n]): array[z | (+ ~n 1)] := form [0n] []",
+            "unconditional shaped array input",
+        ),
+        (
+            "f(x: array[z | ~n]): array[z | (+ ~n ~bad)] := x",
+            "unconditional shaped array input",
+        ),
+        (
+            "f(x: array[z | ~n]): array[z | (+ 18446744073709551615 1)] := x",
+            "native array size",
+        ),
+        (
+            "f(x: array[z | ~n]): array[z | (+ 1 1)] := form [1n] [0z]",
+            "array result shape is not established",
+        ),
+        (
+            "f(x: array[z | ~n]): array[z | (+ (+ ~n 1) 1)] := x",
+            "natural dimension or dimension variable",
+        ),
+    ] {
+        let fixture = script("computed-shape-rejected", source);
+        let output = canonical_flux()
+            .current_dir(fixture.path())
+            .args(["check", "test.flx"])
+            .output()
+            .unwrap();
+        assert!(
+            !output.status.success() && output.stdout.is_empty(),
+            "{output:?}"
+        );
+        assert!(
+            String::from_utf8_lossy(&output.stderr).contains(hint),
+            "{output:?}"
+        );
+    }
+}
+
+#[test]
+fn computed_result_overflow_is_checked_only_on_the_active_return_branch() {
+    let fixture = script(
+        "computed-shape-overflow",
+        &format!(
+            r#"wide(x: array[z | ~n]): array[z | (+ ~n {limit})] := x
+none(x: array[z | ~n]): ?array[z | (+ ~n {limit})] := ?0
+fail(x: array[z | ~n]): array[z | (+ ~n {limit})] ^ s := ^0 "kept"
+x := form [1n] [7z]
+!^ =>
+    ! print (none x, fail x)
+    ! print (dim (wide x))
+"#,
+            limit = usize::MAX,
+        ),
+    );
+    for mode in [&[][..], &["run-hir"][..]] {
+        let output = canonical_flux()
+            .current_dir(fixture.path())
+            .args(mode)
+            .arg("test.flx")
+            .output()
+            .unwrap();
+        assert!(!output.status.success(), "{output:?}");
+        assert_eq!(output.stdout, b"(?0, err kept)\n");
+        assert!(
+            String::from_utf8_lossy(&output.stderr)
+                .contains("array result axis 1 computed dimension overflows native array size"),
+            "{output:?}"
+        );
+    }
+}
