@@ -452,7 +452,11 @@ without written tuple punctuation. The unsuffixed integer must be
 attached to `@@` and fixes the operand count before checking.
 `@@2 F X Y` has the same evaluation order as `@@ F (X, Y)`: the
 function and arguments are evaluated left to right before invocation.
-Unary `@` and tuple spreading `@@` are unchanged.
+Unary `@` and tuple spreading `@@` retain their ordinary callee
+expression grammar, so an ungrouped prefix call that computes a
+callee still works. Use explicit `&` to reify a named callable for
+those two forms. The new counted form admits callback shorthand
+in its callee position.
 
 ### Contextual operators
 

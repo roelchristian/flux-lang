@@ -19,6 +19,17 @@ impl TacitOperands {
 }
 
 impl Builtin {
+    pub(crate) fn ordinary_callback_arity(&self, index: usize) -> Option<usize> {
+        // These two forms consume a first-class callee expression. Preserve
+        // ordinary prefix parsing there, including bare calls which compute
+        // a function value. This is independent of their tacit operand roles.
+        if matches!(self.op, Some(CoreOp::Apply | CoreOp::ApplyTuple)) {
+            None
+        } else {
+            self.tacit_operands().callback_arity(index)
+        }
+    }
+
     pub(crate) fn tacit_operands(&self) -> TacitOperands {
         use CoreOp::*;
         // Group operations by (callback index, lexical callback arity) and

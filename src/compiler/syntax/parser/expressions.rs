@@ -479,10 +479,10 @@ impl Parser {
             .binary_search_by_key(&operator.start, |token| token.start)
             .ok()
             .map_or(n.as_str(), |i| self.at(i));
-        let roles = self
-            .tacit_operation(authored)
-            .map_or_else(Default::default, crate::builtins::Builtin::tacit_operands);
-        self.call_with_roles(n, arity, effect, operator, |i| roles.callback_arity(i))
+        let operation = self.tacit_operation(authored);
+        self.call_with_roles(n, arity, effect, operator, |i| {
+            operation.and_then(|builtin| builtin.ordinary_callback_arity(i))
+        })
     }
 
     /// Only callback positions explicitly declared in the operation catalogue
