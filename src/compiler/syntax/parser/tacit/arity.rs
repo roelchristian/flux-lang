@@ -410,15 +410,14 @@ impl Analyzer<'_> {
                 .and_then(|form| form.arity)
                 .unwrap_or(0),
         };
-        let roles = self
-            .parser
-            .tacit_operation(word)
-            .map_or_else(Default::default, builtins::Builtin::tacit_operands);
+        let operation = self.parser.tacit_operation(word);
         for i in 0..width {
             let before = self.at;
             if self.at < end
                 && self.parser.syntax == super::super::SyntaxPolicy::Canonical
-                && (roles.callback_arity(i).is_some()
+                && (operation
+                    .and_then(|builtin| builtin.ordinary_callback_arity(i))
+                    .is_some()
                     || i == 0 && super::super::expressions::counted_application(word).is_some())
             {
                 let name = self.text();
