@@ -41,5 +41,6 @@ mod tail_execution;
 
 mod concursus;
 mod fluxus;
+mod host_capabilities;
 mod instance_laws;
 mod record_optics;

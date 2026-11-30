@@ -8,7 +8,7 @@ use crate::{
     csv::{self, CsvFault, CsvFaultKind, RuntimeInput},
     hir_eval::{decimal::COEFFICIENT_LIMIT, resources::SharedValues, value::Text},
     host_fault::{FileFault, IoFault, IoKind},
-    standard_errors,
+    standard_errors, HostCapability,
 };
 use std::{
     io::{ErrorKind, Write},
@@ -591,10 +591,35 @@ fn fold_data(spec: &super::value::DataFold, eval: &mut Eval<'_>, span: Span) -> 
 }
 
 pub(super) fn apply_action(action: &Action, eval: &mut Eval<'_>, span: Span) -> Option<R<V>> {
-    if let Action::DataFold(spec) = action {
-        return Some(fold_data(spec, eval, span));
+    use HostCapability::{ConsoleOutput, FileRead, FileWrite};
+    let (capability, subject) = match action {
+        Action::IoRead(path)
+        | Action::IoExists(path)
+        | Action::CsvRead(path, _)
+        | Action::DataRead(_, path, _) => (FileRead, &**path),
+        Action::DataFold(spec) => (FileRead, &*spec.path),
+        Action::IoWrite(path, _) | Action::CsvWrite(path, _) | Action::DataWrite(_, path, _) => {
+            (FileWrite, &**path)
+        }
+        Action::IoPrint(_) => (ConsoleOutput, "stdout"),
+        Action::Library(..) | Action::Context(_) | Action::Block { .. } => return None,
+    };
+    if let Some(fault) = eval.capabilities.denial(capability, subject) {
+        return Some(match action {
+            Action::CsvRead(..) | Action::CsvWrite(..) => {
+                on_csv(eval.p, Err(CsvFailure::Io(fault)), span)
+            }
+            Action::DataRead(..) | Action::DataWrite(..) | Action::DataFold(_) => {
+                data_outcome(eval.p, Err(super::data_exchange::Fault::Io(fault)), span)
+            }
+            _ => on_io(eval.p, Err(fault), span),
+        });
     }
-    execute(action, eval.p, eval.input, eval.output, span)
+    if let Action::DataFold(spec) = action {
+        Some(fold_data(spec, eval, span))
+    } else {
+        execute(action, eval.p, eval.input, eval.output, span)
+    }
 }
 
 fn print_value(program: &HirProgram, output: &mut dyn Write, value: &V, span: Span) -> R<V> {
