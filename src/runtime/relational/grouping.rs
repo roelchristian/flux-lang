@@ -1,8 +1,8 @@
 //! Stable grouping with host-admitted key storage and checked column paths.
 use crate::hir_eval::resources::SharedValues;
 use crate::hir_eval::{
-    error, key_with_budget, layout, resources, Collection, Eval, Function, Key, Rc, Span, Table,
-    TableSchema, R, V,
+    cancellation, error, key_with_budget, layout, resources, Collection, Eval, Function, Key, Rc,
+    Span, Table, TableSchema, R, V,
 };
 use resources::MemoryReservation;
 use std::collections::HashMap;
@@ -67,6 +67,7 @@ struct Ordered<T> {
     index: HashMap<Key, usize>,
     indexed: usize,
     memory: Vec<MemoryReservation>,
+    pending_work: Option<(usize, usize)>,
 }
 
 impl<T> Ordered<T> {
@@ -76,7 +77,17 @@ impl<T> Ordered<T> {
             index: HashMap::new(),
             indexed: 0,
             memory: Vec::new(),
+            pending_work: None,
         }
+    }
+
+    fn planned(rows: usize) -> Self {
+        let mut ordered = Self::new();
+        let limit = resources::active_work_budget()
+            .map(|budget| budget.remaining().saturating_sub(rows))
+            .unwrap_or(usize::MAX);
+        ordered.pending_work = Some((0, limit));
+        ordered
     }
 
     fn grow_index(&mut self, span: Span) -> R<()> {
@@ -104,6 +115,22 @@ impl<T> Ordered<T> {
     // Retain the first representative and its exact formatting. The hash
     // key separately obeys Flux equality (including decimal scale and ±0).
     fn bucket(&mut self, representative: V, new: impl FnOnce() -> T, span: Span) -> R<usize> {
+        let limit = self
+            .pending_work
+            .map(|(pending, limit)| limit.saturating_sub(pending))
+            .or_else(|| resources::active_work_budget().map(|budget| budget.remaining()))
+            .unwrap_or(usize::MAX);
+        let work = super::key_work(&representative, limit, span)?;
+        if let Some((pending, _)) = &mut self.pending_work {
+            // A speculative column plan may still decline on allocation.
+            // Bound its normalization/hash work before doing it, and debit
+            // only after every allocation has succeeded.
+            *pending = pending
+                .checked_add(work)
+                .ok_or_else(|| error(span, resources::WORK_LIMIT))?;
+        } else {
+            resources::charge_native_work(work).map_err(|why| error(span, why))?;
+        }
         // The shared key walker bounds recursive depth, and every unique
         // allocated hash payload is admitted against currently live memory.
         // Do not charge cumulative visits against a fixed row surrogate.
@@ -115,10 +142,10 @@ impl<T> Ordered<T> {
                 "group key exceeds supported hash complexity or tracked memory limit",
             )
         })?;
+        let extra = available.saturating_sub(key_budget);
         if let Some(&position) = self.index.get(&key) {
             return Ok(position);
         }
-        let extra = available.saturating_sub(key_budget);
         if extra != 0 {
             self.memory
                 .push(resources::reserve(extra).map_err(|why| error(span, why))?);
@@ -203,7 +230,7 @@ fn column_groups(key: &V, table: &Table, span: Span) -> Option<Groups> {
     let slot = key_slot(key, table)?;
     // Pure selectors can probe an index or decline before changing work.
     // Ordinary callbacks always remain strict and in source order.
-    table_groups(table, span, |row| {
+    table_groups(table, span, true, |row| {
         table
             .cell(row, slot)
             .ok_or_else(|| crate::hir_eval::invariant(span, "checked group column cell is absent"))
@@ -211,9 +238,18 @@ fn column_groups(key: &V, table: &Table, span: Span) -> Option<Groups> {
     .ok()
 }
 
-fn table_groups(table: &Table, span: Span, mut key: impl FnMut(usize) -> R<V>) -> R<Groups> {
+fn table_groups(
+    table: &Table,
+    span: Span,
+    planned: bool,
+    mut key: impl FnMut(usize) -> R<V>,
+) -> R<Groups> {
     let mut membership = Tracked::exact(table.len(), span)?;
-    let mut groups = Ordered::new();
+    let mut groups = if planned {
+        Ordered::planned(table.len())
+    } else {
+        Ordered::new()
+    };
     for row in 0..table.len() {
         let index = groups.bucket(
             key(row)?,
@@ -229,6 +265,7 @@ fn table_groups(table: &Table, span: Span, mut key: impl FnMut(usize) -> R<V>) -
         bounds.len += 1;
         membership.items.push(index);
     }
+    let pending_work = groups.pending_work.map(|(work, _)| work).unwrap_or(0);
     let groups = groups.into_entries();
     let mut selections = Tracked::exact(groups.items.len(), span)?;
     for (_, bounds) in &groups.items {
@@ -262,6 +299,7 @@ fn table_groups(table: &Table, span: Span, mut key: impl FnMut(usize) -> R<V>) -
         };
         results.items.push((key, GroupRows::View(view)));
     }
+    resources::charge_native_work(pending_work).map_err(|why| error(span, why))?;
     Ok(results)
 }
 
@@ -292,6 +330,9 @@ pub(in crate::hir_eval) fn apply(
         }
         _ => None,
     };
+    // A speculative cancellation is fatal even when physical allocation
+    // would prevent the ordinary fallback from reaching its first callback.
+    cancellation::checkpoint(span)?;
     let groups = if let Some(groups) = planned {
         eval.charge_work(rows.len(), span)?;
         groups
@@ -299,7 +340,7 @@ pub(in crate::hir_eval) fn apply(
         // Generic evaluation still invokes every callback. Keeping logical
         // indices rather than retaining its materialized records preserves
         // checked rows, layout and order without duplicating table payloads.
-        table_groups(table, span, |row| {
+        table_groups(table, span, false, |row| {
             let value = table.get_tracked(row, span)?.ok_or_else(|| {
                 crate::hir_eval::invariant(span, "checked group table row is absent")
             })?;
@@ -409,6 +450,22 @@ mod tests {
             before - 4 * size_of::<usize>() - 3 * size_of::<(V, GroupRows)>()
         );
         drop(groups);
+        assert_eq!(resources::available_memory(), before);
+        // Admit the first key and bucket exactly. The second distinct key
+        // then declines during index growth, after the plan has accumulated
+        // key work. A failed plan must release its memory and leave the
+        // ordinary evaluator's shared work account untouched.
+        let first_bucket = 5 * size_of::<usize>()
+            + size_of::<Key>()
+            + size_of::<(Key, usize)>()
+            + size_of::<(V, Bounds)>();
+        let tight = resources::reserve(before - first_bucket).unwrap();
+        let work = resources::active_work_budget().unwrap();
+        let remaining = work.remaining();
+        assert!(column_groups(&key, &gathered, s).is_none());
+        assert_eq!(work.remaining(), remaining);
+        assert_eq!(resources::available_memory(), first_bucket);
+        drop(tight);
         assert_eq!(resources::available_memory(), before);
         let tight = resources::reserve(before - 1).unwrap();
         assert!(column_groups(&key, &gathered, s).is_none());

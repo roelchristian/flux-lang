@@ -158,7 +158,9 @@ impl Engine<'_> {
                 let ty = if args.is_empty() {
                     mono(Type::Nominal(id))
                 } else {
-                    self.cx.generalize(&Type::Applied(id, args), &[], &[])
+                    self.cx
+                        .try_generalize(&Type::Applied(id, args), &[], &[])
+                        .map_err(|error| self.err(error))?
                 };
                 self.result.bindings.insert(symbol, ty);
             }
@@ -213,17 +215,12 @@ impl Engine<'_> {
                             .collect::<Vec<_>>();
                         let declared = args
                             .iter()
-                            .flat_map(|t| self.cx.free_vars(t))
+                            .flat_map(|t| self.free_vars(t))
                             .collect::<HashSet<_>>();
                         let mut payload = Vec::new();
                         for spelling in &variant.payload {
                             let t = self.annotation(spelling, &mut vars)?;
-                            if self
-                                .cx
-                                .free_vars(&t)
-                                .iter()
-                                .any(|id| !declared.contains(id))
-                            {
+                            if self.free_vars(&t).iter().any(|id| !declared.contains(id)) {
                                 return Err(self.err(
                                     "undeclared type variable or hole in sum constructor payload",
                                 ));
@@ -235,10 +232,16 @@ impl Engine<'_> {
                         } else {
                             Type::Applied(owner.clone(), args)
                         };
+                        self.cx
+                            .admit_function(&payload, &result)
+                            .map_err(|error| self.err(error))?;
                         let ty = function(payload.iter().cloned(), result);
-                        self.result
-                            .bindings
-                            .insert(id, self.cx.generalize(&ty, &[], &[]));
+                        self.result.bindings.insert(
+                            id,
+                            self.cx
+                                .try_generalize(&ty, &[], &[])
+                                .map_err(|error| self.err(error))?,
+                        );
                         self.result.constructors.insert(
                             id,
                             Constructor {
@@ -269,7 +272,7 @@ impl Engine<'_> {
         let id = self.resolver.reference(e)?;
         self.result.constructors.get(&id)?;
         let scheme = self.result.bindings.get(&id)?;
-        Some(self.cx.instantiate(scheme).0)
+        Some(self.cx.try_instantiate(scheme).ok()?.0)
     }
 
     pub(super) fn match_constructor_signature(&mut self, id: SymbolId) -> R<(Type, Vec<Type>)> {
@@ -285,7 +288,10 @@ impl Engine<'_> {
             .bindings
             .get(&id)
             .ok_or_else(|| self.err("missing constructor scheme"))?;
-        let (mut result, _) = self.cx.instantiate(scheme);
+        let (mut result, _) = self
+            .cx
+            .try_instantiate(scheme)
+            .map_err(|error| self.err(error))?;
         let mut payload = Vec::with_capacity(arity);
         for _ in 0..arity {
             let Type::Fun(arg, rest) = result else {
@@ -300,11 +306,14 @@ impl Engine<'_> {
     pub(super) fn match_constructor(&mut self, id: SymbolId, subject: &Type) -> R<Vec<Type>> {
         let (result, payload) = self.match_constructor_signature(id)?;
         self.unify(&result, subject)?;
-        Ok(payload.iter().map(|p| self.cx.resolve(p)).collect())
+        payload
+            .iter()
+            .map(|p| self.resolve(p))
+            .collect::<R<Vec<_>>>()
     }
 
     pub(super) fn match_constructors(&mut self, t: &Type) -> R<Vec<(SymbolId, Vec<Type>)>> {
-        let ty = self.cx.resolve(t);
+        let ty = self.resolve(t)?;
         let owner = match &ty {
             Type::Nominal(owner) | Type::Applied(owner, _) => owner,
             _ => return Ok(vec![]),
@@ -342,7 +351,7 @@ impl Engine<'_> {
         let mut seen = HashSet::new();
         for (name, annotation) in fields {
             let ty = self.annotation(annotation, &mut vars)?;
-            if self.cx.free_vars(&ty).iter().any(|v| !declared.contains(v)) {
+            if self.free_vars(&ty).iter().any(|v| !declared.contains(v)) {
                 let mut error = self.err(format!("nominal field {name} requires a closed type using only declared type parameters"));
                 error.start = annotation.span.start;
                 error.end = annotation.span.end;
@@ -353,6 +362,9 @@ impl Engine<'_> {
             }
             row.fields.push((name.clone(), ty));
         }
+        self.cx
+            .admit_instantiation(row.fields.iter().map(|(_, ty)| ty), &[], &[])
+            .map_err(|error| self.err(error))?;
         self.schemas.insert(id, row);
         Ok(())
     }
@@ -368,9 +380,12 @@ impl Engine<'_> {
 
     pub(super) fn instantiated_schema(&self, ty: &Type) -> Option<Row> {
         let (owner, args) = ty.nominal_parts()?;
-        self.schemas
-            .get(owner)?
-            .instantiate(self.result.schema_params.get(owner)?, args)
+        let template = self.schemas.get(owner)?;
+        let params = self.result.schema_params.get(owner)?;
+        self.cx
+            .admit_instantiation(template.fields.iter().map(|(_, ty)| ty), params, args)
+            .ok()?;
+        template.instantiate(params, args)
     }
 
     /// Fresh positional arguments per construction; use the caller's checked
@@ -386,6 +401,9 @@ impl Engine<'_> {
             .get(&id)
             .ok_or_else(|| self.err(format!("unknown schema {}", id.name)))?;
         if params.is_empty() {
+            self.cx
+                .admit_instantiation(template.fields.iter().map(|(_, ty)| ty), &[], &[])
+                .map_err(|error| self.err(error))?;
             return Ok((Type::Nominal(id), template.clone()));
         }
         let constructors = self
@@ -406,7 +424,7 @@ impl Engine<'_> {
             let used: HashSet<_> = template
                 .fields
                 .iter()
-                .flat_map(|(_, ty)| self.cx.free_vars(ty))
+                .flat_map(|(_, ty)| self.free_vars(ty))
                 .collect();
             for (&param, arg) in params.iter().zip(&args) {
                 if !used.contains(&param) {
@@ -418,14 +436,17 @@ impl Engine<'_> {
                 }
             }
         }
+        self.cx
+            .admit_instantiation(template.fields.iter().map(|(_, ty)| ty), params, &args)
+            .map_err(|error| self.err(error))?;
         let row = template
             .instantiate(params, &args)
-            .expect("fresh schema instance arity");
+            .ok_or_else(|| self.err("invalid schema type expansion"))?;
         let ty = Type::Applied(id, args);
         if let Some(expected) = want {
             // An unrelated expected type must not mask an error in an earlier
             // authored field. It will be checked by ordinary expression inference.
-            let expected = self.cx.resolve(expected);
+            let expected = self.resolve(expected)?;
             if ty.nominal_parts().map(|(n, _)| n) == expected.nominal_parts().map(|(n, _)| n) {
                 self.unify(&ty, &expected)?;
             }

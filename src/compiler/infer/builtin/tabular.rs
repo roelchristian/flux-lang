@@ -136,7 +136,7 @@ impl Engine<'_> {
 
     fn finish_tabular(&mut self, op: CoreOp, contract: Contract) -> R<Type> {
         if let Some(order) = contract.ordered_optional {
-            let mut scalar = self.cx.resolve(&order);
+            let mut scalar = self.resolve(&order)?;
             while let Type::Optional(item) = scalar {
                 scalar = *item;
             }
@@ -147,12 +147,12 @@ impl Engine<'_> {
             Output::Summary(key, value) => (Some(key), value),
             Output::Rolling(value) => (None, value),
         };
-        let mut domain = self.cx.resolve(&value);
+        let mut domain = self.resolve(&value)?;
         if matches!(domain, Type::Var(_)) {
             let label =
                 crate::builtins::for_operation(op).map_or("statistics", |entry| entry.canonical);
             self.require_exact_numeric(&value, label)?;
-            domain = self.cx.resolve(&value);
+            domain = self.resolve(&value)?;
         }
         let quotient = p(if domain == p(Prim::R) {
             Prim::R

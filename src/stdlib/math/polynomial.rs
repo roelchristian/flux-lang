@@ -4,7 +4,10 @@ use super::{
     as_seq, exact_i128, numeric_identity, resources, scalar_binary, CoreOp, Domain, NumericResult,
     Prim, Rc, Type, Wide, Zero, V,
 };
-use crate::hir_eval::resources::{SharedValues, TrackedVec};
+use crate::hir_eval::{
+    cancellation::Periodic,
+    resources::{SharedValues, TrackedVec},
+};
 
 const POLY_LIMIT: &str = "polynomial resource limit exceeded";
 const MAX_PAIRS: usize = 1_000_000;
@@ -33,11 +36,16 @@ fn is_zero(value: &V) -> bool {
     }
 }
 
-fn degree_len(coefficients: &[V]) -> usize {
-    coefficients
-        .iter()
-        .rposition(|v| !is_zero(v))
-        .map_or(0, |i| i + 1)
+fn degree_len(coefficients: &[V]) -> NumericResult<usize> {
+    let checkpoint = Periodic::new();
+    for (i, value) in coefficients.iter().enumerate().rev() {
+        checkpoint.step()?;
+        resources::charge_native_work(1)?;
+        if !is_zero(value) {
+            return Ok(i + 1);
+        }
+    }
+    Ok(0)
 }
 
 fn checked_coefficients(v: &V) -> NumericResult<&[V]> {
@@ -45,13 +53,19 @@ fn checked_coefficients(v: &V) -> NumericResult<&[V]> {
     if coefficients.len() > resources::limits().max_elements {
         return Err(POLY_LIMIT);
     }
-    Ok(&coefficients[..degree_len(coefficients)])
+    Ok(&coefficients[..degree_len(coefficients)?])
 }
 
-struct Work(u64);
+struct Work {
+    remaining: u64,
+    checkpoint: Periodic,
+}
 impl Work {
     fn new() -> Self {
-        Self(MAX_WORK)
+        Self {
+            remaining: MAX_WORK,
+            checkpoint: Periodic::new(),
+        }
     }
 
     fn scalar(&mut self, op: CoreOp, a: &V, b: &V, ty: &Type) -> NumericResult<V> {
@@ -59,7 +73,9 @@ impl Work {
         // Conservative cross-product charge for exact rational operations,
         // also bounding arbitrary-precision Horner and coefficient updates.
         let charge = words(a).saturating_mul(words(b));
-        self.0 = self.0.checked_sub(charge).ok_or(POLY_LIMIT)?;
+        self.checkpoint.step()?;
+        self.remaining = self.remaining.checked_sub(charge).ok_or(POLY_LIMIT)?;
+        resources::charge_native_work(charge as usize)?;
         scalar_binary(op, a.clone(), b.clone(), ty)
     }
 }
@@ -89,16 +105,16 @@ fn collect_coefficients(
         replace_charge(&mut total, zero, &value)?;
         output.try_push(value)?;
     }
-    Ok(normalize(output))
+    normalize(output)
 }
 
-fn normalize(mut coefficients: TrackedVec<V>) -> V {
-    coefficients.truncate(degree_len(&coefficients));
-    if coefficients.is_empty() {
+fn normalize(mut coefficients: TrackedVec<V>) -> NumericResult<V> {
+    coefficients.truncate(degree_len(&coefficients)?);
+    Ok(if coefficients.is_empty() {
         V::Sequence([].into())
     } else {
         V::Sequence(SharedValues::from_tracked(coefficients))
-    }
+    })
 }
 
 fn eval(coefficients: &[V], at: &V, ty: &Type) -> NumericResult<V> {
@@ -141,7 +157,9 @@ fn convolve(lhs: &[V], rhs: &[V], ty: &Type) -> NumericResult<V> {
     let mut work = Work::new();
     let initial = numeric_identity(ty, false)?;
     let mut output = TrackedVec::try_with_capacity(len)?;
+    resources::charge_native_work(len)?;
     for _ in 0..len {
+        work.checkpoint.step()?;
         output.try_push(initial.clone())?;
     }
     let mut total = 0;
@@ -154,7 +172,7 @@ fn convolve(lhs: &[V], rhs: &[V], ty: &Type) -> NumericResult<V> {
             *dst = value;
         }
     }
-    Ok(normalize(output))
+    normalize(output)
 }
 
 fn calculus(op: CoreOp, coefficients: &[V], ty: &Type) -> NumericResult<V> {
@@ -219,5 +237,62 @@ pub(super) fn apply(op: CoreOp, args: &[V], ty: &Type) -> NumericResult<V> {
             }
         }
         _ => Err("invalid checked polynomial operation"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn coefficient_work_shares_the_execution_allowance_across_calls() {
+        let mut options = resources::RuntimeOptions::default();
+        options.resources.max_work = 2;
+        let scope = resources::enter(options).unwrap();
+        let one = exact_i128(1, Domain::Natural);
+        let ty = Type::Prim(Prim::N);
+        for _ in 0..2 {
+            Work::new().scalar(CoreOp::Mul, &one, &one, &ty).unwrap();
+        }
+        assert_eq!(scope.work().remaining(), 0);
+        assert!(matches!(
+            Work::new().scalar(CoreOp::Mul, &one, &one, &ty),
+            Err(resources::WORK_LIMIT)
+        ));
+    }
+
+    #[test]
+    fn coefficient_work_observes_cancellation() {
+        use crate::hir_eval::cancellation::{CancellationToken, Scope, CANCELLED};
+        let token = CancellationToken::new();
+        let _scope = Scope::enter(Some(&token));
+        token.cancel();
+        let one = exact_i128(1, Domain::Natural);
+        assert!(matches!(
+            Work::new().scalar(CoreOp::Mul, &one, &one, &Type::Prim(Prim::N)),
+            Err(CANCELLED)
+        ));
+    }
+
+    #[test]
+    fn zero_tail_scans_spend_work_even_without_coefficient_arithmetic() {
+        let coefficients = vec![exact_i128(0, Domain::Integer); 16];
+        let mut options = resources::RuntimeOptions::default();
+        options.resources.max_work = 8;
+        let scope = resources::enter(options).unwrap();
+        assert_eq!(degree_len(&coefficients), Err(resources::WORK_LIMIT));
+        assert_eq!(scope.work().remaining(), 0);
+    }
+
+    #[test]
+    fn zero_tail_scans_observe_cancellation() {
+        use crate::hir_eval::cancellation::{CancellationToken, Scope, CANCELLED};
+        let token = CancellationToken::new();
+        let _scope = Scope::enter(Some(&token));
+        token.cancel();
+        assert_eq!(
+            degree_len(&[exact_i128(0, Domain::Integer)]),
+            Err(CANCELLED)
+        );
     }
 }

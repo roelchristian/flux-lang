@@ -25,7 +25,7 @@ impl Engine<'_> {
         if let Some(spec) = spec.filter(|spec| spec.math_signature().is_some()) {
             return self.mathesis_types(spec, xs, want);
         }
-        if matches!(n, "-:" | "|") && matches!(self.cx.resolve(&xs[0]), Type::Var(_)) {
+        if matches!(n, "-:" | "|") && matches!(self.resolve(&xs[0])?, Type::Var(_)) {
             if let Some(hint) = self.unary_numeric_hint(n, want) {
                 self.unify(&xs[0], &hint)?;
             }
@@ -90,7 +90,7 @@ impl Engine<'_> {
             | "df.asof" | "df.union" | "df.distinct" | "df.select" | "df.dropna" | "df.fill"
             | "df.present" => self.relational_types(n, xs, want)?,
             "df.structural" => {
-                let Type::Table(row) = self.cx.resolve(&xs[0]) else {
+                let Type::Table(row) = self.resolve(&xs[0])? else {
                     return Err(self.err("df.structural expects a table of named rows"));
                 };
                 Type::Table(b(Type::Record(self.row(&row)?)))
@@ -198,10 +198,10 @@ impl Engine<'_> {
             "json.encode" => result(p(S), Self::standard_type("jsonerr")),
             "json.decode" => {
                 self.unify(&xs[0], &p(S))?;
-                let Some(Type::Result(ok, _)) = want.map(|t| self.cx.resolve(t)) else {
+                let Some(Type::Result(ok, _)) = want.map(|t| self.resolve(t)).transpose()? else {
                     return Err(self.err("json.decode needs a contextual success type annotation"));
                 };
-                if !self.cx.free_vars(&ok).is_empty() {
+                if !self.free_vars(&ok).is_empty() {
                     return Err(self.err("json.decode needs a concrete success type annotation"));
                 }
                 if !self.json_decodable(&ok) {
@@ -215,12 +215,15 @@ impl Engine<'_> {
                 out
             }
             "@@" => {
-                let Type::Tuple(args) = self.cx.resolve(&xs[1]) else {
+                let Type::Tuple(args) = self.resolve(&xs[1])? else {
                     return Err(
                         self.err("tuple application requires a statically known tuple bundle")
                     );
                 };
                 let out = want.cloned().unwrap_or_else(|| self.cx.fresh());
+                self.cx
+                    .admit_function(&args, &out)
+                    .map_err(|error| self.err(error))?;
                 self.unify(&xs[0], &function(args.into_iter(), out.clone()))?;
                 out
             }
@@ -246,7 +249,7 @@ impl Engine<'_> {
                     s(xs[1].clone())
                 }
             }
-            ".:" => match self.cx.resolve(&xs[1]) {
+            ".:" => match self.resolve(&xs[1])? {
                 Type::Seq(t) | Type::Table(t) => {
                     self.unify(&xs[0], &p(N))?;
                     o(*t)
@@ -266,7 +269,7 @@ impl Engine<'_> {
                 }
             },
             "@:" => {
-                let mut src = self.cx.resolve(&xs[1]);
+                let mut src = self.resolve(&xs[1])?;
                 if matches!(src, Type::Var(_)) {
                     if let Some(hint) = self.map_container_hint(want) {
                         self.unify(&src, &hint)?;
@@ -280,14 +283,14 @@ impl Engine<'_> {
                 output
             }
             "?:" | "=:" | ">:" | "<:" => {
-                let src = self.cx.resolve(&xs[1]);
+                let src = self.resolve(&xs[1])?;
                 let item = match &src {
                     Type::Seq(x) | Type::Table(x) => x.as_ref().clone(),
                     _ => return Err(self.err(format!("{n} reference needs a known iterable type"))),
                 };
                 let key = self.cx.fresh();
                 if n == "?:" {
-                    if !matches!(self.cx.resolve(&xs[0]), Type::Seq(_)) {
+                    if !matches!(self.resolve(&xs[0])?, Type::Seq(_)) {
                         self.unify(&xs[0], &f(item, p(B)))?;
                     } else {
                         self.unify(&xs[0], &s(p(B)))?;
@@ -318,19 +321,19 @@ impl Engine<'_> {
             ".." => {
                 if xs
                     .iter()
-                    .any(|t| matches!(self.cx.resolve(t), Type::Seq(_)))
+                    .any(|t| matches!(self.resolve_hint(t), Some(Type::Seq(_))))
                 {
                     return Err(self.err("range bounds must be scalar exact integers"));
                 }
-                let w = match want.map(|t| self.cx.resolve(t)) {
+                let w = match want.map(|t| self.resolve(t)).transpose()? {
                     Some(Type::Seq(t)) => Some(*t),
                     _ => None,
                 };
                 s(self.numeric_binary(n, &xs[0], &xs[1], w.as_ref())?)
             }
             "==" => {
-                let a = self.cx.resolve(&xs[0]);
-                let b = self.cx.resolve(&xs[1]);
+                let a = self.resolve(&xs[0])?;
+                let b = self.resolve(&xs[1])?;
                 match (a.array_element(), b.array_element()) {
                     (Some(a), Some(b)) => self.binary_rel(n, a, b)?,
                     _ => self.binary_rel(n, &a, &b)?,
@@ -349,8 +352,8 @@ impl Engine<'_> {
                         p(Prim::B)
                     }
                 }
-                let a = self.cx.resolve(&xs[0]);
-                let b = self.cx.resolve(&xs[1]);
+                let a = self.resolve(&xs[0])?;
+                let b = self.resolve(&xs[1])?;
                 if [&a, &b]
                     .iter()
                     .any(|t| matches!(t, Type::Seq(el) if matches!(el.as_ref(), Type::Seq(_))))
@@ -376,11 +379,11 @@ impl Engine<'_> {
             }
             "-:" | "|" => {
                 self.req(Class::Num, &xs[0])?;
-                match (n, self.cx.resolve(&xs[0])) {
+                match (n, self.resolve(&xs[0])?) {
                     ("-:", Type::Prim(N)) => p(Z),
                     ("-:", t @ Type::Var(_)) => {
                         self.require_exact_numeric(&t, "negation")?;
-                        self.cx.resolve(&t)
+                        self.resolve(&t)?
                     }
                     (_, t) => t,
                 }
@@ -395,7 +398,7 @@ impl Engine<'_> {
                     _ => R,
                 })
             }
-            "#" => match self.cx.resolve(&xs[0]) {
+            "#" => match self.resolve(&xs[0])? {
                 Type::Seq(_) | Type::Table(_) | Type::Dict(..) | Type::Prim(S) => p(N),
                 t if t.array_element().is_some() => p(N),
                 Type::Var(_) => {
@@ -413,8 +416,8 @@ impl Engine<'_> {
                     self.sequence_or_dense_element(&xs[0])?
                 };
                 if n == "+/"
-                    && (self.cx.resolve(&elt) == p(S)
-                        || want.is_some_and(|t| self.cx.resolve(t) == p(S)))
+                    && (self.resolve(&elt)? == p(S)
+                        || want.is_some_and(|t| self.resolve_hint(t) == Some(p(S))))
                 {
                     if dense {
                         return Err(self.err("string +/ takes an ordinary sequence of strings"));
@@ -481,21 +484,21 @@ impl Engine<'_> {
             "csv.encode" => self.csv_encode_type(&xs[0])?,
             "csv.write" => {
                 self.unify(&xs[0], &p(S))?;
-                let Type::Table(row) = self.cx.resolve(&xs[1]) else {
+                let Type::Table(row) = self.resolve(&xs[1])? else {
                     return Err(self.err("csv.write expects a statically known table schema"));
                 };
                 self.csv_row(&row)?;
                 a(result(p(Unit), Self::standard_type("csverr")))
             }
             "df.agg" => {
-                let src = self.cx.resolve(&xs[2]);
+                let src = self.resolve(&xs[2])?;
                 let Type::Table(row) = &src else {
                     return Err(self.err("df.agg expects a statically known table schema"));
                 };
                 let key = self.cx.fresh();
                 self.unify(&xs[0], &f(row.as_ref().clone(), key.clone()))?;
                 self.req(Class::Hash, &key)?;
-                let output = match want.map(|w| self.cx.resolve(w)) {
+                let output = match want.map(|w| self.resolve(w)).transpose()? {
                     Some(Type::Table(row)) => *row,
                     _ => self.cx.fresh(),
                 };
@@ -504,7 +507,7 @@ impl Engine<'_> {
                 Type::Table(b(output))
             }
             "df.extend" => {
-                let Type::Table(row) = self.cx.resolve(&xs[1]) else {
+                let Type::Table(row) = self.resolve(&xs[1])? else {
                     return Err(self.err("df.extend expects a statically known table schema"));
                 };
                 let out = self.row(&row)?;
@@ -538,7 +541,7 @@ impl Engine<'_> {
                 for i in ns {
                     self.unify(i, &p(N))?;
                 }
-                match self.cx.resolve(&last[0]) {
+                match self.resolve(&last[0])? {
                     t @ (Type::Seq(_) | Type::Table(_) | Type::Prim(S)) => t,
                     Type::Var(_) => {
                         return Err(self.unsupported(format!("{n} needs a known collection shape")))
@@ -551,7 +554,7 @@ impl Engine<'_> {
                 }
             }
             ",." | "|:" => {
-                let input = self.cx.resolve(&xs[0]);
+                let input = self.resolve(&xs[0])?;
                 if let Some(elem) = input.array_element() {
                     return Ok(if n == ",." { s(elem.clone()) } else { input });
                 }
@@ -569,7 +572,7 @@ impl Engine<'_> {
                 s(el)
             }
             "#:" => {
-                let source = self.cx.resolve(&xs[0]);
+                let source = self.resolve(&xs[0])?;
                 let row =
                     match source {
                         Type::Seq(row)
@@ -602,7 +605,7 @@ impl Engine<'_> {
                 let b = self.seq_element(&xs[1])?;
                 s(Type::Tuple(vec![a, b]))
             }
-            "*:" => match (self.cx.resolve(&xs[0]), self.cx.resolve(&xs[1])) {
+            "*:" => match (self.resolve(&xs[0])?, self.resolve(&xs[1])?) {
                 (Type::Table(a), Type::Table(b1)) => Type::Table(b(Type::Tuple(vec![*a, *b1]))),
                 (Type::Seq(a), Type::Seq(b1)) => s(Type::Tuple(vec![*a, *b1])),
                 _ => {

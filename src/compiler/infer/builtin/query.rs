@@ -5,7 +5,7 @@ use crate::types::{Class, Prim, Row, Type};
 
 impl Engine<'_> {
     fn query_row(&mut self, actual: &Type, op: &str) -> R<Type> {
-        let actual = self.cx.resolve(actual);
+        let actual = self.resolve(actual)?;
         if let Some(row) = actual.query_row() {
             return Ok(row.clone());
         }
@@ -25,7 +25,7 @@ impl Engine<'_> {
         want: Option<&Type>,
         effect: bool,
     ) -> R<Type> {
-        let wanted = want.map(|ty| self.cx.resolve(ty));
+        let wanted = want.map(|ty| self.resolve(ty)).transpose()?;
         let out_row = wanted.as_ref().and_then(Type::query_row).cloned();
         if op == "query.from" {
             let context = out_row.map(|r| Type::Table(b(r)));
@@ -148,7 +148,8 @@ impl Engine<'_> {
         match op {
             "query.select" => {
                 let new_row = want
-                    .map(|ty| self.cx.resolve(ty))
+                    .map(|ty| self.resolve(ty))
+                    .transpose()?
                     .and_then(|ty| ty.query_row().cloned())
                     .unwrap_or_else(|| self.cx.fresh());
                 self.unify(&inputs[0], &f(row, new_row.clone()))?;
@@ -177,7 +178,8 @@ impl Engine<'_> {
             "query.aggregate" => {
                 let key = self.cx.fresh();
                 let result = want
-                    .map(|ty| self.cx.resolve(ty))
+                    .map(|ty| self.resolve(ty))
+                    .transpose()?
                     .and_then(|ty| ty.query_row().cloned())
                     .unwrap_or_else(|| self.cx.fresh());
                 self.unify(&inputs[0], &f(row.clone(), key.clone()))?;
@@ -199,7 +201,8 @@ impl Engine<'_> {
             }
             "query.reshape" => {
                 let value = want
-                    .map(|ty| self.cx.resolve(ty))
+                    .map(|ty| self.resolve(ty))
+                    .transpose()?
                     .and_then(|ty| ty.query_row().cloned())
                     .unwrap_or_else(|| self.cx.fresh());
                 self.unify(
