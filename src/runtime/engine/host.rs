@@ -10,7 +10,7 @@ use crate::{
         cancellation, error, inspect, invariant, resources, value::presentation::present, wide,
         CancellationToken, FsInput, PresentationOptions, RuntimeInput, RuntimeOptions, R, V,
     },
-    Error,
+    Error, HostCapabilities, HostEnvironment,
 };
 use num_traits::ToPrimitive;
 use std::{
@@ -80,6 +80,7 @@ pub struct ResourceMetrics {
 struct RunObservation<'a> {
     options: RuntimeOptions,
     track_peak: bool,
+    capabilities: Option<HostCapabilities>,
     numerical: Option<&'a mut NumericalMetrics>,
     resource: Option<&'a mut ResourceMetrics>,
     cancellation: Option<&'a CancellationToken>,
@@ -119,6 +120,7 @@ fn evaluate_observed(
     let RunObservation {
         mut options,
         track_peak,
+        capabilities,
         numerical,
         resource,
         cancellation: token,
@@ -150,6 +152,7 @@ fn evaluate_observed(
         p: program,
         frames: super::frames::FrameArena::new(),
         input,
+        capabilities: capabilities.unwrap_or(HostCapabilities::ALL),
         stdin,
         args,
         output,
@@ -295,6 +298,51 @@ pub(crate) fn run_with_host_cancellation_prevalidated(
         RunObservation {
             options,
             cancellation: Some(token),
+            ..Default::default()
+        },
+        |_| {},
+    )
+    .map_err(Control::into_error)?;
+    finish(program, value)
+}
+
+/// Execute independently validated HIR using only the supplied host grants.
+pub fn run_in_host(
+    program: &HirProgram,
+    host: HostEnvironment<'_>,
+    options: RuntimeOptions,
+) -> Result<Output, Error> {
+    crate::hir::validate(program)?;
+    run_in_host_prevalidated(program, host, options, None)
+}
+
+/// Execute restricted HIR with the host's fatal cancellation token.
+pub fn run_in_host_cancellation(
+    program: &HirProgram,
+    host: HostEnvironment<'_>,
+    options: RuntimeOptions,
+    token: &CancellationToken,
+) -> Result<Output, Error> {
+    crate::hir::validate(program)?;
+    run_in_host_prevalidated(program, host, options, Some(token))
+}
+
+pub(crate) fn run_in_host_prevalidated(
+    program: &HirProgram,
+    host: HostEnvironment<'_>,
+    options: RuntimeOptions,
+    token: Option<&CancellationToken>,
+) -> Result<Output, Error> {
+    let value = evaluate_observed(
+        program,
+        host.files,
+        host.stdin,
+        host.arguments,
+        host.stdout,
+        RunObservation {
+            options,
+            capabilities: Some(host.capabilities),
+            cancellation: token,
             ..Default::default()
         },
         |_| {},

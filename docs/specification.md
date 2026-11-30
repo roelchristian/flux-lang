@@ -1630,6 +1630,7 @@ and unavailable operations.
 | `fs.ls PATH`, `fs.mkdir PATH` | `s -> !([s]^ioerr)`, `s -> !(()^ioerr)` respectively |
 | `fs.base PATH`, `fs.join LEFT RIGHT` | `s -> ?s`, `s s -> s` respectively |
 | `sys.args`, `sys.pid`, `sys.env NAME` | `![s]`, `!n`, `s -> !((?s)^ioerr)` respectively |
+| `clock.now`, `clock.monotonic` | `!(z^ioerr)`, `!(n^ioerr)` respectively |
 
 Print appends a newline. File operations use the working directory and
 host permissions: reads need bounded regular UTF-8 files, writes create
@@ -1643,6 +1644,17 @@ missing values from invalid host text; `sys.pid` returns the process ID.
 `io.readln` strips LF and its preceding CR, retaining a bare final CR.
 EOF is absence; a blank line is present. Invalid UTF-8 or over 1 MiB
 is an error; oversized reads need not drain the line.
+
+Import `clock` to construct suspended observations. Each force reads
+the host anew. `clock.now` is signed nanoseconds relative to the Unix
+epoch and may jump; it is not an elapsed-time measurement.
+`clock.monotonic` is nonnegative nanoseconds from the supplied host's
+monotonic origin; compare ticks only within the same origin. Nanoseconds
+are the unit, not a guarantee of host clock resolution. A host may
+supply a simulated clock or decline observations. Restricted hosts must
+grant the clock capability before the provider is called. These are exact
+integer counts, not first-class instant or duration types. No sleep,
+entropy, or time-zone operation is introduced here.
 
 `ioerr` alternatives `missing s`, `denied s`, `exists s`, `readerr s`,
 `writeerr s`, `encoding s` carry the operation subject (e.g. path, stream
@@ -2747,7 +2759,12 @@ defaults to position one. The position cannot change at uses or through
 module aliases. Applicative and Monad declarations inherit their owner's
 Functor position; an explicit position on either must agree. Each method's
 signature preserves its fixed arguments through the contextual inputs,
-callback results, and result context.
+callback results, and result context. An independently quantified unary
+constructor parameter declared with `~m/1` may be fixed in a nominal
+Functor, Applicative, or Monad declaration, but cannot be the payload.
+Each method must work for every choice of the fixed head, with no
+capability qualifier on that head. Structural instances on these owners
+and conditional transformer registrations are not supported.
 
 ```flux
 tagged[~key, ~value] ::

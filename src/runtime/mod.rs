@@ -65,16 +65,18 @@ use engine::{
     error, fun_arg, inner_type, invariant, operation_arity, succeeded, Control, Eval, Failure, R,
 };
 pub use engine::{
-    run, run_with_host, run_with_host_cancellation, run_with_host_options,
-    run_with_host_resource_metrics, run_with_io, run_with_options, run_with_output, view_entry,
-    view_with_host, view_with_host_options, view_with_io, view_with_options, view_with_output,
-    EvaluationStats, NumericalMetrics, PresentedOutput, ResourceMetrics,
+    run, run_in_host, run_in_host_cancellation, run_with_host, run_with_host_cancellation,
+    run_with_host_options, run_with_host_resource_metrics, run_with_io, run_with_options,
+    run_with_output, view_entry, view_with_host, view_with_host_options, view_with_io,
+    view_with_options, view_with_output, EvaluationStats, NumericalMetrics, PresentedOutput,
+    ResourceMetrics,
 };
 pub(crate) use engine::{
-    run_measured_prevalidated, run_options_prevalidated, run_profiled_prevalidated,
-    run_with_host_cancellation_prevalidated, run_with_host_options_prevalidated,
-    view_options_prevalidated, view_presented_with_host_options_prevalidated,
-    view_timed_with_host_options_prevalidated, view_with_host_options_prevalidated,
+    run_in_host_prevalidated, run_measured_prevalidated, run_options_prevalidated,
+    run_profiled_prevalidated, run_with_host_cancellation_prevalidated,
+    run_with_host_options_prevalidated, view_options_prevalidated,
+    view_presented_with_host_options_prevalidated, view_timed_with_host_options_prevalidated,
+    view_with_host_options_prevalidated,
 };
 use value::{
     as_bool, as_seq, canonical_key_work, check_write_cell, collection, column_rows, equal,

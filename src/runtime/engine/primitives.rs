@@ -556,6 +556,8 @@ impl Eval<'_> {
             | SysArgs
             | SysEnv
             | SysPid
+            | ClockNow
+            | ClockMonotonic
             | StrUpper
             | StrLower
             | StrTrim

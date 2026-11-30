@@ -109,6 +109,8 @@ pub enum CoreOp {
     SysArgs,
     SysEnv,
     SysPid,
+    ClockNow,
+    ClockMonotonic,
     StrUpper,
     StrLower,
     StrTrim,

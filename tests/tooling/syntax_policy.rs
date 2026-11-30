@@ -218,3 +218,18 @@ fn canonical_type_errors_keep_the_same_span_in_cli_embedding_and_repl() {
         assert!(diagnostic.contains(expected), "{diagnostic}");
     }
 }
+
+#[test]
+fn formatting_preserves_attached_type_suffixes_without_joining_division() {
+    let source = r#"box[~m/1, ~a] ::
+    value : ~m[~a]
+keep(x: array[z | ~frame... 2]): array[z | ~frame... 2] := x
+half(x:z):q := / 1z x
+"#;
+    let formatted = format_source(source).unwrap();
+    assert!(formatted.contains("box[~m/1, ~a]"), "{formatted}");
+    assert!(formatted.contains("~frame... 2"), "{formatted}");
+    assert!(formatted.contains("/ 1z x"), "{formatted}");
+    assert!(check_source(&formatted).is_ok());
+    assert_eq!(format_source(&formatted).unwrap(), formatted);
+}

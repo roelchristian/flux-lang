@@ -41,11 +41,23 @@ impl CsvFault {
     }
 }
 
-/// A byte source used for executing read actions. It is not consulted when an
-/// action is constructed or statically checked. The runtime still enforces
-/// its independent length limit and UTF-8 decoding.
+/// Host reads and optional clock observations. The services are not consulted
+/// when an action is constructed or statically checked. The runtime still
+/// enforces its independent length limit and UTF-8 decoding for file reads.
 pub trait RuntimeInput {
     fn open(&mut self, path: &str) -> std::io::Result<OpenedInput>;
+
+    /// Observe signed wall-clock nanoseconds relative to the Unix epoch.
+    /// Custom hosts may supply a deterministic clock. Called only on force.
+    fn wall_clock_ns(&mut self) -> std::io::Result<i128> {
+        Err(std::io::ErrorKind::Unsupported.into())
+    }
+
+    /// Observe nonnegative nanoseconds from a host-defined monotonic origin.
+    /// Values from distinct host origins must not be compared.
+    fn monotonic_clock_ns(&mut self) -> std::io::Result<i128> {
+        Err(std::io::ErrorKind::Unsupported.into())
+    }
 }
 
 pub struct OpenedInput {
@@ -125,6 +137,22 @@ impl RuntimeInput for FsInput {
             reader: Box::new(file),
             byte_len: Some(before.len().max(opened.len())),
         })
+    }
+
+    fn wall_clock_ns(&mut self) -> std::io::Result<i128> {
+        use std::time::{SystemTime, UNIX_EPOCH};
+        let (duration, sign) = match SystemTime::now().duration_since(UNIX_EPOCH) {
+            Ok(duration) => (duration, 1),
+            Err(error) => (error.duration(), -1),
+        };
+        // Duration's u64 seconds and subsecond nanoseconds fit in i128.
+        Ok(duration.as_nanos() as i128 * sign)
+    }
+
+    fn monotonic_clock_ns(&mut self) -> std::io::Result<i128> {
+        use std::{sync::OnceLock, time::Instant};
+        static ORIGIN: OnceLock<Instant> = OnceLock::new();
+        Ok(ORIGIN.get_or_init(Instant::now).elapsed().as_nanos() as i128)
     }
 }
 

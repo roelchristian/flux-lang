@@ -447,6 +447,8 @@ const STDLIB_05: &[&str] = &[
     "sys.args",
     "sys.env",
     "sys.pid",
+    "clock.now",
+    "clock.monotonic",
     "str.upper",
     "str.lower",
     "str.trim",

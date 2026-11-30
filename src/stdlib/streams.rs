@@ -479,37 +479,35 @@ impl Cursor {
                         item = unary(eval, callback, signature, item, span)?;
                     }
                     (
-                        Step::Filter {
+                        predicate @ (Step::Filter {
                             callback,
                             signature,
-                        },
+                        }
+                        | Step::TakeWhile {
+                            callback,
+                            signature,
+                        }),
                         State::Pass,
                     ) => {
-                        let result = unary(eval, callback, signature, item.clone(), span)?;
-                        match result {
+                        let closes = matches!(predicate, Step::TakeWhile { .. });
+                        match unary(eval, callback, signature, item.clone(), span)? {
                             V::Bool(true) => {}
-                            V::Bool(false) => continue 'pull,
+                            V::Bool(false) => {
+                                if closes {
+                                    self.closed_before = Some(begin + offset + 1);
+                                }
+                                continue 'pull;
+                            }
                             _ => {
-                                return Err(invariant(span, "stream filter returned a non-Boolean"))
+                                let message = if closes {
+                                    "stream takewhile returned a non-Boolean"
+                                } else {
+                                    "stream filter returned a non-Boolean"
+                                };
+                                return Err(invariant(span, message));
                             }
                         }
                     }
-                    (
-                        Step::TakeWhile {
-                            callback,
-                            signature,
-                        },
-                        State::Pass,
-                    ) => match unary(eval, callback, signature, item.clone(), span)? {
-                        V::Bool(true) => {}
-                        V::Bool(false) => {
-                            self.closed_before = Some(begin + offset + 1);
-                            continue 'pull;
-                        }
-                        _ => {
-                            return Err(invariant(span, "stream takewhile returned a non-Boolean"))
-                        }
-                    },
                     (Step::Take(_), State::Take(left)) => {
                         debug_assert!(*left > 0);
                         *left -= 1;

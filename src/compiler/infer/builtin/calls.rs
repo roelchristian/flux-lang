@@ -36,6 +36,8 @@ fn fallible_builtin(spec: &crate::builtins::Builtin) -> bool {
                 | "fs.ls"
                 | "fs.mkdir"
                 | "sys.env"
+                | "clock.now"
+                | "clock.monotonic"
                 | "rx.find"
                 | "dt.days"
                 | "dt.date"

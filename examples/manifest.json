@@ -317,6 +317,18 @@
     "stdout": "([?1 3 ?0 ?1 7], ?1 [9])\nstill suspended\nrunning\n?1 11\nrunning\n?1 11\n"
   },
   {
+    "entry": "examples/modules/effects/nominal-transformers.flx",
+    "stdout": "[?1 2 ?1 3 ?0 ?1 6 ?1 7]\nconstructed\nacquired\nerr missing\nacquired\nok 7\n"
+  },
+  {
+    "entry": "examples/modules/effects/nominal-environments.flx",
+    "stdout": "(?1 8, ?1 14)\n(ok (5, 5), err halt)\n([(2, 5)], [(2, 6)])\n?1 (2, first:second)\n"
+  },
+  {
+    "entry": "examples/modules/effects/parser-demo.flx",
+    "stdout": "(ok (ab, 3), ok (ac, 3))\n(err expected c at 2, found d, err expected b at 2, reached end)\n(err expected b at 2, found d, (err expected b at 2, found d, 2))\n"
+  },
+  {
     "entry": "examples/modules/effects/transformers.flx",
     "stdout": "[?1 2 ?1 3 ?0 ?1 6 ?1 7]\nconstructed\nfirst\nerr missing\ncontinued\nok 9\nfirst\nok 7\nfunction first\nerr no function\n"
   },

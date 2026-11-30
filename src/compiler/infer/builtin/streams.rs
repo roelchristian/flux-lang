@@ -54,19 +54,22 @@ impl Engine<'_> {
             StreamFilter | StreamTakeWhile => (vec![f(item, p(Prim::B)), source.clone()], source),
             StreamTake | StreamDrop => (vec![natural, source.clone()], source),
             StreamBatch | StreamWindow => (vec![natural, source], Type::stream(s(item))),
-            StreamScan => {
-                let acc = stream_item.cloned().unwrap_or_else(|| self.cx.fresh());
-                let callback = f(acc.clone(), f(item, acc.clone()));
-                (vec![callback, acc.clone(), source], Type::stream(acc))
-            }
-            StreamFold | StreamFoldWith => {
-                let acc = want.unwrap_or_else(|| self.cx.fresh());
+            StreamFold | StreamFoldWith | StreamScan => {
+                let (hint, seed_position) = if op == StreamScan {
+                    (stream_item.cloned(), 1)
+                } else {
+                    (want, op.stream_fold_seed().expect("fold operand roles"))
+                };
+                let acc = hint.unwrap_or_else(|| self.cx.fresh());
                 let callback = f(acc.clone(), f(item, acc.clone()));
                 let mut operands = vec![acc.clone(), callback, source];
-                if op == StreamFoldWith {
-                    operands.swap(0, 1);
-                }
-                (operands, acc)
+                operands.swap(0, seed_position);
+                let out = if op == StreamScan {
+                    Type::stream(acc)
+                } else {
+                    acc
+                };
+                (operands, out)
             }
             StreamCollect => (vec![source], s(item)),
             _ => unreachable!("registered stream operation"),
