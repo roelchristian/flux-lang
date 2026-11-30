@@ -301,6 +301,10 @@
     "stdout": "suspended\nwork\nclose\nerr both_failed primary err 13\nwork\nclose\nerr both_failed primary err 13\n"
   },
   {
+    "entry": "examples/modules/effects/bounded-retry.flx",
+    "stdout": "constructed\n1\n2\n3\nok 3\n1\n2\nerr busy\n1\nerr not retryable\n1\nerr busy\n1\n2\n3\nok 3\n9\nundo last\nundo first\nerr compensated not retryable [err undo last ok ()]\n"
+  },
+  {
     "entry": "examples/modules/effects/reader-state-order.flx",
     "stdout": "(err discard, (err keep, 8))\n(14, 8)\nstill suspended\ndeferred\n5\n"
   },

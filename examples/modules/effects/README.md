@@ -57,3 +57,24 @@ its Result retains the same diagnostic while the cursor identifies the
 first unconsumed token. Readers, state transitions and backtracking are
 pure; only the demo's print actions perform effects. The specimen reads
 a prefix of two tokens rather than requiring end of input.
+
+## Bounded retry and explicit compensation
+
+[Bounded retry](bounded-retry.flx) constructs suspended, replayable plans.
+`retry EXTRA POLICY MAKE` calls `MAKE` with a one-based attempt number
+only when forced. It always permits a first attempt and at most `EXTRA`
+additional ones. `POLICY` sees the typed error only when another attempt
+is available. Success, a policy rejection, or budget exhaustion returns
+the original final outcome and preserves its provenance. Fatal diagnostics
+are not caught, including cancellation and runtime resource limits.
+`replay` uses the same suspension at each attempt. Each force starts over.
+Retry neither validates idempotence nor reverses effects.
+
+`compensate UNDO PRIMARY` runs the explicitly provided list of compensating
+actions in reverse order on a typed failure of `PRIMARY`. The caller
+must supply only appropriate compensations for effects that actually
+completed. All typed compensation outcomes are retained in execution
+order after the primary error, including the original failure payloads
+and provenance. Success skips the list. Fatal diagnostics are not caught
+and prevent remaining callbacks from executing. This is not automatic
+rollback or an atomic transaction.

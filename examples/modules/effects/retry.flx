@@ -1,0 +1,39 @@
+<< "act"
+<< "res"
+
+>> (retry, replay, compensation_error, compensate)
+
+-- The budget counts additional attempts after the first. Each factory call
+-- occurs under the original suspension's ordinary work and cancellation
+-- limits; no failure is caught by a host exception handler.
+
+selected(again: ~e -> b, outcome: ~a ^ ~e): b :=
+    ^= (res.map (\ unused -> 0b) outcome) =>
+        error : @ again error
+
+step(again: ~e -> b, make: n -> !(~a ^ ~e), left: n, index: n): !(~a ^ ~e) :=
+    act.bind (\ attempt -> =>
+        pending := @ make attempt
+        act.bind (\ outcome -> =>
+            ? (= left 0n)
+                (act.pure outcome)
+                (? (selected again outcome)
+                    (step again make (- left 1n) (+ attempt 1n))
+                    (act.pure outcome))) pending) (act.pure index)
+
+retry(extra: n, again: ~e -> b, make: n -> !(~a ^ ~e)): !(~a ^ ~e) :=
+    step again make extra 1n
+
+replay(extra: n, again: ~e -> b, action: !(~a ^ ~e)): !(~a ^ ~e) :=
+    retry extra again (\ index -> action)
+
+compensation_error[~e, ~c] ::
+    | compensated ~e [() ^ ~c]
+
+report(results: [() ^ ~c], primary: ~a ^ ~e): ~a ^ compensation_error[~e, ~c] :=
+    res.maperr (\ error -> compensated error results) primary
+
+compensate(undo: [!(() ^ ~c)], primary: !(~a ^ ~e)): !(~a ^ compensation_error[~e, ~c]) := ! =>
+    outcome := ! primary
+    ^= (res.map (\ item -> ^1 item) outcome) =>
+        error : report (! (act.collect (rev undo))) outcome
