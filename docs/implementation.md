@@ -2,6 +2,8 @@
 
 The [language reference](specification.md) is normative. This guide maps
 the Rust crate and records how to verify and measure changes.
+The [design and development philosophy](philosophy.md) governs language design
+and development.
 
 ## Compiler and runtime
 

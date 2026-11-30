@@ -1,0 +1,82 @@
+# Flux design and development philosophy
+
+Flux is an executable mathematical notation: a statically typed, tacit-first,
+array-oriented functional language for mathematics, data transformation and
+general computation.
+
+Its governing objective is maximum semantic expressivity through minimum
+syntactic and conceptual machinery, under strong static and computational
+guarantees.
+
+## I. Compositional primacy
+
+Computation shall be expressed principally through the construction and
+composition of functions. Tacit expression is the canonical idiom; named
+parameters remain available wherever they improve clarity. New capabilities
+should extend the existing calculus before introducing alternative paradigms.
+
+## II. Symbolic economy
+
+The language shall favour terse, systematic ASCII notation over natural-language
+ceremony. Symbols shall represent fundamental, recurrent and general operations.
+Related operations shall belong to coherent symbolic families. Specialised
+vocabulary belongs principally to libraries.
+
+## III. Grammatical regularity
+
+Flux shall retain strict prefix application, lexically determinable arity and
+unambiguous grammatical structure. Parsing shall remain independent of type
+inference and runtime values. Equivalent computations should admit a clear
+canonical expression.
+
+## IV. Static certainty
+
+Types, arity, contextual constraints and algebraic obligations shall be resolved
+statically wherever possible. Inference shall eliminate redundant declarations
+without concealing ambiguity. Invalid or unsupported computations shall be
+rejected at the earliest sound stage.
+
+## V. Mathematical fidelity
+
+Exact computation shall be preferred wherever mathematically applicable.
+Approximation, coercion and loss of precision shall be governed by explicit
+contracts. Algebraic abstractions shall possess stated laws, including the
+conditions under which those laws hold.
+
+## VI. Functional integrity
+
+Values and bindings shall be immutable by default. Pure computations shall
+remain referentially transparent. Effects, observable mutation, recoverable
+failure and resource obligations shall be represented through explicit, checked
+abstractions. Effect execution shall remain discernible in source.
+
+## VII. Structural computation
+
+Flux shall treat arrays, sequences, records, tables and streams as first-class
+objects of computation. Operations shall favour structural transformations over
+elementwise orchestration while preserving meaningful distinctions between
+computational domains.
+
+## VIII. Orthogonality and restraint
+
+A small number of general mechanisms shall replace proliferating special cases.
+Extensions shall compose with existing mechanisms and preserve established
+semantic distinctions. Mathematical sophistication alone is insufficient grounds
+for admission.
+
+## IX. Computational transparency
+
+Evaluation order, strictness, failure, precision and resource behaviour shall
+have defined contracts. Optimisation shall preserve observable semantics.
+Implementation complexity may serve abstraction, but shall never dictate the
+meaning of source.
+
+## X. Constitutional development
+
+Every extension shall demonstrate its necessity, generality, composability and
+consistency with this contract. Consolidation and simplification shall take
+precedence over feature accumulation. Specifications, implementation, tests and
+documentation shall evolve together.
+
+Any departure from these principles requires an explicit amendment to this
+contract.

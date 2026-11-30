@@ -1,9 +1,10 @@
 # Flux
 
-Flux is a statically typed, array-oriented language for exact arithmetic,
-data transformation, and scripting. Its strict prefix notation writes
-`+ 2 3` for addition. **Draft 0.71 Probatio II** uses the same checked
-interpreter for scripts and the REPL.
+Flux is an executable mathematical notation: a statically typed, tacit-first,
+array-oriented functional language for mathematics, data transformation and
+general computation. Its strict prefix notation writes `+ 2 3` for addition.
+**Draft 0.71 Probatio II** uses the same checked interpreter for scripts and
+the REPL.
 
 ## Quickstart
 
@@ -54,6 +55,8 @@ and [layout rules](docs/specification.md#restricted-offside-syntax).
 
 ## Documentation
 
+- [Design and development philosophy](docs/philosophy.md): governing principles
+  for the language and its development.
 - [Example tour](examples/README.md): runnable programs from basics to applications.
 - [Language reference](docs/specification.md): authoritative syntax and semantics.
 - [Implementation guide](docs/implementation.md): contributor checks, benchmarks,
