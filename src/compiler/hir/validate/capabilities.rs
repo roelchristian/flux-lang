@@ -4,8 +4,8 @@ use super::{invalid, operations::relational_same, CoreOp, Error, HirProgram, Spa
 use crate::hir::{program::NominalLayout, Definition, ExprKind, ExprNode, Step, Target};
 use crate::resolve::SymbolId;
 use crate::types::{
-    Capabilities, CapabilityMember, Class, Constraint, ConstructorHead, ConstructorHeadRef,
-    NominalId, Prim, Row, Type,
+    nominal_functor_requirements, Capabilities, CapabilityMember, Class, Constraint,
+    ConstructorHead, ConstructorHeadRef, NominalId, Prim, Row, Type,
 };
 const QUERY_TYPE_ID: usize = usize::MAX - 128;
 const STREAM_TYPE_ID: usize = usize::MAX - 130;
@@ -85,6 +85,23 @@ impl<'a> CheckedCapabilities<'a> {
         catalogue.extend(group);
         catalogue.register_context_methods(self.program.contextual_methods.keys().cloned());
         catalogue.register_nominal_payloads(self.program.nominal_payload_positions.clone());
+        for ((owner, role), id) in &self.program.contextual_methods {
+            if *role != crate::core::operation::ContextMethod::Map {
+                continue;
+            }
+            if let (Some(&position), Some(def)) = (
+                self.program.nominal_payload_positions.get(owner),
+                self.definitions().get(id),
+            ) {
+                if let Some(slots) = nominal_functor_requirements(
+                    position,
+                    self.program.nominal_constructor_positions.get(owner),
+                    &def.scheme,
+                ) {
+                    catalogue.register_functor_requirements(owner.clone(), slots);
+                }
+            }
+        }
         catalogue
     }
 

@@ -2750,9 +2750,14 @@ signature preserves its fixed arguments through the contextual inputs,
 callback results, and result context. An independently quantified unary
 constructor parameter declared with `~m/1` may be fixed in a nominal
 Functor, Applicative, or Monad declaration, but cannot be the payload.
-Each method must work for every choice of the fixed head, with no
-capability qualifier on that head. Structural instances on these owners
-and conditional transformer registrations are not supported.
+A map method may explicitly require `functor ~m` for one or more
+fixed constructor parameters. Its nominal Functor is available only
+if each required head supplies that capability, including when the
+nominal constructor instantiates a generic qualifier. This checks the
+fixed arguments; it does not derive anything from a value at runtime.
+A conditional Functor cannot also register other contextual methods.
+Applicative and Monad methods remain unconditional. Structural
+instances on these kinded owners are not supported.
 
 ```flux
 tagged[~key, ~value] ::

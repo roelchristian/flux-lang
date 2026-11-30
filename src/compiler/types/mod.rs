@@ -3,7 +3,9 @@ mod capabilities;
 mod constructors;
 mod context;
 mod nominal_traversal;
-pub(crate) use capabilities::{valid_nominal_context_scheme, Capabilities, CapabilityMember};
+pub(crate) use capabilities::{
+    nominal_functor_requirements, valid_nominal_context_scheme, Capabilities, CapabilityMember,
+};
 pub(crate) use constructors::{checked_nominal_payload, ConstructorHeadRef};
 pub use constructors::{ConstructorHead, FixedNominalHead};
 mod display;

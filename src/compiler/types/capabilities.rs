@@ -1,6 +1,6 @@
 //! Finite structural capability summaries. A nominal application contributes
 //! only the argument positions which its stored representation actually uses.
-use super::{checked_nominal_payload, Class, Constraint, NominalId, Row, Type};
+use super::{checked_nominal_payload, Class, Constraint, ConstructorHead, NominalId, Row, Type};
 use crate::core::operation::{ContextCapability, ContextMethod};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -23,6 +23,7 @@ pub(crate) struct Capabilities(
     BTreeMap<NominalId, Summary>,
     BTreeMap<NominalId, BTreeSet<ContextMethod>>,
     BTreeMap<NominalId, usize>,
+    BTreeMap<NominalId, BTreeSet<usize>>,
 );
 
 type ResultSet = Result<BTreeSet<usize>, String>;
@@ -63,6 +64,82 @@ impl Capabilities {
                 TraversalEffect => false,
             }
         })
+    }
+
+    pub(crate) fn register_functor_requirements(
+        &mut self,
+        owner: NominalId,
+        slots: BTreeSet<usize>,
+    ) {
+        if !slots.is_empty() {
+            self.3.insert(owner, slots);
+        }
+    }
+
+    pub(crate) fn functor_requirements(&self, owner: &NominalId) -> Option<&BTreeSet<usize>> {
+        self.3.get(owner)
+    }
+
+    fn nominal_functor_obligations<'a>(
+        &self,
+        owner: &NominalId,
+        argument: impl Fn(usize) -> Option<&'a Type>,
+        out: &mut Vec<Constraint>,
+    ) -> Result<(), String> {
+        let mut heads = Vec::new();
+        if let Some(slots) = self.functor_requirements(owner) {
+            for &slot in slots {
+                let Some(Type::Constructor(head)) = argument(slot) else {
+                    return Err(format!(
+                        "invalid fixed constructor argument for {}",
+                        owner.name
+                    ));
+                };
+                heads.push(head.as_ref());
+            }
+        }
+        while let Some(head) = heads.pop() {
+            match head {
+                ConstructorHead::Var(id) => out.push(Constraint {
+                    class: Class::Functor,
+                    ty: Class::constructor_obligation(*id),
+                }),
+                ConstructorHead::Named(id)
+                    if self.supports_nominal(id, ContextCapability::Functor) => {}
+                ConstructorHead::NamedFixed(head)
+                    if self.supports_nominal(&head.owner, ContextCapability::Functor) =>
+                {
+                    if let Some(slots) = self.functor_requirements(&head.owner) {
+                        for &slot in slots {
+                            let fixed = if slot == head.position {
+                                None
+                            } else {
+                                head.fixed.get(slot - usize::from(slot > head.position))
+                            };
+                            let Some(Type::Constructor(child)) = fixed else {
+                                return Err(format!(
+                                    "invalid fixed constructor argument for {}",
+                                    head.owner.name
+                                ));
+                            };
+                            heads.push(child.as_ref());
+                        }
+                    }
+                }
+                ConstructorHead::Optional
+                | ConstructorHead::Seq
+                | ConstructorHead::Action
+                | ConstructorHead::Result(_)
+                | ConstructorHead::ActRes(_)
+                | ConstructorHead::ActOpt => {}
+                _ => {
+                    return Err(format!(
+                        "fixed constructor {head:?} does not satisfy functor"
+                    ))
+                }
+            }
+        }
+        Ok(())
     }
 
     /// A monotone finite fixed point: every successful update adds a required
@@ -173,7 +250,10 @@ impl Capabilities {
                         .payload_position(owner)
                         .and_then(|position| args.get(position))
                         == Some(&marker)
-                        && self.supports_nominal(owner, required) => {}
+                        && self.supports_nominal(owner, required) =>
+                {
+                    self.nominal_functor_obligations(owner, |slot| args.get(slot), out)?;
+                }
                 _ if ContextKind::outer(ty)
                     .filter(|kind| kind.supports(required))
                     .and_then(|kind| kind.parts(ty))
@@ -312,7 +392,11 @@ pub(crate) fn valid_nominal_context_scheme(
         }
         _ => {}
     }
-    if !scheme.constraints.is_empty() || !scheme.row_lacks.is_empty() {
+    if !scheme.row_lacks.is_empty()
+        || (role != ContextMethod::Map && !scheme.constraints.is_empty())
+        || (role == ContextMethod::Map
+            && nominal_functor_requirements(position, constructor_positions, scheme).is_none())
+    {
         return false;
     }
     let Fun(first, rest) = &scheme.ty else {
@@ -379,4 +463,42 @@ pub(crate) fn valid_nominal_context_scheme(
     valid
         && scheme.vars.len() == variables.len()
         && scheme.vars.iter().copied().collect::<BTreeSet<_>>() == variables
+}
+
+/// Project the explicit constraints of a checked map method onto declaration
+/// slots; never infer a requirement from the implementation or context tags.
+pub(crate) fn nominal_functor_requirements(
+    payload: usize,
+    constructor_positions: Option<&BTreeSet<usize>>,
+    scheme: &super::Scheme,
+) -> Option<BTreeSet<usize>> {
+    use Type::*;
+    if scheme.constraints.is_empty() {
+        return Some(BTreeSet::new());
+    }
+    let Fun(_, rest) = &scheme.ty else {
+        return None;
+    };
+    let Fun(_, output) = rest.as_ref() else {
+        return None;
+    };
+    let Applied(_, fixed) = output.as_ref() else {
+        return None;
+    };
+    let mut slots = BTreeSet::new();
+    for requirement in &scheme.constraints {
+        let ApplyCtor(id, unit) = &requirement.ty else {
+            return None;
+        };
+        if requirement.class != Class::Functor || **unit != Prim(super::Prim::Unit) {
+            return None;
+        }
+        let slot = constructor_positions?.iter().copied().find(|&slot| {
+            slot != payload
+                && matches!(fixed.get(slot),
+                Some(Constructor(head)) if **head == ConstructorHead::Var(*id))
+        })?;
+        slots.insert(slot);
+    }
+    Some(slots)
 }

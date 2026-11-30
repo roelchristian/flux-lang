@@ -41,7 +41,7 @@ fixed := t.wrap failure 3z
 }
 
 #[test]
-fn wrong_kind_or_qualified_methods_are_not_registered() {
+fn wrong_kinds_and_unsupported_qualifiers_are_not_registered() {
     for (source, diagnostic) in [
         (
             LIB.replace("functor tagged[2]", "functor tagged[1]"),
@@ -50,9 +50,9 @@ fn wrong_kind_or_qualified_methods_are_not_registered() {
         (
             LIB.replace(
                 "tagged[~m, ~b] :=\n    wrap",
-                "tagged[~m, ~b] | functor ~m :=\n    wrap",
+                "tagged[~m, ~b] | monad ~m :=\n    wrap",
             ),
-            "unqualified",
+            "keeping any independently quantified fixed arguments unchanged",
         ),
         (
             LIB.replace(
@@ -105,4 +105,84 @@ zv : tag[!_, z] := bind &next y
 "#,
     )
     .accepts("", "(3, 4, 8)\n");
+}
+
+const CONDITIONAL: &str = r#">> (wrapper, wrap, unwrap)
+wrapper[~m/1, ~a] ::
+    value : ~m[~a]
+wrap(value: ~m[~a]): wrapper[~m, ~a] := wrapper =>
+    value := value
+unwrap(x: wrapper[~m, ~a]): ~m[~a] := .value x
+map_wrapped(f: ~a -> ~b, x: wrapper[~m, ~a]): wrapper[~m, ~b] | functor ~m :=
+    wrap (@: f (unwrap x))
+functor wrapper[2] ::
+    map := &map_wrapped
+"#;
+
+#[test]
+fn conditional_functor_discharges_nested_and_abstract_fixed_head_requirements() {
+    let fixture = Fixture::canonical(
+        r#"<< "./wrapper.flx" : w
+<< "./wrapper.flx" : alias
+
+lift(f: ~a -> ~b, x: ~g[~a]): ~g[~b] | functor ~g := @: f x
+direct(f: ~a -> ~b, x: w.wrapper[~m, ~a]): w.wrapper[~m, ~b] | functor ~m := @: f x
+indirect(f: ~a -> ~b, x: w.wrapper[~m, ~a]): w.wrapper[~m, ~b] | functor ~m := lift f x
+inc(x: z): z := + x 1z
+ordinary : w.wrapper[?_, z] := alias.wrap (?1 4z)
+nested := w.wrap ordinary
+ref : (z -> z) -> w.wrapper[?_, z] -> alias.wrapper[?_, z] := &@:
+!^ =>
+    ! print (w.unwrap (direct &inc ordinary))
+    ! print (w.unwrap (indirect &inc ordinary))
+    ! print (w.unwrap (@ (@ ref &inc) ordinary))
+    ! print (w.unwrap (w.unwrap (lift &inc nested)))
+"#,
+    );
+    fixture.write("wrapper.flx", CONDITIONAL);
+    fixture.accepts("", "?1 5\n?1 5\n?1 5\n?1 5\n");
+}
+
+#[test]
+fn conditional_functor_rejects_an_underlying_constructor_without_evidence() {
+    for use_ in [
+        "@: &inc source",
+        "lift &inc source",
+        "@: &inc (w.wrap source)",
+    ] {
+        let source = format!(
+            r#"<< "./wrapper.flx" : w
+unmapped[~a] ::
+    | hold ~a
+inc(x: z): z := + x 1z
+lift(f: ~a -> ~b, x: ~g[~a]): ~g[~b] | functor ~g := @: f x
+source := w.wrap (hold 4z)
+bad := {use_}
+"#
+        );
+        let f = Fixture::canonical(&source);
+        f.write("wrapper.flx", CONDITIONAL);
+        let out = f.cli("check", "");
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(!out.status.success() && out.stdout.is_empty(), "{stderr}");
+        assert!(stderr.contains("does not satisfy functor"), "{stderr}");
+    }
+}
+
+#[test]
+fn conditional_functor_requires_the_abstract_evidence_in_the_callers_signature() {
+    for call in ["@: f x", "lift f x"] {
+        let source = format!(
+            r#"<< "./wrapper.flx" : w
+lift(f: ~a -> ~b, x: ~g[~a]): ~g[~b] | functor ~g := @: f x
+bad(f: ~a -> ~b, x: w.wrapper[~m, ~a]): w.wrapper[~m, ~b] := {call}
+"#
+        );
+        let f = Fixture::canonical(&source);
+        f.write("wrapper.flx", CONDITIONAL);
+        let out = f.cli("check", "");
+        assert!(!out.status.success() && out.stdout.is_empty());
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(stderr.contains("functor"), "{stderr}");
+    }
 }
