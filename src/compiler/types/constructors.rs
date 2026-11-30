@@ -1,8 +1,8 @@
 //! Canonical unary constructor heads; only a fixed payload slot can vary.
 use super::{NominalId, Type};
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) enum ConstructorHead {
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum ConstructorHead {
     Var(u32),
     Optional,
     Seq,
@@ -15,8 +15,8 @@ pub(crate) enum ConstructorHead {
     NamedFixed(Box<FixedNominalHead>),
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct FixedNominalHead {
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct FixedNominalHead {
     pub(crate) owner: NominalId,
     pub(crate) position: usize,
     pub(crate) fixed: Vec<Type>,
@@ -58,6 +58,45 @@ impl ConstructorHeadRef<'_> {
 }
 
 impl ConstructorHead {
+    pub(crate) fn borrowed(&self) -> ConstructorHeadRef<'_> {
+        use ConstructorHeadRef as H;
+        match self {
+            Self::Var(id) => H::Var(*id),
+            Self::Optional => H::Optional,
+            Self::Seq => H::Seq,
+            Self::Action => H::Action,
+            Self::Result(err) => H::Result(err),
+            Self::ActRes(err) => H::ActRes(err),
+            Self::ActOpt => H::ActOpt,
+            Self::Named(owner) => H::Named(owner),
+            Self::NamedFixed(head) => {
+                let (before, after) = head.fixed.split_at(head.position);
+                H::NamedFixed(&head.owner, before, after)
+            }
+        }
+    }
+
+    pub(crate) fn fixed_arguments(&self) -> &[Type] {
+        match self {
+            Self::Result(err) | Self::ActRes(err) => std::slice::from_ref(err.as_ref()),
+            Self::NamedFixed(head) => &head.fixed,
+            _ => &[],
+        }
+    }
+
+    pub(crate) fn map_fixed(&self, f: impl Fn(&Type) -> Type) -> Self {
+        match self {
+            Self::Result(err) => Self::Result(Box::new(f(err))),
+            Self::ActRes(err) => Self::ActRes(Box::new(f(err))),
+            Self::NamedFixed(head) => Self::NamedFixed(Box::new(FixedNominalHead {
+                owner: head.owner.clone(),
+                position: head.position,
+                fixed: head.fixed.iter().map(f).collect(),
+            })),
+            other => other.clone(),
+        }
+    }
+
     pub(crate) fn apply(self, payload: Type) -> Type {
         match self {
             Self::Var(id) => Type::ApplyCtor(id, Box::new(payload)),
@@ -108,8 +147,7 @@ pub(crate) fn checked_nominal_payload<'a>(
 
 impl Type {
     pub(crate) fn contains_abstract_constructor(&self) -> bool {
-        self.find_map(|t| matches!(t, Self::ApplyCtor(..)).then_some(()))
-            .is_some()
+        self.find_map(Type::constructor_variable_id).is_some()
     }
 
     /// Never infer a payload position from unification. Multi-argument nominal
@@ -119,7 +157,7 @@ impl Type {
         payload_at: impl FnOnce(&NominalId) -> Option<usize>,
     ) -> Option<(ConstructorHeadRef<'_>, &Type)> {
         use ConstructorHeadRef as H;
-        Some(match self {
+        let (head, value): (ConstructorHeadRef<'_>, &Type) = match self {
             Self::ApplyCtor(id, value) => (H::Var(*id), value),
             Self::Optional(value) => (H::Optional, value),
             Self::Seq(value) => (H::Seq, value),
@@ -137,6 +175,8 @@ impl Type {
                 (H::NamedFixed(id, &args[..position], after), payload)
             }
             _ => return None,
-        })
+        };
+        // A constructor must accept a value type, not another constructor.
+        (!matches!(value, Self::Constructor(_))).then_some((head, value))
     }
 }

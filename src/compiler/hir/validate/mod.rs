@@ -1,6 +1,7 @@
 //! Structural admission checks for stand-alone typed HIR.
 mod capabilities;
 mod contextual;
+mod kinds;
 mod lexical;
 mod nominal_dependencies;
 mod nominal_functors;
@@ -64,8 +65,8 @@ fn definition(
         let ty = &def.scheme.ty;
         let mut heads = HashSet::new();
         ty.visit(|node| {
-            if let Type::ApplyCtor(id, _) = node {
-                heads.insert(*id);
+            if let Some(id) = node.constructor_variable_id() {
+                heads.insert(id);
             }
         });
         // Row and ordinary substitutions occupy disjoint spaces even when
@@ -455,12 +456,27 @@ pub fn validate(p: &HirProgram) -> Result<(), Error> {
         definition(p, d, p.arena.len(), &mut bindings, &mut callables)?;
     }
     let capabilities = capabilities::CheckedCapabilities::new(p);
+    kinds::templates(&capabilities)?;
+    for def in p.groups.iter().flatten() {
+        kinds::value(&capabilities, &def.scheme.ty, def.span)?;
+    }
     let mut references = Vec::new();
     let mut source_ids = HashSet::new();
     let mut boundaries = HashSet::new();
     let mut escapes = Vec::new();
     for (i, node) in p.arena.iter().enumerate() {
         let at = node.span;
+        kinds::value(&capabilities, &node.ty, at)?;
+        if let Some(ty) = &node.callee_type {
+            kinds::value(&capabilities, ty, at)?;
+        }
+        if let ExprKind::Block { steps, .. } | ExprKind::Fallible { steps, .. } = &node.kind {
+            for step in steps {
+                if let Step::Define(def) = step {
+                    kinds::value(&capabilities, &def.scheme.ty, def.span)?;
+                }
+            }
+        }
         capabilities.visit(i, node)?;
         if !source_ids.insert(node.source_id) {
             return Err(invalid(at, "duplicate HIR source occurrence identity"));
@@ -556,6 +572,9 @@ pub fn validate(p: &HirProgram) -> Result<(), Error> {
             ExprKind::Load(id) => references.push((*id, at, SymbolUse::Load)),
             ExprKind::Reference(t) => {
                 target(p, t, None, at, &mut references)?;
+                if let Target::Constructor(id) = t {
+                    kinds::variant(p, *id, None, &node.ty, at)?;
+                }
                 if let Target::NominalContext(role, method) = t {
                     nominal_functors::reference(&capabilities, *role, *method, &node.ty, at)?;
                 }
@@ -686,6 +705,9 @@ pub fn validate(p: &HirProgram) -> Result<(), Error> {
                 target(p, t, Some(ids.len()), at, &mut references)?;
                 for &id in ids {
                     child(id)?;
+                }
+                if let Target::Constructor(id) = t {
+                    kinds::variant(p, *id, Some(ids), &node.ty, at)?;
                 }
                 if let Target::NominalContext(role, method) = t {
                     let inputs: Vec<_> = ids.iter().map(|id| &p.node(*id).ty).collect();

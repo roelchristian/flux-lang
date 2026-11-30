@@ -119,6 +119,19 @@ fn shape_frame_edge(tokens: &[Token], i: usize) -> bool {
         })
 }
 
+fn constructor_arity_edge(tokens: &[Token], i: usize) -> bool {
+    [2, 3].into_iter().any(|previous| {
+        i.checked_sub(previous)
+            .and_then(|start| tokens.get(start..start + 4))
+            .is_some_and(|group| {
+                tilde_identifier(&group[0], &group[1])
+                    && group[2].text == "/"
+                    && group[3].text == "1"
+                    && group.windows(2).all(|pair| pair[0].end == pair[1].start)
+            })
+    })
+}
+
 fn spacing(source: &str, tokens: &[Token], i: usize) -> usize {
     let a = &tokens[i - 1].text;
     let b = &tokens[i].text;
@@ -142,6 +155,7 @@ fn spacing(source: &str, tokens: &[Token], i: usize) -> usize {
     if adjacent
         && (matches!(first, "&" | "#" | "!" | "?" | ":#")
             || header_edge(tokens, i)
+            || (first == "/" || second == "/") && constructor_arity_edge(tokens, i)
             || tilde_identifier(&tokens[i - 1], &tokens[i])
             // The tacit parser recognizes these adjacent pairs contextually.
             || first == "@" && matches!(second, "{" | "=")

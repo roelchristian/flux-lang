@@ -32,6 +32,13 @@ impl Engine<'_> {
                     .schema_id(&declaration.owner)
                     .cloned()
                     .ok_or_else(|| self.err("context owner must be a generic nominal type"))?;
+                if self
+                    .result
+                    .nominal_constructor_positions
+                    .contains_key(&owner)
+                {
+                    return Err(self.err("contextual declarations for higher-kinded nominal types are not yet admitted"));
+                }
                 let arity = self.nominal_arities.get(&owner).copied().unwrap_or(0);
                 if let Some(&prior) = self.result.nominal_payload_positions.get(&owner) {
                     if family == ContextMethod::Map {

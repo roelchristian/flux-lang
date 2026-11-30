@@ -25,6 +25,12 @@ impl NominalLayout {
                     && field
                         .find_map(|ty| match ty {
                             Type::Var(v) if !params.contains(v) => Some(()),
+                            ty if ty
+                                .constructor_variable_id()
+                                .is_some_and(|id| !params.contains(&id)) =>
+                            {
+                                Some(())
+                            }
                             Type::Record(row) if row.tail.is_some() => Some(()),
                             _ => None,
                         })
@@ -69,6 +75,8 @@ pub struct HirProgram {
     pub(super) nominal_schemas: HashMap<NominalId, NominalLayout>,
     pub(crate) contextual_methods:
         std::collections::BTreeMap<(NominalId, crate::core::operation::ContextMethod), SymbolId>,
+    pub(super) nominal_constructor_positions:
+        std::collections::BTreeMap<NominalId, std::collections::BTreeSet<usize>>,
     pub(crate) nominal_payload_positions: std::collections::BTreeMap<NominalId, usize>,
     pub(super) standard_constructors: HashMap<(String, String), SymbolId>,
     /// Dependency order. All function symbols in a group are introduced before any initializer.
@@ -87,6 +95,12 @@ impl fmt::Debug for HirProgram {
         let mut dump = f.debug_struct("HirProgram");
         if !self.shape_contracts.is_empty() {
             dump.field("shape_contracts", &self.shape_contracts);
+        }
+        if !self.nominal_constructor_positions.is_empty() {
+            dump.field(
+                "nominal_constructor_positions",
+                &self.nominal_constructor_positions,
+            );
         }
         if !self.contextual_methods.is_empty() {
             dump.field("contextual_methods", &self.contextual_methods);

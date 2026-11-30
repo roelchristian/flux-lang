@@ -4,9 +4,8 @@ mod constructors;
 mod context;
 mod nominal_traversal;
 pub(crate) use capabilities::{valid_nominal_context_scheme, Capabilities, CapabilityMember};
-pub(crate) use constructors::{
-    checked_nominal_payload, ConstructorHead, ConstructorHeadRef, FixedNominalHead,
-};
+pub(crate) use constructors::{checked_nominal_payload, ConstructorHeadRef};
+pub use constructors::{ConstructorHead, FixedNominalHead};
 mod display;
 mod lens;
 
@@ -49,6 +48,9 @@ pub enum Type {
     Record(Row),
     /// A saturated application of a unary constructor variable.
     ApplyCtor(u32, Box<Type>),
+    /// An unapplied unary constructor. Admitted only in a designated nominal
+    /// argument slot, never as a value type.
+    Constructor(Box<ConstructorHead>),
 }
 
 /// Identity and user-facing spelling of a lexical schema declaration.
@@ -243,11 +245,22 @@ impl Type {
     }
 
     /// An identifier bound in an ordinary type, row or constructor position.
+    pub(crate) fn constructor_variable_id(&self) -> Option<u32> {
+        match self {
+            Self::ApplyCtor(id, _) => Some(*id),
+            Self::Constructor(head) => match head.as_ref() {
+                ConstructorHead::Var(id) => Some(*id),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
     pub(crate) fn variable_id(&self) -> Option<u32> {
         match self {
-            Self::Var(id) | Self::ApplyCtor(id, _) => Some(*id),
+            Self::Var(id) => Some(*id),
             Self::Record(row) => row.tail,
-            _ => None,
+            _ => self.constructor_variable_id(),
         }
     }
 
@@ -319,6 +332,10 @@ impl Type {
                 b.walk(visit)
             }
             Self::Tuple(ts) | Self::Applied(_, ts) => ts.iter().try_for_each(|t| t.walk(visit)),
+            Self::Constructor(head) => head
+                .fixed_arguments()
+                .iter()
+                .try_for_each(|t| t.walk(visit)),
             Self::Record(row) => row.fields.iter().try_for_each(|(_, t)| t.walk(visit)),
             Self::Var(_) | Self::Prim(_) | Self::Nominal(_) | Self::Never => Continue(()),
         }

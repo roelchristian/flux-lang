@@ -1,10 +1,40 @@
 //! Canonical annotation conversion and callable signatures.
 use super::{a, b, function, o, p, result, s, AnnotationVariable, Engine, Signature, R};
 use crate::parser::{TypeAnnotation, TypeAnnotationKind, TypePrimitive};
-use crate::types::{Prim, Row, Type};
+use crate::types::{ConstructorHead, Prim, Row, Type};
 use std::collections::HashMap;
 
 impl Engine<'_> {
+    // Head spellings are recognized only in a declared constructor slot.
+    // Elsewhere an action/optional/sequence over a hole is still a value type.
+    fn annotation_head(
+        &mut self,
+        annotation: &TypeAnnotation,
+        vars: &mut HashMap<String, AnnotationVariable>,
+    ) -> R<Type> {
+        use TypeAnnotationKind as K;
+        let head = match &annotation.kind {
+            K::Variable(name) => {
+                let variable = *vars.entry(name.clone()).or_insert_with(|| {
+                    AnnotationVariable::Constructor(self.cx.fresh_constructor())
+                });
+                let AnnotationVariable::Constructor(id) = variable else {
+                    return Err(self.err(format!("{name} is not a unary constructor variable")));
+                };
+                ConstructorHead::Var(id)
+            }
+            K::Action(item) if matches!(item.kind, K::Hole) => ConstructorHead::Action,
+            K::Optional(item) if matches!(item.kind, K::Hole) => ConstructorHead::Optional,
+            K::Sequence(item) if matches!(item.kind, K::Hole) => ConstructorHead::Seq,
+            _ => {
+                return Err(
+                    self.err("a unary constructor slot expects a head such as ~m, !_, ?_, or [_]")
+                )
+            }
+        };
+        Ok(Type::Constructor(Box::new(head)))
+    }
+
     pub(super) fn annotation(
         &mut self,
         t: &TypeAnnotation,
@@ -125,10 +155,29 @@ impl Engine<'_> {
                         args.len()
                     )));
                 }
+                let constructors = self
+                    .result
+                    .nominal_constructor_positions
+                    .get(&id)
+                    .cloned()
+                    .unwrap_or_default();
                 Type::Applied(
                     id,
                     args.iter()
-                        .map(|a| self.annotation(a, vars))
+                        .enumerate()
+                        .map(|(i, a)| {
+                            if constructors.contains(&i) {
+                                let start = self.start;
+                                let active = self.active.replace(a.span.clone());
+                                self.start = a.span.start;
+                                let checked = self.annotation_head(a, vars);
+                                self.start = start;
+                                self.active = active;
+                                checked
+                            } else {
+                                self.annotation(a, vars)
+                            }
+                        })
                         .collect::<R<_>>()?,
                 )
             }
