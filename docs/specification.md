@@ -1040,7 +1040,11 @@ sequence literal. Use commas after the source for predicates on the
 original item, and a second semicolon for predicates on the projected
 item. There can be several predicates in either stage, separated by
 commas. Predicates must return `b`; the result preserves input order and
-duplicates. Neither a nested bracket's stage separators nor punctuation
+duplicates. The source is evaluated once, before constructing any
+projection or predicate. Each prefilter runs on the whole surviving
+sequence before the next prefilter or projection is constructed; each
+postfilter likewise runs after projection or the preceding postfilter.
+This staging also applies to computed captures. Neither a nested bracket's stage separators nor punctuation
 inside a literal or comment belongs to the containing bracket.
 
 Projection and each predicate are unary tacit bodies. The source is an
@@ -1062,6 +1066,33 @@ sum_large := +/ [* . . ; .. 1z 100z ; > . 100z]
 Here `before` is `[144]`, `after` is `[25 16 144]`, and `nested`
 is `[[4 9] [16]]`. See the runnable
 [comprehension example](../examples/basics/comprehensions.flx).
+
+A named comprehension begins its source stage with `name: SOURCE`.
+Each subsequent comma-separated qualifier can be another generator, a
+local binding `name := EXPR`, or an ordinary Boolean expression.
+A generator source or local value sees only the enclosing scope and the
+bindings that precede it. The projection sees all bindings. Traverse
+left to right, with the rightmost generator varying fastest. A predicate
+skips later qualifiers and the projection for a rejected row. A local
+binding is evaluated once per reaching row. Named bindings do not escape;
+postfilters are unary tacit bodies over the finished projection, not over
+its generator bindings.
+
+```flux
+xs := [1z 2z 3z]
+pairs := [
+    (x, y, total)
+    ; x: xs,
+      y: .. 1z x,
+      total := + x y,
+      > total 2z
+]
+filtered := [(x, y) ; x: xs, y: xs, < x y ; < .2 3z]
+```
+
+The first result is `[(2, 1, 3) (2, 2, 4) (3, 1, 4) (3, 2, 5) (3, 3, 6)]`;
+the second is `[(1, 2)]`. See the runnable
+[named comprehension example](../examples/basics/comprehensions-named.flx).
 
 ### Open structural rows
 
