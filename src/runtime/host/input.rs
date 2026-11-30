@@ -53,6 +53,55 @@ pub struct OpenedInput {
     pub byte_len: Option<u64>,
 }
 
+impl OpenedInput {
+    /// Wrap an acquired host reader and a host-owned release obligation.
+    ///
+    /// The reader is dropped before `release` runs. Dropping this input, or
+    /// moving out and dropping its reader, invokes release exactly once.
+    /// Normal completion, early cutoff and fatal runtime control all drop
+    /// the reader; no Flux code executes during release. A failed open must
+    /// return an error without transferring a release obligation.
+    ///
+    /// Release is an infallible, bounded host callback. It must not panic
+    /// or reenter Flux. As with any Rust destructor, it does not run if
+    /// the process aborts or its owner deliberately leaks the reader.
+    pub fn scoped(
+        reader: impl Read + 'static,
+        byte_len: Option<u64>,
+        release: impl FnOnce() + 'static,
+    ) -> Self {
+        Self {
+            reader: Box::new(ScopedReader {
+                reader,
+                _release: Release(Some(release)),
+            }),
+            byte_len,
+        }
+    }
+}
+
+struct Release<F: FnOnce()>(Option<F>);
+
+impl<F: FnOnce()> Drop for Release<F> {
+    fn drop(&mut self) {
+        if let Some(release) = self.0.take() {
+            release();
+        }
+    }
+}
+
+struct ScopedReader<R, F: FnOnce()> {
+    // Fields are dropped in declaration order, including during unwind.
+    reader: R,
+    _release: Release<F>,
+}
+
+impl<R: Read, F: FnOnce()> Read for ScopedReader<R, F> {
+    fn read(&mut self, out: &mut [u8]) -> std::io::Result<usize> {
+        self.reader.read(out)
+    }
+}
+
 /// Default input uses the platform filesystem and only opens regular files.
 /// File writes and existence queries are not redirected by the input seam.
 pub struct FsInput;
@@ -555,6 +604,47 @@ pub(crate) fn write_text(path: &str, text: &str, label: &str, max: u64) -> FileR
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn scoped_reader_drops_the_source_before_releasing_on_unwind() {
+        use std::{
+            cell::RefCell,
+            io::{self, Cursor},
+            panic::{catch_unwind, AssertUnwindSafe},
+            rc::Rc,
+        };
+
+        struct Reader(Rc<RefCell<Vec<&'static str>>>, Cursor<[u8; 1]>);
+        impl Read for Reader {
+            fn read(&mut self, out: &mut [u8]) -> io::Result<usize> {
+                self.1.read(out)
+            }
+        }
+        impl Drop for Reader {
+            fn drop(&mut self) {
+                self.0.borrow_mut().push("reader");
+            }
+        }
+
+        let trace = Rc::new(RefCell::new(Vec::new()));
+        let unwind = catch_unwind(AssertUnwindSafe(|| {
+            let release_trace = trace.clone();
+            let opened = OpenedInput::scoped(
+                Reader(trace.clone(), Cursor::new([42])),
+                Some(1),
+                move || release_trace.borrow_mut().push("release"),
+            );
+            // The obligation follows the reader when consumers extract it.
+            let mut bytes = [0];
+            let mut reader = opened.reader;
+            reader.read_exact(&mut bytes).unwrap();
+            assert_eq!(bytes, [42]);
+            assert!(trace.borrow().is_empty());
+            panic!("scope unwinds");
+        }));
+        assert!(unwind.is_err());
+        assert_eq!(*trace.borrow(), ["reader", "release"]);
+    }
 
     fn row(xs: &[&str]) -> Vec<String> {
         xs.iter().map(|x| x.to_string()).collect()
