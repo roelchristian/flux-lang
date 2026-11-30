@@ -1,6 +1,13 @@
-//! Lexically attached derivatives of named binary functions and intrinsic scans.
-use super::{axes, originated, Binding, Expr, Origin, PResult, Parser};
-use crate::{core::derivatio, lexer::is_ident, Error};
+//! Lexically attached collection derivatives of known callables.
+use super::{
+    axes, is_item_boundary, lower_applicative_lift, originated, Binding, Expr, Origin, PResult,
+    Parser, DIRECT_ARITY_LIMIT,
+};
+use crate::{
+    core::derivatio,
+    lexer::{is_ident, Token},
+    Error,
+};
 use std::ops::Range;
 
 fn derivation_head(name: &str) -> bool {
@@ -11,18 +18,53 @@ fn derivation_head(name: &str) -> bool {
 }
 
 pub(crate) fn derivation_pair(head: &str, suffix: &str) -> bool {
-    (matches!(suffix, "/" | "\\") && derivation_head(head))
-        || (suffix == "\\" && matches!(head, "+" | "*"))
+    (matches!(suffix, "/" | "\\" | "@") && derivation_head(head))
+        || (matches!(suffix, "\\" | "@") && matches!(head, "+" | "*"))
+}
+
+/// Postfix @ needs a boundary on its right. A fully compact old prefix
+/// application such as `consume@saved 3z` stays ordinary application.
+pub(crate) fn lift_boundary(suffix: &Token, next: Option<&Token>) -> bool {
+    suffix.text != "@"
+        || next.is_none_or(|next| {
+            suffix.end != next.start
+                || is_item_boundary(&next.text)
+                || matches!(next.text.as_str(), ")" | "]" | "}" | ",")
+        })
+}
+
+enum Operation {
+    Direct(&'static str),
+    Lift(usize),
 }
 
 pub(super) struct Derivative {
     pub(super) end: usize,
     pub(super) span: Range<usize>,
-    pub(super) op: &'static str,
+    op: Operation,
     pub(super) axis: Option<axes::AxisQualifier>,
 }
 
 impl Derivative {
+    pub(super) fn operation(&self) -> String {
+        match self.op {
+            Operation::Direct(op) => op.into(),
+            Operation::Lift(1) => "@:".into(),
+            Operation::Lift(n) => format!("@::{n}"),
+        }
+    }
+
+    pub(super) fn lift_arity(&self) -> Option<usize> {
+        match self.op {
+            Operation::Lift(n) => Some(n),
+            Operation::Direct(_) => None,
+        }
+    }
+
+    pub(super) fn source_arity(&self) -> usize {
+        self.lift_arity().unwrap_or(1)
+    }
+
     pub(super) fn callback(name: String, span: Range<usize>, origins: &mut Vec<Origin>) -> Expr {
         originated(Expr::Ref(name), Some(span), origins)
     }
@@ -47,15 +89,32 @@ impl Derivative {
         name_span: Range<usize>,
         origins: &mut Vec<Origin>,
     ) -> Expr {
+        let mark = origins.len();
         let mut args = self.operands(name, name_span, origins);
-        let parameter = "\0derivatio.input";
-        args.push(originated(Expr::Name(parameter.into()), None, origins));
-        let body = originated(
-            Expr::Call(self.op.into(), args),
-            Some(self.span.clone()),
-            origins,
-        );
-        Expr::Lambda(vec![parameter.into()], Box::new(body))
+        let formals = (0..self.source_arity())
+            .map(|i| {
+                if i == 0 {
+                    "\0derivatio.input".to_owned()
+                } else {
+                    format!("\0derivatio.input.{i}")
+                }
+            })
+            .collect::<Vec<_>>();
+        for formal in &formals {
+            args.push(originated(Expr::Name(formal.clone()), None, origins));
+        }
+        let body = self.call(args, mark, origins);
+        let body = originated(body, Some(self.span.clone()), origins);
+        Expr::Lambda(formals, Box::new(body))
+    }
+
+    pub(super) fn call(&self, args: Vec<Expr>, mark: usize, origins: &mut Vec<Origin>) -> Expr {
+        if self.source_arity() > 1 {
+            let detached = origins.split_off(mark);
+            lower_applicative_lift(args, detached, self.span.clone(), origins)
+        } else {
+            Expr::Call(self.operation(), args)
+        }
     }
 }
 
@@ -64,6 +123,7 @@ impl Parser {
         self.current_morphology
             && derivation_pair(self.at(start), self.at(start + 1))
             && self.toks[start].end == self.toks[start + 1].start
+            && lift_boundary(&self.toks[start + 1], self.toks.get(start + 2))
             && !self.arity_header_at(start)
     }
 
@@ -80,6 +140,21 @@ impl Parser {
         };
         let name = &self.toks[start];
         let suffix = &self.toks[start + 1];
+        if suffix.text == "@" {
+            if !(1..DIRECT_ARITY_LIMIT).contains(&arity) {
+                return Err(Error::new(
+                    name.start,
+                    "an attached applicative lift needs callable arity 1 through 63",
+                )
+                .with_excerpt(suffix.end));
+            }
+            return Ok(Some(Derivative {
+                end: start + 2,
+                span: name.start..suffix.end,
+                op: Operation::Lift(arity),
+                axis: None,
+            }));
+        }
         if arity != 2 {
             return Err(Error::new(
                 name.start,
@@ -112,7 +187,7 @@ impl Parser {
         Ok(Some(Derivative {
             end,
             span: name.start..self.toks[end - 1].end,
-            op,
+            op: Operation::Direct(op),
             axis,
         }))
     }

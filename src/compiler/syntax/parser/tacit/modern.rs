@@ -518,7 +518,8 @@ impl Parser {
                 let reference = derived.reference(name, name_span, &mut self.origins);
                 Kind::Nested(reference, self.origins.split_off(mark))
             } else {
-                let mut args = Vec::with_capacity(3);
+                let width = derived.source_arity();
+                let mut args = Vec::with_capacity(width + 1 + usize::from(derived.axis.is_some()));
                 if let Some(axis) = &derived.axis {
                     let axis = axis.expression(&mut self.origins);
                     args.push(Tacit {
@@ -535,34 +536,39 @@ impl Parser {
                     kind: Kind::Embedded(callback, self.origins.split_off(mark)),
                     span: name_span,
                 });
+                let operands = args.len();
                 let explicit = matches!(position, Position::Root) && !boundary(self.peek());
-                let input = if explicit {
-                    self.modern_term(level, cx, Position::Branch, captures)?
-                } else {
-                    if cx.cx.arity != 1 {
-                        return Err(Error::new(
-                            start,
-                            "an implicit fold or scan source needs unary input",
-                        )
-                        .with_excerpt(derived.span.end));
-                    }
-                    Tacit {
-                        kind: Kind::Input(0),
-                        span: derived.span.clone(),
-                    }
-                };
                 if explicit {
+                    for _ in 0..width {
+                        args.push(self.modern_term(level, cx, Position::Branch, captures)?);
+                    }
                     if let Some(layout) = &mut self.formatting_applications {
+                        let end = args.last().expect("derived collection operand").span.end;
                         layout.push(FormattingApplication {
-                            span: start..input.span.end,
-                            operator: derived.span,
-                            operands: std::iter::once(input.span.clone()).collect(),
+                            span: start..end,
+                            operator: derived.span.clone(),
+                            operands: args[operands..]
+                                .iter()
+                                .map(|arg| arg.span.clone())
+                                .collect(),
                             tacit: true,
                         });
                     }
+                } else {
+                    if cx.cx.arity != width {
+                        let message = if derived.lift_arity().is_some() {
+                            format!("an implicit applicative lift needs {width} tacit input(s)")
+                        } else {
+                            "an implicit fold or scan source needs unary input".into()
+                        };
+                        return Err(Error::new(start, message).with_excerpt(derived.span.end));
+                    }
+                    args.extend((0..width).map(|index| Tacit {
+                        kind: Kind::Input(index),
+                        span: derived.span.clone(),
+                    }));
                 }
-                args.push(input);
-                Kind::Direct(derived.op.into(), args)
+                Kind::Direct(derived.operation(), args)
             }
         } else if let Some(scalar) = scalar_literal(&token) {
             Kind::Constant(scalar?)

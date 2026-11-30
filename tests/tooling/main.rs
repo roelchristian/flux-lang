@@ -6,6 +6,7 @@ mod canon;
 mod cli;
 mod constantia;
 mod derivatio;
+mod elevatio;
 mod instrumenta;
 mod layout;
 mod operation_catalogue;

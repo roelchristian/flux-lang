@@ -27,6 +27,7 @@ mod derivatio;
 mod derived_contexts;
 mod dictionaries;
 mod effectus_parser;
+mod elevatio;
 mod fallible_actions;
 mod fixed_nominal_heads;
 mod fixture;

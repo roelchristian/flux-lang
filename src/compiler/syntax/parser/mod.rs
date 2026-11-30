@@ -18,7 +18,7 @@ mod contractions;
 mod declarations;
 pub(crate) use contractions::contraction_edge;
 mod derivations;
-pub(crate) use derivations::derivation_pair;
+pub(crate) use derivations::{derivation_pair, lift_boundary};
 mod dense_literals;
 mod expressions;
 pub(crate) mod keys;

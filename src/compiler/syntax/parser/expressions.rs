@@ -147,20 +147,29 @@ impl Parser {
         if self.derivative_candidate(self.pos - 1) {
             if let Some(derived) = self.derivative_at(self.pos - 1, self.expression_binding(&t)?)? {
                 self.pos = derived.end;
+                let mark = self.origins.len();
                 let mut args =
                     derived.operands(self.canonical(&t.text), t.start..t.end, &mut self.origins);
-                let input_start = self.offset();
-                args.push(self.expr(effect)?);
+                let mut operands = self.formatting_applications.as_ref().map(|_| Vec::new());
+                for _ in 0..derived.source_arity() {
+                    let start = self.offset();
+                    args.push(self.expr(effect)?);
+                    if let Some(spans) = &mut operands {
+                        spans.push(start..self.toks[self.pos - 1].end);
+                    }
+                }
                 let end = self.toks[self.pos - 1].end;
-                if let Some(layout) = &mut self.formatting_applications {
+                if let (Some(layout), Some(operands)) =
+                    (&mut self.formatting_applications, operands)
+                {
                     layout.push(FormattingApplication {
                         span: derived.span.start..end,
-                        operator: derived.span,
-                        operands: std::iter::once(input_start..end).collect(),
+                        operator: derived.span.clone(),
+                        operands,
                         tacit: false,
                     });
                 }
-                return Ok(Expr::Call(derived.op.into(), args));
+                return Ok(derived.call(args, mark, &mut self.origins));
             }
         }
         if let Some(qualifier) = self.axis_qualifier(&t)? {
