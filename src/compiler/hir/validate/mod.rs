@@ -116,12 +116,16 @@ fn definition(
             let known = crate::core::shape::unconditional_slots(&contract.inputs);
             if def.formals.is_empty()
                 || !valid_shape(output, ty, 0, true)
-                || !output.computed()
+                || !output.requires_return_check()
+                || (output.framed()
+                    && !contract.inputs.iter().flatten().any(|input| {
+                        matches!(input, crate::core::shape::Refinement::FramedArray(_))
+                    }))
                 || !output.slots_guaranteed(&known)
             {
                 return Err(invalid(
                     def.span,
-                    "invalid HIR computed array result contract",
+                    "invalid HIR computed array result contract or frame",
                 ));
             }
         }
@@ -149,8 +153,9 @@ fn valid_shape(
         return false;
     }
     match (input, ty) {
-        (Refinement::Array(dims), ty) => {
-            ty.array_element().is_some()
+        (Refinement::Array(dims) | Refinement::FramedArray(dims), ty) => {
+            (computed || depth == 0 || !input.framed())
+                && ty.array_element().is_some()
                 && dims.len() <= MAX_RANK
                 && dims.iter().all(|&d| match d {
                     Dimension::Slot(i) => i < MAX_VARIABLES,

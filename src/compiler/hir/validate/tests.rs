@@ -57,6 +57,23 @@ fn computed_result_require_witnesses_from_unconditional_input_slots() {
 }
 
 #[test]
+fn framed_result_requires_a_direct_input_witness() {
+    use crate::core::shape::{Dimension, Refinement};
+    let mut ir = checked_hir("carry(x: array[z | ~fr... 2]): array[z | ~fr... 2] := x");
+    validate(&ir).unwrap();
+    let contract = ir.shape_contracts.values_mut().next().unwrap();
+    std::sync::Arc::make_mut(contract).inputs[0] =
+        Some(Refinement::Array(Box::new([Dimension::Exact(2)])));
+    assert!(validate(&ir)
+        .unwrap_err()
+        .message
+        .contains("invalid HIR computed array result contract or frame"));
+    let mut output = Vec::new();
+    assert!(crate::hir_eval::run_with_output(&ir, &mut output).is_err());
+    assert!(output.is_empty());
+}
+
+#[test]
 fn dense_pointwise_plans_are_checked_before_execution() {
     let ir = checked_hir("a := form [1n] [1z]; b := + a a; c := + a 1z; d := + 1z a; e := -: a;");
     validate(&ir).unwrap();
