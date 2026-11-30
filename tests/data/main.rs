@@ -29,6 +29,7 @@ mod specialised_arrays;
 mod statistica;
 mod stdlib;
 mod structural_work;
+mod tempus;
 mod tensor;
 mod tensor_symbols;
 

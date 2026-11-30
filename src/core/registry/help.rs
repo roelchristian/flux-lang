@@ -416,6 +416,14 @@ impl Builtin {
                 "Reduce along the specified one-based axis using a binary callback ~a->~a->~a, seeding each lane from its first value. Empty lanes yield absence; the result is a dense array of optional elements.",
                 None,
             ),
+            ClockNow => (
+                "Construct a wall-clock observation returning signed Unix-epoch nanoseconds as z^ioerr when executed.",
+                None,
+            ),
+            ClockMonotonic => (
+                "Construct a monotonic observation returning n^ioerr nanoseconds from a host-specific origin when executed.",
+                None,
+            ),
             IoPrint => (
                 "Construct an action returning ()^ioerr when executed. Constructing the action does not print; use ! inside an effect context.",
                 Some("!^ =>\n    ! print \"hello\""),

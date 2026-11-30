@@ -470,6 +470,8 @@ pub static REGISTRY: &[Builtin] = with_math_catalog!(math_registry(
     action!(SysArgs, "sys.args", 0, Scalar),
     action!(SysEnv, "sys.env", 1, Scalar),
     action!(SysPid, "sys.pid", 0, Scalar),
+    action!(ClockNow, "clock.now", 0, Scalar),
+    action!(ClockMonotonic, "clock.monotonic", 0, Scalar),
     internal!(StrUpper, "str.upper", 1, Household, Scalar),
     internal!(StrLower, "str.lower", 1, Household, Scalar),
     internal!(StrTrim, "str.trim", 1, Household, Scalar),
@@ -717,6 +719,7 @@ mod tests {
             "str",
             "rx",
             "dt",
+            "clock",
             "json",
             "arr",
         ] {

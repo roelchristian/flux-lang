@@ -51,6 +51,7 @@ const STR: &[Member] = exports!(
            "graphemes", "grapheme_count", "nfc", "nfd", "nfkc", "nfkd"
 );
 const RX: &[Member] = exports!("rx": "find");
+const CLOCK: &[Member] = exports!("clock": "now", "monotonic");
 const DT: &[Member] = exports!("dt": "days", "date");
 const JSON: &[Member] = exports!("json": "encode", "decode");
 const ARR: &[Member] = exports!(
@@ -99,6 +100,7 @@ pub fn module_items(path: &str) -> Option<impl Iterator<Item = (&'static str, us
         "str" => STR,
         "rx" => RX,
         "dt" => DT,
+        "clock" => CLOCK,
         "json" => JSON,
         "arr" => ARR,
 

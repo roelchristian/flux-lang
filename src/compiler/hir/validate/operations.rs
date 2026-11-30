@@ -559,6 +559,21 @@ pub(super) fn structured_signature(
         |actual: Option<&Type>, t: &Type| actual.is_some_and(|item| relational_same(item, t));
     let primitive = |p| Type::Prim(p);
     let admitted = (|| -> Option<bool> {
+        if matches!(op, ClockNow | ClockMonotonic) {
+            let Type::Action(action) = output else {
+                return None;
+            };
+            let Type::Result(ok, err) = action.as_ref() else {
+                return None;
+            };
+            let id = crate::standard_errors::owner_id("ioerr")?;
+            let domain = if op == ClockNow { Prim::Z } else { Prim::N };
+            return Some(
+                inputs.is_empty()
+                    && **ok == primitive(domain)
+                    && matches!(err.as_ref(), Type::Nominal(owner) if owner.id == id && owner.name == "ioerr"),
+            );
+        }
         if op.structured_io() {
             let Type::Action(action) = output else {
                 return None;

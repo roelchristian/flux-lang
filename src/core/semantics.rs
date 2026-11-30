@@ -121,6 +121,8 @@ fn callback_free(op: CoreOp) -> bool {
             | FsMkdir
             | SysEnv
             | SysPid
+            | ClockNow
+            | ClockMonotonic
             | SysArgs
             | CsvRead
             | CsvWrite

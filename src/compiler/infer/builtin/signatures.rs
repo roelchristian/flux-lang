@@ -155,6 +155,8 @@ impl Engine<'_> {
             }
             "sys.args" => a(s(p(S))),
             "sys.pid" => a(p(N)),
+            "clock.now" => a(result(p(Z), Self::standard_type("ioerr"))),
+            "clock.monotonic" => a(result(p(N), Self::standard_type("ioerr"))),
             "str.upper" | "str.lower" | "str.trim" | "str.split" | "fs.base" | "fs.join" => {
                 for x in xs {
                     self.unify(x, &p(S))?;

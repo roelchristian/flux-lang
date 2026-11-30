@@ -630,7 +630,9 @@ pub fn validate(p: &HirProgram) -> Result<(), Error> {
                             .ty
                             .find_map(|t| matches!(t, Type::Prim(Prim::S)).then_some(()))
                             .is_some();
-                    let structured = op.deferred_query() || op.structured_io();
+                    let structured = op.deferred_query()
+                        || op.structured_io()
+                        || matches!(op, CoreOp::ClockNow | CoreOp::ClockMonotonic);
                     let contextual = uses_contextual_signature(*op);
                     if op.lazy_stream()
                         || op.record_operation()
@@ -789,7 +791,9 @@ pub fn validate(p: &HirProgram) -> Result<(), Error> {
                     } else if let (CoreOp::Sum, [input]) = (op, ids.as_slice()) {
                         text_monoid_signature(*op, &[&p.node(*input).ty], &node.ty, at)?;
                     }
-                    let structured = op.deferred_query() || op.structured_io();
+                    let structured = op.deferred_query()
+                        || op.structured_io()
+                        || matches!(op, CoreOp::ClockNow | CoreOp::ClockMonotonic);
                     let contextual = uses_contextual_signature(*op);
                     if op.lazy_stream()
                         || op.record_operation()
