@@ -126,6 +126,25 @@ impl Prepared<'_> {
         )
     }
 
+    /// Execute the prepared program using explicitly granted host operations.
+    pub fn run_in_host(
+        &self,
+        host: crate::HostEnvironment<'_>,
+        options: crate::RuntimeOptions,
+    ) -> Result<eval::Output, Error> {
+        hir_eval::run_in_host_prevalidated(&self.hir, host, options, None)
+    }
+
+    /// Execute with explicit host grants and fatal host cancellation.
+    pub fn run_in_host_cancellation(
+        &self,
+        host: crate::HostEnvironment<'_>,
+        options: crate::RuntimeOptions,
+        token: &crate::CancellationToken,
+    ) -> Result<eval::Output, Error> {
+        hir_eval::run_in_host_prevalidated(&self.hir, host, options, Some(token))
+    }
+
     pub fn run_with_host_options(
         &self,
         input: &mut dyn crate::RuntimeInput,

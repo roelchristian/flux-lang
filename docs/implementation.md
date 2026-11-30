@@ -244,6 +244,9 @@ bridge guard, not an OS stack probe; embedders must supply native stack space.
 
 ### I/O, cancellation and isolation
 
+Rust embeddings may use [Potestas host grants](potestas.md) to restrict
+which suspended native operations can execute in a single run.
+
 Wire counters cover script stdin, file reads, printing and file writes,
 not source/module loading, REPL prompts or host reports. They count
 admitted input even if decoding fails, not buffered lookahead or a rejected

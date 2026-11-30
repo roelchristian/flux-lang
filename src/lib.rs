@@ -12,6 +12,8 @@ mod csv;
 pub mod diagnostic;
 #[path = "runtime/mod.rs"]
 pub mod hir_eval;
+#[path = "runtime/host/capabilities.rs"]
+mod host_capabilities;
 #[path = "runtime/host/fault.rs"]
 mod host_fault;
 
@@ -41,6 +43,7 @@ pub use hir_eval::{
     PresentationOptions, PresentedOutput, ResourceMemoryBreakdown, ResourceMetrics, ResourcePolicy,
     RuntimeOptions,
 };
+pub use host_capabilities::{HostCapabilities, HostCapability, HostEnvironment};
 pub use tooling::{
     builtin_documentation, documentation_comments, format_path, format_path_with_syntax,
     format_source, format_source_with_syntax, migrate_path, DocComment, MigrationTarget,

@@ -61,6 +61,12 @@ pub(super) fn apply_action(action: &Action, eval: &mut Eval<'_>, span: Span) -> 
         return None;
     };
     Some(host::execute(
-        *op, args, eval.p, eval.stdin, eval.args, span,
+        *op,
+        args,
+        eval.p,
+        eval.stdin,
+        eval.args,
+        eval.capabilities,
+        span,
     ))
 }
