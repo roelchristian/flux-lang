@@ -5,6 +5,7 @@ mod abstractio;
 mod abstractio_ii;
 mod aggregation;
 mod algebra_witnesses;
+mod brevitas_pipelines;
 mod calculus;
 mod callable_declarations;
 mod compact_tacit;

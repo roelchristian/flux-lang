@@ -281,6 +281,36 @@ source once, then one or more stages, returning the last value.
 `$` denotes the preceding value in stages only. See
 [pipelines](../examples/basics/pipeline.flx).
 
+Use `|> =>` when each stage is a unary tacit transformation. A value
+pipeline writes an ordinary source expression first; a pipeline inside a
+unary tacit body starts with that body's input instead.
+
+```flux
+sum_large_squares => |> =>
+    @: (* . .)
+    ?: (> . 100z)
+    +/
+
+total := |> =>
+    .. 1z 100z
+    sum_large_squares
+```
+
+Each stage is parsed independently as a unary tacit expression and
+receives the entire preceding value once. The source is evaluated
+before constructing any stage; each stage's captures are evaluated
+before calling that stage and after the preceding stage completes.
+These pipelines do not bind `$` or implicitly unwrap a contextual value.
+
+Use `|>> =>` for the same notation with checked `@>>` at each
+connection instead of ordinary function application. The source (or
+the input of a reusable unary function) is already contextual, and
+each callback returns the same context. A Result retains the same
+error type. Optional absence and typed failure skip the continuation
+according to `@>>`'s contract; constructing an Action pipeline does
+not execute it. Ordinary positional and contextual operations are
+unchanged.
+
 ## Tacit function algebra
 
 Declare a directly callable function without naming its inputs:

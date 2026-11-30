@@ -137,7 +137,7 @@ impl Analyzer<'_> {
                     self.at = close + 1;
                 }
             }
-            "&{" => {
+            "&{" | "|>{" | "|>>{" => {
                 self.at = self.group(start, end).map_or(end, |close| close + 1);
             }
             "&" => {

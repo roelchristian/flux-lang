@@ -141,6 +141,8 @@ enum Mode {
     Pure,
     Cases,
     Pipeline,
+    TacitPipelineSource,
+    TacitPipeline,
     Action,
     Fallible,
     Combined,
@@ -163,7 +165,10 @@ impl Mode {
     }
 
     fn modern(self) -> bool {
-        matches!(self, Self::ModernTacit | Self::ModernBranches)
+        matches!(
+            self,
+            Self::ModernTacit | Self::ModernBranches | Self::TacitPipeline
+        )
     }
 
     fn closes_statement(self, item: Item) -> bool {
@@ -381,13 +386,15 @@ enum TacitStyle {
     Extended,
     Modern,
     ModernLegacy,
+    // Ordinary expression syntax inside the parenthesized operand of @=.
+    OrdinaryCapture,
 }
 
 fn tacit_mode(mode: Mode) -> Option<TacitStyle> {
     match mode {
         Mode::Tacit => Some(TacitStyle::Unary),
         Mode::GeneralTacit | Mode::Fork => Some(TacitStyle::Extended),
-        Mode::ModernTacit | Mode::ModernBranches => Some(TacitStyle::Modern),
+        Mode::ModernTacit | Mode::ModernBranches | Mode::TacitPipeline => Some(TacitStyle::Modern),
         Mode::AnonymousLegacy => Some(TacitStyle::ModernLegacy),
         _ => None,
     }
@@ -414,6 +421,14 @@ fn current_tacit(frames: &[Frame], explicit: &[Delimited]) -> Option<TacitStyle>
         (Some((_, kind)), None) | (None, Some((_, kind))) => Some(kind),
         _ => None,
     }
+    .filter(|style| *style != TacitStyle::OrdinaryCapture)
+}
+
+fn capture_before(tokens: &[Token], start: usize) -> bool {
+    start >= 2
+        && tokens[start - 2].text == "@"
+        && tokens[start - 1].text == "="
+        && tokens[start - 2].end == tokens[start - 1].start
 }
 
 fn explicit_tacit_head(first: Option<&Token>) -> bool {
@@ -434,6 +449,8 @@ fn opener(previous: &[Token]) -> (Mode, &'static str, usize) {
     match last {
         "?" => (Mode::Cases, "?{", 1),
         "|" => (Mode::Pipeline, "|{", 1),
+        "|>" => (Mode::TacitPipeline, "|>{", 1),
+        "|>>" => (Mode::TacitPipeline, "|>>{", 1),
         "!" => (Mode::Action, "!{", 1),
         "^" if n >= 2
             && previous[n - 2].text == "!"
@@ -685,6 +702,9 @@ fn process<'a>(
                         ));
                     }
                     separate(&mut out);
+                    if frame.mode == Mode::TacitPipelineSource {
+                        frame.mode = Mode::TacitPipeline;
+                    }
                 }
                 frame.item = Some(row_item(at_row));
                 frame.pending_case = None;
@@ -795,6 +815,16 @@ fn process<'a>(
                     continue;
                 }
                 let (mut mode, spelling, mut pop) = opener(&row[..i]);
+                if mode == Mode::TacitPipeline {
+                    // An ordinary source is a normal prefix expression. Do
+                    // not synthesize the tacit operand groups until stages
+                    // begin; reusable pipelines have no written source.
+                    if capture_before(tokens, position - 1)
+                        || current_tacit(&frames, &explicit).is_none()
+                    {
+                        mode = Mode::TacitPipelineSource;
+                    }
+                }
                 let generalized = mode == Mode::GeneralTacit;
                 if matches!(mode, Mode::Tacit | Mode::GeneralTacit) {
                     // Explicit legacy heads already delimited all operands by
@@ -947,6 +977,8 @@ fn process<'a>(
                         } else {
                             Some(TacitStyle::Modern)
                         }
+                    } else if tok.text == "(" && capture_before(tokens, position) {
+                        Some(TacitStyle::OrdinaryCapture)
                     } else {
                         None
                     };

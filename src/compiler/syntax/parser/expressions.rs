@@ -185,6 +185,7 @@ impl Parser {
                 self.computational_opener(&t, "| =>")?;
                 self.pipeline(effect)
             }
+            "|>{" | "|>>{" => self.implicit_pipeline(&t, effect, None, 0),
             "$" if self.capture_depth > 0
                 && self.toks.get(self.pos).is_some_and(|next| {
                     t.end == next.start && tacit::checked_number(next).is_some()
