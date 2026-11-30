@@ -74,9 +74,9 @@ fn compact_exports_preserve_policy_checks_and_do_not_consume_following_rows() {
         (">> root, other\nroot : z := 3z\n", "expected newline"),
     ] {
         let result = flux_lang::parser::parse(source);
-        let err = result
-            .err()
-            .expect("invalid module clause should not parse");
+        let Err(err) = result else {
+            panic!("invalid module clause should not parse");
+        };
         assert!(err.to_string().contains(diagnostic), "{err}");
     }
 }
