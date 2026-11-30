@@ -1,0 +1,49 @@
+<< "res"
+<< "./reader-t.flx" : reader
+<< "./state-t.flx" : state
+>> (read_pair, choose, keep)
+
+-- Tokens are supplied by ReaderT. The cursor is a one-based StateT value,
+-- not a mutable reference. A mismatch returns the expected token and cursor.
+
+token(input: [c], wanted: c, pos: n): (c, n) ^ s := ?= (.: pos input) =>
+    ?1 got : ? (= wanted got) (^1 (got, + pos 1n)) (^0 $"expected {wanted} at {pos}, found {got}")
+    ?0 : ^0 $"expected {wanted} at {pos}, reached end"
+
+finish(input: [c], second: c, first: c, pos: n): (s, n) ^ s := ^ =>
+    decoded := ^? token input second pos
+    ($"{first}{.1 decoded}", .2 decoded)
+
+pair(input: [c], first: c, second: c, start: n): (s, n) ^ s :=
+    initial := state.wrap (@ (@ &token input) first)
+    next := @ (@ &finish input) second
+    parser := state.bind (\ item -> state.wrap (@ next item)) initial
+    state.run parser start
+
+pair_at_start(first: c, second: c, input: [c]): (s, n) ^ s :=
+    pair input first second 1n
+
+read_pair(first: c, second: c, input: [c]): (s, n) ^ s :=
+    reader.run (reader.wrap (@ (@ &pair_at_start first) second)) input
+
+-- The second parser is invoked only on typed failure and begins at the
+-- original checkpoint. The failed decoder has no final cursor to reuse.
+
+choose(first: ~i -> ~a ^ ~e, other: ~i -> ~a ^ ~e, input: ~i): ~a ^ ~e :=
+    primary := @ first input
+    ?= res.optional primary =>
+        ?1 _ : primary
+        ?0 : @ other input
+
+-- Moving Result inside the state pair deliberately retains the cursor at
+-- the failure. No external effects are rolled back by either encoding.
+
+keep(input: [c]): (s ^ s, n) :=
+    first := token input 'a' 1n
+    ?= res.optional first =>
+        ?1 item : =>
+            second := finish input 'b' (.1 item) (.2 item)
+            ?= res.optional second =>
+                ?1 parsed : (^1 (.1 parsed), .2 parsed)
+                ?0 : (res.map &.1 second, .2 item)
+        ?0 : (res.map (\ item -> "") first, 1n)
