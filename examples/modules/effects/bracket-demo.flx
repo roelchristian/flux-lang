@@ -1,0 +1,20 @@
+<< "./bracket.flx" : scope
+
+acquire : !(z ^ s) := ! =>
+    mark := ! print "acquire"
+    ^1 7z
+
+measure(token: z): !(z ^ z) := ! =>
+    mark := ! print ("use", token)
+    ^0 token
+
+release(token: z): !(() ^ s) := ! =>
+    mark := ! print ("release", token)
+    ^0 "release failed"
+
+plan := scope.bracket acquire &measure &release
+
+!^ =>
+    ! print "suspended"
+    ! print (! plan)
+    ! print (! plan)

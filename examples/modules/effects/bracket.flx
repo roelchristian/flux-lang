@@ -1,0 +1,22 @@
+<< "act"
+<< "res"
+<< "./finalization.flx" : fin
+
+>> (bracket_error, bracket)
+
+bracket_error[~acquire, ~use, ~close] ::
+    | acquisition_failed ~acquire
+    | after_acquisition fin.finalization_error[~use, ~close]
+
+with_token(consume: ~r -> !(~a ^ ~e), close: ~r -> !(() ^ ~c), token: ~r): !(~a ^ bracket_error[~x, ~e, ~c]) := ! =>
+    use_action := ! =>
+        ! (@ consume token)
+    close_action := ! =>
+        ! (@ close token)
+    outcome := ! (fin.ensure use_action close_action)
+    res.maperr &after_acquisition outcome
+
+bracket(acquire: !(~r ^ ~x), consume: ~r -> !(~a ^ ~e), close: ~r -> !(() ^ ~c)): !(~a ^ bracket_error[~x, ~e, ~c]) :=
+    act.bind_result
+        (\ token -> with_token consume close token)
+        (act.map (\ outcome -> res.maperr &acquisition_failed outcome) acquire)

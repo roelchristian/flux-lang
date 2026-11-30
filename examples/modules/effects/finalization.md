@@ -28,3 +28,25 @@ release remains the responsibility of the host.
 
 Run the [finalization demo](finalization-demo.flx) to see dual failure and
 replay.
+
+## Ordinary acquired tokens
+
+`bracket ACQUIRE USE RELEASE`, provided by [bracket.flx](bracket.flx),
+orders three actions without running them at construction.
+Acquisition has type `!(r^x)`; the callbacks have types
+`r -> !(a^e)` and `r -> !(()^c)`. The result is
+`!(a^bracket_error[x,e,c])`.
+
+A typed acquisition failure retains its origin, carries the
+`acquisition_failed` discriminator, and skips both callbacks. On
+successful acquisition, the use callback is called and its action run
+before the release callback is called. Release runs once after either
+typed outcome of use; errors carry `after_acquisition` with the
+finalization detail above. Fatal control is not a typed outcome and
+does not cause a Flux release callback to run. Each force repeats
+acquisition and creates a new obligation, independent of previous runs.
+
+This library works with ordinary Flux tokens. It does not promise
+non-escape, affine borrowing, or native cleanup after fatal control.
+Do not use it as a substitute for a host-owned resource scope.
+The [bracket demo](bracket-demo.flx) shows typed error precedence and replay.
