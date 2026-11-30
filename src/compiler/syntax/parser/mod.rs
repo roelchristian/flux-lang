@@ -184,6 +184,58 @@ pub fn needs_continuation_with_syntax(source: &str, syntax: SyntaxPolicy) -> boo
 // pipeline binding. Every synthetic lambda owns its own resolver scope.
 const DIRECT_ARITY_LIMIT: usize = 64;
 
+const APPLICATIVE_LIFT_BINDING_PREFIX: &str = "\0applicative.";
+
+pub(crate) fn is_applicative_lift_bundle(expr: &Expr) -> bool {
+    matches!(expr, Expr::Lambda(params, _) if params.first()
+        .is_some_and(|param| param.starts_with(APPLICATIVE_LIFT_BINDING_PREFIX)))
+}
+
+fn applicative_lift_width(op: &str) -> Option<usize> {
+    let count = op.strip_prefix("@::")?;
+    if !count.bytes().all(|digit| digit.is_ascii_digit()) {
+        return None;
+    }
+    count
+        .parse::<usize>()
+        .ok()
+        .filter(|n| (2..DIRECT_ARITY_LIMIT).contains(n))
+}
+
+// Bind authored operands exactly once, in function-first source order,
+// before any callback can run. The generated body then uses the existing
+// first-class contextual map/apply machinery (including checked evidence).
+fn lower_applicative_lift(
+    operands: Vec<Expr>,
+    operand_origins: Vec<Origin>,
+    span: std::ops::Range<usize>,
+    origins: &mut Vec<Origin>,
+) -> Expr {
+    let params = (0..operands.len())
+        .map(|i| format!("{APPLICATIVE_LIFT_BINDING_PREFIX}{}.{}", span.start, i))
+        .collect::<Vec<_>>();
+    let mut names = params.iter().map(|s| Expr::Name(s.clone()));
+    let callback = originated(names.next().expect("callback"), None, origins);
+    let source = originated(names.next().expect("first context"), None, origins);
+    let mut body = originated(
+        Expr::Call("@:".into(), vec![callback, source]),
+        Some(span.clone()),
+        origins,
+    );
+    for next in names {
+        let next = originated(next, None, origins);
+        body = originated(
+            Expr::Call("@::".into(), vec![body, next]),
+            Some(span.clone()),
+            origins,
+        );
+    }
+    let function = originated(Expr::Lambda(params, Box::new(body)), None, origins);
+    origins.extend(operand_origins);
+    let bundle = originated(Expr::Tuple(operands), None, origins);
+    Expr::Call("@@".into(), vec![function, bundle])
+}
+
 impl Parser {
     fn at(&self, i: usize) -> &str {
         self.toks.get(i).map_or("", |t| t.text.as_str())

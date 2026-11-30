@@ -37,6 +37,7 @@ pub enum TypeAnnotationKind {
     Hole,
     Optional(Box<TypeAnnotation>),
     Action(Box<TypeAnnotation>),
+    ComposedAction(Box<TypeAnnotation>),
     Table(Box<TypeAnnotation>),
     PositionalTable(Vec<TypeAnnotation>),
     Sequence(Box<TypeAnnotation>),
@@ -179,6 +180,7 @@ pub(super) fn annotation_tokens(input: &[Token], end: usize) -> PResult<TypeAnno
         // Punctuation which is compound in expressions is separate in types.
         let words: &[&str] = match token.text.as_str() {
             "^?" => &["^", "?"],
+            ">>" => &[">", ">"],
             "^{" => &["^", "{"],
             "!{" => &["!", "{"],
             "?{" => &["?", "{"],
@@ -395,6 +397,14 @@ impl AnnotationParser<'_> {
             "_" => Hole,
             "?" => Optional(Box::new(self.atom()?)),
             "!" => Action(Box::new(self.atom()?)),
+            "!<" => {
+                let inner = self.arrow(&[">"])?;
+                if !matches!(inner.kind, Optional(_) | Result(_, _)) {
+                    return self.err("composed action type requires an Optional or Result payload");
+                }
+                self.expect(">")?;
+                ComposedAction(Box::new(inner))
+            }
             "#" => Table(Box::new(self.atom()?)),
             "[" => {
                 let v = self.arrow(&["]"])?;
@@ -540,6 +550,7 @@ pub(super) fn split_callable_annotation(
             Hole => false,
             Optional(t)
             | Action(t)
+            | ComposedAction(t)
             | Table(t)
             | Sequence(t)
             | ShapedArray(t, _)

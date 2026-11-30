@@ -128,7 +128,7 @@ fn pre_signa_symbol_at(bytes: &[u8]) -> Option<&'static str> {
         }
     }
     let candidates: &[&str] = match bytes.first().copied()? {
-        b'!' => &["!^{", "!>", "!{", "!"],
+        b'!' => &["!^{", "!>", "!<", "!{", "!"],
         b'#' => &["#:", "#[", "#{", "#"],
         b'$' => &["$"],
         b'%' => &["%"],
@@ -875,6 +875,12 @@ fn lex_with<const TEXTUS: bool>(
                     }
                 }
                 end
+            }
+            b'@' if TEXTUS
+                && bytes[i..].starts_with(b"@::")
+                && bytes.get(i + 3).is_some_and(u8::is_ascii_digit) =>
+            {
+                numeral_end(bytes, i + 3)?
             }
             b'_' => {
                 if bytes.get(i + 1).is_some_and(|b| ident_continue(*b)) {

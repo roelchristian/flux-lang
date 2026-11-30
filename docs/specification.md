@@ -2677,6 +2677,16 @@ defers both stages: on every force it runs the left action, the first
 callback stage, the right action, then the final callback stage. None of
 these operations unwraps an additional context returned by the callback.
 
+Canonical application `@::N F X1 … XN` generalizes this construction:
+attach a decimal operand count from 2 through 63 to `@::`. Its first
+operand is a curried callback. Evaluate the callback expression and all
+context operands once, from left to right, before invoking any callback.
+The checked lift maps the first callback application and performs each
+remaining applicative application in source order, selecting one
+applicative context and retaining its fixed parameters. In particular,
+a Sequence lift is left-major Cartesian application, not zip. Action
+lift remains suspended, and Result failures maintain their provenance.
+
 #### Fallible and optional action composition
 
 Ordinary action bind (including `@>>`) passes the whole payload.
@@ -2725,11 +2735,17 @@ type; convert different errors explicitly. See
 
 #### Explicit composed-action types
 
-Import `"actres"` for `actres[e,a]` or `"actopt"` for
-`actopt[a]`. These nominal types identify short-circuiting computations,
-distinct from ordinary `!(a^e)` and `!(?a)`. Their operations construct
-immutable plans; they do not execute the plan or force nested payloads.
-Use the corresponding `unwrap` before `!`.
+Canonical `!<a^e>` and `!<?a>` denote the explicit composed
+contexts `actres[e,a]` and `actopt[a]`. They are distinct from ordinary
+`!(a^e)` and `!(?a)`. Prefix `!<` wraps an ordinary suspension with
+the corresponding composed context and prefix `!>` exposes the underlying
+ordinary suspension. Neither executes anything. Import `"actres"` or
+`"actopt"` to use their qualified operations.
+
+Inside an action block, `! wrapped` explicitly forces a composed
+suspension and returns the corresponding Result or Optional outcome. It
+does not force any nested payload. Historical syntax policy still rejects
+the retired I/O spelling `!>`; it is a pure conversion in canonical source.
 
 | Boundary | Result action | Optional action |
 |---|---|---|

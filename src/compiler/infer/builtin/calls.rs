@@ -68,6 +68,24 @@ fn possible_numeric_operand(ty: &Type) -> bool {
 }
 
 impl Engine<'_> {
+    fn composed_payload(ty: &Type) -> Option<Type> {
+        if let Some((error, payload)) = ty.actres_parts() {
+            Some(result(payload.clone(), error.clone()))
+        } else {
+            ty.actopt_item().cloned().map(o)
+        }
+    }
+
+    fn wrap_action_payload(ty: &Type) -> Option<Type> {
+        match ty {
+            Type::Optional(item) => Some(Type::actopt(item.as_ref().clone())),
+            Type::Result(item, error) => {
+                Some(Type::actres(error.as_ref().clone(), item.as_ref().clone()))
+            }
+            _ => None,
+        }
+    }
+
     pub(in super::super) fn builtin_ref(&mut self, n: &str, want: Option<&Type>) -> R<Type> {
         if n.starts_with('.') && n != ".:" && n != ".." {
             let src = self.cx.fresh();
@@ -90,7 +108,10 @@ impl Engine<'_> {
             return Err(self.unsupported(unavailable_builtin(spec)));
         }
         if spec.effect == crate::builtins::Effect::ExecuteAction
-            || matches!(spec.canonical, "??" | "@" | "@@" | "rec.path" | "rec.drop")
+            || matches!(
+                spec.canonical,
+                "??" | "@" | "@@" | "rec.path" | "rec.drop" | "!<" | "!>"
+            )
         {
             return Err(self.err(format!(
                 "{} is a special form, not a function reference",
@@ -183,7 +204,25 @@ impl Engine<'_> {
         out: Type,
         effect: bool,
     ) -> R<Type> {
-        let tuple = self.expr(env, bundle, None, effect)?;
+        let hint = match bundle {
+            Expr::Tuple(args) if crate::parser::is_applicative_lift_bundle(callee) => {
+                // The expected output pins the outer applicative constructor,
+                // but not the independently checked argument payloads.
+                let resolved_out = self.resolve_hint(&out);
+                let mut types = vec![self.cx.fresh()];
+                for _ in 1..args.len() {
+                    types.push(if matches!(resolved_out, Some(Type::Seq(_))) {
+                        s(self.cx.fresh())
+                    } else {
+                        self.map_container_hint(resolved_out.as_ref())
+                            .unwrap_or_else(|| self.cx.fresh())
+                    });
+                }
+                Some(Type::Tuple(types))
+            }
+            _ => None,
+        };
+        let tuple = self.expr(env, bundle, hint.as_ref(), effect)?;
         if tuple == Type::Never {
             self.expr(env, callee, None, effect)?;
             return Ok(Type::Never);
@@ -674,10 +713,77 @@ impl Engine<'_> {
                     return Err(self.err("cannot execute an action in a pure context"));
                 }
                 let out = want.cloned().unwrap_or_else(|| self.cx.fresh());
-                if self.expr(env, &args[0], Some(&a(out.clone())), effect)? == Type::Never {
-                    Type::Never
+                let hint = a(out.clone());
+                let operand_hint = match &args[0] {
+                    Expr::Action(..) => Some(hint.clone()),
+                    Expr::Call(op, _) if op == "!<" => self
+                        .resolve_hint(&out)
+                        .as_ref()
+                        .and_then(Self::wrap_action_payload),
+                    Expr::Call(op, _)
+                        if op == "@1"
+                            || crate::builtins::lookup(op).is_some_and(|spec| {
+                                spec.effect == crate::builtins::Effect::ConstructAction
+                            }) =>
+                    {
+                        Some(hint.clone())
+                    }
+                    // Only a result or optional outcome can be produced by
+                    // direct forcing of a composed action. Preserve the old
+                    // expected Action type wherever the output rules it out.
+                    _ if self.resolve_hint(&out).is_some_and(|ty| {
+                        !matches!(
+                            ty,
+                            Type::Optional(_)
+                                | Type::Result(..)
+                                | Type::Var(_)
+                                | Type::ApplyCtor(..)
+                        )
+                    }) =>
+                    {
+                        Some(hint.clone())
+                    }
+                    _ => None,
+                };
+                let source = self.expr(env, &args[0], operand_hint.as_ref(), effect)?;
+                let source = self.resolve(&source)?;
+                match source {
+                    Type::Never => Type::Never,
+                    ty if ty.actres_parts().is_some() || ty.actopt_item().is_some() => {
+                        Self::composed_payload(&ty).expect("checked composed action")
+                    }
+                    ty => {
+                        self.unify(&ty, &hint)?;
+                        out
+                    }
+                }
+            }
+            "!<" | "!>" => {
+                let wrapping = n == "!<";
+                let hint = if wrapping {
+                    want.and_then(|ty| self.resolve_hint(ty))
+                        .as_ref()
+                        .and_then(Self::composed_payload)
+                        .map(a)
                 } else {
-                    out
+                    match want.and_then(|ty| self.resolve_hint(ty)) {
+                        Some(Type::Action(inner)) => Self::wrap_action_payload(&inner),
+                        _ => None,
+                    }
+                };
+                let source = self.expr(env, &args[0], hint.as_ref(), effect)?;
+                match self.resolve(&source)? {
+                    Type::Never => Type::Never,
+                    Type::Action(inner) if wrapping => Self::wrap_action_payload(&inner)
+                        .ok_or_else(|| {
+                            self.err("!< expects an action returning an Optional or Result")
+                        })?,
+                    ty if !wrapping => a(Self::composed_payload(&ty).ok_or_else(|| {
+                        self.err("!> expects a composed Optional or Result action")
+                    })?),
+                    _ => {
+                        return Err(self.err("!< expects an action returning an Optional or Result"))
+                    }
                 }
             }
             "arrow.fold" | "arrow.fold_until" => {

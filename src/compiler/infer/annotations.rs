@@ -239,6 +239,15 @@ impl Engine<'_> {
             K::Hole => self.cx.fresh(),
             K::Optional(t) => o(self.annotation(t, vars)?),
             K::Action(t) => a(self.annotation(t, vars)?),
+            K::ComposedAction(t) => match self.annotation(t, vars)? {
+                Type::Optional(item) => Type::actopt(*item),
+                Type::Result(item, error) => Type::actres(*error, *item),
+                _ => {
+                    return Err(
+                        self.err("composed action type requires an Optional or Result payload")
+                    )
+                }
+            },
             K::Table(t) => Type::Table(b(self.annotation(t, vars)?)),
             K::PositionalTable(ts) => Type::Table(b(Type::Tuple(
                 ts.iter()

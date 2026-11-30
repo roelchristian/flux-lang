@@ -505,6 +505,7 @@ fn annotated(t: &TypeAnnotation, constructors: &ConstructorSlots<'_>) -> bool {
         Hole => false,
         Optional(t)
         | Action(t)
+        | ComposedAction(t)
         | Table(t)
         | Sequence(t)
         | ShapedArray(t, _)

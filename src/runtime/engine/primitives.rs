@@ -906,6 +906,9 @@ impl Eval<'_> {
                 };
                 Ok(V::Action(Rc::new(Action::CsvWrite(path, t))))
             }
+            ComposedWrap | ComposedUnwrap => {
+                return Err(invariant(span, "unresolved composed action conversion"));
+            }
             Execute => {
                 if self.effects == 0 {
                     return Err(error(
@@ -913,7 +916,11 @@ impl Eval<'_> {
                         "execution is only permitted inside an effect block",
                     ));
                 }
-                return self.execute(a(), span);
+                let action = match a() {
+                    V::ComposedAction(_, action) => V::Action(action),
+                    action => action,
+                };
+                return self.execute(action, span);
             }
             Present => Ok(V::Optional(Some(Rc::new(a())))),
             SequencePure => {

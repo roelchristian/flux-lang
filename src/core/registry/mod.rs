@@ -364,6 +364,8 @@ pub static REGISTRY: &[Builtin] = with_math_catalog!(math_registry(
     prelude!(Rows, ":#", 1, Table, Collection),
     prelude!(InnerJoin, "*=", 4, Table, Collection, equality: Equality::Structural),
     prelude!(LeftJoin, "*?", 4, Table, Collection, equality: Equality::Structural),
+    prelude!(ComposedWrap, "!<", 1, Conversion, Dependent),
+    prelude!(ComposedUnwrap, "!>", 1, Conversion, Dependent),
     internal!(Execute, "!", 1, Effect, Dependent, effect: ExecuteAction),
     internal!(TableRows, "#[", 1, Table, Collection),
     internal!(

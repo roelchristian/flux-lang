@@ -243,6 +243,8 @@ const ACTION_CONTEXTS: &[Case] = &[
 ];
 
 const CANONICAL_SYMBOLIC: &[Case] = &[
+    ("!<", "! (!< (! =>\n        ?1 4z\n    ))", "?1 4"),
+    ("!>", "! (!> (!< (! =>\n        ?1 4z\n    )))", "?1 4"),
     ("\0comprehensio.dictionary", "# #{. : * . . ; [2z 3z]}", "2"),
     ("\0comprehensio.rows", "# #[(.1, .2) ; [(1z, 2z)]]", "1"),
     ("\0textus.scalar", r#"$"integer {7z}""#, "integer 7"),

@@ -770,6 +770,33 @@ impl Parser {
                     self.computational_scope(start, brace.start..brace.end, "=>")?;
                     Kind::Chain(self.tacit_many(level, cx, 2, true, captures)?)
                 }
+                op if op
+                    .strip_prefix("@::")
+                    .is_some_and(|width| !width.is_empty()) =>
+                {
+                    let width = super::super::applicative_lift_width(op).ok_or_else(|| {
+                        Error::new(
+                            start,
+                            "applicative lift requires an unsuffixed arity from 2 to 63",
+                        )
+                        .with_excerpt(token.end)
+                    })?;
+                    let callback = if self.peek() == "$" {
+                        self.modern_term(level, cx, Position::Branch, captures)?
+                    } else {
+                        let callback = self.modern_callback(level, cx, width, captures)?;
+                        Tacit {
+                            span: callback.span.clone(),
+                            kind: Kind::FunctionArg(Box::new(callback), width),
+                        }
+                    };
+                    let mut args = vec![callback];
+                    for _ in 0..width {
+                        args.push(self.modern_term(level, cx, Position::Branch, captures)?);
+                    }
+                    self.format_modern_call(&token, &args);
+                    Kind::Direct(op.to_owned(), args)
+                }
                 op if op.starts_with('@') && modifier(op).is_some() => {
                     let (op, callback_arity) = modifier(op).expect("known modifier");
                     let has_count = callback_arity == 1;
