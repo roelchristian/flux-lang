@@ -1,0 +1,33 @@
+<< "./retry.flx" : rt
+
+again(error: s): b := = error "busy"
+
+attempt(index: n): !(n ^ s) := ! =>
+    mark := ! print index
+    ? (< index 3n) (^0 "busy") (^1 index)
+
+stopped(index: n): !(n ^ s) := ! =>
+    mark := ! print index
+    ^0 "not retryable"
+
+policy_not_called(error: s): b := = (// 1z 0z) 0z
+
+success := rt.retry 3n &again &attempt
+exhausted := rt.retry 1n &again &attempt
+stopped_plan := rt.retry 3n &again &stopped
+once := rt.retry 0n &policy_not_called &attempt
+
+undo(label: s, succeeds: b): !(() ^ s) := ! =>
+    mark := ! print label
+    ? succeeds (^1 ()) (^0 label)
+
+reversal := rt.compensate [(undo "undo first" 1b) (undo "undo last" 0b)] (stopped 9n)
+
+!^ =>
+    ! print "constructed"
+    ! print (! success)
+    ! print (! exhausted)
+    ! print (! stopped_plan)
+    ! print (! once)
+    ! print (! success)
+    ! print (! reversal)
