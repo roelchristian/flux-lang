@@ -25,7 +25,9 @@ right[~a] ::
     | second ~a
 
 left_map(f: ~a -> ~b, x: left[~a]): left[~b] := ?= x =>
-    first v : first (@ f v)
+    first v : first (assist (@ f v))
+
+assist(x: ~a): ~a := x
 
 right_map(f: ~a -> ~b, x: right[~a]): right[~b] := ?= x =>
     second v : second (@ f v)
@@ -113,5 +115,18 @@ as_value : (z -> z) -> left[z] -> left[z] := &@:
         .find(|n| matches!(n.kind, ExprKind::Load(_)))
         .unwrap();
     load.kind = ExprKind::Load(root);
+    reject(&forged, "cannot capture another root binding");
+
+    // Validation already accepted this clone's cached plan before the edit.
+    // The mutated transitive helper must be rechecked, not trusted from cache.
+    let mut forged = valid.clone();
+    let helper = forged
+        .groups
+        .iter()
+        .flatten()
+        .find(|d| d.formals.len() == 1 && matches!(forged.node(d.body).kind, ExprKind::Load(_)))
+        .unwrap()
+        .body;
+    forged.arena[helper.0].kind = ExprKind::Load(root);
     reject(&forged, "cannot capture another root binding");
 }

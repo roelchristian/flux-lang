@@ -2,6 +2,7 @@
 mod capabilities;
 mod contextual;
 mod lexical;
+mod nominal_dependencies;
 mod nominal_functors;
 mod operations;
 mod records;
@@ -382,6 +383,7 @@ fn sequence_pattern_types(
 pub fn validate(p: &HirProgram) -> Result<(), Error> {
     // Public raw HIR may have been edited since its last successful check.
     *p.root_captures.borrow_mut() = None;
+    *p.early_callables.borrow_mut() = None;
     if let Some(entry) = p.entry {
         edge(entry, p.arena.len(), Span::default())?;
     }

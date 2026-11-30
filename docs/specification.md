@@ -2531,11 +2531,15 @@ mapped := @: &positive (sample_value 7z)
 
 The referenced local direct callable must have arity two, complete unqualified
 signature `(~a -> ~b) -> T[~a] -> T[~b]`, and separately quantified, distinct
-payload variables. The method can refer to its own binding recursively,
-use lexical locals, constructors, and concrete builtins, but cannot
-capture another root binding or dispatch to other contextual evidence.
-This ensures a method used by an eager initializer has no hidden
-initialization dependency. The same method backs direct map, `&@:` and
+payload variables. A method may use other root callables (including
+mutually recursive callable groups), constructors, and checked contextual
+evidence. Before execution, admission checks the reachable closure of
+such dependencies and rejects any read of an eager root value, even
+under a nested closure or suspension. Abstract mapping dispatch accounts
+for the registered methods its lexical constructor evidence can select.
+The runtime installs the admitted callable closures without executing
+their bodies before the lexical order of value initializers. The same
+method backs direct map, `&@:` and
 generic `functor ~m` instantiation; no runtime search or no-instance fallback
 is performed. A user method is checked for types and admission, not as an
 algebraic law or optimisation proof. Nominal declarations do not yet provide
