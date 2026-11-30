@@ -48,6 +48,14 @@ impl Builtin {
                 "Apply a contextual function to a value in the same context. Optional, result, action and Cartesian sequence apply use their existing qualified operations.",
                 Some("out := @:: (?1 &(+ . 1z)) (?1 2z)"),
             ),
+            ComposedWrap => (
+                "Wrap an ordinary action returning Optional or Result without executing it.",
+                None,
+            ),
+            ComposedUnwrap => (
+                "Expose the ordinary suspension of a composed action without executing it. In canonical source this is not an I/O operator.",
+                None,
+            ),
             ContextBind => (
                 "Bind a context-producing function over an optional, result, action or sequence, without adding another wrapper. Action bind remains suspended.",
                 Some("next(x: z): ?z := ?1 (+ x 1z)\nout := @>> &next (?1 2z)"),

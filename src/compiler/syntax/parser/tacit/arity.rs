@@ -278,6 +278,13 @@ impl Analyzer<'_> {
                     }
                 }
             }
+            _ if super::super::applicative_lift_width(word).is_some() => {
+                let width = super::super::applicative_lift_width(word).unwrap();
+                self.term(end, depth + 1, false, collect && self.text() == "$")?;
+                for _ in 0..width {
+                    self.term(end, depth + 1, false, collect)?;
+                }
+            }
             _ if modifier(word).is_some() => {
                 let (op, callback_arity) = modifier(word).expect("checked modifier spelling");
                 if collect {
@@ -430,6 +437,9 @@ impl Analyzer<'_> {
                     .flatten()
                     .map_or(0, |n| n + 1)
             }
+            (head, _) if super::super::applicative_lift_width(head).is_some() => {
+                super::super::applicative_lift_width(head).unwrap() + 1
+            }
             (_, Some(Binding::Callable(n) | Binding::Constructor(n))) => n,
             _ => builtins::syntax_form(word)
                 .filter(|form| form.ordinary)
@@ -437,7 +447,8 @@ impl Analyzer<'_> {
                 .unwrap_or(0),
         };
         let operation = self.parser.tacit_operation(word);
-        let counted = super::super::expressions::counted_application(word).is_some();
+        let counted = super::super::expressions::counted_application(word).is_some()
+            || super::super::applicative_lift_width(word).is_some();
         self.ordinary_operands(0..width, end, depth, |i| {
             operation
                 .and_then(|builtin| builtin.ordinary_callback_arity(i))

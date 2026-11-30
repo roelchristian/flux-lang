@@ -74,6 +74,8 @@ pub enum CoreOp {
     ApplyTuple,
     Map,
     Execute,
+    ComposedWrap,
+    ComposedUnwrap,
     IoRead,
     IoWrite,
     IoExists,

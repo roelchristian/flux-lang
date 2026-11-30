@@ -27,6 +27,7 @@ mod inference_basics;
 mod kinded_context;
 mod kinds;
 mod mergeable_aggregation;
+mod monas_v;
 mod nary_tacit;
 mod nominal_functors;
 mod nominal_traversal;

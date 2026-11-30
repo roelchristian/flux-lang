@@ -30,6 +30,7 @@ impl Parser {
                 }
                 Optional(t)
                 | Action(t)
+                | ComposedAction(t)
                 | Table(t)
                 | Sequence(t)
                 | ShapedArray(t, _)

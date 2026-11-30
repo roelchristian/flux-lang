@@ -508,7 +508,27 @@ impl Lower<'_> {
                 });
                 let children = self.list(args, span)?;
                 if let Target::Builtin(op) = target {
-                    if op.context_alias() || op == CoreOp::Map {
+                    if matches!(op, CoreOp::ComposedWrap | CoreOp::ComposedUnwrap) {
+                        let [source] = children.as_slice() else {
+                            return Err(Boundary::missing(
+                                span,
+                                "composed action conversion operand",
+                            ));
+                        };
+                        let ty = &self.arena[source.0].ty;
+                        let is_optional = match ty {
+                            Type::Action(inner) if op == CoreOp::ComposedWrap => {
+                                matches!(inner.as_ref(), Type::Optional(_))
+                            }
+                            _ => ty.actopt_item().is_some(),
+                        };
+                        target = Target::Builtin(match (op, is_optional) {
+                            (CoreOp::ComposedWrap, true) => CoreOp::ActOptWrap,
+                            (CoreOp::ComposedWrap, false) => CoreOp::ActResWrap,
+                            (CoreOp::ComposedUnwrap, true) => CoreOp::ActOptUnwrap,
+                            _ => CoreOp::ActResUnwrap,
+                        });
+                    } else if op.context_alias() || op == CoreOp::Map {
                         let inputs = match children.as_slice() {
                             [first] if op.contextual_unary_alias() => {
                                 (&self.arena[first.0].ty, None)

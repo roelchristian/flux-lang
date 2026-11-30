@@ -1117,3 +1117,36 @@ fn collection_comprehensions_recheck_constructor_result_types_on_admission() {
         assert!(err.message.contains(diagnostic), "{err}");
     }
 }
+
+#[test]
+fn direct_composed_force_requires_the_original_outcome_payload() {
+    let program = crate::parser::parse(
+        r#"
+<< "act"
+raw : !(?z) := act.pure (?1 1z)
+wrapped : !<?z> := !< raw
+!^ =>
+    ! print (! wrapped)
+"#,
+    )
+    .unwrap();
+    let names = crate::resolve::resolve(&program).unwrap();
+    let types = crate::infer::infer(&program, &names).unwrap();
+    let mut ir = lower(&program, &types, &names).unwrap();
+    validate(&ir).unwrap();
+    let direct_force = ir
+        .arena
+        .iter_mut()
+        .find(|node| {
+            matches!(
+                node.kind,
+                ExprKind::Call(Target::Builtin(CoreOp::Execute), _)
+            ) && matches!(node.ty, Type::Optional(_))
+        })
+        .unwrap();
+    direct_force.ty = Type::Optional(Box::new(Type::Prim(Prim::S)));
+    assert!(validate(&ir)
+        .unwrap_err()
+        .message
+        .contains("HIR contextual operation"));
+}

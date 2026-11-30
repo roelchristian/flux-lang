@@ -298,6 +298,9 @@ impl Parser {
                     Ok(Expr::Cases(vec![(c, v)], Box::new(default)))
                 }
             }
+            "!<" | "!>" if self.syntax == super::SyntaxPolicy::Canonical => {
+                self.call(t.text, 1, effect, t.start..t.end)
+            }
             "<@" | "@>" | "!>" => Err(Error::new(
                 t.start,
                 "retired I/O operator; use a qualified module action",
@@ -322,6 +325,12 @@ impl Parser {
             "&{" => {
                 self.computational_opener(&t, "& =>")?;
                 self.tacit_block(0)
+            }
+            op if op
+                .strip_prefix("@::")
+                .is_some_and(|width| !width.is_empty()) =>
+            {
+                self.applicative_lift(&t, effect)
             }
             op if op.starts_with('@') && ordinary_combinator(op).is_some() => {
                 let (op, arity) = ordinary_combinator(op).expect("ordinary combinator syntax");
@@ -528,6 +537,42 @@ impl Parser {
         }
         Ok(fields)
     }
+    fn applicative_lift(&mut self, operator: &Token, effect: bool) -> PResult<Expr> {
+        let span = operator.start..operator.end;
+        let width = super::applicative_lift_width(&operator.text).ok_or_else(|| {
+            Error::new(
+                operator.start,
+                "applicative lift requires an unsuffixed arity from 2 to 63",
+            )
+            .with_excerpt(operator.end)
+        })?;
+        let mark = self.origins.len();
+        let callback_start = self.offset();
+        let mut operands = vec![self.callback_operand(effect)?];
+        let mut layout = Vec::with_capacity(width + 1);
+        layout.push(callback_start..self.toks[self.pos - 1].end);
+        for _ in 0..width {
+            let start = self.offset();
+            operands.push(self.expr(effect)?);
+            layout.push(start..self.toks[self.pos - 1].end);
+        }
+        if let Some(applications) = &mut self.formatting_applications {
+            applications.push(FormattingApplication {
+                span: span.start..layout.last().expect("applicative operands").end,
+                operator: span.clone(),
+                operands: layout,
+                tacit: false,
+            });
+        }
+        let origins = self.origins.split_off(mark);
+        Ok(super::lower_applicative_lift(
+            operands,
+            origins,
+            span,
+            &mut self.origins,
+        ))
+    }
+
     fn pipeline(&mut self, effect: bool) -> PResult<Expr> {
         let mut stages = vec![self.expr(effect)?];
         self.expect_item_boundary()?;

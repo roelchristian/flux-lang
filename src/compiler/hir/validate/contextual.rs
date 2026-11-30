@@ -8,7 +8,8 @@ use crate::core::operation::{ContextForm, ContextKind, TraversalShape};
 
 pub(super) fn uses_contextual_signature(op: CoreOp) -> bool {
     use CoreOp::*;
-    op.context_signature().is_some()
+    matches!(op, ComposedWrap | ComposedUnwrap)
+        || op.context_signature().is_some()
         || op.optional_utility()
         || op.sequence_window_map()
         || matches!(op, Map | ResOk | ResultFailure | Iterate | Fold | Execute)
@@ -130,6 +131,16 @@ pub(super) fn contextual_signature(
                 item.as_ref() == &Type::Prim(Prim::Unit)
             }
             (Execute, [Type::Action(item)], _) => relational_same(item, output),
+            (Execute, [source], Type::Result(item, error)) => {
+                source
+                    .actres_parts()
+                    .is_some_and(|(source_error, source_item)| {
+                        relational_same(source_error, error) && relational_same(source_item, item)
+                    })
+            }
+            (Execute, [source], Type::Optional(item)) => source
+                .actopt_item()
+                .is_some_and(|source_item| relational_same(source_item, item)),
             (ResultFailure, [item], Type::Result(_, err)) => relational_same(item, err),
             (ResOk, [Type::Result(..)], Type::Prim(Prim::B)) => true,
             (

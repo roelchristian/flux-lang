@@ -139,6 +139,15 @@ fn branch(tacit: Tacit, cx: Context, origins: &mut Vec<Origin>) -> Expr {
             let arg = branch(operands.pop().expect("path input"), cx, origins);
             structural::project(&name, arg, span.clone(), origins)
         }
+        Kind::Direct(name, operands) if super::applicative_lift_width(&name).is_some() => {
+            let mark = origins.len();
+            let operands = operands
+                .into_iter()
+                .map(|term| branch(term, cx, origins))
+                .collect();
+            let detached = origins.split_off(mark);
+            super::lower_applicative_lift(operands, detached, span.clone(), origins)
+        }
         Kind::Direct(name, operands) => Expr::Call(
             name,
             operands

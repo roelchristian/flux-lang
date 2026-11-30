@@ -282,7 +282,7 @@ pub fn syntax_status(spelling: &str) -> Option<SyntaxStatus> {
         return Some(status);
     }
     Some(match spelling {
-        "@>" | "<@" | "!>" | "+//" | "?/" | "~/" | "~:" => SyntaxStatus::Retired,
+        "@>" | "<@" | "+//" | "?/" | "~/" | "~:" => SyntaxStatus::Retired,
         _ if super::concordia_replacement(spelling).is_some() => SyntaxStatus::Historical {
             replacement: super::concordia_replacement(spelling),
         },
