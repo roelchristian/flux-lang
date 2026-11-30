@@ -32,7 +32,7 @@ fn fixture(source: &str) -> Fixture {
 
 fn run(source: &str, optimize: bool) -> Result<Vec<u8>, flux_lang::Error> {
     let case = fixture(source);
-    let checked = flux_lang::check_path(&case.path().join("main.flx")).unwrap();
+    let checked = flux_lang::check_path(case.path().join("main.flx")).unwrap();
     let prepared = prepare_modules(
         &checked.program,
         Mode::Script,
