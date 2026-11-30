@@ -17,7 +17,7 @@ impl Engine<'_> {
         let signature = spec.math_signature().expect("registry Mathesis signature");
         let numeric = self.cx.fresh();
         let mut types = Vec::with_capacity(args.len());
-        let wanted = want.map(|ty| self.cx.resolve(ty));
+        let wanted = want.map(|ty| self.resolve(ty)).transpose()?;
         for (arg, &param) in args.iter().zip(signature.inputs) {
             let scalar = if param == MathType::QT {
                 self.cx.fresh()
@@ -58,15 +58,18 @@ impl Engine<'_> {
         let signature = spec.math_signature().expect("registry Mathesis signature");
         let mut operands = types
             .iter()
-            .map(|ty| self.cx.resolve(ty))
-            .collect::<Vec<_>>();
+            .map(|ty| self.resolve(ty))
+            .collect::<R<Vec<_>>>()?;
         if spec.shape == Shape::Elementwise && matches!(operands.as_slice(), [Type::Var(_)]) {
             // A unary elementwise result proves its operand shape. The
             // registry still checks the scalar domain; the output doesn't
             // need to identify it (floor, for instance, works on every
             // numeric domain).
             if let Some(shape) = want
-                .map(|ty| MathShape::of(&self.cx.resolve(ty)))
+                .map(|ty| self.resolve(ty))
+                .transpose()?
+                .as_ref()
+                .map(MathShape::of)
                 .filter(|shape| *shape != MathShape::Scalar)
             {
                 let source = shape.wrap(self.cx.fresh());
@@ -106,7 +109,7 @@ impl Engine<'_> {
             self.req(Class::Eq, &numeric)?;
         }
 
-        let mut domain = self.cx.resolve(&numeric);
+        let mut domain = self.resolve(&numeric)?;
         let probability = elements
             .iter()
             .zip(signature.inputs)
@@ -117,7 +120,7 @@ impl Engine<'_> {
             // A contextual approximate result determines r; all other
             // unresolved operands need explicit input precision, save the
             // established default for ordinary unsuffixed integer literals.
-            let wanted = want.map(|ty| self.cx.resolve(ty));
+            let wanted = want.map(|ty| self.resolve(ty)).transpose()?;
             if signature
                 .output
                 .instantiate(&p(Prim::R))
@@ -130,7 +133,7 @@ impl Engine<'_> {
             } else {
                 self.require_exact_numeric(&numeric, spec.canonical)?;
             }
-            domain = self.cx.resolve(&numeric);
+            domain = self.resolve(&numeric)?;
         }
         if let Some(actual) = probability {
             let expected = MathType::QT.instantiate(&domain).ok_or_else(|| {

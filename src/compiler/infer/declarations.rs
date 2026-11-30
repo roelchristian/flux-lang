@@ -110,18 +110,21 @@ impl Engine<'_> {
             .map(AnnotationVariable::id)
             .collect::<Vec<_>>();
         let outer_types = outer.values().cloned().collect::<Vec<_>>();
-        if self.cx.rigid_escapes(&ids, &outer_types) {
+        if self
+            .cx
+            .try_rigid_escapes(&ids, &outer_types)
+            .map_err(|error| self.err(error))?
+        {
             return Err(
                 self.err("a quantified signature variable escapes into a captured outer binding")
             );
         }
         for c in self.cx.constraints() {
-            let t = self.cx.resolve(&c.ty);
-            if self.cx.free_vars(&t).iter().any(|id| ids.contains(id))
-                && !sig
-                    .qualifiers
-                    .iter()
-                    .any(|q| q.class.entails(c.class) && self.cx.resolve(&q.ty) == t)
+            let t = self.resolve(&c.ty)?;
+            if self.free_vars(&t).iter().any(|id| ids.contains(id))
+                && !sig.qualifiers.iter().any(|q| {
+                    q.class.entails(c.class) && self.resolve_hint(&q.ty).as_ref() == Some(&t)
+                })
             {
                 let name = sig
                     .explicit
@@ -202,16 +205,21 @@ impl Engine<'_> {
         Ok(sig)
     }
 
-    fn scheme(&self, env: &Env, typ: &Type, allow: bool) -> Scheme {
+    fn scheme(&self, env: &Env, typ: &Type, allow: bool) -> R<Scheme> {
         if !allow {
-            return mono(self.cx.resolve(typ));
+            return Ok(mono(self.resolve(typ)?));
         }
-        let candidate = self.cx.generalize(typ, &[], &[]);
+        let candidate = self
+            .cx
+            .try_generalize(typ, &[], &[])
+            .map_err(|error| self.err(error))?;
         if candidate.vars.is_empty() {
-            return candidate;
+            return Ok(candidate);
         }
         let others = env.values().cloned().collect::<Vec<_>>();
-        self.cx.generalize(typ, &others, &self.cx.constraints())
+        self.cx
+            .try_generalize(typ, &others, &self.cx.constraints())
+            .map_err(|error| self.err(error))
     }
 
     fn closed_integer_type(&mut self, e: &Expr) -> Option<Type> {
@@ -297,19 +305,19 @@ impl Engine<'_> {
                         .map(AnnotationVariable::id)
                         .collect::<BTreeSet<_>>();
                     if generalize && this.type_has_relations(&sig.out) {
-                        binders.extend(this.scheme(env, &sig.out, true).vars);
+                        binders.extend(this.scheme(env, &sig.out, true)?.vars);
                     }
-                    binders
+                    Ok(binders)
                 })?;
                 self.default_combined_errors(default_from, sig.args.iter(), env)?;
                 self.start = *start;
                 self.finish_signature(&sig, env)?;
                 if matches!(body,Expr::Array(es) if es.is_empty())
-                    && matches!(self.cx.resolve(&sig.out),Type::Seq(x) if matches!(*x,Type::Var(_)))
+                    && matches!(self.resolve(&sig.out)?,Type::Seq(x) if matches!(*x,Type::Var(_)))
                 {
                     return Err(self.err("empty sequence needs an element type annotation"));
                 }
-                let sc = self.scheme(env, &sig.out, generalize);
+                let sc = self.scheme(env, &sig.out, generalize)?;
                 self.bind(env, id, sc);
                 return Ok(());
             }
@@ -397,10 +405,10 @@ impl Engine<'_> {
                     binders.extend(sig.explicit.values().copied().map(AnnotationVariable::id));
                 }
                 if member.generalize && this.type_has_relations(&member.ty) {
-                    binders.extend(this.scheme(env, &member.ty, true).vars);
+                    binders.extend(this.scheme(env, &member.ty, true)?.vars);
                 }
             }
-            binders
+            Ok(binders)
         })?;
         for member in &members {
             if let Some(sig) = &member.signature {
@@ -416,11 +424,11 @@ impl Engine<'_> {
             self.start = member.stmt.start();
             if matches!(member.stmt, Stmt::Def { params, body: Expr::Array(es), .. }
                 if params.is_empty() && es.is_empty())
-                && matches!(self.cx.resolve(&member.ty), Type::Seq(x) if matches!(*x, Type::Var(_)))
+                && matches!(self.resolve(&member.ty)?, Type::Seq(x) if matches!(*x, Type::Var(_)))
             {
                 return Err(self.err("empty sequence needs an element type annotation"));
             }
-            schemes.push((id, self.scheme(env, &member.ty, member.generalize)));
+            schemes.push((id, self.scheme(env, &member.ty, member.generalize)?));
         }
         for (id, scheme) in schemes {
             self.bind(env, id, scheme);

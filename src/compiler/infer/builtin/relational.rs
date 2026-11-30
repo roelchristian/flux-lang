@@ -5,7 +5,7 @@ use crate::types::{Class, Prim, Row, Type};
 
 impl Engine<'_> {
     pub(super) fn table_row(&mut self, t: &Type, op: &str) -> R<Type> {
-        match self.cx.resolve(t) {
+        match self.resolve(t)? {
             Type::Table(row) => Ok(*row),
             v @ Type::Var(_) => {
                 let row = self.cx.fresh();
@@ -17,7 +17,7 @@ impl Engine<'_> {
     }
 
     pub(super) fn selectable_row(&self, t: &Type) -> R<()> {
-        match self.cx.resolve(t) {
+        match self.resolve(t)? {
             Type::Tuple(_) => Ok(()),
             Type::Record(_) => Ok(()),
             ref ty if self.is_record_schema(ty) => Ok(()),
@@ -45,7 +45,7 @@ impl Engine<'_> {
         want: Option<&Type>,
         effect: bool,
     ) -> R<Type> {
-        let wanted = want.map(|t| self.cx.resolve(t));
+        let wanted = want.map(|t| self.resolve(t)).transpose()?;
         match op {
             "df.cross" => {
                 let left = self.expr(env, &args[0], None, effect)?;
@@ -212,7 +212,7 @@ impl Engine<'_> {
             "df.select" | "df.dropna" => {
                 let row = self.table_row(&xs[1], op)?;
                 let mapped = if op == "df.select" {
-                    match want.map(|w| self.cx.resolve(w)) {
+                    match want.map(|w| self.resolve(w)).transpose()? {
                         Some(Type::Table(t)) => *t,
                         _ => self.cx.fresh(),
                     }

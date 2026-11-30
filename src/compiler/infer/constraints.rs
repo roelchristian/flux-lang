@@ -30,7 +30,7 @@ impl Engine<'_> {
         match (actual, expected) {
             (Type::Action(x), Type::Action(y)) => self.error_conflict(x, y),
             (Type::Result(_, a), Type::Result(_, b))
-                if a != b && self.cx.free_vars(a).is_empty() && self.cx.free_vars(b).is_empty() =>
+                if a != b && self.free_vars(a).is_empty() && self.free_vars(b).is_empty() =>
             {
                 Some((a.as_ref().clone(), b.as_ref().clone()))
             }
@@ -49,8 +49,8 @@ impl Engine<'_> {
     }
 
     pub(super) fn unify(&mut self, x: &Type, y: &Type) -> R<()> {
-        let left = self.cx.resolve(x);
-        let right = self.cx.resolve(y);
+        let left = self.resolve(x)?;
+        let right = self.resolve(y)?;
         let action_result = matches!((&left, &right), (Type::Action(a), Type::Action(b))
             if matches!(a.as_ref(), Type::Result(..))
                 && !matches!(b.as_ref(), Type::Result(..) | Type::ApplyCtor(..) | Type::Var(_) | Type::Never));
@@ -92,10 +92,11 @@ impl Engine<'_> {
     }
 
     pub(super) fn req(&mut self, c: Class, t: &Type) -> R<()> {
+        let resolved = self.resolve(t)?;
         self.cx.require(c, t).map_err(|e| {
             let mut failure = self.err(e);
-            failure.actual = Some(self.cx.resolve(t).to_string());
-            failure.constraint = Some(format!("{c} {}", self.cx.resolve(t)));
+            failure.actual = Some(resolved.to_string());
+            failure.constraint = Some(format!("{c} {resolved}"));
             failure
         })
     }

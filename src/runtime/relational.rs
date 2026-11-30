@@ -1,12 +1,110 @@
 //! Execution proofs subordinate to validated HIR. Never pushes a callback
 //! across another eager table operation, even when both are pure.
-use super::{resources, Eval, Function, Rc, Span, Table, TableSchema, R, V};
+use super::{
+    cancellation, canonical_key_work, error, resources, wide, Eval, Function, Key, Rc, Span, Table,
+    TableSchema, R, V,
+};
 use crate::hir::{ExprKind, Target};
 
 pub(super) mod grouping;
 pub(super) mod inspection;
 pub(super) mod query;
 pub(super) mod window;
+
+/// Estimate canonical traversal from source metadata before allocating or
+/// normalizing keys. In particular, a decimal's stored scale remains work
+/// even when normalization collapses the value to a tiny zero ratio.
+fn key_work(value: &V, limit: usize, span: Span) -> R<usize> {
+    struct Work {
+        bytes: usize,
+        limit: usize,
+        cancellation: cancellation::Periodic,
+    }
+    impl Work {
+        fn add(&mut self, bytes: usize, span: Span) -> R<()> {
+            self.bytes = self
+                .bytes
+                .checked_add(bytes)
+                .filter(|total| {
+                    canonical_key_work(total.saturating_sub(size_of::<Key>())) <= self.limit
+                })
+                .ok_or_else(|| error(span, resources::WORK_LIMIT))?;
+            Ok(())
+        }
+
+        fn visit(&mut self, value: &V, depth: usize, span: Span) -> R<()> {
+            self.cancellation.step().map_err(|why| error(span, why))?;
+            if depth >= 128 {
+                return Err(error(
+                    span,
+                    "relational key exceeds supported hash complexity or resource limit",
+                ));
+            }
+            self.add(size_of::<Key>(), span)?;
+            match value {
+                V::Wide(value) => {
+                    let bits = match value.repr() {
+                        wide::Wide::Exact { ratio, .. } => {
+                            ratio.numer().bits().saturating_add(ratio.denom().bits())
+                        }
+                        wide::Wide::Decimal(value) => value
+                            .storage_bits()
+                            .saturating_add(u64::from(value.scale()).saturating_mul(4).max(1)),
+                    };
+                    let bytes = usize::try_from(bits.div_ceil(8))
+                        .map_err(|_| error(span, resources::WORK_LIMIT))?;
+                    self.add(bytes, span)?;
+                }
+                V::String(value) => self.add(value.len(), span)?,
+                V::Optional(Some(value)) => self.visit(value, depth + 1, span)?,
+                V::Tuple(values) => {
+                    for value in values.iter() {
+                        self.visit(value, depth + 1, span)?;
+                    }
+                }
+                V::Variant(value) => {
+                    for value in value.fields.iter() {
+                        self.visit(value, depth + 1, span)?;
+                    }
+                }
+                V::Record(fields) => {
+                    let slot = size_of::<(Box<str>, Key)>() - size_of::<Key>();
+                    let slots = fields
+                        .len()
+                        .checked_mul(slot)
+                        .ok_or_else(|| error(span, resources::WORK_LIMIT))?;
+                    self.add(slots, span)?;
+                    for (name, value) in fields.iter() {
+                        self.add(name.len(), span)?;
+                        self.visit(value, depth + 1, span)?;
+                    }
+                }
+                V::Exact(_)
+                | V::Real(_)
+                | V::Bool(_)
+                | V::Char(_)
+                | V::Unit
+                | V::Optional(None) => {}
+                _ => {
+                    return Err(error(
+                        span,
+                        "relational key exceeds supported hash complexity or resource limit",
+                    ))
+                }
+            }
+            Ok(())
+        }
+    }
+    let mut work = Work {
+        bytes: 0,
+        limit,
+        cancellation: cancellation::Periodic::new(),
+    };
+    work.visit(value, 0, span)?;
+    Ok(canonical_key_work(
+        work.bytes.saturating_sub(size_of::<Key>()),
+    ))
+}
 
 struct Projection<'a> {
     slots: Vec<&'a str>,

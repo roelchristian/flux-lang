@@ -10,7 +10,7 @@ impl Engine<'_> {
     fn stream_signature(&mut self, op: CoreOp, want: Option<&Type>) -> (Vec<Type>, Type) {
         use CoreOp::*;
         let natural = p(Prim::N);
-        let want = want.map(|ty| self.cx.resolve(ty));
+        let want = want.and_then(|ty| self.resolve_hint(ty));
         let stream_item = want.as_ref().and_then(Type::stream_element);
         let hinted = match (op, want.as_ref(), stream_item) {
             (StreamMap | StreamFold | StreamFoldWith | StreamScan, _, _) => None,

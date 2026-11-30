@@ -26,21 +26,21 @@ impl Engine<'_> {
         inputs: &[Type],
         want: Option<&Type>,
     ) -> R<Option<Type>> {
-        let source = self.cx.resolve(inputs.last().expect("traversal source"));
+        let source = self.resolve(inputs.last().expect("traversal source"))?;
         let Some(item) = self.nominal_structure_item(ContextMethod::Traverse, &source) else {
             return Ok(None);
         };
         let (owner, arguments) = source.nominal_parts().expect("nominal traversal source");
         let position = self.result.nominal_payload_positions[owner];
         let effect = if form == ContextForm::Traverse {
-            let callback = self.cx.resolve(&inputs[0]);
+            let callback = self.resolve(&inputs[0])?;
             let Type::Fun(domain, result) = callback else {
                 return Err(self.err("traversable method needs a unary callback"));
             };
             self.unify(&domain, item)?;
-            self.cx.resolve(&result)
+            self.resolve(&result)?
         } else {
-            self.cx.resolve(item)
+            self.resolve(item)?
         };
         let shape = |item| {
             let mut arguments = arguments.to_vec();

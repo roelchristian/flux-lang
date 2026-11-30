@@ -34,7 +34,7 @@ impl InferCtx {
     }
 
     fn bind_row(&mut self, id: u32, row: Row) -> R<()> {
-        let row = self.resolve_row(&row);
+        let row = self.try_resolve_row(&row)?;
         if row.tail == Some(id) && row.fields.is_empty() {
             return Ok(());
         }
