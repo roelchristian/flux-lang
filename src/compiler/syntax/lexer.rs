@@ -719,6 +719,8 @@ pub fn lex_canonical(source: &str) -> Result<Vec<Token>, Error> {
         });
         if dense {
             Some("[|")
+        } else if bytes.starts_with(b".=[") {
+            Some(".=")
         } else {
             canonical_symbol_at::<true>(bytes)
         }

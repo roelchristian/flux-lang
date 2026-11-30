@@ -149,6 +149,7 @@ fn spacing(source: &str, tokens: &[Token], stages: &[bool], i: usize) -> usize {
     // depend on raw source adjacency, or manufacture a composite lexeme.
     if adjacent
         && (matches!(first, "&" | "#" | "!" | "?" | ":#")
+            || second == "[" && crate::parser::axis_qualifier_head(first)
             || header_edge(tokens, i)
             || attached_type_suffix(tokens, i, ["/", "1"])
             || tilde_identifier(&tokens[i - 1], &tokens[i])

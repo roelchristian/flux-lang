@@ -449,9 +449,9 @@ impl Eval<'_> {
             | ArrayOuter | ArrayRankMap | ArrayScan | ArrayWindows | SequenceWindowMap
             | PrefixWindowMap | SuffixWindowMap | SequenceBlockMap | ArraySelect | ArrayGrade
             | ArrayPermute | ArrayAxes | ArraySection | ArrayReduce | ArrayFold | ArrayScanAxis
-            | ArrayDot | ArrayMatMul | ArrayDiag | ArrayRankPair | ArrayStack | ArrayReduceAxes
-            | ArrayFoldAxes | ArrayContract | ArrayGather | ArrayScatter | ArrayWindow
-            | ArrayWindowMap | ArrayConvolve => {
+            | ArraySumAxis | ArrayDot | ArrayMatMul | ArrayDiag | ArrayRankPair | ArrayStack
+            | ArrayReduceAxes | ArrayFoldAxes | ArrayContract | ArrayGather | ArrayScatter
+            | ArrayWindow | ArrayWindowMap | ArrayConvolve => {
                 return Err(invariant(
                     span,
                     "checked array operation requires operand evidence",

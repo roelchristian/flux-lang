@@ -121,6 +121,18 @@ impl Parser {
         if t.text.starts_with("&\"") {
             return self.formatting_function(&t);
         }
+        if let Some(qualifier) = self.axis_qualifier(&t)? {
+            let mut args = vec![qualifier.expression(&mut self.origins)];
+            let roles = qualifier.builtin.tacit_operands();
+            for i in 1..qualifier.builtin.arity {
+                args.push(if roles.callback_arity(i).is_some() {
+                    self.callback_operand(effect)?
+                } else {
+                    self.expr(effect)?
+                });
+            }
+            return Ok(Expr::Call(qualifier.builtin.canonical.into(), args));
+        }
         match t.text.as_str() {
             "(" => {
                 if self.eat(")") {

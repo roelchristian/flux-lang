@@ -1482,6 +1482,33 @@ elements. It compares shape and corresponding elements without
 broadcasting; unlike shapes differ even when both are empty. Arrays
 are not hash keys.
 
+### Attached axis and rank qualifiers
+
+A bracket immediately attached to one of these operators is a lexical
+qualifier, not a sequence operand. The qualifier contains only literal
+natural numbers. Axes are one-based; trailing cell ranks can be zero.
+Ordinary unqualified operators keep their existing types and use whitespace
+before a sequence operand. Computed configurations remain available through
+the qualified `arr` functions.
+
+| Syntax | Checked operation |
+| --- | --- |
+| `+/[AXIS] A` | Intrinsic numeric sum along the chosen axis, with the same identity and ordered arithmetic as final-axis `+/`. |
+| `@/[AXES] F A` | `arr.red` for one axis or `arr.reds` for several axes. |
+| `/:[AXES] F INIT A` | `arr.fold` for one axis or `arr.folds` for several axes. |
+| `\:[AXIS] F INIT A` | `arr.scana`. |
+| `\|:[PERM] A` | `arr.axes` with the complete permutation. |
+| `.:[AXIS] INDICES A` | `arr.gather`. |
+| `.=[AXIS] INDICES VALUES A` | `arr.scatter`; this returns a new array, never mutating its operand. |
+| `@[][AXES] WIDTHS F A` | Dense window application, `arr.@[]`. |
+| `@:[RANK] F A` | Unary trailing-cell mapping, `arr.rankmap`. |
+| `@:[LEFT RIGHT] F A B` | Binary trailing-cell mapping, `arr.rank2`. |
+
+In particular, `@:[0]` passes rank-zero arrays rather than scalar elements.
+The rank forms retain the existing frame-shape checking and do not stack
+array-valued callback results. The number of entries fixes the number of
+array operands before inference. The attached forms do not require imports.
+
 ### Reduction, scan and contraction
 
 `+/`, `*/`, `>/`, `</`, `&&/`, `||/`, `@/` and seeded `/:` reduce

@@ -860,7 +860,7 @@ impl Pass<'_> {
                 shape.pop()?;
                 Some(shape)
             }
-            ArrayReduce | ArrayFold => {
+            ArrayReduce | ArrayFold | ArraySumAxis => {
                 let mut shape = at(args.len() - 1)?.clone();
                 let axis = usize::try_from(integer(0)?).ok()?.checked_sub(1)?;
                 if axis >= shape.len() {

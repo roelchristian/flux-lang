@@ -101,6 +101,19 @@ impl Analyzer<'_> {
                 .arity_error(start, "tacit expression depth limit exceeded")
                 .into());
         }
+        if let Some((qualifier, operands)) = self.parser.axis_qualifier_at(start)? {
+            self.at = operands;
+            let roles = qualifier.builtin.tacit_operands();
+            for i in 1..qualifier.builtin.arity {
+                self.term(
+                    end,
+                    depth + 1,
+                    false,
+                    collect && roles.callback_arity(i).is_none(),
+                )?;
+            }
+            return Ok(());
+        }
         let word = self.parser.at(start);
         self.at += 1;
         match word {
@@ -309,6 +322,14 @@ impl Analyzer<'_> {
             self.at = close + 1;
             return Ok(());
         }
+        if let Some((qualifier, operands)) = self.parser.axis_qualifier_at(start)? {
+            self.at = operands;
+            let roles = qualifier.builtin.tacit_operands();
+            self.ordinary_operands(1..qualifier.builtin.arity, end, depth, |i| {
+                roles.callback_arity(i).is_some()
+            })?;
+            return Ok(());
+        }
         let word = self.parser.at(start);
         self.at += 1;
         match word {
@@ -411,14 +432,27 @@ impl Analyzer<'_> {
                 .unwrap_or(0),
         };
         let operation = self.parser.tacit_operation(word);
-        for i in 0..width {
+        let counted = super::super::expressions::counted_application(word).is_some();
+        self.ordinary_operands(0..width, end, depth, |i| {
+            operation
+                .and_then(|builtin| builtin.ordinary_callback_arity(i))
+                .is_some()
+                || i == 0 && counted
+        })
+    }
+
+    fn ordinary_operands(
+        &mut self,
+        operands: std::ops::Range<usize>,
+        end: usize,
+        depth: usize,
+        callback: impl Fn(usize) -> bool,
+    ) -> ScanResult<()> {
+        for i in operands {
             let before = self.at;
             if self.at < end
                 && self.parser.syntax == super::super::SyntaxPolicy::Canonical
-                && (operation
-                    .and_then(|builtin| builtin.ordinary_callback_arity(i))
-                    .is_some()
-                    || i == 0 && super::super::expressions::counted_application(word).is_some())
+                && callback(i)
             {
                 let name = self.text();
                 let shadowed = self
