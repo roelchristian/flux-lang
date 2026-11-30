@@ -323,21 +323,36 @@ impl Parser {
             } else {
                 loop {
                     let class = self.ident()?;
-                    if crate::types::Class::parse(&class).is_none() {
-                        return self.err(format!("unknown type constraint `{class}`"));
+                    if class == "broadcast" && self.syntax == super::SyntaxPolicy::Canonical {
+                        let mut names = [String::new(), String::new(), String::new()];
+                        for name in &mut names {
+                            *name = adjacent_type_variable(&self.toks, self.pos, self.eof)?.text;
+                            self.pos += 2;
+                        }
+                        if self.frame_broadcasts.insert(start, names).is_some() {
+                            return self.err(
+                                "a callable may declare at most one broadcast frame relation",
+                            );
+                        }
+                    } else {
+                        if crate::types::Class::parse(&class).is_none() {
+                            return self.err(format!("unknown type constraint `{class}`"));
+                        }
+                        let var = adjacent_type_variable(&self.toks, self.pos, self.eof)?;
+                        self.pos += 2;
+                        let pair = (class, var.text);
+                        if qualifiers.contains(&pair) {
+                            return self.err("duplicate type constraint");
+                        }
+                        qualifiers.push(pair);
                     }
-                    let var = adjacent_type_variable(&self.toks, self.pos, self.eof)?;
-                    self.pos += 2;
-                    let pair = (class, var.text);
-                    if qualifiers.contains(&pair) {
-                        return Err(Error::new(var.start, "duplicate type constraint"));
-                    }
-                    qualifiers.push(pair);
                     if !self.eat(",") {
                         break;
                     }
                 }
-                self.constraints.insert(start, qualifiers);
+                if !qualifiers.is_empty() {
+                    self.constraints.insert(start, qualifiers);
+                }
             }
         }
         if result_type.is_some() && param_types.iter().any(Option::is_none) {

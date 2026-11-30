@@ -20,6 +20,7 @@ fn shaped_input_admission_checks_each_result_branch_against_its_own_type() {
     ir.shape_contracts.insert(
         id,
         CallableShape {
+            broadcast: None,
             inputs: vec![Some(Refinement::Optional(Box::new(Refinement::Result {
                 success: None,
                 failure: Some(array),
@@ -57,6 +58,34 @@ fn computed_result_require_witnesses_from_unconditional_input_slots() {
 }
 
 #[test]
+fn nested_dimension_contracts_reject_forged_size_and_unbound_slots() {
+    use crate::core::shape::{DimOp, Dimension, Operand, Refinement, MAX_DIMENSION_DEPTH};
+    let ir = checked_hir("copy(x: array[z | ~n]): array[z | (+ (+ ~n 0) 0)] := x");
+    validate(&ir).unwrap();
+
+    let add = |a, b| Operand::Computed(DimOp::Add, Box::new(a), Box::new(b));
+    let too_deep =
+        (0..MAX_DIMENSION_DEPTH).fold(Operand::Slot(0), |expr, _| add(expr, Operand::Exact(0)));
+    let too_wide = (0..7).fold(Operand::Slot(0), |expr, _| add(expr.clone(), expr));
+    let missing_slot = add(Operand::Slot(1), Operand::Exact(0));
+    let overflow = add(Operand::Exact(usize::MAX as u64), Operand::Exact(1));
+    for operand in [too_deep, too_wide, missing_slot, overflow] {
+        let mut bad = ir.clone();
+        let contract = bad.shape_contracts.values_mut().next().unwrap();
+        std::sync::Arc::make_mut(contract).output =
+            Some(Refinement::Array(Box::new([Dimension::Computed(
+                DimOp::Add,
+                Operand::Slot(0),
+                operand,
+            )])));
+        assert!(validate(&bad).unwrap_err().message.contains("invalid HIR"));
+        let mut output = Vec::new();
+        assert!(crate::hir_eval::run_with_output(&bad, &mut output).is_err());
+        assert!(output.is_empty());
+    }
+}
+
+#[test]
 fn framed_result_requires_a_direct_input_witness() {
     use crate::core::shape::{Dimension, Refinement};
     let mut ir = checked_hir("carry(x: array[z | ~fr... 2]): array[z | ~fr... 2] := x");
@@ -71,6 +100,66 @@ fn framed_result_requires_a_direct_input_witness() {
     let mut output = Vec::new();
     assert!(crate::hir_eval::run_with_output(&ir, &mut output).is_err());
     assert!(output.is_empty());
+}
+
+#[test]
+fn framed_result_witness_must_match_its_lexical_frame_slot() {
+    use crate::core::shape::{Dimension, FrameId, Refinement, MAX_FRAMES};
+
+    let ir = checked_hir(
+        "pick(a: array[z | ~left... 2], b: array[z | ~right... 2]): array[z | ~right... 2] := b",
+    );
+    validate(&ir).unwrap();
+    for (slot, change_input) in [(2, false), (MAX_FRAMES, false), (MAX_FRAMES, true)] {
+        let mut bad = ir.clone();
+        let contract = bad.shape_contracts.values_mut().next().unwrap();
+        let contract = std::sync::Arc::make_mut(contract);
+        let forged = Some(Refinement::FramedArray(
+            FrameId(slot),
+            Box::new([Dimension::Exact(2)]),
+        ));
+        if change_input {
+            contract.inputs[1] = forged;
+        } else {
+            contract.output = forged;
+        }
+        assert!(validate(&bad).unwrap_err().message.contains("invalid HIR"));
+        let mut output = Vec::new();
+        assert!(crate::hir_eval::run_with_output(&bad, &mut output).is_err());
+        assert!(output.is_empty());
+    }
+}
+
+#[test]
+fn broadcast_frame_relations_reject_forged_source_and_result_ids() {
+    use crate::core::shape::{BroadcastFrame, FrameId, MAX_FRAMES};
+    let program = crate::parser::parse(
+        "pick(a: [|z | ~left...], b: [|z | ~right...]): [|z | ~out...] | broadcast ~left ~right ~out := + a b",
+    ).unwrap();
+    let names = crate::resolve::resolve(&program).unwrap();
+    let types = crate::infer::infer(&program, &names).unwrap();
+    let hir = lower(&program, &types, &names).unwrap();
+    validate(&hir).unwrap();
+
+    for [left, right, output] in [
+        [0, 0, 2],
+        [0, 2, 1],
+        [0, 1, 0],
+        [0, 1, 3],
+        [0, 1, MAX_FRAMES],
+    ] {
+        let mut bad = hir.clone();
+        let contract = bad.shape_contracts.values_mut().next().unwrap();
+        std::sync::Arc::make_mut(contract).broadcast = Some(BroadcastFrame {
+            left: FrameId(left),
+            right: FrameId(right),
+            output: FrameId(output),
+        });
+        assert!(validate(&bad).unwrap_err().message.contains("invalid HIR"));
+        let mut output = Vec::new();
+        assert!(crate::hir_eval::run_with_output(&bad, &mut output).is_err());
+        assert!(output.is_empty());
+    }
 }
 
 #[test]

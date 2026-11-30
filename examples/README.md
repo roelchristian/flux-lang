@@ -74,7 +74,9 @@ Start with [dense arrays](mathematics/arrays.flx), then try a transposed
 window in [dense views](mathematics/dense-views.flx). Apply window cells to
 paired sensor frames and convolve a signal in [Tensor](mathematics/tensor.flx).
 Compare scalar dot products, matrix multiplication and rank-zero results in
-[symbolic tensor products](mathematics/matrix-products.flx). Move on to
+[symbolic tensor products](mathematics/matrix-products.flx).
+[Shape frames](mathematics/shape-frames.flx) demonstrates bounded result
+arithmetic, separate frames and one declared broadcast relation. Move on to
 [matrix contraction](mathematics/matrix-contraction.flx),
 [explicit semiring contraction](modules/algebra/contraction-demo.flx),
 [numerical plans](mathematics/numerical-plans.flx),

@@ -445,8 +445,8 @@ fn computed_dimensions_reject_unbound_slots_constants_and_input_expressions() {
             "array result shape is not established",
         ),
         (
-            "f(x: array[z | ~n]): array[z | (+ (+ ~n 1) 1)] := x",
-            "natural dimension or dimension variable",
+            "f(x: array[z | ~n]): array[z | (+ (- ~n 1) 1)] := x",
+            "computed dimensions require `+` or `*`",
         ),
     ] {
         let fixture = script("computed-shape-rejected", source);
@@ -590,8 +590,8 @@ x := form [1n 2n] [3z 4z]
             "must be the first",
         ),
         (
-            "f(x: array[z | ~fr...], y: array[z | ~other...]): array[z] := x",
-            "only one named",
+            "f(x: array[z | ~fr...], y: array[z | ~other...]): array[z | ~missing...] := x",
+            "needs a direct framed array input",
         ),
         (
             "f(x: ?array[z | ~fr...]): z := 0z",
@@ -622,4 +622,409 @@ x := form [1n 2n] [3z 4z]
             "{output:?}"
         );
     }
+}
+
+#[test]
+fn bounded_nested_dimensions_preserve_shape_facts_after_substitution() {
+    pass_canonical(
+        r#"grow(x: [|z | ~n]): [|z | (+ (+ ~n 1) 1)] :=
+    \: &+ 0z (\: &+ 0z x)
+same(x: [|z | ~n]): [|z | (+ 0 (* 1 (+ ~n 0)))] := x
+prove_same(x: [|z | ~n]): [|z | ~n] := same x
+twice(x: [|z | ~n]): [|z | (+ ~n 4)] := grow (grow x)
+x := [|1z 2z]
+result : [|z | 6] := twice x
+!^ =>
+    ! print (#. result, #. (prove_same x))
+"#,
+        "([6], [2])\n",
+    );
+}
+
+#[test]
+fn nested_shape_arithmetic_preserves_active_branch_and_authored_overflow() {
+    let source = format!(
+        r#"wide(x: array[z | ~n 0]): array[z | (* (* ~n {limit}) 0) 0] := x
+none(x: array[z | ~n 0]): ?array[z | (* (* ~n {limit}) 0) 0] := ?0
+fail(x: array[z | ~n 0]): array[z | (* (* ~n {limit}) 0) 0] ^ s := ^0 "kept"
+x : [|z | 2 0] := [| [] [] ]
+!^ =>
+    ! print (none x, fail x)
+    ! print (#. (wide x))
+"#,
+        limit = usize::MAX,
+    );
+    let fixture = script("nested-shape-overflow", &source);
+    for mode in [&[][..], &["run-hir"][..]] {
+        let output = canonical_flux()
+            .current_dir(fixture.path())
+            .args(mode)
+            .arg("test.flx")
+            .output()
+            .unwrap();
+        assert!(!output.status.success(), "{output:?}");
+        assert_eq!(output.stdout, b"(?0, err kept)\n");
+        assert!(
+            String::from_utf8_lossy(&output.stderr)
+                .contains("array result axis 1 computed dimension overflows native array size"),
+            "{output:?}"
+        );
+    }
+}
+
+#[test]
+fn dimension_admission_bounds_depth_and_total_nodes_before_checking_types() {
+    let chain = (0..16).fold("~n".to_owned(), |inner, _| format!("(+ {inner} 0)"));
+    let tree = (0..7).fold("~n".to_owned(), |inner, _| format!("(+ {inner} {inner})"));
+    for expr in [chain, tree] {
+        let source = format!("f(x: [|z | ~n]): [|z | {expr}] := x\n");
+        let e = flux_lang::parser::parse(&source).unwrap_err();
+        assert!(e.to_string().contains("16 levels or 127 nodes"), "{e}");
+    }
+
+    let cases = [
+        (
+            "f(x: [|z | ~n]): [|z | (+ 0 (* ~missing 1))] := x".to_owned(),
+            "needs an unconditional shaped array input",
+        ),
+        (
+            "f(x: ?[|z | ~n]): [|z | (+ 0 (* ~n 1))] := ?! x".to_owned(),
+            "needs an unconditional shaped array input",
+        ),
+        (
+            format!("f(x: [|z | ~n]): [|z | (+ ~n (* {} 2))] := x", usize::MAX),
+            "computed dimension overflows native array size",
+        ),
+    ];
+    for (source, hint) in cases {
+        let e = flux_lang::check_source(&source).unwrap_err();
+        assert!(e.to_string().contains(hint), "{e}");
+    }
+}
+
+#[test]
+fn distinct_frame_names_bind_independent_shapes_and_output_uses_its_named_frame() {
+    pass_canonical(
+        r#"erase(x: [|z]): [|z] := x
+first(a: [|z | ~left... 2], b: [|z | ~right... 3]): [|z | ~left... 2] := a
+second(a: [|z | ~left... 2], b: [|z | ~right... 3]): [|z | ~right... 3] := b
+fail(a: [|z | ~left... 2], b: [|z | ~right... 3]): [|z | ~left... 2] ^ [|z | ~right... 3] := ^0 b
+a := [|[1z 2z] [3z 4z]]
+b := [|[5z 6z 7z]]
+c := [|8z 9z 10z]
+known_a : [|z | 2 2] := first a b
+known_b : [|z | 1 3] := @@2 second a b
+!^ =>
+    ! print (#. known_a, #. known_b)
+    ! print (#. (@ (@ &second (erase a)) (erase b)), #. (second a c))
+    ! print (fail a b)
+"#,
+        "([2 2], [1 3])\n([1 3], [3])\nerr array [1 3] [5 6 7]\n",
+    );
+}
+
+#[test]
+fn distinct_result_frame_is_not_a_broadcast_or_another_input_frame() {
+    let source = r#"wrong(a: [|z | ~a... 2], b: [|z | ~b... 2]): [|z | ~a... 2] := b
+a := [|[1z 2z] [3z 4z]]
+b := [| [5z 6z] ]
+!^ =>
+    ! print (#. (wrong a b))
+"#;
+    let fixture = script("wrong-frame-identity", source);
+    for mode in [&[][..], &["run-hir"][..]] {
+        let output = canonical_flux()
+            .current_dir(fixture.path())
+            .args(mode)
+            .arg("test.flx")
+            .output()
+            .unwrap();
+        assert!(
+            !output.status.success() && output.stdout.is_empty(),
+            "{output:?}"
+        );
+        assert!(
+            String::from_utf8_lossy(&output.stderr)
+                .contains("array result frame axis 1 dimension mismatch: expected 2, got 1"),
+            "{output:?}"
+        );
+    }
+}
+
+#[test]
+fn callable_frame_slot_count_is_bounded() {
+    let inputs = (0..9)
+        .map(|i| format!("x{i}: [|z | ~frame{i}...]"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let source = format!("f({inputs}): z := 0z\n");
+    let error = flux_lang::check_source(&source).unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains("at most 8 distinct named variadic array frames"),
+        "{error}"
+    );
+}
+
+#[test]
+fn exported_frame_names_and_identity_survive_aliasing_and_reification() {
+    let fixture = TempDir::new("exported-frame-identity");
+    fixture.write(
+        "matrix.flx",
+        ">> last\nlast(a: [|z | ~left... 2], b: [|z | ~right... 2]): [|z | ~right... 2] := b\n",
+    );
+    fixture.write(
+        "test.flx",
+        r#"<< "./matrix.flx" : m
+a := [|[1z 2z] [3z 4z]]
+b := [|[5z 6z]]
+r : [|z | 1 2] := @ (@ &m.last a) b
+!^ =>
+    ! print (#. r)
+"#,
+    );
+    let interface = canonical_flux()
+        .current_dir(fixture.path())
+        .args(["interface", "matrix.flx"])
+        .output()
+        .unwrap();
+    assert!(interface.status.success(), "{interface:?}");
+    assert!(
+        String::from_utf8_lossy(&interface.stdout)
+            .contains("array[z | ~left... 2]->array[z | ~right... 2]->array[z | ~right... 2]"),
+        "{interface:?}"
+    );
+
+    for mode in [&[][..], &["run-hir"][..]] {
+        let output = canonical_flux()
+            .current_dir(fixture.path())
+            .args(mode)
+            .arg("test.flx")
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        assert_eq!(output.stdout, b"[1 2]\n");
+    }
+}
+
+#[test]
+fn literal_axis_and_rank_callable_summaries_compose_through_result_mapping() {
+    pass_canonical(
+        r#"<< arr
+permute => |:[2 1]
+sum => +/[1]
+paired_sizes => @:[1 1] (&(+ (# $1) (# $2))) $1 $2
+a := [|[1z 2z 3z] [4z 5z 6z]]
+via_named := @. &sum &permute
+via_sections := @. &(+/[1]) &(|:[2 1])
+via_native := @. (@ (@ (@ &arr.fold 1n) &+) 0z) (@ &arr.axes [2n 1n])
+named : [|z | 2] := @ via_named a
+sections : [|z | 2] := @ via_sections a
+native : [|z | 2] := @ via_native a
+source : [|z | 2 3] ^ ioerr := ^1 a
+wrapped : [|z | 2] ^ ioerr := @: via_sections source
+ranked : [|n | 2] := @@2 paired_sizes a a
+!^ =>
+    ! print (,. named, ,. sections, ,. native, ,. ranked)
+    ! print (,. (^? wrapped))
+"#,
+        "([6 15], [6 15], [6 15], [6 6])\n[6 15]\n",
+    );
+}
+
+#[test]
+fn dynamic_or_invalid_axis_arguments_keep_existing_runtime_failure_order() {
+    let source = r#"<< arr
+opaque(x: [n]): [n] := x
+bad := @ &arr.axes (opaque [3n 1n])
+read : !([|z] ^ ioerr) := !^ =>
+    ^? ! print "operand"
+    [|[1z 2z] [3z 4z]]
+!^ =>
+    ! print (,. (@ bad (^? ! read)))
+"#;
+    let fixture = script("higher-order-axis-guard", source);
+    let checked = canonical_flux()
+        .current_dir(fixture.path())
+        .args(["check", "test.flx"])
+        .output()
+        .unwrap();
+    assert!(checked.status.success(), "{checked:?}");
+    for mode in [&[][..], &["run-hir"][..]] {
+        let output = canonical_flux()
+            .current_dir(fixture.path())
+            .args(mode)
+            .arg("test.flx")
+            .output()
+            .unwrap();
+        assert!(!output.status.success(), "{output:?}");
+        assert_eq!(output.stdout, b"operand\n");
+        assert!(
+            String::from_utf8_lossy(&output.stderr)
+                .contains("arr.axes requires a complete one-based axis permutation"),
+            "{output:?}"
+        );
+    }
+}
+
+#[test]
+fn explicit_broadcast_frame_derives_exact_output_and_preserves_rank_zero_and_empty() {
+    pass_canonical(
+        r#"merge(a: [|z | ~left... 2], b: [|z | ~right... 2]): [|z | ~out... 2] | broadcast ~left ~right ~out := + a b
+whole(a: [|z | ~left...], b: [|z | ~right...]): [|z | ~out...] | broadcast ~left ~right ~out := + a b
+a := [|[[1z 2z]] [[3z 4z]]]
+b := [|[[10z 20z] [30z 40z] [50z 60z]]]
+c : [|z | 2 3 2] := merge a b
+scalar : [|z |] := #* [] [7z]
+two : [|z | 2] := @@2 whole scalar [|1z 2z]
+empty : [|z | 0 2] := #* [0n 2n] []
+empty_result : [|z | 0 2] := @ (@ &merge empty) [|[8z 9z]]
+!^ =>
+    ! print (#. c, ,. c)
+    ! print (#. two, ,. two, #. empty_result)
+"#,
+        "([2 3 2], [11 22 31 42 51 62 13 24 33 44 53 64])\n([2], [8 9], [0 2])\n",
+    );
+}
+
+#[test]
+fn declared_broadcast_guard_distinguishes_static_and_dynamic_incompatibility() {
+    let known = r#"merge(a: [|z | ~left... 2], b: [|z | ~right... 2]): [|z | ~out... 2] | broadcast ~left ~right ~out := + a b
+a := [|[1z 2z] [3z 4z]]
+b := [|[5z 6z] [7z 8z] [9z 10z]]
+bad := merge a b
+"#;
+    let error = flux_lang::check_source(known).unwrap_err();
+    let hint = "incompatible trailing axes for array broadcasting";
+    assert!(error.to_string().contains(hint), "{error}");
+
+    let dynamic = r#"merge(a: [|z | ~left... 2], b: [|z | ~right... 2]): [|z | ~out... 2] | broadcast ~left ~right ~out := =>
+    body_must_not_run := // 1z 0z
+    + (+ a body_must_not_run) b
+a := [|[1z 2z] [3z 4z]]
+source : !([|z] ^ ioerr) := !^ =>
+    ^? ! print "right operand evaluated"
+    [|[5z 6z] [7z 8z] [9z 10z]]
+!^ =>
+    ! print (#. (@ (@ &merge a) (^? ! source)))
+"#;
+    let fixture = script("broadcast-guard", dynamic);
+    let output = canonical_flux()
+        .current_dir(fixture.path())
+        .args(["check", "test.flx"])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    for mode in [&[][..], &["run-hir"][..]] {
+        let out = canonical_flux()
+            .current_dir(fixture.path())
+            .args(mode)
+            .arg("test.flx")
+            .output()
+            .unwrap();
+        assert!(!out.status.success(), "{out:?}");
+        assert_eq!(out.stdout, b"right operand evaluated\n");
+        assert!(
+            String::from_utf8_lossy(&out.stderr).contains(hint),
+            "{out:?}"
+        );
+    }
+}
+
+#[test]
+fn declared_broadcast_result_must_match_the_derived_frame() {
+    let source = r#"wrong(a: [|z | ~left... 2], b: [|z | ~right... 2]): [|z | ~out... 2] | broadcast ~left ~right ~out := a
+a := [|[1z 2z]]
+b := [|[3z 4z] [5z 6z]]
+!^ =>
+    ! print (#. (wrong a b))
+"#;
+    let fixture = script("broadcast-output", source);
+    for mode in [&[][..], &["run-hir"][..]] {
+        let out = canonical_flux()
+            .current_dir(fixture.path())
+            .args(mode)
+            .arg("test.flx")
+            .output()
+            .unwrap();
+        assert!(!out.status.success() && out.stdout.is_empty(), "{out:?}");
+        assert!(
+            String::from_utf8_lossy(&out.stderr)
+                .contains("array result frame axis 1 dimension mismatch: expected 2, got 1"),
+            "{out:?}"
+        );
+    }
+}
+
+#[test]
+fn explicit_broadcast_relation_rejects_unbound_or_aliased_slots() {
+    let base = r#"merge(a: [|z | ~left... 2], b: [|z | ~right... 2]): [|z | ~out... 2] | broadcast ~left ~right ~out := + a b
+"#;
+    for (from, to, hint) in [
+        (
+            "broadcast ~left ~right ~out",
+            "broadcast ~left ~missing ~out",
+            "source frame needs",
+        ),
+        (
+            "broadcast ~left ~right ~out",
+            "broadcast ~left ~left ~out",
+            "two distinct",
+        ),
+        (
+            "broadcast ~left ~right ~out",
+            "broadcast ~left ~right ~left",
+            "fresh frame name",
+        ),
+        (": [|z | ~out... 2]", ": [|z | ~left... 2]", "must appear"),
+        (
+            "broadcast ~left ~right ~out",
+            "broadcast ~left ~right ~out, broadcast ~right ~left ~other",
+            "at most one",
+        ),
+    ] {
+        let source = base.replace(from, to);
+        let error = flux_lang::check_source(&source).unwrap_err();
+        assert!(error.to_string().contains(hint), "{error}");
+    }
+}
+
+#[test]
+fn exported_broadcast_qualifier_is_preserved_in_checked_interfaces() {
+    let fixture = TempDir::new("exported-broadcast-relation");
+    fixture.write(
+        "frames.flx",
+        r#">> combine
+combine(a: [|z | ~a... 2], b: [|z | ~b... 2]): [|z | ~out... 2] | broadcast ~a ~b ~out := + a b
+"#,
+    );
+    fixture.write(
+        "test.flx",
+        r#"<< "./frames.flx" : f
+x := [|[1z 2z]]
+y := [|[3z 4z] [5z 6z]]
+r : [|z | 2 2] := @ (@ &f.combine x) y
+!^ =>
+    ! print (,. r)
+"#,
+    );
+    let interface = canonical_flux()
+        .current_dir(fixture.path())
+        .args(["interface", "frames.flx"])
+        .output()
+        .unwrap();
+    assert!(interface.status.success(), "{interface:?}");
+    assert!(
+        String::from_utf8_lossy(&interface.stdout)
+            .contains("array[z | ~out... 2] | broadcast ~a ~b ~out"),
+        "{interface:?}"
+    );
+    let out = canonical_flux()
+        .current_dir(fixture.path())
+        .args(["run-hir", "test.flx"])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(out.stdout, b"[4 6 6 8]\n");
 }

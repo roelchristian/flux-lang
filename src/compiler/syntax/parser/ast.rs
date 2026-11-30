@@ -17,6 +17,8 @@ pub struct Program {
     /// A present empty vector means the canonical contextual inference
     /// marker `| _`; absence preserves explicit-qualification checking.
     pub constraints: BTreeMap<usize, Vec<(String, String)>>,
+    /// One explicit frame broadcast qualifier per declaration offset.
+    pub(crate) frame_broadcasts: BTreeMap<usize, [String; 3]>,
     pub exports: Vec<String>,
     pub(crate) context_instances: Vec<ContextDecl>,
     pub(super) origins: Vec<Origin>,
@@ -317,6 +319,7 @@ impl Program {
             defs.append(&mut lib.defs);
             origins.append(&mut lib.origins);
             self.constraints.append(&mut lib.constraints);
+            self.frame_broadcasts.append(&mut lib.frame_broadcasts);
             self.context_instances.append(&mut lib.context_instances);
             for x in lib.imports {
                 if seen.insert(x.clone()) {

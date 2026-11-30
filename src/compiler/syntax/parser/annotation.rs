@@ -53,6 +53,7 @@ pub enum TypeAnnotationKind {
 pub enum DimOperand {
     Exact(u64),
     Symbol(String),
+    Computed(DimOp, Box<DimOperand>, Box<DimOperand>),
 }
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum ArrayDimension {
@@ -283,7 +284,26 @@ impl AnnotationParser<'_> {
                 .join(" "),
         }
     }
-    fn dimension_operand(&mut self) -> PResult<DimOperand> {
+    fn dimension_operand(
+        &mut self,
+        depth: usize,
+        budget: &mut crate::core::shape::DimensionBudget,
+    ) -> PResult<DimOperand> {
+        if !budget.admit(depth) {
+            return self.err(crate::core::shape::dimension_limit_message());
+        }
+        if self.eat("(") {
+            let op = match self.peek() {
+                "+" => DimOp::Add,
+                "*" => DimOp::Multiply,
+                _ => return self.err("computed dimensions require `+` or `*`"),
+            };
+            self.i += 1;
+            let left = self.dimension_operand(depth + 1, budget)?;
+            let right = self.dimension_operand(depth + 1, budget)?;
+            self.expect(")")?;
+            return Ok(DimOperand::Computed(op, Box::new(left), Box::new(right)));
+        }
         let word = self.peek();
         let operand = if word.strip_prefix('~').is_some_and(is_ident) {
             DimOperand::Symbol(word.to_owned())
@@ -305,18 +325,6 @@ impl AnnotationParser<'_> {
         if self.eat("_") {
             return Ok(ArrayDimension::Any);
         }
-        if self.eat("(") {
-            let op = match self.peek() {
-                "+" => DimOp::Add,
-                "*" => DimOp::Multiply,
-                _ => return self.err("computed dimensions require `+` or `*`"),
-            };
-            self.i += 1;
-            let left = self.dimension_operand()?;
-            let right = self.dimension_operand()?;
-            self.expect(")")?;
-            return Ok(ArrayDimension::Computed(op, left, right));
-        }
         if let Some(frame) = self
             .peek()
             .strip_suffix("...")
@@ -326,9 +334,11 @@ impl AnnotationParser<'_> {
             self.i += 1;
             return Ok(ArrayDimension::Frame(name));
         }
-        Ok(match self.dimension_operand()? {
+        let mut budget = crate::core::shape::DimensionBudget::new();
+        Ok(match self.dimension_operand(0, &mut budget)? {
             DimOperand::Exact(n) => ArrayDimension::Exact(n),
             DimOperand::Symbol(name) => ArrayDimension::Symbol(name),
+            DimOperand::Computed(op, left, right) => ArrayDimension::Computed(op, *left, *right),
         })
     }
     fn nested<T>(&mut self, f: impl FnOnce(&mut Self) -> PResult<T>) -> PResult<T> {

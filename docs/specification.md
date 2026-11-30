@@ -1,6 +1,6 @@
 # Flux language reference
 
-**Draft 0.75 Comprehensio IV**
+**Draft 0.76 Forma IV**
 
 Normative language and library rules, with reference implementation limits
 identified separately. See [examples](../examples/README.md),
@@ -1522,7 +1522,13 @@ matrix or explicit axis contractions can establish dimensions. A result marked
 with `_` requires proof of rank but not of that axis's size. If the compiler
 cannot prove a result shape, leave the result dynamic. Ordinary runtime array
 checks still apply; a shape proof alone does not establish volume, arithmetic
-safety or resource admission. For a shaped Result the proof applies to the
+safety or resource admission.
+Known callable references can carry shape facts for supported literal-axis
+permutations, reductions, scans and rank maps through composition and
+saturated application. Computed configurations and opaque callables can
+leave a dynamic shape; neither the summary nor proof changes operand
+evaluation or runtime array checks.
+For a shaped Result the proof applies to the
 annotated branch, not to whether that branch will occur. For example,
 `lin.solve` returns a successful array with the shape of its vector or matrix
 right-hand side, or an ordinary typed error such as `singular`.
@@ -1533,51 +1539,82 @@ solve/2 : array[q | ~n ~n] -> array[q | ~n] -> array[q | ~n] ^ linerr =>
     lin.solve $1 $2
 ```
 
-A callable result axis may also use one prefix computation:
-`(+ D1 D2)` or `(* D1 D2)`. Leaves are unsuffixed naturals or dimension
-variables bound by a direct shaped array input. There is no nesting,
-subtraction, wildcard operand, or dimension arithmetic in an input shape.
+A callable result axis may also use a bounded prefix computation, built from
+`(+ D1 D2)` and `(* D1 D2)`. An operand may itself be a computation.
+Leaves are unsuffixed naturals or dimension variables bound by a direct
+shaped array input. One extent expression may contain at most 16 levels and
+127 nodes, counting both operators and leaves. Subtraction, wildcard
+operands, and dimension arithmetic in input shapes are not admitted.
 A computed result contract may not use slots supplied only by an Optional
 or Result input branch, since that branch might not run. The type checker
 still rejects an established contradiction. It can track simple facts such
 as the extra seeded-scan cell. Every computed result contract checks
 the shape after a successful return, including when the same fact is
 available statically at a call site. The check uses native-index checked
-arithmetic, charges bounded work, and applies to saturated direct and
-first-class calls. It visits only shaped result branches present in the
-value. Existing constant/variable-only output contracts still need a
-static proof. These contracts do not introduce a general arithmetic solver.
+arithmetic, computes the left and right operands before their authored
+operator, and charges work per operator. Static proof simplifications never
+change this order or mask overflow. The check applies to saturated direct and
+first-class calls and visits only shaped result branches present in the
+value. Existing constant/variable-only output contracts still need a static
+proof. These contracts do not introduce a general arithmetic solver.
 
 ```flux
 flat_matrix(x: array[z | ~m ~n]): array[z | (* ~m ~n)] :=
     form [# x] (,. x)
 prefixes(x: array[z | ~n]): array[z | (+ ~n 1)] := \: &+ 0z x
+twice(x: array[z | ~n]): array[z | (+ (+ ~n 1) 1)] := prefixes (prefixes x)
 ```
 
-A callable may use one named leading variadic frame, written
+A shaped array may use one named leading variadic frame, written
 `array[a | ~frame... SUFFIX]`. The ellipsis is attached to its name.
 A direct array input binds the frame to every axis before its fixed suffix;
-the frame may be empty. Other occurrences of that frame must match the
-same observed rank and extents exactly. The frame name cannot also name
-one scalar axis. A result can retain the frame behind Optional or Result,
-but a possibly inactive branch of an input cannot bind it. Known call
-sites propagate the frame and suffix of a successful result; dynamic
-inputs and returns are checked at saturation and return respectively.
-No implicit frame broadcast, multiple frame variables, or inferred
-variadic unification is performed.
+the frame may be empty. One callable may bind up to eight distinct frame
+names. Occurrences of the same name match the observed rank and extents
+exactly. Distinct frame names bind independently: they do not establish
+equality, incompatibility, or a broadcast relation. A frame name cannot
+also name a scalar axis. A result refinement may retain a frame from a
+direct array input even under Optional or Result. A possibly inactive
+input branch cannot supply that binding. Known call sites propagate the matching frame
+and suffix of a successful result. Dynamic inputs and returns are checked
+at saturation and return, respectively. No inferred variadic unification
+is performed.
 
 ```flux
 carry(x: array[z | ~frame... ~n]): array[z | ~frame... ~n] := x
 compatible(a: array[z | ~frame... 2], b: array[z | ~frame... 3]): array[z | ~frame... 2] := a
+choose(a: array[z | ~x... 2], b: array[z | ~y... 3]): array[z | ~y... 3] := b
 ```
+
+A callable may explicitly relate two independent input frames to a fresh
+result frame with a single `broadcast` qualifier. The inputs must be
+distinct frame names bound by direct array parameters; the output name
+counts toward the frame-slot limit and must occur in the result. The relation
+uses ordinary trailing-axis broadcast compatibility, including empty
+extents and rank zero. It does not add or remove trailing cell axes, or
+perform broadcasting on any value.
+
+```flux
+combine(a: [|z | ~left... 2], b: [|z | ~right... 2]): [|z | ~out... 2] | broadcast ~left ~right ~out := + a b
+```
+
+Known inputs can establish the exact derived frame or reveal a contradiction.
+Otherwise, after evaluating all arguments and checking their input contracts,
+a saturated call derives the frame before it enters the body. A normal return
+checks an actual shaped result branch against that frame. Reification and
+partial application do not run the relation early. This limited relation
+does not provide arbitrary dependent shape equations.
 
 Known named references, partial applications, literal tuple applications and
 recognised compositions can carry proven shapes through first-class calls.
 A literal-rank modifier preserves its known array frame. Mapping a known
-callback over Optional or Result carries its proof on the mapped branch. Arbitrary higher-order calls, other nested containers and
-anonymous lambda annotations do not gain shape guarantees. `flux interface`
+callback over Optional or Result carries its proof on the mapped branch.
+Arbitrary higher-order calls, other nested containers and anonymous
+lambda annotations do not gain shape guarantees. `flux interface`
 and `:sig` expose the checked shape contracts; the ordinary element-type scheme
-is unchanged. See [matrix products](../examples/mathematics/matrix-products.flx).
+is unchanged. See [shape frames](../examples/mathematics/shape-frames.flx)
+for independent and explicitly broadcast frames, and
+[matrix products](../examples/mathematics/matrix-products.flx) for
+the underlying array operations.
 
 ### Cells, frames and windows
 

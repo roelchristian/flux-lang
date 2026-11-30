@@ -145,6 +145,7 @@ struct Parser {
     depth: usize,
     capture_depth: usize,
     constraints: BTreeMap<usize, Vec<(String, String)>>,
+    frame_broadcasts: BTreeMap<usize, [String; 3]>,
     origins: Vec<Origin>,
     formatting_applications: Option<Vec<FormattingApplication>>,
 }

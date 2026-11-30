@@ -1,44 +1,80 @@
 //! Abstract shape evidence and conservative assertions about normal values.
 use crate::{
     core::shape::{
-        DimOp, Dimension, Operand, Refinement, MAX_RANK, MAX_VARIABLES, MAX_WRAPPER_DEPTH,
+        DimOp, Dimension, FrameId, Operand, Refinement, MAX_DIMENSION_DEPTH, MAX_DIMENSION_NODES,
+        MAX_FRAMES, MAX_RANK, MAX_VARIABLES, MAX_WRAPPER_DEPTH,
     },
     hir::CoreOp,
     resolve::SymbolId,
 };
 use std::rc::Rc;
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(super) enum Atom {
-    Exact(u64),
-    Symbol(SymbolId, usize),
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd)]
 pub(super) enum Extent {
-    Exact(u64),
     Symbol(SymbolId, usize),
-    Computed(DimOp, Atom, Atom),
+    Computed(DimOp, Rc<Extent>, Rc<Extent>, usize, usize),
+    Exact(u64),
     Unknown,
 }
 
 impl Extent {
-    pub(super) fn compute(op: DimOp, left: Self, right: Self) -> Self {
-        if let (Self::Exact(a), Self::Exact(b)) = (left, right) {
-            return op.evaluate(a, b).map_or(Self::Unknown, Self::Exact);
+    /// Normal facts may ignore the order of commutative operands and
+    /// combine trailing constants. This never rewrites the authored
+    /// runtime guard and only reasons about successfully produced values.
+    pub(super) fn compute(op: DimOp, mut left: Self, mut right: Self) -> Self {
+        if left == Self::Unknown || right == Self::Unknown {
+            return Self::Unknown;
         }
-        let atom = |x| match x {
-            Self::Exact(n) => Some(Atom::Exact(n)),
-            Self::Symbol(id, slot) => Some(Atom::Symbol(id, slot)),
-            _ => None,
-        };
-        match (atom(left), atom(right)) {
-            (Some(a), Some(b)) => Self::Computed(op, a, b),
-            _ => Self::Unknown,
+        if let (Self::Exact(a), Self::Exact(b)) = (&left, &right) {
+            return op.evaluate(*a, *b).map_or(Self::Unknown, Self::Exact);
+        }
+        if left > right {
+            std::mem::swap(&mut left, &mut right);
+        }
+        if matches!(
+            (op, &right),
+            (DimOp::Add, Self::Exact(0)) | (DimOp::Multiply, Self::Exact(1))
+        ) {
+            return left;
+        }
+        if let (Self::Computed(inner, a, b, ..), Self::Exact(c)) = (&left, &right) {
+            if let (true, Self::Exact(b)) = (*inner == op, b.as_ref()) {
+                if let Some(total) = op.evaluate(*b, *c) {
+                    return Self::compute(op, (**a).clone(), Self::Exact(total));
+                }
+            }
+        }
+        let (left_nodes, left_depth) = left.complexity();
+        let (right_nodes, right_depth) = right.complexity();
+        let nodes = 1 + left_nodes + right_nodes;
+        let depth = 1 + left_depth.max(right_depth);
+        if nodes > MAX_DIMENSION_NODES || depth > MAX_DIMENSION_DEPTH {
+            return Self::Unknown;
+        }
+        Self::Computed(op, Rc::new(left), Rc::new(right), nodes, depth)
+    }
+
+    fn complexity(&self) -> (usize, usize) {
+        match self {
+            Self::Computed(_, _, _, nodes, depth) => (*nodes, *depth),
+            _ => (1, 1),
+        }
+    }
+
+    fn substitute(operand: &Operand, bind: &impl Fn(usize) -> Self) -> Self {
+        match operand {
+            Operand::Exact(n) => Self::Exact(*n),
+            Operand::Slot(i) => bind(*i),
+            Operand::Computed(op, a, b) => {
+                Self::compute(*op, Self::substitute(a, bind), Self::substitute(b, bind))
+            }
         }
     }
 }
 pub(super) type Shape = Vec<Extent>;
+
+pub(super) type Frames = [Option<Shape>; MAX_FRAMES];
+pub(super) const NO_FRAMES: Frames = [const { None }; MAX_FRAMES];
 
 /// Facts describe only normal values. A typed failure is an ordinary Result
 /// value, whereas Impossible identifies an unreachable constructor payload.
@@ -48,6 +84,8 @@ pub(super) enum Fact {
     Unknown,
     Impossible,
     Array(Shape),
+    Natural(u64),
+    NaturalList(Vec<u64>),
     Optional {
         absent: bool,
         present: Rc<Fact>,
@@ -62,12 +100,23 @@ pub(super) enum Fact {
 pub(super) enum Callable {
     Named(SymbolId, Vec<Fact>),
     Core(CoreOp, Vec<Fact>),
+    Axis(Rc<AxisTemplate>, Vec<Fact>),
     Compose {
         outer: Rc<Callable>,
         inner: Rc<Callable>,
         steps: usize,
     },
     Rank(usize),
+}
+
+/// A single known kernel call in a named or anonymous callable body.
+/// Its configured axis/rank is literal; only data parameters carry shape facts.
+pub(super) struct AxisTemplate {
+    pub(super) op: CoreOp,
+    pub(super) arity: usize,
+    pub(super) configuration: Fact,
+    pub(super) operand_count: usize,
+    pub(super) sources: Vec<(usize, usize)>,
 }
 
 impl Callable {
@@ -103,7 +152,7 @@ impl Fact {
 
     pub(super) fn show(&self) -> String {
         match self {
-            Self::Array(dims) => show(dims.iter().copied().map(show_extent)),
+            Self::Array(dims) => show(dims.iter().map(show_extent)),
             Self::Optional { present, .. } => format!("?({})", present.show()),
             Self::Result { success, failure } => {
                 format!("({})^({})", success.show(), failure.show())
@@ -156,13 +205,13 @@ impl Fact {
 pub(super) fn fact(
     refinement: Option<&Refinement>,
     bind: &impl Fn(usize) -> Extent,
-    frame: Option<&[Extent]>,
+    frames: &Frames,
 ) -> Fact {
     match refinement {
         None => Fact::Unknown,
-        Some(shape @ (Refinement::Array(dims) | Refinement::FramedArray(dims))) => {
-            let frame = if shape.framed() {
-                let Some(frame) = frame else {
+        Some(shape @ (Refinement::Array(dims) | Refinement::FramedArray(_, dims))) => {
+            let frame = if let Refinement::FramedArray(FrameId(id), _) = shape {
+                let Some(frame) = frames[*id].as_deref() else {
                     return Fact::Unknown;
                 };
                 frame
@@ -175,26 +224,24 @@ pub(super) fn fact(
             Fact::Array(
                 frame
                     .iter()
-                    .copied()
-                    .chain(dims.iter().map(|dim| match *dim {
-                        Dimension::Exact(n) => Extent::Exact(n),
-                        Dimension::Slot(i) => bind(i),
-                        Dimension::Computed(op, left, right) => {
-                            let value = |dim| match dim {
-                                Operand::Exact(n) => Extent::Exact(n),
-                                Operand::Slot(i) => bind(i),
-                            };
-                            Extent::compute(op, value(left), value(right))
-                        }
+                    .cloned()
+                    .chain(dims.iter().map(|dim| match dim {
+                        Dimension::Exact(n) => Extent::Exact(*n),
+                        Dimension::Slot(i) => bind(*i),
+                        Dimension::Computed(op, left, right) => Extent::compute(
+                            *op,
+                            Extent::substitute(left, bind),
+                            Extent::substitute(right, bind),
+                        ),
                         Dimension::Any => Extent::Unknown,
                     }))
                     .collect(),
             )
         }
-        Some(Refinement::Optional(inner)) => Fact::optional(true, fact(Some(inner), bind, frame)),
+        Some(Refinement::Optional(inner)) => Fact::optional(true, fact(Some(inner), bind, frames)),
         Some(Refinement::Result { success, failure }) => Fact::result(
-            fact(success.as_deref(), bind, frame),
-            fact(failure.as_deref(), bind, frame),
+            fact(success.as_deref(), bind, frames),
+            fact(failure.as_deref(), bind, frames),
         ),
     }
 }
@@ -204,16 +251,17 @@ fn show(dims: impl IntoIterator<Item = impl std::fmt::Display>) -> String {
     format!("[{}]", s.join(" "))
 }
 
-fn show_extent(e: Extent) -> String {
+fn show_extent(e: &Extent) -> String {
     match e {
         Extent::Exact(n) => n.to_string(),
         Extent::Symbol(_, index) => format!("~dim{}", index + 1),
-        Extent::Computed(op, left, right) => {
-            let show = |atom| match atom {
-                Atom::Exact(n) => n.to_string(),
-                Atom::Symbol(_, i) => format!("~dim{}", i + 1),
-            };
-            format!("({} {} {})", op.spelling(), show(left), show(right))
+        Extent::Computed(op, left, right, ..) => {
+            format!(
+                "({} {} {})",
+                op.spelling(),
+                show_extent(left),
+                show_extent(right)
+            )
         }
         Extent::Unknown => "_".into(),
     }
@@ -227,7 +275,7 @@ pub(super) fn proves(required: &Fact, actual: &Fact) -> bool {
                 && want
                     .iter()
                     .zip(got)
-                    .all(|(&want, &got)| want == Extent::Unknown || want == got)
+                    .all(|(want, got)| *want == Extent::Unknown || want == got)
         }
         (Fact::Optional { present: want, .. }, Fact::Optional { present: got, .. }) => {
             proves(want, got)
@@ -250,7 +298,7 @@ pub(super) fn proves(required: &Fact, actual: &Fact) -> bool {
 pub(super) fn facts_conflict(required: &Fact, actual: &Fact) -> bool {
     match (required, actual) {
         (Fact::Array(want), Fact::Array(got)) => {
-            want.len() != got.len() || want.iter().zip(got).any(|(&a, &b)| contradict(a, b))
+            want.len() != got.len() || want.iter().zip(got).any(|(a, b)| contradict(a, b))
         }
         (Fact::Optional { present: want, .. }, Fact::Optional { present: got, .. }) => {
             facts_conflict(want, got)
@@ -289,7 +337,7 @@ pub(super) fn core_fact(op: CoreOp, facts: &[Fact]) -> Fact {
             Fact::result(Fact::Array(rhs.clone()), Fact::Unknown)
         }
         (CoreOp::Transpose, [Fact::Array(dims)]) => {
-            Fact::Array(dims.iter().rev().copied().collect())
+            Fact::Array(dims.iter().rev().cloned().collect())
         }
         _ => Fact::Unknown,
     }
@@ -299,11 +347,11 @@ pub(super) fn match_argument(
     expected: &Refinement,
     got: &Fact,
     bindings: &mut [Extent; MAX_VARIABLES],
-    frame: &mut Option<Shape>,
+    frames: &mut Frames,
 ) -> Result<(), String> {
     let (expected, got) = match (expected, got) {
         (Refinement::Array(expected), Fact::Array(got)) => (expected, got.as_slice()),
-        (Refinement::FramedArray(expected), Fact::Array(got)) => {
+        (Refinement::FramedArray(FrameId(id), expected), Fact::Array(got)) => {
             let frame_rank = got.len().checked_sub(expected.len()).ok_or_else(|| {
                 format!(
                     "array argument needs at least {} trailing axes, got rank {}",
@@ -312,6 +360,7 @@ pub(super) fn match_argument(
                 )
             })?;
             let (leading, trailing) = got.split_at(frame_rank);
+            let frame = &mut frames[*id];
             if let Some(bound) = frame {
                 if leading.len() != bound.len() {
                     return Err(format!(
@@ -320,17 +369,17 @@ pub(super) fn match_argument(
                         leading.len()
                     ));
                 }
-                for (axis, (slot, &dim)) in bound.iter_mut().zip(leading).enumerate() {
-                    if contradict(*slot, dim) {
+                for (axis, (slot, dim)) in bound.iter_mut().zip(leading).enumerate() {
+                    if contradict(slot, dim) {
                         return Err(format!(
                             "array argument frame axis {} dimension mismatch: expected {}, got {}",
                             axis + 1,
-                            show_extent(*slot),
+                            show_extent(slot),
                             show_extent(dim)
                         ));
                     }
                     if *slot == Extent::Unknown || matches!(dim, Extent::Exact(_)) {
-                        *slot = dim;
+                        *slot = dim.clone();
                     }
                 }
             } else {
@@ -347,7 +396,7 @@ pub(super) fn match_argument(
                 present,
             },
         ) => {
-            return match_argument(inner, present, bindings, frame);
+            return match_argument(inner, present, bindings, frames);
         }
         (
             Refinement::Result { success, failure },
@@ -358,12 +407,12 @@ pub(super) fn match_argument(
         ) => {
             if let Some(inner) = success.as_deref() {
                 if matches!(err.as_ref(), Fact::Impossible) {
-                    match_argument(inner, ok, bindings, frame)?;
+                    match_argument(inner, ok, bindings, frames)?;
                 }
             }
             if let Some(inner) = failure.as_deref() {
                 if matches!(ok.as_ref(), Fact::Impossible) {
-                    match_argument(inner, err, bindings, frame)?;
+                    match_argument(inner, err, bindings, frames)?;
                 }
             }
             return Ok(());
@@ -377,24 +426,25 @@ pub(super) fn match_argument(
             got.len()
         ));
     }
-    for (&expected, &actual) in expected.iter().zip(got) {
+    for (expected, actual) in expected.iter().zip(got) {
         let required = match expected {
-            Dimension::Exact(n) => Extent::Exact(n),
+            Dimension::Exact(n) => Extent::Exact(*n),
             Dimension::Slot(i) => {
-                let bound = bindings[i];
-                if bound == Extent::Unknown
-                    || matches!((bound, actual), (Extent::Symbol(..), Extent::Exact(_)))
+                let bound = &mut bindings[*i];
+                let previous = bound.clone();
+                if *bound == Extent::Unknown
+                    || matches!((&*bound, actual), (Extent::Symbol(..), Extent::Exact(_)))
                 {
-                    bindings[i] = actual;
+                    *bound = actual.clone();
                 }
-                bound
+                previous
             }
             Dimension::Any | Dimension::Computed(..) => Extent::Unknown,
         };
-        if contradict(required, actual) {
+        if contradict(&required, actual) {
             return Err(format!(
                 "array argument dimension mismatch: expected {}, got {}",
-                show_extent(required),
+                show_extent(&required),
                 show_extent(actual)
             ));
         }
@@ -406,6 +456,36 @@ pub(super) fn frame_shape(shape: &[Extent], rank: usize) -> Option<Shape> {
     Some(shape[..shape.len().checked_sub(rank)?].to_vec())
 }
 
-pub(super) fn contradict(a: Extent, b: Extent) -> bool {
+pub(super) fn contradict(a: &Extent, b: &Extent) -> bool {
     matches!((a, b), (Extent::Exact(x), Extent::Exact(y)) if x != y)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn extent_proofs_normalize_bounded_commutativity_and_trailing_constants() {
+        let n = Extent::Symbol(SymbolId(1), 0);
+        let m = Extent::Symbol(SymbolId(1), 1);
+        let compute = Extent::compute;
+        assert_eq!(
+            compute(DimOp::Add, n.clone(), m.clone()),
+            compute(DimOp::Add, m, n.clone())
+        );
+        assert_eq!(
+            compute(
+                DimOp::Add,
+                compute(DimOp::Add, n.clone(), Extent::Exact(1)),
+                Extent::Exact(1),
+            ),
+            compute(DimOp::Add, Extent::Exact(2), n.clone())
+        );
+        let mut tree = n;
+        for _ in 0..6 {
+            tree = compute(DimOp::Add, tree.clone(), tree);
+        }
+        assert_eq!(tree.complexity().0, MAX_DIMENSION_NODES);
+        assert_eq!(compute(DimOp::Add, tree.clone(), tree), Extent::Unknown);
+    }
 }
