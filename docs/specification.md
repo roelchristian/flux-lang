@@ -1,6 +1,6 @@
 # Flux language reference
 
-**Draft 0.77 Potestas II**
+**Draft 0.78 Derivatio**
 
 Normative language and library rules, with reference implementation limits
 identified separately. See [examples](../examples/README.md),
@@ -1749,6 +1749,37 @@ tensor product: multiply the paired elements without adding zero.
 Convolving over no axes requires a rank-zero kernel and likewise only
 multiplies each element by its weight. The multiply-accumulate steps
 count toward the execution budget.
+
+### Attached fold and scan derivatives
+
+In canonical source, attach `/` or `\` to a lexically known binary
+callable name such as `minus/` or `math.hypot\`. The derivative is unary:
+supply one collection, use it tacitly, or reify the whole derivative
+with `&`. A lexical value with the same name is not a direct callable.
+The declaration spelling `name/N` still determines declared arity;
+separating the callable and punctuation preserves ordinary application.
+Intrinsic `+\` and `*\` use the same inclusive scan; their existing
+reductions `+/` and `*/` keep the original empty identities.
+
+```flux
+minus(a:z,b:z):z := - a b
+difference := minus/ [10z 3z 2z]
+running := minus\ [10z 3z 2z]
+```
+
+These yield `?1 5` and `[10 7 5]`. Reduction is seedless and left ordered;
+an empty sequence gives absence. Inclusive scan starts with the first
+element and returns one prefix result per input element, preserving
+empty and singleton inputs without calling the reducer. It does not
+add an initial seed; `\: F SEED XS` is the separate seeded operation.
+
+For an array, `f/[AXES] A` reduces one or several one-based axes
+using the same order and optional-cell contract as `@/[AXES]`.
+`f\[AXIS] A` scans one existing axis without changing the shape;
+each lane is inclusive and ordered. These callbacks need not be
+associative, and the derivatives do not fuse, reorder, or execute
+any returned action. Historical syntax retains the old interpretation
+of adjacent punctuation.
 
 ### Indexed sequence operations and limits
 

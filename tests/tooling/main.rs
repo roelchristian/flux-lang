@@ -5,6 +5,7 @@ mod aesthetics;
 mod canon;
 mod cli;
 mod constantia;
+mod derivatio;
 mod instrumenta;
 mod layout;
 mod operation_catalogue;

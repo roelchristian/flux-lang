@@ -121,6 +121,25 @@ impl Parser {
         if t.text.starts_with("&\"") {
             return self.formatting_function(&t);
         }
+        if self.derivative_candidate(self.pos - 1) {
+            if let Some(derived) = self.derivative_at(self.pos - 1, self.expression_binding(&t)?)? {
+                self.pos = derived.end;
+                let mut args =
+                    derived.operands(self.canonical(&t.text), t.start..t.end, &mut self.origins);
+                let input_start = self.offset();
+                args.push(self.expr(effect)?);
+                let end = self.toks[self.pos - 1].end;
+                if let Some(layout) = &mut self.formatting_applications {
+                    layout.push(FormattingApplication {
+                        span: derived.span.start..end,
+                        operator: derived.span,
+                        operands: std::iter::once(input_start..end).collect(),
+                        tacit: false,
+                    });
+                }
+                return Ok(Expr::Call(derived.op.into(), args));
+            }
+        }
         if let Some(qualifier) = self.axis_qualifier(&t)? {
             let mut args = vec![qualifier.expression(&mut self.origins)];
             let roles = qualifier.builtin.tacit_operands();
@@ -415,6 +434,18 @@ impl Parser {
                     return self.compact_anonymous_tacit(width, 0);
                 }
                 let n = self.next()?;
+                if self.derivative_candidate(self.pos - 1) {
+                    if let Some(derived) =
+                        self.derivative_at(self.pos - 1, self.expression_binding(&n)?)?
+                    {
+                        self.pos = derived.end;
+                        return Ok(derived.reference(
+                            self.canonical(&n.text),
+                            n.start..n.end,
+                            &mut self.origins,
+                        ));
+                    }
+                }
                 if self.syntax == super::SyntaxPolicy::Historical
                     && n.text == ".{"
                     && n.start == n.end
@@ -648,6 +679,22 @@ impl Parser {
                 return Ok(expression);
             }
             if let Some(t) = self.toks.get(self.pos) {
+                if self.derivative_candidate(self.pos) {
+                    if let Some(derived) =
+                        self.derivative_at(self.pos, self.expression_binding(t)?)?
+                    {
+                        let start = t.start;
+                        let span = t.start..t.end;
+                        let name = self.canonical(&t.text);
+                        self.pos = derived.end;
+                        let expr = derived.reference(name, span, &mut self.origins);
+                        return Ok(super::originated(
+                            expr,
+                            Some(start..derived.span.end),
+                            &mut self.origins,
+                        ));
+                    }
+                }
                 if structural::path(&t.text) {
                     let t = self.next()?;
                     let span = t.start..t.end;

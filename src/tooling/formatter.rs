@@ -121,7 +121,26 @@ fn attached_type_suffix(tokens: &[Token], i: usize, suffix: [&str; 2]) -> bool {
         })
 }
 
-fn spacing(source: &str, tokens: &[Token], stages: &[bool], i: usize) -> usize {
+fn derivative_edge(tokens: &[Token], i: usize, syntax: SyntaxPolicy) -> bool {
+    if syntax != SyntaxPolicy::Canonical || i == 0 {
+        return false;
+    }
+    let first = &tokens[i - 1].text;
+    let second = &tokens[i].text;
+    crate::parser::derivation_pair(first, second)
+        || (second == "["
+            && i >= 2
+            && crate::parser::derivation_pair(&tokens[i - 2].text, first)
+            && tokens[i - 2].end == tokens[i - 1].start)
+}
+
+fn spacing(
+    source: &str,
+    tokens: &[Token],
+    stages: &[bool],
+    i: usize,
+    syntax: SyntaxPolicy,
+) -> usize {
     if stages[i] {
         return 1;
     }
@@ -150,6 +169,7 @@ fn spacing(source: &str, tokens: &[Token], stages: &[bool], i: usize) -> usize {
     if adjacent
         && (matches!(first, "&" | "#" | "!" | "?" | ":#")
             || second == "[" && crate::parser::axis_qualifier_head(first)
+            || derivative_edge(tokens, i, syntax)
             || header_edge(tokens, i)
             || attached_type_suffix(tokens, i, ["/", "1"])
             || tilde_identifier(&tokens[i - 1], &tokens[i])
@@ -337,6 +357,7 @@ fn structure(
     stages: &[bool],
     layout: &mut [Layout],
     delta: &mut [isize],
+    syntax: SyntaxPolicy,
 ) {
     for group in groups(tokens) {
         if group.end <= group.start + 1 {
@@ -440,7 +461,8 @@ fn structure(
                     invalid = true;
                     break;
                 }
-                let width = widths[mark] - widths[start] - spacing(source, tokens, stages, start);
+                let width =
+                    widths[mark] - widths[start] - spacing(source, tokens, stages, start, syntax);
                 fields.push((mark, width));
             } else {
                 invalid = true;
@@ -465,6 +487,7 @@ fn render(
     stages: &[bool],
     layout: &[Layout],
     delta: &[isize],
+    syntax: SyntaxPolicy,
 ) -> String {
     let mut output = Output {
         text: String::with_capacity(source.len()),
@@ -502,7 +525,7 @@ fn render(
         let pad = if i == 0 {
             0
         } else {
-            spacing(source, tokens, stages, i).max(layout[i].pad)
+            spacing(source, tokens, stages, i, syntax).max(layout[i].pad)
         };
         output.write(&token.text, depth as usize, pad);
     }
@@ -519,7 +542,12 @@ fn render(
     output.text
 }
 
-fn token_structure_matches(old: &[Token], new: &[Token], offside: bool) -> bool {
+fn token_structure_matches(
+    old: &[Token],
+    new: &[Token],
+    offside: bool,
+    syntax: SyntaxPolicy,
+) -> bool {
     old.iter()
         .map(|t| (&t.text, t.start == t.end))
         .eq(new.iter().map(|t| (&t.text, t.start == t.end)))
@@ -535,6 +563,7 @@ fn token_structure_matches(old: &[Token], new: &[Token], offside: bool) -> bool 
                     || nominal_bracket(left, right)
                     || tilde_identifier(left, right)
                     || header_edge(old, j + 1)
+                    || derivative_edge(old, j + 1, syntax)
                     || offside
                         && (left.text == "@" && matches!(right.text.as_str(), "{" | "=")
                             || left.text == "$" && right.text.bytes().all(|b| b.is_ascii_digit()));
@@ -556,7 +585,13 @@ fn normalize_gap(output: &mut String, gap: &str, final_gap: bool) {
     });
 }
 
-fn offside_candidate(source: &str, tokens: &[Token], stages: &[bool], space: bool) -> String {
+fn offside_candidate(
+    source: &str,
+    tokens: &[Token],
+    stages: &[bool],
+    space: bool,
+    syntax: SyntaxPolicy,
+) -> String {
     let mut output = String::with_capacity(source.len());
     for (i, token) in tokens.iter().enumerate() {
         let gap = original_gap(source, tokens, i);
@@ -566,7 +601,10 @@ fn offside_candidate(source: &str, tokens: &[Token], stages: &[bool], space: boo
         if !space || i == 0 || line_break(gap) || gap.contains("--") || aligned {
             normalize_gap(&mut output, gap, false);
         } else {
-            output.extend(std::iter::repeat_n(' ', spacing(source, tokens, stages, i)));
+            output.extend(std::iter::repeat_n(
+                ' ',
+                spacing(source, tokens, stages, i, syntax),
+            ));
         }
         // Triple-quoted strings can contain meaningful whitespace and CRLF.
         // Reconstruct source gaps, never rewrite a literal's token bytes.
@@ -596,16 +634,16 @@ fn format_offside(
     // and break positions, including within explicitly delimited islands.
     // If a compact horizontal spelling is sensitive, retain its original gaps.
     for space in [true, false] {
-        let candidate = offside_candidate(source, tokens, stages, space);
+        let candidate = offside_candidate(source, tokens, stages, space, syntax);
         // The original bytes have already passed this lexer and layout
         // translation. Only changed text needs independent validation.
         if candidate == source {
             return Ok(candidate);
         }
         if syntax.lex(&candidate).is_ok_and(|tokens_after| {
-            token_structure_matches(tokens, &tokens_after, true)
+            token_structure_matches(tokens, &tokens_after, true, syntax)
                 && crate::layout::translate_with_syntax(&candidate, tokens_after, syntax)
-                    .is_ok_and(|after| token_structure_matches(explicit, &after, true))
+                    .is_ok_and(|after| token_structure_matches(explicit, &after, true, syntax))
         }) {
             return Ok(candidate);
         }
@@ -638,7 +676,7 @@ pub(crate) fn format(
         let preceding = if i == 0 {
             0
         } else {
-            spacing(source, &tokens, &stages, i)
+            spacing(source, &tokens, &stages, i, syntax)
         };
         widths.push(widths[i] + token.text.len() + preceding);
     }
@@ -653,15 +691,24 @@ pub(crate) fn format(
         &mut layout,
         &mut delta,
     );
-    structure(source, &tokens, &widths, &stages, &mut layout, &mut delta);
-    let result = render(source, &tokens, &stages, &layout, &delta);
+    structure(
+        source,
+        &tokens,
+        &widths,
+        &stages,
+        &mut layout,
+        &mut delta,
+        syntax,
+    );
+    let result = render(source, &tokens, &stages, &layout, &delta, syntax);
     if result == source {
         return Ok(result);
     }
     if !syntax.lex(&result).is_ok_and(|new| {
-        token_structure_matches(&tokens, &new, false)
-            && crate::layout::translate_with_syntax(&result, new, syntax)
-                .is_ok_and(|formatted| token_structure_matches(&translated, &formatted, false))
+        token_structure_matches(&tokens, &new, false, syntax)
+            && crate::layout::translate_with_syntax(&result, new, syntax).is_ok_and(|formatted| {
+                token_structure_matches(&translated, &formatted, false, syntax)
+            })
     }) {
         return Err(Error::new(
             base,

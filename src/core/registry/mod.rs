@@ -382,6 +382,14 @@ pub static REGISTRY: &[Builtin] = with_math_catalog!(math_registry(
         Table,
         Collection
     ),
+    internal!(InclusiveScan, "\0derivatio.scan", 2, Fold, Collection),
+    internal!(
+        ArrayInclusiveScanAxis,
+        "\0derivatio.scan-axis",
+        3,
+        Fold,
+        Collection
+    ),
     internal!(ToNatural, ":n", 1, Conversion, Elementwise),
     internal!(ToInteger, ":z", 1, Conversion, Elementwise),
     internal!(ToRational, ":q", 1, Conversion, Elementwise),

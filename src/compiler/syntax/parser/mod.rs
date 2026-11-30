@@ -15,6 +15,8 @@ mod blocks;
 mod combinators;
 mod comprehensions;
 mod declarations;
+mod derivations;
+pub(crate) use derivations::derivation_pair;
 mod dense_literals;
 mod expressions;
 mod lookahead;

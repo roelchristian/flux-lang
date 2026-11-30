@@ -271,6 +271,8 @@ fn target(
                         | CoreOp::Default
                         | CoreOp::ComprehensionDictionary
                         | CoreOp::ComprehensionRows
+                        | CoreOp::InclusiveScan
+                        | CoreOp::ArrayInclusiveScanAxis
                         | CoreOp::RenderScalar
                         | CoreOp::RenderFormat
                 )

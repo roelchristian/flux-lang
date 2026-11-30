@@ -439,6 +439,40 @@ impl Eval<'_> {
                     "table inspection requires checked operand evidence",
                 ));
             }
+            InclusiveScan => {
+                let (callback, source) = (a(), a());
+                let V::Sequence(source) = source else {
+                    return Err(invariant(span, "expected checked inclusive scan sequence"));
+                };
+                let Type::Seq(item) = ty else {
+                    return Err(invariant(span, "expected checked inclusive scan result"));
+                };
+                if source.len() <= 1 {
+                    self.charge_work(source.len(), span)?;
+                    return Ok(V::Sequence(source));
+                }
+                let mut acc = V::Unit;
+                let values = resources::SharedValues::try_build(
+                    source.len(),
+                    source.iter().enumerate().map(|(i, value)| {
+                        self.charge_work(1, span)?;
+                        acc = if i == 0 {
+                            value.clone()
+                        } else {
+                            self.apply_dyadic(
+                                &callback,
+                                (acc.clone(), item),
+                                (value.clone(), item),
+                                item,
+                                span,
+                            )?
+                        };
+                        Ok(acc.clone())
+                    }),
+                    |message| error(span, message),
+                )?;
+                return Ok(V::Sequence(values));
+            }
             Reduce => return Err(invariant(span, "checked reduce requires operand evidence")),
             LinEye | LinDiag | LinTrace | LinNorm | LinFrob | LinDet | LinRank | LinSolve
             | LinInv | LinPow | LinLu | LinQr | LinCholesky | LinLstsq => {
@@ -447,13 +481,44 @@ impl Eval<'_> {
                     "checked linear algebra requires operand evidence",
                 ));
             }
-            ArrayReshape | ArrayForm | ArrayShape | ArrayRavel | ArrayAt | ArrayMap | ArrayZip
-            | ArrayOuter | ArrayRankMap | ArrayScan | ArrayWindows | SequenceWindowMap
-            | PrefixWindowMap | SuffixWindowMap | SequenceBlockMap | ArraySelect | ArrayGrade
-            | ArrayPermute | ArrayAxes | ArraySection | ArrayReduce | ArrayFold | ArrayScanAxis
-            | ArraySumAxis | ArrayDot | ArrayMatMul | ArrayDiag | ArrayRankPair | ArrayStack
-            | ArrayReduceAxes | ArrayFoldAxes | ArrayContract | ArrayGather | ArrayScatter
-            | ArrayWindow | ArrayWindowMap | ArrayConvolve => {
+            ArrayReshape
+            | ArrayForm
+            | ArrayShape
+            | ArrayRavel
+            | ArrayAt
+            | ArrayMap
+            | ArrayZip
+            | ArrayOuter
+            | ArrayRankMap
+            | ArrayScan
+            | ArrayWindows
+            | SequenceWindowMap
+            | PrefixWindowMap
+            | SuffixWindowMap
+            | SequenceBlockMap
+            | ArraySelect
+            | ArrayGrade
+            | ArrayPermute
+            | ArrayAxes
+            | ArraySection
+            | ArrayReduce
+            | ArrayFold
+            | ArrayScanAxis
+            | ArrayInclusiveScanAxis
+            | ArraySumAxis
+            | ArrayDot
+            | ArrayMatMul
+            | ArrayDiag
+            | ArrayRankPair
+            | ArrayStack
+            | ArrayReduceAxes
+            | ArrayFoldAxes
+            | ArrayContract
+            | ArrayGather
+            | ArrayScatter
+            | ArrayWindow
+            | ArrayWindowMap
+            | ArrayConvolve => {
                 return Err(invariant(
                     span,
                     "checked array operation requires operand evidence",

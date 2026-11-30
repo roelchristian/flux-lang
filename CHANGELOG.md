@@ -4,6 +4,15 @@ Current rules: [language reference](docs/specification.md). Early drafts, plans,
 reviews, and measurements survive in the [pinned archive index](https://github.com/roelchristian/flux-lang/blob/7562ea9f8b3048f92ce858d7646409f69f977d50/docs/archive/README.md).
 For later snapshots, use the [reference history](https://github.com/roelchristian/flux-lang/commits/main/docs/specification.md).
 
+## Draft 0.78 Derivatio
+
+- Attach reduction and inclusive scan to checked binary callable names,
+  in direct expressions, tacit bodies, or reified function values.
+- Support ordered seedless reductions across qualified array axes and
+  inclusive shape-preserving scans along an explicit array axis.
+- Preserve existing declaration arities, seeded scans, intrinsic reduction
+  identities, and historical admission.
+
 ## Draft 0.77 Potestas II
 
 - Independently check finite host requirements on plain and clearly

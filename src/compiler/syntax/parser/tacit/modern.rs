@@ -442,7 +442,67 @@ impl Parser {
         let token = self.next()?;
         let start = token.start;
         let adjacent = self.offset() == token.end;
-        let kind = if let Some(scalar) = scalar_literal(&token) {
+        let derived = if self.derivative_candidate(self.pos - 1) {
+            self.derivative_at(self.pos - 1, self.expression_binding(&token)?)?
+        } else {
+            None
+        };
+        let kind = if let Some(derived) = derived {
+            self.pos = derived.end;
+            let mark = self.origins.len();
+            let name = self.canonical(&token.text);
+            let name_span = token.start..token.end;
+            if matches!(position, Position::Callback) {
+                let reference = derived.reference(name, name_span, &mut self.origins);
+                Kind::Nested(reference, self.origins.split_off(mark))
+            } else {
+                let mut args = Vec::with_capacity(3);
+                if let Some(axis) = &derived.axis {
+                    let axis = axis.expression(&mut self.origins);
+                    args.push(Tacit {
+                        kind: Kind::Embedded(axis, self.origins.split_off(mark)),
+                        span: derived.span.clone(),
+                    });
+                }
+                let callback = super::super::derivations::Derivative::callback(
+                    name,
+                    name_span.clone(),
+                    &mut self.origins,
+                );
+                args.push(Tacit {
+                    kind: Kind::Embedded(callback, self.origins.split_off(mark)),
+                    span: name_span,
+                });
+                let explicit = matches!(position, Position::Root) && !boundary(self.peek());
+                let input = if explicit {
+                    self.modern_term(level, cx, Position::Branch, captures)?
+                } else {
+                    if cx.cx.arity != 1 {
+                        return Err(Error::new(
+                            start,
+                            "an implicit fold or scan source needs unary input",
+                        )
+                        .with_excerpt(derived.span.end));
+                    }
+                    Tacit {
+                        kind: Kind::Input(0),
+                        span: derived.span.clone(),
+                    }
+                };
+                if explicit {
+                    if let Some(layout) = &mut self.formatting_applications {
+                        layout.push(FormattingApplication {
+                            span: start..input.span.end,
+                            operator: derived.span,
+                            operands: std::iter::once(input.span.clone()).collect(),
+                            tacit: true,
+                        });
+                    }
+                }
+                args.push(input);
+                Kind::Direct(derived.op.into(), args)
+            }
+        } else if let Some(scalar) = scalar_literal(&token) {
             Kind::Constant(scalar?)
         } else if let Some(qualifier) = self.axis_qualifier(&token)? {
             let mark = self.origins.len();
@@ -748,7 +808,9 @@ impl Parser {
                     let nested = self.compact_anonymous_tacit(width, level)?;
                     Kind::Nested(nested, self.origins.split_off(mark))
                 }
-                "&" if matches!(position, Position::Callback) => {
+                "&" if matches!(position, Position::Callback)
+                    || self.derivative_candidate(self.pos) =>
+                {
                     let mark = self.origins.len();
                     self.pos -= 1;
                     let expr = self.expr(false)?;

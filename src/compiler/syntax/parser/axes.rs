@@ -10,7 +10,7 @@ pub(crate) struct AxisForm {
 }
 
 impl AxisForm {
-    const fn exact(builtin: &'static str, minimum: usize, list: bool) -> Self {
+    pub(super) const fn exact(builtin: &'static str, minimum: usize, list: bool) -> Self {
         Self {
             builtin,
             minimum,
@@ -104,7 +104,16 @@ impl Parser {
         &self,
         start: usize,
     ) -> PResult<Option<(AxisQualifier, usize)>> {
-        if self.syntax != SyntaxPolicy::Canonical || !qualifier_head(self.at(start)) {
+        self.axis_qualifier_forms_at(start, self.at(start), qualifier_forms(self.at(start)))
+    }
+
+    pub(super) fn axis_qualifier_forms_at(
+        &self,
+        start: usize,
+        spelling: &str,
+        forms: &[AxisForm],
+    ) -> PResult<Option<(AxisQualifier, usize)>> {
+        if self.syntax != SyntaxPolicy::Canonical || forms.is_empty() {
             return Ok(None);
         }
         let Some(open) = self
@@ -135,7 +144,7 @@ impl Parser {
                 .with_excerpt(token.end)
                 .with_help("Use the named arr operation for computed axes or ranks."));
             };
-            if self.at(start) != "@:" && n == 0 {
+            if spelling != "@:" && n == 0 {
                 return Err(
                     Error::new(token.start, "axes in attached qualifiers are one-based")
                         .with_excerpt(token.end),
@@ -153,7 +162,7 @@ impl Parser {
             }
             dimensions.push(Expr::Num(format!("{n}n")));
         }
-        let form = qualifier_forms(self.at(start))
+        let form = forms
             .iter()
             .find(|form| form.accepts(dimensions.len()))
             .ok_or_else(|| {

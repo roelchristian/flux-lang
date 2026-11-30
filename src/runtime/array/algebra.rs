@@ -96,6 +96,10 @@ pub(super) enum LaneOp<'a> {
         callback: &'a V,
         item: &'a Type,
     },
+    Inclusive {
+        callback: &'a V,
+        item: &'a Type,
+    },
     Seeded {
         callback: &'a V,
         seed: &'a V,
@@ -113,11 +117,13 @@ pub(super) fn along_axis(
     span: Span,
 ) -> R<V> {
     let width = input.shape[axis];
-    let scan = matches!(op, LaneOp::Seeded { scan: true, .. });
+    let seeded_scan = matches!(op, LaneOp::Seeded { scan: true, .. });
+    let inclusive = matches!(op, LaneOp::Inclusive { .. });
+    let scan = seeded_scan || inclusive;
     let mut shape = input.shape.to_vec();
-    if scan {
+    if seeded_scan {
         shape[axis] += 1;
-    } else {
+    } else if !scan {
         shape.remove(axis);
     }
     // Check total output volume and widened axes before allocating or
@@ -154,7 +160,8 @@ pub(super) fn along_axis(
         }
     }
     let lease = resources::reserve_for::<V>(n).map_err(|message| error(span, message))?;
-    let lanes = if scan { n / (width + 1) } else { n };
+    let output_width = width + usize::from(seeded_scan);
+    let lanes = if scan { n / output_width } else { n };
     let stride = input.shape[axis + 1..].iter().product::<usize>();
     let base = |lane, len| (lane / stride) * len * stride + lane % stride;
     let scatter = scan && stride != 1;
@@ -218,6 +225,20 @@ pub(super) fn along_axis(
                     })
                     .transpose()?;
                 V::Optional(acc.map(Rc::new))
+            }
+            LaneOp::Inclusive { callback, item } => {
+                let mut acc = items
+                    .next()
+                    .ok_or_else(|| invariant(span, "empty checked inclusive scan lane"))?;
+                eval.charge_work(1, span)?;
+                let output = base(lane, width);
+                emit(&mut result, output, acc.clone());
+                for (i, value) in items.enumerate() {
+                    eval.charge_work(1, span)?;
+                    acc = eval.apply_dyadic(callback, (acc, item), (value, item), item, span)?;
+                    emit(&mut result, output + (i + 1) * stride, acc.clone());
+                }
+                acc
             }
             LaneOp::Seeded {
                 callback,

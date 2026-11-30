@@ -20,6 +20,8 @@ const CALLBACKS: &[(&str, usize)] = &[
     ("arr.reds", 1),
     ("arr.folds", 1),
     ("arr.scan", 0),
+    (crate::core::derivatio::SCAN, 0),
+    (crate::core::derivatio::SCAN_AXIS, 1),
     ("arr.grade", 0),
     ("arr.red", 1),
     ("arr.fold", 1),
@@ -74,6 +76,12 @@ impl Engine<'_> {
             ),
             "@[]" | "@][" => (vec![n, f(sa.clone(), b.clone()), sa], s(b)),
             "@[" | "@]" => (vec![f(sa.clone(), b.clone()), sa], s(b)),
+            crate::core::derivatio::SCAN => {
+                (vec![f(a.clone(), f(a.clone(), a.clone())), sa.clone()], sa)
+            }
+            crate::core::derivatio::SCAN_AXIS => {
+                (vec![n, f(a.clone(), f(a.clone(), a)), aa.clone()], aa)
+            }
             "arr.scan" => (vec![f(b.clone(), f(a, b.clone())), b.clone(), aa], array(b)),
             "arr.windows" => (vec![n, sa.clone()], s(sa)),
             "arr.select" => (vec![dims, sa.clone()], o(sa)),

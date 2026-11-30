@@ -84,11 +84,16 @@ impl Builtin {
                 | ActResApply | ActOptApply | SeqAp | StreamDrop | StreamZip | StreamConcat
                 | StreamInterleave | ArraySumAxis | ArrayAxes | ArrayGather | ArrayScatter,
             ) => (&[], true),
-            Some(Reduce | Fold | Scan | ArrayScan | StreamFoldWith | StreamScan) => {
-                (&[(0, 2)], true)
-            }
             Some(
-                ArrayReduce | ArrayReduceAxes | ArrayFold | ArrayFoldAxes | ArrayScanAxis
+                Reduce | Fold | Scan | InclusiveScan | ArrayScan | StreamFoldWith | StreamScan,
+            ) => (&[(0, 2)], true),
+            Some(
+                ArrayReduce
+                | ArrayReduceAxes
+                | ArrayFold
+                | ArrayFoldAxes
+                | ArrayScanAxis
+                | ArrayInclusiveScanAxis
                 | StreamFold,
             ) => (&[(1, 2)], true),
             Some(InnerJoin | LeftJoin | RightJoin | FullJoin | SemiJoin | AntiJoin) => {
