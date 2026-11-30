@@ -59,6 +59,7 @@ enum Kind {
     Capture(String),
     Compose(Box<Tacit>, Box<Tacit>),
     BindCompose(Box<Tacit>, Box<Tacit>),
+    SameKeyJoin(String, Box<Tacit>, Box<Tacit>, Box<Tacit>),
     Chain(Vec<Tacit>),
     Pair(Vec<Tacit>),
     Sequence(Vec<Tacit>),
@@ -166,6 +167,21 @@ fn branch(tacit: Tacit, cx: Context, origins: &mut Vec<Origin>) -> Expr {
             let g = function(*g, cx.function(), origins, true);
             let h = branch(*h, cx, origins);
             Expr::Call("@>>".into(), vec![g, h])
+        }
+        Kind::SameKeyJoin(name, key, left, right) => {
+            let key_start = origins.len();
+            let key = function(*key, cx.function(), origins, true);
+            let operand_mark = origins.len();
+            let left = branch(*left, cx, origins);
+            let right = branch(*right, cx, origins);
+            structural::same_key_join(
+                &name,
+                key,
+                [left, right],
+                span.start,
+                key_start..operand_mark,
+                origins,
+            )
         }
         Kind::Chain(mut terms) => {
             // Parse storage stays flat. Emit postorder in the same order as

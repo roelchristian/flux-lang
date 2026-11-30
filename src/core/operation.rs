@@ -39,6 +39,7 @@ pub enum CoreOp {
     Filter,
     Group,
     Aggregate,
+    GroupedReduce,
     Extend,
     SortAsc,
     SortDesc,

@@ -802,7 +802,7 @@ fn lex_with<const TEXTUS: bool>(
         }
         let start = i;
         if TEXTUS {
-            if let Some(op) = [".="]
+            if let Some(op) = [".=", "*=:", "*?:", "=:/"]
                 .into_iter()
                 .find(|op| bytes[i..].starts_with(op.as_bytes()))
             {

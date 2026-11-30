@@ -27,6 +27,12 @@ impl Engine<'_> {
         }
     }
 
+    pub(super) fn grouped_output(key: Type, summary: Type) -> Type {
+        Type::Table(b(Type::Record(Row {
+            fields: vec![("key".into(), key), ("summary".into(), summary)],
+            tail: None,
+        })))
+    }
     fn join_output(&self, op: &str, left: Type, right: Type) -> Type {
         Type::Table(b(match op {
             "*=" | "df.cross" => Type::Tuple(vec![left, right]),

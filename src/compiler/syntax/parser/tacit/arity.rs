@@ -232,6 +232,11 @@ impl Analyzer<'_> {
                     self.ordinary(end, depth + 1)?;
                 }
             }
+            "*=:" | "*?:" | ".@" | ".=" => {
+                self.term(end, depth + 1, false, false)?;
+                self.term(end, depth + 1, false, collect && word != ".@")?;
+                self.term(end, depth + 1, false, collect)?;
+            }
             "@" | "@." | "@," if self.text() == "{" => {
                 let open = self.at;
                 if let Some(close) = self.group(open, end) {

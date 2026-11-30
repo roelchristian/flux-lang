@@ -23,6 +23,7 @@ mod patterns;
 mod pipelines;
 mod program;
 mod structural;
+pub(crate) use structural::is_same_key_scope;
 mod tacit;
 #[cfg(test)]
 mod tests;

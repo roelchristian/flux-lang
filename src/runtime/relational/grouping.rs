@@ -317,6 +317,7 @@ pub(in crate::hir_eval) fn apply(
     rows: Collection,
     schema: Option<&Rc<TableSchema>>,
     span: Span,
+    keyed: bool,
 ) -> R<V> {
     admit_height(rows.len(), span)?;
     let source_layout = rows.schema().cloned();
@@ -356,9 +357,19 @@ pub(in crate::hir_eval) fn apply(
         let schema = layout(schema, span)?;
         let mut out = Tracked::exact(groups.items.len(), span)?;
         for (key, items) in groups.items {
-            let partial = eval.apply(f.clone(), vec![key], span)?;
-            out.items
-                .push(eval.apply(partial, vec![items.wrap(source_layout.clone())], span)?);
+            let row = if keyed {
+                let summary =
+                    eval.apply(f.clone(), vec![items.wrap(source_layout.clone())], span)?;
+                V::Record(SharedValues::try_collect(
+                    2,
+                    span,
+                    [Ok(("key".into(), key)), Ok(("summary".into(), summary))],
+                )?)
+            } else {
+                let partial = eval.apply(f.clone(), vec![key], span)?;
+                eval.apply(partial, vec![items.wrap(source_layout.clone())], span)?
+            };
+            out.items.push(row);
         }
         Ok(Table::from_rows_tracked(out.items, schema, out.memory))
     } else {

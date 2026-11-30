@@ -720,12 +720,18 @@ impl Eval<'_> {
                     xs.schema().cloned(),
                 ))
             }
-            Group | Aggregate => {
+            Group | Aggregate | GroupedReduce => {
                 let key = a();
-                let summarizer = if op == Aggregate { Some(a()) } else { None };
+                let summarizer = if op != Group { Some(a()) } else { None };
                 let rows = collection(a(), span)?;
                 return super::super::relational::grouping::apply(
-                    self, key, summarizer, rows, schema, span,
+                    self,
+                    key,
+                    summarizer,
+                    rows,
+                    schema,
+                    span,
+                    op == GroupedReduce,
                 );
             }
             Extend => {

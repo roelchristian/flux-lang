@@ -246,6 +246,7 @@ pub(super) fn dynamic_schema_operation(op: CoreOp) -> bool {
         CoreOp::TableFrom
             | CoreOp::TableRows
             | CoreOp::Aggregate
+            | CoreOp::GroupedReduce
             | CoreOp::Extend
             | CoreOp::Cartesian
             | CoreOp::CsvRead

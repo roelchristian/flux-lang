@@ -1112,6 +1112,29 @@ order. A duplicate by Flux key equivalence (including equal decimal values
 with different scales) is a fatal error at the duplicate key **before** its
 value is evaluated. Rendering and mapping preserve insertion order.
 
+### Shared-key joins and grouped summaries
+
+`*=: KEY LEFT RIGHT` and `*?: KEY LEFT RIGHT` are the shared-key
+forms of inner and left equijoins. A computed key expression is evaluated
+once before the two table operands. Capture-free authored selectors and
+selector tuples can be instantiated independently against the two row
+schemas when their checked key type is common. These joins
+preserve the corresponding two-key operation's ordering, duplicate
+combinations, equality and unmatched-row rules. With only one table written
+in a unary tacit body, the enclosing input is the left table and the written
+table is the right. A grouped unary tacit
+tuple, such as `(.account, .period)`, can select a compound key.
+
+`=:/ KEY SUMMARY TABLE` groups a table by the unary key callback and
+invokes the unary summary callback once per group. The callback receives
+a table with the original checked layout and the group's rows in source
+order. The result is a table with two fields, `key` and `summary`, in that
+order. Keys follow their first occurrence; all keys are evaluated before
+any group is summarized. Empty input invokes neither callback and
+retains the checked result layout. A summary can be scalar or structured;
+it is neither unwrapped nor executed if it returns a contextual value.
+For example, `=:/ .city (+/ .amount) rows` yields one sum per city.
+
 ### Sequence comprehensions
 
 `[PROJECTION ; SOURCE]` constructs a sequence. An authored semicolon at
