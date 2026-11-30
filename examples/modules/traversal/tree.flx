@@ -1,5 +1,6 @@
 >> (tree, map, fold, traverse)
 << "stream"
+<< "./ordered.flx" : ordered
 
 tree[~a] ::
     | leaf ~a
@@ -40,10 +41,9 @@ restore(t: tree[~a], xs: [~b], start: n): (tree[~b], n) := ?= t =>
         right := restore r xs (.2 left)
         (node (.1 left) (.1 right), .2 right)
 
-decoder(t: tree[~a]): [~b] -> tree[~b] := \ xs -> .1 (restore t xs 1n)
-
---- Gather in left-to-right order before asking the effect to traverse.
---- Mapping the decoder never invokes the user's callback again.
+rebuild(t: tree[~a], values: [~b]): (tree[~b], n) :=
+    rebuilt := restore t values 1n
+    (.1 rebuilt, - (.2 rebuilt) 1n)
 
 traverse(f: ~a -> ~m[~b], t: tree[~a]): ~m[tree[~b]] | traversal ~m :=
-    @: (decoder t) (@>/ f (leaves t))
+    ordered.traverse f &leaves &rebuild t

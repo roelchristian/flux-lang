@@ -147,5 +147,96 @@ deferred : !(t.tree[z]) := @>/ &observe tree
         "tree.flx",
         include_str!("../../examples/modules/traversal/tree.flx"),
     );
+    fixture.write(
+        "ordered.flx",
+        include_str!("../../examples/modules/traversal/ordered.flx"),
+    );
     fixture.accepts("", "0b\nready\n1\n2\n9\n1\n2\n9\n");
+}
+
+const COUNTED_CODEC: &str = include_str!("../../examples/modules/traversal/ordered.flx");
+
+#[test]
+fn checked_rebuild_rejects_mismatched_length_before_invocation_and_requires_exact_count() {
+    let program = r#"<< "./ordered.flx" : ordered
+
+rebuild(values: [z]): ([z], n) := (values, REPORT)
+checked : [z] := ordered.checked_rebuild &rebuild 2n VALUES
+
+!^ =>
+    ! print checked
+"#;
+    let fixture = Fixture::canonical(
+        &program
+            .replace("REPORT", "# values")
+            .replace("VALUES", "[3z 4z]"),
+    );
+    fixture.write("ordered.flx", COUNTED_CODEC);
+    fixture.accepts("", "[3 4]\n");
+
+    for (report, values) in [
+        ("1n", "[3z 4z]"),
+        ("3n", "[3z 4z]"),
+        ("// (# values) 0n", "[3z]"),
+        ("// (# values) 0n", "[3z 4z 5z]"),
+    ] {
+        let fixture =
+            Fixture::canonical(&program.replace("REPORT", report).replace("VALUES", values));
+        fixture.write("ordered.flx", COUNTED_CODEC);
+        for mode in ["run-hir", ""] {
+            let result = fixture.cli(mode, "");
+            let stderr = String::from_utf8_lossy(&result.stderr);
+            assert!(!result.status.success() && result.stdout.is_empty());
+            assert!(stderr.contains("cannot unwrap ?0"), "{mode}: {stderr}");
+            assert!(!stderr.contains("division"), "{mode}: {stderr}");
+        }
+    }
+}
+
+#[test]
+fn counted_traversal_keeps_native_stop_suspension_and_empty_product() {
+    let source = r#"<< "./ordered.flx" : ordered
+<< "actopt"
+
+crate[~a] ::
+    | packed [~a]
+
+items(x: crate[~a]): [~a] := ?= x =>
+    packed values : values
+
+restore(original: crate[~a], values: [~b]): (crate[~b], n) :=
+    (packed values, # values)
+poison(original: crate[~a], values: [~b]): (crate[~b], n) := ?! ?0
+missing(x: z): ?z := ? (= x 1z) ?0 (?1 (// x 0z))
+alternatives(x: z): [z] := [x (+ x 10z)]
+trace(x: z): !z := ! =>
+    line := ! print x
+    + x 3z
+
+stop_on_first(x: z): actopt[z] := actopt.wrap (! =>
+    line := ! print x
+    ? (= x 1z) ?0 (?1 (// x 0z)))
+
+source : crate[z] := packed [1z 2z]
+stopped : ?crate[z] := ordered.traverse &missing &items &poison source
+empty : crate[z] := packed []
+products : [crate[z]] := ordered.traverse &alternatives &items &restore empty
+deferred : !crate[z] := ordered.traverse &trace &items &restore source
+stop_action : actopt[crate[z]] := ordered.traverse &stop_on_first &items &poison source
+
+!^ =>
+    ! print "action pending"
+    ! print (! (actopt.unwrap stop_action))
+    ! print (?+ stopped)
+    ! print (@: &items products)
+    ! print "ready"
+    ! print (items (! deferred))
+    ! print (items (! deferred))
+"#;
+    let fixture = Fixture::canonical(source);
+    fixture.write("ordered.flx", COUNTED_CODEC);
+    fixture.accepts(
+        "",
+        "action pending\n1\n?0\n0b\n[[]]\nready\n1\n2\n[4 5]\n1\n2\n[4 5]\n",
+    );
 }
