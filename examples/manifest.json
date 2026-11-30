@@ -301,6 +301,10 @@
     "stdout": "(12, 16)\n((20, 7), (20, 7))\n(err halt, (err halt, 5))\n"
   },
   {
+    "entry": "examples/modules/effects/composition-demo.flx",
+    "stdout": "([?1 3 ?0 ?1 7], ?1 [9])\nstill suspended\nrunning\n?1 11\nrunning\n?1 11\n"
+  },
+  {
     "entry": "examples/modules/effects/transformers.flx",
     "stdout": "[?1 2 ?1 3 ?0 ?1 6 ?1 7]\nconstructed\nfirst\nerr missing\ncontinued\nok 9\nfirst\nok 7\nfunction first\nerr no function\n"
   },
