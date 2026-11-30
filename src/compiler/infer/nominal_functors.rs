@@ -32,13 +32,6 @@ impl Engine<'_> {
                     .schema_id(&declaration.owner)
                     .cloned()
                     .ok_or_else(|| self.err("context owner must be a generic nominal type"))?;
-                if self
-                    .result
-                    .nominal_constructor_positions
-                    .contains_key(&owner)
-                {
-                    return Err(self.err("contextual declarations for higher-kinded nominal types are not yet admitted"));
-                }
                 let arity = self.nominal_arities.get(&owner).copied().unwrap_or(0);
                 if let Some(&prior) = self.result.nominal_payload_positions.get(&owner) {
                     if family == ContextMethod::Map {
@@ -54,19 +47,20 @@ impl Engine<'_> {
                     }
                     continue;
                 }
-                let position =
-                    match declaration.payload {
-                        Some(position) if position < arity => position,
-                        None if arity == 1 => 0,
-                        _ if family == ContextMethod::Map => {
-                            return Err(self.err(
-                                "a multi-parameter Functor must designate a valid payload position",
-                            ))
-                        }
-                        _ => return Err(self.err(
-                            "a multi-parameter Foldable must designate a valid payload position",
-                        )),
-                    };
+                let kinded = self.result.nominal_constructor_positions.get(&owner);
+                let position = declaration
+                    .payload
+                    .or_else(|| (arity == 1).then_some(0))
+                    .filter(|position| {
+                        *position < arity && !kinded.is_some_and(|slots| slots.contains(position))
+                    })
+                    .ok_or_else(|| {
+                        self.err(if family == ContextMethod::Map {
+                            "a multi-parameter Functor must designate a valid payload position"
+                        } else {
+                            "a multi-parameter Foldable must designate a valid payload position"
+                        })
+                    })?;
                 self.result
                     .nominal_payload_positions
                     .insert(owner, position);
@@ -161,7 +155,14 @@ impl Engine<'_> {
                         ty: Class::constructor_obligation(*head),
                     });
                 }
-                if !valid_nominal_context_scheme(&owner, arity, position, *role, &scheme) {
+                if !valid_nominal_context_scheme(
+                    &owner,
+                    arity,
+                    position,
+                    self.result.nominal_constructor_positions.get(&owner),
+                    *role,
+                    &scheme,
+                ) {
                     return Err(self.err(invalid));
                 }
                 let symbol = self
@@ -238,6 +239,7 @@ impl Engine<'_> {
                     owner,
                     self.nominal_arities[owner],
                     self.result.nominal_payload_positions[owner],
+                    self.result.nominal_constructor_positions.get(owner),
                     *role,
                     scheme,
                 )

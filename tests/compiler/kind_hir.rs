@@ -250,3 +250,65 @@ wrap : ?z -> carrier[?_, z] := &held
         assert!(stdout.is_empty());
     }
 }
+
+#[test]
+fn kinded_functor_cannot_change_its_fixed_head_in_admitted_hir() {
+    use flux_lang::types::ConstructorHead;
+    let program = checked(
+        r#"
+tag[~m/1, ~a] ::
+    | tagged ~m[z] ~a
+map_tag(f: ~a -> ~b, x: tag[~m, ~a]): tag[~m, ~b] := ?= x =>
+    tagged meta item : tagged meta (@ f item)
+functor tag[2] ::
+    map := &map_tag
+inc(x: z): z := + x 1z
+x : tag[?_, z] := tagged (?1 7z) 4z
+y := @: &inc x
+! =>
+    ! print "must not run"
+"#,
+    );
+    let mut changed_call = program.clone();
+    let node = changed_call
+        .arena
+        .iter_mut()
+        .find(|node| matches!(&node.kind, ExprKind::Call(Target::NominalContext(..), _)))
+        .unwrap();
+    let Type::Applied(_, args) = &mut node.ty else {
+        unreachable!()
+    };
+    args[0] = Type::Constructor(Box::new(ConstructorHead::Seq));
+    let error = hir::validate(&changed_call).unwrap_err();
+    assert!(
+        error
+            .message
+            .contains("invalid nominal Functor map instance"),
+        "{error:?}"
+    );
+    let mut stdout = Vec::new();
+    hir_eval::run_with_output(&changed_call, &mut stdout).unwrap_err();
+    assert!(stdout.is_empty());
+
+    let mut specialized_method = program;
+    let method = specialized_method
+        .groups
+        .iter_mut()
+        .flatten()
+        .find(|def| def.formals.len() == 2)
+        .unwrap();
+    let Type::Fun(_, rest) = &mut method.scheme.ty else {
+        unreachable!()
+    };
+    let Type::Fun(_, result) = rest.as_mut() else {
+        unreachable!()
+    };
+    let Type::Applied(_, args) = result.as_mut() else {
+        unreachable!()
+    };
+    args[0] = Type::Constructor(Box::new(ConstructorHead::Optional));
+    let failure = hir::validate(&specialized_method).unwrap_err();
+    assert_eq!(failure.structured().unwrap().category, Category::InvalidHir);
+    hir_eval::run_with_output(&specialized_method, &mut stdout).unwrap_err();
+    assert!(stdout.is_empty());
+}
