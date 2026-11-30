@@ -53,11 +53,15 @@ enum Kind {
     Value(String),
     // Explicit nested function block, with its detached postorder origins.
     Nested(Expr, Vec<Origin>),
+    // A comprehension is an expression, not a callable receiving the input
+    // again. Only its source may refer to the surrounding input.
+    Embedded(Expr, Vec<Origin>),
     Capture(String),
     Compose(Box<Tacit>, Box<Tacit>),
     BindCompose(Box<Tacit>, Box<Tacit>),
     Chain(Vec<Tacit>),
     Pair(Vec<Tacit>),
+    Sequence(Vec<Tacit>),
     Product(Box<Tacit>, Box<Tacit>),
     Modifier(combinators::Combinator, Option<Box<Tacit>>, Box<Tacit>),
     Fork(Box<Tacit>, Vec<Tacit>),
@@ -124,6 +128,10 @@ fn branch(tacit: Tacit, cx: Context, origins: &mut Vec<Origin>) -> Expr {
     let body = match kind {
         Kind::Input(index) => return input(index, origins, Some(span)),
         Kind::Constant(value) => value,
+        Kind::Embedded(expr, detached) => {
+            origins.extend(detached);
+            expr
+        }
         Kind::Direct(name, operands) => Expr::Call(
             name,
             operands
@@ -180,6 +188,12 @@ fn branch(tacit: Tacit, cx: Context, origins: &mut Vec<Origin>) -> Expr {
             return result;
         }
         Kind::Pair(terms) => Expr::Tuple(
+            terms
+                .into_iter()
+                .map(|term| branch(term, cx, origins))
+                .collect(),
+        ),
+        Kind::Sequence(terms) => Expr::Array(
             terms
                 .into_iter()
                 .map(|term| branch(term, cx, origins))

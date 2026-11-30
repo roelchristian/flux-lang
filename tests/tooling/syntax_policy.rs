@@ -233,3 +233,59 @@ half(x:z):q := / 1z x
     assert!(check_source(&formatted).is_ok());
     assert_eq!(format_source(&formatted).unwrap(), formatted);
 }
+
+#[test]
+fn comprehension_semicolons_roundtrip_without_reviving_statement_delimiters() {
+    let src = r#"xs := [1z 2z 3z]
+--- Keep this semicolon; it is comment text.
+literal := "[. ; xs]"
+items := [[* . .; .] ; [[2z] [3z]]]
+"#;
+    let canonical = format_source(src).unwrap();
+    assert!(canonical.contains("[[* . . ; .] ;"), "{canonical}");
+    assert!(
+        canonical.contains("--- Keep this semicolon; it is comment text."),
+        "{canonical}"
+    );
+    assert!(canonical.contains(r#""[. ; xs]""#), "{canonical}");
+    assert_eq!(format_source(&canonical).unwrap(), canonical);
+    assert!(check_source(&canonical).is_ok());
+    assert!(check_source_with_syntax(&canonical, SyntaxPolicy::Historical).is_ok());
+
+    // The same punctuation outside a comprehension is still historical.
+    for historical in [
+        "x := 1z;\n",
+        "x := .{ a := 1z; b := 2z }\n",
+        "id(x: array[z; 2]): array[z; 2] := x\n",
+    ] {
+        assert!(check_source(historical).is_err(), "{historical}");
+        assert!(
+            check_source_with_syntax(historical, SyntaxPolicy::Historical).is_ok(),
+            "{historical}"
+        );
+    }
+}
+
+#[test]
+fn comprehension_qualifiers_preserve_offside_and_nested_delimiters_when_formatted() {
+    let source = r#"xs := [1z 2z 3z]
+xss := [[1z] [2z 3z]]
+result :=
+    before := [
+        (.1, .2) ; *: xs xs,
+        --- Retain this comment across formatting.
+        < .1 .2 ; > .2 2z,
+        < .1 3z
+    ]
+    after := [[* . . ; .] ; xss]
+    (before, after)
+!^ =>
+    ! print result
+"#;
+    let before = run_source(source).unwrap().stdout;
+    let formatted = format_source(source).unwrap();
+    assert_eq!(format_source(&formatted).unwrap(), formatted);
+    assert!(formatted.contains("--- Retain this comment across formatting."));
+    assert_eq!(run_source(&formatted).unwrap().stdout, before);
+    assert_eq!(before, "([(1, 3) (2, 3)], [[1] [4 9]])\n");
+}

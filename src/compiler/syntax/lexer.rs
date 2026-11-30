@@ -77,6 +77,31 @@ impl Delimiter {
     }
 }
 
+/// Authored semicolons immediately inside collection-expression delimiters.
+/// Lexical candidates only: the parser checks stage count and grammar.
+pub(crate) fn comprehension_separators(tokens: &[Token]) -> std::collections::HashSet<usize> {
+    let mut stack = Vec::new();
+    let mut stages = std::collections::HashSet::new();
+    for (i, token) in tokens.iter().enumerate() {
+        if let Some(delimiter) = Delimiter::opening(&token.text) {
+            let candidate = match token.text.as_str() {
+                "[" => !i
+                    .checked_sub(1)
+                    .is_some_and(|j| tokens[j].text == "array" && tokens[j].end == token.start),
+                _ => false,
+            };
+            stack.push((delimiter, candidate));
+        } else if let Some(end) = Delimiter::closing(&token.text) {
+            if stack.pop().is_none_or(|(open, _)| open != end) {
+                stack.clear();
+            }
+        } else if token.text == ";" && stack.last().is_some_and(|(_, candidate)| *candidate) {
+            stages.insert(token.start);
+        }
+    }
+    stages
+}
+
 pub(crate) fn is_ident(s: &str) -> bool {
     let mut bytes = s.bytes();
     bytes.next().is_some_and(ident_start) && bytes.all(ident_continue)

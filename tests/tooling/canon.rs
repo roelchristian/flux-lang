@@ -152,7 +152,7 @@ fn signa_diagnostics_and_help_distinguish_syntax_status() {
     let cases = [
         ("@>", "retired"),
         ("@?", "historical syntax only"),
-        (";", "reserved"),
+        (";", "Separate stages inside a collection comprehension"),
         ("~=", "not implemented"),
         ("@>^", "Canonical spelling: @**"),
     ];

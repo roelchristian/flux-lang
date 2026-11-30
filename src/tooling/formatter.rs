@@ -2,7 +2,10 @@
 //! Never render a reconstructed AST: even filtered punctuation and comments
 //! belong to the user's original source.
 use crate::{
-    lexer::{compact_tacit_opening, is_ident, legacy_boundary, Delimiter, Token},
+    lexer::{
+        compact_tacit_opening, comprehension_separators, is_ident, legacy_boundary, Delimiter,
+        Token,
+    },
     parser::{FormattingApplication, SyntaxPolicy},
     Error,
 };
@@ -118,7 +121,10 @@ fn attached_type_suffix(tokens: &[Token], i: usize, suffix: [&str; 2]) -> bool {
         })
 }
 
-fn spacing(source: &str, tokens: &[Token], i: usize) -> usize {
+fn spacing(source: &str, tokens: &[Token], stages: &[bool], i: usize) -> usize {
+    if stages[i] {
+        return 1;
+    }
     let a = &tokens[i - 1].text;
     let b = &tokens[i].text;
     let first = a.as_str();
@@ -324,6 +330,7 @@ fn structure(
     source: &str,
     tokens: &[Token],
     widths: &[usize],
+    stages: &[bool],
     layout: &mut [Layout],
     delta: &mut [isize],
 ) {
@@ -380,7 +387,7 @@ fn structure(
 
         if group.delimiter != Delimiter::Brace {
             for &i in &group.direct {
-                if tokens[i].text == "," {
+                if tokens[i].text == "," || stages[i] {
                     layout[i].after = true;
                 }
             }
@@ -429,7 +436,7 @@ fn structure(
                     invalid = true;
                     break;
                 }
-                let width = widths[mark] - widths[start] - spacing(source, tokens, start);
+                let width = widths[mark] - widths[start] - spacing(source, tokens, stages, start);
                 fields.push((mark, width));
             } else {
                 invalid = true;
@@ -448,7 +455,13 @@ fn structure(
     }
 }
 
-fn render(source: &str, tokens: &[Token], layout: &[Layout], delta: &[isize]) -> String {
+fn render(
+    source: &str,
+    tokens: &[Token],
+    stages: &[bool],
+    layout: &[Layout],
+    delta: &[isize],
+) -> String {
     let mut output = Output {
         text: String::with_capacity(source.len()),
         line: true,
@@ -485,7 +498,7 @@ fn render(source: &str, tokens: &[Token], layout: &[Layout], delta: &[isize]) ->
         let pad = if i == 0 {
             0
         } else {
-            spacing(source, tokens, i).max(layout[i].pad)
+            spacing(source, tokens, stages, i).max(layout[i].pad)
         };
         output.write(&token.text, depth as usize, pad);
     }
@@ -539,7 +552,7 @@ fn normalize_gap(output: &mut String, gap: &str, final_gap: bool) {
     });
 }
 
-fn offside_candidate(source: &str, tokens: &[Token], space: bool) -> String {
+fn offside_candidate(source: &str, tokens: &[Token], stages: &[bool], space: bool) -> String {
     let mut output = String::with_capacity(source.len());
     for (i, token) in tokens.iter().enumerate() {
         let gap = original_gap(source, tokens, i);
@@ -549,7 +562,7 @@ fn offside_candidate(source: &str, tokens: &[Token], space: bool) -> String {
         if !space || i == 0 || line_break(gap) || gap.contains("--") || aligned {
             normalize_gap(&mut output, gap, false);
         } else {
-            output.extend(std::iter::repeat_n(' ', spacing(source, tokens, i)));
+            output.extend(std::iter::repeat_n(' ', spacing(source, tokens, stages, i)));
         }
         // Triple-quoted strings can contain meaningful whitespace and CRLF.
         // Reconstruct source gaps, never rewrite a literal's token bytes.
@@ -570,6 +583,7 @@ fn format_offside(
     source: &str,
     tokens: &[Token],
     explicit: &[Token],
+    stages: &[bool],
     base: usize,
     syntax: SyntaxPolicy,
 ) -> Result<String, Error> {
@@ -578,7 +592,7 @@ fn format_offside(
     // and break positions, including within explicitly delimited islands.
     // If a compact horizontal spelling is sensitive, retain its original gaps.
     for space in [true, false] {
-        let candidate = offside_candidate(source, tokens, space);
+        let candidate = offside_candidate(source, tokens, stages, space);
         // The original bytes have already passed this lexer and layout
         // translation. Only changed text needs independent validation.
         if candidate == source {
@@ -607,15 +621,20 @@ pub(crate) fn format(
     let tokens = syntax.lex(source)?;
     let translated = crate::layout::translate_with_syntax(source, tokens.clone(), syntax)
         .map_err(|error| error.offset_by(base))?;
+    let separators = comprehension_separators(&tokens);
+    let stages: Vec<_> = tokens
+        .iter()
+        .map(|t| separators.contains(&t.start))
+        .collect();
     if translated != tokens {
-        return format_offside(source, &tokens, &translated, base, syntax);
+        return format_offside(source, &tokens, &translated, &stages, base, syntax);
     }
     let mut widths = vec![0];
     for (i, token) in tokens.iter().enumerate() {
         let preceding = if i == 0 {
             0
         } else {
-            spacing(source, &tokens, i)
+            spacing(source, &tokens, &stages, i)
         };
         widths.push(widths[i] + token.text.len() + preceding);
     }
@@ -630,8 +649,8 @@ pub(crate) fn format(
         &mut layout,
         &mut delta,
     );
-    structure(source, &tokens, &widths, &mut layout, &mut delta);
-    let result = render(source, &tokens, &layout, &delta);
+    structure(source, &tokens, &widths, &stages, &mut layout, &mut delta);
+    let result = render(source, &tokens, &stages, &layout, &delta);
     if result == source {
         return Ok(result);
     }

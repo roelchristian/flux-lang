@@ -102,7 +102,26 @@ impl Analyzer<'_> {
         match word {
             "(" => {
                 if let Some(close) = self.group(start, end) {
-                    self.grouped_item(close, depth, collect)?;
+                    while self.at < close {
+                        self.grouped_item(close, depth, collect)?;
+                        if self.text() != "," {
+                            break;
+                        }
+                        self.at += 1;
+                    }
+                    self.at = close + 1;
+                }
+            }
+            "[" => {
+                if let Some(close) = self.group(start, end) {
+                    if let Some(stage) = self.parser.find(self.at, &[";"], &["]"]) {
+                        self.at = stage + 1;
+                        self.grouped_item(close, depth, collect)?;
+                    } else {
+                        while self.at < close && !boundary(self.text()) {
+                            self.term(close, depth + 1, false, collect)?;
+                        }
+                    }
                     self.at = close + 1;
                 }
             }

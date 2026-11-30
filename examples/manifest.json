@@ -33,6 +33,10 @@
     "stdout": "([25 36 49 64], 4, 174)\n"
   },
   {
+    "entry": "examples/basics/comprehensions.flx",
+    "stdout": "[144]\n[25 16 144]\n[[4 9] [16]]\n337965\n"
+  },
+  {
     "entry": "examples/basics/expressions.flx",
     "stdout": "(17, 7/12, 2.25)\n"
   },

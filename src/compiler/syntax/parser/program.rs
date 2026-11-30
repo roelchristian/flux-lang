@@ -59,7 +59,7 @@ impl ModuleSyntax {
         let mut syntax = Self::empty(SyntaxPolicy::Canonical);
         syntax.keep_legacy_tacit_arity();
         syntax.append_with(source, base, |source| {
-            super::canonical_tokens(crate::lexer::lex_ordo(source)?, false)
+            super::canonical_tokens(crate::lexer::lex_ordo(source)?, false, false)
         })?;
         Ok(syntax)
     }
@@ -68,7 +68,7 @@ impl ModuleSyntax {
     pub(crate) fn new_vicinia(source: &str, base: usize) -> PResult<Self> {
         let mut syntax = Self::empty(SyntaxPolicy::Canonical);
         syntax.append_with(source, base, |source| {
-            super::canonical_tokens(crate::lexer::lex_vicinia(source)?, true)
+            super::canonical_tokens(crate::lexer::lex_vicinia(source)?, true, false)
         })?;
         Ok(syntax)
     }
@@ -77,7 +77,7 @@ impl ModuleSyntax {
     pub(crate) fn new_pre_textus(source: &str, base: usize) -> PResult<Self> {
         let mut syntax = Self::empty(SyntaxPolicy::Canonical);
         syntax.append_with(source, base, |source| {
-            super::canonical_tokens(crate::lexer::lex_pre_textus(source)?, true)
+            super::canonical_tokens(crate::lexer::lex_pre_textus(source)?, true, false)
         })?;
         Ok(syntax)
     }

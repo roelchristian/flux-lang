@@ -1,6 +1,6 @@
 //! Tacit prefix applications are delimited syntactically, not inferred from types.
 use super::{
-    checked_number, function, Capture, Context, Kind, Tacit, CAPTURE_PREFIX, MAX_BRANCHES,
+    branch, checked_number, function, Capture, Context, Kind, Tacit, CAPTURE_PREFIX, MAX_BRANCHES,
     MAX_DEPTH,
 };
 use crate::{
@@ -92,14 +92,16 @@ fn validate_expansion(root: &Tacit, surrounding_depth: usize) -> PResult<()> {
                         .map(|(i, stage)| (stage, depth + i)),
                 );
             }
-            Kind::Direct(_, args) | Kind::Pair(args) => {
+            Kind::Direct(_, args) | Kind::Pair(args) | Kind::Sequence(args) => {
                 pending.extend(args.iter().map(|term| (term, depth)));
             }
             Kind::Fork(f, args) => {
                 pending.push((f, depth));
                 pending.extend(args.iter().map(|term| (term, depth + 1)));
             }
-            Kind::Nested(expr, _) => validate_nested_expression(expr, depth, &term.span)?,
+            Kind::Nested(expr, _) | Kind::Embedded(expr, _) => {
+                validate_nested_expression(expr, depth, &term.span)?;
+            }
             Kind::FunctionArg(term, _) => pending.push((term, depth)),
             Kind::Modifier(_, count, callback) => {
                 pending.extend(
@@ -262,6 +264,37 @@ impl Parser {
         }
     }
 
+    /// Each stage has its own fixed unary input: Numeric arity evidence or
+    /// holes inside it never contribute to an enclosing tacit function.
+    pub(in super::super) fn comprehension_callback(
+        &mut self,
+        level: usize,
+        ends: &[&str],
+    ) -> PResult<Expr> {
+        let cx = Context::LEGACY;
+        let projections = Cell::default();
+        let mut captures = Vec::new();
+        let tacit = self.modern_term(
+            level,
+            Modern {
+                projections: &projections,
+                cx,
+                anonymous_compat: false,
+            },
+            Position::Root,
+            &mut captures,
+        )?;
+        if !ends.contains(&self.peek()) {
+            return self.err("expected a comprehension qualifier or stage separator");
+        }
+        self.validate_tacit_closure(&tacit, 0, &captures)?;
+        if captures.is_empty() {
+            Ok(function(tacit, cx, &mut self.origins, false))
+        } else {
+            Ok(self.finish_tacit_closure(tacit, cx, captures))
+        }
+    }
+
     fn modern_root(
         &mut self,
         level: usize,
@@ -281,13 +314,23 @@ impl Parser {
             return self.err("unexpected additional tacit operand; group a nested application or indent its operands");
         }
         self.expect(closing)?;
+        self.validate_tacit_closure(&tacit, direct_arity, captures)?;
+        Ok(tacit)
+    }
+
+    fn validate_tacit_closure(
+        &self,
+        tacit: &Tacit,
+        direct_arity: usize,
+        captures: &[Capture],
+    ) -> PResult<()> {
         // A locally safe tape can still overflow the compiler when it is
         // embedded in ordinary applications or a high-arity declaration.
         // Each generated direct-application wrapper adds one AST ancestor;
         // the closure and (when present) its capture block add one each.
         let enclosing = self.depth + direct_arity;
         let has_captures = !captures.is_empty();
-        validate_expansion(&tacit, enclosing + 1 + usize::from(has_captures))?;
+        validate_expansion(tacit, enclosing + 1 + usize::from(has_captures))?;
         for capture in captures {
             validate_nested_expression(
                 &capture.body,
@@ -295,7 +338,7 @@ impl Parser {
                 &(capture.start..tacit.span.end),
             )?;
         }
-        Ok(tacit)
+        Ok(())
     }
 
     fn modern_term(
@@ -371,9 +414,51 @@ impl Parser {
                 }
                 "(" if self.eat(")") => Kind::Constant(Expr::Unit),
                 "(" => {
-                    let inner = self.modern_term(level, cx, Position::Root, captures)?;
-                    self.expect(")")?;
-                    inner.kind
+                    let first = self.modern_term(level, cx, Position::Root, captures)?;
+                    if self.eat(",") {
+                        let mut terms = vec![first];
+                        loop {
+                            if terms.len() >= MAX_BRANCHES {
+                                return self.err("tacit tuple arity limit exceeded");
+                            }
+                            terms.push(self.modern_term(level, cx, Position::Root, captures)?);
+                            if !self.eat(",") {
+                                break;
+                            }
+                        }
+                        self.expect(")")?;
+                        Kind::Pair(terms)
+                    } else {
+                        self.expect(")")?;
+                        first.kind
+                    }
+                }
+                "[" if self.comprehension_separator("]").is_some() => {
+                    let mark = self.origins.len();
+                    let expression = self.sequence_comprehension(level, |p| {
+                        // A plain lexical sequence is an ordinary value at
+                        // this boundary, not a function to apply to the input.
+                        if boundary(p.at(p.pos + 1))
+                            && matches!(p.lookup(p.peek()), Some(Binding::Value))
+                        {
+                            return p.ordinary_comprehension_source(false);
+                        }
+                        let source = p.modern_term(level, cx, Position::Root, captures)?;
+                        let expression = branch(source, cx.cx, &mut p.origins);
+                        p.origins.pop();
+                        Ok(expression)
+                    })?;
+                    Kind::Embedded(expression, self.origins.split_off(mark))
+                }
+                "[" => {
+                    let mut elements = Vec::new();
+                    while !self.eat("]") {
+                        if elements.len() >= MAX_BRANCHES {
+                            return self.err("tacit sequence element limit exceeded");
+                        }
+                        elements.push(self.modern_term(level, cx, Position::Branch, captures)?);
+                    }
+                    Kind::Sequence(elements)
                 }
                 spelling if spelling.starts_with("&\"") => {
                     let mark = self.origins.len();

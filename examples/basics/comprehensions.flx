@@ -1,0 +1,14 @@
+--- Selection before projection sees the original values.
+--- Selection after projection sees the squared values.
+
+xs := [-5z 2z 4z 12z]
+before := [* . . ; xs, > . 10z]
+after := [* . . ; xs ; > . 10z]
+nested := [[* . . ; .] ; [[2z 3z] [4z]]]
+sum_large := +/ [* . . ; .. 1z 100z ; > . 100z]
+
+!^ =>
+    ! print before
+    ! print after
+    ! print nested
+    ! print sum_large
