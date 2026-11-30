@@ -289,3 +289,58 @@ result :=
     assert_eq!(run_source(&formatted).unwrap().stdout, before);
     assert_eq!(before, "([(1, 3) (2, 3)], [[1] [4 9]])\n");
 }
+
+#[test]
+fn collection_comprehension_formatter_preserves_literal_and_stage_punctuation() {
+    let source = r##"xs := [1z 2z]
+table := #[(.,* . .);xs]
+dict := #{ . : * . .;xs }
+raw := #"#{ . : . ; xs }"#
+!^ =>
+    ! print (:# table)
+    ! print dict
+    ! print raw
+"##;
+    let formatted = format_source(source).unwrap();
+    assert!(formatted.contains("#[(., * . .) ; xs]"), "{formatted}");
+    assert!(formatted.contains("* . . ; xs"), "{formatted}");
+    assert!(
+        formatted.contains(r##"#"#{ . : . ; xs }"#"##),
+        "{formatted}"
+    );
+    assert_eq!(format_source(&formatted).unwrap(), formatted);
+    assert_eq!(
+        run_source(&formatted).unwrap().stdout,
+        run_source(source).unwrap().stdout
+    );
+}
+
+#[test]
+fn dictionary_stage_punctuation_does_not_reinterpret_historical_literals() {
+    let source = r#"items := #{1z : 2z; 3z : 4z}
+!^ =>
+    ! print items
+"#;
+    assert!(check_source(source).is_err());
+    assert_eq!(
+        run_source_with_syntax(source, SyntaxPolicy::Historical)
+            .unwrap()
+            .stdout,
+        "#{1 : 2; 3 : 4}\n"
+    );
+    let stage = "items := #{. : * . . ; [2z 3z]}\n";
+    assert!(check_source(stage).is_ok());
+    assert!(check_source_with_syntax(stage, SyntaxPolicy::Historical).is_err());
+}
+
+#[test]
+fn dictionary_comprehension_checks_duplicate_before_corresponding_value() {
+    for source in [
+        "bad := #{ 0z : / 1z . ; [1z 0z] }\n",
+        "bad := #{ 0z : / 1z x ; x: [1z 0z] }\n",
+    ] {
+        let err = run_source(source).unwrap_err();
+        assert!(err.message.contains("duplicate"), "{err}");
+        assert!(!err.message.contains("zero"), "{err}");
+    }
+}

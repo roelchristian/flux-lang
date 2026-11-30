@@ -72,7 +72,7 @@ impl SyntaxPolicy {
 
 fn canonical_tokens(tokens: Vec<Token>, signa: bool, comprehensions: bool) -> PResult<Vec<Token>> {
     let stages = if comprehensions && tokens.iter().any(|token| token.text == ";") {
-        crate::lexer::comprehension_separators(&tokens)
+        crate::lexer::comprehension_separators(&tokens, true)
     } else {
         HashSet::new()
     };

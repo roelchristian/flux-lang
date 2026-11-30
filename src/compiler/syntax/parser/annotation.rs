@@ -63,6 +63,14 @@ pub enum ArrayDimension {
 }
 
 impl TypeAnnotation {
+    pub(super) fn unit() -> Self {
+        Self {
+            kind: TypeAnnotationKind::Primitive(TypePrimitive::Unit),
+            span: 0..0,
+            source: "()".into(),
+        }
+    }
+
     pub(super) fn sequence_of_hole(span: Range<usize>) -> Self {
         let element = Self {
             kind: TypeAnnotationKind::Hole,

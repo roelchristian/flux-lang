@@ -1084,3 +1084,36 @@ fn clock_operation_admission_rechecks_wall_and_monotonic_domains() {
         .message
         .contains("structured I/O signature"));
 }
+
+#[test]
+fn collection_comprehensions_recheck_constructor_result_types_on_admission() {
+    for (source, target, forged_type, diagnostic) in [
+        (
+            "items := #{. : * . . ; [1z 2z]}",
+            CoreOp::ComprehensionDictionary,
+            Type::Dict(Box::new(Type::Prim(Prim::Z)), Box::new(Type::Prim(Prim::B))),
+            "invalid HIR dictionary projection types",
+        ),
+        (
+            "items := #[(., * . .) ; [1z 2z]]",
+            CoreOp::TableRows,
+            Type::Prim(Prim::B),
+            "invalid HIR table row projection",
+        ),
+    ] {
+        let parsed = crate::parser::parse(source).unwrap();
+        let names = crate::resolve::resolve(&parsed).unwrap();
+        let types = crate::infer::infer(&parsed, &names).unwrap();
+        let mut ir = lower(&parsed, &types, &names).unwrap();
+        validate(&ir).unwrap();
+        let constructor = ir
+            .arena
+            .iter_mut()
+            .find(|node| matches!(&node.kind, ExprKind::Call(Target::Builtin(op), _) if *op == target))
+            .unwrap();
+        constructor.ty = forged_type;
+        constructor.table_schema = None;
+        let err = validate(&ir).unwrap_err();
+        assert!(err.message.contains(diagnostic), "{err}");
+    }
+}

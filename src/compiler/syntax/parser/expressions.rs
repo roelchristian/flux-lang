@@ -119,8 +119,12 @@ impl Parser {
                     Ok(first)
                 }
             }
-            "[" if self.comprehension_separator("]").is_some() => {
-                self.sequence_comprehension(0, |p| p.ordinary_comprehension_source(effect))
+            "[" | "#[" if self.comprehension_separator("]").is_some() => self
+                .collection_comprehension(0, &t.text, |p| p.ordinary_comprehension_source(effect)),
+            "#{" if self.dictionary_comprehension_here() => {
+                self.collection_comprehension(0, &t.text, |p| {
+                    p.ordinary_comprehension_source(effect)
+                })
             }
             "[" | "#[" => {
                 let mut xs = Vec::new();

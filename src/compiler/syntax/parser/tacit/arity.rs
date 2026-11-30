@@ -7,7 +7,11 @@ use super::{
     modern::{boundary, modifier},
     MAX_DEPTH,
 };
-use crate::{builtins, lexer::compact_tacit_prefix, Error};
+use crate::{
+    builtins,
+    lexer::{compact_tacit_prefix, is_ident},
+    Error,
+};
 use std::collections::HashMap;
 
 use super::super::{Binding, PResult, Parser, DIRECT_ARITY_LIMIT, ITEM_BOUNDARY};
@@ -112,11 +116,16 @@ impl Analyzer<'_> {
                     self.at = close + 1;
                 }
             }
-            "[" => {
+            "[" | "#[" | "#{" => {
+                let closing = if word == "#{" { "}" } else { "]" };
                 if let Some(close) = self.group(start, end) {
-                    if let Some(stage) = self.parser.find(self.at, &[";"], &["]"]) {
+                    let stage = (word != "#{"
+                        || self.parser.syntax == super::super::SyntaxPolicy::Canonical)
+                        .then(|| self.parser.find(self.at, &[";"], &[closing]))
+                        .flatten();
+                    if let Some(stage) = stage {
                         self.at = stage + 1;
-                        if self.parser.at(self.at + 1) == ":" {
+                        if is_ident(self.text()) && self.parser.at(self.at + 1) == ":" {
                             self.at += 2; // first named generator's source
                         }
                         self.grouped_item(close, depth, collect)?;

@@ -129,7 +129,7 @@ fn validate_expansion(root: &Tacit, surrounding_depth: usize) -> PResult<()> {
 pub(super) fn boundary(token: &str) -> bool {
     matches!(
         token,
-        "" | ")" | "]" | "}" | ";" | "," | crate::layout::ITEM_BOUNDARY
+        "" | ")" | "]" | "}" | ";" | "," | ":" | crate::layout::ITEM_BOUNDARY
     )
 }
 
@@ -433,9 +433,13 @@ impl Parser {
                         first.kind
                     }
                 }
-                "[" if self.comprehension_separator("]").is_some() => {
+                spelling
+                    if (matches!(spelling, "[" | "#[")
+                        && self.comprehension_separator("]").is_some())
+                        || (spelling == "#{" && self.dictionary_comprehension_here()) =>
+                {
                     let mark = self.origins.len();
-                    let expression = self.sequence_comprehension(level, |p| {
+                    let expression = self.collection_comprehension(level, spelling, |p| {
                         // A plain lexical sequence is an ordinary value at
                         // this boundary, not a function to apply to the input.
                         if boundary(p.at(p.pos + 1))
