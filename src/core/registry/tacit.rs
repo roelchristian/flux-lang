@@ -19,6 +19,17 @@ impl TacitOperands {
 }
 
 impl Builtin {
+    pub(crate) fn ordinary_callback_arity(&self, index: usize) -> Option<usize> {
+        // These two forms consume a first-class callee expression. Preserve
+        // ordinary prefix parsing there, including bare calls which compute
+        // a function value. This is independent of their tacit operand roles.
+        if matches!(self.op, Some(CoreOp::Apply | CoreOp::ApplyTuple)) {
+            None
+        } else {
+            self.tacit_operands().callback_arity(index)
+        }
+    }
+
     pub(crate) fn tacit_operands(&self) -> TacitOperands {
         use CoreOp::*;
         // Group operations by (callback index, lexical callback arity) and
@@ -62,7 +73,11 @@ impl Builtin {
                 | StreamMap
                 | StreamFilter
                 | StreamTakeWhile
-                | StreamIterate,
+                | StreamIterate
+                | SortAsc
+                | SortDesc
+                | Group
+                | QueryFilter,
             ) => (&[(0, 1)], true),
             Some(
                 ContextApply | OptAp | ResAp | ActionAp | ActionApResult | ActionApOptional
@@ -76,6 +91,10 @@ impl Builtin {
                 ArrayReduce | ArrayReduceAxes | ArrayFold | ArrayFoldAxes | ArrayScanAxis
                 | StreamFold,
             ) => (&[(1, 2)], true),
+            Some(InnerJoin | LeftJoin | RightJoin | FullJoin | SemiJoin | AntiJoin) => {
+                (&[(0, 1), (1, 1)], false)
+            }
+            Some(QuerySort) => (&[(0, 1)], true),
             Some(ResBimap | OptFold) => (&[(0, 1), (1, 1)], true),
             Some(OptOrElse | OptFilter) => (&[(0, 1)], true),
             Some(OptLift2 | ResLift2 | SeqLift2 | ActionLift2) => (&[(0, 2)], false),

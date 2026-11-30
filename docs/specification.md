@@ -400,6 +400,34 @@ x coordinate. See [projection](../examples/tacit/projection.flx),
 [branching](../examples/tacit/forks.flx) and
 [generalized forks](../examples/tacit/generalised-forks.flx).
 
+### Ordinary callback positions and counted application
+
+In canonical syntax, a lexically resolved callable or projection in a
+registered callback position denotes its function value. For example,
+`@: sq xs`, `@/ + xs` and `>: .date rows` are equivalent to spelling
+their first operand with an explicit `&`. This is determined by the
+operation and lexical scope, not by type inference; a name shadowed by
+a value retains that value. Plain function references outside these
+positions still use `&`.
+
+A parenthesized section in a callback position abstracts over its own
+inputs, for example `@: (* _ 2z) xs` and `?: (> . 100z) xs`. Sections
+use the ordinary tacit input rules. Parenthesized expressions without
+tacit input syntax can compute function values, for example
+`@: (builder 3z) xs`. Write `&.` to supply identity as an ordinary
+value rather than use a section input.
+
+`@@N F X1 … XN` supplies 2–64 arguments to a first-class function
+without written tuple punctuation. The unsuffixed integer must be
+attached to `@@` and fixes the operand count before checking.
+`@@2 F X Y` has the same evaluation order as `@@ F (X, Y)`: the
+function and arguments are evaluated left to right before invocation.
+Unary `@` and tuple spreading `@@` retain their ordinary callee
+expression grammar, so an ungrouped prefix call that computes a
+callee still works. Use explicit `&` to reify a named callable for
+those two forms. The new counted form admits callback shorthand
+in its callee position.
+
 ### Contextual operators
 
 The callback position names a function, rather than applying that

@@ -1,9 +1,12 @@
 //! Prefix expression parsing and source application layout.
 
-use super::{combinators, tacit, Binding, Expr, FormattingApplication, Origin, PResult, Parser};
+use super::{
+    combinators, tacit, Binding, Expr, FormattingApplication, Origin, PResult, Parser,
+    SyntaxPolicy, DIRECT_ARITY_LIMIT,
+};
 use crate::{
     diagnostic::Span,
-    lexer::{compact_tacit_prefix, decode_literal, is_string_literal, Token},
+    lexer::{compact_tacit_prefix, decode_literal, is_string_literal, Delimiter, Token},
     visible_symbol, Error,
 };
 use std::{
@@ -46,6 +49,29 @@ pub(super) fn scalar_literal(token: &Token) -> Option<PResult<Expr>> {
         }
         _ => return None,
     })
+}
+
+/// The lexer keeps an attached application count in the operator token.
+pub(super) fn counted_application(spelling: &str) -> Option<Option<usize>> {
+    let count = spelling
+        .strip_prefix("@@")
+        .filter(|suffix| !suffix.is_empty())?;
+    Some(
+        count
+            .bytes()
+            .all(|c| c.is_ascii_digit())
+            .then(|| count.parse::<usize>().ok())
+            .flatten()
+            .filter(|n| (2..=DIRECT_ARITY_LIMIT).contains(n)),
+    )
+}
+
+pub(super) fn application_count(token: &Token) -> PResult<usize> {
+    counted_application(&token.text)
+        .flatten()
+        .ok_or_else(|| Error::new(token.start, format!(
+            "direct application requires an unsuffixed arity from 2 to {DIRECT_ARITY_LIMIT} after `@@`"
+        )).with_excerpt(token.end))
 }
 
 fn ordinary_combinator(spelling: &str) -> Option<(combinators::Combinator, usize)> {
@@ -288,6 +314,21 @@ impl Parser {
                     &mut self.origins,
                 ))
             }
+            op if counted_application(op).is_some() => {
+                let count = application_count(&t)?;
+                let span = t.start..t.end;
+                let Expr::Call(_, mut operands) =
+                    self.call_with_roles(t.text, count + 1, effect, span.clone(), |i| {
+                        (i == 0).then_some(count)
+                    })?
+                else {
+                    unreachable!("arity-qualified application has prefix operands")
+                };
+                let args = operands.split_off(1);
+                let args = super::originated(Expr::Tuple(args), None, &mut self.origins);
+                operands.push(args);
+                Ok(Expr::Call("@@".into(), operands))
+            }
             "." => Ok(tacit::identity(t.start..t.end, &mut self.origins)),
             "@*" | "@?" => {
                 self.admit_tacit_hook(&t)?;
@@ -432,6 +473,99 @@ impl Parser {
         effect: bool,
         operator: Range<usize>,
     ) -> PResult<Expr> {
+        let authored = self
+            .toks
+            .binary_search_by_key(&operator.start, |token| token.start)
+            .ok()
+            .map_or(n.as_str(), |i| self.at(i));
+        let operation = self.tacit_operation(authored);
+        self.call_with_roles(n, arity, effect, operator, |i| {
+            operation.and_then(|builtin| builtin.ordinary_callback_arity(i))
+        })
+    }
+
+    /// Only callback positions explicitly declared in the operation catalogue
+    /// opt into implicit reification. A section must have visible tacit
+    /// input syntax; any other parenthesized expression is an ordinary
+    /// expression computing a function value.
+    pub(super) fn callback_operand(&mut self, effect: bool) -> PResult<Expr> {
+        if self.syntax == SyntaxPolicy::Canonical {
+            if self.peek() == "(" && self.section_here() {
+                let start = self.offset();
+                let expression = self.implicit_callback_section()?;
+                self.origins.push(Origin::new(
+                    &expression,
+                    Some(start..self.toks[self.pos - 1].end),
+                ));
+                return Ok(expression);
+            }
+            if let Some(t) = self.toks.get(self.pos) {
+                if matches!(self.expression_binding(t)?, Some(Binding::Callable(n) | Binding::Constructor(n)) if n > 0)
+                {
+                    let t = self.next()?;
+                    let expr = Expr::Ref(self.canonical(&t.text));
+                    return Ok(super::originated(
+                        expr,
+                        Some(t.start..t.end),
+                        &mut self.origins,
+                    ));
+                }
+            }
+        }
+        self.expr(effect)
+    }
+
+    /// Scan a section's own lexical scope; callback bodies introduced by
+    /// explicit reification and non-parenthesized groups are opaque. An
+    /// operand-less selector at a group boundary is a tacit projection.
+    fn section_here(&self) -> bool {
+        let Some(end) = self.end_of_group(self.pos) else {
+            return false;
+        };
+        let mut i = self.pos + 1;
+        while i < end {
+            let word = self.at(i);
+            match word {
+                "\\" => return false,
+                "&" => {
+                    if let Some(width) = compact_tacit_prefix(&self.toks[i], &self.toks[i + 1..]) {
+                        i = self.end_of_group(i + width).map_or(end, |n| n + 1);
+                    } else {
+                        i += 2;
+                    }
+                    continue;
+                }
+                "_" | "." => return true,
+                "$" if self.toks[i].end == self.toks[i + 1].start
+                    && tacit::checked_number(&self.toks[i + 1]).is_some() =>
+                {
+                    return true
+                }
+                op if Self::prelude_binding(op).is_some()
+                    && op.starts_with('.')
+                    && matches!(self.at(i + 1), ")" | ",") =>
+                {
+                    return true
+                }
+                op if op != "(" && Delimiter::opening(op).is_some() => {
+                    i = self.end_of_group(i).map_or(end, |n| n + 1);
+                    continue;
+                }
+                _ => {}
+            }
+            i += 1;
+        }
+        false
+    }
+
+    fn call_with_roles(
+        &mut self,
+        n: String,
+        arity: usize,
+        effect: bool,
+        operator: Range<usize>,
+        callback: impl Fn(usize) -> Option<usize>,
+    ) -> PResult<Expr> {
         let mut args = Vec::with_capacity(arity);
         let mut spans = self
             .formatting_applications
@@ -462,7 +596,11 @@ impl Parser {
                     ));
             }
             let start = self.offset();
-            args.push(self.expr(effect)?);
+            args.push(if callback(i).is_some() {
+                self.callback_operand(effect)?
+            } else {
+                self.expr(effect)?
+            });
             if let Some(spans) = &mut spans {
                 spans.push(start..self.toks[self.pos - 1].end);
             }

@@ -24,7 +24,7 @@ summ(k: s, t:#obs) := .{
             e : ^: data e
         summary := | =>
             t
-            ?: .valid $ $
+            ?: (.valid $) $
             ?: (> .value $ 0q) $
             df.agg &.station &summ $
             <: &.count $
