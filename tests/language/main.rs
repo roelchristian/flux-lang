@@ -5,6 +5,7 @@ mod abstractio;
 mod abstractio_ii;
 mod aggregation;
 mod algebra_witnesses;
+mod brevitas_axes;
 mod brevitas_forma;
 mod brevitas_pipelines;
 mod calculus;

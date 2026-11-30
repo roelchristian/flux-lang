@@ -410,6 +410,40 @@ impl Parser {
         let adjacent = self.offset() == token.end;
         let kind = if let Some(scalar) = scalar_literal(&token) {
             Kind::Constant(scalar?)
+        } else if let Some(qualifier) = self.axis_qualifier(&token)? {
+            let mark = self.origins.len();
+            let axis = qualifier.expression(&mut self.origins);
+            let detached = self.origins.split_off(mark);
+            let roles = qualifier.builtin.tacit_operands();
+            let mut args = vec![Tacit {
+                kind: Kind::Embedded(axis, detached),
+                span: token.start..self.toks[self.pos - 1].end,
+            }];
+            for i in 1..qualifier.builtin.arity {
+                let arg = if boundary(self.peek()) {
+                    if i + 1 != qualifier.builtin.arity
+                        || cx.cx.arity != 1
+                        || !roles.implicit_unary_source
+                    {
+                        return self.err("missing operand after axis/rank qualifier");
+                    }
+                    Tacit {
+                        kind: Kind::Input(0),
+                        span: token.start..token.end,
+                    }
+                } else if let Some(count) = roles.callback_arity(i) {
+                    let callback = self.modern_callback(level, cx, count, captures)?;
+                    let span = callback.span.clone();
+                    Tacit {
+                        kind: Kind::FunctionArg(Box::new(callback), count),
+                        span,
+                    }
+                } else {
+                    self.modern_term(level, cx, Position::Branch, captures)?
+                };
+                args.push(arg);
+            }
+            Kind::Direct(qualifier.builtin.canonical.into(), args)
         } else {
             match token.text.as_str() {
                 "." => {

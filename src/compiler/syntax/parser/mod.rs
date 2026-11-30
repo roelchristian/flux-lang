@@ -10,6 +10,7 @@ use std::{
 
 mod annotation;
 mod ast;
+mod axes;
 mod blocks;
 mod combinators;
 mod comprehensions;
@@ -36,6 +37,7 @@ pub use ast::{
     MatchPatternKind, MemberKind, ModuleMember, Program, RecoveryCase, RecoveryPattern, Stmt,
     SyntaxId, Variant,
 };
+pub(crate) use axes::qualifier_head as axis_qualifier_head;
 pub(crate) use combinators::{
     combinator_operands, is_context_composition, shape_combinator, ShapeCombinator,
 };

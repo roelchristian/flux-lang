@@ -311,6 +311,7 @@ pub(super) fn handles(op: CoreOp) -> bool {
             | ArrayAxes
             | ArraySection
             | ArrayReduce
+            | ArraySumAxis
             | ArrayFold
             | ArrayScanAxis
             | ArrayDot
@@ -447,6 +448,11 @@ pub(super) fn apply(
             let input = dense(xs, span)?;
             let kernel = LaneOp::Intrinsic(op, element(output, span)?);
             algebra::along_axis(input, last_axis(input, span)?, kernel, eval, span)
+        }
+        (ArraySumAxis, [written_axis, xs], [_, _]) => {
+            let input = dense(xs, span)?;
+            let kernel = LaneOp::Intrinsic(Sum, element(output, span)?);
+            algebra::along_axis(input, axis(written_axis, input, span)?, kernel, eval, span)
         }
         (Reduce, [f, xs], [_, t]) | (ArrayReduce, [_, f, xs], [_, _, t]) => {
             let input = dense(xs, span)?;

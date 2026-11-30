@@ -79,6 +79,7 @@ impl Engine<'_> {
             "arr.select" => (vec![dims, sa.clone()], o(sa)),
             "arr.grade" => (vec![f(a, b.clone()), sa], dims),
             "arr.permute" => (vec![dims, sa.clone()], sa),
+            "arr.sum_axis" => (vec![n, aa.clone()], aa),
             "arr.axes" => (vec![dims, aa.clone()], aa),
             "arr.sect" => (vec![dims.clone(), dims, aa.clone()], aa),
             "arr.red" => (
@@ -147,6 +148,12 @@ impl Engine<'_> {
         if let Some(key) = order_key {
             self.req(Class::Ord, &key)?;
         }
+        if op == "arr.sum_axis" {
+            self.req(
+                Class::Num,
+                output.array_element().expect("array sum element"),
+            )?;
+        }
         Ok(if bottom { Type::Never } else { output })
     }
 
@@ -165,6 +172,12 @@ impl Engine<'_> {
         }
         if let Some(key) = order_key {
             self.req(Class::Ord, &key)?;
+        }
+        if op == "arr.sum_axis" {
+            self.req(
+                Class::Num,
+                output.array_element().expect("array sum element"),
+            )?;
         }
         Ok(output)
     }
