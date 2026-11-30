@@ -48,7 +48,10 @@ impl Engine<'_> {
             self.start = t.span.start;
             self.active = Some(t.span.clone());
         }
-        let checked = self.annotation_inner(t, vars);
+        let checked = self.annotation_inner(t, vars).and_then(|ty| {
+            self.cx.admit_type(&ty).map_err(|error| self.err(error))?;
+            Ok(ty)
+        });
         self.start = start;
         self.active = active;
         checked
@@ -267,7 +270,11 @@ impl Engine<'_> {
                     .iter()
                     .map(|x| self.annotation(x, vars))
                     .collect::<R<Vec<_>>>()?;
-                function(args.into_iter(), self.annotation(y, vars)?)
+                let out = self.annotation(y, vars)?;
+                self.cx
+                    .admit_function(&args, &out)
+                    .map_err(|error| self.err(error))?;
+                function(args.into_iter(), out)
             }
         })
     }
@@ -291,6 +298,9 @@ impl Engine<'_> {
         } else {
             self.cx.fresh()
         };
+        self.cx
+            .admit_function(&args, &out)
+            .map_err(|error| self.err(error))?;
         Ok(Signature {
             args,
             out,

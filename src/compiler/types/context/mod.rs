@@ -1,4 +1,5 @@
 //! Type substitutions and unification context.
+mod complexity;
 mod constraints;
 mod rows;
 mod schemes;
@@ -9,6 +10,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Clone, Debug, Default)]
 pub struct InferCtx {
+    complexity: std::sync::Arc<complexity::TypeComplexity>,
     pub(crate) capabilities: std::sync::Arc<super::Capabilities>,
     next: u32,
     types: BTreeMap<u32, Type>,
@@ -92,6 +94,8 @@ impl InferCtx {
             || self.constructors.contains_key(&id)
     }
 
+    /// Expand an already admitted type. Use [`Self::try_resolve`] for compiler
+    /// input or external substitution graphs that have not passed admission.
     pub fn resolve(&self, ty: &Type) -> Type {
         map_type(
             ty,
@@ -143,6 +147,8 @@ impl InferCtx {
     }
 
     pub fn unify(&mut self, a: &Type, b: &Type) -> R<()> {
+        self.admit_type(a)?;
+        self.admit_type(b)?;
         let before = self.clone();
         let result = self.unify_committing(a, b);
         if result.is_err() {
@@ -154,6 +160,8 @@ impl InferCtx {
     /// Fast path when the caller abandons inference entirely on failure.
     /// A failed call may leave partial bindings; alternative branches must use `unify`.
     pub(crate) fn unify_committing(&mut self, a: &Type, b: &Type) -> R<()> {
+        self.admit_type(a)?;
+        self.admit_type(b)?;
         self.register(a)?;
         self.register(b)?;
         self.unify_inner(a, b)?;
@@ -170,6 +178,10 @@ impl InferCtx {
         resolved_a: &Type,
         resolved_b: &Type,
     ) -> R<()> {
+        self.admit_type(a)?;
+        self.admit_type(b)?;
+        self.admit_type(resolved_a)?;
+        self.admit_type(resolved_b)?;
         self.register(a)?;
         self.register(b)?;
         self.unify_resolved(resolved_a, resolved_b)?;
@@ -209,15 +221,15 @@ impl InferCtx {
                 if let Some(id) = row.tail {
                     self.register_kind(id, Kind::Row)?;
                 }
-                self.register_row(&self.resolve_row(row))
+                self.register_row(&self.try_resolve_row(row)?)
             }
             _ => Ok(()),
         })
     }
 
     fn unify_inner(&mut self, a: &Type, b: &Type) -> R<()> {
-        let a = self.resolve(a);
-        let b = self.resolve(b);
+        let a = self.try_resolve(a)?;
+        let b = self.try_resolve(b)?;
         self.unify_resolved(&a, &b)
     }
 

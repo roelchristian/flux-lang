@@ -53,7 +53,7 @@ impl Engine<'_> {
 
     pub(super) fn finish_text_render_checks(&mut self) -> R<()> {
         for check in &self.text_render_checks {
-            let actual = self.cx.resolve(&check.value);
+            let actual = self.resolve(&check.value)?;
             let detail = if matches!(actual, Type::Var(_)) {
                 Some(
                     "text hole has no concrete scalar type; annotate the expression or format hole"

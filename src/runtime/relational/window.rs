@@ -1,9 +1,9 @@
 //! Strict row-aligned windows and schema-driven table reshaping.
 use crate::hir_eval::resources::SharedValues;
 use crate::hir_eval::{
-    error, exact_i128, invariant, key_with_budget, layout, math::statistica, numeric_identity,
-    resources, scalar_binary, wide, BigRational, CoreOp, Domain, Eval, Exact, Key, Prim, Rc, Span,
-    Table, TableSchema, ToPrimitive, Type, KEY_WORK_LIMIT, R, V,
+    cancellation, error, exact_i128, invariant, key_with_budget, layout, math::statistica,
+    numeric_identity, resources, scalar_binary, sort_work, wide, BigRational, CoreOp, Domain, Eval,
+    Exact, Key, Prim, Rc, Span, Table, TableSchema, ToPrimitive, Type, KEY_WORK_LIMIT, R, V,
 };
 use std::{
     cmp::Ordering,
@@ -101,6 +101,11 @@ impl Partitions {
     }
 
     fn key(&mut self, value: &V, span: Span) -> R<(usize, bool)> {
+        let limit = resources::active_work_budget()
+            .map(|budget| budget.remaining())
+            .unwrap_or(usize::MAX);
+        let work = super::key_work(value, limit, span)?;
+        resources::charge_native_work(work).map_err(|why| error(span, why))?;
         let before = self.budget;
         let next = self.map.len();
         let key = key_with_budget(value, &mut self.budget, 0).ok_or_else(|| {
@@ -126,6 +131,7 @@ impl Partitions {
 // comparisons. No callback, resource-dependent conversion, or hash runs
 // from the sort comparator.
 enum OrderKey {
+    Raw(V),
     Missing(usize),
     Exact(Exact),
     Wide {
@@ -138,6 +144,17 @@ enum OrderKey {
 }
 
 impl OrderKey {
+    fn comparison_work(mut value: &V, span: Span) -> R<usize> {
+        while let V::Optional(Some(inner)) = value {
+            value = inner;
+        }
+        // A two-element sort has one logical comparison per element. Reuse
+        // its width estimate for the window's sort and adjacent rank checks.
+        sort_work(2, std::iter::once(value))
+            .map(|work| work / 2)
+            .map_err(|why| error(span, why))
+    }
+
     fn new(mut value: V, mut ty: &Type, span: Span) -> R<Self> {
         let mut depth = 0;
         while let Type::Optional(element) = ty {
@@ -240,17 +257,15 @@ impl Window<'_> {
         }
         let (mut rows, _row_memory) = buffer::<Indexed>(len, span)?;
         let mut partitions = Partitions::new(len, span)?;
+        let mut comparison_work = 1;
         // All callbacks are evaluated strictly, in original logical row
         // order. Sorting never invokes, substitutes or moves a callback.
         for (original, row) in self.table.iter_tracked(span).enumerate() {
             let row = row?;
             let partition = self.partition.run(eval, &row, self.row_type, span)?;
             let (partition, _) = partitions.key(&partition, span)?;
-            let key = OrderKey::new(
-                self.order.run(eval, &row, self.row_type, span)?,
-                self.order.result,
-                span,
-            )?;
+            let key = self.order.run(eval, &row, self.row_type, span)?;
+            comparison_work = comparison_work.max(OrderKey::comparison_work(&key, span)?);
             let value = self
                 .value
                 .map(|op| op.run(eval, &row, self.row_type, span))
@@ -258,26 +273,53 @@ impl Window<'_> {
                 .unwrap_or(V::Unit);
             rows.push(Indexed {
                 partition,
-                key,
+                key: OrderKey::Raw(key),
                 value,
                 original,
             });
         }
         drop(partitions);
         let levels = (usize::BITS - len.leading_zeros()) as usize;
-        eval.charge_work(len.saturating_mul(1 + levels), span)?;
+        let work = len
+            .checked_mul(1 + levels)
+            .and_then(|work| work.checked_mul(comparison_work))
+            .ok_or_else(|| error(span, resources::WORK_LIMIT))?;
+        eval.charge_work(work, span)?;
+        // Keep normalization behind the same admission as comparisons. A
+        // decimal can have a large written scale even when its normalized
+        // ratio is zero. Retain its shared source value while all strict
+        // callbacks run, then normalize only after the width allowance fits.
+        for row in &mut rows {
+            cancellation::checkpoint(span)?;
+            let OrderKey::Raw(key) = std::mem::replace(&mut row.key, OrderKey::Missing(0)) else {
+                unreachable!("window keys are normalized once")
+            };
+            row.key = OrderKey::new(key, self.order.result, span)?;
+        }
+        let cancellation = cancellation::Periodic::new();
+        let mut failure = None;
         rows.sort_unstable_by(|a, b| {
+            if failure.is_some() {
+                return Ordering::Equal;
+            }
+            if let Err(why) = cancellation.step() {
+                failure = Some(why);
+                return Ordering::Equal;
+            }
             a.partition
                 .cmp(&b.partition)
                 .then_with(|| a.key.compare(&b.key))
                 .then(a.original.cmp(&b.original))
         });
+        if let Some(why) = failure {
+            return Err(error(span, why));
+        }
         let (mut result, result_memory) = buffer(len, span)?;
         result.resize_with(len, || V::Unit);
         for group in rows.chunk_by(|a, b| a.partition == b.partition) {
             eval.charge_work(group.len(), span)?;
             match op {
-                WindowRownum | WindowRank | WindowDenseRank => ranks(op, group, &mut result),
+                WindowRownum | WindowRank | WindowDenseRank => ranks(op, group, &mut result, span)?,
                 WindowLag | WindowLead => {
                     let count = count.ok_or_else(|| invariant(span, "missing window offset"))?;
                     for (i, row) in group.iter().enumerate() {
@@ -353,9 +395,11 @@ fn offset(value: &V, span: Span) -> R<usize> {
     }
 }
 
-fn ranks(op: CoreOp, group: &[Indexed], result: &mut [V]) {
+fn ranks(op: CoreOp, group: &[Indexed], result: &mut [V], span: Span) -> R<()> {
     let (mut rank, mut dense) = (1, 1);
+    let cancellation = cancellation::Periodic::new();
     for (i, row) in group.iter().enumerate() {
+        cancellation.step().map_err(|why| error(span, why))?;
         if i > 0 && !group[i - 1].key.compare(&row.key).is_eq() {
             rank = i + 1;
             dense += 1;
@@ -367,6 +411,7 @@ fn ranks(op: CoreOp, group: &[Indexed], result: &mut [V]) {
         };
         result[row.original] = exact_i128(value as i128, Domain::Natural);
     }
+    Ok(())
 }
 
 struct Rolling<'a> {

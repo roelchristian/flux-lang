@@ -226,6 +226,22 @@ struct Engine<'r> {
 }
 
 impl Engine<'_> {
+    fn resolve(&self, ty: &Type) -> R<Type> {
+        self.cx.try_resolve(ty).map_err(|error| self.err(error))
+    }
+
+    /// Optional overload hints may decline after a fatal admission error. The
+    /// compilation still reports that error at its next checked boundary.
+    fn resolve_hint(&self, ty: &Type) -> Option<Type> {
+        self.cx.try_resolve(ty).ok()
+    }
+
+    fn free_vars(&self, ty: &Type) -> std::collections::BTreeSet<u32> {
+        // Dependency and ambiguity probes may run in iterator predicates. A
+        // failed probe leaves the fatal error in the context; no type is made up.
+        self.cx.try_free_vars(ty).unwrap_or_default()
+    }
+
     fn syntax_id(&self, expr: &Expr) -> SyntaxId {
         self.resolver.syntax_id(expr).expect("indexed expression")
     }
@@ -276,7 +292,7 @@ pub fn infer(p: &Program, resolver: &Resolution) -> R<InferResult> {
 
 /// The compiler pipeline borrows one unchanged program across its stages.
 pub(crate) fn infer_live(p: &Program, resolver: &Resolution) -> R<InferResult> {
-    let mut e = Engine {
+    let e = Engine {
         cx: InferCtx::new(),
         relations: relations::Relations::default(),
         result: InferResult {
@@ -318,6 +334,27 @@ pub(crate) fn infer_live(p: &Program, resolver: &Resolution) -> R<InferResult> {
         explicit_variables: HashSet::new(),
         qualifiers: &p.constraints,
     };
+    // The fresh context is empty. Its clone keeps only the shared admission
+    // state alive after the engine returns, so optional analysis cannot turn a
+    // fatal complexity failure into successful checked metadata.
+    let admission = e.cx.clone();
+    let outcome = infer_engine(p, resolver, e);
+    if let Some(message) = admission.complexity_error() {
+        let (start, end) = outcome.as_ref().err().map_or((0, 0), |e| (e.start, e.end));
+        return Err(InferError {
+            kind: InferErrorKind::TypeError,
+            start,
+            end,
+            message,
+            expected: None,
+            actual: None,
+            constraint: None,
+        });
+    }
+    outcome
+}
+
+fn infer_engine(p: &Program, resolver: &Resolution, mut e: Engine<'_>) -> R<InferResult> {
     let mut env = Env::new();
     e.install_standard_errors(&p.imports)?;
     e.schema_headers(&p.defs)?;
@@ -338,7 +375,7 @@ pub(crate) fn infer_live(p: &Program, resolver: &Resolution) -> R<InferResult> {
     e.finish_text_render_checks()?;
     e.default_combined_errors(0, std::iter::empty(), &env)?;
     for (t, start, end) in &e.discarded_results {
-        let ty = e.cx.resolve(t);
+        let ty = e.resolve(t)?;
         let message = match ty {
             Type::Result(..) if e.saw_result => "result-valued statement would discard a failure; propagate, recover, or bind its result",
             Type::ApplyCtor(..) => "statement could discard a failure from an abstract constructor; use or explicitly bind its result",
@@ -365,9 +402,9 @@ pub(crate) fn infer_live(p: &Program, resolver: &Resolution) -> R<InferResult> {
             if let Some(t @ (Type::Var(_) | Type::Result(..) | Type::ApplyCtor(..))) =
                 e.result.type_of(ex)
             {
-                let t = e.cx.resolve(t);
+                let t = e.resolve(t)?;
                 if matches!(t, Type::Result(..))
-                    && e.cx.free_vars(&t).iter().any(|id| !quantified.contains(id))
+                    && e.free_vars(&t).iter().any(|id| !quantified.contains(id))
                 {
                     let at = resolver.offset(ex).unwrap_or(0);
                     let span = resolver.span(ex).unwrap_or(at..at);
@@ -402,8 +439,7 @@ pub(crate) fn infer_live(p: &Program, resolver: &Resolution) -> R<InferResult> {
     ];
     for (occurrences, message) in ambiguities {
         for (ty, start, end) in occurrences {
-            if e.cx
-                .free_vars(ty)
+            if e.free_vars(ty)
                 .iter()
                 .any(|id| !e.explicit_variables.contains(id))
             {
@@ -419,25 +455,40 @@ pub(crate) fn infer_live(p: &Program, resolver: &Resolution) -> R<InferResult> {
             }
         }
     }
+    if let Some(message) = e.cx.complexity_error() {
+        return Err(e.err(message));
+    }
+    let expansion_error = |message| InferError {
+        kind: InferErrorKind::TypeError,
+        start: e.start,
+        end: e.start,
+        message,
+        expected: None,
+        actual: None,
+        constraint: None,
+    };
     for typ in e.result.expressions.values_mut() {
-        *typ = e.cx.resolve(typ);
+        *typ = e.cx.try_resolve(typ).map_err(expansion_error)?;
     }
     for typ in e.result.callees.values_mut() {
-        *typ = e.cx.resolve(typ);
+        *typ = e.cx.try_resolve(typ).map_err(expansion_error)?;
     }
     for scheme in e.result.bindings.values_mut() {
-        scheme.ty = e.cx.resolve(&scheme.ty);
+        scheme.ty = e.cx.try_resolve(&scheme.ty).map_err(expansion_error)?;
         for c in &mut scheme.constraints {
-            c.ty = e.cx.resolve(&c.ty);
+            c.ty = e.cx.try_resolve(&c.ty).map_err(expansion_error)?;
         }
     }
     for op in e.result.operations.values_mut() {
         if let Operation::Numeric { result, .. } = op {
-            *result = e.cx.resolve(result);
+            *result = e.cx.try_resolve(result).map_err(expansion_error)?;
         }
     }
-    for (name, row) in e.schemas {
-        let Type::Record(row) = e.cx.resolve(&Type::Record(row)) else {
+    for (name, row) in std::mem::take(&mut e.schemas) {
+        let Type::Record(row) =
+            e.cx.try_resolve(&Type::Record(row))
+                .map_err(expansion_error)?
+        else {
             unreachable!()
         };
         e.result.schemas.insert(name, row);

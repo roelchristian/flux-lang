@@ -7,7 +7,7 @@ impl InferCtx {
     pub fn require(&mut self, class: Class, ty: &Type) -> R<()> {
         let mut leaf = Vec::new();
         self.capabilities
-            .obligations(class, &self.resolve(ty), &mut leaf)?;
+            .obligations(class, &self.try_resolve(ty)?, &mut leaf)?;
         self.register(ty)?;
         self.pending.extend(leaf);
         self.pending.sort();
@@ -36,7 +36,7 @@ impl InferCtx {
         let mut keep = Vec::new();
         for c in &self.pending {
             self.capabilities
-                .obligations(c.class, &self.resolve(&c.ty), &mut keep)?;
+                .obligations(c.class, &self.try_resolve(&c.ty)?, &mut keep)?;
         }
         keep.sort();
         keep.dedup();

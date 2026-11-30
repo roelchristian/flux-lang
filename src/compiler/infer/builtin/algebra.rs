@@ -21,7 +21,7 @@ impl Engine<'_> {
         let numeric = self.cx.fresh();
         // A shape/domain-preserving annotation can guide the common input
         // type. A many-to-one result domain does not determine input precision.
-        if let Some(wanted) = want.map(|t| self.cx.resolve(t)) {
+        if let Some(wanted) = want.map(|t| self.resolve(t)).transpose()? {
             if let Some(target) = sig.contextual_numeric(&wanted) {
                 self.unify(&numeric, target)?;
             }
@@ -47,12 +47,12 @@ impl Engine<'_> {
         if sig.inputs.contains(&AlgebraInput::DenseNumber) {
             self.req(Class::Num, &numeric)?;
         }
-        let mut domain = self.cx.resolve(&numeric);
+        let mut domain = self.resolve(&numeric)?;
         if sig.domain_dependent() && matches!(domain, Type::Var(_)) {
             // Default a literal's legal unresolved domain just as ordinary
             // exact division does. Do not default users' polymorphic types.
             self.require_exact_numeric(&numeric, spec.canonical)?;
-            domain = self.cx.resolve(&numeric);
+            domain = self.resolve(&numeric)?;
         }
         sig.output(&domain)
             .ok_or_else(|| self.err(format!("{} needs a known numeric domain", spec.canonical)))

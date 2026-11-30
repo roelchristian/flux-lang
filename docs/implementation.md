@@ -25,6 +25,18 @@ An iterative SCC pass orders resolved dependencies. Recursive groups
 are monomorphic during checking; subsequent generalization applies the
 value restriction without changing initialization or effect order.
 
+Compiler type expansion has independent admission limits: at most 16,384
+nodes per expanded type and expansion depth 128. The checker walks the
+substitution graph before copying a type or instantiating a nominal template,
+so a short sequence of aliases cannot allocate an exponentially growing
+type tree. Exceeding either limit produces a type-checking diagnostic;
+runtime resource options do not change these compiler limits.
+Tuple and record builders admit each member before copying it, and function
+builders admit their complete curried arrow chain before construction. These
+are per-type limits, not a cumulative compilation budget or a cap on total
+compiler resident memory. Source size, the number of separately admitted
+types and other compiler structures can still increase compilation memory.
+
 Nominal templates use lexical identity and simultaneous substitution of
 ordered arguments. Runtime layouts use checked types, never sample rows;
 monomorphic layouts keep their shared representation. Equality and hash

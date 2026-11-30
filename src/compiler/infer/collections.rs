@@ -4,7 +4,7 @@ use crate::types::{Prim, Row, Type};
 
 impl Engine<'_> {
     pub(super) fn select(&mut self, sel: &str, src: &Type) -> R<Type> {
-        let src = self.cx.resolve(src);
+        let src = self.resolve(src)?;
         match src {
             Type::Seq(t) | Type::Table(t) => Ok(s(self.select(sel, &t)?)),
             Type::Tuple(ts) => {
@@ -58,7 +58,7 @@ impl Engine<'_> {
     }
 
     pub(super) fn collection(&mut self, t: &Type) -> R<Type> {
-        match self.cx.resolve(t) {
+        match self.resolve(t)? {
             Type::Seq(x) | Type::Table(x) => Ok(*x),
             t @ Type::Var(_) => {
                 let out = self.cx.fresh();
@@ -76,7 +76,7 @@ impl Engine<'_> {
     }
 
     pub(super) fn sequence_or_dense_element(&mut self, ty: &Type) -> R<(Type, bool)> {
-        if let Some(element) = self.cx.resolve(ty).array_element() {
+        if let Some(element) = self.resolve(ty)?.array_element() {
             return Ok((element.clone(), true));
         }
         Ok((self.seq_element(ty)?, false))
@@ -85,7 +85,7 @@ impl Engine<'_> {
     pub(super) fn fold_or_scan_element(&mut self, op: &str, source: &Type) -> R<(Type, bool)> {
         use crate::core::operation::TraversalShape;
         if op == "/:" {
-            let ty = self.cx.resolve(source);
+            let ty = self.resolve(source)?;
             if let Type::ApplyCtor(head, item) = ty {
                 use crate::types::Class;
                 self.req(Class::Foldable, &Class::constructor_obligation(head))?;
@@ -108,7 +108,7 @@ impl Engine<'_> {
     /// dense result which proves a dense source. A fold can return a dense
     /// seed from a sequence and must not infer its source this way.
     pub(super) fn reduction_source_hint(&mut self, n: &str, want: Option<&Type>) -> Option<Type> {
-        let output = self.cx.resolve(want?);
+        let output = self.resolve_hint(want?)?;
         if n == "+/" && output == p(Prim::S) {
             return Some(s(output));
         }
@@ -133,7 +133,7 @@ impl Engine<'_> {
         source: &Type,
         want: Option<&Type>,
     ) -> R<()> {
-        if matches!(self.cx.resolve(source), Type::Var(_)) {
+        if matches!(self.resolve(source)?, Type::Var(_)) {
             if let Some(hint) = self.reduction_source_hint(n, want) {
                 self.unify(source, &hint)?;
             }
@@ -142,7 +142,7 @@ impl Engine<'_> {
     }
 
     pub(super) fn row(&self, t: &Type) -> R<Row> {
-        match self.cx.resolve(t) {
+        match self.resolve(t)? {
             Type::Record(r) => Ok(r),
             ref ty if ty.nominal_parts().is_some() => self
                 .instantiated_schema(ty)
