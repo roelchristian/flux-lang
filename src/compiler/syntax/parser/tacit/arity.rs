@@ -434,7 +434,10 @@ impl Analyzer<'_> {
         let operation = self.parser.tacit_operation(word);
         let counted = super::super::expressions::counted_application(word).is_some();
         self.ordinary_operands(0..width, end, depth, |i| {
-            operation.and_then(|builtin| builtin.ordinary_callback_arity(i)).is_some() || i == 0 && counted
+            operation
+                .and_then(|builtin| builtin.ordinary_callback_arity(i))
+                .is_some()
+                || i == 0 && counted
         })
     }
 

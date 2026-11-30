@@ -721,6 +721,10 @@ pub fn lex_canonical(source: &str) -> Result<Vec<Token>, Error> {
             Some("[|")
         } else if bytes.starts_with(b".=[") {
             Some(".=")
+        } else if bytes.starts_with(b".@[") {
+            // A structural update requires an attached selector, not an array
+            // argument. Retain the old dot/application boundary for this form.
+            Some(".")
         } else {
             canonical_symbol_at::<true>(bytes)
         }
