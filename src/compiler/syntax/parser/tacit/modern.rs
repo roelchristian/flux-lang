@@ -193,18 +193,6 @@ impl Parser {
         Ok(originated(root, Some(span), &mut self.origins))
     }
 
-    pub(in super::super) fn compact_callback_section(&mut self, arity: usize) -> PResult<Expr> {
-        self.anonymous_tacit(
-            0,
-            Context {
-                arity,
-                extended: arity > 1,
-            },
-            ")",
-            true,
-        )
-    }
-
     /// Layout-delimited anonymous forms use the same modern body as the
     /// compact form. Historical mode keeps its legacy callback contexts.
     pub(in super::super) fn modern_anonymous_tacit(&mut self, level: usize) -> PResult<Expr> {
