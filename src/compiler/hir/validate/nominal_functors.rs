@@ -87,10 +87,12 @@ pub(super) fn validate(p: &HirProgram) -> Result<(), Error> {
     let roots: HashMap<_, _> = p.groups.iter().flatten().map(|d| (d.symbol, d)).collect();
     for ((owner, role), symbol) in &p.contextual_methods {
         let registered = |method| p.contextual_methods.contains_key(&(owner.clone(), method));
-        if matches!(role, ContextMethod::Pure | ContextMethod::Apply)
-            && !(registered(ContextMethod::Map)
-                && registered(ContextMethod::Pure)
-                && registered(ContextMethod::Apply))
+        if matches!(
+            role,
+            ContextMethod::Pure | ContextMethod::Apply | ContextMethod::Bind
+        ) && !(registered(ContextMethod::Map)
+            && registered(ContextMethod::Pure)
+            && registered(ContextMethod::Apply))
         {
             return Err(invalid(
                 Span::default(),

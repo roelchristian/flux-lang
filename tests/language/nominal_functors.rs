@@ -372,3 +372,62 @@ bad := visit &lift [1z 2z]
         out
     );
 }
+
+const BOX_MONAD_METHOD: &str = r#"
+monad box ::
+    bind := &chain_box
+
+chain_box(f: ~a -> box[~b], x: box[~a]): box[~b] := ?= x =>
+    boxed item : @ f item
+"#;
+
+#[test]
+fn nominal_monad_dispatch_supports_generic_bind_and_kleisli() {
+    let source = r#"<< "./box.flx" : b
+next(x:z): b.box[z] := @1 (+ x 1z)
+twice : z -> b.box[z] := @>. &next &next
+generic/2 : (~a -> ~m[~b]) -> ~m[~a] -> ~m[~b] | monad ~m := &@>>
+ref : (z -> b.box[z]) -> b.box[z] -> b.box[z] := &@>>
+start := b.boxed 4z
+result1 := @>> &next start
+result2 := @ (@ ref &next) start
+result3 := generic &next start
+result4 := @ twice 4z
+! =>
+    ! print (b.reveal result1, b.reveal result2, b.reveal result3, b.reveal result4)
+"#;
+    let fixture = Fixture::canonical(source);
+    fixture.write("box.flx", &format!("{BOX_APPLICATIVE}{BOX_MONAD_METHOD}"));
+    fixture.accepts("", "(5, 5, 5, 6)\n");
+}
+
+#[test]
+fn nominal_monad_checks_prerequisite_and_own_rank_one_binding() {
+    let absent = BOX_APPLICATIVE.replace(
+        "applicative box ::\n    pure := &inject\n    apply := &apply_box\n",
+        "",
+    );
+    let broken = BOX_MONAD_METHOD.replace(
+        "chain_box(f: ~a -> box[~b], x: box[~a]): box[~b]",
+        "chain_box(f: ~a -> box[~a], x: box[~a]): box[~a]",
+    );
+    for (source, hint) in [
+        (
+            format!("{absent}{BOX_MONAD_METHOD}"),
+            "requires an Applicative",
+        ),
+        (
+            format!("{BOX_APPLICATIVE}{broken}"),
+            "bind needs an explicit unqualified signature",
+        ),
+    ] {
+        let fixture = Fixture::canonical(&source);
+        let out = fixture.cli("check", "");
+        assert!(!out.status.success());
+        assert!(
+            String::from_utf8_lossy(&out.stderr).contains(hint),
+            "{:?}",
+            out
+        );
+    }
+}

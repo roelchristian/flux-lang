@@ -2482,7 +2482,7 @@ Traversable is both Foldable and Functor, but need not be Applicative.
 | Action (`!a`) | Yes | Yes | Yes | No | No |
 | `actres[e,a]` (fixed `e`) | Yes | Yes | Yes | No | No |
 | `actopt[a]` | Yes | Yes | Yes | No | No |
-| Other unary nominal | With an explicit declaration | With an explicit declaration | No | No | No |
+| Other unary nominal | With an explicit declaration | With an explicit declaration | With an explicit declaration | No | No |
 
 Reusing one constructor variable never permits mixing contexts or changing
 a fixed error type. An action of type `!(a^e)` or `!(?a)` supplies only
@@ -2581,7 +2581,40 @@ unit : box[z] := @1 2z
 mapped := @:: (boxed &inc) unit
 ```
 
-Nominal Applicative does not provide the ordered traversal-effect capability.
+A nominal Applicative can also declare a Monad. Its one method is the
+local direct callable `bind`, with explicit unqualified signature
+`(~a -> T[~b]) -> T[~a] -> T[~b]`, for distinct quantified variables.
+The same witness backs direct `@>>`, its first-class reference, and
+`monad ~m`. Kleisli composition `@>.` uses this checked bind.
+
+```flux
+box[~a] ::
+    | boxed ~a
+
+functor box ::
+    map := &map_box
+applicative box ::
+    pure := &box_pure
+    apply := &box_apply
+monad box ::
+    bind := &box_bind
+
+map_box(f: ~a -> ~b, b: box[~a]): box[~b] := ?= b =>
+    boxed x : boxed (@ f x)
+box_pure(x: ~a): box[~a] := boxed x
+box_apply(f: box[~a -> ~b], b: box[~a]): box[~b] := ?= f =>
+    boxed g : ?= b =>
+        boxed x : boxed (@ g x)
+box_bind(f: ~a -> box[~b], b: box[~a]): box[~b] := ?= b =>
+    boxed x : @ f x
+
+step(x: z): box[z] := @1 (+ x 1z)
+do_twice : z -> box[z] := @>. &step &step
+value := @ do_twice 4z
+```
+
+Nominal Applicative and Monad do not provide the ordered traversal-effect
+capability.
 
 #### Constructor-polymorphic folds and traversal
 

@@ -217,6 +217,7 @@ impl ContextMethod {
         match kind.as_bytes() {
             b"functor" => Some(&[Self::Map]),
             b"applicative" => Some(&[Self::Pure, Self::Apply]),
+            b"monad" => Some(&[Self::Bind]),
             _ => None,
         }
     }
