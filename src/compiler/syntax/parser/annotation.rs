@@ -63,6 +63,19 @@ pub enum ArrayDimension {
 }
 
 impl TypeAnnotation {
+    pub(super) fn sequence_of_hole(span: Range<usize>) -> Self {
+        let element = Self {
+            kind: TypeAnnotationKind::Hole,
+            span: span.clone(),
+            source: "_".into(),
+        };
+        Self {
+            kind: TypeAnnotationKind::Sequence(Box::new(element)),
+            span,
+            source: "[_]".into(),
+        }
+    }
+
     pub(super) fn pair_of_holes(span: Range<usize>) -> Self {
         let hole = Self {
             kind: TypeAnnotationKind::Hole,

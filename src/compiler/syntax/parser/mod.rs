@@ -12,6 +12,7 @@ mod annotation;
 mod ast;
 mod blocks;
 mod combinators;
+mod comprehensions;
 mod declarations;
 mod expressions;
 mod lookahead;
@@ -64,17 +65,22 @@ impl SyntaxPolicy {
     pub fn lex(self, source: &str) -> PResult<Vec<Token>> {
         match self {
             Self::Historical => lex(source),
-            Self::Canonical => canonical_tokens(crate::lexer::lex_canonical(source)?, true),
+            Self::Canonical => canonical_tokens(crate::lexer::lex_canonical(source)?, true, true),
         }
     }
 }
 
-fn canonical_tokens(tokens: Vec<Token>, signa: bool) -> PResult<Vec<Token>> {
+fn canonical_tokens(tokens: Vec<Token>, signa: bool, comprehensions: bool) -> PResult<Vec<Token>> {
+    let stages = if comprehensions && tokens.iter().any(|token| token.text == ";") {
+        crate::lexer::comprehension_separators(&tokens)
+    } else {
+        HashSet::new()
+    };
     for token in &tokens {
-        if token.text == ";" {
+        if token.text == ";" && !stages.contains(&token.start) {
             return Err(Error::new(
                 token.start,
-                "`;` is reserved in Ordo; use a newline between items, a comma in compact data, or `|` before array dimensions",
+                "`;` is reserved in Ordo outside comprehension stages; use a newline between items, a comma in compact data, or `|` before array dimensions",
             )
             .with_excerpt(token.end));
         }

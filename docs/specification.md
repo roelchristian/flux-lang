@@ -173,7 +173,10 @@ idempotent and is not migration.
 
 Use newlines between computational items, commas in compact data, and
 `|` before array dimensions (`array[z | 2 4]`; rank zero `array[z |]`).
-Semicolons are reserved except as ordinary text in comments and literals.
+An authored semicolon separates stages inside a
+[sequence comprehension](#sequence-comprehensions). It is not a canonical
+statement, record-field, or dimension separator. In comments and literals
+it remains ordinary text.
 
 The CLI, formatter, REPL and Rust embedding APIs default to canonical
 syntax for the root source and its imports. Computational scopes use
@@ -793,7 +796,7 @@ This is a design charter, not a grammar for inventing operators. Use
 | `<`, `>` | Order, sorting and extremal reductions | `<`, `>=`, `<:`, `>:`, `</`, `>/` |
 | `\|` | Alternatives and delimiter-led transformations | `\| =>`, `\|:`, `\|\|`; standalone `\|` also denotes absolute value in expression position |
 | `$` | Pipeline or tacit positional input | `$`, `$1`, `$2` |
-| `;` | Reserved; delimiter only in historical source | No canonical callable meaning. |
+| `;` | Sequence-comprehension stage separator | `[PROJECTION ; SOURCE ; POSTPREDICATE]`; not callable. |
 
 Derivative suffixes are design tendencies for registered operators,
 not a set of automatic rewrites or parsing rules:
@@ -878,8 +881,8 @@ from `#.` and `*/.`. The attached table type `#.{ field : z }` remains
 valid. See the [migration workflow](#concordia-source-migration).
 
 Help distinguishes operations, function constructors and grammatical
-forms (for example, `flux doc '$'`). `;` is reserved, `@>` retired,
-and `~=` recognized but unimplemented. Use `rev` for reversal, not `~:`.
+forms (for example, `flux doc '$'`). `;` only separates comprehension
+stages. `@>` is retired, and `~=` recognized but unimplemented. Use `rev` for reversal, not `~:`.
 
 ## Exact and approximate numerics
 
@@ -1028,6 +1031,37 @@ common type. `#{}` needs a key and value type from context, for example
 order. A duplicate by Flux key equivalence (including equal decimal values
 with different scales) is a fatal error at the duplicate key **before** its
 value is evaluated. Rendering and mapping preserve insertion order.
+
+### Sequence comprehensions
+
+`[PROJECTION ; SOURCE]` constructs a sequence. An authored semicolon at
+the immediate bracket depth distinguishes the form from an ordinary
+sequence literal. Use commas after the source for predicates on the
+original item, and a second semicolon for predicates on the projected
+item. There can be several predicates in either stage, separated by
+commas. Predicates must return `b`; the result preserves input order and
+duplicates. Neither a nested bracket's stage separators nor punctuation
+inside a literal or comment belongs to the containing bracket.
+
+Projection and each predicate are unary tacit bodies. The source is an
+ordinary sequence expression in the enclosing lexical scope. For
+example, the source of an inner comprehension can use the enclosing
+item, but the inner projection receives an item of that source. Nothing
+in a comprehension unwraps a contextual value or executes an action
+implicitly. A reduction such as `+/` is applied to the resulting sequence
+as an ordinary expression.
+
+```flux
+xs := [-5z 2z 4z 12z]
+before := [* . . ; xs, > . 10z]
+after := [* . . ; xs ; > . 10z]
+nested := [[* . . ; .] ; [[2z 3z] [4z]]]
+sum_large := +/ [* . . ; .. 1z 100z ; > . 100z]
+```
+
+Here `before` is `[144]`, `after` is `[25 16 144]`, and `nested`
+is `[[4 9] [16]]`. See the runnable
+[comprehension example](../examples/basics/comprehensions.flx).
 
 ### Open structural rows
 

@@ -185,7 +185,7 @@ fn new_operator_help_only_advertises_implemented_canonical_spellings() {
     for (symbol, status) in [
         ("@>", SyntaxStatus::Retired),
         ("~:", SyntaxStatus::Retired),
-        (";", SyntaxStatus::Reserved),
+        (";", SyntaxStatus::Canonical),
         ("~=", SyntaxStatus::Unimplemented),
         ("@?", SyntaxStatus::Historical { replacement: None }),
     ] {
@@ -194,7 +194,12 @@ fn new_operator_help_only_advertises_implemented_canonical_spellings() {
     let kleisli = builtin_documentation(Some("@>.")).unwrap();
     assert!(kleisli.contains("_M_"));
 
-    for (symbol, meaning) in [("=>", "body"), ("&", "Reify"), ("$", "pipeline")] {
+    for (symbol, meaning) in [
+        ("=>", "body"),
+        ("&", "Reify"),
+        ("$", "pipeline"),
+        (";", "stage"),
+    ] {
         let help = builtin_documentation(Some(symbol)).unwrap();
         assert!(help.contains("structural syntax, not a callable operator"));
         assert!(help.contains(meaning) && !help.contains("Arity:"));

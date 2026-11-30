@@ -244,6 +244,7 @@ pub(crate) fn structural_syntax(spelling: &str) -> Option<(SyntaxStatus, &'stati
         ">>" => (active, "Export declarations from a source module."),
         "&" => (active, "Reify a callable or introduce an anonymous tacit body."),
         "." => (active, "Identity in a unary tacit body or as a first-class value."),
+        ";" => (active, "Separate stages inside a collection comprehension, not statements."),
         "$" => (active, "Refer to the previous pipeline stage's result or introduce an attached tacit argument index."),
         ".{" => (active, "Introduce a compact structural record."),
         "#{" => (active, "Introduce a compact dictionary."),
@@ -280,7 +281,6 @@ pub fn syntax_status(spelling: &str) -> Option<SyntaxStatus> {
     }
     Some(match spelling {
         "@>" | "<@" | "!>" | "+//" | "?/" | "~/" | "~:" => SyntaxStatus::Retired,
-        ";" => SyntaxStatus::Reserved,
         _ if super::concordia_replacement(spelling).is_some() => SyntaxStatus::Historical {
             replacement: super::concordia_replacement(spelling),
         },
