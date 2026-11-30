@@ -1,10 +1,11 @@
 //! Parser entry points, module interfaces and whole-program assembly.
 
-use super::ast::FunctorDecl;
+use super::ast::ContextDecl;
 use super::{
     Binding, Expr, ImportDecl, ImportedModule, MemberKind, ModuleMember, PResult, Parser, Program,
     Stmt, SyntaxPolicy,
 };
+use crate::core::operation::ContextMethod;
 use crate::{
     builtins, layout,
     lexer::{decode_literal, is_ident, is_ordinary_string_literal},
@@ -235,7 +236,7 @@ impl Parser {
             entry_start: None,
             constraints: BTreeMap::new(),
             exports: Vec::new(),
-            functors: Vec::new(),
+            context_instances: Vec::new(),
             origins: Vec::new(),
             members: Vec::new(),
             formatting_applications: Vec::new(),
@@ -345,8 +346,10 @@ impl Parser {
                 }
                 p.entry = Some(e);
                 p.entry_start = Some(start);
-            } else if self.peek() == "functor" && self.at(self.pos + 2) == "::" {
-                p.functors.push(self.functor_declaration()?);
+            } else if self.at(self.pos + 2) == "::"
+                && ContextMethod::declaration(self.peek()).is_some()
+            {
+                p.context_instances.push(self.context_declaration()?);
             } else if self.def_at(self.pos) {
                 p.defs.push(self.definition(false)?);
             } else {
@@ -443,13 +446,15 @@ impl Parser {
         p.legacy_tacit_residuals = self.legacy_tacit_residuals.unwrap_or_default();
         Ok(p)
     }
-    fn functor_declaration(&mut self) -> PResult<FunctorDecl> {
-        let start = self.next()?.start;
+    fn context_declaration(&mut self) -> PResult<ContextDecl> {
+        let kind = self.next()?;
+        let expected = ContextMethod::declaration(&kind.text)
+            .expect("recognized contextual declaration header");
         let owner = self.next()?;
         let bad = || {
             Error::new(
                 owner.start,
-                "functor owner must be declared in this source module",
+                format!("{} owner must be declared in this source module", kind.text),
             )
         };
         if !is_ident(&owner.text) {
@@ -464,32 +469,69 @@ impl Parser {
         if opener.text != "{" || opener.start != opener.end {
             return Err(Error::new(
                 opener.start,
-                "a functor declaration requires an indented body",
+                format!("an {} declaration requires an indented body", kind.text),
             ));
         }
-        self.expect("map")?;
-        self.expect(":=")?;
-        let amp = self.next()?;
-        let method = self.next()?;
-        if amp.text != "&"
-            || amp.end != method.start
-            || !is_ident(&method.text)
-            || !matches!(self.scopes[0].get(&method.text), Some(Binding::Callable(2)))
-        {
-            return Err(Error::new(
-                method.start,
-                "map must reference a local direct arity-two callable",
-            ));
-        }
-        if self.peek() != "}" {
-            self.expect_item_boundary()?;
+        let mut methods = Vec::with_capacity(expected.len());
+        while self.peek() != "}" && !self.peek().is_empty() {
+            let field = self.next()?;
+            let role = expected
+                .iter()
+                .copied()
+                .find(|role| role.name() == field.text)
+                .ok_or_else(|| {
+                    Error::new(
+                        field.start,
+                        format!("unexpected {} method `{}`", kind.text, field.text),
+                    )
+                })?;
+            if methods.iter().any(|(method, _)| *method == role) {
+                return Err(Error::new(
+                    field.start,
+                    format!("duplicate {} method", role.name()),
+                ));
+            }
+            self.expect(":=")?;
+            let amp = self.next()?;
+            let method = self.next()?;
+            if amp.text != "&"
+                || amp.end != method.start
+                || !is_ident(&method.text)
+                || !matches!(self.scopes[0].get(&method.text), Some(Binding::Callable(n)) if *n == role.arity())
+            {
+                return Err(Error::new(
+                    method.start,
+                    format!(
+                        "{} must reference a local direct arity-{} callable",
+                        role.name(),
+                        role.arity()
+                    ),
+                ));
+            }
+            methods.push((role, self.own_name(&method.text)));
+            if self.peek() != "}" {
+                self.expect_item_boundary()?;
+            }
         }
         self.expect("}")?;
         self.expect_item_boundary()?;
-        Ok(FunctorDecl {
+        if let Some(missing) = expected
+            .iter()
+            .find(|role| !methods.iter().any(|(actual, _)| actual == *role))
+        {
+            return Err(Error::new(
+                kind.start,
+                format!(
+                    "{} declaration misses the {} method",
+                    kind.text,
+                    missing.name()
+                ),
+            ));
+        }
+        Ok(ContextDecl {
             owner: linked,
-            method: self.own_name(&method.text),
-            start,
+            methods,
+            start: kind.start,
         })
     }
 

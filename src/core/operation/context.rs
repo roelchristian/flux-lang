@@ -60,6 +60,7 @@ impl ContextKind {
 
     pub(crate) fn supports(self, required: ContextCapability) -> bool {
         match required {
+            ContextCapability::TraversalEffect => self.capability().is_some(),
             ContextCapability::Foldable | ContextCapability::Traversable => {
                 matches!(self, Self::Sequence | Self::Optional | Self::Result)
             }
@@ -121,16 +122,21 @@ pub(crate) enum ContextCapability {
     Monad,
     Foldable,
     Traversable,
+    TraversalEffect,
 }
 
 impl ContextCapability {
     pub(crate) const fn entails(self, required: Self) -> bool {
         match required {
             Self::Functor => !matches!(self, Self::Foldable),
-            Self::Applicative => matches!(self, Self::Applicative | Self::Monad),
+            Self::Applicative => matches!(
+                self,
+                Self::Applicative | Self::Monad | Self::TraversalEffect
+            ),
             Self::Monad => matches!(self, Self::Monad),
             Self::Foldable => matches!(self, Self::Foldable | Self::Traversable),
             Self::Traversable => matches!(self, Self::Traversable),
+            Self::TraversalEffect => matches!(self, Self::TraversalEffect),
         }
     }
 }
@@ -196,6 +202,61 @@ impl TraversalShape {
     }
 }
 
+/// Lexical source method of a registered contextual instance. Native operators
+/// retain their own checked identities.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Hash)]
+pub enum ContextMethod {
+    Map,
+    Pure,
+    Apply,
+    Bind,
+}
+
+impl ContextMethod {
+    pub(crate) const fn declaration(kind: &str) -> Option<&'static [Self]> {
+        match kind.as_bytes() {
+            b"functor" => Some(&[Self::Map]),
+            b"applicative" => Some(&[Self::Pure, Self::Apply]),
+            _ => None,
+        }
+    }
+
+    pub(crate) const fn name(self) -> &'static str {
+        match self {
+            Self::Map => "map",
+            Self::Pure => "pure",
+            Self::Apply => "apply",
+            Self::Bind => "bind",
+        }
+    }
+
+    pub(crate) const fn arity(self) -> usize {
+        match self {
+            Self::Pure => 1,
+            Self::Map | Self::Apply | Self::Bind => 2,
+        }
+    }
+
+    pub(crate) const fn form(self) -> ContextForm {
+        match self {
+            Self::Map => ContextForm::Map,
+            Self::Pure => ContextForm::Pure,
+            Self::Apply => ContextForm::Apply,
+            Self::Bind => ContextForm::Bind,
+        }
+    }
+
+    pub(crate) const fn from_form(form: ContextForm) -> Option<Self> {
+        match form {
+            ContextForm::Map => Some(Self::Map),
+            ContextForm::Pure => Some(Self::Pure),
+            ContextForm::Apply => Some(Self::Apply),
+            ContextForm::Bind => Some(Self::Bind),
+            _ => None,
+        }
+    }
+}
+
 /// Algebraic operand roles, independent of representation and overload inference.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum ContextForm {
@@ -245,9 +306,8 @@ impl ContextForm {
         use ContextCapability::*;
         match self {
             Self::Map => Some(Functor),
-            Self::Pure | Self::Apply | Self::Lift2 | Self::Traverse | Self::Collect => {
-                Some(Applicative)
-            }
+            Self::Pure | Self::Apply | Self::Lift2 => Some(Applicative),
+            Self::Traverse | Self::Collect => Some(TraversalEffect),
             Self::Bind | Self::Join => Some(Monad),
             Self::Bimap
             | Self::Wrap
@@ -262,7 +322,7 @@ impl ContextForm {
     /// deliberately selects the dedicated ordered kernel, not a strict
     /// expansion into repeated applicative application.
     pub(crate) fn builtin_kernel(self, kind: ContextKind) -> Option<CoreOp> {
-        if !kind.capability()?.entails(self.capability()?) {
+        if !kind.supports(self.capability()?) {
             return None;
         }
         match (self, kind) {

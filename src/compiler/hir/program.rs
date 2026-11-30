@@ -67,7 +67,8 @@ pub struct HirProgram {
     /// Checked template parameters, in the lexical sum type's argument order.
     pub(super) constructor_parameters: HashMap<SymbolId, Vec<u32>>,
     pub(super) nominal_schemas: HashMap<NominalId, NominalLayout>,
-    pub(crate) functor_methods: std::collections::BTreeMap<NominalId, SymbolId>,
+    pub(crate) contextual_methods:
+        std::collections::BTreeMap<(NominalId, crate::core::operation::ContextMethod), SymbolId>,
     pub(super) standard_constructors: HashMap<(String, String), SymbolId>,
     /// Dependency order. All function symbols in a group are introduced before any initializer.
     pub groups: Vec<Vec<Definition>>,
@@ -86,8 +87,8 @@ impl fmt::Debug for HirProgram {
         if !self.shape_inputs.is_empty() {
             dump.field("shape_inputs", &self.shape_inputs);
         }
-        if !self.functor_methods.is_empty() {
-            dump.field("functor_methods", &self.functor_methods);
+        if !self.contextual_methods.is_empty() {
+            dump.field("contextual_methods", &self.contextual_methods);
         }
         dump.field("arena", &self.arena)
             .field("constructors", &self.constructors)

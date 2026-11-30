@@ -83,7 +83,7 @@ impl<'a> CheckedCapabilities<'a> {
         }
         let mut catalogue = Capabilities::default();
         catalogue.extend(group);
-        catalogue.register_functors(self.program.functor_methods.keys().cloned());
+        catalogue.register_context_methods(self.program.contextual_methods.keys().cloned());
         catalogue
     }
 

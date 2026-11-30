@@ -148,7 +148,7 @@ keep(x: ~m[~a]): ~m[~a] := x
 through/2 : (~a->~b) -> ~m[~a] -> ~m[~b] | functor ~m => @:
 follow/2 : (~a->~m[~b]) -> ~m[~a] -> ~m[~b] | monad ~m => @>>
 inject(x: ~a): ~m[~a] | applicative ~m := @1 x
-visit(f: ~a->~m[~b], xs: [~a]): ~m[[~b]] | applicative ~m := @>/ f xs
+visit(f: ~a->~m[~b], xs: [~a]): ~m[[~b]] | traversal ~m := @>/ f xs
 
 inc : z -> z => + . 1z
 checked(x:z): actres[s,z] := result.pure (+ x 1z)
@@ -199,8 +199,8 @@ fn abstract_traversal_preserves_single_payload_structures_for_nominal_actions() 
 << "actres" : result
 << "actopt" : optional
 
-visit(f: ~a->~m[~b], xs: ?~a): ~m[?~b] | applicative ~m := @>/ f xs
-sequence(x: (~m[~a])^~e): ~m[~a^~e] | applicative ~m := @// x
+visit(f: ~a->~m[~b], xs: ?~a): ~m[?~b] | traversal ~m := @>/ f xs
+sequence(x: (~m[~a])^~e): ~m[~a^~e] | traversal ~m := @// x
 
 observe(x:z): actopt[z] := optional.wrap (! =>
     before := ! print ("observe", x)

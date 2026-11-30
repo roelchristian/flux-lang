@@ -10,7 +10,7 @@ pub(crate) struct ProgramShape {
     entry: Option<Expr>,
     entry_start: Option<usize>,
     imports: Vec<String>,
-    functors: Vec<crate::parser::FunctorDecl>,
+    context_instances: Vec<crate::parser::ContextDecl>,
     constraints: std::collections::BTreeMap<usize, Vec<(String, String)>>,
 }
 impl ProgramShape {
@@ -20,14 +20,14 @@ impl ProgramShape {
             entry: p.entry.clone(),
             entry_start: p.entry_start,
             imports: p.imports.clone(),
-            functors: p.functors.clone(),
+            context_instances: p.context_instances.clone(),
             constraints: p.constraints.clone(),
         }
     }
     pub(crate) fn matches(&self, p: &Program) -> bool {
         self.entry_start == p.entry_start
             && self.imports == p.imports
-            && self.functors == p.functors
+            && self.context_instances == p.context_instances
             && self.constraints == p.constraints
             && self.defs == p.defs
             && self.entry == p.entry

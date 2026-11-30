@@ -57,7 +57,9 @@ as_value : (z -> z) -> left[z] -> left[z] := &@:
         .iter()
         .enumerate()
         .filter_map(|(i, n)| match n.kind {
-            ExprKind::Call(Target::NominalMap(method), _) => Some((i, method)),
+            ExprKind::Call(Target::NominalContext(hir::ContextMethod::Map, method), _) => {
+                Some((i, method))
+            }
             _ => None,
         })
         .collect();
@@ -66,7 +68,7 @@ as_value : (z -> z) -> left[z] -> left[z] := &@:
 
     let mut forged = valid.clone();
     let first = &mut forged.arena[targets[0].0].kind;
-    let ExprKind::Call(Target::NominalMap(method), _) = first else {
+    let ExprKind::Call(Target::NominalContext(hir::ContextMethod::Map, method), _) = first else {
         unreachable!()
     };
     *method = targets[1].1;
@@ -83,7 +85,12 @@ as_value : (z -> z) -> left[z] -> left[z] := &@:
     let node = forged
         .arena
         .iter_mut()
-        .find(|n| matches!(n.kind, ExprKind::Reference(Target::NominalMap(_))))
+        .find(|n| {
+            matches!(
+                n.kind,
+                ExprKind::Reference(Target::NominalContext(hir::ContextMethod::Map, _))
+            )
+        })
         .unwrap();
     let Type::Fun(_, tail) = &mut node.ty else {
         unreachable!()
@@ -129,4 +136,49 @@ as_value : (z -> z) -> left[z] -> left[z] := &@:
         .body;
     forged.arena[helper.0].kind = ExprKind::Load(root);
     reject(&forged, "cannot capture another root binding");
+}
+
+#[test]
+fn nominal_apply_cannot_forge_a_map_identity_at_the_same_arity() {
+    let source = r#"
+box[~a] ::
+    | boxed ~a
+functor box ::
+    map := &mapper
+applicative box ::
+    pure := &inject
+    apply := &apply_box
+mapper(f: ~a -> ~b, x: box[~a]): box[~b] := ?= x =>
+    boxed item : boxed (@ f item)
+inject(x: ~a): box[~a] := boxed x
+apply_box(f: box[~a -> ~b], x: box[~a]): box[~b] := ?= f =>
+    boxed callback : ?= x =>
+        boxed item : boxed (@ callback item)
+inc(x:z):z := + x 1z
+mapped := @: &inc (boxed 0z)
+applied := @:: (boxed &inc) (boxed 2z)
+! =>
+    ! print "printed only after independent admission"
+"#;
+    let parsed = parser::parse_with_syntax(source, parser::SyntaxPolicy::Canonical).unwrap();
+    let ready = semantic::prepare(&parsed, Mode::Script, Policy::TypedOnly).unwrap();
+    let mut forged = ready.hir().unwrap().clone();
+    let mapper = forged
+        .arena
+        .iter()
+        .find_map(|n| match n.kind {
+            ExprKind::Call(Target::NominalContext(hir::ContextMethod::Map, id), _) => Some(id),
+            _ => None,
+        })
+        .unwrap();
+    let apply = forged
+        .arena
+        .iter_mut()
+        .find_map(|n| match &mut n.kind {
+            ExprKind::Call(Target::NominalContext(hir::ContextMethod::Apply, id), _) => Some(id),
+            _ => None,
+        })
+        .unwrap();
+    *apply = mapper;
+    reject(&forged, "invalid nominal contextual method instance");
 }

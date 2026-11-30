@@ -224,8 +224,7 @@ pub(super) fn validate_lexical_ownership(
     super::nominal_functors::validate(p)?;
     capabilities.check_scopes(&begins)?;
     *p.early_callables.borrow_mut() =
-        super::nominal_dependencies::plan(p, &begins, p.functor_methods.values().copied())?
-            .map(std::rc::Rc::new);
+        super::nominal_dependencies::plan(p, &begins)?.map(std::rc::Rc::new);
     if let Some(mut last_introducer) = last_introducer {
         for (i, parent) in parents.into_iter().enumerate() {
             if let Some(parent) = parent {

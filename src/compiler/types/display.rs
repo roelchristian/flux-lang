@@ -31,6 +31,7 @@ impl fmt::Display for Class {
             Self::Monad => "monad",
             Self::Foldable => "foldable",
             Self::Traversable => "traversable",
+            Self::TraversalEffect => "traversal",
         })
     }
 }

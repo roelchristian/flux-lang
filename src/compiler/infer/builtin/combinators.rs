@@ -1,6 +1,6 @@
 //! Contextual inference for native action, optional, result, and sequence combinators.
 use super::super::{a, b, f, o, p, result, s, Engine, Env, R};
-use crate::core::operation::{ContextForm, ContextKind, CoreOp, TraversalShape};
+use crate::core::operation::{ContextForm, ContextKind, ContextMethod, CoreOp, TraversalShape};
 use crate::parser::Expr;
 use crate::types::{Class, Prim, Type};
 
@@ -20,7 +20,11 @@ impl Engine<'_> {
             }
             t if t.actopt_item().is_some() => Some(Type::actopt(self.cx.fresh())),
             Type::Applied(owner, args)
-                if args.len() == 1 && self.result.functor_methods.contains_key(&owner) =>
+                if args.len() == 1
+                    && self
+                        .result
+                        .contextual_methods
+                        .contains_key(&(owner.clone(), ContextMethod::Map)) =>
             {
                 Some(Type::Applied(owner, vec![self.cx.fresh()]))
             }
@@ -60,20 +64,11 @@ impl Engine<'_> {
                 kind.wrap(output, error),
             )));
         }
-        if let Type::Applied(owner, args) = input {
-            if let [item] = args.as_slice() {
-                if self.result.functor_methods.contains_key(owner) {
-                    let output = match wanted.as_ref() {
-                        Some(Type::Applied(other, args)) if owner == other => args.first().cloned(),
-                        _ => None,
-                    }
-                    .unwrap_or_else(|| self.cx.fresh());
-                    return Ok(Some((
-                        f(item.clone(), output.clone()),
-                        Type::Applied(owner.clone(), vec![output]),
-                    )));
-                }
-            }
+        if let Some((mut operands, output)) =
+            self.nominal_context_signature(ContextForm::Map, input, want)
+        {
+            self.unify(input, &operands.pop().expect("map source"))?;
+            return Ok(Some((operands.pop().expect("map callback"), output)));
         }
         if let Some(item) = input.stream_element() {
             let mapped = wanted
@@ -314,6 +309,41 @@ impl Engine<'_> {
             element,
             |ty| Type::ApplyCtor(head, b(ty)),
             |ty| shape.wrap(ty, shape_error.as_ref()),
+        ))
+    }
+
+    fn nominal_context_signature(
+        &mut self,
+        form: ContextForm,
+        selector: &Type,
+        want: Option<&Type>,
+    ) -> Option<(Vec<Type>, Type)> {
+        let role = ContextMethod::from_form(form)?;
+        let (owner, [_]) = selector.nominal_parts()? else {
+            return None;
+        };
+        if !self
+            .result
+            .contextual_methods
+            .contains_key(&(owner.clone(), role))
+        {
+            return None;
+        }
+        let payload = |ty: Type| match ty {
+            Type::Applied(other, args) if &other == owner => args.into_iter().next(),
+            _ => None,
+        };
+        let element = want
+            .map(|ty| self.cx.resolve(ty))
+            .and_then(payload)
+            .unwrap_or_else(|| self.cx.fresh());
+        let item = self.cx.fresh();
+        Some(self.context_types(
+            form,
+            item,
+            element,
+            |ty| Type::Applied(owner.clone(), vec![ty]),
+            |ty| ty,
         ))
     }
 
@@ -638,6 +668,18 @@ impl Engine<'_> {
                 None
             };
             self.abstract_context_signature(op, head, want, source)?
+        } else if let Some(signature) = (if op == CoreOp::ContextPure {
+            wanted.as_ref()
+        } else {
+            match selector {
+                Some(Type::Var(_)) => wanted.as_ref(),
+                _ => selector,
+            }
+        })
+        .and_then(|ty| {
+            self.nominal_context_signature(ContextForm::alias(op).expect("context alias"), ty, want)
+        }) {
+            signature
         } else {
             let target = if op == CoreOp::ContextPure {
                 self.expected_contextual_pure(want)?
@@ -667,6 +709,13 @@ impl Engine<'_> {
         }
         if let Some(Type::ApplyCtor(head, _)) = want.map(|ty| self.cx.resolve(ty)) {
             let signature = self.abstract_context_signature(op, head, want, None)?;
+            return self.check_context_operands(env, op, args, signature, effect);
+        }
+        let form = ContextForm::alias(op).expect("context alias");
+        if let Some(signature) = want
+            .map(|ty| self.cx.resolve(ty))
+            .and_then(|ty| self.nominal_context_signature(form, &ty, want))
+        {
             return self.check_context_operands(env, op, args, signature, effect);
         }
         if op == CoreOp::ContextPure {
@@ -699,6 +748,8 @@ impl Engine<'_> {
         }
         let (input, output) = if let Type::ApplyCtor(head, _) = source {
             self.abstract_context_signature(op, head, want, None)?
+        } else if let Some(signature) = self.nominal_context_signature(form, &source, want) {
+            signature
         } else {
             let target = op
                 .context_identity(&source, None)

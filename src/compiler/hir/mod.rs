@@ -5,7 +5,10 @@ mod node;
 mod program;
 mod validate;
 
-pub use crate::core::{lifting::LiftMode, operation::CoreOp};
+pub use crate::core::{
+    lifting::LiftMode,
+    operation::{ContextMethod, CoreOp},
+};
 pub use crate::diagnostic::Span;
 pub(crate) use lower::lower_live;
 pub use lower::{lower, Boundary, BoundaryKind};

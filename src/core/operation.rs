@@ -2,6 +2,7 @@
 use crate::types::Type;
 
 mod context;
+pub use context::ContextMethod;
 pub(crate) use context::{ContextCapability, ContextForm, ContextKind, TraversalShape};
 
 #[repr(usize)]

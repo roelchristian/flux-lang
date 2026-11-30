@@ -4,14 +4,15 @@
 //! type-directed witness edges. Independently derive which root callable
 //! shells must be available before any initializer runs. Never add a value
 //! initializer to this plan or change the lexical groups.
-use super::{invalid, CoreOp, Error, ExprKind, HirProgram, Span, SymbolId, Target};
+use super::{invalid, Error, ExprKind, HirProgram, Span, SymbolId, Target};
+use crate::core::operation::{ContextForm, ContextMethod};
 use crate::{hir::program::EarlyCallables, resolve::strongly_connected_components};
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 enum Dependency {
     Lexical(SymbolId),
     Concrete(SymbolId),
-    AbstractMap,
+    Abstract(ContextMethod),
 }
 
 fn dependency(kind: &ExprKind) -> Option<Dependency> {
@@ -23,22 +24,17 @@ fn dependency(kind: &ExprKind) -> Option<Dependency> {
     };
     match target {
         Target::Symbol(id) => Some(Lexical(*id)),
-        Target::NominalMap(id) => Some(Concrete(*id)),
-        // Today Map is the only abstract operation that can select a
-        // source-defined witness. Its exact owner is fixed by the lexical
-        // constructor evidence at instantiation, not by the runtime value.
-        Target::Contextual(CoreOp::Map, _) => Some(AbstractMap),
+        Target::NominalContext(_, id) => Some(Concrete(*id)),
+        // Native traversal-effect operations cannot select an open instance.
+        Target::Contextual(op, _) => ContextForm::evidence_form(*op)
+            .and_then(ContextMethod::from_form)
+            .map(Abstract),
         _ => None,
     }
 }
 
-pub(super) fn plan(
-    p: &HirProgram,
-    begins: &[usize],
-    methods: impl IntoIterator<Item = SymbolId>,
-) -> Result<Option<EarlyCallables>, Error> {
-    let mut methods = methods.into_iter().peekable();
-    if methods.peek().is_none() {
+pub(super) fn plan(p: &HirProgram, begins: &[usize]) -> Result<Option<EarlyCallables>, Error> {
+    if p.contextual_methods.is_empty() {
         return Ok(None);
     }
     let defs = p
@@ -56,21 +52,25 @@ pub(super) fn plan(
         .enumerate()
         .map(|(index, (_, def))| (def.symbol, index))
         .collect::<HashMap<_, _>>();
-    // One shared abstract vertex avoids duplicating all candidate edges for
-    // each generic map. It conservatively includes every registered method
-    // a checked constructor witness can select.
-    let abstract_map = defs.len();
-    let mut edges = vec![BTreeSet::new(); defs.len() + 1];
+    // A shared abstract vertex per role avoids duplicating candidate edges
+    // for every use of a generic method.
+    let roles: BTreeSet<_> = p.contextual_methods.keys().map(|(_, role)| *role).collect();
+    let vertices: BTreeMap<_, _> = roles
+        .into_iter()
+        .enumerate()
+        .map(|(i, role)| (role, defs.len() + i))
+        .collect();
+    let mut edges = vec![BTreeSet::new(); defs.len() + vertices.len()];
     let mut visited = vec![false; defs.len()];
     let mut pending = Vec::new();
-    for method in methods {
-        let index = roots.get(&method).copied().ok_or_else(|| {
+    for ((_, role), method) in &p.contextual_methods {
+        let index = roots.get(method).copied().ok_or_else(|| {
             invalid(
                 Span::default(),
                 "nominal contextual method has no root callable",
             )
         })?;
-        edges[abstract_map].insert(index);
+        edges[vertices[role]].insert(index);
         if !std::mem::replace(&mut visited[index], true) {
             pending.push(index);
         }
@@ -97,8 +97,10 @@ pub(super) fn plan(
                         invalid(node.span, "nominal contextual target has no root callable")
                     })?)
                 }
-                Some(Dependency::AbstractMap) => {
-                    edges[index].insert(abstract_map);
+                Some(Dependency::Abstract(role)) => {
+                    if let Some(vertex) = vertices.get(&role) {
+                        edges[index].insert(*vertex);
+                    }
                     continue;
                 }
                 None => None,

@@ -13,7 +13,7 @@ impl HirProgram {
             && self.constructors == other.constructors
             && self.constructor_parameters == other.constructor_parameters
             && self.nominal_schemas == other.nominal_schemas
-            && self.functor_methods == other.functor_methods
+            && self.contextual_methods == other.contextual_methods
             && self.standard_constructors == other.standard_constructors
             && self.shape_inputs == other.shape_inputs
             && self.groups.len() == other.groups.len()

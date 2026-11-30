@@ -1,6 +1,7 @@
 //! Finite structural capability summaries. A nominal application contributes
 //! only the argument positions which its stored representation actually uses.
 use super::{Class, Constraint, NominalId, Row, Type};
+use crate::core::operation::{ContextCapability, ContextMethod};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// Each constructor has its own formal variable IDs; positions (not IDs)
@@ -18,13 +19,36 @@ struct Summary {
 }
 
 #[derive(Clone, Default, Debug)]
-pub(crate) struct Capabilities(BTreeMap<NominalId, Summary>, BTreeSet<NominalId>);
+pub(crate) struct Capabilities(
+    BTreeMap<NominalId, Summary>,
+    BTreeMap<NominalId, BTreeSet<ContextMethod>>,
+);
 
 type ResultSet = Result<BTreeSet<usize>, String>;
 
 impl Capabilities {
-    pub(crate) fn register_functors(&mut self, owners: impl IntoIterator<Item = NominalId>) {
-        self.1.extend(owners);
+    pub(crate) fn register_context_methods(
+        &mut self,
+        methods: impl IntoIterator<Item = (NominalId, ContextMethod)>,
+    ) {
+        for (owner, method) in methods {
+            self.1.entry(owner).or_default().insert(method);
+        }
+    }
+
+    fn supports_nominal(&self, owner: &NominalId, required: ContextCapability) -> bool {
+        use ContextCapability::*;
+        use ContextMethod::*;
+        self.1.get(owner).is_some_and(|methods| {
+            let functor = methods.contains(&Map);
+            let applicative = functor && methods.contains(&Pure) && methods.contains(&Apply);
+            match required {
+                Functor => functor,
+                Applicative => applicative,
+                Monad => applicative && methods.contains(&Bind),
+                TraversalEffect | Foldable | Traversable => false,
+            }
+        })
     }
 
     /// A monotone finite fixed point: every successful update adds a required
@@ -132,8 +156,7 @@ impl Capabilities {
                 }),
                 Applied(owner, args)
                     if args.as_slice() == [marker.clone()]
-                        && required == crate::core::operation::ContextCapability::Functor
-                        && self.1.contains(owner) => {}
+                        && self.supports_nominal(owner, required) => {}
                 _ if ContextKind::outer(ty)
                     .filter(|kind| kind.supports(required))
                     .and_then(|kind| kind.parts(ty))
@@ -243,26 +266,63 @@ impl Capabilities {
     }
 }
 
-/// Only explicit rank-one polymorphism: no narrowing to one payload or
-/// equalizing otherwise independent input and result payload types.
-pub(crate) fn valid_nominal_map_scheme(owner: &NominalId, scheme: &super::Scheme) -> bool {
+/// Check the exact independently quantified method template. A source
+/// method cannot fix, equate, or qualify the input/output payloads.
+pub(crate) fn valid_nominal_context_scheme(
+    owner: &NominalId,
+    role: ContextMethod,
+    scheme: &super::Scheme,
+) -> bool {
     use Type::*;
-    let Fun(callback, rest) = &scheme.ty else {
+    if !scheme.constraints.is_empty() || !scheme.row_lacks.is_empty() {
+        return false;
+    }
+    fn owner_arg<'a>(ty: &'a Type, owner: &NominalId) -> Option<&'a Type> {
+        match ty {
+            Applied(actual, args) if actual == owner => match args.as_slice() {
+                [item] => Some(item),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+    let params = || {
+        let Fun(first, rest) = &scheme.ty else {
+            return None;
+        };
+        if role == ContextMethod::Pure {
+            return Some((first.as_ref(), None, owner_arg(rest, owner)?));
+        }
+        let Fun(second, output) = rest.as_ref() else {
+            return None;
+        };
+        Some((
+            first.as_ref(),
+            Some(owner_arg(second, owner)?),
+            owner_arg(output, owner)?,
+        ))
+    };
+    let Some((first, second, Var(output))) = params() else {
         return false;
     };
-    let (Fun(from, to), Fun(input, output)) = (callback.as_ref(), rest.as_ref()) else {
+    if role == ContextMethod::Pure {
+        return first == &Var(*output) && scheme.vars.as_slice() == [*output];
+    }
+    let Some(Var(input)) = second else {
         return false;
     };
-    let (Var(a), Var(b)) = (from.as_ref(), to.as_ref()) else {
-        return false;
+    let f = |ty: Type| Fun(Box::new(Var(*input)), Box::new(ty));
+    let valid_first = match role {
+        ContextMethod::Pure => unreachable!("validated pure above"),
+        ContextMethod::Map => *first == f(Var(*output)),
+        ContextMethod::Apply => {
+            owner_arg(first, owner).is_some_and(|item| *item == f(Var(*output)))
+        }
+        ContextMethod::Bind => *first == f(Applied(owner.clone(), vec![Var(*output)])),
     };
-    let has_owner = |ty: &Type, id| matches!(ty, Applied(candidate, args) if candidate == owner && args.as_slice() == [Var(id)]);
-    a != b
+    valid_first
+        && input != output
         && scheme.vars.len() == 2
-        && scheme.vars.contains(a)
-        && scheme.vars.contains(b)
-        && scheme.constraints.is_empty()
-        && scheme.row_lacks.is_empty()
-        && has_owner(input, *a)
-        && has_owner(output, *b)
+        && scheme.vars.contains(input)
+        && scheme.vars.contains(output)
 }

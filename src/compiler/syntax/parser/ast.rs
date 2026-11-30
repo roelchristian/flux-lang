@@ -16,7 +16,7 @@ pub struct Program {
     /// Explicit (class, type variable) qualifiers by declaration byte offset.
     pub constraints: BTreeMap<usize, Vec<(String, String)>>,
     pub exports: Vec<String>,
-    pub(crate) functors: Vec<FunctorDecl>,
+    pub(crate) context_instances: Vec<ContextDecl>,
     pub(super) origins: Vec<Origin>,
     pub(super) members: Vec<ModuleMember>,
     pub(super) formatting_applications: Vec<FormattingApplication>,
@@ -25,9 +25,9 @@ pub struct Program {
 }
 /// The parser links both names in the same independently scoped source module.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct FunctorDecl {
+pub(crate) struct ContextDecl {
     pub(crate) owner: String,
-    pub(crate) method: String,
+    pub(crate) methods: Vec<(crate::core::operation::ContextMethod, String)>,
     pub(crate) start: usize,
 }
 /// An authored computational opener recognized by the historical parser.
@@ -309,7 +309,7 @@ impl Program {
             defs.append(&mut lib.defs);
             origins.append(&mut lib.origins);
             self.constraints.append(&mut lib.constraints);
-            self.functors.append(&mut lib.functors);
+            self.context_instances.append(&mut lib.context_instances);
             for x in lib.imports {
                 if seen.insert(x.clone()) {
                     imports.push(x);

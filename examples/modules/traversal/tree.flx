@@ -39,5 +39,5 @@ decoder(t: tree[~a]): [~b] -> tree[~b] := \ xs -> .1 (restore t xs 1n)
 --- Gather in left-to-right order before asking the effect to traverse.
 --- Mapping the decoder never invokes the user's callback again.
 
-traverse(f: ~a -> ~m[~b], t: tree[~a]): ~m[tree[~b]] | applicative ~m :=
+traverse(f: ~a -> ~m[~b], t: tree[~a]): ~m[tree[~b]] | traversal ~m :=
     @: (decoder t) (@>/ f (leaves t))

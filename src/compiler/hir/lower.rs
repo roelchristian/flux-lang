@@ -181,7 +181,7 @@ pub(crate) fn lower_live(
         root_captures: Default::default(),
         early_callables: Default::default(),
         shape_inputs: inference.shape_inputs.clone(),
-        functor_methods: inference.functor_methods.clone(),
+        contextual_methods: inference.contextual_methods.clone(),
         constructors,
         constructor_parameters,
         nominal_schemas: inference
@@ -358,10 +358,10 @@ impl Lower<'_> {
         let Target::Builtin(op) = target else {
             return Ok(target);
         };
-        use crate::core::operation::ContextForm;
-        if ContextForm::evidence_form(op).is_none() {
+        use crate::core::operation::{ContextForm, ContextMethod};
+        let Some(form) = ContextForm::evidence_form(op) else {
             return Ok(target);
-        }
+        };
         let (first, second, output) = match inputs {
             Some((first, second)) => (first, second, ty),
             None => match ty {
@@ -380,12 +380,23 @@ impl Lower<'_> {
         if let Type::ApplyCtor(head, _) = output {
             return Ok(Target::Contextual(op, *head));
         }
-        if op == CoreOp::Map {
-            if let Some((owner, [_])) = second.and_then(Type::nominal_parts) {
-                if let Some(method) = self.inference.functor_methods.get(owner) {
-                    return Ok(Target::NominalMap(*method));
+        if let Some(role) = ContextMethod::from_form(form) {
+            let selector = if role == ContextMethod::Pure {
+                Some(output)
+            } else {
+                second
+            };
+            if let Some((owner, [_])) = selector.and_then(Type::nominal_parts) {
+                if let Some(method) = self
+                    .inference
+                    .contextual_methods
+                    .get(&(owner.clone(), role))
+                {
+                    return Ok(Target::NominalContext(role, *method));
                 }
             }
+        }
+        if op == CoreOp::Map {
             return Ok(target);
         }
         op.context_selector(first, second)

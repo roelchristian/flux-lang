@@ -198,7 +198,7 @@ fn target(
                 .arity
         }
         Target::Projection(_) => 1,
-        Target::NominalMap(_) => 2,
+        Target::NominalContext(role, _) => role.arity(),
         Target::Constructor(id) => constructor(p, *id, span)?.payload.len(),
         Target::Symbol(id) => {
             references.push((
@@ -512,8 +512,8 @@ pub fn validate(p: &HirProgram) -> Result<(), Error> {
             ExprKind::Load(id) => references.push((*id, at, SymbolUse::Load)),
             ExprKind::Reference(t) => {
                 target(p, t, None, at, &mut references)?;
-                if let Target::NominalMap(method) = t {
-                    nominal_functors::reference(p, *method, &node.ty, at)?;
+                if let Target::NominalContext(role, method) = t {
+                    nominal_functors::reference(p, *role, *method, &node.ty, at)?;
                 }
                 if let Target::Contextual(op, head) = t {
                     let arity = builtins::for_operation(*op)
@@ -623,18 +623,9 @@ pub fn validate(p: &HirProgram) -> Result<(), Error> {
                 for &id in ids {
                     child(id)?;
                 }
-                if let Target::NominalMap(method) = t {
-                    let [callback, input] = ids.as_slice() else {
-                        return Err(invalid(at, "invalid nominal map arity"));
-                    };
-                    nominal_functors::signature(
-                        p,
-                        *method,
-                        &p.node(*callback).ty,
-                        &p.node(*input).ty,
-                        &node.ty,
-                        at,
-                    )?;
+                if let Target::NominalContext(role, method) = t {
+                    let inputs: Vec<_> = ids.iter().map(|id| &p.node(*id).ty).collect();
+                    nominal_functors::signature(p, *role, *method, &inputs, &node.ty, at)?;
                 }
                 if let Target::Contextual(op, head) = t {
                     let inputs: Vec<_> = ids.iter().map(|id| &p.node(*id).ty).collect();
