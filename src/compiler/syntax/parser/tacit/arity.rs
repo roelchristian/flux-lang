@@ -196,6 +196,13 @@ impl Analyzer<'_> {
             }
             return Ok(());
         }
+        if let Some((qualifier, operands)) = self.parser.tacit_key_qualifier_at(start)? {
+            self.at = operands;
+            for _ in 0..qualifier.width() {
+                self.term(end, depth + 1, false, collect)?;
+            }
+            return Ok(());
+        }
         if let Some(close) = self.attached_comprehension_close(start, end) {
             let stage = self
                 .parser
@@ -481,6 +488,11 @@ impl Analyzer<'_> {
             self.ordinary_operands(1..qualifier.builtin.arity, end, depth, |i| {
                 roles.callback_arity(i).is_some()
             })?;
+            return Ok(());
+        }
+        if let Some((qualifier, operands)) = self.parser.key_qualifier_at(start)? {
+            self.at = operands;
+            self.ordinary_operands(0..qualifier.width(), end, depth, |_| false)?;
             return Ok(());
         }
         let word = self.parser.at(start);

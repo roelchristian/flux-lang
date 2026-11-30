@@ -175,6 +175,10 @@ impl Parser {
             }
             return Ok(Expr::Call(qualifier.builtin.canonical.into(), args));
         }
+        if let Some((qualifier, end)) = self.key_qualifier_at(self.pos - 1)? {
+            self.pos = end;
+            return self.ordinary_key_qualifier(t.start, qualifier, effect);
+        }
         if self.attached_comprehension(&t) {
             self.expect("[")?;
             return if t.text == "stream" {

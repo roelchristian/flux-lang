@@ -295,7 +295,7 @@ impl Engine<'_> {
                 self.unify(&xs[0], &callback)?;
                 output
             }
-            "?:" | "=:" | ">:" | "<:" => {
+            "?:" | "=:" | "df.distinctby" | ">:" | "<:" => {
                 let src = self.resolve(&xs[1])?;
                 let item = match &src {
                     Type::Seq(x) | Type::Table(x) => x.as_ref().clone(),
@@ -312,6 +312,10 @@ impl Engine<'_> {
                 } else {
                     self.unify(&xs[0], &f(item, key.clone()))?;
                     match n {
+                        "df.distinctby" => {
+                            self.req(Class::Hash, &key)?;
+                            src
+                        }
                         "=:" => {
                             self.req(Class::Hash, &key)?;
                             Type::Dict(b(key), b(src))

@@ -566,6 +566,91 @@ impl Parser {
             }
         } else if let Some(scalar) = scalar_literal(&token) {
             Kind::Constant(scalar?)
+        } else if let Some((qualifier, end)) = self.tacit_key_qualifier_at(self.pos - 1)? {
+            self.pos = end;
+            let implicit = || Tacit {
+                kind: Kind::Input(0),
+                span: token.start..token.end,
+            };
+            let mut key_for = |selector: &super::super::keys::KeyQualifier| {
+                let mark = self.origins.len();
+                let expression = selector.expression(&mut self.origins);
+                Tacit {
+                    kind: Kind::Nested(expression, self.origins.split_off(mark)),
+                    span: selector.span.clone(),
+                }
+            };
+            if qualifier.sort() {
+                let candidates = qualifier
+                    .selector_keys()
+                    .rev()
+                    .map(|item| key_for(&item))
+                    .collect::<Vec<_>>();
+                let mut source = if cx.cx.arity == 1 && boundary(self.peek()) {
+                    implicit()
+                } else {
+                    self.modern_term(level, cx, Position::Branch, captures)?
+                };
+                for key in candidates {
+                    let key_span = key.span.clone();
+                    let span = token.start..source.span.end;
+                    source = Tacit {
+                        kind: Kind::Direct(
+                            qualifier.builtin().into(),
+                            vec![
+                                Tacit {
+                                    kind: Kind::FunctionArg(Box::new(key), 1),
+                                    span: key_span,
+                                },
+                                source,
+                            ],
+                        ),
+                        span,
+                    };
+                }
+                source.kind
+            } else if qualifier.join() {
+                let key = key_for(&qualifier);
+                let as_table = |mut term: Tacit| {
+                    if let Kind::Value(name) = term.kind {
+                        term.kind = Kind::Constant(Expr::Name(name));
+                    }
+                    term
+                };
+                let first = as_table(self.modern_term(level, cx, Position::Branch, captures)?);
+                let (left, right) = if boundary(self.peek()) && cx.cx.arity == 1 {
+                    (implicit(), first)
+                } else {
+                    (
+                        first,
+                        as_table(self.modern_term(level, cx, Position::Branch, captures)?),
+                    )
+                };
+                Kind::SameKeyJoin(
+                    format!("{}:", qualifier.head),
+                    Box::new(key),
+                    Box::new(left),
+                    Box::new(right),
+                )
+            } else {
+                let key = key_for(&qualifier);
+                let source = if cx.cx.arity == 1 && boundary(self.peek()) {
+                    implicit()
+                } else {
+                    self.modern_term(level, cx, Position::Branch, captures)?
+                };
+                let key_span = key.span.clone();
+                Kind::Direct(
+                    qualifier.builtin().into(),
+                    vec![
+                        Tacit {
+                            kind: Kind::FunctionArg(Box::new(key), 1),
+                            span: key_span,
+                        },
+                        source,
+                    ],
+                )
+            }
         } else if let Some(qualifier) = self.axis_qualifier(&token)? {
             let mark = self.origins.len();
             let axis = qualifier.expression(&mut self.origins);

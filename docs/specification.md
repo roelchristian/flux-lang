@@ -1,6 +1,6 @@
 # Flux language reference
 
-**Draft 0.80 Structura II**
+**Draft 0.81 Clavis**
 
 Normative language and library rules, with reference implementation limits
 identified separately. See [examples](../examples/README.md),
@@ -1194,6 +1194,38 @@ common type. `#{}` needs a key and value type from context, for example
 order. A duplicate by Flux key equivalence (including equal decimal values
 with different scales) is a fatal error at the duplicate key **before** its
 value is evaluated. Rendering and mapping preserve insertion order.
+
+### Attached relational keys
+
+An attached nonempty list of selectors supplies a key without a written
+callback: `>:[.date] ROWS` and `<:[.date] ROWS` sort in ascending and
+descending order, `=:[.id] ROWS` groups, and `=.[.id] ROWS` retains
+the first row for each key. Distinct by key preserves sequence or table
+layout and source order. Its keys obey Flux hash equality. Use a
+space or comma to separate several selectors. Group, distinct and join
+then use a tuple key in written order. Sorting, for example
+`>:[.date .id] ROWS`, uses stable passes from the last selector to the
+first. This orders keys lexicographically without adding a tuple
+ordering relation.
+Attached selectors may be paths, but not arbitrary expressions. A
+separated bracket remains an ordinary operand. Existing unqualified
+whole-value distinct and unqualified collection operations are unchanged.
+
+The forms `*=[.id] LEFT RIGHT` and `*?[.id] LEFT RIGHT` select the
+same-key inner and left equijoin. They preserve the same ordering,
+duplicate combinations, and missing values as the existing same-key
+forms. A composite selector key can be checked against both schemas
+independently. Two-key joins retain their separate callbacks.
+
+In a unary tacit body the source may be implicit for sort and group.
+A keyed join with one written table uses that table on the right.
+Tacit keyed distinct requires a written source, as in `=.[.id] .`:
+the bare `=.[.id]` keeps its existing meaning of applying whole-value
+distinct to the singleton projection branch `[.id]`. Use a separated
+bracket, `=. [.id]`, to make that branch explicit within a larger
+expression. For computed keys,
+the expanded sort, group, joined callback forms, and
+`df.distinctby KEY ROWS` remain available.
 
 ### Shared-key joins and grouped summaries
 

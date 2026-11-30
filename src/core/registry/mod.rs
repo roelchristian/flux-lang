@@ -581,6 +581,7 @@ pub static REGISTRY: &[Builtin] = with_math_catalog!(math_registry(
     internal!(TableSchemaInfo, "df.schema", 1, Table, Collection),
     internal!(TableDescribeInfo, "df.describe", 1, Table, Collection),
     internal!(TableUnion, "df.union", 2, Table, Collection, aliases: &["table.union"]),
+    internal!(DistinctBy, "df.distinctby", 2, Group, Collection, equality: Equality::Structural),
     internal!(TableDistinct, "df.distinct", 1, Table, Collection, aliases: &["table.distinct"]),
     internal!(
         StructuralRows, "df.structural", 1, Table, Collection, aliases: &["table.structural"]

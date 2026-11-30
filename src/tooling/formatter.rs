@@ -155,6 +155,9 @@ fn spacing(
     if legacy_boundary(source, &tokens[i - 1], &tokens[i]) {
         return 1;
     }
+    if adjacent && second == "[" && crate::parser::keys::key_qualifier_head(first) {
+        return 0;
+    }
     if first == "[|" && matches!(second.as_bytes()[0], b':' | b'|' | b'>') {
         return 1;
     }

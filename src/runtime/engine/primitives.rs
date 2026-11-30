@@ -788,6 +788,11 @@ impl Eval<'_> {
                     xs.schema().cloned(),
                 ))
             }
+            DistinctBy => {
+                let key = a();
+                let rows = collection(a(), span)?;
+                return super::super::relational::grouping::distinct_by(self, key, rows, span);
+            }
             Group | Aggregate | GroupedReduce => {
                 let key = a();
                 let summarizer = if op != Group { Some(a()) } else { None };

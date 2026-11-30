@@ -21,6 +21,7 @@ mod derivations;
 pub(crate) use derivations::derivation_pair;
 mod dense_literals;
 mod expressions;
+pub(crate) mod keys;
 mod lookahead;
 mod origins;
 mod patterns;

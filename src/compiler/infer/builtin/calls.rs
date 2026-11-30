@@ -548,7 +548,7 @@ impl Engine<'_> {
                     }
                 }
             }
-            "?:" | "=:" | ">:" | "<:" => {
+            "?:" | "=:" | "df.distinctby" | ">:" | "<:" => {
                 let op = spec
                     .and_then(|entry| entry.op)
                     .expect("collection operation");
@@ -589,6 +589,11 @@ impl Engine<'_> {
                                 _ => self.unify(&pred, &f(elt, p(B)))?,
                             }
                         }
+                        src
+                    }
+                    "df.distinctby" => {
+                        let k = self.unary_fn(env, &args[0], &elt, None, effect)?;
+                        self.req(Class::Hash, &k)?;
                         src
                     }
                     "=:" => {
