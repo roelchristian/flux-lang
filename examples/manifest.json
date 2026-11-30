@@ -309,6 +309,10 @@
     "stdout": "([?1 3 ?0 ?1 7], ?1 [9])\nstill suspended\nrunning\n?1 11\nrunning\n?1 11\n"
   },
   {
+    "entry": "examples/modules/effects/nominal-transformers.flx",
+    "stdout": "[?1 2 ?1 3 ?0 ?1 6 ?1 7]\nconstructed\nacquired\nerr missing\nacquired\nok 7\n"
+  },
+  {
     "entry": "examples/modules/effects/transformers.flx",
     "stdout": "[?1 2 ?1 3 ?0 ?1 6 ?1 7]\nconstructed\nfirst\nerr missing\ncontinued\nok 9\nfirst\nok 7\nfunction first\nerr no function\n"
   },
