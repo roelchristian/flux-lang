@@ -13,6 +13,7 @@ mod contextual_calculus;
 mod contextual_evidence;
 mod derived_contexts;
 mod dictionaries;
+mod effectus_parser;
 mod fallible_actions;
 mod fixed_nominal_heads;
 mod fixture;

@@ -42,3 +42,18 @@ type; bind always combines the preceding log before the following log.
 These wrappers use qualified operations, not registered instances.
 The examples use named head literals for Action, Optional and Sequence;
 a fixed-error Result head is inferred from the underlying computation.
+
+## Parser-combinator specimen
+
+Run `flux examples/modules/effects/parser-demo.flx`. ReaderT supplies an
+immutable token sequence to a StateT parser whose one-based cursor advances
+after each matched token. With Result outside the value/cursor pair, failure
+returns no final cursor. `choose` tries its alternatives in authored order,
+restarting the fallback from the caller's original input only on typed
+failure. A fatal diagnostic never selects a fallback.
+
+`keep` shows the other ordering with an explicit state pair: on failure,
+its Result retains the same diagnostic while the cursor identifies the
+first unconsumed token. Readers, state transitions and backtracking are
+pure; only the demo's print actions perform effects. The specimen reads
+a prefix of two tokens rather than requiring end of input.
