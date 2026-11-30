@@ -312,3 +312,101 @@ y := @: &inc x
     hir_eval::run_with_output(&specialized_method, &mut stdout).unwrap_err();
     assert!(stdout.is_empty());
 }
+
+#[test]
+fn kinded_conditional_functor_rechecks_both_concrete_application_and_abstract_evidence() {
+    let template = r#"
+wrap[~m/1, ~a] ::
+    | tucked ~m[~a]
+map_wrapped(f: ~a -> ~b, x: wrap[~m, ~a]): wrap[~m, ~b] | functor ~m := ?= x =>
+    tucked item : tucked (@: f item)
+functor wrap[2] ::
+    map := &map_wrapped
+lift(f: ~a -> ~b, x: ~g[~a]): ~g[~b] | functor ~g := @: f x
+guard(f: ~a -> ~b, x: wrap[~m, ~a]): wrap[~m, ~b] | functor ~m := BODY
+inc(x: z): z := + x 1z
+x : wrap[?_, z] := tucked (?1 2z)
+y := guard &inc x
+! =>
+    ! print "must not run"
+"#;
+    for call in ["@: f x", "lift f x"] {
+        let mut program = checked(&template.replace("BODY", call));
+        let node = program
+            .groups
+            .iter_mut()
+            .flatten()
+            .find(|def| {
+                def.formals.len() == 2
+                    && matches!(
+                        &program.arena[def.body.0].kind,
+                        ExprKind::Call(Target::NominalContext(..) | Target::Symbol(_), _)
+                    )
+            })
+            .unwrap();
+        assert_eq!(node.scheme.constraints.len(), 1);
+        node.scheme.constraints.clear();
+        let error = hir::validate(&program).unwrap_err();
+        assert!(error.message.contains("lacks functor"), "{error:?}");
+        let mut stdout = Vec::new();
+        hir_eval::run_with_output(&program, &mut stdout).unwrap_err();
+        assert!(stdout.is_empty());
+    }
+}
+
+#[test]
+fn kinded_conditional_functor_rejects_forged_reference_on_an_unauthorized_fixed_head() {
+    use flux_lang::types::ConstructorHead;
+    let mut program = checked(
+        r#"
+wrap[~m/1, ~a] ::
+    | tucked ~m[~a]
+map_wrapped(f: ~a -> ~b, x: wrap[~m, ~a]): wrap[~m, ~b] | functor ~m := ?= x =>
+    tucked item : tucked (@: f item)
+functor wrap[2] ::
+    map := &map_wrapped
+unmapped[~a] ::
+    | hold ~a
+blocked := tucked (hold 2z)
+ref : (z -> z) -> wrap[?_, z] -> wrap[?_, z] := &@:
+! =>
+    ! print "must not run"
+"#,
+    );
+    let unauthorized = program
+        .arena
+        .iter()
+        .find_map(|node| match &node.ty {
+            Type::Applied(owner, args) if owner.name == "wrap" => match args.first() {
+                Some(Type::Constructor(head))
+                    if matches!(head.as_ref(), ConstructorHead::Named(id) if id.name == "unmapped") =>
+                {
+                    Some(node.ty.clone())
+                }
+                _ => None,
+            },
+            _ => None,
+        })
+        .unwrap();
+    let node = program
+        .arena
+        .iter_mut()
+        .find(|node| matches!(node.kind, ExprKind::Reference(Target::NominalContext(..))))
+        .unwrap();
+    let Type::Fun(_, rest) = &mut node.ty else {
+        unreachable!()
+    };
+    let Type::Fun(input, output) = rest.as_mut() else {
+        unreachable!()
+    };
+    **input = unauthorized.clone();
+    **output = unauthorized;
+    let error = hir::validate(&program).unwrap_err();
+    assert!(
+        error.message.contains("does not satisfy functor"),
+        "{error:?}"
+    );
+    let mut stdout = Vec::new();
+    hir_eval::run_with_output(&program, &mut stdout).unwrap_err();
+    assert!(stdout.is_empty());
+}

@@ -69,6 +69,13 @@ impl Engine<'_> {
             self.nominal_context_signature(ContextForm::Map, input, want)
         {
             self.unify(input, &operands.pop().expect("map source"))?;
+            if let Type::Applied(owner, args) = input {
+                if self.cx.capabilities.functor_requirements(owner).is_some() {
+                    let mut instance = args.clone();
+                    instance[self.result.nominal_payload_positions[owner]] = p(Prim::Unit);
+                    self.req(Class::Functor, &Type::Applied(owner.clone(), instance))?;
+                }
+            }
             return Ok(Some((operands.pop().expect("map callback"), output)));
         }
         if let Some(item) = input.stream_element() {
