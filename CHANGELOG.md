@@ -4,6 +4,51 @@ Current rules: [language reference](docs/specification.md). Early drafts, plans,
 reviews, and measurements survive in the [pinned archive index](https://github.com/roelchristian/flux-lang/blob/7562ea9f8b3048f92ce858d7646409f69f977d50/docs/archive/README.md).
 For later snapshots, use the [reference history](https://github.com/roelchristian/flux-lang/commits/main/docs/specification.md).
 
+## Draft 0.71 Probatio II
+
+- Check observable nominal Functor, Applicative, Monad and traversal
+  laws in ordinary and strict HIR execution, both with and without
+  optimization. Provide paired benchmark controls for direct, generic
+  and built-in dispatch. A law test grants no optimizer permissions.
+
+## Draft 0.70 Traversatio III
+
+- Add owner-defined Foldable and Traversable methods with checked source
+  identities. Generic and reified folds, traversal and collection can
+  use these methods; ordered effect evidence stays separate. The
+  registered tree example demonstrates absence and action ordering.
+
+## Draft 0.69 Genus II
+
+- Allow a nominal owner to designate one varying payload slot. Lexical
+  owner, slot and unchanged fixed arguments jointly identify the
+  constructor. Reject invalid or inconsistent owner arities independently
+  when admitting HIR.
+
+## Draft 0.68 Monas IV
+
+- Allow a checked owner-local Bind method after Applicative, including
+  direct, reified and generic bind and Kleisli composition.
+
+## Draft 0.67 Testimonia III
+
+- Add an owner-and-role registry for nominal contextual methods and
+  independent Applicative signatures. Abstract traversal uses the
+  separate `traversal` effect constraint in place of `applicative`;
+  concrete built-in traversal is unchanged.
+
+## Draft 0.66 Nexus I
+
+- Independently derive the root callable closure needed by contextual
+  witnesses. Only checked callable shells install early. Root value
+  captures are rejected and eager initialization order stays intact.
+
+## Draft 0.65 Concordia II
+
+- Use canonical syntax by default across the CLI and Rust embedding.
+  Historical input remains available through explicit compatibility
+  APIs. Migration intentionally admits historical source.
+
 ## Draft 0.64 Consolidatio
 
 - Use one language-release manifest for the embedding constants and CLI

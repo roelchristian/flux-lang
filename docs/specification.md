@@ -1,6 +1,6 @@
 # Flux language reference
 
-**Draft 0.64 Consolidatio**
+**Draft 0.71 Probatio II**
 
 Normative language and library rules, with reference implementation limits
 identified separately. See [examples](../examples/README.md),

@@ -132,23 +132,29 @@ division primitive using its checked result type.
 
 Unary constructor variables are a kind distinct from ordinary and row
 variables. A complete type carries a saturated head occurrence and its
-payload. Head unification may use an approved unary slot only; for Result
-and explicit Result actions, the error type belongs to the head and
-participates in the occurs check.
-Generalization and freshening preserve head identity under repeated and
-nested use. Directional HIR instance matching checks consistency against the
-declared type. Runtime specialization substitutes type-constructor evidence
-through the existing lexical type scope; fixed parameter data and map
-entries have tracked leases, and no dispatch searches runtime values.
+payload. A checked head binds an approved unary slot only. Result and
+explicit Result actions hold their error type fixed; an owner-declared
+nominal slot retains every other argument as part of lexical identity.
+These arguments participate in occurs checks, generalization, matching
+and evidence substitution. Runtime leases fixed argument data and
+specialization entries, and never selects an instance from value tags.
 
-Source nominal Functor declarations link one method to an owner-module type
-identity. Inference checks the method header and rechecks the final rigid
-scheme; typed HIR independently verifies the same method shape and that its
-body has no other root or contextual-method dependencies. Registered closed
-closures are installed before root initializers without reordering value
-evaluation or installing arbitrary callable bindings early. A concrete
-map carries a pinned method symbol, while a generic map uses checked
-constructor evidence and the program's immutable method table.
+A source contextual instance registers role-specific callables under a
+lexical nominal owner. Inference checks callable signatures, and HIR
+admission independently validates owner, prerequisites, arity, signature
+and the pinned method. The compiler derives the required transitive
+closure of root callables from checked targets; this includes the possible
+targets of abstract evidence. It rejects reachable eager values, then
+preinstalls only admitted callable shells without reordering initializers.
+Concrete dispatch pins a source method; generic dispatch uses the checked
+lexical constructor evidence and the immutable method table.
+
+Fold and traversal source evidence is independent of the effect. A source
+traversal authors its own decomposition and reconstruction, but needs the
+separate `traversal` effect capability to use the ordered native kernel.
+The registered tree delegates callbacks to that kernel, preserving
+left-to-right order, failure cutoffs and replay. Neither the type contract
+nor a passing law test is permission to reorder computation.
 
 ### Checked function modifiers
 
@@ -514,6 +520,16 @@ local release build settings before comparing.
 ```sh
 python3 -B benchmarks/phases.py target/release/flux --p2 --metrics --runs 7 \
   --baseline /path/to/baseline/flux
+```
+
+Use `--context-contracts` to compare each proven source Functor fixture
+against itself on a prior release. The suite covers direct nominal map,
+generic nominal evidence, and generic Optional with independent reported
+work counts. Different fixtures intentionally charge different work; the
+paired comparison enforces work parity for the same fixture.
+
+```sh
+python3 -B benchmarks/phases.py target/release/flux --context-contracts --metrics --runs 7 --baseline BEFORE
 ```
 
 Use `BEFORE` from the [verification baseline](#verification) or another

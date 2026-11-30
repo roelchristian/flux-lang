@@ -183,6 +183,38 @@ extend(acc:!z, ignore:n):!z := act.map &inc acc
 """, "9600\n"
 
 
+def contextual_contract_workloads():
+    """Compare the closed Optional path with statically selected source evidence."""
+    header = """inc(x:z):z := + x 1z
+lift(f:~a -> ~b, x:~m[~a]):~m[~b] | functor ~m := @: f x
+"""
+    nominal = """box[~a] ::
+    | boxed ~a
+
+map_box(f:~a -> ~b, input:box[~a]):box[~b] := ?= input =>
+    boxed x : boxed (@ f x)
+
+functor box ::
+    map := &map_box
+
+unbox(input:box[~a]):~a := ?= input =>
+    boxed x : x
+
+"""
+    for count in (100, 5000):
+        expected = f"{count * (count + 3) // 2}\n"
+        for label, definitions, expr in (
+            ("optional", "", "?! (lift &inc (?1 x))"),
+            ("nominal-direct", nominal, "unbox (@: &inc (boxed x))"),
+            ("nominal-evidence", nominal, "unbox (lift &inc (boxed x))"),
+        ):
+            source = (
+                header + definitions + f"step(x:z):z := {expr}\n"
+                f"!^ =>\n    ! print (+/ (@: &step (.. 1z {count}z)))\n"
+            )
+            yield f"context-contract-{label}-{count}", source, expected
+
+
 def sample(binary, script, timeout, expected=None, overrides=None):
     result = run_fixture(binary, script, mode="phases", text=True, timeout=timeout, env=process_env(overrides))
     result.check_returncode()
@@ -213,6 +245,8 @@ def main():
                           help="verify and time ordered contextual sequence choices")
     families.add_argument("--p2", action="store_true",
                           help="verify and time arity, contextual evidence and action plans")
+    families.add_argument("--context-contracts", action="store_true",
+                          help="verify and time nominal and built-in Functor dispatch")
     parser.add_argument("--reference", action="store_true", help="disable runtime optimisations")
     parser.add_argument("--metrics", action="store_true", help="include work and tracked allocation counters")
     parser.add_argument("--work-limit", type=int, help="override the logical work allowance in both arms")
@@ -234,10 +268,11 @@ def main():
         post_structura_workloads() if cli.post_structura
         else monas_workloads() if cli.monas
         else p2_workloads() if cli.p2
+        else contextual_contract_workloads() if cli.context_contracts
         else ((name, source, None) for name, source in specimens)
     )
     # Keep the legacy workloads in compatibility mode, not the newer suites.
-    canonical = cli.monas or cli.p2
+    canonical = cli.monas or cli.p2 or cli.context_contracts
     overrides = {"FLUX_HISTORICAL_SYNTAX": "0"} if canonical else {}
     if cli.work_limit is not None:
         overrides["FLUX_MAX_WORK"] = str(cli.work_limit)
@@ -275,7 +310,7 @@ def main():
                 metrics = [f"{k}={v:.0f}" for k, v in candidate.items()]
                 if other:
                     reference = {k: median(x[k] for x in other[0]) for k in warmup}
-                    if cli.p2 and cli.metrics:
+                    if (cli.p2 or cli.context_contracts) and cli.metrics:
                         work = {sample["work_units"] for sample in (*runs, *other[0])}
                         if len(work) != 1:
                             raise RuntimeError(f"{name}: logical work differs across samples: {sorted(work)}")
