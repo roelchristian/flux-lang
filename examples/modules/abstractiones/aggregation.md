@@ -36,3 +36,24 @@ the fold; the wrapper does not recover them or invoke later callbacks.
 This is an ordered fold, not a claim that steps are associative or
 mergeable. No rearrangement, regrouping, or parallel evaluation follows
 from the witness.
+
+## Running and rolling sequence summaries
+
+[Run the sequence example](running-demo.flx) to see both adapters.
+
+- `scan W XS` uses the ordered, seeded scan. It includes the finished
+  initial state first, then one finished result per input prefix. For
+  empty input it returns a singleton containing the finished initial
+  state. The scan materializes all states before mapping `finish` over
+  them in order: a step diagnostic precedes every finish diagnostic.
+- `window WIDTH W XS` folds each full, overlapping, unit-stride window
+  from the same initial state. It runs the finish once per window and
+  completes one window before starting the next. A positive width
+  greater than the input length returns an empty result without
+  invoking callbacks; a zero width is a fatal diagnostic. This uses
+  the native sequence window operator's staging and resource rules.
+
+These are ordinary sequence adapters. Finished results can be
+suspensions but are not forced. Windows are recomputed, not updated by
+subtraction or reassociation; this preserves authored arithmetic and
+diagnostics. No bounded stream scan or rolling stream API is introduced.

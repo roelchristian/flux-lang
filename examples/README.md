@@ -173,6 +173,8 @@ typed formatting, interpolation, and explicit Unicode normalization.
 
 [Grouped aggregation](modules/abstractiones/grouping-demo.flx) folds rows in stable key and input order. See the [grouped contract](modules/abstractiones/grouping.md).
 
+[Running and rolling aggregation](modules/abstractiones/running-demo.flx) finishes each prefix state and restarts a fold per full window.
+
 [Reader and State](modules/effects/reader-state.flx) demonstrates reusable pure effects and the two observable orders of state and typed failure.
 
 [Context transformers](modules/effects/transformers.flx) uses explicit Optional and Result policies over checked outer contexts.

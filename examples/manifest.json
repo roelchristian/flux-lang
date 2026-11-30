@@ -265,6 +265,10 @@
     "stdout": "(?1 5/3, ?1 5/3)\n(?0, ?0)\n"
   },
   {
+    "entry": "examples/modules/abstractiones/running-demo.flx",
+    "stdout": "[[] [a] [ab] [abc] [abcd]]\n[[ab] [bc] [cd]]\n([[]], [])\n"
+  },
+  {
     "entry": "examples/modules/algebra/contraction-demo.flx",
     "stdout": "ok ([2 2], [58 64 139 154])\nok ([3 3], [0b 0b 1b 0b 0b 0b 0b 0b 0b])\nok ([], [212])\nok 31\n"
   },
