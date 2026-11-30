@@ -100,36 +100,22 @@ fn tilde_identifier(left: &Token, right: &Token) -> bool {
     left.text == "~" && is_ident(&right.text)
 }
 
-// A shape annotation composes existing range and identity tokens into
-// an attached frame ellipsis. Preserve those exact lexical boundaries.
-fn shape_frame_edge(tokens: &[Token], i: usize) -> bool {
+// These type suffixes are several tokens wide but significant only when
+// the entire variable and suffix are attached in the authored source.
+fn attached_type_suffix(tokens: &[Token], i: usize, suffix: [&str; 2]) -> bool {
     let back = match tokens[i].text.as_str() {
-        ".." => 2,
-        "." => 3,
+        text if text == suffix[0] => 2,
+        text if text == suffix[1] => 3,
         _ => return false,
     };
     i.checked_sub(back)
         .and_then(|start| tokens.get(start..start + 4))
-        .is_some_and(|t| {
-            t[0].text == "~"
-                && is_ident(&t[1].text)
-                && t[2].text == ".."
-                && t[3].text == "."
-                && t.windows(2).all(|pair| pair[0].end == pair[1].start)
+        .is_some_and(|group| {
+            tilde_identifier(&group[0], &group[1])
+                && group[2].text == suffix[0]
+                && group[3].text == suffix[1]
+                && group.windows(2).all(|pair| pair[0].end == pair[1].start)
         })
-}
-
-fn constructor_arity_edge(tokens: &[Token], i: usize) -> bool {
-    [2, 3].into_iter().any(|previous| {
-        i.checked_sub(previous)
-            .and_then(|start| tokens.get(start..start + 4))
-            .is_some_and(|group| {
-                tilde_identifier(&group[0], &group[1])
-                    && group[2].text == "/"
-                    && group[3].text == "1"
-                    && group.windows(2).all(|pair| pair[0].end == pair[1].start)
-            })
-    })
 }
 
 fn spacing(source: &str, tokens: &[Token], i: usize) -> usize {
@@ -138,7 +124,7 @@ fn spacing(source: &str, tokens: &[Token], i: usize) -> usize {
     let first = a.as_str();
     let second = b.as_str();
     let adjacent = tokens[i - 1].end == tokens[i].start;
-    if shape_frame_edge(tokens, i) {
+    if attached_type_suffix(tokens, i, ["..", "."]) {
         return 0;
     }
     if legacy_boundary(source, &tokens[i - 1], &tokens[i]) {
@@ -155,7 +141,7 @@ fn spacing(source: &str, tokens: &[Token], i: usize) -> usize {
     if adjacent
         && (matches!(first, "&" | "#" | "!" | "?" | ":#")
             || header_edge(tokens, i)
-            || (first == "/" || second == "/") && constructor_arity_edge(tokens, i)
+            || attached_type_suffix(tokens, i, ["/", "1"])
             || tilde_identifier(&tokens[i - 1], &tokens[i])
             // The tacit parser recognizes these adjacent pairs contextually.
             || first == "@" && matches!(second, "{" | "=")
