@@ -136,6 +136,9 @@ fn spacing(source: &str, tokens: &[Token], stages: &[bool], i: usize) -> usize {
     if legacy_boundary(source, &tokens[i - 1], &tokens[i]) {
         return 1;
     }
+    if first == "[|" && matches!(second.as_bytes()[0], b':' | b'|' | b'>') {
+        return 1;
+    }
     // A standalone prefix-window reference can sit directly before the
     // end of a sequence. That boundary must not become the `@[]` operator.
     if first == "@[" && second == "]" {
@@ -155,7 +158,7 @@ fn spacing(source: &str, tokens: &[Token], stages: &[bool], i: usize) -> usize {
     {
         return 0;
     }
-    if matches!(second, ";" | "," | ")" | "]") || matches!(first, "(" | "[" | "#[") {
+    if matches!(second, ";" | "," | ")" | "]") || matches!(first, "(" | "[" | "#[" | "[|") {
         return usize::from(!adjacent && !original_gap(source, tokens, i).trim().is_empty());
     }
     if matches!(second, ":" | ":#") && adjacent {

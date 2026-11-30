@@ -92,6 +92,9 @@ fn validate_expansion(root: &Tacit, surrounding_depth: usize) -> PResult<()> {
                         .map(|(i, stage)| (stage, depth + i)),
                 );
             }
+            Kind::Dense(_, args) => {
+                pending.extend(args.iter().map(|term| (term, depth + 1)));
+            }
             Kind::Direct(_, args) | Kind::Pair(args) | Kind::Sequence(args) => {
                 pending.extend(args.iter().map(|term| (term, depth)));
             }
@@ -481,6 +484,13 @@ impl Parser {
                         Ok(expression)
                     })?;
                     Kind::Embedded(expression, self.origins.split_off(mark))
+                }
+                "[|" => {
+                    let mut elements = Vec::new();
+                    let shape = self.dense_literal(0, &mut elements, &mut |p| {
+                        p.modern_term(level, cx, Position::Branch, captures)
+                    })?;
+                    Kind::Dense(shape, elements)
                 }
                 "[" => {
                     let mut elements = Vec::new();

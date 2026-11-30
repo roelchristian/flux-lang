@@ -116,7 +116,7 @@ impl Analyzer<'_> {
                     self.at = close + 1;
                 }
             }
-            "[" | "#[" | "#{" => {
+            "[" | "#[" | "#{" | "[|" => {
                 let closing = if word == "#{" { "}" } else { "]" };
                 if let Some(close) = self.group(start, end) {
                     let stage = (word != "#{"

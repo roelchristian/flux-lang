@@ -145,6 +145,18 @@ impl Parser {
                     Ok(first)
                 }
             }
+            "[|" => {
+                let mark = self.origins.len();
+                let mut cells = Vec::new();
+                let shape = self.dense_literal(0, &mut cells, &mut |p| p.expr(effect))?;
+                let origins = self.origins.split_off(mark);
+                Ok(super::dense_literals::lower(
+                    shape,
+                    cells,
+                    origins,
+                    &mut self.origins,
+                ))
+            }
             "[" | "#[" if self.comprehension_separator("]").is_some() => self
                 .collection_comprehension(0, &t.text, |p| p.ordinary_comprehension_source(effect)),
             "#{" if self.dictionary_comprehension_here() => {

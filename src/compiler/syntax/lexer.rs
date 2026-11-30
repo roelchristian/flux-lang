@@ -60,7 +60,7 @@ impl Delimiter {
         match text {
             "{" | "!{" | "!^{" | "#{" | "{." | "?{" | ".{" | "|{" | "|>{" | "|>>{" | "^{"
             | "&{" => Some(Self::Brace),
-            "[" | "#[" => Some(Self::Bracket),
+            "[" | "#[" | "[|" => Some(Self::Bracket),
             "(" => Some(Self::Paren),
             _ => None,
         }
@@ -707,7 +707,22 @@ pub fn lex(source: &str) -> Result<Vec<Token>, Error> {
 /// operators must be separated explicitly. Historical source may require
 /// migration before using this token stream.
 pub fn lex_canonical(source: &str) -> Result<Vec<Token>, Error> {
-    lex_with::<true>(source, canonical_symbol_at::<true>)
+    lex_with::<true>(source, |bytes| {
+        // Do not consume the first bar of an existing sequence item
+        // starting with transpose, disjunction, or a pipeline opener.
+        let dense = bytes.strip_prefix(b"[|").is_some_and(|rest| {
+            !matches!(rest.first(), Some(b':' | b'|' | b'>'))
+                && !rest
+                    .iter()
+                    .position(|byte| !byte.is_ascii_whitespace())
+                    .is_some_and(|at| rest[at..].starts_with(b"=>"))
+        });
+        if dense {
+            Some("[|")
+        } else {
+            canonical_symbol_at::<true>(bytes)
+        }
+    })
 }
 
 /// Keep canonical 0.51 boundaries when migrating to attached Textus fences.
