@@ -25,15 +25,17 @@ fn dependency(p: &HirProgram, node: &ExprNode) -> Option<Dependency> {
     };
     let structural = match target {
         Target::Builtin(CoreOp::Fold) => Some((ContextMethod::Fold, 3)),
-        Target::Builtin(op) | Target::Contextual(op, _) => ContextForm::alias(*op)
-            .or_else(|| op.context_signature().map(|sig| sig.form))
-            .filter(|form| form.collects())
-            .map(|form| {
-                (
-                    ContextMethod::Traverse,
-                    if form == ContextForm::Collect { 1 } else { 2 },
-                )
-            }),
+        Target::Builtin(op) | Target::Contextual(op, _) | Target::OrderedContext(op, _) => {
+            ContextForm::alias(*op)
+                .or_else(|| op.context_signature().map(|sig| sig.form))
+                .filter(|form| form.collects())
+                .map(|form| {
+                    (
+                        ContextMethod::Traverse,
+                        if form == ContextForm::Collect { 1 } else { 2 },
+                    )
+                })
+        }
         _ => None,
     };
     if let Some((role, arity)) = structural {

@@ -1,11 +1,81 @@
 //! Concrete source structures for Fold, Traverse and derived Collect.
 use super::{b, Engine, R};
 use crate::{
-    core::operation::{ContextCapability, ContextForm, ContextKind, ContextMethod},
-    types::{Class, Type},
+    core::operation::{ContextCapability, ContextForm, ContextKind, ContextMethod, TraversalShape},
+    types::{Class, NominalId, Type},
 };
 
 impl Engine<'_> {
+    pub(super) fn ordered_effect_payload<'a>(
+        &self,
+        ty: &'a Type,
+    ) -> Option<(&'a NominalId, &'a Type)> {
+        let (owner, args) = ty.nominal_parts()?;
+        let [item] = args else { return None };
+        self.result
+            .ordered_effects
+            .contains_key(owner)
+            .then_some((owner, item))
+    }
+
+    pub(super) fn ordered_traversal_type(
+        &mut self,
+        form: ContextForm,
+        inputs: &[Type],
+        wanted: Option<&Type>,
+    ) -> R<Option<Type>> {
+        let source = self.resolve(inputs.last().expect("traversal source"))?;
+        let shape = TraversalShape::of(&source);
+        let source_item = shape.and_then(|shape| shape.parts(&source));
+        let callback = if form == ContextForm::Traverse {
+            Some(self.resolve(&inputs[0])?)
+        } else {
+            None
+        };
+        let effect = match (&callback, source_item) {
+            (Some(Type::Fun(_, result)), _) => Some(self.resolve(result)?),
+            (None, Some((item, _))) => Some(self.resolve(item)?),
+            _ => None,
+        };
+        let selected = effect
+            .as_ref()
+            .and_then(|ty| self.ordered_effect_payload(ty));
+        let hinted = wanted.and_then(|ty| self.ordered_effect_payload(ty));
+        let Some(owner) = selected.or(hinted).map(|(owner, _)| owner.clone()) else {
+            return Ok(None);
+        };
+        let Some((item, fixed)) = source_item else {
+            return Err(self.err("ordered traversal requires an admitted source structure"));
+        };
+        let shape = shape.expect("source shape with payload");
+        if shape == TraversalShape::Dense {
+            return Err(self.err("nominal ordered effects do not yet support dense traversal"));
+        }
+        if let TraversalShape::Abstract(head) = shape {
+            self.req(Class::Traversable, &Class::constructor_obligation(head))?;
+        }
+        let payload = selected
+            .map(|(_, item)| item.clone())
+            .or_else(|| {
+                hinted
+                    .and_then(|(_, structure)| shape.parts(structure).map(|(item, _)| item.clone()))
+            })
+            .unwrap_or_else(|| self.cx.fresh());
+        let wrapped = Type::Applied(owner.clone(), vec![payload.clone()]);
+        let output = Type::Applied(owner, vec![shape.wrap(payload, fixed)]);
+        match (form, &callback) {
+            (ContextForm::Traverse, Some(callback)) => {
+                self.unify(callback, &super::f(item.clone(), wrapped))?;
+            }
+            (ContextForm::Collect, _) => self.unify(item, &wrapped)?,
+            _ => unreachable!("ordered traversal form"),
+        };
+        if let Some(wanted) = wanted {
+            self.unify(&output, wanted)?;
+        }
+        Ok(Some(output))
+    }
+
     pub(super) fn nominal_structure_item<'a>(
         &self,
         role: ContextMethod,
@@ -55,6 +125,10 @@ impl Engine<'_> {
                     &Class::constructor_obligation(*head),
                 )?;
                 Type::ApplyCtor(*head, b(shape(item.as_ref().clone())))
+            }
+            ty if self.ordered_effect_payload(ty).is_some() => {
+                let (owner, item) = self.ordered_effect_payload(ty).expect("checked carrier");
+                Type::Applied(owner.clone(), vec![shape(item.clone())])
             }
             ty => {
                 let kind = ContextKind::outer(ty)

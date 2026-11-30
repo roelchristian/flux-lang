@@ -250,7 +250,7 @@ fn declaration_head(
         return None;
     }
     // An instance body uses schema layout, but is not itself a type or value.
-    if tokens[first].text == "instance"
+    if matches!(tokens[first].text.as_str(), "instance" | "traversal")
         || crate::core::operation::ContextMethod::declaration(&tokens[first].text).is_some()
     {
         match &tokens[first..rows[line].end] {

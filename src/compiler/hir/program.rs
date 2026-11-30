@@ -73,6 +73,8 @@ pub struct HirProgram {
     /// Checked template parameters, in the lexical sum type's argument order.
     pub(super) constructor_parameters: HashMap<SymbolId, Vec<u32>>,
     pub(super) nominal_schemas: HashMap<NominalId, NominalLayout>,
+    pub(crate) ordered_effects:
+        std::collections::BTreeMap<NominalId, crate::core::operation::OrderedEffectCarrier>,
     pub(crate) contextual_methods:
         std::collections::BTreeMap<(NominalId, crate::core::operation::ContextMethod), SymbolId>,
     pub(super) nominal_constructor_positions:
@@ -105,6 +107,9 @@ impl fmt::Debug for HirProgram {
         if !self.contextual_methods.is_empty() {
             dump.field("contextual_methods", &self.contextual_methods);
             dump.field("nominal_payload_positions", &self.nominal_payload_positions);
+        }
+        if !self.ordered_effects.is_empty() {
+            dump.field("ordered_effects", &self.ordered_effects);
         }
         dump.field("arena", &self.arena)
             .field("constructors", &self.constructors)

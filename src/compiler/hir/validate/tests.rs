@@ -690,6 +690,47 @@ reference : (z -> q^z) -> (z^s) -> (q^s)^z := &res.traverse
 }
 
 #[test]
+fn dense_traversal_rejects_forged_sequence_reconstruction_for_calls_and_references() {
+    let ir = checked_hir(
+        r#"
+<< "arr"
+callback(x:z):?q := ?1 (/ x 2z)
+source := form [2n] [1z 3z]
+direct := @>/ &callback source
+reference : (z -> ?q) -> array[z] -> ?array[q] := &@>/
+"#,
+    );
+    validate(&ir).unwrap();
+    for reference in [false, true] {
+        let mut modified = ir.clone();
+        let node = modified
+            .arena
+            .iter_mut()
+            .find(|node| match node.kind {
+                ExprKind::Call(Target::Builtin(CoreOp::OptTraverse), _) => !reference,
+                ExprKind::Reference(Target::Builtin(CoreOp::OptTraverse)) => reference,
+                _ => false,
+            })
+            .unwrap();
+        let mut output = &mut node.ty;
+        if reference {
+            for _ in 0..2 {
+                let Type::Fun(_, result) = output else {
+                    panic!("expected traversal callable")
+                };
+                output = result;
+            }
+        }
+        *output = Type::Optional(Box::new(Type::Seq(Box::new(Type::Prim(Prim::Q)))));
+        let diagnostic = validate(&modified).unwrap_err();
+        assert!(
+            diagnostic.message.contains("HIR contextual operation"),
+            "{diagnostic}"
+        );
+    }
+}
+
+#[test]
 fn selected_fold_rejects_forged_accumulator_type() {
     let ir = checked_hir(
         r#"

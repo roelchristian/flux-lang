@@ -41,7 +41,7 @@ pub(super) fn apply(
     if operands.len() != operation_arity(op, span)? {
         return Err(invariant(span, "invalid checked combinator arity"));
     }
-    if op.pure_context_combinator() || contexts::single_shape(op, types).is_some() {
+    if op.pure_context_combinator() || contexts::nonsequence_shape(op, types).is_some() {
         return contexts::apply(op, &operands, types, output, eval, span);
     }
     let wrong = || invariant(span, "invalid checked option/result combinator operands");

@@ -93,6 +93,15 @@ pub(in crate::hir_eval) enum Function {
     Projection(Box<str>),
     /// Internal checked identity for deriving collect from source traversal.
     Identity,
+    /// Invoke the original checked callback and project its sealed carrier.
+    OrderedCarrier(Rc<OrderedCarrier>),
+}
+
+pub(in crate::hir_eval) struct OrderedCarrier {
+    pub(in crate::hir_eval) callback: V,
+    pub(in crate::hir_eval) input: Type,
+    pub(in crate::hir_eval) output: Type,
+    pub(in crate::hir_eval) _memory: MemoryReservation,
 }
 #[derive(Clone)]
 pub(in crate::hir_eval) struct Fun {

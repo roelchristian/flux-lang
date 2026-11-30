@@ -103,7 +103,10 @@ impl OutputBuffer {
     }
 
     fn finish(self) -> V {
-        V::Sequence(resources::SharedValues::adopt(self.items, self.leases))
+        V::Sequence(self.finish_cells())
+    }
+    fn finish_cells(self) -> resources::SharedValues<V> {
+        resources::SharedValues::adopt(self.items, self.leases)
     }
 }
 
@@ -358,7 +361,7 @@ fn optional_utility(
 }
 
 /// Seq kernels keep their established allocation/ordering semantics.
-pub(super) fn single_shape(op: CoreOp, types: &[Type]) -> Option<TraversalShape> {
+pub(super) fn nonsequence_shape(op: CoreOp, types: &[Type]) -> Option<TraversalShape> {
     op.context_signature()?
         .traversal_shape(types.last()?)
         .filter(|&shape| shape != TraversalShape::Sequence)
@@ -425,6 +428,47 @@ fn traverse_single(
     }
 }
 
+fn traverse_dense(
+    op: CoreOp,
+    values: &[V],
+    types: &[Type],
+    eval: &mut Eval<'_>,
+    span: Span,
+) -> R<V> {
+    let context = match op.context_signature().map(|sig| sig.kind) {
+        Some(ContextKind::Optional) => Partial::Option,
+        Some(ContextKind::Result) => Partial::Result,
+        _ => return Err(invalid(span)),
+    };
+    let dense = traversal::Many::admit(
+        values.last().ok_or_else(|| invalid(span))?,
+        TraversalShape::Dense,
+        span,
+    )?;
+    let mut result = OutputBuffer::default();
+    // Follow the strict sequence kernel: one tick per visited leaf, admit
+    // the successful prefix only, and never construct a later callback.
+    for index in 0..dense.len() {
+        eval.tick(span)?;
+        let element = dense.get(index).ok_or_else(|| invalid(span))?;
+        let projected = match (values, types) {
+            ([_], [_]) => element,
+            ([f, _], [Type::Fun(input, mapped), _]) => {
+                invoke(eval, f, &element, input, mapped, span)?
+            }
+            _ => return Err(invalid(span)),
+        };
+        match context.open(&projected, span)? {
+            Ok(item) => {
+                result.reserve(1, false, span)?;
+                result.items.push(item.clone());
+            }
+            Err(stopped) => return Ok(stopped),
+        }
+    }
+    Ok(context.close(dense.rebuild(result.finish_cells(), span)?))
+}
+
 pub(super) fn apply(
     op: CoreOp,
     values: &[V],
@@ -434,8 +478,12 @@ pub(super) fn apply(
     span: Span,
 ) -> R<V> {
     use CoreOp::*;
-    if let Some(shape) = single_shape(op, types) {
-        return traverse_single(op, shape, values, types, eval, span);
+    if let Some(shape) = nonsequence_shape(op, types) {
+        return if shape == TraversalShape::Dense {
+            traverse_dense(op, values, types, eval, span)
+        } else {
+            traverse_single(op, shape, values, types, eval, span)
+        };
     }
     if op.optional_utility() {
         return optional_utility(op, values, types, output, eval, span);

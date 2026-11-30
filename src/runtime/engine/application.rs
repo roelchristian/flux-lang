@@ -163,7 +163,7 @@ impl Eval<'_> {
         let arity = match &f.code {
             Function::User { formals, .. } => formals.len(),
             Function::Core(op, ..) => operation_arity(*op, span)?,
-            Function::Projection(_) | Function::Identity => 1,
+            Function::Projection(_) | Function::Identity | Function::OrderedCarrier(_) => 1,
             Function::Constructor(_, arity) => *arity,
         };
         let prebound = f.bound.as_ref().map_or(0, |bound| bound.values.len());
@@ -173,7 +173,10 @@ impl Eval<'_> {
             .ok_or_else(|| error(span, "too many arguments for function"))?;
         let signature = match &f.code {
             Function::User { declared, .. } | Function::Core(_, declared, _) => Some(declared),
-            Function::Projection(_) | Function::Constructor(..) | Function::Identity => None,
+            Function::Projection(_)
+            | Function::Constructor(..)
+            | Function::Identity
+            | Function::OrderedCarrier(_) => None,
         };
         let suggested = f.instance.as_ref();
         let out = out_type.or_else(|| suggested.map(|sig| result_type(sig, args.len()).clone()));
@@ -282,7 +285,9 @@ impl Eval<'_> {
             }
             Function::Core(op, ty, schema) => {
                 let out = out.as_ref().unwrap_or_else(|| result_type(&ty, arity));
-                let value = if let Some(op) = witnessed_op(op) {
+                let value = if let Some(owner) = self.ordered_effect_owner(op, out) {
+                    self.ordered_context(op, owner, values, &types, out, span)?
+                } else if let Some(op) = witnessed_op(op) {
                     self.witnessed_core(op, values, &types, out, schema.as_ref(), span)?
                 } else {
                     let mode = callable_lift(op, &types).map_err(|m| error(span, m))?;
@@ -299,6 +304,17 @@ impl Eval<'_> {
             }
             Function::Constructor(id, _) => {
                 self.make_variant(id, values, span).map(Evaluation::Value)
+            }
+            Function::OrderedCarrier(carrier) => {
+                let arg = values.pop().expect("checked carrier callback arity");
+                let wrapped = self.apply_unary(
+                    carrier.callback.clone(),
+                    arg,
+                    carrier.input.clone(),
+                    carrier.output.clone(),
+                    span,
+                )?;
+                projection("value", wrapped, span).map(Evaluation::Value)
             }
             Function::Identity => Ok(Evaluation::Value(
                 values.pop().expect("checked identity arity"),

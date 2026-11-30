@@ -383,6 +383,7 @@ pub(super) fn result_type(mut t: &Type, n: usize) -> &Type {
 
 pub(super) enum ContextualMethod {
     Native(CoreOp),
+    Ordered(NominalId),
     Source(crate::resolve::SymbolId),
 }
 
@@ -428,6 +429,9 @@ impl Eval<'_> {
                         ConstructorHead::NamedFixed(head) => &head.owner,
                         _ => unreachable!(),
                     };
+                    if form.collects() && self.p.ordered_effects.contains_key(owner) {
+                        return Some(ContextualMethod::Ordered(owner.clone()));
+                    }
                     let role = ContextMethod::from_form(form)?;
                     return self
                         .p

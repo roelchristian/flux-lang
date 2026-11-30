@@ -7,6 +7,7 @@ mod nominal_dependencies;
 mod nominal_functors;
 mod nominal_structures;
 mod operations;
+mod ordered_effects;
 mod records;
 mod streams;
 use super::{
@@ -235,6 +236,18 @@ fn target(
                 .ok_or_else(|| invalid(span, format!("unregistered HIR builtin {op:?}")))?
                 .arity
         }
+        Target::OrderedContext(op, owner) => {
+            if !matches!(op, CoreOp::ContextTraverse | CoreOp::ContextCollect)
+                || !p.ordered_effects.contains_key(owner)
+            {
+                return Err(invalid(span, "invalid checked ordered traversal target"));
+            }
+            if *op == CoreOp::ContextTraverse {
+                2
+            } else {
+                1
+            }
+        }
         Target::Contextual(op, _) => {
             crate::core::operation::ContextForm::evidence_form(*op)
                 .ok_or_else(|| invalid(span, "invalid HIR contextual witness operation"))?;
@@ -428,6 +441,7 @@ fn sequence_pattern_types(
 /// Validate the arena and witnesses before executing external or newly lowered
 /// HIR. This checks structural integrity, not source typing or effect inference.
 pub fn validate(p: &HirProgram) -> Result<(), Error> {
+    ordered_effects::catalogue(p)?;
     // Public raw HIR may have been edited since its last successful check.
     *p.root_captures.borrow_mut() = None;
     *p.early_callables.borrow_mut() = None;
@@ -580,6 +594,19 @@ pub fn validate(p: &HirProgram) -> Result<(), Error> {
                 if let Target::NominalContext(role, method) = t {
                     nominal_functors::reference(&capabilities, *role, *method, &node.ty, at)?;
                 }
+                if let Target::OrderedContext(op, owner) = t {
+                    let arity = if *op == CoreOp::ContextTraverse { 2 } else { 1 };
+                    let mut remaining = &node.ty;
+                    let mut inputs = Vec::with_capacity(arity);
+                    for _ in 0..arity {
+                        let Type::Fun(input, tail) = remaining else {
+                            return Err(invalid(at, "invalid checked ordered traversal reference"));
+                        };
+                        inputs.push(input.as_ref());
+                        remaining = tail;
+                    }
+                    ordered_effects::signature(&capabilities, *op, owner, &inputs, remaining, at)?;
+                }
                 if let Target::Contextual(op, head) = t {
                     let arity = builtins::for_operation(*op)
                         .expect("validated contextual target")
@@ -723,6 +750,10 @@ pub fn validate(p: &HirProgram) -> Result<(), Error> {
                         &node.ty,
                         at,
                     )?;
+                }
+                if let Target::OrderedContext(op, owner) = t {
+                    let inputs: Vec<_> = ids.iter().map(|id| &p.node(*id).ty).collect();
+                    ordered_effects::signature(&capabilities, *op, owner, &inputs, &node.ty, at)?;
                 }
                 if let Target::Contextual(op, head) = t {
                     let inputs: Vec<_> = ids.iter().map(|id| &p.node(*id).ty).collect();

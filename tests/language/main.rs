@@ -59,3 +59,6 @@ mod typed_errors;
 mod vicinia;
 mod vicinitas;
 mod vocatio;
+
+mod traversatio_dense;
+mod traversatio_ordered;

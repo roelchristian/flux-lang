@@ -4,7 +4,7 @@ use super::{application::may_carry_recursive_value, succeeded, Eval};
 use crate::{
     core::operation::{ContextForm, ContextKind, TraversalShape},
     hir::{CoreOp, Span},
-    hir_eval::{as_seq, error, invariant, resources, traversal, value::ActionFlavor, Action, R, V},
+    hir_eval::{error, invariant, resources, traversal, value::ActionFlavor, Action, R, V},
     types::Type,
 };
 use std::{cell::RefCell, mem::size_of, rc::Rc};
@@ -44,6 +44,7 @@ enum Operation {
     Gather {
         function: Option<V>,
         values: V,
+        shape: TraversalShape,
         policy: ContinuationPolicy,
         reclaim_item: bool,
         reclaim_stop: bool,
@@ -256,20 +257,25 @@ impl Eval<'_> {
         };
         // The final payload determines whether each completed leaf can
         // release its frames. Only a Result error may retain frames on stop.
-        let gather = |function: Option<V>, values: V| Operation::Gather {
+        let gather = |function: Option<V>, values: V, shape: TraversalShape| Operation::Gather {
             function,
             values,
+            shape,
             policy,
-            reclaim_item: matches!(payload, Type::Seq(item) if !may_carry_recursive_value(item)),
+            reclaim_item: shape
+                .parts(payload)
+                .is_some_and(|(item, _)| !may_carry_recursive_value(item)),
             reclaim_stop: error_type.is_none_or(|ty| !may_carry_recursive_value(ty)),
         };
         // The descriptor decides whether the checked source is traversed as a
         // sequence or as an at-most-one structure. The plan retains its
         // explicitly selected effect policy in either case.
-        let single_shape = inputs
+        let traversal_shape = inputs
             .last()
-            .and_then(|source| context.traversal_shape(source))
-            .filter(|shape| *shape != TraversalShape::Sequence);
+            .and_then(|source| context.traversal_shape(source));
+        let many_shape = traversal_shape
+            .filter(|shape| matches!(shape, TraversalShape::Sequence | TraversalShape::Dense));
+        let single_shape = traversal_shape.filter(|_| many_shape.is_none());
         let (op, signature) = match (context.form, args.as_slice(), inputs) {
             (form @ (ContextForm::Collect | ContextForm::Traverse), values, types)
                 if single_shape.is_some() =>
@@ -345,10 +351,18 @@ impl Eval<'_> {
                     Some(sig),
                 )
             }
-            (ContextForm::Collect, [xs], [Type::Seq(_)]) => (gather(None, xs.clone()), None),
-            (ContextForm::Traverse, [f, xs], [sig @ Type::Fun(..), Type::Seq(_)]) => {
-                (gather(Some(f.clone()), xs.clone()), Some(sig))
-            }
+            (ContextForm::Collect, [xs], [_]) if many_shape.is_some() => (
+                gather(None, xs.clone(), many_shape.expect("checked gather shape")),
+                None,
+            ),
+            (ContextForm::Traverse, [f, xs], [sig @ Type::Fun(..), _]) if many_shape.is_some() => (
+                gather(
+                    Some(f.clone()),
+                    xs.clone(),
+                    many_shape.expect("checked gather shape"),
+                ),
+                Some(sig),
+            ),
             _ => return Err(invariant(at, "invalid checked action combinator evidence")),
         };
         let storage = resources::reserve(storage_bytes(signature)).map_err(|m| error(at, m))?;
@@ -447,10 +461,8 @@ impl Eval<'_> {
                                 Cursor::Force(policy.force_operand(child, node(&a).span)?)
                             }
                         },
-                        Operation::Gather { values, .. } => {
-                            let n = as_seq(values)
-                                .map_err(|_| invariant(at, "expected checked traversal sequence"))?
-                                .len();
+                        Operation::Gather { values, shape, .. } => {
+                            let n = traversal::Many::admit(values, *shape, at)?.len();
                             if n > resources::limits().max_elements {
                                 return Err(error(
                                     at,
@@ -627,23 +639,23 @@ impl Gather {
         let Operation::Gather {
             function,
             values,
+            shape,
             policy,
             ..
         } = &plan.op
         else {
             unreachable!("gather continuation")
         };
-        let xs =
-            as_seq(values).map_err(|_| invariant(at, "expected checked traversal sequence"))?;
-        let Some(x) = xs.get(self.output.len()) else {
-            let output = seal_output(self.output, self.storage);
+        let source = traversal::Many::admit(values, *shape, at)?;
+        let Some(x) = source.get(self.output.len()) else {
+            let cells = resources::SharedValues::adopt(self.output, vec![self.storage]);
+            let output = source.rebuild(cells, plan.span)?;
             return Ok(Cursor::Return(policy.wrap(output)));
         };
         // Interleave callback construction and effect execution in source
         // order; the continuation can stop before constructing another
         // callback, depending on the explicitly selected context policy.
         let f = function.clone();
-        let x = x.clone();
         let a = self.plan.clone();
         let policy = *policy;
         stack.push(Pending::Gather(self), eval, at)?;
@@ -653,12 +665,6 @@ impl Gather {
         };
         Ok(Cursor::Force(policy.force_operand(child, node(&a).span)?))
     }
-}
-
-// Transfer the already admitted buffer and its one lease without copying
-// elements or charging again when the returned sequence is shared.
-fn seal_output(values: Vec<V>, storage: resources::MemoryReservation) -> V {
-    V::Sequence(resources::SharedValues::adopt(values, vec![storage]))
 }
 
 enum Pending {

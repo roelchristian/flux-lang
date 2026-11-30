@@ -24,6 +24,7 @@ pub(crate) struct Capabilities(
     BTreeMap<NominalId, BTreeSet<ContextMethod>>,
     BTreeMap<NominalId, usize>,
     BTreeMap<(NominalId, ContextMethod), MethodRequirements>,
+    BTreeSet<NominalId>,
 );
 
 pub(crate) type MethodRequirements = BTreeSet<(usize, Class)>;
@@ -32,6 +33,10 @@ pub(crate) type ContextRequirements = BTreeMap<(NominalId, ContextMethod), Metho
 type ResultSet = Result<BTreeSet<usize>, String>;
 
 impl Capabilities {
+    pub(crate) fn register_ordered_effects(&mut self, owners: impl IntoIterator<Item = NominalId>) {
+        self.4.extend(owners);
+    }
+
     pub(crate) fn register_context_methods(
         &mut self,
         methods: impl IntoIterator<Item = (NominalId, ContextMethod)>,
@@ -188,6 +193,9 @@ impl Capabilities {
                     continue;
                 }
                 ConstructorHead::Named(owner) => {
+                    if required == ContextCapability::TraversalEffect && self.4.contains(owner) {
+                        continue;
+                    }
                     let roles = Self::capability_roles(required).ok_or_else(unavailable)?;
                     if !self.supports_roles(owner, roles)
                         || self.payload_position(owner) != Some(0)
@@ -335,6 +343,10 @@ impl Capabilities {
                     class,
                     ty: ty.clone(),
                 }),
+                Applied(owner, args)
+                    if class == TraversalEffect
+                        && args.as_slice() == [marker.clone()]
+                        && self.4.contains(owner) => {}
                 Applied(owner, args)
                     if self
                         .payload_position(owner)

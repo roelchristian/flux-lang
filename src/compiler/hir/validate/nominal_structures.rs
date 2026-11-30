@@ -59,14 +59,17 @@ pub(super) fn signature(
                 (ContextForm::Traverse, [Type::Fun(input, result), _])
                     if relational_same(input, item) =>
                 {
-                    effect_payload(op, abstract_effect, result.as_ref())
+                    effect_payload(capabilities, op, abstract_effect, result.as_ref())
                 }
-                (ContextForm::Collect, [_]) => effect_payload(op, abstract_effect, item),
+                (ContextForm::Collect, [_]) => {
+                    effect_payload(capabilities, op, abstract_effect, item)
+                }
                 _ => None,
             };
-            let (Some((inner, fixed_in)), Some((shape, fixed_out))) =
-                (inner, effect_payload(op, abstract_effect, output))
-            else {
+            let (Some((inner, fixed_in)), Some((shape, fixed_out))) = (
+                inner,
+                effect_payload(capabilities, op, abstract_effect, output),
+            ) else {
                 return Err(bad());
             };
             let fixed = match (fixed_in, fixed_out) {
@@ -85,10 +88,24 @@ pub(super) fn signature(
     Ok(true)
 }
 
-fn effect_payload(op: CoreOp, head: Option<u32>, ty: &Type) -> Option<(&Type, Option<&Type>)> {
+fn effect_payload<'a>(
+    capabilities: &CheckedCapabilities<'_>,
+    op: CoreOp,
+    head: Option<u32>,
+    ty: &'a Type,
+) -> Option<(&'a Type, Option<&'a Type>)> {
     match (head, ty) {
         (Some(head), Type::ApplyCtor(actual, value)) if head == *actual => {
             Some((value.as_ref(), None))
+        }
+        (None, ty) if matches!(op, CoreOp::ContextTraverse | CoreOp::ContextCollect) => {
+            let (owner, args) = ty.nominal_parts()?;
+            let [item] = args else { return None };
+            capabilities
+                .program
+                .ordered_effects
+                .contains_key(owner)
+                .then_some((item, None))
         }
         (None, ty) => {
             let kind = op.context_signature()?.kind;

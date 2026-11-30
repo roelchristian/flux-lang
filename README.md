@@ -3,7 +3,7 @@
 Flux is an executable mathematical notation: a statically typed, tacit-first,
 array-oriented functional language for mathematics, data transformation and
 general computation. Its strict prefix notation writes `+ 2 3` for addition.
-**Draft 0.73 Genera II** uses the same checked interpreter for scripts and
+**Draft 0.74 Traversatio IV** uses the same checked interpreter for scripts and
 the REPL.
 
 ## Quickstart
@@ -33,6 +33,8 @@ The [Brevitas crosswalk](docs/specification.md#brevitas-forms-at-a-glance)
 compares the compact spellings with their expanded forms. For checked
 constructor composition, see [nominal transformers](examples/modules/effects/nominal-transformers.flx)
 and [nominal environments](examples/modules/effects/nominal-environments.flx).
+[Ordered traversal](docs/specification.md#ordered-structural-traversal)
+covers shape-preserving dense traversal and checked effect carriers.
 
 Canonical syntax is the CLI default. For older code, migrate to 0.41
 first, then use `flux migrate --to 0.45 FILE` to update modifier and array
