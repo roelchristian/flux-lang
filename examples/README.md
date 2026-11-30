@@ -171,6 +171,8 @@ typed formatting, interpolation, and explicit Unicode normalization.
 
 [Mergeable summaries](modules/abstractiones/mergeable-demo.flx) use explicit ordered chunk merges for an exact mean. See the [merge contract](modules/abstractiones/mergeable.md).
 
+[Grouped aggregation](modules/abstractiones/grouping-demo.flx) folds rows in stable key and input order. See the [grouped contract](modules/abstractiones/grouping.md).
+
 [Reader and State](modules/effects/reader-state.flx) demonstrates reusable pure effects and the two observable orders of state and typed failure.
 
 [Context transformers](modules/effects/transformers.flx) uses explicit Optional and Result policies over checked outer contexts.
