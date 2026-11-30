@@ -10,8 +10,8 @@ use crate::{
 };
 
 use super::super::{
-    combinators, expressions::scalar_literal, originated, Binding, Expr, FormattingApplication,
-    PResult, Parser, SyntaxPolicy, DIRECT_ARITY_LIMIT,
+    combinators, expressions::scalar_literal, originated, structural, Binding, Expr,
+    FormattingApplication, PResult, Parser, SyntaxPolicy, DIRECT_ARITY_LIMIT,
 };
 
 use std::cell::Cell;
@@ -95,9 +95,21 @@ fn validate_expansion(root: &Tacit, surrounding_depth: usize) -> PResult<()> {
             Kind::Dense(_, args) => {
                 pending.extend(args.iter().map(|term| (term, depth + 1)));
             }
+            Kind::Direct(name, args) if structural::path(name) => {
+                pending.extend(
+                    args.iter()
+                        .map(|term| (term, depth + structural::segments(name) - 1)),
+                );
+            }
+            Kind::Reference(name) if structural::path(name) => {
+                if depth + structural::segments(name) + 1 >= MAX_LOWERED_DEPTH {
+                    return Err(expansion_error(&term.span));
+                }
+            }
             Kind::Direct(_, args) | Kind::Pair(args) | Kind::Sequence(args) => {
                 pending.extend(args.iter().map(|term| (term, depth)));
             }
+            Kind::Record(fields) => pending.extend(fields.iter().map(|(_, term)| (term, depth))),
             Kind::Fork(f, args) => {
                 pending.push((f, depth));
                 pending.extend(args.iter().map(|term| (term, depth + 1)));
@@ -536,6 +548,97 @@ impl Parser {
                     }
                     Kind::Sequence(elements)
                 }
+                ".{" if self.syntax == SyntaxPolicy::Canonical => {
+                    let mut fields = Vec::new();
+                    let mut seen = std::collections::HashSet::new();
+                    while !self.eat("}") {
+                        if fields.len() >= MAX_BRANCHES {
+                            return self.err("tacit record field limit exceeded");
+                        }
+                        let field = self.next()?;
+                        let (label, branch) = if structural::selector(&field.text) {
+                            structural::check_path(&field.text, field.start..field.end)?;
+                            let label = field.text.rsplit('.').next().expect("selector").to_owned();
+                            if !crate::lexer::is_ident(&label) {
+                                return Err(Error::new(
+                                    field.start,
+                                    "record projection pun requires a final named field",
+                                ));
+                            }
+                            let branch = Tacit {
+                                kind: Kind::Reference(field.text),
+                                span: field.start..field.end,
+                            };
+                            (label, branch)
+                        } else if crate::lexer::is_ident(&field.text) {
+                            let label = field.text.clone();
+                            let branch = if self.eat(":=") {
+                                self.modern_term(level, cx, Position::Root, captures)?
+                            } else if matches!(
+                                self.expression_binding(&field)?,
+                                Some(Binding::Value | Binding::Constructor(0))
+                            ) {
+                                Tacit {
+                                    kind: Kind::Constant(Expr::Name(self.canonical(&field.text))),
+                                    span: field.start..field.end,
+                                }
+                            } else {
+                                return Err(Error::new(
+                                    field.start,
+                                    format!("no value in scope for record field pun `{label}`"),
+                                ));
+                            };
+                            (label, branch)
+                        } else {
+                            return Err(Error::new(
+                                field.start,
+                                "expected a record field or attached projection",
+                            ));
+                        };
+                        if !seen.insert(label.clone()) {
+                            return Err(Error::new(
+                                field.start,
+                                format!("duplicate record field `{label}`"),
+                            ));
+                        }
+                        fields.push((label, branch));
+                        self.data_separator()?;
+                    }
+                    Kind::Record(fields)
+                }
+                ".=" | ".@" => {
+                    let field = self.next()?;
+                    let mark = self.origins.len();
+                    let lens = structural::lens(&field, &mut self.origins)?;
+                    self.origins.pop();
+                    let source = Tacit {
+                        kind: Kind::Embedded(lens, self.origins.split_off(mark)),
+                        span: field.start..field.end,
+                    };
+                    let over = token.text == ".@";
+                    let value = if over {
+                        let f = self.modern_callback(level, cx, 1, captures)?;
+                        let span = f.span.clone();
+                        Tacit {
+                            kind: Kind::FunctionArg(Box::new(f), 1),
+                            span,
+                        }
+                    } else {
+                        self.modern_term(level, cx, Position::Branch, captures)?
+                    };
+                    let root = if boundary(self.peek()) && cx.cx.arity == 1 {
+                        Tacit {
+                            kind: Kind::Input(0),
+                            span: start..token.end,
+                        }
+                    } else {
+                        self.modern_term(level, cx, Position::Branch, captures)?
+                    };
+                    Kind::Direct(
+                        if over { "rec.over" } else { "rec.set" }.into(),
+                        vec![source, value, root],
+                    )
+                }
                 spelling if spelling.starts_with("&\"") => {
                     let mark = self.origins.len();
                     let nested = self.formatting_function(&token)?;
@@ -648,37 +751,44 @@ impl Parser {
                         "effect execution and error handling are not tacit operations",
                     ));
                 }
-                atom => match self.expression_binding(&token)? {
-                    Some(Binding::Callable(0)) => Kind::Direct(self.canonical(atom), Vec::new()),
-                    Some(Binding::Constructor(0)) => {
-                        Kind::Constant(Expr::Name(self.canonical(atom)))
+                atom => {
+                    if structural::path(atom) {
+                        structural::check_path(atom, start..token.end)?;
                     }
-                    Some(Binding::Callable(arity) | Binding::Constructor(arity)) => {
-                        let name = self.canonical(atom);
-                        if matches!(position, Position::Root) && !boundary(self.peek()) {
-                            self.modern_call(
-                                PrefixCall {
-                                    operator: &token,
-                                    name,
-                                    arity,
-                                },
-                                level,
-                                cx,
-                                captures,
-                            )?
-                        } else {
-                            Kind::Reference(name)
+                    match self.expression_binding(&token)? {
+                        Some(Binding::Callable(0)) => {
+                            Kind::Direct(self.canonical(atom), Vec::new())
+                        }
+                        Some(Binding::Constructor(0)) => {
+                            Kind::Constant(Expr::Name(self.canonical(atom)))
+                        }
+                        Some(Binding::Callable(arity) | Binding::Constructor(arity)) => {
+                            let name = self.canonical(atom);
+                            if matches!(position, Position::Root) && !boundary(self.peek()) {
+                                self.modern_call(
+                                    PrefixCall {
+                                        operator: &token,
+                                        name,
+                                        arity,
+                                    },
+                                    level,
+                                    cx,
+                                    captures,
+                                )?
+                            } else {
+                                Kind::Reference(name)
+                            }
+                        }
+                        Some(Binding::Value) => Kind::Value(self.canonical(atom)),
+                        _ => {
+                            return Err(Error::new(
+                                start,
+                                format!("expected tacit operand, found `{atom}`"),
+                            )
+                            .with_excerpt(token.end))
                         }
                     }
-                    Some(Binding::Value) => Kind::Value(self.canonical(atom)),
-                    _ => {
-                        return Err(Error::new(
-                            start,
-                            format!("expected tacit operand, found `{atom}`"),
-                        )
-                        .with_excerpt(token.end))
-                    }
-                },
+                }
             }
         };
         if let Kind::Modifier(op, ..) = &kind {

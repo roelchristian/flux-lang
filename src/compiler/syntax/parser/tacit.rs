@@ -1,7 +1,7 @@
 //! Parse and lower tacit function syntax without adding AST or runtime kinds.
 use super::{
-    combinators, originated, Binding, Expr, FormattingApplication, Origin, PResult, Parser, Stmt,
-    DIRECT_ARITY_LIMIT,
+    combinators, originated, structural, Binding, Expr, FormattingApplication, Origin, PResult,
+    Parser, Stmt, DIRECT_ARITY_LIMIT,
 };
 use crate::{
     lexer::{compact_tacit_prefix, Token},
@@ -63,6 +63,7 @@ enum Kind {
     Pair(Vec<Tacit>),
     Sequence(Vec<Tacit>),
     Dense(Vec<usize>, Vec<Tacit>),
+    Record(Vec<(String, Tacit)>),
     Product(Box<Tacit>, Box<Tacit>),
     Modifier(combinators::Combinator, Option<Box<Tacit>>, Box<Tacit>),
     Fork(Box<Tacit>, Vec<Tacit>),
@@ -132,6 +133,10 @@ fn branch(tacit: Tacit, cx: Context, origins: &mut Vec<Origin>) -> Expr {
         Kind::Embedded(expr, detached) => {
             origins.extend(detached);
             expr
+        }
+        Kind::Direct(name, mut operands) if structural::path(&name) => {
+            let arg = branch(operands.pop().expect("path input"), cx, origins);
+            structural::project(&name, arg, span.clone(), origins)
         }
         Kind::Direct(name, operands) => Expr::Call(
             name,
@@ -209,6 +214,12 @@ fn branch(tacit: Tacit, cx: Context, origins: &mut Vec<Origin>) -> Expr {
             let detached = origins.split_off(mark);
             super::dense_literals::lower(shape, elements, detached, origins)
         }
+        Kind::Record(fields) => Expr::Record(
+            fields
+                .into_iter()
+                .map(|(name, value)| (name, branch(value, cx, origins)))
+                .collect(),
+        ),
         Kind::Product(f, g) => {
             let mark = origins.len();
             let f = function(*f, cx.function(), origins, true);
@@ -249,6 +260,9 @@ fn branch(tacit: Tacit, cx: Context, origins: &mut Vec<Origin>) -> Expr {
         }
         Kind::Reference(_) | Kind::Value(_) | Kind::Nested(..) => {
             let f = match kind {
+                Kind::Reference(name) if structural::path(&name) => {
+                    structural::reference(&name, span.clone(), origins)
+                }
                 Kind::Reference(name) => Expr::Ref(name),
                 Kind::Value(name) => Expr::Name(name),
                 Kind::Nested(expr, detached) => {
@@ -273,6 +287,9 @@ fn branch(tacit: Tacit, cx: Context, origins: &mut Vec<Origin>) -> Expr {
 fn function(tacit: Tacit, cx: Context, origins: &mut Vec<Origin>, record_root: bool) -> Expr {
     let Tacit { kind, span } = tacit;
     let expr = match kind {
+        Kind::Reference(name) if structural::path(&name) => {
+            structural::reference(&name, span.clone(), origins)
+        }
         Kind::Reference(name) => Expr::Ref(name),
         Kind::Value(name) if cx.extended => Expr::Name(name),
         Kind::Capture(name) => Expr::Name(name),

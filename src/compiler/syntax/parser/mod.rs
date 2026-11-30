@@ -22,6 +22,7 @@ mod origins;
 mod patterns;
 mod pipelines;
 mod program;
+mod structural;
 mod tacit;
 #[cfg(test)]
 mod tests;
@@ -318,9 +319,7 @@ impl Parser {
     }
 
     fn prelude_binding(n: &str) -> Option<Binding> {
-        if n.strip_prefix('.').is_some_and(|x| {
-            is_ident(x) || (!x.is_empty() && x.bytes().all(|b| b.is_ascii_digit()))
-        }) {
+        if structural::selector(n) {
             Some(Binding::Callable(1))
         } else {
             builtins::prelude_arity(n).map(Binding::Callable)

@@ -721,6 +721,12 @@ pub fn lex_canonical(source: &str) -> Result<Vec<Token>, Error> {
             Some("[|")
         } else if bytes.starts_with(b".=[") {
             Some(".=")
+        } else if bytes.starts_with(b".@[") {
+            // A structural update requires an attached selector, not an array
+            // argument. Retain the old dot/application boundary for this form.
+            Some(".")
+        } else if bytes.starts_with(b".@") {
+            Some(".@")
         } else {
             canonical_symbol_at::<true>(bytes)
         }
@@ -795,6 +801,16 @@ fn lex_with<const TEXTUS: bool>(
             continue;
         }
         let start = i;
+        if TEXTUS {
+            if let Some(op) = [".="]
+                .into_iter()
+                .find(|op| bytes[i..].starts_with(op.as_bytes()))
+            {
+                i += op.len();
+                emit(start, i);
+                continue;
+            }
+        }
         let template = if TEXTUS {
             text_template::kind(&bytes[start..])
         } else {
@@ -866,11 +882,26 @@ fn lex_with<const TEXTUS: bool>(
                 }
                 i + 1
             }
-            b'.' if bytes.get(i + 1).is_some_and(|b| ident_start(*b)) => {
-                take_while(bytes, i + 2, ident_continue)
-            }
-            b'.' if bytes.get(i + 1).is_some_and(u8::is_ascii_digit) => {
-                take_while(bytes, i + 2, |b| b.is_ascii_digit())
+            b'.' if bytes
+                .get(i + 1)
+                .is_some_and(|b| ident_start(*b) || b.is_ascii_digit()) =>
+            {
+                let mut end = i;
+                loop {
+                    end = if ident_start(bytes[end + 1]) {
+                        take_while(bytes, end + 2, ident_continue)
+                    } else {
+                        take_while(bytes, end + 2, |b| b.is_ascii_digit())
+                    };
+                    if !TEXTUS
+                        || bytes.get(end) != Some(&b'.')
+                        || !bytes
+                            .get(end + 1)
+                            .is_some_and(|b| ident_start(*b) || b.is_ascii_digit())
+                    {
+                        break end;
+                    }
+                }
             }
             _ if !b.is_ascii() => {
                 let scalar = source[start..]
@@ -1117,6 +1148,22 @@ mod tests {
         ] {
             assert!(lex(malformed).is_err(), "{malformed}");
         }
+    }
+
+    #[test]
+    fn structural_over_does_not_consume_compact_sequence_application() {
+        let source = ".@ .field f row .@.field f row a.@[1z]";
+        let tokens = lex_canonical(source).unwrap();
+        assert_eq!(
+            tokens
+                .iter()
+                .map(|token| token.text.as_str())
+                .collect::<Vec<_>>(),
+            [
+                ".@", ".field", "f", "row", ".@", ".field", "f", "row", "a", ".", "@", "[", "1z",
+                "]"
+            ]
+        );
     }
 
     #[test]
