@@ -431,3 +431,72 @@ fn nominal_monad_checks_prerequisite_and_own_rank_one_binding() {
         );
     }
 }
+
+#[test]
+fn owner_scoped_instances_dispatch_like_separate_registrations() {
+    let library = format!("{BOX_APPLICATIVE}{BOX_MONAD_METHOD}")
+        .replace("functor box ::\n    map := &mapper\n", "")
+        .replace("applicative box ::\n    pure := &inject\n    apply := &apply_box\n", "")
+        .replace(
+            "monad box ::\n    bind := &chain_box\n",
+            "instance box ::\n    @: := mapper\n    @1 := inject\n    @:: := apply_box\n    @>> := chain_box\n",
+        );
+    let fixture = Fixture::canonical(
+        r#"<<"./box.flx" : left
+<<"./box.flx" : right
+inc(x:z):z := + x 1z
+lift(x:z): left.box[z] := @1 (+ x 3z)
+initial : left.box[z] := @1 8z
+increment : right.box[z -> z] := @1 &inc
+!^ =>
+    ! print (right.reveal (@: &inc initial), left.reveal (@:: increment initial), right.reveal (@>> &lift initial))
+"#,
+    );
+    fixture.write("box.flx", &library);
+    fixture.accepts("", "(9, 9, 11)\n");
+
+    let incomplete = library.replace("    @:: := apply_box\n", "");
+    super::fixture::rejects_canonical(&incomplete, &["must supply both", "@1", "@::"]);
+    let duplicate = library.replace("    @1 := inject\n", "    @1 := inject\n    @: := mapper\n");
+    super::fixture::rejects_canonical(&duplicate, &["duplicate map method"]);
+}
+
+#[test]
+fn inferred_contextual_qualifiers_are_checked_and_exported() {
+    let library = r#">> (walk)
+walk/2 : (~a -> ~m[~b]) -> ~t[~a] -> ~m[~t[~b]] | _ => @>/
+"#;
+    let fixture = Fixture::canonical(
+        r#"<< "./generic.flx" : g
+next(x:z):?z := ?1 (+ x 1z)
+walked : ?[z] := g.walk &next [4z 7z]
+!^ =>
+    ! print walked
+"#,
+    );
+    fixture.write("generic.flx", library);
+    fixture.accepts("", "?1 [5 8]\n");
+
+    let interface = flux_lang::interface_path(fixture.path().join("generic.flx"))
+        .expect("checked interface retains the body's contextual requirements");
+    let walk = interface
+        .exports
+        .iter()
+        .find(|entry| entry.member.name == "walk")
+        .unwrap();
+    assert_eq!(
+        walk.scheme
+            .constraints
+            .iter()
+            .map(|constraint| constraint.class.to_string())
+            .collect::<std::collections::BTreeSet<_>>(),
+        ["traversable".to_owned(), "traversal".to_owned()]
+            .into_iter()
+            .collect()
+    );
+
+    super::fixture::rejects_canonical(
+        "matches(x:~a, y:~a): b | _ := == x y\n",
+        &["annotated signature lacks eq"],
+    );
+}

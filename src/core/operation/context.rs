@@ -215,6 +215,18 @@ pub enum ContextMethod {
 }
 
 impl ContextMethod {
+    pub(crate) const fn from_symbol(symbol: &str) -> Option<Self> {
+        match symbol.as_bytes() {
+            b"@:" => Some(Self::Map),
+            b"@1" => Some(Self::Pure),
+            b"@::" => Some(Self::Apply),
+            b"@>>" => Some(Self::Bind),
+            b"/:" => Some(Self::Fold),
+            b"@>/" => Some(Self::Traverse),
+            _ => None,
+        }
+    }
+
     pub(crate) const fn declaration(kind: &str) -> Option<&'static [Self]> {
         match kind.as_bytes() {
             b"functor" => Some(&[Self::Map]),

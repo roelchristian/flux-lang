@@ -346,7 +346,8 @@ impl Parser {
                 }
                 p.entry = Some(e);
                 p.entry_start = Some(start);
-            } else if ContextMethod::declaration(self.peek()).is_some()
+            } else if (self.peek() == "instance"
+                || ContextMethod::declaration(self.peek()).is_some())
                 && (self.at(self.pos + 2) == "::"
                     || (self.at(self.pos + 2) == "["
                         && self.at(self.pos + 4) == "]"
@@ -451,8 +452,8 @@ impl Parser {
     }
     fn context_declaration(&mut self) -> PResult<ContextDecl> {
         let kind = self.next()?;
-        let expected = ContextMethod::declaration(&kind.text)
-            .expect("recognized contextual declaration header");
+        let consolidated = kind.text == "instance";
+        let expected = ContextMethod::declaration(&kind.text).unwrap_or_default();
         let owner = self.next()?;
         let bad = || {
             Error::new(
@@ -492,19 +493,23 @@ impl Parser {
                 format!("an {} declaration requires an indented body", kind.text),
             ));
         }
-        let mut methods = Vec::with_capacity(expected.len());
+        let mut methods = Vec::with_capacity(if consolidated { 6 } else { expected.len() });
         while self.peek() != "}" && !self.peek().is_empty() {
             let field = self.next()?;
-            let role = expected
-                .iter()
-                .copied()
-                .find(|role| role.name() == field.text)
-                .ok_or_else(|| {
-                    Error::new(
-                        field.start,
-                        format!("unexpected {} method `{}`", kind.text, field.text),
-                    )
-                })?;
+            let role = if consolidated {
+                ContextMethod::from_symbol(&field.text)
+            } else {
+                expected
+                    .iter()
+                    .copied()
+                    .find(|role| role.name() == field.text)
+            }
+            .ok_or_else(|| {
+                Error::new(
+                    field.start,
+                    format!("unexpected {} method `{}`", kind.text, field.text),
+                )
+            })?;
             if methods.iter().any(|(method, _)| *method == role) {
                 return Err(Error::new(
                     field.start,
@@ -512,10 +517,15 @@ impl Parser {
                 ));
             }
             self.expect(":=")?;
-            let amp = self.next()?;
-            let method = self.next()?;
-            if amp.text != "&"
-                || amp.end != method.start
+            let first = self.next()?;
+            let (method, reference_ok) = if first.text == "&" {
+                let next = self.next()?;
+                let adjacent = first.end == next.start;
+                (next, adjacent)
+            } else {
+                (first, consolidated)
+            };
+            if !reference_ok
                 || !is_ident(&method.text)
                 || !matches!(self.scopes[0].get(&method.text), Some(Binding::Callable(n)) if *n == role.arity())
             {
@@ -535,6 +545,21 @@ impl Parser {
         }
         self.expect("}")?;
         self.expect_item_boundary()?;
+        if consolidated {
+            if methods.is_empty() {
+                return Err(Error::new(
+                    kind.start,
+                    "instance declaration requires at least one method",
+                ));
+            }
+            let has = |wanted| methods.iter().any(|(role, _)| *role == wanted);
+            if has(ContextMethod::Pure) != has(ContextMethod::Apply) {
+                return Err(Error::new(
+                    kind.start,
+                    "an instance declaring Applicative methods must supply both `@1` and `@::`",
+                ));
+            }
+        }
         if let Some(missing) = expected
             .iter()
             .find(|role| !methods.iter().any(|(actual, _)| actual == *role))

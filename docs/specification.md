@@ -716,6 +716,15 @@ success slot for Result and the second parameter for `actres`; their
 error type stays fixed. A multi-parameter nominal type is also eligible
 when its owner explicitly designates a payload position (see
 [nominal contextual instance declarations](#nominal-contextual-instance-declarations)).
+
+A complete canonical function signature may request inferred contextual
+qualifications with `| _`. Only capabilities of the signature's own
+quantified constructor heads are inferred; ordinary constraints remain
+explicit. The checked module interface publishes the requirements, including
+the distinct roles of the traversed structure and the ordered traversal
+effect. A registered nominal method still has to declare its qualification
+explicitly so the method can be independently admitted before dispatch.
+
 Its lexical declaration, payload slot, and fixed arguments together
 identify the constructor. Tuples and arbitrary partial applications are
 not eligible. Bare constructor values and arbitrary type-level functions
@@ -2920,6 +2929,25 @@ A nominal constructor does not acquire a contextual instance just by being
 unary. Type-level lambdas are not available.
 
 #### Nominal contextual instance declarations
+
+An owner-scoped declaration can collect the same registrations under
+symbolic method roles. It uses the same lexical ownership, method
+signature, contextual dependencies, and HIR admission checks as the
+separate declarations:
+
+```text
+instance box ::
+    @:  := map_box
+    @1  := box_pure
+    @:: := box_apply
+    @>> := box_bind
+```
+
+The right-hand sides name local direct callables. `/:` and `@>/`
+register the independent Foldable and Traversable methods;
+`@1` and `@::` must be supplied together. An attached payload slot
+such as `instance reader[2] ::` fixes the other type parameters.
+No algebraic property is inferred from registering a method.
 
 A source module may explicitly register **one** map method for a generic
 nominal type it declares, at module scope. Importing that type also makes its

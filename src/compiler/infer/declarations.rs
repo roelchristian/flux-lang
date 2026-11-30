@@ -126,6 +126,21 @@ impl Engine<'_> {
                     q.class.entails(c.class) && self.resolve_hint(&q.ty).as_ref() == Some(&t)
                 })
             {
+                // Inference is restricted to contextual obligations on the
+                // signature's own quantified constructor heads. The
+                // pending obligation remains in the checked principal
+                // scheme and is resolved normally at every call site.
+                if sig.infer_contextual
+                    && c.class.contextual().is_some()
+                    && sig.explicit.values().any(|variable| match variable {
+                        AnnotationVariable::Constructor(id) => {
+                            t == Class::constructor_obligation(*id)
+                        }
+                        _ => false,
+                    })
+                {
+                    continue;
+                }
                 let name = sig
                     .explicit
                     .iter()
@@ -165,6 +180,7 @@ impl Engine<'_> {
             ));
         }
         if let Some(qs) = self.qualifiers.get(start) {
+            sig.infer_contextual = qs.is_empty();
             for (c, v) in qs {
                 let class = Class::parse(c)
                     .ok_or_else(|| self.err(format!("unknown type constraint {c}")))?;
