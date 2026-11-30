@@ -426,6 +426,9 @@ impl Parser {
                 Ok(Expr::Call(t.text, vec![key, summary, input]))
             }
             ".=" | ".@" => self.structural_update(&t, effect),
+            ".={" | ".@{" if self.syntax == SyntaxPolicy::Canonical => {
+                self.structural_update_bundle(&t, effect)
+            }
             p if structural::path(p) => {
                 structural::check_path(p, t.start..t.end)?;
                 let additional = structural::segments(p) - 1;
@@ -760,6 +763,7 @@ impl Parser {
         let Some(end) = self.end_of_group(self.pos) else {
             return false;
         };
+        let product = self.find(self.pos + 1, &[","], &[")"]).is_some();
         let mut i = self.pos + 1;
         while i < end {
             let word = self.at(i);
@@ -784,6 +788,14 @@ impl Parser {
                     && matches!(self.at(i + 1), ")" | ",") =>
                 {
                     return true
+                }
+                _ if product
+                    && matches!(self.at(i - 1), "(" | ",")
+                    && matches!(self.at(i + 1), ")" | ",")
+                    && matches!(self.expression_binding(&self.toks[i]),
+                        Ok(Some(Binding::Callable(n) | Binding::Constructor(n))) if n > 0) =>
+                {
+                    return true;
                 }
                 op if op != "(" && Delimiter::opening(op).is_some() => {
                     i = self.end_of_group(i).map_or(end, |n| n + 1);

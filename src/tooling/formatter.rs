@@ -164,6 +164,18 @@ fn spacing(
         return 1;
     }
 
+    // Nested record selectors and multi-token edit paths need their
+    // authored adjacency preserved, like ordinary attached projections.
+    if adjacent
+        && (is_ident(first) && second == ".{"
+            || (first.trim_start_matches('.').split('.').all(is_ident))
+                && second
+                    .strip_prefix('.')
+                    .is_some_and(|path| path.split('.').all(is_ident)))
+    {
+        return 0;
+    }
+
     // Never fuse or separate reference/type punctuation whose parse may
     // depend on raw source adjacency, or manufacture a composite lexeme.
     if adjacent

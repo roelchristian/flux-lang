@@ -331,6 +331,31 @@ impl Analyzer<'_> {
                     self.ordinary(end, depth + 1)?;
                 }
             }
+            ".={" | ".@{" => {
+                if let Some(close) = self.group(start, end) {
+                    while self.at < close {
+                        self.at += 1; // initial bare path token
+                        while self.at < close
+                            && super::super::structural::selector(self.text())
+                            && self.parser.toks[self.at - 1].end == self.parser.toks[self.at].start
+                        {
+                            self.at += 1;
+                        }
+                        if self.text() != ":=" {
+                            break;
+                        }
+                        self.at += 1;
+                        self.term(close, depth + 1, false, collect && word == ".={")?;
+                        if matches!(self.text(), "," | ITEM_BOUNDARY) {
+                            self.at += 1;
+                        } else {
+                            break;
+                        }
+                    }
+                    self.at = close + 1;
+                }
+                self.term(end, depth + 1, false, collect)?;
+            }
             "*=:" | "*?:" | ".@" | ".=" => {
                 self.term(end, depth + 1, false, false)?;
                 self.term(end, depth + 1, false, collect && word != ".@")?;
@@ -429,6 +454,10 @@ impl Analyzer<'_> {
             return Ok(());
         }
         let start = self.at;
+        if matches!(self.parser.at(start), ".={" | ".@{") {
+            self.at = self.group(start, end).map_or(end, |close| close + 1);
+            return self.ordinary(end, depth + 1);
+        }
         if let Some(close) = self
             .group(start, end)
             .or_else(|| self.attached_comprehension_close(start, end))
