@@ -131,7 +131,14 @@ pub(super) fn validate(capabilities: &CheckedCapabilities<'_>) -> Result<(), Err
         if def.formals.len() != role.arity()
             || !shape.is_some_and(|(arity, position)| {
                 position < arity
-                    && valid_nominal_context_scheme(owner, arity, position, *role, &def.scheme)
+                    && valid_nominal_context_scheme(
+                        owner,
+                        arity,
+                        position,
+                        p.nominal_constructor_positions.get(owner),
+                        *role,
+                        &def.scheme,
+                    )
             })
         {
             return Err(invalid(

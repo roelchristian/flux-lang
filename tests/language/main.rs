@@ -18,6 +18,7 @@ mod fixed_nominal_heads;
 mod fixture;
 mod grouped_aggregation;
 mod inference_basics;
+mod kinded_context;
 mod kinds;
 mod mergeable_aggregation;
 mod nary_tacit;

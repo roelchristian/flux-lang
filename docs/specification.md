@@ -2747,7 +2747,12 @@ defaults to position one. The position cannot change at uses or through
 module aliases. Applicative and Monad declarations inherit their owner's
 Functor position; an explicit position on either must agree. Each method's
 signature preserves its fixed arguments through the contextual inputs,
-callback results, and result context.
+callback results, and result context. An independently quantified unary
+constructor parameter declared with `~m/1` may be fixed in a nominal
+Functor, Applicative, or Monad declaration, but cannot be the payload.
+Each method must work for every choice of the fixed head, with no
+capability qualifier on that head. Structural instances on these owners
+and conditional transformer registrations are not supported.
 
 ```flux
 tagged[~key, ~value] ::

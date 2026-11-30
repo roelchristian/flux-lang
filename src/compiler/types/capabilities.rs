@@ -289,11 +289,18 @@ pub(crate) fn valid_nominal_context_scheme(
     owner: &NominalId,
     arity: usize,
     position: usize,
+    constructor_positions: Option<&BTreeSet<usize>>,
     role: ContextMethod,
     scheme: &super::Scheme,
 ) -> bool {
     use super::nominal_traversal::PayloadSlot;
     use Type::*;
+    if constructor_positions.is_some_and(|slots| slots.contains(&position))
+        || (constructor_positions.is_some()
+            && matches!(role, ContextMethod::Fold | ContextMethod::Traverse))
+    {
+        return false;
+    }
     let slot = PayloadSlot {
         arity,
         index: position,
@@ -328,11 +335,17 @@ pub(crate) fn valid_nominal_context_scheme(
         return false;
     }
     let mut variables = BTreeSet::from([*result]);
-    if !result_args
-        .iter()
-        .enumerate()
-        .all(|(index, arg)| index == position || matches!(arg, Var(v) if variables.insert(*v)))
-    {
+    if !result_args.iter().enumerate().all(|(index, arg)| {
+        if index == position {
+            return true;
+        }
+        if constructor_positions.is_some_and(|slots| slots.contains(&index)) {
+            return matches!(arg, Constructor(head) if matches!(
+                head.as_ref(), super::ConstructorHead::Var(v) if variables.insert(*v)
+            ));
+        }
+        matches!(arg, Var(v) if variables.insert(*v))
+    }) {
         return false;
     }
     let valid = if role == ContextMethod::Pure {
