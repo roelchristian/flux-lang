@@ -584,6 +584,7 @@ fn folded_ipc_quota_is_raw_wire_not_replayed_decoder_bytes() {
 struct FoldTrace {
     opened: usize,
     closed_at: Vec<usize>,
+    released: usize,
     eof_probes: usize,
 }
 
@@ -591,6 +592,7 @@ struct FoldHost {
     wire: Rc<[u8]>,
     trace: Rc<std::cell::RefCell<FoldTrace>>,
     cancel_at: Option<(usize, crate::CancellationToken)>,
+    fail_open: bool,
 }
 
 impl FoldHost {
@@ -599,6 +601,7 @@ impl FoldHost {
             wire: wire.into(),
             trace: Default::default(),
             cancel_at: None,
+            fail_open: false,
         }
     }
 }
@@ -638,16 +641,25 @@ impl Read for FoldReader {
 impl RuntimeInput for FoldHost {
     fn open(&mut self, path: &str) -> io::Result<OpenedInput> {
         assert_eq!(path, "inline-fixture.arrow");
+        if self.fail_open {
+            return Err(io::Error::from(io::ErrorKind::NotFound));
+        }
         self.trace.borrow_mut().opened += 1;
-        Ok(OpenedInput {
-            reader: Box::new(FoldReader {
+        let trace = self.trace.clone();
+        Ok(OpenedInput::scoped(
+            FoldReader {
                 wire: self.wire.clone(),
                 trace: self.trace.clone(),
                 position: 0,
                 cancel_at: self.cancel_at.clone(),
-            }),
-            byte_len: Some(self.wire.len() as u64),
-        })
+            },
+            Some(self.wire.len() as u64),
+            move || {
+                let mut trace = trace.borrow_mut();
+                trace.released += 1;
+                assert_eq!(trace.closed_at.len(), trace.released);
+            },
+        ))
     }
 }
 
@@ -661,6 +673,7 @@ impl Write for FoldSink {
         // The source must be closed before the caller observes the outcome.
         let trace = self.trace.borrow();
         assert_eq!(trace.opened, trace.closed_at.len());
+        assert_eq!(trace.opened, trace.released);
         self.bytes.write(bytes)
     }
 
@@ -733,6 +746,7 @@ fn arrow_fold_until_stops_after_the_current_frame_and_reopens_on_every_force() {
         assert!(out.is_empty());
         assert_eq!(metrics.input_bytes, 0);
         assert_eq!(host.trace.borrow().opened, 0);
+        assert_eq!(host.trace.borrow().released, 0);
 
         let (out, metrics) = IoLimits {
             max_input_bytes: Some(3 * boundary as u64),
@@ -757,6 +771,7 @@ fn arrow_fold_until_stops_after_the_current_frame_and_reopens_on_every_force() {
         assert_eq!(error.message, "R0001: runtime input byte limit exceeded");
         // The metered reader may inspect one rejected byte at the quota.
         assert_eq!(host.trace.borrow().closed_at, [boundary]);
+        assert_eq!(host.trace.borrow().released, 1);
     }
 }
 
@@ -790,6 +805,7 @@ fn arrow_fold_until_keeps_demanded_faults_in_authored_order_and_closes() {
         let error = run_fold_host(&faulting, &mut host, optimize).unwrap_err();
         assert!(error.message.contains("division by zero"));
         assert_eq!(host.trace.borrow().closed_at, [boundary]);
+        assert_eq!(host.trace.borrow().released, 1);
 
         let (complete, _) = ipc_stream(2, 2);
         let mut host = FoldHost::new(&complete);
@@ -827,4 +843,21 @@ fn arrow_fold_until_cancellation_is_fatal_and_drops_the_open_reader() {
     assert_eq!(error.message, "R0001: execution cancelled");
     assert!(out.is_empty());
     assert_eq!(host.trace.borrow().closed_at, [boundary]);
+    assert_eq!(host.trace.borrow().released, 1);
+}
+
+#[test]
+fn scoped_arrow_failed_acquisition_creates_no_release_obligation() {
+    let hir = fold_hir("// a 0z", "0b", "\n!^ =>\n    ! print (! direct)\n");
+    for optimize in [false, true] {
+        let mut host = FoldHost::new(&[]);
+        host.fail_open = true;
+        let (out, metrics) = run_fold_host(&hir, &mut host, optimize).unwrap();
+        assert!(String::from_utf8(out).unwrap().starts_with("err dataio"));
+        assert_eq!(metrics.input_bytes, 0);
+        let trace = host.trace.borrow();
+        assert_eq!(trace.opened, 0);
+        assert_eq!(trace.released, 0);
+        assert!(trace.closed_at.is_empty());
+    }
 }
