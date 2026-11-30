@@ -1,0 +1,10 @@
+left : !z := ! =>
+    shown := ! print "left"
+    2z
+right : !z := ! =>
+    shown := ! print "right"
+    3z
+pending := +@ left right
+!^ =>
+    ! print "constructed"
+    ! print (! pending)

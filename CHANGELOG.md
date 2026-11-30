@@ -4,6 +4,14 @@ Current rules: [language reference](docs/specification.md). Early drafts, plans,
 reviews, and measurements survive in the [pinned archive index](https://github.com/roelchristian/flux-lang/blob/7562ea9f8b3048f92ce858d7646409f69f977d50/docs/archive/README.md).
 For later snapshots, use the [reference history](https://github.com/roelchristian/flux-lang/commits/main/docs/specification.md).
 
+## Draft 0.85 Oeconomia
+
+- Add twelve paired executable workloads that compare canonical and
+  expanded syntax across arithmetic, arrays, relational processing,
+  recursion, contextual composition, effects, and structural edits.
+- Check output equivalence in both execution modes and record authored
+  tokens, nesting, bindings, and construct families. Add no punctuation.
+
 ## Draft 0.84 Notatio
 
 - Admit the scoped canonical `%%/N` callable, including explicit

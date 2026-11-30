@@ -1,0 +1,11 @@
+<< act
+show(x:z):!z := ! =>
+    done := ! print x
+    + x 1z
+pending := |>> =>
+    act.pure 4z
+    show
+    show
+!^ =>
+    ! print "constructed"
+    ! print (! pending)

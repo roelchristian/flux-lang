@@ -1,0 +1,7 @@
+positive : z -> ?z => ? (> . 0z) (?1 .) ?0
+square => ?1 (* . .)
+check : ?z -> ?z => |>> =>
+    positive
+    square
+!^ =>
+    ! print (check (?1 4z), check (?1 0z), check (?1 (-: 2z)))

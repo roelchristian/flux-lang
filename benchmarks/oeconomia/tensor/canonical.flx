@@ -1,0 +1,3 @@
+totals := +/[1] [|[1z 2z 3z] [4z 5z 6z]]
+!^ =>
+    ! print (#. totals, ,. totals)

@@ -1,0 +1,5 @@
+positive(x:z):?z := ? (> x 0z) (?1 x) ?0
+square(x:z):?z := ?1 (* x x)
+check(x:z):?z := @>> &square (@>> &positive (?1 x))
+!^ =>
+    ! print (check 4z, check 0z, check (-: 2z))
