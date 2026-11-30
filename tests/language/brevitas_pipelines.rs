@@ -114,7 +114,9 @@ fn incompatible_contexts_and_nonunary_stages_are_rejected() {
         ("wrong := |> =>\n    1z\n    + _ _\n", "outside arity 1"),
     ] {
         let result = flux_lang::check_source(source);
-        let err = result.err().expect("invalid pipeline should not check");
+        let Err(err) = result else {
+            panic!("invalid pipeline should not check");
+        };
         assert!(err.to_string().contains(diagnostic), "{err}");
     }
 }
