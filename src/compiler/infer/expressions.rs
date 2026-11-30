@@ -14,7 +14,10 @@ impl Engine<'_> {
             .reference(expr)
             .and_then(|id| env.get(&id))
             .ok_or_else(|| self.err(format!("unknown value {name}")))?;
-        let (t, cs) = self.cx.instantiate(sc);
+        let (t, cs) = self
+            .cx
+            .try_instantiate(sc)
+            .map_err(|error| self.err(error))?;
         for c in cs {
             self.req(c.class, &c.ty)?;
         }
@@ -70,6 +73,9 @@ impl Engine<'_> {
             // overloads; its enclosing expression should see that result
             // before committing to any of its own contextual defaults.
             self.settle_relations()?;
+            if let Some(error) = self.cx.complexity_error() {
+                return Err(self.err(error));
+            }
             Ok(ty)
         });
         self.start = previous_start;
@@ -135,16 +141,20 @@ impl Engine<'_> {
                 }
             }
             Expr::Tuple(es) => {
-                let target = want.map(|t| self.cx.resolve(t));
+                let target = want.map(|t| self.resolve(t)).transpose()?;
                 let xs = match &target {
                     Some(Type::Tuple(xs)) if xs.len() == es.len() => Some(xs),
                     _ => None,
                 };
-                let ts = es
-                    .iter()
-                    .enumerate()
-                    .map(|(i, x)| self.expr(env, x, xs.map(|ts| &ts[i]), effects))
-                    .collect::<crate::infer::R<Vec<_>>>()?;
+                let mut ts = Vec::new();
+                let mut nodes = 1;
+                for (i, x) in es.iter().enumerate() {
+                    let ty = self.expr(env, x, xs.map(|ts| &ts[i]), effects)?;
+                    self.cx
+                        .admit_type_member(&ty, &mut nodes)
+                        .map_err(|error| self.err(error))?;
+                    ts.push(ty);
+                }
                 if ts.contains(&Type::Never) {
                     Type::Never
                 } else {
@@ -152,7 +162,7 @@ impl Engine<'_> {
                 }
             }
             Expr::Array(es) => {
-                let element = match want.map(|t| self.cx.resolve(t)) {
+                let element = match want.map(|t| self.resolve(t)).transpose()? {
                     Some(Type::Seq(t)) => *t,
                     _ => self.cx.fresh(),
                 };
@@ -172,7 +182,7 @@ impl Engine<'_> {
                 }
             }
             Expr::Dictionary(entries) => {
-                let (key_ty, value_ty) = match want.map(|t| self.cx.resolve(t)) {
+                let (key_ty, value_ty) = match want.map(|t| self.resolve(t)).transpose()? {
                     Some(Type::Dict(k, v)) => (*k, *v),
                     _ => (self.cx.fresh(), self.cx.fresh()),
                 };
@@ -209,13 +219,14 @@ impl Engine<'_> {
                     )?;
                     (Some(ty), Some(row))
                 } else {
-                    let row = match want.map(|t| self.cx.resolve(t)) {
+                    let row = match want.map(|t| self.resolve(t)).transpose()? {
                         Some(Type::Record(row)) => Some(row),
                         _ => None,
                     };
                     (None, row)
                 };
                 let mut fields = Vec::new();
+                let mut nodes = 1;
                 for (n, ex) in fs {
                     if fields.iter().any(|(k, _)| k == n) {
                         return Err(self.err(format!("duplicate field {n}")));
@@ -223,7 +234,11 @@ impl Engine<'_> {
                     let typ = expected
                         .as_ref()
                         .and_then(|r| r.fields.iter().find(|(name, _)| name == n).map(|(_, t)| t));
-                    fields.push((n.clone(), self.expr(env, ex, typ, effects)?));
+                    let ty = self.expr(env, ex, typ, effects)?;
+                    self.cx
+                        .admit_type_member(&ty, &mut nodes)
+                        .map_err(|error| self.err(error))?;
+                    fields.push((n.clone(), ty));
                 }
                 if fields.iter().any(|(_, t)| t == &Type::Never) {
                     Type::Never
@@ -279,7 +294,7 @@ impl Engine<'_> {
             }
             Expr::Block(defs, tail) => self.block_body(env, defs, tail.as_deref(), want, false)?,
             Expr::Action(defs, tail) => {
-                let expected = match want.map(|x| self.cx.resolve(x)) {
+                let expected = match want.map(|x| self.resolve(x)).transpose()? {
                     Some(Type::Action(t)) => Some(*t),
                     _ => None,
                 };
@@ -289,7 +304,7 @@ impl Engine<'_> {
             }
             Expr::Fallible(defs, tail) | Expr::FallibleActionBody(defs, tail) => {
                 self.saw_result = true;
-                let (ok, err) = match want.map(|x| self.cx.resolve(x)) {
+                let (ok, err) = match want.map(|x| self.resolve(x)).transpose()? {
                     Some(Type::Result(ok, err)) => (*ok, *err),
                     _ => (self.cx.fresh(), self.cx.fresh()),
                 };
@@ -302,7 +317,7 @@ impl Engine<'_> {
                 if output != Type::Never {
                     self.unify(&ok, &output)?;
                 } else if self.entry_boundary == Some(id)
-                    && matches!(self.cx.resolve(&ok), Type::Var(_))
+                    && matches!(self.resolve(&ok)?, Type::Var(_))
                 {
                     // A top-level boundary with no successful control-flow
                     // path has a trivially valid unit process success type.
@@ -310,7 +325,7 @@ impl Engine<'_> {
                 }
                 if matches!(e, Expr::FallibleActionBody(..))
                     && !used
-                    && matches!(self.cx.resolve(&err), Type::Var(_))
+                    && matches!(self.resolve(&err)?, Type::Var(_))
                 {
                     self.combined_error_defaults.push(err.clone());
                 }
@@ -336,7 +351,7 @@ impl Engine<'_> {
             }
             Expr::AutoPropagate(value) => {
                 let executed = self.expr(env, value, None, effects)?;
-                match self.cx.resolve(&executed) {
+                match self.resolve(&executed)? {
                     Type::Never => Type::Never,
                     Type::Prim(Unit) => p(Unit),
                     Type::Result(ok, err) => {
@@ -374,7 +389,7 @@ impl Engine<'_> {
                 let mut terminal = t == Type::Never;
                 for (i, ex) in tail.iter().enumerate() {
                     let possibly_result = matches!(
-                        self.cx.resolve(&t),
+                        self.resolve(&t)?,
                         Type::Result(..) | Type::ApplyCtor(..) | Type::Var(_)
                     );
                     let id = self
@@ -432,14 +447,15 @@ impl Engine<'_> {
                 }
             }
         };
+        self.cx.admit_type(&t).map_err(|error| self.err(error))?;
         if let Some(w) = want {
             if t != Type::Never {
                 if self.raise_payload == Some(self.syntax_id(e)) {
-                    let target = self.cx.resolve(w);
-                    let actual = self.cx.resolve(&t);
+                    let target = self.resolve(w)?;
+                    let actual = self.resolve(&t)?;
                     if target != actual
-                        && self.cx.free_vars(&target).is_empty()
-                        && self.cx.free_vars(&actual).is_empty()
+                        && self.free_vars(&target).is_empty()
+                        && self.free_vars(&actual).is_empty()
                     {
                         return Err(self.incompatible(&actual, &target));
                     }

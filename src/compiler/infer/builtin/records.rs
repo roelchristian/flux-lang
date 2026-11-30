@@ -8,7 +8,7 @@ use crate::{
 
 impl Engine<'_> {
     fn structural_operand(&mut self, ty: &Type) -> R<Row> {
-        let ty = self.cx.resolve(ty);
+        let ty = self.resolve(ty)?;
         match ty {
             Type::Record(row) => Ok(row),
             Type::Var(_) => {

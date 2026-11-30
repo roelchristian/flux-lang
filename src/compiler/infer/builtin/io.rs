@@ -14,7 +14,7 @@ struct DecodeState {
 
 impl Engine<'_> {
     pub(super) fn csv_read_type(&mut self, want: Option<&Type>) -> R<Type> {
-        let ok = match want.map(|t| self.cx.resolve(t)) {
+        let ok = match want.map(|t| self.resolve(t)).transpose()? {
             Some(Type::Action(t)) => match *t {
                 Type::Result(t, _) => match *t {
                     Type::Table(row) => {
@@ -31,7 +31,7 @@ impl Engine<'_> {
     }
 
     pub(super) fn csv_decode_type(&mut self, want: Option<&Type>) -> R<Type> {
-        if let Some(Type::Result(ok, _)) = want.map(|t| self.cx.resolve(t)) {
+        if let Some(Type::Result(ok, _)) = want.map(|t| self.resolve(t)).transpose()? {
             if let Type::Table(row) = *ok {
                 self.csv_row(&row)?;
                 return Ok(result(Type::Table(row), Self::standard_type("csverr")));
@@ -41,7 +41,7 @@ impl Engine<'_> {
     }
 
     pub(super) fn csv_encode_type(&mut self, ty: &Type) -> R<Type> {
-        let Type::Table(row) = self.cx.resolve(ty) else {
+        let Type::Table(row) = self.resolve(ty)? else {
             return Err(self.err("csv.encode requires a statically known table schema"));
         };
         self.csv_row(&row)?;
@@ -49,7 +49,7 @@ impl Engine<'_> {
     }
 
     pub(super) fn binary_fold_seed(&self, want: Option<&Type>) -> Option<Type> {
-        if let Some(Type::Action(result)) = want.map(|ty| self.cx.resolve(ty)) {
+        if let Some(Type::Action(result)) = want.and_then(|ty| self.resolve_hint(ty)) {
             if let Type::Result(value, _) = *result {
                 return Some(*value);
             }
@@ -79,13 +79,13 @@ impl Engine<'_> {
             function,
             &Self::binary_fold_callback(seed, row.clone(), until),
         )?;
-        let row = self.cx.resolve(&row);
+        let row = self.resolve(&row)?;
         self.binary_row(&row)?;
         Ok(a(result(seed.clone(), Self::standard_type("dataerr"))))
     }
 
     pub(super) fn binary_read_type(&mut self, want: Option<&Type>) -> R<Type> {
-        let input = want.map(|ty| self.cx.resolve(ty));
+        let input = want.map(|ty| self.resolve(ty)).transpose()?;
         if let Some(Type::Action(result_type)) = input {
             if let Type::Result(ok, _) = *result_type {
                 if let Type::Table(row) = *ok {
@@ -98,7 +98,7 @@ impl Engine<'_> {
     }
 
     pub(super) fn binary_write_type(&mut self, ty: &Type) -> R<Type> {
-        if let Type::Table(row) = self.cx.resolve(ty) {
+        if let Type::Table(row) = self.resolve(ty)? {
             self.binary_row(&row)?;
             Ok(a(result(p(Prim::Unit), Self::standard_type("dataerr"))))
         } else {
@@ -122,7 +122,7 @@ impl Engine<'_> {
             return Err(self.err("CSV requires a closed nonempty row schema"));
         }
         for (name, t) in r.fields {
-            let t = self.cx.resolve(&t);
+            let t = self.resolve(&t)?;
             let t = if let Type::Optional(t) = t { *t } else { t };
             if !matches!(
                 t,
@@ -142,7 +142,10 @@ impl Engine<'_> {
 
     fn json_schema(&self, typ: &Type, state: &mut DecodeState) -> bool {
         use Prim::*;
-        match self.cx.resolve(typ) {
+        let Some(resolved) = self.resolve_hint(typ) else {
+            return false;
+        };
+        match resolved {
             Type::Prim(N | Z | Q | D | B | S | C | Unit) => true,
             Type::Optional(t) => {
                 !matches!(t.as_ref(), Type::Optional(_) | Type::Prim(Unit))

@@ -4,6 +4,7 @@ use super::{
     resources, wide, BigRational, CoreOp, Domain, Integer, NumericResult, ToPrimitive, Type, Wide,
     Zero, COLLECTION_LIMIT, V,
 };
+use crate::hir_eval::cancellation::Periodic;
 use num_bigint::BigUint;
 use num_traits::One;
 use std::cell::Cell;
@@ -40,13 +41,14 @@ fn bounded(value: BigUint, bits: u64) -> NumericResult<BigUint> {
     }
 }
 
-fn multiply(a: &BigUint, b: &BigUint, bits: u64) -> NumericResult<BigUint> {
+fn multiply(a: &BigUint, b: &BigUint, bits: u64, work: &Budget) -> NumericResult<BigUint> {
     if a.is_zero() || b.is_zero() {
         return Ok(BigUint::zero());
     }
     if a.bits() + b.bits() - 1 > bits {
         return Err(THEORY_LIMIT);
     }
+    work.arithmetic(a, b)?;
     bounded(a * b, bits)
 }
 
@@ -61,7 +63,10 @@ fn steps(n: &BigUint) -> NumericResult<u64> {
 
 /// A balanced product avoids repeatedly multiplying a nearly maximal
 /// integer by a single-word factor near the factorial size limit.
-fn product(first: &BigUint, count: u64, bits: u64) -> NumericResult<BigUint> {
+fn product(first: &BigUint, count: u64, bits: u64, work: &Budget) -> NumericResult<BigUint> {
+    // The traversal is admitted before recursion; arithmetic separately pays
+    // for the growing intermediate operands rather than only the leaf factors.
+    work.checkpoint.step()?;
     match count {
         0 => Ok(BigUint::one()),
         1 => bounded(first.clone(), bits),
@@ -70,22 +75,18 @@ fn product(first: &BigUint, count: u64, bits: u64) -> NumericResult<BigUint> {
                 return Err(THEORY_LIMIT);
             }
             let half = n / 2;
-            let left = product(first, half, bits)?;
-            let right = product(&(first + half), n - half, bits)?;
-            multiply(&left, &right, bits)
+            let left = product(first, half, bits, work)?;
+            let right = product(&(first + half), n - half, bits, work)?;
+            multiply(&left, &right, bits, work)
         }
     }
 }
 
-fn charge_product(start: &BigUint, steps: u64, lift: Option<&LiftBudget>) -> NumericResult<()> {
-    if let Some(lift) = lift {
-        lift.work
-            .charge(steps.saturating_mul(words(&(start + steps))))?;
-    }
-    Ok(())
+fn charge_product(start: &BigUint, steps: u64, work: &Budget) -> NumericResult<()> {
+    work.charge(steps.saturating_mul(words(&(start + steps))))
 }
 
-fn choose(n: BigUint, k: BigUint, lift: Option<&LiftBudget>) -> NumericResult<BigUint> {
+fn choose(n: BigUint, k: BigUint, work: &Budget) -> NumericResult<BigUint> {
     if k > n {
         return Ok(BigUint::zero());
     }
@@ -95,34 +96,39 @@ fn choose(n: BigUint, k: BigUint, lift: Option<&LiftBudget>) -> NumericResult<Bi
         return Ok(if k == 0 { BigUint::one() } else { n });
     }
     let first = &n - k + 1u8;
-    charge_product(&BigUint::one(), k, lift)?;
-    charge_product(&first, k, lift)?;
-    let denominator = product(&BigUint::one(), k, wide::max_bits().saturating_mul(2))?;
+    charge_product(&BigUint::one(), k, work)?;
+    charge_product(&first, k, work)?;
+    let denominator = product(&BigUint::one(), k, wide::max_bits().saturating_mul(2), work)?;
     // If the unreduced numerator exceeded this limit, dividing by the
     // already known denominator could not save the bounded final result.
     let numerator = product(
         &first,
         k,
         wide::max_bits().saturating_add(denominator.bits()),
+        work,
     )?;
+    work.arithmetic(&numerator, &denominator)?;
     bounded(numerator / denominator, wide::max_bits())
 }
 
-fn fibonacci(n: &BigUint, lift: Option<&LiftBudget>) -> NumericResult<BigUint> {
+fn fibonacci(n: &BigUint, work: &Budget) -> NumericResult<BigUint> {
     // F(k+2) >= 2F(k) for k >= 1 bounds the largest useful index.
     let n = n
         .to_u64()
         .filter(|&n| n <= wide::max_bits().saturating_mul(2).saturating_add(2))
         .ok_or(THEORY_LIMIT)?;
-    if let Some(lift) = lift {
-        lift.work.charge(n.div_ceil(64))?;
-    }
+    work.charge(n.div_ceil(64))?;
     // F(n+1) may have one more bit than F(n).
     let bits = wide::max_bits().saturating_add(1);
     let (mut a, mut b) = (BigUint::zero(), BigUint::one());
     for i in (0..(u64::BITS - n.leading_zeros())).rev() {
-        let c = multiply(&a, &((&b << 1usize) - &a), bits)?;
-        let d = bounded(multiply(&a, &a, bits)? + multiply(&b, &b, bits)?, bits)?;
+        // There are few doubling rounds, but each may multiply large integers.
+        crate::hir_eval::cancellation::poll()?;
+        let c = multiply(&a, &((&b << 1usize) - &a), bits, work)?;
+        let d = bounded(
+            multiply(&a, &a, bits, work)? + multiply(&b, &b, bits, work)?,
+            bits,
+        )?;
         (a, b) = if (n >> i) & 1 == 0 {
             (c, d)
         } else {
@@ -133,15 +139,34 @@ fn fibonacci(n: &BigUint, lift: Option<&LiftBudget>) -> NumericResult<BigUint> {
     bounded(a, wide::max_bits())
 }
 
-struct Budget(Cell<u64>);
+struct Budget {
+    remaining: Cell<u64>,
+    checkpoint: Periodic,
+}
 impl Budget {
     fn new() -> Self {
-        Self(Cell::new(MAX_WORK))
+        Self {
+            remaining: Cell::new(MAX_WORK),
+            checkpoint: Periodic::new(),
+        }
     }
 
     fn charge(&self, n: u64) -> NumericResult<()> {
-        self.0.set(self.0.get().checked_sub(n).ok_or(THEORY_LIMIT)?);
-        Ok(())
+        self.checkpoint.step()?;
+        self.remaining
+            .set(self.remaining.get().checked_sub(n).ok_or(THEORY_LIMIT)?);
+        resources::charge_native_work(n as usize)
+    }
+
+    fn arithmetic(&self, a: &BigUint, b: &BigUint) -> NumericResult<()> {
+        self.checkpoint.step()?;
+        let units = words(a)
+            .checked_mul(words(b))
+            .and_then(|n| usize::try_from(n).ok())
+            .ok_or(resources::WORK_LIMIT)?;
+        // Keep the established per-call algorithm ceiling independent of the
+        // host's allowance for actual arbitrary-precision arithmetic.
+        resources::charge_native_work(units)
     }
 }
 
@@ -403,25 +428,24 @@ fn rho(n: &BigUint, budget: &Budget) -> NumericResult<BigUint> {
     Err(THEORY_LIMIT)
 }
 
-fn factor(mut n: BigUint) -> NumericResult<Factors> {
+fn factor(mut n: BigUint, budget: &Budget) -> NumericResult<Factors> {
     if n.is_zero() {
         return Err("zero has no finite prime factorization or divisor list");
     }
-    let budget = Budget::new();
-    let mut found = divide_out_small(&mut n, &budget, SMALL_TRIAL)?;
+    let mut found = divide_out_small(&mut n, budget, SMALL_TRIAL)?;
     let mut pending = vec![n];
     while let Some(n) = pending.pop() {
         if n.is_one() {
             continue;
         }
-        if classify(&n, &budget, 0)? == PrimeStatus::Prime {
+        if classify(&n, budget, 0)? == PrimeStatus::Prime {
             found.push((n, 1));
         } else {
             let root = n.sqrt();
             let d = if &root * &root == n {
                 root
             } else {
-                rho(&n, &budget)?
+                rho(&n, budget)?
             };
             pending.push(&n / &d);
             pending.push(d);
@@ -439,54 +463,102 @@ fn factor(mut n: BigUint) -> NumericResult<Factors> {
     Ok(factors)
 }
 
-fn factor_values(factors: Factors) -> NumericResult<V> {
+fn factor_values(factors: Factors, work: &Budget) -> NumericResult<V> {
     use crate::hir_eval::resources::{SharedValues, TrackedVec};
-    let total: u64 = factors.iter().map(|(_, exponent)| exponent).sum();
-    if total > COLLECTION_LIMIT as u64 {
-        return Err("prime factor list exceeds the collection limit");
-    }
+    let limit = resources::limits().max_elements.min(COLLECTION_LIMIT) as u64;
+    let total = factors.iter().try_fold(0u64, |size, (_, exponent)| {
+        size.checked_add(*exponent)
+            .filter(|&n| n <= limit)
+            .ok_or("prime factor list exceeds the collection limit")
+    })?;
+    // Factorization compresses prime powers. Admit every emitted cell before
+    // reserving, even when extracting a large power of two was nearly free.
+    work.charge(total)?;
+    let conversion = factors.iter().try_fold(0u64, |size, (p, _)| {
+        size.checked_add(words(p)).ok_or(resources::WORK_LIMIT)
+    })?;
+    resources::charge_native_work(usize::try_from(conversion).map_err(|_| resources::WORK_LIMIT)?)?;
     let mut out = TrackedVec::try_with_capacity(total as usize)?;
     for (p, count) in factors {
+        work.checkpoint.step()?;
         let value = natural_value(p)?;
         for value in std::iter::repeat_n(value, count as usize) {
+            work.checkpoint.step()?;
             out.try_push(value)?;
         }
     }
     Ok(V::Sequence(SharedValues::from_tracked(out)))
 }
 
-fn divisor_values(n: BigUint, factors: Factors) -> NumericResult<V> {
+fn divisor_values(n: BigUint, factors: Factors, work: &Budget) -> NumericResult<V> {
     use crate::hir_eval::resources::{SharedValues, TrackedVec};
+    let limit = resources::limits().max_elements.min(COLLECTION_LIMIT) as u64;
     let total = factors.iter().try_fold(1u64, |size, (_, count)| {
-        size.checked_mul(count + 1)
-            .filter(|n| *n <= COLLECTION_LIMIT as u64)
+        count
+            .checked_add(1)
+            .and_then(|count| size.checked_mul(count))
+            .filter(|&n| n <= limit)
             .ok_or("divisor list exceeds the collection limit")
     })?;
-    if n.bits() * total > 64 * 1024 * 1024 * 8 {
+    if n.bits()
+        .checked_mul(total)
+        .is_none_or(|bits| bits > MAX_LIFT_BITS)
+    {
         return Err("wide divisor list exceeds the resource limit (64 MiB of integer data)");
     }
+    // Admit cell generation, conversion, and width-sensitive comparisons
+    // before allocating. Multiplications pay for their actual operands below.
+    work.charge(total)?;
+    let levels = u64::from(u64::BITS - (total - 1).leading_zeros());
+    let conversion_and_sort = total
+        .checked_mul(1 + levels)
+        .and_then(|units| units.checked_mul(words(&n)))
+        .and_then(|units| usize::try_from(units).ok())
+        .ok_or(resources::WORK_LIMIT)?;
+    resources::charge_native_work(conversion_and_sort)?;
     let mut values = TrackedVec::try_with_capacity(total as usize)?;
     values.try_push(BigUint::one())?;
     for (p, count) in factors {
         let width = values.len();
         let mut power = BigUint::one();
         for _ in 0..count {
+            work.arithmetic(&power, &p)?;
             power *= &p;
             for i in 0..width {
+                work.arithmetic(&values[i], &power)?;
                 values.try_push(&values[i] * &power)?;
             }
         }
     }
-    values.sort_unstable();
+    let checkpoint = Periodic::new();
+    let mut failure = None;
+    values.sort_unstable_by(|a, b| {
+        if failure.is_some() {
+            return std::cmp::Ordering::Equal;
+        }
+        if let Err(why) = checkpoint.step() {
+            failure = Some(why);
+            return std::cmp::Ordering::Equal;
+        }
+        a.cmp(b)
+    });
+    if let Some(why) = failure {
+        return Err(why);
+    }
     let (values, _scratch) = values.into_parts();
-    SharedValues::try_build(values.len(), values.into_iter().map(natural_value), |why| {
-        why
-    })
+    SharedValues::try_build(
+        values.len(),
+        values.into_iter().map(|value| {
+            work.checkpoint.step()?;
+            natural_value(value)
+        }),
+        |why| why,
+    )
     .map(V::Sequence)
 }
 
 pub(super) fn apply(op: CoreOp, args: &[V], _ty: &Type) -> NumericResult<V> {
-    calculate(op, args, &Budget::new(), None)
+    calculate(op, args, &Budget::new())
 }
 
 pub(super) fn apply_budgeted(
@@ -495,18 +567,7 @@ pub(super) fn apply_budgeted(
     _ty: &Type,
     budget: &LiftBudget,
 ) -> NumericResult<V> {
-    let words = |v| value_bits(v).div_ceil(64).max(1);
-    for input in args {
-        budget.work.charge(words(input))?;
-    }
-    // Large GCD/LCM and square roots also need shared arithmetic, not
-    // just acquisition of their (potentially shared) input values.
-    match (op, args) {
-        (CoreOp::MathGcd | CoreOp::MathLcm, [a, b]) => budget.work.charge(words(a) * words(b))?,
-        (CoreOp::MathIsqrt, [a]) => budget.work.charge(words(a) * words(a))?,
-        _ => {}
-    }
-    let output = calculate(op, args, &budget.work, Some(budget))?;
+    let output = calculate(op, args, &budget.work)?;
     let retained = budget.retained.get() + value_bits(&output);
     if retained > MAX_LIFT_BITS {
         return Err("number-theory lift exceeds the resource limit (64 MiB of integer data)");
@@ -515,8 +576,18 @@ pub(super) fn apply_budgeted(
     Ok(output)
 }
 
-fn calculate(op: CoreOp, args: &[V], work: &Budget, lift: Option<&LiftBudget>) -> NumericResult<V> {
+fn calculate(op: CoreOp, args: &[V], work: &Budget) -> NumericResult<V> {
     use CoreOp::*;
+    let words = |v| value_bits(v).div_ceil(64).max(1);
+    for input in args {
+        work.charge(words(input))?;
+    }
+    // Scalar and lifted calls admit the same input and arithmetic work.
+    match (op, args) {
+        (MathGcd | MathLcm, [a, b]) => work.charge(words(a).saturating_mul(words(b)))?,
+        (MathIsqrt, [a]) => work.charge(words(a).saturating_mul(words(a)))?,
+        _ => {}
+    }
     let result = match (op, args) {
         (MathGcd | MathLcm, [a, b]) => {
             let _scratch = wide::gcd_scratch(a, b, op == MathLcm)?;
@@ -530,16 +601,16 @@ fn calculate(op: CoreOp, args: &[V], work: &Budget, lift: Option<&LiftBudget>) -
                     BigUint::zero()
                 }
             } else {
-                multiply(&(a / g), &b, wide::max_bits())?
+                multiply(&(a / g), &b, wide::max_bits(), work)?
             }
         }
         (MathFact, [x]) => {
             let first = BigUint::one();
             let count = steps(&natural(x)?)?;
-            charge_product(&first, count, lift)?;
-            product(&first, count, wide::max_bits())?
+            charge_product(&first, count, work)?;
+            product(&first, count, wide::max_bits(), work)?
         }
-        (MathChoose, [n, k]) => choose(natural(n)?, natural(k)?, lift)?,
+        (MathChoose, [n, k]) => choose(natural(n)?, natural(k)?, work)?,
         (MathPerm, [n, k]) => {
             let (n, k) = (natural(n)?, natural(k)?);
             if k > n {
@@ -547,8 +618,8 @@ fn calculate(op: CoreOp, args: &[V], work: &Budget, lift: Option<&LiftBudget>) -
             } else {
                 let count = steps(&k)?;
                 let first = n - k + 1u8;
-                charge_product(&first, count, lift)?;
-                product(&first, count, wide::max_bits())?
+                charge_product(&first, count, work)?;
+                product(&first, count, wide::max_bits(), work)?
             }
         }
         (MathModPow, [base, exponent, modulus]) => modpow(
@@ -565,13 +636,13 @@ fn calculate(op: CoreOp, args: &[V], work: &Budget, lift: Option<&LiftBudget>) -
                 PrimeStatus::Unknown => Err(THEORY_LIMIT),
             };
         }
-        (MathFactor, [x]) => return factor_values(factor(natural(x)?)?),
+        (MathFactor, [x]) => return factor_values(factor(natural(x)?, work)?, work),
         (MathDivisors, [x]) => {
             let n = natural(x)?;
-            let factors = factor(n.clone())?;
-            return divisor_values(n, factors);
+            let factors = factor(n.clone(), work)?;
+            return divisor_values(n, factors, work);
         }
-        (MathFib, [x]) => fibonacci(&natural(x)?, lift)?,
+        (MathFib, [x]) => fibonacci(&natural(x)?, work)?,
         _ => return Err("invalid checked number-theory operation"),
     };
     natural_value(result)
@@ -580,6 +651,41 @@ fn calculate(op: CoreOp, args: &[V], work: &Budget, lift: Option<&LiftBudget>) -
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn scalar_combinatorics_and_fibonacci_use_the_shared_work_budget() {
+        for op in [
+            CoreOp::MathFact,
+            CoreOp::MathPerm,
+            CoreOp::MathChoose,
+            CoreOp::MathFib,
+        ] {
+            let mut options = resources::RuntimeOptions::default();
+            options.resources.max_work = 8;
+            let _scope = resources::enter(options).unwrap();
+            let inputs = match op {
+                CoreOp::MathFact => vec![natural_value(BigUint::from(100u32)).unwrap()],
+                CoreOp::MathPerm | CoreOp::MathChoose => vec![
+                    natural_value(BigUint::from(100u32)).unwrap(),
+                    natural_value(BigUint::from(50u32)).unwrap(),
+                ],
+                _ => vec![natural_value(BigUint::from(1000u32)).unwrap()],
+            };
+            assert!(matches!(
+                calculate(op, &inputs, &Budget::new()),
+                Err(resources::WORK_LIMIT)
+            ));
+        }
+    }
+
+    #[test]
+    fn native_work_observes_cancellation() {
+        use crate::hir_eval::cancellation::{CancellationToken, Scope, CANCELLED};
+        let token = CancellationToken::new();
+        let _scope = Scope::enter(Some(&token));
+        token.cancel();
+        assert_eq!(Budget::new().charge(1), Err(CANCELLED));
+    }
 
     #[test]
     fn strong_test_is_only_a_proof_below_the_certified_bound() {
@@ -601,7 +707,7 @@ mod tests {
         let primes = [4_294_967_279u64, 4_294_967_291];
         let product = BigUint::from(primes[0]) * primes[1];
         assert_eq!(
-            factor(product).unwrap(),
+            factor(product, &Budget::new()).unwrap(),
             primes.map(|p| (BigUint::from(p), 1))
         );
     }
@@ -609,7 +715,119 @@ mod tests {
     #[test]
     fn huge_prime_power_cannot_force_an_unbounded_output_list() {
         let n = BigUint::one() << (COLLECTION_LIMIT + 1);
-        let factors = factor(n).unwrap();
-        assert!(factor_values(factors).is_err());
+        let factors = factor(n, &Budget::new()).unwrap();
+        assert!(factor_values(factors, &Budget::new()).is_err());
+    }
+
+    #[test]
+    fn collection_output_work_is_admitted_before_reserving_slots() {
+        for divisors in [false, true] {
+            let mut options = resources::RuntimeOptions::default();
+            options.resources.max_work = 32;
+            options.resources.max_memory = 1;
+            let scope = resources::enter_measured(options, true).unwrap();
+            let factors = vec![(BigUint::from(2u8), 1000)];
+            let result = if divisors {
+                divisor_values(BigUint::one() << 1000usize, factors, &Budget::new())
+            } else {
+                factor_values(factors, &Budget::new())
+            };
+            assert!(matches!(result, Err(resources::WORK_LIMIT)));
+            assert_eq!(scope.tracked_memory(), (0, 0));
+        }
+    }
+
+    #[test]
+    fn divisor_output_prepays_width_sensitive_sorting_and_conversion() {
+        let mut options = resources::RuntimeOptions::default();
+        // The 33 output cells fit, but sorting and converting the values do
+        // not. Reject before the memory reservation can be attempted.
+        options.resources.max_work = 100;
+        options.resources.max_memory = 1;
+        let scope = resources::enter_measured(options, true).unwrap();
+        assert!(matches!(
+            divisor_values(
+                BigUint::one() << 32usize,
+                vec![(BigUint::from(2u8), 32)],
+                &Budget::new(),
+            ),
+            Err(resources::WORK_LIMIT)
+        ));
+        assert_eq!(scope.tracked_memory(), (0, 0));
+    }
+
+    #[test]
+    fn divisor_output_multiplications_spend_additional_host_work() {
+        let mut options = resources::RuntimeOptions::default();
+        // Generation, conversion and sort admission fit in 3,800 units.
+        // Multiplication of the growing prime powers consumes the remainder.
+        options.resources.max_work = 3800;
+        let scope = resources::enter_measured(options, true).unwrap();
+        assert!(matches!(
+            divisor_values(
+                BigUint::one() << 128usize,
+                vec![(BigUint::from(2u8), 128)],
+                &Budget::new(),
+            ),
+            Err(resources::WORK_LIMIT)
+        ));
+        assert!(scope.tracked_memory().1 > 0);
+    }
+
+    #[test]
+    fn admitted_wide_divisors_remain_exact_and_sorted() {
+        let _scope = resources::enter(resources::RuntimeOptions::default()).unwrap();
+        let V::Sequence(values) = divisor_values(
+            BigUint::one() << 128usize,
+            vec![(BigUint::from(2u8), 128)],
+            &Budget::new(),
+        )
+        .unwrap() else {
+            panic!("divisor output must be a sequence")
+        };
+        assert_eq!(values.len(), 129);
+        for (exponent, value) in values.iter().enumerate() {
+            assert_eq!(natural(value).unwrap(), BigUint::one() << exponent);
+        }
+    }
+
+    #[test]
+    fn collection_output_counts_reject_overflow_before_allocation() {
+        let mut options = resources::RuntimeOptions::default();
+        options.resources.max_memory = 1;
+        let scope = resources::enter_measured(options, true).unwrap();
+        assert!(matches!(
+            factor_values(vec![(BigUint::from(2u8), u64::MAX)], &Budget::new()),
+            Err("prime factor list exceeds the collection limit")
+        ));
+        assert!(matches!(
+            divisor_values(
+                BigUint::from(2u8),
+                vec![(BigUint::from(2u8), u64::MAX)],
+                &Budget::new(),
+            ),
+            Err("divisor list exceeds the collection limit")
+        ));
+        assert_eq!(scope.tracked_memory(), (0, 0));
+    }
+
+    #[test]
+    fn collection_output_builders_observe_cancellation() {
+        use crate::hir_eval::cancellation::{CancellationToken, Scope, CANCELLED};
+        let token = CancellationToken::new();
+        let _scope = Scope::enter(Some(&token));
+        token.cancel();
+        assert!(matches!(
+            factor_values(vec![(BigUint::from(2u8), 1000)], &Budget::new()),
+            Err(CANCELLED)
+        ));
+        assert!(matches!(
+            divisor_values(
+                BigUint::one() << 1000usize,
+                vec![(BigUint::from(2u8), 1000)],
+                &Budget::new(),
+            ),
+            Err(CANCELLED)
+        ));
     }
 }

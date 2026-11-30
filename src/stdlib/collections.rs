@@ -25,7 +25,7 @@ fn index(v: &V, span: Span) -> R<usize> {
     exact_index(v).map_err(|e| error(span, e))
 }
 
-fn fold_scan(eval: &mut Eval<'_>, args: &[V], scan: bool, span: Span) -> R<V> {
+fn fold_scan(eval: &mut Eval<'_>, args: &[V], ty: &Type, scan: bool, span: Span) -> R<V> {
     let [f, mut acc, sequence] = [args[0].clone(), args[1].clone(), args[2].clone()];
     let items = as_seq(&sequence).map_err(|e| error(span, e))?;
     let mut prefix = if scan {
@@ -40,8 +40,13 @@ fn fold_scan(eval: &mut Eval<'_>, args: &[V], scan: bool, span: Span) -> R<V> {
         TrackedVec::new()
     };
     for item in items {
-        let part = eval.apply(f.clone(), vec![acc], span)?;
-        acc = eval.apply(part, vec![item.clone()], span)?;
+        // A curried callback may retain the first application's frame in
+        // its intermediate closure. Scope both stages together. For scan,
+        // a frame-free sequence result also proves its accumulator is safe.
+        acc = eval.checked_frame_scope(ty, |eval| {
+            let part = eval.apply(f.clone(), vec![acc], span)?;
+            eval.apply(part, vec![item.clone()], span)
+        })?;
         if scan {
             prefix
                 .try_push(acc.clone())
@@ -384,14 +389,14 @@ fn percentile(p: &V, v: &V) -> NumericResult<V> {
 pub(super) fn apply(
     op: CoreOp,
     args: &[V],
-    _ty: &Type,
+    ty: &Type,
     schema: Option<&Rc<TableSchema>>,
     eval: &mut Eval<'_>,
     span: Span,
 ) -> Option<R<V>> {
     use CoreOp::*;
     Some(match op {
-        Fold | Scan => fold_scan(eval, args, op == Scan, span),
+        Fold | Scan => fold_scan(eval, args, ty, op == Scan, span),
         Concat => concat(args, span),
         Distinct => distinct(&args[0], span),
         Lookup => lookup(args, span),

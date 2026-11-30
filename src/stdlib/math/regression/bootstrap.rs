@@ -55,13 +55,6 @@ pub(super) fn interval(args: &[V], eval: &mut Eval<'_>, span: Span) -> Result<V>
         .and_then(|work| work.checked_add(volume))
         .ok_or_else(|| error(span, "bootstrap work count exceeds host limits"))?;
     eval.charge_work(units, span)?;
-    // The interpreter may retain each callback's original argument frame
-    // until evaluation ends. Pre-admit all generated sample payloads, not
-    // just the one temporary contiguous Vec now being turned into an Rc.
-    let all_cells = volume
-        .checked_add(data.len())
-        .ok_or_else(|| error(span, "bootstrap sample storage exceeds host limits"))?;
-    let mut samples = resources::reserve_for::<V>(all_cells).map_err(|why| error(span, why))?;
     let (mut estimates, _estimates) = allocate(repetitions, 0.0, span)?;
     let population = u64::try_from(data.len())
         .map_err(|_| error(span, "bootstrap population exceeds host limits"))?;
@@ -77,10 +70,9 @@ pub(super) fn interval(args: &[V], eval: &mut Eval<'_>, span: Span) -> Result<V>
     let input_type = Type::Seq(Box::new(real_type.clone()));
     for estimate in &mut estimates {
         let previous_words = sampler.words_used();
-        let lease = samples
-            .split_for::<V>(data.len())
-            .map_err(|why| error(span, why))?;
-        let sample = SharedValues::try_build_with_slots(
+        // The checked scalar callback releases its argument frame after each
+        // call. Admit only this sample's live slots; index draws need no scratch.
+        let sample = SharedValues::try_build(
             data.len(),
             (0..data.len()).map(|_| {
                 let index = sampler.index(population).map_err(|fault| match fault {
@@ -91,7 +83,6 @@ pub(super) fn interval(args: &[V], eval: &mut Eval<'_>, span: Span) -> Result<V>
                 })?;
                 Ok(data[(index - 1) as usize].clone())
             }),
-            lease,
             |why| error(span, why),
         )?;
         eval.charge_work(sampler.words_used() - previous_words, span)?;
@@ -108,7 +99,6 @@ pub(super) fn interval(args: &[V], eval: &mut Eval<'_>, span: Span) -> Result<V>
     let tail = (1.0 - confidence) * 0.5;
     let lo = V::Real(percentile(&estimates, tail));
     let hi = V::Real(percentile(&estimates, 1.0 - tail));
-    drop(samples);
     let interval = V::Tuple(SharedValues::try_collect(2, span, [Ok(lo), Ok(hi)])?);
     let next = make_state(sampler.state(), span)?;
     Ok(V::Tuple(SharedValues::try_collect(
