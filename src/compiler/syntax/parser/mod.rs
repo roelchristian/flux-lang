@@ -24,7 +24,8 @@ mod tests;
 mod text_templates;
 
 pub use annotation::{
-    parse_type_annotation, ArrayDimension, TypeAnnotation, TypeAnnotationKind, TypePrimitive,
+    parse_type_annotation, parse_type_annotation_with_syntax, ArrayDimension, TypeAnnotation,
+    TypeAnnotationKind, TypePrimitive,
 };
 pub(crate) use ast::FunctorDecl;
 pub use ast::{
@@ -37,18 +38,24 @@ pub(crate) use combinators::{
 };
 use origins::{originated, Origin};
 pub use program::{
-    discover_imports, parse, parse_module, parse_with_layout, parse_with_layout_and_syntax,
-    parse_with_syntax,
+    discover_imports, discover_imports_with_syntax, parse, parse_module, parse_module_with_syntax,
+    parse_with_layout, parse_with_layout_and_syntax, parse_with_syntax,
 };
 pub(crate) use program::{standard_owners, ModuleSyntax};
+
+/// Explicit opt-in for historical compiler and runtime fixtures.
+#[cfg(test)]
+pub(crate) fn parse_historical(source: &str) -> PResult<Program> {
+    parse_with_syntax(source, SyntaxPolicy::Historical)
+}
 pub(crate) use tacit::is_capture;
 
 /// Admit historical source for migration or require the current surface grammar.
 /// Both policies share lexical scopes, arity resolution and typed lowering.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum SyntaxPolicy {
-    #[default]
     Historical,
+    #[default]
     Canonical,
 }
 
@@ -136,7 +143,7 @@ fn is_qualified_ident(s: &str) -> bool {
 /// final line commits a complete offside region. Bad tokens and mismatched
 /// closing signs go to normal diagnostics.
 pub fn needs_continuation(source: &str) -> bool {
-    needs_continuation_with_syntax(source, SyntaxPolicy::Historical)
+    needs_continuation_with_syntax(source, SyntaxPolicy::default())
 }
 
 /// Like `needs_continuation`, using the selected syntax admission policy.

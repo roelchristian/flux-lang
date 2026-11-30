@@ -219,7 +219,8 @@ fn verify_alias_bindings(
         unsafe_binding(base, &tokens[*i], site.canonical)
     };
     let candidate =
-        modules::load_virtual(&original.root, rewritten).map_err(|_| first_failure())?;
+        modules::load_virtual_with_syntax(&original.root, rewritten, SyntaxPolicy::Historical)
+            .map_err(|_| first_failure())?;
     let bound = resolve_live(&candidate.program).map_err(|_| first_failure())?;
     // Alias replacements keep lexical arities. Changing expression shape
     // would invalidate the postorder positions used for auditing.
@@ -349,7 +350,7 @@ fn canonical_boundaries(source: &str) -> Result<String, Error> {
 pub fn migrate_path(path: impl AsRef<Path>, target: MigrationTarget) -> Result<String, PathError> {
     match target {
         MigrationTarget::Concordia => {
-            let loaded = modules::load(path)?;
+            let loaded = modules::load_with_syntax(path, SyntaxPolicy::Historical)?;
             concordia(&loaded, false).map_err(|error| PathError::semantic(&loaded, error))
         }
         MigrationTarget::Ordo => ordo(path.as_ref()),

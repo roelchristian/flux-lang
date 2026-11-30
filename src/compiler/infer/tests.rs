@@ -5,7 +5,7 @@ use crate::types::{Prim, Type};
 use std::collections::HashSet;
 
 fn check(source: &str) -> R<InferResult> {
-    let p = crate::parser::parse(source).unwrap();
+    let p = crate::parser::parse_historical(source).unwrap();
     let names = crate::resolve::resolve(&p).unwrap();
     infer(&p, &names)
 }
@@ -141,7 +141,7 @@ fn rejects_skolem_escape_from_nested_signature() {
 }
 #[test]
 fn closed_default_integer_terms_preserve_context_and_evidence() {
-    let p=crate::parser::parse(
+    let p=crate::parser::parse_historical(
         "u := * (+ 2 3) 4; n:n := + 2 3; q:q := + 2 3; r := + n 4; fnn(x:q):q := + x 1; x := fnn 5;"
     ).unwrap();
     let names = crate::resolve::resolve(&p).unwrap();
@@ -180,7 +180,7 @@ fn result_boundaries_skips_and_handler_types() {
             value := ^= div 7 { code x : x; other : 1; };
             !{ ^{ ^? div 0; () } };
         "#;
-    let p = crate::parser::parse(src).unwrap();
+    let p = crate::parser::parse_historical(src).unwrap();
     let names = crate::resolve::resolve(&p).unwrap();
     let r = infer(&p, &names).unwrap();
     assert_eq!(r.boundaries.len(), 4);

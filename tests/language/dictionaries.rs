@@ -63,7 +63,7 @@ t := #{ .{ x:=1.00d; y:=-0r } : 11z }
 
 #[test]
 fn dictionary_equality_preserves_structural_key_and_value_semantics() {
-    use flux_lang::{run_source_with_options, RuntimeOptions};
+    use flux_lang::RuntimeOptions;
 
     let source = r#"
 code[~a] ::
@@ -79,7 +79,7 @@ different_value := #{ .{ code := blue (?0, -12.3d); slot := 8z } : "blue"; .{ co
     let expected = "(1b, 0b, 0b)\n";
     Fixture::new(source).accepts("", expected);
     for optimize in [false, true] {
-        let output = run_source_with_options(
+        let output = run_historical(
             source,
             RuntimeOptions {
                 optimize,
@@ -91,9 +91,20 @@ different_value := #{ .{ code := blue (?0, -12.3d); slot := 8z } : "blue"; .{ co
     }
 }
 
+fn run_historical(
+    source: &str,
+    options: flux_lang::RuntimeOptions,
+) -> Result<flux_lang::eval::Output, flux_lang::Error> {
+    flux_lang::run_source_with_options_and_syntax(
+        source,
+        options,
+        flux_lang::SyntaxPolicy::Historical,
+    )
+}
+
 #[test]
 fn dictionary_rejects_duplicate_before_value_but_not_before_an_earlier_failure() {
-    use flux_lang::{run_source_with_options, RuntimeOptions};
+    use flux_lang::RuntimeOptions;
     for optimize in [false, true] {
         for (source, text, key) in [
             (
@@ -117,7 +128,7 @@ fn dictionary_rejects_duplicate_before_value_but_not_before_an_earlier_failure()
                 "(/ 1q 0q)",
             ),
         ] {
-            let err = run_source_with_options(
+            let err = run_historical(
                 source,
                 RuntimeOptions {
                     optimize,
@@ -149,10 +160,10 @@ fn dictionary_formatter_preserves_parse_recheck_and_source_structure() {
 
 #[test]
 fn dictionary_key_and_allocation_admission_follow_host_policy() {
-    use flux_lang::{run_source_with_options, ResourcePolicy, RuntimeOptions};
+    use flux_lang::{ResourcePolicy, RuntimeOptions};
     for optimize in [false, true] {
         let check_limit = |src, max_elements, max_memory, phrase| {
-            let err = run_source_with_options(
+            let err = run_historical(
                 src,
                 RuntimeOptions {
                     optimize,
@@ -181,7 +192,7 @@ fn dictionary_key_and_allocation_admission_follow_host_policy() {
         );
         let key = "170141183460469231731687303715884105739";
         let data = format!("x := #{{ {key}z : 3z; {key}z : 4z }}");
-        let err = run_source_with_options(
+        let err = run_historical(
             &data,
             RuntimeOptions {
                 optimize,
@@ -210,7 +221,7 @@ value_fail(u:()):{z:z}^s := ^ =>
 
 #[test]
 fn dictionary_copies_keep_reservations_and_aliases_share_them() {
-    use flux_lang::{run_source_with_options, ResourcePolicy, RuntimeOptions};
+    use flux_lang::{ResourcePolicy, RuntimeOptions};
     let literal = format!(
         "#{{ {} }}",
         (0..16)
@@ -233,10 +244,10 @@ fn dictionary_copies_keep_reservations_and_aliases_share_them() {
                 ..Default::default()
             },
         };
-        run_source_with_options(&program("first"), options).unwrap();
-        let err = run_source_with_options(&program(&literal), options).unwrap_err();
+        run_historical(&program("first"), options).unwrap();
+        let err = run_historical(&program(&literal), options).unwrap_err();
         assert!(err.message.contains("tracked runtime memory"), "{err}");
-        run_source_with_options(
+        run_historical(
             &program(&literal),
             RuntimeOptions {
                 resources: ResourcePolicy {

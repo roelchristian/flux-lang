@@ -1,0 +1,220 @@
+use crate::support::{canonical_flux, piped_output, TempDir};
+use flux_lang::{
+    check_path, check_path_with_syntax, check_source, check_source_with_syntax, format_path,
+    format_path_with_syntax, format_source, format_source_with_syntax, interface_path,
+    interface_path_with_syntax, modules, parser, run_path, run_path_with_options,
+    run_path_with_options_and_syntax, run_path_with_syntax, run_source, run_source_with_options,
+    run_source_with_options_and_syntax, run_source_with_syntax,
+    semantic::{prepare_modules, Mode, Policy},
+    RuntimeOptions, SyntaxPolicy,
+};
+
+const CANONICAL: &str = "add : z -> z -> z => + $1 $2\n!^ =>\n    ! print add 20z 22z\n    ()\n";
+const HISTORICAL: &str = "n := 42z;\n!^{ ! print n; };\n";
+
+#[test]
+fn source_entry_points_default_to_the_same_canonical_admission() {
+    assert_eq!(SyntaxPolicy::default(), SyntaxPolicy::Canonical);
+    assert!(parser::parse(CANONICAL).is_ok());
+    assert!(parser::parse_with_layout(CANONICAL).is_ok());
+    assert!(check_source(CANONICAL).is_ok());
+    assert_eq!(run_source(CANONICAL).unwrap().stdout, "42\n");
+    assert!(format_source(CANONICAL).is_ok());
+
+    let semicolon = HISTORICAL.find(';').unwrap();
+    let options = RuntimeOptions {
+        optimize: false,
+        ..Default::default()
+    };
+    for error in [
+        parser::parse(HISTORICAL).unwrap_err(),
+        parser::parse_with_layout(HISTORICAL).unwrap_err(),
+        parser::parse_module(HISTORICAL, 0, None, &[]).unwrap_err(),
+        parser::discover_imports(HISTORICAL, 0).unwrap_err(),
+        check_source(HISTORICAL).unwrap_err(),
+        run_source(HISTORICAL).unwrap_err(),
+        run_source_with_options(HISTORICAL, options).unwrap_err(),
+        format_source(HISTORICAL).unwrap_err(),
+    ] {
+        assert_eq!(error.start, semicolon, "{error}");
+        assert!(error.message.contains("reserved in Ordo"), "{error}");
+    }
+
+    let syntax = SyntaxPolicy::Historical;
+    assert!(parser::parse_with_syntax(HISTORICAL, syntax).is_ok());
+    assert!(parser::parse_module_with_syntax("n := 42z;", 10, Some("legacy"), &[], syntax).is_ok());
+    assert!(parser::parse_with_layout_and_syntax(HISTORICAL, syntax).is_ok());
+    assert!(parser::discover_imports_with_syntax("<< \"io\";", 10, syntax).is_ok());
+    assert!(check_source_with_syntax(HISTORICAL, syntax).is_ok());
+    assert_eq!(
+        run_source_with_syntax(HISTORICAL, syntax).unwrap().stdout,
+        "42\n"
+    );
+    assert_eq!(
+        run_source_with_options_and_syntax(HISTORICAL, options, syntax)
+            .unwrap()
+            .stdout,
+        "42\n"
+    );
+    assert!(format_source_with_syntax(HISTORICAL, syntax)
+        .unwrap()
+        .contains(';'));
+    assert!(parser::parse_type_annotation("array[z | 2]").is_ok());
+    assert!(parser::parse_type_annotation("array[z; 2]").is_err());
+    assert!(parser::parse_type_annotation_with_syntax("array[z; 2]", syntax).is_ok());
+}
+
+#[test]
+fn one_policy_applies_to_the_entire_graph_and_virtual_fragments() {
+    let fixture = TempDir::with_script(
+        "flux-syntax-graph",
+        "main.flx",
+        "<< \"dep.flx\" : d\n>> (result)\nresult:z := d.answer\n!^ =>\n    ! print result\n",
+    );
+    let root = fixture.join("main.flx");
+    let declaration = ">> (answer);\nanswer:z := 42z;\n";
+    fixture.write("dep.flx", declaration);
+    let text = std::fs::read_to_string(&root).unwrap();
+    let parts = [(root.clone(), text.clone())];
+    let options = RuntimeOptions::default();
+    let expected_diagnostic = check_path(&root).unwrap_err().diagnostic();
+    assert!(
+        expected_diagnostic.contains("dep.flx:1:"),
+        "{expected_diagnostic}"
+    );
+    assert!(
+        expected_diagnostic.contains("reserved in Ordo"),
+        "{expected_diagnostic}"
+    );
+    for error in [
+        run_path(&root).unwrap_err(),
+        run_path_with_options(&root, options).unwrap_err(),
+        interface_path(&root).unwrap_err(),
+        format_path(&root).unwrap_err(),
+    ] {
+        assert_eq!(error.diagnostic(), expected_diagnostic);
+    }
+    for error in [
+        modules::load(&root).unwrap_err(),
+        modules::load_virtual(&root, &text).unwrap_err(),
+        modules::load_virtual_parts(&root, &parts).unwrap_err(),
+        modules::load_repl_parts(&root, &parts).unwrap_err(),
+    ] {
+        assert_eq!(error.diagnostic(), expected_diagnostic);
+    }
+
+    let cli = canonical_flux()
+        .args(["check"])
+        .arg(&root)
+        .output()
+        .unwrap();
+    assert!(!cli.status.success());
+    assert_eq!(
+        String::from_utf8(cli.stderr).unwrap().trim_end(),
+        expected_diagnostic
+    );
+
+    let syntax = SyntaxPolicy::Historical;
+    assert!(modules::load_with_syntax(&root, syntax).is_ok());
+    assert!(modules::load_virtual_with_syntax(&root, &text, syntax).is_ok());
+    assert!(modules::load_virtual_parts_with_syntax(&root, &parts, syntax).is_ok());
+    assert!(modules::load_repl_parts_with_syntax(&root, &parts, syntax).is_ok());
+    assert!(check_path_with_syntax(&root, syntax).is_ok());
+    assert_eq!(run_path_with_syntax(&root, syntax).unwrap().stdout, "42\n");
+    assert_eq!(
+        run_path_with_options_and_syntax(&root, options, syntax)
+            .unwrap()
+            .stdout,
+        "42\n"
+    );
+    assert!(format_path_with_syntax(&root, syntax).is_ok());
+    let public = interface_path_with_syntax(&root, syntax).unwrap();
+    assert_eq!(public.exports[0].member.name, "result");
+}
+
+#[test]
+fn canonical_cli_embedding_and_repl_agree_on_source() {
+    let fixture = TempDir::with_script("flux-syntax-parity", "main.flx", CANONICAL);
+    let root = fixture.join("main.flx");
+    let checked = check_path(&root).unwrap();
+    let prepared = prepare_modules(
+        &checked.program,
+        Mode::Script,
+        Policy::TypedOnly,
+        &checked.module_inputs,
+    )
+    .unwrap();
+    let hir = prepared.hir().unwrap();
+    flux_lang::hir::validate(hir).unwrap();
+    assert_eq!(run_path(&root).unwrap().stdout, "42\n");
+    assert_eq!(
+        format_path(&root).unwrap(),
+        format_source(CANONICAL).unwrap()
+    );
+    let cli = |mode: Option<&str>| canonical_flux().args(mode).arg(&root).output().unwrap();
+    let check = cli(Some("check"));
+    assert!(
+        check.status.success() && check.stdout.is_empty() && check.stderr.is_empty(),
+        "{check:?}"
+    );
+    let run = cli(Some("run-hir"));
+    assert!(run.status.success() && run.stderr.is_empty(), "{run:?}");
+    assert_eq!(run.stdout, b"42\n");
+    let dump = cli(Some("hir"));
+    assert!(dump.status.success() && dump.stderr.is_empty(), "{dump:?}");
+    // HIR debug prints unordered constructor maps; compare the complete line
+    // multiset without requiring the OS to assign the maps the same seed.
+    let lines = |dump: &str| {
+        let mut lines: Vec<_> = dump.lines().map(str::to_owned).collect();
+        lines.sort_unstable();
+        lines
+    };
+    assert_eq!(
+        lines(&String::from_utf8(dump.stdout).unwrap()),
+        lines(&format!("{hir:#?}"))
+    );
+    let repl = piped_output(
+        &mut canonical_flux(),
+        b"add : z -> z -> z => + $1 $2\n:type add 20z 22z\nadd 20z 22z\nrejected := 0z;\n:quit\n",
+    );
+    assert!(repl.status.success(), "{repl:?}");
+    assert_eq!(repl.stdout, b"z\n42 : z\n");
+    assert!(String::from_utf8(repl.stderr)
+        .unwrap()
+        .contains("reserved in Ordo"));
+    let compatible = piped_output(
+        canonical_flux().arg("--historical-syntax"),
+        b"n := 42z;\nn;\n:quit\n",
+    );
+    assert!(
+        compatible.status.success() && compatible.stderr.is_empty(),
+        "{compatible:?}"
+    );
+    assert_eq!(compatible.stdout, b"42 : z\n");
+}
+
+#[test]
+fn canonical_type_errors_keep_the_same_span_in_cli_embedding_and_repl() {
+    const BAD: &str = "bad := + 1z \"text\"\n";
+    let fixture = TempDir::with_script("flux-syntax-diagnostics", "main.flx", BAD);
+    let root = fixture.join("main.flx");
+    let error = check_source(BAD).unwrap_err();
+    assert_eq!(error.start, BAD.find('+').unwrap());
+    assert!(error.message.contains("cannot unify z with s"), "{error}");
+
+    let path_diagnostic = check_path(&root).unwrap_err().diagnostic();
+    let checked = canonical_flux().arg("check").arg(&root).output().unwrap();
+    assert!(!checked.status.success());
+    assert_eq!(
+        String::from_utf8(checked.stderr).unwrap().trim_end(),
+        path_diagnostic
+    );
+
+    let repl = piped_output(&mut canonical_flux(), format!("{BAD}:quit\n").as_bytes());
+    assert!(repl.stdout.is_empty(), "{repl:?}");
+    let diagnostic = String::from_utf8(repl.stderr).unwrap();
+    for expected in [":1:8:", "E0200", "cannot unify z with s", BAD.trim_end()] {
+        assert!(path_diagnostic.contains(expected), "{path_diagnostic}");
+        assert!(diagnostic.contains(expected), "{diagnostic}");
+    }
+}

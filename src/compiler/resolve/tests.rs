@@ -1,9 +1,10 @@
 use super::*;
-use crate::parser::{parse, MatchPatternKind};
+use crate::parser::{parse_historical, MatchPatternKind};
 
 #[test]
 fn orders_deps_and_allows_function_sccs() {
-    let p = parse("a := f 0; f(x:n):n := ? (= x 0) b (g x); g(x:n):n := f x; b := 3;").unwrap();
+    let p = parse_historical("a := f 0; f(x:n):n := ? (= x 0) b (g x); g(x:n):n := f x; b := 3;")
+        .unwrap();
     assert_eq!(
         resolve(&p).unwrap().groups,
         vec![vec![3], vec![1, 2], vec![0]]
@@ -13,16 +14,16 @@ fn orders_deps_and_allows_function_sccs() {
 #[test]
 fn rejects_value_cycles_at_the_value_declaration() {
     let src = "f(x:n):n := a;\na := f 0;";
-    let p = parse(src).unwrap();
+    let p = parse_historical(src).unwrap();
     let e = resolve(&p).unwrap_err();
     assert_eq!(e.start, src.find("a :=").unwrap());
     assert!(e.message.contains("cyclic value dependency"));
-    assert!(resolve(&parse("a := a;").unwrap()).is_err());
+    assert!(resolve(&parse_historical("a := a;").unwrap()).is_err());
 }
 
 #[test]
 fn resolves_declaration_site_shadowing_and_stage_captures() {
-    let p = parse(
+    let p = parse_historical(
         "avg := 1; p := { f(x:n):z := + avg x; avg := 2; f 0 }; q := |{ 1; |{ $; + $ 1 }; + $ 1 };",
     )
     .unwrap();
@@ -68,8 +69,8 @@ fn stable_ids_and_alias_identity_on_fresh_parse() {
         g(y:[q]):?q := avg y;
         fit := \(x:q) -> |{ x; + $ x };
     "#;
-    let p = parse(source).unwrap();
-    let q = parse(source).unwrap();
+    let p = parse_historical(source).unwrap();
+    let q = parse_historical(source).unwrap();
     let r = resolve(&p).unwrap();
     let s = resolve(&q).unwrap();
     assert_eq!(r.symbols, s.symbols);
@@ -83,7 +84,7 @@ fn stable_ids_and_alias_identity_on_fresh_parse() {
 
 #[test]
 fn rejects_invalid_external_arity_on_synthetic_ast() {
-    let mut p = parse("x := + 1 2;").unwrap();
+    let mut p = parse_historical("x := + 1 2;").unwrap();
     let Stmt::Def {
         body: Expr::Call(_, operands),
         ..
@@ -107,7 +108,7 @@ fn expression_origins_follow_owned_ast_and_preserve_subranges() {
            |{ n; + $ 1 }
        };
     "#;
-    let moved = Box::new(parse(source).unwrap().clone());
+    let moved = Box::new(parse_historical(source).unwrap().clone());
     let r = resolve(&moved).unwrap();
     let show = |e: &Expr| r.span(e).map(|range| &source[range]);
     let Stmt::Def {
@@ -145,7 +146,7 @@ fn expression_origins_follow_owned_ast_and_preserve_subranges() {
 
 #[test]
 fn changed_ast_does_not_inherit_unverified_expression_ranges() {
-    let mut p = parse("q := + 1 2;").unwrap();
+    let mut p = parse_historical("q := + 1 2;").unwrap();
     let Stmt::Def {
         body: Expr::Call(_, operands),
         ..
@@ -185,7 +186,7 @@ fn rejects_known_eager_local_reads_before_ready() {
         ),
         ("!{ a := ! !{ f () }; f(x:()):z := a; (); };", "a"),
     ] {
-        let p = parse(source).unwrap();
+        let p = parse_historical(source).unwrap();
         let error = resolve(&p).unwrap_err();
         assert!(
             error.message.contains(&format!("local `{binding}`")),
@@ -204,7 +205,7 @@ fn accepts_latent_reads_ready_calls_and_fresh_recursive_frames() {
         "!{ f(n:z):z := ? (= n 0) 0 (g (- n 1)); g(n:z):z := f n; a := f 2; (); };",
         "f(n:z):z := { y := ? (= n 0) 1 (f (- n 1)); y }; a := f 2;",
     ] {
-        let p = parse(source).unwrap();
+        let p = parse_historical(source).unwrap();
         assert!(resolve(&p).is_ok(), "{source}: {:?}", resolve(&p));
     }
 }
@@ -212,7 +213,7 @@ fn accepts_latent_reads_ready_calls_and_fresh_recursive_frames() {
 #[test]
 fn sums_hoist_constructor_arity_and_recover_lexical_binders() {
     let src = "use(u:()):q^err := ^{ ^: bad 7 \"oops\" }; err :: { | empty; | bad n s; }; result := ^= (use ()) { bad x _ : x; empty : 0; };";
-    let p = parse(src).unwrap();
+    let p = parse_historical(src).unwrap();
     let r = resolve(&p).unwrap();
     assert_eq!(r.groups[0], vec![1]);
     let Stmt::Sum { variants, .. } = &p.defs[1] else {
@@ -235,13 +236,13 @@ fn sums_hoist_constructor_arity_and_recover_lexical_binders() {
     );
     assert_eq!(r.span(&arms[0].body).map(|range| &src[range]), Some("x"));
     assert_eq!(r.recovery_constructor(&arms[1]), r.variant(&variants[0]));
-    assert!(parse("e :: { | b n; }; x := b;").is_err());
-    assert!(parse("e :: { | b n n; }; x := ^= ^{0} { b y y : 1; };").is_err());
+    assert!(parse_historical("e :: { | b n; }; x := b;").is_err());
+    assert!(parse_historical("e :: { | b n n; }; x := ^= ^{0} { b y y : 1; };").is_err());
 }
 
 #[test]
 fn standard_variants_require_import_and_are_shadowable() {
-    let alias = parse(r#"<< "io" : fs; e := fileerr (missing "path");"#).unwrap();
+    let alias = parse_historical(r#"<< "io" : fs; e := fileerr (missing "path");"#).unwrap();
     let alias_res = resolve(&alias).unwrap();
     let Stmt::Def { body, .. } = &alias.defs[0] else {
         panic!()
@@ -250,9 +251,10 @@ fn standard_variants_require_import_and_are_shadowable() {
         alias_res.reference(body),
         alias_res.standard_constructor("csverr", "fileerr")
     );
-    assert!(parse("x := missing \"x\";").is_ok());
-    assert!(parse("x := invalidjson \"x\";").is_err());
-    let p = parse("<< csv; x := missing \"x\"; y := { missing := 2; missing };").unwrap();
+    assert!(parse_historical("x := missing \"x\";").is_ok());
+    assert!(parse_historical("x := invalidjson \"x\";").is_err());
+    let p =
+        parse_historical("<< csv; x := missing \"x\"; y := { missing := 2; missing };").unwrap();
     let r = resolve(&p).unwrap();
     let Stmt::Def { body, .. } = &p.defs[0] else {
         panic!()
@@ -272,7 +274,7 @@ fn standard_variants_require_import_and_are_shadowable() {
 
 #[test]
 fn nested_match_binders_have_arm_local_identity() {
-    let p = parse("tree[~a] :: { | leaf ~a; | node tree[~a] tree[~a]; }; f(t:tree[q]):q := ?= t { leaf x : x; node (leaf x) _ : x; _ : 0q; };").unwrap();
+    let p = parse_historical("tree[~a] :: { | leaf ~a; | node tree[~a] tree[~a]; }; f(t:tree[q]):q := ?= t { leaf x : x; node (leaf x) _ : x; _ : 0q; };").unwrap();
     let res = resolve(&p).unwrap();
     let Stmt::Def {
         body: Expr::Match(_, arms),
@@ -305,9 +307,9 @@ fn nested_match_binders_have_arm_local_identity() {
 #[test]
 fn eager_resolution_follows_only_the_statically_selected_match_arm() {
     let source = "color :: { | red; | blue; }; !{ safe := ?= COLOR { red : 1z; blue : read (); }; delayed := 7z; read(x:()):z := delayed; () };";
-    let good = parse(&source.replace("COLOR", "red")).unwrap();
+    let good = parse_historical(&source.replace("COLOR", "red")).unwrap();
     resolve(&good).unwrap();
-    let bad = parse(&source.replace("COLOR", "blue")).unwrap();
+    let bad = parse_historical(&source.replace("COLOR", "blue")).unwrap();
     assert!(resolve(&bad)
         .unwrap_err()
         .message
@@ -324,7 +326,7 @@ fn checks_eager_reads_through_known_match_payload_bindings() {
     ] {
         let fallback = if pattern == "?1 g" { "_ : 0z;" } else { "" };
         let eager = format!("{header} !{{ a := ?= {value} {{ {pattern} : @ g (); {fallback} }}; f(x:()):z := a; () }};");
-        let p = parse(&eager).unwrap();
+        let p = parse_historical(&eager).unwrap();
         assert!(
             resolve(&p)
                 .unwrap_err()
@@ -336,6 +338,6 @@ fn checks_eager_reads_through_known_match_payload_bindings() {
         let deferred = format!(
             r"{header} !{{ a := ?= {value} {{ {pattern} : \x -> @ g x; }}; f(x:()):z := @ a x; () }};"
         );
-        resolve(&parse(&deferred).unwrap()).unwrap();
+        resolve(&parse_historical(&deferred).unwrap()).unwrap();
     }
 }

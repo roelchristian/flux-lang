@@ -731,7 +731,12 @@ mod tests {
                     },
                     optimize,
                 };
-                let error = crate::run_source_with_options(source, options).unwrap_err();
+                let error = crate::run_source_with_options_and_syntax(
+                    source,
+                    options,
+                    crate::SyntaxPolicy::Historical,
+                )
+                .unwrap_err();
                 assert!(
                     error.message.contains("resource bit limit"),
                     "{source}: {error}"

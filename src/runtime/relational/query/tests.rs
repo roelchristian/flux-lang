@@ -6,7 +6,7 @@ use crate::{
 };
 
 fn checked(source: &str) -> HirProgram {
-    let parsed = parser::parse(source).unwrap();
+    let parsed = parser::parse_historical(source).unwrap();
     semantic::prepare(&parsed, Mode::Script, Policy::TypedOnly)
         .unwrap()
         .hir()

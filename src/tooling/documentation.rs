@@ -44,13 +44,13 @@ pub fn documentation_comments(source: &str) -> Result<Vec<DocComment<'_>>, Error
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::format_source;
+    use crate::{format_source_with_syntax, SyntaxPolicy};
 
     #[test]
     fn preserves_guard_alignment_and_documents_only_standalone_lines() {
         let source = "--- absolute value\nabs(x:z):z := ?{\n    < x 0 : -: x;\n    _     : x;\n}; -- ordinary\n";
         assert_eq!(
-            format_source(source).unwrap(),
+            format_source_with_syntax(source, SyntaxPolicy::Historical).unwrap(),
             "--- absolute value\nabs(x: z): z := ?{\n    < x 0 : -: x;\n    _     : x;\n}; -- ordinary\n"
         );
         assert_eq!(

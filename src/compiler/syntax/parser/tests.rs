@@ -1,63 +1,87 @@
 use super::*;
 
+fn parse_module_historical(
+    source: &str,
+    base: usize,
+    namespace: Option<&str>,
+    imports: &[ImportedModule],
+) -> PResult<Program> {
+    parse_module_with_syntax(source, base, namespace, imports, SyntaxPolicy::Historical)
+}
+
+fn discover_imports_historical(source: &str, base: usize) -> PResult<Vec<ImportDecl>> {
+    discover_imports_with_syntax(source, base, SyntaxPolicy::Historical)
+}
+
+fn parse_with_layout_historical(source: &str) -> PResult<Program> {
+    parse_with_layout_and_syntax(source, SyntaxPolicy::Historical)
+}
+
+fn format_historical(source: &str) -> Result<String, crate::Error> {
+    crate::format_source_with_syntax(source, SyntaxPolicy::Historical)
+}
+
 #[test]
 fn entry_start_identifies_opening_bang_after_declarations() {
     let source = "x := 2; -- explanatory comment\n    !{ x };";
-    assert_eq!(parse(source).unwrap().entry_start, source.find("!{"));
-    assert_eq!(parse("x := 2;").unwrap().entry_start, None);
-    assert_eq!(parse("! { (); };").unwrap().entry_start, Some(0));
+    assert_eq!(
+        parse_historical(source).unwrap().entry_start,
+        source.find("!{")
+    );
+    assert_eq!(parse_historical("x := 2;").unwrap().entry_start, None);
+    assert_eq!(parse_historical("! { (); };").unwrap().entry_start, Some(0));
 }
 
 #[test]
 fn arity_missing_surplus_and_strict_prefix() {
-    assert!(parse("p(x,y:n):n := + x y; n := p 2 3;").is_ok());
+    assert!(parse_historical("p(x,y:n):n := + x y; n := p 2 3;").is_ok());
     for bad in [
         "n := + 2;",
         "n := + 2 3 4;",
         "n := 2 + 3;",
         "p(x,y:n):n := + x y; n := p(2,3);",
     ] {
-        assert!(parse(bad).is_err(), "{bad}");
+        assert!(parse_historical(bad).is_err(), "{bad}");
     }
 }
 
 #[test]
 fn callable_hoisting_and_lexical_shadowing() {
-    let p = parse("a(x:n):n := b x; b(x:n):n := x; k(avg:n):n := avg;                        y := { a := 4; f(x:n):n := + a x; f 3 };").unwrap();
+    let p = parse_historical("a(x:n):n := b x; b(x:n):n := x; k(avg:n):n := avg;                        y := { a := 4; f(x:n):n := + a x; f 3 };").unwrap();
     assert!(matches!(&p.defs[2], Stmt::Def { body: Expr::Name(n), .. } if n == "avg"));
-    assert!(parse("n := { f(x:n):n := + x k; k := 2; f 1 };").is_err());
-    assert!(parse("n := { k := 1; k := 2; k };").is_err());
+    assert!(parse_historical("n := { f(x:n):n := + x k; k := 2; f 1 };").is_err());
+    assert!(parse_historical("n := { k := 1; k := 2; k };").is_err());
 }
 
 #[test]
 fn module_arity_and_terminal_anonymous_effect() {
-    let p = parse("x := &say.print; << \"io\" : say; !{ ! @ x 1; };").unwrap();
+    let p = parse_historical("x := &say.print; << \"io\" : say; !{ ! @ x 1; };").unwrap();
     assert_eq!(p.imports, vec!["io"]);
     assert!(matches!(&p.defs[0], Stmt::Def { body: Expr::Ref(n), .. } if n == "io.print"));
     assert!(matches!(p.entry, Some(Expr::Action(_, None))));
-    assert!(parse("!{ (); }; x := 1;").is_err());
-    assert!(parse("!{ (); }; !{ (); };").is_err());
-    assert!(parse("x := ! 1;").is_err());
-    assert!(parse("!{ ! !> 1; };").is_err());
+    assert!(parse_historical("!{ (); }; x := 1;").is_err());
+    assert!(parse_historical("!{ (); }; !{ (); };").is_err());
+    assert!(parse_historical("x := ! 1;").is_err());
+    assert!(parse_historical("!{ ! !> 1; };").is_err());
 }
 
 #[test]
 fn declaration_types_and_guards() {
-    assert!(parse("pt :: { x:q; y:q; }; x := pt { x:=2; y:=3; };                        n:#[s n] := #[ (\"x\",1) ];                        f(x,y:(n,n),k:n):n := ? { > k 1 : .1 x; _ : .2 y; };").is_ok());
-    assert!(parse(
+    assert!(parse_historical("pt :: { x:q; y:q; }; x := pt { x:=2; y:=3; };                        n:#[s n] := #[ (\"x\",1) ];                        f(x,y:(n,n),k:n):n := ? { > k 1 : .1 x; _ : .2 y; };").is_ok());
+    assert!(parse_historical(
         "pt :: { x:q; }; identity(t:#pt):#pt := t; \
                        !{ t:#pt := #[ pt { x:=2; } ]; # (:# identity t) };"
     )
     .is_ok());
-    assert!(parse("f(x:q,y):q := + x y;").is_err());
-    assert!(parse(">> (f); f(x:q) := * x x;").is_err());
-    assert!(parse("x := ? { 1b : 1; };").is_err());
-    assert!(parse("x := {. x:=3; };").is_err());
+    assert!(parse_historical("f(x:q,y):q := + x y;").is_err());
+    assert!(parse_historical(">> (f); f(x:q) := * x x;").is_err());
+    assert!(parse_historical("x := ? { 1b : 1; };").is_err());
+    assert!(parse_historical("x := {. x:=3; };").is_err());
 }
 
 #[test]
 fn aesthetic_core_forms_parse_with_lexical_pipeline_scope() {
-    let p = parse(
+    let p = parse_historical(
         r#"<< csv;
                           << "lib/df.flx" : frame;
                           a := ?{ 1b : .{ x := 7; }; _ : .{ x := 8; }; };
@@ -115,16 +139,16 @@ fn new_forms_reject_missing_operands_and_illegal_stage_binding() {
         "<< io; << \"lib/io.flx\";",
         "<< \"lib/bad-name.flx\";",
     ] {
-        assert!(parse(s).is_err(), "unexpected acceptance: {s}");
+        assert!(parse_historical(s).is_err(), "unexpected acceptance: {s}");
     }
-    assert!(parse("take(n:n):n := n; y := take 2;").is_ok());
+    assert!(parse_historical("take(n:n):n := n; y := take 2;").is_ok());
 }
 #[test]
 fn fallible_block_requires_tail_but_allows_statements() {
-    assert!(parse("x := ^{ 1; () };").is_ok());
-    assert!(parse("x := ^{ 1; };").is_err());
-    assert!(parse("x := ^{};").is_err());
-    assert!(parse("!{ (); };").is_ok());
+    assert!(parse_historical("x := ^{ 1; () };").is_ok());
+    assert!(parse_historical("x := ^{ 1; };").is_err());
+    assert!(parse_historical("x := ^{};").is_err());
+    assert!(parse_historical("!{ (); };").is_ok());
 }
 #[test]
 fn annotation_ast_preserves_caret_arrow_precedence() {
@@ -163,7 +187,7 @@ fn declarations_store_canonical_types_with_source_offsets() {
     use TypeAnnotationKind::*;
     let source = "row :: { x:q; }; err :: { | bad (q^err); }; f(x,y:~a,g:.[z]):z := 0;";
     let source = source.replace(".[z]", ".{data:#[z q]; tag:?{s:z};}");
-    let p = parse(&source).unwrap();
+    let p = parse_historical(&source).unwrap();
     let Stmt::Schema { fields, .. } = &p.defs[0] else {
         panic!()
     };
@@ -200,14 +224,14 @@ fn declarations_store_canonical_types_with_source_offsets() {
 fn malformed_annotation_reports_original_token() {
     let source = "-- comment
 f(x:q^err^e):q := 0;";
-    let problem = parse(source).unwrap_err();
+    let problem = parse_historical(source).unwrap_err();
     assert_eq!(problem.start, source.rfind('^').unwrap());
     assert!(problem.message.contains("parentheses"));
 }
 #[test]
 fn source_module_links_only_exports_and_rebases_origins() {
     let library_src = ">> (f,row,err); f(x:q):q := + x private; private := 2; row :: { x:q; }; err :: { | bad n; | zero; };";
-    let lib = parse_module(library_src, 200, Some("library"), &[]).unwrap();
+    let lib = parse_module_historical(library_src, 200, Some("library"), &[]).unwrap();
     let members = lib.module_members();
     assert_eq!(members.len(), 5);
     assert!(members.iter().all(|m| m.linked.as_bytes()[0] == 0));
@@ -217,15 +241,15 @@ fn source_module_links_only_exports_and_rebases_origins() {
         members,
     }];
     let source = r#"<< "./dep.flx" : d; private := 9; x:d.row := d.row { x := d.f 2q; }; rr:e^d.err := ^{ ^: d.bad 4n }; e :: { val:n; }; y := ^= rr { d.bad n : e { val := n; }; d.zero : e { val := 0n; }; };"#;
-    let mut root = parse_module(source, 600, Some("root"), &imports).unwrap();
-    assert!(parse_module(
+    let mut root = parse_module_historical(source, 600, Some("root"), &imports).unwrap();
+    assert!(parse_module_historical(
         r#"<< "./dep.flx" : d; x := d.private;"#,
         0,
         Some("other"),
         &imports
     )
     .is_err());
-    assert!(parse_module(
+    assert!(parse_module_historical(
         r#"<< "./dep.flx" : d; x := d.f 1 2;"#,
         0,
         Some("other"),
@@ -266,10 +290,12 @@ fn source_module_links_only_exports_and_rebases_origins() {
 
 #[test]
 fn linked_nominal_scope_blocks_native_and_foreign_leakage() {
-    assert!(parse_module("f(x:ioerr):ioerr := x;", 0, Some("m"), &[]).is_ok());
-    assert!(parse_module("f(x:csverr):csverr := x;", 0, Some("m"), &[]).is_err());
-    assert!(parse_module(r#"<< "csv"; f(x:csverr):csverr := x;"#, 0, Some("m"), &[]).is_ok());
-    let p = parse_module(
+    assert!(parse_module_historical("f(x:ioerr):ioerr := x;", 0, Some("m"), &[]).is_ok());
+    assert!(parse_module_historical("f(x:csverr):csverr := x;", 0, Some("m"), &[]).is_err());
+    assert!(
+        parse_module_historical(r#"<< "csv"; f(x:csverr):csverr := x;"#, 0, Some("m"), &[]).is_ok()
+    );
+    let p = parse_module_historical(
         r#"row :: { x:q; }; a := { row :: { y:s; }; r:row := row {y:="ok";}; r };"#,
         100,
         Some("m"),
@@ -292,7 +318,7 @@ fn linked_nominal_scope_blocks_native_and_foreign_leakage() {
     };
     assert!(matches!(&t.kind,TypeAnnotationKind::Named(n) if n=="row"));
     let smuggled = format!("x := 0; y := {}m:x;", char::from(0));
-    assert!(parse_module(&smuggled, 0, Some("m"), &[]).is_err());
+    assert!(parse_module_historical(&smuggled, 0, Some("m"), &[]).is_err());
 }
 
 #[test]
@@ -301,7 +327,7 @@ fn import_discovery_preserves_original_paths_aliases_and_offsets() {
            x := "! << fake;";
            << "./folder/lib.flx" : dep;
            << csv;"#;
-    let imports = discover_imports(src, 500).unwrap();
+    let imports = discover_imports_historical(src, 500).unwrap();
     assert_eq!(imports[0].path, "./folder/lib.flx");
     assert_eq!(imports[0].alias, "dep");
     assert_eq!(imports[0].start, 500 + src.find(r#"<< "./folder"#).unwrap());
@@ -318,7 +344,7 @@ fn exact_numerals_keep_inline_threshold_and_raw_wide_spelling() {
         "deci := -001.23000d; ",
         "typed := + 340282366920938463463374607431768211456n 0n;"
     );
-    let p = parse(source).unwrap();
+    let p = parse_historical(source).unwrap();
     let body = |i: usize| match &p.defs[i] {
         Stmt::Def { body, .. } => body,
         _ => panic!(),
@@ -357,16 +383,16 @@ fn wide_literals_do_not_change_prefix_arity_or_lexical_constraints() {
         format!("x := {wide}e4d;"),
         format!("x := {wide}.0z;"),
     ] {
-        assert!(parse(&bad).is_err(), "{bad}");
+        assert!(parse_historical(&bad).is_err(), "{bad}");
     }
-    assert!(parse(&format!("x := :d (+ {wide} 2);")).is_ok());
-    assert!(parse(&format!("x := - {wide} 2;")).is_ok());
+    assert!(parse_historical(&format!("x := :d (+ {wide} 2);")).is_ok());
+    assert!(parse_historical(&format!("x := - {wide} 2;")).is_ok());
 }
 
 #[test]
 fn tacit_lowering_hygiene_and_origin_alignment() {
     let source = "identity := &.;\nvalue(x:z):z := x;\nmain := &{ @* + value (@? - .) };\n";
-    let p = parse(source).unwrap();
+    let p = parse_historical(source).unwrap();
     let Stmt::Def {
         body: Expr::Lambda(params, _),
         ..
@@ -386,13 +412,13 @@ fn tacit_lowering_hygiene_and_origin_alignment() {
     assert!(positions
         .iter()
         .any(|(_, span)| &source[span.clone()] == "(@? - .)"));
-    let p = parse("fnn(x,y:z):z := - x y; alias := &{ (fnn) };").unwrap();
+    let p = parse_historical("fnn(x,y:z):z := - x y; alias := &{ (fnn) };").unwrap();
     assert!(matches!(&p.defs[1], Stmt::Def { body: Expr::Ref(name), .. } if name == "fnn"));
 }
 
 #[test]
 fn bare_identity_supplies_ordinary_function_values() {
-    assert!(parse("x := .; y := @. . .;").is_ok());
+    assert!(parse_historical("x := .; y := @. . .;").is_ok());
 }
 
 #[test]
@@ -410,16 +436,19 @@ fn tacit_rejects_missing_extra_and_outside_forms_with_bounded_depth() {
         "x := &{ 0 };",
         "x := & .;",
     ] {
-        assert!(parse(source).is_err(), "{source}");
+        assert!(parse_historical(source).is_err(), "{source}");
     }
     let source = format!("f := &{{ {} . }};", "@. . ".repeat(300));
-    assert!(parse(&source).unwrap_err().message.contains("depth limit"));
+    assert!(parse_historical(&source)
+        .unwrap_err()
+        .message
+        .contains("depth limit"));
 }
 
 #[test]
 fn imports_after_tacit_delimiters_are_discovered() {
     let text = "identity := &{ @. . . };\n<< \"./external.flx\" : ext;\n";
-    let imports = discover_imports(text, 71).unwrap();
+    let imports = discover_imports_historical(text, 71).unwrap();
     assert_eq!(imports.len(), 1);
     assert_eq!(imports[0].start, text.find("<<").unwrap() + 71);
     assert_eq!(imports[0].path, "./external.flx");
@@ -431,8 +460,8 @@ fn formatting_layout_preserves_original_calls_grouping_and_trivia() {
         "n := + (* 2 3) -- between operands\n  :q 4;\n",
         "f := &{ @* + (@. .x .y) @? - . };\n"
     );
-    let p = parse_with_layout(source).unwrap();
-    let ordinary = parse(source).unwrap();
+    let p = parse_with_layout_historical(source).unwrap();
+    let ordinary = parse_historical(source).unwrap();
     assert!(ordinary.formatting_applications().is_empty());
     assert_eq!(ordinary.defs, p.defs);
     let forms = p
@@ -470,7 +499,7 @@ fn formatting_layout_preserves_original_calls_grouping_and_trivia() {
 #[test]
 fn generic_sum_headers_payloads_and_match_origins() {
     let source = "tree[~a] :: { | leaf ~a; | node tree[~a] tree[~a]; }; f(t:tree[q]):q := ?= t { leaf x : x; node _ _ : 0q; };";
-    let p = parse(source).unwrap();
+    let p = parse_historical(source).unwrap();
     let Stmt::Sum {
         type_params,
         variants,
@@ -495,11 +524,11 @@ fn generic_sum_headers_payloads_and_match_origins() {
         .expression_origins()
         .iter()
         .any(|(body, span)| std::ptr::eq(*body, &arms[0].body) && &source[span.clone()] == "x"));
-    let formatted = crate::format_source(source).unwrap();
+    let formatted = format_historical(source).unwrap();
     assert!(formatted.contains("tree[~a]"));
     assert!(formatted.contains("tree[q]"));
-    parse(&formatted).unwrap();
-    assert_eq!(crate::format_source(&formatted).unwrap(), formatted);
+    parse_historical(&formatted).unwrap();
+    assert_eq!(format_historical(&formatted).unwrap(), formatted);
 }
 
 #[test]
@@ -524,18 +553,21 @@ fn rejects_duplicate_pattern_binders_and_sum_parameters() {
         ),
     ] {
         assert!(
-            parse(source).unwrap_err().message.contains(fragment),
+            parse_historical(source)
+                .unwrap_err()
+                .message
+                .contains(fragment),
             "{source}"
         );
     }
-    assert!(parse("tree[~a] :: { field:q; };").is_ok());
+    assert!(parse_historical("tree[~a] :: { field:q; };").is_ok());
     assert!(parse_type_annotation("tree [q]").is_err());
 }
 
 #[test]
 fn explicit_open_row_annotation_parses_without_changing_closed_records() {
     use TypeAnnotationKind::*;
-    let p = parse("keep(t:#.{ field:q; | ~r }):#.{ | ~r } := t;").unwrap();
+    let p = parse_historical("keep(t:#.{ field:q; | ~r }):#.{ | ~r } := t;").unwrap();
     let Stmt::Def {
         param_types,
         result_type,
@@ -562,13 +594,13 @@ fn explicit_open_row_annotation_parses_without_changing_closed_records() {
     );
 
     let input = "keep(t:#.{ field:q; x:n; | ~r }):#.{ | ~r } := t;";
-    let formatted = crate::format_source(input).unwrap();
-    let reparsed = parse(&formatted).unwrap();
+    let formatted = format_historical(input).unwrap();
+    let reparsed = parse_historical(&formatted).unwrap();
     assert_eq!(p.defs.len(), reparsed.defs.len());
     assert!(formatted.contains("| ~r"));
     assert!(formatted.contains("field : q;"));
     assert!(formatted.contains("x     : n;"));
-    assert_eq!(crate::format_source(&formatted).unwrap(), formatted);
+    assert_eq!(format_historical(&formatted).unwrap(), formatted);
 }
 
 #[test]
@@ -590,7 +622,7 @@ fn rejects_malformed_open_row_syntax() {
 #[test]
 fn type_links_rewrite_open_row_fields_without_rewriting_the_tail() {
     use TypeAnnotationKind::*;
-    let lib = parse_module(">> (item); item :: { v:q; };", 0, Some("dep"), &[]).unwrap();
+    let lib = parse_module_historical(">> (item); item :: { v:q; };", 0, Some("dep"), &[]).unwrap();
     let members = lib.module_members();
     let linked = members[0].linked.clone();
     let imports = [ImportedModule {
@@ -599,7 +631,7 @@ fn type_links_rewrite_open_row_fields_without_rewriting_the_tail() {
     }];
     let src =
         r#"<< "./dep.flx" : d; keep(x:.{ value:d.item; | ~r }):.{ value:d.item; | ~r } := x;"#;
-    let program = parse_module(src, 200, Some("main"), &imports).unwrap();
+    let program = parse_module_historical(src, 200, Some("main"), &imports).unwrap();
     let Stmt::Def {
         result_type: Some(ty),
         ..
@@ -617,7 +649,7 @@ fn type_links_rewrite_open_row_fields_without_rewriting_the_tail() {
 
 #[test]
 fn built_in_array_type_needs_no_import_even_in_modules() {
-    let p = parse_module(
+    let p = parse_module_historical(
         ">> (keep); keep(a:array[~a]):array[~a] := a; array := 1z;",
         0,
         Some("test"),
@@ -635,16 +667,19 @@ fn built_in_array_type_needs_no_import_even_in_modules() {
         matches!(&ty.kind, TypeAnnotationKind::NamedApply(name, args)
             if name == "array" && args.len() == 1)
     );
-    assert!(parse("array := 1z;").is_ok());
+    assert!(parse_historical("array := 1z;").is_ok());
     for bad in ["array :: { x:q; };", "array[~a] :: { | leaf ~a; };"] {
-        assert!(parse(bad).unwrap_err().message.contains("built-in type"));
+        assert!(parse_historical(bad)
+            .unwrap_err()
+            .message
+            .contains("built-in type"));
     }
 }
 
 #[test]
 fn callable_arity_hoists_and_lowers_with_hygiene_and_origins() {
     let source = "early := pick 2z; pick/1: z z -> z := (&+);";
-    let p = parse(source).unwrap();
+    let p = parse_historical(source).unwrap();
     let Stmt::Def {
         body: Expr::Call(_, args),
         ..
@@ -689,7 +724,7 @@ fn callable_arity_hoists_and_lowers_with_hygiene_and_origins() {
 
 #[test]
 fn callable_arity_is_honored_in_nested_groups_and_module_interfaces() {
-    let p = parse("main(x) := { answer := foo 1z 2z; foo/2:=&+; answer };").unwrap();
+    let p = parse_historical("main(x) := { answer := foo 1z 2z; foo/2:=&+; answer };").unwrap();
     let Stmt::Def {
         body: Expr::Block(decls, _),
         ..
@@ -701,13 +736,14 @@ fn callable_arity_is_honored_in_nested_groups_and_module_interfaces() {
         matches!(&decls[0], Stmt::Def { body: Expr::Call(name, args), .. }
             if name == "foo" && args.len() == 2)
     );
-    let lib = parse_module(">> (pick); pick/2:z -> z -> z:=&+;", 100, Some("lib"), &[]).unwrap();
+    let lib = parse_module_historical(">> (pick); pick/2:z -> z -> z:=&+;", 100, Some("lib"), &[])
+        .unwrap();
     assert_eq!(lib.module_members()[0].kind, MemberKind::Callable(2));
     let interface = [ImportedModule {
         path: "./lib.flx".into(),
         members: lib.module_members(),
     }];
-    let root = parse_module(
+    let root = parse_module_historical(
         r#"<< "./lib.flx" : m; x := m.pick 3z 7z;"#,
         200,
         Some("main"),
@@ -732,13 +768,17 @@ fn callable_arity_rejects_invalid_headers_and_checks_expression_types() {
         ("f/1 | num ~a := &.;", "complete named function"),
     ] {
         assert!(
-            parse(source).unwrap_err().message.contains(fragment),
+            parse_historical(source)
+                .unwrap_err()
+                .message
+                .contains(fragment),
             "{source}"
         );
     }
-    assert!(parse("x := / 4z 2z; f/1 := (&.);").is_ok());
+    assert!(parse_historical("x := / 4z 2z; f/1 := (&.);").is_ok());
     for source in ["f/1 := 1z", "f/1 := (&.,1z)"] {
-        let program = parse(source).expect("ordinary RHS parses before checking its type");
+        let program =
+            parse_historical(source).expect("ordinary RHS parses before checking its type");
         assert!(crate::semantic::prepare(
             &program,
             crate::semantic::Mode::Script,
@@ -750,7 +790,7 @@ fn callable_arity_rejects_invalid_headers_and_checks_expression_types() {
 
 #[test]
 fn tilde_variables_are_adjacent_only_in_all_type_positions() {
-    let p = parse(
+    let p = parse_historical(
         "tree[~a] :: { | leaf ~a; | node tree[~a] tree[~a]; }; keep/1: ~a -> ~a | eq ~a := &.;",
     )
     .unwrap();
@@ -778,19 +818,19 @@ a):~a := x;",
         "f(x:~a):~a | eq ~ a := x;",
     ] {
         assert!(
-            parse(source)
+            parse_historical(source)
                 .unwrap_err()
                 .message
                 .contains("adjacent tilde"),
             "{source}"
         );
     }
-    assert!(parse("no(b:b):b := ~b; e := ~= 0.1r 1r 1r; c := 'a';").is_ok());
+    assert!(parse_historical("no(b:b):b := ~b; e := ~= 0.1r 1r 1r; c := 'a';").is_ok());
 }
 
 #[test]
 fn sequence_symbols_share_registry_arity_and_remain_referenceable() {
-    let p = parse(
+    let p = parse_historical(
             "a := [: 2n [1 2 3]; b := :] 1n a; c := sect 1n 2n a; d := ,. [a b]; e := |: d; f := @/ &+ e; g := &|:; h := &{ ,. };"
         ).unwrap();
     for (index, (name, count)) in [
@@ -812,8 +852,11 @@ fn sequence_symbols_share_registry_arity_and_remain_referenceable() {
     }
     assert!(matches!(&p.defs[6], Stmt::Def { body: Expr::Ref(op), .. } if op == "|:"));
     assert!(matches!(&p.defs[7], Stmt::Def { body: Expr::Ref(op), .. } if op == ",."));
-    assert!(parse("row := .{ field := 2; }; x := (1,.field row); y := (1,.{ a := 2; });").is_ok());
-    assert!(parse("bad := @/ &+;")
+    assert!(parse_historical(
+        "row := .{ field := 2; }; x := (1,.field row); y := (1,.{ a := 2; });"
+    )
+    .is_ok());
+    assert!(parse_historical("bad := @/ &+;")
         .unwrap_err()
         .message
         .contains("missing operand 2"));
@@ -821,7 +864,9 @@ fn sequence_symbols_share_registry_arity_and_remain_referenceable() {
 
 #[test]
 fn data_record_literals_need_separators_only_between_fields() {
-    parse("pt :: { x:z; y:z; }; a := .{ x := 3z; y := 4z }; b := pt { x := 3z; y := 4z };")
-        .unwrap();
-    assert!(parse("a := .{ x := 3z y := 4z };").is_err());
+    parse_historical(
+        "pt :: { x:z; y:z; }; a := .{ x := 3z; y := 4z }; b := pt { x := 3z; y := 4z };",
+    )
+    .unwrap();
+    assert!(parse_historical("a := .{ x := 3z y := 4z };").is_err());
 }

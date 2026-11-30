@@ -270,7 +270,7 @@ mod tests {
     use crate::infer::{infer, InferResult};
 
     fn check(source: &str) -> R<InferResult> {
-        let program = crate::parser::parse(source).unwrap();
+        let program = crate::parser::parse_historical(source).unwrap();
         let names = crate::resolve::resolve(&program).unwrap();
         infer(&program, &names)
     }

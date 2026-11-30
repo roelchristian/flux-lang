@@ -1607,9 +1607,10 @@ fn rust_api_and_repl_execute_former_legacy_operations() {
     use crate::support::piped_output;
 
     let source = expression_source("", "/: &+ 0z [1z 2z 3z]");
-    let checked = flux_lang::check_source(&source);
+    let checked = flux_lang::check_source_with_syntax(&source, flux_lang::SyntaxPolicy::Historical);
     assert!(checked.is_ok(), "public check: {checked:?}");
-    let result = flux_lang::run_source(&source).expect("public typed run");
+    let result = flux_lang::run_source_with_syntax(&source, flux_lang::SyntaxPolicy::Historical)
+        .expect("public typed run");
     assert_eq!(result.stdout, "6\n");
 
     let out = piped_output(&mut flux(), b"/: &+ 0z [1z 2z 3z]\n:q\n");

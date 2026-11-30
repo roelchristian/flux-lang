@@ -3,13 +3,13 @@
 use super::hir_validation::checked;
 use flux_lang::{
     diagnostic::Category,
-    hir, hir_eval, parser,
+    hir, hir_eval,
     semantic::{self, Mode, Policy},
     types::{Prim, Type},
 };
 
 fn reject(src: &str, reason: &str) {
-    let p = parser::parse(src).unwrap_or_else(|e| panic!("{src}: {e}"));
+    let p = crate::support::parse_historical(src).unwrap_or_else(|e| panic!("{src}: {e}"));
     let err = semantic::prepare(&p, Mode::Script, Policy::TypedOnly).unwrap_err();
     assert!(err.message.contains(reason), "{src}: {err}");
 }

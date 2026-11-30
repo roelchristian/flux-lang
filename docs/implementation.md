@@ -73,6 +73,16 @@ The crate root reexports the embedding API, including `check`, `eval`,
 declare their modules in their owning directories. The public paths do
 not encode the internal directory structure.
 
+Source, file-graph, formatter and REPL admission use the same canonical
+`SyntaxPolicy::default()`. Embeddings can explicitly select
+`SyntaxPolicy::Historical` through the corresponding `*_with_syntax`
+entry points. Use `run_source_with_options_and_syntax` or
+`run_path_with_options_and_syntax` when both syntax and execution
+resources require configuration. `RuntimeOptions` does not select syntax,
+and the CLI's historical environment switch is not read by the Rust API.
+Raw token and comment tooling does not admit a program: `lexer::lex`
+retains historical token boundaries for compatibility tools.
+
 The registry is independent of HIR lowering. The runtime uses checked
 evidence rather than source syntax to select execution paths.
 Optimizations preserve observable order, logical work and diagnostic

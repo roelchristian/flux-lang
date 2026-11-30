@@ -7,7 +7,7 @@ use crate::{
 
 /// Parse a file and its local imports, then format only the original root text.
 pub fn format_path(path: impl AsRef<std::path::Path>) -> Result<String, PathError> {
-    format_path_with_syntax(path, SyntaxPolicy::Historical)
+    format_path_with_syntax(path, SyntaxPolicy::default())
 }
 
 /// Format a root source with an explicit syntax policy for its whole graph.
@@ -33,7 +33,7 @@ pub fn format_path_with_syntax(
 
 /// Format original source without changing lexemes or adjacency-sensitive syntax.
 pub fn format_source(source: &str) -> Result<String, Error> {
-    format_source_with_syntax(source, SyntaxPolicy::Historical)
+    format_source_with_syntax(source, SyntaxPolicy::default())
 }
 
 /// Format a source string under one syntax policy without executing it.

@@ -3,7 +3,7 @@ use super::*;
 use crate::hir::{lower, LiftMode};
 
 fn checked_hir(source: &str) -> HirProgram {
-    let program = crate::parser::parse(source).unwrap();
+    let program = crate::parser::parse_historical(source).unwrap();
     let names = crate::resolve::resolve(&program).unwrap();
     let types = crate::infer::infer(&program, &names).unwrap();
     lower(&program, &types, &names).unwrap()

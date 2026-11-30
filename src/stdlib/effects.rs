@@ -664,7 +664,7 @@ err :: { | sink s; };
         writeerr path : ^: sink path
         e : ^: sink "unexpected"
 "#;
-        let program = parser::parse(source).unwrap();
+        let program = parser::parse_historical(source).unwrap();
         let prepared = prepare(&program, Mode::Script, Policy::TypedOnly).unwrap();
         let mut output = PartlyClosed {
             calls: Vec::new(),

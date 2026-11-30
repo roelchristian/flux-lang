@@ -55,7 +55,15 @@ fn prepare_path(loaded: &modules::LoadedProgram) -> Result<semantic::Prepared<'_
 
 /// Load and type-check a file and its local dependency graph without evaluating.
 pub fn check_path(path: impl AsRef<std::path::Path>) -> Result<modules::LoadedProgram, PathError> {
-    let loaded = modules::load(path)?;
+    check_path_with_syntax(path, SyntaxPolicy::default())
+}
+
+/// Load and check a graph under an explicit syntax policy without evaluating.
+pub fn check_path_with_syntax(
+    path: impl AsRef<std::path::Path>,
+    syntax: SyntaxPolicy,
+) -> Result<modules::LoadedProgram, PathError> {
+    let loaded = modules::load_with_syntax(path, syntax)?;
     prepare_path(&loaded)?;
     Ok(loaded)
 }
@@ -64,7 +72,7 @@ pub fn check_path(path: impl AsRef<std::path::Path>) -> Result<modules::LoadedPr
 pub fn interface_path(
     path: impl AsRef<std::path::Path>,
 ) -> Result<semantic::ModuleInterface, PathError> {
-    interface_path_with_syntax(path, SyntaxPolicy::Historical)
+    interface_path_with_syntax(path, SyntaxPolicy::default())
 }
 
 /// Check an interface using the selected syntax for every file in its graph.
@@ -83,7 +91,15 @@ pub fn interface_path_with_syntax(
 
 /// Load, check and execute one file using typed HIR.
 pub fn run_path(path: impl AsRef<std::path::Path>) -> Result<eval::Output, PathError> {
-    run_path_with_options(path, RuntimeOptions::default())
+    run_path_with_syntax(path, SyntaxPolicy::default())
+}
+
+/// Load, check and execute a graph using the selected syntax for every file.
+pub fn run_path_with_syntax(
+    path: impl AsRef<std::path::Path>,
+    syntax: SyntaxPolicy,
+) -> Result<eval::Output, PathError> {
+    run_path_with_options_and_syntax(path, RuntimeOptions::default(), syntax)
 }
 
 /// Load, check and run a file with explicit host resources and optimization policy.
@@ -91,7 +107,16 @@ pub fn run_path_with_options(
     path: impl AsRef<std::path::Path>,
     options: RuntimeOptions,
 ) -> Result<eval::Output, PathError> {
-    let loaded = modules::load(path)?;
+    run_path_with_options_and_syntax(path, options, SyntaxPolicy::default())
+}
+
+/// Load, check and execute a graph with independent runtime and syntax policies.
+pub fn run_path_with_options_and_syntax(
+    path: impl AsRef<std::path::Path>,
+    options: RuntimeOptions,
+    syntax: SyntaxPolicy,
+) -> Result<eval::Output, PathError> {
+    let loaded = modules::load_with_syntax(path, syntax)?;
     prepare_path(&loaded)?
         .run_with_options(options)
         .map_err(|error| PathError::semantic(&loaded, error))

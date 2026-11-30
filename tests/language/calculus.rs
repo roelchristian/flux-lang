@@ -2,7 +2,7 @@ use super::fixture::{rejects, Fixture};
 use crate::support::flux;
 use flux_lang::{
     hir::{self, CoreOp, ExprKind, Target},
-    parser, semantic,
+    semantic,
     types::{Class, Prim, Type},
 };
 use std::{fmt::Write, process::Output};
@@ -76,7 +76,7 @@ from_rows : #row -> [z] := @ &@: &field
         ),
     );
 
-    let parsed = parser::parse(source).unwrap();
+    let parsed = crate::support::parse_historical(source).unwrap();
     let prepared = semantic::prepare(&parsed, semantic::Mode::Script, semantic::Policy::TypedOnly)
         .expect("statically admitted");
     let program = prepared.hir().unwrap();
@@ -287,7 +287,7 @@ dense_norm/1 => math.sqrt dense_sumsq
 "#;
     accepts(source, "(8, -8, 1/8, 1.728, 8)\n(5, 5)\narray [1] [5]\n");
 
-    let parsed = parser::parse(source).unwrap();
+    let parsed = crate::support::parse_historical(source).unwrap();
     let prepared = semantic::prepare(&parsed, semantic::Mode::Script, semantic::Policy::TypedOnly)
         .expect("statically admitted");
     let hir = prepared.hir().unwrap();

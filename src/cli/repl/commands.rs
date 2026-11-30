@@ -170,7 +170,7 @@ fn classify(line: &str) -> Option<(&'static Spec, &str)> {
 }
 
 #[cfg(test)]
-fn needs_more(source: &str) -> bool {
+fn needs_more_historical(source: &str) -> bool {
     needs_more_with_syntax(source, SyntaxPolicy::Historical)
 }
 
@@ -274,21 +274,23 @@ mod tests {
 
     #[test]
     fn continuation_is_only_for_flux_syntax() {
-        assert!(!needs_more(":load \"[a\""));
-        assert!(!needs_more(":doc ["));
-        assert!(needs_more(":type #["));
-        assert!(needs_more(":view |{"));
+        assert!(!needs_more_historical(":load \"[a\""));
+        assert!(!needs_more_historical(":doc ["));
+        assert!(needs_more_historical(":type #["));
+        assert!(needs_more_historical(":view |{"));
     }
 
     #[test]
     fn layout_continues_until_a_blank_line_without_changing_delimiter_rules() {
-        assert!(needs_more("copy(x:z):z :="));
-        assert!(needs_more("copy(x:z):z :=\n    x"));
-        assert!(!needs_more("copy(x:z):z :=\n    x\n    "));
-        assert!(needs_more(":type !^ =>\n    ! print \"later\";"));
-        assert!(!needs_more(":type !^ =>\n    ! print \"later\";\n"));
-        assert!(needs_more(":type !^ =>\n"));
-        assert!(needs_more(":type [\n    1\n"));
-        assert!(!needs_more(":doc =>"));
+        assert!(needs_more_historical("copy(x:z):z :="));
+        assert!(needs_more_historical("copy(x:z):z :=\n    x"));
+        assert!(!needs_more_historical("copy(x:z):z :=\n    x\n    "));
+        assert!(needs_more_historical(":type !^ =>\n    ! print \"later\";"));
+        assert!(!needs_more_historical(
+            ":type !^ =>\n    ! print \"later\";\n"
+        ));
+        assert!(needs_more_historical(":type !^ =>\n"));
+        assert!(needs_more_historical(":type [\n    1\n"));
+        assert!(!needs_more_historical(":doc =>"));
     }
 }

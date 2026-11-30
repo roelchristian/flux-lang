@@ -161,7 +161,11 @@ fn type_checks_are_static_including_first_class_hir() {
         r#"<< "stream"; bad : n -> [n] := &stream.collect;"#,
         r#"<< "stream"; bad(x: stream[z]): b := = x x;"#,
     ] {
-        assert!(flux_lang::check_source(source).is_err(), "{source}");
+        assert!(
+            flux_lang::check_source_with_syntax(source, flux_lang::SyntaxPolicy::Historical)
+                .is_err(),
+            "{source}"
+        );
     }
     for (source, reference) in [
         (

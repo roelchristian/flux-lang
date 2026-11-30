@@ -428,7 +428,7 @@ mod tests {
 
     #[test]
     fn conditional_column_proof_records_exact_roots_and_declines_partial_primitives() {
-        let parsed = parser::parse(
+        let parsed = parser::parse_historical(
             r#"
 good(x:.{ok:b; value:r;}):b := ?{
     .ok x : > (:r .value x) 0r;

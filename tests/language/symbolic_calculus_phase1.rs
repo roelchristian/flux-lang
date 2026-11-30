@@ -67,8 +67,11 @@ checked(x:z):z^?s := ^{
 "#;
     const EXPECTED: &str = "(14, 9, [2 4 6], 12)\n(9, 16)\n";
     Fixture::new(SOURCE).accepts("", EXPECTED);
-    let formatted = flux_lang::format_source(SOURCE).unwrap();
-    assert_eq!(flux_lang::format_source(&formatted).unwrap(), formatted);
+    let formatted = crate::support::format_historical(SOURCE).unwrap();
+    assert_eq!(
+        crate::support::format_historical(&formatted).unwrap(),
+        formatted
+    );
     Fixture::new(&formatted).accepts("", EXPECTED);
 }
 

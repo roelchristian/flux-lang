@@ -27,9 +27,12 @@ pub(crate) use compiler::{symbol_name, syntax::layout};
 pub use core::registry as builtins;
 
 pub use api::{
-    check_path, check_source, interface_path, interface_path_with_syntax, run_path,
-    run_path_with_options, run_source, run_source_with_options, PathError,
+    check_path, check_path_with_syntax, check_source, check_source_with_syntax, interface_path,
+    interface_path_with_syntax, run_path, run_path_with_options, run_path_with_options_and_syntax,
+    run_path_with_syntax, run_source, run_source_with_options, run_source_with_options_and_syntax,
+    run_source_with_syntax, PathError,
 };
+pub use parser::SyntaxPolicy;
 
 pub use csv::{FsInput, OpenedInput, RuntimeInput};
 pub use diagnostic::error::Error;

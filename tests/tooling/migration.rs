@@ -218,12 +218,15 @@ fn lexis_separates_historical_punctuation_without_editing_trivia() {
         output.stdout
     };
     assert_eq!(run("old.flx"), run("new.flx"));
-    let formatted = flux_lang::format_source(old_source).unwrap();
+    let formatted = crate::support::format_historical(old_source).unwrap();
     assert_eq!(
         names(flux_lang::lexer::lex(old_source).unwrap()),
         names(flux_lang::lexer::lex_canonical(&formatted).unwrap())
     );
-    assert_eq!(flux_lang::format_source(&formatted).unwrap(), formatted);
+    assert_eq!(
+        crate::support::format_historical(&formatted).unwrap(),
+        formatted
+    );
 }
 
 #[test]

@@ -130,7 +130,8 @@ fn repl_load_blames_the_imported_file_and_does_not_commit() {
             && stderr.contains("unknown name or invalid expression token `hidden`"),
         "{stderr}"
     );
-    let err = flux_lang::modules::load(&main).unwrap_err();
+    let err = flux_lang::modules::load_with_syntax(&main, flux_lang::SyntaxPolicy::Historical)
+        .unwrap_err();
     let interactive = err.sources.diagnostic_interactive(&err.error);
     assert!(
         interactive.contains("bad.flx:2:16: missing operand 2 of 2 for `+`")
@@ -172,7 +173,8 @@ fn resolver_keeps_qualified_script_diagnostic_and_rich_cycle_note() {
     let dir = TempDir::new("resolve-diagnostics");
     let path = dir.join("graph.flx");
     fs::write(&path, "a := b;\nb := a;\n").unwrap();
-    let program = flux_lang::modules::load(&path).unwrap();
+    let program =
+        flux_lang::modules::load_with_syntax(&path, flux_lang::SyntaxPolicy::Historical).unwrap();
     let error = prepare_modules(
         &program.program,
         Mode::Script,
