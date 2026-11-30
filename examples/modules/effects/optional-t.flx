@@ -1,0 +1,28 @@
+<< "./optional-transformer.flx" : raw
+>> (optional_t, wrap, unwrap, pure, lift, map, ap, bind, recover)
+
+optional_t[~m/1, ~a] ::
+    value : ~m[?~a]
+
+wrap(value: ~m[?~a]): optional_t[~m, ~a] := optional_t =>
+    value := value
+
+unwrap(x: optional_t[~m, ~a]): ~m[?~a] := .value x
+
+pure(x: ~a): optional_t[~m, ~a] | applicative ~m :=
+    wrap (raw.pure x)
+
+lift(x: ~m[~a]): optional_t[~m, ~a] | functor ~m :=
+    wrap (raw.lift x)
+
+map(f: ~a -> ~b, x: optional_t[~m, ~a]): optional_t[~m, ~b] | functor ~m :=
+    wrap (raw.map f (unwrap x))
+
+ap(f: optional_t[~m, ~a -> ~b], x: optional_t[~m, ~a]): optional_t[~m, ~b] | monad ~m :=
+    wrap (raw.ap (unwrap f) (unwrap x))
+
+bind(f: ~a -> optional_t[~m, ~b], x: optional_t[~m, ~a]): optional_t[~m, ~b] | monad ~m :=
+    wrap (raw.bind (\ item -> unwrap (@ f item)) (unwrap x))
+
+recover(f: () -> optional_t[~m, ~a], x: optional_t[~m, ~a]): optional_t[~m, ~a] | monad ~m :=
+    wrap (raw.recover (\ unit -> unwrap (@ f unit)) (unwrap x))

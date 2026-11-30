@@ -1,0 +1,29 @@
+<< "../algebra/monoid.flx" : algebra
+>> (writer_t, wrap, unwrap, pure, lift, tell, map, bind)
+
+writer_t[~m/1, ~w, ~a] ::
+    value : ~m[(~a, ~w)]
+
+wrap(x: ~m[(~a, ~w)]): writer_t[~m, ~w, ~a] := writer_t =>
+    value := x
+
+unwrap(x: writer_t[~m, ~w, ~a]): ~m[(~a, ~w)] := .value x
+
+pure(w: algebra.monoid[~w], x: ~a): writer_t[~m, ~w, ~a] | applicative ~m :=
+    wrap (@1 (x, .identity w))
+
+lift(w: algebra.monoid[~w], x: ~m[~a]): writer_t[~m, ~w, ~a] | functor ~m :=
+    wrap (@: (\ item -> (item, .identity w)) x)
+
+tell(log: ~w): writer_t[~m, ~w, ()] | applicative ~m :=
+    wrap (@1 ((), log))
+
+map(f: ~a -> ~b, x: writer_t[~m, ~w, ~a]): writer_t[~m, ~w, ~b] | functor ~m :=
+    wrap (@: (\ pair -> (@ f (.1 pair), .2 pair)) (unwrap x))
+
+step(w: algebra.monoid[~w], f: ~a -> writer_t[~m, ~w, ~b], pair: (~a, ~w)): ~m[(~b, ~w)] | functor ~m :=
+    next := unwrap (@ f (.1 pair))
+    @: (\ rhs -> (.1 rhs, @@ (.combine w) (.2 pair, .2 rhs))) next
+
+bind(w: algebra.monoid[~w], f: ~a -> writer_t[~m, ~w, ~b], x: writer_t[~m, ~w, ~a]): writer_t[~m, ~w, ~b] | monad ~m :=
+    wrap (@>> (\ pair -> step w f pair) (unwrap x))

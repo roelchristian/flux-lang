@@ -244,6 +244,9 @@ bridge guard, not an OS stack probe; embedders must supply native stack space.
 
 ### I/O, cancellation and isolation
 
+Rust embeddings may use [Potestas host grants](potestas.md) to restrict
+which suspended native operations can execute in a single run.
+
 Wire counters cover script stdin, file reads, printing and file writes,
 not source/module loading, REPL prompts or host reports. They count
 admitted input even if decoding fails, not buffered lookahead or a rejected
@@ -476,74 +479,38 @@ runtime kernel timings.
 
 ## Performance
 
-Use locked release binaries and run from the repository root.
-[Process support](../benchmarks/common.py) manages CLI execution and
-environment overrides. The [paired runner](../benchmarks/paired.py)
-for [Machina](../benchmarks/machina.py) and [Tabula](../benchmarks/tabula.py)
-checks results, clears inherited `FLUX_*` overrides and excludes warmups.
-Reports record binary SHA-256, applied settings, wall time and Linux peak
-RSS when available.
+Use locked release binaries from the repository root. Match revision,
+compiler, platform, inputs, policy, limits and repeats across arms. The
+[paired runner](../benchmarks/paired.py) verifies output, clears inherited
+`FLUX_*` overrides and excludes warmups. Reports include binary SHA-256,
+settings, wall time and Linux peak RSS when available.
 
-Wall time includes startup, checking, Flux setup and output, not Python
-fixture generation or validation. Optional `--phases` samples separate
-CLI phase times; parsing includes module loading and evaluation includes
-setup and output. Neither is kernel-only. Match compiler, platform,
-workload, policy, limits and repeats across arms. A cutoff is not a timing.
+Wall time includes startup, checking, setup and output, but not Python
+fixture generation or validation. Phase metrics separate parse (including
+module loading) and evaluation (including setup and output); neither is
+kernel-only. A cutoff is not a timing.
 
-To measure the frontend on cases without a script entry, use
-`--local-dependencies` for forward/reverse local dependency chains or
-`--tacit-layout` for offside declarations and nested prefix trees.
-Read the parse phase rather than treating elapsed time as parser time.
+| Suite | What it measures or checks |
+| --- | --- |
+| `phases.py --local-dependencies` / `--tacit-layout` | Read the parse phase for dependency chains, offside declarations and nested prefix trees. |
+| `phases.py --monas --metrics` | Ordered collection, traversal saturation and the empty-branch cutoff. The two operations need not allocate or charge the same work. |
+| `phases.py --p2 --metrics` | Named/tacit inference, forward arity, contextual evidence, action-chain construction versus replay. Compare work only within a workload. |
+| `phases.py --context-contracts --metrics` | Direct and generic nominal map and generic Optional. The paired check enforces work parity per fixture. |
+| `machina.py` / `tabula.py` | Paired numerical and tabular workloads; use the generic switches to compare execution policies. |
 
-```sh
-python3 -B benchmarks/phases.py target/release/flux --runs 3 --local-dependencies
-```
-
-Use `--monas` to check and time sequence collection, traversal saturation,
-and the empty branch cutoff. The values and ordering are verified before
-a sample is accepted; the benchmark does not claim equivalent allocation
-or work between collection and traversal. Repeat with `--reference` for an
-independent execution-mode check.
+Use `BEFORE` from the [verification baseline](#verification) or a locked
+release that supports the same workload. Optional phase measurements and
+`--reference` checks are documented by the scripts' `--help`.
 
 ```sh
-python3 -B benchmarks/phases.py target/release/flux --runs 3 --monas --metrics
-```
-
-Use `--p2` to compare named and tacit inference, forward lexical arity
-resolution, generic contextual declarations and concrete instantiations.
-It also checks the output of generic and concrete Optional mapping and
-benchmarks building versus replaying an action chain. Read the runtime
-work and allocation counters per workload; rebuilding and replaying do
-not have the same logical work contract. Record both revision IDs and the
-local release build settings before comparing.
-
-```sh
-python3 -B benchmarks/phases.py target/release/flux --p2 --metrics --runs 7 \
-  --baseline /path/to/baseline/flux
-```
-
-Use `--context-contracts` to compare each proven source Functor fixture
-against itself on a prior release. The suite covers direct nominal map,
-generic nominal evidence, and generic Optional with independent reported
-work counts. Different fixtures intentionally charge different work; the
-paired comparison enforces work parity for the same fixture.
-
-```sh
+python3 -B benchmarks/phases.py target/release/flux --local-dependencies --runs 3
 python3 -B benchmarks/phases.py target/release/flux --context-contracts --metrics --runs 7 --baseline BEFORE
-```
-
-Use `BEFORE` from the [verification baseline](#verification) or another
-locked release with the same supported workload.
-
-```sh
 python3 -B benchmarks/machina.py BEFORE target/release/flux --compare-generic --phases \
   --groups dag --elements 1000 --runs 3
 python3 -B benchmarks/tabula.py BEFORE target/release/flux --rows 8192 --runs 3 \
   --native --generic --phases
 ```
 
-Use `--help` to choose workloads or opt in to larger runs with explicit
-budgets. The [benchmark directory](../benchmarks) also contains standalone
+The [benchmark directory](../benchmarks) also contains standalone
 compiler, tacit, relational and REPL timings and independent correctness
-oracles. Compare like workloads; a construction or projection timing does
-not measure an unrelated kernel.
+oracles. Compare like workloads and opt into larger runs with explicit budgets.

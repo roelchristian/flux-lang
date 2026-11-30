@@ -29,6 +29,7 @@ mod specialised_arrays;
 mod statistica;
 mod stdlib;
 mod structural_work;
+mod tempus;
 mod tensor;
 mod tensor_symbols;
 
@@ -41,5 +42,6 @@ mod tail_execution;
 
 mod concursus;
 mod fluxus;
+mod host_capabilities;
 mod instance_laws;
 mod record_optics;

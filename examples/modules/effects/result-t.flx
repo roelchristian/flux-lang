@@ -1,0 +1,28 @@
+<< "./result-transformer.flx" : raw
+>> (result_t, wrap, unwrap, pure, lift, map, ap, bind, recover)
+
+result_t[~m/1, ~e, ~a] ::
+    value : ~m[~a ^ ~e]
+
+wrap(value: ~m[~a ^ ~e]): result_t[~m, ~e, ~a] := result_t =>
+    value := value
+
+unwrap(x: result_t[~m, ~e, ~a]): ~m[~a ^ ~e] := .value x
+
+pure(x: ~a): result_t[~m, ~e, ~a] | applicative ~m :=
+    wrap (raw.pure x)
+
+lift(x: ~m[~a]): result_t[~m, ~e, ~a] | functor ~m :=
+    wrap (raw.lift x)
+
+map(f: ~a -> ~b, x: result_t[~m, ~e, ~a]): result_t[~m, ~e, ~b] | functor ~m :=
+    wrap (raw.map f (unwrap x))
+
+ap(f: result_t[~m, ~e, ~a -> ~b], x: result_t[~m, ~e, ~a]): result_t[~m, ~e, ~b] | monad ~m :=
+    wrap (raw.ap (unwrap f) (unwrap x))
+
+bind(f: ~a -> result_t[~m, ~e, ~b], x: result_t[~m, ~e, ~a]): result_t[~m, ~e, ~b] | monad ~m :=
+    wrap (raw.bind (\ item -> unwrap (@ f item)) (unwrap x))
+
+recover(f: ~e -> result_t[~m, ~out, ~a], x: result_t[~m, ~e, ~a]): result_t[~m, ~out, ~a] | monad ~m :=
+    wrap (raw.recover (\ error -> unwrap (@ f error)) (unwrap x))

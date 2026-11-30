@@ -1,0 +1,16 @@
+<< "./parser-combinators.flx" : parse
+
+ab(input: [c]): (s, n) ^ s := parse.read_pair 'a' 'b' input
+ac(input: [c]): (s, n) ^ s := parse.read_pair 'a' 'c' input
+
+primary := parse.choose &ab &ac ['a' 'b']
+alternative := parse.choose &ab &ac ['a' 'c']
+neither := parse.choose &ab &ac ['a' 'd']
+short := ab ['a']
+discarded := ab ['a' 'd']
+retained := parse.keep ['a' 'd']
+
+!^ =>
+    ! print (primary, alternative)
+    ! print (neither, short)
+    ! print (discarded, retained)

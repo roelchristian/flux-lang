@@ -110,7 +110,9 @@ pub(super) fn templates(caps: &CheckedCapabilities<'_>) -> Result<(), Error> {
             || !caps
                 .nominal_arity(owner)
                 .is_some_and(|arity| positions.iter().all(|&i| i < arity))
-            || p.nominal_payload_positions.contains_key(owner)
+            || p.nominal_payload_positions
+                .get(owner)
+                .is_some_and(|position| positions.contains(position))
         {
             return Err(invalid(
                 at,

@@ -3,9 +3,11 @@ use super::{function, AnnotationVariable, Engine, R};
 use crate::{
     core::operation::ContextMethod,
     parser::{Program, Stmt},
-    types::{valid_nominal_context_scheme, Class, Constraint, Scheme},
+    types::{
+        nominal_functor_requirements, valid_nominal_context_scheme, Class, Constraint, Scheme,
+    },
 };
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 impl Engine<'_> {
     pub(super) fn install_nominal_contexts(&mut self, program: &Program) -> R<()> {
@@ -32,13 +34,6 @@ impl Engine<'_> {
                     .schema_id(&declaration.owner)
                     .cloned()
                     .ok_or_else(|| self.err("context owner must be a generic nominal type"))?;
-                if self
-                    .result
-                    .nominal_constructor_positions
-                    .contains_key(&owner)
-                {
-                    return Err(self.err("contextual declarations for higher-kinded nominal types are not yet admitted"));
-                }
                 let arity = self.nominal_arities.get(&owner).copied().unwrap_or(0);
                 if let Some(&prior) = self.result.nominal_payload_positions.get(&owner) {
                     if family == ContextMethod::Map {
@@ -54,24 +49,26 @@ impl Engine<'_> {
                     }
                     continue;
                 }
-                let position =
-                    match declaration.payload {
-                        Some(position) if position < arity => position,
-                        None if arity == 1 => 0,
-                        _ if family == ContextMethod::Map => {
-                            return Err(self.err(
-                                "a multi-parameter Functor must designate a valid payload position",
-                            ))
-                        }
-                        _ => return Err(self.err(
-                            "a multi-parameter Foldable must designate a valid payload position",
-                        )),
-                    };
+                let kinded = self.result.nominal_constructor_positions.get(&owner);
+                let position = declaration
+                    .payload
+                    .or_else(|| (arity == 1).then_some(0))
+                    .filter(|position| {
+                        *position < arity && !kinded.is_some_and(|slots| slots.contains(position))
+                    })
+                    .ok_or_else(|| {
+                        self.err(if family == ContextMethod::Map {
+                            "a multi-parameter Functor must designate a valid payload position"
+                        } else {
+                            "a multi-parameter Foldable must designate a valid payload position"
+                        })
+                    })?;
                 self.result
                     .nominal_payload_positions
                     .insert(owner, position);
             }
         }
+        let mut conditional_maps = BTreeMap::new();
         for declaration in &program.context_instances {
             self.start = declaration.start;
             let owner = self
@@ -118,15 +115,22 @@ impl Engine<'_> {
                         "(~a -> ~m[~b]) -> T[~a] -> ~m[T[~b]] | traversal ~m"
                     }
                 };
+                let conditional_map = *role == ContextMethod::Map
+                    && self
+                        .result
+                        .nominal_constructor_positions
+                        .contains_key(&owner);
                 let invalid = format!(
                     "{} needs an explicit {}signature {expected}, keeping any independently quantified fixed arguments unchanged",
                     role.name(),
-                    if *role == ContextMethod::Traverse { "" } else { "unqualified " }
+                    if *role == ContextMethod::Traverse || conditional_map { "" } else { "unqualified " }
                 );
                 if params.len() != role.arity()
                     || param_types.iter().any(Option::is_none)
                     || result_type.is_none()
-                    || (*role != ContextMethod::Traverse && self.qualifiers.contains_key(start))
+                    || (*role != ContextMethod::Traverse
+                        && !conditional_map
+                        && self.qualifiers.contains_key(start))
                 {
                     return Err(self.err(invalid));
                 }
@@ -161,8 +165,42 @@ impl Engine<'_> {
                         ty: Class::constructor_obligation(*head),
                     });
                 }
-                if !valid_nominal_context_scheme(&owner, arity, position, *role, &scheme) {
+                if conditional_map {
+                    for (class, name) in self.qualifiers.get(start).into_iter().flatten() {
+                        let Some(AnnotationVariable::Constructor(head)) =
+                            signature.explicit.get(name)
+                        else {
+                            return Err(self.err(&invalid));
+                        };
+                        if Class::parse(class) != Some(Class::Functor) {
+                            return Err(self.err(&invalid));
+                        }
+                        scheme.constraints.push(Constraint {
+                            class: Class::Functor,
+                            ty: Class::constructor_obligation(*head),
+                        });
+                    }
+                }
+                if !valid_nominal_context_scheme(
+                    &owner,
+                    arity,
+                    position,
+                    self.result.nominal_constructor_positions.get(&owner),
+                    *role,
+                    &scheme,
+                ) {
                     return Err(self.err(invalid));
+                }
+                if conditional_map {
+                    let slots = nominal_functor_requirements(
+                        position,
+                        self.result.nominal_constructor_positions.get(&owner),
+                        &scheme,
+                    )
+                    .expect("validated functor scheme");
+                    if !slots.is_empty() {
+                        conditional_maps.insert(owner.clone(), slots);
+                    }
                 }
                 let symbol = self
                     .resolver
@@ -183,6 +221,12 @@ impl Engine<'_> {
             }
         }
         for ((owner, role), symbol) in &self.result.contextual_methods {
+            if *role != ContextMethod::Map && conditional_maps.contains_key(owner) {
+                self.start = self.resolver.symbol(*symbol).start;
+                return Err(self.err(
+                    "a conditional nominal Functor cannot register other contextual methods",
+                ));
+            }
             if *role == ContextMethod::Traverse
                 && [ContextMethod::Map, ContextMethod::Fold]
                     .iter()
@@ -228,19 +272,33 @@ impl Engine<'_> {
         let capabilities = std::sync::Arc::make_mut(&mut self.cx.capabilities);
         capabilities.register_context_methods(self.result.contextual_methods.keys().cloned());
         capabilities.register_nominal_payloads(self.result.nominal_payload_positions.clone());
+        for (owner, slots) in conditional_maps {
+            capabilities.register_functor_requirements(owner, slots);
+        }
         Ok(())
     }
 
     pub(super) fn validate_nominal_contexts(&mut self) -> R<()> {
         for ((owner, role), id) in &self.result.contextual_methods {
             if !self.result.bindings.get(id).is_some_and(|scheme| {
-                valid_nominal_context_scheme(
-                    owner,
-                    self.nominal_arities[owner],
-                    self.result.nominal_payload_positions[owner],
-                    *role,
-                    scheme,
-                )
+                let position = self.result.nominal_payload_positions[owner];
+                let slots = self.result.nominal_constructor_positions.get(owner);
+                let requirements_match = *role != ContextMethod::Map
+                    || nominal_functor_requirements(position, slots, scheme).is_some_and(|needs| {
+                        self.cx
+                            .capabilities
+                            .functor_requirements(owner)
+                            .map_or(needs.is_empty(), |declared| *declared == needs)
+                    });
+                requirements_match
+                    && valid_nominal_context_scheme(
+                        owner,
+                        self.nominal_arities[owner],
+                        self.result.nominal_payload_positions[owner],
+                        self.result.nominal_constructor_positions.get(owner),
+                        *role,
+                        scheme,
+                    )
             }) {
                 self.start = self.resolver.symbol(*id).start;
                 return Err(self.err("the checked nominal context method is not polymorphic at its declared signature"));

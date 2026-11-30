@@ -386,53 +386,37 @@ pub(crate) fn infer_live(p: &Program, resolver: &Resolution) -> R<InferResult> {
             Ok(())
         })?;
     }
-    for ((element, start, end), message) in e
-        .empty_sequences
-        .iter()
-        .map(|x| {
-            (
-                x,
-                "empty sequence has an ambiguous element type; add an annotation",
-            )
-        })
-        .chain(e.empty_dictionaries.iter().map(|x| {
-            (
-                x,
-                "empty dictionary has ambiguous key or value types; add an annotation",
-            )
-        }))
-    {
-        if e.cx
-            .free_vars(element)
-            .iter()
-            .any(|id| !e.explicit_variables.contains(id))
-        {
-            return Err(InferError {
-                kind: InferErrorKind::TypeError,
-                start: *start,
-                end: *end,
-                expected: None,
-                actual: None,
-                constraint: None,
-                message: message.into(),
-            });
-        }
-    }
-    for (argument, start, end) in &e.phantom_args {
-        if e.cx
-            .free_vars(argument)
-            .iter()
-            .any(|id| !e.explicit_variables.contains(id))
-        {
-            return Err(InferError {
-                kind: InferErrorKind::TypeError,
-                start: *start,
-                end: *end,
-                expected: None,
-                actual: None,
-                constraint: None,
-                message: "ambiguous phantom record parameter; annotate the record type".into(),
-            });
+    let ambiguities = [
+        (
+            &e.empty_sequences,
+            "empty sequence has an ambiguous element type; add an annotation",
+        ),
+        (
+            &e.empty_dictionaries,
+            "empty dictionary has ambiguous key or value types; add an annotation",
+        ),
+        (
+            &e.phantom_args,
+            "ambiguous phantom record parameter; annotate the record type",
+        ),
+    ];
+    for (occurrences, message) in ambiguities {
+        for (ty, start, end) in occurrences {
+            if e.cx
+                .free_vars(ty)
+                .iter()
+                .any(|id| !e.explicit_variables.contains(id))
+            {
+                return Err(InferError {
+                    kind: InferErrorKind::TypeError,
+                    start: *start,
+                    end: *end,
+                    expected: None,
+                    actual: None,
+                    constraint: None,
+                    message: message.into(),
+                });
+            }
         }
     }
     for typ in e.result.expressions.values_mut() {

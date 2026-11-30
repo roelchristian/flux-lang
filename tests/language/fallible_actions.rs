@@ -369,6 +369,90 @@ bad_cleanup : !(() ^ z) := ! =>
     }
 }
 
+fn retry_fixture(source: &str) -> Fixture {
+    let fixture = Fixture::canonical(source);
+    fixture.write(
+        "retry.flx",
+        include_str!("../../examples/modules/effects/retry.flx"),
+    );
+    fixture
+}
+
+#[test]
+fn retry_is_bounded_replayable_and_constructs_attempts_only_while_forced() {
+    retry_fixture(
+        r#"<< "./retry.flx" : rt
+again(error: n): b := 1b
+make(index: n): !(n ^ n) := ! =>
+    ? (< index 1000n) (^0 index) (^1 index)
+delayed(index: n): !(z ^ n) :=
+    broken := // 1z 0z
+    ! =>
+        ^1 broken
+failed : !(n ^ n) := ! =>
+    ^0 7n
+constructed := rt.retry 2n &again &delayed
+looped := rt.retry 999n &again &make
+!^ =>
+    ! print "constructed"
+    ! print (! looped)
+    ! print (! looped)
+    ! print (! (rt.replay 1n &again failed))
+"#,
+    )
+    .accepts("", "constructed\nok 1000\nok 1000\nerr 7\n");
+}
+
+#[test]
+fn retry_preserves_fatal_failure_and_compensation_does_not_follow_it() {
+    let fixture = retry_fixture(
+        r#"<< "./retry.flx" : rt
+again(error: s): b := 1b
+attempt(index: n): !(z ^ s) := ! =>
+    mark := ! print "once"
+    ^1 (// 1z 0z)
+cleanup : !(() ^ z) := ! =>
+    mark := ! print "must not run"
+    ^1 ()
+!^ =>
+    ! print (! (rt.compensate [cleanup] (rt.retry 4n &again &attempt)))
+"#,
+    );
+    for mode in ["", "run-hir"] {
+        let output = fixture.cli(mode, "");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(!output.status.success(), "{mode}");
+        assert_eq!(output.stdout, b"once\n", "{mode}: {stderr}");
+        assert!(
+            stderr.contains("division by zero") && !stderr.contains("uncaught operational failure"),
+            "{mode}: {stderr}"
+        );
+    }
+}
+
+#[test]
+fn retry_preserves_the_original_typed_error_span_on_exhaustion() {
+    let fixture = retry_fixture(
+        r#"<< "./retry.flx" : rt
+again(error: n): b := 1b
+attempt(index: n): !(z ^ n) := ! =>
+    ^0 index
+!^ =>
+    value := ^? (! (rt.retry 1n &again &attempt))
+    ()
+"#,
+    );
+    for mode in ["", "run-hir"] {
+        let output = fixture.cli(mode, "");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(!output.status.success(), "{mode}");
+        assert!(
+            stderr.contains("main.flx:4:") && stderr.contains("uncaught operational failure: n: 2"),
+            "{mode}: {stderr}"
+        );
+    }
+}
+
 fn bracket_fixture(source: &str) -> Fixture {
     let fixture = finalization_fixture(source);
     fixture.write(

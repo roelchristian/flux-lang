@@ -1056,3 +1056,31 @@ b : s -> z -> (z -> #row -> (z,b)) -> !(z^dataerr) := &arrow.fold_until
         );
     }
 }
+
+#[test]
+fn clock_operation_admission_rechecks_wall_and_monotonic_domains() {
+    let ir = checked_hir(r#"<< "clock"; wall := clock.now; tick := clock.monotonic;"#);
+    validate(&ir).unwrap();
+    let mut forged = ir.clone();
+    let wall = forged
+        .arena
+        .iter_mut()
+        .find(|node| {
+            matches!(
+                node.kind,
+                ExprKind::Call(Target::Builtin(CoreOp::ClockNow), _)
+                    | ExprKind::Reference(Target::Builtin(CoreOp::ClockNow))
+            )
+        })
+        .expect("checked wall-clock action");
+    match &mut wall.kind {
+        ExprKind::Call(target, _) | ExprKind::Reference(target) => {
+            *target = Target::Builtin(CoreOp::ClockMonotonic);
+        }
+        _ => unreachable!(),
+    }
+    assert!(validate(&forged)
+        .unwrap_err()
+        .message
+        .contains("structured I/O signature"));
+}
