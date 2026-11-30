@@ -795,6 +795,16 @@ fn lex_with<const TEXTUS: bool>(
             continue;
         }
         let start = i;
+        if TEXTUS {
+            if let Some(op) = [".=", ".@"]
+                .into_iter()
+                .find(|op| bytes[i..].starts_with(op.as_bytes()))
+            {
+                i += op.len();
+                emit(start, i);
+                continue;
+            }
+        }
         let template = if TEXTUS {
             text_template::kind(&bytes[start..])
         } else {
@@ -866,11 +876,26 @@ fn lex_with<const TEXTUS: bool>(
                 }
                 i + 1
             }
-            b'.' if bytes.get(i + 1).is_some_and(|b| ident_start(*b)) => {
-                take_while(bytes, i + 2, ident_continue)
-            }
-            b'.' if bytes.get(i + 1).is_some_and(u8::is_ascii_digit) => {
-                take_while(bytes, i + 2, |b| b.is_ascii_digit())
+            b'.' if bytes
+                .get(i + 1)
+                .is_some_and(|b| ident_start(*b) || b.is_ascii_digit()) =>
+            {
+                let mut end = i;
+                loop {
+                    end = if ident_start(bytes[end + 1]) {
+                        take_while(bytes, end + 2, ident_continue)
+                    } else {
+                        take_while(bytes, end + 2, |b| b.is_ascii_digit())
+                    };
+                    if !TEXTUS
+                        || bytes.get(end) != Some(&b'.')
+                        || !bytes
+                            .get(end + 1)
+                            .is_some_and(|b| ident_start(*b) || b.is_ascii_digit())
+                    {
+                        break end;
+                    }
+                }
             }
             _ if !b.is_ascii() => {
                 let scalar = source[start..]

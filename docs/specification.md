@@ -1070,6 +1070,28 @@ policy. Project fields with `.field` and tuple positions
 with one-based selectors such as `.1`. A table projection yields a column
 sequence; projection can infer an open field requirement.
 
+An attached projection path such as `.latest.value` or `.endpoints.1.x`
+is one unary selector. Its segments apply from left to right: `.latest.value x`
+means `.value (.latest x)`; `&.latest.value` is its first-class function.
+Ordinary checked projection rules apply at every segment, without implicit
+unwrapping of optional or result values. Whitespace separates two independent
+prefix selectors, as in `.value .latest x`. Historical policy retains the
+old boundary between adjacent selectors.
+
+Use `.= PATH VALUE ROOT` to replace a field or `.@ PATH F ROOT` to
+transform it. These forms require an authored path of named, total record
+fields. They preserve the root's checked type, field order and unchanged
+siblings; the callback receives the old field value once, and its returned
+value must have the same field type. They do not mutate, unwrap a context
+or execute an action. First-class lenses remain available for dynamically
+chosen paths. In a unary tacit body the root may be omitted.
+
+A field name alone, `.{site, slot}`, uses the corresponding lexical value
+and keeps the authored field order. A structural record in a tacit body may
+use attached projection puns, `.{.site, .slot, millimetres := .level}`.
+A projection pun takes its output label from the last named segment.
+A name appearing twice after pun expansion is a duplicate field error.
+
 A table is an ordered collection of same-type record or tuple rows.
 `#[...]` builds a table; `#:` takes a row sequence or nonempty record of
 equal-length columns; `:#` extracts rows. Ambiguous empty values need

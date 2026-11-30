@@ -1,7 +1,7 @@
 //! Prefix expression parsing and source application layout.
 
 use super::{
-    combinators, tacit, Binding, Expr, FormattingApplication, Origin, PResult, Parser,
+    combinators, structural, tacit, Binding, Expr, FormattingApplication, Origin, PResult, Parser,
     SyntaxPolicy, DIRECT_ARITY_LIMIT,
 };
 use crate::{
@@ -354,6 +354,21 @@ impl Parser {
                 operands.push(args);
                 Ok(Expr::Call("@@".into(), operands))
             }
+            ".=" | ".@" => self.structural_update(&t, effect),
+            p if structural::path(p) => {
+                structural::check_path(p, t.start..t.end)?;
+                let additional = structural::segments(p) - 1;
+                self.depth += additional;
+                let input = self.expr(effect);
+                self.depth -= additional;
+                let input = input?;
+                Ok(structural::project(
+                    p,
+                    input,
+                    t.start..t.end,
+                    &mut self.origins,
+                ))
+            }
             "." => Ok(tacit::identity(t.start..t.end, &mut self.origins)),
             "@*" | "@?" => {
                 self.admit_tacit_hook(&t)?;
@@ -381,6 +396,17 @@ impl Parser {
                         "if `&.` was an identity reference before a separate pure scope, write `(&.) =>`",
                     )
                     .with_excerpt(n.start + 1));
+                }
+                if structural::path(&n.text) {
+                    structural::check_path(&n.text, n.start..n.end)?;
+                    if self.depth + structural::segments(&n.text) >= 256 {
+                        return self.err("expression depth limit exceeded");
+                    }
+                    return Ok(structural::reference(
+                        &n.text,
+                        n.start..n.end,
+                        &mut self.origins,
+                    ));
                 }
                 if n.text == "." && t.end == n.start {
                     return Ok(tacit::identity(n.start..n.end, &mut self.origins));
@@ -467,8 +493,30 @@ impl Parser {
             if !seen.insert(n.clone()) {
                 return self.err(format!("duplicate record field `{n}`"));
             }
-            self.expect(":=")?;
-            fields.push((n, self.expr(effect)?));
+            let value = if historical_dot.is_none()
+                && self.syntax == super::SyntaxPolicy::Canonical
+                && matches!(self.peek(), "," | "}" | super::ITEM_BOUNDARY)
+            {
+                let token = &self.toks[self.pos - 1];
+                if !matches!(
+                    self.expression_binding(token)?,
+                    Some(Binding::Value | Binding::Constructor(0))
+                ) {
+                    return Err(Error::new(
+                        token.start,
+                        format!("no value in scope for record field pun `{n}`"),
+                    )
+                    .with_excerpt(token.end));
+                }
+                let value = Expr::Name(self.canonical(&n));
+                self.origins
+                    .push(Origin::new(&value, Some(token.start..token.end)));
+                value
+            } else {
+                self.expect(":=")?;
+                self.expr(effect)?
+            };
+            fields.push((n, value));
             self.data_separator()?;
         }
         Ok(fields)
@@ -525,6 +573,13 @@ impl Parser {
                 return Ok(expression);
             }
             if let Some(t) = self.toks.get(self.pos) {
+                if structural::path(&t.text) {
+                    let t = self.next()?;
+                    let span = t.start..t.end;
+                    structural::check_path(&t.text, span.clone())?;
+                    let expr = structural::reference(&t.text, span.clone(), &mut self.origins);
+                    return Ok(super::originated(expr, Some(span), &mut self.origins));
+                }
                 if matches!(self.expression_binding(t)?, Some(Binding::Callable(n) | Binding::Constructor(n)) if n > 0)
                 {
                     let t = self.next()?;
@@ -566,8 +621,8 @@ impl Parser {
                 {
                     return true
                 }
-                op if Self::prelude_binding(op).is_some()
-                    && op.starts_with('.')
+                op if ((Self::prelude_binding(op).is_some() && op.starts_with('.'))
+                    || structural::path(op))
                     && matches!(self.at(i + 1), ")" | ",") =>
                 {
                     return true
