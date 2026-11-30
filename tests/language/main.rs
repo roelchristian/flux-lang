@@ -2,6 +2,7 @@
 mod support;
 
 mod abstractio;
+mod aggregation;
 mod algebra_witnesses;
 mod calculus;
 mod callable_declarations;
