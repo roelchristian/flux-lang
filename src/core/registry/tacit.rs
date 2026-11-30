@@ -60,13 +60,17 @@ impl Builtin {
                 | SeqTraverse
                 | ArrayMap
                 | StreamMap
-                | StreamFilter,
+                | StreamFilter
+                | StreamTakeWhile
+                | StreamIterate,
             ) => (&[(0, 1)], true),
             Some(
                 ContextApply | OptAp | ResAp | ActionAp | ActionApResult | ActionApOptional
-                | ActResApply | ActOptApply | SeqAp,
+                | ActResApply | ActOptApply | SeqAp | StreamDrop,
             ) => (&[], true),
-            Some(Reduce | Fold | Scan | ArrayScan | StreamFoldWith) => (&[(0, 2)], true),
+            Some(Reduce | Fold | Scan | ArrayScan | StreamFoldWith | StreamScan) => {
+                (&[(0, 2)], true)
+            }
             Some(
                 ArrayReduce | ArrayReduceAxes | ArrayFold | ArrayFoldAxes | ArrayScanAxis
                 | StreamFold,

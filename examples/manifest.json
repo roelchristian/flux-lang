@@ -50,7 +50,7 @@
   },
   {
     "entry": "examples/basics/lazy-sequences.flx",
-    "stdout": "[0 1 1 2 3 5 8 13]\n[[0 1 1] [2 3 5] [8 13]]\n[2 10 21]\n"
+    "stdout": "[0 1 1 2 3 5 8 13]\n[[0 1 1] [2 3 5] [8 13]]\n[2 10 21]\n([0 2 6 14], [7 7 7])\n"
   },
   {
     "entry": "examples/basics/pipeline.flx",

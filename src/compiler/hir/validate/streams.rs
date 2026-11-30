@@ -25,18 +25,28 @@ pub(super) fn signature(op: CoreOp, xs: &[&Type], out: &Type, at: Span) -> Resul
                     if matches!(items.as_slice(), [item, updated]
                         if stream(out, item) && same(seed, updated))))
         }
+        (StreamIterate, [Type::Fun(input, output), seed], out) => {
+            same(input, seed) && same(seed, output) && stream(out, seed)
+        }
+        (StreamRepeat, [item], out) => stream(out, item),
         (StreamMap, [Type::Fun(input, output), plan], out) => {
             stream(plan, input) && stream(out, output)
         }
-        (StreamFilter, [Type::Fun(input, output), plan], out) => {
+        (StreamFilter | StreamTakeWhile, [Type::Fun(input, output), plan], out) => {
             output.as_ref() == &Type::Prim(Prim::B) && stream(plan, input) && stream(out, input)
         }
-        (StreamTake, [limit, plan], out) => {
+        (StreamTake | StreamDrop, [limit, plan], out) => {
             *limit == natural && plan.stream_element().is_some() && same(plan, out)
         }
         (StreamBatch, [size, plan], out) => {
             *size == natural
                 && matches!(out.stream_element(), Some(Type::Seq(elem)) if stream(plan, elem))
+        }
+        (StreamScan, [Type::Fun(acc, next), seed, plan], out) => {
+            same(seed, acc)
+                && stream(out, seed)
+                && matches!(next.as_ref(), Type::Fun(input, output)
+                    if stream(plan, input) && same(seed, output))
         }
         (StreamFold | StreamFoldWith, [_, _, plan], out) => {
             let seed_position = op.stream_fold_seed().expect("fold operand roles");

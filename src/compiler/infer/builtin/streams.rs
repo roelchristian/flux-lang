@@ -13,7 +13,7 @@ impl Engine<'_> {
         let want = want.map(|ty| self.cx.resolve(ty));
         let stream_item = want.as_ref().and_then(Type::stream_element);
         let hinted = match (op, want.as_ref(), stream_item) {
-            (StreamMap | StreamFold | StreamFoldWith, _, _) => None,
+            (StreamMap | StreamFold | StreamFoldWith | StreamScan, _, _) => None,
             (StreamBatch, _, Some(Type::Seq(item))) | (StreamCollect, Some(Type::Seq(item)), _) => {
                 Some(item.as_ref())
             }
@@ -33,13 +33,20 @@ impl Engine<'_> {
                 let advance = o(Type::Tuple(vec![item, state.clone()]));
                 (vec![state.clone(), f(state, advance)], source)
             }
+            StreamIterate => (vec![f(item.clone(), item.clone()), item], source),
+            StreamRepeat => (vec![item], source),
             StreamMap => {
                 let mapped = stream_item.cloned().unwrap_or_else(|| self.cx.fresh());
                 (vec![f(item, mapped.clone()), source], Type::stream(mapped))
             }
-            StreamFilter => (vec![f(item, p(Prim::B)), source.clone()], source),
-            StreamTake => (vec![natural, source.clone()], source),
+            StreamFilter | StreamTakeWhile => (vec![f(item, p(Prim::B)), source.clone()], source),
+            StreamTake | StreamDrop => (vec![natural, source.clone()], source),
             StreamBatch => (vec![natural, source], Type::stream(s(item))),
+            StreamScan => {
+                let acc = stream_item.cloned().unwrap_or_else(|| self.cx.fresh());
+                let callback = f(acc.clone(), f(item, acc.clone()));
+                (vec![callback, acc.clone(), source], Type::stream(acc))
+            }
             StreamFold | StreamFoldWith => {
                 let acc = want.unwrap_or_else(|| self.cx.fresh());
                 let callback = f(acc.clone(), f(item, acc.clone()));
@@ -75,10 +82,10 @@ impl Engine<'_> {
         // Infer the source before its callback, so an overloaded reference
         // sees the checked element type. Runtime operand order is unchanged.
         let order: &[usize] = match op {
-            StreamMap | StreamFilter => &[1, 0],
+            StreamMap | StreamFilter | StreamTakeWhile | StreamIterate => &[1, 0],
             StreamFold => &[2, 0, 1],
-            StreamFoldWith => &[2, 1, 0],
-            StreamTake | StreamBatch | StreamRange | StreamUnfold => &[0, 1],
+            StreamFoldWith | StreamScan => &[2, 1, 0],
+            StreamTake | StreamDrop | StreamBatch | StreamRange | StreamUnfold => &[0, 1],
             _ => &[0],
         };
         let mut never = false;

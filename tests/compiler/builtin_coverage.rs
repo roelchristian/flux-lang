@@ -1004,6 +1004,27 @@ const FLUXUS: &[Case] = &[
     ),
     ("stream.take", "stream.collect (stream.take 2n xs)", "[1 2]"),
     (
+        "stream.iterate",
+        "stream.collect (stream.take 3n (stream.iterate &addone 5n))",
+        "[5 6 7]",
+    ),
+    (
+        "stream.repeat",
+        "stream.collect (stream.take 2n (stream.repeat 5n))",
+        "[5 5]",
+    ),
+    ("stream.drop", "stream.collect (stream.drop 1n xs)", "[2 3]"),
+    (
+        "stream.takewhile",
+        "stream.collect (stream.takewhile &past (stream.drop 1n xs))",
+        "[2 3]",
+    ),
+    (
+        "stream.scan",
+        "stream.collect (stream.scan &+ 4n xs)",
+        "[4 5 7 10]",
+    ),
+    (
         "stream.batch",
         "stream.collect (stream.batch 2n xs)",
         "[[1 2] [3]]",
