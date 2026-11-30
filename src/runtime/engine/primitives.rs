@@ -655,6 +655,7 @@ impl Eval<'_> {
                 )
                 .map(V::Sequence);
             }
+            ComprehensionDictionary => return self.comprehension_dictionary(a(), a(), a(), span),
             TableRows | TableFrom => {
                 let v = a();
                 let schema = layout(schema, span)?;
@@ -670,7 +671,8 @@ impl Eval<'_> {
                 }
                 return Table::try_from_rows(column_rows(&v, span)?, schema, span);
             }
-            Rows => match a() {
+            Rows | ComprehensionRows => match a() {
+                V::Sequence(rows) if op == ComprehensionRows => Ok(V::Sequence(rows)),
                 V::Table(table) => Ok(V::Sequence(table.materialize_rows(span)?)),
                 _ => Err(":# expects a table"),
             },

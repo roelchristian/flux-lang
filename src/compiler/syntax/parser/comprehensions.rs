@@ -1,4 +1,4 @@
-//! Lower sequence comprehensions to checked, ordered collection operations.
+//! Lower comprehensions to checked, ordered collection operations.
 
 use super::{originated, Binding, Expr, Origin, PResult, Parser, Stmt, TypeAnnotation};
 use crate::{lexer::is_ident, Error};
@@ -68,13 +68,17 @@ impl Parser {
         self.comprehension_piece(|p| p.comprehension_callback(level, ends))
     }
 
-    pub(super) fn sequence_comprehension(
+    pub(super) fn collection_comprehension(
         &mut self,
         level: usize,
+        opener: &str,
         source: impl FnOnce(&mut Self) -> PResult<Expr>,
     ) -> PResult<Expr> {
+        let dictionary = opener == "#{";
+        let table = opener == "#[";
+        let closing = if dictionary { "}" } else { "]" };
         let separator = self
-            .comprehension_separator("]")
+            .comprehension_separator(closing)
             .expect("caller checked for a stage separator");
         let opening = self.toks[self.pos - 1].start;
         let projection_start = self.pos;
@@ -84,43 +88,67 @@ impl Parser {
             self.pos = separator + 1;
             let first = self.ident()?;
             self.expect(":")?;
-            let input = push_stage(&mut stages, opening, self.comprehension_piece(source)?);
+            let input = self.comprehension_piece(source)?;
+            let input = push_stage(&mut stages, opening, self.comprehension_input(input, table));
             self.scopes
                 .push(HashMap::from([(first.clone(), Binding::Value)]));
-            let elements = self.named_comprehension_tail(false, projection_start, separator);
+            let elements = self.named_comprehension_tail(projection_start, separator, opener);
             self.scopes.pop();
             let (qualifiers, projection) = elements?;
             let span = opening..self.offset();
             let generated = self.named_comprehension(first, input, qualifiers, projection, span);
-            push_stage(&mut stages, opening, generated)
+            let pairs = push_stage(&mut stages, opening, generated);
+            if dictionary {
+                let position = self.offset();
+                let key = self.dictionary_part_callback(".1", position);
+                let value = self.dictionary_part_callback(".2", position);
+                let result = self.dictionary_stage(key, value, pairs);
+                push_stage(&mut stages, opening, result)
+            } else {
+                pairs
+            }
         } else {
             // Parse the projection in its own scope, but emit its
             // construction only after the input and all prefilters.
-            let projection = self.callback_piece(level, &[";"])?;
+            let projection =
+                self.callback_piece(level, if dictionary { &[":"] } else { &[";"] })?;
+            let value = if dictionary {
+                self.expect(":")?;
+                Some(self.callback_piece(level, &[";"])?)
+            } else {
+                None
+            };
             self.expect(";")?;
-            let mut name = push_stage(&mut stages, opening, self.comprehension_piece(source)?);
+            let input = self.comprehension_piece(source)?;
+            let mut name = push_stage(&mut stages, opening, self.comprehension_input(input, table));
             let mut count = 0;
             while self.eat(",") {
                 count += 1;
                 self.limit_comprehension_qualifiers(count)?;
-                let callback = self.callback_piece(level, &[",", ";", "]"])?;
+                let callback = self.callback_piece(level, &[",", ";", closing])?;
                 name = push_stage(
                     &mut stages,
                     opening,
                     self.comprehension_stage("?:", callback, name),
                 );
             }
-            push_stage(
-                &mut stages,
-                opening,
-                self.comprehension_stage("@:", projection, name),
-            )
+            let projected = if let Some(value) = value {
+                self.dictionary_stage(projection, value, name)
+            } else {
+                self.comprehension_stage("@:", projection, name)
+            };
+            push_stage(&mut stages, opening, projected)
         };
+        if self.peek() == ";" && dictionary {
+            return self.err(
+                "dictionary comprehensions do not support postselection; filter the source instead",
+            );
+        }
         if self.eat(";") {
             let mut count = 1;
             loop {
                 self.limit_comprehension_qualifiers(count)?;
-                let callback = self.callback_piece(level, &[",", "]"])?;
+                let callback = self.callback_piece(level, &[",", closing])?;
                 name = push_stage(
                     &mut stages,
                     opening,
@@ -132,9 +160,15 @@ impl Parser {
                 count += 1;
             }
         }
-        self.expect("]")?;
+        self.expect(closing)?;
         let span = opening..self.toks[self.pos - 1].end;
         let body = self.finish_comprehension(stages, span.clone());
+        let body = if table {
+            self.origins.push(Origin::new(&body, Some(span.clone())));
+            Expr::Call("#[".into(), vec![body])
+        } else {
+            body
+        };
         let mut pending = vec![(&body, self.depth)];
         while let Some((expr, depth)) = pending.pop() {
             if depth >= MAX_EXPANSION {
@@ -256,9 +290,9 @@ impl Parser {
 
     fn named_comprehension_tail(
         &mut self,
-        effect: bool,
         projection_start: usize,
         separator: usize,
+        opener: &str,
     ) -> PResult<(Vec<Qualifier>, Piece)> {
         let mut qualifiers = Vec::new();
         while self.eat(",") {
@@ -270,7 +304,7 @@ impl Parser {
                 if !generate {
                     self.expect(":=")?;
                 }
-                let value = self.ordinary_comprehension_piece(effect)?;
+                let value = self.ordinary_comprehension_piece(false)?;
                 let bindings = self.scopes.last_mut().expect("named comprehension scope");
                 if bindings.insert(name.clone(), Binding::Value).is_some() {
                     return Err(Error::new(
@@ -279,24 +313,117 @@ impl Parser {
                     ));
                 }
                 qualifiers.push(if generate {
-                    Qualifier::Generate(name, value)
+                    Qualifier::Generate(name, self.comprehension_input(value, opener == "#["))
                 } else {
                     Qualifier::Bind(name, value)
                 });
             } else {
-                qualifiers.push(Qualifier::Select(
-                    self.ordinary_comprehension_piece(effect)?,
-                ));
+                qualifiers.push(Qualifier::Select(self.ordinary_comprehension_piece(false)?));
             }
         }
         let end = self.pos;
         self.pos = projection_start;
-        let projection = self.ordinary_comprehension_piece(effect)?;
+        let projection = if opener == "#{" {
+            let key = self.ordinary_comprehension_piece(false)?;
+            self.expect(":")?;
+            let value = self.ordinary_comprehension_piece(false)?;
+            self.dictionary_projection(key, value)
+        } else {
+            self.ordinary_comprehension_piece(false)?
+        };
         if self.pos != separator {
             return self.err("expected `;` after comprehension projection");
         }
         self.pos = end;
         Ok((qualifiers, projection))
+    }
+
+    fn dictionary_projection(&mut self, key: Piece, value: Piece) -> Piece {
+        let mark = self.origins.len();
+        let span = key.span.start..value.span.end;
+        let parts = [key, value]
+            .into_iter()
+            .map(|part| {
+                let expression = part.into_expr(&mut self.origins);
+                self.dictionary_thunk(expression)
+            })
+            .collect();
+        Piece::detach(Expr::Tuple(parts), span, mark, &mut self.origins)
+    }
+
+    fn dictionary_part_callback(&mut self, selector: &str, at: usize) -> Piece {
+        // Named qualifiers have already produced delayed key/value pairs.
+        // Apply exactly the selected thunk in the checked dictionary kernel.
+        let mark = self.origins.len();
+        let source = "\0comprehension:dictionary-item";
+        let pair = self.comprehension_name(source.into());
+        let thunk = originated(
+            Expr::Call(selector.into(), vec![pair]),
+            None,
+            &mut self.origins,
+        );
+        let unit = originated(Expr::Unit, None, &mut self.origins);
+        let body = originated(
+            Expr::Call("@".into(), vec![thunk, unit]),
+            None,
+            &mut self.origins,
+        );
+        Piece::detach(
+            Expr::Lambda(vec![source.into()], Box::new(body)),
+            at..at,
+            mark,
+            &mut self.origins,
+        )
+    }
+
+    fn dictionary_stage(&mut self, key: Piece, value: Piece, input: String) -> Piece {
+        let mark = self.origins.len();
+        let span = key.span.start..value.span.end;
+        let key = key.into_expr(&mut self.origins);
+        let value = value.into_expr(&mut self.origins);
+        let input = self.comprehension_name(input);
+        Piece::detach(
+            Expr::Call(
+                crate::core::comprehensio::DICTIONARY.into(),
+                vec![key, value, input],
+            ),
+            span,
+            mark,
+            &mut self.origins,
+        )
+    }
+
+    fn dictionary_thunk(&mut self, value: Expr) -> Expr {
+        originated(
+            Expr::TypedLambda(
+                vec!["\0comprehension:dictionary-unit".into()],
+                vec![Some(TypeAnnotation::unit())],
+                Box::new(value),
+            ),
+            None,
+            &mut self.origins,
+        )
+    }
+
+    pub(super) fn dictionary_comprehension_here(&self) -> bool {
+        // Older dictionary entries used semicolons, which are ambiguous with
+        // named generators after a key:value projection. Preserve them here.
+        self.syntax == super::SyntaxPolicy::Canonical && self.comprehension_separator("}").is_some()
+    }
+
+    fn comprehension_input(&mut self, input: Piece, table: bool) -> Piece {
+        if !table {
+            return input;
+        }
+        let mark = self.origins.len();
+        let span = input.span.clone();
+        let input = input.into_expr(&mut self.origins);
+        Piece::detach(
+            Expr::Call(crate::core::comprehensio::ROWS.into(), vec![input]),
+            span,
+            mark,
+            &mut self.origins,
+        )
     }
 
     fn comprehension_name(&mut self, name: String) -> Expr {

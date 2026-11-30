@@ -174,7 +174,7 @@ idempotent and is not migration.
 Use newlines between computational items, commas in compact data, and
 `|` before array dimensions (`array[z | 2 4]`; rank zero `array[z |]`).
 An authored semicolon separates stages inside a
-[sequence comprehension](#sequence-comprehensions). It is not a canonical
+[comprehension](#sequence-comprehensions). It is not a canonical
 statement, record-field, or dimension separator. In comments and literals
 it remains ordinary text.
 
@@ -796,7 +796,7 @@ This is a design charter, not a grammar for inventing operators. Use
 | `<`, `>` | Order, sorting and extremal reductions | `<`, `>=`, `<:`, `>:`, `</`, `>/` |
 | `\|` | Alternatives and delimiter-led transformations | `\| =>`, `\|:`, `\|\|`; standalone `\|` also denotes absolute value in expression position |
 | `$` | Pipeline or tacit positional input | `$`, `$1`, `$2` |
-| `;` | Sequence-comprehension stage separator | `[PROJECTION ; SOURCE ; POSTPREDICATE]`; not callable. |
+| `;` | Comprehension stage separator | `[PROJECTION ; SOURCE ; POSTPREDICATE]`; not callable. |
 
 Derivative suffixes are design tendencies for registered operators,
 not a set of automatic rewrites or parsing rules:
@@ -1093,6 +1093,37 @@ filtered := [(x, y) ; x: xs, y: xs, < x y ; < .2 3z]
 The first result is `[(2, 1, 3) (2, 2, 4) (3, 1, 4) (3, 2, 5) (3, 3, 6)]`;
 the second is `[(1, 2)]`. See the runnable
 [named comprehension example](../examples/basics/comprehensions-named.flx).
+
+### Table and dictionary comprehensions
+
+`#[ROW ; SOURCE, ... ; POSTPREDICATE]` uses the same qualifier and
+postselection stages as the sequence form. The projected type must
+be a record or tuple, even when the result is empty. The result is a
+table with the checked row schema; the predicates see source items
+before projection and projected rows afterward. A table comprehension
+can take a sequence or a table as its source, including for a named
+generator. Table rows are visited in their stored order. Sequence and
+dictionary comprehensions require sequence sources.
+
+`#{KEY : VALUE ; SOURCE, ...}` projects a key and a value separately.
+In the implicit form these are independent unary tacit bodies; in the
+named form they are ordinary expressions that see the generator bindings.
+Keys must satisfy `hash`, and the dictionary preserves insertion order.
+Keys are evaluated and checked for duplicates before their corresponding
+values are evaluated, as in dictionary literals. Dictionary comprehensions
+admit preselection, but not a second semicolon: filter the source before
+constructing the dictionary. This dictionary form is canonical-only:
+historical mode keeps semicolons between dictionary literal entries.
+
+```flux
+xs := [1z 2z 3z]
+squares := #[(., * . .) ; xs, > . 1z ; < .2 10z]
+selected := #[(.2, .1) ; squares, > .2 4z]
+lookup := #{ x : y ; x: xs, y := * x x, > y 1z }
+```
+
+See the runnable
+[collection comprehension example](../examples/basics/comprehensions-collections.flx).
 
 ### Open structural rows
 

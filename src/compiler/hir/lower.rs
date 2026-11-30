@@ -689,6 +689,7 @@ impl Lower<'_> {
             )
         ) && table_schema.is_none()
             && !deferred
+            && !(ty == Type::Never && matches!(&kind, Call(Target::Builtin(CoreOp::TableRows), _)))
         {
             return Err(Boundary::unsupported(
                 span,

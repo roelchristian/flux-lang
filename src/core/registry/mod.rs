@@ -364,6 +364,20 @@ pub static REGISTRY: &[Builtin] = with_math_catalog!(math_registry(
     prelude!(LeftJoin, "*?", 4, Table, Collection, equality: Equality::Structural),
     internal!(Execute, "!", 1, Effect, Dependent, effect: ExecuteAction),
     internal!(TableRows, "#[", 1, Table, Collection),
+    internal!(
+        ComprehensionDictionary,
+        "\0comprehensio.dictionary",
+        3,
+        Household,
+        Collection
+    ),
+    internal!(
+        ComprehensionRows,
+        "\0comprehensio.rows",
+        1,
+        Table,
+        Collection
+    ),
     internal!(ToNatural, ":n", 1, Conversion, Elementwise),
     internal!(ToInteger, ":z", 1, Conversion, Elementwise),
     internal!(ToRational, ":q", 1, Conversion, Elementwise),

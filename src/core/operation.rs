@@ -32,6 +32,8 @@ pub enum CoreOp {
     Product,
     Count,
     TableRows,
+    ComprehensionDictionary,
+    ComprehensionRows,
     TableFrom,
     Rows,
     Filter,

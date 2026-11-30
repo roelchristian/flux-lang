@@ -265,6 +265,40 @@ impl Engine<'_> {
             self.saw_result = true;
         }
         let result = match n {
+            crate::core::comprehensio::ROWS => {
+                let input = self.expr(env, &args[0], None, effect)?;
+                match self.cx.resolve(&input) {
+                    Type::Seq(_) | Type::Never => input,
+                    Type::Table(row) => s(*row),
+                    Type::Var(_) => {
+                        let row = self.cx.fresh();
+                        let sequence = s(row);
+                        self.unify(&input, &sequence)?;
+                        sequence
+                    }
+                    _ => {
+                        return Err(
+                            self.err("table comprehension source must be a sequence or table")
+                        )
+                    }
+                }
+            }
+            crate::core::comprehensio::DICTIONARY => {
+                let (key, value) = match want.map(|ty| self.cx.resolve(ty)) {
+                    Some(Type::Dict(key, value)) => (*key, *value),
+                    _ => (self.cx.fresh(), self.cx.fresh()),
+                };
+                let item = self.cx.fresh();
+                let source = self.expr(env, &args[2], Some(&s(item.clone())), effect)?;
+                let k = self.expr(env, &args[0], Some(&f(item.clone(), key.clone())), effect)?;
+                let v = self.expr(env, &args[1], Some(&f(item, value.clone())), effect)?;
+                if [source, k, v].contains(&Type::Never) {
+                    Type::Never
+                } else {
+                    self.req(Class::Hash, &key)?;
+                    Type::Dict(b(key), b(value))
+                }
+            }
             crate::core::textus::RENDER_SCALAR => self.text_render_call(env, &args[0], None)?,
             crate::core::textus::RENDER_FORMAT => {
                 self.text_render_call(env, &args[0], Some(&args[1]))?
@@ -504,19 +538,20 @@ impl Engine<'_> {
                 self.extend_columns(out, &columns)?
             }
             "#[" => {
-                let Expr::Array(rows) = &args[0] else {
-                    return Err(self.err("expected table rows"));
-                };
                 let row = match want.map(|x| self.cx.resolve(x)) {
                     Some(Type::Table(row)) => *row,
                     _ => self.cx.fresh(),
                 };
-                for ex in rows {
-                    self.expr(env, ex, Some(&row), effect)?;
+                if let Expr::Array(rows) = &args[0] {
+                    for ex in rows {
+                        self.expr(env, ex, Some(&row), effect)?;
+                    }
+                    self.result
+                        .expressions
+                        .insert(self.syntax_id(&args[0]), s(row.clone()));
+                } else if self.expr(env, &args[0], Some(&s(row.clone())), effect)? == Type::Never {
+                    return Ok(Type::Never);
                 }
-                self.result
-                    .expressions
-                    .insert(self.syntax_id(&args[0]), s(row.clone()));
                 match self.cx.resolve(&row) {
                     Type::Record(_) | Type::Tuple(_) => {}
                     ref ty if self.is_record_schema(ty) => {}

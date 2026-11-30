@@ -263,6 +263,8 @@ fn target(
                         | CoreOp::ApplyTuple
                         | CoreOp::Execute
                         | CoreOp::Default
+                        | CoreOp::ComprehensionDictionary
+                        | CoreOp::ComprehensionRows
                         | CoreOp::RenderScalar
                         | CoreOp::RenderFormat
                 )
@@ -745,6 +747,51 @@ pub fn validate(p: &HirProgram) -> Result<(), Error> {
                 }
                 if let Target::Builtin(op) = t {
                     let spec = builtins::for_operation(*op).expect("validated target");
+                    if *op == CoreOp::ComprehensionRows {
+                        let accepted = match (&p.node(ids[0]).ty, &node.ty) {
+                            (Type::Never, Type::Never) => true,
+                            (Type::Table(source) | Type::Seq(source), Type::Seq(row)) => {
+                                operations::relational_same(source, row)
+                            }
+                            _ => false,
+                        };
+                        if !accepted {
+                            return Err(invalid(at, "invalid HIR table comprehension source"));
+                        }
+                    }
+                    if *op == CoreOp::TableRows {
+                        let input = &p.node(ids[0]).ty;
+                        let accepted = match (input, &node.ty) {
+                            (Type::Never, Type::Never) => true,
+                            (Type::Seq(source), Type::Table(row)) => {
+                                operations::relational_same(source, row)
+                            }
+                            _ => false,
+                        };
+                        if !accepted {
+                            return Err(invalid(at, "invalid HIR table row projection"));
+                        }
+                    }
+                    if *op == CoreOp::ComprehensionDictionary {
+                        let inputs = ids.iter().map(|id| &p.node(*id).ty).collect::<Vec<_>>();
+                        if !(node.ty == Type::Never && inputs.contains(&&Type::Never)) {
+                            let (
+                                [Type::Fun(k_in, k_out), Type::Fun(v_in, v_out), Type::Seq(item)],
+                                Type::Dict(key, value),
+                            ) = (inputs.as_slice(), &node.ty)
+                            else {
+                                return Err(invalid(at, "invalid HIR dictionary comprehension"));
+                            };
+                            if !(operations::relational_same(k_in, item)
+                                && operations::relational_same(v_in, item)
+                                && operations::relational_same(k_out, key)
+                                && operations::relational_same(v_out, value))
+                            {
+                                return Err(invalid(at, "invalid HIR dictionary projection types"));
+                            }
+                            capabilities.require(crate::types::Class::Hash, key, at)?;
+                        }
+                    }
                     if matches!(op, CoreOp::RenderScalar | CoreOp::RenderFormat) {
                         use crate::core::textus;
                         let input = &p.node(ids[0]).ty;

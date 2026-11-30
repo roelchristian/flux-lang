@@ -1,0 +1,11 @@
+--- Build rows and lookups with the same source and qualifier syntax.
+
+xs := [1z 2z 3z]
+squares := #[(., * . .) ; xs, > . 1z ; < .2 10z]
+selected := #[(.2, .1) ; squares, > .2 4z]
+lookup := #{ x : y ; x: xs, y := * x x, > y 1z }
+
+!^ =>
+    ! print (:# squares)
+    ! print (:# selected)
+    ! print lookup

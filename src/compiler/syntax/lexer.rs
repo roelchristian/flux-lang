@@ -79,12 +79,17 @@ impl Delimiter {
 
 /// Authored semicolons immediately inside collection-expression delimiters.
 /// Lexical candidates only: the parser checks stage count and grammar.
-pub(crate) fn comprehension_separators(tokens: &[Token]) -> std::collections::HashSet<usize> {
+pub(crate) fn comprehension_separators(
+    tokens: &[Token],
+    canonical_dictionary: bool,
+) -> std::collections::HashSet<usize> {
     let mut stack = Vec::new();
     let mut stages = std::collections::HashSet::new();
     for (i, token) in tokens.iter().enumerate() {
         if let Some(delimiter) = Delimiter::opening(&token.text) {
             let candidate = match token.text.as_str() {
+                "#[" => true,
+                "#{" => canonical_dictionary,
                 "[" => !i
                     .checked_sub(1)
                     .is_some_and(|j| tokens[j].text == "array" && tokens[j].end == token.start),
