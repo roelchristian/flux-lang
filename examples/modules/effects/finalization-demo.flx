@@ -1,0 +1,16 @@
+<< "./finalization.flx" : fin
+
+work : !(z ^ s) := ! =>
+    mark := ! print "work"
+    ^0 "primary"
+
+close : !(() ^ z) := ! =>
+    mark := ! print "close"
+    ^0 13z
+
+plan := fin.ensure work close
+
+!^ =>
+    ! print "suspended"
+    ! print (! plan)
+    ! print (! plan)
