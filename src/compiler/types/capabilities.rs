@@ -58,7 +58,9 @@ impl Capabilities {
                 Functor => functor,
                 Applicative => applicative,
                 Monad => applicative && methods.contains(&Bind),
-                TraversalEffect | Foldable | Traversable => false,
+                Foldable => methods.contains(&Fold),
+                Traversable => functor && methods.contains(&Fold) && methods.contains(&Traverse),
+                TraversalEffect => false,
             }
         })
     }
@@ -290,7 +292,19 @@ pub(crate) fn valid_nominal_context_scheme(
     role: ContextMethod,
     scheme: &super::Scheme,
 ) -> bool {
+    use super::nominal_traversal::PayloadSlot;
     use Type::*;
+    let slot = PayloadSlot {
+        arity,
+        index: position,
+    };
+    match role {
+        ContextMethod::Fold => return slot.accepts_fold(owner, scheme),
+        ContextMethod::Traverse => {
+            return slot.accepts_traverse(owner, scheme, Class::TraversalEffect)
+        }
+        _ => {}
+    }
     if !scheme.constraints.is_empty() || !scheme.row_lacks.is_empty() {
         return false;
     }
@@ -337,7 +351,9 @@ pub(crate) fn valid_nominal_context_scheme(
             if **from == Var(*input) && **to == Var(*result))
         };
         match role {
-            ContextMethod::Pure => unreachable!("validated pure above"),
+            ContextMethod::Pure | ContextMethod::Fold | ContextMethod::Traverse => {
+                unreachable!("validated structural and pure methods above")
+            }
             ContextMethod::Map => is_mapper(first),
             ContextMethod::Apply => {
                 checked_nominal_payload(first, owner, position, result_args, PartialEq::eq)

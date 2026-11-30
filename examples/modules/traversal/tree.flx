@@ -8,6 +8,12 @@ tree[~a] ::
 functor tree ::
     map := &map
 
+foldable tree ::
+    fold := &fold
+
+traversable tree ::
+    traverse := &traverse
+
 map(f: ~a -> ~b, t: tree[~a]): tree[~b] := ?= t =>
     leaf x   : leaf (@ f x)
     node l r : node (map f l) (map f r)

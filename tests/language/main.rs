@@ -18,6 +18,7 @@ mod inference_basics;
 mod kinds;
 mod nary_tacit;
 mod nominal_functors;
+mod nominal_traversal;
 mod numerus;
 mod offside_layout;
 mod operatoria;

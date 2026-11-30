@@ -4,8 +4,9 @@
 //! type-directed witness edges. Independently derive which root callable
 //! shells must be available before any initializer runs. Never add a value
 //! initializer to this plan or change the lexical groups.
-use super::{invalid, Error, ExprKind, HirProgram, Span, SymbolId, Target};
+use super::{invalid, CoreOp, Error, ExprKind, HirProgram, Span, SymbolId, Target, Type};
 use crate::core::operation::{ContextForm, ContextMethod};
+use crate::hir::ExprNode;
 use crate::{hir::program::EarlyCallables, resolve::strongly_connected_components};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
@@ -15,17 +16,58 @@ enum Dependency {
     Abstract(ContextMethod),
 }
 
-fn dependency(kind: &ExprKind) -> Option<Dependency> {
+fn dependency(p: &HirProgram, node: &ExprNode) -> Option<Dependency> {
     use Dependency::*;
-    let target = match kind {
+    let target = match &node.kind {
         ExprKind::Load(id) => return Some(Lexical(*id)),
         ExprKind::Call(target, _) | ExprKind::Reference(target) => target,
         _ => return None,
     };
+    let structural = match target {
+        Target::Builtin(CoreOp::Fold) => Some((ContextMethod::Fold, 3)),
+        Target::Builtin(op) | Target::Contextual(op, _) => ContextForm::alias(*op)
+            .or_else(|| op.context_signature().map(|sig| sig.form))
+            .filter(|form| form.collects())
+            .map(|form| {
+                (
+                    ContextMethod::Traverse,
+                    if form == ContextForm::Collect { 1 } else { 2 },
+                )
+            }),
+        _ => None,
+    };
+    if let Some((role, arity)) = structural {
+        let source = match &node.kind {
+            ExprKind::Call(_, operands) => &p.node(*operands.last()?).ty,
+            ExprKind::Reference(_) => {
+                let mut signature = &node.ty;
+                for _ in 0..arity - 1 {
+                    let Type::Fun(_, tail) = signature else {
+                        return None;
+                    };
+                    signature = tail;
+                }
+                let Type::Fun(source, _) = signature else {
+                    return None;
+                };
+                source
+            }
+            _ => return None,
+        };
+        return match source {
+            Type::ApplyCtor(..) => Some(Abstract(role)),
+            source => source.nominal_parts().and_then(|(owner, _)| {
+                p.contextual_methods
+                    .get(&(owner.clone(), role))
+                    .copied()
+                    .map(Concrete)
+            }),
+        };
+    }
     match target {
         Target::Symbol(id) => Some(Lexical(*id)),
         Target::NominalContext(_, id) => Some(Concrete(*id)),
-        // Native traversal-effect operations cannot select an open instance.
+        // Source traversal dependencies were handled above under their distinct evidence role.
         Target::Contextual(op, _) => ContextForm::evidence_form(*op)
             .and_then(ContextMethod::from_form)
             .map(Abstract),
@@ -90,7 +132,7 @@ pub(super) fn plan(p: &HirProgram, begins: &[usize]) -> Result<Option<EarlyCalla
         // subtree for each root. Include nested closures and suspended
         // bodies conservatively: their values can escape through callbacks.
         for node in &p.arena[begins[def.body.0]..=def.body.0] {
-            let dependency = match dependency(&node.kind) {
+            let dependency = match dependency(p, node) {
                 Some(Dependency::Lexical(id)) => roots.get(&id).copied(),
                 Some(Dependency::Concrete(id)) => {
                     Some(roots.get(&id).copied().ok_or_else(|| {

@@ -2485,7 +2485,7 @@ Traversable is both Foldable and Functor, but need not be Applicative.
 | Action (`!a`) | Yes | Yes | Yes | No | No |
 | `actres[e,a]` (fixed `e`) | Yes | Yes | Yes | No | No |
 | `actopt[a]` | Yes | Yes | Yes | No | No |
-| Admitted source nominal | With an explicit declaration | With an explicit declaration | With an explicit declaration | No | No |
+| Admitted source nominal | With an explicit declaration | With an explicit declaration | With an explicit declaration | With an explicit declaration | With an explicit declaration |
 
 Reusing one constructor variable never permits mixing contexts or changing
 a fixed error type. An action of type `!(a^e)` or `!(?a)` supplies only
@@ -2665,11 +2665,37 @@ effect evidence has been resolved. Invalid evidence is rejected before
 execution; the runtime never falls back to evaluating an unavailable
 callback based on the value's representation.
 
-#### Ordered tree traversal in a source library
+#### Nominal structural instances
 
-The [tree module](../examples/modules/traversal/demo.flx) defines ordered
-map, fold and traversal over a finite binary sum. It does not register the
-nominal tree as a Traversable compiler instance. The traversal accepts any supported
+The declaring module may register a root fold with
+`foldable T ::` and one indented `fold := &fold_T` method. The method
+must be independently quantified at
+`(~b -> ~a -> ~b) -> ~b -> T[~a] -> ~b`, with no payload qualifiers.
+This supplies `/:` for the nominal constructor, including first-class
+references and instantiation of `foldable ~t`. A standalone Foldable
+for a multi-parameter type uses the same explicit payload-slot notation
+as Functor, for example `foldable T[2] ::`. If the type also supplies
+Functor, both declarations share its designated slot. Fold and
+traversal preserve every other type argument.
+
+A type with Functor and Foldable may register one
+`traversable T ::` declaration containing `traverse := &traverse_T`.
+Its local callable must have
+`(~a -> ~m[~b]) -> T[~a] -> ~m[T[~b]] | traversal ~m`.
+The payloads and the effect head are independently quantified. This
+supplies the source role of `@>/` and, using a typed identity callback,
+`@//`; the effect role still requires a separately checked ordered
+traversal effect. In particular, declaring a nominal Applicative neither
+grants nor substitutes for the effect capability.
+
+The compiler checks signatures and lexical dependencies, not whether the
+user method is lawful. A source method authors its own callback order and
+construction timing. Calls do not implicitly force actions. A method that
+must defer callback construction or propagate early termination should
+delegate to the ordered traversal kernel of a built-in source.
+
+The [tree module](../examples/modules/traversal/demo.flx) registers ordered
+map, fold and traversal over a finite binary sum. Its method accepts any supported
 `traversal ~m`: it collects leaves left to right with a bounded work
 stack, uses the checked sequence traversal for the effect, and maps a
 pure decoder over each successful result to restore the original tree

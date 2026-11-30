@@ -91,6 +91,8 @@ pub(in crate::hir_eval) enum Function {
     Core(CoreOp, Type, Option<Rc<TableSchema>>),
     Constructor(SymbolId, usize),
     Projection(Box<str>),
+    /// Internal checked identity for deriving collect from source traversal.
+    Identity,
 }
 #[derive(Clone)]
 pub(in crate::hir_eval) struct Fun {

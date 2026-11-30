@@ -4,6 +4,7 @@ mod contextual;
 mod lexical;
 mod nominal_dependencies;
 mod nominal_functors;
+mod nominal_structures;
 mod operations;
 mod records;
 mod streams;
@@ -531,7 +532,18 @@ pub fn validate(p: &HirProgram) -> Result<(), Error> {
                         inputs.push(arg.as_ref());
                         output = tail;
                     }
-                    let class = abstract_contextual_signature(*op, *head, &inputs, output, at)?;
+                    let class = if nominal_structures::signature(
+                        &capabilities,
+                        *op,
+                        Some(*head),
+                        &inputs,
+                        output,
+                        at,
+                    )? {
+                        crate::types::Class::TraversalEffect
+                    } else {
+                        abstract_contextual_signature(*op, *head, &inputs, output, at)?
+                    };
                     capabilities.structure(*op, &inputs, output, at)?;
                     capabilities.require(
                         class,
@@ -608,7 +620,16 @@ pub fn validate(p: &HirProgram) -> Result<(), Error> {
                         } else if text_monoid {
                             text_monoid_signature(*op, &inputs, output, at)?;
                         } else if contextual {
-                            contextual_signature(*op, &inputs, output, at)?;
+                            if !nominal_structures::signature(
+                                &capabilities,
+                                *op,
+                                None,
+                                &inputs,
+                                output,
+                                at,
+                            )? {
+                                contextual_signature(*op, &inputs, output, at)?;
+                            }
                             capabilities.structure(*op, &inputs, output, at)?;
                         } else if structured {
                             structured_signature(*op, &inputs, output, at)?;
@@ -636,7 +657,18 @@ pub fn validate(p: &HirProgram) -> Result<(), Error> {
                 }
                 if let Target::Contextual(op, head) = t {
                     let inputs: Vec<_> = ids.iter().map(|id| &p.node(*id).ty).collect();
-                    let class = abstract_contextual_signature(*op, *head, &inputs, &node.ty, at)?;
+                    let class = if nominal_structures::signature(
+                        &capabilities,
+                        *op,
+                        Some(*head),
+                        &inputs,
+                        &node.ty,
+                        at,
+                    )? {
+                        crate::types::Class::TraversalEffect
+                    } else {
+                        abstract_contextual_signature(*op, *head, &inputs, &node.ty, at)?
+                    };
                     capabilities.structure(*op, &inputs, &node.ty, at)?;
                     capabilities.require(
                         class,
@@ -715,7 +747,16 @@ pub fn validate(p: &HirProgram) -> Result<(), Error> {
                         } else if algebra {
                             algebra_signature(spec, &inputs, &node.ty, at)?;
                         } else if contextual {
-                            contextual_signature(*op, &inputs, &node.ty, at)?;
+                            if !nominal_structures::signature(
+                                &capabilities,
+                                *op,
+                                None,
+                                &inputs,
+                                &node.ty,
+                                at,
+                            )? {
+                                contextual_signature(*op, &inputs, &node.ty, at)?;
+                            }
                             capabilities.structure(*op, &inputs, &node.ty, at)?;
                         } else if structured {
                             structured_signature(*op, &inputs, &node.ty, at)?;

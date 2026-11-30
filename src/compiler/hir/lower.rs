@@ -400,7 +400,20 @@ impl Lower<'_> {
         if op == CoreOp::Map {
             return Ok(target);
         }
-        op.context_selector(first, second)
+        let nominal_collect = || {
+            let (owner, arguments) = first.nominal_parts()?;
+            let item = arguments.get(*self.inference.nominal_payload_positions.get(owner)?)?;
+            self.inference
+                .contextual_methods
+                .contains_key(&(owner.clone(), ContextMethod::Traverse))
+                .then_some(item)
+        };
+        let selector = if op == CoreOp::ContextCollect {
+            nominal_collect().or_else(|| op.context_selector(first, second))
+        } else {
+            op.context_selector(first, second)
+        };
+        selector
             .and_then(|selector| op.context_identity(selector, Some(output)))
             .map(Target::Builtin)
             .ok_or_else(|| Boundary::missing(span, "contextual operation identity"))
