@@ -4,6 +4,13 @@ Current rules: [language reference](docs/specification.md). Early drafts, plans,
 reviews, and measurements survive in the [pinned archive index](https://github.com/roelchristian/flux-lang/blob/7562ea9f8b3048f92ce858d7646409f69f977d50/docs/archive/README.md).
 For later snapshots, use the [reference history](https://github.com/roelchristian/flux-lang/commits/main/docs/specification.md).
 
+## Draft 0.83 Clausula
+
+- Define a callable through offside pattern clauses, with one name,
+  unary by default or explicit arity for multiple operands.
+- Lower through existing checked matching and lexical scopes; keep
+  exhaustiveness, recursion, and written clause order.
+
 ## Draft 0.82 Elevatio
 
 - Lift lexically known functions with an attached `@` via existing

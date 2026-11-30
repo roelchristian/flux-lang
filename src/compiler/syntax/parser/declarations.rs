@@ -366,36 +366,42 @@ impl Parser {
         }
         let body = if let Some((arity, count_span)) = arity_header {
             let rhs = self.pos - usize::from(modern);
-            let mut body = if modern {
+            if modern {
                 self.expect("{")?;
-                self.modern_tacit_body(arity, 0)?
-            } else {
-                // Reserve space for the synthetic applications under the
-                // same depth bound as authored prefix applications.
-                self.depth += arity;
-                let expression = self.expr(false);
-                self.depth -= arity;
-                expression?
-            };
-            let end = self.pos - 1;
-            // The lexical header determines operand boundaries, not the RHS
-            // syntax. Check the expression with its M applications inside the
-            // generated body: this keeps construction at saturation, after the
-            // caller has evaluated all supplied operands.
-            let source = self.toks[rhs].start..self.toks[end].end;
-            for param in &params {
-                let input = originated(
-                    Expr::Name(param.clone()),
-                    Some(count_span.clone()),
-                    &mut self.origins,
-                );
-                body = originated(
-                    Expr::Call("@".into(), vec![body, input]),
-                    Some(source.clone()),
-                    &mut self.origins,
-                );
             }
-            body
+            if modern && self.eat(super::CLAUSAL_BODY) {
+                self.clausal_body(&params, count_span)?
+            } else {
+                let mut body = if modern {
+                    self.modern_tacit_body(arity, 0)?
+                } else {
+                    // Reserve space for the synthetic applications under the
+                    // same depth bound as authored prefix applications.
+                    self.depth += arity;
+                    let expression = self.expr(false);
+                    self.depth -= arity;
+                    expression?
+                };
+                let end = self.pos - 1;
+                // The lexical header determines operand boundaries, not the RHS
+                // syntax. Check the expression with its M applications inside the
+                // generated body: this keeps construction at saturation, after the
+                // caller has evaluated all supplied operands.
+                let source = self.toks[rhs].start..self.toks[end].end;
+                for param in &params {
+                    let input = originated(
+                        Expr::Name(param.clone()),
+                        Some(count_span.clone()),
+                        &mut self.origins,
+                    );
+                    body = originated(
+                        Expr::Call("@".into(), vec![body, input]),
+                        Some(source.clone()),
+                        &mut self.origins,
+                    );
+                }
+                body
+            }
         } else if params.is_empty() {
             self.expr(effect)?
         } else {

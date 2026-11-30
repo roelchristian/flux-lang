@@ -11,6 +11,7 @@ mod brevitas_modules;
 mod brevitas_pipelines;
 mod calculus;
 mod callable_declarations;
+mod clausula;
 mod clavis;
 mod compact_tacit;
 mod compositio;

@@ -1,8 +1,8 @@
 //! Match and recovery patterns and lexical arm binders.
 
 use super::{
-    is_qualified_ident, Binding, Expr, MatchCase, MatchPattern, MatchPatternKind, PResult, Parser,
-    RecoveryCase, RecoveryPattern,
+    is_qualified_ident, originated, Binding, Expr, MatchCase, MatchPattern, MatchPatternKind,
+    PResult, Parser, RecoveryCase, RecoveryPattern,
 };
 use crate::{core::MAX_SEQUENCE_PATTERN_PREFIX, lexer::is_ident, Error};
 use std::collections::HashSet;
@@ -50,6 +50,84 @@ impl Parser {
             return self.err("match requires at least one case");
         }
         Ok(Expr::Match(subject, cases))
+    }
+
+    /// Desugar one lexically fixed callable into one checked match over its
+    /// already evaluated arguments. No alternative gets a separate binding.
+    pub(super) fn clausal_body(
+        &mut self,
+        params: &[String],
+        count_span: std::ops::Range<usize>,
+    ) -> PResult<Expr> {
+        let body_start = self.offset();
+        let mut fields = params
+            .iter()
+            .map(|param| {
+                originated(
+                    Expr::Name(param.clone()),
+                    Some(count_span.clone()),
+                    &mut self.origins,
+                )
+            })
+            .collect::<Vec<_>>();
+        let subject = if fields.len() == 1 {
+            fields.pop().expect("one clausal input")
+        } else {
+            originated(Expr::Tuple(fields), Some(count_span), &mut self.origins)
+        };
+        let mut cases = Vec::new();
+        while !self.eat("}") {
+            let pattern_start = self.offset();
+            let mut binders = HashSet::new();
+            let mut patterns = Vec::with_capacity(params.len());
+            for _ in params {
+                if matches!(
+                    self.peek(),
+                    ":" | "|" | "}" | ";" | super::ITEM_BOUNDARY | ""
+                ) {
+                    return self.err(format!(
+                        "pattern clause requires exactly {} patterns",
+                        params.len()
+                    ));
+                }
+                patterns.push(self.match_pattern(0, &mut binders)?);
+            }
+            let pattern_end = self.toks[self.pos - 1].end;
+            if self.peek() != ":" {
+                let advice = if params.len() == 1 {
+                    "; write an explicit /N for multiple patterns"
+                } else {
+                    ""
+                };
+                return self.err(format!(
+                    "expected `:` after exactly {} clause patterns{advice}",
+                    params.len()
+                ));
+            }
+            let pattern = if patterns.len() == 1 {
+                patterns.pop().expect("one clausal pattern")
+            } else {
+                MatchPattern {
+                    span: pattern_start..pattern_end,
+                    kind: MatchPatternKind::Tuple(patterns),
+                }
+            };
+            let body = self.case_body(binders, false)?;
+            cases.push(MatchCase {
+                pattern,
+                body,
+                start: pattern_start,
+            });
+        }
+        if cases.is_empty() {
+            return self.err("a clausal declaration needs at least one pattern clause");
+        }
+        let end = self.toks[self.pos - 1].end;
+        Ok(originated(
+            Expr::Match(Box::new(subject), cases),
+            Some(body_start..end),
+            &mut self.origins,
+        ))
     }
 
     fn match_pattern(

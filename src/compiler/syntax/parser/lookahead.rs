@@ -187,10 +187,9 @@ impl Parser {
                     "::" => Some(Binding::Record),
                     "/" => Some(Binding::Callable(self.declared_arity(i)?.0)),
                     "=>" | ":" | ":#" if self.implicit_tacit_open_at(i).is_some() => {
-                        if self.infer_tacit_inputs {
-                            pending
-                                .candidates
-                                .push((i, self.implicit_tacit_open_at(i).unwrap()));
+                        let open = self.implicit_tacit_open_at(i).unwrap();
+                        if self.infer_tacit_inputs && self.at(open + 1) != super::CLAUSAL_BODY {
+                            pending.candidates.push((i, open));
                         }
                         Some(Binding::Callable(1))
                     }

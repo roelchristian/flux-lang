@@ -1,6 +1,6 @@
 # Flux language reference
 
-**Draft 0.82 Elevatio**
+**Draft 0.83 Clausula**
 
 Normative language and library rules, with reference implementation limits
 identified separately. See [examples](../examples/README.md),
@@ -1085,6 +1085,24 @@ tuples `(P, Q)`, record fields `.{ field := P }`, optionals `?0`/`?1 P`,
 Booleans `0b`/`1b`, unit `()`, and sequences. A record pattern may omit
 fields. Constructor names take priority over ordinary binders; repeated
 fields or binders in one arm are invalid.
+
+A callable can use the same patterns directly as layout clauses:
+
+```flux
+measure : ?z -> z =>
+    ?0 : 0z
+    (?1 item) : item
+```
+
+An unnumbered clausal declaration is unary. Use `name/N` for `N`
+independent patterns on each clause header, and use a tuple pattern
+to match one tuple argument. Each clause header ends in `:` followed
+by an ordinary expression or an indented block. Clauses share one
+recursive callable name. Operands are evaluated once before matching;
+the first matching clause wins, and the ordinary exhaustiveness,
+unreachable-arm and duplicate-binder checks apply. An initial line
+that could be a numeric conversion is not a clause opener; spell a
+bare conversion-name body inside parentheses in that position.
 
 `[]` matches only the empty sequence; `[P Q]` matches exactly two elements.
 `[P Q | tail]` matches the first two elements and binds the remaining
