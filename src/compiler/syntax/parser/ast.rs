@@ -14,6 +14,8 @@ pub struct Program {
     /// Zero-based byte offset of the entry’s opening `!`, if any.
     pub entry_start: Option<usize>,
     /// Explicit (class, type variable) qualifiers by declaration byte offset.
+    /// A present empty vector means the canonical contextual inference
+    /// marker `| _`; absence preserves explicit-qualification checking.
     pub constraints: BTreeMap<usize, Vec<(String, String)>>,
     pub exports: Vec<String>,
     pub(crate) context_instances: Vec<ContextDecl>,

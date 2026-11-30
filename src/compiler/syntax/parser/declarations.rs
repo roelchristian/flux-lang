@@ -316,23 +316,29 @@ impl Parser {
                 return self.err("type constraints require a complete named function signature");
             }
             let mut qualifiers = Vec::new();
-            loop {
-                let class = self.ident()?;
-                if crate::types::Class::parse(&class).is_none() {
-                    return self.err(format!("unknown type constraint `{class}`"));
+            // An empty qualifier list is reserved for the explicit canonical
+            // inference marker; an authored explicit list is never empty.
+            if self.syntax == super::SyntaxPolicy::Canonical && self.eat("_") {
+                self.constraints.insert(start, qualifiers);
+            } else {
+                loop {
+                    let class = self.ident()?;
+                    if crate::types::Class::parse(&class).is_none() {
+                        return self.err(format!("unknown type constraint `{class}`"));
+                    }
+                    let var = adjacent_type_variable(&self.toks, self.pos, self.eof)?;
+                    self.pos += 2;
+                    let pair = (class, var.text);
+                    if qualifiers.contains(&pair) {
+                        return Err(Error::new(var.start, "duplicate type constraint"));
+                    }
+                    qualifiers.push(pair);
+                    if !self.eat(",") {
+                        break;
+                    }
                 }
-                let var = adjacent_type_variable(&self.toks, self.pos, self.eof)?;
-                self.pos += 2;
-                let pair = (class, var.text);
-                if qualifiers.contains(&pair) {
-                    return Err(Error::new(var.start, "duplicate type constraint"));
-                }
-                qualifiers.push(pair);
-                if !self.eat(",") {
-                    break;
-                }
+                self.constraints.insert(start, qualifiers);
             }
-            self.constraints.insert(start, qualifiers);
         }
         if result_type.is_some() && param_types.iter().any(Option::is_none) {
             return self.err("annotated function result requires annotated parameters");

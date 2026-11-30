@@ -196,6 +196,7 @@ struct Signature {
     out: Type,
     explicit: HashMap<String, AnnotationVariable>,
     qualifiers: Vec<Constraint>,
+    infer_contextual: bool,
 }
 struct Engine<'r> {
     cx: InferCtx,

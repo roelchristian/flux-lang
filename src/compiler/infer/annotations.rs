@@ -315,6 +315,7 @@ impl Engine<'_> {
             out,
             explicit: vars,
             qualifiers: vec![],
+            infer_contextual: false,
         })
     }
 }
