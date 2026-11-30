@@ -370,6 +370,17 @@ The `functional` group measures composed maps, ordered reductions with
 contiguous and strided inputs, polymorphic scalar callbacks, and a partial
 control deliberately kept on the non-fused map path.
 
+### Ordered comprehension stages
+
+Sequence comprehensions use checked sequence map, filter and bind. They
+do not opt into dense numeric kernels merely because their callbacks are
+numeric. A rewrite must preserve source and callback-construction order,
+the materialization boundary between stages, and the admission points for
+work and memory. In particular, moving a projection across a full filter
+stage can change the first diagnostic even if every successful output
+would be the same. The comprehension differential tests pin these
+boundaries in both execution modes before any future specialization.
+
 ## Tables and queries
 
 Schema and logical row order are independent of storage. Eligible columns

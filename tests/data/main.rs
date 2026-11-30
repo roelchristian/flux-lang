@@ -5,6 +5,7 @@ mod array_calculus;
 mod array_views;
 mod arrays;
 mod cancellation;
+mod comprehensio_equivalence;
 mod contextus_actions;
 mod contextus_values;
 mod effectus;
