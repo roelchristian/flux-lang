@@ -1,6 +1,8 @@
->> (aggregation, run, run_stream, scan, window, map, contramap, filter, product)
+>> (aggregation, run, run_stream, run_arrow, scan, window, map, contramap, filter, product)
 
 << "stream"
+<< arrow
+<< act
 
 aggregation[~a, ~s, ~b] ::
     initial : ~s
@@ -45,3 +47,19 @@ product(left: aggregation[~a, ~s, ~b], right: aggregation[~a, ~t, ~c]): aggregat
         initial := (.initial left, .initial right)
         step := \ (state, item) -> (@@ (.step left) (.1 state, item), @@ (.step right) (.2 state, item))
         finish := \ state -> (@ (.finish left) (.1 state), @ (.finish right) (.2 state))
+
+arrow_item[~a] ::
+    item : ~a
+
+feed_arrow(w: aggregation[~a, ~s, ~b], state: (n, ~s), rows: #arrow_item[~a]): ((n, ~s), b) :=
+    limit := .1 state
+    prefix := .item (? (>= limit (# rows)) rows ([: limit rows))
+    remaining := - limit (# prefix)
+    next := /: (.step w) (.2 state) prefix
+    ((remaining, next), (> remaining 0n))
+
+run_arrow(w: aggregation[~a, ~s, ~b], path: s, limit: n): !(~b ^ dataerr) :=
+    seed := (limit, .initial w)
+    next := \ state -> \ rows -> feed_arrow w state rows
+    folded := ? (= limit 0n) (act.pure (^1 seed)) (arrow.fold_until path seed next)
+    act.map_result (\ state -> @ (.finish w) (.2 state)) folded
