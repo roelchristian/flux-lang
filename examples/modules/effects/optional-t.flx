@@ -26,3 +26,13 @@ bind(f: ~a -> optional_t[~m, ~b], x: optional_t[~m, ~a]): optional_t[~m, ~b] | m
 
 recover(f: () -> optional_t[~m, ~a], x: optional_t[~m, ~a]): optional_t[~m, ~a] | monad ~m :=
     wrap (raw.recover (\ unit -> unwrap (@ f unit)) (unwrap x))
+
+functor optional_t[2] ::
+    map := &map
+
+applicative optional_t ::
+    pure := &pure
+    apply := &ap
+
+monad optional_t ::
+    bind := &bind

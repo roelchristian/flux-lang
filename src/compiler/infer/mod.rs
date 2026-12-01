@@ -22,7 +22,7 @@ mod tests;
 use self::environment::Env;
 use crate::parser::{Expr, Program, Stmt, SyntaxId};
 use crate::resolve::{ProgramShape, Resolution, SymbolId, SyntaxLocator};
-use crate::types::{Constraint, InferCtx, NominalId, Prim, Row, Scheme, Type};
+use crate::types::{Constraint, ContextRequirements, InferCtx, NominalId, Prim, Row, Scheme, Type};
 use std::collections::{HashMap, HashSet};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -293,6 +293,39 @@ pub fn infer(p: &Program, resolver: &Resolution) -> R<InferResult> {
 
 /// The compiler pipeline borrows one unchanged program across its stages.
 pub(crate) fn infer_live(p: &Program, resolver: &Resolution) -> R<InferResult> {
+    // Requirements from `| _` form a finite monotone slot/class lattice.
+    // Recheck a fresh lexical inference graph when a site's prerequisites
+    // increase; never expose conditional HIR before evidence has stabilized.
+    let mut provisional = ContextRequirements::new();
+    for _ in 0..64 {
+        let (mut result, inferred) = infer_once(p, resolver, &provisional)?;
+        if inferred == provisional {
+            shapes::check(p, resolver, &mut result)?;
+            return Ok(result);
+        }
+        for (role, needs) in inferred {
+            let prior = provisional.entry(role).or_default();
+            prior.extend(needs);
+            *prior = crate::types::minimal_requirements(std::mem::take(prior));
+        }
+    }
+    Err(InferError {
+        kind: InferErrorKind::TypeError,
+        start: 0,
+        end: 0,
+        message: "nominal contextual evidence inference did not stabilize within the pass limit"
+            .into(),
+        expected: None,
+        actual: None,
+        constraint: None,
+    })
+}
+
+fn infer_once(
+    p: &Program,
+    resolver: &Resolution,
+    provisional: &ContextRequirements,
+) -> R<(InferResult, ContextRequirements)> {
     let e = Engine {
         cx: InferCtx::new(),
         relations: relations::Relations::default(),
@@ -339,7 +372,7 @@ pub(crate) fn infer_live(p: &Program, resolver: &Resolution) -> R<InferResult> {
     // state alive after the engine returns, so optional analysis cannot turn a
     // fatal complexity failure into successful checked metadata.
     let admission = e.cx.clone();
-    let outcome = infer_engine(p, resolver, e);
+    let outcome = infer_engine(p, resolver, e, provisional);
     if let Some(message) = admission.complexity_error() {
         let (start, end) = outcome.as_ref().err().map_or((0, 0), |e| (e.start, e.end));
         return Err(InferError {
@@ -355,15 +388,20 @@ pub(crate) fn infer_live(p: &Program, resolver: &Resolution) -> R<InferResult> {
     outcome
 }
 
-fn infer_engine(p: &Program, resolver: &Resolution, mut e: Engine<'_>) -> R<InferResult> {
+fn infer_engine(
+    p: &Program,
+    resolver: &Resolution,
+    mut e: Engine<'_>,
+    provisional: &ContextRequirements,
+) -> R<(InferResult, ContextRequirements)> {
     let mut env = Env::new();
     e.install_standard_errors(&p.imports)?;
     e.schema_headers(&p.defs)?;
-    e.install_nominal_contexts(p)?;
+    e.install_nominal_contexts(p, provisional)?;
     for group in &resolver.groups {
         e.group(group.iter().map(|i| &p.defs[*i]).collect(), &mut env, false)?;
     }
-    e.validate_nominal_contexts()?;
+    let inferred = e.validate_nominal_contexts()?;
     if let Some(entry) = &p.entry {
         e.start = p.entry_start.unwrap_or(0);
         let pos = e.literals.len();
@@ -494,6 +532,5 @@ fn infer_engine(p: &Program, resolver: &Resolution, mut e: Engine<'_>) -> R<Infe
         };
         e.result.schemas.insert(name, row);
     }
-    shapes::check(p, resolver, &mut e.result)?;
-    Ok(e.result)
+    Ok((e.result, inferred))
 }

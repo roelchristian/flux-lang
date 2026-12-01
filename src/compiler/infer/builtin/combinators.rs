@@ -65,17 +65,9 @@ impl Engine<'_> {
                 kind.wrap(output, error),
             )));
         }
-        if let Some((mut operands, output)) =
-            self.nominal_context_signature(ContextForm::Map, input, want)
-        {
+        if let Some(signature) = self.nominal_context_signature(ContextForm::Map, input, want) {
+            let (mut operands, output) = signature?;
             self.unify(input, &operands.pop().expect("map source"))?;
-            if let Type::Applied(owner, args) = input {
-                if self.cx.capabilities.functor_requirements(owner).is_some() {
-                    let mut instance = args.clone();
-                    instance[self.result.nominal_payload_positions[owner]] = p(Prim::Unit);
-                    self.req(Class::Functor, &Type::Applied(owner.clone(), instance))?;
-                }
-            }
             return Ok(Some((operands.pop().expect("map callback"), output)));
         }
         if let Some(item) = input.stream_element() {
@@ -325,7 +317,7 @@ impl Engine<'_> {
         form: ContextForm,
         selector: &Type,
         want: Option<&Type>,
-    ) -> Option<(Vec<Type>, Type)> {
+    ) -> Option<R<(Vec<Type>, Type)>> {
         let role = ContextMethod::from_form(form)?;
         let (owner, fixed_template) = selector.nominal_parts()?;
         let position = *self.result.nominal_payload_positions.get(owner)?;
@@ -337,6 +329,9 @@ impl Engine<'_> {
         {
             return None;
         }
+        if let Err(error) = self.require_nominal_role(role, selector) {
+            return Some(Err(error));
+        }
         let payload = |ty: Type| match ty {
             Type::Applied(other, args) if &other == owner => args.into_iter().nth(position),
             _ => None,
@@ -346,7 +341,7 @@ impl Engine<'_> {
             .and_then(payload)
             .unwrap_or_else(|| self.cx.fresh());
         let item = self.cx.fresh();
-        Some(self.context_types(
+        Some(Ok(self.context_types(
             form,
             item,
             element,
@@ -356,7 +351,7 @@ impl Engine<'_> {
                 Type::Applied(owner.clone(), args)
             },
             |ty| ty,
-        ))
+        )))
     }
 
     fn context_types(
@@ -702,7 +697,7 @@ impl Engine<'_> {
         .and_then(|ty| {
             self.nominal_context_signature(ContextForm::alias(op).expect("context alias"), ty, want)
         }) {
-            signature
+            signature?
         } else {
             let target = if op == CoreOp::ContextPure {
                 self.expected_contextual_pure(want)?
@@ -740,7 +735,7 @@ impl Engine<'_> {
             .transpose()?
             .and_then(|ty| self.nominal_context_signature(form, &ty, want))
         {
-            return self.check_context_operands(env, op, args, signature, effect);
+            return self.check_context_operands(env, op, args, signature?, effect);
         }
         if op == CoreOp::ContextPure {
             let target = self.expected_contextual_pure(want)?;
@@ -774,7 +769,7 @@ impl Engine<'_> {
         let (input, output) = if let Type::ApplyCtor(head, _) = source {
             self.abstract_context_signature(op, head, want, None)?
         } else if let Some(signature) = self.nominal_context_signature(form, &source, want) {
-            signature
+            signature?
         } else {
             let target = op
                 .context_identity(&source, None)

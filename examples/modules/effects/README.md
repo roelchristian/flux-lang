@@ -7,9 +7,11 @@ innermost payload, using the checked Functor operations of both contexts.
 `pure VALUE` uses both Applicative injections; the expected wrapper type
 selects the two contexts. None of these operations forces an action.
 
-This module doesn't register a contextual instance for the wrapper, implicitly
-choose an effect order, or define bind for arbitrary pairs of monads.
-Use the separate `optional-transformer.flx` and `result-transformer.flx`
+The wrapper registers conditional Functor and Applicative instances, so
+`@:`, `@1`, and `@::` can use the same evidence. The outer context
+applies an inner contextual function to an inner argument; neither
+context is flattened or forced. It does not register a Monad or choose
+an effect order implicitly. Use the separate `optional-transformer.flx` and `result-transformer.flx`
 modules when you explicitly want absence or typed failure to short-circuit an
 underlying monadic computation.
 
@@ -19,8 +21,11 @@ underlying monadic computation.
 `result_t` to distinguish different policies in signatures. Their qualified
 `wrap`, `unwrap`, `pure`, `lift`, `map`, `ap`, `bind`, and `recover`
 reuse the suspension and short-circuiting rules of the corresponding
-transparent modules. Only the underlying constructor supplies contextual
-evidence. The wrappers themselves have no automatic contextual instances.
+transparent modules. The wrappers register checked contextual methods
+conditional on the fixed base constructor's evidence. A direct `@1`
+requires only the base Applicative, while `@::` and `@>>` require
+base Monad because the success or presence of the earlier computation
+determines whether the next one runs.
 
 A ResultT recovery may change the error type. Wrapping or composing an
 Action does not force it; explicitly unwrap and force the underlying
@@ -30,18 +35,21 @@ suspension. Each force repeats the effects.
 
 [Nominal environments](nominal-environments.flx) exercises reusable
 environment and state computations and explicit Writer log selection.
-ReaderT reuses the same environment for both stages of bind; StateT
-passes the successful next state to the continuation. StateT over
-Result returns the final state only on success. For a comparison with
+ReaderT reuses the same environment for both stages of application and
+bind. StateT threads the successful next state into the next computation.
+ReaderT application needs a base Applicative; StateT application needs
+a base Monad because the second transition depends on the first. StateT
+over Result returns the final state only on success. For a comparison with
 the order that retains state on failure, see
 [Reader and State order](reader-state-order.flx). Neither is a rollback
 mechanism.
 
-The WriterT witness chooses how logs combine, even for the same log
-type; bind always combines the preceding log before the following log.
-These wrappers use qualified operations, not registered instances.
-The examples use named head literals for Action, Optional and Sequence;
-a fixed-error Result head is inferred from the underlying computation.
+WriterT deliberately has no registered instance. Its explicit monoid
+witness chooses how logs combine, even for the same log type; bind
+always combines the preceding log before the following log.
+The examples use head literals for Action, Optional and Sequence;
+fixed-error Result and nested nominal heads can be inferred from
+underlying computations.
 
 ## Parser-combinator specimen
 

@@ -6,10 +6,7 @@ use super::{
 use crate::{
     core::operation::ContextMethod,
     resolve::SymbolId,
-    types::{
-        checked_nominal_payload, nominal_functor_requirements, valid_nominal_context_scheme, Class,
-        Prim, Type,
-    },
+    types::{checked_nominal_payload, valid_nominal_context_scheme, Type},
 };
 use std::collections::HashMap;
 
@@ -63,16 +60,7 @@ pub(super) fn signature(
         false,
     );
     (result == Some(true)).then_some(()).ok_or_else(invalid)?;
-    if role == ContextMethod::Map && p.nominal_constructor_positions.contains_key(owner) {
-        let mut instance = fixed_template.to_vec();
-        instance[position] = Type::Prim(Prim::Unit);
-        capabilities.require(
-            Class::Functor,
-            &Type::Applied(owner.clone(), instance),
-            span,
-        )?;
-    }
-    Ok(())
+    capabilities.require_nominal_role(role, selector, span)
 }
 
 pub(super) fn reference(
@@ -158,25 +146,6 @@ pub(super) fn validate(capabilities: &CheckedCapabilities<'_>) -> Result<(), Err
                 def.span,
                 "invalid checked nominal contextual method",
             ));
-        }
-        if *role == ContextMethod::Map {
-            let position = p.nominal_payload_positions[owner];
-            let requirements = nominal_functor_requirements(
-                position,
-                p.nominal_constructor_positions.get(owner),
-                &def.scheme,
-            )
-            .expect("admitted map scheme");
-            if !requirements.is_empty()
-                && p.contextual_methods
-                    .keys()
-                    .any(|(candidate, role)| candidate == owner && *role != ContextMethod::Map)
-            {
-                return Err(invalid(
-                    def.span,
-                    "a conditional nominal Functor cannot register other contextual methods",
-                ));
-            }
         }
         let mut output = &def.scheme.ty;
         for _ in &def.formals {

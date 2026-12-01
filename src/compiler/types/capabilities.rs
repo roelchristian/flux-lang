@@ -23,8 +23,11 @@ pub(crate) struct Capabilities(
     BTreeMap<NominalId, Summary>,
     BTreeMap<NominalId, BTreeSet<ContextMethod>>,
     BTreeMap<NominalId, usize>,
-    BTreeMap<NominalId, BTreeSet<usize>>,
+    BTreeMap<(NominalId, ContextMethod), MethodRequirements>,
 );
+
+pub(crate) type MethodRequirements = BTreeSet<(usize, Class)>;
+pub(crate) type ContextRequirements = BTreeMap<(NominalId, ContextMethod), MethodRequirements>;
 
 type ResultSet = Result<BTreeSet<usize>, String>;
 
@@ -49,94 +52,181 @@ impl Capabilities {
         self.2.get(owner).copied()
     }
 
-    fn supports_nominal(&self, owner: &NominalId, required: ContextCapability) -> bool {
+    fn capability_roles(required: ContextCapability) -> Option<&'static [ContextMethod]> {
         use ContextCapability::*;
         use ContextMethod::*;
-        self.1.get(owner).is_some_and(|methods| {
-            let functor = methods.contains(&Map);
-            let applicative = functor && methods.contains(&Pure) && methods.contains(&Apply);
-            match required {
-                Functor => functor,
-                Applicative => applicative,
-                Monad => applicative && methods.contains(&Bind),
-                Foldable => methods.contains(&Fold),
-                Traversable => functor && methods.contains(&Fold) && methods.contains(&Traverse),
-                TraversalEffect => false,
-            }
+        Some(match required {
+            Functor => &[Map],
+            Applicative => &[Map, Pure, Apply],
+            Monad => &[Map, Pure, Apply, Bind],
+            Foldable => &[Fold],
+            Traversable => &[Map, Fold, Traverse],
+            TraversalEffect => return None,
         })
     }
 
-    pub(crate) fn register_functor_requirements(
+    fn supports_roles(&self, owner: &NominalId, roles: &[ContextMethod]) -> bool {
+        self.1
+            .get(owner)
+            .is_some_and(|registered| roles.iter().all(|role| registered.contains(role)))
+    }
+
+    pub(crate) fn register_context_requirements(
         &mut self,
         owner: NominalId,
-        slots: BTreeSet<usize>,
+        role: ContextMethod,
+        requirements: MethodRequirements,
     ) {
-        if !slots.is_empty() {
-            self.3.insert(owner, slots);
+        if !requirements.is_empty() {
+            self.3.insert((owner, role), requirements);
         }
     }
 
-    pub(crate) fn functor_requirements(&self, owner: &NominalId) -> Option<&BTreeSet<usize>> {
-        self.3.get(owner)
-    }
-
-    fn nominal_functor_obligations<'a>(
+    pub(crate) fn context_requirements(
         &self,
         owner: &NominalId,
-        argument: impl Fn(usize) -> Option<&'a Type>,
+        role: ContextMethod,
+    ) -> Option<&MethodRequirements> {
+        self.3.get(&(owner.clone(), role))
+    }
+
+    pub(crate) fn nominal_role_obligations(
+        &self,
+        owner: &NominalId,
+        role: ContextMethod,
+        args: &[Type],
         out: &mut Vec<Constraint>,
     ) -> Result<(), String> {
-        let mut heads = Vec::new();
-        if let Some(slots) = self.functor_requirements(owner) {
-            for &slot in slots {
-                let Some(Type::Constructor(head)) = argument(slot) else {
-                    return Err(format!(
-                        "invalid fixed constructor argument for {}",
-                        owner.name
-                    ));
-                };
-                heads.push(head.as_ref());
+        self.nominal_obligations(owner, &[role], args, out)
+    }
+
+    fn role_premises<'a>(
+        &self,
+        owner: &NominalId,
+        roles: &[ContextMethod],
+        argument: impl Fn(usize) -> Option<&'a Type>,
+    ) -> Result<Vec<(&'a ConstructorHead, Class)>, String> {
+        let mut premises = Vec::new();
+        for &role in roles {
+            if let Some(requirements) = self.3.get(&(owner.clone(), role)) {
+                for &(slot, class) in requirements {
+                    let Some(Type::Constructor(head)) = argument(slot) else {
+                        return Err(format!(
+                            "invalid fixed constructor argument for {}",
+                            owner.name
+                        ));
+                    };
+                    premises.push((head.as_ref(), class));
+                }
             }
         }
-        while let Some(head) = heads.pop() {
-            match head {
-                ConstructorHead::Var(id) => out.push(Constraint {
-                    class: Class::Functor,
-                    ty: Class::constructor_obligation(*id),
-                }),
-                ConstructorHead::Named(id)
-                    if self.supports_nominal(id, ContextCapability::Functor) => {}
-                ConstructorHead::NamedFixed(head)
-                    if self.supports_nominal(&head.owner, ContextCapability::Functor) =>
-                {
-                    if let Some(slots) = self.functor_requirements(&head.owner) {
-                        for &slot in slots {
-                            let fixed = if slot == head.position {
-                                None
-                            } else {
-                                head.fixed.get(slot - usize::from(slot > head.position))
-                            };
-                            let Some(Type::Constructor(child)) = fixed else {
-                                return Err(format!(
-                                    "invalid fixed constructor argument for {}",
-                                    head.owner.name
-                                ));
-                            };
-                            heads.push(child.as_ref());
-                        }
+        Ok(premises)
+    }
+
+    fn nominal_obligations(
+        &self,
+        owner: &NominalId,
+        roles: &[ContextMethod],
+        args: &[Type],
+        out: &mut Vec<Constraint>,
+    ) -> Result<(), String> {
+        use crate::core::operation::ContextKind;
+        if !self.supports_roles(owner, roles) {
+            return Err(format!(
+                "{} lacks the required contextual methods",
+                owner.name
+            ));
+        }
+        // Iterative proof traversal. Concrete premises descend only into
+        // checked fixed arguments; abstract heads become lexical assumptions.
+        const MAX_EVIDENCE_DEPTH: usize = 128;
+        const MAX_EVIDENCE_WORK: usize = 16_384;
+        enum Step<'a> {
+            Enter(&'a ConstructorHead, Class, usize),
+            Exit(&'a ConstructorHead, Class),
+        }
+        let mut todo = self
+            .role_premises(owner, roles, |slot| args.get(slot))?
+            .into_iter()
+            .rev()
+            .map(|(head, class)| Step::Enter(head, class, 0))
+            .collect::<Vec<_>>();
+        let mut active = BTreeSet::new();
+        let mut complete = BTreeSet::new();
+        let mut work = 0;
+        while let Some(step) = todo.pop() {
+            work += 1;
+            if work > MAX_EVIDENCE_WORK {
+                return Err("contextual evidence work limit exceeded".into());
+            }
+            let (head, class, depth) = match step {
+                Step::Enter(head, class, depth) => (head, class, depth),
+                Step::Exit(head, class) => {
+                    active.remove(&(head, class));
+                    complete.insert((head, class));
+                    continue;
+                }
+            };
+            if depth > MAX_EVIDENCE_DEPTH {
+                return Err("contextual evidence depth limit exceeded".into());
+            }
+            if complete.contains(&(head, class)) {
+                continue;
+            }
+            if !active.insert((head, class)) {
+                return Err("cyclic contextual constructor evidence".into());
+            }
+            todo.push(Step::Exit(head, class));
+            let required = class.contextual().expect("validated contextual premise");
+            let unavailable = || format!("fixed constructor {head:?} does not satisfy {class}");
+            let native = match head {
+                ConstructorHead::Var(id) => {
+                    out.push(Constraint {
+                        class,
+                        ty: Class::constructor_obligation(*id),
+                    });
+                    continue;
+                }
+                ConstructorHead::Named(owner) => {
+                    let roles = Self::capability_roles(required).ok_or_else(unavailable)?;
+                    if !self.supports_roles(owner, roles)
+                        || self.payload_position(owner) != Some(0)
+                        || !self.role_premises(owner, roles, |_| None)?.is_empty()
+                    {
+                        return Err(unavailable());
                     }
+                    continue;
                 }
-                ConstructorHead::Optional
-                | ConstructorHead::Seq
-                | ConstructorHead::Action
-                | ConstructorHead::Result(_)
-                | ConstructorHead::ActRes(_)
-                | ConstructorHead::ActOpt => {}
-                _ => {
-                    return Err(format!(
-                        "fixed constructor {head:?} does not satisfy functor"
-                    ))
+                ConstructorHead::NamedFixed(head) => {
+                    let roles = Self::capability_roles(required).ok_or_else(unavailable)?;
+                    if self.payload_position(&head.owner) != Some(head.position)
+                        || head.position > head.fixed.len()
+                        || !self.supports_roles(&head.owner, roles)
+                    {
+                        return Err(unavailable());
+                    }
+                    let premises = self.role_premises(&head.owner, roles, |slot| {
+                        (slot != head.position)
+                            .then(|| head.fixed.get(slot - usize::from(slot > head.position)))
+                            .flatten()
+                    })?;
+                    todo.extend(
+                        premises
+                            .into_iter()
+                            .rev()
+                            .map(|(child, need)| Step::Enter(child, need, depth + 1)),
+                    );
+                    continue;
                 }
+                ConstructorHead::Optional => ContextKind::Optional,
+                ConstructorHead::Seq => ContextKind::Sequence,
+                ConstructorHead::Action => ContextKind::Action,
+                ConstructorHead::Result(_) => ContextKind::Result,
+                ConstructorHead::ActRes(_) => ContextKind::ActRes,
+                ConstructorHead::ActOpt => ContextKind::ActOpt,
+            };
+            if !native.supports(required) {
+                return Err(unavailable());
             }
         }
         Ok(())
@@ -250,9 +340,15 @@ impl Capabilities {
                         .payload_position(owner)
                         .and_then(|position| args.get(position))
                         == Some(&marker)
-                        && self.supports_nominal(owner, required) =>
+                        && Self::capability_roles(required)
+                            .is_some_and(|roles| self.supports_roles(owner, roles)) =>
                 {
-                    self.nominal_functor_obligations(owner, |slot| args.get(slot), out)?;
+                    self.nominal_obligations(
+                        owner,
+                        Self::capability_roles(required).expect("supported roles"),
+                        args,
+                        out,
+                    )?;
                 }
                 _ if ContextKind::outer(ty)
                     .filter(|kind| kind.supports(required))
@@ -375,28 +471,29 @@ pub(crate) fn valid_nominal_context_scheme(
 ) -> bool {
     use super::nominal_traversal::PayloadSlot;
     use Type::*;
-    if constructor_positions.is_some_and(|slots| slots.contains(&position))
-        || (constructor_positions.is_some()
-            && matches!(role, ContextMethod::Fold | ContextMethod::Traverse))
-    {
+    if constructor_positions.is_some_and(|slots| slots.contains(&position)) {
         return false;
     }
     let slot = PayloadSlot {
         arity,
         index: position,
     };
+    if nominal_context_requirements(position, constructor_positions, role, scheme).is_none() {
+        return false;
+    }
     match role {
-        ContextMethod::Fold => return slot.accepts_fold(owner, scheme),
+        ContextMethod::Fold => return slot.accepts_fold(owner, constructor_positions, scheme),
         ContextMethod::Traverse => {
-            return slot.accepts_traverse(owner, scheme, Class::TraversalEffect)
+            return slot.accepts_traverse(
+                owner,
+                constructor_positions,
+                scheme,
+                Class::TraversalEffect,
+            )
         }
         _ => {}
     }
-    if !scheme.row_lacks.is_empty()
-        || (role != ContextMethod::Map && !scheme.constraints.is_empty())
-        || (role == ContextMethod::Map
-            && nominal_functor_requirements(position, constructor_positions, scheme).is_none())
-    {
+    if !scheme.row_lacks.is_empty() {
         return false;
     }
     let Fun(first, rest) = &scheme.ty else {
@@ -465,40 +562,178 @@ pub(crate) fn valid_nominal_context_scheme(
         && scheme.vars.iter().copied().collect::<BTreeSet<_>>() == variables
 }
 
-/// Project the explicit constraints of a checked map method onto declaration
-/// slots; never infer a requirement from the implementation or context tags.
-pub(crate) fn nominal_functor_requirements(
+/// Project checked qualifiers onto positions of kinded fixed parameters.
+pub(crate) fn nominal_context_requirements(
     payload: usize,
     constructor_positions: Option<&BTreeSet<usize>>,
+    role: ContextMethod,
     scheme: &super::Scheme,
-) -> Option<BTreeSet<usize>> {
+) -> Option<MethodRequirements> {
     use Type::*;
-    if scheme.constraints.is_empty() {
-        return Some(BTreeSet::new());
-    }
     let Fun(_, rest) = &scheme.ty else {
         return None;
     };
-    let Fun(_, output) = rest.as_ref() else {
+    let mut effect = None;
+    let owner_type = match role {
+        ContextMethod::Pure => rest.as_ref(),
+        ContextMethod::Fold => {
+            let Fun(_, rest) = rest.as_ref() else {
+                return None;
+            };
+            let Fun(source, _) = rest.as_ref() else {
+                return None;
+            };
+            source.as_ref()
+        }
+        ContextMethod::Traverse => {
+            let Fun(source, output) = rest.as_ref() else {
+                return None;
+            };
+            let ApplyCtor(head, _) = output.as_ref() else {
+                return None;
+            };
+            effect = Some(*head);
+            source.as_ref()
+        }
+        _ => {
+            let Fun(_, output) = rest.as_ref() else {
+                return None;
+            };
+            output.as_ref()
+        }
+    };
+    let Applied(_, fixed) = owner_type else {
         return None;
     };
-    let Applied(_, fixed) = output.as_ref() else {
-        return None;
-    };
-    let mut slots = BTreeSet::new();
+    let mut requirements = MethodRequirements::new();
+    let mut effect_seen = false;
     for requirement in &scheme.constraints {
         let ApplyCtor(id, unit) = &requirement.ty else {
             return None;
         };
-        if requirement.class != Class::Functor || **unit != Prim(super::Prim::Unit) {
+        if **unit != Prim(super::Prim::Unit) || requirement.class.contextual().is_none() {
             return None;
+        }
+        if effect == Some(*id) {
+            if requirement.class == Class::TraversalEffect {
+                effect_seen = true;
+                continue;
+            }
+            // The independent effect may use requirements implied by its
+            // checked ordered-traversal contract, but no stronger ones.
+            if !Class::TraversalEffect.entails(requirement.class) {
+                return None;
+            }
+            continue;
         }
         let slot = constructor_positions?.iter().copied().find(|&slot| {
             slot != payload
                 && matches!(fixed.get(slot),
                 Some(Constructor(head)) if **head == ConstructorHead::Var(*id))
         })?;
-        slots.insert(slot);
+        requirements.insert((slot, requirement.class));
     }
-    Some(slots)
+    if effect.is_some() && !effect_seen {
+        return None;
+    }
+    Some(minimal_requirements(requirements))
+}
+
+pub(crate) fn minimal_requirements(requirements: MethodRequirements) -> MethodRequirements {
+    requirements
+        .iter()
+        .copied()
+        .filter(|&(slot, class)| {
+            !requirements
+                .range((slot, Class::Functor)..=(slot, Class::TraversalEffect))
+                .any(|&(_, other)| class != other && other.entails(class))
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod context_proof_tests {
+    use super::*;
+    use crate::types::{FixedNominalHead, InferCtx, Prim};
+
+    fn owner() -> NominalId {
+        NominalId {
+            id: 8,
+            name: "wrapper".into(),
+        }
+    }
+
+    fn kind(head: ConstructorHead) -> Type {
+        Type::Constructor(Box::new(head))
+    }
+
+    #[test]
+    fn contextual_proof_bounds_depth_without_rejecting_repeated_owners() {
+        let owner = owner();
+        let mut caps = Capabilities::default();
+        caps.register_context_methods([(owner.clone(), ContextMethod::Map)]);
+        caps.register_nominal_payloads([(owner.clone(), 1)]);
+        caps.register_context_requirements(
+            owner.clone(),
+            ContextMethod::Map,
+            [(0, Class::Functor)].into(),
+        );
+        let mut head = ConstructorHead::Optional;
+        for _ in 0..16 {
+            head = ConstructorHead::NamedFixed(Box::new(FixedNominalHead {
+                owner: owner.clone(),
+                position: 1,
+                fixed: vec![kind(head)],
+            }));
+        }
+        let mut out = Vec::new();
+        let args = [kind(head.clone()), Type::Prim(Prim::Unit)];
+        caps.nominal_role_obligations(&owner, ContextMethod::Map, &args, &mut out)
+            .unwrap();
+        assert!(out.is_empty());
+        for _ in 16..130 {
+            head = ConstructorHead::NamedFixed(Box::new(FixedNominalHead {
+                owner: owner.clone(),
+                position: 1,
+                fixed: vec![kind(head)],
+            }));
+        }
+        let args = [kind(head), Type::Prim(Prim::Unit)];
+        assert!(caps
+            .nominal_role_obligations(&owner, ContextMethod::Map, &args, &mut out)
+            .unwrap_err()
+            .contains("depth limit"));
+    }
+
+    #[test]
+    fn contextual_proof_bounds_work_and_type_admission_rejects_recursive_aliases() {
+        let owner = owner();
+        let mut caps = Capabilities::default();
+        caps.register_context_methods([(owner.clone(), ContextMethod::Map)]);
+        caps.register_nominal_payloads([(owner.clone(), 16_385)]);
+        caps.register_context_requirements(
+            owner.clone(),
+            ContextMethod::Map,
+            (0..16_385).map(|i| (i, Class::Functor)).collect(),
+        );
+        let mut args = vec![kind(ConstructorHead::Optional); 16_385];
+        args.push(Type::Prim(Prim::Unit));
+        assert!(caps
+            .nominal_role_obligations(&owner, ContextMethod::Map, &args, &mut Vec::new())
+            .unwrap_err()
+            .contains("work limit"));
+
+        let mut cx = InferCtx::new();
+        let head = cx.fresh_constructor();
+        let leaf = kind(ConstructorHead::Var(head));
+        let recursive = kind(ConstructorHead::NamedFixed(Box::new(FixedNominalHead {
+            owner,
+            position: 1,
+            fixed: vec![leaf.clone()],
+        })));
+        assert!(cx
+            .unify(&leaf, &recursive)
+            .unwrap_err()
+            .contains("occurs check"));
+    }
 }

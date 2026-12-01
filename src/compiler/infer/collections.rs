@@ -94,6 +94,7 @@ impl Engine<'_> {
             if let Some(item) =
                 self.nominal_structure_item(crate::core::operation::ContextMethod::Fold, &ty)
             {
+                self.require_nominal_role(crate::core::operation::ContextMethod::Fold, &ty)?;
                 return Ok((item.clone(), false));
             }
             if let Some((item, _)) = TraversalShape::single(&ty).and_then(|shape| shape.parts(&ty))

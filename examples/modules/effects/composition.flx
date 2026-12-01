@@ -1,4 +1,4 @@
->> (compose, wrap, unwrap, map, pure)
+>> (compose, wrap, unwrap, map, pure, ap)
 
 compose[~f/1, ~g/1, ~a] ::
     value : ~f[~g[~a]]
@@ -13,3 +13,14 @@ map(f: ~a -> ~b, value: compose[~f, ~g, ~a]): compose[~f, ~g, ~b] | functor ~f, 
 
 pure(value: ~a): compose[~f, ~g, ~a] | applicative ~f, applicative ~g :=
     wrap (@1 (@1 value))
+
+
+ap(f: compose[~f, ~g, ~a -> ~b], x: compose[~f, ~g, ~a]): compose[~f, ~g, ~b] | applicative ~f, applicative ~g :=
+    wrap (@:: (@: (\ inner -> \ argument -> @:: inner argument) (unwrap f)) (unwrap x))
+
+functor compose[3] ::
+    map := &map
+
+applicative compose ::
+    pure := &pure
+    apply := &ap

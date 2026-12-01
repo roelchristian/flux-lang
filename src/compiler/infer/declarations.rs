@@ -211,6 +211,30 @@ impl Engine<'_> {
                 sig.qualifiers.push(Constraint { class, ty });
             }
         }
+        // An inferred registered Traverse still declares the independent
+        // ordered-effect contract of its role, even when its implementation
+        // happens to use only a weaker operation such as contextual map.
+        if sig.infer_contextual
+            && self.resolver.declaration(stmt).is_some_and(|symbol| {
+                self.result
+                    .contextual_methods
+                    .iter()
+                    .any(|((_, role), method)| {
+                        *role == crate::core::operation::ContextMethod::Traverse
+                            && *method == symbol
+                    })
+            })
+        {
+            let Type::ApplyCtor(head, _) = sig.out else {
+                return Err(self.err(
+                    "registered traversal must return its independently quantified ordered effect",
+                ));
+            };
+            sig.qualifiers.push(Constraint {
+                class: Class::TraversalEffect,
+                ty: Class::constructor_obligation(head),
+            });
+        }
         for id in sig.explicit.values().copied().map(AnnotationVariable::id) {
             self.cx.mark_rigid(id);
             self.explicit_variables.insert(id);

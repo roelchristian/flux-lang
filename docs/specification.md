@@ -1,6 +1,6 @@
 # Flux language reference
 
-**Draft 0.72 Consolidatio II**
+**Draft 0.73 Genera II**
 
 Normative language and library rules, with reference implementation limits
 identified separately. See [examples](../examples/README.md),
@@ -1848,9 +1848,58 @@ values through `pure` is strict. `lift` changes the payload under the outer
 context without executing an action. Result recovery may explicitly change
 the error type; fatal diagnostics are not recoverable by these modules.
 
-These are generic source operations over ordinary nested types, not new
-nominal constructor-transformer types. Ordinary symbolic bind remains
-outer-only, including when used with the same nested type.
+These qualified operations work over ordinary nested types; they do not
+change which context ordinary symbolic bind selects. Bind on
+`~m[?~a]` or `~m[~a^~e]` alone is still outer-only. To select the
+transformer policy in symbolic operations, explicitly wrap the computation
+in one of the nominal source-library types.
+
+#### Nominal transformer policies
+
+[OptionalT and ResultT](../examples/modules/effects/nominal-transformers.flx)
+wrap `~m[?~a]` and `~m[~a^~e]`, respectively. The checked constructor
+identity fixes the outer head and, for ResultT, the inner error type.
+Within one bind, that error type cannot change. Qualified recovery can
+supply a new error type; neither alternative nor recovery catches fatal
+diagnostics.
+
+[ReaderT, StateT and WriterT](../examples/modules/effects/nominal-environments.flx)
+make the environment, state or log explicit in the representation.
+ReaderT reuses the same immutable environment across both phases of
+application or bind. StateT passes the successful next state to the
+following computation. With Result outside the value/state pair, failure
+does not return a final state; putting a Result inside a state-bearing pair
+can retain it. Neither order rolls back completed effects.
+See the [ordering example](../examples/modules/effects/reader-state-order.flx).
+
+| Nominal wrapper | Map `@:` | Introduction `@1` | Application `@::` | Bind `@>>` |
+| --- | --- | --- | --- | --- |
+| OptionalT | Base Functor | Base Applicative | Base Monad | Base Monad |
+| ResultT | Base Functor | Base Applicative | Base Monad | Base Monad |
+| ReaderT | Base Functor | Base Applicative | Base Applicative | Base Monad |
+| StateT | Base Functor | Base Applicative | Base Monad | Base Monad |
+| Compose | Functor on both heads | Applicative on both heads | Applicative on both heads | Not registered |
+| WriterT | Qualified operations only | Qualified operations only | Qualified operations only | Qualified operations only |
+
+The table gives the requirements for concrete operations on each
+wrapper. A polymorphic class qualification must admit all of that
+class's operations (see [nominal contextual instances](#nominal-contextual-instance-declarations)).
+For OptionalT and ResultT, application runs the function computation
+first; an inner absence or failure skips the argument computation.
+StateT application uses the state produced by the function computation
+when running the argument computation. [Compose](../examples/modules/effects/composition-demo.flx)
+defines independent Applicative application through both underlying
+contexts; arbitrary nested monads do not acquire bind.
+
+WriterT does not register symbolic contextual methods. Choose a monoid
+explicitly when combining logs. The same log type can support more than
+one monoid; the type alone does not select a combination. The preceding
+log is combined before the following one.
+
+Constructing, wrapping, mapping, applying, or binding a transformer does
+not implicitly execute an Action. If an underlying value is a suspension,
+expose it with the qualified unwrap or run operation, then force it with
+`!` inside an action boundary. Each force repeats the underlying effects.
 
 ### Combined fallible actions
 
@@ -2987,8 +3036,9 @@ qualifications with `| _`. Only capabilities of the signature's own
 quantified constructor heads are inferred; ordinary constraints remain
 explicit. The checked module interface publishes the requirements, including
 the distinct roles of the traversed structure and the ordered traversal
-effect. A registered nominal method still has to declare its qualification
-explicitly so the method can be independently admitted before dispatch.
+effect. On a kinded owner, a registered method can request the same
+inference for its checked fixed-head requirements; the method still
+needs a complete independently admitted signature.
 
 ```flux
 >> walk
@@ -3042,9 +3092,11 @@ positive(x: z): b := > x 0z
 mapped := @: &positive (sample_value 7z)
 ```
 
-The referenced local direct callable must have arity two, complete unqualified
-signature `(~a -> ~b) -> T[~a] -> T[~b]`, and separately quantified, distinct
-payload variables. A method may use other root callables (including
+The referenced local direct callable must have arity two, complete
+signature `(~a -> ~b) -> T[~a] -> T[~b]`, and separately quantified,
+distinct payload variables. For a first-order owner this signature is
+unqualified; kinded owners may require the fixed-head evidence described
+below. A method may use other root callables (including
 mutually recursive callable groups), constructors, and checked contextual
 evidence. Before execution, admission checks the reachable closure of
 such dependencies and rejects any read of an eager root value, even
@@ -3136,15 +3188,52 @@ Functor position; an explicit position on either must agree. Each method's
 signature preserves its fixed arguments through the contextual inputs,
 callback results, and result context. An independently quantified unary
 constructor parameter declared with `~m/1` may be fixed in a nominal
-Functor, Applicative, or Monad declaration, but cannot be the payload.
-A map method may explicitly require `functor ~m` for one or more
-fixed constructor parameters. Its nominal Functor is available only
-if each required head supplies that capability, including when the
-nominal constructor instantiates a generic qualifier. This checks the
-fixed arguments; it does not derive anything from a value at runtime.
-A conditional Functor cannot also register other contextual methods.
-Applicative and Monad methods remain unconditional. Structural
-instances on these kinded owners are not supported.
+contextual or structural registration, but cannot be the payload.
+Declare conditional contextual requirements on the method's own complete
+local callable signature, for example `functor ~m`, `applicative ~m`,
+`monad ~m`, or `foldable ~m`. With `| _`, infer the fixed-head
+requirements and retain them in the checked method signature. The
+existing per-capability or owner-scoped registration names that callable.
+A method may require a capability stronger than the role it supplies. For example,
+a Map implemented using the fixed constructor’s bind and pure can require
+`monad ~m`.
+A requirement on the source owner must name a fixed unary constructor
+variable, not the changing payload, a concrete type, or an unrelated
+variable. A Traversable source method still uses a distinct quantified
+head for its ordered `traversal` effect.
+
+```flux
+shell[~m/1, ~a] ::
+    contents : ~m[~a]
+
+shell_map(f: ~a -> ~b, x: shell[~m, ~a]): shell[~m, ~b] | _ := shell =>
+    contents := @: f (.contents x)
+
+instance shell[2] ::
+    @: := shell_map
+
+sample : shell[?_, z] := shell =>
+    contents := ?1 4z
+
+inc(x: z): z := + x 1z
+updated := @: inc sample
+```
+
+A concrete direct operation or first-class reference requires the
+evidence requested by its selected method. For example, `@1` does not
+gain the requirements of `@::` merely
+because both are methods of Applicative. In contrast, instantiating an
+abstract Applicative qualification requires the full Applicative and its
+Functor prerequisite; instantiating an abstract Monad qualification also
+requires bind. Each required head must supply the relevant evidence.
+This decision is made by checked constructor identity; there is no
+runtime search, overlapping instance selection, or implicit forcing.
+Constructor heads may be quantified and fixed in a declaration, but
+arbitrary type-level functions and constructor lambdas are not allowed.
+
+An Applicative or Monad on a nominal type still does not imply ordered
+traversal-effect evidence. A Traversable source and an admissible
+`traversal` effect remain independent.
 
 ```flux
 tagged[~key, ~value] ::
