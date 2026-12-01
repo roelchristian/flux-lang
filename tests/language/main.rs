@@ -54,6 +54,7 @@ mod patterns;
 mod potestas_closed;
 mod potestas_row_admission;
 mod running_aggregation;
+mod semantica;
 mod sequence_patterns;
 mod sequences;
 mod symbolic_calculus_phase1;

@@ -86,6 +86,9 @@ a legacy reader must not add another configuration to ordinary admission.
 
 ## Machina execution
 
+Use the [observation contract](observational-equivalence.md) when proposing
+rewrites, specialization or differential verification.
+
 Dense arrays share immutable buffers with shape, strides and offset.
 Packed Boolean (one byte per value), compact integer and binary64
 kernels walk row-major order and broadcast without copying expanded
