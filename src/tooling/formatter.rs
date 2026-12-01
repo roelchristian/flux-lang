@@ -85,7 +85,7 @@ fn callable_header(tokens: &[Token]) -> bool {
         return false;
     };
     slash.text == "/"
-        && is_ident(&name.text)
+        && crate::lexer::is_callable_name(&name.text)
         && arity.text.bytes().all(|b| b.is_ascii_digit())
         && matches!(next.text.as_str(), ":" | ":#" | ":=" | "=>")
 }

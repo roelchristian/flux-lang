@@ -4,6 +4,13 @@ Current rules: [language reference](docs/specification.md). Early drafts, plans,
 reviews, and measurements survive in the [pinned archive index](https://github.com/roelchristian/flux-lang/blob/7562ea9f8b3048f92ce858d7646409f69f977d50/docs/archive/README.md).
 For later snapshots, use the [reference history](https://github.com/roelchristian/flux-lang/commits/main/docs/specification.md).
 
+## Draft 0.84 Notatio
+
+- Admit the scoped canonical `%%/N` callable, including explicit
+  exposure, import aliases, reification and approved derivatives.
+- Keep primitive percent operators and Historical tokenization unchanged.
+  Symbolic definitions introduce no precedence or associativity rules.
+
 ## Draft 0.83 Clausula
 
 - Define a callable through offside pattern clauses, with one name,
