@@ -32,6 +32,7 @@ pub struct Program {
 pub(super) struct MigrationTrace {
     pub(super) scopes: Vec<LegacyScope>,
     pub(super) tacit_residuals: Vec<usize>,
+    pub(super) key_separations: Vec<usize>,
 }
 /// The parser links both names in the same independently scoped source module.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -314,6 +315,12 @@ impl Program {
             .map_or(&[], |trace| &trace.tacit_residuals)
     }
 
+    pub(crate) fn legacy_key_separations(&self) -> &[usize] {
+        self.migration_trace
+            .as_deref()
+            .map_or(&[], |trace| &trace.key_separations)
+    }
+
     pub fn module_members(&self) -> Vec<ModuleMember> {
         self.members.clone()
     }
@@ -338,6 +345,7 @@ impl Program {
                 if let Some(trace) = &mut self.migration_trace {
                     trace.scopes.append(&mut other.scopes);
                     trace.tacit_residuals.append(&mut other.tacit_residuals);
+                    trace.key_separations.append(&mut other.key_separations);
                 } else {
                     self.migration_trace = Some(other);
                 }

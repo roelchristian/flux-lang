@@ -19,7 +19,7 @@ use std::{
 };
 
 pub const MIGRATION_SOURCES: &str =
-    "0.40–0.77, 0.85, or current (the 0.78–0.84 readers are unavailable)";
+    "0.40–0.77, 0.85–0.86, or current (the 0.78–0.84 readers are unavailable)";
 
 /// Complete replacement text for one changed source at its original path.
 #[derive(Clone, Debug)]
@@ -40,7 +40,7 @@ pub struct MigrationGraph {
 type Sources = HashMap<PathBuf, Arc<str>>;
 
 fn profile(version: &str) -> Option<MigrationProfile> {
-    if version == "current" || version == LANGUAGE_DRAFT || version == "0.85" {
+    if version == "current" || (version == LANGUAGE_DRAFT && version != "0.86") {
         return Some(MigrationProfile::Current);
     }
     let minor = version.strip_prefix("0.")?;
@@ -58,6 +58,7 @@ fn profile(version: &str) -> Option<MigrationProfile> {
             comprehensions: n == 71,
         },
         72..=77 => MigrationProfile::PreMorphology,
+        85..=86 => MigrationProfile::PreConcordiaIV,
         _ => return None,
     })
 }
@@ -107,6 +108,20 @@ fn plan(
 ) -> Result<String, Error> {
     let source = &file.text;
     let base = file.base;
+    let mut edits = loaded
+        .program
+        .legacy_key_separations()
+        .iter()
+        .copied()
+        .filter(|at| (base..base + source.len()).contains(at))
+        .map(|at| Edit {
+            span: at - base..at - base,
+            replacement: " ".into(),
+        })
+        .collect::<Vec<_>>();
+    if matches!(selected, MigrationProfile::PreConcordiaIV) {
+        return apply_edits(source, &mut edits).map_err(|err| err.offset_by(base));
+    }
     let raw = selected
         .lex(source)
         .map_err(|error| error.offset_by(base))?;
@@ -138,7 +153,6 @@ fn plan(
                 .with_help("apply the reviewed 0.40 migration to this file before retrying"),
         );
     }
-    let mut edits = Vec::new();
     let mut boundaries = BTreeSet::new();
     let source_end = base + source.len();
     for &at in loaded.program.legacy_tacit_residuals() {

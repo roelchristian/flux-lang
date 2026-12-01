@@ -1,7 +1,7 @@
 //! Lexically attached collection derivatives of known callables.
 use super::{
     axes, is_item_boundary, lower_applicative_lift, originated, Binding, Expr, Origin, PResult,
-    Parser, DIRECT_ARITY_LIMIT,
+    Parser, APPLICATIVE_LIFT_LIMIT,
 };
 use crate::{
     core::derivatio,
@@ -141,10 +141,10 @@ impl Parser {
         let name = &self.toks[start];
         let suffix = &self.toks[start + 1];
         if suffix.text == "@" {
-            if !(1..DIRECT_ARITY_LIMIT).contains(&arity) {
+            if !(1..=APPLICATIVE_LIFT_LIMIT).contains(&arity) {
                 return Err(Error::new(
                     name.start,
-                    "an attached applicative lift needs callable arity 1 through 63",
+                    format!("an attached applicative lift needs callable arity 1 through {APPLICATIVE_LIFT_LIMIT}"),
                 )
                 .with_excerpt(suffix.end));
             }

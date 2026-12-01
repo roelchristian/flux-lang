@@ -461,7 +461,16 @@ impl Parser {
         let start = token.start;
         let adjacent = self.offset() == token.end;
         use super::super::operator_form::{OperatorForm, OperatorPosition};
+        if let Some(at) = self.legacy_key_boundary_at(self.pos - 1) {
+            if let Some(trace) = &mut self.migration_trace {
+                trace.key_separations.push(at);
+            }
+        }
         let operator = self.resolved_operator_form(self.pos - 1, OperatorPosition::Tacit)?;
+        let layout = operator
+            .as_ref()
+            .map(OperatorForm::layout)
+            .unwrap_or_default();
         let kind = if let Some(OperatorForm::Contraction(form)) = operator {
             let mark = self.origins.len();
             let mapper = self.contraction_mapper(&form)?;
@@ -475,9 +484,9 @@ impl Parser {
                 f.kind
             } else {
                 let explicit = matches!(position, Position::Root) && !boundary(self.peek());
-                let mut args = Vec::with_capacity(form.arity);
+                let mut args = Vec::with_capacity(layout.authored().len());
                 if explicit {
-                    for _ in 0..form.arity {
+                    for _ in layout.authored() {
                         args.push(self.modern_term(level, cx, Position::Branch, captures)?);
                     }
                     self.record_operator_application(
@@ -486,14 +495,14 @@ impl Parser {
                         true,
                     );
                 } else {
-                    if cx.cx.arity != form.arity {
+                    if cx.cx.arity != layout.authored().len() {
                         return Err(Error::new(
                             start,
                             "a bare contraction needs matching tacit arity",
                         )
                         .with_excerpt(form.span.end));
                     }
-                    args.extend((0..form.arity).map(|index| Tacit {
+                    args.extend(layout.authored().map(|index| Tacit {
                         kind: Kind::Input(index),
                         span: form.span.clone(),
                     }));
@@ -509,7 +518,7 @@ impl Parser {
                 let reference = derived.reference(name, name_span, &mut self.origins);
                 Kind::Nested(reference, self.origins.split_off(mark))
             } else {
-                let width = derived.source_arity();
+                let width = layout.authored().len();
                 let mut args = Vec::with_capacity(width + 1 + usize::from(derived.axis.is_some()));
                 if let Some(axis) = &derived.axis {
                     let axis = axis.expression(&mut self.origins);
@@ -646,24 +655,20 @@ impl Parser {
             let mark = self.origins.len();
             let axis = qualifier.expression(&mut self.origins);
             let detached = self.origins.split_off(mark);
-            let roles = qualifier.builtin.tacit_operands();
             let mut args = vec![Tacit {
                 kind: Kind::Embedded(axis, detached),
                 span: token.start..self.toks[self.pos - 1].end,
             }];
-            for i in 1..qualifier.builtin.arity {
+            for i in layout.authored() {
                 let arg = if boundary(self.peek()) {
-                    if i + 1 != qualifier.builtin.arity
-                        || cx.cx.arity != 1
-                        || !roles.implicit_unary_source
-                    {
+                    if cx.cx.arity != 1 || !layout.implicit_unary_source(i) {
                         return self.err("missing operand after axis/rank qualifier");
                     }
                     Tacit {
                         kind: Kind::Input(0),
                         span: token.start..token.end,
                     }
-                } else if let Some(count) = roles.callback_arity(i) {
+                } else if let Some(count) = layout.callback(i) {
                     let callback = self.modern_callback(level, cx, count, captures)?;
                     let span = callback.span.clone();
                     Tacit {

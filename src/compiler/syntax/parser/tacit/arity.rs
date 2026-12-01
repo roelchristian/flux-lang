@@ -38,6 +38,9 @@ impl From<Error> for ScanFailure {
 
 type ScanResult<T> = Result<T, ScanFailure>;
 
+// Indexed inputs and independent holes establish lower bounds; a shared dot,
+// bare callable, or bare derivative establishes an exact arity. Explicit
+// arity declarations bypass inference and are checked against the body.
 #[derive(Default)]
 struct Evidence {
     index: usize,
@@ -147,12 +150,13 @@ impl Analyzer<'_> {
         if let Some(form) = self.operator_form(start, OperatorPosition::Tacit)? {
             self.at = form.end();
             if form.consumes_tacit_operands(root) && self.at < end && !boundary(self.text()) {
-                for i in form.authored_operands() {
+                let layout = form.layout();
+                for i in layout.authored() {
                     self.term(
                         end,
                         depth + 1,
                         false,
-                        collect && form.callback_arity(i).is_none(),
+                        collect && layout.callback(i).is_none(),
                     )?;
                 }
             } else if let Some(width) = form.bare_arity().filter(|_| collect) {
@@ -429,8 +433,9 @@ impl Analyzer<'_> {
         }
         if let Some(form) = self.operator_form(start, OperatorPosition::Ordinary)? {
             self.at = form.end();
-            self.ordinary_operands(form.authored_operands(), end, depth, |i| {
-                form.callback_arity(i).is_some()
+            let layout = form.layout();
+            self.ordinary_operands(layout.authored(), end, depth, |i| {
+                layout.callback(i).is_some()
             })?;
             return Ok(());
         }
@@ -610,7 +615,12 @@ impl Parser {
         while end > start && self.at(end - 1) == ITEM_BOUNDARY {
             end -= 1;
         }
-        while self.at(start) == "(" && self.end_of_group(start) == end.checked_sub(1) {
+        while self.at(start) == "("
+            && self.end_of_group(start) == end.checked_sub(1)
+            && self.find(start + 1, &[","], &[")"]).is_none()
+        {
+            // Grouping is transparent; a tuple's parentheses instead delimit
+            // multiple branches which must all contribute arity evidence.
             start += 1;
             end -= 1;
         }
@@ -658,7 +668,9 @@ impl Parser {
                         format!("cannot infer tacit arity above {DIRECT_ARITY_LIMIT}; use an explicit arity"),
                     ).into());
                 }
-                return Ok(n.max(1));
+                let mut evidence = Evidence::default();
+                evidence.require(self, n.max(1), start)?;
+                return Ok(evidence.count(self)?);
             }
         }
         let mut scan = Analyzer {

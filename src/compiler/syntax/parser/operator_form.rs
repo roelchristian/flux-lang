@@ -5,7 +5,7 @@ use super::{
     axes::AxisQualifier, contractions::Contraction, derivations::Derivative, keys::KeyQualifier,
     Binding, FormattingApplication, Parser,
 };
-use crate::{lexer::Token, Error};
+use crate::{builtins::Builtin, lexer::Token, Error};
 use std::ops::Range;
 
 pub(super) enum OperatorForm {
@@ -22,6 +22,31 @@ pub(super) enum OperatorPosition {
     Reference,
 }
 
+#[derive(Clone, Copy, Default)]
+pub(super) struct OperandLayout {
+    first: usize,
+    end: usize,
+    roles: Option<&'static Builtin>,
+}
+
+impl OperandLayout {
+    pub(super) fn authored(self) -> Range<usize> {
+        self.first..self.end
+    }
+
+    pub(super) fn callback(self, operand: usize) -> Option<usize> {
+        self.roles
+            .and_then(|builtin| builtin.tacit_operands().callback_arity(operand))
+    }
+
+    pub(super) fn implicit_unary_source(self, operand: usize) -> bool {
+        operand + 1 == self.end
+            && self
+                .roles
+                .is_some_and(|builtin| builtin.tacit_operands().implicit_unary_source)
+    }
+}
+
 impl OperatorForm {
     pub(super) fn end(&self) -> usize {
         match self {
@@ -31,27 +56,32 @@ impl OperatorForm {
         }
     }
 
-    pub(super) fn authored_operands(&self) -> Range<usize> {
+    pub(super) fn layout(&self) -> OperandLayout {
+        fn data(end: usize) -> OperandLayout {
+            OperandLayout {
+                end,
+                ..Default::default()
+            }
+        }
         match self {
-            Self::Contraction(form) => 0..form.arity,
-            Self::Derivative(form) => 0..form.source_arity(),
-            Self::Axis(form, _) => 1..form.builtin.arity,
-            Self::Key(form, _) => 0..form.width(),
+            Self::Contraction(form) => data(form.arity),
+            Self::Derivative(form) => data(form.source_arity()),
+            Self::Axis(form, _) => OperandLayout {
+                first: 1,
+                end: form.builtin.arity,
+                roles: Some(form.builtin),
+            },
+            Self::Key(form, _) => data(form.width()),
         }
     }
 
-    pub(super) fn callback_arity(&self, operand: usize) -> Option<usize> {
-        match self {
-            Self::Axis(form, _) => form.builtin.tacit_operands().callback_arity(operand),
-            _ => None,
-        }
-    }
-
-    // Preserve the existing arity evidence of explicit derived forms.
+    // A bare derivative supplies the same fixed evidence as a lexical
+    // callable alias. A keyed non-join has an implicit unary source.
     pub(super) fn bare_arity(&self) -> Option<usize> {
         match self {
             Self::Contraction(form) => Some(form.arity),
-            Self::Derivative(form) => form.lift_arity(),
+            Self::Derivative(form) => Some(form.source_arity()),
+            Self::Key(form, _) if !form.join() => Some(1),
             _ => None,
         }
     }
