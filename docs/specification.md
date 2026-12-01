@@ -1,6 +1,6 @@
 # Flux language reference
 
-**Draft 0.81 Clavis**
+**Draft 0.82 Elevatio**
 
 Normative language and library rules, with reference implementation limits
 identified separately. See [examples](../examples/README.md),
@@ -3165,6 +3165,29 @@ in the *composed effect itself* still short-circuits. Raw qualified
 Monadic collection and traversal of a sequence reserve output
 storage before running callbacks or actions. See
 [composed actions](../examples/io/composed-actions.flx) for a runnable example.
+
+### Attached applicative lifting
+
+An attached `@` lifts a lexically known callable without changing its
+arity: `f@` for unary mapping, or `+@`, `*@`, and named N-ary
+callables for checked ordered applicative lifting. Use the derivative
+directly, tacitly, or as a value with `&`. Separating `@` from the
+callable keeps the ordinary application operator; the lifting suffix
+itself ends at a delimiter or before the next separated operand.
+
+```flux
+square => * . .
+squares := square@ [2z 3z]
+add_contexts : ?z -> ?z -> ?z => +@
+total := add_contexts (?1 2z) (?1 3z)
+```
+
+The same rules as `@:` and `@::N` apply. Sequence application is
+left-major Cartesian application, not zip; failure or absence is
+preserved according to the checked context. An action remains
+suspended until explicitly forced. Lifting is not bind, never
+unwraps an inner context, and does not infer arity from a function
+value's type.
 
 ### Contextual comprehensions
 

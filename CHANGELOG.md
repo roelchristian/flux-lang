@@ -4,6 +4,13 @@ Current rules: [language reference](docs/specification.md). Early drafts, plans,
 reviews, and measurements survive in the [pinned archive index](https://github.com/roelchristian/flux-lang/blob/7562ea9f8b3048f92ce858d7646409f69f977d50/docs/archive/README.md).
 For later snapshots, use the [reference history](https://github.com/roelchristian/flux-lang/commits/main/docs/specification.md).
 
+## Draft 0.82 Elevatio
+
+- Lift lexically known functions with an attached `@` via existing
+  checked map and N-ary applicative application. Support direct,
+  tacit and reified usage without implicit execution.
+- Keep original application, Cartesian ordering and failure policies.
+
 ## Draft 0.81 Clavis
 
 - Attach selector keys to checked sorting, grouping, stable first-key

@@ -14,7 +14,9 @@ use crate::{
 };
 use std::collections::HashMap;
 
-use super::super::{Binding, PResult, Parser, DIRECT_ARITY_LIMIT, ITEM_BOUNDARY};
+use super::super::{
+    derivations::Derivative, Binding, PResult, Parser, DIRECT_ARITY_LIMIT, ITEM_BOUNDARY,
+};
 
 #[derive(Default)]
 pub(in super::super) struct PendingArities {
@@ -133,7 +135,7 @@ impl Analyzer<'_> {
             .map(|form| (form.end, form.arity)))
     }
 
-    fn derivative(&mut self, at: usize) -> ScanResult<Option<usize>> {
+    fn derivative(&mut self, at: usize) -> ScanResult<Option<Derivative>> {
         if !self.parser.derivative_candidate(at) {
             return Ok(None);
         }
@@ -148,10 +150,7 @@ impl Analyzer<'_> {
         if let Some(dependency) = (self.unresolved)(name) {
             return Err(ScanFailure::Depends(dependency));
         }
-        Ok(self
-            .parser
-            .derivative_at(at, (self.lookup)(name))?
-            .map(|form| form.end))
+        Ok(self.parser.derivative_at(at, (self.lookup)(name))?)
     }
 
     fn term(&mut self, end: usize, depth: usize, root: bool, collect: bool) -> ScanResult<()> {
@@ -176,10 +175,14 @@ impl Analyzer<'_> {
             }
             return Ok(());
         }
-        if let Some(next) = self.derivative(start)? {
-            self.at = next;
+        if let Some(form) = self.derivative(start)? {
+            self.at = form.end;
             if root && self.at < end && !boundary(self.text()) {
-                self.term(end, depth + 1, false, collect)?;
+                for _ in 0..form.source_arity() {
+                    self.term(end, depth + 1, false, collect)?;
+                }
+            } else if let Some(width) = form.lift_arity().filter(|_| collect) {
+                self.evidence.require(self.parser, width, start)?;
             }
             return Ok(());
         }
@@ -258,8 +261,8 @@ impl Analyzer<'_> {
             "&" => {
                 if let Some((next, _)) = self.contraction(self.at)? {
                     self.at = next;
-                } else if let Some(next) = self.derivative(self.at)? {
-                    self.at = next;
+                } else if let Some(form) = self.derivative(self.at)? {
+                    self.at = form.end;
                 } else if let Some(width) =
                     compact_tacit_prefix(&self.parser.toks[start], &self.parser.toks[self.at..])
                 {
@@ -477,9 +480,11 @@ impl Analyzer<'_> {
             self.ordinary_operands(0..width, end, depth, |_| false)?;
             return Ok(());
         }
-        if let Some(next) = self.derivative(start)? {
-            self.at = next;
-            self.ordinary(end, depth + 1)?;
+        if let Some(form) = self.derivative(start)? {
+            self.at = form.end;
+            for _ in 0..form.source_arity() {
+                self.ordinary(end, depth + 1)?;
+            }
             return Ok(());
         }
         if let Some((qualifier, operands)) = self.parser.axis_qualifier_at(start)? {
@@ -501,8 +506,8 @@ impl Analyzer<'_> {
             "&" => {
                 if let Some((next, _)) = self.contraction(self.at)? {
                     self.at = next;
-                } else if let Some(next) = self.derivative(self.at)? {
-                    self.at = next;
+                } else if let Some(form) = self.derivative(self.at)? {
+                    self.at = form.end;
                 } else if let Some(width) =
                     compact_tacit_prefix(&self.parser.toks[start], &self.parser.toks[self.at..])
                 {
@@ -631,8 +636,8 @@ impl Analyzer<'_> {
                     self.at = next;
                     continue;
                 }
-                if let Some(next) = self.derivative(self.at)? {
-                    self.at = next;
+                if let Some(form) = self.derivative(self.at)? {
+                    self.at = form.end;
                     continue;
                 }
                 let name = self.text();

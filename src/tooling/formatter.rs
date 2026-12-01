@@ -127,8 +127,10 @@ fn derivative_edge(tokens: &[Token], i: usize, syntax: SyntaxPolicy) -> bool {
     }
     let first = &tokens[i - 1].text;
     let second = &tokens[i].text;
-    crate::parser::derivation_pair(first, second)
+    (crate::parser::derivation_pair(first, second)
+        && crate::parser::lift_boundary(&tokens[i], tokens.get(i + 1)))
         || (second == "["
+            && first != "@"
             && i >= 2
             && crate::parser::derivation_pair(&tokens[i - 2].text, first)
             && tokens[i - 2].end == tokens[i - 1].start)
