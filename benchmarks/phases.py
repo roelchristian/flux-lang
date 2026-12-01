@@ -4,6 +4,8 @@
 Parsing includes local module discovery and loading. Evaluation includes stdout
 writes for scripts with an entry; declaration-only workloads do not run their
 initializers. Use compare.py for end-to-end timings including process startup.
+Both binaries must accept the same canonical workloads. For historical
+workloads, replay the benchmark script from revision 00d2805.
 """
 import argparse
 from functools import partial
@@ -18,25 +20,29 @@ from paired import phase_metrics
 
 def workloads():
     for n in [100, 500, 1000]:
-        yield f"decl-{n}", "".join(f"x{i} := {i};\n" for i in range(n))
-        yield f"generic-{n}", "id(x) := x;\n" + "".join(
-            f"x{i} := id {i if i % 2 == 0 else chr(34) + str(i) + chr(34)};\n" for i in range(n)
+        yield f"decl-{n}", "".join(f"x{i} := {i}\n" for i in range(n))
+        yield f"generic-{n}", "id(x) := x\n" + "".join(
+            f"x{i} := id {i if i % 2 == 0 else chr(34) + str(i) + chr(34)}\n" for i in range(n)
         )
     for n in [10, 50, 150]:
-        yield f"depth-{n}", "x := " + "+ 1 " * n + "0;\n"
+        yield f"depth-{n}", "x := " + "+ 1 " * n + "0\n"
     for n in [10, 50, 150]:
-        yield f"width-{n}", "r := .{ " + "".join(f"f{i} := {i}; " for i in range(n)) + "};\n"
-    yield "evaluation-range", '<< "io"; !{ ^{ ^? ! io.print +/ (.. 1 10000); () } };\n'
+        yield f"width-{n}", "r := .{ " + ", ".join(f"f{i} := {i}" for i in range(n)) + "}\n"
+    yield "evaluation-range", '<< "io"\n!^ =>\n    ^? ! io.print +/ (.. 1 10000)\n    ()\n'
     yield "caret-recovery-10000", """
-err :: { | odd; };
-classify(x:z):z^err := ^{
-    ?{ = (% x 2) 1 : ^: odd; _ : x; }
-};
-retain(x:z):z := ^= classify x { odd : 0; };
-!{
-    total := +/ (@: &retain (.. 1 10000));
-    ?{ = total 25005000 : 0n; _ : 1n; }
-};
+err ::
+    | odd
+classify(x:z):z^err := ^ =>
+    ? =>
+        = (% x 2) 1 : ^: odd
+        _ : x
+retain(x:z):z := ^= classify x =>
+    odd : 0
+! =>
+    total := +/ (@: &retain (.. 1 10000))
+    ? =>
+        = total 25005000 : 0n
+        _ : 1n
 """
 
 
@@ -47,10 +53,10 @@ def arithmetic_workloads():
 
 def local_dependency_workloads():
     for n in (64, 256, 1024):
-        chain = [f"    f{i}(x) := f{i + 1} x;" for i in range(n - 1)]
-        chain.append(f"    f{n - 1}(x) := x;")
+        chain = [f"    f{i}(x) := f{i + 1} x" for i in range(n - 1)]
+        chain.append(f"    f{n - 1}(x) := x")
         for order, declarations in (("forward", chain), ("backward", reversed(chain))):
-            source = "\n".join(["demo(u:()) := {", *declarations, "    f0 1z", "};", ""])
+            source = "\n".join(["demo(u:()) := =>", *declarations, "    f0 1z", ""])
             yield f"local-{order}-{n}", source
 
 
@@ -62,7 +68,7 @@ def layout_workloads(tacit=False):
         yield f"offside-scopes-{n}", "".join(
             f"x{i} := =>\n    y := {i}\n    + y 2\n" for i in range(n)
         )
-        yield f"inline-scopes-{n}", "x := [" + "=> (1z) " * n + "]\n"
+        yield f"grouped-scopes-{n}", "x := [" + "(=>\n    1z\n) " * n + "]\n"
         if tacit:
             yield f"tacit-inline-{n}", "".join(
                 f"f{i}/2 : z -> z -> z => + (* $1 $2) $2\n" for i in range(n)
@@ -101,8 +107,8 @@ def post_structura_workloads():
     ! print walk (.. 1z {n}z) 0n
 """, f"{n}\n"
     for n in (200, 800, 2000):
-        lhs = "".join(f"    .{{ slot := {i}z; scale := 1.00d }} : {i}z;\n" for i in range(n))
-        rhs = "".join(f"    .{{ scale := 1.0d; slot := {i}z }} : {i}z;\n" for i in reversed(range(n)))
+        lhs = "".join(f"    .{{ slot := {i}z, scale := 1.00d }} : {i}z\n" for i in range(n))
+        rhs = "".join(f"    .{{ scale := 1.0d, slot := {i}z }} : {i}z\n" for i in reversed(range(n)))
         yield f"dictionary-equality-{n}", (
             "a := #{\n" + lhs + "}\nb := #{\n" + rhs + "}\n!^ =>\n    ! print (== a b)\n"
         ), "1b\n"
@@ -271,9 +277,8 @@ def main():
         else contextual_contract_workloads() if cli.context_contracts
         else ((name, source, None) for name, source in specimens)
     )
-    # Keep the legacy workloads in compatibility mode, not the newer suites.
-    canonical = cli.monas or cli.p2 or cli.context_contracts
-    overrides = {"FLUX_HISTORICAL_SYNTAX": "0"} if canonical else {}
+    verified_suite = cli.monas or cli.p2 or cli.context_contracts
+    overrides = {}
     if cli.work_limit is not None:
         overrides["FLUX_MAX_WORK"] = str(cli.work_limit)
     elif cli.post_structura:
@@ -287,7 +292,7 @@ def main():
         for name, source, expected in specs:
             script = Path(directory) / (name + ".flx")
             script.write_text(source, encoding="ascii")
-            timeout = 60 if cli.local_dependencies or cli.layout or cli.tacit_layout or cli.post_structura or canonical else None
+            timeout = 60 if cli.local_dependencies or cli.layout or cli.tacit_layout or cli.post_structura or verified_suite else None
             probe = partial(sample, path, script, timeout, expected, overrides)
             try:
                 warmup = probe()

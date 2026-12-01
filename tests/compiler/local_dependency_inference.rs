@@ -23,7 +23,7 @@ fn accepts(source: &str, expected: &str) {
 }
 
 fn rejects(source: &str, code: &str, detail: &str) {
-    let executable = format!("{source}\n!{{ (); }};");
+    let executable = format!("{source}\n! =>\n    ()");
     let fixture = script("local-dependencies-error", &executable);
     let mut first = None;
     for mode in [&["check"][..], &[][..], &["run-hir"][..]] {
@@ -52,7 +52,7 @@ fn rejects(source: &str, code: &str, detail: &str) {
 }
 
 fn schemes(source: &str, wanted: &[&str]) -> Vec<Scheme> {
-    let program = crate::support::parse_historical(source).expect("parse");
+    let program = flux_lang::parser::parse(source).expect("parse");
     let lexical = resolve::resolve(&program).expect("resolve");
     let inferred = infer::infer(&program, &lexical).expect("infer");
     wanted
@@ -97,10 +97,10 @@ fn permutations(items: &mut [&str], at: usize, visit: &mut impl FnMut(&[&str])) 
 #[test]
 fn independent_direct_reference_and_tacit_uses_for_all_declaration_orders() {
     let mut templates = [
-        "identity(x) := x;",
-        "direct(x) := identity x;",
-        "quoted(x) := @ &identity x;",
-        "composed/1 := &{ @. identity . };",
+        "identity(x) := x",
+        "direct(x) := identity x",
+        "quoted(x) := @ &identity x",
+        "composed/1 := &(@. identity .)",
     ];
     let mut orders = 0;
     permutations(&mut templates, 0, &mut |decls| {
@@ -110,9 +110,9 @@ fn independent_direct_reference_and_tacit_uses_for_all_declaration_orders() {
         // the first initializer operand.
         let cut = orders % (decls.len() + 1);
         let source = format!(
-            "outer(u:()) := {{\n{}\n            value := (direct 1z,direct \"direct\",quoted 2z,quoted \"ref\",composed 3z,composed \"tacit\");\n            {}\nvalue\n}};\n!^{{ ! print outer (); }};",
-            decls[..cut].join("\n"),
-            decls[cut..].join("\n")
+            "outer(u:()) := (=>\n    {}\n    value := (direct 1z, direct \"direct\", quoted 2z, quoted \"ref\", composed 3z, composed \"tacit\")\n    {}\n    value\n)\n!^ =>\n    ! print outer ()",
+            decls[..cut].join("\n    "),
+            decls[cut..].join("\n    ")
         );
         accepts(&source, "(1, direct, 2, ref, 3, tacit)\n");
         for scheme in schemes(&source, &["identity", "direct", "quoted", "composed"]) {
@@ -126,18 +126,21 @@ fn independent_direct_reference_and_tacit_uses_for_all_declaration_orders() {
 #[test]
 fn forward_rows_and_numeric_qualifiers_are_instantiated_per_use() {
     let source = r#"
-outer(u:()) := {
-    first := project .{ item := 8n; label := "one"; };
-    second := project .{ flag := 1b; item := "two"; };
-    natural := square 3n;
-    rational := @ &square 0.5q;
-    decimal := forward 1.20d;
-    forward/1:~a->~a | num ~a := &{ @. square . };
-    project(x) := .item x;
-    square(x:~a):~a | num ~a := * x x;
+outer(u:()) := (=>
+    first := project .{ item := 8n, label := "one" }
+    second := project .{ flag := 1b, item := "two" }
+    natural := square 3n
+    rational := @ &square 0.5q
+    decimal := forward 1.20d
+    forward/1:~a->~a | num ~a := (& =>
+        @. square .
+    )
+    project(x) := .item x
+    square(x:~a):~a | num ~a := * x x
     (first,second,natural,rational,decimal)
-};
-!^{ ! print outer (); };
+)
+!^ =>
+    ! print outer ()
 "#;
     accepts(source, "(8, two, 9, 1/4, 1.4400)\n");
     let types = schemes(source, &["project", "forward", "square"]);
@@ -181,17 +184,20 @@ outer(u:()) := (=>
 fn schedules_deferred_captures_without_changing_lexical_shadowing() {
     accepts(
         r#"
-payload := "outside";
-outer(u:()) := {
-    saved := &{ read };
-    early(x) := (x,payload);
-    before := early 5z;
-    via(x) := read x;
-    payload := 12z;
-    read(x) := (x,payload);
+payload := "outside"
+outer(u:()) := (=>
+    saved := (& =>
+        read
+    )
+    early(x) := (x,payload)
+    before := early 5z
+    via(x) := read x
+    payload := 12z
+    read(x) := (x,payload)
     (before,early "later",@ saved 7z,@ saved "text",via 9z,via "proxy")
-};
-!^{ ! print outer (); };
+)
+!^ =>
+    ! print outer ()
 "#,
         "((5, outside), (later, outside), (7, 12), (text, 12), (9, 12), (proxy, 12))\n",
     );
@@ -216,11 +222,11 @@ outer(u:()) := (=>
         "(7, still text)\n",
     );
     rejects(
-        r#"outer(u:()) := {
-    first(x) := second [x];
-    second(y) := first y;
+        r#"outer(u:()) := (=>
+    first(x) := second [x]
+    second(y) := first y
     ()
-};"#,
+)"#,
         "E0200",
         "occurs check",
     );
@@ -287,33 +293,35 @@ outer(u:()) := (=>
 #[test]
 fn eager_reads_of_pending_values_and_forward_ordinary_names_are_not_legalized() {
     for source in [
-        r#"outer(u:()) := {
-    cap := read ();
-    read(x:()) := cap;
+        r#"outer(u:()) := (=>
+    cap := read ()
+    read(x:()) := cap
     cap
-};"#,
-        r#"outer(u:()) := {
-    saved := &{ read };
-    cap := @ saved ();
-    read(x:()) := cap;
+)"#,
+        r#"outer(u:()) := (=>
+    saved := (& =>
+        read
+    )
+    cap := @ saved ()
+    read(x:()) := cap
     cap
-};"#,
-        r#"outer(u:()) := {
-    before := read ();
-    cap := 12z;
-    read(x:()) := cap;
+)"#,
+        r#"outer(u:()) := (=>
+    before := read ()
+    cap := 12z
+    read(x:()) := cap
     before
-};"#,
+)"#,
     ] {
         rejects(source, "E0100", "before its initializer has finished");
     }
 
     rejects(
-        r#"outer(u:()) := {
-    read(x:()) := cap;
-    cap := 12z;
+        r#"outer(u:()) := (=>
+    read(x:()) := cap
+    cap := 12z
     read ()
-};"#,
+)"#,
         "unknown name",
         "`cap`",
     );
@@ -322,30 +330,30 @@ fn eager_reads_of_pending_values_and_forward_ordinary_names_are_not_legalized() 
 #[test]
 fn expansive_and_capturing_bindings_are_not_accidentally_generalized() {
     rejects(
-        r#"outer(u:()) := {
-    weak := @ &ident &ident;
-    a := @ weak 1z;
-    b := @ weak "text";
-    ident(x) := x;
+        r#"outer(u:()) := (=>
+    weak := @ &ident &ident
+    a := @ weak 1z
+    b := @ weak "text"
+    ident(x) := x
     (a,b)
-};"#,
+)"#,
         "E0200",
         "cannot unify",
     );
     rejects(
-        r#"outer(u:()) := {
-    weak:~a->~a := @ &ident &ident;
-    ident(x) := x;
+        r#"outer(u:()) := (=>
+    weak:~a->~a := @ &ident &ident
+    ident(x) := x
     @ weak 1z
-};"#,
+)"#,
         "E0200",
         "value restriction",
     );
     rejects(
-        r#"outer(capture) := {
-    use(x:~a):~a := capture;
+        r#"outer(capture) := (=>
+    use(x:~a):~a := capture
     use 1z
-};"#,
+)"#,
         "E0200",
         "escapes",
     );
@@ -353,11 +361,14 @@ fn expansive_and_capturing_bindings_are_not_accidentally_generalized() {
     // the mixed cycle is safe to construct. Its expansive value still
     // prevents both linked members from generalizing the shared variable.
     rejects(
-        r#"outer(u:()) := {
-    alias := ? 1b &walk &walk;
-    walk(k,x) := ?{ = k 0n : x; _ : @@ alias ((- k 1n),x); };
+        r#"outer(u:()) := (=>
+    alias := ? 1b &walk &walk
+    walk(k,x) := (? =>
+        = k 0n : x
+        _ : @@ alias ((- k 1n),x)
+    )
     (walk 2n 7z,walk 1n "blocked")
-};"#,
+)"#,
         "E0200",
         "cannot unify",
     );

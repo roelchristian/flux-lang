@@ -18,7 +18,7 @@ point[~a] ::
     code : s
 sample ::
     inner : point[z]
-source := sample { inner := point { val := 4z; code := "kept" } }
+source := sample { inner := point { val := 4z, code := "kept" } }
 p:lens[sample,z] := rec.then (rec.path &.inner) (rec.path &.val)
 read := @ &rec.get p
 b:sample := rec.set p 9z source
@@ -28,8 +28,8 @@ tag(x) := rec.merge .{ label := "first" } x
 strip(x) := rec.drop &.rm x
 !^ =>
     ! print (@ read source, @ read b, @ read c, .code (.inner c))
-    ! print strip (tag .{ start := 1; rm := 2; other := 3 })
-    ! print rec.merge .{ a := 4 } .{ b := 5; c := 6 }
+    ! print strip (tag .{ start := 1, rm := 2, other := 3 })
+    ! print rec.merge .{ a := 4 } .{ b := 5, c := 6 }
 "#,
     );
     let expected =
@@ -59,7 +59,9 @@ p:lens[box[q],q] := rec.path &.value
 bad(x:q):q := / x 0q
 unchanged(row:box[q]):box[q] := rec.set p 9q row
 rows:#box[q] := #[]
-note(x:q):!q := !{ x }
+note(x:q):!q := (! =>
+    x
+)
 task:box[!q] := box { value := note 3q }
 copy(a:!q):!q := a
 preserved := rec.over (rec.path &.value) &copy task
@@ -92,11 +94,11 @@ fn dynamic_labels_different_focus_types_nominal_loss_and_collisions_are_static_e
             "expected a record",
         ),
         (
-            "point :: { x:z; }\nv := rec.drop &.x point { x := 1z }",
+            "point :: { x:z }\nv := rec.drop &.x point { x := 1z }",
             "structural record",
         ),
         (
-            "point :: { x:z; }\nv := rec.merge .{ y := 2 } point { x := 1z }",
+            "point :: { x:z }\nv := rec.merge .{ y := 2 } point { x := 1z }",
             "structural record",
         ),
         ("v := &rec.path", "not a function reference"),
@@ -111,8 +113,8 @@ fn dynamic_labels_different_focus_types_nominal_loss_and_collisions_are_static_e
 fn path_composition_is_admitted_before_allocation() {
     let fixture = program(
         r#"
-box :: { x:z; }
-nested :: { b:box; }
+box :: { x:z }
+nested :: { b:box }
 p:lens[nested,z] := rec.then (rec.path &.b) (rec.path &.x)
 !^ =>
     ! print rec.get p nested { b := box {x:=4z} }
@@ -141,8 +143,8 @@ fn merged_rows_and_checked_table_layout_agree_even_without_rows() {
 << "df"
 prefix(row) := rec.merge .{ label := "site" } row
 unchanged(row) := rec.merge row .{}
-item := .{ a := 1; b := 2 }
-empty:#.{a:z;b:z} := #[]
+item := .{ a := 1, b := 2 }
+empty:#.{a:z,b:z} := #[]
 !^ =>
     ! print unchanged item
     ! print #[prefix item]

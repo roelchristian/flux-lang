@@ -7,14 +7,10 @@ import subprocess
 from time import perf_counter_ns
 
 
-HISTORICAL_FIXTURES = {"FLUX_HISTORICAL_SYNTAX": "1"}
-
-
 def process_env(overrides=None):
-    """Keep host settings, opt in to historical fixtures, and apply explicit overrides."""
+    """Keep non-Flux host settings and apply explicit runtime overrides."""
     return {
         **{key: value for key, value in os.environ.items() if not key.upper().startswith("FLUX_")},
-        **HISTORICAL_FIXTURES,
         **(overrides or {}),
     }
 
@@ -28,7 +24,7 @@ def sha256(path):
 
 
 def run_cli(binary, *args, **options):
-    options.setdefault("env", {**os.environ, **HISTORICAL_FIXTURES})
+    options.setdefault("env", process_env())
     return subprocess.run([binary, *args], capture_output=True, **options)
 
 
@@ -90,7 +86,7 @@ def measurement(samples):
 
 
 def expr_program(declarations, outputs):
-    return declarations + "\n!^{\n" + "".join(f"    ! print {out};\n" for out in outputs) + "};\n"
+    return declarations + "\n!^ =>\n" + "".join(f"    ! print {out}\n" for out in outputs)
 
 
 def vector(items, suffix=""):
@@ -110,4 +106,4 @@ def dims(*shape):
 
 
 def arithmetic_declarations(count, suffix=""):
-    return "".join(f"x{i} := + {i}{suffix} (* {i}{suffix} 2{suffix});\n" for i in range(count))
+    return "".join(f"x{i} := + {i}{suffix} (* {i}{suffix} 2{suffix})\n" for i in range(count))

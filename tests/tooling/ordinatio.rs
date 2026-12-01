@@ -39,20 +39,13 @@ fn ordo_rewrites_checked_shapes_data_and_computation_without_touching_trivia() {
 
     for mode in ["run-hir", "profile"] {
         for optimize in ["0", "1"] {
-            let old = flux()
-                .current_dir(&dir)
-                .args([mode, "old.flx"])
-                .env("FLUX_OPTIMIZE", optimize)
-                .output()
-                .unwrap();
             let new = canonical_flux()
                 .current_dir(&dir)
                 .args([mode, "new.flx"])
                 .env("FLUX_OPTIMIZE", optimize)
                 .output()
                 .unwrap();
-            assert_eq!(old.stderr, new.stderr);
-            assert_eq!(success(old), success(new));
+            assert_eq!(success(new), b"(;{}, 9, [7], 23)\n");
         }
     }
 
@@ -102,7 +95,7 @@ fn migrate_checks_module_boundaries_and_never_executes_input() {
 }
 
 #[test]
-fn canonical_cli_and_repl_are_strict_unless_historical_is_explicit() {
+fn canonical_cli_and_repl_reject_historical_execution() {
     let dir = TempDir::with_script("ordo-default", "old.flx", "x := 9z;\n");
     let result = canonical_flux()
         .current_dir(&dir)
@@ -111,14 +104,20 @@ fn canonical_cli_and_repl_are_strict_unless_historical_is_explicit() {
         .unwrap();
     assert!(!result.status.success());
     assert!(String::from_utf8_lossy(&result.stderr).contains("reserved in Ordo"));
-    assert!(success(
-        flux()
-            .current_dir(&dir)
-            .args(["check", "old.flx"])
-            .output()
-            .unwrap()
-    )
-    .is_empty());
+    let ignored = flux()
+        .current_dir(&dir)
+        .env("FLUX_HISTORICAL_SYNTAX", "1")
+        .args(["check", "old.flx"])
+        .output()
+        .unwrap();
+    assert_eq!(ignored.stderr, result.stderr);
+    let retired = flux()
+        .current_dir(&dir)
+        .args(["--historical-syntax", "check", "old.flx"])
+        .output()
+        .unwrap();
+    assert!(!retired.status.success() && retired.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&retired.stderr).contains("historical execution was retired"));
     let mut command = canonical_flux();
     let repl = piped_output(
         &mut command,
@@ -220,18 +219,11 @@ label := "@>~ @** ;"
     assert_eq!(success(migration(dir.path(), "old.flx")), source.as_bytes());
     dir.write("new.flx", candidate);
     for cmd in ["run-hir", "profile"] {
-        let old = flux()
-            .current_dir(&dir)
-            .args([cmd, "old.flx"])
-            .output()
-            .unwrap();
         let new = canonical_flux()
             .current_dir(&dir)
             .args([cmd, "new.flx"])
             .output()
             .unwrap();
-        assert_eq!(old.stderr, new.stderr);
-        assert_eq!(success(old), b"(25, 1b, 1, 5, 6, 5, @>~ @** ;)\n");
         assert_eq!(success(new), b"(25, 1b, 1, 5, 6, 5, @>~ @** ;)\n");
     }
     let format = || {

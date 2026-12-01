@@ -1,3 +1,5 @@
+#![allow(deprecated)]
+
 use crate::support::{canonical_flux, piped_output, TempDir};
 use flux_lang::{
     check_path, check_path_with_syntax, check_source, check_source_with_syntax, format_path,
@@ -41,27 +43,22 @@ fn source_entry_points_default_to_the_same_canonical_admission() {
     }
 
     let syntax = SyntaxPolicy::Historical;
-    assert!(parser::parse_with_syntax(HISTORICAL, syntax).is_ok());
-    assert!(parser::parse_module_with_syntax("n := 42z;", 10, Some("legacy"), &[], syntax).is_ok());
-    assert!(parser::parse_with_layout_and_syntax(HISTORICAL, syntax).is_ok());
-    assert!(parser::discover_imports_with_syntax("<< \"io\";", 10, syntax).is_ok());
-    assert!(check_source_with_syntax(HISTORICAL, syntax).is_ok());
-    assert_eq!(
-        run_source_with_syntax(HISTORICAL, syntax).unwrap().stdout,
-        "42\n"
-    );
-    assert_eq!(
-        run_source_with_options_and_syntax(HISTORICAL, options, syntax)
-            .unwrap()
-            .stdout,
-        "42\n"
-    );
-    assert!(format_source_with_syntax(HISTORICAL, syntax)
-        .unwrap()
-        .contains(';'));
+    for error in [
+        parser::parse_with_syntax(HISTORICAL, syntax).unwrap_err(),
+        parser::parse_module_with_syntax("n := 42z;", 10, Some("legacy"), &[], syntax).unwrap_err(),
+        parser::parse_with_layout_and_syntax(HISTORICAL, syntax).unwrap_err(),
+        parser::discover_imports_with_syntax("<< \"io\";", 10, syntax).unwrap_err(),
+        check_source_with_syntax(HISTORICAL, syntax).unwrap_err(),
+        run_source_with_syntax(HISTORICAL, syntax).unwrap_err(),
+        run_source_with_options_and_syntax(HISTORICAL, options, syntax).unwrap_err(),
+        format_source_with_syntax(HISTORICAL, syntax).unwrap_err(),
+        parser::parse_type_annotation_with_syntax("array[z; 2]", syntax).unwrap_err(),
+    ] {
+        assert!(error.message.contains("migrat"), "{error}");
+    }
+    assert!(check_source_with_syntax(CANONICAL, SyntaxPolicy::Canonical).is_ok());
     assert!(parser::parse_type_annotation("array[z | 2]").is_ok());
     assert!(parser::parse_type_annotation("array[z; 2]").is_err());
-    assert!(parser::parse_type_annotation_with_syntax("array[z; 2]", syntax).is_ok());
 }
 
 #[test]
@@ -115,21 +112,27 @@ fn one_policy_applies_to_the_entire_graph_and_virtual_fragments() {
     );
 
     let syntax = SyntaxPolicy::Historical;
-    assert!(modules::load_with_syntax(&root, syntax).is_ok());
-    assert!(modules::load_virtual_with_syntax(&root, &text, syntax).is_ok());
-    assert!(modules::load_virtual_parts_with_syntax(&root, &parts, syntax).is_ok());
-    assert!(modules::load_repl_parts_with_syntax(&root, &parts, syntax).is_ok());
-    assert!(check_path_with_syntax(&root, syntax).is_ok());
-    assert_eq!(run_path_with_syntax(&root, syntax).unwrap().stdout, "42\n");
-    assert_eq!(
-        run_path_with_options_and_syntax(&root, options, syntax)
-            .unwrap()
-            .stdout,
-        "42\n"
-    );
-    assert!(format_path_with_syntax(&root, syntax).is_ok());
-    let public = interface_path_with_syntax(&root, syntax).unwrap();
+    for error in [
+        modules::load_with_syntax(&root, syntax).unwrap_err(),
+        modules::load_virtual_with_syntax(&root, &text, syntax).unwrap_err(),
+        modules::load_virtual_parts_with_syntax(&root, &parts, syntax).unwrap_err(),
+        modules::load_repl_parts_with_syntax(&root, &parts, syntax).unwrap_err(),
+    ] {
+        assert!(error.diagnostic().contains("migrat"), "{error:?}");
+    }
+    for error in [
+        check_path_with_syntax(&root, syntax).unwrap_err(),
+        run_path_with_syntax(&root, syntax).unwrap_err(),
+        run_path_with_options_and_syntax(&root, options, syntax).unwrap_err(),
+        format_path_with_syntax(&root, syntax).unwrap_err(),
+        interface_path_with_syntax(&root, syntax).unwrap_err(),
+    ] {
+        assert!(error.diagnostic().contains("migrat"), "{error:?}");
+    }
+    fixture.write("dep.flx", ">> (answer)\nanswer:z := 42z\n");
+    let public = interface_path(&root).unwrap();
     assert_eq!(public.exports[0].member.name, "result");
+    assert_eq!(run_path(&root).unwrap().stdout, "42\n");
 }
 
 #[test]
@@ -182,15 +185,17 @@ fn canonical_cli_embedding_and_repl_agree_on_source() {
     assert!(String::from_utf8(repl.stderr)
         .unwrap()
         .contains("reserved in Ordo"));
-    let compatible = piped_output(
-        canonical_flux().arg("--historical-syntax"),
-        b"n := 42z;\nn;\n:quit\n",
-    );
+    let compatible = canonical_flux()
+        .arg("--historical-syntax")
+        .output()
+        .unwrap();
     assert!(
-        compatible.status.success() && compatible.stderr.is_empty(),
+        !compatible.status.success() && compatible.stdout.is_empty(),
         "{compatible:?}"
     );
-    assert_eq!(compatible.stdout, b"42 : z\n");
+    assert!(
+        String::from_utf8_lossy(&compatible.stderr).contains("historical execution was retired")
+    );
 }
 
 #[test]
@@ -250,7 +255,7 @@ items := [[* . .; .] ; [[2z] [3z]]]
     assert!(canonical.contains(r#""[. ; xs]""#), "{canonical}");
     assert_eq!(format_source(&canonical).unwrap(), canonical);
     assert!(check_source(&canonical).is_ok());
-    assert!(check_source_with_syntax(&canonical, SyntaxPolicy::Historical).is_ok());
+    assert!(check_source_with_syntax(&canonical, SyntaxPolicy::Canonical).is_ok());
 
     // The same punctuation outside a comprehension is still historical.
     for historical in [
@@ -260,7 +265,7 @@ items := [[* . .; .] ; [[2z] [3z]]]
     ] {
         assert!(check_source(historical).is_err(), "{historical}");
         assert!(
-            check_source_with_syntax(historical, SyntaxPolicy::Historical).is_ok(),
+            check_source_with_syntax(historical, SyntaxPolicy::Historical).is_err(),
             "{historical}"
         );
     }
@@ -323,9 +328,7 @@ fn dictionary_stage_punctuation_does_not_reinterpret_historical_literals() {
 "#;
     assert!(check_source(source).is_err());
     assert_eq!(
-        run_source_with_syntax(source, SyntaxPolicy::Historical)
-            .unwrap()
-            .stdout,
+        run_source(&source.replace("; 3z", ", 3z")).unwrap().stdout,
         "#{1 : 2; 3 : 4}\n"
     );
     let stage = "items := #{. : * . . ; [2z 3z]}\n";

@@ -1,7 +1,7 @@
 //! Strict prefix parser and its stable public syntax API.
 use crate::builtins;
 use crate::layout::{is_item_boundary, ITEM_BOUNDARY};
-use crate::lexer::{is_ident, lex, Delimiter, Token};
+use crate::lexer::{is_ident, lex, lex_historical, Delimiter, Token};
 pub use crate::Error;
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
@@ -55,17 +55,19 @@ pub use program::{
     discover_imports, discover_imports_with_syntax, parse, parse_module, parse_module_with_syntax,
     parse_with_layout, parse_with_layout_and_syntax, parse_with_syntax,
 };
-pub(crate) use program::{standard_owners, ModuleSyntax};
+pub(crate) use program::{
+    parse_for_format_with_profile, standard_owners, MigrationProfile, ModuleSyntax,
+};
 
 /// Explicit opt-in for historical compiler and runtime fixtures.
 #[cfg(test)]
 pub(crate) fn parse_historical(source: &str) -> PResult<Program> {
-    parse_with_syntax(source, SyntaxPolicy::Historical)
+    ModuleSyntax::new(source, 0, SyntaxPolicy::Historical)?.parse(None, &[], false)
 }
 pub(crate) use tacit::is_capture;
 
-/// Admit historical source for migration or require the current surface grammar.
-/// Both policies share lexical scopes, arity resolution and typed lowering.
+/// Surface syntax selector retained for transition callers. Ordinary entry
+/// points admit only canonical source; migrate older files before use.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum SyntaxPolicy {
     Historical,
@@ -74,11 +76,27 @@ pub enum SyntaxPolicy {
 }
 
 impl SyntaxPolicy {
-    /// Retain original byte spans and diagnose authored punctuation only.
+    /// Admit canonical tokens with original byte spans.
     pub fn lex(self, source: &str) -> PResult<Vec<Token>> {
+        self.require_canonical(0)?;
+        self.lex_for_profile(source)
+    }
+
+    pub(crate) fn require_canonical(self, at: usize) -> PResult<()> {
+        if self == Self::Canonical {
+            Ok(())
+        } else {
+            Err(
+                Error::new(at, "historical syntax is only available through migration")
+                    .with_help("run `flux migrate --from VERSION --to current FILE` before parsing or executing this source"),
+            )
+        }
+    }
+
+    pub(crate) fn lex_for_profile(self, source: &str) -> PResult<Vec<Token>> {
         match self {
-            Self::Historical => lex(source),
-            Self::Canonical => canonical_tokens(crate::lexer::lex_canonical(source)?, true, true),
+            Self::Historical => lex_historical(source),
+            Self::Canonical => canonical_tokens(lex(source)?, true, true),
         }
     }
 }
@@ -107,9 +125,7 @@ fn canonical_tokens(tokens: Vec<Token>, signa: bool, comprehensions: bool) -> PR
                     ),
                 )
                 .with_excerpt(token.end)
-                .with_help(
-                    "run `flux migrate --to 0.42 FILE`, or explicitly select historical syntax",
-                ));
+                .with_help("run `flux migrate FILE` before using this legacy modifier"));
             }
         }
     }
@@ -131,11 +147,8 @@ type Prelude = (
     tacit::PendingArities,
 );
 struct Parser {
-    syntax: SyntaxPolicy,
-    infer_tacit_inputs: bool,
-    current_morphology: bool,
-    legacy_tacit_residuals: Option<Vec<usize>>,
-    legacy_scopes: Option<Vec<LegacyScope>>,
+    grammar: MigrationProfile,
+    migration_trace: Option<Box<ast::MigrationTrace>>,
     toks: Vec<Token>,
     group_ends: Vec<usize>,
     pos: usize,
@@ -167,7 +180,7 @@ pub fn needs_continuation(source: &str) -> bool {
     needs_continuation_with_syntax(source, SyntaxPolicy::default())
 }
 
-/// Like `needs_continuation`, using the selected syntax admission policy.
+/// Transition alias for `needs_continuation`; Historical is not admitted.
 pub fn needs_continuation_with_syntax(source: &str, syntax: SyntaxPolicy) -> bool {
     let tokens = match syntax.lex(source) {
         Ok(tokens) => tokens,
@@ -249,6 +262,18 @@ fn lower_applicative_lift(
 }
 
 impl Parser {
+    fn surface_syntax(&self) -> SyntaxPolicy {
+        self.grammar.surface_syntax()
+    }
+
+    fn infers_tacit_inputs(&self) -> bool {
+        self.grammar.infers_tacit_inputs()
+    }
+
+    fn uses_current_morphology(&self) -> bool {
+        matches!(self.grammar, MigrationProfile::Current)
+    }
+
     fn at(&self, i: usize) -> &str {
         self.toks.get(i).map_or("", |t| t.text.as_str())
     }
@@ -296,7 +321,7 @@ impl Parser {
             Ok(())
         } else {
             let actual = self.found();
-            let expected = if self.syntax == SyntaxPolicy::Canonical {
+            let expected = if self.surface_syntax() == SyntaxPolicy::Canonical {
                 "newline"
             } else {
                 "newline or `;`"
@@ -326,15 +351,15 @@ impl Parser {
         if span.is_empty() {
             return Ok(());
         }
-        if self.syntax == SyntaxPolicy::Canonical {
+        if self.surface_syntax() == SyntaxPolicy::Canonical {
             return Err(Error::new(
                 span.start,
                 format!("legacy computational braces; write `{replacement}` with an indented body"),
             )
             .with_excerpt(span.end));
         }
-        if let Some(scopes) = &mut self.legacy_scopes {
-            scopes.push(LegacyScope {
+        if let Some(trace) = &mut self.migration_trace {
+            trace.scopes.push(LegacyScope {
                 opener: span,
                 expression_start,
                 replacement,
@@ -369,7 +394,9 @@ impl Parser {
         Ok(t)
     }
     fn callable_name(&mut self) -> PResult<String> {
-        if self.syntax == SyntaxPolicy::Canonical && self.peek() == crate::lexer::NOTATIO_SYMBOL {
+        if self.surface_syntax() == SyntaxPolicy::Canonical
+            && self.peek() == crate::lexer::NOTATIO_SYMBOL
+        {
             return Ok(self.next()?.text);
         }
         self.ident()
@@ -409,7 +436,7 @@ impl Parser {
         if let Some(binding) = self.scoped_binding(&token.text) {
             return Ok(Some(binding));
         }
-        if self.syntax == SyntaxPolicy::Canonical {
+        if self.surface_syntax() == SyntaxPolicy::Canonical {
             if let Some(replacement) = builtins::concordia_replacement(&token.text) {
                 let error = Error::new(
                     token.start,
@@ -430,7 +457,7 @@ impl Parser {
     }
 
     fn admit_tacit_hook(&self, token: &Token) -> PResult<()> {
-        if self.syntax == SyntaxPolicy::Canonical && token.text == "@?" {
+        if self.surface_syntax() == SyntaxPolicy::Canonical && token.text == "@?" {
             return Err(Error::new(
                 token.start,
                 "legacy tacit hook `@?`; write the identity branch explicitly in Ordo",

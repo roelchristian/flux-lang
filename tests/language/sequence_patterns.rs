@@ -99,19 +99,19 @@ front(p:packet[[~a]]):?~a := ?= p =>
 #[test]
 fn sequence_patterns_detect_length_and_payload_coverage() {
     rejects(
-        "f(xs:[z]):z := ?= xs { [] : 0z; [_] : 1z; };",
+        "f(xs:[z]):z := (?= xs =>\n    [] : 0z\n    [_] : 1z\n)",
         &["nonexhaustive"],
     );
     rejects(
-        "f(xs:[b]):z := ?= xs { [] : 0z; [0b | _] : 1z; };",
+        "f(xs:[b]):z := (?= xs =>\n    [] : 0z\n    [0b | _] : 1z\n)",
         &["nonexhaustive"],
     );
     rejects(
-        "f(xs:[z]):z := ?= xs { [] : 0z; [_ | _] : 1z; [_] : 2z; };",
+        "f(xs:[z]):z := (?= xs =>\n    [] : 0z\n    [_ | _] : 1z\n    [_] : 2z\n)",
         &["unreachable match pattern"],
     );
     rejects(
-        "f(xs:[b]):z := ?= xs { [] : 0z; [0b | _] : 1z; [1b | _] : 2z; [_ | _] : 3z; };",
+        "f(xs:[b]):z := (?= xs =>\n    [] : 0z\n    [0b | _] : 1z\n    [1b | _] : 2z\n    [_ | _] : 3z\n)",
         &["unreachable match pattern"],
     );
 }
@@ -119,21 +119,24 @@ fn sequence_patterns_detect_length_and_payload_coverage() {
 #[test]
 fn sequence_patterns_reject_bad_rests_wrong_subjects_and_excessive_width() {
     for (pattern, diagnosis) in [
-        ("[| xs]", "nonempty prefix"),
+        ("[ | xs]", "nonempty prefix"),
         ("[_ | 1b]", "binder or wildcard"),
         ("[_ | _ _]", "expected `]`"),
         ("[x | x]", "duplicate match binder"),
         ("[(x,_) | x]", "duplicate match binder"),
     ] {
         rejects(
-            &format!("f(xs:[(b,b)]):z := ?= xs {{ {pattern} : 0z; _ : 1z; }};"),
+            &format!("f(xs:[(b,b)]):z := (?= xs =>\n    {pattern} : 0z\n    _ : 1z\n)"),
             &[diagnosis],
         );
     }
-    rejects("f(x:z):z := ?= x { [] : 0z; _ : 1z; };", &["E0200"]);
+    rejects(
+        "f(x:z):z := (?= x =>\n    [] : 0z\n    _ : 1z\n)",
+        &["E0200"],
+    );
     let prefix = "_ ".repeat(65);
     rejects(
-        &format!("f(xs:[z]):z := ?= xs {{ [{prefix}] : 0z; _ : 1z; }};"),
+        &format!("f(xs:[z]):z := (?= xs =>\n    [{prefix}] : 0z\n    _ : 1z\n)"),
         &["sequence match pattern prefix limit exceeded"],
     );
 }
@@ -222,7 +225,9 @@ fn sequence_patterns_preserve_formatting_and_bound_expanded_depth() {
     assert_eq!(formatted, flux_lang::format_source(&formatted).unwrap());
     Fixture::new(&formatted).accepts("", "0b\n");
     rejects(
-        &format!("f(xs:[[[z]]]):z := ?= xs {{ [{prefix} [{prefix} [_ _]]] : 0z; _ : 1z; }};"),
+        &format!(
+            "f(xs:[[[z]]]):z := (?= xs =>\n    [{prefix} [{prefix} [_ _]]] : 0z\n    _ : 1z\n)"
+        ),
         &["match coverage is too complex"],
     );
 }
@@ -234,18 +239,18 @@ fn sequence_patterns_compose_with_checked_generic_and_open_record_layouts() {
 bucket[~a] ::
     items : [~a]
 nominal(x:bucket[~a]):?~a := ?= x =>
-    .{items := [];} : ?0
-    .{items := [first | _];} : ?1 first
-structural(x:.{items:[~a]; | ~r}):?~a := ?= x =>
-    .{items := [];} : ?0
-    .{items := [first | _];} : ?1 first
+    .{items := []} : ?0
+    .{items := [first | _]} : ?1 first
+structural(x:.{items:[~a], | ~r}):?~a := ?= x =>
+    .{items := []} : ?0
+    .{items := [first | _]} : ?1 first
 !^ =>
-    ! print (nominal bucket {items := [9z]}, structural .{flag := 0b; items := ["x" "y"]})
+    ! print (nominal bucket {items := [9z]}, structural .{flag := 0b, items := ["x" "y"]})
 "#,
     )
     .accepts("", "(?1 9, ?1 x)\n");
     rejects(
-        "f(xs:array[z]):z := ?= xs { [_] : 0z; _ : 1z; };",
+        "f(xs:array[z]):z := (?= xs =>\n    [_] : 0z\n    _ : 1z\n)",
         &["E0200"],
     );
 }
@@ -337,8 +342,12 @@ pick(xs:[z]):[z] := ?= xs =>
     [_ | rest] : rest
     _ : []
 keep(xs:[z]):(()->[z],!(()^ioerr)) := ?= xs =>
-    [_ _ | rest] : (\u -> rest, !^ => (! print rest))
-    _ : (\u -> [], !^ => (! print "empty"))
+    [_ _ | rest] : (\u -> rest, (!^ =>
+        ! print rest
+    ))
+    _ : (\u -> [], (!^ =>
+        ! print "empty"
+    ))
 !^ =>
     saved := keep [1z 2z 3z 4z 5z 6z]
     ! print "constructed"

@@ -4,7 +4,6 @@ mod settings;
 mod terminal;
 
 use super::config::runtime_options;
-use flux_lang::parser::SyntaxPolicy;
 use session::{Host, Session};
 use std::{
     borrow::Cow,
@@ -13,10 +12,10 @@ use std::{
 
 const MAX_PENDING_BYTES: usize = 64 * 1024;
 
-pub(super) fn repl(syntax: SyntaxPolicy) -> Result<u8, String> {
+pub(super) fn repl() -> Result<u8, String> {
     let options = runtime_options()?;
-    if let Some(mut terminal) = terminal::Terminal::new(syntax)? {
-        let mut session = Session::with_syntax(options, true, syntax);
+    if let Some(mut terminal) = terminal::Terminal::new()? {
+        let mut session = Session::new(options, true);
         let mut docs = DocPrefix::default();
         loop {
             match terminal.read(&session.completions())? {
@@ -42,7 +41,7 @@ pub(super) fn repl(syntax: SyntaxPolicy) -> Result<u8, String> {
             }
         }
     } else {
-        plain(&mut Session::with_syntax(options, false, syntax))?;
+        plain(&mut Session::new(options, false))?;
     }
     Ok(0)
 }
@@ -194,7 +193,7 @@ fn plain(session: &mut Session) -> Result<(), String> {
                     if !pending.ends_with('\n') {
                         pending.push('\n');
                     }
-                    if commands::needs_more_with_syntax(&pending, session.syntax) {
+                    if commands::needs_more(&pending) {
                         eprintln!("incomplete REPL submission at end of input");
                     } else {
                         submit_pending(session, &mut docs, &pending);
@@ -216,7 +215,7 @@ fn plain(session: &mut Session) -> Result<(), String> {
         // for piped input so a line ending by itself is not a layout commit.
         let submission = pending.strip_suffix('\n').unwrap_or(&pending);
         let submission = submission.strip_suffix('\r').unwrap_or(submission);
-        if commands::needs_more_with_syntax(submission, session.syntax) {
+        if commands::needs_more(submission) {
             continue;
         }
         let proceed = submit_pending(session, &mut docs, &pending);

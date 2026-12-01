@@ -8,7 +8,7 @@ pub struct DocComment<'a> {
 }
 
 pub fn documentation_comments(source: &str) -> Result<Vec<DocComment<'_>>, Error> {
-    let tokens = lexer::lex_canonical(source).or_else(|_| lexer::lex(source))?;
+    let tokens = lexer::lex_canonical(source)?;
     let mut tokens = tokens.iter().peekable();
     let mut comments = Vec::new();
     let mut from = 0;
@@ -44,14 +44,15 @@ pub fn documentation_comments(source: &str) -> Result<Vec<DocComment<'_>>, Error
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{format_source_with_syntax, SyntaxPolicy};
+    use crate::format_source;
 
     #[test]
     fn preserves_guard_alignment_and_documents_only_standalone_lines() {
-        let source = "--- absolute value\nabs(x:z):z := ?{\n    < x 0 : -: x;\n    _     : x;\n}; -- ordinary\n";
+        let source =
+            "--- absolute value\nabs(x:z):z := ? =>\n    < x 0 : -: x\n    _     : x -- ordinary\n";
         assert_eq!(
-            format_source_with_syntax(source, SyntaxPolicy::Historical).unwrap(),
-            "--- absolute value\nabs(x: z): z := ?{\n    < x 0 : -: x;\n    _     : x;\n}; -- ordinary\n"
+            format_source(source).unwrap(),
+            "--- absolute value\nabs(x: z): z := ? =>\n    < x 0 : -: x\n    _     : x -- ordinary\n"
         );
         assert_eq!(
             documentation_comments(source).unwrap(),
@@ -61,7 +62,7 @@ mod tests {
             }]
         );
         assert!(
-            documentation_comments("---- ruler\ns := \"---not a comment\";")
+            documentation_comments("---- ruler\ns := \"---not a comment\"")
                 .unwrap()
                 .is_empty()
         );

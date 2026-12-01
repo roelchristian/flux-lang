@@ -60,9 +60,10 @@ def emit(name, group, definitions, steps, expressions, answers, *,
     """Print only a small verification payload even for millions of cells."""
     if len(expressions) != len(answers):
         raise ValueError("workload verification width disagrees")
-    body = ("{ " + steps + " " if steps else "") + result(*expressions)
+    body = result(*expressions)
     if steps:
-        body += " }"
+        setup = "\n".join("        " + line for line in steps.splitlines())
+        body = f"(=>\n{setup}\n        {body}\n    )"
     return Workload(
         name,
         group,
@@ -223,9 +224,6 @@ def sample_arms(workload, arms, directory, source, timer, args, *, phase=False):
     results = {}
     active = []
     for item in arms:
-        if item.name == "reference-0.17" and workload.group == "mathesis":
-            results[item.name] = {"status": "skipped", "reason": "not supported in Draft 0.17"}
-            continue
         check = timed(item, workload, directory, source, timer, args, phase=phase)
         if check["status"] == "ok":
             active.append(item)

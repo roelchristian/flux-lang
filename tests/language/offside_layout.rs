@@ -32,14 +32,18 @@ work(x:z):z :=
 !^ =>
     ! print (result,work 7z)
 "#,
-        r#"result := + (* 2z 3z) (* 4z 5z);
-work(x:z):z := {
-    before := later 2z;
-    later(n:z):z := + n x;
-    after := { offset := 3z; + x offset };
+        r#"result := + (* 2z 3z) (* 4z 5z)
+work(x:z):z := (=>
+    before := later 2z
+    later(n:z):z := + n x
+    after := (=>
+        offset := 3z
+        + x offset
+    )
     + before after
-};
-!^{ ! print (result,work 7z); };
+)
+!^ =>
+    ! print (result,work 7z)
 "#,
         "",
         "(26, 19)\n",
@@ -73,23 +77,33 @@ converted(x:q):z :=
 
 !^ =>
     a := plain 5z
-    b := measured reading { amount := 9z; valid := 1b; }
-    c := measured reading { amount := 6z; valid := 0b; }
+    b := measured reading { amount := 9z, valid := 1b }
+    c := measured reading { amount := 6z, valid := 0b }
     ! print (read a,read b,read c,converted 12q)
 "#,
-        r#"reading :: { amount:z; valid:b; };
-sample[~a] :: { | plain ~a; | measured reading; };
-read(t:sample[z]):z := ?= t {
-    plain n : { bump := 2z; + n bump };
-    measured r : ?{ .valid r : .amount r; _ : 0z; };
-};
-converted(x:q):z := ?= ?1 : z x { ?0 : 0z; ?1 n : n; };
-!^{
-    a := plain 5z;
-    b := measured reading { amount := 9z; valid := 1b; };
-    c := measured reading { amount := 6z; valid := 0b; };
-    ! print (read a,read b,read c,converted 12q);
-};
+        r#"reading :: { amount:z, valid:b }
+sample[~a] ::
+    | plain ~a
+    | measured reading
+read(t:sample[z]):z := (?= t =>
+    plain n : (=>
+        bump := 2z
+        + n bump
+    )
+    measured r : (? =>
+        .valid r : .amount r
+        _ : 0z
+    )
+)
+converted(x:q):z := (?= ?1 : z x =>
+    ?0 : 0z
+    ?1 n : n
+)
+!^ =>
+    a := plain 5z
+    b := measured reading { amount := 9z, valid := 1b }
+    c := measured reading { amount := 6z, valid := 0b }
+    ! print (read a,read b,read c,converted 12q)
 "#,
         "",
         "(7, 9, 0, 12)\n",
@@ -107,20 +121,24 @@ fn nested_pipeline_stages_and_comments_do_not_split_prefix_arguments() {
 
     -- Finish the filter before starting the next stage.
     ?:
-        > $ 5z
+        (> . 5z)
         $
     +/ $
 
 !^ =>
     ! print total
 "#,
-        r#"total := |{
-    .. 1z 5z;
-    |{ $; * $ $ };
-    ?: (> $ 5z) $;
+        r#"total := (| =>
+    .. 1z 5z
+    (| =>
+        $
+        * $ $
+    )
+    ?: (> . 5z) $
     +/ $
-};
-!^{ ! print total; };
+)
+!^ =>
+    ! print total
 "#,
         "",
         "50\n",
@@ -142,16 +160,25 @@ fourth:z->z := & =>
 diff/2:z->z->z := &2: =>
     @* - $2 $1
 
-cube/1 := & @? * sq
+cube/1 := &(* . sq)
 
 !^ =>
     ! print (sq 5z,@ fourth 3z,diff 10z 3z,cube 3z)
 "#,
-        r#"sq/1:z->z := &{ @* * . . };
-fourth:z->z := &{ @. sq sq };
-diff/2:z->z->z := &{2: @* - $2 $1 };
-cube/1 := &{ @? * sq };
-!^{ ! print (sq 5z,@ fourth 3z,diff 10z 3z,cube 3z); };
+        r#"sq/1:z->z := (& =>
+    @* * . .
+)
+fourth:z->z := (& =>
+    @. sq sq
+)
+diff/2:z->z->z := (&2: =>
+    @* - $2 $1
+)
+cube/1 := (& =>
+    * . sq
+)
+!^ =>
+    ! print (sq 5z,@ fourth 3z,diff 10z 3z,cube 3z)
 "#,
         "",
         "(25, 81, -7, 27)\n",
@@ -181,21 +208,26 @@ deferred:!!(()^ioerr) := ! =>
     ! print "still suspended"
     ! a
 "#,
-        r#"<< "io";
-read := !{ ^{
-    value := ^? ! io.readln;
-    ?! value
-} };
-deferred:!!(()^ioerr) := !{ !^{ ! print "deferred"; } };
-!^{
-    ! print "before";
-    first := ^? ! read;
-    second := ^? ! io.readln;
-    ! print (first,second);
-    a := ! deferred;
-    ! print "still suspended";
-    ! a;
-};
+        r#"<< "io"
+read := (! =>
+    (^ =>
+        value := ^? ! io.readln
+        ?! value
+    )
+)
+deferred:!!(()^ioerr) := (! =>
+    (!^ =>
+        ! print "deferred"
+    )
+)
+!^ =>
+    ! print "before"
+    first := ^? ! read
+    second := ^? ! io.readln
+    ! print (first,second)
+    a := ! deferred
+    ! print "still suspended"
+    ! a
 "#,
         "left\nright\n",
         "before\n(left, ?1 right)\nstill suspended\ndeferred\n",
@@ -204,13 +236,19 @@ deferred:!!(()^ioerr) := !{ !^{ ! print "deferred"; } };
 
 #[test]
 fn propagation_keeps_the_first_effect_but_skips_later_ones() {
-    let explicit = r#"problem :: { | failed; };
-stop:!(()^problem) := !^{ ^: failed };
-!^{
-    ^= ! print "before" { _ : ^: failed; };
-    ! stop;
-    ^= ! print "after" { _ : ^: failed; };
-};
+    let explicit = r#"problem ::
+    | failed
+stop:!(()^problem) := (!^ =>
+    ^: failed
+)
+!^ =>
+    (^= ! print "before" =>
+        _ : ^: failed
+    )
+    ! stop
+    (^= ! print "after" =>
+        _ : ^: failed
+    )
 "#;
     let layout = r#"problem ::
     | failed
@@ -220,9 +258,11 @@ stop:!(()^problem) := !^ =>
     ^= ! print "before" =>
         _ : ^: failed
     ! stop
-    ^= ! print "after" { _ : ^: failed; }
+    (^= ! print "after" =>
+        _ : ^: failed
+    )
 "#;
-    for (source, origin) in [(explicit, "main.flx:2:"), (layout, "main.flx:4:5:")] {
+    for (source, origin) in [(explicit, "main.flx:4:5:"), (layout, "main.flx:4:5:")] {
         let fixture = Fixture::new(source);
         let checked = fixture.cli("check", "");
         assert!(
@@ -244,21 +284,38 @@ stop:!(()^problem) := !^ =>
 }
 
 #[test]
-fn inline_scope_and_legacy_delimiters_mix_without_changing_token_boundaries() {
+fn grouped_and_offside_scopes_keep_prefix_token_boundaries() {
     equivalent(
-        r#"x := => (a := 3z; + a 2z)
+        r#"x := =>
+    a := 3z
+    + a 2z
 y := +:
     (.. 1z
          3z)
-    [4z 5z];
+    [4z 5z]
 
-z := => (inner := { v := 9z; v }; - inner x)
-!^{ ! print (x,y,z,>= 4z 2z,= > 4z 2z 1b,"=> -- literal"); };
+z := =>
+    inner := =>
+        v := 9z
+        v
+    - inner x
+!^ =>
+    ! print (x,y,z,>= 4z 2z,= > 4z 2z 1b,"=> -- literal")
 "#,
-        r#"x := { a := 3z; + a 2z };
-y := +: (.. 1z 3z) [4z 5z];
-z := { inner := { v := 9z; v }; - inner x };
-!^{ ! print (x,y,z,>= 4z 2z,= > 4z 2z 1b,"=> -- literal"); };
+        r#"x := (=>
+    a := 3z
+    + a 2z
+)
+y := +: (.. 1z 3z) [4z 5z]
+z := (=>
+    inner := (=>
+        v := 9z
+        v
+    )
+    - inner x
+)
+!^ =>
+    ! print (x,y,z,>= 4z 2z,= > 4z 2z 1b,"=> -- literal")
 "#,
         "",
         "(5, [1 2 3 4 5], 4, 1b, 1b, => -- literal)\n",
@@ -276,7 +333,7 @@ fn source_module_interface_discovers_indented_tacit_callable_arity() {
     );
     let authored = ">> (pick)\npick/2:~a->~b->~a := &2: =>\n    $1\n";
     for library in [
-        ">> (pick); pick/2:~a->~b->~a := &{2: $1 };".to_owned(),
+        ">> (pick)\npick/2:~a->~b->~a := (& =>\n    2: $1\n)".to_owned(),
         authored.to_owned(),
         authored.replace('\n', "\r\n"),
     ] {
@@ -348,7 +405,7 @@ fn formatting_keeps_layout_comments_literals_and_expected_execution() {
 fn malformed_layout_is_rejected_before_any_effect_executes() {
     for (source, diagnostic) in [
         (
-            "logic(a,b:z):b := => a b 1b; !^{ ! print logic 4z 2z; };",
+            "logic(a,b:z):b := => a b 1b\n(!^ =>\n    ! print logic 4z 2z\n)",
             "indented body",
         ),
         (
@@ -432,10 +489,13 @@ fn piped_repl_commits_an_indented_body_at_a_blank_line() {
 #[test]
 fn legacy_multiline_call_still_consumes_an_explicit_action_operand() {
     Fixture::new(
-        r#"rev(x:z,y:!z):z := x;
+        r#"rev(x:z,y:!z):z := x
 value := rev 2z
-!{ 9z };
-!^{ ! print value; };
+(! =>
+    9z
+)
+!^ =>
+    ! print value
 "#,
     )
     .accepts("", "2\n");
@@ -445,21 +505,26 @@ value := rev 2z
 fn layout_item_boundaries_coexist_with_written_shape_separators() {
     equivalent(
         r#"<< "arr"
-keep(x:array[z; 2]):array[z; 2] :=
+keep(x:array[z |  2]):array[z |  2] :=
     value := x
     value
 
-words := [";" "unchanged"];
+words := [";" "unchanged"]
 dimensions := arr.shape (keep form [2n] [7z 9z])
 !^ =>
     ! print dimensions
     ! print words
 "#,
-        r#"<< "arr";
-keep(x:array[z; 2]):array[z; 2] := { value := x; value };
-words := [";" "unchanged"];
-dimensions := arr.shape (keep form [2n] [7z 9z]);
-!^{ ! print dimensions; ! print words; };
+        r#"<< "arr"
+keep(x:array[z |  2]):array[z |  2] := (=>
+    value := x
+    value
+)
+words := [";" "unchanged"]
+dimensions := arr.shape (keep form [2n] [7z 9z])
+!^ =>
+    ! print dimensions
+    ! print words
 "#,
         "",
         "[2]\n[; unchanged]\n",
@@ -484,8 +549,19 @@ fn offside_bodies_inside_authored_sequences_preserve_delimiter_nesting() {
 !^ =>
     ! print numbers
 "#,
-        r#"numbers := [{ a := 4z; b := ?{ 0b : 0z; _ : 3z; }; + a b } { c := 8z; c } 9z];
-!^{ ! print numbers; };
+        r#"numbers := [(=>
+    a := 4z
+    b := (? =>
+        0b : 0z
+        _ : 3z
+    )
+    + a b
+) (=>
+    c := 8z
+    c
+) 9z]
+!^ =>
+    ! print numbers
 "#,
         "",
         "[7 8 9]\n",

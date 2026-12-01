@@ -3,7 +3,6 @@ use crate::{
     diagnostic::{Category, Diagnostic, Span},
     lexer::{Delimiter, Token},
     modules::LoadedProgram,
-    parser::SyntaxPolicy,
     Error,
 };
 use std::{collections::BTreeMap, ops::Range};
@@ -323,8 +322,12 @@ pub(super) fn rewrite(loaded: &LoadedProgram) -> Result<String, Error> {
     migrate_source(loaded, source, root).map_err(|error| error.offset_by(root))
 }
 
-fn migrate_source(loaded: &LoadedProgram, source: &str, root: usize) -> Result<String, Error> {
-    let tokens = SyntaxPolicy::Historical.lex(source)?;
+pub(super) fn migrate_source(
+    loaded: &LoadedProgram,
+    source: &str,
+    root: usize,
+) -> Result<String, Error> {
+    let tokens = crate::lexer::lex_historical(source)?;
     let groups = Groups::new(&tokens);
     let mut scopes = BTreeMap::new();
     for legacy in loaded.program.legacy_scopes() {

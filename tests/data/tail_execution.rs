@@ -152,14 +152,13 @@ pick(n:n):z := ? =>
 
 #[test]
 fn scalar_loop_work_is_preserved_and_retained_frames_do_not_grow_with_iterations() {
-    use crate::support::parse_historical;
     use flux_lang::{
         semantic::{prepare, Mode, Policy},
         FsInput, ResourcePolicy, RuntimeOptions,
     };
     fn run(n: usize, optimize: bool) -> flux_lang::EvaluationStats {
-        let source = format!("loop(n:n,acc:n):n := ?{{ = n 0n : acc; _ : loop (- n 1n) (+ acc 1n); }}; !{{loop {n}n 0n}};");
-        let program = parse_historical(&source).unwrap();
+        let source = format!("loop(n:n,acc:n):n := ? =>\n    = n 0n : acc\n    _ : loop (- n 1n) (+ acc 1n)\n! =>\n    loop {n}n 0n\n");
+        let program = flux_lang::parser::parse(&source).unwrap();
         let prepared = prepare(&program, Mode::Inspection, Policy::TypedOnly).unwrap();
         let measured = prepared
             .view_timed_with_host_options(
@@ -316,11 +315,11 @@ fn a_standard_embedding_thread_reports_non_tail_and_opaque_depth_exhaustion() {
         .stack_size(2 * 1024 * 1024)
         .spawn(|| {
             for source in [
-            "f(n:n):n := ?{ = n 0n : 0n; _ : + 1n f (- n 1n); }; !^{ ! print f 100000n; };",
-            "f(n:n):n := ?{ = n 0n : 0n; _ : +/ (@: &f [(- n 1n)]); }; !^{ ! print f 100000n; };",
-            "go(n:n):!(()^ioerr) := !^{ ! go (+ n 1n); }; !^{ ! go 0n; };",
+            "f(n:n):n := ? =>\n    = n 0n : 0n\n    _ : + 1n f (- n 1n)\n!^ =>\n    ! print f 100000n\n",
+            "f(n:n):n := ? =>\n    = n 0n : 0n\n    _ : +/ (@: &f [(- n 1n)])\n!^ =>\n    ! print f 100000n\n",
+            "go(n:n):!(()^ioerr) := !^ =>\n    ! go (+ n 1n)\n!^ =>\n    ! go 0n\n",
         ] {
-            let why = flux_lang::run_source_with_syntax(source, flux_lang::SyntaxPolicy::Historical).unwrap_err().message;
+            let why = flux_lang::run_source(source).unwrap_err().message;
             assert!(why.starts_with("R0001:") && why.contains("limit"), "{why}");
         }
         })

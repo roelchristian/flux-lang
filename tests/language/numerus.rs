@@ -3,7 +3,6 @@ use crate::support::{configure_execution, flux, script_command, script_output};
 use flux_lang::parser::{parse_with_syntax, SyntaxPolicy};
 
 const CANONICAL: &str = "--canonical-syntax";
-const HISTORICAL: &str = "--historical-syntax";
 
 fn accepts(source: &str, output: &str) {
     let fixture = Fixture::new(source);
@@ -270,12 +269,11 @@ fn deterministic_conflicts_and_scoped_hole_diagnostics() {
 fn historical_residual_arity_can_be_pinned_in_canonical_source() {
     let body = "\n!^ =>\n    ! print (@ (partial 3z) 4z)\n";
     let historical = Fixture::new(&format!("partial : z->z->z => +{body}"));
-    let run = script_output(historical.path(), [HISTORICAL, "run-hir"], "main.flx");
-    assert!(run.status.success(), "{run:?}");
-    assert_eq!(run.stdout, b"7\n");
     let incompatible = script_output(historical.path(), [CANONICAL, "check"], "main.flx");
     assert!(!incompatible.status.success(), "{incompatible:?}");
-    accepts(&format!("partial/1 : z->z->z => +{body}"), "7\n");
+    let converted = script_output(historical.path(), ["migrate", "--to", "0.46"], "main.flx");
+    assert!(converted.status.success(), "{converted:?}");
+    accepts(std::str::from_utf8(&converted.stdout).unwrap(), "7\n");
 }
 
 #[test]

@@ -36,9 +36,8 @@ impl RuntimeInput for Input {
             token.cancel();
             // Reentrant ordinary execution must not inherit this cancelled run.
             assert_eq!(
-                flux_lang::run_source_with_syntax(
-                    "!{ ^= ! print \"inner\" { _ : (); }; () };",
-                    flux_lang::SyntaxPolicy::Historical,
+                flux_lang::run_source(
+                    "! =>\n    (^= ! print \"inner\" =>\n        _ : ()\n    )\n    ()\n",
                 )
                 .unwrap()
                 .stdout,

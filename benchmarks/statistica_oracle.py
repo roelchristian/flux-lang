@@ -643,7 +643,7 @@ def weighted_fit(rows, ys, weights):
 
 
 def regression_fixture():
-    source = ['<< "reg";', 'unbox(x) := ^= x { _ : ?! ?0; };', 'tol := 1e-12r;']
+    source = ['<< "reg"', 'unbox(x) := ^= x =>\n    _ : ?! ?0', 'tol := 1e-12r']
     cases = []
     x = [-2, 0, 1, 4, 12]
     y = [0, 3, 5, 14, 100]
@@ -664,7 +664,7 @@ def regression_fixture():
         ("strided", matrix, y, [1]*5,
          f"reg.ols (|: ({dense([list(column) for column in zip(*matrix, strict=True)])})) ({dense(y)}) tol"),
     ):
-        source.append(f"{name} := unbox {call};")
+        source.append(f"{name} := unbox {call}")
         coeffs, fitted, residual, rank, rss, r2, df, se = weighted_fit(rows, targets, weights)
         for field, expected in (("coef", coeffs), ("fit", fitted), ("resid", residual)):
             cases.append(value_sequence(f".{field} {name}", expected, real=True,
@@ -683,8 +683,8 @@ def regression_fixture():
             cases.append(strip_tag(value_sequence(f".se {name}", se, real=True,
                                                    shape=[len(se)], abs_tol=3e-12), "?1 "))
     source.extend([
-        "nearly := form [3n 2n] [1e-308r 0r 0r 1e308r 1e-308r 1e308r];",
-        "ignored := unbox reg.wls nearly (form [3n] [1r 1r 4r]) (form [3n] [1r 1r 0r]) tol;",
+        "nearly := form [3n 2n] [1e-308r 0r 0r 1e308r 1e-308r 1e308r]",
+        "ignored := unbox reg.wls nearly (form [3n] [1r 1r 4r]) (form [3n] [1r 1r 0r]) tol",
     ])
     cases.extend([
         value_sequence(".fit ignored", [1, 1, 2], real=True, shape=[3]),
@@ -699,21 +699,22 @@ def regression_fixture():
 
 def random_fixture():
     source = r"""
-<< "rng";
-<< "dist";
-unbox(x) := ^= x { _ : ?! ?0; };
-seed := unbox rng.seed 0n;
-first := rng.real seed;
-second := rng.real .2 first;
-third := rng.real .2 second;
-singleton := unbox rng.uint seed 1n;
-permuted := .1 (unbox rng.perm seed 9n);
-subset := .1 (unbox rng.indices seed 9n 4n 0b);
-replaced := .1 (unbox rng.indices seed 2n 3n 1b);
-labela := unbox rng.derive seed 2n;
-labelb := unbox rng.derive seed 3n;
-shuffle := .1 (unbox rng.shuffle seed ["north" "east" "south"]);
-pick:rngstate->n->b->[z]->([z],rngstate)^staterr := &rng.pick;
+<< "rng"
+<< "dist"
+unbox(x) := ^= x =>
+    _ : ?! ?0
+seed := unbox rng.seed 0n
+first := rng.real seed
+second := rng.real .2 first
+third := rng.real .2 second
+singleton := unbox rng.uint seed 1n
+permuted := .1 (unbox rng.perm seed 9n)
+subset := .1 (unbox rng.indices seed 9n 4n 0b)
+replaced := .1 (unbox rng.indices seed 2n 3n 1b)
+labela := unbox rng.derive seed 2n
+labelb := unbox rng.derive seed 3n
+shuffle := .1 (unbox rng.shuffle seed ["north" "east" "south"])
+pick:rngstate->n->b->[z]->([z],rngstate)^staterr := &rng.pick
 """
     # Published SplitMix64 first words from seed zero. This checks bit-grid
     # conversion and ordering independently of the Flux implementation.
@@ -743,13 +744,13 @@ pick:rngstate->n->b->[z]->([z],rngstate)^staterr := &rng.pick;
 
 
 def inference_fixture():
-    source = ['<< "infer";', '<< "rng";', 'unbox(x) := ^= x { _ : ?! ?0; };']
+    source = ['<< "infer"', '<< "rng"', 'unbox(x) := ^= x =>\n    _ : ?! ?0']
     cases = []
     t2 = lambda x: 0.5 + x / (2*math.sqrt(x*x+2))
     t4_u = lambda x: x / math.sqrt(x*x+4)
     t4 = lambda x: 0.5 + 0.75*t4_u(x) - 0.25*t4_u(x)**3
     half_width = math.sqrt(2/3) * .8 / math.sqrt(1-.8**2)
-    source.append("ci := unbox infer.meanci [1r 2r 3r] 0.8r;")
+    source.append("ci := unbox infer.meanci [1r 2r 3r] 0.8r")
     cases.extend(numeric(f".{i} ci", v, real=True) for i, v in enumerate(
         (2-half_width, 2+half_width), start=1))
     for name, call, statistic, df, cdf, direction in (
@@ -759,13 +760,13 @@ def inference_fixture():
         ("paired", "infer.paired [2r 5r 6r] [1r 3r 3r] 0z", 2*math.sqrt(3), 2, t2, 0),
         ("unpaired", "infer.welch [1r 2r 3r] [2r 3r 4r] 1z", -math.sqrt(1.5), 4, t4, 1),
     ):
-        source.append(f"{name} := unbox {call};")
+        source.append(f"{name} := unbox {call}")
         p = cdf(statistic) if direction == -1 else 1-cdf(statistic) if direction == 1 else 2*(1-cdf(abs(statistic)))
         cases.extend(numeric(f".{field} {name}", value, real=True, rel_tol=2e-10)
                      for field, value in (("stat", statistic), ("df", df), ("p", p)))
 
     statistic = 104/30 + 64/40
-    source.append("gof := unbox infer.chisq [40r 28r 32r] [30r 30r 40r];")
+    source.append("gof := unbox infer.chisq [40r 28r 32r] [30r 30r 40r]")
     cases.extend(numeric(f".{field} gof", value, real=True)
                  for field, value in (("stat", statistic), ("df", 2), ("p", math.exp(-statistic/2))))
 
@@ -773,14 +774,14 @@ def inference_fixture():
     ys = [1, 5, 3, 9]
     rho = correlation(list(map(Fraction, xs)), list(map(Fraction, ys)))
     statistic = rho * math.sqrt(2/(1-rho*rho))
-    source.append(f"peer := unbox infer.corr {seq(xs, r)} {seq(ys, r)} 0z;")
+    source.append(f"peer := unbox infer.corr {seq(xs, r)} {seq(ys, r)} 0z")
     cases.extend(numeric(f".{field} peer", value, real=True)
                  for field, value in (("stat", statistic), ("df", 2), ("p", 2*(1-t2(abs(statistic))))))
 
     source.extend([
-        "state := unbox rng.seed 2651n;",
-        "constant(xs:[r]):r := 9.25r;",
-        "boot := unbox infer.bootstrap state 64n 0.95r &constant [1r 2r 3r 4r];",
+        "state := unbox rng.seed 2651n",
+        "constant(xs:[r]):r := 9.25r",
+        "boot := unbox infer.bootstrap state 64n 0.95r &constant [1r 2r 3r 4r]",
     ])
     cases.extend([
         numeric(".1 (.1 boot)", 9.25, real=True),
@@ -817,12 +818,12 @@ def probabilistic_boundaries():
 
 
 def fatal_cases(binary, source):
-    statistic = '<< "stat";'
-    rng = '<< "rng"; unbox(x) := ^= x { _ : ?! ?0; }; s := unbox rng.seed 0n;'
-    boot = (rng + '\n<< "infer";\n'
-            'fail(xs:[r]):r := / 1r 0r;')
-    beta = ('<< "dist"; unbox(x) := ^= x { _ : ?! ?0; }; '
-            'd := unbox dist.beta 10000r 10001r;')
+    statistic = '<< "stat"'
+    rng = '<< "rng"\nunbox(x) := ^= x =>\n    _ : ?! ?0\ns := unbox rng.seed 0n'
+    boot = (rng + '\n<< "infer"\n'
+            'fail(xs:[r]):r := / 1r 0r')
+    beta = ('<< "dist"\nunbox(x) := ^= x =>\n    _ : ?! ?0\n'
+            'd := unbox dist.beta 10000r 10001r')
     cases = (
         (statistic, "stat.rollvar 0n [1q 2q]", "window", {}),
         (statistic, "stat.quantile 1.1q [1q 2q]", "probability", {}),
@@ -840,7 +841,7 @@ def fatal_cases(binary, source):
         (beta, "dist.cdf d 0.499r", "execution limit", {"FLUX_MAX_WORK": "60"}),
     )
     for header, expression, marker, overrides in cases:
-        code = f"{header}\n!^{{ ! print ({expression}); }};\n"
+        code = f"{header}\n!^ =>\n    ! print ({expression})\n"
         failures = list(cli_pair(binary, source, code, overrides))
         for output in failures:
             first = output.stderr.splitlines()[0] if output.stderr else ""
@@ -853,18 +854,20 @@ def fatal_cases(binary, source):
 
 def module_fixture(binary, source):
     (source.parent / "model.flx").write_text(
-        '<< "dist";\n>> (model, t);\n'
-        'model(mu:r):distribution^staterr := dist.normal mu 1r;\n'
-        't:distribution->r->r^staterr := &dist.sf;\n', encoding="ascii",
+        '<< "dist"\n>> (model, t)\n'
+        'model(mu:r):distribution^staterr := dist.normal mu 1r\n'
+        't:distribution->r->r^staterr := &dist.sf\n', encoding="ascii",
     )
-    header = """<< "dist" : probability;
-<< "./model.flx" : m;
-unbox(x) := ^= x { _ : ?! ?0; };
-apperr :: { | refused; };
-model := unbox m.model 3r;
-twotail(d:distribution):r^apperr := ^{
-    ^= probability.sf d 3r { _ : ^: refused; }
-};
+    header = """<< "dist" : probability
+<< "./model.flx" : m
+unbox(x) := ^= x =>
+    _ : ?! ?0
+apperr ::
+    | refused
+model := unbox m.model 3r
+twotail(d:distribution):r^apperr := ^ =>
+    ^= probability.sf d 3r =>
+        _ : ^: refused
 """
     count = verify(binary, source, header, [
         numeric("probability.mean model", 3., result=True, real=True),
@@ -873,7 +876,7 @@ twotail(d:distribution):r^apperr := ^{
         numeric("@ (\\x -> @ (@ &probability.pdf model) x) 3r", 1/math.sqrt(2*math.pi),
                 result=True, real=True),
     ])
-    code = header + "bad(d:distribution):r^apperr := ^{ ^? probability.sf d 0r };\n!^{};\n"
+    code = header + "bad(d:distribution):r^apperr := ^ =>\n    ^? probability.sf d 0r\n!^ =>\n    ()\n"
     for output in cli_pair(binary, source, code):
         if not output.returncode or "E0402:" not in output.stderr or output.stdout:
             raise ValueError(f"incompatible staterr propagation was not rejected: {output}")
@@ -933,14 +936,14 @@ def main():
             for _ in range(args.rounds):
                 stats_cases.extend(statistic_cases(rng))
             count += verify(binary, source,
-                            '<< "stat";\n<< "arr";\nempty:[q] := [];\n'
-                            'table := #: .{value := [1q 7q]; station := ["east" "west"];};\n'
-                            'centered:[r]->?r := &{ stat.mean };\n'
-                            'densepart := arr.sect [2n] [3n] (form [5n] [40q 1q 4q 7q 50q]);\n'
-                            'densemean:array[q]->?q := &stat.mean;',
+                            '<< "stat"\n<< "arr"\nempty:[q] := []\n'
+                            'table := #: .{value := [1q 7q], station := ["east" "west"]}\n'
+                            'centered:[r]->?r := &(stat.mean)\n'
+                            'densepart := arr.sect [2n] [3n] (form [5n] [40q 1q 4q 7q 50q])\n'
+                            'densemean:array[q]->?q := &stat.mean',
                             stats_cases)
             count += verify(binary, source,
-                            '<< "dist";\nunbox(x) := ^= x { _ : ?! ?0; };',
+                            '<< "dist"\nunbox(x) := ^= x =>\n    _ : ?! ?0',
                             [*probability_cases(), *probabilistic_boundaries(), *atom_quantiles()])
             for fixture in (regression_fixture, inference_fixture, random_fixture):
                 count += verify(binary, source, *fixture())

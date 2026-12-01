@@ -280,15 +280,16 @@ fn canonical_lexing_preserves_compact_application_and_uses_longest_match() {
             .collect::<Vec<_>>(),
         ["@[]", "@[", "@]", "@]["]
     );
-    let historical = lexer::lex("@[] @[ @] @][").unwrap();
+    let default = lexer::lex("@[] @[ @] @][").unwrap();
     assert_eq!(
-        historical
+        default
             .iter()
             .map(|token| token.text.as_str())
             .collect::<Vec<_>>(),
-        ["@", "[", "]", "@", "[", "@", "]", "@", "]", "["]
+        ["@[]", "@[", "@]", "@]["]
     );
-    for syntax in [SyntaxPolicy::Canonical, SyntaxPolicy::Historical] {
+    {
+        let syntax = SyntaxPolicy::Canonical;
         let compact = parser::parse_with_syntax("x := @[1z] 2z\n", syntax).unwrap();
         let parser::Stmt::Def {
             body: parser::Expr::Call(head, args),

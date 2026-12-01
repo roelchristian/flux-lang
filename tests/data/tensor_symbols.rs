@@ -1,4 +1,4 @@
-use crate::support::{canonical_flux, configure_execution, script_output, TempDir};
+use crate::support::{canonical_flux, configure_execution, TempDir};
 use flux_lang::{
     hir::{self, CoreOp, ExprKind, Target},
     lexer::lex_canonical,
@@ -188,10 +188,8 @@ total := */.1 ([2z 3z], ());
         assert!(migrated.contains(part), "{part}: {migrated}");
     }
     directory.write("new.flx", &migrated);
-    let historical = successful(script_output(directory.path(), ["run-hir"], "old.flx"));
-    assert_eq!(historical, b"(3, 2, 6, #.values #* */.1)\n");
     assert_eq!(
         successful(run(&directory, "new.flx", &["run-hir"], true)),
-        historical
+        b"(3, 2, 6, #.values #* */.1)\n"
     );
 }

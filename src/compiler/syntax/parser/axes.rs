@@ -113,7 +113,7 @@ impl Parser {
         spelling: &str,
         forms: &[AxisForm],
     ) -> PResult<Option<(AxisQualifier, usize)>> {
-        if self.syntax != SyntaxPolicy::Canonical || forms.is_empty() {
+        if self.surface_syntax() != SyntaxPolicy::Canonical || forms.is_empty() {
             return Ok(None);
         }
         let Some(open) = self

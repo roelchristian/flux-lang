@@ -65,7 +65,6 @@ def evaluate(binary, folder, definitions, results):
     code = '<< "lin"\n' + definitions + "\n!^ =>\n"
     code += "".join(f"    ! print {out}\n" for out in results)
     for ran in policy_pair(binary, folder / "verify.flx", code,
-                           overrides={"FLUX_HISTORICAL_SYNTAX": "0"},
                            text=True, timeout=10):
         if ran.returncode or ran.stderr:
             raise RuntimeError(f"run-hir failed: {ran.stderr}\n{code}")

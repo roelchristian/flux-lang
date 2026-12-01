@@ -93,8 +93,8 @@ fn live_row_backings_are_charged_once_per_allocation() {
     fn program(second: &str) -> String {
         format!(
             r#"
-seed := .{{ b := 2z; a := 1z; }}
-other := .{{ a := 3z; b := 4z; }}
+seed := .{{ b := 2z, a := 1z }}
+other := .{{ a := 3z, b := 4z }}
 idx := .. 1z 800z
 pick(n:z) := ? (= (% n 2z) 0z) seed other
 rows := @: &pick idx

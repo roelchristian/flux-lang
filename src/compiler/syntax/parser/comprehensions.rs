@@ -58,7 +58,7 @@ impl Parser {
         head: &crate::lexer::Token,
         open: usize,
     ) -> bool {
-        self.syntax == SyntaxPolicy::Canonical
+        self.surface_syntax() == SyntaxPolicy::Canonical
             && matches!(head.text.as_str(), "stream" | "context")
             && self
                 .toks
@@ -466,7 +466,8 @@ impl Parser {
     pub(super) fn dictionary_comprehension_here(&self) -> bool {
         // Older dictionary entries used semicolons, which are ambiguous with
         // named generators after a key:value projection. Preserve them here.
-        self.syntax == super::SyntaxPolicy::Canonical && self.comprehension_separator("}").is_some()
+        self.surface_syntax() == super::SyntaxPolicy::Canonical
+            && self.comprehension_separator("}").is_some()
     }
 
     fn comprehension_input(&mut self, input: Piece, table: bool) -> Piece {

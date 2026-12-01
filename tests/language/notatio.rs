@@ -73,7 +73,7 @@ fn only_the_explicit_canonical_symbol_is_declarable() {
 }
 
 #[test]
-fn notatio_keeps_nonattached_primitive_and_historical_percent_tokens() {
+fn notatio_keeps_nonattached_primitive_percent_tokens() {
     let words = |source: &str, syntax: SyntaxPolicy| {
         syntax
             .lex(source)
@@ -86,12 +86,9 @@ fn notatio_keeps_nonattached_primitive_and_historical_percent_tokens() {
         words("%% % % %%%", SyntaxPolicy::Canonical),
         ["%%", "%", "%", "%", "%", "%"],
     );
-    assert_eq!(
-        words("%% % % %%%", SyntaxPolicy::Historical),
-        ["%", "%", "%", "%", "%", "%", "%"],
-    );
+    assert!(SyntaxPolicy::Historical.lex("%%").is_err());
     Fixture::canonical("!^ =>\n    ! print (% % 17z 5z 3z)\n").accepts("", "2\n");
-    Fixture::new("!^{ ! print (%% 17z 5z 3z); };").accepts("", "2\n");
+    rejects_canonical("!^ =>\n    ! print (%% 17z 5z 3z)\n", &["%%"]);
 }
 
 #[test]

@@ -91,9 +91,7 @@ value := .outer.inner root
     ! print value
 "#;
     let canonical = legacy.replace(".outer.inner root", ".outer .inner root");
-    let old =
-        flux_lang::run_source_with_syntax(legacy, flux_lang::SyntaxPolicy::Historical).unwrap();
+    assert!(flux_lang::check_source(legacy).is_err());
     let new = flux_lang::run_source(&canonical).unwrap();
-    assert_eq!(old.stdout, "3\n");
-    assert_eq!(old.stdout, new.stdout);
+    assert_eq!(new.stdout, "3\n");
 }

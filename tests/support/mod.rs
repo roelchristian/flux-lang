@@ -11,28 +11,15 @@ use std::{
     sync::atomic::{AtomicU64, Ordering},
 };
 
-/// Parse a fixture whose authored syntax intentionally uses compatibility forms.
-pub fn parse_historical(source: &str) -> Result<flux_lang::parser::Program, flux_lang::Error> {
-    flux_lang::parser::parse_with_syntax(source, flux_lang::SyntaxPolicy::Historical)
-}
-
-/// Format a compatibility fixture without silently migrating its syntax.
-pub fn format_historical(source: &str) -> Result<String, flux_lang::Error> {
-    flux_lang::format_source_with_syntax(source, flux_lang::SyntaxPolicy::Historical)
-}
-
-/// Existing regression fixtures intentionally exercise historical source.
-pub fn flux() -> Command {
-    let mut command = canonical_flux();
-    command.env("FLUX_HISTORICAL_SYNTAX", "1");
-    command
-}
-
 /// Do not let the caller's shell weaken the canonical corpus gate.
-pub fn canonical_flux() -> Command {
+pub fn flux() -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_flux"));
     command.env_remove("FLUX_HISTORICAL_SYNTAX");
     command
+}
+
+pub fn canonical_flux() -> Command {
+    flux()
 }
 
 /// Keep the calling fixture in control of cwd, path spelling and mode order.
@@ -60,7 +47,7 @@ pub fn script_output(
 }
 
 /// Check admission, HIR introspection, and both CLI execution routes.
-pub fn assert_historical_script(f: &TempDir, from: &str, path: &str, expected: &str) {
+pub fn assert_script(f: &TempDir, from: &str, path: &str, expected: &str) {
     for cmd in ["check", "hir", "run-hir", ""] {
         let out = script_output(
             &f.join(from),
@@ -78,7 +65,7 @@ pub fn assert_historical_script(f: &TempDir, from: &str, path: &str, expected: &
     }
 }
 
-pub fn reject_historical_script(f: &TempDir, path: &str, fragments: &[&str]) -> String {
+pub fn reject_script(f: &TempDir, path: &str, fragments: &[&str]) -> String {
     let mut primary = String::new();
     for cmd in ["check", "run-hir", ""] {
         let out = script_output(f.path(), Some(cmd).filter(|mode| !mode.is_empty()), path);

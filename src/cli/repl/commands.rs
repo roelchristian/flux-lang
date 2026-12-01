@@ -1,6 +1,6 @@
 //! One catalogue supplies dispatch, help and terminal completion.
 use super::session::{Expression, Host, Session};
-use flux_lang::parser::{needs_continuation_with_syntax, SyntaxPolicy};
+use flux_lang::parser::needs_continuation;
 use std::io::Write;
 
 #[derive(Clone, Copy)]
@@ -169,20 +169,14 @@ fn classify(line: &str) -> Option<(&'static Spec, &str)> {
         .map(|spec| (spec, args))
 }
 
-#[cfg(test)]
-fn needs_more_historical(source: &str) -> bool {
-    needs_more_with_syntax(source, SyntaxPolicy::Historical)
-}
-
-pub(super) fn needs_more_with_syntax(source: &str, syntax: SyntaxPolicy) -> bool {
+pub(super) fn needs_more(source: &str) -> bool {
     match classify(source) {
         Some((spec, _)) => {
             // A trailing blank line is a layout commit, not expression text
             // to discard before testing whether the submission is complete.
-            matches!(spec.args, Arguments::Expression)
-                && needs_continuation_with_syntax(parts(source).1, syntax)
+            matches!(spec.args, Arguments::Expression) && needs_continuation(parts(source).1)
         }
-        None => needs_continuation_with_syntax(source, syntax),
+        None => needs_continuation(source),
     }
 }
 
@@ -274,23 +268,21 @@ mod tests {
 
     #[test]
     fn continuation_is_only_for_flux_syntax() {
-        assert!(!needs_more_historical(":load \"[a\""));
-        assert!(!needs_more_historical(":doc ["));
-        assert!(needs_more_historical(":type #["));
-        assert!(needs_more_historical(":view |{"));
+        assert!(!needs_more(":load \"[a\""));
+        assert!(!needs_more(":doc ["));
+        assert!(needs_more(":type #["));
+        assert!(needs_more(":view |> =>"));
     }
 
     #[test]
     fn layout_continues_until_a_blank_line_without_changing_delimiter_rules() {
-        assert!(needs_more_historical("copy(x:z):z :="));
-        assert!(needs_more_historical("copy(x:z):z :=\n    x"));
-        assert!(!needs_more_historical("copy(x:z):z :=\n    x\n    "));
-        assert!(needs_more_historical(":type !^ =>\n    ! print \"later\";"));
-        assert!(!needs_more_historical(
-            ":type !^ =>\n    ! print \"later\";\n"
-        ));
-        assert!(needs_more_historical(":type !^ =>\n"));
-        assert!(needs_more_historical(":type [\n    1\n"));
-        assert!(!needs_more_historical(":doc =>"));
+        assert!(needs_more("copy(x:z):z :="));
+        assert!(needs_more("copy(x:z):z :=\n    x"));
+        assert!(!needs_more("copy(x:z):z :=\n    x\n    "));
+        assert!(needs_more(":type !^ =>\n    ! print \"later\""));
+        assert!(!needs_more(":type !^ =>\n    ! print \"later\"\n"));
+        assert!(needs_more(":type !^ =>\n"));
+        assert!(needs_more(":type [\n    1\n"));
+        assert!(!needs_more(":doc =>"));
     }
 }

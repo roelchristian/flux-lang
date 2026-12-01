@@ -75,7 +75,7 @@ def specimens():
             for symbol, result in [("+", ad + bd), ("-", ad - bd), ("*", ad * bd)]:
                 yield f"{symbol} {src_a} {src_b}", decimal_text(result), str
             exponent = rng.randrange(1, 6)
-            yield f"^ {src_a} {exponent}n", decimal_text(ad**exponent), str
+            yield f"** {src_a} {exponent}n", decimal_text(ad**exponent), str
             yield f"/ {src_a} {src_b}", Fraction(ad) / Fraction(bd), Fraction
 
     for scale in range(0, 12):
@@ -127,8 +127,8 @@ def main():
     args = parser.parse_args()
     binary = args.flux.resolve(strict=True)
     cases = list(specimens())
-    body = "".join(f"    ^? ! io.print ({expr});\n" for expr, _, _ in cases)
-    source = '<< "io"; << "math";\n!{ ^{\n' + body + '    ()\n} };\n'
+    body = "".join(f"    ^? ! io.print ({expr})\n" for expr, _, _ in cases)
+    source = '<< "io"\n<< "math"\n!^ =>\n' + body + '    ()\n'
     check_conversions(binary, source, cases, prefix="flux-exact-numeric-", show_raw=True)
     print(f"{len(cases)} independent numerical specimens matched")
 

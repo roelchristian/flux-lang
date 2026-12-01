@@ -9,6 +9,19 @@ pub enum PathError {
 }
 
 impl PathError {
+    pub(crate) fn require_canonical(
+        path: &std::path::Path,
+        syntax: SyntaxPolicy,
+    ) -> Result<(), Self> {
+        syntax.require_canonical(0).map_err(|error| {
+            Self::Load(modules::LoadError {
+                error,
+                sources: modules::SourceMap::default(),
+                path: path.to_owned(),
+            })
+        })
+    }
+
     pub fn diagnostic(&self) -> String {
         match self {
             Self::Load(error) => error.diagnostic(),
@@ -53,34 +66,28 @@ fn prepare_path(loaded: &modules::LoadedProgram) -> Result<semantic::Prepared<'_
     .map_err(|error| PathError::semantic(loaded, error))
 }
 
-/// Load and type-check a file and its local dependency graph without evaluating.
+/// Load and type-check a canonical file and its local dependency graph without evaluating.
 pub fn check_path(path: impl AsRef<std::path::Path>) -> Result<modules::LoadedProgram, PathError> {
-    check_path_with_syntax(path, SyntaxPolicy::default())
-}
-
-/// Load and check a graph under an explicit syntax policy without evaluating.
-pub fn check_path_with_syntax(
-    path: impl AsRef<std::path::Path>,
-    syntax: SyntaxPolicy,
-) -> Result<modules::LoadedProgram, PathError> {
-    let loaded = modules::load_with_syntax(path, syntax)?;
+    let loaded = modules::load(path)?;
     prepare_path(&loaded)?;
     Ok(loaded)
 }
 
-/// Check the complete graph and return the root module's explicit public interface.
+/// Compatibility wrapper; rejects historical syntax without loading.
+#[deprecated(note = "use check_path; historical syntax now requires migration")]
+pub fn check_path_with_syntax(
+    path: impl AsRef<std::path::Path>,
+    syntax: SyntaxPolicy,
+) -> Result<modules::LoadedProgram, PathError> {
+    PathError::require_canonical(path.as_ref(), syntax)?;
+    check_path(path)
+}
+
+/// Check the complete canonical graph and return the root module's explicit public interface.
 pub fn interface_path(
     path: impl AsRef<std::path::Path>,
 ) -> Result<semantic::ModuleInterface, PathError> {
-    interface_path_with_syntax(path, SyntaxPolicy::default())
-}
-
-/// Check an interface using the selected syntax for every file in its graph.
-pub fn interface_path_with_syntax(
-    path: impl AsRef<std::path::Path>,
-    syntax: SyntaxPolicy,
-) -> Result<semantic::ModuleInterface, PathError> {
-    let loaded = modules::load_with_syntax(path, syntax)?;
+    let loaded = modules::load(path)?;
     let interfaces = semantic::check_module_interfaces(&loaded.program, &loaded.module_inputs)
         .map_err(|error| PathError::semantic(&loaded, error))?;
     interfaces
@@ -89,35 +96,49 @@ pub fn interface_path_with_syntax(
         .ok_or_else(|| PathError::semantic(&loaded, Error::new(0, "missing root module interface")))
 }
 
-/// Load, check and execute one file using typed HIR.
-pub fn run_path(path: impl AsRef<std::path::Path>) -> Result<eval::Output, PathError> {
-    run_path_with_syntax(path, SyntaxPolicy::default())
+/// Compatibility wrapper; rejects historical syntax without loading.
+#[deprecated(note = "use interface_path; historical syntax now requires migration")]
+pub fn interface_path_with_syntax(
+    path: impl AsRef<std::path::Path>,
+    syntax: SyntaxPolicy,
+) -> Result<semantic::ModuleInterface, PathError> {
+    PathError::require_canonical(path.as_ref(), syntax)?;
+    interface_path(path)
 }
 
-/// Load, check and execute a graph using the selected syntax for every file.
+/// Load, check and execute one canonical file using typed HIR.
+pub fn run_path(path: impl AsRef<std::path::Path>) -> Result<eval::Output, PathError> {
+    run_path_with_options(path, RuntimeOptions::default())
+}
+
+/// Compatibility wrapper; rejects historical syntax without executing.
+#[deprecated(note = "use run_path; historical syntax now requires migration")]
 pub fn run_path_with_syntax(
     path: impl AsRef<std::path::Path>,
     syntax: SyntaxPolicy,
 ) -> Result<eval::Output, PathError> {
-    run_path_with_options_and_syntax(path, RuntimeOptions::default(), syntax)
+    PathError::require_canonical(path.as_ref(), syntax)?;
+    run_path(path)
 }
 
-/// Load, check and run a file with explicit host resources and optimization policy.
+/// Load, check and run a canonical file with explicit host resources and optimization policy.
 pub fn run_path_with_options(
     path: impl AsRef<std::path::Path>,
     options: RuntimeOptions,
 ) -> Result<eval::Output, PathError> {
-    run_path_with_options_and_syntax(path, options, SyntaxPolicy::default())
+    let loaded = modules::load(path)?;
+    prepare_path(&loaded)?
+        .run_with_options(options)
+        .map_err(|error| PathError::semantic(&loaded, error))
 }
 
-/// Load, check and execute a graph with independent runtime and syntax policies.
+/// Compatibility wrapper; rejects historical syntax without executing.
+#[deprecated(note = "use run_path_with_options; historical syntax now requires migration")]
 pub fn run_path_with_options_and_syntax(
     path: impl AsRef<std::path::Path>,
     options: RuntimeOptions,
     syntax: SyntaxPolicy,
 ) -> Result<eval::Output, PathError> {
-    let loaded = modules::load_with_syntax(path, syntax)?;
-    prepare_path(&loaded)?
-        .run_with_options(options)
-        .map_err(|error| PathError::semantic(&loaded, error))
+    PathError::require_canonical(path.as_ref(), syntax)?;
+    run_path_with_options(path, options)
 }

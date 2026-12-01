@@ -5,7 +5,6 @@ from fractions import Fraction
 from pathlib import Path
 from random import Random
 
-from migration import fallible_io
 from oracle_fixture import check_conversions
 
 
@@ -32,8 +31,8 @@ def main():
     args = parser.parse_args()
     binary = args.flux.resolve(strict=True)
     ops = specimens()
-    source = '<< "io";\n!{\n' + ''.join(f"    ! io.print ({op});\n" for op, _, _ in ops) + '};\n'
-    check_conversions(binary, fallible_io(source), ops, prefix="flux-numeric-")
+    source = '<< "io"\n!^ =>\n' + ''.join(f"    ^? ! io.print ({op})\n" for op, _, _ in ops)
+    check_conversions(binary, source, ops, prefix="flux-numeric-")
     print(f"{len(ops)} numeric conversion specimens matched")
 
 

@@ -24,8 +24,14 @@ pub struct Program {
     pub(super) origins: Vec<Origin>,
     pub(super) members: Vec<ModuleMember>,
     pub(super) formatting_applications: Vec<FormattingApplication>,
-    pub(super) legacy_scopes: Vec<LegacyScope>,
-    pub(crate) legacy_tacit_residuals: Vec<usize>,
+    pub(super) migration_trace: Option<Box<MigrationTrace>>,
+}
+
+/// Rewrite spans collected only by migration and historical formatting.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub(super) struct MigrationTrace {
+    pub(super) scopes: Vec<LegacyScope>,
+    pub(super) tacit_residuals: Vec<usize>,
 }
 /// The parser links both names in the same independently scoped source module.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -295,10 +301,17 @@ impl Program {
         &self.formatting_applications
     }
 
-    /// The root's authored computational braces. Collected only by a parse
-    /// that requests formatting/migration metadata in historical mode.
+    /// Authored computational braces from a migration read.
     pub fn legacy_scopes(&self) -> &[LegacyScope] {
-        &self.legacy_scopes
+        self.migration_trace
+            .as_deref()
+            .map_or(&[], |trace| &trace.scopes)
+    }
+
+    pub(crate) fn legacy_tacit_residuals(&self) -> &[usize] {
+        self.migration_trace
+            .as_deref()
+            .map_or(&[], |trace| &trace.tacit_residuals)
     }
 
     pub fn module_members(&self) -> Vec<ModuleMember> {
@@ -321,6 +334,14 @@ impl Program {
             self.constraints.append(&mut lib.constraints);
             self.frame_broadcasts.append(&mut lib.frame_broadcasts);
             self.context_instances.append(&mut lib.context_instances);
+            if let Some(mut other) = lib.migration_trace.take() {
+                if let Some(trace) = &mut self.migration_trace {
+                    trace.scopes.append(&mut other.scopes);
+                    trace.tacit_residuals.append(&mut other.tacit_residuals);
+                } else {
+                    self.migration_trace = Some(other);
+                }
+            }
             for x in lib.imports {
                 if seen.insert(x.clone()) {
                     imports.push(x);

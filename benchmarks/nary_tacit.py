@@ -24,13 +24,13 @@ def main():
         tuple(Fraction(rng.randrange(-500, 500), rng.randrange(1, 45)) for _ in range(3))
         for _ in range(144)
     ]
-    prelude = """affine(a,b,c:q):q := + (* a b) c;
-calc/3:q->q->q->q := &{3: @* + (@* * $1 $2) $3 };
-sum(a,b,c:q):q := + a + b c;
-sq/1:q->q := &{ @* * . . };
-vecnorm/3:q->q->q->q := &{3: @{ sum; @. sq $1; @. sq $2; @. sq $3 } };
-norm(a,b,c:q):q := + (* a a) + (* b b) (* c c);
-!{ ^{\n"""
+    prelude = """affine(a,b,c:q):q := + (* a b) c
+calc/3:q->q->q->q := &3:(@* + (@* * $1 $2) $3)
+sum(a,b,c:q):q := + a + b c
+sq/1:q->q := &(@* * . .)
+vecnorm/3:q->q->q->q := &3:(sum (sq $1) (sq $2) (sq $3))
+norm(a,b,c:q):q := + (* a a) + (* b b) (* c c)
+!^ =>\n"""
     expected = []
     with TemporaryDirectory() as directory:
         entry = Path(directory, "tacit.flx")
@@ -40,9 +40,9 @@ norm(a,b,c:q):q := + (* a a) + (* b b) (* c c);
             for a, b, c in values[start:start + 12]:
                 args = " ".join(map(literal, (a, b, c)))
                 for f in ["affine", "calc", "norm", "vecnorm"]:
-                    lines.append(f"^? ! print ({f} {args});\n")
+                    lines.append(f"    ^? ! print ({f} {args})\n")
                 expected.extend([a * b + c] * 2 + [a*a + b*b + c*c] * 2)
-            lines.append("()\n} };\n")
+            lines.append("    ()\n")
             entry.write_text("".join(lines), encoding="ascii")
             for mode in ("", "run-hir"):
                 result = run_fixture(flux, entry, mode=mode, text=True)

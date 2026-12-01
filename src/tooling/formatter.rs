@@ -660,11 +660,14 @@ fn format_offside(
         if candidate == source {
             return Ok(candidate);
         }
-        if syntax.lex(&candidate).is_ok_and(|tokens_after| {
-            token_structure_matches(tokens, &tokens_after, true, syntax)
-                && crate::layout::translate_with_syntax(&candidate, tokens_after, syntax)
-                    .is_ok_and(|after| token_structure_matches(explicit, &after, true, syntax))
-        }) {
+        if syntax
+            .lex_for_profile(&candidate)
+            .is_ok_and(|tokens_after| {
+                token_structure_matches(tokens, &tokens_after, true, syntax)
+                    && crate::layout::translate_with_syntax(&candidate, tokens_after, syntax)
+                        .is_ok_and(|after| token_structure_matches(explicit, &after, true, syntax))
+            })
+        {
             return Ok(candidate);
         }
     }
@@ -680,7 +683,7 @@ pub(crate) fn format(
     applications: &[FormattingApplication],
     syntax: SyntaxPolicy,
 ) -> Result<String, Error> {
-    let tokens = syntax.lex(source)?;
+    let tokens = syntax.lex_for_profile(source)?;
     let translated = crate::layout::translate_with_syntax(source, tokens.clone(), syntax)
         .map_err(|error| error.offset_by(base))?;
     let separators = comprehension_separators(&tokens, syntax == SyntaxPolicy::Canonical);
@@ -724,7 +727,7 @@ pub(crate) fn format(
     if result == source {
         return Ok(result);
     }
-    if !syntax.lex(&result).is_ok_and(|new| {
+    if !syntax.lex_for_profile(&result).is_ok_and(|new| {
         token_structure_matches(&tokens, &new, false, syntax)
             && crate::layout::translate_with_syntax(&result, new, syntax).is_ok_and(|formatted| {
                 token_structure_matches(&translated, &formatted, false, syntax)
@@ -746,84 +749,78 @@ mod callable_tests {
     fn prefix_window_reference_keeps_space_before_sequence_closer() {
         let input = "items := [&@[  ]\n";
         let expected = "items := [&@[ ]\n";
-        let formatted = crate::format_source_with_syntax(input, SyntaxPolicy::Canonical).unwrap();
+        let formatted = crate::format_source(input).unwrap();
         assert_eq!(formatted, expected);
-        assert_eq!(
-            crate::format_source_with_syntax(&formatted, SyntaxPolicy::Canonical).unwrap(),
-            expected
-        );
+        assert_eq!(crate::format_source(&formatted).unwrap(), expected);
     }
 
     #[test]
     fn header_gaps_survive_without_fusing_division_or_signed_literals() {
         let source =
-            "f/2:z->z->z := &{ @* - . . }; -- same header\ng/1 := &f;\nvalue := f / -2q 2q 4z;";
-        let out = format(source, 0, &[], SyntaxPolicy::Historical).unwrap();
+            "f/2:z->z->z := &(- $2 $1) -- same header\ng/1 := &f\nvalue := f / -2q 2q 4z\n";
+        let out = format(source, 0, &[], SyntaxPolicy::Canonical).unwrap();
         assert!(out.contains("f/2:"), "{out}");
         assert!(out.contains("g/1 :="), "{out}");
-        assert!(out.contains("f / -2q 2q 4z;"), "{out}");
+        assert!(out.contains("f / -2q 2q 4z"), "{out}");
         assert!(out.contains("-- same header"), "{out}");
-        assert_eq!(format(&out, 0, &[], SyntaxPolicy::Historical).unwrap(), out);
+        assert_eq!(format(&out, 0, &[], SyntaxPolicy::Canonical).unwrap(), out);
     }
 
     #[test]
     fn separated_slash_never_becomes_header_punctuation() {
-        let source = "f / 2 := &g;";
-        let out = format(source, 0, &[], SyntaxPolicy::Historical).unwrap();
+        let source = "f / 2 := &g\n";
+        let out = format(source, 0, &[], SyntaxPolicy::Canonical).unwrap();
         assert!(out.starts_with("f / 2"), "{out}");
     }
 
     #[test]
     fn tilde_pairs_preserve_spacing_and_character_literals() {
-        let source = "i(x:~item):~item := x;
-quiet(flag:b):b := ~flag;
-loud(flag:b):b := ~ flag;
-c := '~'; -- do not fuse variables with comments
-a := ~= 1q 1q;
+        let source = "i(x:~item):~item := x
+quiet(flag:b):b := ~flag
+loud(flag:b):b := ~ flag
+c := '~' -- do not fuse variables with comments
+a := ~= 1q 1q
 ";
-        let out = format(source, 0, &[], SyntaxPolicy::Historical).unwrap();
+        let out = format(source, 0, &[], SyntaxPolicy::Canonical).unwrap();
         assert!(out.contains(": ~item"), "{out}");
         assert!(
-            out.contains(":= ~flag;") && out.contains(":= ~ flag;"),
+            out.contains(":= ~flag") && out.contains(":= ~ flag"),
             "{out}"
         );
         assert!(
-            out.contains("'~'; -- do not fuse") && out.contains("~= 1q 1q;"),
+            out.contains("'~' -- do not fuse") && out.contains("~= 1q 1q"),
             "{out}"
         );
-        assert_eq!(format(&out, 0, &[], SyntaxPolicy::Historical).unwrap(), out);
+        assert_eq!(format(&out, 0, &[], SyntaxPolicy::Canonical).unwrap(), out);
     }
 
     #[test]
     fn tilde_row_tail_does_not_break_field_alignment() {
-        let src = "id(x:.{ value:q; station:s; | ~r }):.{ value:q; station:s; | ~r } := x;\n";
-        let out = crate::format_source_with_syntax(src, SyntaxPolicy::Historical).unwrap();
+        let src = "id(x:.{\n    value    :q,\n    station  :s,\n    | ~r\n}):.{ value:q, station:s, | ~r } := x\n";
+        let out = crate::format_source(src).unwrap();
         assert!(
-            out.contains("value   : q;\n    station : s;\n    | ~r"),
+            out.contains("value    : q,\n    station  : s,\n    | ~r"),
             "{out}"
         );
-        assert_eq!(
-            crate::format_source_with_syntax(&out, SyntaxPolicy::Historical).unwrap(),
-            out
-        );
+        assert_eq!(crate::format_source(&out).unwrap(), out);
     }
     #[test]
     fn sequence_calculus_tokens_survive_formatter_margins() {
         let source = r#"
-a:=[: 2 [1 2 3];
-b:=:] 1 [1 2 3];
-c:=sect 2 2 [1 2 3];
-d:=,. [[1 2] [3]];
-e:=|: [[1 2] [3 4]];
-f:=@/ &- [10 3 2];
-g: [z] := [1, .2];
+a:=[: 2 [1 2 3]
+b:=:] 1 [1 2 3]
+c:=sect 2 2 [1 2 3]
+d:=,. [[1 2] [3]]
+e:=|: [[1 2] [3 4]]
+f:=@/ &- [10 3 2]
+g: [z] := [1, .2]
 "#;
-        let out = format(source, 0, &[], SyntaxPolicy::Historical).unwrap();
+        let out = format(source, 0, &[], SyntaxPolicy::Canonical).unwrap();
         for token in [
             "[: 2", ":] 1", "sect 2 2", ",. [[", "|: [[", "@/ &-", "[1, .2]",
         ] {
             assert!(out.contains(token), "{token}: {out}");
         }
-        assert_eq!(format(&out, 0, &[], SyntaxPolicy::Historical).unwrap(), out);
+        assert_eq!(format(&out, 0, &[], SyntaxPolicy::Canonical).unwrap(), out);
     }
 }

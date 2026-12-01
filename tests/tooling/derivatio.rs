@@ -1,6 +1,4 @@
-use flux_lang::{
-    format_source, format_source_with_syntax, run_source, run_source_with_syntax, SyntaxPolicy,
-};
+use flux_lang::{format_source, run_source};
 
 #[test]
 fn canonical_formatter_distinguishes_named_derivatives_from_plain_punctuation() {
@@ -28,29 +26,6 @@ m := #* [2n 2n] [8q 4q 2q 1q]
         assert_eq!(
             run_source(source).unwrap().stdout,
             "(1, 7)\n(?1 3, [8 4 3], [8 4 6 3])\n"
-        );
-    }
-}
-
-#[test]
-fn historical_formatter_keeps_compact_division_and_lambda_application() {
-    let source = r#"
-minus_pair(x,y:q):q := - x y;
-adapt(f:z->z,x:z):z := @ f x;
-!^{ ! print (minus_pair/ 8q 4q 1q, adapt\ y -> + y 1z 6z); };
-"#;
-    let syntax = SyntaxPolicy::Historical;
-    let formatted = format_source_with_syntax(source, syntax).unwrap();
-    assert!(formatted.contains("minus_pair / 8q"), "{formatted}");
-    assert!(formatted.contains("adapt \\ y ->"), "{formatted}");
-    assert_eq!(
-        format_source_with_syntax(&formatted, syntax).unwrap(),
-        formatted,
-    );
-    for source in [source, &formatted] {
-        assert_eq!(
-            run_source_with_syntax(source, syntax).unwrap().stdout,
-            "(1, 7)\n"
         );
     }
 }

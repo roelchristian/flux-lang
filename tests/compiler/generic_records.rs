@@ -24,7 +24,7 @@ fn constructors_fields_and_empty_rows_instantiate_independently() {
         "{GENERIC}\n{}",
         r#"
 empty(x:~a):#box[~a] := #[]
-p := pair { right := make "text"; left := make 7z }
+p := pair { right := make "text", left := make 7z }
 xs := #[make 1.20d make 2.00d]
 !^ =>
     ! print (unwrap (.left p), unwrap (.right p), .item xs, # empty "s", # empty 5z)
@@ -108,14 +108,11 @@ fn malformed_record_templates_and_instances_are_rejected() {
         ("a:box[s] := make 1z", "cannot unify"),
         ("a:box[z] := .{ item := 1z }", "cannot unify"),
         ("a:=box { extra := 1z }", "field"),
-        ("bad[~a] :: { field:~b; };", "declared type parameters"),
-        ("bad[~a] :: { field:_; };", "declared type parameters"),
+        ("bad[~a] :: { field:~b }", "declared type parameters"),
+        ("bad[~a] :: { field:_ }", "declared type parameters"),
+        ("bad[~a] :: { field:.{ | ~r } }", "declared type parameters"),
         (
-            "bad[~a] :: { field:.{ | ~r }; };",
-            "declared type parameters",
-        ),
-        (
-            "bad[~a] :: { field:z; }; x := bad { field := 1z; };",
+            "bad[~a] :: { field:z }\nx := bad { field := 1z }",
             "phantom",
         ),
     ] {
@@ -168,7 +165,7 @@ fn generic_module_schemas_keep_linked_identity() {
         "generic-module",
         r#"
 << "models.flx" : m
-box[~a] :: { item: ~a; }
+box[~a] :: { item: ~a }
 x:m.box[z] := m.make 3z
 local:box[s] := box { item := "local" }
 !^ =>
@@ -189,7 +186,7 @@ local:box[s] := box { item := "local" }
     assert_eq!(String::from_utf8_lossy(&out.stdout), "(3, local)\n");
     fs::write(
         f.join("test.flx"),
-        "<< \"models.flx\" : m\nbox[~a] :: { item:~a; };\nx:box[z] := m.make 3z\n",
+        "<< \"models.flx\" : m\nbox[~a] :: { item:~a }\nx:box[z] := m.make 3z\n",
     )
     .unwrap();
     let out = run_script(&f, &["check"]);
@@ -248,7 +245,7 @@ nested[~a] ::
 fn a_private_nominal_argument_cannot_escape_in_an_exported_field() {
     let f = script("private-template", "<< \"models.flx\" : m\n");
     fs::write(f.join("models.flx"),
-        ">> (public, box)\nsecret :: { id:z; };\nbox[~a] :: { item:~a; };\npublic[~a] :: { outer:~a; inner:box[secret]; };\n").unwrap();
+        ">> (public, box)\nsecret :: { id:z }\nbox[~a] :: { item:~a }\npublic[~a] :: { outer:~a, inner:box[secret] }\n").unwrap();
     let out = run_script(&f, &["check"]);
     assert!(
         !out.status.success()
@@ -272,7 +269,10 @@ out := wire.write "table.bin" empty
 input:!(#box[z]^dataerr) := wire.read "table.bin"
 !^ =>
     ! print (! out)
-    ! print (^{{ rows := ^? ! input; # rows }})
+    ! print ((^ =>
+        rows := ^? ! input
+        # rows
+    ))
 "#
         );
         for mode in ["0", "1"] {
@@ -330,7 +330,7 @@ nested := ^= decoded =>
 
 #[test]
 fn structural_literal_fields_agree_with_the_checked_row() {
-    let mut program = checked("value := .{ count := 7z; label := \"ready\" }\n");
+    let mut program = checked("value := .{ count := 7z, label := \"ready\" }\n");
     let literal = program
         .arena
         .iter_mut()

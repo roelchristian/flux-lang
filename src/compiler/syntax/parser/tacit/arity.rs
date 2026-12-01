@@ -238,7 +238,7 @@ impl Analyzer<'_> {
                 let closing = if word == "#{" { "}" } else { "]" };
                 if let Some(close) = self.group(start, end) {
                     let stage = (word != "#{"
-                        || self.parser.syntax == super::super::SyntaxPolicy::Canonical)
+                        || self.parser.surface_syntax() == super::super::SyntaxPolicy::Canonical)
                         .then(|| self.parser.find(self.at, &[";"], &[closing]))
                         .flatten();
                     if let Some(stage) = stage {
@@ -629,7 +629,7 @@ impl Analyzer<'_> {
         for i in operands {
             let before = self.at;
             if self.at < end
-                && self.parser.syntax == super::super::SyntaxPolicy::Canonical
+                && self.parser.surface_syntax() == super::super::SyntaxPolicy::Canonical
                 && callback(i)
             {
                 if let Some((next, _)) = self.contraction(self.at)? {
@@ -690,7 +690,7 @@ impl Parser {
     }
 
     pub(in super::super) fn record_legacy_tacit_residual(&mut self, header: usize) {
-        if self.legacy_tacit_residuals.is_none() {
+        if self.infers_tacit_inputs() || self.migration_trace.is_none() {
             return;
         }
         let open = self.implicit_tacit_open_at(header).expect("implicit arrow");
@@ -702,9 +702,10 @@ impl Parser {
             && matches!(self.lookup(self.at(start)),
                 Some(Binding::Callable(n) | Binding::Constructor(n)) if n > 1)
         {
-            self.legacy_tacit_residuals
+            self.migration_trace
                 .as_mut()
                 .expect("migration formatting")
+                .tacit_residuals
                 .push(self.toks[header].end);
         }
     }
@@ -765,7 +766,7 @@ impl Parser {
     }
 
     pub(super) fn infer_anonymous_arity(&self) -> PResult<usize> {
-        if !self.infer_tacit_inputs {
+        if !self.infers_tacit_inputs() {
             return Ok(1);
         }
         let Some(end) = self.end_of_group(self.pos - 1) else {

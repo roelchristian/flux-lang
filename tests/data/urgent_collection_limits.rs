@@ -144,11 +144,11 @@ checked(x:n):[n]^s := ^1 (math.{operation} x)
 fn raising_the_host_ceiling_keeps_the_native_fixed_collection_bound() {
     for (expression, diagnostic) in [
         (
-            "math.factor (^ 2n 100001n)",
+            "math.factor (** 2n 100001n)",
             "prime factor list exceeds the collection limit",
         ),
         (
-            "math.divisors (^ 2n 100000n)",
+            "math.divisors (** 2n 100000n)",
             "divisor list exceeds the collection limit",
         ),
     ] {
@@ -175,7 +175,7 @@ fn compressed_prime_powers_admit_every_output_cell_before_materialization() {
             format!("@: &math.{operation} (form [1n] [big])"),
         ] {
             let source = format!(
-                "<< \"math\"\n!^ =>\n    big := ^ 2n 1000n\n    ! print \"before\"\n    ! print # ({expression})\n    ! print \"after\"\n"
+                "<< \"math\"\n!^ =>\n    big := ** 2n 1000n\n    ! print \"before\"\n    ! print # ({expression})\n    ! print \"after\"\n"
             );
             // Removing all powers of two is cheap; the compressed exponent
             // must not hide the thousand-cell native output from host fuel.
@@ -196,7 +196,7 @@ fn successive_factor_outputs_share_the_host_work_allowance() {
     let source = r#"
 << "math"
 !^ =>
-    big := ^ 2n 1000n
+    big := ** 2n 1000n
     ! print # (math.factor big)
     ! print # (math.factor big)
 "#;
@@ -223,7 +223,7 @@ fn output_work_exhaustion_cannot_be_recovered_as_a_typed_result_error() {
 << "math"
 checked(x:n):[n]^s := ^1 (math.{operation} x)
 !^ =>
-    big := ^ 2n 1000n
+    big := ** 2n 1000n
     ! print "before"
     answer := (^= checked big =>
         _ : []

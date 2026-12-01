@@ -45,17 +45,14 @@ fn joins_keep_left_then_right_order_and_duplicate_matches() {
     strict(
         &format!(
             r#"{JOIN_FIXTURE}
-!{{
-    ^{{
-        matches := *= &.k &.k left right;
-        outer := *? &.k &.k left right;
-        ^? ! print :# (df.select &pair matches);
-        ^? ! print :# (df.select &maybe outer);
-        ^? ! print .tag (df.semi &.k &.k left right);
-        ^? ! print .tag (df.anti &.k &.k left right);
-        ()
-    }}
-}};"#
+!^ =>
+    matches := *= &.k &.k left right
+    outer := *? &.k &.k left right
+    ! print :# (df.select &pair matches)
+    ! print :# (df.select &maybe outer)
+    ! print .tag (df.semi &.k &.k left right)
+    ! print .tag (df.anti &.k &.k left right)
+"#
         ),
         "[(a, x) (a, y) (b, x) (b, y) (c, z)]\n[(a, x) (a, y) (u, none) (b, x) (b, y) (c, z)]\n[a b c]\n[u]\n",
     );
@@ -66,20 +63,17 @@ fn empty_join_results_have_checked_pair_and_optional_row_shapes() {
     strict(
         &format!(
             r#"{JOIN_FIXTURE}
-emptyl:#lrow := #[];
-emptyr:#rrow := #[];
-inn:#(lrow,rrow) := *= &.k &.k left emptyr;
-ll:#(lrow,?rrow) := *? &.k &.k left emptyr;
-rr:#(lrow,?rrow) := *? &.k &.k emptyl right;
-!{{
-    ^{{
-        ^? ! print (# inn,# ll,# rr);
-        ^? ! print :# (df.select &maybe ll);
-        ^? ! print .tag (df.semi &.k &.k left emptyr);
-        ^? ! print .tag (df.anti &.k &.k left emptyr);
-        ()
-    }}
-}};"#
+emptyl:#lrow := #[]
+emptyr:#rrow := #[]
+inn:#(lrow,rrow) := *= &.k &.k left emptyr
+ll:#(lrow,?rrow) := *? &.k &.k left emptyr
+rr:#(lrow,?rrow) := *? &.k &.k emptyl right
+!^ =>
+    ! print (# inn,# ll,# rr)
+    ! print :# (df.select &maybe ll)
+    ! print .tag (df.semi &.k &.k left emptyr)
+    ! print .tag (df.anti &.k &.k left emptyr)
+"#
         ),
         "(0, 4, 0)\n[(a, none) (u, none) (b, none) (c, none)]\n[]\n[a u b c]\n",
     );
@@ -239,7 +233,7 @@ number(x:reading):z := .id x
         "df.union a b",
         "df.fill 1z [1z]",
     ] {
-        let f = script(&format!("{common}\nx := {expr}; !{{ () }};"));
+        let f = script(&format!("{common}\nx := {expr}\n"));
         let out = f.run(Some("check"));
         let stderr = String::from_utf8_lossy(&out.stderr);
         assert!(

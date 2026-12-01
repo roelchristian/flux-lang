@@ -7,7 +7,7 @@ use flux_lang::{
 
 #[test]
 fn match_rejects_mutated_cross_arm_binder_before_execution() {
-    let mut p = checked("!{ ^{ n := ?= (?1 0z) { ?0 : 0z; ?1 x : x; }; ^? ! print n; () } };");
+    let mut p = checked("! =>\n    (^ =>\n        n := (?= (?1 0z) =>\n            ?0 : 0z\n            ?1 x : x\n        )\n        ^? ! print n\n        ()\n    )");
     let (first, binding) = p
         .arena
         .iter()
@@ -35,7 +35,7 @@ fn match_rejects_mutated_cross_arm_binder_before_execution() {
 #[test]
 fn constructor_pattern_witness_has_checked_arity_and_stable_identity() {
     let mut p = checked(
-        "boxx[~a] :: { | item ~a; };          first(v:boxx[~a]):~a := ?= v { item x : x; };          read:boxx[z]->z := &first;          !{ ^{ ^? ! print (@ read (item 41z)); () } };",
+        "boxx[~a] ::\n    | item ~a\nfirst(v:boxx[~a]):~a := (?= v =>\n    item x : x\n)\nread:boxx[z]->z := &first\n! =>\n    (^ =>\n        ^? ! print (@ read (item 41z))\n        ()\n    )",
     );
     assert_eq!(hir_eval::run(&p).unwrap().stdout, "41\n");
     let arm = p
@@ -63,7 +63,7 @@ fn constructor_pattern_witness_has_checked_arity_and_stable_identity() {
 #[test]
 fn callable_instances_project_numeric_types_through_generic_sums() {
     let p = checked(
-        "boxx[~a] :: { | item ~a; };          doubled(v:boxx[~a]):~a | num ~a := ?= v { item x : + x x; };          !{ ^{ ^? ! print (@ &doubled (item 1.20d), @ &doubled (item 7z)); () } };",
+        "boxx[~a] ::\n    | item ~a\ndoubled(v:boxx[~a]):~a | num ~a := (?= v =>\n    item x : + x x\n)\n! =>\n    (^ =>\n        ^? ! print (@ &doubled (item 1.20d), @ &doubled (item 7z))\n        ()\n    )",
     );
     assert_eq!(hir_eval::run(&p).unwrap().stdout, "(2.40, 14)\n");
 }
@@ -73,7 +73,7 @@ fn sequence_pattern_admission_rejects_malformed_shapes_and_bindings() {
     use flux_lang::types::Type;
     use hir::{Span, ValuePattern};
     let program = checked(
-        "f(xs:[z]):[z] := ?= xs { [] : []; [x | tail] : tail; }; !{ ^{ ^? ! print f [1z 2z]; () } };",
+        "f(xs:[z]):[z] := (?= xs =>\n    [] : []\n    [x | tail] : tail\n)\n! =>\n    (^ =>\n        ^? ! print f [1z 2z]\n        ()\n    )",
     );
     assert_eq!(hir_eval::run(&program).unwrap().stdout, "[2]\n");
     let (id, subject) = program
@@ -126,7 +126,7 @@ fn sequence_pattern_admission_rejects_malformed_shapes_and_bindings() {
 fn admits_sequence_patterns_against_instantiated_sum_payloads_only() {
     use flux_lang::types::{Prim, Type};
     let mut program = checked(
-        "packet[~a,~b] :: { | frame ~b ~a; };         f(v:packet[[z],b]):z := ?= v { frame _ [] : 0z; frame _ [head | _] : head; };         !{ ^{ ^? ! print f (frame 1b [17z]); () } };",
+        "packet[~a,~b] ::\n    | frame ~b ~a\nf(v:packet[[z],b]):z := (?= v =>\n    frame _ [] : 0z\n    frame _ [head | _] : head\n)\n! =>\n    (^ =>\n        ^? ! print f (frame 1b [17z])\n        ()\n    )",
     );
     assert_eq!(hir_eval::run(&program).unwrap().stdout, "17\n");
     let subject = program
@@ -156,8 +156,12 @@ fn admits_sequence_patterns_against_instantiated_sum_payloads_only() {
 fn sequence_pattern_admission_checks_the_enclosing_product_shape() {
     use flux_lang::types::{Prim, Type};
     let mut program = checked(
-        "f(p:([z],b)):z := ?= p { ([head | _],_) : head; _ : 0z; };
-         !{ ^{ ^? ! print f ([17z],1b); () } };",
+        r#"f(p:([z],b)):z := ?= p =>
+    ([head | _], _) : head
+    _ : 0z
+!^ =>
+    ! print f ([17z], 1b)
+"#,
     );
     let subject = program
         .arena

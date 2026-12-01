@@ -1205,7 +1205,7 @@ pub(crate) fn needs_continuation(source: &str, tokens: &[Token], syntax: SyntaxP
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::lexer::lex;
+    use crate::lexer::lex_historical as lex;
 
     fn spell(source: &str) -> Vec<String> {
         translate(source, lex(source).unwrap())

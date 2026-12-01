@@ -84,7 +84,7 @@ impl Parser {
 
     fn key_qualifier(&self, start: usize, tacit: bool) -> PResult<Option<(KeyQualifier, usize)>> {
         let head = self.at(start);
-        if self.syntax != SyntaxPolicy::Canonical || !key_qualifier_head(head) {
+        if self.surface_syntax() != SyntaxPolicy::Canonical || !key_qualifier_head(head) {
             return Ok(None);
         }
         let Some(open) = self

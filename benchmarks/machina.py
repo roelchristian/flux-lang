@@ -1,14 +1,18 @@
 #!/usr/bin/env python3
 """Paired Flux end-to-end benchmarks with checked results and optional Linux peak RSS.
 
-Use locked release binaries. Example (small 0.17-only smoke run):
-  python3 benchmarks/machina.py OLD OLD --groups shared dense matrix --runs 3
+Use locked release binaries that accept the same canonical fixtures and
+support the selected workloads. Use the benchmark scripts at revision
+00d2805 to replay comparisons involving historical syntax.
 
-Compare construction and in-process phases (Draft 0.20 and later):
-  python3 benchmarks/machina.py FLUX_020 FLUX_021 --generic --phases --groups construction dense edge --elements 10000 100000 --runs 5
+Small smoke run:
+  python3 benchmarks/machina.py BASELINE CANDIDATE --groups shared dense matrix --elements 32 --matrix-sizes 4 --runs 3
+
+Compare construction and in-process phases:
+  python3 benchmarks/machina.py BASELINE CANDIDATE --generic --phases --groups construction dense edge --elements 10000 100000 --runs 5
 
 Compare checked DAG workloads on both implementations and policies:
-  python3 benchmarks/machina.py FLUX_024 FLUX_025 --compare-generic --machina-metrics --inspect-plans --groups dag --elements 1000 100000 --env FLUX_MAX_WORK=4000000 --runs 5
+  python3 benchmarks/machina.py BASELINE CANDIDATE --compare-generic --machina-metrics --inspect-plans --groups dag --elements 1000 100000 --env FLUX_MAX_WORK=4000000 --runs 5
 
 Wall time includes startup, checking, preparation and checked output.
 Phase eval time includes preparation and output; it is not kernel-only.
@@ -67,7 +71,7 @@ def shared_workloads(args, directory):
     yield Workload(
         f"squares-pipeline-{n}",
         "shared",
-        script("", f"|{{ .. 1z {n}z; ^ $ 2n; +/ $ }}"),
+        script("", f"(| =>\n        .. 1z {n}z\n        ** $ 2n\n        +/ $\n    )"),
         f"{n * (n + 1) * (2 * n + 1) // 6}\n",
         metadata={"elements": n},
     )
@@ -88,15 +92,18 @@ def shared_workloads(args, directory):
     yield Workload(
         f"csv-aggregate-{n}",
         "shared",
-        f'''<< "csv"; << "df";
-obs :: {{ bucket:s; value:z; }};
-summ(k:s,t:#obs) := .{{ bucket := k; total := +/ .value t; }};
-none:[obs] := [];
-!^{{
-    t:#obs := ^= ! csv.read "observations.csv" {{ _ : #: none; }};
-    g := df.agg &.bucket &summ t;
-    ! print (# g, +/ .total g);
-}};
+        f'''<< "csv"
+<< "df"
+obs ::
+    bucket:s
+    value:z
+summ(k:s,t:#obs) := .{{ bucket := k, total := +/ .value t }}
+none:[obs] := []
+!^ =>
+    t:#obs := ^= ! csv.read "observations.csv" =>
+        _ : #: none
+    g := df.agg &.bucket &summ t
+    ! print (# g, +/ .total g)
 ''',
         result(groups, n * (n - 1) // 2) + "\n",
         metadata={"rows": n, "groups": groups},
@@ -104,7 +111,7 @@ none:[obs] := [];
 
 
 def real_vector(n):
-    return f"a := / (:r (form {dimensions(n)} (.. 1z {n}z))) {n}r;"
+    return f"a := / (:r (form {dimensions(n)} (.. 1z {n}z))) {n}r"
 
 
 def real_output(name, group, definitions, steps, points, values, n, repeat=1):
@@ -131,12 +138,12 @@ def dense_workloads(args, n):
     expected = [i for i, in points]
     triples = [i * 3 + 2 for i in expected]
     total = n * (n + 1) // 2
-    real = f"a := :r ({items});"
+    real = f"a := :r ({items})"
     real_metadata = {"elements": n, "input_payload_f64_bytes": 8 * n}
     # Integer-valued real inputs keep each prefix sum exactly representable
     # even at 10M cells, so both domains share independent integer witnesses.
     for kind, suffix, definitions, metadata in (
-        ("dense", "z", f"a := {items};", {"elements": n}),
+        ("dense", "z", f"a := {items}", {"elements": n}),
         ("real", "r", real, real_metadata),
     ):
         yield sampled_array(
@@ -144,30 +151,30 @@ def dense_workloads(args, n):
             variable="a", **metadata,
         )
         yield sampled_array(
-            f"{kind}-arithmetic-{n}", "dense", definitions, f"value := + (* a 3{suffix}) 2{suffix};",
+            f"{kind}-arithmetic-{n}", "dense", definitions, f"value := + (* a 3{suffix}) 2{suffix}",
             shape, points, triples, repeat=args.kernel_repeats, **metadata,
         )
         yield sampled_array(
-            f"{kind}-sum-{n}", "dense", definitions, "value := +/ a;", (), [()], [total],
+            f"{kind}-sum-{n}", "dense", definitions, "value := +/ a", (), [()], [total],
             repeat=args.kernel_repeats, **metadata,
         )
     yield real_output(
         f"real-negation-chain-{n}", "dense", real,
-        "value := -: -: -: -: -: a;", points, [-i for i in expected], n,
+        "value := -: -: -: -: -: a", points, [-i for i in expected], n,
         args.kernel_repeats,
     )
     yield sampled_array(
-        f"real-comparison-{n}", "dense", real, f"value := >= a {real_literal(n / 2)};",
+        f"real-comparison-{n}", "dense", real, f"value := >= a {real_literal(n / 2)}",
         shape, points, ("1b" if 2 * i >= n else "0b" for i in expected),
         repeat=args.kernel_repeats, **real_metadata,
     )
     rows, cols = rectangular_shape(n, args.width)
-    definitions = f"a := form {dimensions(rows, cols)} (.. 1z {n}z);"
+    definitions = f"a := form {dimensions(rows, cols)} (.. 1z {n}z)"
     points = tuple(dict.fromkeys((*zip(sampled(rows), sampled(cols)), (1, cols), (rows, 1))))
     yield sampled_array(
         f"dense-broadcast-{rows}x{cols}", "dense",
-        definitions + f"\nb := form {dimensions(cols)} (.. 101z {100 + cols}z);",
-        "value := + a b;", (rows, cols), points,
+        definitions + f"\nb := form {dimensions(cols)} (.. 101z {100 + cols}z)",
+        "value := + a b", (rows, cols), points,
         ((r - 1) * cols + 2 * c + 100 for r, c in points),
         repeat=args.kernel_repeats, elements=n,
     )
@@ -176,8 +183,8 @@ def dense_workloads(args, n):
     c_count, r_count = cols - starts[0] + 1, rows - starts[1] + 1
     points = list(dict.fromkeys(((1, 1), (c_count, 1), (1, r_count), (c_count, r_count))))
     yield sampled_array(
-        f"dense-transpose-section-{rows}x{cols}", "dense", '<< "arr";\n' + definitions,
-        f"value := arr.sect {dimensions(*starts)} {dimensions(c_count, r_count)} (|: a);",
+        f"dense-transpose-section-{rows}x{cols}", "dense", '<< "arr"\n' + definitions,
+        f"value := arr.sect {dimensions(*starts)} {dimensions(c_count, r_count)} (|: a)",
         (c_count, r_count), points, ((r + starts[1] - 2) * cols + c + starts[0] - 1 for c, r in points),
         repeat=args.kernel_repeats, elements=n,
     )
@@ -195,14 +202,14 @@ def construction_workloads(args, n):
     items = f".. 1z {n}z"
     shape = dimensions(n)
     yield emit(
-        f"construction-range-{n}", "construction", f"a := {items};", "",
+        f"construction-range-{n}", "construction", f"a := {items}", "",
         ["# a", *(f"(?! (.: {i}n a))" for i in points)],
         [n, *points], elements=n, path="ordinary range",
     )
     # The sequence remains independently observable after it is used by form.
     yield emit(
         f"construction-escaped-form-{n}", "construction",
-        f"items := {items};\na := form {shape} items;", "",
+        f"items := {items}\na := form {shape} items", "",
         ["dim a", "# items", *numeric_sample("a", coords)],
         [sequence([n]), n, *points], elements=n, path="escaped sequence",
     )
@@ -210,25 +217,25 @@ def construction_workloads(args, n):
         init = (f":r (form {shape} ({items}))" if domain == "r"
                 else f"form {shape} (.. 1{domain} {n}{domain})")
         yield sampled_array(
-            f"construction-inline-{domain}-{n}", "construction", f"a := {init};", "",
+            f"construction-inline-{domain}-{n}", "construction", f"a := {init}", "",
             (n,), coords, points, variable="a", elements=n, path=f"inline {domain}",
         )
     # This control matches the input preparation of the Mathesis workloads.
     yield real_output(
         f"construction-normalized-real-{n}", "construction",
-        '<< "math";\n' + real_vector(n), "value := a;",
+        '<< "math"\n' + real_vector(n), "value := a",
         coords, [i / n for i in points], n,
     )
 
     rows, cols = rectangular_shape(n, args.width)
-    base = f"a := :r (form {dimensions(rows, cols)} ({items}));"
+    base = f"a := :r (form {dimensions(rows, cols)} ({items}))"
     for layout, source in (("contiguous", "a"), ("strided", "(|: a)")):
         wanted = points if layout == "contiguous" else tuple(
             ((i - 1) % rows) * cols + (i - 1) // rows + 1 for i in points
         )
         yield sampled_array(
             f"construction-reshape-{layout}-{n}", "construction", base,
-            f"value := form {shape} {source};", (n,), coords, wanted,
+            f"value := form {shape} {source}", (n,), coords, wanted,
             repeat=args.kernel_repeats, elements=n, path=f"{layout} reshape",
         )
 
@@ -237,8 +244,8 @@ def construction_workloads(args, n):
     values = [((j - 1) * cols + i) + j for i, j in view_points]
     yield sampled_array(
         f"real-strided-broadcast-{n}", "construction",
-        base + f"\nb := |: a;\noffsets := :r (form {dimensions(rows)} (.. 1z {rows}z));",
-        "value := + b offsets;", (cols, rows), view_points, values,
+        base + f"\nb := |: a\noffsets := :r (form {dimensions(rows)} (.. 1z {rows}z))",
+        "value := + b offsets", (cols, rows), view_points, values,
         repeat=args.kernel_repeats, elements=n,
     )
 
@@ -249,8 +256,8 @@ def edge_workloads(args, n):
     points = sampled(n)
     yield emit(
         f"exact-widening-{n}", "edge",
-        f"a := form {dimensions(n)} (.. {end - n + 1}z {end}z);",
-        f"value := + a {n}z;",
+        f"a := form {dimensions(n)} (.. {end - n + 1}z {end}z)",
+        f"value := + a {n}z",
         ["dim value", *numeric_sample("value", [(i,) for i in points])],
         [sequence([n]), *(end + i for i in points)], repeat=args.kernel_repeats,
         elements=n,
@@ -261,16 +268,16 @@ def edge_workloads(args, n):
     points = sampled(count)
     yield emit(
         f"arbitrary-exact-{count}-at-{n}", "edge",
-        f"a := form {dimensions(count)} (.. {big + 1}z {big + count}z);",
-        "value := + a 3z;",
+        f"a := form {dimensions(count)} (.. {big + 1}z {big + count}z)",
+        "value := + a 3z",
         ["dim value", *numeric_sample("value", [(i,) for i in points])],
         [sequence([count]), *(big + i + 3 for i in points)],
         repeat=args.kernel_repeats, elements=count,
     )
     columns = max(n // 2, 1)
     definitions = (
-        f"positive := :r (form {dimensions(columns)} (.. 1z {columns}z));\n"
-        "pattern := form [2n 1n] [-0.0r 0.0r];\na := * pattern positive;"
+        f"positive := :r (form {dimensions(columns)} (.. 1z {columns}z))\n"
+        "pattern := form [2n 1n] [-0.0r 0.0r]\na := * pattern positive"
     )
     checks = [(1, 1), (2, columns)]
     for parity, chain, values in (
@@ -278,19 +285,19 @@ def edge_workloads(args, n):
         ("odd", "-: -: -: -: -: a", ("0", "-0")),
     ):
         yield sampled_array(
-            f"signed-zero-{parity}-{n}", "edge", definitions, f"value := {chain};",
+            f"signed-zero-{parity}-{n}", "edge", definitions, f"value := {chain}",
             (2, columns), checks, values, repeat=args.kernel_repeats, elements=2 * columns,
         )
 
 
 def mathesis_workloads(args, n):
     points = [(i,) for i in sampled(n)]
-    definitions = '<< "math";\n' + real_vector(n)
+    definitions = '<< "math"\n' + real_vector(n)
     for function in ("sin", "exp"):
         values = [getattr(math, function)(i / n) for i, in points]
         yield real_output(
             f"dense-{function}-{n}", "mathesis", definitions,
-            f"value := math.{function} a;", points, values, n, args.kernel_repeats,
+            f"value := math.{function} a", points, values, n, args.kernel_repeats,
         )
 
 
@@ -299,8 +306,8 @@ def matrix_workloads(args, n):
     # and partial sum is exactly representable in binary64 for n <= 1024.
     # Samples have a closed-form dot product, independent of Flux kernels.
     definitions = (
-        '<< "arr";\n'
-        f"a := :r (form {dimensions(n, n)} (.. 1z {n * n}z));\n"
+        '<< "arr"\n'
+        f"a := :r (form {dimensions(n, n)} (.. 1z {n * n}z))\n"
     )
     points = list(dict.fromkeys(((1, 1), (1, n), ((n + 1) // 2, (n + 1) // 2), (n, n))))
     sum_k = n * (n + 1) // 2
@@ -310,8 +317,8 @@ def matrix_workloads(args, n):
         for i, j in points
     ]
     for layout, binding in (
-        ("strided", "b := |: a;"),
-        ("contiguous", f"b := form {dimensions(n, n)} (,. (|: a));"),
+        ("strided", "b := |: a"),
+        ("contiguous", f"b := form {dimensions(n, n)} (,. (|: a))"),
     ):
         setup = definitions + binding
         metadata = {"elements": n * n, "right_layout": layout,
@@ -321,7 +328,7 @@ def matrix_workloads(args, n):
             ((j - 1) * n + i for i, j in points), variable="b", **metadata,
         )
         yield sampled_array(
-            f"matmul-{layout}-{n}x{n}", "matrix", setup, "value := arr.mul a b;", (n, n), points, want,
+            f"matmul-{layout}-{n}x{n}", "matrix", setup, "value := arr.mul a b", (n, n), points, want,
             repeat=args.kernel_repeats, multiply_accumulates=n ** 3, **metadata,
         )
 
@@ -330,8 +337,8 @@ def dag_workloads(args, n):
     """Same-shape and broadcast DAGs; closed-form exact output checks."""
     shapes = dimensions(n)
     definition = (
-        f"a := :r (form {shapes} (.. 1z {n}z));\n"
-        f"b := :r (form {shapes} (.. -{n}z -1z));"
+        f"a := :r (form {shapes} (.. 1z {n}z))\n"
+        f"b := :r (form {shapes} (.. -{n}z -1z))"
     )
     boundary = (n + 1) // 3
     limit = (3 * n + 3) // 4
@@ -360,7 +367,7 @@ def dag_workloads(args, n):
             else [f"(:q {cell('value', i)})" for i in points]
         )
         yield emit(
-            f"dag-two-input-{name}-{n}", "dag", definition, f"value := {step};",
+            f"dag-two-input-{name}-{n}", "dag", definition, f"value := {step}",
             ["dim value", *values], [sequence([n]), *items],
             repeat=args.kernel_repeats, elements=n,
             role="partial control" if truth is None else "kernel",
@@ -369,8 +376,8 @@ def dag_workloads(args, n):
 
     rows, cols = rectangular_shape(n, args.width)
     base = (
-        '<< "arr";\n'
-        f"a := :r (form {dimensions(rows, cols)} (.. 1z {n}z));"
+        '<< "arr"\n'
+        f"a := :r (form {dimensions(rows, cols)} (.. 1z {n}z))"
     )
     for layout, setup, operand, count, expected in (
         (
@@ -378,14 +385,14 @@ def dag_workloads(args, n):
             lambda i: -Fraction(cols * cols * (i - 1) + cols * (cols + 1) // 2, 2),
         ),
         (
-            "strided", base + "\nview := |: a;", "view", cols,
+            "strided", base + "\nview := |: a", "view", cols,
             lambda j: -Fraction(rows * j + cols * rows * (rows - 1) // 2, 2),
         ),
     ):
         points = sampled(count)
         yield emit(
             f"dag-final-axis-{layout}-{n}", "dag", setup,
-            f"value := +/ (-: (| (* {operand} 0.5r)));",
+            f"value := +/ (-: (| (* {operand} 0.5r)))",
             ["dim value", *(f"(:q {cell('value', i)})" for i in points)],
             [sequence([count]), *(str(expected(i)) for i in points)],
             repeat=args.kernel_repeats, elements=n, layout=layout, role="kernel",
@@ -402,9 +409,9 @@ def dag_workloads(args, n):
     shape = (cols - 1, rows - 1)
     setup = (
         base
-        + f"\nview := arr.sect [2n 2n] {dimensions(*shape)} (|: a);"
-        + f"\nb := * (:r (form {dimensions(rows - 1)} (.. -{rows - 1}z -1z))) {4 * cols}r;"
-        + "\nbias := * (| b) 0.5r;"
+        + f"\nview := arr.sect [2n 2n] {dimensions(*shape)} (|: a)"
+        + f"\nb := * (:r (form {dimensions(rows - 1)} (.. -{rows - 1}z -1z))) {4 * cols}r"
+        + "\nbias := * (| b) 0.5r"
     )
     yield emit(
         f"dag-strided-broadcast-setup-{n}", "dag", setup, "",
@@ -421,7 +428,7 @@ def dag_workloads(args, n):
         # Do not silently label a rejected smaller computed branch as fused.
         # The planner can broadcast the already evaluated packed bias leaf.
         yield sampled_array(
-            f"dag-{name}-{n}", "dag", setup, f"value := <= (| (-: view)) {rhs};",
+            f"dag-{name}-{n}", "dag", setup, f"value := <= (| (-: view)) {rhs}",
             shape, places, expected,
             repeat=args.kernel_repeats, elements=n,
             output_elements=(cols - 1) * (rows - 1), role=role,
@@ -433,18 +440,18 @@ def rectangular_matrix_workloads(args, n):
     """Rectangular, odd-sized contractions exercise any final partial tile."""
     rows, inner, cols = n + 1, max(1, n - 3), max(1, n - 1)
     definition = (
-        '<< "arr";\n'
-        f"i := form {dimensions(rows, 1)} (.. 1z {rows}z);\n"
-        f"k := form {dimensions(1, inner)} (.. 1z {inner}z);\n"
-        f"j := form {dimensions(cols, 1)} (.. 1z {cols}z);\n"
-        "a := :r (+ i k);\nb_view := |: (:r (- k j));"
+        '<< "arr"\n'
+        f"i := form {dimensions(rows, 1)} (.. 1z {rows}z)\n"
+        f"k := form {dimensions(1, inner)} (.. 1z {inner}z)\n"
+        f"j := form {dimensions(cols, 1)} (.. 1z {cols}z)\n"
+        "a := :r (+ i k)\nb_view := |: (:r (- k j))"
     )
     ones = inner * (inner + 1) // 2
     squares = inner * (inner + 1) * (2 * inner + 1) // 6
     points = sorted({(1, 1), (1, cols), (rows // 2 + 1, cols // 2 + 1), (rows, 1), (rows, cols)})
     for layout, binding in (
-        ("strided", "b := b_view;"),
-        ("contiguous", f"b := form {dimensions(inner, cols)} (,. b_view);"),
+        ("strided", "b := b_view"),
+        ("contiguous", f"b := form {dimensions(inner, cols)} (,. b_view)"),
     ):
         setup = definition + "\n" + binding
         suffix = f"{layout}-{rows}x{inner}x{cols}"
@@ -456,7 +463,7 @@ def rectangular_matrix_workloads(args, n):
             role="setup", layout=layout,
         )
         yield sampled_array(
-            f"rect-matmul-{suffix}", "rectangular", setup, "value := arr.mul a b;",
+            f"rect-matmul-{suffix}", "rectangular", setup, "value := arr.mul a b",
             (rows, cols), points, (squares + (i - j) * ones - i * j * inner for i, j in points),
             repeat=args.kernel_repeats, role="kernel", layout=layout,
             multiply_accumulates=macs, throughput_units=macs * args.kernel_repeats,
@@ -466,36 +473,36 @@ def rectangular_matrix_workloads(args, n):
 def functional_workloads(args, n):
     """Typed callbacks, ordered contraction, and an unproven partial control."""
     setup = (
-        '<< "math";\n'
-        f"a := :r (form {dimensions(n)} (.. 1z {n}z));"
+        '<< "math"\n'
+        f"a := :r (form {dimensions(n)} (.. 1z {n}z))"
     )
     places = sampled(n)
     coords = [(i,) for i in places]
     for label, expr, definitions, values in (
         ("map-map", "@: &-: (@: &math.cos a)", setup,
          (-math.cos(i) for i in places)),
-        ("map-user", "@: &magnitude a", setup + "\nmagnitude(x:~a):~a | num ~a := | x;",
+        ("map-user", "@: &magnitude a", setup + "\nmagnitude(x:~a):~a | num ~a := | x",
          iter(places)),
         ("partial-control", "@: &math.exp (@: &math.sin scaled)",
-         setup + f"\nscaled := / a {n}r;",
+         setup + f"\nscaled := / a {n}r",
          (math.exp(math.sin(i / n)) for i in places)),
     ):
         yield real_output(
             f"functional-{label}-{n}", "functional", definitions,
-            f"value := {expr};", coords, values, n, args.kernel_repeats,
+            f"value := {expr}", coords, values, n, args.kernel_repeats,
         )
     rows, cols = rectangular_shape(n, args.width)
-    base = f"a := :r (form {dimensions(rows, cols)} (.. 1z {n}z));"
+    base = f"a := :r (form {dimensions(rows, cols)} (.. 1z {n}z))"
     for layout, definitions, operand, count, model in (
         ("contiguous", base, "a", rows,
          lambda i: -(cols * cols * (i - 1) + cols * (cols + 1) // 2)),
-        ("strided", base + "\nview := |: a;", "view", cols,
+        ("strided", base + "\nview := |: a", "view", cols,
          lambda j: -(rows * j + cols * rows * (rows - 1) // 2)),
     ):
         points = sampled(count)
         yield emit(
             f"functional-map-reduce-{layout}-{n}", "functional", definitions,
-            f"value := +/ (@: &-: {operand});",
+            f"value := +/ (@: &-: {operand})",
             ["dim value", *(f"(:z {cell('value', i)})" for i in points)],
             [sequence([count]), *(model(i) for i in points)],
             repeat=args.kernel_repeats, elements=n, layout=layout, role="kernel",
@@ -533,7 +540,7 @@ def env_pairs(items):
 
 def arm(name, path, flags, env):
     overrides = env_pairs(env)
-    # Explicit options and legacy CLI prefixes may choose another policy.
+    # Explicit options and CLI prefixes may choose another policy.
     if not flags:
         overrides.setdefault("FLUX_OPTIMIZE", "1")
     return Arm(name, path.resolve(strict=True), tuple(flags), overrides)
@@ -547,11 +554,11 @@ def bound(value, lo, hi, label):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("before", type=Path, help="baseline release binary (e.g. locked Draft 0.20 build)")
+    parser.add_argument("before", type=Path, help="baseline release binary supporting the selected canonical workloads")
     parser.add_argument("after", type=Path, help="candidate release binary")
-    parser.add_argument("--reference", type=Path, help="optional Draft 0.17 binary, shared subset")
+    parser.add_argument("--reference", type=Path, help="optional third release binary supporting the selected canonical workloads")
     parser.add_argument("--generic", action="store_true",
-                        help="also test the candidate with FLUX_OPTIMIZE=0 (or an explicit legacy flag)")
+                        help="also test the candidate with FLUX_OPTIMIZE=0 (or an explicit runtime flag)")
     parser.add_argument("--compare-generic", action="store_true",
                         help="also test both binaries with FLUX_OPTIMIZE=0")
     parser.add_argument("--env", action="append", default=[], metavar="KEY=VALUE",
@@ -606,7 +613,7 @@ def main():
         after = arm("after", args.after, args.after_arg, args.env + args.after_env)
         arms = [before, after]
         if args.reference:
-            arms.insert(0, arm("reference-0.17", args.reference, args.reference_arg,
+            arms.insert(0, arm("reference", args.reference, args.reference_arg,
                                args.env + args.reference_env))
         if args.compare_generic:
             arms.append(Arm("before-generic", before.binary, before.flags,

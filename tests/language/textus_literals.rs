@@ -1,5 +1,5 @@
 use crate::support::{canonical_flux, TempDir};
-use flux_lang::{documentation_comments, format_source_with_syntax, parser::SyntaxPolicy};
+use flux_lang::{documentation_comments, format_source};
 
 fn script(source: &str, stdout: &str) {
     let fixture = TempDir::with_script("flux-textus-literals", "main.flx", source);
@@ -61,7 +61,7 @@ fn multiline_literal_margins_are_opaque_across_compilation_and_formatting() {
         "done\n",
     );
     script(source, expected);
-    let format = |s| format_source_with_syntax(s, SyntaxPolicy::Canonical).unwrap();
+    let format = |s| format_source(s).unwrap();
     let formatted = format(source);
     assert!(formatted.contains("SELECT Καλημέρα  \r\n"));
     assert_eq!(format(&formatted), formatted);

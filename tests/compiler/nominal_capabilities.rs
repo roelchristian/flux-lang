@@ -9,16 +9,19 @@ use flux_lang::{
 };
 
 fn reject(src: &str, reason: &str) {
-    let p = crate::support::parse_historical(src).unwrap_or_else(|e| panic!("{src}: {e}"));
+    let p = flux_lang::parser::parse(src).unwrap_or_else(|e| panic!("{src}: {e}"));
     let err = semantic::prepare(&p, Mode::Script, Policy::TypedOnly).unwrap_err();
     assert!(err.message.contains(reason), "{src}: {err}");
 }
 
 const COMMON: &str = r"
-tree[~a] :: { | leaf ~a; | node tree[~a] tree[~a]; }
-box[~a] :: { item:~a; }
-badge[~a] :: { name:s; }
-stamp[~a] :: { | ink; }
+tree[~a] ::
+    | leaf ~a
+    | node tree[~a] tree[~a]
+box[~a] :: { item:~a }
+badge[~a] :: { name:s }
+stamp[~a] ::
+    | ink
 bucket(x:~a):~a | hash ~a := x
 ";
 
@@ -31,8 +34,8 @@ b:tree[d] := node (leaf 1.2d) (leaf 3.00d)
 c:tree[d] := leaf 1.2d
 x := box {{ item:=a }}
 y := box {{ item:=b }}
-one := .{{ a:=x; b:=0r }}
-two := .{{ b:=-0r; a:=y }}
+one := .{{ a:=x, b:=0r }}
+two := .{{ b:=-0r, a:=y }}
 pf:badge[z->z] := badge {{ name:="hello" }}
 ps:stamp[!z] := ink
 g := =: . [one two]
@@ -59,31 +62,31 @@ v := =: . [ps ps]
 fn pending_obligations_reject_nested_noncapable_leaves_and_unknown_nominals() {
     for (decl, reason) in [
         (
-            "fn0(x:z):z := x; a:=box {item:=&fn0;}; rejected:=bucket a;",
+            "fn0(x:z):z := x\na:=box {item:=&fn0}\nrejected:=bucket a",
             "does not satisfy hash",
         ),
         (
-            "fn0(x:z):z := x; a:=leaf &fn0; rejected:= == a a;",
+            "fn0(x:z):z := x\na:=leaf &fn0\nrejected:= == a a",
             "does not satisfy eq",
         ),
         (
-            "a:=box {item:= [1z 2z];}; rejected:= =: . [a];",
+            "a:=box {item:= [1z 2z]}\nrejected:= =: . [a]",
             "does not satisfy hash",
         ),
         (
-            "fn0(x:z):z := x; a:= .{ v:=&fn0; }; rejected:=bucket a;",
+            "fn0(x:z):z := x\na:= .{ v:=&fn0 }\nrejected:=bucket a",
             "does not satisfy hash",
         ),
         (
-            "a:=box {item:=!{()};}; rejected := == a a;",
+            "a:=box {item:=(! =>\n    ()\n)}\nrejected := == a a",
             "does not satisfy eq",
         ),
         (
-            "a:=box {item:=3z;}; rejected := < a a;",
+            "a:=box {item:=3z}\nrejected := < a a",
             "does not satisfy ord",
         ),
         (
-            "fn0(x:z):z:=x; v:= &bucket; a:=box {item:=&fn0;}; rejected:= @ v a;",
+            "fn0(x:z):z:=x\nv:= &bucket\na:=box {item:=&fn0}\nrejected:= @ v a",
             "does not satisfy hash",
         ),
     ] {
@@ -94,9 +97,14 @@ fn pending_obligations_reject_nested_noncapable_leaves_and_unknown_nominals() {
 #[test]
 fn fixed_point_propagates_swapped_and_transformed_formals_without_unfolding() {
     const MUTUAL: &str = r"
-aa[~x,~y] :: { | enter bb[~y,~x]; }
-bb[~x,~y] :: { | takefirst ~x; | again aa[~y,~x]; }
-tower[~x] :: { | base ~x; | step tower[[~x]]; }
+aa[~x,~y] ::
+    | enter bb[~y,~x]
+bb[~x,~y] ::
+    | takefirst ~x
+    | again aa[~y,~x]
+tower[~x] ::
+    | base ~x
+    | step tower[[~x]]
 f(x:z):z := x
 ";
     // aa's FIRST formal is phantom; bb's FIRST formal is live.
@@ -118,7 +126,7 @@ f(x:z):z := x
 fn forged_constructor_payload_is_rechecked_for_direct_and_first_class_capabilities() {
     for expr in [
         "out := == a a",
-        "cmp:tree[z]->tree[z]->b := &==; out:= @@ cmp (a,a)",
+        "cmp:tree[z]->tree[z]->b := &==\nout:= @@ cmp (a,a)",
     ] {
         let mut p = checked(&format!("{COMMON}\na:tree[z] := leaf 1z\n{expr}\n"));
         let leaf = p
@@ -135,7 +143,7 @@ fn forged_constructor_payload_is_rechecked_for_direct_and_first_class_capabiliti
 
 #[test]
 fn mutable_hir_cannot_drop_a_quantified_class_or_forge_its_instance() {
-    let p = checked("same(x:~a,y:~a):b | eq ~a := == x y; checked := same 2z 3z;");
+    let p = checked("same(x:~a,y:~a):b | eq ~a := == x y\nchecked := same 2z 3z");
     let mut no_proof = p.clone();
     let decl = no_proof
         .groups

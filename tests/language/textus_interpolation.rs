@@ -55,8 +55,7 @@ fn multiline_fields_accept_local_pure_blocks_and_stay_opaque_to_the_formatter() 
         """
     ! print $"{{OK}}"
 "#;
-    let format =
-        |text| flux_lang::format_source_with_syntax(text, SyntaxPolicy::Canonical).unwrap();
+    let format = |text| flux_lang::format_source(text).unwrap();
     let formatted = format(source);
     assert_eq!(format(&formatted), formatted);
     for text in [source, &formatted] {
@@ -124,9 +123,9 @@ fn malformed_fields_and_byte_spans_are_not_hidden_by_opaque_tokens() {
 }
 
 #[test]
-fn opener_adjacency_is_canonical_without_reclassifying_old_tokens() {
+fn opener_adjacency_uses_the_default_canonical_lexer() {
     let source = r#"$"literal""#;
-    assert_eq!(lexer::lex(source).unwrap().len(), 2);
+    assert_eq!(lexer::lex(source).unwrap().len(), 1);
     assert_eq!(SyntaxPolicy::Canonical.lex(source).unwrap().len(), 1);
     assert_eq!(
         SyntaxPolicy::Canonical.lex(r#"$ "literal""#).unwrap().len(),

@@ -3,9 +3,9 @@ use super::{
     repl::repl,
 };
 use flux_lang::{
-    builtin_documentation, format_path_with_syntax, interface_path_with_syntax, migrate_path,
-    modules,
-    parser::{MemberKind, SyntaxPolicy},
+    builtin_documentation, format_path, interface_path, migrate_current, migrate_current_graph,
+    migrate_path, modules,
+    parser::MemberKind,
     semantic::{prepare_modules, prepare_modules_timed, Mode as SemanticMode, Policy, Timings},
     types::Type,
     MigrationTarget, ResourceMetrics, LANGUAGE_DRAFT, LANGUAGE_RELEASE,
@@ -26,17 +26,17 @@ pub(super) fn cli() -> Result<u8, String> {
         "doc",
     ];
     const USAGE: &str =
-        "flux [--canonical-syntax | --historical-syntax] [FILE [-- ARGS...] | check FILE | hir FILE | interface FILE | run-hir FILE [-- ARGS...] | phases FILE | profile FILE [-- ARGS...] | plan FILE | fmt [--check] FILE | migrate --to VERSION FILE | doc [NAME] | --help | --version]";
+        "flux [FILE [-- ARGS...] | check FILE | hir FILE | interface FILE | run-hir FILE [-- ARGS...] | phases FILE | profile FILE [-- ARGS...] | plan FILE | fmt [--check] FILE | migrate --from VERSION --to current [--graph] FILE | doc [NAME] | --help | --version]";
     let args: Vec<_> = std::env::args_os().skip(1).collect();
-    let (syntax, args) = match args.split_first() {
-        Some((flag, rest)) if flag == "--canonical-syntax" => (SyntaxPolicy::Canonical, rest),
-        Some((flag, rest)) if flag == "--historical-syntax" => (SyntaxPolicy::Historical, rest),
-        // Historical benchmark binaries do not understand a new CLI flag.
-        // The explicit switch always takes precedence over this opt-in.
-        _ if std::env::var_os("FLUX_HISTORICAL_SYNTAX").is_some_and(|mode| mode == "1") => {
-            (SyntaxPolicy::Historical, args.as_slice())
+    let args = match args.split_first() {
+        Some((flag, rest)) if flag == "--canonical-syntax" => rest,
+        Some((flag, _)) if flag == "--historical-syntax" => {
+            return Err(
+                "historical execution was retired; use flux migrate to convert legacy source"
+                    .into(),
+            );
         }
-        _ => (SyntaxPolicy::default(), args.as_slice()),
+        _ => args.as_slice(),
     };
     let separator = args.iter().position(|arg| arg == "--");
     let arguments = match separator {
@@ -58,9 +58,9 @@ pub(super) fn cli() -> Result<u8, String> {
         return Err(format!("usage: {USAGE}"));
     }
     let (mode, path) = match cli_args {
-        [] => return execution_scope(|| repl(syntax))?,
+        [] => return execution_scope(repl)?,
         [flag] if flag == "--help" || flag == "-h" => {
-            println!("Flux Draft {LANGUAGE_DRAFT} {LANGUAGE_RELEASE}\n\nUsage: {USAGE}\n\nRun without arguments for the REPL.\nCanonical syntax is the default; --historical-syntax explicitly accepts compatibility forms.\ncheck FILE validates without evaluation.\nfmt FILE writes formatted source to stdout; --check verifies it.\nmigrate --to 0.40, 0.41, 0.42, 0.45, 0.46, 0.48 or 0.52 FILE writes a migration candidate without editing files.\ndoc [NAME] lists native documentation or explains a name (quote symbols).\ninterface FILE lists exports; hir FILE displays checked HIR.\nphases FILE reports compiler and evaluation timings on stderr.\nprofile FILE reports execution resource use on stderr.\nrun-hir FILE explicitly requests checked HIR execution.");
+            println!("Flux Draft {LANGUAGE_DRAFT} {LANGUAGE_RELEASE}\n\nUsage: {USAGE}\n\nRun without arguments for the REPL.\nExecution, checking and formatting accept canonical source; use migrate for legacy source.\ncheck FILE validates without evaluation.\nfmt FILE writes formatted source to stdout; --check verifies it.\nmigrate --from VERSION --to current [--graph] FILE prints validated candidates without editing or running files.\ndoc [NAME] lists native documentation or explains a name (quote symbols).\ninterface FILE lists exports; hir FILE displays checked HIR.\nphases FILE reports compiler and evaluation timings on stderr.\nprofile FILE reports execution resource use on stderr.\nrun-hir FILE explicitly requests checked HIR execution.");
             return Ok(0);
         }
         [flag] if flag == "--version" || flag == "-V" => {
@@ -91,6 +91,51 @@ pub(super) fn cli() -> Result<u8, String> {
         {
             ("run", Path::new(file))
         }
+        [command, from_flag, from, to_flag, to, rest @ ..]
+            if command == "migrate" && from_flag == "--from" && to_flag == "--to" =>
+        {
+            if to != "current" && to != LANGUAGE_DRAFT {
+                return Err(format!(
+                    "migration target must be current ({LANGUAGE_DRAFT})"
+                ));
+            }
+            let from = from
+                .to_str()
+                .ok_or("migration source version must be UTF-8")?;
+            match rest {
+                [flag, file] if flag == "--graph" => {
+                    let graph = migrate_current_graph(file, from)?;
+                    let path_text = |path: &Path| {
+                        path.to_str().map(str::to_owned).ok_or_else(|| {
+                            format!(
+                                "cannot represent migration path as UTF-8: {}",
+                                path.display()
+                            )
+                        })
+                    };
+                    let files = graph
+                        .files
+                        .iter()
+                        .map(|file| {
+                            Ok::<_, String>(serde_json::json!({
+                                "path": path_text(&file.path)?,
+                                "source": file.source,
+                            }))
+                        })
+                        .collect::<Result<Vec<_>, _>>()?;
+                    let output = serde_json::json!({
+                        "root": path_text(&graph.root)?,
+                        "from": graph.from,
+                        "to": graph.to,
+                        "files": files,
+                    });
+                    println!("{output:#}");
+                }
+                [file] if file != "--graph" => print!("{}", migrate_current(file, from)?),
+                _ => return Err(format!("usage: {USAGE}")),
+            }
+            return Ok(0);
+        }
         [command, flag, version, file] if command == "migrate" && flag == "--to" => {
             let target = version
                 .to_str()
@@ -119,8 +164,7 @@ pub(super) fn cli() -> Result<u8, String> {
         _ => return Err(format!("usage: {USAGE}")),
     };
     if matches!(mode, "fmt" | "fmt-check") {
-        let formatted =
-            format_path_with_syntax(path, syntax).map_err(|error| error.diagnostic())?;
+        let formatted = format_path(path).map_err(|error| error.diagnostic())?;
         if mode == "fmt" {
             print!("{formatted}");
         } else {
@@ -133,8 +177,7 @@ pub(super) fn cli() -> Result<u8, String> {
     }
 
     if mode == "interface" {
-        let interface =
-            interface_path_with_syntax(path, syntax).map_err(|error| error.diagnostic())?;
+        let interface = interface_path(path).map_err(|error| error.diagnostic())?;
         println!("{}", interface.path.display());
         for export in interface.exports {
             let kind = match export.member.kind {
@@ -173,7 +216,7 @@ pub(super) fn cli() -> Result<u8, String> {
     // The parse phase now includes discovery, local loads, parse of each
     // dependency, and assembly. Keep the stable timing key for tooling.
     let start = Instant::now();
-    let loaded = modules::load_with_syntax(path, syntax).map_err(|error| error.diagnostic())?;
+    let loaded = modules::load(path).map_err(|error| error.diagnostic())?;
     let parse = start.elapsed();
     let diagnostic = |error: flux_lang::Error| loaded.diagnostic(&error);
     let program = &loaded.program;

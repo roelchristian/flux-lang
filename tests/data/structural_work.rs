@@ -40,9 +40,9 @@ fn dictionary_key_probes_have_equal_logical_cost_in_both_modes() {
         let entries = (0..30).map(|i| {
             if reverse {
                 let i = 29 - i;
-                format!(".{{unit := \"u\"; key := {i}z}} : {i}z;")
+                format!(".{{unit := \"u\", key := {i}z}} : {i}z, ")
             } else {
-                format!(".{{key := {i}z; unit := \"u\"}} : {i}z;")
+                format!(".{{key := {i}z, unit := \"u\"}} : {i}z, ")
             }
         });
         entries.collect()

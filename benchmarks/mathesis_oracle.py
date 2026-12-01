@@ -132,11 +132,11 @@ def real_cases(rng):
                mid - 2, real=True, result=True)
 
 
-HEADER = r'''<< "math";
-<< "poly";
-<< "num";
-curve(x:r):r := - (* x x) 2r;
-opts := .{ tol:=1e-12r; max:=1024n; };'''
+HEADER = r'''<< "math"
+<< "poly"
+<< "num"
+curve(x:r):r := - (* x x) 2r
+opts := .{ tol:=1e-12r, max:=1024n }'''
 
 
 def run(binary, cases):

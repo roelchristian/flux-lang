@@ -4,14 +4,14 @@ use flux_lang::builtins::{Availability, REGISTRY};
 use std::{collections::BTreeSet, fs};
 
 const PRELUDE: &str = r#"
-<< "io";
-<< "math";
-<< "df";
-<< "arr";
-key(x:z):z := % x 2;
-rs :: { k:z; value:z; };
-rows:#rs := #[rs { k := 1; value := 2; } rs { k := 1; value := 3; }];
-summ(k:z,t:#rs) := .{ k := k; count := # t; };
+<< "io"
+<< "math"
+<< "df"
+<< "arr"
+key(x:z):z := % x 2
+rs :: { k:z, value:z }
+rows:#rs := #[rs { k := 1, value := 2 } rs { k := 1, value := 3 }]
+summ(k:z,t:#rs) := .{ k := k, count := # t }
 "#;
 
 type Case = (&'static str, &'static str, &'static str);
@@ -23,7 +23,7 @@ const ARITHMETIC: &[Case] = &[
     ("/", "/ 3 4", "3/4"),
     (
         "math.div",
-        "^= math.div 3q 0q { divzero : 7q; range : 9q; }",
+        "(^= math.div 3q 0q =>\n    divzero : 7q\n    range : 9q\n)",
         "7",
     ),
     ("//", "// 7 3", "2"),
@@ -295,7 +295,7 @@ const PURE_CONTEXTS: &[Case] = &[
     ("@>>", "@>> &maybe (?1 4z)", "?1 5"),
     ("@>/", "@>/ &maybe [4z 7z]", "?1 [5 8]"),
     // This identity is reached through the written modifier, never an import.
-    ("iter.repeat", "@ (@>^ 3n &inc) 2z", "5"),
+    ("iter.repeat", "@ (@** 3n &inc) 2z", "5"),
     ("opt.or_else", "opt.or_else &fallback ?0", "?1 9"),
     ("opt.filter", "opt.filter &positive (?1 -2z)", "?0"),
     ("opt.fold", "opt.fold &empty_value &inc (?1 4z)", "5"),
@@ -371,14 +371,14 @@ const COLLECTIONS: &[Case] = &[
 const RECORDS: &[Case] = &[
     (
         "rec.merge",
-        "rec.merge .{w := 1z;} .{v := 2n;}",
+        "rec.merge .{w := 1z} .{v := 2n}",
         "{w := 1; v := 2}",
     ),
     ("rec.drop", "rec.drop &.w entry", "{v := 4}"),
     ("rec.path", "rec.path &.v", "<lens>"),
     (
         "rec.then",
-        "rec.get (rec.then (rec.path &.inr) (rec.path &.v)) .{ inr := entry; }",
+        "rec.get (rec.then (rec.path &.inr) (rec.path &.v)) .{ inr := entry }",
         "4",
     ),
     ("rec.get", "rec.get p entry", "4"),
@@ -427,8 +427,8 @@ wire:s^csverr := ^1 "k,value\r\n1,2\r\n1,3\r\n"
 }
 
 const TABLES: &[Case] = &[
-    ("#[", "# #[.{ x := 2z; }]", "1"),
-    ("#:", ".x #: .{ x := [2z 3z]; }", "[2 3]"),
+    ("#[", "# #[.{ x := 2z }]", "1"),
+    ("#:", ".x #: .{ x := [2z 3z] }", "[2 3]"),
     (
         ":#",
         ":# rows",
@@ -436,7 +436,7 @@ const TABLES: &[Case] = &[
     ),
     ("df.agg", ".count df.agg &.k &summ rows", "[2]"),
     ("df.structural", ".value df.structural rows", "[2 3]"),
-    ("df.extend", ".b df.extend .{ b := [8z 9z]; } rows", "[8 9]"),
+    ("df.extend", ".b df.extend .{ b := [8z 9z] } rows", "[8 9]"),
 ];
 
 const EFFECTS: &[&str] = &[
@@ -741,132 +741,132 @@ const STATISTICA: &[Case] = &[
     ("stat.ewma", "stat.ewma (/ 1q 2q) xs", "[1 3/2 9/4]"),
     (
         "dist.normal",
-        "^{ d0 := ^? dist.normal 0r 1r; () }",
+        "(^ =>\n    d0 := ^? dist.normal 0r 1r\n    ()\n)",
         "ok ()",
     ),
     (
         "dist.uniform",
-        "^{ d0 := ^? dist.uniform 0r 2r; () }",
+        "(^ =>\n    d0 := ^? dist.uniform 0r 2r\n    ()\n)",
         "ok ()",
     ),
     (
         "dist.duniform",
-        "^{ d0 := ^? dist.duniform 0z 1z; () }",
+        "(^ =>\n    d0 := ^? dist.duniform 0z 1z\n    ()\n)",
         "ok ()",
     ),
     (
         "dist.exponential",
-        "^{ d0 := ^? dist.exponential 1r; () }",
+        "(^ =>\n    d0 := ^? dist.exponential 1r\n    ()\n)",
         "ok ()",
     ),
-    ("dist.gamma", "^{ d0 := ^? dist.gamma 2r 1r; () }", "ok ()"),
-    ("dist.beta", "^{ d0 := ^? dist.beta 2r 2r; () }", "ok ()"),
-    ("dist.t", "^{ d0 := ^? dist.t 5r; () }", "ok ()"),
-    ("dist.chisq", "^{ d0 := ^? dist.chisq 4r; () }", "ok ()"),
-    ("dist.f", "^{ d0 := ^? dist.f 3r 4r; () }", "ok ()"),
+    ("dist.gamma", "(^ =>\n    d0 := ^? dist.gamma 2r 1r\n    ()\n)", "ok ()"),
+    ("dist.beta", "(^ =>\n    d0 := ^? dist.beta 2r 2r\n    ()\n)", "ok ()"),
+    ("dist.t", "(^ =>\n    d0 := ^? dist.t 5r\n    ()\n)", "ok ()"),
+    ("dist.chisq", "(^ =>\n    d0 := ^? dist.chisq 4r\n    ()\n)", "ok ()"),
+    ("dist.f", "(^ =>\n    d0 := ^? dist.f 3r 4r\n    ()\n)", "ok ()"),
     (
         "dist.bernoulli",
-        "^{ d0 := ^? dist.bernoulli 0.5r; () }",
+        "(^ =>\n    d0 := ^? dist.bernoulli 0.5r\n    ()\n)",
         "ok ()",
     ),
     (
         "dist.binomial",
-        "^{ d0 := ^? dist.binomial 4n 0.5r; () }",
+        "(^ =>\n    d0 := ^? dist.binomial 4n 0.5r\n    ()\n)",
         "ok ()",
     ),
-    ("dist.poisson", "^{ d0 := ^? dist.poisson 1r; () }", "ok ()"),
+    ("dist.poisson", "(^ =>\n    d0 := ^? dist.poisson 1r\n    ()\n)", "ok ()"),
     (
         "dist.geometric",
-        "^{ d0 := ^? dist.geometric 0.5r; () }",
+        "(^ =>\n    d0 := ^? dist.geometric 0.5r\n    ()\n)",
         "ok ()",
     ),
     (
         "dist.pdf",
-        "^{ d0 := ^? dist.uniform 0r 2r; ^? dist.pdf d0 0.5r }",
+        "(^ =>\n    d0 := ^? dist.uniform 0r 2r\n    ^? dist.pdf d0 0.5r\n)",
         "ok 0.5",
     ),
     (
         "dist.cdf",
-        "^{ d0 := ^? dist.uniform 0r 2r; ^? dist.cdf d0 1r }",
+        "(^ =>\n    d0 := ^? dist.uniform 0r 2r\n    ^? dist.cdf d0 1r\n)",
         "ok 0.5",
     ),
     (
         "dist.sf",
-        "^{ d0 := ^? dist.uniform 0r 2r; ^? dist.sf d0 1r }",
+        "(^ =>\n    d0 := ^? dist.uniform 0r 2r\n    ^? dist.sf d0 1r\n)",
         "ok 0.5",
     ),
     (
         "dist.quantile",
-        "^{ d0 := ^? dist.uniform 0r 2r; ^? dist.quantile d0 0.5r }",
+        "(^ =>\n    d0 := ^? dist.uniform 0r 2r\n    ^? dist.quantile d0 0.5r\n)",
         "ok 1",
     ),
     (
         "dist.mean",
-        "^{ d0 := ^? dist.uniform 0r 2r; ^? dist.mean d0  }",
+        "(^ =>\n    d0 := ^? dist.uniform 0r 2r\n    ^? dist.mean d0\n)",
         "ok 1",
     ),
     (
         "dist.var",
-        "^{ d0 := ^? dist.uniform 0r 2r; < (| (- (^? dist.var d0) (/ 1r 3r))) 1e-15r }",
+        "(^ =>\n    d0 := ^? dist.uniform 0r 2r\n    < (| (- (^? dist.var d0) (/ 1r 3r))) 1e-15r\n)",
         "ok 1b",
     ),
-    ("rng.seed", "^{ s0 := ^? rng.seed 0n; () }", "ok ()"),
+    ("rng.seed", "(^ =>\n    s0 := ^? rng.seed 0n\n    ()\n)", "ok ()"),
     (
         "rng.derive",
-        "^{ s0 := ^? rng.derive seed0 7n; () }",
+        "(^ =>\n    s0 := ^? rng.derive seed0 7n\n    ()\n)",
         "ok ()",
     ),
-    ("rng.uint", "^{ .1 (^? rng.uint seed0 1n) }", "ok 1"),
+    ("rng.uint", "(^ =>\n    .1 (^? rng.uint seed0 1n)\n)", "ok 1"),
     ("rng.real", ">= .1 (rng.real seed0) 0r", "1b"),
-    ("rng.perm", "^{ # .1 (^? rng.perm seed0 3n) }", "ok 3"),
+    ("rng.perm", "(^ =>\n    # .1 (^? rng.perm seed0 3n)\n)", "ok 3"),
     (
         "rng.indices",
-        "^{ # .1 (^? rng.indices seed0 5n 4n 1b) }",
+        "(^ =>\n    # .1 (^? rng.indices seed0 5n 4n 1b)\n)",
         "ok 4",
     ),
     (
         "rng.bootstrap",
-        "^{ # .1 (^? rng.bootstrap seed0 5n 3n 2n) }",
+        "(^ =>\n    # .1 (^? rng.bootstrap seed0 5n 3n 2n)\n)",
         "ok 2",
     ),
     (
         "rng.sample",
-        "^{ .1 (^? rng.sample seed0 (^? dist.bernoulli 1r)) }",
+        "(^ =>\n    .1 (^? rng.sample seed0 (^? dist.bernoulli 1r))\n)",
         "ok 1",
     ),
     (
         "rng.shuffle",
-        "^{ # .1 (^? rng.shuffle seed0 [\"a\" \"b\"]) }",
+        "(^ =>\n    # .1 (^? rng.shuffle seed0 [\"a\" \"b\"])\n)",
         "ok 2",
     ),
     (
         "rng.pick",
-        "^{ # .1 (^? rng.pick seed0 1n 0b [\"a\" \"b\"]) }",
+        "(^ =>\n    # .1 (^? rng.pick seed0 1n 0b [\"a\" \"b\"])\n)",
         "ok 1",
     ),
     (
         "reg.ols",
-        "^{ fit0 := ^? reg.ols mx ys 1e-8r; .rank fit0 }",
+        "(^ =>\n    fit0 := ^? reg.ols mx ys 1e-8r\n    .rank fit0\n)",
         "ok 2",
     ),
     (
         "reg.olswith",
-        "^{ fit0 := ^? reg.olswith 1e-8r mx ys; .rank fit0 }",
+        "(^ =>\n    fit0 := ^? reg.olswith 1e-8r mx ys\n    .rank fit0\n)",
         "ok 2",
     ),
     (
         "reg.wls",
-        "^{ fit0 := ^? reg.wls mx ys ws 1e-8r; .rank fit0 }",
+        "(^ =>\n    fit0 := ^? reg.wls mx ys ws 1e-8r\n    .rank fit0\n)",
         "ok 2",
     ),
     (
         "reg.simple",
-        "^{ fit0 := ^? reg.simple ys ys 1e-8r; .rank fit0 }",
+        "(^ =>\n    fit0 := ^? reg.simple ys ys 1e-8r\n    .rank fit0\n)",
         "ok 2",
     ),
     (
         "reg.multiple",
-        "^{ fit0 := ^? reg.multiple mx ys 1e-8r; .rank fit0 }",
+        "(^ =>\n    fit0 := ^? reg.multiple mx ys 1e-8r\n    .rank fit0\n)",
         "ok 2",
     ),
     ("infer.meanci", "infer.meanci [2r 2r 2r] 0.95r", "ok (2, 2)"),
@@ -882,7 +882,7 @@ const STATISTICA: &[Case] = &[
     ),
     (
         "infer.welch",
-        "^{ test0 := ^? infer.welch [1r 2r 3r] [1r 2r 3r] 0z; .p test0 }",
+        "(^ =>\n    test0 := ^? infer.welch [1r 2r 3r] [1r 2r 3r] 0z\n    .p test0\n)",
         "ok 1",
     ),
     (
@@ -897,12 +897,12 @@ const STATISTICA: &[Case] = &[
     ),
     (
         "infer.corr",
-        "^{ test0 := ^? infer.corr [1r 2r 3r 4r] [1r 2r 2r 1r] 0z; < (| .stat test0) 1e-15r }",
+        "(^ =>\n    test0 := ^? infer.corr [1r 2r 3r 4r] [1r 2r 2r 1r] 0z\n    < (| .stat test0) 1e-15r\n)",
         "ok 1b",
     ),
     (
         "infer.bootstrap",
-        "^{ out := ^? infer.bootstrap seed0 8n 0.9r &constant [1r 2r 3r]; .1 out }",
+        "(^ =>\n    out := ^? infer.bootstrap seed0 8n 0.9r &constant [1r 2r 3r]\n    .1 out\n)",
         "ok (2, 2)",
     ),
 ];
@@ -1083,11 +1083,11 @@ const FLUXUS: &[Case] = &[
 fn all_registered_fluxus_builtins_execute_in_hir() {
     assert_cases_with(
         r#"
-<< "stream";
-advance(x:n):?(n,n) := ? (< x 3n) (?1 (x,+ x 1n)) ?0;
-addone(x:n):n := + 1n x;
-past(x:n):b := > x 1n;
-xs := stream.range 1n 3n;
+<< "stream"
+advance(x:n):?(n,n) := ? (< x 3n) (?1 (x,+ x 1n)) ?0
+addone(x:n):n := + 1n x
+past(x:n):b := > x 1n
+xs := stream.range 1n 3n
 "#,
         FLUXUS,
     );
@@ -1156,32 +1156,39 @@ const TABULA_EXCHANGE: &[(&str, &str, &[u8])] = &[
 ];
 
 const TABULA_SAMPLES: &str = r#"
-samples:#rs := #[rs { k := 1z; value := 9z; } rs { k := 2z; value := 8z; }];
+samples:#rs := #[rs { k := 1z, value := 9z } rs { k := 2z, value := 8z }]
 "#;
 const TABULA_COLUMNS: &str = r#"
-t := #: .{ p := ["a" "b" "a"]; i := [2n 3n 1n]; x := [2q 4q 6q];
-          y := [4q 5q 12q]; flag := [1b 0b 0b]; };
+t := #: .{ p := ["a" "b" "a"], i := [2n 3n 1n], x := [2q 4q 6q],
+          y := [4q 5q 12q], flag := [1b 0b 0b] }
 "#;
 
 #[test]
 fn all_registered_statistica_builtins_execute_in_hir() {
     assert_cases_with(
         r#"
-<< "stat"; << "dist"; << "rng"; << "reg"; << "infer";
-xs:[q] := [1q 2q 3q];
-mx := form [3n 2n] [1r 0r 1r 1r 1r 2r];
-ys := form [3n] [1r 2r 3r];
-ws := form [3n] [1r 1r 1r];
-no_seed:?rngstate := ?0;
-seed0:rngstate := ^= rng.seed 12n { _ : ?! no_seed; };
-constant(sample:[r]):r := 2r;
+<< "stat"
+<< "dist"
+<< "rng"
+<< "reg"
+<< "infer"
+xs:[q] := [1q 2q 3q]
+mx := form [3n 2n] [1r 0r 1r 1r 1r 2r]
+ys := form [3n] [1r 2r 3r]
+ws := form [3n] [1r 1r 1r]
+no_seed:?rngstate := ?0
+seed0:rngstate := (^= rng.seed 12n =>
+    _ : ?! no_seed
+)
+constant(sample:[r]):r := 2r
 "#,
         STATISTICA,
     );
 }
 
 fn expression_source(definitions: &str, expression: &str) -> String {
-    format!("{PRELUDE}\n{definitions}\n!{{ ^= ! io.print {expression} {{ _ : (); }}; }};")
+    let expression = expression.replace('\n', "\n    ");
+    format!("{PRELUDE}\n{definitions}\n! =>\n    value := {expression}\n    (^= ! io.print value =>\n        _ : ()\n    )")
 }
 
 fn assert_cases(cases: &[Case]) {
@@ -1299,44 +1306,49 @@ fn all_logic_and_optional_builtins_execute_in_hir() {
 #[test]
 fn result_constructors_and_bind_execute_in_hir() {
     assert_cases_with(
-        r#"<< "res";
-ready:z^s := ^1 6z;
-failed:z^s := ^0 "missing";
-step(x:z):z^s := ^1 (+ x 1z);
+        r#"<< "res"
+ready:z^s := ^1 6z
+failed:z^s := ^0 "missing"
+step(x:z):z^s := ^1 (+ x 1z)
 "#,
         RESULT_CONSTRUCTORS,
     );
 }
 
-const CONTEXT_DEFS: &str = r#"<< "act"; << "opt"; << "res"; << "seq"; << "actres"; << "actopt";
-inc(x:z):z := + x 1z;
-halve(x:z):z := // x 2z;
-twice(x:z):[z] := [x x];
-plus_ten(x:z):!z := act.pure (+ x 10z);
-result_plus_ten(x:z):!(z^s) := act.pure (^1 (+ x 10z));
-optional_plus_ten(x:z):!(?z) := act.pure (?1 (+ x 10z));
-maybe(x:z):?z := ?1 (inc x);
-success(x:z):z^s := ^1 (inc x);
-code(x:s):z := 23z;
-fallback(u:()):?z := ?1 9z;
-positive(x:z):b := > x 0z;
-empty_value(u:()):z := 9z;
-ready_fn:(z->z)^s := ^1 &inc;
-ready_arg:z^s := ^1 4z;
-nested_ready:(z^s)^s := ^1 ready_arg;
-failed_arg:z^s := ^0 "missing";
-action_map:(z->z)->!z->!z := &@:;
-wrapped_res:actres[s,z] := actres.from_result ready_arg;
-wrapped_res_err:actres[s,z] := actres.from_result failed_arg;
-wrapped_res_fn:actres[s,z->z] := actres.from_result ready_fn;
-wrapped_res_next(x:z):actres[s,z] := actres.pure (+ x 10z);
-recover_res(x:s):actres[n,z] := actres.pure 4z;
-unwrap_fixed(x:actres[s,z]):!(z^s) := actres.unwrap x;
-wrapped_opt:actopt[z] := actopt.pure 4z;
-wrapped_opt_absent:actopt[z] := actopt.from_optional ?0;
-wrapped_opt_fn:actopt[z->z] := actopt.pure &inc;
-wrapped_opt_next(x:z):actopt[z] := actopt.pure (+ x 10z);
-recover_opt(u:()):actopt[z] := actopt.pure 4z;
+const CONTEXT_DEFS: &str = r#"<< "act"
+<< "opt"
+<< "res"
+<< "seq"
+<< "actres"
+<< "actopt"
+inc(x:z):z := + x 1z
+halve(x:z):z := // x 2z
+twice(x:z):[z] := [x x]
+plus_ten(x:z):!z := act.pure (+ x 10z)
+result_plus_ten(x:z):!(z^s) := act.pure (^1 (+ x 10z))
+optional_plus_ten(x:z):!(?z) := act.pure (?1 (+ x 10z))
+maybe(x:z):?z := ?1 (inc x)
+success(x:z):z^s := ^1 (inc x)
+code(x:s):z := 23z
+fallback(u:()):?z := ?1 9z
+positive(x:z):b := > x 0z
+empty_value(u:()):z := 9z
+ready_fn:(z->z)^s := ^1 &inc
+ready_arg:z^s := ^1 4z
+nested_ready:(z^s)^s := ^1 ready_arg
+failed_arg:z^s := ^0 "missing"
+action_map:(z->z)->!z->!z := &@:
+wrapped_res:actres[s,z] := actres.from_result ready_arg
+wrapped_res_err:actres[s,z] := actres.from_result failed_arg
+wrapped_res_fn:actres[s,z->z] := actres.from_result ready_fn
+wrapped_res_next(x:z):actres[s,z] := actres.pure (+ x 10z)
+recover_res(x:s):actres[n,z] := actres.pure 4z
+unwrap_fixed(x:actres[s,z]):!(z^s) := actres.unwrap x
+wrapped_opt:actopt[z] := actopt.pure 4z
+wrapped_opt_absent:actopt[z] := actopt.from_optional ?0
+wrapped_opt_fn:actopt[z->z] := actopt.pure &inc
+wrapped_opt_next(x:z):actopt[z] := actopt.pure (+ x 10z)
+recover_opt(u:()):actopt[z] := actopt.pure 4z
 "#;
 
 #[test]
@@ -1352,10 +1364,10 @@ fn suspended_applicatives_and_traversals_execute_in_hir() {
 #[test]
 fn registered_record_operations_execute_in_hir() {
     assert_cases_with(
-        r#"<< "rec";
-entry := .{ w := "keep"; v := 4z; };
-p:lens[.{w:s;v:z;},z] := rec.path &.v;
-next(x:z):z := + x 1z;"#,
+        r#"<< "rec"
+entry := .{ w := "keep", v := 4z }
+p:lens[.{w:s,v:z},z] := rec.path &.v
+next(x:z):z := + x 1z"#,
         RECORDS,
     );
 }
@@ -1368,7 +1380,7 @@ fn all_collection_builtins_execute_in_hir() {
 #[test]
 fn all_dense_array_builtins_execute_in_hir() {
     assert_cases_with(
-        "m := form [2n 2n] [1z 2z 3z 4z]; cellcount(a,b:array[z]):n := + (# a) (# b);",
+        "m := form [2n 2n] [1z 2z 3z 4z]\ncellcount(a,b:array[z]):n := + (# a) (# b)",
         DENSE_ARRAYS,
     );
 }
@@ -1376,10 +1388,11 @@ fn all_dense_array_builtins_execute_in_hir() {
 #[test]
 fn all_registered_mathesis_builtins_execute_in_hir() {
     assert_cases_with(
-        r#"<< "poly"; << "num";
-line(x:r):r := - x 1r;
-one(x:r):r := 1r;
-opts := .{ tol:=1e-10r; max:=1024n; };
+        r#"<< "poly"
+<< "num"
+line(x:r):r := - x 1r
+one(x:r):r := 1r
+opts := .{ tol:=1e-10r, max:=1024n }
 "#,
         MATHESIS,
     );
@@ -1388,13 +1401,16 @@ opts := .{ tol:=1e-10r; max:=1024n; };
 #[test]
 fn all_registered_algebra_builtins_execute_in_hir() {
     assert_cases_with(
-        r#"<< "lin"; << "cx";
-natural:array[n] := form [2 2] [0 2 1 1];
-matrix:array[r] := :r natural;
-matrix_id:array[r] := :r (lin.eye 2n);
-qr:array[r]->.{r:array[r];q:array[r];}^linerr := &lin.qr;
-a:cx := cx.make 3r 4r;
-conj:cx->cx := &{ cx.conj };
+        r#"<< "lin"
+<< "cx"
+natural:array[n] := form [2 2] [0 2 1 1]
+matrix:array[r] := :r natural
+matrix_id:array[r] := :r (lin.eye 2n)
+qr:array[r]->.{r:array[r],q:array[r]}^linerr := &lin.qr
+a:cx := cx.make 3r 4r
+conj:cx->cx := (& =>
+    cx.conj
+)
 "#,
         ALGEBRA,
     );
@@ -1420,13 +1436,13 @@ fn all_registered_deferred_query_operations_execute_in_hir() {
     assert_cases_with(
         &format!(
             r#"{TABULA_SAMPLES}
-<< "query";
-ql := query.from rows;
-qr := query.from samples;
-copy(x:rs) := .{{ value := .value x; }};
-after_two(x:rs):b := > .value x 2z;
-ordinal(t:#rs):[n] := df.rownum &.k &.value t;
-tail(t:#rs):#rs := :] 1n t;
+<< "query"
+ql := query.from rows
+qr := query.from samples
+copy(x:rs) := .{{ value := .value x }}
+after_two(x:rs):b := > .value x 2z
+ordinal(t:#rs):[n] := df.rownum &.k &.value t
+tail(t:#rs):#rs := :] 1n t
 "#
         ),
         TABULA_QUERY,
@@ -1443,10 +1459,10 @@ fn all_registered_window_reshape_and_metadata_operations_execute_in_hir() {
     assert_cases_with(
         &format!(
             r#"{TABULA_COLUMNS}
-nested := #[ ("first",[1z 2z]) ("last",[3z]) ];
-pairs(x:(s,[z])) := [("length",# (.2 x))];
-wide := #[ (1n,"left",7z) (1n,"right",8z) (2n,"left",9z) ];
-meta := #: .{{ id := [1n 2n]; x := [?1 2q ?0]; }};
+nested := #[ ("first",[1z 2z]) ("last",[3z]) ]
+pairs(x:(s,[z])) := [("length",# (.2 x))]
+wide := #[ (1n,"left",7z) (1n,"right",8z) (2n,"left",9z) ]
+meta := #: .{{ id := [1n 2n], x := [?1 2q ?0] }}
 "#
         ),
         TABULA_WINDOWS_AND_METADATA,
@@ -1461,15 +1477,17 @@ fn all_registered_binary_table_actions_execute_in_hir() {
             "builtin-tabula-exchange",
             &format!(
                 r#"
-<< "{module}";
-row :: {{ k:n; name:?s; }};
-t:#row := #[row {{ k := 1n; name := ?0; }} row {{ k := 2n; name := ?1 "fern"; }}];
-!^{{
-    wrote := ! {write} "roundtrip.bin" t;
-    back:!(#row^dataerr) := {read} "roundtrip.bin";
-    ! print wrote;
-    ! print ^{{ result:#row := ^? ! back; == t result }};
-}};
+<< "{module}"
+row :: {{ k:n, name:?s }}
+t:#row := #[row {{ k := 1n, name := ?0 }} row {{ k := 2n, name := ?1 "fern" }}]
+!^ =>
+    wrote := ! {write} "roundtrip.bin" t
+    back:!(#row^dataerr) := {read} "roundtrip.bin"
+    ! print wrote
+    ! print (^ =>
+        result:#row := ^? ! back
+        == t result
+    )
 "#
             ),
         );
@@ -1495,22 +1513,35 @@ t:#row := #[row {{ k := 1n; name := ?0; }} row {{ k := 2n; name := ?1 "fern"; }}
 #[test]
 fn operating_and_csv_actions_execute_truly_and_remain_fallible() {
     let source = r#"
-<< "io";
-<< "csv";
-err :: { | file ioerr; | badcsv csverr; };
-row :: { n:z; text:s; };
-t:#row := #[row { n := 2; text := "comma,here"; }];
-!{
-    ^{
-        ^= ! io.write "test.txt" "test payload" { e : ^: file e; };
-        flag := ^= ! io.exists "test.txt" { e : ^: file e; };
-        text := ^= ! io.read "test.txt" { e : ^: file e; };
-        ^= ! csv.write "test.csv" t { e : ^: badcsv e; };
-        actual:#row := ^= ! csv.read "test.csv" { e : ^: badcsv e; };
-        ^= ! io.print (flag,text,.text actual) { e : ^: file e; };
+<< "io"
+<< "csv"
+err ::
+    | file ioerr
+    | badcsv csverr
+row :: { n:z, text:s }
+t:#row := #[row { n := 2, text := "comma,here" }]
+! =>
+    (^ =>
+        (^= ! io.write "test.txt" "test payload" =>
+            e : ^: file e
+        )
+        flag := (^= ! io.exists "test.txt" =>
+            e : ^: file e
+        )
+        text := (^= ! io.read "test.txt" =>
+            e : ^: file e
+        )
+        (^= ! csv.write "test.csv" t =>
+            e : ^: badcsv e
+        )
+        actual:#row := (^= ! csv.read "test.csv" =>
+            e : ^: badcsv e
+        )
+        (^= ! io.print (flag, text, .text actual) =>
+            e : ^: file e
+        )
         ()
-    }
-};
+    )
 "#;
     let f = script("builtin-coverage", source);
     let checked = run_script(&f, &["check"]);
@@ -1545,17 +1576,22 @@ t:#row := #[row { n := 2; text := "comma,here"; }];
 #[test]
 fn inherited_runtime_semantics_cover_empty_and_indirect_boundaries() {
     let fixture = r#"
-<< "io";
-sum(f,seed,xs) := /: f seed xs;
-minus(x:z,y:z):z := - x y;
-xs:[z] := [];
-bs:[b] := [];
-grid:[[z]] := [];
-!{
-    ^= ! io.print (sum &minus 8z [1z 2z],sum &minus 8z xs,\: &minus 8z xs) { _ : (); };
-    ^= ! io.print (&&/ bs,||/ bs,>/ xs,</ xs,tr grid,var xs,pct 50z xs) { _ : (); };
-    ^= ! io.print (.: 2n [1z 2z 3z]) { _ : (); };
-};
+<< "io"
+sum(f,seed,xs) := /: f seed xs
+minus(x:z,y:z):z := - x y
+xs:[z] := []
+bs:[b] := []
+grid:[[z]] := []
+! =>
+    (^= ! io.print (sum &minus 8z [1z 2z],sum &minus 8z xs,\: &minus 8z xs) =>
+        _ : ()
+    )
+    (^= ! io.print (&&/ bs,||/ bs,>/ xs,</ xs,|: grid,var xs,pct 50z xs) =>
+        _ : ()
+    )
+    (^= ! io.print (.: 2n [1z 2z 3z]) =>
+        _ : ()
+    )
 "#;
     let f = script("builtin-coverage", fixture);
     let out = run_script(&f, &["run-hir"]);
@@ -1573,9 +1609,9 @@ grid:[[z]] := [];
 #[test]
 fn invalid_collection_shapes_have_typed_runtime_diagnostics() {
     for (source, message) in [
-        ("&: [1z] [2z 3z]", "length"),
-        ("tr [[1z] [2z 3z]]", "rectangular"),
-        ("slice 0n 1n [2z]", "one-based"),
+        ("*. [1z] [2z 3z]", "length"),
+        ("|: [[1z] [2z 3z]]", "rectangular"),
+        ("sect 0n 1n [2z]", "one-based"),
         ("pct 101z [1z 2z]", "percentile"),
     ] {
         let f = script("builtin-coverage", &expression_source("", source));
@@ -1597,17 +1633,16 @@ fn invalid_collection_shapes_have_typed_runtime_diagnostics() {
 #[test]
 fn exported_module_aliases_use_the_same_typed_operations() {
     let source = r#"
-<< "io" : out;
-<< "statistics" : stat;
-<< "table" : tbl;
-row :: { k:z; };
-t:#row := #[row { k := 2z; }];
-summ(k:z,g:#row) := .{ k := k; size := # g; };
-emit:s->!(()^ioerr) := &out.println;
-!^{
-    ! out.println (stat.mean [2q 4q],stat.pct 25q [0q 6q],.size tbl.agg &.k &summ t);
-    ! @ emit "first-class alias";
-};
+<< "io" : out
+<< "statistics" : stat
+<< "table" : tbl
+row :: { k:z }
+t:#row := #[row { k := 2z }]
+summ(k:z,g:#row) := .{ k := k, size := # g }
+emit:s->!(()^ioerr) := &out.println
+!^ =>
+    ! out.println (stat.mean [2q 4q],stat.pct 25q [0q 6q], .size tbl.agg &.k &summ t)
+    ! @ emit "first-class alias"
 "#;
     let f = script("builtin-coverage", source);
     let checked = run_script(&f, &["check"]);
@@ -1636,7 +1671,7 @@ fn recognized_unsupported_operations_do_not_execute_or_fall_back() {
 
     for (op, expression) in cases {
         let source = format!(
-            "<< \"io\"; k(x:(z,z)):z := .1 x; x := {expression}; !{{ ^= ! io.print x {{ _ : (); }}; }};"
+            "<< \"io\"\nk(x:(z,z)):z := .1 x\nx := {expression}\n! =>\n    (^= ! io.print x =>\n        _ : ()\n    )"
         );
         let f = script("builtin-coverage", &source);
         for args in [&["check"][..], &["hir"][..], &[][..]] {
@@ -1673,14 +1708,13 @@ fn unavailable_legacy_correlation_points_to_statistica() {
 }
 
 #[test]
-fn rust_api_and_repl_execute_former_legacy_operations() {
+fn rust_api_and_repl_execute_canonical_operations() {
     use crate::support::piped_output;
 
     let source = expression_source("", "/: &+ 0z [1z 2z 3z]");
-    let checked = flux_lang::check_source_with_syntax(&source, flux_lang::SyntaxPolicy::Historical);
+    let checked = flux_lang::check_source(&source);
     assert!(checked.is_ok(), "public check: {checked:?}");
-    let result = flux_lang::run_source_with_syntax(&source, flux_lang::SyntaxPolicy::Historical)
-        .expect("public typed run");
+    let result = flux_lang::run_source(&source).expect("public typed run");
     assert_eq!(result.stdout, "6\n");
 
     let out = piped_output(&mut flux(), b"/: &+ 0z [1z 2z 3z]\n:q\n");
@@ -1697,13 +1731,16 @@ fn indirect_fold_preserves_exact_instantiations_and_does_not_redo_overload() {
     let f = script(
         "builtin-coverage",
         r#"
-<< "io";
-fold(f,seed,xs) := /: f seed xs;
-sub := &-;
-!{
-    ^= ! io.print fold sub 1q [0.25q] { _ : (); };
-    ^= ! io.print fold sub 1n [2n] { _ : (); };
-};
+<< "io"
+fold(f,seed,xs) := /: f seed xs
+sub := &-
+! =>
+    (^= ! io.print fold sub 1q [0.25q] =>
+        _ : ()
+    )
+    (^= ! io.print fold sub 1n [2n] =>
+        _ : ()
+    )
 "#,
     );
     let check = run_script(&f, &["check"]);
@@ -1724,13 +1761,16 @@ fn empty_table_compositions_keep_collection_and_schema_shape() {
     let f = script(
         "builtin-coverage",
         r#"
-<< "io";
-row :: { x:q; };
-empty:#row := #[];
-full:#row := #[row { x := 1q; }];
-joined := +: empty full;
-cross := *: empty full;
-!{ ^= ! io.print (.x joined,# cross,:# cross) { _ : (); }; };
+<< "io"
+row :: { x:q }
+empty:#row := #[]
+full:#row := #[row { x := 1q }]
+joined := +: empty full
+cross := *: empty full
+! =>
+    (^= ! io.print (.x joined,# cross,:# cross) =>
+        _ : ()
+    )
 "#,
     );
     let out = run_script(&f, &["run-hir"]);

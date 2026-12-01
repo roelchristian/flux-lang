@@ -40,13 +40,16 @@ fn rejected_with_code(source: &str, code: &str, fragment: &str) -> String {
 fn generalizes_nonexpansive_closures_and_tacit_values_independently() {
     works(
         r#"
-identity:~a->~a := \x -> x;
-square := &{ @* * . . };
-alias := square;
-!{ ^{
-    ^? ! print (@ identity 1z,@ identity "s",@ alias 3n,@ alias 0.5q,@ alias 1.20d);
-    ()
-} };
+identity:~a->~a := \x -> x
+square := (& =>
+    @* * . .
+)
+alias := square
+! =>
+    (^ =>
+        ^? ! print (@ identity 1z,@ identity "s",@ alias 3n,@ alias 0.5q,@ alias 1.20d)
+        ()
+    )
 "#,
         "(1, s, 9, 1/4, 1.4400)\n",
     );
@@ -56,18 +59,18 @@ alias := square;
 fn expansive_bindings_keep_weak_types_and_cannot_claim_universal_signatures() {
     rejected(
         r#"
-id(x) := x;
-weak := @ &id &id;
-i := @ weak 1z;
-s := @ weak "s";
+id(x) := x
+weak := @ &id &id
+i := @ weak 1z
+s := @ weak "s"
 "#,
         "cannot unify",
     );
     let error = rejected(
         r#"
-id(x) := x;
-claimed:~a->~a := @ &id &id;
-only_one := @ claimed 1z;
+id(x) := x
+claimed:~a->~a := @ &id &id
+only_one := @ claimed 1z
 "#,
         "value restriction",
     );
@@ -88,17 +91,17 @@ specialized:z->z := @ &id &id
 
 #[test]
 fn declared_schemes_check_rigidity_and_captured_variables() {
-    rejected("specialized(x:~a):~a := + x 1z;", "annotated type variable");
+    rejected("specialized(x:~a):~a := + x 1z", "annotated type variable");
     rejected(
         r#"
-outer(f) := {
-    pretend(x:~a):~a := @ f x;
+outer(f) := (=>
+    pretend(x:~a):~a := @ f x
     pretend "s"
-};
+)
 "#,
         "escapes",
     );
-    rejected("missing(x:~a):~a := * x x;", "lacks");
+    rejected("missing(x:~a):~a := * x x", "lacks");
 }
 
 #[test]
@@ -117,20 +120,23 @@ walk(k:n,x:~a):~a := (? =>
 "#,
         "(7, still s)\n",
     );
-    rejected("infinite(x) := infinite [x];", "occurs check");
+    rejected("infinite(x) := infinite [x]", "occurs check");
 }
 
 #[test]
 fn named_higher_order_and_tacit_numeric_composition_share_domains() {
     works(
         r#"
-square(x:~a):~a | num ~a := * x x;
-apply(f,x) := @ f x;
-tacit := &{ @* * . . };
-!{ ^{
-    ^? ! print (square 1.20d,apply &square 1.20d,@ tacit 1.20d);
-    ()
-} };
+square(x:~a):~a | num ~a := * x x
+apply(f,x) := @ f x
+tacit := (& =>
+    @* * . .
+)
+! =>
+    (^ =>
+        ^? ! print (square 1.20d,apply &square 1.20d,@ tacit 1.20d)
+        ()
+    )
 "#,
         "(1.4400, 1.4400, 1.4400)\n",
     );
@@ -140,16 +146,17 @@ tacit := &{ @* * . . };
 fn an_expansive_export_cannot_be_specialized_by_its_consumer() {
     let fixture = script(
         "inference",
-        r#"<< "lib.flx" : lib;
-value := @ lib.claimed 7z;
-!{ () };
+        r#"<< "lib.flx" : lib
+value := @ lib.claimed 7z
+! =>
+    ()
 "#,
     );
     fs::write(
         fixture.join("lib.flx"),
-        r#">> (claimed);
-id(x) := x;
-claimed:~a->~a := @ &id &id;
+        r#">> (claimed)
+id(x) := x
+claimed:~a->~a := @ &id &id
 "#,
     )
     .unwrap();
@@ -165,7 +172,7 @@ claimed:~a->~a := @ &id &id;
 
 #[test]
 fn type_conflicts_show_the_expected_and_inferred_types_at_the_operand() {
-    let stderr = rejected("ok := 0z;\nwrong:s := 7z;\n", "cannot unify");
+    let stderr = rejected("ok := 0z\nwrong:s := 7z\n", "cannot unify");
     for detail in ["test.flx:2:12:", "expected: s", "actual: z"] {
         assert!(stderr.contains(detail), "{detail}: {stderr}");
     }

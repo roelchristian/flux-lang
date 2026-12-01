@@ -4,7 +4,7 @@ use flux_lang::{hir_eval, semantic, RuntimeOptions};
 
 fn modes(source: &str, expected: &str) {
     Fixture::new(source).accepts("", expected);
-    let parsed = crate::support::parse_historical(source).unwrap();
+    let parsed = flux_lang::parser::parse(source).unwrap();
     let prepared = semantic::prepare(&parsed, semantic::Mode::Script, semantic::Policy::TypedOnly)
         .expect("typed HIR preparation");
     for optimize in [false, true] {
@@ -78,21 +78,21 @@ fn first_class_modifiers_compose_and_preserve_partial_application() {
         r#"
 inc/1 : z -> z => + . 1z
 sub/2 : z -> z -> z => -
-back/2 : z -> z -> z => @>~ sub
-round_trip : (z -> z -> z) -> z -> z -> z := @. &@>~ &@>~
-twice(f: z -> z): z -> z := @>^ 2n f
+back/2 : z -> z -> z => @~ sub
+round_trip : (z -> z -> z) -> z -> z -> z := @. &@~ &@~
+twice(f: z -> z): z -> z := @** 2n f
 four(f: z -> z): z -> z := twice (twice f)
-rev := @>~ &sub
+rev := @~ &sub
 pending := @ rev 3z
 four_more := four &inc
 zero(x: z): z := // x 0z
-kept := @>^ 0n &zero
-thrice/1 : z -> z => @>^ (@= + 1n 2n) inc
+kept := @** 0n &zero
+thrice/1 : z -> z => @** (@= + 1n 2n) inc
 do_not_force(x:z, y:z):z := // x y
-still_pending := @ (@>~ &do_not_force) 0z
+still_pending := @ (@~ &do_not_force) 0z
 row_total/1 : array[z] -> z => +/ ,.
-row_sum/1 : array[z] -> array[z] => @># 1n row_total
-outer_diff := @>* &sub
+row_sum/1 : array[z] -> array[z] => @# 1n row_total
+outer_diff := @*: &sub
 !^ =>
     ! print (@ pending 8z, back 3z 8z, @@ ( @ round_trip &sub ) (7z, 2z), @ four_more 1z, @ kept 10z, thrice 10z)
     ! print (,. (row_sum (form [2n 2n] [1z 2z 3z 4z])), ,. (@@ outer_diff ((form [2n] [4z 8z]), (form [2n] [1z 2z]))))
@@ -105,12 +105,12 @@ outer_diff := @>* &sub
 fn choices_are_static_and_iteration_obeys_work_limit() {
     rejects("f/2 => @>>\n", &["concrete supported context"]);
     rejects("x := @:: (?1 .) [1z]\n", &["unify"]);
-    rejects("f := @>^ -1z .\n", &["unify"]);
-    rejects("f := @>^ 2n (\\(x:z) -> = x 1z)\n", &["unify"]);
-    rejects("f/1 => @>~ -\n", &["needs 2 input"]);
-    rejects("!{ @> 1z; };\n", &["retired I/O operator"]);
+    rejects("f := @** -1z .\n", &["unify"]);
+    rejects("f := @** 2n (\\(x:z) -> = x 1z)\n", &["unify"]);
+    rejects("f/1 => @~ -\n", &["needs 2 input"]);
+    rejects("! =>\n    @> 1z\n", &["retired I/O operator"]);
     let fixture = Fixture::new(
-        "steps := @>^ 100000000000000000000000000000000000000000000n .\n!^ =>\n    ! print (@ steps 0z)\n",
+        "steps := @** 100000000000000000000000000000000000000000000n .\n!^ =>\n    ! print (@ steps 0z)\n",
     );
     assert!(fixture.cli("check", "").status.success());
     for mode in ["run-hir", ""] {
@@ -132,22 +132,19 @@ fn choices_are_static_and_iteration_obeys_work_limit() {
 }
 
 #[test]
-fn compact_legacy_at_boundaries_keep_old_tokens_and_meaning() {
+fn separated_at_boundaries_keep_prefix_meaning() {
     let source = r#"
-op/1 : b -> b => @~ .
-count/1 : [z] -> n => @# .
-pairing/1 : [z] -> [z] -> [(z,z)] => @*: .
+op/1 : b -> b => @ ~ .
+count/1 : [z] -> n => @ # .
+pairing/1 : [z] -> [z] -> [(z,z)] => @ *: .
 identity(x: z): z := x
 choose(f: z -> z, x: z): z -> z := f
 !^ =>
-    ! print (op 0b, count [8z], @ (pairing [1z]) [2z], @/: &choose &identity [0z] 9z)
+    ! print (op 0b, count [8z], @ (pairing [1z]) [2z], @ /: &choose &identity [0z] 9z)
 "#;
     let output = "(1b, 1, [(1, 2)], 9)\n";
     modes(source, output);
-    let formatted = crate::support::format_historical(source).unwrap();
-    assert_eq!(
-        crate::support::format_historical(&formatted).unwrap(),
-        formatted
-    );
+    let formatted = flux_lang::format_source(source).unwrap();
+    assert_eq!(flux_lang::format_source(&formatted).unwrap(), formatted);
     modes(&formatted, output);
 }

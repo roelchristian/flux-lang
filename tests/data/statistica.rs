@@ -131,16 +131,15 @@ fn opaque_probability_and_rng_types_cross_exported_module_interfaces() {
         "flux-statistica-interface",
         "main.flx",
         r#"
-<< "model.flx" : model;
-<< "dist";
-<< "rng";
-!^{
-    ! print ^{
-        g := ^? model.gaussian 0r 1r;
-        s := ^? model.seeded 7n;
+<< "model.flx" : model
+<< "dist"
+<< "rng"
+!^ =>
+    ! print (^ =>
+        g := ^? model.gaussian 0r 1r
+        s := ^? model.seeded 7n
         (dist.cdf g 0r, # .1 (^? rng.perm s 4n))
-    };
-};
+    )
 "#,
     );
     fixture.write(

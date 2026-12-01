@@ -18,13 +18,9 @@ fn modes(source: &str, expected: &str) {
         );
         assert_eq!(String::from_utf8_lossy(&output.stdout), expected);
     }
-    let syntax = parser::SyntaxPolicy::Canonical;
-    let formatted = flux_lang::format_source_with_syntax(source, syntax).unwrap();
-    assert_eq!(
-        flux_lang::format_source_with_syntax(&formatted, syntax).unwrap(),
-        formatted
-    );
-    let parsed = parser::parse_with_syntax(&formatted, syntax).unwrap();
+    let formatted = flux_lang::format_source(source).unwrap();
+    assert_eq!(flux_lang::format_source(&formatted).unwrap(), formatted);
+    let parsed = parser::parse(&formatted).unwrap();
     let prepared = semantic::prepare(&parsed, semantic::Mode::Script, semantic::Policy::TypedOnly)
         .expect("typed HIR preparation");
     for optimize in [false, true] {
@@ -267,11 +263,11 @@ fn ambiguity_effects_and_retired_tokens_do_not_change_semantics() {
         .into_iter()
         .map(|t| t.text)
         .collect();
-    let historical: Vec<_> = lexer::lex("@>. @// @>")
+    let default: Vec<_> = lexer::lex("@>. @// @>")
         .unwrap()
         .into_iter()
         .map(|t| t.text)
         .collect();
     assert_eq!(canonical, ["@>.", "@//", "@>"]);
-    assert_eq!(historical, ["@>", ".", "@", "//", "@>"]);
+    assert_eq!(default, canonical);
 }

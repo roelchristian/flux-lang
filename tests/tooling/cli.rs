@@ -22,9 +22,16 @@ fn text(stdout: &[u8]) -> &str {
 fn anonymous_entry_runs_once_instead_of_main() {
     let file = script(
         r#"
-<< "io" : io;
-main:!() := !{ ^= ! io.print "do not run" { _ : (); }; };
-!{ ^= ! io.print "run once" { _ : (); }; };
+<< "io" : io
+main:!() := (! =>
+    (^= ! io.print "do not run" =>
+        _ : ()
+    )
+)
+! =>
+    (^= ! io.print "run once" =>
+        _ : ()
+    )
 "#,
     );
     let checked = invoke(&file, &["check"]);
@@ -37,8 +44,8 @@ main:!() := !{ ^= ! io.print "do not run" { _ : (); }; };
 
 #[test]
 fn natural_entry_results_and_delimiter_errors_are_distinct() {
-    assert_eq!(invoke(&script("!{ 17 };"), &[]).status.code(), Some(17));
-    let out_of_range = invoke(&script("!{ 256 };"), &[]);
+    assert_eq!(invoke(&script("! =>\n    17"), &[]).status.code(), Some(17));
+    let out_of_range = invoke(&script("! =>\n    256"), &[]);
     assert_eq!(out_of_range.status.code(), Some(1));
     assert!(!out_of_range.stderr.is_empty());
     for source in ["!{ }; x := 1;", "!{ }; !{ };", "!{ }"] {
@@ -51,14 +58,17 @@ fn natural_entry_results_and_delimiter_errors_are_distinct() {
 fn tuple_spread_runs_and_single_application_can_take_a_tuple() {
     let file = script(
         r#"
-<< "io" : io;
-add(x,y:q):q := + x y;
-one(x:(q,q)):q := + .1 x .2 x;
-!{
-    args := (2q,3q);
-    ^= ! io.print @@ &add args { _ : (); };
-    ^= ! io.print @ &one (7q,8q) { _ : (); };
-};
+<< "io" : io
+add(x,y:q):q := + x y
+one(x:(q,q)):q := + .1 x .2 x
+! =>
+    args := (2q,3q)
+    (^= ! io.print @@ &add args =>
+        _ : ()
+    )
+    (^= ! io.print @ &one (7q,8q) =>
+        _ : ()
+    )
 "#,
     );
     let output = invoke(&file, &[]);
@@ -79,20 +89,25 @@ fn non_ascii_error_reports_byte_position_via_cli() {
 }
 
 #[test]
-fn check_rejects_retired_core_io_spelling() {
-    let output = invoke(&script(r#"!{ !> "do not run"; };"#), &["check"]);
+fn composed_action_unwrap_does_not_accept_the_retired_io_operands() {
+    let output = invoke(
+        &script(
+            r#"! =>
+    !> "do not run""#,
+        ),
+        &["check"],
+    );
     assert!(!output.status.success());
     let stderr = text(&output.stderr);
     assert!(
-        stderr.contains("qualified module action") && stderr.contains("retired"),
+        stderr.contains("expects a composed Optional or Result action"),
         "{stderr}"
     );
 }
 
 #[test]
 fn repl_does_not_automatically_execute_suspended_action() {
-    let output =
-        repl_output("a := !{ ^= ! io.print \"marker-effect\" { _ : (); }; };\na\n! a\n:q\n");
+    let output = repl_output("a := (!^ =>\n    ! print \"marker-effect\"\n)\na\n! a\n:q\n");
     assert!(output.status.success(), "{}", text(&output.stderr));
     assert!(output.stderr.is_empty(), "{}", text(&output.stderr));
     assert_eq!(
@@ -107,27 +122,30 @@ fn repl_does_not_automatically_execute_suspended_action() {
 fn floor_quotient_is_not_a_comment_and_calls_stay_prefix() {
     let file = script(
         r#"
-<< "io" : io;
+<< "io" : io
 -- floor quotient with a separate adjacent-sign literal
-!{ ^= ! io.print // -7 2 { _ : (); }; };
+! =>
+    (^= ! io.print // -7 2 =>
+        _ : ()
+    )
 "#,
     );
     let output = invoke(&file, &[]);
     assert!(output.status.success(), "{}", text(&output.stderr));
     assert_eq!(text(&output.stdout), "-4\n");
-    let infix = invoke(&script("!{ 2 + 3 };"), &["check"]);
+    let infix = invoke(&script("! =>\n    2 + 3"), &["check"]);
     assert!(!infix.status.success());
 }
 
 #[test]
 fn fmt_normalizes_whitespace_without_editing_input() {
-    let file = script("-- comment  \r\n!{ 7 }; \r\n");
+    let file = script("-- comment  \n! =>\n    7 \n");
     let output = invoke(&file, &["fmt"]);
     assert!(output.status.success(), "{}", text(&output.stderr));
-    assert_eq!(text(&output.stdout), "-- comment\n!{ 7 };\n");
+    assert_eq!(text(&output.stdout), "-- comment\n! =>\n    7\n");
     assert_eq!(
         fs::read_to_string(file.join("test.flx")).unwrap(),
-        "-- comment  \r\n!{ 7 }; \r\n"
+        "-- comment  \n! =>\n    7 \n"
     );
 }
 
@@ -135,12 +153,11 @@ fn fmt_normalizes_whitespace_without_editing_input() {
 fn numerical_plan_inspection_is_static_and_metrics_execute_effects_once() {
     let script = script(
         r#"
-a := form [2n] [1r 2r];
-b := form [2n] [3r 4r];
-!^{
-    ! print "once";
-    ! print ,. <= (-: a) b;
-};
+a := form [2n] [1r 2r]
+b := form [2n] [3r 4r]
+!^ =>
+    ! print "once"
+    ! print ,. <= (-: a) b
 "#,
     );
     let checked = invoke(&script, &["plan"]);
@@ -260,7 +277,7 @@ fn profile_preserves_authored_failures_without_emitting_a_success_report() {
             "before\n",
             ":3:13: R0001: division by zero",
         ),
-        ("!{ 256 };", "", "entry exit status"),
+        ("! =>\n    256", "", "entry exit status"),
         ("x := 1z\n", "", "start it with ! => or !^ =>"),
     ] {
         let file = script(source);

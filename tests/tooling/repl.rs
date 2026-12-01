@@ -35,10 +35,10 @@ fn load_is_atomic_and_does_not_dispatch_a_script_entry() {
     let fixture = TempDir::new("repl");
     let declarations = fixture.join("declarations with spaces.flx");
     let script = fixture.join("script with spaces.flx");
-    fs::write(&declarations, "seed:n := 8;\n").unwrap();
+    fs::write(&declarations, "seed:n := 8\n").unwrap();
     fs::write(
         &script,
-        "poison:n := 2;\n!{ ^= ! io.print \"not executed\" { _ : (); }; };\n",
+        "poison:n := 2\n!^ =>\n    ! print \"not executed\"\n",
     )
     .unwrap();
     let (out, err) = repl(&format!(
@@ -58,8 +58,8 @@ fn load_is_atomic_and_does_not_dispatch_a_script_entry() {
 #[test]
 fn schema_reports_rows_and_rejects_scalar_expressions() {
     let (out, err) = repl(concat!(
-        "observation :: { name:s; amount:q; };\n",
-        "table:#observation := #[observation { name:=\"one\"; amount:=2q; }];\n",
+        "observation :: { name:s, amount:q }\n",
+        "table:#observation := #[observation { name:=\"one\", amount:=2q }]\n",
         ":schema table\ntable\n:schema 2n\n:quit\n"
     ));
     assert!(
@@ -75,7 +75,7 @@ fn schema_reports_rows_and_rejects_scalar_expressions() {
 
 #[test]
 fn inline_comments_preserve_submission_boundaries() {
-    let (out, err) = repl("k := 7n; -- declaration\n+ k 1n; -- expression\n:quit\n");
+    let (out, err) = repl("k := 7n -- declaration\n+ k 1n -- expression\n:quit\n");
     assert!(err.is_empty(), "{err}");
     assert_eq!(out, "8 : n\n");
 }
@@ -90,12 +90,12 @@ fn load_resolves_imports_relative_to_each_fragment_without_executing_actions() {
     for (dir, n, alias, name) in [(&a, 3, "liba", "ax"), (&b, 8, "libb", "bx")] {
         fs::write(
             dir.join("lib.flx"),
-            format!("<< \"io\";\n>> (x);\nx:n := {n};\nheld := io.print \"not executed\";\n"),
+            format!("<< \"io\"\n>> (x)\nx:n := {n}\nheld := io.print \"not executed\"\n"),
         )
         .unwrap();
         fs::write(
             dir.join("session.flx"),
-            format!("<< \"lib.flx\" : {alias};\n{name}:n := {alias}.x;\n"),
+            format!("<< \"lib.flx\" : {alias}\n{name}:n := {alias}.x\n"),
         )
         .unwrap();
     }
@@ -121,8 +121,8 @@ fn repl_load_blames_the_imported_file_and_does_not_commit() {
     let dir = TempDir::new("repl-diagnostics");
     let main = dir.join("root.flx");
     let bad = dir.join("bad.flx");
-    fs::write(&main, "hidden := 17;\n<< \"./bad.flx\" : bad;\n").unwrap();
-    fs::write(&bad, ">> (f);\nf(x:z):z := + x;\n").unwrap();
+    fs::write(&main, "hidden := 17\n<< \"./bad.flx\" : bad\n").unwrap();
+    fs::write(&bad, ">> (f)\nf(x:z):z := + x\n").unwrap();
     let (out, stderr) = repl(&format!(":load \"{}\"\nhidden\n:quit\n", main.display()));
     assert!(out.is_empty(), "{out}");
     assert!(
@@ -130,12 +130,11 @@ fn repl_load_blames_the_imported_file_and_does_not_commit() {
             && stderr.contains("unknown name or invalid expression token `hidden`"),
         "{stderr}"
     );
-    let err = flux_lang::modules::load_with_syntax(&main, flux_lang::SyntaxPolicy::Historical)
-        .unwrap_err();
+    let err = flux_lang::modules::load(&main).unwrap_err();
     let interactive = err.sources.diagnostic_interactive(&err.error);
     assert!(
         interactive.contains("bad.flx:2:16: missing operand 2 of 2 for `+`")
-            && interactive.contains("\n  f(x:z):z := + x;")
+            && interactive.contains("\n  f(x:z):z := + x")
             && interactive.contains("prefix application starts here"),
         "{interactive}"
     );
@@ -146,8 +145,8 @@ fn plain_script_arity_error_reports_the_written_import_alias() {
     let dir = TempDir::new("arity-diagnostics");
     let main = dir.join("root.flx");
     let lib = dir.join("lib.flx");
-    fs::write(&main, "<< \"./lib.flx\" : local;\nx := local.add 2;\n").unwrap();
-    fs::write(&lib, ">> (add);\nadd(x,y:z):z := + x y;\n").unwrap();
+    fs::write(&main, "<< \"./lib.flx\" : local\nx := local.add 2\n").unwrap();
+    fs::write(&lib, ">> (add)\nadd(x,y:z):z := + x y\n").unwrap();
     let output = flux()
         .args([std::ffi::OsStr::new("check"), main.as_os_str()])
         .output()
@@ -172,9 +171,8 @@ fn resolver_keeps_qualified_script_diagnostic_and_rich_cycle_note() {
     };
     let dir = TempDir::new("resolve-diagnostics");
     let path = dir.join("graph.flx");
-    fs::write(&path, "a := b;\nb := a;\n").unwrap();
-    let program =
-        flux_lang::modules::load_with_syntax(&path, flux_lang::SyntaxPolicy::Historical).unwrap();
+    fs::write(&path, "a := b\nb := a\n").unwrap();
+    let program = flux_lang::modules::load(&path).unwrap();
     let error = prepare_modules(
         &program.program,
         Mode::Script,
@@ -190,7 +188,7 @@ fn resolver_keeps_qualified_script_diagnostic_and_rich_cycle_note() {
     );
     let rich = program.sources.diagnostic_interactive(&error);
     assert!(
-        rich.contains("\n  a := b;\n  ^\n  note: ")
+        rich.contains("\n  a := b\n  ^\n  note: ")
             && rich.ends_with("graph.flx:2:1: `b` also participates in the cycle"),
         "{rich}"
     );

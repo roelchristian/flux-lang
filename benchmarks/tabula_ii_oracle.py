@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Independent bounded Tabula II semantics and portable data-exchange checks.
 
-Run against a locked 0.26 release binary. An optional 0.25 baseline is used
+Run against a locked canonical Flux release. An optional canonical baseline is used
 only for the genuinely shared relational subset. No timing is included.
 """
 import argparse
@@ -43,17 +43,17 @@ def key_cases(rng, index):
     left = [rng.choice([None, 0, 1, 2, 8]) for _ in range(rng.randrange(12))]
     right = [rng.choice([None, 0, 1, 2, -8]) for _ in range(rng.randrange(12))]
     definitions = [
-        '<< "opt"; << "df";',
-        'row :: { k:?z; tag:n; };',
-        'tag(x:row):n := .tag x;',
-        'tag_or(x:?row):n := ?? 0n (opt.map &tag x);',
-        'pair(x:(row,row)):(n,n) := (.tag .1 x,.tag .2 x);',
-        'leftpair(x:(row,?row)):(n,n) := (.tag .1 x,tag_or .2 x);',
+        '<< "opt"\n<< "df"',
+        'row ::\n    k:?z\n    tag:n',
+        'tag(x:row):n := .tag x',
+        'tag_or(x:?row):n := ?? 0n (opt.map &tag x)',
+        'pair(x:(row,row)):(n,n) := (.tag .1 x, .tag .2 x)',
+        'leftpair(x:(row,?row)):(n,n) := (.tag .1 x,tag_or .2 x)',
     ]
     for side, values in (("l", left), ("r", right)):
-        rows = [f"row {{k := {literal_optional(key, 'z')}; tag := {i}n;}}"
+        rows = [f"row {{k := {literal_optional(key, 'z')}, tag := {i}n }}"
                 for i, key in enumerate(values, 1)]
-        definitions.append(f"{side}:#row := #{vector(rows)};")
+        definitions.append(f"{side}:#row := #{vector(rows)}")
     pairs = [(i, j) for (i, x), (j, y) in product(enumerate(left, 1), enumerate(right, 1)) if x == y]
     left_result = [(i, j) for i in range(1, len(left) + 1)
                    for j in [b for a, b in pairs if a == i] or [0]]
@@ -71,10 +71,10 @@ def key_cases(rng, index):
     yield True, Case(f"equi-shared-{index}", expr_program("\n".join(definitions), exprs),
                      concat_lines(*expected))
     definitions.extend([
-        '<< "query";',
-        'rightpair(x:(?row,row)):(n,n) := (tag_or .1 x,.tag .2 x);',
-        'fullpair(x:(?row,?row)):(n,n) := (tag_or .1 x,tag_or .2 x);',
-        'ql := query.from l;', 'qr := query.from r;',
+        '<< "query"',
+        'rightpair(x:(?row,row)):(n,n) := (tag_or .1 x, .tag .2 x)',
+        'fullpair(x:(?row,?row)):(n,n) := (tag_or .1 x,tag_or .2 x)',
+        'ql := query.from l', 'qr := query.from r',
     ])
     extended = ["df.right &.k &.k", "df.full &.k &.k", "df.cross"]
     exprs = [f":# (df.select &{fun} ({op} l r))"
@@ -91,13 +91,13 @@ def key_cases(rng, index):
 
 def time_case(index, left, right, cases, suffix, source_lits=None):
     declarations = [
-        '<< "df"; << "opt";',
-        f'lt:[{suffix}] := {vector(source_lits[0]) if source_lits else vector(left, suffix)};',
-        f'rt:[{suffix}] := {vector(source_lits[1]) if source_lits else vector(right, suffix)};',
-        'l := #: .{ time := lt; };',
-        f'rid:[n] := {vector(range(1, len(right) + 1), "n")};',
-        'r := #: .{ time := rt; tag := rid; };',
-        f'hit(x:?.{{ time:{suffix}; tag:n; }}):?n := opt.map &.tag x;',
+        '<< "df"\n<< "opt"',
+        f'lt:[{suffix}] := {vector(source_lits[0]) if source_lits else vector(left, suffix)}',
+        f'rt:[{suffix}] := {vector(source_lits[1]) if source_lits else vector(right, suffix)}',
+        'l := #: .{ time := lt }',
+        f'rid:[n] := {vector(range(1, len(right) + 1), "n")}',
+        'r := #: .{ time := rt, tag := rid }',
+        f'hit(x:?.{{ time:{suffix}, tag:n }}):?n := opt.map &.tag x',
     ]
     outputs, expected = [], []
     for direction, tolerance, tolerance_source in cases:
@@ -147,12 +147,12 @@ def data_source(rows):
     values = vector([c for _, _, c, _ in rows], "z")
     flags = vector(bool_text(d) for _, _, _, d in rows)
     return concat_lines(
-        '<< "df"; << "query";',
-        f'groups:[z] := {groups};',
-        f'ord:[?z] := {order};',
-        f'vals:[z] := {values};',
-        f'flags:[b] := {flags};',
-        'rows := #: .{ bucket := groups; slot := ord; item := vals; good := flags; };',
+        '<< "df"\n<< "query"',
+        f'groups:[z] := {groups}',
+        f'ord:[?z] := {order}',
+        f'vals:[z] := {values}',
+        f'flags:[b] := {flags}',
+        'rows := #: .{ bucket := groups, slot := ord, item := vals, good := flags }',
     )
 
 
@@ -179,22 +179,22 @@ def group_case(index, rows):
     ]
     definitions = data_source(rows)
     definitions += concat_lines(
-        'plus := #: .{ bucket := groups; item := vals; squared := * vals vals; good := flags; };',
-        'summ(k:z,t:#.{bucket:z; slot:?z; item:z; good:b;}) :=',
-        '    .{ key := k; count := # t; total := +/ .item t; };',
-        'deferred := query.run (query.aggregate &.bucket &summ (query.from rows));',
-        'eager := df.agg &.bucket &summ rows;',
+        'plus := #: .{ bucket := groups, item := vals, squared := * vals vals, good := flags }',
+        'summ(k:z,t:#.{bucket:z, slot:?z, item:z, good:b }) :=',
+        '    .{ key := k, count := # t, total := +/ .item t }',
+        'deferred := query.run (query.aggregate &.bucket &summ (query.from rows))',
+        'eager := df.agg &.bucket &summ rows',
     )
     outputs, expected = [], []
     for op, extra, oracle, lead in operations:
         table = "plus" if op == "covby" else "rows"
-        definitions += f"{op} := df.{op}{lead} &.bucket{extra} {table};\n"
-        outputs.append(f"(.key {op},.value {op})")
+        definitions += f"{op} := df.{op}{lead} &.bucket{extra} {table}\n"
+        outputs.append(f"(.key {op}, .value {op})")
         expected.append(tupled(vector(groups), vector(oracle(group) for group in groups.values())))
     out = tupled(vector(groups), vector(map(len, groups.values())),
                  vector(sum(x for x, _ in group) for group in groups.values()))
     for name in ("deferred", "eager"):
-        outputs.append(f"(.key {name},.count {name},.total {name})")
+        outputs.append(f"(.key {name}, .count {name}, .total {name})")
         expected.append(out)
     return Case(f"grouped-{index}", expr_program(definitions, outputs), concat_lines(*expected))
 
@@ -248,15 +248,15 @@ def window_case(index, rows, offset, width):
 
 def query_case(index, rows, limit):
     source = data_source(rows) + concat_lines(
-        'pick(r:.{bucket:z; slot:?z; item:z; good:b;}) := .{ key := .bucket r; value := .item r; };',
-        'accept(r:.{bucket:z; slot:?z; item:z; good:b;}):b := && .good r (> .item r -3z);',
-        'plans := query.from rows;',
-        'kept := query.filter &accept plans;',
-        'picked := query.select &pick kept;',
-        'unique := query.distinct picked;',
-        'ranked := query.sort &.value 1b unique;',
-        f'queryout := query.run (query.limit {limit}n ranked);',
-        f'eager := [: {limit}n (<: &.value (df.distinct (df.select &pick (?: &accept rows))));',
+        'pick(r:.{bucket:z, slot:?z, item:z, good:b }) := .{ key := .bucket r, value := .item r }',
+        'accept(r:.{bucket:z, slot:?z, item:z, good:b }):b := && .good r (> .item r -3z)',
+        'plans := query.from rows',
+        'kept := query.filter &accept plans',
+        'picked := query.select &pick kept',
+        'unique := query.distinct picked',
+        'ranked := query.sort &.value 1b unique',
+        f'queryout := query.run (query.limit {limit}n ranked)',
+        f'eager := [: {limit}n (<: &.value (df.distinct (df.select &pick (?: &accept rows))))',
     )
     pairs = list(dict.fromkeys((key, x) for key, _, x, flag in rows if flag and x > -3))
     pairs.sort(key=lambda row: -row[1])
@@ -264,25 +264,25 @@ def query_case(index, rows, limit):
     first, second = zip(*pairs) if pairs else ([], [])
     expected = tupled(vector(first), vector(second))
     return Case(f"query-order-{index}", expr_program(source,
-                ["(.key queryout,.value queryout)", "(.key eager,.value eager)"]),
+                ["(.key queryout, .value queryout)", "(.key eager, .value eager)"]),
                 concat_lines(expected, expected))
 
 
 def reshape_case(index, triples):
     definitions = concat_lines(
-        '<< "df";',
-        'cell :: { id:z; label:s; item:z; };',
+        '<< "df"',
+        'cell ::\n    id:z\n    label:s\n    item:z',
         'cells:#cell := #[' + ' '.join(
-            f'cell {{ id:={key}z; label:="{name}"; item:={value}z; }}'
+            f'cell {{ id:={key}z, label:="{name}", item:={value}z }}'
             for key, name, value in triples
-        ) + '];',
-        'wide := df.pivot &.id &.label &.item cells;',
-        'lookx(c:{s:z}):?z := .: "x" c;',
-        'looky(c:{s:z}):?z := .: "y" c;',
-        'inspect(c:cell):[(s,z)] := [("raw",.item c) ("derived",(* 2z .item c))];',
-        'narrow := df.unpivot &inspect cells;',
-        'unpack(x:(cell,s,z)):(z,s,z) := (.id .1 x,.2 x,.3 x);',
-        'twice(x:cell):[z] := [.item x (* 2z .item x)];',
+        ) + ']',
+        'wide := df.pivot &.id &.label &.item cells',
+        'lookx(c:{s:z}):?z := .: "x" c',
+        'looky(c:{s:z}):?z := .: "y" c',
+        'inspect(c:cell):[(s,z)] := [("raw", .item c) ("derived",(* 2z .item c))]',
+        'narrow := df.unpivot &inspect cells',
+        'unpack(x:(cell,s,z)):(z,s,z) := (.id .1 x, .2 x, .3 x)',
+        'twice(x:cell):[z] := [.item x (* 2z .item x)]',
     )
     table = {}
     for key, label, value in triples:
@@ -333,41 +333,41 @@ def fixed():
         yield False, window_case(label, rows, 1, 2)
         yield False, query_case(label, rows, 3)
     definition = concat_lines(
-        '<< "df";',
-        'keys:[?d] := [?1 1.20d ?0 ?1 1.2d ?1 3.0d ?0];',
-        't := #: .{ k := keys; x := [1z 2z 3z 0z 4z]; y := [-1z -2z -3z 0z -4z]; };',
-        'counts := @@ &df.countby (&.k,t);',
-        'sds := df.sdby &.k &.x t;',
-        'rs := df.corby &.k &.x &.y t;',
+        '<< "df"',
+        'keys:[?d] := [?1 1.20d ?0 ?1 1.2d ?1 3.0d ?0]',
+        't := #: .{ k := keys, x := [1z 2z 3z 0z 4z], y := [-1z -2z -3z 0z -4z] }',
+        'counts := @@ &df.countby (&.k,t)',
+        'sds := df.sdby &.k &.x t',
+        'rs := df.corby &.k &.x &.y t',
     )
     yield False, Case("grouped-first-representation-and-ties",
-        expr_program(definition, ["(.key counts,.value counts)", ".value sds", ".value rs"]),
+        expr_program(definition, ["(.key counts, .value counts)", ".value sds", ".value rs"]),
         "([?1 1.20 ?0 ?1 3.0], [2 2 1])\n[?1 1 ?1 1 ?1 0]\n[?1 -1 ?1 -1 ?0]\n")
     definition = concat_lines(
-        '<< "df";',
-        'samples:[?z] := [?0 ?1 9z ?0 ?1 5z];',
-        't := #: .{ g := [1n 1n 2n 2n]; pos := [2n 1n 2n 1n]; x := samples; };',
+        '<< "df"',
+        'samples:[?z] := [?0 ?1 9z ?0 ?1 5z]',
+        't := #: .{ g := [1n 1n 2n 2n], pos := [2n 1n 2n 1n], x := samples }',
     )
     yield False, Case("window-retains-nested-absence",
         expr_program(definition, ["df.lag 0n &.g &.pos &.x t", "df.lag 1n &.g &.pos &.x t"]),
         "[?1 ?0 ?1 ?1 9 ?1 ?0 ?1 ?1 5]\n[?1 ?1 9 ?0 ?1 ?1 5 ?0]\n")
     yield False, reshape_case("empty", [])
     yield False, reshape_case("order", [(7, "y", 3), (2, "x", -4), (7, "x", 5), (9, "y", 0)])
-    duplicate = '<< "df";\nt := #: .{ group := [2z 2z]; lab := ["x" "x"]; v := [3z 5z]; };'
+    duplicate = '<< "df"\nt := #: .{ group := [2z 2z], lab := ["x" "x"], v := [3z 5z] }'
     yield False, fault_case("pivot-rejects-duplicate", duplicate,
                            "# (df.pivot &.group &.lab &.v t)", "duplicate row/column key")
     yield False, fault_case("cross-limit-before-pairs",
-                            '<< "df";\nt := #: .{ id := [1z 2z 3z 4z]; };',
+                            '<< "df"\nt := #: .{ id := [1z 2z 3z 4z] }',
                             "# (df.cross t t)", "cross join output row limit",
                             (("FLUX_MAX_ELEMENTS", "6"),))
     yield False, fault_case("asof-rejects-unsorted",
-                            '<< "df";\nt := #: .{ id := [1z 2z 0z]; };',
+                            '<< "df"\nt := #: .{ id := [1z 2z 0z] }',
                             "# (df.asof &.id &.id 0z ?0 t t)", "as-of right keys must be sorted")
     definitions = concat_lines(
-        '<< "df"; << "query";',
-        't := #: .{ item := [2q 0q 1q]; };',
-        'callback(x:.{item:q;}) := .{ output := / 1q .item x; };',
-        'plan := query.select &callback (query.from t);',
+        '<< "df"\n<< "query"',
+        't := #: .{ item := [2q 0q 1q] }',
+        'callback(x:.{item:q }) := .{ output := / 1q .item x }',
+        'plan := query.select &callback (query.from t)',
     )
     yield False, Case("query-explain-is-deferred",
         expr_program(definitions, ["query.explain plan", '"made plan"']),
@@ -379,10 +379,12 @@ def fixed():
                      ("R0001", location(source, "/ 1q .item"), "division by zero"))
     definitions = data_source([(2, None, 3, True), (2, 1, 4, False), (1, 0, -1, True)])
     definitions += concat_lines(
-        'none:?z := ?0;',
-        'keyfail(r:.{bucket:z; slot:?z; item:z; good:b;}):z :=',
-        '    ?{ = .bucket r 1z : ?! none; _ : .bucket r; };',
-        'valuefail(r:.{bucket:z; slot:?z; item:z; good:b;}):z := // 9z 0z;',
+        'none:?z := ?0',
+        'keyfail(r:.{bucket:z, slot:?z, item:z, good:b }):z :=',
+        '    ? =>',
+        '        = .bucket r 1z : ?! none',
+        '        _ : .bucket r',
+        'valuefail(r:.{bucket:z, slot:?z, item:z, good:b }):z := // 9z 0z',
     )
     source = expr_program(definitions, [
         '"before"', "# (df.sumby &keyfail &valuefail rows)", '"skipped"',
@@ -408,27 +410,33 @@ def specimens(count):
         yield False, reshape_case(index, triples)
 
 
-PORTABLE_TYPES = 'reading :: { id:z; signal:?r; note:s; };'
+PORTABLE_TYPES = 'reading ::\n    id:z\n    signal:?r\n    note:s'
 
 
 def exchange_source(fmt):
     return concat_lines(
-        f'<< "{fmt}" : wire;',
+        f'<< "{fmt}" : wire',
         PORTABLE_TYPES,
-        'samples:#reading := #[reading {id:=1z; signal:=?0; note:="north";}'
-        ' reading {id:= -2z; signal:=?1 (-0.0r); note:="east";}'
-        ' reading {id:=3z; signal:=?1 1.5r; note:="west";}];',
-        'empty:#reading := #[];',
-        f'out := wire.write "measurements.{fmt}" samples;',
-        f'inbound:!(#reading^dataerr) := wire.read "measurements.{fmt}";',
-        f'emptyout := wire.write "empty.{fmt}" empty;',
-        f'emptyin:!(#reading^dataerr) := wire.read "empty.{fmt}";',
-        '!^{',
-        '    first := ! out;',
-        '    ! print first;',
-        '    ! print ^{ copied := ^? ! inbound; (.id copied,.signal copied,.note copied) };',
-        '    ! print ^{ ^? ! emptyout; copy := ^? ! emptyin; (# copy,.id copy) };',
-        '};',
+        'samples:#reading := #[reading {id:=1z, signal:=?0, note:="north" }'
+        ' reading {id:= -2z, signal:=?1 (-0.0r), note:="east" }'
+        ' reading {id:=3z, signal:=?1 1.5r, note:="west" }]',
+        'empty:#reading := #[]',
+        f'out := wire.write "measurements.{fmt}" samples',
+        f'inbound:!(#reading^dataerr) := wire.read "measurements.{fmt}"',
+        f'emptyout := wire.write "empty.{fmt}" empty',
+        f'emptyin:!(#reading^dataerr) := wire.read "empty.{fmt}"',
+        '!^ =>',
+        '    first := ! out',
+        '    ! print first',
+        '    ! print (^ =>',
+        '        copied := ^? ! inbound',
+        '        (.id copied, .signal copied, .note copied)',
+        '    )',
+        '    ! print (^ =>',
+        '        ^? ! emptyout',
+        '        copy := ^? ! emptyin',
+        '        (# copy, .id copy)',
+        '    )',
     )
 
 
@@ -478,9 +486,11 @@ def test_exchange(binary, external):
                 if not (data.startswith(magic) and data.endswith(magic)):
                     raise AssertionError(f"{fmt} did not write a portable file envelope")
             refuse = concat_lines(
-                f'<< "{fmt}" : wire;', PORTABLE_TYPES,
-                'different:#reading := #[];',
-                f'!^{{ response := ! wire.write "{wire.name}" different; ! print response; }};',
+                f'<< "{fmt}" : wire', PORTABLE_TYPES,
+                'different:#reading := #[]',
+                '!^ =>',
+                f'    response := ! wire.write "{wire.name}" different',
+                '    ! print response',
             )
             actual = execute(refuse, "no clobber")
             if not actual.startswith("err dataio exists") or wire.read_bytes() != original:
@@ -488,17 +498,16 @@ def test_exchange(binary, external):
             if {p.name for p in root.iterdir()} != files:
                 raise AssertionError(f"{fmt} published a temporary output")
             unsupported = concat_lines(
-                f'<< "{fmt}" : wire;',
-                'qrow :: { x:q; }; drow :: { x:d; }; zrow :: { x:z; };',
-                'qvals:#qrow := #[qrow {x:=/ 1q 3q;}];',
-                'dvals:#drow := #[drow {x:=1.20d;}];',
-                'zvals:#zrow := #[zrow {x:=18446744073709551616z;}];',
-                '!^{',
-                '    a := ! wire.write "bad-q" qvals;',
-                '    b := ! wire.write "bad-d" dvals;',
-                '    c := ! wire.write "bad-z" zvals;',
-                '    ! print a; ! print b; ! print c;',
-                '};',
+                f'<< "{fmt}" : wire',
+                'qrow ::\n    x:q\ndrow ::\n    x:d\nzrow ::\n    x:z',
+                'qvals:#qrow := #[qrow {x:=/ 1q 3q }]',
+                'dvals:#drow := #[drow {x:=1.20d }]',
+                'zvals:#zrow := #[zrow {x:=18446744073709551616z }]',
+                '!^ =>',
+                '    a := ! wire.write "bad-q" qvals',
+                '    b := ! wire.write "bad-d" dvals',
+                '    c := ! wire.write "bad-z" zvals',
+                '    ! print a', '    ! print b', '    ! print c',
             )
             actual = execute(unsupported, "unsupported")
             types = [line.split(" ", 2)[:2] for line in actual.splitlines()]
@@ -509,9 +518,9 @@ def test_exchange(binary, external):
             corrupt = root / f"truncated.{fmt}"
             corrupt.write_bytes(original[:len(magic)+1])
             import_source = concat_lines(
-                f'<< "{fmt}" : wire;', PORTABLE_TYPES,
-                f'inbound:!(#reading^dataerr) := wire.read "{corrupt.name}";',
-                '!^{ a := ! inbound; ! print a; };',
+                f'<< "{fmt}" : wire', PORTABLE_TYPES,
+                f'inbound:!(#reading^dataerr) := wire.read "{corrupt.name}"',
+                '!^ =>', '    a := ! inbound', '    ! print a',
             )
             actual = execute(import_source, "truncated")
             if not actual.startswith("err invaliddata"):
@@ -546,7 +555,7 @@ def test_exchange(binary, external):
                     with filename.open("wb") as sink, ipc.new_stream(sink, table.schema) as stream:
                         stream.write_table(table)
                 foreign_source = import_source.replace(corrupt.name, filename.name).replace(
-                    "! print a;", "! print ^{ t := ^? a; (.id t,.signal t,.note t) };"
+                    "! print a", "! print (^ =>\n        t := ^? a\n        (.id t, .signal t, .note t)\n    )"
                 )
                 actual = execute(foreign_source, "independent input")
                 expected = "ok ([9 -8], [?1 3.2 ?0], [new site])\n"
@@ -558,7 +567,7 @@ def test_exchange(binary, external):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("candidate", type=Path)
-    parser.add_argument("--baseline", type=Path, help="optional 0.25 binary for shared joins")
+    parser.add_argument("--baseline", type=Path, help="optional canonical binary for shared joins")
     parser.add_argument("--cases", type=int, default=12, help="generated inputs per family (0–64)")
     parser.add_argument("--match", default="", help="restrict specimen names by substring")
     parser.add_argument("--exchange", action="store_true", help="include binary file tests")

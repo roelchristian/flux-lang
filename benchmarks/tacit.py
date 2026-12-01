@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compare 0.7 tacit expressions with their ordinary closure equivalents."""
+"""Compare canonical tacit expressions with their ordinary closure equivalents."""
 
 import argparse
 from functools import partial
@@ -19,48 +19,54 @@ def fixture(prefix, tacit, explicit, body, expected, command="run-hir"):
     )
 
 
-EMIT = '!{{ ^{{ ^? ! print ({expression}); () }} }};\n'
+EMIT = '!^ =>\n    ^? ! print ({expression})\n    ()\n'
 
 
 def cases():
     n = 12_000
     yield "scalar composition", fixture(
-        f"bump(x:z):z := + x 1z;\ndouble(x:z):z := * x 2z;\na := .. 1z {n}z;",
-        "f:z->z := &{ @. double bump };",
-        r"f:z->z := \x -> @ &double (@ &bump x);",
+        f"bump(x:z):z := + x 1z\ndouble(x:z):z := * x 2z\na := .. 1z {n}z",
+        "f:z->z := &(@. double bump)",
+        r"f:z->z := \x -> @ &double (@ &bump x)",
         EMIT.format(expression="+/ (@: f a)"),
         f"{n * (n + 3)}\n",
     )
     yield "square / map / reduce", fixture(
-        f"a := .. 1z {n}z;",
-        "sq:z->z := &{ @* * . . };",
-        r"sq:z->z := \x -> @@ &* (x,x);",
+        f"a := .. 1z {n}z",
+        "sq:z->z := &(@* * . .)",
+        r"sq:z->z := \x -> @@ &* (x,x)",
         EMIT.format(expression="+/ (@: sq a)"),
         f"{n * (n + 1) * (2 * n + 1) // 6}\n",
     )
     rows = 6000
     yield "financial table projection", fixture(
-        f'''<< "df";
-sale :: {{ id:z; revenue:d; cost:d; tax:d; }};
-mk(x:z):sale := sale {{ id:=x; revenue:=125.50d; cost:=80.25d; tax:=5.00d; }};
-sales:#sale := #: (@: &mk (.. 1z {rows}z));''',
-        "gain:sale->d := &{ @* - .revenue (@* + .cost .tax) };",
-        r"gain:sale->d := \x -> @@ &- (@ &.revenue x,@@ &+ (@ &.cost x,@ &.tax x));",
-        r'''out := df.select (\x -> .{ id:=.id x; gain:=@ gain x; }) sales;
+        f'''<< "df"
+sale ::
+    id:z
+    revenue:d
+    cost:d
+    tax:d
+mk(x:z):sale := sale {{ id:=x, revenue:=125.50d, cost:=80.25d, tax:=5.00d }}
+sales:#sale := #: (@: &mk (.. 1z {rows}z))''',
+        "gain:sale->d := &(@* - .revenue (@* + .cost .tax))",
+        r"gain:sale->d := \x -> @@ &- (@ &.revenue x,@@ &+ (@ &.cost x,@ &.tax x))",
+        r'''out := df.select (\x -> .{ id:=.id x, gain:=@ gain x }) sales
 ''' + EMIT.format(expression="+/ (.gain out)"),
         f"{rows * 4025 // 100}.00\n",
     )
     half = rows // 2
     yield "relational transformed keys", fixture(
-        f'''<< "df";
-ledger :: {{ seq:z; code:s; }};
-account(x:z):ledger := ledger {{ seq:=x; code:="  shared  "; }};
-left:#ledger := #: (@: &account (.. 1z {rows}z));
-right:#ledger := #: (@: &account (.. {half + 1}z {rows + half}z));
-<< "str";
-key2(a:z,b:s):(z,s) := (a,b);''',
-        "key:ledger->(z,s) := &{ @* key2 .seq (@. str.trim .code) };",
-        r"key:ledger->(z,s) := \x -> @@ &key2 (@ &.seq x,@ &str.trim (@ &.code x));",
+        f'''<< "df"
+ledger ::
+    seq:z
+    code:s
+account(x:z):ledger := ledger {{ seq:=x, code:="  shared  " }}
+left:#ledger := #: (@: &account (.. 1z {rows}z))
+right:#ledger := #: (@: &account (.. {half + 1}z {rows + half}z))
+<< "str"
+key2(a:z,b:s):(z,s) := (a,b)''',
+        "key:ledger->(z,s) := &(@* key2 .seq (@. str.trim .code))",
+        r"key:ledger->(z,s) := \x -> @@ &key2 (@ &.seq x,@ &str.trim (@ &.code x))",
         EMIT.format(expression="# (*= key key left right), # (df.anti key key left right)"),
         f"({rows-half}, {half})\n",
     )
@@ -68,9 +74,9 @@ key2(a:z,b:s):(z,s) := (a,b);''',
     tacit = "@. bump " * depth + "."
     explicit = "(" + "@ &bump (" * depth + "x" + ")" * (depth + 1)
     yield "compile nested composition", fixture(
-        "bump(x:z):z := + x 1z;",
-        f"f:z->z := &{{ {tacit} }};",
-        rf"f:z->z := \x -> {explicit};",
+        "bump(x:z):z := + x 1z",
+        f"f:z->z := &({tacit})",
+        rf"f:z->z := \x -> {explicit}",
         EMIT.format(expression="@ f 1z"),
         f"{depth+1}\n",
         "check",
@@ -79,7 +85,7 @@ key2(a:z,b:s):(z,s) := (a,b);''',
 
 def main():
     cli = argparse.ArgumentParser(description=__doc__)
-    cli.add_argument("binary", type=Path, help="typed Flux release CLI with Draft 0.7 syntax")
+    cli.add_argument("binary", type=Path, help="typed Flux release CLI with canonical syntax")
     cli.add_argument("--runs", type=int, default=7, help="measured pairs, excluding warmup")
     args = cli.parse_args()
     if args.runs < 3:

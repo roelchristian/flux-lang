@@ -55,7 +55,7 @@ fn expected_output_distinguishes_dense_optional_result_and_table_maps() {
     value : z
 positive : z^s := ^1 12z
 negative : z^s := ^0 "calibration"
-sample : #row := #[row { value := 2z; } row { value := 3z; }]
+sample : #row := #[row { value := 2z } row { value := 3z }]
 source := form [2n 2n] [1z 2z 3z 4z]
 dense_map : _ -> array[z] := \xs -> @: &. xs
 dense_sum : _ -> array[z] := \xs -> +/ xs
@@ -76,7 +76,7 @@ from_rows : #row -> [z] := @ &@: &field
         ),
     );
 
-    let parsed = crate::support::parse_historical(source).unwrap();
+    let parsed = flux_lang::parser::parse(source).unwrap();
     let prepared = semantic::prepare(&parsed, semantic::Mode::Script, semantic::Policy::TypedOnly)
         .expect("statically admitted");
     let program = prepared.hir().unwrap();
@@ -287,7 +287,7 @@ dense_norm/1 => math.sqrt dense_sumsq
 "#;
     accepts(source, "(8, -8, 1/8, 1.728, 8)\n(5, 5)\narray [1] [5]\n");
 
-    let parsed = crate::support::parse_historical(source).unwrap();
+    let parsed = flux_lang::parser::parse(source).unwrap();
     let prepared = semantic::prepare(&parsed, semantic::Mode::Script, semantic::Policy::TypedOnly)
         .expect("statically admitted");
     let hir = prepared.hir().unwrap();
