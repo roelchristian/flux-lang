@@ -2,7 +2,7 @@
 << "res"
 << "./finalization.flx" : fin
 
->> (bracket_error, bracket)
+>> (bracket_error, bracket, bracket_pair)
 
 bracket_error[~acquire, ~use, ~close] ::
     | acquisition_failed ~acquire
@@ -20,3 +20,20 @@ bracket(acquire: !(~r ^ ~x), consume: ~r -> !(~a ^ ~e), close: ~r -> !(() ^ ~c))
     act.bind_result
         (\ token -> with_token consume close token)
         (act.map (\ outcome -> res.maperr &acquisition_failed outcome) acquire)
+
+bracket_pair(
+    open_outer: !(~r ^ ~x),
+    open_inner: ~r -> !(~s ^ ~y),
+    consume: ~r -> ~s -> !(~a ^ ~e),
+    close_inner: ~r -> ~s -> !(() ^ ~d),
+    close_outer: ~r -> !(() ^ ~c)
+): !(~a ^ bracket_error[~x, bracket_error[~y, ~e, ~d], ~c]) := ! =>
+    ^ =>
+        outer := ^? (res.maperr &acquisition_failed (! open_outer))
+        primary := ^ =>
+            inner := ^? (res.maperr &acquisition_failed (! (@ open_inner outer)))
+            used := ! (@@2 consume outer inner)
+            released := ! (@@2 close_inner outer inner)
+            ^? (res.maperr &after_acquisition (fin.settle used released))
+        released := ! (@ close_outer outer)
+        ^? (res.maperr &after_acquisition (fin.settle primary released))

@@ -1,6 +1,6 @@
 << "res"
 
->> (finalization_error, ensure, on_error)
+>> (finalization_error, settle, ensure, on_error)
 
 finalization_error[~e, ~c] ::
     | primary_failed ~e

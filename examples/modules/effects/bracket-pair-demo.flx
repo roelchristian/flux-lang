@@ -1,0 +1,35 @@
+<< "./bracket.flx" : scope
+
+open_outer(mode: n): !(z ^ s) := ! =>
+    stamp := ! print "open outer"
+    ? (= mode 1n) (^0 "outer unavailable") (^1 4z)
+
+open_inner(mode: n, outer: z): !(z ^ s) := ! =>
+    stamp := ! print ("open inner", outer)
+    ? (= mode 2n) (^0 "inner unavailable") (^1 7z)
+
+consume(mode: n, outer: z, inner: z): !(z ^ s) := ! =>
+    stamp := ! print ("use", outer, inner)
+    ? (|| (= mode 3n) (= mode 6n)) (^0 "use rejected") (^1 (+ outer inner))
+
+close_inner(mode: n, outer: z, inner: z): !(() ^ s) := ! =>
+    stamp := ! print ("close inner", outer, inner)
+    ? (|| (= mode 4n) (= mode 6n)) (^0 "inner close failed") (^1 ())
+
+close_outer(mode: n, outer: z): !(() ^ s) := ! =>
+    stamp := ! print ("close outer", outer)
+    ? (|| (= mode 5n) (= mode 6n)) (^0 "outer close failed") (^1 ())
+
+plan(mode: n): !(z ^ scope.bracket_error[s, scope.bracket_error[s, s, s], s]) :=
+    scope.bracket_pair (open_outer mode)
+        (\ outer -> open_inner mode outer)
+        (\ outer -> \ inner -> consume mode outer inner)
+        (\ outer -> \ inner -> close_inner mode outer inner)
+        (\ outer -> close_outer mode outer)
+
+pending := plan 0n
+
+!^ =>
+    ! print "constructed"
+    ! print (! pending)
+    ! print (! (plan 6n))

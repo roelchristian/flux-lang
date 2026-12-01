@@ -50,3 +50,26 @@ This library works with ordinary Flux tokens. It does not promise
 non-escape, affine borrowing, or native cleanup after fatal control.
 Do not use it as a substitute for a host-owned resource scope.
 The [bracket demo](bracket-demo.flx) shows typed error precedence and replay.
+
+## Dependent pairs of acquisitions
+
+`bracket_pair OPEN_OUTER OPEN_INNER USE CLOSE_INNER CLOSE_OUTER` constructs
+one suspended action. A successful first acquisition supplies the outer
+token to the inner factory. Use receives both tokens. On an ordinary typed
+outcome, the inner token is released before the outer token, once each.
+A typed inner acquisition failure closes only the outer token; a typed
+outer acquisition failure closes neither. The nested `bracket_error`
+keeps the failing leg and each cleanup outcome distinguishable.
+
+The [pair example](bracket-pair-demo.flx) shows normal use and simultaneous
+typed use and cleanup failures. The same settlement rules as `bracket`
+apply; the explicit stage sequence avoids nesting host action bridges
+for each leg. The pure `settle` helper combines two already produced
+Results without running either action or changing their error provenance.
+
+The pair can participate in `retry` with an explicit, finite policy that
+selects the relevant typed failure. The policy must account for already
+completed external effects. Nothing here implies rollback, synchronous
+preemption, ownership of arbitrary tokens, or user finalizers after fatal
+control. Host-owned scoped readers still release on fatal unwinding;
+the host test verifies this separately from source cleanup callbacks.
