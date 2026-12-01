@@ -181,13 +181,13 @@ impl Parser {
         let map = &self.toks[lex.mapping];
         let arity = if map.text == "(" || structural::selector(&map.text) {
             1
-        } else if let Some(Binding::Callable(arity @ (1 | 2))) = mapping {
+        } else if let Some(Binding::Callable(arity @ (1 | 2), _)) = mapping {
             arity
         } else {
             return Ok(None);
         };
         if !matches!(head.text.as_str(), "+/" | "*/")
-            && !matches!(reduction, Some(Binding::Callable(2)))
+            && !matches!(reduction, Some(Binding::Callable(2, _)))
         {
             return Ok(None);
         }

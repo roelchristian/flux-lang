@@ -133,10 +133,27 @@ fn canonical_tokens(tokens: Vec<Token>, signa: bool, comprehensions: bool) -> PR
 type PResult<T> = Result<T, Error>;
 #[derive(Copy, Clone, Debug)]
 enum Binding {
-    Callable(usize),
+    Callable(usize, u64),
     Constructor(usize),
     Value,
     Record,
+}
+
+impl Binding {
+    fn direct(arity: usize) -> Self {
+        Self::Callable(arity, 0)
+    }
+
+    fn callback_arity(self, index: usize) -> Option<usize> {
+        match self {
+            Self::Callable(arity, callbacks)
+                if index < arity && index < u64::BITS as usize && callbacks & (1 << index) != 0 =>
+            {
+                Some(1)
+            }
+            _ => None,
+        }
+    }
 }
 
 type Prelude = (
@@ -422,10 +439,44 @@ impl Parser {
 
     fn prelude_binding(n: &str) -> Option<Binding> {
         if structural::selector(n) {
-            Some(Binding::Callable(1))
+            Some(Binding::direct(1))
         } else {
-            builtins::prelude_arity(n).map(Binding::Callable)
+            builtins::prelude_arity(n).map(Binding::direct)
         }
+    }
+
+    fn ordinary_callback_slots(
+        &self,
+        head: &str,
+        binding: Option<Binding>,
+    ) -> impl Fn(usize) -> Option<usize> + use<> {
+        let operation = self.tacit_operation(head);
+        move |index| {
+            binding
+                .and_then(|b| b.callback_arity(index))
+                .or_else(|| operation?.ordinary_callback_arity(index))
+        }
+    }
+
+    fn tacit_callback_slots(
+        &self,
+        head: &str,
+        binding: Option<Binding>,
+    ) -> (impl Fn(usize) -> Option<usize> + use<>, bool) {
+        let native = if matches!(binding, Some(Binding::Callable(..))) {
+            self.tacit_operation(head)
+        } else {
+            None
+        };
+        let roles = native.map_or_else(Default::default, builtins::Builtin::tacit_operands);
+        (
+            move |index| {
+                binding
+                    .and_then(|b| b.callback_arity(index))
+                    .or_else(|| roles.callback_arity(index))
+            },
+            roles.implicit_unary_source,
+        )
     }
 
     fn lookup(&self, n: &str) -> Option<Binding> {

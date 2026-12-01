@@ -337,8 +337,17 @@ impl Parser {
                     let members = module.members.clone();
                     for member in members {
                         let surface = format!("{alias}.{}", member.name);
+                        let callbacks = member.unary_callback_slots;
+                        let valid_roles = matches!(member.kind, MemberKind::Callable(width)
+                            if width >= u64::BITS as usize || callbacks >> width == 0);
+                        if callbacks != 0 && !valid_roles {
+                            return Err(Error::new(
+                                start,
+                                format!("invalid callback operand metadata for `{surface}`"),
+                            ));
+                        }
                         let value = match member.kind {
-                            MemberKind::Callable(n) => Some(Binding::Callable(n)),
+                            MemberKind::Callable(n) => Some(Binding::Callable(n, callbacks)),
                             MemberKind::Value => Some(Binding::Value),
                             MemberKind::Record => Some(Binding::Record),
                             MemberKind::Constructor(n) => Some(Binding::Constructor(n)),
@@ -369,7 +378,7 @@ impl Parser {
                     self.aliases.insert(alias.clone(), native.to_owned());
                     for (name, arity) in items {
                         self.scope()
-                            .insert(format!("{alias}.{name}"), Binding::Callable(arity));
+                            .insert(format!("{alias}.{name}"), Binding::direct(arity));
                     }
                     for &owner in standard_owners(native) {
                         self.native_type_names.insert(owner.to_owned());
@@ -500,6 +509,7 @@ impl Parser {
                                 name: surface.to_owned(),
                                 linked: v.name.clone(),
                                 kind: MemberKind::Constructor(v.payload.len()),
+                                unary_callback_slots: 0,
                             });
                         }
                         MemberKind::Sum
@@ -511,6 +521,10 @@ impl Parser {
                     name: n.clone(),
                     linked: linked.clone(),
                     kind,
+                    unary_callback_slots: match self.scopes[0].get(n) {
+                        Some(Binding::Callable(_, slots)) => *slots,
+                        _ => 0,
+                    },
                 });
             }
             if !found {
@@ -626,7 +640,7 @@ impl Parser {
             };
             if !reference_ok
                 || !is_ident(&method.text)
-                || !matches!(self.scopes[0].get(&method.text), Some(Binding::Callable(n)) if *n == role.arity())
+                || !matches!(self.scopes[0].get(&method.text), Some(Binding::Callable(n, _)) if *n == role.arity())
             {
                 return Err(Error::new(
                     method.start,

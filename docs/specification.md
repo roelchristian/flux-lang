@@ -503,6 +503,25 @@ tacit input syntax can compute function values, for example
 `@: (builder 3z) xs`. Write `&.` to supply identity as an ordinary
 value rather than use a section input.
 
+A named source callable can register a unary callback operand explicitly
+using an attached `/1` on the parameter and a function-type annotation:
+
+```flux
+apply_one(f/1: z -> z, x: z): z := @ f x
+inc : z -> z => + . 1z
+demo := apply_one inc 3z
+via_tacit => apply_one (* _ 2z) .
+```
+
+The marker changes the *call-site* grammar, not the body binding: `f`
+remains a function value. Marked operands accept reification and unary
+sections; group an expression that computes a function value. The role
+travels with exported callable arity through source imports and aliases
+and is shown by `flux interface`. Unmarked function-typed parameters
+still consume ordinary prefix operands. Source declarations do not infer
+the role from types or gain implicit source insertion. This form currently
+supports unary callback slots on named declarations only.
+
 `@@N F X1 … XN` supplies 2–64 arguments to a first-class function
 without written tuple punctuation. The unsuffixed integer must be
 attached to `@@` and fixes the operand count before checking.
@@ -530,8 +549,8 @@ function to the enclosing inputs:
 | `? (> . 0z) . -:` | Evaluate the condition, then only the chosen branch. |
 
 Qualified native calls (including import aliases) keep their registered
-callback positions and arities; source-module calls treat ordinary
-operands as branches. A qualified fold still takes a one-based axis:
+callback positions and arities; source-module calls preserve declared
+unary roles and treat unmarked operands as branches. A qualified fold still takes a one-based axis:
 
 ```flux
 << "arr"

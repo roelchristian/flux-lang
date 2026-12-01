@@ -536,7 +536,7 @@ impl Parser {
                 ))
             }
             atom => match self.expression_binding(&token)? {
-                Some(Binding::Callable(n) | Binding::Constructor(n)) if n > 0 => {
+                Some(Binding::Callable(n, _) | Binding::Constructor(n)) if n > 0 => {
                     Kind::Reference(self.canonical(atom))
                 }
                 Some(Binding::Value) => Kind::Value(self.canonical(atom)),

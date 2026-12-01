@@ -283,6 +283,8 @@ pub struct ModuleMember {
     pub name: String,
     pub linked: String,
     pub kind: MemberKind,
+    /// Bit i marks a unary callback role on zero-based callable operand i.
+    pub unary_callback_slots: u64,
 }
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ImportedModule {

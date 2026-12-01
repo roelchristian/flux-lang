@@ -99,18 +99,30 @@ impl Parser {
         self.annotation_links(annotation_tokens(&tokens, self.offset())?)
             .map(Some)
     }
-    pub(super) fn parameters(&mut self) -> PResult<(Vec<String>, Vec<Option<TypeAnnotation>>)> {
+    pub(super) fn parameters(
+        &mut self,
+        named_declaration: bool,
+    ) -> PResult<(Vec<String>, Vec<Option<TypeAnnotation>>)> {
         self.expect("(")?;
         let mut names = Vec::new();
         let mut types = Vec::new();
         let mut seen = HashSet::new();
         loop {
+            let start = self.pos;
             let n = self.ident()?;
+            let callback = named_declaration && self.peek() == "/";
+            if callback {
+                self.unary_callback_marker(start)?;
+                self.pos += 2;
+            }
             if !seen.insert(n.clone()) {
                 return self.err(format!("duplicate parameter `{n}`"));
             }
             names.push(n);
             if let Some(ty) = self.annotation(&[",", ")"])? {
+                if callback {
+                    split_callable_annotation(ty.clone(), 1)?;
+                }
                 types.resize(names.len(), Some(ty));
             }
             if !self.eat(",") {
@@ -188,7 +200,7 @@ impl Parser {
         } else if self.implicit_tacit_open_at(head).is_some() {
             self.record_legacy_tacit_residual(head);
             let name = &self.toks[head];
-            let Some(Binding::Callable(arity)) = self.lookup(&surface) else {
+            let Some(Binding::Callable(arity, _)) = self.lookup(&surface) else {
                 unreachable!("implicit tacit declarations have a hoisted callable arity");
             };
             Some((arity, name.start..name.end))
@@ -305,7 +317,7 @@ impl Parser {
             }
         } else {
             let (params, param_types) = if self.peek() == "(" {
-                self.parameters()?
+                self.parameters(true)?
             } else {
                 (Vec::new(), Vec::new())
             };
