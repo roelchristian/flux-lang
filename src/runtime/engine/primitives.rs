@@ -20,6 +20,7 @@ use std::{collections::HashMap, rc::Rc};
 pub(super) enum WitnessedOp {
     Dense(CoreOp),
     Indexed(CoreOp),
+    SequencePairMap,
     Join(CoreOp),
     Relation(CoreOp),
     Combinator(CoreOp),
@@ -41,6 +42,8 @@ pub(super) fn witnessed_op(op: CoreOp) -> Option<WitnessedOp> {
         WitnessedOp::Dense(op)
     } else if array_sequences::handles(op) {
         WitnessedOp::Indexed(op)
+    } else if op == CoreOp::SequencePairMap {
+        WitnessedOp::SequencePairMap
     } else if joins::handles(op) {
         WitnessedOp::Join(op)
     } else if matches!(op, CoreOp::ArrowFold | CoreOp::ArrowFoldUntil) {
@@ -138,6 +141,35 @@ impl Eval<'_> {
                 } else {
                     array_sequences::apply(core, args, inputs, output, self, span)
                 }
+            }
+            WitnessedOp::SequencePairMap => {
+                self.tick(span)?;
+                let [mapper, left, right]: [V; 3] = args
+                    .try_into()
+                    .map_err(|_| invariant(span, "invalid checked paired-map arity"))?;
+                let [_, Type::Seq(a), Type::Seq(b)] = inputs else {
+                    return Err(invariant(span, "missing checked paired-map operands"));
+                };
+                let Type::Seq(item) = output else {
+                    return Err(invariant(span, "missing checked paired-map result type"));
+                };
+                let left = as_seq(&left).map_err(|why| invariant(span, why))?;
+                let right = as_seq(&right).map_err(|why| invariant(span, why))?;
+                if left.len() != right.len() {
+                    return Err(error(span, "zip requires equal lengths"));
+                }
+                // Admit the complete mapped buffer before any mapper call.
+                // This operation returns only after every call has completed;
+                // the ordinary numeric or seedless reducer runs separately.
+                resources::SharedValues::try_collect(
+                    left.len(),
+                    span,
+                    left.iter().zip(right).map(|(x, y)| {
+                        self.tick(span)?;
+                        self.apply_dyadic(&mapper, (x.clone(), a), (y.clone(), b), item, span)
+                    }),
+                )
+                .map(V::Sequence)
             }
             WitnessedOp::Join(core) | WitnessedOp::Relation(core) => {
                 if args.len() != operation_arity(core, span)? || inputs.len() != args.len() {
@@ -381,8 +413,9 @@ impl Eval<'_> {
             IoRead | IoWrite | IoExists | IoPrint | CheckedDiv => {
                 return Err(invariant(span, "checked operation has no implementation"))
             }
-            Concat | Distinct | Lookup | Zip | Cartesian | Take | Drop | Slice | Reverse
-            | Flatten | Transpose | Variance | Percentile | Min | Max | All | Any | Fold | Scan => {
+            SequencePairMap | Concat | Distinct | Lookup | Zip | Cartesian | Take | Drop
+            | Slice | Reverse | Flatten | Transpose | Variance | Percentile | Min | Max | All
+            | Any | Fold | Scan => {
                 return Err(invariant(
                     span,
                     "checked collection operation has no implementation",

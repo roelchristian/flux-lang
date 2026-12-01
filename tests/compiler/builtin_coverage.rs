@@ -1243,7 +1243,8 @@ fn every_runtime_registry_entry_has_a_strict_fixture() {
     .flat_map(|cases| cases.iter().map(|case| case.0))
     // Multi-batch execution fixture in data/tabula_exchange.rs.
     .chain(["arrow.fold", "arrow.fold_until"])
-    .chain(["\0contractio.contract"])
+    // Both internal contraction dispatches are exercised in language/contractio.rs.
+    .chain(["\0contractio.contract", "\0contractio.pair-map"])
     // Internal checked dispatch for =.[.id] in language/clavis.rs (table and sequence).
     .chain(["df.distinctby"])
     .chain(

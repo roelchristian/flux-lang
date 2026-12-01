@@ -1,7 +1,7 @@
 //! Checked signatures and bidirectional elaboration of the array primitives.
 use super::super::{f, o, p, s, Engine, Env, R};
-use crate::parser::Expr;
 use crate::types::{Class, Prim, Type};
+use crate::{core::derivatio::PAIR_MAP, parser::Expr};
 
 /// Callback operands are resolved after their data inputs, so concrete
 /// element types can guide lambdas and instantiate polymorphic references.
@@ -9,6 +9,7 @@ use crate::types::{Class, Prim, Type};
 const CALLBACKS: &[(&str, usize)] = &[
     ("arr.map", 0),
     ("arr.zip", 0),
+    (PAIR_MAP, 0),
     ("arr.outer", 0),
     ("arr.rankmap", 1),
     ("@[]", 1),
@@ -48,6 +49,7 @@ impl Engine<'_> {
             "arr.zip" | "arr.outer" => {
                 (vec![f(a, f(b.clone(), c.clone())), aa, array(b)], array(c))
             }
+            PAIR_MAP => (vec![f(a, f(b.clone(), c.clone())), sa, s(b)], s(c)),
             "arr.rankmap" => (vec![n, f(aa.clone(), b.clone()), aa], array(b)),
             "arr.rank2" => (
                 vec![

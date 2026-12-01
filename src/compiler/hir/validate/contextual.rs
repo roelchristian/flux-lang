@@ -8,7 +8,7 @@ use crate::core::operation::{ContextForm, ContextKind, TraversalShape};
 
 pub(super) fn uses_contextual_signature(op: CoreOp) -> bool {
     use CoreOp::*;
-    matches!(op, ComposedWrap | ComposedUnwrap)
+    matches!(op, ComposedWrap | ComposedUnwrap | SequencePairMap)
         || op.context_signature().is_some()
         || op.optional_utility()
         || op.sequence_window_map()
@@ -155,6 +155,10 @@ pub(super) fn contextual_signature(
                 [callback, source @ Type::Seq(_)],
                 Type::Seq(out),
             ) => unary(callback, source, out),
+            (SequencePairMap, [callback, Type::Seq(left), Type::Seq(right)], Type::Seq(out)) => {
+                fun_type(callback)
+                    .is_some_and(|(a, next)| relational_same(a, left) && unary(next, right, out))
+            }
             (Iterate, [Type::Prim(Prim::N), callback, seed], out) => {
                 relational_same(seed, out) && unary(callback, seed, out)
             }

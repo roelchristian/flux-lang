@@ -1,6 +1,7 @@
 //! Fused spelling for ordered map-then-reduce and paired-axis contractions.
 use super::{originated, structural, Binding, Expr, Origin, PResult, Parser};
 use crate::{
+    core::derivatio::PAIR_MAP,
     lexer::{is_ident, Token},
     Error,
 };
@@ -9,8 +10,6 @@ use std::ops::Range;
 const CONTRACT: &str = "\0contractio.contract";
 const LEFT: &str = "\0contractio.left";
 const RIGHT: &str = "\0contractio.right";
-const PAIR: &str = "\0contractio.pair";
-const MAP: &str = "\0contractio.map";
 
 fn named(name: &str) -> bool {
     name.split_once('.')
@@ -130,31 +129,14 @@ impl Contraction {
         let reduce = (!intrinsic).then(|| reference(reducer, reduce_span, origins));
         let mut inputs = inputs.into_iter();
         let left = inputs.next().expect("contract source");
+        let mapping = attach(mapping, origins);
+        let left = attach(left, origins);
         let mapped = if let Some(right) = inputs.next() {
-            let f = value(MAP, origins);
-            let pair = value(PAIR, origins);
-            let applied = call("@@", vec![f, pair], &self.span, origins);
-            let unpack = originated(
-                Expr::Lambda(vec![PAIR.into()], Box::new(applied)),
-                None,
-                origins,
-            );
-            // Evaluate the mapper once, before either source operand, and
-            // finish the complete checked map before folding.
-            let left = attach(left, origins);
             let right = attach(right, origins);
-            let zip = call("*.", vec![left, right], &self.span, origins);
-            let mapped = call("@:", vec![unpack, zip], &self.span, origins);
-            let apply = originated(
-                Expr::Lambda(vec![MAP.into()], Box::new(mapped)),
-                None,
-                origins,
-            );
-            let mapping = attach(mapping, origins);
-            call("@", vec![apply, mapping], &self.span, origins)
+            // Preserve the mapper-before-sources evaluation order and the
+            // mapping barrier. Only the synthetic zip/unpack is eliminated.
+            call(PAIR_MAP, vec![mapping, left, right], &self.span, origins)
         } else {
-            let mapping = attach(mapping, origins);
-            let left = attach(left, origins);
             call("@:", vec![mapping, left], &self.span, origins)
         };
         if let Some(f) = reduce {

@@ -1371,3 +1371,30 @@ fn generic_tensor_contraction_independently_checks_pair_reducer_and_optional_res
     exits[4] = Type::Never;
     check(&exits, &Type::Never).unwrap();
 }
+
+#[test]
+fn paired_sequence_map_independently_checks_mapper_and_source_types() {
+    let source = "pair(a:z,b:s):s := b\nx := +/pair [1z] [\"one\"]";
+    let parsed = crate::parser::parse(source).unwrap();
+    let names = crate::resolve::resolve(&parsed).unwrap();
+    let types = crate::infer::infer(&parsed, &names).unwrap();
+    let ir = lower(&parsed, &types, &names).unwrap();
+    validate(&ir).unwrap();
+    let (map, [mapper, left, right]): (_, [crate::hir::ExprId; 3]) = ir
+        .arena
+        .iter()
+        .enumerate()
+        .find_map(|(i, node)| match &node.kind {
+            ExprKind::Call(Target::Builtin(CoreOp::SequencePairMap), args) => {
+                Some((i, args.as_slice().try_into().unwrap()))
+            }
+            _ => None,
+        })
+        .expect("paired sequence map lowered directly");
+    let wrong = Type::Prim(Prim::B);
+    for id in [map, mapper.0, left.0, right.0] {
+        let mut forged = ir.clone();
+        forged.arena[id].ty = wrong.clone();
+        assert!(validate(&forged).is_err(), "accepted forged node {id}");
+    }
+}
