@@ -160,7 +160,11 @@ pub(super) fn cli() -> Result<u8, String> {
                 let signature = export
                     .shape_signature
                     .unwrap_or_else(|| export.scheme.to_string());
-                println!("  {kind} {}: {signature}", export.member.name);
+                let effects = super::action_effect_suffix(
+                    export.action_effects.as_deref(),
+                    &export.action_effect_parameters,
+                );
+                println!("  {kind} {}: {signature}{effects}", export.member.name);
             }
         }
         return Ok(0);

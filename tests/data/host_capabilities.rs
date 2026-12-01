@@ -221,3 +221,156 @@ fn fatal_host_cancellation_still_precedes_a_granted_effect() {
     assert!(files.opened.is_empty());
     assert!(stdout.is_empty());
 }
+
+#[test]
+fn a_checked_effect_annotation_never_grants_authority() {
+    let parsed = parser::parse(
+        r#"
+<< "io"
+unused : !{file_write} (()^ioerr) := io.write "unused" "inert"
+take(path:s): !{file_read} (s^ioerr) := io.read path
+!^ =>
+    value := ^? ! (take "model.txt")
+    ^? ! print value
+"#,
+    )
+    .unwrap();
+    let program = prepare(&parsed, Mode::Script, Policy::TypedOnly).unwrap();
+    let mut files = Files::default();
+    let mut stdout = Vec::new();
+    let mut stdin = Cursor::new(b"");
+    let denied = program
+        .run_in_host(
+            HostEnvironment {
+                files: &mut files,
+                stdin: &mut stdin,
+                arguments: &[],
+                stdout: &mut stdout,
+                capabilities: HostCapabilities::NONE,
+            },
+            RuntimeOptions::default(),
+        )
+        .unwrap_err();
+    assert!(denied.message.contains("denied model.txt"), "{denied:?}");
+    assert!(files.opened.is_empty());
+    assert!(stdout.is_empty());
+    program
+        .run_in_host(
+            HostEnvironment {
+                files: &mut files,
+                stdin: &mut stdin,
+                arguments: &[],
+                stdout: &mut stdout,
+                capabilities: HostCapabilities::NONE
+                    .with(HostCapability::FileRead)
+                    .with(HostCapability::ConsoleOutput),
+            },
+            RuntimeOptions::default(),
+        )
+        .unwrap();
+    assert_eq!(files.opened, ["model.txt"]);
+    assert_eq!(stdout, b"hello\n");
+}
+
+#[test]
+fn closed_composed_actions_do_not_authorize_console_output() {
+    let parsed = parser::parse(
+        r#"
+plan : !{console_output}<()^ioerr> := !< (print "gated")
+!^ =>
+    ^? ! plan
+"#,
+    )
+    .unwrap();
+    let program = prepare(&parsed, Mode::Script, Policy::TypedOnly).unwrap();
+    let mut files = Files::default();
+    let mut stdout = Vec::new();
+    let mut stdin = Cursor::new(b"");
+    let denied = program
+        .run_in_host(
+            HostEnvironment {
+                files: &mut files,
+                stdin: &mut stdin,
+                arguments: &[],
+                stdout: &mut stdout,
+                capabilities: HostCapabilities::NONE,
+            },
+            RuntimeOptions::default(),
+        )
+        .unwrap_err();
+    assert!(denied.message.contains("denied stdout"), "{denied:?}");
+    assert!(stdout.is_empty());
+    program
+        .run_in_host(
+            HostEnvironment {
+                files: &mut files,
+                stdin: &mut stdin,
+                arguments: &[],
+                stdout: &mut stdout,
+                capabilities: HostCapabilities::NONE.with(HostCapability::ConsoleOutput),
+            },
+            RuntimeOptions::default(),
+        )
+        .unwrap();
+    assert_eq!(stdout, b"gated\n");
+}
+
+#[test]
+fn instantiated_effect_rows_never_grant_host_access_or_force_during_construction() {
+    let declarations = r#"
+<< "io"
+pass(plan:!{~e} z): !{~e} z := plan
+total(a:!{~left} z,b:!{~right} z): !{~left,~right} z := @::2 + a b
+left : !{console_output} z := ! =>
+    logged := ^= ! print "left" =>
+        _ : ()
+    2z
+right : !{file_read} z := ! =>
+    read := ^= ! io.read "planned.txt" =>
+        _ : ""
+    3z
+plan : !{file_read,console_output} z := total left (pass right)
+"#;
+    for (entry, forced) in [
+        ("! =>\n    ()\n", false),
+        ("!^ =>\n    ! print (! plan)\n", true),
+    ] {
+        let parsed = parser::parse(&format!("{declarations}\n{entry}")).unwrap();
+        let prepared = prepare(&parsed, Mode::Script, Policy::TypedOnly).unwrap();
+        let console = HostCapabilities::NONE.with(HostCapability::ConsoleOutput);
+        let both = console.with(HostCapability::FileRead);
+        for optimize in [false, true] {
+            for strict in [false, true] {
+                for (caps, expected_files) in [(console, &[][..]), (both, &["planned.txt"])] {
+                    let mut files = Files::default();
+                    let mut stdin = io::empty();
+                    let mut stdout = Vec::new();
+                    let host = HostEnvironment {
+                        files: &mut files,
+                        stdin: &mut stdin,
+                        arguments: &[],
+                        stdout: &mut stdout,
+                        capabilities: caps,
+                    };
+                    let options = RuntimeOptions {
+                        optimize,
+                        ..RuntimeOptions::default()
+                    };
+                    let result = if strict {
+                        hir_eval::run_in_host(prepared.hir().unwrap(), host, options)
+                    } else {
+                        prepared.run_in_host(host, options)
+                    };
+                    assert_eq!(result.unwrap().status, 0);
+                    if forced {
+                        assert_eq!(files.opened, expected_files);
+                        assert_eq!(stdout, b"left\n5\n");
+                    } else {
+                        assert!(files.opened.is_empty());
+                        assert!(stdout.is_empty());
+                    }
+                }
+            }
+        }
+    }
+}

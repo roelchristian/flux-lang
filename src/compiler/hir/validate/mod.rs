@@ -1110,7 +1110,8 @@ pub fn validate(p: &HirProgram) -> Result<(), Error> {
             return Err(invalid(at, format!("unknown HIR error boundary {}", id.0)));
         }
     }
-    validate_lexical_ownership(p, &capabilities)
+    validate_lexical_ownership(p, &capabilities)?;
+    super::effect_requirements::validate_contracts(p)
 }
 
 /// Lowering owns a contiguous, post-order tree, not a shared expression DAG.

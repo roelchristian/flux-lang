@@ -1,6 +1,6 @@
 # Flux language reference
 
-**Draft 0.76 Forma IV**
+**Draft 0.77 Potestas II**
 
 Normative language and library rules, with reference implementation limits
 identified separately. See [examples](../examples/README.md),
@@ -1902,6 +1902,65 @@ Propagation preserves diagnostic origin; raising creates a new origin.
 Discarded results are static errors, including unused pipeline results.
 Fatal errors (e.g. division by zero and forcing an absent optional) are
 not recoverable. Failure does not undo completed effects.
+
+### Checked host-action bounds
+
+A root value or directly declared function can attach a closed host capability
+bound to the outer Action result. Write `!{file_read} T` for a plain action,
+`!{file_read}<T^E>` for a fallible composed action, or `!{file_read}<?T>`
+for an optional composed action. `!{} T` explicitly proves an empty bound.
+The underlying plain or composed kind matters: changing its annotation does
+not wrap, unwrap, execute, or otherwise convert the action.
+
+```flux
+<< "act"
+say(text:s): !{console_output} (()^ioerr) := print text
+value : !{} z := act.pure 42z
+```
+
+The bound concerns one explicit execution, not construction. If the action
+returns another suspension, that inner suspension is still unexecuted and
+its separate requirements are not folded into the one-force bound. Known
+mapping callbacks may return an unforced action; bind and ordered action
+traversal also count forcing the callback's result. Bounds are conservative:
+a skipped branch may require a capability that is never used on that run.
+
+The independent HIR checker derives a bound from the checked body; an
+unknown or larger requirement does not validate a closed claim. Only
+lexically known action flow can be proved. Unqualified `!T` is not a
+claim of no effects; neither pure return types nor an opaque callback
+establish that it requires no host access. Interfaces and REPL
+inspection expose admitted bounds on known declarations.
+
+A directly declared root function can bind a distinct whole-row variable
+on each plain Action parameter, using `!{~name} T`. Its result can list
+fixed capabilities and any of those variables, forming their set union:
+
+```flux
+<< "act"
+sum(a: !{~left} z, b: !{~right} z): !{~left, ~right} z := @::2 + a b
+pending : !{} z := sum (act.pure 17z) (act.pure 25z)
+```
+
+At a statically known call the variables are replaced with the admitted
+requirements of the corresponding arguments. An opaque action substituted
+for a participating row variable preserves unknown, not the empty set.
+A quantified declaration is checked independently under its own variables;
+it cannot omit a potential fixed capability or input row, or take a
+recursive declaration's desired bound as proof. Plain and composed returns
+retain their existing single-execution and short-circuit meanings.
+
+This is direct signature and known-call refinement, not unrestricted
+structural or higher-rank effect types. A parameter cannot mix its variable
+with fixed capabilities or other variables; an output variable must bind
+at a parameter. Local, nested, and indirect polymorphic effect contracts
+are not inferred. Arbitrary function values and constructor-polymorphic
+evidence remain conservative where their action requirements cannot be
+proved.
+
+A bound grants no capability. Host checks still run immediately before
+each external operation. In particular, a skipped or never-forced action
+does not check or consume host authority.
 
 ### Pure environment and state
 

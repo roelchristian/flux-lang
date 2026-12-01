@@ -2,6 +2,7 @@
 use crate::types::Type;
 
 mod context;
+mod host_effect;
 pub use context::ContextMethod;
 pub(crate) use context::{
     ContextCapability, ContextForm, ContextKind, OrderedEffectCarrier, TraversalShape,

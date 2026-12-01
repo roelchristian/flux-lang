@@ -7,7 +7,7 @@ use super::{optional, sequence, string};
 use crate::{
     hir_eval::{io_budget::MeteredBufRead, value::Text},
     host_fault::{FileFault, IoFault, IoKind},
-    HostCapabilities, HostCapability,
+    HostCapabilities,
 };
 use std::{
     io::{BufRead, Read},
@@ -120,16 +120,13 @@ pub(super) fn execute(
     span: Span,
 ) -> R<V> {
     use CoreOp::*;
-    use HostCapability::*;
     // Capability refusal belongs to the observed operation, not to creating
     // the suspension. Retain each operation's checked error domain.
-    let (capability, subject, fallible) = match (op, args) {
-        (ReadLine, []) => (ConsoleInput, "stdin", true),
-        (FsList, [V::String(path)]) => (FileRead, &**path, true),
-        (FsMkdir, [V::String(path)]) => (FileWrite, &**path, true),
-        (SysArgs, []) => (Arguments, "args", false),
-        (SysPid, []) => (ProcessId, "pid", false),
-        (SysEnv, [V::String(name)]) => (Environment, &**name, true),
+    let (subject, fallible) = match (op, args) {
+        (ReadLine, []) => ("stdin", true),
+        (FsList | FsMkdir | SysEnv, [V::String(name)]) => (&**name, true),
+        (SysArgs, []) => ("args", false),
+        (SysPid, []) => ("pid", false),
         _ => {
             return Err(invariant(
                 span,
@@ -137,7 +134,10 @@ pub(super) fn execute(
             ))
         }
     };
-    if let Some(fault) = grants.denial(capability, subject) {
+    let effect = op
+        .native_host_effect()
+        .ok_or_else(|| invariant(span, "missing native host effect guard"))?;
+    if let Some(fault) = grants.denial(effect.guard, subject) {
         return if fallible {
             effects::on_io(program, Err(fault), span)
         } else {

@@ -4,6 +4,7 @@ mod builtin;
 mod collections;
 mod constraints;
 mod declarations;
+mod effect_contracts;
 mod effects;
 mod environment;
 mod expressions;
@@ -76,6 +77,7 @@ pub struct InferResult {
     pub(crate) nominal_payload_positions: std::collections::BTreeMap<NominalId, usize>,
     pub boundaries: HashMap<SyntaxId, SyntaxId>,
     has_shape_annotations: bool,
+    pub(crate) effect_contracts: HashMap<SymbolId, crate::hir::EffectContract>,
     shape_signatures: HashMap<SymbolId, String>,
     pub(crate) shape_contracts: HashMap<SymbolId, crate::core::shape::Contract>,
 }
@@ -397,6 +399,7 @@ fn infer_engine(
     provisional: &ContextRequirements,
 ) -> R<(InferResult, ContextRequirements)> {
     let mut env = Env::new();
+    e.install_effect_contracts(p)?;
     e.install_standard_errors(&p.imports)?;
     e.schema_headers(&p.defs)?;
     e.install_nominal_contexts(p, provisional)?;

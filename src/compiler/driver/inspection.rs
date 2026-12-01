@@ -3,6 +3,7 @@ use super::{prepare_checked, public_text, resolve_and_infer, Mode, ModuleInterfa
 use crate::{
     builtins,
     diagnostic::Span,
+    hir::{CoreOp, EffectContract, ExprId, ExprKind, HirProgram, Target},
     infer::InferResult,
     modules::{ImportTarget, LoadedImport, LoadedProgram, SourceFile, SourceIdentity},
     parser::{self, MemberKind, Stmt},
@@ -58,6 +59,8 @@ pub struct SessionInspection {
     pub imports: Vec<LoadedImport>,
     /// Checked module interfaces in dependency order, including the root.
     pub modules: Vec<ModuleInterface>,
+    action_effects: HashMap<SymbolId, Vec<String>>,
+    action_effect_parameters: HashMap<SymbolId, Vec<(usize, String)>>,
     source: SourceIdentity,
 }
 
@@ -67,6 +70,93 @@ impl SessionInspection {
     pub fn matches_sources(&self, loaded: &LoadedProgram) -> bool {
         self.source.matches(loaded)
     }
+
+    /// Independently checked, explicitly declared upper bound for this
+    /// snapshot's action binding or callable result. No bound means unknown.
+    pub fn action_effects(&self, symbol: SymbolId) -> Option<&[String]> {
+        self.action_effects.get(&symbol).map(Vec::as_slice)
+    }
+
+    /// Whole effect variables by one-based direct parameter position.
+    pub fn action_effect_parameters(&self, symbol: SymbolId) -> &[(usize, String)] {
+        self.action_effect_parameters
+            .get(&symbol)
+            .map_or(&[], Vec::as_slice)
+    }
+}
+
+pub(super) fn entry_action_effects(hir: &HirProgram) -> Option<Vec<String>> {
+    if let Some(contract) = entry_action_contract(hir) {
+        return Some(contract.labels());
+    }
+    let id = inspected_expression(hir)?;
+    let symbol = match &hir.node(id).kind {
+        ExprKind::Call(Target::Symbol(id), _) => *id,
+        ExprKind::Call(Target::Builtin(CoreOp::Apply | CoreOp::ApplyTuple), args) => {
+            match &hir.node(*args.first()?).kind {
+                ExprKind::Reference(Target::Symbol(id)) => *id,
+                _ => return None,
+            }
+        }
+        _ => return None,
+    };
+    if !hir
+        .action_effect_contracts()
+        .get(&symbol)?
+        .has_row_parameters()
+    {
+        return None;
+    }
+    hir.proved_action_effects(id)
+}
+
+pub(super) fn entry_action_effect_parameters(hir: &HirProgram) -> Vec<(usize, String)> {
+    entry_action_contract(hir).map_or_else(Vec::new, EffectContract::parameter_rows)
+}
+
+fn inspected_expression(hir: &HirProgram) -> Option<ExprId> {
+    let id = hir.entry?;
+    // Inspection reports the value in the REPL's synthetic action wrapper.
+    match &hir.node(id).kind {
+        ExprKind::Block {
+            steps,
+            tail: Some(tail),
+            suspended: true,
+        } if steps.is_empty() => Some(*tail),
+        _ => Some(id),
+    }
+}
+
+/// Only follow a lexically known declaration in already admitted HIR.
+/// In particular, do not infer an effect row for aliases or a forced result.
+fn entry_action_contract(hir: &HirProgram) -> Option<&EffectContract> {
+    let contracts = hir.action_effect_contracts();
+    if contracts.is_empty() {
+        return None;
+    }
+    let mut node = hir.node(inspected_expression(hir)?);
+    let mut applied = false;
+    loop {
+        match &node.kind {
+            ExprKind::Reference(Target::Symbol(id)) => {
+                return contracts
+                    .get(id)
+                    .filter(|contract| !applied || !contract.has_row_parameters());
+            }
+            ExprKind::Load(id) | ExprKind::Call(Target::Symbol(id), _) => {
+                // A generic result at an application is not its declaration
+                // row. Expose only a finite instance through the separate proof.
+                return contracts
+                    .get(id)
+                    .filter(|contract| !contract.has_row_parameters());
+            }
+            ExprKind::Call(Target::Builtin(CoreOp::Apply | CoreOp::ApplyTuple), args) => {
+                applied = true;
+                node = hir.node(*args.first()?);
+            }
+            _ => return None,
+        }
+    }
 }
 
 /// Compile and validate a script's ordinary typed HIR and collect static
@@ -74,15 +164,28 @@ impl SessionInspection {
 pub fn inspect_session(loaded: &LoadedProgram) -> Result<SessionInspection, Error> {
     let mut timings = Timings::default();
     let (names, inferred) = resolve_and_infer(&loaded.program, &mut timings)?;
-    let modules = prepare_checked(
+    let prepared = prepare_checked(
         &loaded.program,
         Mode::Script,
         &loaded.module_inputs,
         &mut timings,
         &names,
         &inferred,
-    )?
-    .module_interfaces;
+    )?;
+    let action_effects = prepared
+        .hir
+        .action_effect_contracts()
+        .iter()
+        .map(|(&id, contract)| (id, contract.labels()))
+        .collect();
+    let action_effect_parameters = prepared
+        .hir
+        .action_effect_contracts()
+        .iter()
+        .filter(|(_, contract)| contract.has_row_parameters())
+        .map(|(&id, contract)| (id, contract.parameter_rows()))
+        .collect();
+    let modules = prepared.module_interfaces;
     let imports = loaded
         .imports()
         .iter()
@@ -151,6 +254,8 @@ pub fn inspect_session(loaded: &LoadedProgram) -> Result<SessionInspection, Erro
         bindings,
         imports,
         modules,
+        action_effects,
+        action_effect_parameters,
         source: loaded.source_identity(),
     })
 }

@@ -8,7 +8,7 @@ use crate::{
     csv::{self, CsvFault, CsvFaultKind, RuntimeInput},
     hir_eval::{decimal::COEFFICIENT_LIMIT, resources::SharedValues, value::Text},
     host_fault::{FileFault, IoFault, IoKind},
-    standard_errors, HostCapability,
+    standard_errors,
 };
 use std::{
     io::{ErrorKind, Write},
@@ -591,20 +591,33 @@ fn fold_data(spec: &super::value::DataFold, eval: &mut Eval<'_>, span: Span) -> 
 }
 
 pub(super) fn apply_action(action: &Action, eval: &mut Eval<'_>, span: Span) -> Option<R<V>> {
-    use HostCapability::{ConsoleOutput, FileRead, FileWrite};
-    let (capability, subject) = match action {
-        Action::IoRead(path)
-        | Action::IoExists(path)
-        | Action::CsvRead(path, _)
-        | Action::DataRead(_, path, _) => (FileRead, &**path),
-        Action::DataFold(spec) => (FileRead, &*spec.path),
-        Action::IoWrite(path, _) | Action::CsvWrite(path, _) | Action::DataWrite(_, path, _) => {
-            (FileWrite, &**path)
-        }
-        Action::IoPrint(_) => (ConsoleOutput, "stdout"),
+    use super::data_exchange::Format;
+    use CoreOp::*;
+    let (op, subject) = match action {
+        Action::IoRead(path) => (IoRead, &**path),
+        Action::IoExists(path) => (IoExists, &**path),
+        Action::CsvRead(path, _) => (CsvRead, &**path),
+        Action::DataRead(Format::Arrow, path, _) => (ArrowRead, &**path),
+        Action::DataRead(Format::Parquet, path, _) => (ParquetRead, &**path),
+        Action::DataFold(spec) => (
+            if spec.until {
+                ArrowFoldUntil
+            } else {
+                ArrowFold
+            },
+            &*spec.path,
+        ),
+        Action::IoWrite(path, _) => (IoWrite, &**path),
+        Action::CsvWrite(path, _) => (CsvWrite, &**path),
+        Action::DataWrite(Format::Arrow, path, _) => (ArrowWrite, &**path),
+        Action::DataWrite(Format::Parquet, path, _) => (ParquetWrite, &**path),
+        Action::IoPrint(_) => (IoPrint, "stdout"),
         Action::Library(..) | Action::Context(_) | Action::Block { .. } => return None,
     };
-    if let Some(fault) = eval.capabilities.denial(capability, subject) {
+    let Some(effect) = op.native_host_effect() else {
+        return Some(Err(invariant(span, "missing native host effect guard")));
+    };
+    if let Some(fault) = eval.capabilities.denial(effect.guard, subject) {
         return Some(match action {
             Action::CsvRead(..) | Action::CsvWrite(..) => {
                 on_csv(eval.p, Err(CsvFailure::Io(fault)), span)

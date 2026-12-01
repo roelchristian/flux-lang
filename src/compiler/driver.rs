@@ -55,6 +55,11 @@ pub struct CheckedModuleMember {
     pub constructor: Option<infer::Constructor>,
     /// Checked optional array shape refinements for this exported signature.
     pub shape_signature: Option<String>,
+    /// Checked, explicitly declared upper bound for the outer action returned.
+    pub action_effects: Option<Vec<String>>,
+    /// Whole action effect variables by one-based direct parameter position.
+    /// Variable names omit the tilde; closed or unqualified exports are empty.
+    pub action_effect_parameters: Vec<(usize, String)>,
 }
 
 #[derive(Clone, Debug)]
@@ -88,6 +93,22 @@ impl Prepared<'_> {
     }
     pub fn inspection(&self) -> Option<&check::Inspection> {
         self.inspection.as_ref()
+    }
+
+    /// An independently checked, explicitly declared upper bound for the
+    /// known action or callable result being inspected. This is not a host
+    /// grant, and does not describe the work of constructing the value.
+    pub fn inspection_action_effects(&self) -> Option<Vec<String>> {
+        self.inspection.as_ref()?;
+        inspection::entry_action_effects(&self.hir)
+    }
+
+    /// Effect variables and their one-based parameter positions when inspection
+    /// targets a checked declaration, rather than an instantiated call.
+    pub fn inspection_action_effect_parameters(&self) -> Vec<(usize, String)> {
+        self.inspection.as_ref().map_or_else(Vec::new, |_| {
+            inspection::entry_action_effect_parameters(&self.hir)
+        })
     }
 
     pub fn run(&self) -> Result<eval::Output, Error> {
@@ -354,7 +375,21 @@ pub fn check_module_interfaces(
     program: &Program,
     modules: &[ModuleInput],
 ) -> Result<Vec<ModuleInterface>, Error> {
-    let (resolution, inferred) = resolve_and_infer(program, &mut Timings::default())?;
+    let mut timings = Timings::default();
+    let (resolution, inferred) = resolve_and_infer(program, &mut timings)?;
+    if !inferred.effect_contracts.is_empty() {
+        // Publishing a closed bound requires admission of the linked body,
+        // not merely its erased Action type from type inference.
+        return prepare_checked(
+            program,
+            Mode::Inspection,
+            modules,
+            &mut timings,
+            &resolution,
+            &inferred,
+        )
+        .map(|prepared| prepared.module_interfaces);
+    }
     checked_interfaces(program, modules, &resolution, &inferred)
 }
 pub fn prepare_modules_timed<'a>(
@@ -505,6 +540,8 @@ fn annotated(t: &TypeAnnotation, constructors: &ConstructorSlots<'_>) -> bool {
         Hole => false,
         Optional(t)
         | Action(t)
+        | EffectAction(_, t)
+        | EffectComposedAction(_, t)
         | ComposedAction(t)
         | Table(t)
         | Sequence(t)
@@ -721,6 +758,14 @@ fn checked_interfaces(
                 row,
                 constructor,
                 shape_signature: inferred.shape_signature(*symbol).map(public_text),
+                action_effects: inferred
+                    .effect_contracts
+                    .get(symbol)
+                    .map(|row| row.labels()),
+                action_effect_parameters: inferred
+                    .effect_contracts
+                    .get(symbol)
+                    .map_or_else(Vec::new, |row| row.parameter_rows()),
             });
         }
         interfaces.push(ModuleInterface {

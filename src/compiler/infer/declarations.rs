@@ -171,7 +171,16 @@ impl Engine<'_> {
             unreachable!()
         };
         self.start = *start;
-        let mut sig = self.signature(params, param_types, result_type.as_ref())?;
+        let root_effect_contract = self
+            .resolver
+            .declaration(stmt)
+            .is_some_and(|id| self.result.effect_contracts.contains_key(&id));
+        let mut sig = self.signature(
+            params,
+            param_types,
+            result_type.as_ref(),
+            root_effect_contract,
+        )?;
         // Checking a polymorphic annotation against rigid variables and then
         // storing it as a monotype would silently specialize that annotation.
         if params.is_empty() && !sig.explicit.is_empty() && !syntactic_value(body) {

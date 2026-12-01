@@ -4,6 +4,18 @@ Current rules: [language reference](docs/specification.md). Early drafts, plans,
 reviews, and measurements survive in the [pinned archive index](https://github.com/roelchristian/flux-lang/blob/7562ea9f8b3048f92ce858d7646409f69f977d50/docs/archive/README.md).
 For later snapshots, use the [reference history](https://github.com/roelchristian/flux-lang/commits/main/docs/specification.md).
 
+## Draft 0.77 Potestas II
+
+- Independently check finite host requirements on plain and clearly
+  distinguished optional- and result-aware action returns. A declared bound
+  concerns one explicit force, not construction or a returned suspension.
+- Bind whole effect-row variables on explicit plain Action parameters of
+  direct root declarations. Prove result unions and specialize known calls;
+  keep opaque and unqualified requirements conservative.
+- Share native requirement classification with runtime guards. Static
+  checks convey no authority. Interfaces and REPL inspection expose
+  admitted declaration bounds.
+
 ## Draft 0.76 Forma IV
 
 - Allow bounded nested addition and multiplication in computed result

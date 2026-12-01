@@ -37,6 +37,8 @@ pub enum TypeAnnotationKind {
     Hole,
     Optional(Box<TypeAnnotation>),
     Action(Box<TypeAnnotation>),
+    EffectAction(ActionEffectRow, Box<TypeAnnotation>),
+    EffectComposedAction(ActionEffectRow, Box<TypeAnnotation>),
     ComposedAction(Box<TypeAnnotation>),
     Table(Box<TypeAnnotation>),
     PositionalTable(Vec<TypeAnnotation>),
@@ -48,6 +50,14 @@ pub enum TypeAnnotationKind {
     Result(Box<TypeAnnotation>, Box<TypeAnnotation>),
     Function(Vec<TypeAnnotation>, Box<TypeAnnotation>),
 }
+/// Unelaborated effect-row terms. A variable name is stored without its tilde.
+/// Fixed capability names are checked during elaboration, not by the grammar.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Hash)]
+pub struct ActionEffectRow {
+    pub capabilities: Vec<String>,
+    pub variables: Vec<String>,
+}
+
 /// An axis extent, including an optional computed result dimension.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum DimOperand {
@@ -199,7 +209,6 @@ pub(super) fn annotation_tokens(input: &[Token], end: usize) -> PResult<TypeAnno
             "^?" => &["^", "?"],
             ">>" => &[">", ">"],
             "^{" => &["^", "{"],
-            "!{" => &["!", "{"],
             "?{" => &["?", "{"],
             ":#" => &[":", "#"],
             _ => &[],
@@ -383,6 +392,57 @@ impl AnnotationParser<'_> {
             TypeAnnotationKind::Result(Box::new(lhs), Box::new(rhs)),
         ))
     }
+    fn effect_row(&mut self) -> PResult<ActionEffectRow> {
+        let mut row = ActionEffectRow::default();
+        let mut seen = HashSet::new();
+        while self.peek() != "}" {
+            let term = self.peek();
+            let (terms, name, duplicate) = match term.strip_prefix('~') {
+                Some(name) if is_ident(name) => (
+                    &mut row.variables,
+                    name,
+                    "duplicate row variable in action effect annotation",
+                ),
+                None if is_ident(term) => (
+                    &mut row.capabilities,
+                    term,
+                    "duplicate host capability in action annotation",
+                ),
+                _ => {
+                    return self
+                        .err("expected a host capability name or action effect row variable")
+                }
+            };
+            if !seen.insert(term.to_owned()) {
+                return self.err(duplicate);
+            }
+            terms.push(name.to_owned());
+            self.i += 1;
+            if self.peek() == "}" {
+                break;
+            }
+            self.expect(",")?;
+            if self.peek() == "}" {
+                return self
+                    .err("expected a host capability or action effect row variable after comma");
+            }
+        }
+        self.expect("}")?;
+        Ok(row)
+    }
+
+    fn composed_payload(&mut self) -> PResult<Box<TypeAnnotation>> {
+        let inner = self.arrow(&[">"])?;
+        if !matches!(
+            inner.kind,
+            TypeAnnotationKind::Optional(_) | TypeAnnotationKind::Result(_, _)
+        ) {
+            return self.err("composed action type requires an Optional or Result payload");
+        }
+        self.expect(">")?;
+        Ok(Box::new(inner))
+    }
+
     fn array_shape(&mut self) -> PResult<Vec<ArrayDimension>> {
         let mut dims = Vec::new();
         while !self.eat("]") {
@@ -422,15 +482,19 @@ impl AnnotationParser<'_> {
             "cx" => Primitive(TypePrimitive::Cx),
             "_" => Hole,
             "?" => Optional(Box::new(self.atom()?)),
-            "!" => Action(Box::new(self.atom()?)),
-            "!<" => {
-                let inner = self.arrow(&[">"])?;
-                if !matches!(inner.kind, Optional(_) | Result(_, _)) {
-                    return self.err("composed action type requires an Optional or Result payload");
-                }
-                self.expect(">")?;
-                ComposedAction(Box::new(inner))
+            "!" if self.peek() == "{" => {
+                return self.err("write an attached effect annotation, such as !{file_read}");
             }
+            "!{" => {
+                let row = self.effect_row()?;
+                if self.eat("<") {
+                    EffectComposedAction(row, self.composed_payload()?)
+                } else {
+                    EffectAction(row, Box::new(self.atom()?))
+                }
+            }
+            "!" => Action(Box::new(self.atom()?)),
+            "!<" => ComposedAction(self.composed_payload()?),
             "#" => Table(Box::new(self.atom()?)),
             "[" => {
                 let v = self.arrow(&["]"])?;
@@ -576,6 +640,8 @@ pub(super) fn split_callable_annotation(
             Hole => false,
             Optional(t)
             | Action(t)
+            | EffectAction(_, t)
+            | EffectComposedAction(_, t)
             | ComposedAction(t)
             | Table(t)
             | Sequence(t)
