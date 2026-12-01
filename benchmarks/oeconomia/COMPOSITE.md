@@ -38,3 +38,5 @@ Regenerate the snapshot with `cargo test --locked --test examples composite_repo
 - Runtime is separate from density. For these fixtures the canonical reconciliation and stream forms perform more logical work (401 vs 349, and 633 vs 593 units). Use the harness's observed-cost output to investigate the lowerings, not the token count to predict speed.
 
 These numbers describe the selected workflows and spellings, not the absolute minimum source length or a proof of equivalence for every input.
+
+For a cross-language fixed-grid control, see [Mensura](../mensura/README.md).
