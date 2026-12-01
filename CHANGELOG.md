@@ -26,6 +26,15 @@ for later snapshots.
 - Concordia IV: make a bare tacit `=.[.field]` a key-qualified distinct
   operation. The unqualified singleton form is `=. [.field]`; versioned
   migration inserts the separating space when upgrading the old form.
+- Clavis II: sort eligible compact compound column keys with one stable
+  permutation and a table view. Keep successive stable passes for other
+  keys, controlled execution, and layouts outside the fast-path contract.
+- Contractio IV: map dyadic sequence contraction operands directly,
+  retaining the strict map-before-reduce boundary without zip tuples.
+- Memoria: reuse bounded canonical lexing and layout in the REPL, while
+  re-reading imports and checking the current graph for each submission.
+- Probatio III: prepare the economy corpus once per source form, compare
+  checked semantics in-process, and measure compilation and execution costs.
 
 ## Draft 0.86 Canonica
 
