@@ -405,6 +405,8 @@ pub(super) fn is_new_dense_operation(op: CoreOp) -> bool {
                 | ArraySumAxis
                 | ArrayFold
                 | ArrayScanAxis
+                | InclusiveScan
+                | ArrayInclusiveScanAxis
                 | ArrayDot
                 | ArrayMatMul
                 | ArrayDiag
@@ -431,7 +433,9 @@ pub(super) fn dense_signature(
             "HIR tensor operation disagrees with its checked signature",
         ));
     }
-    if *output == Type::Never {
+    if *output == Type::Never
+        && (!matches!(op, InclusiveScan | ArrayInclusiveScanAxis) || inputs.contains(&&Type::Never))
+    {
         return Ok(());
     }
     let natural = |ty: &Type| *ty == Type::Prim(Prim::N);
@@ -443,7 +447,27 @@ pub(super) fn dense_signature(
         )
     };
     let array = |ty: &Type| ty.array_element().is_some();
+    let reducer = |callback: &Type, item: &Type| match callback {
+        Type::Fun(left, right) => match right.as_ref() {
+            Type::Fun(right, result) => [left, right, result]
+                .iter()
+                .all(|ty| relational_same(ty, item)),
+            _ => false,
+        },
+        _ => false,
+    };
     let checked = match (op, inputs) {
+        (InclusiveScan, [callback, input]) => match input {
+            Type::Seq(item) => relational_same(input, output) && reducer(callback, item),
+            _ => false,
+        },
+        (ArrayInclusiveScanAxis, [axis, callback, input]) => {
+            natural(axis)
+                && relational_same(input, output)
+                && input
+                    .array_element()
+                    .is_some_and(|item| reducer(callback, item))
+        }
         (ArrayForm, [shape, items]) => {
             dimensions(shape) && (matches!(items, Type::Seq(_)) || array(items)) && array(output)
         }

@@ -1188,8 +1188,15 @@ fn literal_fact(expr: &Expr) -> Fact {
 fn axis_source_count(op: CoreOp) -> Option<usize> {
     use CoreOp::*;
     match op {
-        ArrayAxes | ArrayReduce | ArrayFold | ArraySumAxis | ArrayReduceAxes | ArrayFoldAxes
-        | ArrayScanAxis | ArrayRankMap => Some(1),
+        ArrayAxes
+        | ArrayReduce
+        | ArrayFold
+        | ArraySumAxis
+        | ArrayReduceAxes
+        | ArrayFoldAxes
+        | ArrayScanAxis
+        | ArrayInclusiveScanAxis
+        | ArrayRankMap => Some(1),
         ArrayRankPair => Some(2),
         _ => None,
     }
@@ -1251,6 +1258,11 @@ fn summarized_shape(op: CoreOp, args: &[Fact]) -> Fact {
                 let shape = last()?;
                 let axes = checked_axes(list()?.iter().copied(), shape.len())?;
                 Some(free_axes(shape, &axes).collect())
+            }
+            ArrayInclusiveScanAxis => {
+                let shape = last()?;
+                let axis = integer()?.checked_sub(1)?;
+                (axis < shape.len()).then(|| shape.clone())
             }
             Scan | ArrayScan | ArrayScanAxis => {
                 let mut shape = last()?.clone();

@@ -1,4 +1,5 @@
 pub(crate) mod comprehensio;
+pub(crate) mod derivatio;
 pub(crate) mod lifting;
 pub(crate) mod numeric_domain;
 pub(crate) mod operation;

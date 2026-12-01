@@ -109,6 +109,27 @@ impl Analyzer<'_> {
         self.term(close, depth + 1, true, collect)
     }
 
+    fn derivative(&mut self, at: usize) -> ScanResult<Option<usize>> {
+        if !self.parser.derivative_candidate(at) {
+            return Ok(None);
+        }
+        let name = self.parser.at(at);
+        if self
+            .ordinary_shadows
+            .iter()
+            .any(|&j| self.parser.at(j) == name)
+        {
+            return Ok(None);
+        }
+        if let Some(dependency) = (self.unresolved)(name) {
+            return Err(ScanFailure::Depends(dependency));
+        }
+        Ok(self
+            .parser
+            .derivative_at(at, (self.lookup)(name))?
+            .map(|form| form.end))
+    }
+
     fn term(&mut self, end: usize, depth: usize, root: bool, collect: bool) -> ScanResult<()> {
         let start = self.at;
         if start >= end || boundary(self.text()) {
@@ -119,6 +140,13 @@ impl Analyzer<'_> {
                 .parser
                 .arity_error(start, "tacit expression depth limit exceeded")
                 .into());
+        }
+        if let Some(next) = self.derivative(start)? {
+            self.at = next;
+            if root && self.at < end && !boundary(self.text()) {
+                self.term(end, depth + 1, false, collect)?;
+            }
+            return Ok(());
         }
         if let Some((qualifier, operands)) = self.parser.axis_qualifier_at(start)? {
             self.at = operands;
@@ -186,7 +214,9 @@ impl Analyzer<'_> {
                 self.at = self.group(start, end).map_or(end, |close| close + 1);
             }
             "&" => {
-                if let Some(width) =
+                if let Some(next) = self.derivative(self.at)? {
+                    self.at = next;
+                } else if let Some(width) =
                     compact_tacit_prefix(&self.parser.toks[start], &self.parser.toks[self.at..])
                 {
                     self.at = self
@@ -369,6 +399,11 @@ impl Analyzer<'_> {
             self.at = close + 1;
             return Ok(());
         }
+        if let Some(next) = self.derivative(start)? {
+            self.at = next;
+            self.ordinary(end, depth + 1)?;
+            return Ok(());
+        }
         if let Some((qualifier, operands)) = self.parser.axis_qualifier_at(start)? {
             self.at = operands;
             let roles = qualifier.builtin.tacit_operands();
@@ -381,7 +416,9 @@ impl Analyzer<'_> {
         self.at += 1;
         match word {
             "&" => {
-                if let Some(width) =
+                if let Some(next) = self.derivative(self.at)? {
+                    self.at = next;
+                } else if let Some(width) =
                     compact_tacit_prefix(&self.parser.toks[start], &self.parser.toks[self.at..])
                 {
                     self.at = self
@@ -505,6 +542,10 @@ impl Analyzer<'_> {
                 && self.parser.syntax == super::super::SyntaxPolicy::Canonical
                 && callback(i)
             {
+                if let Some(next) = self.derivative(self.at)? {
+                    self.at = next;
+                    continue;
+                }
                 let name = self.text();
                 let shadowed = self
                     .ordinary_shadows

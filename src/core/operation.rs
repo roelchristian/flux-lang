@@ -37,6 +37,8 @@ pub enum CoreOp {
     TableRows,
     ComprehensionDictionary,
     ComprehensionRows,
+    InclusiveScan,
+    ArrayInclusiveScanAxis,
     TableFrom,
     Rows,
     Filter,

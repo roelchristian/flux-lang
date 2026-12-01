@@ -1280,3 +1280,39 @@ wrapped : !<?z> := !< raw
         .message
         .contains("HIR contextual operation"));
 }
+
+#[test]
+fn derived_inclusive_scans_recheck_equal_input_output_and_binary_callback() {
+    for (source, expected) in [
+        (
+            "diff/2 => -\nvalue := diff\\ [10z 2z]",
+            CoreOp::InclusiveScan,
+        ),
+        (
+            "diff/2 => -\nvalue := diff\\[1] (form [2n 1n] [10z 2z])",
+            CoreOp::ArrayInclusiveScanAxis,
+        ),
+    ] {
+        let parsed = crate::parser::parse(source).unwrap();
+        let names = crate::resolve::resolve(&parsed).unwrap();
+        let types = crate::infer::infer(&parsed, &names).unwrap();
+        let mut ir = lower(&parsed, &types, &names).unwrap();
+        validate(&ir).unwrap();
+        let (scan, fn_id) = ir
+            .arena
+            .iter()
+            .enumerate()
+            .find_map(|(i, node)| match &node.kind {
+                ExprKind::Call(Target::Builtin(op), args) if *op == expected => {
+                    Some((i, args[args.len() - 2]))
+                }
+                _ => None,
+            })
+            .unwrap();
+        let mut wrong_result = ir.clone();
+        wrong_result.arena[scan].ty = Type::Never;
+        assert!(validate(&wrong_result).is_err());
+        ir.arena[fn_id.0].ty = Type::Prim(Prim::B);
+        assert!(validate(&ir).is_err());
+    }
+}

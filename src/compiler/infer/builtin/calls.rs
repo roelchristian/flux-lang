@@ -415,6 +415,10 @@ impl Engine<'_> {
                 self.mathesis_call(env, spec.unwrap(), args, want, effect)?
             }
             op if op == "form"
+                || matches!(
+                    op,
+                    crate::core::derivatio::SCAN | crate::core::derivatio::SCAN_AXIS
+                )
                 || (op.starts_with("arr.") && spec.is_some())
                 || spec
                     .and_then(|entry| entry.op)

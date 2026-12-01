@@ -242,6 +242,15 @@ const ACTION_CONTEXTS: &[Case] = &[
     ("@:", "! (@ (@ action_map &inc) (act.pure 7z))", "8"),
 ];
 
+const DERIVED_SCANS: &[Case] = &[
+    ("\0derivatio.scan", r#"diff\ [10z 2z 3z]"#, "[10 8 5]"),
+    (
+        "\0derivatio.scan-axis",
+        r#",. (diff\[1] (form [2n 2n] [10z 2z 3z 4z]))"#,
+        "[10 2 7 -2]",
+    ),
+];
+
 const CANONICAL_SYMBOLIC: &[Case] = &[
     ("!<", "! (!< (! =>\n        ?1 4z\n    ))", "?1 4"),
     ("!>", "! (!> (!< (! =>\n        ?1 4z\n    )))", "?1 4"),
@@ -1207,6 +1216,7 @@ fn every_runtime_registry_entry_has_a_strict_fixture() {
         ACTION_CONTEXTS,
         PURE_CONTEXTS,
         CANONICAL_SYMBOLIC,
+        DERIVED_SCANS,
         COLLECTIONS,
         REDUCTIONS,
         RECORDS,
@@ -1251,10 +1261,10 @@ fn every_runtime_registry_entry_has_a_strict_fixture() {
 #[test]
 fn canonical_symbolic_builtins_execute_in_hir() {
     // Newly registered compounds intentionally have different historical boundaries.
-    for &(op, expr, expected) in CANONICAL_SYMBOLIC {
+    for &(op, expr, expected) in CANONICAL_SYMBOLIC.iter().chain(DERIVED_SCANS) {
         let f = script(
             "builtin-canonical-symbolic",
-            &format!("<< \"arr\"\n\n!^ =>\n    ! print ({expr})\n"),
+            &format!("<< \"arr\"\n\ndiff/2 => -\n!^ =>\n    ! print ({expr})\n"),
         );
         let output = canonical_flux()
             .current_dir(f.path())

@@ -314,6 +314,7 @@ pub(super) fn handles(op: CoreOp) -> bool {
             | ArraySumAxis
             | ArrayFold
             | ArrayScanAxis
+            | ArrayInclusiveScanAxis
             | ArrayDot
             | ArrayMatMul
             | ArrayDiag
@@ -466,6 +467,14 @@ pub(super) fn apply(
                 item: element(t, span)?,
             };
             algebra::along_axis(input, axis, kernel, eval, span)
+        }
+        (ArrayInclusiveScanAxis, [written_axis, f, xs], [_, _, t]) => {
+            let input = dense(xs, span)?;
+            let kernel = LaneOp::Inclusive {
+                callback: f,
+                item: element(t, span)?,
+            };
+            algebra::along_axis(input, axis(written_axis, input, span)?, kernel, eval, span)
         }
         (Fold | Scan | ArrayScan, [f, seed, xs], [_, _, t])
         | (ArrayFold | ArrayScanAxis, [_, f, seed, xs], [_, _, _, t]) => {
