@@ -83,6 +83,7 @@ impl<'a> CheckedCapabilities<'a> {
         }
         let mut catalogue = Capabilities::default();
         catalogue.extend(group);
+        catalogue.register_ordered_effects(self.program.ordered_effects.keys().cloned());
         catalogue.register_context_methods(self.program.contextual_methods.keys().cloned());
         catalogue.register_nominal_payloads(self.program.nominal_payload_positions.clone());
         for ((owner, role), id) in &self.program.contextual_methods {

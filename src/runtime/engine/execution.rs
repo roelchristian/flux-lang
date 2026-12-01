@@ -190,6 +190,7 @@ impl Eval<'_> {
                     Target::Symbol(sid) => Some(self.load(env, *sid, s)?),
                     Target::Builtin(_)
                     | Target::Contextual(..)
+                    | Target::OrderedContext(..)
                     | Target::NominalContext(..)
                     | Target::Projection(_)
                     | Target::Constructor(_) => None,
@@ -305,6 +306,12 @@ impl Eval<'_> {
                 })?;
                 let op = match method {
                     ContextualMethod::Native(op) => op,
+                    ContextualMethod::Ordered(owner) => {
+                        let output = self.type_for_dispatch(&n.ty, env);
+                        return self
+                            .ordered_context(*op, &owner, args, &arg_types(self), &output, s)
+                            .map(Evaluation::Value);
+                    }
                     ContextualMethod::Source(method) => {
                         let output = self.type_at(&n.ty, env);
                         let callable = self.load(0, method, s)?;
@@ -325,6 +332,10 @@ impl Eval<'_> {
                 } else {
                     self.core(op, args, &output, None, None, s)?
                 }
+            }
+            Target::OrderedContext(op, owner) => {
+                let output = self.type_for_dispatch(&n.ty, env);
+                self.ordered_context(*op, owner, args, &arg_types(self), &output, s)?
             }
             Target::NominalContext(_, method) => {
                 let callable = self.load(0, *method, s)?;
@@ -424,6 +435,9 @@ impl Eval<'_> {
                 self.type_at(&n.ty, env),
                 n.table_schema.clone(),
             )),
+            ExprKind::Reference(Target::OrderedContext(op, _)) => {
+                function(Function::Core(*op, self.type_at(&n.ty, env), None))
+            }
             ExprKind::Reference(Target::Contextual(op, head)) => {
                 let method = self.contextual_method(*op, *head, env).ok_or_else(|| {
                     invariant(s, "missing admitted contextual constructor witness")
@@ -431,6 +445,9 @@ impl Eval<'_> {
                 match method {
                     ContextualMethod::Native(op) => {
                         function(Function::Core(op, self.type_at(&n.ty, env), None))
+                    }
+                    ContextualMethod::Ordered(_) => {
+                        function(Function::Core(*op, self.type_at(&n.ty, env), None))
                     }
                     ContextualMethod::Source(method) => {
                         let callable = self.load(0, method, s)?;

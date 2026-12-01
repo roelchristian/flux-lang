@@ -170,6 +170,13 @@ impl Engine<'_> {
             .as_ref()
             .and_then(|ty| output_kind.parts(ty))
             .map_or((None, None), |(item, error)| (Some(item), error));
+        if form.collects() {
+            if let Some(dense) = source.or(payload).filter(|ty| ty.array_element().is_some()) {
+                if signature.traversal_shape(dense).is_none() {
+                    return Err(self.err("this ordered effect does not support dense traversal"));
+                }
+            }
+        }
         let shape = source
             .and_then(|ty| signature.traversal_shape(ty))
             .or_else(|| payload.and_then(|ty| signature.traversal_shape(ty)))
@@ -282,6 +289,11 @@ impl Engine<'_> {
                 .and_then(TraversalShape::of)
                 .or_else(|| payload.as_ref().and_then(TraversalShape::of))
                 .unwrap_or(TraversalShape::Sequence);
+            if shape == TraversalShape::Dense {
+                return Err(
+                    self.err("dense traversal requires a concrete non-Cartesian ordered effect")
+                );
+            }
             let shaped = payload.as_ref().and_then(|ty| shape.parts(ty));
             let element = shaped.map(|(item, _)| item.clone());
             let error = shape.has_error().then(|| {
@@ -534,6 +546,10 @@ impl Engine<'_> {
                 }
                 _ => None,
             });
+        let hinted = hinted.or_else(|| {
+            let (_, payload) = self.ordered_effect_payload(wanted.as_ref()?)?;
+            TraversalShape::of(payload).map(|_| payload.clone())
+        });
         let outline = hinted.or_else(|| {
             let mut constructor = raw_source;
             while let Expr::Block(_, Some(tail)) = constructor {
@@ -541,6 +557,7 @@ impl Engine<'_> {
             }
             let shape = match constructor {
                 Expr::Array(_) => TraversalShape::Sequence,
+                Expr::Call(name, _) if name == "#*" => TraversalShape::Dense,
                 // Before shape overloading, traversal supplied Sequence as
                 // the expected type for this otherwise ambiguous injection.
                 Expr::Call(name, _) if name == "@1" => TraversalShape::Sequence,
@@ -570,10 +587,18 @@ impl Engine<'_> {
                 let (_, error) = shape.parts(ty)?;
                 Some(shape.wrap(element.clone(), error))
             });
-            (
-                source_hint,
-                (source_index == 1).then(|| f(element, self.cx.fresh())),
-            )
+            let callback_hint = (source_index == 1).then(|| {
+                let result = wanted
+                    .as_ref()
+                    .and_then(|ty| self.ordered_effect_payload(ty))
+                    .and_then(|(owner, shaped)| {
+                        let (payload, _) = TraversalShape::of(shaped)?.parts(shaped)?;
+                        Some(Type::Applied(owner.clone(), vec![payload.clone()]))
+                    })
+                    .unwrap_or_else(|| self.cx.fresh());
+                f(element, result)
+            });
+            (source_hint, callback_hint)
         };
         // Known callbacks can fix numeric literals in a sequence, optional
         // or successful result before its source is checked. A callback
@@ -665,6 +690,9 @@ impl Engine<'_> {
         let wanted = want.map(|ty| self.resolve(ty)).transpose()?;
         if let Some(form) = ContextForm::alias(op).filter(|form| form.collects()) {
             if let Some(output) = self.nominal_traversal_type(form, xs, wanted.as_ref())? {
+                return Ok(output);
+            }
+            if let Some(output) = self.ordered_traversal_type(form, xs, wanted.as_ref())? {
                 return Ok(output);
             }
         }

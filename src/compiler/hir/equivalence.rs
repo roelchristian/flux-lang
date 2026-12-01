@@ -12,6 +12,7 @@ impl HirProgram {
         self.entry == other.entry
             && self.constructors == other.constructors
             && self.constructor_parameters == other.constructor_parameters
+            && self.ordered_effects == other.ordered_effects
             && self.nominal_schemas == other.nominal_schemas
             && self.contextual_methods == other.contextual_methods
             && self.nominal_constructor_positions == other.nominal_constructor_positions

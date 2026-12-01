@@ -4,6 +4,16 @@ Current rules: [language reference](docs/specification.md). Early drafts, plans,
 reviews, and measurements survive in the [pinned archive index](https://github.com/roelchristian/flux-lang/blob/7562ea9f8b3048f92ce858d7646409f69f977d50/docs/archive/README.md).
 For later snapshots, use the [reference history](https://github.com/roelchristian/flux-lang/commits/main/docs/specification.md).
 
+## Draft 0.74 Traversatio IV
+
+- Traverse or collect dense arrays with a concrete deterministic context,
+  preserving the source's shape and visiting logical cells in row-major
+  order, including in transposed or otherwise strided views.
+- Admit explicit, checked nominal ordered traversal effects over a sealed
+  Optional or Action carrier. Their order and deferral come from the
+  corresponding native kernel; an Applicative alone is not enough.
+  No scheduler or implicit forcing is introduced.
+
 ## Draft 0.73 Genera II
 
 - Extend existing nominal registrations so mapping, introduction,

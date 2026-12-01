@@ -3,7 +3,9 @@ use crate::types::Type;
 
 mod context;
 pub use context::ContextMethod;
-pub(crate) use context::{ContextCapability, ContextForm, ContextKind, TraversalShape};
+pub(crate) use context::{
+    ContextCapability, ContextForm, ContextKind, OrderedEffectCarrier, TraversalShape,
+};
 
 #[repr(usize)]
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]

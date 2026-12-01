@@ -200,6 +200,7 @@ pub(crate) fn lower_live(
         root_captures: Default::default(),
         early_callables: Default::default(),
         shape_contracts: inference.shape_contracts.clone(),
+        ordered_effects: inference.ordered_effects.clone(),
         contextual_methods: inference.contextual_methods.clone(),
         nominal_constructor_positions: inference.nominal_constructor_positions.clone(),
         nominal_payload_positions: inference.nominal_payload_positions.clone(),
@@ -400,6 +401,13 @@ impl Lower<'_> {
         };
         if let Type::ApplyCtor(head, _) = output {
             return Ok(Target::Contextual(op, *head));
+        }
+        if form.collects() {
+            if let Some((owner, _)) = output.nominal_parts() {
+                if self.inference.ordered_effects.contains_key(owner) {
+                    return Ok(Target::OrderedContext(op, owner.clone()));
+                }
+            }
         }
         if let Some(role) = ContextMethod::from_form(form) {
             let selector = if role == ContextMethod::Pure {

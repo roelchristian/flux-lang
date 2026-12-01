@@ -103,7 +103,9 @@ pub(super) fn contextual_signature(
                 // Existing sequence/dense admission stays untouched. The new
                 // source shapes use the accumulator-first callback contract.
                 TraversalShape::of(source)
-                    .filter(|shape| *shape != TraversalShape::Sequence)
+                    .filter(|shape| {
+                        !matches!(shape, TraversalShape::Sequence | TraversalShape::Dense)
+                    })
                     .is_none_or(|shape| {
                         shape.parts(source).is_some_and(|(item, _)| {
                             relational_same(seed, out)
@@ -250,7 +252,7 @@ pub(super) fn abstract_contextual_signature(
         output,
         payload(output, head).ok_or_else(bad)?,
         |ty| payload(ty, head),
-        TraversalShape::of,
+        |ty| TraversalShape::of(ty).filter(|shape| *shape != TraversalShape::Dense),
         false,
     ) != Some(true)
     {

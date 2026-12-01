@@ -223,6 +223,19 @@ impl Dense {
         Self::packed(shape, cells).map_err(|message| error(span, message))
     }
 
+    /// Seal an already admitted traversal buffer with the source's exact
+    /// logical shape. Do not allocate another physical buffer or charge the
+    /// capacity twice just because an optimized packed representation exists.
+    pub(in crate::hir_eval) fn rebuild_traversal(
+        &self,
+        cells: SharedValues<V>,
+        span: Span,
+    ) -> R<V> {
+        let storage = resources::reserve(0).map_err(|why| error(span, why))?;
+        Self::owned(self.shape.clone(), Storage::Shared(cells), storage)
+            .map_err(|why| error(span, why))
+    }
+
     pub(in crate::hir_eval) fn pack_values_reserved(
         shape: Rc<[usize]>,
         cells: Vec<V>,

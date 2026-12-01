@@ -1,6 +1,6 @@
 # Flux language reference
 
-**Draft 0.73 Genera II**
+**Draft 0.74 Traversatio IV**
 
 Normative language and library rules, with reference implementation limits
 identified separately. See [examples](../examples/README.md),
@@ -2936,11 +2936,15 @@ Map also supports other collections.
 
 #### Ordered structural traversal
 
-`T` is the checked source structure: sequence, optional, or Result with
-a fixed error type. It is independent of the target `_M_`, which can be
-Optional, Result, Sequence, Action, `actres[e,a]`, or `actopt[a]`.
-These operations keep the source structure and transform its selected
-payloads. The raw qualified `act.*_result` and `act.*_optional`
+`T` is the checked source structure, independently of the target
+effect `_M_`. Native structural sources are Sequence, Optional and
+Result with a fixed error type. A nominal type can supply the source
+role through its registered Traversable method. A concrete dense array
+can also be the source under the limits below. The target effect can
+be Optional, Result, Sequence, Action, `actres[e,a]`, `actopt[a]`, or an
+[explicit sealed carrier](#nominal-ordered-traversal-effects). These
+operations keep the source structure and transform its selected payloads.
+The raw qualified `act.*_result` and `act.*_optional`
 traversal and collection operations remain sequence-only.
 
 - A present optional traverses its sole payload.
@@ -2952,10 +2956,12 @@ traversal and collection operations remain sequence-only.
   with its failure provenance unchanged if present. It is not an absence
   or failure of the target context. A sequence effect therefore produces
   one alternative containing this empty source structure.
-- An ordinary action target builds a suspension. Traversal callbacks run
-  only when forced, run again on replay, and never run for an empty source.
-  Collection strictly receives the source including any already
-  constructed action values, and forces only its selected action.
+- For a native structural source, an ordinary Action target builds a
+  suspension. Traversal callbacks run only when forced, run again on
+  replay, and never run for an empty source. Collection strictly receives
+  the source including any already constructed action values, then forces
+  those actions only when the resulting plan is forced. An owner-defined
+  nominal source method controls its own callback construction timing.
 
 ```flux
 choices(x: z): [z] := [x (+ x 10z)]
@@ -2966,6 +2972,36 @@ empty_choice := @>/ &choices none
 ```
 
 Here `present_choices` is `[?1 5 ?1 15]`; `empty_choice` is `[?0]`.
+
+##### Shape-preserving dense traversal
+
+Direct and first-class `@>/` and `@//` accept a dense source with a
+concrete Optional, Result, Action, ActRes, or ActOpt effect. For a successful
+outcome they rebuild a dense array of the new element type with exactly
+the source shape. Callback order follows logical row-major coordinates,
+not physical storage, so a transposed or strided view is visited in view
+order. Rank zero has one cell; any zero extent means none. An empty
+source calls no callback. Optional absence and typed failure preserve the
+chosen effect's existing early-exit behavior. Ordinary Action still treats
+a nested Result or Optional as data; only the explicit composed action
+contexts apply their respective inner early-exit rule.
+
+```flux
+half(x: z): ?q := ?1 (/ x 2z)
+view := |: [|[1z 2z] [3z 4z]]
+halves := @>/ half view
+collected := @// [|[?1 7z ?1 8z] [?1 9z ?1 10z]]
+
+!^ =>
+    ! print (#. (?! halves), ,. (?! halves), ,. (?! collected))
+```
+
+The output is `([2 2], [1/2 3/2 1 2], [7 8 9 10])`. An Action effect
+builds a suspension; callbacks or collected actions run only when forced,
+in row-major order, and replay on a second force. Dense traversal does not
+supply an abstract structural witness, accept an abstract effect head,
+or enumerate Cartesian choices. It remains subject to checked shape,
+element, memory and work limits.
 
 For sequence sources and sequence effects, collection and traversal
 enumerate the Cartesian product in input order: earlier inputs vary
@@ -3023,9 +3059,10 @@ calls use concrete operation identities; an abstract operation uses the
 constructor evidence passed to its lexical function. Dispatch never inspects
 a runtime value to choose an instance. For the effect of `@>/` and `@//`,
 qualify an abstract constructor as `traversal ~m`. This implies Applicative
-and Functor, but is not implied by either Applicative or Monad. Only the
-six native contextual effects supply the existing ordered kernels, which
-do not expand to repeated strict `@::`. When updating source written for
+and Functor, but is not implied by either Applicative or Monad. The
+six native contextual effects provide ordered kernels, which do not expand
+to repeated strict `@::`. A source module may explicitly register a sealed
+nominal adapter to one of the supported kernels. When updating source written for
 the earlier built-in-only calculus, change an effect's `applicative`
 qualifier to `traversal` if its body uses an ordered traversal or collection.
 A nominal constructor does not acquire a contextual instance just by being
@@ -3175,8 +3212,8 @@ do_twice : z -> box[z] := @>. &step &step
 value := @ do_twice 4z
 ```
 
-Nominal Applicative and Monad do not provide the ordered traversal-effect
-capability.
+Nominal Applicative and Monad alone do not provide the ordered
+traversal-effect capability.
 
 For a multi-parameter owner use a one-based payload position. Every other
 parameter must be independently quantified and remain unchanged in every
@@ -3270,6 +3307,69 @@ These functions use the same ordered kernels after their lexical source and
 effect evidence has been resolved. Invalid evidence is rejected before
 execution; the runtime never falls back to evaluating an unavailable
 callback based on the value's representation.
+
+#### Nominal ordered traversal effects
+
+An owning source module can explicitly admit an independently checked
+Applicative as a traversal effect when its unary nominal record has exactly
+one field named `value` of type `?~a` or `!~a`. Declare one indented
+`value` entry under `traversal OWNER ::`; it identifies the carrier, not
+a callable or a user-supplied scheduler. This declaration supplies the
+effect role, not the source's `traversable` role.
+
+```flux
+ordered[~a] ::
+    value : ?~a
+
+wrap(value: ?~a): ordered[~a] := ordered =>
+    value := value
+
+map(f: ~a -> ~b, x: ordered[~a]): ordered[~b] := wrap (@: f (.value x))
+pure(x: ~a): ordered[~a] := wrap (@1 x)
+apply(f: ordered[~a -> ~b], x: ordered[~a]): ordered[~b] :=
+    wrap (@:: (.value f) (.value x))
+
+instance ordered ::
+    @: := map
+    @1 := pure
+    @:: := apply
+
+traversal ordered ::
+    value
+
+visit(x: z): ordered[z] := wrap (? (= x 9z) ?0 (?1 (// 8z x)))
+
+!^ =>
+    ! print (.value (@>/ visit [4z 2z]))
+    ! print (.value (@>/ visit [9z 0z]))
+```
+
+This prints `?1 [2 4]` and `?0`. The second traversal never reaches the
+division by zero: the first visit returns absence. The analogous Action
+carrier uses `!~a` for both the field and the parameter to `wrap`; the
+three methods above then operate on Action. An Action-carrying
+`visit` would construct a suspension, and `! (.value pending)` would
+force the suspension from a completed traversal plan `pending`.
+
+The owner identity and carrier are checked
+before execution; importing the owner through aliases does not create extra
+instances. A different record shape, an arbitrary effect policy, or a bare
+Applicative does not admit the adapter. Signatures and carrier identity
+are checked; algebraic laws of user-defined methods are not proved.
+
+In the native kernel, an Optional carrier visits callbacks in order and
+stops at the first absence without calling later callbacks. With an Action
+carrier the native kernel constructs a suspension; it neither calls the
+callbacks nor forces their actions until the caller explicitly executes the
+underlying `value`. An owner-defined nominal source method may construct a
+callback's action eagerly; the checked signature does not prove deferral or
+any algebraic law. Such a method can delegate to the native kernel when it
+needs the native timing and early-exit rules.
+
+For collection, already constructed input contexts evaluate in normal
+strict operand order. The result is wrapped again as the same nominal
+owner. Native cancellation, fatal diagnostics, work budgets, and typed
+failure policies are unchanged.
 
 #### Nominal structural instances
 

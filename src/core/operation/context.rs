@@ -1,6 +1,26 @@
 //! Concrete contextual capabilities shared by selection, inference and checked HIR.
 use super::{CoreOp, Type};
 
+/// Sealed native carrier for an explicitly admitted ordered traversal effect.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum OrderedEffectCarrier {
+    Optional,
+    Action,
+}
+
+impl OrderedEffectCarrier {
+    pub(crate) fn of_record(params: &[u32], row: &crate::types::Row) -> Option<Self> {
+        match (params, row.tail, row.fields.as_slice()) {
+            ([payload], None, [(name, field)]) if name == "value" => match field {
+                Type::Optional(t) if **t == Type::Var(*payload) => Some(Self::Optional),
+                Type::Action(t) if **t == Type::Var(*payload) => Some(Self::Action),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+}
+
 /// A context constructor and, for Result, its fixed error parameter.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum ContextKind {
@@ -167,6 +187,7 @@ impl ContextCapability {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum TraversalShape {
     Sequence,
+    Dense,
     Optional,
     Result,
     /// An admitted method uses this source witness before execution.
@@ -174,17 +195,18 @@ pub(crate) enum TraversalShape {
 }
 
 impl TraversalShape {
-    pub(crate) const fn of(ty: &Type) -> Option<Self> {
+    pub(crate) fn of(ty: &Type) -> Option<Self> {
         match ty {
             Type::Seq(_) => Some(Self::Sequence),
             Type::Optional(_) => Some(Self::Optional),
             Type::Result(..) => Some(Self::Result),
             Type::ApplyCtor(id, _) => Some(Self::Abstract(*id)),
+            ty if ty.array_element().is_some() => Some(Self::Dense),
             _ => None,
         }
     }
 
-    pub(crate) const fn single(ty: &Type) -> Option<Self> {
+    pub(crate) fn single(ty: &Type) -> Option<Self> {
         match Self::of(ty) {
             Some(shape @ (Self::Optional | Self::Result)) => Some(shape),
             _ => None,
@@ -196,12 +218,13 @@ impl TraversalShape {
             Self::Sequence => ContextKind::Sequence,
             Self::Optional => ContextKind::Optional,
             Self::Result => ContextKind::Result,
-            Self::Abstract(_) => return None,
+            Self::Dense | Self::Abstract(_) => return None,
         })
     }
 
     pub(crate) fn parts(self, ty: &Type) -> Option<(&Type, Option<&Type>)> {
         match (self, ty) {
+            (Self::Dense, ty) => ty.array_element().map(|item| (item, None)),
             (Self::Abstract(head), Type::ApplyCtor(id, payload)) if head == *id => {
                 Some((payload, None))
             }
@@ -211,6 +234,7 @@ impl TraversalShape {
 
     pub(crate) fn wrap(self, item: Type, error: Option<&Type>) -> Type {
         match self {
+            Self::Dense => Type::dense_array(item),
             Self::Abstract(id) => Type::ApplyCtor(id, Box::new(item)),
             concrete => concrete
                 .concrete_kind()
@@ -398,6 +422,19 @@ impl ContextSignature {
             return None;
         }
         let shape = TraversalShape::of(ty)?;
+        if shape == TraversalShape::Dense {
+            // Cartesian applicative choices do not yet define a dense result.
+            // Raw qualified short-circuit actions keep their sequence contract.
+            return matches!(
+                self.kind,
+                ContextKind::Optional
+                    | ContextKind::Result
+                    | ContextKind::Action
+                    | ContextKind::ActRes
+                    | ContextKind::ActOpt
+            )
+            .then_some(shape);
+        }
         // Raw qualified short-circuit operations retain their original
         // sequence contract. The nominal Monad instances support every
         // finite structure admitted to abstract traversal.

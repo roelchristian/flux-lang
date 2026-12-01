@@ -67,6 +67,8 @@ pub struct InferResult {
     /// Template variables in declaration (type argument) order.
     pub(crate) schema_params: HashMap<NominalId, Vec<u32>>,
     pub constructors: HashMap<SymbolId, Constructor>,
+    pub(crate) ordered_effects:
+        std::collections::BTreeMap<NominalId, crate::core::operation::OrderedEffectCarrier>,
     pub(crate) contextual_methods:
         std::collections::BTreeMap<(NominalId, crate::core::operation::ContextMethod), SymbolId>,
     pub(crate) nominal_constructor_positions:

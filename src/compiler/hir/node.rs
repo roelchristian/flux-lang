@@ -47,6 +47,7 @@ pub enum Target {
     /// Invoke an admitted contextual method from the lexical constructor
     /// witness. Ordinary builtin aliases are still not admitted HIR targets.
     Contextual(CoreOp, u32),
+    OrderedContext(CoreOp, crate::types::NominalId),
     /// One concrete source context method selected by the checked type.
     NominalContext(crate::core::operation::ContextMethod, SymbolId),
     Constructor(SymbolId),

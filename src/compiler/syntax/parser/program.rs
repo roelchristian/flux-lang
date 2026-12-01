@@ -354,7 +354,7 @@ impl Parser {
                 }
                 p.entry = Some(e);
                 p.entry_start = Some(start);
-            } else if (self.peek() == "instance"
+            } else if (matches!(self.peek(), "instance" | "traversal")
                 || ContextMethod::declaration(self.peek()).is_some())
                 && (self.at(self.pos + 2) == "::"
                     || (self.at(self.pos + 2) == "["
@@ -460,6 +460,7 @@ impl Parser {
     }
     fn context_declaration(&mut self) -> PResult<ContextDecl> {
         let kind = self.next()?;
+        let ordered_effect = kind.text == "traversal";
         let consolidated = kind.text == "instance";
         let expected = ContextMethod::declaration(&kind.text).unwrap_or_default();
         let owner = self.next()?;
@@ -500,6 +501,25 @@ impl Parser {
                 opener.start,
                 format!("an {} declaration requires an indented body", kind.text),
             ));
+        }
+        if ordered_effect {
+            if payload.is_some() {
+                return Err(Error::new(
+                    kind.start,
+                    "an ordered traversal carrier must be unary",
+                ));
+            }
+            self.expect("value")?;
+            self.expect_item_boundary()?;
+            self.expect("}")?;
+            self.expect_item_boundary()?;
+            return Ok(ContextDecl {
+                owner: linked,
+                payload: None,
+                methods: Vec::new(),
+                ordered_effect: true,
+                start: kind.start,
+            });
         }
         let mut methods = Vec::with_capacity(if consolidated { 6 } else { expected.len() });
         while self.peek() != "}" && !self.peek().is_empty() {
@@ -585,6 +605,7 @@ impl Parser {
             owner: linked,
             payload,
             methods,
+            ordered_effect: false,
             start: kind.start,
         })
     }

@@ -30,6 +30,7 @@ pub struct Program {
 pub(crate) struct ContextDecl {
     pub(crate) owner: String,
     pub(crate) payload: Option<usize>,
+    pub(crate) ordered_effect: bool,
     pub(crate) methods: Vec<(crate::core::operation::ContextMethod, String)>,
     pub(crate) start: usize,
 }

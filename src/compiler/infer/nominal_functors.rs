@@ -1,7 +1,7 @@
 //! A nominal context registers each source callable's own rank-one signature.
 use super::{function, AnnotationVariable, Engine, R};
 use crate::{
-    core::operation::ContextMethod,
+    core::operation::{ContextMethod, OrderedEffectCarrier},
     parser::{Program, Stmt},
     types::{
         nominal_context_requirements, valid_nominal_context_scheme, Class, Constraint,
@@ -85,6 +85,9 @@ impl Engine<'_> {
                         .is_some_and(|&arity| arity > 0)
                 })
                 .ok_or_else(|| self.err("context owner must be a generic nominal type"))?;
+            if declaration.ordered_effect {
+                continue;
+            }
             let arity = self.nominal_arities[&owner];
             let position = self.result.nominal_payload_positions.get(&owner).copied();
             if let Some(supplied) = declaration.payload {
@@ -271,7 +274,41 @@ impl Engine<'_> {
                 );
             }
         }
+        for declaration in program
+            .context_instances
+            .iter()
+            .filter(|d| d.ordered_effect)
+        {
+            self.start = declaration.start;
+            let owner = self
+                .schema_id(&declaration.owner)
+                .cloned()
+                .ok_or_else(|| self.err("unknown ordered traversal owner"))?;
+            if self.result.nominal_payload_positions.get(&owner) != Some(&0)
+                || ![
+                    ContextMethod::Map,
+                    ContextMethod::Pure,
+                    ContextMethod::Apply,
+                ]
+                .iter()
+                .all(|role| {
+                    self.result
+                        .contextual_methods
+                        .contains_key(&(owner.clone(), *role))
+                })
+            {
+                return Err(self.err("ordered traversal requires a separate explicit Applicative for the same unary owner"));
+            }
+            let carrier = self.result.schema_params.get(&owner)
+                .zip(self.schemas.get(&owner))
+                .and_then(|(params, row)| OrderedEffectCarrier::of_record(params, row))
+                .ok_or_else(|| self.err("ordered traversal requires one value field containing the payload in Optional or Action"))?;
+            if self.result.ordered_effects.insert(owner, carrier).is_some() {
+                return Err(self.err("duplicate ordered traversal declaration"));
+            }
+        }
         let capabilities = std::sync::Arc::make_mut(&mut self.cx.capabilities);
+        capabilities.register_ordered_effects(self.result.ordered_effects.keys().cloned());
         capabilities.register_context_methods(self.result.contextual_methods.keys().cloned());
         capabilities.register_nominal_payloads(self.result.nominal_payload_positions.clone());
         for ((owner, role), needs) in requirements {
