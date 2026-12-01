@@ -306,6 +306,10 @@
     "stdout": "[[] [a] [ab] [abc] [abcd]]\n[[ab] [bc] [cd]]\n([[]], [])\n"
   },
   {
+    "entry": "examples/modules/algebra/checked-batch-demo.flx",
+    "stdout": "ok array [2 2] [4 9 16 25]\nok array [1 2] [1/4 1/16]\nok [array [2 2] [4 9 16 25]]\nok ?1 array [2 2] [4 9 16 25]\nerr empty batch\nconstructed\n[2 2]\nok [array [2 2] [4 9 16 25]]\n[2 2]\nerr empty batch\n"
+  },
+  {
     "entry": "examples/modules/algebra/contraction-demo.flx",
     "stdout": "ok ([2 2], [58 64 139 154])\nok ([3 3], [0b 0b 1b 0b 0b 0b 0b 0b 0b])\nok ([], [212])\nok 31\n"
   },

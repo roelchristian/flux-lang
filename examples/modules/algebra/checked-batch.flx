@@ -1,0 +1,10 @@
+<< "./ring.flx" : algebra
+>> (stage, batch)
+
+stage(w: algebra.semiring[~a], xs: [|~a | ~m ~n]): [|~a | ~m ~n] ^ s :=
+    ? (> (*/ (#. xs)) 0n)
+        (^1 (@: (\ x -> @@2 (.multiply w) x x) xs))
+        (^0 "empty batch")
+
+batch(w: algebra.semiring[~a], lift/1: (array[~a] ^ s) -> ~m[array[~a]], source: ~t[array[~a]]): ~m[~t[array[~a]]] | traversable ~t, traversal ~m :=
+    @>/ (\ xs -> @ lift (stage w xs)) source

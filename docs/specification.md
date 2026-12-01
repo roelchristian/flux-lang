@@ -1625,7 +1625,10 @@ saturated application. Computed configurations and opaque callables can
 leave a dynamic shape; neither the summary nor proof changes operand
 evaluation or runtime array checks.
 For a shaped Result the proof applies to the
-annotated branch, not to whether that branch will occur. For example,
+annotated branch, not to whether that branch will occur. Direct dense
+`@>/` and `@//` under concrete Optional and Result preserve the input
+shape in the present or successful array; a Result error keeps its own
+payload and does not inherit the input shape. For example,
 `lin.solve` returns a successful array with the shape of its vector or matrix
 right-hand side, or an ordinary typed error such as `singular`.
 
