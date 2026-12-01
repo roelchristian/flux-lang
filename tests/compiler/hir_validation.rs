@@ -407,3 +407,41 @@ out : (z -> z) -> !(z^s) -> !(z^s) := &act.map_result
         "{error}"
     );
 }
+
+#[test]
+fn forged_ordering_callback_is_rejected_before_output() {
+    let program = checked(
+        r#"<< "arr"
+good(x:z):z := x
+bad(x:z):b := > x 0z
+bad_callback := &bad
+!^ =>
+    ! print "not emitted"
+    ! print (>: &good [2z 1z])
+    ! print (arr.grade &good [2z 1z])
+"#,
+    );
+    let bad_callback = ExprId(
+        program
+            .arena
+            .iter()
+            .position(|node| node.ty.to_string() == "z->b")
+            .expect("fixture includes a Boolean-returning callback"),
+    );
+    for op in [CoreOp::SortAsc, CoreOp::ArrayGrade] {
+        let mut forged = program.clone();
+        let args = forged
+            .arena
+            .iter_mut()
+            .find_map(|node| match &mut node.kind {
+                ExprKind::Call(Target::Builtin(target), args) if *target == op => Some(args),
+                _ => None,
+            })
+            .expect("fixture exercises the checked ordering primitive");
+        args[0] = bad_callback;
+        let mut sink = Vec::new();
+        let failure = hir_eval::run_with_output(&forged, &mut sink).unwrap_err();
+        assert_eq!(failure.structured().unwrap().category, Category::InvalidHir);
+        assert!(sink.is_empty());
+    }
+}

@@ -8,7 +8,7 @@ use num_bigint::BigInt;
 use num_integer::Integer;
 use num_rational::BigRational;
 use num_traits::{One, Signed, Zero};
-use std::fmt;
+use std::{cmp::Ordering, fmt};
 
 pub(in crate::hir_eval) const MAX_DECIMAL_SCALE: u32 = 10_000;
 const SCALE_LIMIT: &str = "decimal scale exceeds the resource limit (10000)";
@@ -112,6 +112,10 @@ impl Decimal {
 
     pub(in crate::hir_eval) fn is_negative(&self) -> bool {
         self.coefficient.is_negative()
+    }
+
+    pub(in crate::hir_eval) fn order_at_same_scale(&self, other: &Self) -> Option<Ordering> {
+        (self.scale == other.scale).then(|| self.coefficient.cmp(&other.coefficient))
     }
 
     pub(in crate::hir_eval) fn exact(&self) -> NumericResult<BigRational> {

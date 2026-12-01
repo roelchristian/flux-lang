@@ -1,8 +1,8 @@
 //! Explicit indexed sequence operations. Unlike dense-array operations these
 //! consume and produce ordinary, potentially nested Flux sequences.
 use super::super::{
-    error, exact_i128, exact_index, invariant, numeric_reduce, order, order_metered, resources,
-    sort_work, wide, CoreOp, Domain, Eval, Function, Ordering, Rc, Span, Type, R, V,
+    error, exact_i128, exact_index, invariant, numeric_reduce, ordering, resources, wide, CoreOp,
+    Domain, Eval, Function, Rc, Span, Type, R, V,
 };
 use crate::{
     hir_eval::resources::{SharedValues, TrackedVec},
@@ -264,7 +264,7 @@ fn grade(selector: &V, input: &V, types: &[Type], eval: &mut Eval<'_>, span: Spa
     };
     let input = seq(input, span)?;
     let mut keys = TrackedVec::try_with_capacity(input.len()).map_err(|why| error(span, why))?;
-    for (i, value) in input.iter().enumerate() {
+    for value in input {
         let key = eval.apply_unary(
             selector.clone(),
             value.clone(),
@@ -272,40 +272,15 @@ fn grade(selector: &V, input: &V, types: &[Type], eval: &mut Eval<'_>, span: Spa
             (**key).clone(),
             span,
         )?;
-        keys.try_push((key, i)).map_err(|why| error(span, why))?;
+        keys.try_push(key).map_err(|why| error(span, why))?;
     }
-    // The checker proves a single Ord domain. Confirm the runtime values
-    // agree with it before the stable sort, which expects a total ordering.
-    if let Some((first, _)) = keys.first() {
-        for (key, _) in keys.iter() {
-            order_metered(first, key).map_err(|why| {
-                if why == resources::WORK_LIMIT {
-                    error(span, why)
-                } else {
-                    invariant(span, why)
-                }
-            })?;
-        }
-    }
-    let work =
-        sort_work(keys.len(), keys.iter().map(|(key, _)| key)).map_err(|why| error(span, why))?;
-    eval.charge_work(work, span)?;
-    let mut failure = None;
-    keys.sort_by(|(left, _), (right, _)| match order(left, right) {
-        Ok(cmp) => cmp,
-        Err(why) => {
-            failure = Some(why);
-            Ordering::Equal
-        }
-    });
-    if let Some(why) = failure {
-        return Err(invariant(span, why));
-    }
+    let permutation = ordering::permutation(&keys, |key| key, false, eval, span)?;
     SharedValues::try_collect(
         keys.len(),
         span,
-        keys.iter()
-            .map(|&(_, index)| Ok(exact_i128(index as i128 + 1, Domain::Natural))),
+        permutation
+            .iter()
+            .map(|&index| Ok(exact_i128(index as i128 + 1, Domain::Natural))),
     )
     .map(V::Sequence)
 }

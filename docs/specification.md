@@ -1203,6 +1203,15 @@ order. A duplicate by Flux key equivalence (including equal decimal values
 with different scales) is a fatal error at the duplicate key **before** its
 value is evaluated. Rendering and mapping preserve insertion order.
 
+Sequence and table sorts (including deferred query sorts when run) and
+sequence grading evaluate a key once per input item in source order.
+They agree on ascending order, and descending order also preserves the
+relative input order of equal keys. A failed comparison is a fatal
+diagnostic, never equality. The runtime charges the logical comparison
+allowance before sorting, tracks permutation storage, and checks
+cancellation periodically during native ordering. One scalar native
+comparison is not itself interrupted by cancellation.
+
 ### Attached relational keys
 
 An attached nonempty list of selectors supplies a key without a written
