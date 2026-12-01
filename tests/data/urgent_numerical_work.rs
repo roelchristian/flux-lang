@@ -83,7 +83,7 @@ fn polynomial_work_accounts_for_wide_coefficient_arithmetic() {
         r#"
 << "poly"
 !^ =>
-    big := ^ 2z 1024n
+    big := ** 2z 1024n
     cs := [big big]
     ! print "before"
     answer := poly.eval cs big

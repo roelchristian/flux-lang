@@ -3,7 +3,7 @@
 Flux is an executable mathematical notation: a statically typed, tacit-first,
 array-oriented functional language for mathematics, data transformation and
 general computation. Its strict prefix notation writes `+ 2 3` for addition.
-**Draft 0.85 Oeconomia** uses the same checked interpreter for scripts and
+**Draft 0.86 Canonica** uses the same checked interpreter for scripts and
 the REPL.
 
 The [Oeconomia corpus](benchmarks/oeconomia/README.md) checks that compact
@@ -42,14 +42,10 @@ covers shape-preserving dense traversal and checked effect carriers. For
 computed extents, independent batch frames, and explicit broadcast
 contracts, try [shape frames](examples/mathematics/shape-frames.flx).
 
-Canonical syntax is the CLI default. For older code, migrate to 0.41
-first, then use `flux migrate --to 0.45 FILE` to update modifier and array
-spellings together. For compact cardinality or pipeline spellings in
-0.51 source, run `flux migrate --to 0.52 FILE`. Migration prints a checked
-candidate without editing the file. Select
-`flux --historical-syntax` to run compatibility source without migrating it.
-[Review Brevitas lexical boundaries](docs/specification.md#brevitas-spelling-changes)
-by hand; the migration command has no Brevitas target.
+Scripts, imports, the REPL, and the Rust embedding use one canonical
+syntax. See the [migration guide](docs/migration.md) for converting
+older files without running or editing them, or for replaying them
+with the pinned historical tool.
 
 ## A small program
 
@@ -77,4 +73,5 @@ and [layout rules](docs/specification.md#restricted-offside-syntax).
 - [Language reference](docs/specification.md): authoritative syntax and semantics.
 - [Implementation guide](docs/implementation.md): contributor checks, benchmarks,
   and [host limits](docs/implementation.md#runtime-policy).
+- [Migration guide](docs/migration.md): convert older source or replay a pinned tool.
 - [Changelog](CHANGELOG.md): release highlights.

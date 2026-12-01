@@ -47,7 +47,11 @@ pending := print "do not print this"
         expect_output(f.run(mode), "Salve, munde.\n");
     }
 
-    let f = script(r#"!{ ! print "must handle the result"; () };"#);
+    let f = script(
+        r#"! =>
+    ! print "must handle the result"
+    ()"#,
+    );
     for mode in [Some("check"), Some("hir"), None] {
         let out = f.run(mode);
         let stderr = String::from_utf8_lossy(&out.stderr);
@@ -467,11 +471,11 @@ none:?s := ?0
     );
 
     for binding in [
-        r#"x := json.decode "1";"#,
-        r#"x:(?())^jsonerr := json.decode "null";"#,
-        r#"x:r^jsonerr := json.decode "1";"#,
+        r#"x := json.decode "1""#,
+        r#"x:(?())^jsonerr := json.decode "null""#,
+        r#"x:r^jsonerr := json.decode "1""#,
     ] {
-        let source = format!("<< \"json\"; {binding} !{{ () }};");
+        let source = format!("<< \"json\"\n{binding}\n! =>\n    ()\n");
         let f = script(&source);
         let checked = f.run(Some("check"));
         let stderr = String::from_utf8_lossy(&checked.stderr);
@@ -488,14 +492,13 @@ fn oversized_regex_and_json_inputs_fail_recoverably() {
     let doc = "a".repeat((1 << 20) + 1);
     let source = format!(
         r#"
-<< "rx";
-<< "json";
-<< "res";
-!{{ ^{{
-    d:s^jsonerr := json.decode "\"{doc}\"";
-    ^? ! print (res.ok (rx.find "{pattern}" "ab"),res.ok d);
-    ()
-}} }};
+<< "rx"
+<< "json"
+<< "res"
+!^ =>
+    d:s^jsonerr := json.decode "\"{doc}\""
+    ! print (res.ok (rx.find "{pattern}" "ab"),res.ok d)
+
 "#
     );
     let f = script(&source);
@@ -513,16 +516,19 @@ fn json_decode_bounds_total_numeric_expansion_per_document() {
     nums.push("0");
     let over_limit = format!("[{}]", nums.join(","));
     let source = format!(
-        r#"<< "json";
-<< "res";
-decode(s:s):[d]^jsonerr := json.decode s;
-!{{
-    status := ^= res.map (\xs -> "success") (decode "{over_limit}") {{
-        invalidjson _ : "syntax error";
-        jsonshape note : note;
-    }};
-    ^= ! print (status,res.ok (decode "{at_limit}")) {{ _ : (); }};
-}};"#
+        r#"<< "json"
+<< "res"
+decode(s:s):[d]^jsonerr := json.decode s
+! =>
+    status := (^= res.map (\xs -> "success") (decode "{over_limit}") =>
+        invalidjson _ : "syntax error"
+        jsonshape note : note
+    )
+    (^= ! print (status,res.ok (decode "{at_limit}")) =>
+        _ : ()
+    )
+    ()
+"#
     );
     let f = script(&source);
     f.check_hir();

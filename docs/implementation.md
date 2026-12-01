@@ -70,13 +70,15 @@ Paths in this table are relative to `src/`.
 | `diagnostics`, `cli`, `tooling` | Source diagnostics, CLI and REPL, formatter, help and migration |
 
 Public reexports (`check`, `eval`, `parser`, `semantic`, `builtins`) are
-independent of the internal directory layout. Source, file-graph, formatter
-and REPL admission use canonical `SyntaxPolicy::default()`. Embeddings opt
-in to `Historical` with `*_with_syntax`; for both syntax and runtime options,
-use `run_source_with_options_and_syntax` or
-`run_path_with_options_and_syntax`. The CLI environment switch does not
-apply to the Rust API. Raw `lexer::lex` keeps historical token boundaries
-for compatibility tools and does not admit a program.
+independent of the internal directory layout. Ordinary source, file-graph,
+formatter, and REPL admission use the canonical grammar. Embeddings can
+choose resource and execution options independently of source syntax.
+Replace deprecated check, run, interface, and format `*_with_syntax` calls
+with their ordinary counterparts. Compatibility wrappers can select
+`Canonical`, not `Historical`. Ordinary lexing and parsing also use
+canonical token boundaries. The [migration workflow](migration.md) is the
+boundary for older grammars;
+a legacy reader must not add another configuration to ordinary admission.
 
 ## Machina execution
 
@@ -411,19 +413,24 @@ the owning target rather than standalone files at the root of `tests`, so
 Cargo does not link another integration binary. The
 [example harness](../examples/README.md#inputs-and-verification) exercises
 ordinary and strict HIR with both policies in isolated directories.
-Prefer canonical syntax in new fixtures. Keep historical spellings where
-fixtures test compatibility, migration, or run against older releases.
+Use canonical source for ordinary compiler, tooling, and runtime fixtures.
+Keep older spellings only in migration fixtures, explicit rejection tests,
+or when replaying a pinned older release.
 
 To change the advertised language draft, edit
 [`language-release.txt`](../language-release.txt), the opening draft label
 in the README and language reference, and the latest numbered changelog
-heading. The tooling tests compare those labels against the manifest and
-the actual CLI banner. The Cargo package version tracks the Rust
+heading. Update the top range in the changelog index, or add a new range pointing
+at the newest numbered heading. Keep the older anchors. The tooling tests
+compare those labels against the manifest and the actual CLI banner. The Cargo package version tracks the Rust
 implementation independently.
 
 For before/after checks, build a locked release from the
 [pre-cleanup typed baseline](https://github.com/roelchristian/flux-lang/tree/cbb2e915087f7d6437d7e5e9d572430d640426dc)
-as `BEFORE`. That tree preserves the retired test-only `legacy-oracle`
+as `BEFORE` for workloads it can admit canonically. For pre-Ordo performance
+replay, use the benchmark scripts and compatible binaries from the pinned
+[pre-Canonica checkout](https://github.com/roelchristian/flux-lang/tree/00d2805582265ca939cc2fbb2d2a22e77d0b4778).
+The pre-cleanup tree preserves the retired test-only `legacy-oracle`
 feature, its API and the historical measurement replay instructions.
 
 ```sh

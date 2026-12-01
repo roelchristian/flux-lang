@@ -27,104 +27,98 @@ def fault(name, source, anchor, stdout, diagnostic):
 
 
 def fixed():
-    late_producer = """a := form [3n] [1e308r 1e308r 1r];
-b := form [3n] [1r 1r 0r];
-!^{
-    ! print "before";
-    ! print +/ (/ a b);
-    ! print "unreachable";
-};
+    late_producer = """a := form [3n] [1e308r 1e308r 1r]
+b := form [3n] [1r 1r 0r]
+!^ =>
+    ! print "before"
+    ! print +/ (/ a b)
+    ! print "unreachable"
 """
     # A fused execution must not overflow the sum of the first two cells
     # before the complete, partial producer gets to its later zero divisor.
     yield fault("late-producer-before-early-reducer", late_producer, "(/ a b)", "before\n",
                 "division by zero")
 
-    strided = """a := |: (form [2n 2n] [1r 1r 1e308r 1r]);
-b := |: (form [2n 2n] [1r 0r 1e-308r 1r]);
-!^{
-    ! print "before";
-    ! print / a b;
-};
+    strided = """a := |: (form [2n 2n] [1r 1r 1e308r 1r])
+b := |: (form [2n 2n] [1r 0r 1e-308r 1r])
+!^ =>
+    ! print "before"
+    ! print / a b
 """
     # Physical order reaches a zero divisor first; logical order overflows.
     yield fault("logical-nonfinite-before-physical-zero", strided, "/ a b", "before\n",
                 "nonfinite")
 
-    operands = """lhs := !^{ ! print "left"; form [2n] [1e308r 1r] };
-rhs := !^{ ! print "right"; form [3n] [1r 2r 3r] };
-!^{
-    ! print "before";
-    ! print <= (* (^? ! lhs) 2r) (^? ! rhs);
-};
+    operands = """lhs := !^ =>
+    ! print "left"
+    form [2n] [1e308r 1r]
+rhs := !^ =>
+    ! print "right"
+    form [3n] [1r 2r 3r]
+!^ =>
+    ! print "before"
+    ! print <= (* (^? ! lhs) 2r) (^? ! rhs)
 """
     yield fault("left-producer-before-right-effect", operands, "(* (^? ! lhs)", "before\nleft\n",
                 "nonfinite")
 
-    mismatch = """xs:[r] := [];
-a := form [2n 0n] xs;
-b := form [3n 1n] [0r 0r 0r];
-!^{
-    ! print "before";
-    ! print / a b;
-};
+    mismatch = """xs:[r] := []
+a := form [2n 0n] xs
+b := form [3n 1n] [0r 0r 0r]
+!^ =>
+    ! print "before"
+    ! print / a b
 """
     yield fault("zero-volume-shape-first", mismatch, "/ a b", "before\n",
                 "incompatible trailing axes")
 
-    legal_empty = """xs:[r] := [];
-a := form [2n 0n] xs;
-b := form [1n] [0r];
-!^{
-    x := / a b;
-    sums := +/ (| (-: a));
-    ! print (dim x, # x, dim sums, ,. sums);
-};
+    legal_empty = """xs:[r] := []
+a := form [2n 0n] xs
+b := form [1n] [0r]
+!^ =>
+    x := / a b
+    sums := +/ (| (-: a))
+    ! print (dim x, # x, dim sums, ,. sums)
 """
     yield Case("zero-volume-makes-no-cell-calls", legal_empty, "([2 0], 0, [2], [0 0])\n")
 
-    rounded = """a := |: (form [3n 2n] [1e16r 1r 1r 1e16r -1e16r -1e16r]);
-!^{
-    ! print (dim (+/ (* a 0.5r)), ,. (+/ (* a 0.5r)));
-};
+    rounded = """a := |: (form [3n 2n] [1e16r 1r 1r 1e16r -1e16r -1e16r])
+!^ =>
+    ! print (dim (+/ (* a 0.5r)), ,. (+/ (* a 0.5r)))
 """
     # The first lane is left-associative and loses its half; the second
     # lane loses it by putting the small value before the enormous value.
     yield Case("ordered-real-reduction-rounded-prefix", rounded, "([2], [0 0])\n")
 
-    signs = """a := form [2n] [-0.0r 0.0r];
-b := form [2n] [1r -1r];
-!^{
-    ! print (,. (* (-: a) -1r), ,. (-: (* a -0.0r)), ,. (<= (| a) (| b)));
-};
+    signs = """a := form [2n] [-0.0r 0.0r]
+b := form [2n] [1r -1r]
+!^ =>
+    ! print (,. (* (-: a) -1r), ,. (-: (* a -0.0r)), ,. (<= (| a) (| b)))
 """
     yield Case("signed-zero-through-total-stages", signs, "([-0 0], [-0 0], [1b 1b])\n")
 
-    conversions = """a := form [2n] [9007199254740993z 9007199254740995z];
-b := form [2n] [9007199254740992r 9007199254740994r];
-!^{
-    ! print ,. (<= (:r a) (| b));
-};
+    conversions = """a := form [2n] [9007199254740993z 9007199254740995z]
+b := form [2n] [9007199254740992r 9007199254740994r]
+!^ =>
+    ! print ,. (<= (:r a) (| b))
 """
     yield Case("compact-conversion-ordered-nearest-even", conversions, "[1b 0b]\n")
 
-    transcendental = """<< "math";
-a := form [2n] [-0.0r 0.0r];
-b := form [2n] [0.0r -0.0r];
-!^{
-    ! print (,. (math.sin a), ,. (math.tanh b));
-    ! print ,. (<= (math.sin a) (math.cos (math.tanh b)));
-};
+    transcendental = """<< "math"
+a := form [2n] [-0.0r 0.0r]
+b := form [2n] [0.0r -0.0r]
+!^ =>
+    ! print (,. (math.sin a), ,. (math.tanh b))
+    ! print ,. (<= (math.sin a) (math.cos (math.tanh b)))
 """
     yield Case("two-total-transcendental-branches", transcendental, "([-0 0], [0 -0])\n[1b 1b]\n")
 
-    rank_four = """base := :r (form [2n 1n 3n 2n] (.. 1z 12z));
-a := |: base;
-b := form [1n 2n] [2r 8r];
-!^{
-    mask := <= (| (-: a)) b;
-    ! print (dim mask, ,. mask);
-};
+    rank_four = """base := :r (form [2n 1n 3n 2n] (.. 1z 12z))
+a := |: base
+b := form [1n 2n] [2r 8r]
+!^ =>
+    mask := <= (| (-: a)) b
+    ! print (dim mask, ,. mask)
 """
     # The transposed coordinates correspond to original offsets
     # 6*w + 2*v + u, with w (and RHS limit) in the trailing dimension.
@@ -165,17 +159,16 @@ def permuted_section(rng, index):
     ]
     expected_sums = [Fraction(sum(row), -2) for row in grid]
     literals = vector((v for row in cells for v in row), "r")
-    source = f"""<< "arr";
-xs:[r] := {literals};
-ys:[r] := {vector(rhs, "r")};
-base := form {dims(rows, cols)} xs;
-a := arr.sect {dims(*starts)} {dims(*counts)} (|: base);
-b := form {dims(height)} ys;
-!^{{
-    test := || (&& (<= (| (-: a)) (* (| b) 0.5r)) 1b) (~ (< (:r a) 2r));
-    sums := +/ (-: (* a 0.5r));
-    ! print (dim test, ,. test, dim sums, ,. (:q sums));
-}};
+    source = f"""<< "arr"
+xs:[r] := {literals}
+ys:[r] := {vector(rhs, "r")}
+base := form {dims(rows, cols)} xs
+a := arr.sect {dims(*starts)} {dims(*counts)} (|: base)
+b := form {dims(height)} ys
+!^ =>
+    test := || (&& (<= (| (-: a)) (* (| b) 0.5r)) 1b) (~ (< (:r a) 2r))
+    sums := +/ (-: (* a 0.5r))
+    ! print (dim test, ,. test, dim sums, ,. (:q sums))
 """
     return Case(
         f"logical-layout-{index:02d}", source,
@@ -184,35 +177,36 @@ b := form {dims(height)} ys;
     )
 
 
-EFFECTFUL_DAG = """lhs := !^{ ! print "left"; form [4n] [1r 2r 3r 4r] };
-rhs := !^{ ! print "right"; form [4n] [10r 20r 30r 40r] };
-!^{
-    ! print "before";
-    test := <= (-: (^? ! lhs)) (* (^? ! rhs) 0.5r);
-    ! print test;
-    ! print "after";
-};
+EFFECTFUL_DAG = """lhs := !^ =>
+    ! print "left"
+    form [4n] [1r 2r 3r 4r]
+rhs := !^ =>
+    ! print "right"
+    form [4n] [10r 20r 30r 40r]
+!^ =>
+    ! print "before"
+    test := <= (-: (^? ! lhs)) (* (^? ! rhs) 0.5r)
+    ! print test
+    ! print "after"
 """
 EFFECTFUL_OUTPUT = "before\nleft\nright\narray [4] [1b 1b 1b 1b]\nafter\n"
 
-READY_DAG = """a := form [4n] [-0.0r 2r -1r 9r];
-b := form [4n] [10r 3r 2r 0r];
-!^{
-    ! print "before";
-    test := <= (| (-: a)) (* b 0.5r);
-    ! print test;
-    ! print "after";
-};
+READY_DAG = """a := form [4n] [-0.0r 2r -1r 9r]
+b := form [4n] [10r 3r 2r 0r]
+!^ =>
+    ! print "before"
+    test := <= (| (-: a)) (* b 0.5r)
+    ! print test
+    ! print "after"
 """
 READY_OUTPUT = "before\narray [4] [1b 0b 1b 0b]\nafter\n"
 
-READY_REDUCTION = """a := form [2n 3n] [2r 4r 6r 8r 10r 12r];
-!^{
-    ! print "before";
-    test := +/ (-: (* a 0.5r));
-    ! print test;
-    ! print "after";
-};
+READY_REDUCTION = """a := form [2n 3n] [2r 4r 6r 8r 10r 12r]
+!^ =>
+    ! print "before"
+    test := +/ (-: (* a 0.5r))
+    ! print test
+    ! print "after"
 """
 REDUCTION_OUTPUT = "before\narray [2] [-6 -15]\nafter\n"
 
@@ -309,13 +303,13 @@ def check_memory(arms):
 
 
 def inspect_only(candidate):
-    source = """<< "io";
-x := :r (form [2n] [1z 2z]);
-!^{
-    ! io.write "must-not-exist" "plan executed a program";
-    ! print <= (| (-: x)) (* x 0.5r);
-    ! print ^/ x;
-};
+    source = """<< "io"
+<< "math"
+x := :r (form [2n] [1z 2z])
+!^ =>
+    ! io.write "must-not-exist" "plan executed a program"
+    ! print <= (| (-: x)) (* x 0.5r)
+    ! print math.sqrt x
 """
     with TemporaryDirectory(prefix="flux-plan-inspection-") as temp:
         root = Path(temp)

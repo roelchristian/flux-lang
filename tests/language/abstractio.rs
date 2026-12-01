@@ -97,6 +97,7 @@ fn canonical_callback_values_have_no_implicit_unary_wrapper() {
         "&1:(@: cb)",
         "& =>\n    @: cb",
         "&1: =>\n    @: cb",
+        "&(@: &(@ cb .))",
     ] {
         fixture.write(
             "main.flx",
@@ -106,16 +107,13 @@ fn canonical_callback_values_have_no_implicit_unary_wrapper() {
         );
         let result = run(&fixture, true, "profile", true);
         assert_eq!(result.stdout, b"[2 3 4 5 6]\n");
-        counts.push((work(&result), work(&run(&fixture, false, "profile", true))));
+        counts.push(work(&result));
     }
-    let (modern, historical) = counts[0];
-    assert_eq!(counts[2], (modern, historical));
     assert!(
-        counts.iter().all(|&(value, _)| value == modern),
+        counts[..4].iter().all(|&value| value == counts[0]),
         "{counts:?}"
     );
-    assert_eq!(counts[1], counts[3]);
-    assert!(historical > counts[1].1, "{counts:?}");
+    assert!(counts[4] > counts[0], "{counts:?}");
 }
 
 #[test]

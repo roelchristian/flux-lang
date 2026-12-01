@@ -1,10 +1,11 @@
 //! Lossless source migration for historical spellings. The migration planner
 //! uses bound expression origins, not substrings or reconstructed source.
+mod versioned;
 use crate::{
     builtins,
     lexer::{
-        legacy_boundary, lex, lex_ordo, lex_pre_textus, lex_vicinia, migration_boundary,
-        textus_boundary, vicinitas_boundary, Token,
+        legacy_boundary, lex_historical as lex, lex_ordo, lex_pre_textus, lex_vicinia,
+        migration_boundary, textus_boundary, vicinitas_boundary, Token,
     },
     modules::{self, ImportTarget, LoadedProgram},
     parser::{standard_owners, Expr, SyntaxId, SyntaxPolicy},
@@ -17,6 +18,7 @@ use std::{
     ops::Range,
     path::Path,
 };
+pub use versioned::{migrate_current, migrate_current_graph, MigrationFile, MigrationGraph};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum MigrationTarget {
@@ -95,13 +97,14 @@ struct AliasSite {
 
 fn alias_edits(
     loaded: &LoadedProgram,
+    source: &str,
     tokens: &[Token],
     base: usize,
 ) -> Result<BTreeMap<usize, AliasSite>, Error> {
     let program = &loaded.program;
     let bound = resolve_live(program)?;
     let mut edits = BTreeMap::new();
-    let end = base + loaded.root_source().len();
+    let end = base + source.len();
     for (syntax, expr, span) in program.identified_origins() {
         let (Expr::Call(name, _) | Expr::Ref(name)) = expr else {
             continue;
@@ -134,12 +137,10 @@ fn alias_edits(
 
 fn math_qualifier<'a>(
     loaded: &'a LoadedProgram,
+    root: &Path,
     tokens: &[Token],
 ) -> (std::borrow::Cow<'a, str>, bool) {
-    let imports = loaded
-        .imports()
-        .iter()
-        .filter(|i| i.importer == loaded.root);
+    let imports = loaded.imports().iter().filter(|i| i.importer == root);
     if let Some(native) = imports
         .clone()
         .find(|i| i.target == ImportTarget::Native("math".into()))
@@ -218,9 +219,8 @@ fn verify_alias_bindings(
         let (i, site) = aliases.first_key_value().expect("a rewritten alias exists");
         unsafe_binding(base, &tokens[*i], site.canonical)
     };
-    let candidate =
-        modules::load_virtual_with_syntax(&original.root, rewritten, SyntaxPolicy::Historical)
-            .map_err(|_| first_failure())?;
+    let candidate = modules::load_virtual_historical_for_migration(&original.root, rewritten)
+        .map_err(|_| first_failure())?;
     let bound = resolve_live(&candidate.program).map_err(|_| first_failure())?;
     // Alias replacements keep lexical arities. Changing expression shape
     // would invalidate the postorder positions used for auditing.
@@ -275,12 +275,12 @@ fn concordia(loaded: &LoadedProgram, keep_forks: bool) -> Result<String, Error> 
             "use direct prefix application for a statically known combiner; retain an explicit              generalized fork for a computed combiner, adding `.` as the hook's first branch",
         ));
     }
-    let aliases = alias_edits(loaded, &tokens, base)?;
+    let aliases = alias_edits(loaded, source, &tokens, base)?;
     if aliases.is_empty() {
         return canonical_boundaries(source).map_err(|error| error.offset_by(base));
     }
     let (qualifier, add_math) = if aliases.values().any(|site| site.canonical == "math.sqrt") {
-        math_qualifier(loaded, &tokens)
+        math_qualifier(loaded, &loaded.root, &tokens)
     } else {
         ("math".into(), false)
     };
@@ -350,7 +350,7 @@ fn canonical_boundaries(source: &str) -> Result<String, Error> {
 pub fn migrate_path(path: impl AsRef<Path>, target: MigrationTarget) -> Result<String, PathError> {
     match target {
         MigrationTarget::Concordia => {
-            let loaded = modules::load_with_syntax(path, SyntaxPolicy::Historical)?;
+            let loaded = modules::load_historical_for_migration(path.as_ref(), false)?;
             concordia(&loaded, false).map_err(|error| PathError::semantic(&loaded, error))
         }
         MigrationTarget::Ordo => ordo(path.as_ref()),
@@ -381,7 +381,7 @@ fn numerus(path: &Path) -> Result<String, PathError> {
     let source = old.root_source();
     let mut edits: Vec<_> = old
         .program
-        .legacy_tacit_residuals
+        .legacy_tacit_residuals()
         .iter()
         .filter_map(|at| at.checked_sub(base).filter(|at| *at < source.len()))
         .map(|at| Edit {
@@ -473,11 +473,11 @@ fn migrate_compact_boundaries(
 }
 
 fn ordo(path: &Path) -> Result<String, PathError> {
-    let old = modules::load_for_format_with_syntax(path, SyntaxPolicy::Historical)?;
+    let old = modules::load_historical_for_migration(path, true)?;
     let prepared = checked(&old)?;
     let source = super::ordo::rewrite(&old).map_err(|error| PathError::semantic(&old, error))?;
     let intermediate = (source != old.root_source())
-        .then(|| modules::load_virtual_with_syntax(&old.root, &source, SyntaxPolicy::Historical))
+        .then(|| modules::load_virtual_historical_for_migration(&old.root, &source))
         .transpose()?;
     let laid_out = intermediate.as_ref().unwrap_or(&old);
     let migrated =

@@ -24,10 +24,10 @@ SEED = 0xF1021
 
 def fixed():
     source = expr_program(
-        '<< "arr";\nempty:[z] := [];\n'
-        'cells := form [2n 0n 3n] empty;\n'
-        'sample := arr.sect [1n 1n 1n] [9n 9n 9n] (arr.axes [1n 3n 2n] cells);\n'
-        'scalar := form [] [12z];',
+        '<< "arr"\nempty:[z] := []\n'
+        'cells := form [2n 0n 3n] empty\n'
+        'sample := arr.sect [1n 1n 1n] [9n 9n 9n] (arr.axes [1n 3n 2n] cells)\n'
+        'scalar := form [] [12z]',
         ["(dim sample, # sample, ,. sample)",
          "(dim (+/ sample), ,. (+/ sample), ,. (@/ &- sample))",
          "(dim scalar, # scalar, .: [] scalar, ,. (form [1n] scalar))"],
@@ -39,19 +39,19 @@ def fixed():
     ))
 
     source = expr_program(
-        '<< "arr";\n'
-        'empty:[z] := [];\n'
-        'left := form [2n 0n] empty;\n'
-        'right := form [0n 3n] empty;\n'
-        'd := form [0n] empty;',
+        '<< "arr"\n'
+        'empty:[z] := []\n'
+        'left := form [2n 0n] empty\n'
+        'right := form [0n 3n] empty\n'
+        'd := form [0n] empty',
         ["(dim (arr.mul left right), ,. (arr.mul left right), arr.dot d d)"],
     )
     yield Case("empty-exact-contraction", source, "([2 3], [0 0 0 0 0 0], 0)\n")
 
     source = expr_program(
-        '<< "arr";\n'
-        'a := form [3n 2n] [-0.0r -0.0r 0.0r -0.0r -0.0r 0.0r];\n'
-        'b := arr.sect [1n 1n] [2n 3n] (|: a);',
+        '<< "arr"\n'
+        'a := form [3n 2n] [-0.0r -0.0r 0.0r -0.0r -0.0r 0.0r]\n'
+        'b := arr.sect [1n 1n] [2n 3n] (|: a)',
         ["(dim b, ,. b, ,. (-: (-: (-: b))))",
          "(,. (arr.red 2n &+ b), ,. (arr.scana 2n &+ 0r b))"],
     )
@@ -61,10 +61,10 @@ def fixed():
     ))
 
     source = expr_program(
-        '<< "arr";\n'
-        'decimal := form [2n 1n] [1.20d -0.10d];\n'
-        'z := form [1n 2n] [2z -3z];\n'
-        'q := form [1n 2n] [/ 1q 5q / 1q 7q];',
+        '<< "arr"\n'
+        'decimal := form [2n 1n] [1.20d -0.10d]\n'
+        'z := form [1n 2n] [2z -3z]\n'
+        'q := form [1n 2n] [/ 1q 5q / 1q 7q]',
         ["(dim (+ decimal z), ,. (+ decimal z), ,. (* decimal z))",
          "(,. (+ decimal q), ,. (/ decimal 2z))"],
     )
@@ -74,58 +74,57 @@ def fixed():
     ))
 
     source = (
-        '<< "arr";\n'
-        'none:?z := ?0;\n'
-        'bad(x,y:z):z := ?{ = y 0z : ?! none; _ : + x y; };\n'
-        'data := form [2n 2n] [1z 2z 0z 4z];\n'
-        '!^{\n'
-        '    ! print "before callback";\n'
-        '    ! print ,. (arr.fold 2n &bad 0z data);\n'
-        '    ! print "unreachable";\n'
-        '};\n'
+        '<< "arr"\n'
+        'none:?z := ?0\n'
+        'bad(x,y:z):z := ? =>\n'
+        '    = y 0z : ?! none\n'
+        '    _ : + x y\n'
+        'data := form [2n 2n] [1z 2z 0z 4z]\n'
+        '!^ =>\n'
+        '    ! print "before callback"\n'
+        '    ! print ,. (arr.fold 2n &bad 0z data)\n'
+        '    ! print "unreachable"\n'
     )
     yield Case("callback-failure-provenance", source, "before callback\n", 1,
                ("R0001", location(source, "?! none"), "cannot unwrap ?0"))
 
     source = (
-        '<< "arr";\n'
-        'm := form [2n 3n] [1z 2z 3z 4z 5z 6z];\n'
-        '!^{\n'
-        '    ! print "before section";\n'
-        '    ! print ,. (arr.sect [1n 0n] [2n 3n] m);\n'
-        '    ! print "unreachable";\n'
-        '};\n'
+        '<< "arr"\n'
+        'm := form [2n 3n] [1z 2z 3z 4z 5z 6z]\n'
+        '!^ =>\n'
+        '    ! print "before section"\n'
+        '    ! print ,. (arr.sect [1n 0n] [2n 3n] m)\n'
+        '    ! print "unreachable"\n'
     )
     yield Case("invalid-section-provenance", source, "before section\n", 1,
                ("R0001", location(source, "(arr.sect [1n"), "one-based"))
 
     source = (
-        '!^{\n'
-        '    a := form [2n 1n] [1.0e308r 0r];\n'
-        '    b := form [3n 2n] [1r 2r 3r 4r 5r 6r];\n'
-        '    ! print "before nested operation";\n'
-        '    ! print ,. (+ (* a 2r) b);\n'
-        '    ! print "unreachable";\n'
-        '};\n'
+        '!^ =>\n'
+        '    a := form [2n 1n] [1.0e308r 0r]\n'
+        '    b := form [3n 2n] [1r 2r 3r 4r 5r 6r]\n'
+        '    ! print "before nested operation"\n'
+        '    ! print ,. (+ (* a 2r) b)\n'
+        '    ! print "unreachable"\n'
     )
     yield Case("operand-failure-precedes-outer-shape", source, "before nested operation\n", 1,
                ("R0001", location(source, "(* a 2r"), "nonfinite"))
 
     source = expr_program(
-        'a := form [2n 2n] [1z 2z 3z 4z];\n'
-        'b := form [3n 2n] [1z 2z 3z 4z 5z 6z];',
+        'a := form [2n 2n] [1z 2z 3z 4z]\n'
+        'b := form [3n 2n] [1z 2z 3z 4z 5z 6z]',
         ['"before incompatible shape"', ",. (+ a b)", '"unreachable"'],
     )
     yield Case("incompatible-broadcast-shape", source, "before incompatible shape\n", 1,
                ("R0001", location(source, "(+ a b"), "incompatible trailing axes"))
 
-    source = expr_program('a := form [2n] [20z 31z];',
+    source = expr_program('a := form [2n] [20z 31z]',
                           ['"before exact cap"', ",. (* a 8z)", '"unreachable"'])
     yield Case("host-exact-bit-limit", source, "before exact cap\n", 1,
                ("R0001", location(source, "(* a 8z"), "resource bit limit"),
                limits=(("FLUX_MAX_EXACT_BITS", "7"),))
 
-    source = expr_program('a := form [1n] [1z];', [",. (+ a [2z])"])
+    source = expr_program('a := form [1n] [1z]', [",. (+ a [2z])"])
     yield Case("static-array-sequence-rejection", source, status=1,
                diagnostic=("E0200", location(source, "(+ a [2z]"),
                            "cannot mix a dense array and a sequence"),
@@ -176,14 +175,14 @@ def generated_views(rng, index):
         row = [adjusted[(*lane, i)] for i in range(clipped[-1])]
         spans.append("?0" if not row else f"?1 {row[0] - sum(row[1:])}")
     declaration = (
-        '<< "arr";\n'
-        f'a := form {dims(*grid)} {vector(cells, "z")};\n'
-        f'p := arr.axes {dims(*(axis + 1 for axis in perm))} a;\n'
-        f's := arr.sect {dims(*starts)} {dims(*counts)} p;\n'
-        f'xs:[z] := {vector(broadcast, "z")};\n'
-        f'delta := form {dims(clipped[-1])} xs;\n'
-        'x := + s delta;\n'
-        f'flat := form {dims(prod(clipped))} s;\n'
+        '<< "arr"\n'
+        f'a := form {dims(*grid)} {vector(cells, "z")}\n'
+        f'p := arr.axes {dims(*(axis + 1 for axis in perm))} a\n'
+        f's := arr.sect {dims(*starts)} {dims(*counts)} p\n'
+        f'xs:[z] := {vector(broadcast, "z")}\n'
+        f'delta := form {dims(clipped[-1])} xs\n'
+        'x := + s delta\n'
+        f'flat := form {dims(prod(clipped))} s\n'
     )
     source = expr_program(declaration, [
         "(dim x, ,. x)", "(dim flat, ,. (/ flat 3z))", "(dim (@/ &- x), ,. (@/ &- x))",
@@ -223,11 +222,11 @@ def generated_contractions(rng, index):
     for row in b:
         padded.extend([real_literal(-999), *map(real_literal, row), real_literal(999)])
     declaration = (
-        '<< "arr";\n'
-        f'a := |: (form {dims(k, m)} {vector(transposed)});\n'
-        f'pad := form {dims(k + 1, n + 2)} {vector(padded)};\n'
-        f'b := arr.sect [2n 2n] {dims(k, n)} pad;\n'
-        'c := arr.mul a b;\n'
+        '<< "arr"\n'
+        f'a := |: (form {dims(k, m)} {vector(transposed)})\n'
+        f'pad := form {dims(k + 1, n + 2)} {vector(padded)}\n'
+        f'b := arr.sect [2n 2n] {dims(k, n)} pad\n'
+        'c := arr.mul a b\n'
     )
     # The exact rational render exposes every binary64 bit except sign of zero,
     # which is checked independently by the fixed signed-zero specimen.

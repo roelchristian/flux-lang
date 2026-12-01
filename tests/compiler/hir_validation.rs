@@ -6,7 +6,7 @@ use flux_lang::{
 };
 
 pub(super) fn checked(source: &str) -> hir::HirProgram {
-    let program = crate::support::parse_historical(source).unwrap();
+    let program = flux_lang::parser::parse(source).unwrap();
     semantic::prepare(&program, Mode::Script, Policy::TypedOnly)
         .unwrap()
         .hir()
@@ -72,7 +72,7 @@ nested := make_nested 40z
 
 #[test]
 fn malformed_public_hir_fails_before_any_output() {
-    let mut p = checked("!{ ^= ! print \"not emitted\" { _ : (); }; };");
+    let mut p = checked("! =>\n    (^= ! print \"not emitted\" =>\n        _ : ()\n    )");
     let entry = p.entry.unwrap();
     p.arena[entry.0].kind = ExprKind::Tuple(vec![entry]);
     let mut sink = Vec::new();
@@ -85,7 +85,7 @@ fn malformed_public_hir_fails_before_any_output() {
 
 #[test]
 fn invalid_lift_and_wrong_builtin_arity_are_distinct() {
-    let p = checked("x := + [1z 2z] 3z;");
+    let p = checked("x := + [1z 2z] 3z");
     let i = p
         .arena
         .iter()
@@ -116,7 +116,7 @@ fn invalid_lift_and_wrong_builtin_arity_are_distinct() {
 
 #[test]
 fn missing_entry_or_call_child_is_not_an_index_panic() {
-    let mut p = checked("!{ () };");
+    let mut p = checked("! =>\n    ()");
     p.entry = Some(ExprId(usize::MAX));
     let err = hir_eval::run(&p).unwrap_err();
     assert_eq!(err.structured().unwrap().category, Category::InvalidHir);
@@ -125,10 +125,15 @@ fn missing_entry_or_call_child_is_not_an_index_panic() {
 #[test]
 fn generic_valid_hir_preserves_each_checked_application() {
     let src = r#"
-id(x:~a):~a := x;
-both := (id 8n,id "well");
-square := &{ @* * . . };
-!{ ^= ! print (both,@ square 3q) { _ : (); }; };
+id(x:~a):~a := x
+both := (id 8n,id "well")
+square := (& =>
+    @* * . .
+)
+! =>
+    (^= ! print (both,@ square 3q) =>
+        _ : ()
+    )
 "#;
     let p = checked(src);
     hir::validate(&p).expect("generic HIR with polymorphic and tacit applications");
@@ -137,7 +142,7 @@ square := &{ @* * . . };
 
 #[test]
 fn rejects_cross_closure_load_and_missing_concrete_schema() {
-    let p = checked("aa(x:z):z := x; bb(y:z):z := y; pair := (aa 1z,bb 2z);");
+    let p = checked("aa(x:z):z := x\nbb(y:z):z := y\npair := (aa 1z,bb 2z)");
     let loads = p
         .arena
         .iter()
@@ -158,7 +163,7 @@ fn rejects_cross_closure_load_and_missing_concrete_schema() {
         .message
         .contains("lexical owner"));
 
-    let mut missing = checked("row :: { key:z; }; t:#row := #[];");
+    let mut missing = checked("row :: { key:z }\nt:#row := #[]");
     let table = missing
         .arena
         .iter_mut()
@@ -174,10 +179,20 @@ fn rejects_cross_closure_load_and_missing_concrete_schema() {
 #[test]
 fn escapes_cannot_skip_the_nearest_boundary_or_cross_an_action() {
     for body in [
-        r#"inner:()^ioerr := ^{ ^: missing "inner" }; ^? inner;"#,
-        r#"inner:!(()^ioerr) := !{ ^{ ^: missing "inner" } }; ^? ! inner;"#,
+        r#"inner:()^ioerr := (^ =>
+            ^: missing "inner"
+        )
+        ^? inner"#,
+        r#"inner:!(()^ioerr) := (! =>
+            (^ =>
+                ^: missing "inner"
+            )
+        )
+        ^? ! inner"#,
     ] {
-        let mut p = checked(&format!("!{{ ^{{ {body} () }} }};"));
+        let mut p = checked(&format!(
+            "! =>\n    (^ =>\n        {body}\n        ()\n    )"
+        ));
         let outer = p
             .arena
             .iter()
@@ -207,10 +222,15 @@ fn escapes_cannot_skip_the_nearest_boundary_or_cross_an_action() {
 #[test]
 fn named_call_target_is_checked_before_any_effects() {
     let p = checked(
-        r#"data := 7z;
-f(x:z):z := x;
-g(x,y:z):z := + x y;
-!{ ^{ ^? ! print "not emitted"; ^? ! print f 3z; () } };"#,
+        r#"data := 7z
+f(x:z):z := x
+g(x,y:z):z := + x y
+! =>
+    (^ =>
+        ^? ! print "not emitted"
+        ^? ! print f 3z
+        ()
+    )"#,
     );
     let value = p
         .groups
@@ -249,15 +269,15 @@ fn admits_contextual_result_witnesses_not_inconsistent_public_hir() {
     use flux_lang::types::{Prim, Type};
     let program = checked(
         r#"
-<< "res";
-src:z^s := ^1 3z;
-step(x:z):z^s := ^1 x;
-out:z^s := res.bind &step src;
-identity(x:z):z := x;
-mapped:z^s := @: &identity out;
-collected := res.collect [src out];
-mapper:(z->z)->(z^s)->(z^s) := &@:;
-check := ^+ mapped;
+<< "res"
+src:z^s := ^1 3z
+step(x:z):z^s := ^1 x
+out:z^s := res.bind &step src
+identity(x:z):z := x
+mapped:z^s := @: &identity out
+collected := res.collect [src out]
+mapper:(z->z)->(z^s)->(z^s) := &@:
+check := ^+ mapped
 "#,
     );
     let invalid = |op, reference: bool| {

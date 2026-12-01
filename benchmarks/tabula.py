@@ -1,5 +1,9 @@
 #!/usr/bin/env python3
-"""Paired checked table benchmark (one million rows is explicitly opt-in)."""
+"""Paired checked table benchmark (one million rows is explicitly opt-in).
+
+Use binaries that accept the same canonical fixtures. For comparisons
+involving historical syntax, replay the scripts at revision 00d2805.
+"""
 import argparse
 import json
 from pathlib import Path
@@ -11,15 +15,15 @@ from paired import Arm, arm_records, emit, rss_tool, run_workload
 
 
 def row_range(n):
-    return f'<< "df";\nxs := .. 1z {n}z;\n'
+    return f'<< "df"\nxs := .. 1z {n}z\n'
 
 
 def scripts(n):
-    setup = row_range(n) + 't := #: .{ first := xs; second := xs; third := xs; };\n'
-    pick = 'pick(r:.{ first:z; second:z; third:z; }) := .{ c := .third r; a := .first r; };\n'
+    setup = row_range(n) + 't := #: .{ first := xs, second := xs, third := xs }\n'
+    pick = 'pick(r:.{ first:z, second:z, third:z }) := .{ c := .third r, a := .first r }\n'
     for name, definitions, steps, var, first, last, columns in (
         ("wide-setup", setup, "", "t", "first", "third", 3),
-        ("project-rename", setup + pick, "p := df.select &pick t;", "p", "c", "a", 2),
+        ("project-rename", setup + pick, "p := df.select &pick t", "p", "c", "a", 2),
     ):
         yield emit(
             f"{name}-{n}", "tabula", definitions, steps,
@@ -28,10 +32,10 @@ def scripts(n):
         )
     m = min(n, 8192)
     group = (
-        row_range(m) + 't := #: .{ bucket := % xs 17z; item := xs; };\n'
-        'summ(k:z,rows:#.{ bucket:z; item:z; }) := .{ bucket := k; count := # rows; total := +/ .item rows; };'
+        row_range(m) + 't := #: .{ bucket := % xs 17z, item := xs }\n'
+        'summ(k:z,rows:#.{ bucket:z, item:z }) := .{ bucket := k, count := # rows, total := +/ .item rows }'
     )
-    yield emit(f"grouped-sum-{m}", "tabula", group, "out := df.agg &.bucket &summ t;",
+    yield emit(f"grouped-sum-{m}", "tabula", group, "out := df.agg &.bucket &summ t",
                ["# out", "+/ .count out", "+/ .total out"],
                [min(m, 17), m, m * (m + 1) // 2], rows=m, groups=min(m, 17))
 
@@ -39,7 +43,7 @@ def scripts(n):
 def native_scripts(n):
     buckets = min(n, 257)
     setup = (
-        row_range(n) + f't := #: .{{ bucket := % xs {buckets}z; item := xs; }};'
+        row_range(n) + f't := #: .{{ bucket := % xs {buckets}z, item := xs }}'
     )
     # Count and sum have independently specified output witnesses. Preserve
     # first-occurrence order (1...buckets-1, then 0) in both checks.
@@ -52,13 +56,13 @@ def native_scripts(n):
         ("sum", "df.sumby &.bucket &.item t", n * (n + 1) // 2, first_sum),
     ):
         yield emit(
-            f"native-{name}-{n}", "tabula-ii", setup, f"g := {operation};",
+            f"native-{name}-{n}", "tabula-ii", setup, f"g := {operation}",
             ["# g", "+/ .value g", "(?! (.: 1n .key g))", "(?! (.: 1n .value g))"],
             [buckets, total, first_key, head], rows=n, groups=buckets, scope=scope,
         )
     setup += (
-        f'\nkeys := .. 0z {buckets-1}z;\n'
-        'ref := #: .{ lookup := keys; reading := + 1z (* keys 2z); };'
+        f'\nkeys := .. 0z {buckets-1}z\n'
+        'ref := #: .{ lookup := keys, reading := + 1z (* keys 2z) }'
     )
     # A one-to-one match per left record avoids a multiplicity-driven
     # explosion. Include full-order first/last sentinels and a checksum of
@@ -66,7 +70,7 @@ def native_scripts(n):
     full, rem = divmod(n, buckets)
     readings_sum = full * buckets * buckets + rem * (rem + 2)
     yield emit(f"native-join-{n}", "tabula-ii", setup,
-               "joined := *= &.bucket &.lookup t ref;",
+               "joined := *= &.bucket &.lookup t ref",
                ["# joined", "+/ .reading .2 joined",
                 "(?! (.: 1n .item .1 joined))", f"(?! (.: {n}n .item .1 joined))"],
                [n, readings_sum, 1, n], rows=n, right_rows=buckets,
@@ -75,8 +79,8 @@ def native_scripts(n):
 
 def main():
     p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument("before", type=Path)
-    p.add_argument("after", type=Path)
+    p.add_argument("before", type=Path, help="baseline supporting the canonical workloads")
+    p.add_argument("after", type=Path, help="candidate supporting the canonical workloads")
     p.add_argument("--rows", type=int, default=8192)
     p.add_argument("--large", action="store_true")
     p.add_argument("--runs", type=int, default=5)

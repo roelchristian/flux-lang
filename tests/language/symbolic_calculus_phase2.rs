@@ -4,32 +4,37 @@ use super::fixture::{rejects, Fixture};
 fn ordinary_tacit_and_reference_forms_are_first_class_functions() {
     Fixture::new(
         r#"
-<< "str";
-inc(x:z):z := + x 1z;
-twice(x:z):z := * x 2z;
-plus(x,y:z):z := + x y;
+<< "str"
+inc(x:z):z := + x 1z
+twice(x:z):z := * x 2z
+plus(x,y:z):z := + x y
 
-ordinary := @. &twice &inc;
-same := @. &. &.;
-pair := @, &inc &twice;
-product := @& &inc &str.trim;
-tacitpair := &{ @, inc twice };
-tacitproduct := &{ @& inc str.trim };
-curried := @. &plus &inc;
-swap := &{2: @, $2 $1 };
-compose := &@.;
-compose_result := @@ compose (&twice,&inc);
-pair_first := @ &@, &inc;
-product_first := @ &@& &inc;
-from_pair := @ pair_first &twice;
-from_product := @ product_first &str.trim;
-!^{
-    ! print (@ ordinary 3z,@ compose_result 4z,@ @ curried 3z 5z);
-    ! print (@ same 7z,@ same "flux");
-    ! print (@ pair 4z,@ tacitpair 4z,@ from_pair 4z);
-    ! print (@ product (4z,"  star  "),@ tacitproduct (4z,"  star  "),@ from_product (4z,"  star  "));
-    ! print @@ swap (1z,"word");
-};
+ordinary := @. &twice &inc
+same := @. &. &.
+pair := @, &inc &twice
+product := @& &inc &str.trim
+tacitpair := (& =>
+    @, inc twice
+)
+tacitproduct := (& =>
+    @& inc str.trim
+)
+curried := @. &plus &inc
+swap := (& =>
+    2: @, $2 $1
+)
+compose := &@.
+compose_result := @@ compose (&twice,&inc)
+pair_first := @ &@, &inc
+product_first := @ &@& &inc
+from_pair := @ pair_first &twice
+from_product := @ product_first &str.trim
+!^ =>
+    ! print (@ ordinary 3z,@ compose_result 4z,@ @ curried 3z 5z)
+    ! print (@ same 7z,@ same "flux")
+    ! print (@ pair 4z,@ tacitpair 4z,@ from_pair 4z)
+    ! print (@ product (4z,"  star  "),@ tacitproduct (4z,"  star  "),@ from_product (4z,"  star  "))
+    ! print @@ swap (1z,"word")
 "#,
     )
     .accepts("", "(8, 10, 9)\n(7, flux)\n((5, 8), (5, 8), (5, 8))\n((5, star), (5, star), (5, star))\n(word, 1)\n");
@@ -39,23 +44,22 @@ from_product := @ product_first &str.trim;
 fn construction_evaluates_operands_once_in_caller_effect_order() {
     Fixture::new(
         r#"
-inc(x:z):z := + x 1z;
+inc(x:z):z := + x 1z
 make(label:s):!((z->z)^ioerr) :=
-    !{
-        ^{
-            ^? ! print label;
+    (! =>
+        (^ =>
+            ^? ! print label
             &inc
-        }
-    };
-!^{
-    composed := @. (^? ! make "left") (^? ! make "right");
-    paired := @, (^? ! make "pair-left") (^? ! make "pair-right");
-    product := @& (^? ! make "product-left") (^? ! make "product-right");
-    ! print "ready";
-    ! print (@ composed 3z,@ composed 5z);
-    ! print @ paired 6z;
-    ! print @ product (7z,8z);
-};
+        )
+    )
+!^ =>
+    composed := @. (^? ! make "left") (^? ! make "right")
+    paired := @, (^? ! make "pair-left") (^? ! make "pair-right")
+    product := @& (^? ! make "product-left") (^? ! make "product-right")
+    ! print "ready"
+    ! print (@ composed 3z,@ composed 5z)
+    ! print @ paired 6z
+    ! print @ product (7z,8z)
 "#,
     )
     .accepts(
@@ -73,13 +77,12 @@ fn callbacks_are_delayed_and_keep_each_combinators_application_order() {
     ] {
         let script = format!(
             r#"
-left(x:z):z := ?! (.: 2n [x]);
-right(x:z):z := // x 0z;
-combined := {operator} &left &right;
-!^{{
-    ! print "constructed";
-    ! print @ combined {input};
-}};
+left(x:z):z := ?! (.: 2n [x])
+right(x:z):z := // x 0z
+combined := {operator} &left &right
+!^ =>
+    ! print "constructed"
+    ! print @ combined {input}
 "#
         );
         let fixture = Fixture::new(&script);
@@ -97,24 +100,20 @@ combined := {operator} &left &right;
 #[test]
 fn lexical_compatibility_and_formatting_preserve_the_surface() {
     const SOURCE: &str = r#"
-inc(x:z):z := + x 1z;
-twice(x:z):z := * x 2z;
-container := .{fn := &inc;};
-slot := (&twice,&inc);
-keep := @, &. &.;
-parallel := @& &inc &twice;
-!^{
-    ! print (@&inc 4z,@.fn container 6z,@.1 slot 5z);
-    ! print (@ keep 4z,@ parallel (2z,4z));
-};
+inc(x:z):z := + x 1z
+twice(x:z):z := * x 2z
+container := .{fn := &inc}
+slot := (&twice,&inc)
+keep := @, &. &.
+parallel := @& &inc &twice
+!^ =>
+    ! print (@ &inc 4z, @ .fn container 6z, @ .1 slot 5z)
+    ! print (@ keep 4z,@ parallel (2z,4z))
 "#;
     const STDOUT: &str = "(5, 7, 10)\n((4, 4), (3, 8))\n";
     Fixture::new(SOURCE).accepts("", STDOUT);
-    let formatted = crate::support::format_historical(SOURCE).unwrap();
-    assert_eq!(
-        crate::support::format_historical(&formatted).unwrap(),
-        formatted
-    );
+    let formatted = flux_lang::format_source(SOURCE).unwrap();
+    assert_eq!(flux_lang::format_source(&formatted).unwrap(), formatted);
     let tokens = |source| {
         flux_lang::lexer::lex(source)
             .unwrap()
@@ -123,10 +122,10 @@ parallel := @& &inc &twice;
             .collect::<Vec<_>>()
     };
     assert_eq!(
-        tokens("@&f @&. @&{ . } @&,. @& &f &g @, f g @,. @.field @.1"),
+        tokens("@&f @&. @(& =>\n    .\n) @&,. @& &f &g @, f g @,. @.field @.1"),
         [
-            "@", "&", "f", "@", "&", ".", "@", "&{", ".", "}", "@", "&", ",.", "@&", "&", "f", "&",
-            "g", "@,", "f", "g", "@", ",.", "@", ".field", "@", ".1",
+            "@&", "f", "@&", ".", "@", "(", "&", "=>", ".", ")", "@&", ",.", "@&", "&", "f", "&",
+            "g", "@,", "f", "g", "@,", ".", "@.", "field", "@.", "1",
         ]
     );
     assert_eq!(tokens(&formatted), tokens(SOURCE));
@@ -135,19 +134,16 @@ parallel := @& &inc &twice;
 
 #[test]
 fn product_requires_an_exact_pair_and_expansive_operands_stay_monomorphic() {
-    rejects("f := @& &. &.; bad := @ f (1z,2z,3z);", &["cannot unify"]);
-    rejects("f := &{2: @& . . };", &["requires one pair input"]);
-    rejects("f := @, &.;", &["missing operand 2 of 2"]);
-    rejects(
-        "f := &{ @& . };",
-        &["product requires two function operands"],
-    );
+    rejects("f := @& &. &.\nbad := @ f (1z,2z,3z)", &["cannot unify"]);
+    rejects("f := (& =>\n    2: @& . .\n)", &["requires unary input"]);
+    rejects("f := @, &.", &["missing operand 2 of 2"]);
+    rejects("f := (& =>\n    @& .\n)", &["expected tacit operand"]);
     rejects(
         r#"
-make(u: ()) := &.;
-unshared := @. (make ()) &.;
-a := @ unshared 1z;
-b := @ unshared "text";
+make(u: ()) := &.
+unshared := @. (make ()) &.
+a := @ unshared 1z
+b := @ unshared "text"
 "#,
         &["cannot unify"],
     );

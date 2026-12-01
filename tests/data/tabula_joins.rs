@@ -133,13 +133,15 @@ fn extended_key_callbacks_evaluate_right_before_left() {
         equivalent(
             &format!(
                 r#"
-<< "df";
-l := #: .{{ t := [0z]; }};
-r := #: .{{ t := [0z]; }};
-none:?z := ?0;
-lf(x:.{{t:z;}}):z := // 1z .t x;
-rf(x:.{{t:z;}}):z := ?! none;
-!^{{ ! print "before"; ! print # ({operation} l r); }};
+<< "df"
+l := #: .{{ t := [0z] }}
+r := #: .{{ t := [0z] }}
+none:?z := ?0
+lf(x:.{{t:z }}):z := // 1z .t x
+rf(x:.{{t:z }}):z := ?! none
+!^ =>
+    ! print "before"
+    ! print # ({operation} l r)
 "#
             ),
             Outcome::Fault {
@@ -200,10 +202,12 @@ r := #: .{ t := [1z 2z 3z 4z] }
         equivalent(
             &format!(
                 r#"
-<< "df";
-l := #: .{{ t := {l}; }};
-r := #: .{{ t := {r}; }};
-!^{{ ! print "before"; ! print # (df.asof &.t &.t 0z ?0 l r); }};
+<< "df"
+l := #: .{{ t := {l} }}
+r := #: .{{ t := {r} }}
+!^ =>
+    ! print "before"
+    ! print # (df.asof &.t &.t 0z ?0 l r)
 "#
             ),
             Outcome::Fault {
@@ -240,9 +244,10 @@ fn malformed_asof_control_operands_are_rejected() {
         equivalent(
             &format!(
                 r#"
-<< "df";
-xs := #: .{{ t := [1.00d 2.50d]; }};
-!^{{ ! print # (df.asof &.t &.t {args} xs xs); }};
+<< "df"
+xs := #: .{{ t := [1.00d 2.50d] }}
+!^ =>
+    ! print # (df.asof &.t &.t {args} xs xs)
 "#
             ),
             Outcome::Fault {
@@ -259,10 +264,12 @@ fn established_pair_joins_admit_duplicate_output_under_the_memory_budget() {
     for op in ["*=", "*?"] {
         let source = format!(
             r#"
-i := .. 1z 257z;
-l := #: .{{ key := * i 0z; id := i; }};
-r := #: .{{ key := * i 0z; id := i; }};
-!^{{ ! print "before"; ! print # ({op} &.key &.key l r); }};
+i := .. 1z 257z
+l := #: .{{ key := * i 0z, id := i }}
+r := #: .{{ key := * i 0z, id := i }}
+!^ =>
+    ! print "before"
+    ! print # ({op} &.key &.key l r)
 "#,
         );
         equivalent(

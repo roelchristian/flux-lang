@@ -61,7 +61,7 @@ def main():
         directory = Path(tmp)
         for declarations in args.declarations:
             (directory / "sample.flx").write_text(
-                "idy(x:z):z := x;\n" + "".join(f"x{i}:z := {i or 1}z;\n" for i in range(declarations)),
+                "idy(x:z):z := x\n" + "".join(f"x{i}:z := {i or 1}z\n" for i in range(declarations)),
                 encoding="ascii",
             )
             for label, executable, cmd in [

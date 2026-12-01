@@ -7,12 +7,24 @@ for later snapshots.
 
 | Drafts | Changes |
 | --- | --- |
+| [0.86](#draft-086-canonica) | Canonical-only execution and explicit source migration |
 | [0.85–0.78](#draft-085-oeconomia) | Symbolic derivation, contraction, structures, and syntax measurements |
 | [0.77–0.72](#draft-077-potestas-ii) | Effects, shapes, comprehensions, traversal, and Brevitas |
 | [0.71–0.64](#draft-071-probatio-ii) | Nominal instances, evidence, and canonical defaults |
 | [After 0.63–0.56](#after-draft-063) | Algebraic witnesses, effects, and constructor polymorphism |
 | [0.53–0.40](#draft-053-monas-ii) | Contextual operators, text, neighborhoods, and syntax migration |
 | [0.39 and earlier](#draft-039) | Runtime, arrays, streams, and foundational drafts |
+
+## Draft 0.86 Canonica
+
+- Admit canonical syntax across the CLI, REPL, imported modules, and Rust
+  checking, formatting, and execution. The historical CLI flag and
+  environment override no longer enable execution.
+- Convert supported older source explicitly with `migrate --from VERSION
+  --to current`. Add `--graph` to review changed import candidates.
+  Migration does not execute code or write files. The [migration guide](docs/migration.md)
+  lists supported profiles, intermediate conversion targets, and the
+  pinned tool for historical execution.
 
 ## Draft 0.85 Oeconomia
 

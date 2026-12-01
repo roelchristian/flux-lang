@@ -27,7 +27,9 @@ vocabulary belongs principally to libraries.
 Flux shall retain strict prefix application, lexically determinable arity and
 unambiguous grammatical structure. Parsing shall remain independent of type
 inference and runtime values. Equivalent computations should admit a clear
-canonical expression.
+canonical expression. The language admits one current source grammar;
+migration is an explicit source-conversion workflow, not a second mode of
+ordinary execution.
 
 ## IV. Static certainty
 

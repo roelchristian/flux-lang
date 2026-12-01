@@ -8,7 +8,7 @@ use flux_lang::{
 
 #[test]
 fn dictionary_hir_requires_homogeneous_pairs_and_an_admissible_key_type() {
-    let template = checked("d := #{ 1z : 2z; 3z : 4z }; !^{ ! print d; };");
+    let template = checked("d := #{ 1z : 2z, 3z : 4z }\n!^ =>\n    ! print d");
     let id = template
         .arena
         .iter()
@@ -46,7 +46,7 @@ fn dictionary_hir_requires_homogeneous_pairs_and_an_admissible_key_type() {
 
 #[test]
 fn empty_dictionary_hir_cannot_claim_a_sequence_key_even_without_a_sample() {
-    let mut p = checked("d:{s:q}:=#{};");
+    let mut p = checked("d:{s:q}:=#{}");
     let node = p
         .arena
         .iter_mut()

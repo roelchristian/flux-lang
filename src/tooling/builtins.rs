@@ -43,7 +43,7 @@ fn list() -> String {
             .filter(|spelling| builtins::syntax_status(spelling) == Some(SyntaxStatus::Canonical)),
     );
     format!(
-        "Canonical builtins (query a name for details):\n{}\n\nHistorical spellings (require --historical-syntax):\n{}\n\nRecognized, not implemented:\n{}",
+        "Canonical builtins (query a name for details):\n{}\n\nHistorical spellings (migration only):\n{}\n\nRecognized, not implemented:\n{}",
         names.into_iter().collect::<Vec<_>>().join(" "),
         historical.into_iter().collect::<Vec<_>>().join(" "),
         recognized.into_iter().collect::<Vec<_>>().join(" "),

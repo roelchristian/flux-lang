@@ -155,17 +155,18 @@ large := stream.range 170141183460469231731687303715884105727n 2n
 #[test]
 fn type_checks_are_static_including_first_class_hir() {
     for source in [
-        r#"<< "stream"; bad := stream.from 3n;"#,
-        r#"<< "stream"; bad := stream.filter &. (stream.range 0n 1n);"#,
-        r#"<< "stream"; bad : stream[z] := stream.range 0n 1n;"#,
-        r#"<< "stream"; bad : n -> [n] := &stream.collect;"#,
-        r#"<< "stream"; bad(x: stream[z]): b := = x x;"#,
+        r#"<< "stream"
+bad := stream.from 3n"#,
+        r#"<< "stream"
+bad := stream.filter &. (stream.range 0n 1n)"#,
+        r#"<< "stream"
+bad : stream[z] := stream.range 0n 1n"#,
+        r#"<< "stream"
+bad : n -> [n] := &stream.collect"#,
+        r#"<< "stream"
+bad(x: stream[z]): b := = x x"#,
     ] {
-        assert!(
-            flux_lang::check_source_with_syntax(source, flux_lang::SyntaxPolicy::Historical)
-                .is_err(),
-            "{source}"
-        );
+        assert!(flux_lang::check_source(source).is_err(), "{source}");
     }
     for (source, reference) in [
         (

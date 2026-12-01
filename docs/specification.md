@@ -1,6 +1,6 @@
 # Flux language reference
 
-**Draft 0.85 Oeconomia**
+**Draft 0.86 Canonica**
 
 Normative language and library rules, with reference implementation limits
 identified separately. See [examples](../examples/README.md),
@@ -64,11 +64,9 @@ are processed in the ordinary form only. The layout engine ignores
 delimiters, indentation, arrows and comments inside the literal. Module
 paths still use ordinary single-line quoted strings.
 
-Pre-Textus canonical programs can write compact cardinality like
-`#"hello"`. Run `flux migrate --to 0.52 FILE` on that 0.51 source to
-print a checked, equivalent candidate with a separating space. It does
-not execute or edit the file. Migrate affected imported source files
-first. The historical scanner retains its old boundaries.
+Pre-Textus code can spell cardinality as `#"hello"`. To preserve that
+meaning, write `# "hello"`; see the [migration guide](migration.md)
+for safe conversion.
 
 ### Checked interpolation
 
@@ -82,8 +80,8 @@ Write `{{` and `}}` for literal braces; braces in ordinary strings remain litera
 Within a field, quotes, comments and delimiters follow the ordinary expression
 grammar. Outside a field they are string data. In canonical syntax, write a
 separate pipeline placeholder and string with a space (`$ "..."`), not as an
-attached interpolation opener. For old compact pipeline syntax,
-`flux migrate --to 0.52 FILE` also inserts this separating space.
+attached interpolation opener. Apply the same separation when reviewing
+pre-Textus pipeline source.
 
 ```flux
 name := "Flux"
@@ -178,15 +176,13 @@ An authored semicolon separates stages inside a
 statement, record-field, or dimension separator. In comments and literals
 it remains ordinary text.
 
-The CLI, formatter, REPL and Rust embedding APIs default to canonical
-syntax for the root source and its imports. Computational scopes use
+The CLI, formatter, REPL, and Rust embedding APIs admit canonical syntax
+for both the root source and its imports. Computational scopes use
 indentation, not authored braces or inline `=> (...)`. Braces still
-delimit data and types. Use `flux --historical-syntax COMMAND` or pass
-`SyntaxPolicy::Historical` to an explicit `*_with_syntax` embedding
-entry point for an unmigrated program. Both policies share checking and
-execution. Migration uses its own explicit version-specific readers.
+delimit data and types. Older grammars can only be read for explicit
+[migration](migration.md), not for ordinary checking or execution.
 
-In canonical source, genuine builtin uses of `^`, `^/`, `&:`, and
+Genuine builtin uses of `^`, `^/`, `&:`, and
 unqualified `take`, `drop`, `slice`, `flat`, and `tr` require the
 [replacement spellings](#canonical-spelling-and-compatibility).
 Shadowed names, qualified members such as `stream.take`, and caret
@@ -238,32 +234,15 @@ for the final statement's propagation rule.
 
 ### Concordia source migration
 
-Migration prints a root-file candidate without running or overwriting
-any file. Import graphs supply lexical identities and arities. Migrate
-dependencies first, inspect the candidate at its original module
-location, then run `flux fmt` and `flux check`. Comments and literal
-contents are preserved.
-
-`flux migrate --to 0.40 FILE` rewrites the resolved builtin arithmetic
-and collection spellings in the
-[compatibility table](#canonical-spelling-and-compatibility). It leaves
-shadowed names and caret type/failure uses alone. Square root uses an
-existing Math alias or adds a fresh one, unless that could rebind a
-native error constructor. The tool refuses changes to callable identity
-and reports legacy forks or hooks that need manual review.
+For older arithmetic and collection names, see the
+[canonical replacement table](#canonical-spelling-and-compatibility)
+and the [intermediate converters](migration.md#intermediate-conversion-targets).
 
 ### Ordo source migration
 
-`flux migrate --to 0.41 FILE` rewrites historical scopes and separators,
-applies safe Concordia spelling changes, and compares checked HIR under
-the two grammars. Source locations may change; types, operation evidence,
-ordering and shape guards may not.
-
-Manual conversion may be needed for legacy anonymous operand grammars,
-inline `=> (...)` scopes or ambiguous hooks. Write `(.) =>` for identity
-followed by a separate pure scope; group reified identity as `(&.) =>`
-when needed in historical source. If `^/` requires a new Math import,
-run the 0.40 migration and review that import first.
+For authored computational braces and semicolon separators, see the
+[migration guide](migration.md). Canonical braces delimit data and types;
+offside blocks delimit computational scopes.
 
 ### Brevitas forms at a glance
 
@@ -293,9 +272,9 @@ constraints.
 ### Brevitas spelling changes
 
 Compact exports and unquoted native imports are optional; quoted source
-paths and parenthesised export lists do not need conversion. There is no
-automatic Brevitas migration target; review boundaries and compare checked
-and executed results when changing an existing program.
+paths and parenthesised export lists do not need conversion. When
+[migrating older source](migration.md), review lexical boundaries that
+cannot safely be inferred from syntax alone.
 
 Review adjacent selectors before switching historical source to canonical
 Brevitas. In older source `.outer.inner root` was two prefix selectors,
@@ -385,8 +364,9 @@ value := %% 4z 3z
 
 Canonical lexing reserves an attached run of exactly two percent signs
 for this spelling. Write `% %` for two adjacent primitive uses.
-Historical syntax still treats the compact percent pair as two primitive
-tokens. Longer percent runs are not additional source operators.
+Longer percent runs are not additional source operators. An older source
+file using the compact pair as two primitive tokens needs a separating
+space.
 
 ## Tacit function algebra
 
@@ -410,10 +390,9 @@ an explicit arity on one member.
 
 In `name/N => BODY`, N fixes both direct operands and tacit inputs.
 Keep it when ignoring inputs (`first/2 => $1`, `constant/3 => 42z`) or
-returning a residual function (`difference/1 => -`). Historical mode
-defaults omitted arities to one regardless of evidence; use
-`flux migrate --to 0.46 FILE` on canonical pre-Numerus source to make
-formerly implicit unary arities explicit where needed.
+returning a residual function (`difference/1 => -`). Pre-Numerus source
+used an implicit unary default; when migrating, write that arity explicitly
+if lexical inference would otherwise change it.
 
 The body can be inline or indented. A line-ending `Name =>` in
 expression position constructs a nominal record only if Name resolves
@@ -571,7 +550,7 @@ Parentheses delimit one tacit body, not a tuple or call. For example,
 `&(- $2 $1)` subtracts the first argument from the second and
 `@: &(* . .) xs` maps a square callback. Layout equivalents
 `& =>` and `&N: =>` use the same lexical, capture and generalization
-rules. Braced anonymous functions and forks require historical syntax.
+rules. Historical braced anonymous functions and forks are not canonical.
 
 Omit the unary source to build reusable transforms:
 `&(@: sq)`, `&(?: (> . 0z))`, `&(@[] 3n +/)`, `&(@[ +/)`,
@@ -962,7 +941,8 @@ Write compounds as one token; the longest eligible spelling wins.
 Separate independent tokens: `* .` versus `*.`, `* *` versus `**`,
 `@ &f X` versus product mapping `@&`, `@ .field` versus composition
 `@.`, and `@ #`, `@ ~` or `@* *` versus the corresponding compounds.
-Historical `@.field`, `@.1` and `@&f` split into separate tokens.
+Where older code used compact `@.field`, `@.1` or `@&f` as two tokens,
+write the separating space explicitly.
 Migration and formatting preserve meaningful adjacency in `$1`,
 `.field`, `~a`, `:q`, `&f`, `f/2` and `-2z`. Tacit capture
 `@=` also uses adjacent punctuation, not an ordinary callable token.
@@ -990,35 +970,26 @@ containing a prefix-window reference, or `[&@[]]` for a full-window reference.
 | Unqualified `take`, `drop`, `slice`, `flat`, `tr` | `[:`, `:]`, `sect`, `,.`, `\|:`, respectively. |
 
 `sect` retains its arity; `rev`, `form` and `dim` remain available.
-The old modifier spellings and the tacit hook `@?` require historical
-syntax. Rewriting tacit `@*` or `@.` is optional: both remain valid
+The old modifier spellings and the tacit hook `@?` are not canonical.
+Rewriting tacit `@*` or `@.` is optional: both remain valid
 in canonical source. Respect shadowing, capture timing and evaluation order.
 Keep explicit `@ =>` forks for computed combiners.
 
-`flux migrate --to 0.42 FILE` reads canonical **0.41** input, changes
-authored modifier tokens, and separates older compact tokens that would
-otherwise fuse. Use the earlier migrations for pre-Ordo input and
-`flux check` for already migrated source.
+Use the [migration guide](migration.md) when older compact tokens would
+otherwise fuse under today's grammar.
 
 ### Constantia source migration
 
-`flux migrate --to 0.45 FILE` also reads **0.41** input; it does not
-guess the version from parse success (`@**` can be two older tokens).
-It includes Signa's modifier changes and rewrites resolved calls and
-references: `dim` and native `arr.shape` to `#.`, `form` to `#*`, and
-native `arr.dot`, `arr.mul`, `arr.contract` to `*/.`, `*/:`, `*/#`.
-It resolves native aliases without removing imports, and does not
-rewrite shadowed names, source-module operations, effect composition,
-or `arr.reshape` (which accepts sequences, unlike the broader `#*`).
-Named array operations remain executable.
-
-Write `# .field X` and `*/ .field X` for separate selectors, distinct
-from `#.` and `*/.`. The attached table type `#.{ field : z }` remains
-valid. See the [migration workflow](#concordia-source-migration).
+The [0.45 converter](migration.md#intermediate-conversion-targets) reads 0.41
+source. Review compact `# .field X` and `*/ .field X` boundaries:
+the separating space distinguishes a selector from `#.` and `*/.`.
+The attached table type `#.{ field : z }` and named array operations
+remain canonical.
 
 Help distinguishes operations, function constructors and grammatical
-forms (for example, `flux doc '$'`). `;` only separates comprehension
-stages. `@>` is retired, and `~=` recognized but unimplemented. Use `rev` for reversal, not `~:`.
+forms (for example, `flux doc '$'`). `;` separates comprehension stages.
+`@>` is retired and `~=` is recognized but unimplemented. Use `rev` for
+reversal, not `~:`.
 
 ## Exact and approximate numerics
 
@@ -1161,8 +1132,8 @@ operand followed by a pure block, group the identity as `(.)` before
 For compact data, use commas: `.{ a := 1z, b := 2z }`,
 `row { name := "a", count := 3z }`, and `row :: { name:s, count:z }`.
 The same separators apply to record types and patterns. A final separator
-is optional. Historical semicolon-separated fields require the historical
-policy. Project fields with `.field` and tuple positions
+is optional; semicolon-separated fields are not canonical.
+Project fields with `.field` and tuple positions
 with one-based selectors such as `.1`. A table projection yields a column
 sequence; projection can infer an open field requirement.
 
@@ -1171,8 +1142,8 @@ is one unary selector. Its segments apply from left to right: `.latest.value x`
 means `.value (.latest x)`; `&.latest.value` is its first-class function.
 Ordinary checked projection rules apply at every segment, without implicit
 unwrapping of optional or result values. Whitespace separates two independent
-prefix selectors, as in `.value .latest x`. Historical policy retains the
-old boundary between adjacent selectors.
+prefix selectors, as in `.value .latest x`. Write that space when
+migrating older source that treated adjacent selectors independently.
 
 Use `.= PATH VALUE ROOT` to replace a field or `.@ PATH F ROOT` to
 transform it. These forms require an authored path of named, total record
@@ -1415,8 +1386,8 @@ Keys must satisfy `hash`, and the dictionary preserves insertion order.
 Keys are evaluated and checked for duplicates before their corresponding
 values are evaluated, as in dictionary literals. Dictionary comprehensions
 admit preselection, but not a second semicolon: filter the source before
-constructing the dictionary. This dictionary form is canonical-only:
-historical mode keeps semicolons between dictionary literal entries.
+constructing the dictionary. Ordinary dictionary literals use commas
+between entries.
 
 ```flux
 xs := [1z 2z 3z]
@@ -1871,8 +1842,8 @@ using the same order and optional-cell contract as `@/[AXES]`.
 `f\[AXIS] A` scans one existing axis without changing the shape;
 each lane is inclusive and ordered. These callbacks need not be
 associative, and the derivatives do not fuse, reorder, or execute
-any returned action. Historical syntax retains the old interpretation
-of adjacent punctuation.
+any returned action. In old source, review juxtaposed punctuation where
+it was intended as independent tokens.
 
 ### Attached map and contraction derivatives
 
@@ -1978,11 +1949,9 @@ Omit the source in unary tacit bodies, as in `totals => @[ +/` or
 
 In canonical 0.47 source, an adjacent `@[` could instead start an
 ordinary application whose first operand is a sequence literal. Keep
-the older boundary by writing `@ [`. Use `flux migrate --to 0.48 FILE`
-to print a checked candidate that inserts this space at affected
-authored boundaries. It leaves `@[]`, `@[:`, comments, and literals
-unchanged, and does not edit or execute any file. Migrate affected
-dependencies first.
+the older boundary by writing `@ [`. The
+[0.48 converter](migration.md#intermediate-conversion-targets) can insert this space
+without changing `@[]`, `@[:`, comments, or literals.
 
 ## Relational operations
 
@@ -2279,8 +2248,8 @@ syntax. See the [registry](../src/core/registry/mod.rs) for names and aliases,
 and [relational operations](#relational-operations) for `df`.
 Use `stat` for statistics; see
 [compatibility contracts](#statistical-compatibility-operations) for
-older spellings. The `flux doc` index separates current, historical
-and unavailable operations.
+older library operations that remain available. The `flux doc` index
+distinguishes current operations from those recognized but unavailable.
 
 | Operation | Type |
 |---|---|
@@ -3164,8 +3133,8 @@ automatically gain the short-circuiting rules of a composed context.
 
 Inside an action block, `! wrapped` explicitly forces a composed
 suspension and returns the corresponding Result or Optional outcome. It
-does not force any nested payload. Historical syntax policy still rejects
-the retired I/O spelling `!>`; it is a pure conversion in canonical source.
+does not force any nested payload. Canonical `!>` is solely a pure
+conversion, never the old I/O operation.
 
 | Boundary | Result action | Optional action |
 |---|---|---|
@@ -3867,8 +3836,8 @@ in the shell.
 | `flux FILE [-- ARGS...]`, `flux run-hir FILE [-- ARGS...]` | Run a checked script; the latter explicitly requires checked HIR |
 | `flux check FILE`, `flux hir FILE`, `flux interface FILE` | Check, inspect HIR or list exports without running the script |
 | `flux fmt FILE`, `flux fmt --check FILE` | Print formatted source or check it without rewriting files |
-| `flux migrate --to VERSION FILE` | Print converted source. Targets: [0.40](#concordia-source-migration), [0.41](#ordo-source-migration), [0.42](#canonical-spelling-and-compatibility), [0.45](#constantia-source-migration), [0.46](#tacit-function-algebra), [0.48](#sequence-neighborhoods-vicinitas), [0.52](#raw-and-multiline-strings). |
-| `flux --historical-syntax COMMAND` | Explicitly admit historical source for this command and its imports |
+| `flux migrate --from VERSION --to current [--graph] FILE` | Print checked converted source or a graph of changed candidates; see the [migration guide](migration.md) |
+| `flux migrate --to VERSION FILE` | Run an [intermediate source-only conversion](migration.md#intermediate-conversion-targets) for recovery |
 | `flux doc [NAME]` | List native operations or explain a namespace or operation, e.g. `flux doc lin` or `flux doc '@:'` |
 | `flux plan FILE` | Inspect candidate numerical plans without executing |
 | `flux phases FILE`, `flux profile FILE [-- ARGS...]` | [Time or profile an execution](implementation.md#script-resource-profiling) |

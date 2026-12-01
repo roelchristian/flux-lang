@@ -1,16 +1,15 @@
-<< "io";
+<< "io"
 
 --- Transform an inclusive range without intermediate names.
-squares := |{
-    .. 1 100;
-    ^ $ 2;
-    ?: (> $ 100) $;
+squares := (| =>
+    .. 1 100
+    ** $ 2
+    ?: (> $ 100) $
     +/ $
-};
+)
 
-!{
-    ^{
-        ^? ! io.print squares;
+! =>
+    (^ =>
+        ^? ! io.print squares
         ()
-    }
-};
+    )

@@ -6,51 +6,52 @@ fn parse_module_historical(
     namespace: Option<&str>,
     imports: &[ImportedModule],
 ) -> PResult<Program> {
-    parse_module_with_syntax(source, base, namespace, imports, SyntaxPolicy::Historical)
+    ModuleSyntax::new(source, base, SyntaxPolicy::Historical)?.parse(namespace, imports, false)
 }
 
 fn discover_imports_historical(source: &str, base: usize) -> PResult<Vec<ImportDecl>> {
-    discover_imports_with_syntax(source, base, SyntaxPolicy::Historical)
+    ModuleSyntax::new(source, base, SyntaxPolicy::Historical)?.imports()
 }
 
 fn parse_with_layout_historical(source: &str) -> PResult<Program> {
-    parse_with_layout_and_syntax(source, SyntaxPolicy::Historical)
+    ModuleSyntax::new(source, 0, SyntaxPolicy::Historical)?.parse(None, &[], true)
 }
 
 fn format_historical(source: &str) -> Result<String, crate::Error> {
-    crate::format_source_with_syntax(source, SyntaxPolicy::Historical)
+    crate::tooling::format_source_for_fixture(source, SyntaxPolicy::Historical)
 }
 
 #[test]
 fn entry_start_identifies_opening_bang_after_declarations() {
-    let source = "x := 2; -- explanatory comment\n    !{ x };";
-    assert_eq!(
-        parse_historical(source).unwrap().entry_start,
-        source.find("!{")
-    );
-    assert_eq!(parse_historical("x := 2;").unwrap().entry_start, None);
-    assert_eq!(parse_historical("! { (); };").unwrap().entry_start, Some(0));
+    let source = "x := 2\n\n-- explanatory comment\n\n! =>\n    x\n";
+    assert_eq!(parse(source).unwrap().entry_start, source.find("! =>"));
+    assert_eq!(parse("x := 2\n").unwrap().entry_start, None);
+    assert_eq!(parse("! =>\n    ()\n").unwrap().entry_start, Some(0));
 }
 
 #[test]
 fn arity_missing_surplus_and_strict_prefix() {
-    assert!(parse_historical("p(x,y:n):n := + x y; n := p 2 3;").is_ok());
+    assert!(parse("p(x,y:n):n := + x y\nn := p 2 3\n").is_ok());
     for bad in [
-        "n := + 2;",
-        "n := + 2 3 4;",
-        "n := 2 + 3;",
-        "p(x,y:n):n := + x y; n := p(2,3);",
+        "n := + 2\n",
+        "n := + 2 3 4\n",
+        "n := 2 + 3\n",
+        "p(x,y:n):n := + x y\nn := p(2,3)\n",
     ] {
-        assert!(parse_historical(bad).is_err(), "{bad}");
+        assert!(parse(bad).is_err(), "{bad}");
     }
 }
 
 #[test]
 fn callable_hoisting_and_lexical_shadowing() {
-    let p = parse_historical("a(x:n):n := b x; b(x:n):n := x; k(avg:n):n := avg;                        y := { a := 4; f(x:n):n := + a x; f 3 };").unwrap();
+    let p = parse(concat!(
+        "a(x:n):n := b x\nb(x:n):n := x\nk(avg:n):n := avg\n",
+        "y := =>\n    a := 4\n    f(x:n):n := + a x\n    f 3\n",
+    ))
+    .unwrap();
     assert!(matches!(&p.defs[2], Stmt::Def { body: Expr::Name(n), .. } if n == "avg"));
-    assert!(parse_historical("n := { f(x:n):n := + x k; k := 2; f 1 };").is_err());
-    assert!(parse_historical("n := { k := 1; k := 2; k };").is_err());
+    assert!(parse("n := =>\n    f(x:n):n := + x k\n    k := 2\n    f 1\n").is_err());
+    assert!(parse("n := =>\n    k := 1\n    k := 2\n    k\n").is_err());
 }
 
 #[test]
@@ -223,8 +224,8 @@ fn declarations_store_canonical_types_with_source_offsets() {
 #[test]
 fn malformed_annotation_reports_original_token() {
     let source = "-- comment
-f(x:q^err^e):q := 0;";
-    let problem = parse_historical(source).unwrap_err();
+f(x:q^err^e):q := 0";
+    let problem = parse(source).unwrap_err();
     assert_eq!(problem.start, source.rfind('^').unwrap());
     assert!(problem.message.contains("parentheses"));
 }
@@ -324,10 +325,10 @@ fn linked_nominal_scope_blocks_native_and_foreign_leakage() {
 #[test]
 fn import_discovery_preserves_original_paths_aliases_and_offsets() {
     let src = r#"-- comment
-           x := "! << fake;";
-           << "./folder/lib.flx" : dep;
-           << csv;"#;
-    let imports = discover_imports_historical(src, 500).unwrap();
+x := "! << fake;"
+<< "./folder/lib.flx" : dep
+<< csv"#;
+    let imports = discover_imports(src, 500).unwrap();
     assert_eq!(imports[0].path, "./folder/lib.flx");
     assert_eq!(imports[0].alias, "dep");
     assert_eq!(imports[0].start, 500 + src.find(r#"<< "./folder"#).unwrap());
@@ -337,14 +338,14 @@ fn import_discovery_preserves_original_paths_aliases_and_offsets() {
 #[test]
 fn exact_numerals_keep_inline_threshold_and_raw_wide_spelling() {
     let source = concat!(
-        "max := 170141183460469231731687303715884105727; ",
-        "min := -170141183460469231731687303715884105728; ",
-        "wide := 170141183460469231731687303715884105728; ",
-        "below := -170141183460469231731687303715884105729; ",
-        "deci := -001.23000d; ",
-        "typed := + 340282366920938463463374607431768211456n 0n;"
+        "max := 170141183460469231731687303715884105727\n",
+        "min := -170141183460469231731687303715884105728\n",
+        "wide := 170141183460469231731687303715884105728\n",
+        "below := -170141183460469231731687303715884105729\n",
+        "deci := -001.23000d\n",
+        "typed := + 340282366920938463463374607431768211456n 0n\n"
     );
-    let p = parse_historical(source).unwrap();
+    let p = parse(source).unwrap();
     let body = |i: usize| match &p.defs[i] {
         Stmt::Def { body, .. } => body,
         _ => panic!(),
@@ -376,17 +377,17 @@ fn exact_numerals_keep_inline_threshold_and_raw_wide_spelling() {
 fn wide_literals_do_not_change_prefix_arity_or_lexical_constraints() {
     let wide = "170141183460469231731687303715884105728";
     for bad in [
-        format!("x := + {wide};"),
-        format!("x := + {wide} 1 2;"),
-        format!("x := :d {wide} 2;"),
-        format!("x := -{wide}n;"),
-        format!("x := {wide}e4d;"),
-        format!("x := {wide}.0z;"),
+        format!("x := + {wide}\n"),
+        format!("x := + {wide} 1 2\n"),
+        format!("x := :d {wide} 2\n"),
+        format!("x := -{wide}n\n"),
+        format!("x := {wide}e4d\n"),
+        format!("x := {wide}.0z\n"),
     ] {
-        assert!(parse_historical(&bad).is_err(), "{bad}");
+        assert!(parse(&bad).is_err(), "{bad}");
     }
-    assert!(parse_historical(&format!("x := :d (+ {wide} 2);")).is_ok());
-    assert!(parse_historical(&format!("x := - {wide} 2;")).is_ok());
+    assert!(parse(&format!("x := :d (+ {wide} 2)\n")).is_ok());
+    assert!(parse(&format!("x := - {wide} 2\n")).is_ok());
 }
 
 #[test]
@@ -942,4 +943,48 @@ fn malformed_action_effect_terms_reject_without_relaxing_closed_syntax() {
         node.kind,
         TypeAnnotationKind::EffectAction(row, _) if row.capabilities == ["file_read"] && row.variables == ["file_read"]
     ));
+}
+
+#[test]
+fn ordinary_parsing_only_admits_the_canonical_grammar() {
+    let prior = "n := 42z;";
+    let policy = SyntaxPolicy::Historical;
+    for err in [
+        policy.lex(prior).unwrap_err(),
+        parse_with_syntax(prior, policy).unwrap_err(),
+        parse_module_with_syntax(prior, 10, None, &[], policy).unwrap_err(),
+        parse_with_layout_and_syntax(prior, policy).unwrap_err(),
+        discover_imports_with_syntax("<< io;", 10, policy).unwrap_err(),
+        parse_type_annotation_with_syntax("array[z; 2]", policy).unwrap_err(),
+    ] {
+        assert!(err.message.contains("only available through migration"));
+    }
+    assert!(parse_historical(prior).is_ok());
+    assert!(parse("n := 42z\n").is_ok());
+}
+
+#[test]
+fn migration_trace_records_only_authored_computation_openers() {
+    let source = r#"t :: { value:z; };
+row := .{ value := 4z };
+subject := ?1 5z;
+name := "{ literal ; }";
+kept := ?= subject { ?0 : 0z; ?1 n : n; };
+body := { 2z };
+nested := =>
+    1z
+late := ! { () };
+"#;
+    let parsed = parse_with_layout_historical(source).unwrap();
+    let openers = parsed
+        .legacy_scopes()
+        .iter()
+        .map(|site| (&source[site.opener.clone()], site.replacement))
+        .collect::<Vec<_>>();
+    assert_eq!(openers, vec![("{", "=>"), ("{", "=>"), ("! {", "! =>")]);
+    assert!(parse_historical(source).unwrap().migration_trace.is_none());
+    assert!(parse_with_layout("x := + 1z 2z\n")
+        .unwrap()
+        .migration_trace
+        .is_none());
 }

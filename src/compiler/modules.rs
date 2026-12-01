@@ -2,7 +2,9 @@
 use crate::{
     builtins,
     diagnostic::{Category, Diagnostic, Related, Span},
-    parser::{ImportedModule, ModuleMember, ModuleSyntax, Program, Stmt, SyntaxPolicy},
+    parser::{
+        ImportedModule, MigrationProfile, ModuleMember, ModuleSyntax, Program, Stmt, SyntaxPolicy,
+    },
     semantic::ModuleInput,
     Error,
 };
@@ -152,19 +154,34 @@ struct Loader {
     complete: HashMap<PathBuf, usize>,
     root_text: Option<Arc<str>>,
     formatting: bool,
-    syntax: SyntaxPolicy,
-    migration_lex: MigrationLex,
-    keep_legacy_tacit_arity: bool,
+    profile: LoadProfile,
+    migration_sources: Option<HashMap<PathBuf, Arc<str>>>,
 }
 
 #[derive(Clone, Copy, Default)]
-enum MigrationLex {
+enum LoadProfile {
     #[default]
-    Current,
+    Canonical,
+    Migration(MigrationProfile),
     OrdoRoot,
-    OrdoGraph,
-    ViciniaGraph,
-    PreTextusGraph,
+}
+
+impl LoadProfile {
+    fn read(self, source: &str, base: usize, is_root: bool) -> Result<ModuleSyntax, Error> {
+        match self {
+            Self::Canonical => ModuleSyntax::new(source, base, SyntaxPolicy::Canonical),
+            Self::Migration(profile) => ModuleSyntax::migration(source, base, profile),
+            Self::OrdoRoot => ModuleSyntax::migration(
+                source,
+                base,
+                if is_root {
+                    MigrationProfile::Ordo
+                } else {
+                    MigrationProfile::PreNumerus
+                },
+            ),
+        }
+    }
 }
 
 /// Read a bounded, regular UTF-8 source fragment without parsing or executing it.
@@ -183,9 +200,17 @@ pub fn read_fragment(path: impl AsRef<Path>) -> Result<(PathBuf, String), LoadEr
     Ok((root, text.to_string()))
 }
 
+fn require_canonical(path: &Path, syntax: SyntaxPolicy) -> Result<(), LoadError> {
+    syntax.require_canonical(0).map_err(|error| LoadError {
+        error,
+        sources: SourceMap::default(),
+        path: path.to_owned(),
+    })
+}
+
 /// Load a root program and its explicit local source imports.
 pub fn load(path: impl AsRef<Path>) -> Result<LoadedProgram, LoadError> {
-    load_with_syntax(path, SyntaxPolicy::default())
+    load_path(path.as_ref(), false, LoadProfile::default())
 }
 
 /// Load a file graph with an explicit surface syntax policy.
@@ -193,7 +218,8 @@ pub fn load_with_syntax(
     path: impl AsRef<Path>,
     syntax: SyntaxPolicy,
 ) -> Result<LoadedProgram, LoadError> {
-    load_path(path.as_ref(), false, syntax, false)
+    require_canonical(path.as_ref(), syntax)?;
+    load(path)
 }
 
 /// Load a graph with root-only formatting and migration metadata.
@@ -201,29 +227,60 @@ pub fn load_for_format_with_syntax(
     path: impl AsRef<Path>,
     syntax: SyntaxPolicy,
 ) -> Result<LoadedProgram, LoadError> {
-    load_path(path.as_ref(), true, syntax, false)
+    require_canonical(path.as_ref(), syntax)?;
+    load_path(path.as_ref(), true, LoadProfile::default())
+}
+
+/// Read historical source solely as input to checked migration.
+pub(crate) fn load_historical_for_migration(
+    path: impl AsRef<Path>,
+    formatting: bool,
+) -> Result<LoadedProgram, LoadError> {
+    load_path(
+        path.as_ref(),
+        formatting,
+        LoadProfile::Migration(MigrationProfile::Concordia),
+    )
 }
 
 /// Canonical spelling from before Numerus, keeping the omitted-unary rule.
 pub(crate) fn load_for_numerus_migration(path: &Path) -> Result<LoadedProgram, LoadError> {
-    load_path(path, true, SyntaxPolicy::Canonical, true)
+    load_path(
+        path,
+        true,
+        LoadProfile::Migration(MigrationProfile::PreNumerus),
+    )
+}
+
+/// Check source overlays together, at the original paths, without writing or
+/// falling back to newer syntax for a dependency.
+pub(crate) fn load_migration_graph(
+    path: &Path,
+    profile: MigrationProfile,
+    overlays: HashMap<PathBuf, Arc<str>>,
+) -> Result<LoadedProgram, LoadError> {
+    let mut loader = Loader {
+        profile: LoadProfile::Migration(profile),
+        migration_sources: Some(overlays),
+        ..Loader::default()
+    };
+    let result = fs::canonicalize(path)
+        .map_err(|error| issue(0, format!("cannot resolve root file: {error}")))
+        .and_then(|root| {
+            let root_index = loader.visit(root.clone(), None, None, None)?;
+            Ok((root, root_index))
+        });
+    finish(path, loader, result)
 }
 
 fn load_path(
     path: &Path,
     formatting: bool,
-    syntax: SyntaxPolicy,
-    keep_legacy_tacit_arity: bool,
+    profile: LoadProfile,
 ) -> Result<LoadedProgram, LoadError> {
     let mut loader = Loader {
         formatting,
-        syntax,
-        keep_legacy_tacit_arity,
-        migration_lex: if keep_legacy_tacit_arity {
-            MigrationLex::PreTextusGraph
-        } else {
-            MigrationLex::Current
-        },
+        profile,
         ..Loader::default()
     };
     let begin =
@@ -238,7 +295,7 @@ fn load_path(
 /// Load a source string with an explicit path identity and import base. The
 /// root file itself is not opened; only its declared dependencies are.
 pub fn load_virtual(path: impl AsRef<Path>, source: &str) -> Result<LoadedProgram, LoadError> {
-    load_virtual_with_syntax(path, source, SyntaxPolicy::default())
+    load_virtual_with_profile(path.as_ref(), source, LoadProfile::default())
 }
 
 /// Load an in-memory root source and its imports in the selected syntax.
@@ -247,30 +304,39 @@ pub fn load_virtual_with_syntax(
     source: &str,
     syntax: SyntaxPolicy,
 ) -> Result<LoadedProgram, LoadError> {
-    load_virtual_with_arity_policy(path.as_ref(), source, syntax, false)
+    require_canonical(path.as_ref(), syntax)?;
+    load_virtual(path, source)
+}
+
+pub(crate) fn load_virtual_historical_for_migration(
+    path: &Path,
+    source: &str,
+) -> Result<LoadedProgram, LoadError> {
+    load_virtual_with_profile(
+        path,
+        source,
+        LoadProfile::Migration(MigrationProfile::Concordia),
+    )
 }
 
 pub(crate) fn load_virtual_for_pre_numerus_migration(
     path: &Path,
     source: &str,
 ) -> Result<LoadedProgram, LoadError> {
-    load_virtual_with_arity_policy(path, source, SyntaxPolicy::Canonical, true)
+    load_virtual_with_profile(
+        path,
+        source,
+        LoadProfile::Migration(MigrationProfile::PreNumerus),
+    )
 }
 
-fn load_virtual_with_arity_policy(
+fn load_virtual_with_profile(
     path: &Path,
     source: &str,
-    syntax: SyntaxPolicy,
-    keep_legacy_tacit_arity: bool,
+    profile: LoadProfile,
 ) -> Result<LoadedProgram, LoadError> {
     let mut loader = Loader {
-        syntax,
-        keep_legacy_tacit_arity,
-        migration_lex: if keep_legacy_tacit_arity {
-            MigrationLex::PreTextusGraph
-        } else {
-            MigrationLex::Current
-        },
+        profile,
         ..Loader::default()
     };
     let result = virtual_path(path).and_then(|root| {
@@ -286,12 +352,10 @@ pub(crate) fn load_ordo_for_migration(
     overlay: Option<&str>,
 ) -> Result<LoadedProgram, LoadError> {
     let mut loader = Loader {
-        syntax: SyntaxPolicy::Canonical,
-        keep_legacy_tacit_arity: true,
-        migration_lex: if overlay.is_some() {
-            MigrationLex::OrdoGraph
+        profile: if overlay.is_some() {
+            LoadProfile::Migration(MigrationProfile::Ordo)
         } else {
-            MigrationLex::OrdoRoot
+            LoadProfile::OrdoRoot
         },
         ..Loader::default()
     };
@@ -306,8 +370,7 @@ pub(crate) fn load_ordo_for_migration(
 /// whether a new neighborhood sign was meant as a legacy application.
 pub(crate) fn load_vicinia_for_migration(path: &Path) -> Result<LoadedProgram, LoadError> {
     let mut loader = Loader {
-        syntax: SyntaxPolicy::Canonical,
-        migration_lex: MigrationLex::ViciniaGraph,
+        profile: LoadProfile::Migration(MigrationProfile::Vicinia),
         ..Loader::default()
     };
     let result = virtual_path(path).and_then(|root| {
@@ -324,8 +387,7 @@ pub(crate) fn load_pre_textus_for_migration(
     overlay: Option<&str>,
 ) -> Result<LoadedProgram, LoadError> {
     let mut loader = Loader {
-        syntax: SyntaxPolicy::Canonical,
-        migration_lex: MigrationLex::PreTextusGraph,
+        profile: LoadProfile::Migration(MigrationProfile::PreTextus),
         ..Loader::default()
     };
     let result = virtual_path(path).and_then(|root| {
@@ -342,7 +404,7 @@ pub fn load_virtual_parts(
     path: impl AsRef<Path>,
     parts: &[(PathBuf, String)],
 ) -> Result<LoadedProgram, LoadError> {
-    load_virtual_parts_with_syntax(path, parts, SyntaxPolicy::default())
+    load_parts(path.as_ref(), parts, false)
 }
 
 /// Assemble a virtual module with an explicit admission policy for all parts
@@ -352,7 +414,8 @@ pub fn load_virtual_parts_with_syntax(
     parts: &[(PathBuf, String)],
     syntax: SyntaxPolicy,
 ) -> Result<LoadedProgram, LoadError> {
-    load_parts(path.as_ref(), parts, false, syntax)
+    require_canonical(path.as_ref(), syntax)?;
+    load_virtual_parts(path, parts)
 }
 
 /// Assemble independently complete REPL submissions. Finish each part's
@@ -362,7 +425,7 @@ pub fn load_repl_parts(
     path: impl AsRef<Path>,
     parts: &[(PathBuf, String)],
 ) -> Result<LoadedProgram, LoadError> {
-    load_repl_parts_with_syntax(path, parts, SyntaxPolicy::default())
+    load_parts(path.as_ref(), parts, true)
 }
 
 /// Assemble REPL fragments under a selected surface mode without mixing policies
@@ -373,22 +436,19 @@ pub fn load_repl_parts_with_syntax(
     parts: &[(PathBuf, String)],
     syntax: SyntaxPolicy,
 ) -> Result<LoadedProgram, LoadError> {
-    load_parts(path.as_ref(), parts, true, syntax)
+    require_canonical(path.as_ref(), syntax)?;
+    load_repl_parts(path, parts)
 }
 
 fn load_parts(
     path: &Path,
     parts: &[(PathBuf, String)],
     flush_layout: bool,
-    policy: SyntaxPolicy,
 ) -> Result<LoadedProgram, LoadError> {
     if parts.is_empty() {
-        return load_virtual_with_syntax(path, "", policy);
+        return load_virtual_with_profile(path, "", LoadProfile::Canonical);
     }
-    let mut loader = Loader {
-        syntax: policy,
-        ..Loader::default()
-    };
+    let mut loader = Loader::default();
     let result = virtual_path(path).and_then(|root| {
         let bytes = parts
             .iter()
@@ -401,7 +461,7 @@ fn load_parts(
         }
         let mut text = String::with_capacity(bytes);
         let base = loader.next_base;
-        let mut syntax = flush_layout.then(|| ModuleSyntax::empty(policy));
+        let mut syntax = flush_layout.then(|| ModuleSyntax::empty(SyntaxPolicy::Canonical));
         for (i, (origin, piece)) in parts.iter().enumerate() {
             if i > 0 {
                 text.push('\n');
@@ -416,7 +476,7 @@ fn load_parts(
         }
         let syntax = match syntax {
             Some(syntax) => syntax,
-            None => ModuleSyntax::new(&text, base, policy)?,
+            None => ModuleSyntax::new(&text, base, SyntaxPolicy::Canonical)?,
         };
         let idx = loader.visit(
             root.clone(),
@@ -666,29 +726,18 @@ impl Loader {
         }
         let text = match source {
             Some(source) => source,
-            None => read_source(&path, at)?,
+            None => match self.migration_sources.as_ref().and_then(|s| s.get(&path)) {
+                Some(source) => Arc::clone(source),
+                None => read_source(&path, at)?,
+            },
         };
         let (base, mut syntax) = match overlay {
             Some(overlay) => overlay,
             None => {
                 let base = self.source(path.clone(), text.clone(), at)?;
-                let syntax = match self.migration_lex {
-                    MigrationLex::OrdoGraph => ModuleSyntax::new_ordo(&text, base)?,
-                    MigrationLex::OrdoRoot if import.is_none() => {
-                        ModuleSyntax::new_ordo(&text, base)?
-                    }
-                    MigrationLex::ViciniaGraph => ModuleSyntax::new_vicinia(&text, base)?,
-                    MigrationLex::PreTextusGraph | MigrationLex::OrdoRoot => {
-                        ModuleSyntax::new_pre_textus(&text, base)?
-                    }
-                    MigrationLex::Current => ModuleSyntax::new(&text, base, self.syntax)?,
-                };
-                (base, syntax)
+                (base, self.profile.read(&text, base, import.is_none())?)
             }
         };
-        if self.keep_legacy_tacit_arity {
-            syntax.keep_legacy_tacit_arity();
-        }
         if import.is_none() {
             self.root_text = Some(text.clone());
         }
@@ -727,7 +776,8 @@ impl Loader {
             });
         }
         let tag = namespace(&path);
-        let program = syntax.parse(Some(&tag), &interfaces, self.formatting && import.is_none())?;
+        let metadata = self.migration_sources.is_some() || (self.formatting && import.is_none());
+        let program = syntax.parse(Some(&tag), &interfaces, metadata)?;
         if import.is_some() && program.entry.is_some() {
             return Err(issue(
                 program.entry_start.unwrap_or(base),
@@ -791,24 +841,25 @@ mod tests {
     #[test]
     fn local_diamond_has_one_canonical_initializer_and_typed_root() {
         let fx = Fixture::new();
-        fx.put("shared.flx", "k:n := 4n; >> (k);");
+        fx.put("shared.flx", "k:n := 4n\n>> (k)\n");
         fx.put(
             "left.flx",
-            r#" << "./shared.flx" : s; value:n := s.k; >> (value); "#,
+            "<< \"./shared.flx\" : s\nvalue:n := s.k\n>> (value)\n",
         );
         fx.put(
             "sub/right.flx",
-            r#" << "../shared.flx" : s; value:n := + s.k 1n; >> (value); "#,
+            "<< \"../shared.flx\" : s\nvalue:n := + s.k 1n\n>> (value)\n",
         );
         let main = fx.put(
             "main.flx",
             r#"
-            << "./left.flx" : a;
-            << "./sub/right.flx" : b;
-            !{ + a.value b.value };
+            << "./left.flx" : a
+            << "./sub/right.flx" : b
+            ! =>
+                + a.value b.value
         "#,
         );
-        let loaded = load_with_syntax(main, SyntaxPolicy::Historical).unwrap();
+        let loaded = load(main).unwrap();
         assert_eq!(loaded.module_inputs.len(), 4);
         assert_eq!(loaded.sources.files().len(), 4);
         assert_eq!(loaded.program.defs.len(), 3);
@@ -825,11 +876,9 @@ mod tests {
     #[test]
     fn original_file_paths_report_cycles_and_executable_library() {
         let fx = Fixture::new();
-        let a = fx.put("a.flx", "\n<< \"./b.flx\";");
-        fx.put("b.flx", "\n\n<< \"./a.flx\";");
-        let cycle = load_with_syntax(&a, SyntaxPolicy::Historical)
-            .unwrap_err()
-            .diagnostic();
+        let a = fx.put("a.flx", "\n<< \"./b.flx\"\n");
+        fx.put("b.flx", "\n\n<< \"./a.flx\"\n");
+        let cycle = load(&a).unwrap_err().diagnostic();
         assert!(
             cycle.contains("b.flx:3:")
                 && cycle.contains("source import cycle")
@@ -837,10 +886,8 @@ mod tests {
             "{cycle}"
         );
 
-        fx.put("b.flx", "\n!{ (); };");
-        let entry = load_with_syntax(&a, SyntaxPolicy::Historical)
-            .unwrap_err()
-            .diagnostic();
+        fx.put("b.flx", "\n! =>\n    ()\n");
+        let entry = load(&a).unwrap_err().diagnostic();
         assert!(
             entry.contains("b.flx:2:") && entry.contains("executable script entry"),
             "{entry}"
@@ -858,17 +905,14 @@ mod tests {
             "/flux-test-root/a.flx",
             "C:/flux-test-root/a.flx",
         ] {
-            let source = format!("<< \"{target}\" : a;");
-            let err = load_virtual_with_syntax(&main, &source, SyntaxPolicy::Historical)
-                .unwrap_err()
-                .diagnostic();
+            let source = format!("<< \"{target}\" : a\n");
+            let err = load_virtual(&main, &source).unwrap_err().diagnostic();
             assert!(err.contains("local relative .flx path"), "{err}");
         }
         fs::create_dir(fx.0.join("dir.flx")).unwrap();
-        let err =
-            load_virtual_with_syntax(main, r#" << "./dir.flx" : d; "#, SyntaxPolicy::Historical)
-                .unwrap_err()
-                .diagnostic();
+        let err = load_virtual(&main, "<< \"./dir.flx\" : d\n")
+            .unwrap_err()
+            .diagnostic();
         assert!(err.contains("not a regular file"), "{err}");
     }
 
@@ -876,17 +920,18 @@ mod tests {
     #[test]
     fn canonical_symlink_imports_are_parsed_once() {
         let fx = Fixture::new();
-        let real = fx.put("lib.flx", "x:n := 1n; >> (x);");
+        let real = fx.put("lib.flx", "x:n := 1n\n>> (x)\n");
         std::os::unix::fs::symlink(real, fx.0.join("other.flx")).unwrap();
         let main = fx.put(
             "main.flx",
             r#"
-            << "lib.flx" : a;
-            << "other.flx" : b;
-            !{ + a.x b.x };
+            << "lib.flx" : a
+            << "other.flx" : b
+            ! =>
+                + a.x b.x
         "#,
         );
-        let loaded = load_with_syntax(main, SyntaxPolicy::Historical).unwrap();
+        let loaded = load(main).unwrap();
         assert_eq!(loaded.sources.files().len(), 2);
         assert_eq!(loaded.module_inputs.last().unwrap().dependencies.len(), 1);
         assert_eq!(loaded.program.defs.len(), 1);
@@ -895,17 +940,16 @@ mod tests {
     #[test]
     fn virtual_parts_resolve_identical_spelling_from_each_origins_directory() {
         let fx = Fixture::new();
-        fx.put("one/util.flx", "val:n := 4n; >> (val);");
-        fx.put("two/util.flx", "val:n := 5n; >> (val);");
+        fx.put("one/util.flx", "val:n := 4n\n>> (val)\n");
+        fx.put("two/util.flx", "val:n := 5n\n>> (val)\n");
         let main = fx.0.join("virtual.flx");
         let a = fx.0.join("one/chunk.flx");
         let b = fx.0.join("two/chunk.flx");
         let parts = [
-            (a, r#" << "./util.flx" : a; "#.into()),
-            (b, r#" << "./util.flx" : b; !{ + a.val b.val }; "#.into()),
+            (a, "<< \"./util.flx\" : a".into()),
+            (b, "<< \"./util.flx\" : b\n! =>\n    + a.val b.val".into()),
         ];
-        let loaded =
-            load_virtual_parts_with_syntax(main, &parts, SyntaxPolicy::Historical).unwrap();
+        let loaded = load_virtual_parts(&main, &parts).unwrap();
         assert_eq!(loaded.module_inputs.len(), 3);
         assert_eq!(loaded.sources.files().len(), 4);
         let ready = semantic::prepare_modules(
@@ -947,10 +991,10 @@ mod tests {
         let root = fx.0.join("virtual.flx");
         let parts = [
             (fx.0.join("function.flx"), "copy(a:n):n :=\n    a".into()),
-            (fx.0.join("value.flx"), "    value:n := copy 7n;".into()),
-            (fx.0.join("action.flx"), "!{ value };".into()),
+            (fx.0.join("value.flx"), "    value:n := copy 7n".into()),
+            (fx.0.join("action.flx"), "! =>\n    value".into()),
         ];
-        let loaded = load_repl_parts_with_syntax(root, &parts, SyntaxPolicy::Historical).unwrap();
+        let loaded = load_repl_parts(&root, &parts).unwrap();
         assert_eq!(loaded.program.defs.len(), 2);
         let ready = semantic::prepare_modules(
             &loaded.program,
@@ -968,14 +1012,10 @@ mod tests {
         let root = fx.0.join("virtual.flx");
         let parts = [
             (fx.0.join("head.flx"), "delta := + 1n".into()),
-            (
-                fx.0.join("body.flx"),
-                " 2n;\ninc(a:n):n := {\n    next := + a delta;".into(),
-            ),
-            (fx.0.join("tail.flx"), "    next\n};\n!{ inc 5n };".into()),
+            (fx.0.join("body.flx"), " 2n\ninc(a:n):n := (+ a".into()),
+            (fx.0.join("tail.flx"), "    delta)\n! =>\n    inc 5n".into()),
         ];
-        let loaded =
-            load_virtual_parts_with_syntax(root, &parts, SyntaxPolicy::Historical).unwrap();
+        let loaded = load_virtual_parts(&root, &parts).unwrap();
         let ready = semantic::prepare_modules(
             &loaded.program,
             Mode::Script,
@@ -989,16 +1029,16 @@ mod tests {
     #[test]
     fn formatting_layout_uses_loaded_arity_and_stays_in_root_file() {
         let fx = Fixture::new();
-        fx.put("library.flx", ">> (plus); plus(a,b:n):n := + a b;");
-        let source = "<< \"./library.flx\" : m; val := m.plus 1n (+ 2n 3n);";
+        fx.put("library.flx", ">> (plus)\nplus(a,b:n):n := + a b\n");
+        let source = "<< \"./library.flx\" : m\nval := m.plus 1n (+ 2n 3n)\n";
         fx.put("root.flx", source);
         let root = fx.0.join("root.flx");
-        assert!(load_with_syntax(&root, SyntaxPolicy::Historical)
+        assert!(load(&root)
             .unwrap()
             .program
             .formatting_applications()
             .is_empty());
-        let loaded = load_for_format_with_syntax(&root, SyntaxPolicy::Historical).unwrap();
+        let loaded = load_for_format_with_syntax(&root, SyntaxPolicy::Canonical).unwrap();
         let apps = loaded.program.formatting_applications();
         assert_eq!(apps.len(), 2);
         assert_eq!(&source[apps[0].operator.clone()], "+");

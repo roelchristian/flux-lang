@@ -44,13 +44,14 @@ fn verified(source: &str, expected: &str) {
 fn implicit_heads_and_bare_branches_have_fixed_delimited_arities() {
     verified(
         r#"<< "str"
+<< "math"
 sq/1 : ~a->~a | num ~a => * . .
 cube/1 => * . sq
 fourth/1 => sq sq
 affine/3 => + (* $1 $2) $3
 sqdiff/2 => sq (- $1 $2)
 norm/2 : q->q->r =>
-    ^/
+    math.sqrt
         +
             sq $1
             sq $2
@@ -85,8 +86,8 @@ shift(base:z):z :=
 
 !^ =>
     ! print (@ identity "same", @ identity 9z, @ &. 2q)
-    ! print (square 1.20d, delta .{ measured := 7z; reference := 2z; },
-        delta .{ station := "nw"; reference := 2.75d; measured := 5.00d; })
+    ! print (square 1.20d, delta .{ measured := 7z, reference := 2z },
+        delta .{ station := "nw", reference := 2.75d, measured := 5.00d })
     ! print (literals "unused", shift 4z)
 "#,
         "(same, 9, 2)\n(1.4400, 5, 2.25)\n((12, north, x, 1b, ()), 9)\n",
@@ -96,7 +97,7 @@ shift(base:z):z :=
 #[test]
 fn pairing_composition_product_and_explicit_unknown_arity_fork_agree() {
     verified(
-        r#"project/1:.{ endpoints:(.{ x:z; }, .{ x:z; }); }->z =>
+        r#"project/1:.{ endpoints:(.{ x:z }, .{ x:z }) }->z =>
     @. =>
         .x
         .1
@@ -116,7 +117,7 @@ difference/2 =>
         dynamic
         $1
         $2
-arg := .{ endpoints := (.{ x := 7z; }, .{ x := 8z; }); }
+arg := .{ endpoints := (.{ x := 7z }, .{ x := 8z }) }
 
 !^ =>
     ! print (project arg, pair 4z "word", product (3z,"as is"), difference 9z 2z)
@@ -162,13 +163,18 @@ exercise(offset:z):(z,s,z) :=
 
 subtract/2 : z->z->z => -
 less := @ &subtract 9z
-legacy_residual/1 : z->z->z := &{2: @* + $1 $2 };
-inline(x:z):z := => (inc/1 => + . 1z; inc x)
-explicit(x:z):z := { inc/1 => + . 2z; inc x };
+residual/1 : z->z->z := &2:(+ $1 $2)
+inline(x:z):z :=
+    inc/1 => + . 1z
+    inc x
+explicit(x:z):z := (=>
+    inc/1 => + . 2z
+    inc x
+)
 
 !^ =>
     ! print (exercise 2z, walk 3n 7z, @ less 5z, @@ &subtract (10z,3z),
-        @ (legacy_residual 3z) 4z, inline 5z, explicit 5z)
+        @ (residual 3z) 4z, inline 5z, explicit 5z)
 "#,
         "((3, fresh, 6), 10, 4, 7, 7, 6, 7)\n",
     );
@@ -242,7 +248,10 @@ test/1 => combine first later
             "division by zero",
         ),
         (
-            r#"combine := \x -> { ignored := // x 0z; \y -> y }
+            r#"combine := \x -> (=>
+    ignored := // x 0z
+    \y -> y
+)
 second(x:z):z := ?! (?0)
 test/1 =>
     @ =>
@@ -252,7 +261,7 @@ test/1 =>
 !^ =>
     ! print test 7z
 "#,
-            "main.flx:2:",
+            "main.flx:5:",
             "cannot unwrap ?0",
         ),
         (
@@ -409,8 +418,8 @@ fn generated_exact_specimens_agree_with_named_and_legacy_hir_in_all_modes() {
         expected.push_str(&format!("{}\n", a * b + c));
     }
     for definition in [
-        "affine(a,b,c:z):z := + (* a b) c;",
-        "affine/3:z->z->z->z := &{3: @* + (@* * $1 $2) $3 };",
+        "affine(a,b,c:z):z := + (* a b) c",
+        "affine/3:z->z->z->z := (& =>\n    3: @* + (@* * $1 $2) $3\n)",
         "affine/3:z->z->z->z => + (* $1 $2) $3",
     ] {
         verified(&format!("{definition}{args}"), &expected);
@@ -439,12 +448,12 @@ fn elaborated_callable_arity_and_inferred_schemes_match_named_equivalents() {
         canonical
     };
     let schemes = |src| {
-        let parsed = crate::support::parse_historical(src).unwrap();
+        let parsed = flux_lang::parser::parse(src).unwrap();
         let resolved = resolve::resolve(&parsed).unwrap();
         let checked = infer::infer(&parsed, &resolved).unwrap();
         assert_eq!(
             parsed.identified_expressions().collect::<Vec<_>>(),
-            crate::support::parse_historical(src)
+            flux_lang::parser::parse(src)
                 .unwrap()
                 .identified_expressions()
                 .collect::<Vec<_>>()
@@ -461,7 +470,7 @@ fn elaborated_callable_arity_and_inferred_schemes_match_named_equivalents() {
     };
     assert_eq!(
         schemes("copy/1 => .\nsecond/2 => $2\nsq/1:~a->~a | num ~a => * . .\n"),
-        schemes("copy(x) := x; second(x,y) := y; sq(x:~a):~a | num ~a := * x x;")
+        schemes("copy(x) := x\nsecond(x,y) := y\nsq(x:~a):~a | num ~a := * x x\n")
     );
 }
 

@@ -120,7 +120,8 @@ impl Parser {
     }
     pub(super) fn def_at(&self, i: usize) -> bool {
         if self.at(i) == crate::lexer::NOTATIO_SYMBOL {
-            return self.syntax == super::SyntaxPolicy::Canonical && self.arity_header_at(i);
+            return self.surface_syntax() == super::SyntaxPolicy::Canonical
+                && self.arity_header_at(i);
         }
         if !is_ident(self.at(i)) {
             return false;
@@ -191,7 +192,7 @@ impl Parser {
                     "/" => Some(Binding::Callable(self.declared_arity(i)?.0)),
                     "=>" | ":" | ":#" if self.implicit_tacit_open_at(i).is_some() => {
                         let open = self.implicit_tacit_open_at(i).unwrap();
-                        if self.infer_tacit_inputs && self.at(open + 1) != super::CLAUSAL_BODY {
+                        if self.infers_tacit_inputs() && self.at(open + 1) != super::CLAUSAL_BODY {
                             pending.candidates.push((i, open));
                         }
                         Some(Binding::Callable(1))
@@ -224,7 +225,7 @@ impl Parser {
                 }
                 if let Some(b) = b {
                     hoisted.insert(n, b);
-                } else if !is_type && self.infer_tacit_inputs {
+                } else if !is_type && self.infers_tacit_inputs() {
                     pending.local_values.push(i);
                 }
             }

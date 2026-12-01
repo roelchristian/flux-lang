@@ -55,6 +55,8 @@ fn concordia_rewrites_only_bound_aliases_and_does_not_write_or_execute() {
         migrate_path(new, MigrationTarget::Concordia).unwrap(),
         rewritten
     );
+    let canonical = migrate_path(directory.join("current.flx"), MigrationTarget::Ordo).unwrap();
+    directory.write("current.flx", canonical);
     for mode in [None, Some("run-hir")] {
         for generic in [false, true] {
             let run = |file| {
@@ -68,7 +70,7 @@ fn concordia_rewrites_only_bound_aliases_and_does_not_write_or_execute() {
                 );
                 output.stdout
             };
-            assert_eq!(run("legacy.flx"), run("current.flx"));
+            assert_eq!(run("current.flx"), b"take ^/ flat &: @? @*\n(9, 2, [7 8], 5)\n([[1 3] [2 4]], [1 2], [(1, 2)], 5, ok 7)\n");
         }
     }
 }
@@ -142,13 +144,6 @@ fn concordia_refuses_a_shadowed_replacement_without_printing_changed_source() {
         ),
     ] {
         let directory = TempDir::with_script("flux-concordia-shadow", "old.flx", source);
-        let old = script_output(&directory, ["run-hir"], "old.flx");
-        assert!(
-            old.status.success(),
-            "{}",
-            String::from_utf8_lossy(&old.stderr)
-        );
-        assert_eq!(old.stdout, b"[6]\n");
         let output = script_output(&directory, ["migrate", "--to", "0.40"], "old.flx");
         assert!(!output.status.success());
         assert!(output.stdout.is_empty());
@@ -197,35 +192,19 @@ fn lexis_separates_historical_punctuation_without_editing_trivia() {
     assert!(new_source.contains("get(r: row): z := @ .x r 7z"));
     assert!(new_source.contains("@ &plus 3z -- keep @&plus and @.x here"));
     assert!(new_source.contains(r#""@&plus @.x""#));
-    let names = |tokens: Vec<flux_lang::lexer::Token>| {
-        tokens
-            .into_iter()
-            .map(|token| token.text)
-            .collect::<Vec<_>>()
-    };
-    assert_eq!(
-        names(flux_lang::lexer::lex(old_source).unwrap()),
-        names(flux_lang::lexer::lex_canonical(&new_source).unwrap())
-    );
-    directory.write("new.flx", &new_source);
-    let run = |name| {
-        let output = script_output(&directory, ["run-hir"], name);
-        assert!(
-            output.status.success(),
-            "{}",
-            String::from_utf8_lossy(&output.stderr)
+    let candidate = directory.write("intermediate.flx", &new_source);
+    let canonical = migrate_path(candidate, MigrationTarget::Ordo).unwrap();
+    let formatted = flux_lang::format_source(&canonical).unwrap();
+    assert_eq!(flux_lang::format_source(&formatted).unwrap(), formatted);
+    for source in [&canonical, &formatted] {
+        assert_eq!(
+            flux_lang::run_source(source).unwrap().stdout,
+            "(4, 8, @&plus @.x)\n"
         );
-        output.stdout
-    };
-    assert_eq!(run("old.flx"), run("new.flx"));
-    let formatted = crate::support::format_historical(old_source).unwrap();
+    }
     assert_eq!(
-        names(flux_lang::lexer::lex(old_source).unwrap()),
-        names(flux_lang::lexer::lex_canonical(&formatted).unwrap())
-    );
-    assert_eq!(
-        crate::support::format_historical(&formatted).unwrap(),
-        formatted
+        fs::read_to_string(directory.join("old.flx")).unwrap(),
+        old_source
     );
 }
 
@@ -266,7 +245,7 @@ fn old_at_followed_by_an_empty_sequence_was_not_a_callable_form() {
         (raised, "cannot unify ["),
     ] {
         let directory = TempDir::with_script("flux-vicinia-old-apply", "old.flx", source);
-        let output = script_output(&directory, ["--historical-syntax", "check"], "old.flx");
+        let output = script_output(&directory, ["migrate", "--to", "0.41"], "old.flx");
         assert!(
             !output.status.success() && output.stdout.is_empty(),
             "{output:?}"
@@ -424,9 +403,6 @@ fn textus_migration_separates_a_compact_pipeline_placeholder_from_a_string() {
         "    ! print message\r\n",
     );
     let dir = TempDir::with_script("flux-textus-dollar-migration", "old.flx", source);
-    let old = script_output(&dir, ["--historical-syntax"], "old.flx");
-    assert!(old.status.success(), "{old:?}");
-    assert_eq!(old.stdout, b"hello\n");
     let output = script_output(&dir, ["migrate", "--to", "0.52"], "old.flx");
     assert!(output.status.success(), "{output:?}");
     let updated = String::from_utf8(output.stdout).unwrap();
@@ -435,5 +411,5 @@ fn textus_migration_separates_a_compact_pipeline_placeholder_from_a_string() {
     dir.write("new.flx", updated);
     let new = script_output(&dir, ["--canonical-syntax", "run-hir"], "new.flx");
     assert!(new.status.success(), "{new:?}");
-    assert_eq!(new.stdout, old.stdout);
+    assert_eq!(new.stdout, b"hello\n");
 }

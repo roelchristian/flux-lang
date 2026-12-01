@@ -6,11 +6,12 @@ fn deferred_row_types_resolve_in_explicit_signatures_across_source_modules() {
         "flux-tabula-query-interface",
         "main.flx",
         r#"
-<< "query";
-<< "observations.flx" : source;
-items:#source.observation := #[source.observation { valid := 1b; level := 7z; } source.observation { valid := 0b; level := 3z; }];
-plan:query[source.observation] := source.filtered items;
-!^{ ! print source.materialize plan; };
+<< "query"
+<< "observations.flx" : source
+items:#source.observation := #[source.observation { valid := 1b, level := 7z } source.observation { valid := 0b, level := 3z }]
+plan:query[source.observation] := source.filtered items
+!^ =>
+    ! print source.materialize plan
 "#,
     );
     fixture.write(

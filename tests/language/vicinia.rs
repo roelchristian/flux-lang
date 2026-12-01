@@ -283,7 +283,6 @@ fn only_the_complete_contiguous_operator_changes_how_at_before_brackets_parses()
     for (input, policy, expected_items) in [
         ("@[1z] 2z", SyntaxPolicy::Canonical, 1),
         ("@ [ ] 2z", SyntaxPolicy::Canonical, 0),
-        ("@[] 2z", SyntaxPolicy::Historical, 0),
     ] {
         let source = format!("x := {input}\n");
         let program = parser::parse_with_syntax(&source, policy).unwrap();

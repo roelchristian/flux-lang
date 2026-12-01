@@ -120,7 +120,7 @@ impl Derivative {
 
 impl Parser {
     pub(super) fn derivative_candidate(&self, start: usize) -> bool {
-        self.current_morphology
+        self.uses_current_morphology()
             && derivation_pair(self.at(start), self.at(start + 1))
             && self.toks[start].end == self.toks[start + 1].start
             && lift_boundary(&self.toks[start + 1], self.toks.get(start + 2))

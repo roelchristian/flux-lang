@@ -58,15 +58,15 @@ fn reject(source: &str, expected: &str) {
 fn symbolic_products_contractions_and_axis_permutations() {
     pass(
         r#"<< "arr"
-matmul/2 : array[z; ~m ~k] -> array[z; ~k ~n] -> array[z; ~m ~n] => arr.mul $1 $2
-transposed(m: array[z; ~r ~c]): array[z; ~c ~r] := |: m
-contract(a: array[z; ~m ~k], b: array[z; ~k ~n]): array[z; ~m ~n] :=
+matmul/2 : array[z | ~m ~k] -> array[z | ~k ~n] -> array[z | ~m ~n] => arr.mul $1 $2
+transposed(m: array[z | ~r ~c]): array[z | ~c ~r] := |: m
+contract(a: array[z | ~m ~k], b: array[z | ~k ~n]): array[z | ~m ~n] :=
     arr.contract [2] [1] a b
-a : array[z; 2 3] := form [2 3] [1z 2z 3z 4z 5z 6z]
+a : array[z | 2 3] := form [2 3] [1z 2z 3z 4z 5z 6z]
 b := form [3 2] [7z 8z 9z 10z 11z 12z]
-c : array[z; 2 2] := matmul a b
-same : array[z; 2 2] := contract a b
-sum : array[z; 2] := +/ same
+c : array[z | 2 2] := matmul a b
+same : array[z | 2 2] := contract a b
+sum : array[z | 2] := +/ same
 !^ =>
     ! print (dim c, ,. c, dim (transposed a), ,. sum)
 "#,
@@ -77,12 +77,12 @@ sum : array[z; 2] := +/ same
 #[test]
 fn rank_zero_empty_arrays_and_broadcasting_have_different_shapes() {
     pass(
-        r#"scalar : array[z;] := form [] [2z]
-identity(x: array[z;]): array[z;] := + scalar x
-rows : array[z; 0 4] := form [0 4] []
-columns : array[z; 4] := form [4] [1z 2z 3z 4z]
-empty : array[z; 0 4] := + rows columns
-lift(x: array[z; _ 4]): array[z; _ 4] := + x 1z
+        r#"scalar : array[z |] := form [] [2z]
+identity(x: array[z |]): array[z |] := + scalar x
+rows : array[z | 0 4] := form [0 4] []
+columns : array[z | 4] := form [4] [1z 2z 3z 4z]
+empty : array[z | 0 4] := + rows columns
+lift(x: array[z | _ 4]): array[z | _ 4] := + x 1z
 !^ =>
     ! print (dim (identity scalar), dim (lift empty))
 "#,
@@ -93,7 +93,7 @@ lift(x: array[z; _ 4]): array[z; _ 4] := + x 1z
 #[test]
 fn unknown_shapes_are_guarded_even_through_partial_application() {
     let source = r#"erase(x: array[z]): array[z] := x
-join(a: array[z; ~n], b: array[z; ~n]): array[z; ~n] := + a b
+join(a: array[z | ~n], b: array[z | ~n]): array[z | ~n] := + a b
 a := erase (form [2] [1z 2z])
 b := erase (form [3] [3z 4z 5z])
 later := @ &join a
@@ -127,7 +127,7 @@ fn later_argument_errors_precede_the_contract_guard() {
     let f = script(
         "shape-order",
         r#"erase(x: array[z]): array[z] := x
-first(a: array[z; 1], b: array[z]): array[z; 1] := a
+first(a: array[z |  1], b: array[z]): array[z |  1] := a
 a := erase (form [2] [1z 2z])
 !^ =>
     ! print (dim (first a (form [2] [1z])))
@@ -143,34 +143,39 @@ a := erase (form [2] [1z 2z])
 #[test]
 fn known_mismatches_and_unproved_results_are_compile_errors() {
     reject(
-        r#"one(a: array[z; 1]): array[z; 1] := a
+        r#"one(a: array[z | 1]): array[z | 1] := a
 x := one (form [2] [1z 2z])
-! => ()
+! =>
+    ()
 "#,
         "array argument dimension mismatch: expected 1, got 2",
     );
     reject(
-        r#"one(a: array[z; 1]): array[z; 1] := a
+        r#"one(a: array[z | 1]): array[z | 1] := a
 x := one (form [1 1] [1z])
-! => ()
+! =>
+    ()
 "#,
         "array argument rank mismatch: expected 1, got 2",
     );
     reject(
-        r#"bad(a: array[z]): array[z; 1] := a
-! => ()
+        r#"bad(a: array[z]): array[z | 1] := a
+! =>
+    ()
 "#,
         "array result shape is not established",
     );
     reject(
-        r#"bad(a: array[z; ~n]): array[z; ~m] := a
-! => ()
+        r#"bad(a: array[z | ~n]): array[z | ~m] := a
+! =>
+    ()
 "#,
         "array result dimension ~m must occur in an input shape",
     );
     reject(
-        r#"bad(a: [array[z; 2]]): [array[z]] := a
-! => ()
+        r#"bad(a: [array[z | 2]]): [array[z]] := a
+! =>
+    ()
 "#,
         "shape annotations require a named declaration input or result array",
     );
@@ -181,7 +186,7 @@ fn imported_shapes_are_visible_and_hir_validates_the_admitted_guards() {
     let f = TempDir::new("imported-array-contract");
     f.write(
         "matrix.flx",
-        ">> (id)\nid(x: array[z; ~len]): array[z; ~len] := x\n",
+        ">> (id)\nid(x: array[z | ~len]): array[z | ~len] := x\n",
     );
     f.write(
         "test.flx",
@@ -197,8 +202,8 @@ fn imported_shapes_are_visible_and_hir_validates_the_admitted_guards() {
     assert!(out.status.success(), "{out:?}");
     assert!(String::from_utf8_lossy(&out.stdout).contains("array[z | ~len]->array[z | ~len]"));
 
-    let p = crate::support::parse_historical("id(x: array[z; 2]): array[z; 2] := x\n! => ()\n")
-        .unwrap();
+    let p =
+        flux_lang::parser::parse("id(x: array[z | 2]): array[z | 2] := x\n! =>\n    ()\n").unwrap();
     let n = resolve::resolve(&p).unwrap();
     let i = infer::infer(&p, &n).unwrap();
     let mut h = hir::lower(&p, &i, &n).unwrap();
@@ -220,9 +225,9 @@ fn imported_shapes_are_visible_and_hir_validates_the_admitted_guards() {
 fn guarded_locals_shadow_without_sharing_dimension_bindings() {
     pass(
         r#"<< "arr"
-id(x: array[z; ~n]): array[z; ~n] := x
-both(a: array[z; ~n], b: array[z; ~m]): array[z; ~m ~n] :=
-    id(x: array[z; ~n], y: array[z; ~m]): array[z; ~m ~n] :=
+id(x: array[z | ~n]): array[z | ~n] := x
+both(a: array[z | ~n], b: array[z | ~m]): array[z | ~m ~n] :=
+    id(x: array[z | ~n], y: array[z | ~m]): array[z | ~m ~n] :=
         arr.contract [] [] y x
     id a b
 !^ =>
@@ -257,7 +262,8 @@ verified : ([q], [n]) ^ linerr := ^ =>
     reject(
         r#"<< "lin"
 wrong(a: array[q | 2 2], b: array[q | 2]): array[q | 3]^linerr := lin.solve a b
-! => ()
+! =>
+    ()
 "#,
         "array result shape is not established",
     );
@@ -285,13 +291,15 @@ verified : [n] ^ s := ^ =>
     );
     reject(
         r#"bad(x: array[z]): ?array[z | 2] := ?1 x
-! => ()
+! =>
+    ()
 "#,
         "array result shape is not established",
     );
     reject(
         r#"bad(x: array[z]): z^array[z | 2] := ^0 x
-! => ()
+! =>
+    ()
 "#,
         "array result shape is not established",
     );

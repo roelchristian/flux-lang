@@ -5,12 +5,15 @@ use crate::support::flux;
 fn callable_schemes_and_numeric_constraints_use_tildes() {
     Fixture::new(
         r#"
-id/1:~value->~value := &.;
-square/1:~number->~number | num ~number := &{ @* * . . };
-!{ ^{
-    ^? ! print (id "text",id 2z,square 3n,square 0.5q,square 1.20d);
-    ()
-} };
+id/1:~value->~value := &.
+square/1:~number->~number | num ~number := (& =>
+    @* * . .
+)
+! =>
+    (^ =>
+        ^? ! print (id "text",id 2z,square 3n,square 0.5q,square 1.20d)
+        ()
+    )
 "#,
     )
     .accepts("", "(text, 2, 9, 1/4, 1.4400)\n");
@@ -20,18 +23,25 @@ square/1:~number->~number | num ~number := &{ @* * . . };
 fn exported_generic_sums_and_open_rows_have_tilde_schemes() {
     let fixture = Fixture::new(
         r#"
-<< "values.flx" : v;
-a := v.item .{note:="a"; value:=1z;};
-b := v.item .{value:="b"; flag:=1b;};
-!{ ^{ ^? ! print (v.get a,v.get b); () } };
+<< "values.flx" : v
+a := v.item .{note:="a", value:=1z}
+b := v.item .{value:="b", flag:=1b}
+! =>
+    (^ =>
+        ^? ! print (v.get a,v.get b)
+        ()
+    )
 "#,
     );
     fixture.write(
         "values.flx",
         r#"
->> (box, get);
-box[~item] :: { | item ~item; };
-get(x:box[.{value:~item; | ~rest}]):~item := ?= x { item v : .value v; };
+>> (box, get)
+box[~item] ::
+    | item ~item
+get(x:box[.{value:~item, | ~rest}]):~item := (?= x =>
+    item v : .value v
+)
 "#,
     );
     fixture.accepts("", "(1, b)\n");
@@ -78,12 +88,13 @@ fn rejects_malformed_tilde_type_variable_tokens() {
 fn quote_characters_and_prefix_tilde_remain_distinct_from_type_syntax() {
     let fixture = Fixture::new(
         r#"
-echo(x:~a):~a := x;
-a := 1b;
-!{ ^{
-    ^? ! print (echo 'a',echo '~',echo '\'',echo '\u{03BB}',~ 1b,~0b,~a,~ a);
-    ()
-} };
+echo(x:~a):~a := x
+a := 1b
+! =>
+    (^ =>
+        ^? ! print (echo 'a',echo '~',echo '\'',echo '\u{03BB}',~ 1b,~0b,~a,~ a)
+        ()
+    )
 "#,
     );
     fixture.accepts("", "(a, ~, ', λ, 0b, 1b, 0b, 0b)\n");

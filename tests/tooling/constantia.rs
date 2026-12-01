@@ -1,4 +1,4 @@
-use crate::support::{canonical_flux, flux, TempDir};
+use crate::support::{canonical_flux, TempDir};
 use flux_lang::{
     builtin_documentation,
     builtins::{self, SyntaxStatus},
@@ -87,14 +87,6 @@ fn constantia_preserves_resolution_operand_attachment_and_trivia() {
     );
     dir.write("new.flx", candidate);
     for opt in ["0", "1"] {
-        let original = success(
-            flux()
-                .current_dir(&dir)
-                .args(["run-hir", "old.flx"])
-                .env("FLUX_OPTIMIZE", opt)
-                .output()
-                .unwrap(),
-        );
         let migrated = success(
             canonical_flux()
                 .current_dir(&dir)
@@ -103,7 +95,7 @@ fn constantia_preserves_resolution_operand_attachment_and_trivia() {
                 .output()
                 .unwrap(),
         );
-        assert_eq!(original, migrated);
+        assert_eq!(migrated, "([2], [2], 13, [13])\n(9, 7, 2, 6, 40, 19)\n(10, dim form native.dot @>~ #. */. @// ;)\n");
     }
 }
 
@@ -119,10 +111,11 @@ fn constantia_migrates_static_types_but_does_not_execute_a_script() {
 }
 
 #[test]
-fn canonical_morphology_and_historical_attachments_are_distinct() {
+fn public_lexers_share_canonical_morphology() {
     let source = "@** @*: #.field #.1 #* */.1 */: */# @// @>. #. #*";
     let canonical = lex_canonical(source).unwrap();
-    let historical = lex(source).unwrap();
+    let public = lex(source).unwrap();
+    assert_eq!(public, canonical);
     let spellings = |tokens: Vec<Token>| {
         tokens
             .into_iter()
@@ -139,14 +132,6 @@ fn canonical_morphology_and_historical_attachments_are_distinct() {
             "#.", "#*"
         ]
     );
-    assert_eq!(
-        spellings(historical),
-        [
-            "@*", "*", "@", "*:", "#", ".field", "#", ".1", "#", "*", "*/", ".1", "*/", ":", "*/",
-            "#", "@", "//", "@>", ".", "#", ".", "#", "*"
-        ]
-    );
-
     let attached = "&name &(* . .) &2:(- $1 $2) a/2 ~a -12z .field .1 mod.name";
     let left = lex(attached).unwrap();
     assert_eq!(left, lex_canonical(attached).unwrap());

@@ -8,24 +8,26 @@ fn arrow_and_parquet_round_trip_without_clobbering_or_running_at_check_time() {
     ] {
         let source = format!(
             r#"
-<< "{module}" : wire;
-reading :: {{ id:n; site:s; flags:[b]; noted:?(?z); }};
+<< "{module}" : wire
+reading :: {{ id:n, site:s, flags:[b], noted:?(?z) }}
 observations:#reading := #[reading {{
-    id := 1n; site := "fen"; flags := [1b 0b]; noted := ?0;
+    id := 1n, site := "fen", flags := [1b 0b], noted := ?0
 }} reading {{
-    id := 2n; site := "dune"; flags := []; noted := ?1 (?0);
+    id := 2n, site := "dune", flags := [], noted := ?1 (?0)
 }} reading {{
-    id := 3n; site := "marsh"; flags := [1b]; noted := ?1 (?1 9z);
-}}];
-outbound := wire.write "{filename}" observations;
-inbound:!(#reading^dataerr) := wire.read "{filename}";
-!^{{
-    done := ! outbound;
-    ! print done;
-    ! print ^{{ cloned := ^? ! inbound; == observations cloned }};
-    again := ! outbound;
-    ! print again;
-}};
+    id := 3n, site := "marsh", flags := [1b], noted := ?1 (?1 9z)
+}}]
+outbound := wire.write "{filename}" observations
+inbound:!(#reading^dataerr) := wire.read "{filename}"
+!^ =>
+    done := ! outbound
+    ! print done
+    ! print (^ =>
+        cloned := ^? ! inbound
+        == observations cloned
+    )
+    again := ! outbound
+    ! print again
 "#
         );
         for (mode, generic) in [(None, false), (Some("run-hir"), true)] {

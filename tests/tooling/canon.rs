@@ -145,7 +145,10 @@ fn signa_diagnostics_and_help_distinguish_syntax_status() {
     let diagnostic = String::from_utf8_lossy(&output.stderr);
     assert!(diagnostic.contains("legacy modifier `@>~`"), "{diagnostic}");
     assert!(diagnostic.contains("write `@~`"), "{diagnostic}");
-    assert!(script_output(fixture.path(), ["check"], "retired.flx")
+    let conversion = script_output(fixture.path(), ["migrate", "--to", "0.42"], "retired.flx");
+    assert!(conversion.status.success(), "{conversion:?}");
+    fixture.write("current.flx", conversion.stdout);
+    assert!(script_output(fixture.path(), ["check"], "current.flx")
         .status
         .success());
 
@@ -165,7 +168,7 @@ fn signa_diagnostics_and_help_distinguish_syntax_status() {
     let help = flux().arg("doc").output().unwrap();
     let text = String::from_utf8(help.stdout).unwrap();
     let (active, rest) = text
-        .split_once("Historical spellings (require --historical-syntax):")
+        .split_once("Historical spellings (migration only):")
         .unwrap();
     let (historical, unimplemented) = rest.split_once("Recognized, not implemented:").unwrap();
     for (new, old) in [("@~", "@>~"), ("@**", "@>^"), ("@#", "@>#"), ("@*:", "@>*")] {

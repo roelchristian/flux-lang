@@ -112,7 +112,7 @@ box(x:z) :=
 #[test]
 fn comma_data_separators_are_not_expression_or_shape_separators() {
     let explicit = r#"row :: { value:z, pair:.{a:s, b:z} }
-make(xs: array[z; 2]):row :=
+make(xs: array[z | 2]):row :=
     row { value := +/ ,. xs, pair := .{ a := "a", b := 4z } }
 names(x:.{key:s, count:n, | ~r}):s := .key x
 pick(p:.{a:s, b:z}):z := ?= p =>
@@ -138,7 +138,7 @@ values := #{ "primary" : (make (form [2n] [2z 3z])), "backup" : (make (form [2n]
             "\"name\", count := 1n, extra",
             "\"name\"; count := 1n; extra",
         );
-    Fixture::new(&historical).accepts("", "(5, 4, name)\n");
+    rejects(&historical, &["reserved in Ordo"]);
 
     rejects("x := .{ a := 1z b := 2z }", &["after a data member"]);
     rejects("x := .{ a := 1z,, b := 2z }", &["expected identifier"]);

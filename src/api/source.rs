@@ -5,29 +5,33 @@ use crate::{
     semantic, Error, RuntimeOptions,
 };
 
-/// Parse and type-check source under the canonical syntax policy.
+/// Parse and type-check canonical source without evaluating.
 pub fn check_source(source: &str) -> Result<parser::Program, Error> {
-    check_source_with_syntax(source, SyntaxPolicy::default())
-}
-
-/// Parse and type-check source using an explicit syntax policy.
-pub fn check_source_with_syntax(
-    source: &str,
-    syntax: SyntaxPolicy,
-) -> Result<parser::Program, Error> {
-    let program = parser::parse_with_syntax(source, syntax)?;
+    let program = parser::parse(source)?;
     check::check(&program)?;
     Ok(program)
 }
 
-/// Check and execute canonical source with default runtime options.
-pub fn run_source(source: &str) -> Result<eval::Output, Error> {
-    run_source_with_syntax(source, SyntaxPolicy::default())
+/// Compatibility wrapper; rejects historical syntax without parsing.
+#[deprecated(note = "use check_source; historical syntax now requires migration")]
+pub fn check_source_with_syntax(
+    source: &str,
+    syntax: SyntaxPolicy,
+) -> Result<parser::Program, Error> {
+    syntax.require_canonical(0)?;
+    check_source(source)
 }
 
-/// Check and execute source with the selected syntax and default runtime options.
+/// Check and execute canonical source with default runtime options.
+pub fn run_source(source: &str) -> Result<eval::Output, Error> {
+    run_source_with_options(source, RuntimeOptions::default())
+}
+
+/// Compatibility wrapper; rejects historical syntax without executing.
+#[deprecated(note = "use run_source; historical syntax now requires migration")]
 pub fn run_source_with_syntax(source: &str, syntax: SyntaxPolicy) -> Result<eval::Output, Error> {
-    run_source_with_options_and_syntax(source, RuntimeOptions::default(), syntax)
+    syntax.require_canonical(0)?;
+    run_source(source)
 }
 
 /// Check and run canonical source with explicit resources and optimization policy.
@@ -35,19 +39,21 @@ pub fn run_source_with_options(
     source: &str,
     options: RuntimeOptions,
 ) -> Result<eval::Output, Error> {
-    run_source_with_options_and_syntax(source, options, SyntaxPolicy::default())
+    run_program(&parser::parse(source)?, options)
 }
 
-/// Check and execute source with independent runtime and syntax policies.
+/// Compatibility wrapper; rejects historical syntax without executing.
+#[deprecated(note = "use run_source_with_options; historical syntax now requires migration")]
 pub fn run_source_with_options_and_syntax(
     source: &str,
     options: RuntimeOptions,
     syntax: SyntaxPolicy,
 ) -> Result<eval::Output, Error> {
-    semantic::prepare(
-        &parser::parse_with_syntax(source, syntax)?,
-        semantic::Mode::Script,
-        semantic::Policy::TypedOnly,
-    )?
-    .run_with_options(options)
+    syntax.require_canonical(0)?;
+    run_source_with_options(source, options)
+}
+
+fn run_program(program: &parser::Program, options: RuntimeOptions) -> Result<eval::Output, Error> {
+    semantic::prepare(program, semantic::Mode::Script, semantic::Policy::TypedOnly)?
+        .run_with_options(options)
 }

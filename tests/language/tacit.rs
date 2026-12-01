@@ -1,6 +1,5 @@
 use crate::support::{
-    assert_historical_script as accept, flux, piped_output, reject_historical_script as reject,
-    script_output, TempDir,
+    assert_script as accept, flux, piped_output, reject_script as reject, script_output, TempDir,
 };
 use std::{path::Path, process::Output};
 
@@ -15,13 +14,10 @@ fn cli(dir: &TempDir, from: &str, command: &str, root: impl AsRef<Path>) -> Outp
 #[test]
 fn examples_run_in_both_modes() {
     let f = TempDir::new("flux-tacit");
-    f.write(
-        "tacit.flx",
-        include_str!("../fixtures/pre-corpus/tacit.flx"),
-    );
+    f.write("tacit.flx", include_str!("../fixtures/canonica/tacit.flx"));
     f.write(
         "finance.flx",
-        include_str!("../fixtures/pre-corpus/tacit-finance.flx"),
+        include_str!("../fixtures/canonica/tacit-finance.flx"),
     );
     accept(&f, "", "tacit.flx", "(10, 13, 12, identity)\n");
     accept(&f, "", "finance.flx", "([C], [0.00 0.00 0.02])\n");
@@ -32,16 +28,20 @@ fn local_module_exports_can_carry_typed_tacit_values() {
     let f = TempDir::new("flux-tacit");
     f.write(
         "app/lib.flx",
-        r#">> (id, add_cents);
-id(x:~a):~a := @ &. x;
-levy(x:d):d := + x 0.005d;
-tenfold(x:d):d := * x 10d;
-add_cents:d->d := &{ @. levy tenfold };"#,
+        r#">> (id, add_cents)
+id(x:~a):~a := @ &. x
+levy(x:d):d := + x 0.005d
+tenfold(x:d):d := * x 10d
+add_cents:d->d := (& =>
+    @. levy tenfold
+)"#,
     );
     f.write(
         "app/main.flx",
-        r#"<< "lib.flx" : ext;
-!{ ^= ! print (ext.id "salve",ext.id 12z,@ ext.add_cents 9.995d) { _ : (); }; };"#,
+        r#"<< "lib.flx" : ext
+!^ =>
+    ! print (ext.id "salve", ext.id 12z, @ ext.add_cents 9.995d)
+"#,
     );
     accept(&f, "", "app/main.flx", "(salve, 12, 99.955)\n");
 }
@@ -52,18 +52,27 @@ fn generic_identity_open_rows_and_checked_numeric_lifting() {
     f.write(
         "script.flx",
         r#"
-sale :: { revenue:d; cost:d; tax:d; };
-gain := &{ @* - .revenue (@* + .cost .tax) };
-gain_sale:sale->d := &{ @* - .revenue (@* + .cost .tax) };
-identity := &{ . };
-square_sum:[d]->d := &{ @. +/ (@* * . .) };
-!{
-    ^= ! print (@ identity 4z,
+sale :: { revenue:d, cost:d, tax:d }
+gain := (& =>
+    @* - .revenue (@* + .cost .tax)
+)
+gain_sale:sale->d := (& =>
+    @* - .revenue (@* + .cost .tax)
+)
+identity := (& =>
+    .
+)
+square_sum:[d]->d := (& =>
+    @. +/ (@* * . .)
+)
+! =>
+    (^= ! print (@ identity 4z,
                 @ identity "salve",
-                @ gain_sale sale { revenue := 9.00d; cost := 1.20d; tax := 0.500d; },
-                @ gain .{ revenue := 9z; cost := 1z; tax := 2z; extra := "open row"; },
-                @ square_sum [1.20d 2.0d]) { _ : (); };
-};
+                @ gain_sale sale { revenue := 9.00d, cost := 1.20d, tax := 0.500d },
+                @ gain .{ revenue := 9z, cost := 1z, tax := 2z, extra := "open row" },
+                @ square_sum [1.20d 2.0d]) =>
+        _ : ()
+    )
 "#,
     );
     accept(&f, "", "script.flx", "(4, salve, 7.300, 6, 5.4400)\n");
@@ -73,23 +82,15 @@ square_sum:[d]->d := &{ @. +/ (@* * . .) };
 fn strict_prefix_grammar_does_not_admit_application_or_trains_in_tacit_form() {
     let f = TempDir::new("flux-tacit");
     for source in [
-        "value := @. &+ &-;",
-        "value := @* &+ &. &.;",
-        "value := @? &+ &.;",
-        "value := &{ + . . };",
-        "value := &{ . . };",
-        "value := &{ @. . };",
-        "value := &{ @* + . };",
-        "value := &{ @? + };",
-        "value := &{ @ &. . };",
-        "value := &{ &. };",
-        "value := &{ &+ };",
-        "value := &{ ! };",
-        "value := &{ $ };",
-        "value := &{ 12z };",
+        "value := &(. .)",
+        "value := &(@. .)",
+        "value := &(@* + .)",
+        "value := &(@? +)",
+        "value := &(!)",
+        "value := &($)",
     ] {
-        f.write("script.flx", format!("{source}\n!{{ () }};"));
-        reject(&f, "script.flx", &["script.flx:1:"]);
+        f.write("script.flx", format!("{source}\n! =>\n    ()\n"));
+        reject(&f, "script.flx", &["script.flx:"]);
     }
 }
 
@@ -99,13 +100,19 @@ fn compact_ordinary_application_keeps_existing_selectors_and_guards() {
     f.write(
         "script.flx",
         r#"
-inc(x:z):z := + x 1;
-dec(x:z):z := - x 1;
-box := .{ fn := &inc; };
-a := @.fn box 4z;
-b := @?{ 1b : &inc; _ : &dec; } 4z;
-c := @?! (?1 &inc) 4z;
-!{ ^= ! print (a,b,c) { _ : (); }; };
+inc(x:z):z := + x 1
+dec(x:z):z := - x 1
+box := .{ fn := &inc }
+a := @ .fn box 4z
+b := @(? =>
+    1b : &inc
+    _ : &dec
+) 4z
+c := @ (?! (?1 &inc)) 4z
+! =>
+    (^= ! print (a,b,c) =>
+        _ : ()
+    )
 "#,
     );
     accept(&f, "", "script.flx", "(5, 5, 5)\n");
@@ -115,14 +122,23 @@ c := @?! (?1 &inc) 4z;
 fn malformed_tacit_nodes_have_targeted_diagnostics() {
     let f = TempDir::new("flux-tacit");
     for (expression, expected) in [
-        ("&{ @. +/ }", "composition requires two function operands"),
-        ("&{ @* + . }", "fork requires three function operands"),
-        ("&{ @? + }", "hook requires two function operands"),
-        ("&{ +/ # }", "unexpected additional tacit operand"),
-        ("&{ ! }", "effect execution is not a tacit function"),
-        ("&{ $ }", "pipeline placeholder is not tacit identity"),
+        ("(& =>\n    @. +/\n)", "expected tacit operand"),
+        ("(& =>\n    @* + .\n)", "expected tacit operand"),
+        ("(& =>\n    @? +\n)", "legacy tacit hook"),
+        (
+            "(& =>\n    +/ #\n)",
+            "cardinality on an unknown collection shape",
+        ),
+        (
+            "(& =>\n    !\n)",
+            "effect execution and error handling are not tacit operations",
+        ),
+        ("(& =>\n    $\n)", "is a pipeline placeholder"),
     ] {
-        f.write("script.flx", format!("value := {expression};"));
+        f.write(
+            "script.flx",
+            format!("value := {expression}\n! =>\n    ()\n"),
+        );
         reject(&f, "script.flx", &[expected]);
     }
 }
@@ -132,10 +148,15 @@ fn fork_fails_at_the_left_branch_before_evaluating_the_right() {
     let f = TempDir::new("flux-tacit");
     f.write(
         "script.flx",
-        r#"left(x:z):q := / x 0z;
-right(x:z):q := / x 0z;
-fork := &{ @* + left right };
-!{ ^= ! print @ fork 1z { _ : (); }; };
+        r#"left(x:z):q := / x 0z
+right(x:z):q := / x 0z
+fork := (& =>
+    @* + left right
+)
+! =>
+    (^= ! print @ fork 1z =>
+        _ : ()
+    )
 "#,
     );
     let checked = cli(&f, "", "check", "script.flx");
@@ -156,16 +177,25 @@ fn a_tacit_action_constructor_remains_suspended_and_result_provenance_survives()
     let f = TempDir::new("flux-tacit");
     f.write(
         "script.flx",
-        r#"<< "math";
-twice(x:d):d := * x 2d;
-zero(x:d):d := 0.00d;
-checked_div := &{ @* math.div twice zero };
-make_action:d->!(()^ioerr) := &{ @. print twice };
-pending := @ make_action 7.0d;
-!{
-    ^= ! @ make_action 2.0d { _ : (); };
-    ^{ result := @ checked_div 9.00d; ^? result; () }
-};
+        r#"<< "math"
+twice(x:d):d := * x 2d
+zero(x:d):d := 0.00d
+checked_div := (& =>
+    @* math.div twice zero
+)
+make_action:d->!(()^ioerr) := (& =>
+    @. print twice
+)
+pending := @ make_action 7.0d
+! =>
+    (^= ! @ make_action 2.0d =>
+        _ : ()
+    )
+    (^ =>
+        result := @ checked_div 9.00d
+        ^? result
+        ()
+    )
 "#,
     );
     for command in ["check", "hir"] {
@@ -180,7 +210,7 @@ pending := @ make_action 7.0d;
         assert_eq!(out.status.code(), Some(1), "{command}: {stderr}");
         assert_eq!(out.stdout, b"4.0\n", "{command}: {stderr}");
         assert!(
-            stderr.contains("script.flx:4:")
+            stderr.contains("script.flx:5:")
                 && stderr.contains("divzero")
                 && stderr.contains("propagated here"),
             "{command}: {stderr}"
@@ -200,15 +230,17 @@ fn exact_tacit_and_explicit_forms_agree_on_a_deterministic_sample() {
         numbers.push(format!("{sign}{}.{:02}d", amount / 100, amount % 100));
     }
     let input = numbers.join(" ");
-    let template = r#"<< "math";
-sq(x:d):d := * x x;
-double(x:d):d := + x x;
-round(x:d):d := math.quantize 2n x;
-op:d->d := IMPLEMENTATION;
-!{ ^= ! print (@: op [INPUT]) { _ : (); }; };"#;
+    let template = r#"<< "math"
+sq(x:d):d := * x x
+double(x:d):d := + x x
+round(x:d):d := math.quantize 2n x
+op:d->d := IMPLEMENTATION
+!^ =>
+    ! print (@: op [INPUT])
+"#;
     for (file, expression) in [
         ("explicit.flx", r"\x -> round (- (sq x) (double x))"),
-        ("tacit.flx", "&{ @. round (@* - sq double) }"),
+        ("tacit.flx", "(& =>\n    @. round (@* - sq double)\n)"),
     ] {
         f.write(
             file,
@@ -232,7 +264,7 @@ op:d->d := IMPLEMENTATION;
 #[test]
 fn repl_and_formatter_handle_multiline_tacit_delimiters() {
     let f = TempDir::new("flux-tacit");
-    let source = "sq:z->z := &{\n    -- Keep this comment and both signs.\n    @* * . .\n};\n";
+    let source = "sq:z->z := (& =>\n    -- Keep this comment and both signs.\n    @* * . .\n)\n";
     f.write("multiline.flx", source);
     let formatted = cli(&f, "", "fmt", "multiline.flx");
     assert!(formatted.status.success(), "{formatted:?}");
@@ -247,7 +279,7 @@ fn repl_and_formatter_handle_multiline_tacit_delimiters() {
     assert_eq!(token_text(source), token_text(&formatted));
     assert!(formatted.contains("-- Keep this comment and both signs."));
     let input = format!(
-        "{source}:type @ sq 6;\n@ sq 6;\n:schema @ (&{{ . }}) (#: .{{ x := [1 2]; }});\n:quit\n"
+        "{source}:type @ sq 6\n@ sq 6\n:schema @ ((& =>\n    .\n)) (#: .{{ x := [1 2] }})\n:quit\n"
     );
     let out = piped_output(flux().current_dir(f.path()), input.as_bytes());
     assert!(out.status.success() && out.stderr.is_empty(), "{out:?}");

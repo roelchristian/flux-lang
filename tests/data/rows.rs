@@ -35,12 +35,13 @@ fn one_filter_preserves_distinct_closed_table_schemas_in_direct_and_first_class_
     script(&format!(
         "{KEEP}{}",
         r#"
-a:#.{ id:s; value:q; } := #[.{ id:="ok";value:=2q; } .{ id:="negative";value:=-1q; }];
-b:#.{ value:q; flag:b; } := #[.{ value:=3q;flag:=1b; } .{ value:=0q;flag:=0b; }];
-!{ ^{
-    ^? ! print (.id (keep a),.flag (@ &keep b));
-    ()
-} };
+a:#.{ id:s, value:q } := #[.{ id:="ok",value:=2q } .{ id:="negative",value:=-1q }]
+b:#.{ value:q, flag:b } := #[.{ value:=3q,flag:=1b } .{ value:=0q,flag:=0b }]
+! =>
+    (^ =>
+        ^? ! print (.id (keep a), .flag (@ &keep b))
+        ()
+    )
 "#
     ))
     .accepts("([ok], [1b])\n");
@@ -49,16 +50,23 @@ b:#.{ value:q; flag:b; } := #[.{ value:=3q;flag:=1b; } .{ value:=0q;flag:=0b; }]
 #[test]
 fn empty_filtered_table_keeps_all_column_names_in_checked_order() {
     let fixture = script(&format!(
-        "<< \"csv\";\n{KEEP}{}",
+        "<< \"csv\"\n{KEEP}{}",
         r#"
-problem :: { | file csverr; | display ioerr; };
-empty:#.{ label:s; value:q; flag:b; } := #[];
-!{ ^{
-    out := @ &keep empty;
-    ^= ! csv.write "empty.csv" out { e : ^: file e; };
-    ^= ! print (# out) { e : ^: display e; };
-    ()
-} };
+problem ::
+    | file csverr
+    | display ioerr
+empty:#.{ label:s, value:q, flag:b } := #[]
+! =>
+    (^ =>
+        out := @ &keep empty
+        (^= ! csv.write "empty.csv" out =>
+            e : ^: file e
+        )
+        (^= ! print (# out) =>
+            e : ^: display e
+        )
+        ()
+    )
 "#
     ));
     let filename = fixture.path().join("empty.csv");
@@ -89,18 +97,25 @@ empty:#.{ label:s; value:q; flag:b; } := #[];
 #[test]
 fn explicit_structural_view_retains_named_table_order_values_and_empty_schema() {
     let fixture = script(&format!(
-        "<< \"df\";\n<< \"csv\";\n{KEEP}{}",
+        "<< \"df\"\n<< \"csv\"\n{KEEP}{}",
         r#"
-reading :: { label:s; value:q; flag:b; };
-problem :: { | file csverr; | display ioerr; };
-data:#reading := #[reading { label:="r";value:=2q;flag:=1b; }];
-empty:#reading := #[];
-!{ ^{
-    result := keep (df.structural data);
-    ^= ! csv.write "view.csv" (keep (df.structural empty)) { e : ^: file e; };
-    ^= ! print (.label result,.value result,.flag result) { e : ^: display e; };
-    ()
-} };
+reading :: { label:s, value:q, flag:b }
+problem ::
+    | file csverr
+    | display ioerr
+data:#reading := #[reading { label:="r",value:=2q,flag:=1b }]
+empty:#reading := #[]
+! =>
+    (^ =>
+        result := keep (df.structural data)
+        (^= ! csv.write "view.csv" (keep (df.structural empty)) =>
+            e : ^: file e
+        )
+        (^= ! print (.label result, .value result, .flag result) =>
+            e : ^: display e
+        )
+        ()
+    )
 "#
     ));
     let filename = fixture.path().join("view.csv");
@@ -128,25 +143,29 @@ empty:#reading := #[];
 fn qualified_open_row_interface_reinstantiates_for_each_caller() {
     let fixture = script(
         r#"
-<< "filters.flx" : f;
-a:#.{ label:s; value:q; } := #[.{label:="x";value:=1q;}];
-b:#.{ value:q; status:b; } := #[.{value:=2q;status:=0b;}];
-!{ ^{ ^? ! print (.label (f.keep a),.status (@ &f.keep b)); () } };
+<< "filters.flx" : f
+a:#.{ label:s, value:q } := #[.{label:="x",value:=1q}]
+b:#.{ value:q, status:b } := #[.{value:=2q,status:=0b}]
+! =>
+    (^ =>
+        ^? ! print (.label (f.keep a), .status (@ &f.keep b))
+        ()
+    )
 "#,
     );
-    fixture.write("filters.flx", &format!(">> (keep);\n{KEEP}"));
+    fixture.write("filters.flx", &format!(">> (keep)\n{KEEP}"));
     fixture.accepts("([x], [0b])\n");
 }
 
 #[test]
 fn absent_required_fields_and_conflicting_field_domains_are_rejected() {
-    let declaration = "score(x:.{ value:q; | ~r }):q := .value x;";
+    let declaration = "score(x:.{ value:q, | ~r }):q := .value x";
     rejects(
-        &format!("{declaration} y := score .{{ label:=\"missing\"; }};"),
+        &format!("{declaration}\ny := score .{{ label:=\"missing\" }}"),
         &["value"],
     );
     rejects(
-        &format!("{declaration} y := score .{{ value:=\"wrong\"; }};"),
+        &format!("{declaration}\ny := score .{{ value:=\"wrong\" }}"),
         &["value"],
     );
 }
@@ -154,15 +173,15 @@ fn absent_required_fields_and_conflicting_field_domains_are_rejected() {
 #[test]
 fn duplicate_labels_mixed_row_kinds_and_dropped_rigid_tails_are_rejected() {
     rejects(
-        "duplicate(x:.{ value:q; value:q; | ~r }):q := .value x;",
+        "duplicate(x:.{ value:q, value:q, | ~r }):q := .value x",
         &["duplicate", "value"],
     );
     rejects(
-        "bad(x:.{ value:~r; | ~r }):~r := .value x;",
+        "bad(x:.{ value:~r, | ~r }):~r := .value x",
         &["row variable", "ordinary type"],
     );
     rejects(
-        "drop(x:.{ value:q; | ~r }):.{ value:q; | ~r } := .{ value:=.value x; };",
+        "drop(x:.{ value:q, | ~r }):.{ value:q, | ~r } := .{ value:=.value x }",
         &["row"],
     );
 }
@@ -173,9 +192,9 @@ fn named_table_is_not_implicitly_coerced_to_a_structural_table() {
         &format!(
             "{KEEP}{}",
             r#"
-reading :: { value:q; };
-data:#reading := #[];
-plain := keep data;
+reading :: { value:q }
+data:#reading := #[]
+plain := keep data
 "#
         ),
         &["reading"],
@@ -210,8 +229,8 @@ empty:#.{ extra:n, key:s } := #[]
 fn open_column_records_cannot_hide_nonsequence_fields_from_reconstruction() {
     rejects(
         r#"
-cols(x:.{ value:[q]; | ~r }):#.{ value:q; } := #: x;
-bad := cols .{ value := [1q 2q]; extra := "not a sequence"; };
+cols(x:.{ value:[q], | ~r }):#.{ value:q } := #: x
+bad := cols .{ value := [1q 2q], extra := "not a sequence" }
 "#,
         &["closed schema"],
     );

@@ -181,7 +181,7 @@ fn compact_and_layout_lower_to_the_same_checked_operations() {
         let source = format!(
             "sq: q -> q := {unary}\nf: q -> q -> q := {binary}\n!^ =>\n    ! print (@ (@ f 7q) 5q)\n"
         );
-        let program = crate::support::parse_historical(&source).unwrap();
+        let program = flux_lang::parser::parse(&source).unwrap();
         let prepared = semantic::prepare(
             &program,
             semantic::Mode::Script,
@@ -223,19 +223,19 @@ make(x: z): z :=
                 .
             2z
     + before (twice x)
-inner := { twice => + . 10z; twice 6z };
+inner := (=>
+    twice => + . 10z
+    twice 6z
+)
 compat/1 : z -> z => + . 1z
 two/2 : z -> z -> z => + $1 $2
 !^ =>
     ! print (run 5z, make 3z, inner, compat 8z, two 7z 3z)
 "#;
-    let formatted = crate::support::format_historical(source).unwrap();
-    assert_eq!(
-        crate::support::format_historical(&formatted).unwrap(),
-        formatted
-    );
+    let formatted = flux_lang::format_source(source).unwrap();
+    assert_eq!(flux_lang::format_source(&formatted).unwrap(), formatted);
     Fixture::new(&formatted).accepts("", "(10, 17, 16, 9, 10)\n");
-    rejects("f => $2", &["outside arity 1"]);
+    rejects("f/1 => $2", &["outside arity 1"]);
     rejects("f : z => .", &["callable arity"]);
     Fixture::new("f : ~a -> ~a | num ~a => + . .\n!^ =>\n    ! print (f 7z, f 3q)\n")
         .accepts("", "(14, 6)\n");

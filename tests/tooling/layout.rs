@@ -20,13 +20,17 @@ fn tokens(s: &str) -> Vec<String> {
 }
 
 const MESSY: &str = r#"-- Preserve the comment; &. and { are text here.
-square:z->z:=&{@* * . .}; -- attached to the preceding declaration
-id:=&.;
-!{ ^{
-    values:=@: square [2z 3z];
-label:=@ id "literal -- spaces  { } &. \"";
-^? ! print (label,values);
-() } };
+square:z->z:=(& =>
+    @* * . .
+) -- attached to the preceding declaration
+id:=&.
+! =>
+    (^ =>
+        values:=@: square [2z 3z]
+        label:=@ id "literal -- spaces  { } &. \""
+        ^? ! print (label,values)
+        ()
+    )
 "#;
 
 #[test]
@@ -62,7 +66,7 @@ fn preserves_tokens_and_evaluation_across_reformatting() {
     let original = fixture.write("source.flx", MESSY);
     let formatted = success(script_output(fixture.path(), ["fmt"], &original));
     assert_eq!(tokens(MESSY), tokens(&formatted));
-    assert!(formatted.contains("id := &.;"), "{formatted}");
+    assert!(formatted.contains("id := &."), "{formatted}");
     assert!(
         formatted.contains("-- Preserve the comment; &. and { are text here."),
         "{formatted}"
@@ -134,11 +138,15 @@ fn offside_preserves_margins_comments_and_run_results_in_lf_and_crlf() {
 #[test]
 fn arrows_inside_comments_and_literals_do_not_change_explicit_formatting() {
     let fixture = TempDir::new("layout-no-opt-in");
-    let source = r#"!{ ^{ ^? ! print "=>"; () } }; -- =>"#;
+    let source = r#"! =>
+    (^ =>
+        ^? ! print "=>"
+        ()
+    ) -- =>"#;
     let path = fixture.write("explicit.flx", source);
     assert_eq!(
         success(script_output(fixture.path(), ["fmt"], &path)),
-        "!{\n    ^{\n        ^? ! print \"=>\";\n        ()\n    }\n}; -- =>\n"
+        "! =>\n    (^ =>\n        ^? ! print \"=>\"\n        ()\n    ) -- =>\n"
     );
 }
 
@@ -179,7 +187,10 @@ fn offside_declaration_only_module_keeps_indentation_without_an_arrow_token() {
     let library = fixture.write("library.flx", source);
     let program = fixture.write(
         "script.flx",
-        r#"<<"./library.flx":l; !^{ ! print (l.square 7z); };"#,
+        r#"<<"./library.flx":l
+!^ =>
+    ! print (l.square 7z)
+"#,
     );
     let formatted_script = success(script_output(fixture.path(), ["fmt"], &program));
     assert!(
@@ -202,23 +213,26 @@ fn offside_declaration_only_module_keeps_indentation_without_an_arrow_token() {
 #[test]
 fn expands_multi_statement_blocks_with_four_space_nesting() {
     let fixture = TempDir::new("layout");
-    let source = r#"!{ ^{ x:=2z; y:=+ x 3z; ^? ! print y; () } };"#;
+    let source = r#"! =>
+    (^ =>
+        x:=2z
+        y:=+ x 3z
+        ^? ! print y
+        ()
+    )"#;
     let original = fixture.write("source.flx", source);
     let formatted = success(script_output(fixture.path(), ["fmt"], &original));
     assert_eq!(tokens(source), tokens(&formatted));
     let lines = formatted.lines().collect::<Vec<_>>();
-    assert!(lines.contains(&"!{"), "{formatted}");
-    assert!(lines.contains(&"    ^{"), "{formatted}");
-    for stmt in ["x := 2z;", "y := + x 3z;", "^? ! print y;"] {
+    assert!(lines.contains(&"! =>"), "{formatted}");
+    assert!(lines.contains(&"    (^ =>"), "{formatted}");
+    for stmt in ["x := 2z", "y := + x 3z", "^? ! print y"] {
         assert!(
             lines.contains(&format!("        {stmt}").as_str()),
             "{formatted}"
         );
     }
-    assert!(
-        lines.contains(&"    }") && lines.contains(&"};"),
-        "{formatted}"
-    );
+    assert!(lines.contains(&"    )"), "{formatted}");
     let rewritten = fixture.write("expanded.flx", formatted);
     assert_eq!(
         success(script_output(fixture.path(), ["run-hir"], &rewritten)),
@@ -229,12 +243,18 @@ fn expands_multi_statement_blocks_with_four_space_nesting() {
 #[test]
 fn multiline_tacit_and_guarded_cases_keep_nested_structure() {
     let fixture = TempDir::new("layout");
-    let source = r#"square:z->z:=&{
--- Compose the arithmetic beside the source comment.
-@* * . .
-};
-measure(x:z):z:=?{ > x 10z : @ square x; _ : x; };
-!{ ^= ! print (measure 3z,measure 11z) { _ : (); }; };
+    let source = r#"square:z->z:=(& =>
+    -- Compose the arithmetic beside the source comment.
+    @* * . .
+)
+measure(x:z):z:=(? =>
+    > x 10z : @ square x
+    _ : x
+)
+! =>
+    (^= ! print (measure 3z,measure 11z) =>
+        _ : ()
+    )
 "#;
     let original = fixture.write("source.flx", source);
     let formatted = success(script_output(fixture.path(), ["fmt"], &original));
@@ -281,12 +301,16 @@ fn preserves_comment_anchors_literals_and_adjacent_signs_in_lf_and_crlf() {
 
     let fixture = TempDir::new("layout");
     let source = r#"--- Difference
-difference := - -2z 3z; -- a negative operand, not a comment
+difference:= -    -2z 3z -- a negative operand, not a comment
 a := .{
-    note := "-- literal; [] {}";
+    note := "-- literal; [] {}"
     -- Stays above the record's closing margin.
-};
-!{ ^{ ^? ! print (difference,.note a); () } };
+}
+! =>
+    (^ =>
+        ^? ! print (difference, .note a)
+        ()
+    )
 -- End.
 "#;
     for (name, bytes) in [
@@ -320,17 +344,22 @@ fn keeps_small_tacit_forms_compact_and_divides_long_forks_into_branches() {
     let fixture = TempDir::new("layout");
     let original = fixture.write(
         "tacit.flx",
-        r#"sq := &{ @* * . . };
-point :: { x:q; y:q; };
-mag:point->q := &{
+        r#"sq := (& =>
+    @* * . .
+)
+point :: { x:q, y:q }
+mag:point->q := (& =>
     @* +
         @. sq .x
         @. sq .y
-};
+)
 "#,
     );
     let formatted = success(script_output(fixture.path(), ["fmt"], &original));
-    assert!(formatted.contains("sq := &{ @* * . . };"), "{formatted}");
+    assert!(
+        formatted.contains("sq := (& =>\n    @* * . .\n)"),
+        "{formatted}"
+    );
     assert!(
         formatted.contains("    @* +\n        @. sq .x\n        @. sq .y"),
         "{formatted}"
@@ -376,7 +405,7 @@ norm/2  : z -> z -> z =>
 fn unchanged_formatting_and_changed_line_endings_share_the_same_result() {
     let directory = TempDir::new("format-identical");
     for (policy, clean) in [
-        ("--historical-syntax", "value := + 1z 2z;\n"),
+        ("--canonical-syntax", "value := + 1z 2z\n"),
         (
             "--canonical-syntax",
             "increment : z -> z =>\n    +\n        .\n        1z\n",

@@ -6,15 +6,14 @@ use super::specialised_arrays::{equivalent, Outcome};
 fn pure_unary_chains_preserve_signed_zero_and_strided_output() {
     equivalent(
         r#"
-real := |: (form [2n 2n] [-0.0r 1r 0.0r -2r]);
-bools := |: (form [2n 2n] [0b 1b 1b 1b]);
-square/1:array[r]->array[r] := &{ @* * . . };
-neg/1:array[r]->array[r] := &{ @. -: . };
-!^{
-    ! print (dim real, ,. (-: (-: (-: real))), ,. (-: (-: real)));
-    ! print (,. (~ (~ (~ bools))), ,. (~ (~ bools)));
-    ! print (,. (square real), ,. (neg real));
-};
+real := |: (form [2n 2n] [-0.0r 1r 0.0r -2r])
+bools := |: (form [2n 2n] [0b 1b 1b 1b])
+square/1:array[r]->array[r] => @* * . .
+neg/1:array[r]->array[r] => @. -: .
+!^ =>
+    ! print (dim real, ,. (-: (-: (-: real))), ,. (-: (-: real)))
+    ! print (,. (~ (~ (~ bools))), ,. (~ (~ bools)))
+    ! print (,. (square real), ,. (neg real))
 "#,
         Outcome::Ok(concat!(
             "([2 2], [0 -0 -1 2], [-0 0 1 -2])\n",

@@ -12,15 +12,15 @@ from common import paired_samples, timed_output
 def fixture(rows):
     half = rows // 2
     source = f'''
-<< "df";
-left := #: .{{ k := .. 1z {rows}z; }};
-right := #: .{{ k := .. {half + 1}z {rows + half}z; }};
-!{{
-    ok := # (*= &.k &.k left right);
-    total := # (*? &.k &.k left right);
-    miss := # (df.anti &.k &.k left right);
-    ^= ! print (ok,total,miss) {{ _ : (); }};
-}};
+<< "df"
+left := #: .{{ k := .. 1z {rows}z }}
+right := #: .{{ k := .. {half + 1}z {rows + half}z }}
+! =>
+    ok := # (*= &.k &.k left right)
+    total := # (*? &.k &.k left right)
+    miss := # (df.anti &.k &.k left right)
+    ^= ! print (ok,total,miss) =>
+        _ : ()
 '''
     return source, f"({rows - half}, {rows}, {half})\n"
 

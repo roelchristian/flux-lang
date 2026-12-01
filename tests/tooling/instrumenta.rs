@@ -27,6 +27,24 @@ fn language_release_is_consistent_across_the_public_surfaces() {
         .lines()
         .find_map(|line| line.strip_prefix("## Draft "));
     assert_eq!(latest, Some(release));
+    let first_index_link = changelog
+        .lines()
+        .find_map(|line| line.strip_prefix("| ["))
+        .and_then(|line| line.split_once("](#"))
+        .and_then(|(range, rest)| rest.split_once(')').map(|(anchor, _)| (range, anchor)))
+        .expect("the changelog index must link to the latest numbered draft");
+    assert_eq!(first_index_link.0.split('–').next(), Some(draft));
+    let latest_anchor: String = format!("draft {release}")
+        .to_lowercase()
+        .chars()
+        .filter_map(|ch| match ch {
+            ' ' => Some('-'),
+            '-' | '_' => Some(ch),
+            _ if ch.is_alphanumeric() => Some(ch),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(first_index_link.1, latest_anchor);
 
     let version = flux().arg("--version").output().unwrap();
     assert!(version.status.success() && version.stderr.is_empty());
@@ -75,9 +93,9 @@ fn native_discovery_shares_the_registry() {
 #[test]
 fn repl_tool_commands_stay_static_until_an_explicit_evaluation() {
     let input = concat!(
-        "held := io.print \"do not execute\";\n",
+        "held := io.print \"do not execute\"\n",
         "--- The exact square.\n",
-        "sq(x:q):q := * x x;\n",
+        "sq(x:q):q := * x x\n",
         ":sig sq\n",
         ":doc sq\n",
         ":scope\n",
@@ -255,7 +273,7 @@ fn quantified_action_bounds_are_visible_without_forcing() {
 #[test]
 fn static_inspection_does_not_evaluate_a_failing_initializer() {
     let out = repl_output(concat!(
-        "trap:q := / 1q 0q;\n",
+        "trap:q := / 1q 0q\n",
         ":type trap\n",
         ":scope\n",
         ":help /\n",
@@ -295,7 +313,7 @@ fn explicit_view_is_bounded_and_never_emits_terminal_controls_from_values() {
 fn phases_keeps_machine_protocol_and_runs_script_once() {
     let dir = TempDir::new("instrumenta-phases");
     let path = dir.join("run.flx");
-    fs::write(&path, "!^{ ! print \"once\"; };\n").unwrap();
+    fs::write(&path, "!^ =>\n    ! print \"once\"\n").unwrap();
     let out = flux().arg("phases").arg(&path).output().unwrap();
     assert!(out.status.success());
     assert_eq!(out.stdout, b"once\n");
@@ -323,10 +341,10 @@ fn phases_keeps_machine_protocol_and_runs_script_once() {
 #[test]
 fn repl_presents_deferred_query_without_running_its_predicate() {
     let out = repl_output(concat!(
-        "<< \"query\";\n",
-        "sample :: { reading:z; };\n",
-        "rows:#sample := #[sample { reading := 1z; }];\n",
-        "predicate(x:sample):b := = (/ .reading x 0z) 1q;\n",
+        "<< \"query\"\n",
+        "sample :: { reading:z }\n",
+        "rows:#sample := #[sample { reading := 1z }]\n",
+        "predicate(x:sample):b := = (/ .reading x 0z) 1q\n",
         ":view query.filter &predicate (query.from rows)\n",
         ":quit\n",
     ));

@@ -496,7 +496,7 @@ impl<'a> SourceIndex<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{modules::load_with_syntax, SyntaxPolicy};
+    use crate::modules::load;
     use std::{
         fs,
         path::Path,
@@ -540,42 +540,39 @@ mod tests {
     #[test]
     fn session_metadata_is_owned_checked_and_uses_original_names_and_spans() {
         let fx = Fixture::new();
-        fx.put("lib/shared.flx", ">> (a); a:z := 2;");
+        fx.put("lib/shared.flx", ">> (a)\na:z := 2\n");
         let lib_source = r#"
-<< "./shared.flx";
-<< "rx";
->> (shape, poly);
+<< "./shared.flx"
+<< "rx"
+>> (shape, poly)
 --- Exterior shape.
-shape :: { size:z; };
+shape ::
+    size:z
 --- Double a numeric input.
 --- Keeps its domain.
-poly(x:~a):~a | num ~a := + x x;
-hidden := shared.a;
+poly(x:~a):~a | num ~a := + x x
+hidden := shared.a
 "#;
         let dependency = fx.put("lib/data.flx", lib_source);
         let origin = fx.put("stage/snippet.flx", "");
-        let fragment = r#"<< "../lib/data.flx" : data;
-<< "math" : m;
-marker := "--- literal"; --- inline
+        let fragment = r#"<< "../lib/data.flx" : data
+<< "math" : m
+marker := "--- literal" --- inline
 --- Detached by a blank line.
 
-separate := 2;
+separate := 2
 ---- Not documentation.
-ruler := 1;
+ruler := 1
 --- Checked but never evaluated.
-danger := / 1q 0q;
-kind :: {
+danger := / 1q 0q
+kind ::
     --- Original variant documentation.
-    | child z;
-};
+    | child z
 "#;
         let session = fx.0.join("<repl>");
-        let loaded = crate::modules::load_virtual_parts_with_syntax(
-            &session,
-            &[(origin.clone(), fragment.to_owned())],
-            SyntaxPolicy::Historical,
-        )
-        .unwrap();
+        let loaded =
+            crate::modules::load_virtual_parts(&session, &[(origin.clone(), fragment.to_owned())])
+                .unwrap();
         let snapshot = inspect_session(&loaded).unwrap();
         assert_eq!(snapshot.imports.len(), 2);
         assert_eq!(snapshot.imports[0].alias, "data");
@@ -609,7 +606,7 @@ kind :: {
             &lib_source[first.span.start..first.span.end],
             "--- Double a numeric input."
         );
-        assert_eq!(first.line, 7);
+        assert_eq!(first.line, 8);
         let row = binding(&snapshot, "data.shape").row.as_ref().unwrap();
         assert_eq!(row.fields[0].0, "size");
         assert!(snapshot.bindings.iter().all(|b| ![
@@ -641,20 +638,20 @@ kind :: {
     #[test]
     fn snapshot_revalidation_changes_with_dependency_content() {
         let fx = Fixture::new();
-        fx.put("inner.flx", ">> (x); x:z := 2;");
-        let root = fx.put("root.flx", r#"<< "./inner.flx" : m; y := m.x;"#);
-        let snapshot =
-            inspect_session(&load_with_syntax(&root, SyntaxPolicy::Historical).unwrap()).unwrap();
-        assert!(
-            snapshot.matches_sources(&load_with_syntax(&root, SyntaxPolicy::Historical).unwrap())
+        fx.put("inner.flx", ">> (x)\nx:z := 2\n");
+        let root = fx.put(
+            "root.flx",
+            r#"<< "./inner.flx" : m
+y := m.x
+"#,
         );
+        let snapshot = inspect_session(&load(&root).unwrap()).unwrap();
+        assert!(snapshot.matches_sources(&load(&root).unwrap()));
         // Same size, path and public type. Exact comparison also notices doc edits.
-        fx.put("inner.flx", ">> (x); x:z := 3;");
-        assert!(
-            !snapshot.matches_sources(&load_with_syntax(&root, SyntaxPolicy::Historical).unwrap())
-        );
-        fx.put("inner.flx", ">> (x); x:q := 3q;");
-        let edited = load_with_syntax(&root, SyntaxPolicy::Historical).unwrap();
+        fx.put("inner.flx", ">> (x)\nx:z := 3\n");
+        assert!(!snapshot.matches_sources(&load(&root).unwrap()));
+        fx.put("inner.flx", ">> (x)\nx:q := 3q\n");
+        let edited = load(&root).unwrap();
         assert!(!snapshot.matches_sources(&edited));
         let checked = inspect_session(&edited).unwrap();
         assert_eq!(binding(&checked, "y").signature.as_deref(), Some("q"));
@@ -670,17 +667,21 @@ kind :: {
         use std::os::unix::fs::symlink;
 
         let fx = Fixture::new();
-        let source = ">> (x); x:z := 2;";
+        let source = ">> (x)\nx:z := 2\n";
         let first = fx.put("one.flx", source);
         let replacement = fx.put("two.flx", source);
         let alias = fx.0.join("alias.flx");
         symlink(&first, &alias).unwrap();
-        let root = fx.put("root.flx", r#"<< "./alias.flx" : m; y := m.x;"#);
-        let snapshot =
-            inspect_session(&load_with_syntax(&root, SyntaxPolicy::Historical).unwrap()).unwrap();
+        let root = fx.put(
+            "root.flx",
+            r#"<< "./alias.flx" : m
+y := m.x
+"#,
+        );
+        let snapshot = inspect_session(&load(&root).unwrap()).unwrap();
         fs::remove_file(&alias).unwrap();
         symlink(&replacement, &alias).unwrap();
-        let changed = load_with_syntax(&root, SyntaxPolicy::Historical).unwrap();
+        let changed = load(&root).unwrap();
         assert!(!snapshot.matches_sources(&changed));
         assert_eq!(
             changed.imports()[0].target,

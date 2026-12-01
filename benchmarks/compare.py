@@ -8,16 +8,19 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from common import arithmetic_declarations, measurement, paired_samples, timed_output
-from migration import fallible_io
 
 
 def prepare(directory, *, modern):
     def write(name, source):
-        (directory / name).write_text(fallible_io(source) if modern else source)
+        (directory / name).write_text(source)
         return name
 
-    numeric = write("arithmetic.flx", '<< "io";\n!{ ! io.print |{ .. 1 100000; ^ $ 2; +/ $ }; };\n')
-    declarations = write("large-source.flx", arithmetic_declarations(4000))
+    pipeline = ('!^ =>\n    ^? ! io.print (| =>\n'
+                '        .. 1 100000\n        ** $ 2\n        +/ $\n    )\n')
+    numeric = write("arithmetic.flx", ('<< "io"\n' + pipeline) if modern else
+                    '<< "io";\n!{ ! io.print |{ .. 1 100000; ^ $ 2; +/ $ }; };\n')
+    declarations = write("large-source.flx", arithmetic_declarations(4000) if modern else
+                         "".join(f"x{i} := + {i} (* {i} 2);\n" for i in range(4000)))
     files = {
         "numeric pipeline (100,000 values)": ([numeric], "333338333350000\n"),
         "lex/parse/check (4,000 declarations)": (["check", declarations], ""),
@@ -28,7 +31,7 @@ def prepare(directory, *, modern):
             out = csv.writer(handle)
             out.writerow(["value", "bucket"])  # Deliberately not schema order.
             out.writerows((i, f"k{i % groups}") for i in range(6000))
-        name = write(f"group-{groups}.flx", f'''<< "io"; << "csv"; << "df";
+        legacy_source = f'''<< "io"; << "csv"; << "df";
 obs :: {{ bucket:s; value:z; }};
 summ(k:s,t:#obs) := .{{ bucket := k; total := +/ .value t; }};
 !{{
@@ -37,7 +40,24 @@ summ(k:s,t:#obs) := .{{ bucket := k; total := +/ .value t; }};
   ! io.print (# a);
   ! io.print (+/ .total a);
 }};
-''')
+'''
+        canonical_source = f'''<< "io"
+<< "csv"
+<< "df"
+obs ::
+    bucket:s
+    value:z
+summ(k:s,t:#obs) := .{{ bucket := k, total := +/ .value t }}
+!^ =>
+    t:#obs := ^? ! csv.read "{data.name}"
+    a := df.agg &.bucket &summ t
+    ^= ! io.print (# a) =>
+        _ : ()
+    ^= ! io.print (+/ .total a) =>
+        _ : ()
+    ()
+'''
+        name = write(f"group-{groups}.flx", canonical_source if modern else legacy_source)
         files[f"typed CSV + aggregate (6,000 rows, {groups:,d} keys)"] = (
             [name], f"{groups}\n17997000\n")
     return files

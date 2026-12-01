@@ -63,7 +63,7 @@ def number(v):
 
 def declare(name, a, numeric="z"):
     items = " ".join(map(number, a.items))
-    return f"{name}_items:[{numeric}] := [{items}];\n{name} := form {dims(a.shape)} {name}_items;"
+    return f"{name}_items:[{numeric}] := [{items}]\n{name} := form {dims(a.shape)} {name}_items"
 
 
 def broadcast(shape_a, shape_b):
@@ -141,12 +141,12 @@ def suite(rng, rounds):
         red, fold, scan = axis_reductions(f, axis, 17)
         defines = "\n".join((
             declare("a", a), declare("b", b), declare("f", f),
-            "x := - a b;",
-            f"r := arr.red {axis + 1}n &minus f;",
-            f"g := arr.fold {axis + 1}n &minus 17z f;",
-            f"s := arr.scana {axis + 1}n &minus 17z f;",
-            f"p := arr.axes {dims([n + 1 for n in axes])} f;",
-            f"v := arr.sect {dims([s + 1 for s in starts])} {dims(counts)} f;",
+            "x := - a b",
+            f"r := arr.red {axis + 1}n &minus f",
+            f"g := arr.fold {axis + 1}n &minus 17z f",
+            f"s := arr.scana {axis + 1}n &minus 17z f",
+            f"p := arr.axes {dims([n + 1 for n in axes])} f",
+            f"v := arr.sect {dims([s + 1 for s in starts])} {dims(counts)} f",
         ))
         outputs = [subtract(a, b), red, fold, scan, permute(f, axes), section(f, starts, counts)]
         yield f"axes/broadcast {i}", defines, inspect("x", "r", "g", "s", "p", "v"), list(map(serial, outputs))
@@ -171,13 +171,13 @@ def suite(rng, rounds):
         dot = sum((x*y for x, y in zip(u.items, v.items, strict=True)), zero)
         defines = "\n".join((declare("a", a, domain), declare("b", b, domain),
                              declare("u", u, domain), declare("v", v, domain),
-                             "m := arr.mul a b;", "d := arr.diag a;"))
+                             "m := arr.mul a b", "d := arr.diag a"))
         yield f"{domain} contractions {i}", defines, [*inspect("m", "d"), "(arr.dot u v)"], [
             serial(mat), serial(diag), render(dot)
         ]
 
 
-HEADER = '<< "arr";\nminus(a,b:z):z := - a b;\n'
+HEADER = '<< "arr"\nminus(a,b:z):z := - a b\n'
 
 
 def check(binary, rounds, seed):
@@ -187,8 +187,8 @@ def check(binary, rounds, seed):
         decimal_context.prec = 100
         path = Path(d, "oracle.flx")
         for name, declarations, expressions, want in suite(rng, rounds):
-            lines = [f"    ^? ! print {expr};" for expr in expressions]
-            program = HEADER + declarations + "\n!{ ^{\n" + "\n".join(lines) + "\n    ()\n} };\n"
+            lines = [f"    ^? ! print {expr}" for expr in expressions]
+            program = HEADER + declarations + "\n!^ =>\n" + "\n".join(lines) + "\n    ()\n"
             result = run_fixture(binary, path, program, cwd=d, text=True, timeout=15)
             actual = result.stdout.splitlines()
             if result.returncode != 0 or result.stderr or actual != want:

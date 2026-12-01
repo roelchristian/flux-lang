@@ -167,7 +167,7 @@ impl Contraction {
 
 impl Parser {
     pub(super) fn contraction_skeleton(&self, start: usize) -> Option<Skeleton> {
-        if !self.current_morphology {
+        if !self.uses_current_morphology() {
             return None;
         }
         let head = self.toks.get(start)?;

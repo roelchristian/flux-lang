@@ -264,7 +264,7 @@ impl Parser {
                 self.block(false)
             }
             ".{" => {
-                let historical_dot = (self.syntax == super::SyntaxPolicy::Historical
+                let historical_dot = (self.surface_syntax() == super::SyntaxPolicy::Historical
                     && t.start == t.end)
                     .then_some(t.start);
                 self.record_fields(effect, historical_dot).map(Expr::Record)
@@ -288,7 +288,7 @@ impl Parser {
                     "a computed capture cannot access tacit arguments",
                 ))
             }
-            "_" if self.capture_depth > 0 && self.infer_tacit_inputs => Err(Error::new(
+            "_" if self.capture_depth > 0 && self.infers_tacit_inputs() => Err(Error::new(
                 t.start,
                 "a computed capture cannot access tacit arguments",
             )
@@ -366,7 +366,7 @@ impl Parser {
                     Ok(Expr::Cases(vec![(c, v)], Box::new(default)))
                 }
             }
-            "!<" | "!>" if self.syntax == super::SyntaxPolicy::Canonical => {
+            "!<" | "!>" if self.surface_syntax() == super::SyntaxPolicy::Canonical => {
                 self.call(t.text, 1, effect, t.start..t.end)
             }
             "<@" | "@>" | "!>" => Err(Error::new(
@@ -439,7 +439,7 @@ impl Parser {
                 Ok(Expr::Call(t.text, vec![key, summary, input]))
             }
             ".=" | ".@" => self.structural_update(&t, effect),
-            ".={" | ".@{" if self.syntax == SyntaxPolicy::Canonical => {
+            ".={" | ".@{" if self.surface_syntax() == SyntaxPolicy::Canonical => {
                 self.structural_update_bundle(&t, effect)
             }
             p if structural::path(p) => {
@@ -491,7 +491,7 @@ impl Parser {
                         ));
                     }
                 }
-                if self.syntax == super::SyntaxPolicy::Historical
+                if self.surface_syntax() == super::SyntaxPolicy::Historical
                     && n.text == ".{"
                     && n.start == n.end
                     && t.end == n.start
@@ -599,7 +599,7 @@ impl Parser {
                 return self.err(format!("duplicate record field `{n}`"));
             }
             let value = if historical_dot.is_none()
-                && self.syntax == super::SyntaxPolicy::Canonical
+                && self.surface_syntax() == super::SyntaxPolicy::Canonical
                 && matches!(self.peek(), "," | "}" | super::ITEM_BOUNDARY)
             {
                 let token = &self.toks[self.pos - 1];
@@ -703,7 +703,7 @@ impl Parser {
     /// input syntax; any other parenthesized expression is an ordinary
     /// expression computing a function value.
     pub(super) fn callback_operand(&mut self, effect: bool) -> PResult<Expr> {
-        if self.syntax == SyntaxPolicy::Canonical {
+        if self.surface_syntax() == SyntaxPolicy::Canonical {
             if self.peek() == ".{" {
                 let start = self.offset();
                 let expression = self.standalone_tacit_operand()?;

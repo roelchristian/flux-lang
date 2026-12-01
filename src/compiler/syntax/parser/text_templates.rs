@@ -64,9 +64,9 @@ impl Parser {
 
     fn interpolated_expression(&mut self, source: &str, base: usize) -> PResult<Expr> {
         let mut tokens = self
-            .syntax
-            .lex(source)
-            .and_then(|tokens| layout::translate_with_syntax(source, tokens, self.syntax))
+            .surface_syntax()
+            .lex_for_profile(source)
+            .and_then(|tokens| layout::translate_with_syntax(source, tokens, self.surface_syntax()))
             .map_err(|err| err.offset_by(base))?;
         if tokens.is_empty() {
             return Err(
@@ -305,8 +305,8 @@ impl Parser {
             .map(|annotation| {
                 let offset = annotation_start;
                 let mut tokens = self
-                    .syntax
-                    .lex(annotation)
+                    .surface_syntax()
+                    .lex_for_profile(annotation)
                     .map_err(|err| err.offset_by(offset))?;
                 for token in &mut tokens {
                     token.start += offset;

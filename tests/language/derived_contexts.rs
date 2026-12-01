@@ -106,15 +106,15 @@ joined := @ flatten nested
 #[test]
 fn derived_operators_do_not_coerce_contexts_or_mix_error_types() {
     rejects(
-        r#"<<"res";
-v : (z^s)^z := ^1 (^1 4z);
-bad := res.join v;"#,
+        r#"<<"res"
+v : (z^s)^z := ^1 (^1 4z)
+bad := res.join v"#,
         &["unify"],
     );
     rejects(
-        r#"<<"act";
-v : !z := act.pure 5z;
-bad := act.join v;"#,
+        r#"<<"act"
+v : !z := act.pure 5z
+bad := act.join v"#,
         &["unify"],
     );
 }

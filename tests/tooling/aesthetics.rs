@@ -13,20 +13,20 @@ fn bytes_text(bytes: &[u8]) -> &str {
 #[test]
 fn revised_examples_run_and_do_not_clobber() {
     let files = TempDir::new("aesthetics");
-    let pipeline = run(&files, include_str!("../fixtures/pre-corpus/pipeline.flx"));
+    let pipeline = run(&files, include_str!("../fixtures/canonica/pipeline.flx"));
     assert!(
         pipeline.status.success(),
         "{}",
         bytes_text(&pipeline.stderr)
     );
     assert_eq!(bytes_text(&pipeline.stdout), "337965\n");
-    fs::create_dir(files.join("examples")).unwrap();
+    fs::create_dir_all(files.join("examples/data")).unwrap();
     fs::write(
-        files.join("examples/monitoring.csv"),
+        files.join("examples/data/observations.csv"),
         include_str!("../fixtures/pre-corpus/monitoring.csv"),
     )
     .unwrap();
-    let source = include_str!("../fixtures/pre-corpus/monitoring.flx");
+    let source = include_str!("../../examples/tables/monitoring.flx");
     let output = run(&files, source);
     assert!(output.status.success(), "{}", bytes_text(&output.stderr));
     let out_path = files.join("summary.csv");
@@ -44,14 +44,17 @@ fn revised_examples_run_and_do_not_clobber() {
 fn column_construction_validates_shape_and_preserves_order() {
     let files = TempDir::new("aesthetics");
     let base = r#"
-<< "io";
-<< "df";
-!{
-    t := #: .{ value := [10 20]; city := ["north" "south"]; };
-    u := df.extend .{ amount := + .value t 2; } t;
-    ^= ! io.print .amount u { _ : (); };
-    ^= ! io.print .city u { _ : (); };
-};
+<< "io"
+<< "df"
+! =>
+    t := #: .{ value := [10 20], city := ["north" "south"] }
+    u := df.extend .{ amount := + .value t 2 } t
+    (^= ! io.print .amount u =>
+        _ : ()
+    )
+    (^= ! io.print .city u =>
+        _ : ()
+    )
 "#;
     let output = run(&files, base);
     assert!(output.status.success(), "{}", bytes_text(&output.stderr));

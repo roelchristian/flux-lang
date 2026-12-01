@@ -21,7 +21,8 @@ fn host_element_policy_can_lower_and_raise_the_collection_ceiling() {
     );
     // The same override must permit both the source range and the dense form.
     equivalent(
-        r#"!^{ ! print (# (form [100001n] (.. 1z 100001z))); };"#,
+        r#"!^ =>
+    ! print (# (form [100001n] (.. 1z 100001z)))"#,
         Outcome::Ok("100001\n"),
         &[("FLUX_MAX_ELEMENTS", "100001")],
     );
@@ -140,7 +141,11 @@ a := form [2n] [9223372036854775807z 1z]
 
 #[test]
 fn invalid_host_policy_is_not_silently_ignored() {
-    let script = Script::new("flux-machina-invalid", "test.flx", "!^{ ! print 7z; };");
+    let script = Script::new(
+        "flux-machina-invalid",
+        "test.flx",
+        "!^ =>\n    ! print 7z\n",
+    );
     for (name, bad) in [
         ("FLUX_OPTIMIZE", "perhaps"),
         ("FLUX_MAX_ELEMENTS", "0"),

@@ -1,0 +1,9 @@
+-- Transform an inclusive range without intermediate names.
+squares := | =>
+    .. 1 100
+    ** $ 2
+    ?: (> $ 100) $
+    +/ $
+
+!^ =>
+    ! print squares

@@ -4,7 +4,7 @@ fn program(source: &str) -> Script {
     Script::new(
         "flux-array-calculus",
         "main.flx",
-        &format!("<< \"arr\";\n{source}"),
+        &format!("<< \"arr\"\n{source}"),
     )
 }
 
@@ -13,7 +13,7 @@ fn rejects(source: &str, expected: &[&str]) {
 }
 
 fn fails_at_runtime(defs: &str, expr: &str, expected: &[&str]) {
-    let src = format!("{defs}\n!{{ ^{{ ^? ! print ({expr}); () }} }};");
+    let src = format!("{defs}\n!^ =>\n    ! print ({expr})\n");
     let program = program(&src);
     program.check_hir();
     for mode in [None, Some("run-hir")] {
@@ -36,17 +36,18 @@ fn fails_at_runtime(defs: &str, expr: &str, expected: &[&str]) {
 fn dense_construction_shape_size_ravel_and_reshape_share_row_major_order() {
     program(
         r#"
-a := form [2n 3n] [1z 2z 3z 4z 5z 6z];
-b := form [3n 2n] a;
-c := arr.reshape [6n] (,. b);
-scalar := form [] [9z];
-empty:[z] := [];
-blank := form [2n 0n 3n] empty;
-!{ ^{
-    ^? ! print (dim a, # a, ,. a, arr.shape b, arr.ravel c);
-    ^? ! print (dim scalar, # scalar, ,. scalar, dim blank, # blank);
-    ()
-} };
+a := form [2n 3n] [1z 2z 3z 4z 5z 6z]
+b := form [3n 2n] a
+c := arr.reshape [6n] (,. b)
+scalar := form [] [9z]
+empty:[z] := []
+blank := form [2n 0n 3n] empty
+! =>
+    (^ =>
+        ^? ! print (dim a, # a, ,. a, arr.shape b, arr.ravel c)
+        ^? ! print (dim scalar, # scalar, ,. scalar, dim blank, # blank)
+        ()
+    )
 "#,
     )
     .accepts("([2 3], 6, [1 2 3 4 5 6], [3 2], [1 2 3 4 5 6])\n([], 1, [9], [2 0 3], 0)\n");
@@ -104,7 +105,7 @@ zero := + (form [2n 0n 3n] empty) (form [1n 3n] [1z 2z 3z])
         "([], [8])\n(0b, 1b)\n"
     ));
     fails_at_runtime(
-        "xs:[z] := [];",
+        "xs:[z] := []",
         "+ (form [0n] xs) (form [2n] [1z 2z])",
         &["broadcast"],
     );
@@ -137,10 +138,10 @@ bools := ~ (form [3n] [0b 1b 0b])
         "([1.4400 0.09], [3.20 3.3], [2.20 1.3], [3/5 1/10], [?1 1.20 ?1 0.3], [1b 0b 1b])\n",
         "([-1.20 -0.3], [6/5 3/10], [1b 0b 1b])\n"
     ));
-    rejects("a:=form [2n] [1z 2z]; b:=+ a [1z 2z];", &["E0200"]);
-    rejects("a:=form [1n] [1q]; b:=+ a (form [1n] [1r]);", &["E0200"]);
-    rejects("id(x:z):z:=x; a:=form [1n] [&id]; b:= == a a;", &["E0200"]);
-    rejects("a := dim [[1z 2z] [3z]];", &["E0200"]);
+    rejects("a:=form [2n] [1z 2z]\nb:=+ a [1z 2z]", &["E0200"]);
+    rejects("a:=form [1n] [1q]\nb:=+ a (form [1n] [1r])", &["E0200"]);
+    rejects("id(x:z):z:=x\na:=form [1n] [&id]\nb:= == a a", &["E0200"]);
+    rejects("a := dim [[1z 2z] [3z]]", &["E0200"]);
 }
 
 #[test]
@@ -204,20 +205,21 @@ singles := form [2n 1n] [4z 6z]
 fn explicit_axis_reductions_and_scans_keep_nonreduced_axes_in_order() {
     program(
         r#"
-a := form [2n 2n 3n] (.. 1z 12z);
-red := arr.red 2n &- a;
-fold := arr.fold 1n &- 100z a;
-scan := arr.scana 2n &- 100z a;
-per := arr.axes [3n 1n 2n] a;
-part := arr.sect [1n 2n 2n] [9n 1n 9n] a;
-blank := arr.sect [1n 3n 1n] [2n 2n 3n] a;
-scalar := arr.axes [] (form [] [7z]);
-!{ ^{
-    ^? ! print (dim red, ,. red, dim fold, ,. fold);
-    ^? ! print (dim scan, ,. scan, dim per, ,. per);
-    ^? ! print (dim part, ,. part, dim blank, # blank, dim scalar, ,. scalar);
-    ()
-} };
+a := form [2n 2n 3n] (.. 1z 12z)
+red := arr.red 2n &- a
+fold := arr.fold 1n &- 100z a
+scan := arr.scana 2n &- 100z a
+per := arr.axes [3n 1n 2n] a
+part := arr.sect [1n 2n 2n] [9n 1n 9n] a
+blank := arr.sect [1n 3n 1n] [2n 2n 3n] a
+scalar := arr.axes [] (form [] [7z])
+! =>
+    (^ =>
+        ^? ! print (dim red, ,. red, dim fold, ,. fold)
+        ^? ! print (dim scan, ,. scan, dim per, ,. per)
+        ^? ! print (dim part, ,. part, dim blank, # blank, dim scalar, ,. scalar)
+        ()
+    )
 "#,
     )
     .accepts(concat!(
@@ -229,7 +231,7 @@ scalar := arr.axes [] (form [] [7z]);
 
 #[test]
 fn axis_and_shape_validation_precedes_use_and_resource_overflow() {
-    let a = "a:=form [2n 2n] [1z 2z 3z 4z];";
+    let a = "a:=form [2n 2n] [1z 2z 3z 4z]";
     for expr in [
         "arr.red 0n &- a",
         "arr.fold 3n &- 9z a",
@@ -247,7 +249,7 @@ fn axis_and_shape_validation_precedes_use_and_resource_overflow() {
     fails_at_runtime(a, "arr.sect [0n 1n] [2n 2n] a", &["start"]);
     fails_at_runtime(a, "arr.sect [1n] [2n 2n] a", &["rank"]);
     fails_at_runtime(
-        "bad(x,y:z):z := // x 0z; a := form [100000n] (.. 1z 100000z);",
+        "bad(x,y:z):z := // x 0z\na := form [100000n] (.. 1z 100000z)",
         "arr.scana 1n &bad 0z a",
         &["limit"],
     );
@@ -259,18 +261,19 @@ fn axis_and_shape_validation_precedes_use_and_resource_overflow() {
 fn dot_matrix_diagonal_and_empty_contractions_are_exact() {
     program(
         r#"
-a := form [2n 3n] [1q 2q 3q 4q 5q 6q];
-b := form [3n 2n] [/ 1q 2q 0q 0q / 1q 3q / 1q 2q / 1q 3q];
-m := arr.mul a b;
-d := arr.dot (form [2n] [1.20d 0.30d]) (form [2n] [2.0d 3d]);
-xs:[q] := [];
-zero := arr.mul (form [2n 0n] xs) (form [0n 3n] xs);
-emptydot := arr.dot (form [0n] xs) (form [0n] xs);
-!{ ^{
-    ^? ! print (dim m, ,. m, dim (arr.diag a), ,. (arr.diag a), d);
-    ^? ! print (dim zero, ,. zero, emptydot);
-    ()
-} };
+a := form [2n 3n] [1q 2q 3q 4q 5q 6q]
+b := form [3n 2n] [/ 1q 2q 0q 0q / 1q 3q / 1q 2q / 1q 3q]
+m := arr.mul a b
+d := arr.dot (form [2n] [1.20d 0.30d]) (form [2n] [2.0d 3d])
+xs:[q] := []
+zero := arr.mul (form [2n 0n] xs) (form [0n 3n] xs)
+emptydot := arr.dot (form [0n] xs) (form [0n] xs)
+! =>
+    (^ =>
+        ^? ! print (dim m, ,. m, dim (arr.diag a), ,. (arr.diag a), d)
+        ^? ! print (dim zero, ,. zero, emptydot)
+        ()
+    )
 "#,
     )
     .accepts("([2 2], [2 5/3 5 11/3], [2], [1 5], 3.300)\n([2 3], [0 0 0 0 0 0], 0)\n");
@@ -310,16 +313,18 @@ emit(a,b:!(()^ioerr)):!(()^ioerr) := (! =>
 fn dense_power_broadcasts_natural_exponents_on_either_side() {
     program(
         r#"
-base := form [2n 1n] [2z 3z];
-exp := form [1n 3n] [1n 2n 3n];
-numeric:array[z]->array[n]->array[z] := &^;
-!{ ^{
-    ^? ! print (dim (^ base exp), ,. (^ base exp), ,. (@@ numeric (base,exp)));
-    ^? ! print (,. (^ 2z exp), ,. (^ base 2n), ,. (^/ (form [2n] [4q 9q])));
-    ()
-} };
+<< "math"
+base := form [2n 1n] [2z 3z]
+exp := form [1n 3n] [1n 2n 3n]
+numeric:array[z]->array[n]->array[z] := &**
+! =>
+    (^ =>
+        ^? ! print (dim (** base exp), ,. (** base exp), ,. (@@ numeric (base,exp)))
+        ^? ! print (,. (** 2z exp), ,. (** base 2n), ,. (math.sqrt (form [2n] [4q 9q])))
+        ()
+    )
 "#,
     )
     .accepts("([2 3], [2 4 8 3 9 27], [2 4 8 3 9 27])\n([2 4 8], [4 9], [2 3])\n");
-    rejects("a:=form [2n] [1z 2z]; b:= ^ 2z a;", &["E0200"]);
+    rejects("a:=form [2n] [1z 2z]\nb:= ** 2z a", &["E0200"]);
 }

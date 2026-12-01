@@ -10,11 +10,10 @@ fn script(source: &str) -> Script {
 }
 
 fn printing(expressions: &[&str]) -> String {
-    let mut source = String::from("<< \"io\"; << \"math\";\n!{ ^{\n");
+    let mut source = String::from("<< \"io\"\n<< \"math\"\n!^ =>\n");
     for e in expressions {
-        source.push_str(&format!("    ^? ! io.print ({e});\n"));
+        source.push_str(&format!("    ! io.print ({e})\n"));
     }
-    source.push_str("    ()\n} };\n");
     source
 }
 
@@ -44,7 +43,7 @@ fn wide_integers_and_rationals_cross_inline_limits_exactly() {
         &format!("- {WIDE}n {WIDE}n"),
         &format!("/ (* {WIDE}z 2z) (* {WIDE}z 3z)"),
         &format!("/ 1z {WIDE}z"),
-        &format!("^= math.div 1z {WIDE}z {{ _ : 0q; }}"),
+        &format!("^= math.div 1z {WIDE}z =>\n        _ : 0q\n    "),
         &format!("+ [1z {WIDE}z] 1z"),
     ]);
     strict(
@@ -75,8 +74,8 @@ fn decimal_arithmetic_preserves_scale_but_comparison_ignores_it() {
         "+ 1.20d 2.3d",
         "- 1.20d 1.2d",
         "* 1.20d 2.0d",
-        "^ 1.20d 2n",
-        "^ 1.20d 0n",
+        "** 1.20d 2n",
+        "** 1.20d 0n",
         "+ 1.20d 3z",
         "-: 0.00d",
         "| -1.20d",
@@ -117,11 +116,11 @@ fn quantize_is_exact_half_even_and_preserves_requested_scale() {
 #[test]
 fn binary64_conversions_cover_subnormal_and_ties_to_even() {
     let source = printing(&[
-        "= (:q 5e-324r) (/ 1z (^ 2z 1074n))",
-        "= (:r (/ 1z (^ 2z 1074n))) 5e-324r",
-        "= (:r (/ 1z (^ 2z 1075n))) 0r",
-        "= (:r (+ 1q (/ 1z (^ 2z 53n)))) 1r",
-        "= (:r (+ 1q (/ 3z (^ 2z 53n)))) 1.0000000000000004r",
+        "= (:q 5e-324r) (/ 1z (** 2z 1074n))",
+        "= (:r (/ 1z (** 2z 1074n))) 5e-324r",
+        "= (:r (/ 1z (** 2z 1075n))) 0r",
+        "= (:r (+ 1q (/ 1z (** 2z 53n)))) 1r",
+        "= (:r (+ 1q (/ 3z (** 2z 53n)))) 1.0000000000000004r",
         "= (:r (:q 1.7976931348623157e308r)) 1.7976931348623157e308r",
     ]);
     strict(&script(&source), "1b\n1b\n1b\n1b\n1b\n1b\n");
@@ -129,13 +128,14 @@ fn binary64_conversions_cover_subnormal_and_ties_to_even() {
 
 #[test]
 fn unchecked_failures_are_diagnostics_but_checked_division_returns_a_result() {
-    let source = printing(&["^= math.div 2q 0q { divzero : 7q; range : 8q; }"]);
+    let source =
+        printing(&["^= math.div 2q 0q =>\n        divzero : 7q\n        range : 8q\n    "]);
     strict(&script(&source), "7\n");
     for (expression, expected) in [
         ("/ 1.20d 0.00d", "division by zero"),
         ("- 0n 1n", "natural subtraction underflow"),
         (":d (/ 1z 3z)", "decimal"),
-        (":r (^ 2z 1024n)", "nonfinite"),
+        (":r (** 2z 1024n)", "nonfinite"),
     ] {
         let f = script(&printing(&[expression]));
         assert!(f.run(Some("check")).status.success(), "{expression}");
@@ -214,12 +214,12 @@ fn repl_reports_domains_and_preserves_display_scale() {
 fn wide_values_keep_collection_order_and_reduction_types() {
     let source = printing(&[
         &format!(".. {WIDE}z (+ {WIDE}z 2z)"),
-        &format!("take {WIDE}n [1z 2z]"),
-        &format!("drop {WIDE}n [1z 2z]"),
+        &format!("[: {WIDE}n [1z 2z]"),
+        &format!(":] {WIDE}n [1z 2z]"),
         &format!(".: {WIDE}n [1z 2z]"),
         "+/ [1.20d 2.3d]",
         "*/ [1.20d 2.0d]",
-        &format!("^ -1z {WIDE}n"),
+        &format!("** -1z {WIDE}n"),
     ]);
     strict(
         &script(&source),
@@ -232,15 +232,15 @@ fn wide_values_keep_collection_order_and_reduction_types() {
 #[test]
 fn numeric_resource_guards_are_not_machine_overflow_or_rounding() {
     let source = printing(&[
-        "= (^ 2z 1048575n) (* 2z (^ 2z 1048574n))",
+        "= (** 2z 1048575n) (* 2z (** 2z 1048574n))",
         "math.quantize 10000n 0q",
-        "^= math.div (^ 2z 600000n) (/ 1z (^ 2z 600000n)) { divzero : 7q; range : 9q; }",
+        "^= math.div (** 2z 600000n) (/ 1z (** 2z 600000n)) =>\n        divzero : 7q\n        range : 9q\n    ",
     ]);
     strict(
         &script(&source),
         &format!("1b\n0.{}\n9\n", "0".repeat(10_000)),
     );
-    for expression in ["^ 2z 1048576n", "math.quantize 10001n 0q"] {
+    for expression in ["** 2z 1048576n", "math.quantize 10001n 0q"] {
         let f = script(&printing(&[expression]));
         assert!(f.run(Some("check")).status.success(), "{expression}");
         let output = f.run(Some("run-hir"));
@@ -323,7 +323,9 @@ fn a_checked_division_cannot_recover_host_memory_exhaustion() {
 !^ =>
     ! print "entered"
     denominator := 1{}z
-    answer := ^= math.div 1q denominator => (_ : 0q)
+    answer := (^= math.div 1q denominator =>
+        _ : 0q
+    )
     ! print (= 0q answer)
 "#,
         "0".repeat(5999)
@@ -443,7 +445,10 @@ fn checked_wide_division_keeps_domain_errors_but_not_host_fuel_recoverable() {
 huge := {}z
 !^ =>
     ! print "entered"
-    answer := ^= math.div huge {divisor} => (divzero : 7q; range : 9q)
+    answer := (^= math.div huge {divisor} =>
+        divzero : 7q
+        range : 9q
+    )
     ! print (= answer 7q)
 "#,
             "1".repeat(8000)
@@ -462,7 +467,7 @@ huge := {}z
     equivalent(
         r#"!^ =>
     ! print "entered"
-    ! print (^ 2z 9000n)
+    ! print (** 2z 9000n)
 "#,
         Outcome::Fault {
             stdout: "entered\n",

@@ -731,17 +731,23 @@ mod tests {
     #[test]
     fn generated_and_wrapped_values_obey_configured_exact_caps() {
         for (bits, source) in [
-            (4, r#"<<"dt"; date := dt.days "2026-11-28";"#),
             (
                 4,
-                r#"<<"arr"; id(x:z):z := x;
-                order := arr.grade &id [1z 1z 1z 1z 1z 1z 1z 1z 1z 1z 1z 1z 1z 1z 1z 1z];"#,
+                r#"<< dt
+date := dt.days "2026-11-28""#,
+            ),
+            (
+                4,
+                r#"<< arr
+id(x:z):z := x
+order := arr.grade &id [1z 1z 1z 1z 1z 1z 1z 1z 1z 1z 1z 1z 1z 1z 1z 1z]"#,
             ),
             (
                 2,
-                r#"a := form [3n] [1z 2z 3z]; hold(x,y:z):z := x;
-                scan := \: &hold 0z a;
-                dims := @ &dim scan;"#,
+                r#"a := #* [3n] [1z 2z 3z]
+hold(x,y:z):z := x
+scan := \: &hold 0z a
+dims := @ &#. scan"#,
             ),
         ] {
             for optimize in [false, true] {
@@ -752,12 +758,7 @@ mod tests {
                     },
                     optimize,
                 };
-                let error = crate::run_source_with_options_and_syntax(
-                    source,
-                    options,
-                    crate::SyntaxPolicy::Historical,
-                )
-                .unwrap_err();
+                let error = crate::run_source_with_options(source, options).unwrap_err();
                 assert!(
                     error.message.contains("resource bit limit"),
                     "{source}: {error}"

@@ -44,10 +44,9 @@ dims(x:n):[n] := (? =>
         &[],
     );
     let source = r#"
-!^{
-    ! print "entered";
-    ! print # (form [3n 3n] (.. 1z 20z));
-};
+!^ =>
+    ! print "entered"
+    ! print # (form [3n 3n] (.. 1z 20z))
 "#;
     for (limits, message) in [
         (&[][..], "array shape does not match the number of elements"),

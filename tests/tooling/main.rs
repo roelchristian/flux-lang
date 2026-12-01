@@ -14,6 +14,7 @@ mod repl;
 
 mod migration;
 mod puncta;
+mod versioned_migration;
 
 mod ordinatio;
 mod syntax_policy;

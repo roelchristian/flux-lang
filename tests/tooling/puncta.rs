@@ -2,10 +2,8 @@
 use crate::support::{
     configure_execution, flux, piped_output, script_command, script_output, TempDir,
 };
-use flux_lang::parser::{parse_with_layout_and_syntax, SyntaxPolicy};
 
 const CANONICAL: &str = "--canonical-syntax";
-const HISTORICAL: &str = "--historical-syntax";
 
 fn text(bytes: &[u8]) -> &str {
     std::str::from_utf8(bytes).unwrap()
@@ -42,7 +40,7 @@ lookup := #{ "first" : 1z, "second" : 2z }
 }
 
 #[test]
-fn authored_retired_forms_get_precise_diagnostics_and_can_be_read_explicitly() {
+fn authored_retired_forms_get_precise_diagnostics_and_can_be_converted_explicitly() {
     let cases = [
         ("x := 3z;\n", "main.flx:1:8", "`;` is reserved"),
         (
@@ -98,9 +96,12 @@ fn authored_retired_forms_get_precise_diagnostics_and_can_be_read_explicitly() {
         "main.flx",
         "id(x:array[z;]):array[z;] := x;\n!^{ ! print ,. id (form [] [2z]); };\n",
     );
-    let old = script_output(dir.path(), [HISTORICAL], "main.flx");
-    assert!(old.status.success(), "{old:?}");
-    assert_eq!(old.stdout, b"[2]\n");
+    let converted = script_output(dir.path(), ["migrate", "--to", "0.41"], "main.flx");
+    assert!(converted.status.success(), "{converted:?}");
+    dir.write("canonical.flx", converted.stdout);
+    let current = script_output(dir.path(), ["run-hir"], "canonical.flx");
+    assert!(current.status.success(), "{current:?}");
+    assert_eq!(current.stdout, b"[2]\n");
 }
 
 #[test]
@@ -117,9 +118,16 @@ fn imported_source_cannot_bypass_canonical_mode() {
         text(&strict.stderr).contains("lib.flx:2:12: legacy computational braces"),
         "{strict:?}"
     );
-    let old = script_output(dir.path(), [HISTORICAL], "main.flx");
-    assert!(old.status.success(), "{old:?}");
-    assert_eq!(old.stdout, b"11\n");
+    let converted = script_output(dir.path(), ["migrate", "--to", "0.41"], "lib.flx");
+    assert!(converted.status.success(), "{converted:?}");
+    assert_eq!(
+        std::fs::read_to_string(dir.join("lib.flx")).unwrap(),
+        ">> (value)\nvalue:z := { 11z }\n"
+    );
+    dir.write("lib.flx", converted.stdout);
+    let current = script_output(dir.path(), ["run-hir"], "main.flx");
+    assert!(current.status.success(), "{current:?}");
+    assert_eq!(current.stdout, b"11\n");
 }
 
 #[test]
@@ -137,7 +145,7 @@ fn canonical_repl_reports_authored_locations_and_keeps_admitted_fragments() {
 }
 
 #[test]
-fn historical_metadata_classifies_only_author_written_computational_braces() {
+fn migration_changes_only_author_written_computational_braces() {
     let source = r#"t :: { value:z; };
 row := .{ value := 4z };
 subject := ?1 5z;
@@ -148,20 +156,28 @@ nested := =>
     1z
 late := ! { () };
 "#;
-    let prog = parse_with_layout_and_syntax(source, SyntaxPolicy::Historical).unwrap();
-    let openers = prog
-        .legacy_scopes()
-        .iter()
-        .map(|site| (&source[site.opener.clone()], site.replacement))
-        .collect::<Vec<_>>();
-    assert_eq!(openers, vec![("{", "=>"), ("{", "=>"), ("! {", "! =>")]);
+    let dir = TempDir::with_script("puncta-openers", "main.flx", source);
+    let converted = script_output(dir.path(), ["migrate", "--to", "0.41"], "main.flx");
+    assert!(converted.status.success(), "{converted:?}");
+    let current = text(&converted.stdout);
+    for expected in [
+        "t :: { value:z",
+        "row := .{ value := 4z",
+        "{ literal ; }",
+        "?= subject =>",
+        "body := (=>",
+        "nested := =>",
+        "late := (! =>",
+    ] {
+        assert!(current.contains(expected), "{expected:?}: {current}");
+    }
 }
 
 #[test]
 fn historical_identity_adjacent_to_scope_gets_targeted_grouping_diagnostic() {
     let source = "use(f:z->z,x:z):z := @ f x\nv := use . =>\n    nine := 9z\n    nine\n!^ =>\n    ! print v\n";
     let dir = TempDir::with_script("puncta-dot", "main.flx", source);
-    let old = script_output(dir.path(), [HISTORICAL, "check"], "main.flx");
+    let old = script_output(dir.path(), ["migrate", "--to", "0.41"], "main.flx");
     assert!(!old.status.success());
     let err = text(&old.stderr);
     assert!(
@@ -169,15 +185,13 @@ fn historical_identity_adjacent_to_scope_gets_targeted_grouping_diagnostic() {
         "{err}"
     );
     dir.write("main.flx", source.replace("use . =>", "use (.) =>"));
-    for syntax in [HISTORICAL, CANONICAL] {
-        let grouped = script_output(dir.path(), [syntax, "run-hir"], "main.flx");
-        assert!(grouped.status.success(), "{grouped:?}");
-        assert_eq!(grouped.stdout, b"9\n");
-    }
+    let grouped = script_output(dir.path(), [CANONICAL, "run-hir"], "main.flx");
+    assert!(grouped.status.success(), "{grouped:?}");
+    assert_eq!(grouped.stdout, b"9\n");
 
     let reference = source.replace("use . =>", "use &. =>");
     dir.write("main.flx", &reference);
-    let old = script_output(dir.path(), [HISTORICAL, "check"], "main.flx");
+    let old = script_output(dir.path(), ["migrate", "--to", "0.41"], "main.flx");
     assert!(!old.status.success());
     let err = text(&old.stderr);
     assert!(
@@ -217,10 +231,6 @@ fn canonical_mode_rejects_only_legacy_builtin_occurrences_with_authored_spans() 
                 .contains(&format!("legacy builtin `{authored}`"))
                 && error.message.contains(&format!("write `{replacement}`")),
             "{source:?}: {error:?}"
-        );
-        assert!(
-            crate::support::parse_historical(source).is_ok(),
-            "{source:?}"
         );
     }
 }
@@ -266,10 +276,6 @@ fn canonical_mode_retires_hooks_but_keeps_explicit_forks() {
         .unwrap_err();
         assert_eq!(error.start, source.find("@?").unwrap());
         assert!(error.message.contains("legacy tacit hook"));
-        assert!(
-            crate::support::parse_historical(source).is_ok(),
-            "{source:?}"
-        );
     }
     let dir = TempDir::with_script(
         "flux-ordo-forks",

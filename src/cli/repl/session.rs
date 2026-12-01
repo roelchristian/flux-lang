@@ -4,7 +4,7 @@ use flux_lang::{
     check::Inspection,
     lexer,
     modules::{self, ImportTarget, LoadedImport, LoadedProgram, SourceMap},
-    parser::{MemberKind, SyntaxPolicy},
+    parser::MemberKind,
     semantic::{
         inspect_session, prepare_modules_timed, InspectionBinding, Mode, Policy, SessionInspection,
         Timings,
@@ -34,7 +34,6 @@ pub(super) struct Session {
     inspected: Option<InspectedExpression>,
     options: RuntimeOptions,
     interactive: bool,
-    pub(super) syntax: SyntaxPolicy,
     pub(super) settings: Settings,
 }
 
@@ -181,16 +180,7 @@ fn render_visible(text: &str, preserve_lines: bool) -> String {
 }
 
 impl Session {
-    #[cfg(test)]
-    pub(super) fn historical(options: RuntimeOptions, interactive: bool) -> Self {
-        Self::with_syntax(options, interactive, SyntaxPolicy::Historical)
-    }
-
-    pub(super) fn with_syntax(
-        options: RuntimeOptions,
-        interactive: bool,
-        syntax: SyntaxPolicy,
-    ) -> Self {
+    pub(super) fn new(options: RuntimeOptions, interactive: bool) -> Self {
         Self {
             declarations: vec![(PathBuf::from(ROOT), PRELUDE.into())],
             expressions: Vec::new(),
@@ -198,7 +188,6 @@ impl Session {
             inspected: None,
             options,
             interactive,
-            syntax,
             settings: Settings::default(),
         }
     }
@@ -212,7 +201,7 @@ impl Session {
     fn candidate(&self, origin: &Path, text: &str) -> Result<LoadedProgram, modules::LoadError> {
         let mut fragments = self.declarations.clone();
         fragments.push((origin.to_owned(), text.to_owned()));
-        modules::load_repl_parts_with_syntax(ROOT, &fragments, self.syntax)
+        modules::load_repl_parts(ROOT, &fragments)
     }
 
     fn load_error(&self, error: &modules::LoadError, snippet: Option<&Snippet<'_>>) -> String {
@@ -315,38 +304,20 @@ impl Session {
         host: &mut Host<'_>,
     ) -> Result<(), String> {
         let started = Instant::now();
-        let tokens = self
-            .syntax
-            .lex(original)
-            .map_err(|e| self.lex_diagnostic(e, original))?;
-        let Some(last) = tokens.last() else {
-            return Err("expected an expression".into());
-        };
-        if last.text == ";" && tokens.len() == 1 {
+        let tokens =
+            lexer::lex_canonical(original).map_err(|e| self.lex_diagnostic(e, original))?;
+        if tokens.is_empty() {
             return Err("expected an expression".into());
         }
-        let expression = if last.text == ";"
-            && !flux_lang::parser::needs_continuation_with_syntax(original.trim_end(), self.syntax)
-        {
-            format!("{} {}", &original[..last.start], &original[last.end..])
-        } else {
-            original.to_owned()
-        };
-        // Keep a comment from consuming the synthetic closing delimiter.
-        let (source, prefix, indent) = if self.syntax == SyntaxPolicy::Canonical {
-            const OPEN: &str = "! =>\n";
-            let mut wrapped = String::from(OPEN);
-            for line in source_lines(&expression) {
-                wrapped.push_str("    ");
-                wrapped.push_str(line);
-            }
-            wrapped.push('\n');
-            (wrapped, OPEN.len(), 4)
-        } else {
-            const OPEN: &str = "!{\n";
-            (format!("{OPEN}{expression}\n}};"), OPEN.len(), 0)
-        };
-        let snippet = self.snippet(original, prefix, source.len(), indent);
+        const OPEN: &str = "! =>\n";
+        const INDENT: &str = "    ";
+        let mut source = String::from(OPEN);
+        for line in source_lines(original) {
+            source.push_str(INDENT);
+            source.push_str(line);
+        }
+        source.push('\n');
+        let snippet = self.snippet(original, OPEN.len(), source.len(), INDENT.len());
         let root = Path::new(ROOT);
         let loaded = self
             .candidate(root, &source)
@@ -475,28 +446,16 @@ impl Session {
                         }
                     }
                 }
-                let recorded = if last.text == ";" {
-                    format!("{}{}", &original[..last.start], &original[last.end..])
-                } else {
-                    expression
-                };
-                self.expressions.push(recorded.trim().into());
+                self.expressions.push(original.trim().into());
                 Ok(())
             }
         }
     }
 
     pub(super) fn submission(&mut self, line: &str, host: &mut Host<'_>) -> Result<(), String> {
-        let tokens = self
-            .syntax
-            .lex(line)
-            .map_err(|error| self.lex_diagnostic(error, line))?;
-        let terminated = tokens.last().is_some_and(|t| t.text == ";");
-        let source = if self.syntax == SyntaxPolicy::Canonical {
-            format!("{line}\n")
-        } else {
-            format!("{line}\n{}\n", if terminated { "" } else { ";" })
-        };
+        let tokens =
+            lexer::lex_canonical(line).map_err(|error| self.lex_diagnostic(error, line))?;
+        let source = format!("{line}\n");
         let origin = PathBuf::from(ROOT);
         let snippet = self.snippet(line, 0, source.len(), 0);
         let loaded = match self.candidate(&origin, &source) {
@@ -546,7 +505,7 @@ impl Session {
     fn inspection(&mut self) -> Result<&SessionInspection, String> {
         // Re-open the static source graph before reusing typed metadata.
         // Dependency edits must never leave :sig/:scope displaying stale types.
-        let loaded = modules::load_repl_parts_with_syntax(ROOT, &self.declarations, self.syntax)
+        let loaded = modules::load_repl_parts(ROOT, &self.declarations)
             .map_err(|e| self.load_error(&e, None))?;
         if !self
             .checked
@@ -806,17 +765,17 @@ mod tests {
 
     #[test]
     fn transactions_and_introspection_do_not_run_initializers() {
-        let mut session = Session::historical(RuntimeOptions::default(), false);
+        let mut session = Session::new(RuntimeOptions::default(), false);
         let mut out = Vec::new();
         step(
             &mut session,
-            "alive := 8z;\n--- A checked function.\nsquare(x:z):z := * x x;",
+            "alive := 8z\n--- A checked function.\nsquare(x:z):z := * x x",
             &mut out,
         )
         .unwrap();
-        step(&mut session, "boom := / 1 0;", &mut out).unwrap();
-        assert!(step(&mut session, "failed:s := 9;", &mut out).is_err());
-        assert!(step(&mut session, "<< \"no-module.flx\" : ghost;", &mut out).is_err());
+        step(&mut session, "boom := / 1 0", &mut out).unwrap();
+        assert!(step(&mut session, "failed:s := 9", &mut out).is_err());
+        assert!(step(&mut session, "<< \"no-module.flx\" : ghost", &mut out).is_err());
         step(&mut session, ":doc square", &mut out).unwrap();
         step(&mut session, ":sig alive", &mut out).unwrap();
         step(&mut session, ":type boom", &mut out).unwrap();
@@ -849,9 +808,9 @@ mod tests {
         fs::create_dir(&temp.0).unwrap();
         let dependency = temp.0.join("lib.flx");
         let importer = temp.0.join("root.flx");
-        fs::write(&dependency, ">> (n); n:z := 1z;").unwrap();
-        fs::write(&importer, "<< \"./lib.flx\" : l;").unwrap();
-        let mut session = Session::historical(RuntimeOptions::default(), false);
+        fs::write(&dependency, ">> n\nn:z := 1z\n").unwrap();
+        fs::write(&importer, "<< \"./lib.flx\" : l\n").unwrap();
+        let mut session = Session::new(RuntimeOptions::default(), false);
         let mut out = Vec::new();
         step(
             &mut session,
@@ -863,13 +822,13 @@ mod tests {
             step(&mut session, ":type l.n", &mut out).unwrap();
         }
         assert!(session.inspected.is_some());
-        fs::write(&dependency, ">> (n); n:s := \"x\";").unwrap();
+        fs::write(&dependency, ">> n\nn:s := \"x\"\n").unwrap();
         step(&mut session, ":type l.n", &mut out).unwrap();
         step(&mut session, ":sig l.n", &mut out).unwrap();
         let text = String::from_utf8(out).unwrap();
         assert!(text.ends_with("\nz\nz\ns\nl.n : s  [value]\n"), "{text}");
 
-        fs::write(&dependency, ">> (m); m:z := 2z;").unwrap();
+        fs::write(&dependency, ">> m\nm:z := 2z\n").unwrap();
         let names = session.completions();
         assert!(names.iter().any(|name| name == "l.m"));
         assert!(!names.iter().any(|name| name == "l.n"));
@@ -903,8 +862,7 @@ mod tests {
             .unwrap();
         };
         write_plan("!{console_output,file_read}");
-        let mut session =
-            Session::with_syntax(RuntimeOptions::default(), false, SyntaxPolicy::Canonical);
+        let mut session = Session::new(RuntimeOptions::default(), false);
         let mut output = Vec::new();
         step(
             &mut session,
@@ -944,10 +902,10 @@ mod tests {
 
     #[test]
     fn interactive_diagnostic_uses_original_snippet_coordinates() {
-        let mut session = Session::historical(RuntimeOptions::default(), true);
+        let mut session = Session::new(RuntimeOptions::default(), true);
         let error = step(&mut session, ":type + 1", &mut Vec::new()).unwrap_err();
         assert!(error.contains("<repl>:1:4"), "{error}");
-        assert!(error.contains("+ 1") && !error.contains("!{"), "{error}");
+        assert!(error.contains("+ 1") && !error.contains("! =>"), "{error}");
         assert!(
             !error.lines().any(|line| line.trim_end().ends_with('}')),
             "{error}"
@@ -956,7 +914,7 @@ mod tests {
 
     #[test]
     fn history_contains_only_successes_and_reset_does_not_replay_effects() {
-        let mut session = Session::historical(RuntimeOptions::default(), false);
+        let mut session = Session::new(RuntimeOptions::default(), false);
         let mut out = Vec::new();
         step(&mut session, "n := 5z", &mut out).unwrap();
         step(&mut session, ":set precision 8", &mut out).unwrap();
@@ -974,7 +932,7 @@ mod tests {
 
     #[test]
     fn history_never_echoes_controls_from_unevaluated_comments() {
-        let mut session = Session::historical(RuntimeOptions::default(), false);
+        let mut session = Session::new(RuntimeOptions::default(), false);
         let mut out = Vec::new();
         let original = "12 -- \u{1b}[2J";
         step(&mut session, original, &mut out).unwrap();
@@ -990,7 +948,7 @@ mod tests {
 
     #[test]
     fn plain_view_is_still_bounded_and_safe() {
-        let mut session = Session::historical(RuntimeOptions::default(), false);
+        let mut session = Session::new(RuntimeOptions::default(), false);
         let mut out = Vec::new();
         step(&mut session, ":set display plain", &mut out).unwrap();
         step(&mut session, ":view .. 1 10000", &mut out).unwrap();

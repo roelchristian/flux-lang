@@ -336,7 +336,7 @@ impl Parser {
             Modern {
                 projections: &projections,
                 cx,
-                anonymous_compat: self.syntax == SyntaxPolicy::Historical,
+                anonymous_compat: self.surface_syntax() == SyntaxPolicy::Historical,
             },
             0,
             closing,
@@ -703,7 +703,7 @@ impl Parser {
                     }
                     Kind::Input(0)
                 }
-                "_" if self.infer_tacit_inputs => {
+                "_" if self.infers_tacit_inputs() => {
                     let mut used = cx.projections.get();
                     if used.indexed_or_identity {
                         return Err(self.mixed_tacit_inputs(self.pos - 1));
@@ -810,7 +810,9 @@ impl Parser {
                     }
                     Kind::Sequence(elements)
                 }
-                ".{" if self.syntax == SyntaxPolicy::Canonical && self.has_nested_selection() => {
+                ".{" if self.surface_syntax() == SyntaxPolicy::Canonical
+                    && self.has_nested_selection() =>
+                {
                     if cx.cx.arity != 1 {
                         return Err(Error::new(
                             start,
@@ -819,7 +821,7 @@ impl Parser {
                     }
                     Kind::Record(self.nested_selection("", 0)?)
                 }
-                ".{" if self.syntax == SyntaxPolicy::Canonical => {
+                ".{" if self.surface_syntax() == SyntaxPolicy::Canonical => {
                     let mut fields = Vec::new();
                     let mut seen = std::collections::HashSet::new();
                     while !self.eat("}") {
@@ -908,7 +910,7 @@ impl Parser {
                         Box::new(right),
                     )
                 }
-                ".={" | ".@{" if self.syntax == SyntaxPolicy::Canonical => {
+                ".={" | ".@{" if self.surface_syntax() == SyntaxPolicy::Canonical => {
                     let mut fields = Vec::new();
                     let mut edits = Vec::new();
                     while !self.eat("}") {
@@ -1280,7 +1282,7 @@ impl Parser {
     }
 
     fn explicit_product_reference(&self) -> bool {
-        self.syntax == SyntaxPolicy::Canonical
+        self.surface_syntax() == SyntaxPolicy::Canonical
             && (matches!(self.peek(), "&" | "&{") || self.peek().starts_with("&\""))
     }
 
@@ -1312,7 +1314,7 @@ impl Parser {
     }
 
     fn mark_tacit_projection(&self, cx: Modern) -> PResult<()> {
-        if self.infer_tacit_inputs {
+        if self.infers_tacit_inputs() {
             let mut used = cx.projections.get();
             if used.holes > 0 {
                 return Err(self.mixed_tacit_inputs(self.pos - 1));
@@ -1337,7 +1339,7 @@ impl Parser {
             Position::Callback,
             captures,
         )?;
-        if self.syntax == SyntaxPolicy::Canonical && !cx.cx.extended {
+        if self.surface_syntax() == SyntaxPolicy::Canonical && !cx.cx.extended {
             // The older extended contexts already use the value directly.
             // Root and imported values are dependency-ordered, but a hoisted
             // local callable can run before an enclosing local is initialized.

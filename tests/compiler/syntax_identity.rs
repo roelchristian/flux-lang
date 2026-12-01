@@ -1,23 +1,24 @@
 use flux_lang::{hir, infer, parser, resolve, semantic};
 
 const SOURCE: &str = r#"
-id(x:~a):~a := x;
-copy:z->z := &{ @* + . . };
-!{
-    ^{
-        ^? ! print (id 1z, @ copy 1z);
+id(x:~a):~a := x
+copy:z->z := (& =>
+    @* + . .
+)
+! =>
+    (^ =>
+        ^? ! print (id 1z, @ copy 1z)
         ()
-    }
-};
+    )
 "#;
 
 #[test]
 fn syntax_identity_is_occurrence_based_and_survives_moves_and_reparse() {
-    let source = crate::support::parse_historical(SOURCE).unwrap();
+    let source = flux_lang::parser::parse(SOURCE).unwrap();
     let res = resolve::resolve(&source).unwrap();
     let inferred = infer::infer(&source, &res).unwrap();
     let clone = source.clone();
-    let reparsed = crate::support::parse_historical(SOURCE).unwrap();
+    let reparsed = flux_lang::parser::parse(SOURCE).unwrap();
     let ids: Vec<_> = source.identified_expressions().collect();
     assert_eq!(ids, clone.identified_expressions().collect::<Vec<_>>());
     assert_eq!(ids, reparsed.identified_expressions().collect::<Vec<_>>());
@@ -47,11 +48,11 @@ fn syntax_identity_is_occurrence_based_and_survives_moves_and_reparse() {
 
 #[test]
 fn checked_metadata_rebinds_to_owned_clones_but_rejects_edits() {
-    let program = crate::support::parse_historical(SOURCE).unwrap();
+    let program = flux_lang::parser::parse(SOURCE).unwrap();
     let res = resolve::resolve(&program).unwrap();
     let clone = program.clone();
     let inferred = infer::infer(&clone, &res).unwrap();
-    let reparsed = crate::support::parse_historical(SOURCE).unwrap();
+    let reparsed = flux_lang::parser::parse(SOURCE).unwrap();
     hir::lower(&reparsed, &inferred, &res).unwrap();
 
     let mut changed = reparsed;
@@ -67,8 +68,8 @@ fn checked_metadata_rebinds_to_owned_clones_but_rejects_edits() {
 
 #[test]
 fn rebind_refreshes_exact_source_spans() {
-    let original = crate::support::parse_historical("x := +  1z 2z;").unwrap();
-    let respaced = crate::support::parse_historical("x := + 1z  2z;").unwrap();
+    let original = flux_lang::parser::parse("x := +  1z 2z").unwrap();
+    let respaced = flux_lang::parser::parse("x := + 1z  2z").unwrap();
     let res = resolve::resolve(&original).unwrap();
     let inf = infer::infer(&respaced, &res).unwrap();
     let lowered = hir::lower(&respaced, &inf, &res).unwrap();

@@ -24,7 +24,7 @@ pub(super) fn close(actual: &str, expected: f64) {
 }
 
 fn runtime_failure(op: &str) {
-    let script = outputs("<< \"math\";", "", &[op]);
+    let script = outputs("<< \"math\"", "", &[op]);
     script.check_hir();
     for mode in [None, Some("run-hir")] {
         let output = script.run(mode);
@@ -103,7 +103,7 @@ fn each_real_function_has_a_checked_finite_numerical_contract() {
         ("math.log 2 8", 3.0),
     ];
     let operations = cases.iter().map(|&(op, _)| op).collect::<Vec<_>>();
-    let script = outputs("<< \"math\";", "", &operations);
+    let script = outputs("<< \"math\"", "", &operations);
     script.check_hir();
     for mode in [Some("run-hir"), None] {
         let result = script.run(mode);
@@ -145,12 +145,12 @@ fn real_domain_finiteness_and_exact_separation_are_enforced() {
         runtime_failure(op);
     }
     for line in [
-        "a:=math.sin 1q;",
-        "a:=math.atan2 1r 1d;",
-        "a:=math.log 2r 3z;",
-        "a:=math.root 2z 9r;",
+        "a:=math.sin 1q",
+        "a:=math.atan2 1r 1d",
+        "a:=math.log 2r 3z",
+        "a:=math.root 2z 9r",
     ] {
-        let source = format!("<< \"math\"; {line}");
+        let source = format!("<< \"math\"\n{line}");
         script::rejects(&specimen(&source), &source, &["E0200"]);
     }
 }
@@ -160,15 +160,15 @@ fn qualified_native_functions_compose_and_lift_through_checked_instances() {
     outputs(
         r#"<< "math""#,
         r#"
-rounded:array[z]->array[z] := &math.round;
-absgcd:array[z]->z->array[n] := &math.gcd;
-floorseq:[q]->[z] := &math.floor;
-reciprocal:array[q]->array[q] := &math.recip;
-rounds/1:array[z]->array[z] := &{ @. math.round . };
-tac/1:[q]->[z] := &{ @. math.floor . };
-a := form [2n 1n] [4z 6z];
-b := form [1n 3n] [2z 3z 4z];
-x := form [2n] [/ 1q 2q / 1q 4q];
+rounded:array[z]->array[z] := &math.round
+absgcd:array[z]->z->array[n] := &math.gcd
+floorseq:[q]->[z] := &math.floor
+reciprocal:array[q]->array[q] := &math.recip
+rounds/1:array[z]->array[z] => @. math.round .
+tac/1:[q]->[z] => @. math.floor .
+a := form [2n 1n] [4z 6z]
+b := form [1n 3n] [2z 3z 4z]
+x := form [2n] [/ 1q 2q / 1q 4q]
 "#,
         &[
             "(dim (math.gcd a b), ,. (math.gcd a b), ,. (@@ absgcd (a,8z)))",
@@ -188,8 +188,8 @@ fn integer_theory_preserves_wide_results_and_nonnegative_contracts() {
     outputs(
         r#"<< "math""#,
         r#"
-wide := ^ 2n 180n;
-modular := &math.modpow;
+wide := ** 2n 180n
+modular := &math.modpow
 "#,
         &[
             "(math.gcd -54z 24z,math.lcm -54z 24z,math.gcd 0z 0z,math.lcm 0z 0z)",
@@ -197,7 +197,7 @@ modular := &math.modpow;
             "(math.fact 0n,math.fact 25n,math.choose 100n 50n,math.perm 30n 20n)",
             "(math.choose 3n 6n,math.perm 3n 6n,math.fib 0n,math.fib 100n)",
             "(math.modpow 7n 128n 19n,@@ modular (7n,128n,19n),math.modpow 0n 0n 1n)",
-            "(math.isqrt 0n,math.isqrt 80n,math.isqrt (- (^ 2n 256n) 1n))",
+            "(math.isqrt 0n,math.isqrt 80n,math.isqrt (- (** 2n 256n) 1n))",
         ],
     )
     .accepts(concat!(
@@ -232,11 +232,7 @@ fn primality_and_factorization_are_exact_or_refuse_work() {
     }
     // A well-known composite strong pseudoprime beyond u64. Accept a proof
     // of compositeness or a checked resource diagnostic, never "prime".
-    let script = outputs(
-        "<< \"math\";",
-        "",
-        &["math.prime 318665857834031151167461n"],
-    );
+    let script = outputs("<< \"math\"", "", &["math.prime 318665857834031151167461n"]);
     script.check_hir();
     for mode in [Some("run-hir"), None] {
         let r = script.run(mode);
@@ -254,10 +250,10 @@ fn polynomial_arithmetic_is_exact_and_normalizes_produced_coefficients() {
     outputs(
         r#"<< "poly""#,
         r#"
-z:[z] := [];
-t:[q] := [];
-eval:[z]->z->z := &poly.eval;
-derive/1:[q]->[q] := &{ @. poly.deriv . };
+z:[z] := []
+t:[q] := []
+eval:[z]->z->z := &poly.eval
+derive/1:[q]->[q] => @. poly.deriv .
 "#,
         &[
             "(poly.eval [1z 2z 3z] 2z,@@ eval ([1z 2z 3z],2z),poly.eval z 9z)",
