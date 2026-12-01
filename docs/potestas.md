@@ -34,5 +34,6 @@ presentation. This API is not an operating-system sandbox or per-path
 permission system: allowlisting paths and controlling symlinks and process
 resources are the embedder's responsibility. The injected reader controls
 its reads only; when granted, metadata, directory operations, publication,
-environment and process ID still use the current process host. No network,
-process launch, invented source capabilities, or effect typing are added.
+environment and process ID still use the current process host. The grant API does not provide network or process launch. Static
+[action effect bounds](specification.md#checked-host-action-bounds) describe
+possible requirements; they do not grant host authority.

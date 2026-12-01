@@ -1,6 +1,5 @@
 //! Oeconomia: a paired, executable source-economy corpus.
-#[path = "support/mod.rs"]
-mod support;
+use crate::support;
 
 use flux_lang::lexer::lex_canonical;
 use std::collections::BTreeSet;
@@ -17,8 +16,16 @@ macro_rules! pair {
     ($name:literal, $stdout:literal) => {
         Pair {
             name: $name,
-            expanded: include_str!(concat!("../benchmarks/oeconomia/", $name, "/expanded.flx")),
-            canonical: include_str!(concat!("../benchmarks/oeconomia/", $name, "/canonical.flx")),
+            expanded: include_str!(concat!(
+                "../../benchmarks/oeconomia/",
+                $name,
+                "/expanded.flx"
+            )),
+            canonical: include_str!(concat!(
+                "../../benchmarks/oeconomia/",
+                $name,
+                "/canonical.flx"
+            )),
             stdout: $stdout,
         }
     };
@@ -194,7 +201,7 @@ fn report_matches_authored_source() {
     print!("{report}");
     assert_eq!(
         report,
-        include_str!("../benchmarks/oeconomia/report.md"),
+        include_str!("../../benchmarks/oeconomia/report.md"),
         "update report.md from the generated table after reviewing the corpus edit"
     );
 }

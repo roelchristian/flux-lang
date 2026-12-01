@@ -24,7 +24,8 @@ Browse [basics](basics/) for guards, collections and reductions.
 ## 2. Compose and reuse functions
 
 Start with [direct tacit functions](tacit/callable.flx): `sq => * . .`
-squares its one input. Higher arities remain explicit, as in `add/2`.
+squares its one input. Bare callable bodies and holes can infer higher
+arity; use an explicit suffix such as `/2` to fix it.
 The pipeline tutorial contrasts explicitly supplied `$` stages with a
 reusable tacit pipeline of unary stages. Then compare
 [constants and identity branches](tacit/combinators.flx),
@@ -33,8 +34,10 @@ reusable tacit pipeline of unary stages. Then compare
 vertical forms; [generalized forks](tacit/generalised-forks.flx) combine
 several branches. [Collections](basics/collections.flx) and
 [seedless reduction](basics/sequence-calculus.flx) illustrate contextual
-callbacks. [Lazy sequences](basics/lazy-sequences.flx) replays a bounded
-Fibonacci prefix and groups it into batches.
+callbacks. [Derived reductions](tacit/derived-reductions.flx) uses a field
+projection inside a sum, scans inclusive balances and lifts addition over
+optional adjustments. [Lazy sequences](basics/lazy-sequences.flx) replays a
+bounded Fibonacci prefix and groups it into batches.
 [Calculated types](tacit/calculus.flx) shows expected types and later uses
 settling overloaded calls without conversions.
 [Explicit interfaces](tacit/universalia.flx) reuse one checked callable over
@@ -55,9 +58,11 @@ in a literal dense array.
 and block totals, including the short final block.
 
 [Functions](basics/functions.flx) contrasts direct calls, named parameters
-and `@ f x` for function values. [Trees](basics/trees.flx) keep names for
-matching and recursion. [Record paths](basics/record-paths.flx) uses a sequence
-pattern and a composed accessor to correct one nested field in a sample. See [modules](modules/) for checked exports, or
+and `@ f x` for function values. [Trees](basics/trees.flx) contrasts direct
+pattern clauses with an explicit match over a named parameter.
+[Record paths](basics/record-paths.flx) uses a sequence pattern and a
+composed accessor to correct one nested field in a sample. See
+[modules](modules/) for checked exports, or
 the [tacit reference](../docs/specification.md#tacit-function-algebra)
 for input selection and evaluation order.
 
@@ -168,6 +173,8 @@ This changes limits, not the fixture size. Consult the
 in ordinary and strict HIR modes with optimization on and off. Source
 libraries are checked through their consumers. See the
 [language reference](../docs/specification.md) for the rules behind the examples.
+The [Oeconomia corpus](../benchmarks/oeconomia/README.md) gives the
+reproduction command for equivalent canonical and expanded workloads.
 
 [Textus literals](library/text-literals.flx) combine raw and multiline text,
 typed formatting, interpolation, and explicit Unicode normalization.

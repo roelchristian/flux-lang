@@ -1,5 +1,5 @@
 use super::script::Script;
-use super::specialised_arrays::{equivalent, Outcome};
+use super::specialised_arrays::{equivalent, equivalent_policies, Outcome};
 
 #[test]
 fn host_element_policy_can_lower_and_raise_the_collection_ceiling() {
@@ -9,14 +9,15 @@ fn host_element_policy_can_lower_and_raise_the_collection_ceiling() {
     m := form [4n 5n] (.. 1z 20z)
     ! print (# m, dim m)
 "#;
-    equivalent(source, Outcome::Ok("before\n(20, [4 5])\n"), &[]);
-    equivalent(
+    equivalent_policies(
         source,
-        Outcome::Fault {
-            stdout: "before\n",
-            diagnostic: &["R0001", "limit"],
-        },
-        &[("FLUX_MAX_ELEMENTS", "19")],
+        &[
+            (Outcome::Ok("before\n(20, [4 5])\n"), &[]),
+            (
+                Outcome::fault("before\n", &["R0001", "limit"]),
+                &[("FLUX_MAX_ELEMENTS", "19")],
+            ),
+        ],
     );
     // The same override must permit both the source range and the dense form.
     equivalent(
@@ -34,14 +35,18 @@ a := form [2n 0n 3n] empty
 !^ =>
     ! print (dim a, # a)
 "#;
-    equivalent(source, Outcome::Ok("([2 0 3], 0)\n"), &[]);
-    equivalent(
+    equivalent_policies(
         source,
-        Outcome::Fault {
-            stdout: "",
-            diagnostic: &["R0001", "rank"],
-        },
-        &[("FLUX_MAX_RANK", "2")],
+        &[
+            (Outcome::Ok("([2 0 3], 0)\n"), &[]),
+            (
+                Outcome::Fault {
+                    stdout: "",
+                    diagnostic: &["R0001", "rank"],
+                },
+                &[("FLUX_MAX_RANK", "2")],
+            ),
+        ],
     );
 }
 
@@ -190,14 +195,15 @@ square(x:r):r := * x x
     )
     ! print answer
 "#;
-    equivalent(source, Outcome::Ok("before\n4\n"), &[]);
-    equivalent(
+    equivalent_policies(
         source,
-        Outcome::Fault {
-            stdout: "before\n",
-            diagnostic: &["R0001", "iteration"],
-        },
-        &[("FLUX_MAX_NUMERIC_ITERATIONS", "1")],
+        &[
+            (Outcome::Ok("before\n4\n"), &[]),
+            (
+                Outcome::fault("before\n", &["R0001", "iteration"]),
+                &[("FLUX_MAX_NUMERIC_ITERATIONS", "1")],
+            ),
+        ],
     );
 }
 
@@ -212,14 +218,15 @@ recur(x:n):n := (? =>
     ! print "before"
     ! print (recur 8n)
 "#;
-    equivalent(source, Outcome::Ok("before\n8\n"), &[]);
-    equivalent(
+    equivalent_policies(
         source,
-        Outcome::Fault {
-            stdout: "before\n",
-            diagnostic: &["R0001", "limit"],
-        },
-        &[("FLUX_MAX_DEPTH", "6")],
+        &[
+            (Outcome::Ok("before\n8\n"), &[]),
+            (
+                Outcome::fault("before\n", &["R0001", "limit"]),
+                &[("FLUX_MAX_DEPTH", "6")],
+            ),
+        ],
     );
 }
 
@@ -360,13 +367,17 @@ fn lexical_storage_growth_is_admitted_before_its_own_initializer_effect() {
     fourth := ^? (! print "not run")
     ! print (+ a (+ b c))
 "#;
-    equivalent(source, Outcome::Ok("entered\nnot run\n6\n"), &[]);
-    equivalent(
+    equivalent_policies(
         source,
-        Outcome::Fault {
-            stdout: "entered\n",
-            diagnostic: &["R0001", "tracked runtime memory limit", "test.flx:6:"],
-        },
-        &[("FLUX_MAX_MEMORY", "750")],
+        &[
+            (Outcome::Ok("entered\nnot run\n6\n"), &[]),
+            (
+                Outcome::fault(
+                    "entered\n",
+                    &["R0001", "tracked runtime memory limit", "test.flx:6:"],
+                ),
+                &[("FLUX_MAX_MEMORY", "750")],
+            ),
+        ],
     );
 }

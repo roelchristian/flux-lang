@@ -1,4 +1,6 @@
-use crate::support::{script_output, TempDir};
+use crate::support::{
+    assert_historical_script as accept, reject_historical_script as reject, script_output, TempDir,
+};
 use std::process::Output;
 
 fn cli(dir: &TempDir, from: &str, command: &str, root: &str) -> Output {
@@ -7,40 +9,6 @@ fn cli(dir: &TempDir, from: &str, command: &str, root: &str) -> Output {
         Some(command).filter(|mode| !mode.is_empty()),
         root,
     )
-}
-
-fn accept(f: &TempDir, from: &str, path: &str, expected: &str) {
-    for cmd in ["check", "hir", "run-hir", ""] {
-        let out = cli(f, from, cmd, path);
-        let stdout = String::from_utf8_lossy(&out.stdout);
-        let stderr = String::from_utf8_lossy(&out.stderr);
-        assert!(out.status.success(), "{cmd} {path}: {stderr}");
-        match cmd {
-            "check" => assert!(stdout.is_empty(), "check executed effects"),
-            "hir" => assert!(stdout.contains("HirProgram"), "missing typed HIR"),
-            _ => assert_eq!(stdout, expected, "{cmd} {path}"),
-        }
-    }
-}
-
-fn reject(f: &TempDir, path: &str, fragments: &[&str]) -> String {
-    let mut primary = String::new();
-    for cmd in ["check", "run-hir", ""] {
-        let out = cli(f, "", cmd, path);
-        let stderr = String::from_utf8_lossy(&out.stderr);
-        assert!(
-            !out.status.success() && out.stdout.is_empty(),
-            "{cmd}: {out:?}"
-        );
-        assert!(
-            fragments.iter().all(|part| stderr.contains(part)),
-            "{cmd}: expected {fragments:?}, got {stderr}",
-        );
-        if cmd == "check" {
-            primary = stderr.into_owned();
-        }
-    }
-    primary
 }
 
 const FINANCE: &str = r#"

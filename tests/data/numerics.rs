@@ -272,7 +272,7 @@ fn decimal_does_not_hide_approximation_or_inexact_scale_types() {
 
 #[test]
 fn wide_values_keep_a_persistent_host_reservation_but_aliases_share() {
-    use super::specialised_arrays::{equivalent, Outcome};
+    use super::specialised_arrays::{equivalent, equivalent_policies, Outcome};
 
     // Construct the operands directly to isolate ownership from the
     // separately admitted scratch space of an exponentiation.
@@ -287,14 +287,18 @@ fn wide_values_keep_a_persistent_host_reservation_but_aliases_share() {
     ! print (< a b)
 "#
     );
-    equivalent(&source, Outcome::Ok("entered\n1b\n"), &[]);
-    equivalent(
+    equivalent_policies(
         &source,
-        Outcome::Fault {
-            stdout: "entered\n",
-            diagnostic: &["R0001", "tracked runtime memory", "test.flx:4:"],
-        },
-        &[("FLUX_MAX_MEMORY", "4096")],
+        &[
+            (Outcome::Ok("entered\n1b\n"), &[]),
+            (
+                Outcome::fault(
+                    "entered\n",
+                    &["R0001", "tracked runtime memory", "test.flx:4:"],
+                ),
+                &[("FLUX_MAX_MEMORY", "4096")],
+            ),
+        ],
     );
     equivalent(
         &format!(
@@ -312,7 +316,7 @@ fn wide_values_keep_a_persistent_host_reservation_but_aliases_share() {
 
 #[test]
 fn a_checked_division_cannot_recover_host_memory_exhaustion() {
-    use super::specialised_arrays::{equivalent, Outcome};
+    use super::specialised_arrays::{equivalent_policies, Outcome};
 
     let source = format!(
         r#"<< "math"
@@ -324,14 +328,18 @@ fn a_checked_division_cannot_recover_host_memory_exhaustion() {
 "#,
         "0".repeat(5999)
     );
-    equivalent(&source, Outcome::Ok("entered\n0b\n"), &[]);
-    equivalent(
+    equivalent_policies(
         &source,
-        Outcome::Fault {
-            stdout: "entered\n",
-            diagnostic: &["R0001", "tracked runtime memory", "test.flx:5:"],
-        },
-        &[("FLUX_MAX_MEMORY", "4096")],
+        &[
+            (Outcome::Ok("entered\n0b\n"), &[]),
+            (
+                Outcome::fault(
+                    "entered\n",
+                    &["R0001", "tracked runtime memory", "test.flx:5:"],
+                ),
+                &[("FLUX_MAX_MEMORY", "4096")],
+            ),
+        ],
     );
 }
 

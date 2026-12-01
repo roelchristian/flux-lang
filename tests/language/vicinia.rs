@@ -1,54 +1,24 @@
-use super::fixture::Fixture;
-use crate::support::{configure_execution, script_command, script_output};
+use super::fixture::{
+    assert_canonical_runtime_fault, assert_canonical_runtime_success, canonical_execution_matrix,
+    Fixture,
+};
+use crate::support::script_output;
 use flux_lang::{
     hir::{self, CoreOp, ExprId, ExprKind, Target},
     parser::{self, Expr, Stmt, SyntaxPolicy},
     semantic,
     types::{Prim, Type},
 };
-use std::{fmt::Write, process::Output};
+use std::fmt::Write;
 
 const CANONICAL: &str = "--canonical-syntax";
 
-fn all_modes(fixture: &Fixture, limits: &[(&str, &str)], mut case: impl FnMut(Output)) {
-    for mode in [vec![CANONICAL], vec![CANONICAL, "run-hir"]] {
-        for generic in [false, true] {
-            let mut cmd = script_command(fixture.path(), mode.iter().copied(), "main.flx");
-            configure_execution(&mut cmd, generic, limits);
-            case(cmd.output().unwrap());
-        }
-    }
-}
-
-fn accepts(source: &str, stdout: &str) {
-    let fixture = Fixture::new(source);
-    let checked = script_output(fixture.path(), [CANONICAL, "check"], "main.flx");
-    assert!(
-        checked.status.success() && checked.stderr.is_empty(),
-        "{checked:?}"
-    );
-    all_modes(&fixture, &[], |out| {
-        assert!(out.status.success() && out.stderr.is_empty(), "{out:?}");
-        assert_eq!(out.stdout, stdout.as_bytes());
-    });
+fn accepts(source: &str, expected: &str) {
+    assert_canonical_runtime_success(source, &[], expected);
 }
 
 fn faults(source: &str, limits: &[(&str, &str)], diagnostic: &str) {
-    let fixture = Fixture::new(source);
-    let checked = script_output(fixture.path(), [CANONICAL, "check"], "main.flx");
-    assert!(
-        checked.status.success() && checked.stderr.is_empty(),
-        "{checked:?}"
-    );
-    all_modes(&fixture, limits, |out| {
-        let stderr = String::from_utf8_lossy(&out.stderr);
-        assert_eq!(out.status.code(), Some(1), "{stderr}");
-        assert_eq!(out.stdout, b"before\n", "{stderr}");
-        assert!(
-            stderr.contains("R0001") && stderr.contains(diagnostic),
-            "expected {diagnostic:?}: {stderr}"
-        );
-    });
+    assert_canonical_runtime_fault(source, limits, b"before\n", diagnostic);
 }
 
 #[test]
@@ -156,7 +126,7 @@ mapped := {call}
         ));
         // The temporary input fits alongside the windows, but retaining it
         // while building callback results increases the peak unnecessarily.
-        all_modes(
+        canonical_execution_matrix(
             &fixture,
             &[("FLUX_MAX_MEMORY", "22000"), ("FLUX_MAX_FRAMES", "8")],
             |out| {

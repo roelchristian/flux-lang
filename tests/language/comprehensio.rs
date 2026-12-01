@@ -1,26 +1,4 @@
-use crate::support::{canonical_flux, TempDir};
-
-fn run(source: &str, expected: &str) {
-    let script = TempDir::with_script("flux-comprehensio", "comprehensio.flx", source);
-    for mode in [&["check"][..], &["run-hir"][..], &[][..]] {
-        let out = canonical_flux()
-            .current_dir(script.path())
-            .args(mode)
-            .arg("comprehensio.flx")
-            .output()
-            .expect("invoke Flux CLI");
-        assert!(
-            out.status.success(),
-            "{mode:?}: {}",
-            String::from_utf8_lossy(&out.stderr)
-        );
-        assert_eq!(
-            String::from_utf8_lossy(&out.stdout),
-            if mode == ["check"] { "" } else { expected },
-            "{mode:?}"
-        );
-    }
-}
+use super::fixture::accepts_canonical_script as run;
 
 #[test]
 fn comprehension_expectation_reaches_empty_source_and_numeric_projection() {

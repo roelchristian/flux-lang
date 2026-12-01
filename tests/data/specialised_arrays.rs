@@ -4,12 +4,19 @@ use super::script::Script;
 use crate::support::configure_execution;
 use std::process::Output;
 
+#[derive(Clone, Copy)]
 pub(super) enum Outcome<'a> {
     Ok(&'a str),
     Fault {
         stdout: &'a str,
         diagnostic: &'a [&'a str],
     },
+}
+
+impl<'a> Outcome<'a> {
+    pub(super) fn fault(stdout: &'a str, diagnostic: &'a [&'a str]) -> Self {
+        Self::Fault { stdout, diagnostic }
+    }
 }
 
 fn run(script: &Script, mode: Option<&str>, generic: bool, limits: &[(&str, &str)]) -> Output {
@@ -19,41 +26,63 @@ fn run(script: &Script, mode: Option<&str>, generic: bool, limits: &[(&str, &str
 }
 
 pub(super) fn equivalent(source: &str, expected: Outcome<'_>, limits: &[(&str, &str)]) {
+    equivalent_policies(source, &[(expected, limits)]);
+}
+
+type PolicyCase<'a> = (Outcome<'a>, &'a [(&'a str, &'a str)]);
+
+/// Compile one immutable fixture once per frontend entry point, then run every
+/// resource policy in both evaluator modes in separate processes.
+pub(super) fn equivalent_policies(source: &str, cases: &[PolicyCase<'_>]) {
     let fixture = Script::new("flux-machina", "test.flx", source);
-    compare(&fixture, source, expected, limits);
+    fixture.check_hir();
+    for &(expected, limits) in cases {
+        compare(&fixture, source, expected, limits);
+    }
 }
 
 pub(super) fn equivalent_canonical(source: &str, expected: Outcome<'_>, limits: &[(&str, &str)]) {
     let fixture = Script::canonical("flux-machina", "test.flx", source);
+    fixture.check_hir();
     compare(&fixture, source, expected, limits);
 }
 
 fn compare(fixture: &Script, source: &str, expected: Outcome<'_>, limits: &[(&str, &str)]) {
-    fixture.check_hir();
     for mode in [None, Some("run-hir")] {
         let optimized = run(fixture, mode, false, limits);
         let generic = run(fixture, mode, true, limits);
         assert_eq!(
             (&optimized.status, &optimized.stdout, &optimized.stderr),
             (&generic.status, &generic.stdout, &generic.stderr),
-            "{mode:?}: optimized and generic observable behavior differ\n{source}"
+            "{mode:?}, limits={limits:?}: optimized and generic observable behavior differ\n{source}"
         );
         let err = String::from_utf8_lossy(&optimized.stderr);
         match expected {
             Outcome::Ok(stdout) => {
                 assert!(
                     optimized.status.success() && err.is_empty(),
-                    "{mode:?}: {err}"
+                    "{mode:?}, limits={limits:?}: {err}"
                 );
-                assert_eq!(optimized.stdout, stdout.as_bytes(), "{mode:?}");
+                assert_eq!(
+                    optimized.stdout,
+                    stdout.as_bytes(),
+                    "{mode:?}, limits={limits:?}"
+                );
             }
             Outcome::Fault { stdout, diagnostic } => {
-                assert!(!optimized.status.success(), "{mode:?}: expected a failure");
-                assert_eq!(optimized.stdout, stdout.as_bytes(), "{mode:?}");
+                assert!(
+                    !optimized.status.success(),
+                    "{mode:?}, limits={limits:?}: expected a failure"
+                );
+                assert_eq!(
+                    optimized.stdout,
+                    stdout.as_bytes(),
+                    "{mode:?}, limits={limits:?}"
+                );
                 for fragment in diagnostic {
                     assert!(
                         err.contains(fragment),
-                        "{mode:?}: expected {fragment:?}: {err}"
+                        "{mode:?}, limits={limits:?}: expected {fragment:?}: {err}"
                     );
                 }
             }

@@ -7,37 +7,27 @@ and development.
 
 ## Compiler and runtime
 
-Only admitted typed HIR executes, including in the REPL. Layout gives
-each file or REPL fragment zero-width tokens anchored to authored bytes
-before import discovery and arity scanning. The lexer cannot produce
-layout item boundaries. After resolving imports, the parser indexes
-normalized delimiters and solves pending lexical call widths and bare
-aliases iteratively, respecting sequential value shadowing.
-See the [tacit rules](specification.md#tacit-function-algebra) for
-arity evidence, scoped holes and evaluation order.
+Only independently admitted typed HIR executes, including in the REPL.
+Layout inserts zero-width tokens anchored to authored bytes before import
+discovery and arity scanning. After import resolution, the parser indexes
+normalized delimiters and solves pending lexical call widths and bare aliases
+iteratively, respecting sequential value shadowing. The formatter checks both
+raw and translated streams when changing offside whitespace.
+See the [tacit rules](specification.md#tacit-function-algebra) for arity,
+scope and order.
 
-Tacit bodies lower to hygienic functions; `!^ =>` lowers to ordinary
-action and fallible nodes with checked unit-action propagation. Stable
-syntax IDs associate occurrences with types and operations; reuse also
-checks declaration and pattern offsets. The formatter uses authored
-tokens and parser ranges and validates both raw and translated streams
-when changing offside whitespace.
+Tacit bodies lower hygienically, and `!^ =>` lowers to checked action and
+fallible nodes. Stable syntax IDs connect occurrences to types and operations;
+reuse also checks declaration and pattern offsets. An iterative SCC pass
+orders dependencies; recursive groups are monomorphic while checked and
+generalized afterward under the value restriction, without reordering
+initialization or effects.
 
-An iterative SCC pass orders resolved dependencies. Recursive groups
-are monomorphic during checking; subsequent generalization applies the
-value restriction without changing initialization or effect order.
-
-Compiler type expansion has independent admission limits: at most 16,384
-nodes per expanded type and expansion depth 128. The checker walks the
-substitution graph before copying a type or instantiating a nominal template,
-so a short sequence of aliases cannot allocate an exponentially growing
-type tree. Exceeding either limit produces a type-checking diagnostic;
-runtime resource options do not change these compiler limits.
-Tuple and record builders admit each member before copying it, and function
-builders admit their complete curried arrow chain before construction. These
-are per-type limits, not a cumulative compilation budget or a cap on total
-compiler resident memory. Source size, the number of separately admitted
-types and other compiler structures can still increase compilation memory.
+The checker admits each expanded type against a 16,384-node limit and
+depth 128 before copying substitutions or instantiating nominals. Tuple and
+record builders admit members before copying; function builders admit the
+whole arrow chain before construction. These are compiler limits per
+expanded type, independent of runtime options and not a process-memory cap.
 
 Nominal templates use lexical identity and simultaneous substitution of
 ordered arguments. Runtime layouts use checked types, never sample rows;
@@ -57,14 +47,11 @@ bottom propagation. Evaluation uses a budgeted membership index and
 grouping's canonical keys, checking each key before evaluating its value.
 
 The [lazy stream](specification.md#lazy-sequences-and-bounded-batches-fluxus)
-cursor is private to the runtime. Immutable plans retain checked callbacks
-and backing leases, while traversal-local limits and buffers are independent
-for every consumer. The cursor iterates upstream-to-downstream and drains
-partial batches in that order at a take boundary or end-of-input.
-Callback frames follow the usual checked escape rules; terminal folds
-reclaim each synchronous callback scope once its accumulator is frame-free.
-Plan destruction is iterative even when another plan is enclosed in a
-captured aggregate.
+runtime keeps cursors private. Plans retain checked callbacks and backing
+leases; each consumer gets independent limits and buffers. The cursor walks
+upstream to downstream, draining partial batches in that order on take or
+end-of-input. Terminal folds reclaim callback frames once accumulators
+cannot retain them. Plan destruction is iterative, including captured plans.
 
 ## Source architecture
 
@@ -82,25 +69,14 @@ Paths in this table are relative to `src/`.
 | `api` | Host-facing checks and execution for paths and in-memory source |
 | `diagnostics`, `cli`, `tooling` | Source diagnostics, CLI and REPL, formatter, help and migration |
 
-The crate root reexports the embedding API, including `check`, `eval`,
-`parser`, `semantic` and `builtins`. The compiler, host API, and registry
-declare their modules in their owning directories. The public paths do
-not encode the internal directory structure.
-
-Source, file-graph, formatter and REPL admission use the same canonical
-`SyntaxPolicy::default()`. Embeddings can explicitly select
-`SyntaxPolicy::Historical` through the corresponding `*_with_syntax`
-entry points. Use `run_source_with_options_and_syntax` or
-`run_path_with_options_and_syntax` when both syntax and execution
-resources require configuration. `RuntimeOptions` does not select syntax,
-and the CLI's historical environment switch is not read by the Rust API.
-Raw token and comment tooling does not admit a program: `lexer::lex`
-retains historical token boundaries for compatibility tools.
-
-The registry is independent of HIR lowering. The runtime uses checked
-evidence rather than source syntax to select execution paths.
-Optimizations preserve observable order, logical work and diagnostic
-provenance subject to physical memory admission.
+Public reexports (`check`, `eval`, `parser`, `semantic`, `builtins`) are
+independent of the internal directory layout. Source, file-graph, formatter
+and REPL admission use canonical `SyntaxPolicy::default()`. Embeddings opt
+in to `Historical` with `*_with_syntax`; for both syntax and runtime options,
+use `run_source_with_options_and_syntax` or
+`run_path_with_options_and_syntax`. The CLI environment switch does not
+apply to the Rust API. Raw `lexer::lex` keeps historical token boundaries
+for compatibility tools and does not admit a program.
 
 ## Machina execution
 
@@ -119,16 +95,8 @@ construction. Packed paths also cover selected bare callbacks and
 seedless reductions; empty lanes and first-element semantics are
 unchanged.
 
-The bounded planner fuses checked same-shape chains: real negation,
-absolute value, sine, cosine, arctangent, hyperbolic tangent and identity
-`:r`; Boolean complement and conjunction or disjunction with right
-literals; and finite real right literals proven total (add/subtract
-signed zero, multiply by magnitude at most one, divide by magnitude
-at least one). It evaluates the leaf once and charges original stages.
-Unsupported layouts or tight memory replay those stages on the same
-leaf. Partial operations such as exponential, general pair broadcasting
-and arbitrary callbacks are not fused. No SIMD or parallel execution
-is implied.
+See [Numerical execution plans](#numerical-execution-plans) for when
+checked real/Boolean chains avoid intermediate dense arrays.
 
 ### Explicit evidence and closed relations
 
@@ -258,8 +226,9 @@ bridge guard, not an OS stack probe; embedders must supply native stack space.
 
 ### I/O, cancellation and isolation
 
-Rust embeddings may use [Potestas host grants](potestas.md) to restrict
-which suspended native operations can execute in a single run.
+Use [Potestas host grants](potestas.md) to restrict suspended native
+operations in a single run and [Custodia V scoped inputs](custodia-v.md)
+to tie an embedder-owned cleanup callback to an acquired reader.
 
 Wire counters cover script stdin, file reads, printing and file writes,
 not source/module loading, REPL prompts or host reports. They count
@@ -319,14 +288,19 @@ array checks or infer types from runtime values.
 
 ## Numerical execution plans
 
-The packed DAG planner re-derives its fixed-size instruction and occurrence
-graph from checked HIR. It admits concrete real and Boolean elementwise
-regions (including checked compact integer-to-real conversions) over ready
-immutable inputs. It uses the same trailing-axis broadcast rules as ordinary
-evaluation and reads packed views by logical order without replication.
-A computed intermediate narrower than the final traversal is declined; it
-would otherwise repeat its work. Eligible final-axis sum, all and any
-consume fused cells in the original lane order.
+The packed DAG planner re-derives a fixed-size graph of instructions and
+occurrences from checked HIR over ready immutable inputs. It admits same-shape real negation, absolute value, sine,
+cosine, arctangent, hyperbolic tangent and identity `:r`; Boolean complement,
+conjunction and disjunction with right literals; and finite real right
+literals proven total (add/subtract signed zero, multiply by magnitude at
+most one, divide by magnitude at least one). Checked compact integer-to-real
+conversions also qualify. Eligible operations use the ordinary trailing-axis
+broadcast rules and walk strided views in logical order without replication.
+Narrower computed intermediates, general pair broadcasting, partial
+operations such as exponential, and arbitrary callbacks stay on the ordinary
+path. Final-axis sum, all and any consume fused cells in original lane
+order. The checked leaf is evaluated once and original stages are charged;
+there is no SIMD or parallelism.
 
 Machina IV can include dense `@:` and `arr.map` stages when the callback
 is a direct builtin reference or a ready, unbound alias with a proven
@@ -432,7 +406,9 @@ cargo build --locked --release
 ```
 
 Integration targets are `compiler`, `language`, `data`, `tooling` and
-`examples` (`cargo test --locked --test NAME`). The
+`examples` (`cargo test --locked --test NAME`). Add tests as modules under
+the owning target rather than standalone files at the root of `tests`, so
+Cargo does not link another integration binary. The
 [example harness](../examples/README.md#inputs-and-verification) exercises
 ordinary and strict HIR with both policies in isolated directories.
 Prefer canonical syntax in new fixtures. Keep historical spellings where
@@ -457,20 +433,14 @@ python3 -B benchmarks/algebra_oracle.py target/release/flux --rounds 48
 python3 -B benchmarks/tabula_ii_oracle.py target/release/flux --cases 2 --exchange
 ```
 
-The numerical gate compares status, stdout and the first diagnostic
-and span across both typed modes, with independent expectations.
-Use `--cases 0` for just its fixed cases. The
-[exact oracle](../benchmarks/exact_numeric_oracle.py) covers integers,
-rationals and decimals. CI runs numerical equivalence, Algebra and Tabula II
-smoke checks on Linux. Their oracles do not collect performance timings.
-The Tabula II oracle's optional `--pyarrow` mode requires PyArrow for
-an independent interchange check; ordinary runs need only Python.
-
-### Algebra verification
-
-The oracle checks exact systems with rationals, and real factorizations
-with reconstruction, orthogonality and residuals. See the
-[linear and complex contracts](specification.md#linear-algebra-and-complex-numbers-algebra).
+CI runs numerical equivalence, [Algebra](specification.md#linear-algebra-and-complex-numbers-algebra)
+and Tabula II smoke checks on Linux. The numerical gate compares status,
+stdout and first diagnostic and span in both typed modes; `--cases 0` uses
+only fixed cases. The [exact oracle](../benchmarks/exact_numeric_oracle.py)
+covers integers, rationals and decimals. Algebra verifies exact systems and
+real-factorization reconstruction, orthogonality and residuals. Tabula II
+optionally uses `--pyarrow` for independent interchange; Python alone suffices
+otherwise. These are correctness gates, not performance measurements.
 
 ### Statistica verification
 
@@ -488,32 +458,27 @@ probability tails and regression in both typed modes.
 
 ## Interactive inspection
 
-The ordinary loader and compiler check a declaration-only REPL
-candidate before replacing the accepted snapshot. Reuse checked metadata
-only when source and dependency identities match; never retain runtime
-frames across HIR generations. Editing and completion belong to the
-terminal; piped input uses a plain reader. Previews read logical array
-cells and table columns. `:time` separates evaluation from rendering and
-can report work and peak tracked bytes. See the
-[command and display reference](specification.md#native-environment).
-
-[Instrumenta](../benchmarks/instrumenta.py) checks piped transcripts for
-progressively larger loaded environments. Measurements include load,
-repeated static queries and output; they are not isolated compiler or
-runtime kernel timings.
+The REPL accepts a declaration-only candidate only after ordinary loading
+and checking. Reuse checked metadata only for matching source and dependency
+identities; never retain frames across HIR generations. Terminal editing
+and completion are separate from piped input. Previews read logical cells
+and columns; `:time` separates evaluation from rendering and can report
+work and peak tracked bytes. See the [REPL reference](specification.md#native-environment)
+for commands and [Instrumenta](../benchmarks/instrumenta.py) for transcript
+checks that include load, static queries and output.
 
 ## Performance
 
-Use locked release binaries from the repository root. Match revision,
-compiler, platform, inputs, policy, limits and repeats across arms. The
-[paired runner](../benchmarks/paired.py) verifies output, clears inherited
-`FLUX_*` overrides and excludes warmups. Reports include binary SHA-256,
-settings, wall time and Linux peak RSS when available.
+Use locked release binaries from the repository root. Match compiler,
+platform, inputs, policy, limits and repeats across arms; record each
+revision. The [paired runner](../benchmarks/paired.py) verifies output,
+clears inherited `FLUX_*` overrides, excludes warmups and reports binary
+SHA-256, settings, wall time and Linux peak RSS when available.
 
-Wall time includes startup, checking, setup and output, but not Python
-fixture generation or validation. Phase metrics separate parse (including
-module loading) and evaluation (including setup and output); neither is
-kernel-only. A cutoff is not a timing.
+Wall time includes startup, checking, setup and output, not Python fixture
+generation or validation. Phase metrics split parse (including module
+loading) and evaluation (including setup and output); neither is kernel-only.
+A cutoff is not a timing.
 
 | Suite | What it measures or checks |
 | --- | --- |
