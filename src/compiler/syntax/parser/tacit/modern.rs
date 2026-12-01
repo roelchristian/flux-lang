@@ -460,13 +460,9 @@ impl Parser {
         let token = self.next()?;
         let start = token.start;
         let adjacent = self.offset() == token.end;
-        let contraction = self.resolved_contraction(self.pos - 1)?;
-        let derived = if contraction.is_none() && self.derivative_candidate(self.pos - 1) {
-            self.derivative_at(self.pos - 1, self.expression_binding(&token)?)?
-        } else {
-            None
-        };
-        let kind = if let Some(form) = contraction {
+        use super::super::operator_form::{OperatorForm, OperatorPosition};
+        let operator = self.resolved_operator_form(self.pos - 1, OperatorPosition::Tacit)?;
+        let kind = if let Some(OperatorForm::Contraction(form)) = operator {
             let mark = self.origins.len();
             let mapper = self.contraction_mapper(&form)?;
             let mapper = (mapper, self.origins.split_off(mark));
@@ -484,16 +480,11 @@ impl Parser {
                     for _ in 0..form.arity {
                         args.push(self.modern_term(level, cx, Position::Branch, captures)?);
                     }
-                    if let (Some(layout), Some(last)) =
-                        (&mut self.formatting_applications, args.last())
-                    {
-                        layout.push(FormattingApplication {
-                            span: start..last.span.end,
-                            operator: form.span,
-                            operands: args.iter().map(|arg| arg.span.clone()).collect(),
-                            tacit: true,
-                        });
-                    }
+                    self.record_operator_application(
+                        form.span.clone(),
+                        args.iter().map(|arg| arg.span.clone()),
+                        true,
+                    );
                 } else {
                     if cx.cx.arity != form.arity {
                         return Err(Error::new(
@@ -509,7 +500,7 @@ impl Parser {
                 }
                 Kind::Fork(Box::new(f), args)
             }
-        } else if let Some(derived) = derived {
+        } else if let Some(OperatorForm::Derivative(derived)) = operator {
             self.pos = derived.end;
             let mark = self.origins.len();
             let name = self.canonical(&token.text);
@@ -542,18 +533,11 @@ impl Parser {
                     for _ in 0..width {
                         args.push(self.modern_term(level, cx, Position::Branch, captures)?);
                     }
-                    if let Some(layout) = &mut self.formatting_applications {
-                        let end = args.last().expect("derived collection operand").span.end;
-                        layout.push(FormattingApplication {
-                            span: start..end,
-                            operator: derived.span.clone(),
-                            operands: args[operands..]
-                                .iter()
-                                .map(|arg| arg.span.clone())
-                                .collect(),
-                            tacit: true,
-                        });
-                    }
+                    self.record_operator_application(
+                        derived.span.clone(),
+                        args[operands..].iter().map(|arg| arg.span.clone()),
+                        true,
+                    );
                 } else {
                     if cx.cx.arity != width {
                         let message = if derived.lift_arity().is_some() {
@@ -572,7 +556,7 @@ impl Parser {
             }
         } else if let Some(scalar) = scalar_literal(&token) {
             Kind::Constant(scalar?)
-        } else if let Some((qualifier, end)) = self.tacit_key_qualifier_at(self.pos - 1)? {
+        } else if let Some(OperatorForm::Key(qualifier, end)) = operator {
             self.pos = end;
             let implicit = || Tacit {
                 kind: Kind::Input(0),
@@ -657,7 +641,8 @@ impl Parser {
                     ],
                 )
             }
-        } else if let Some(qualifier) = self.axis_qualifier(&token)? {
+        } else if let Some(OperatorForm::Axis(qualifier, end)) = operator {
+            self.pos = end;
             let mark = self.origins.len();
             let axis = qualifier.expression(&mut self.origins);
             let detached = self.origins.split_off(mark);

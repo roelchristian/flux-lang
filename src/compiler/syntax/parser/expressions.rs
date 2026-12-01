@@ -1,4 +1,5 @@
 //! Prefix expression parsing and source application layout.
+use super::operator_form::{OperatorForm, OperatorPosition};
 
 use super::{
     combinators, structural, tacit, Binding, Expr, FormattingApplication, Origin, PResult, Parser,
@@ -121,7 +122,8 @@ impl Parser {
         if t.text.starts_with("&\"") {
             return self.formatting_function(&t);
         }
-        if let Some(form) = self.resolved_contraction(self.pos - 1)? {
+        let operator = self.resolved_operator_form(self.pos - 1, OperatorPosition::Ordinary)?;
+        if let Some(OperatorForm::Contraction(form)) = operator {
             let mark = self.origins.len();
             let mapper = self.contraction_mapper(&form)?;
             let mapper = (mapper, self.origins.split_off(mark));
@@ -133,46 +135,29 @@ impl Parser {
                 inputs.push((input, self.origins.split_off(mark)));
                 operands.push(start..self.toks[self.pos - 1].end);
             }
-            if let (Some(layout), Some(last)) = (&mut self.formatting_applications, operands.last())
-            {
-                layout.push(FormattingApplication {
-                    span: form.span.start..last.end,
-                    operator: form.span.clone(),
-                    operands,
-                    tacit: false,
-                });
-            }
+            self.record_operator_application(form.span.clone(), operands, false);
             return Ok(self.lower_contraction(&form, mapper, inputs));
         }
-        if self.derivative_candidate(self.pos - 1) {
-            if let Some(derived) = self.derivative_at(self.pos - 1, self.expression_binding(&t)?)? {
-                self.pos = derived.end;
-                let mark = self.origins.len();
-                let mut args =
-                    derived.operands(self.canonical(&t.text), t.start..t.end, &mut self.origins);
-                let mut operands = self.formatting_applications.as_ref().map(|_| Vec::new());
-                for _ in 0..derived.source_arity() {
-                    let start = self.offset();
-                    args.push(self.expr(effect)?);
-                    if let Some(spans) = &mut operands {
-                        spans.push(start..self.toks[self.pos - 1].end);
-                    }
+        if let Some(OperatorForm::Derivative(derived)) = operator {
+            self.pos = derived.end;
+            let mark = self.origins.len();
+            let mut args =
+                derived.operands(self.canonical(&t.text), t.start..t.end, &mut self.origins);
+            let mut operands = self.formatting_applications.as_ref().map(|_| Vec::new());
+            for _ in 0..derived.source_arity() {
+                let start = self.offset();
+                args.push(self.expr(effect)?);
+                if let Some(spans) = &mut operands {
+                    spans.push(start..self.toks[self.pos - 1].end);
                 }
-                let end = self.toks[self.pos - 1].end;
-                if let (Some(layout), Some(operands)) =
-                    (&mut self.formatting_applications, operands)
-                {
-                    layout.push(FormattingApplication {
-                        span: derived.span.start..end,
-                        operator: derived.span.clone(),
-                        operands,
-                        tacit: false,
-                    });
-                }
-                return Ok(derived.call(args, mark, &mut self.origins));
             }
+            if let Some(operands) = operands {
+                self.record_operator_application(derived.span.clone(), operands, false);
+            }
+            return Ok(derived.call(args, mark, &mut self.origins));
         }
-        if let Some(qualifier) = self.axis_qualifier(&t)? {
+        if let Some(OperatorForm::Axis(qualifier, end)) = operator {
+            self.pos = end;
             let mut args = vec![qualifier.expression(&mut self.origins)];
             let roles = qualifier.builtin.tacit_operands();
             for i in 1..qualifier.builtin.arity {
@@ -184,7 +169,7 @@ impl Parser {
             }
             return Ok(Expr::Call(qualifier.builtin.canonical.into(), args));
         }
-        if let Some((qualifier, end)) = self.key_qualifier_at(self.pos - 1)? {
+        if let Some(OperatorForm::Key(qualifier, end)) = operator {
             self.pos = end;
             return self.ordinary_key_qualifier(t.start, qualifier, effect);
         }
@@ -473,23 +458,21 @@ impl Parser {
                     return self.compact_anonymous_tacit(width, 0);
                 }
                 let n = self.next()?;
-                if let Some(form) = self.resolved_contraction(self.pos - 1)? {
+                let operator =
+                    self.resolved_operator_form(self.pos - 1, OperatorPosition::Reference)?;
+                if let Some(OperatorForm::Contraction(form)) = operator {
                     let mark = self.origins.len();
                     let mapper = self.contraction_mapper(&form)?;
                     let mapper = (mapper, self.origins.split_off(mark));
                     return Ok(self.contraction_reference(&form, mapper));
                 }
-                if self.derivative_candidate(self.pos - 1) {
-                    if let Some(derived) =
-                        self.derivative_at(self.pos - 1, self.expression_binding(&n)?)?
-                    {
-                        self.pos = derived.end;
-                        return Ok(derived.reference(
-                            self.canonical(&n.text),
-                            n.start..n.end,
-                            &mut self.origins,
-                        ));
-                    }
+                if let Some(OperatorForm::Derivative(derived)) = operator {
+                    self.pos = derived.end;
+                    return Ok(derived.reference(
+                        self.canonical(&n.text),
+                        n.start..n.end,
+                        &mut self.origins,
+                    ));
                 }
                 if self.surface_syntax() == super::SyntaxPolicy::Historical
                     && n.text == ".{"
@@ -723,7 +706,8 @@ impl Parser {
                 ));
                 return Ok(expression);
             }
-            if let Some(form) = self.resolved_contraction(self.pos)? {
+            let operator = self.resolved_operator_form(self.pos, OperatorPosition::Reference)?;
+            if let Some(OperatorForm::Contraction(form)) = operator {
                 let mark = self.origins.len();
                 let mapper = self.contraction_mapper(&form)?;
                 let mapper = (mapper, self.origins.split_off(mark));
@@ -731,21 +715,17 @@ impl Parser {
                 return Ok(super::originated(expr, Some(form.span), &mut self.origins));
             }
             if let Some(t) = self.toks.get(self.pos) {
-                if self.derivative_candidate(self.pos) {
-                    if let Some(derived) =
-                        self.derivative_at(self.pos, self.expression_binding(t)?)?
-                    {
-                        let start = t.start;
-                        let span = t.start..t.end;
-                        let name = self.canonical(&t.text);
-                        self.pos = derived.end;
-                        let expr = derived.reference(name, span, &mut self.origins);
-                        return Ok(super::originated(
-                            expr,
-                            Some(start..derived.span.end),
-                            &mut self.origins,
-                        ));
-                    }
+                if let Some(OperatorForm::Derivative(derived)) = operator {
+                    let start = t.start;
+                    let span = t.start..t.end;
+                    let name = self.canonical(&t.text);
+                    self.pos = derived.end;
+                    let expr = derived.reference(name, span, &mut self.origins);
+                    return Ok(super::originated(
+                        expr,
+                        Some(start..derived.span.end),
+                        &mut self.origins,
+                    ));
                 }
                 if structural::path(&t.text) {
                     let t = self.next()?;
