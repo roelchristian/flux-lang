@@ -1,0 +1,27 @@
+-- phase: inputs
+<< stream
+root := stream.range 1n 10n
+-- phase: transform
+eligible(x: n): b := > x 1n
+square(x: n): n := * x x
+small(x: n): b := < x 70n
+selected := stream.filter &eligible root
+squares := stream.map &square selected
+source := stream.filter &small squares
+-- phase: bridge-window
+sum_window(xs: [n]): n := +/ xs
+windows := stream.window 3n source
+sums := stream.map &sum_window windows
+prefix := stream.take 3n sums
+short := stream.take 2n source
+short_windows := stream.map &sum_window (stream.window 3n short)
+-- phase: bridge-scan
+running := stream.scan &+ 0n prefix
+balances := stream.drop 1n running
+-- phase: output
+!^ =>
+    ! print (stream.collect prefix)
+    ! print (stream.collect balances)
+    ! print (stream.collect prefix)
+    ! print (stream.collect short_windows)
+    ! print (stream.collect (stream.take 0n sums))

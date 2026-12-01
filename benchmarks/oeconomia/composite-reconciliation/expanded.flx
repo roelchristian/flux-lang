@@ -1,0 +1,36 @@
+-- phase: inputs
+ledger := #[
+    .{ id := 1z, due := 800z, paid := 780z }
+    .{ id := 2z, due := 500z, paid := 540z }
+    .{ id := 1z, due := 300z, paid := 300z }
+    .{ id := 2z, due := 500z, paid := 490z }
+    .{ id := 3z, due := 900z, paid := 900z }
+]
+accounts := #[.{ id := 2z, name := "silver" } .{ id := 1z, name := "gold" }]
+-- phase: bridge-join
+joined := *= &.id &.id ledger accounts
+amount(row: (.{ id: z, due: z, paid: z }, .{ id: z, name: s })): z := .due (.1 row)
+posted(row: (.{ id: z, due: z, paid: z }, .{ id: z, name: s })): z := .paid (.1 row)
+name(row: (.{ id: z, due: z, paid: z }, .{ id: z, name: s })): s := .name (.2 row)
+ordered := >: &amount joined
+names := @: &name ordered
+due := @: &amount ordered
+paid := @: &posted ordered
+-- phase: variance
+variance(row: (z, z)): z := - (.1 row) (.2 row)
+material(v: z): b := /= v 0z
+variances := @: &variance (*. due paid)
+exceptions := ?: &material variances
+balances := :] 1n (\: &+ 0z variances)
+-- phase: bridge-record
+original := .{ gross := 0z, receipts := 0z, net := 0z, count := 0n }
+with_gross := .= .gross (+/ due) original
+with_receipts := .= .receipts (+/ paid) with_gross
+with_net := .= .net (+/ variances) with_receipts
+summary := .= .count (# exceptions) with_net
+-- phase: output
+!^ =>
+    ! print (names, due, paid)
+    ! print (variances, exceptions, balances)
+    ! print (.gross summary, .receipts summary, .net summary, .count summary)
+    ! print (.gross original, .net original, # ledger, # joined)

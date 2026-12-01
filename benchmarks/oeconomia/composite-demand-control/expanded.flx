@@ -1,0 +1,16 @@
+-- phase: inputs
+<< stream
+inc(x: z): z := + x 1z
+bad(x: n): stream[z] := stream.repeat (// (: z x) 0z)
+-- phase: bridge-demand
+choose(x: n): stream[z] := ? (= x 1n) (stream.iterate &inc 8z) (bad x)
+plan := stream[y ; x: stream.range 1n 2n, y: choose x]
+prefix := stream.take 3n plan
+bad_plan := stream[y ; k: stream.range 1n 1n, y: bad k]
+zero := stream.take 0n bad_plan
+-- phase: output
+!^ =>
+    ! print "constructed"
+    ! print (stream.collect prefix)
+    ! print (stream.collect (stream.take 2n plan))
+    ! print (stream.collect zero)
