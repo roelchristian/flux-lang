@@ -22,6 +22,7 @@ impl ModuleSyntax {
         Self(Parser {
             syntax,
             infer_tacit_inputs: syntax == SyntaxPolicy::Canonical,
+            current_morphology: syntax == SyntaxPolicy::Canonical,
             legacy_tacit_residuals: None,
             legacy_scopes: None,
             toks: Vec::new(),
@@ -58,6 +59,7 @@ impl ModuleSyntax {
     /// parser, rather than a version guess from a type-checking outcome.
     pub(crate) fn new_ordo(source: &str, base: usize) -> PResult<Self> {
         let mut syntax = Self::empty(SyntaxPolicy::Canonical);
+        syntax.0.current_morphology = false;
         syntax.keep_legacy_tacit_arity();
         syntax.append_with(source, base, |source| {
             super::canonical_tokens(crate::lexer::lex_ordo(source)?, false, false)
@@ -68,6 +70,7 @@ impl ModuleSyntax {
     /// Canonical 0.47 layout and arity rules with the pre-neighborhood tokens.
     pub(crate) fn new_vicinia(source: &str, base: usize) -> PResult<Self> {
         let mut syntax = Self::empty(SyntaxPolicy::Canonical);
+        syntax.0.current_morphology = false;
         syntax.append_with(source, base, |source| {
             super::canonical_tokens(crate::lexer::lex_vicinia(source)?, true, false)
         })?;
@@ -77,6 +80,7 @@ impl ModuleSyntax {
     /// Keep Draft 0.51 lexical boundaries while checking a Textus migration.
     pub(crate) fn new_pre_textus(source: &str, base: usize) -> PResult<Self> {
         let mut syntax = Self::empty(SyntaxPolicy::Canonical);
+        syntax.0.current_morphology = false;
         syntax.append_with(source, base, |source| {
             super::canonical_tokens(crate::lexer::lex_pre_textus(source)?, true, false)
         })?;

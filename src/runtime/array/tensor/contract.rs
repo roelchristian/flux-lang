@@ -75,3 +75,72 @@ pub(super) fn contract(
     }
     Dense::pack_values_reserved(shape, output, lease, span)
 }
+
+/// Ordered generic contraction. A cell finishes mapping its paired
+/// elements before reducing, so a later mapping diagnostic in the cell
+/// cannot be replaced by an earlier failure in the reducer.
+pub(super) fn derived(
+    (left_axes, left, left_ty): (&V, &Dense, &Type),
+    (right_axes, right, right_ty): (&V, &Dense, &Type),
+    (reduce, pair, item): (&V, &V, &Type),
+    eval: &mut Eval<'_>,
+    span: Span,
+) -> R<V> {
+    let left_axes = Axes::parse(left_axes, left.shape().len(), span)?;
+    let right_axes = Axes::parse(right_axes, right.shape().len(), span)?;
+    let left_cell = dims_at(left.shape(), left_axes.selected());
+    if left_cell != dims_at(right.shape(), right_axes.selected()) {
+        return Err(error(
+            span,
+            "paired contraction axes must have matching dimensions",
+        ));
+    }
+    let left_frame = dims_at(left.shape(), left_axes.remaining());
+    let right_frame = dims_at(right.shape(), right_axes.remaining());
+    let shape: Rc<[usize]> = left_frame
+        .iter()
+        .chain(right_frame.iter())
+        .copied()
+        .collect();
+    let len = volume(&shape, span)?;
+    if len == 0 {
+        return Dense::pack(shape, [].into(), span);
+    }
+    let width = volume(&left_cell, span)?;
+    let work = width
+        .checked_mul(2)
+        .and_then(|w| len.checked_mul(w.max(1)))
+        .ok_or_else(|| error(span, "prototype execution limit exhausted"))?;
+    eval.charge_work(work, span)?;
+    let right_count = volume(&right_frame, span)?;
+    let left = ordered::view(left, &left_axes, span)?;
+    let left = dense(&left, span)?;
+    let right = ordered::view(right, &right_axes, span)?;
+    let right = dense(&right, span)?;
+    let lease = resources::reserve_for::<V>(len).map_err(|e| error(span, e))?;
+    let _scratch = resources::reserve_for::<V>(width).map_err(|e| error(span, e))?;
+    let mut output = Vec::with_capacity(len);
+    let mut mapped = Vec::with_capacity(width);
+    let checkpoint = crate::hir_eval::cancellation::Periodic::new();
+    for index in 0..len {
+        checkpoint.step().map_err(|e| error(span, e))?;
+        let ls = ordered::lane(left, index / right_count, width);
+        let rs = ordered::lane(right, index % right_count, width);
+        for (a, b) in ls.zip(rs) {
+            checkpoint.step().map_err(|e| error(span, e))?;
+            mapped.push(eval.apply_dyadic(pair, (a, left_ty), (b, right_ty), item, span)?);
+        }
+        let mut mapped = mapped.drain(..);
+        let result = mapped
+            .next()
+            .map(|first| {
+                mapped.try_fold(first, |acc, value| {
+                    checkpoint.step().map_err(|e| error(span, e))?;
+                    eval.apply_dyadic(reduce, (acc, item), (value, item), item, span)
+                })
+            })
+            .transpose()?;
+        output.push(V::Optional(result.map(Rc::new)));
+    }
+    Dense::pack_values_reserved(shape, output, lease, span)
+}

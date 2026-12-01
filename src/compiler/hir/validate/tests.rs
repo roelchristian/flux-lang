@@ -1316,3 +1316,58 @@ fn derived_inclusive_scans_recheck_equal_input_output_and_binary_callback() {
         assert!(validate(&ir).is_err());
     }
 }
+
+#[test]
+fn generic_tensor_contraction_independently_checks_pair_reducer_and_optional_result() {
+    fn function(first: Type, second: Type, result: Type) -> Type {
+        Type::Fun(
+            Box::new(first),
+            Box::new(Type::Fun(Box::new(second), Box::new(result))),
+        )
+    }
+
+    let (n, z, b, s) = (Prim::N, Prim::Z, Prim::B, Prim::S);
+    let (n, z, b, s) = (Type::Prim(n), Type::Prim(z), Type::Prim(b), Type::Prim(s));
+    let axes = Type::Seq(Box::new(n));
+    let left = Type::dense_array(z.clone());
+    let right = Type::dense_array(s.clone());
+    let good = [
+        axes.clone(),
+        axes,
+        function(b.clone(), b.clone(), b.clone()),
+        function(z.clone(), s.clone(), b.clone()),
+        left,
+        right,
+    ];
+    let optional = Type::dense_array(Type::Optional(Box::new(b.clone())));
+    let check = |input: &[Type], output: &Type| {
+        let input: Vec<_> = input.iter().collect();
+        dense_signature(
+            CoreOp::ArrayDerivedContract,
+            &input,
+            output,
+            Span::default(),
+        )
+    };
+    check(&good, &optional).unwrap();
+    assert!(check(&good, &Type::dense_array(b.clone())).is_err());
+    assert!(check(&good, &Type::Never).is_err());
+    for (position, forged) in [
+        (0, Type::Seq(Box::new(z.clone()))),
+        (1, Type::Seq(Box::new(s.clone()))),
+        (2, function(b.clone(), b.clone(), z.clone())),
+        (3, function(s.clone(), z.clone(), b.clone())),
+        (4, Type::Seq(Box::new(z))),
+        (5, Type::dense_array(b)),
+    ] {
+        let mut edited = good.clone();
+        edited[position] = forged;
+        assert!(
+            check(&edited, &optional).is_err(),
+            "accepted forged operand {position}"
+        );
+    }
+    let mut exits = good;
+    exits[4] = Type::Never;
+    check(&exits, &Type::Never).unwrap();
+}

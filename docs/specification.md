@@ -1,6 +1,6 @@
 # Flux language reference
 
-**Draft 0.78 Derivatio**
+**Draft 0.79 Contractio III**
 
 Normative language and library rules, with reference implementation limits
 identified separately. See [examples](../examples/README.md),
@@ -1780,6 +1780,41 @@ each lane is inclusive and ordered. These callbacks need not be
 associative, and the derivatives do not fuse, reorder, or execute
 any returned action. Historical syntax retains the old interpretation
 of adjacent punctuation.
+
+### Attached map and contraction derivatives
+
+In canonical source, `R/F` attaches a mapping callback to a reduction.
+`F` can be a lexically known unary callable, attached projection path,
+or parenthesized unary tacit section. A lexically known binary callable
+takes two strict sequences of equal length; its arguments are paired
+by position. The entire mapping completes before the sequence
+reduction runs. Neither a callback nor an action returned in a
+mapped element is executed implicitly beyond this checked application.
+
+```flux
+xs := [1z 2z 3z]
+ys := [4z 5z 6z]
+squares := +/(* . .) xs
+dot := +/* xs ys
+```
+
+These yield `14` and `32`. Intrinsic reducers such as `+` and `*`
+keep their ordinary identities. A general named reducer is seedless,
+folds left, and produces absence on an empty sequence. Reify the
+whole form with `&`. Spaced `+/ .field X` remains an ordinary
+sum of a projection; attachment is what introduces the derivative.
+A positional selector can be written as a parenthesized mapper,
+so older compact projection spellings such as `*/.1` keep their meaning.
+
+With a binary mapper, `R/F[L R] A B` pairs one existing one-based
+axis from each dense array, without broadcasting the contracted
+extents. The output frame concatenates the unselected axes of A
+and B in their original order. The checked generic operation maps
+every pair in a cell before folding left, returning one optional
+per cell (absence for an empty cell). It visits cells in frame
+order. `+/*[L R]` selects the established numeric contraction
+with its typed zero and ordered multiply-accumulate semantics.
+Neither form asserts associativity or authorizes reassociation.
 
 ### Indexed sequence operations and limits
 

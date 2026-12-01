@@ -1236,6 +1236,7 @@ fn every_runtime_registry_entry_has_a_strict_fixture() {
     .flat_map(|cases| cases.iter().map(|case| case.0))
     // Multi-batch execution fixture in data/tabula_exchange.rs.
     .chain(["arrow.fold", "arrow.fold_until"])
+    .chain(["\0contractio.contract"])
     .chain(
         EFFECTS
             .iter()
@@ -1767,4 +1768,25 @@ fn canonical_annotation_ast_keeps_type_precedence_and_source_offsets() {
         panic!("sequence element was not a result");
     };
     assert!(matches!(optional.kind, K::Optional(_)));
+}
+
+#[test]
+fn generic_tensor_contraction_executes_in_hir() {
+    let source = r#"
+sub/2 : z -> z -> z => -
+!^ =>
+    ! print ,. (sub/*[1 1] [|2z 3z] [|4z 5z])
+"#;
+    let f = script("builtin-contractio", source);
+    let output = canonical_flux()
+        .current_dir(f.path())
+        .args(["run-hir", "test.flx"])
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr),
+    );
+    assert_eq!(String::from_utf8_lossy(&output.stdout), "[?1 -7]\n");
 }

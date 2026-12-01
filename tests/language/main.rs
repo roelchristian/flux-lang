@@ -21,6 +21,7 @@ mod consolidatio_brevitas;
 mod contextual_calculus;
 mod contextual_comprehensions;
 mod contextual_evidence;
+mod contractio;
 mod derivatio;
 mod derived_contexts;
 mod dictionaries;

@@ -419,6 +419,7 @@ impl Engine<'_> {
                     op,
                     crate::core::derivatio::SCAN | crate::core::derivatio::SCAN_AXIS
                 )
+                || op == "\0contractio.contract"
                 || (op.starts_with("arr.") && spec.is_some())
                 || spec
                     .and_then(|entry| entry.op)

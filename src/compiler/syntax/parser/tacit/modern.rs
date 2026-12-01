@@ -246,8 +246,22 @@ impl Parser {
     }
 
     pub(in super::super) fn implicit_callback_section(&mut self) -> PResult<Expr> {
+        self.callback_section(false)
+    }
+
+    pub(in super::super) fn unary_callback_section(&mut self) -> PResult<Expr> {
+        self.callback_section(true)
+    }
+
+    fn callback_section(&mut self, unary: bool) -> PResult<Expr> {
         let start = self.offset();
         let arity = self.infer_callback_section_arity()?;
+        if unary && arity != 1 {
+            return Err(Error::new(
+                start,
+                "a contraction mapper section must be unary",
+            ));
+        }
         let cx = Context {
             arity,
             extended: arity > 1,
@@ -442,12 +456,56 @@ impl Parser {
         let token = self.next()?;
         let start = token.start;
         let adjacent = self.offset() == token.end;
-        let derived = if self.derivative_candidate(self.pos - 1) {
+        let contraction = self.resolved_contraction(self.pos - 1)?;
+        let derived = if contraction.is_none() && self.derivative_candidate(self.pos - 1) {
             self.derivative_at(self.pos - 1, self.expression_binding(&token)?)?
         } else {
             None
         };
-        let kind = if let Some(derived) = derived {
+        let kind = if let Some(form) = contraction {
+            let mark = self.origins.len();
+            let mapper = self.contraction_mapper(&form)?;
+            let mapper = (mapper, self.origins.split_off(mark));
+            let reference = self.contraction_reference(&form, mapper);
+            let f = Tacit {
+                kind: Kind::Nested(reference, self.origins.split_off(mark)),
+                span: form.span.clone(),
+            };
+            if matches!(position, Position::Callback) {
+                f.kind
+            } else {
+                let explicit = matches!(position, Position::Root) && !boundary(self.peek());
+                let mut args = Vec::with_capacity(form.arity);
+                if explicit {
+                    for _ in 0..form.arity {
+                        args.push(self.modern_term(level, cx, Position::Branch, captures)?);
+                    }
+                    if let (Some(layout), Some(last)) =
+                        (&mut self.formatting_applications, args.last())
+                    {
+                        layout.push(FormattingApplication {
+                            span: start..last.span.end,
+                            operator: form.span,
+                            operands: args.iter().map(|arg| arg.span.clone()).collect(),
+                            tacit: true,
+                        });
+                    }
+                } else {
+                    if cx.cx.arity != form.arity {
+                        return Err(Error::new(
+                            start,
+                            "a bare contraction needs matching tacit arity",
+                        )
+                        .with_excerpt(form.span.end));
+                    }
+                    args.extend((0..form.arity).map(|index| Tacit {
+                        kind: Kind::Input(index),
+                        span: form.span.clone(),
+                    }));
+                }
+                Kind::Fork(Box::new(f), args)
+            }
+        } else if let Some(derived) = derived {
             self.pos = derived.end;
             let mark = self.origins.len();
             let name = self.canonical(&token.text);
@@ -809,7 +867,8 @@ impl Parser {
                     Kind::Nested(nested, self.origins.split_off(mark))
                 }
                 "&" if matches!(position, Position::Callback)
-                    || self.derivative_candidate(self.pos) =>
+                    || self.derivative_candidate(self.pos)
+                    || self.contraction_skeleton(self.pos).is_some() =>
                 {
                     let mark = self.origins.len();
                     self.pos -= 1;

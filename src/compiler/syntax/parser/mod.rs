@@ -14,7 +14,9 @@ mod axes;
 mod blocks;
 mod combinators;
 mod comprehensions;
+mod contractions;
 mod declarations;
+pub(crate) use contractions::contraction_edge;
 mod derivations;
 pub(crate) use derivations::derivation_pair;
 mod dense_literals;
@@ -130,6 +132,7 @@ type Prelude = (
 struct Parser {
     syntax: SyntaxPolicy,
     infer_tacit_inputs: bool,
+    current_morphology: bool,
     legacy_tacit_residuals: Option<Vec<usize>>,
     legacy_scopes: Option<Vec<LegacyScope>>,
     toks: Vec<Token>,

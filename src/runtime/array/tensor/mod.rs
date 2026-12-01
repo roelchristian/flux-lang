@@ -18,6 +18,7 @@ pub(super) fn handles(op: CoreOp) -> bool {
             | ArrayReduceAxes
             | ArrayFoldAxes
             | ArrayContract
+            | ArrayDerivedContract
             | ArrayGather
             | ArrayScatter
             | ArrayWindow
@@ -90,6 +91,22 @@ pub(super) fn apply(
             eval,
             span,
         ),
+        (
+            ArrayDerivedContract,
+            [left_axes, right_axes, reduce, pair, a, b],
+            [_, _, _, _, left, right],
+        ) => {
+            let Type::Optional(item) = element(output, span)? else {
+                return Err(invariant(span, "missing checked contraction item"));
+            };
+            contract::derived(
+                (left_axes, dense(a, span)?, element(left, span)?),
+                (right_axes, dense(b, span)?, element(right, span)?),
+                (reduce, pair, item),
+                eval,
+                span,
+            )
+        }
         (ArrayGather, [axis, indices, a], [_, _, _]) => {
             index::gather(axis, indices, dense(a, span)?, eval, span)
         }
