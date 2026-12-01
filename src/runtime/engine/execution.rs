@@ -157,6 +157,11 @@ impl Eval<'_> {
                 }
             }
             ExprKind::Call(target, ids) => {
+                if matches!(target, Target::Builtin(CoreOp::SortAsc | CoreOp::SortDesc)) {
+                    if let Some(result) = super::projected_sort::try_chain(self, id, env) {
+                        return result.map(Evaluation::Value);
+                    }
+                }
                 if matches!(target, Target::Builtin(CoreOp::ArrayForm)) {
                     if let Some(result) = array_builder::try_form_range(self, id, env, ids) {
                         return result.map(Evaluation::Value);

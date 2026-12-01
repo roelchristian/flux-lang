@@ -304,7 +304,31 @@ impl Table {
         matches!(self.storage, Storage::Columns(_))
     }
 
-    fn slot(&self, field: &str) -> Option<usize> {
+    /// Payload bytes of an owned checked row, only for a view spanning the
+    /// backing's full height. Sorting a small slice should not pin the
+    /// excluded rows through an otherwise short-lived result.
+    pub(super) fn full_columnar_row_bytes(&self) -> Option<usize> {
+        let Storage::Columns(columns) = &self.storage else {
+            return None;
+        };
+        if self.len() != columns.height
+            || columns
+                .values
+                .iter()
+                .any(|column| column.shared().is_some_and(SharedValues::has_hidden_prefix))
+        {
+            return None;
+        }
+        match self.schema.as_ref() {
+            TableSchema::Named(fields) => fields.iter().try_fold(
+                fields.len().checked_mul(size_of::<(Box<str>, V)>())?,
+                |bytes, (field, _)| bytes.checked_add(field.len()),
+            ),
+            TableSchema::Positional(fields) => fields.len().checked_mul(size_of::<V>()),
+        }
+    }
+
+    pub(super) fn slot(&self, field: &str) -> Option<usize> {
         match self.schema.as_ref() {
             TableSchema::Named(names) => names.iter().position(|(name, _)| name == field),
             TableSchema::Positional(_) => field.parse::<usize>().ok()?.checked_sub(1),

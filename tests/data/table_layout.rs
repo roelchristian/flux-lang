@@ -172,3 +172,152 @@ mask := > idx 0z
         }
     }
 }
+
+#[test]
+fn projected_sorts_keep_stable_compound_order_and_schema() {
+    equivalent(
+        r#"
+<< "query"
+<< "df"
+rows := #: .{
+    account := ["b" "a" "b" "a" "b" "a"],
+    period := [2z 3z 1z 3z 1z 2z],
+    marker := [11z 22z 33z 44z 55z 66z]
+}
+up := >:[.account .period] rows
+down := <:[.account .period] rows
+deferred := query.run (>:[.account .period] (query.from rows))
+alias := df.sort .period rows
+!^ =>
+    ! print (.marker up, .marker down, .marker deferred, .marker alias)
+    ! print (:# up, # up)
+"#,
+        Outcome::Ok(concat!(
+            "([66 22 44 33 55 11], [11 33 55 22 44 66], [66 22 44 33 55 11], [33 55 11 66 22 44])\n",
+            "([{account := a; period := 2; marker := 66} {account := a; period := 3; marker := 22} ",
+            "{account := a; period := 3; marker := 44} {account := b; period := 1; marker := 33} ",
+            "{account := b; period := 1; marker := 55} {account := b; period := 2; marker := 11}], 6)\n",
+        )),
+        &[],
+    );
+}
+
+#[test]
+fn projected_sorts_rebase_reversed_views_without_retaining_partial_backings() {
+    equivalent(
+        r#"
+rows := #[ (2z,11z) (1z,22z) (2z,33z) (1z,44z) (2z,55z) ]
+full := >:[.1] (rev rows)
+partial := >:[.1] (sect 2n 3n (rev rows))
+!^ =>
+    ! print (.2 full, .2 partial)
+"#,
+        Outcome::Ok("([44 22 55 33 11], [44 22 33])\n"),
+        &[],
+    );
+}
+
+#[test]
+fn projected_sort_uses_less_tracked_memory_without_debiting_less_work() {
+    use super::script::Script;
+    use crate::support::configure_execution;
+    let source = r#"
+i := .. 1z 512z
+rows := #: .{ account := % i 7z, period := % i 5z, marker := i }
+sorted := >:[.account .period] rows
+!^ =>
+    ! print (# sorted)
+"#;
+    let fixture = Script::new("flux-project-sort", "sort.flx", source);
+    let measure = |fixture: &Script, generic| {
+        let mut command = fixture.command(Some("phases"));
+        configure_execution(&mut command, generic, &[("FLUX_MACHINA_METRICS", "1")]);
+        let output = command.output().expect("run projected sort");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(output.status.success(), "{stderr}");
+        assert_eq!(output.stdout, b"512\n");
+        let metric = |key: &str| -> usize {
+            stderr
+                .lines()
+                .filter_map(|line| line.split_once('\t'))
+                .find_map(|(label, value)| (label == key).then_some(value))
+                .unwrap_or_else(|| panic!("missing {key}: {stderr}"))
+                .parse()
+                .unwrap()
+        };
+        (
+            metric("work_units"),
+            metric("tracked_peak_bytes"),
+            metric("tracked_alloc_bytes"),
+        )
+    };
+    let (native_work, native_peak, native_allocated) = measure(&fixture, false);
+    let (reference_work, reference_peak, _) = measure(&fixture, true);
+    assert_eq!(native_work, reference_work);
+    assert!(
+        native_peak < reference_peak,
+        "native memory {native_peak} should be lower than reference {reference_peak}"
+    );
+    // Independent bindings intentionally retain two physical sorts while
+    // keeping the compact selectors and column view optimization enabled.
+    let staged = source.replace(
+        "sorted := >:[.account .period] rows",
+        "secondary := >:[.period] rows\nsorted := >:[.account] secondary",
+    );
+    let staged = Script::new("flux-project-sort-staged", "sort.flx", &staged);
+    let (staged_work, _, staged_allocated) = measure(&staged, false);
+    assert_eq!(staged_work, native_work + 1); // one additional source load
+    assert!(
+        native_allocated + 512 * size_of::<usize>() * 2 < staged_allocated,
+        "the compound scan must avoid at least the two staged index buffers: {native_allocated} vs {staged_allocated}"
+    );
+
+    // The speculative bound rejects this run, leaving the ordered path in
+    // charge of the location of the exhausted work budget.
+    equivalent(
+        source,
+        Outcome::Fault {
+            stdout: "",
+            diagnostic: &["R0001", "prototype execution limit exhausted", "sorted :="],
+        },
+        &[("FLUX_MAX_WORK", "10000")],
+    );
+}
+
+#[test]
+fn compact_compound_ordering_stays_stable_for_signed_zero_in_both_directions() {
+    equivalent(
+        r#"
+rows := #: .{
+    x := [0r -0r 0r -0r 0r -0r 0r -0r -1r 1r -2r 2r 3r -3r 4r -4r],
+    y := [1z 1z 0z 0z 1z 1z 0z 0z 0z 0z 0z 0z 0z 0z 0z 0z],
+    id := .. 1z 16z
+}
+up := >:[.x .y] rows
+down := <:[.x .y] rows
+!^ =>
+    ! print (.id up, .id down)
+"#,
+        Outcome::Ok("([16 14 11 9 3 4 7 8 1 2 5 6 10 12 13 15], [15 13 12 10 1 2 5 6 3 4 7 8 9 11 14 16])\n"),
+        &[],
+    );
+}
+
+#[test]
+fn computed_sort_keys_keep_failure_precedence_between_sort_stages() {
+    equivalent(
+        r#"
+rows := #: .{ x := .. 1z 24z, y := rev (.. 1z 24z) }
+bad_outer => (?! ?0)
+bad_inner => / 1z 0z
+!^ =>
+    ! print "before"
+    ! print (>: &bad_outer (>: &bad_inner (>:[.x .y] rows)))
+"#,
+        Outcome::Fault {
+            stdout: "before\n",
+            diagnostic: &["R0001", "/ 1z 0z", "division by zero"],
+        },
+        &[],
+    );
+}

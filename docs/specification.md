@@ -1223,7 +1223,12 @@ space or comma to separate several selectors. Group, distinct and join
 then use a tuple key in written order. Sorting, for example
 `>:[.date .id] ROWS`, uses stable passes from the last selector to the
 first. This orders keys lexicographically without adding a tuple
-ordering relation.
+ordering relation. A checked compact scalar projection chain over a ready
+columnar table may construct one equivalent stable permutation instead.
+It preserves the logical work allowance of every pass; computed selectors
+and cases that cannot meet the ordered reference admission retain the
+ordinary execution. A retained index view shares its backing storage and
+may use less tracked memory than materialized rows.
 Attached selectors may be paths, but not arbitrary expressions. A
 separated bracket remains an ordinary operand. Existing unqualified
 whole-value distinct and unqualified collection operations are unchanged.
