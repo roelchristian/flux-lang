@@ -407,10 +407,11 @@ impl Eval<'_> {
                     "checked statistical operation requires operand evidence",
                 ));
             }
-            StreamFrom | StreamRange | StreamMap | StreamFilter | StreamTake | StreamBatch
-            | StreamWindow | StreamWindowMap | StreamBatchMap | StreamFold | StreamFoldWith
-            | StreamCollect | StreamUnfold | StreamIterate | StreamRepeat | StreamDrop
-            | StreamTakeWhile | StreamScan | StreamZip | StreamConcat | StreamInterleave => {
+            StreamFrom | StreamFlatMap | StreamRange | StreamMap | StreamFilter | StreamTake
+            | StreamBatch | StreamWindow | StreamWindowMap | StreamBatchMap | StreamFold
+            | StreamFoldWith | StreamCollect | StreamUnfold | StreamIterate | StreamRepeat
+            | StreamDrop | StreamTakeWhile | StreamScan | StreamZip | StreamConcat
+            | StreamInterleave => {
                 return Err(invariant(span, "stream requires checked operand evidence"));
             }
             QueryFrom | QuerySelect | QueryFilter | QuerySort | QuerySortAsc | QuerySortDesc

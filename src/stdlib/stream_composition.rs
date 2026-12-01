@@ -1,7 +1,7 @@
 //! Explicit, demand-driven traversal of a bounded stream source graph.
 use super::{
-    error, invariant, Cursor, Eval, Kind, Plan, Pull, Rc, SharedValues, Span, TrackedVec, R,
-    STAGES, V,
+    error, invariant, unary, Cursor, Eval, Kind, Plan, Pull, Rc, SharedValues, Span, TrackedVec,
+    PLAN_NODES, R, STAGES, V,
 };
 
 #[derive(Clone, Copy)]
@@ -116,24 +116,36 @@ impl Branch {
 struct Row {
     cursor: Cursor,
     branch: Option<Branch>,
+    // Logical transformations and composition edges above this row, not
+    // just the count of branch returns on the current graph route.
+    prefix_edges: usize,
 }
 
 impl Row {
-    fn new(cursor: Cursor) -> Self {
-        let branch = matches!(&cursor.source.node().kind, Kind::Merge(_)).then_some(Branch {
+    fn new(cursor: Cursor, prefix_edges: usize) -> Self {
+        let branch = matches!(
+            &cursor.source.node().kind,
+            Kind::Merge(_) | Kind::FlatMap { .. }
+        )
+        .then_some(Branch {
             children: [Child::Unopened; 2],
             turn: 0,
             zipped_left: None,
         });
-        Self { cursor, branch }
+        Self {
+            cursor,
+            branch,
+            prefix_edges,
+        }
     }
 
-    fn merge(&self) -> (&Merge, Span) {
+    fn child_prefix(&self) -> usize {
+        self.prefix_edges + self.cursor.stages.len() + 1
+    }
+
+    fn source(&self) -> (&Kind, Span) {
         let root = self.cursor.source.node();
-        let Kind::Merge(merge) = &root.kind else {
-            unreachable!("checked binary source")
-        };
-        (merge, root.span)
+        (&root.kind, root.span)
     }
 }
 
@@ -168,7 +180,7 @@ impl Graph {
             route: TrackedVec::new(),
             free: None,
         };
-        this.push(Row::new(cursor), span)?;
+        this.push(Row::new(cursor, 0), span)?;
         Ok(this)
     }
 
@@ -183,7 +195,7 @@ impl Graph {
         }
         let id = self.rows.len();
         self.rows
-            .try_push(Slot::Live(row))
+            .try_push_bounded(Slot::Live(row), PLAN_NODES)
             .map_err(|why| error(span, why))?;
         Ok(id)
     }
@@ -204,7 +216,8 @@ impl Graph {
 
     // EOF can also mean a child stopped at a downstream take, so retire
     // that child's still-live descendants without spending additional fuel
-    // or allocating during resource cleanup. Only binary paths are stacked.
+    // or allocating during resource cleanup. Both source forms have at most
+    // two live children within the checked static and dynamic depth limit.
     fn retire(&mut self, id: usize) {
         let mut pending = [0; STAGES + 2];
         pending[0] = id;
@@ -259,18 +272,36 @@ impl Graph {
                 }
                 Signal::Source => {
                     let row = self.row(id);
-                    let (merge, span) = row.merge();
+                    let (source, span) = row.source();
                     let branch = row.branch.as_ref().expect("checked source cursor");
-                    let Some(side) = branch.side(merge.policy) else {
+                    let side = match source {
+                        Kind::Merge(merge) => branch.side(merge.policy),
+                        Kind::FlatMap { .. } => {
+                            if matches!(branch.children[1], Child::Open(_)) {
+                                Some(1)
+                            } else if matches!(branch.children[0], Child::End) {
+                                None
+                            } else {
+                                Some(0)
+                            }
+                        }
+                        _ => unreachable!("checked branching source"),
+                    };
+                    let Some(side) = side else {
                         signal = Signal::Drive(Some(None));
                         continue;
                     };
                     eval.tick(span)?;
                     let child = match branch.children[side] {
                         Child::Unopened => {
-                            let plan = merge.children[side].clone();
+                            let plan = match source {
+                                Kind::Merge(merge) => merge.children[side].clone(),
+                                Kind::FlatMap { from, .. } if side == 0 => from.clone(),
+                                _ => return Err(invariant(span, "missing stream generator plan")),
+                            };
+                            let prefix = row.child_prefix();
                             let cursor = Cursor::open(&plan, eval, span)?;
-                            let child = self.push(Row::new(cursor), span)?;
+                            let child = self.push(Row::new(cursor, prefix), span)?;
                             self.row_mut(id)
                                 .branch
                                 .as_mut()
@@ -295,9 +326,46 @@ impl Graph {
                     };
                     let child = id;
                     id = parent.row;
-                    let (policy, span) = {
-                        let (merge, span) = self.row(id).merge();
-                        (merge.policy, span)
+                    let (source, span) = self.row(id).source();
+                    let (policy, value) = match (source, parent.side, value) {
+                        (Kind::Merge(merge), _, value) => (Some(merge.policy), value),
+                        (
+                            Kind::FlatMap {
+                                callback,
+                                signature,
+                                ..
+                            },
+                            0,
+                            Some(value),
+                        ) => {
+                            // A pull never starts a later outer generator while
+                            // the current inner cursor can still yield values.
+                            let plan = unary(eval, callback, signature, value, span)?;
+                            let V::Stream(plan) = plan else {
+                                return Err(invariant(
+                                    span,
+                                    "stream generator returned a non-stream",
+                                ));
+                            };
+                            let prefix = self.row(id).child_prefix();
+                            if prefix + usize::from(plan.node().shape.depth) > STAGES {
+                                return Err(error(
+                                    span,
+                                    "stream plan stage limit exceeded by a dependent generator",
+                                ));
+                            }
+                            let cursor = Cursor::open(&plan, eval, span)?;
+                            let inner = self.push(Row::new(cursor, prefix), span)?;
+                            self.row_mut(id)
+                                .branch
+                                .as_mut()
+                                .expect("checked source cursor")
+                                .children[1] = Child::Open(inner);
+                            signal = Signal::Source;
+                            continue;
+                        }
+                        (Kind::FlatMap { .. }, _, value) => (None, value),
+                        _ => unreachable!("checked branching source"),
                     };
                     if value.is_none() {
                         self.retire(child);
@@ -310,7 +378,13 @@ impl Graph {
                     if value.is_none() {
                         branch.children[parent.side] = Child::End;
                     }
-                    let next = branch.received(policy, parent.side, value, span)?;
+                    let next = match policy {
+                        Some(policy) => branch.received(policy, parent.side, value, span)?,
+                        None => match value {
+                            Some(value) => Signal::Drive(Some(Some(value))),
+                            None => Signal::Source,
+                        },
+                    };
                     if matches!(next, Signal::Drive(Some(None))) {
                         self.close_source(id);
                     }

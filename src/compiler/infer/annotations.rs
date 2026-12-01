@@ -76,6 +76,12 @@ impl Engine<'_> {
                 TypePrimitive::Unit => Prim::Unit,
                 TypePrimitive::Cx => Prim::Cx,
             }),
+            K::NamedApply(name, args) if name == crate::core::comprehensio::STREAM_TYPE => {
+                let [item] = args.as_slice() else {
+                    return Err(self.err("lazy comprehension expects one stream payload type"));
+                };
+                Type::stream(self.annotation(item, vars)?)
+            }
             K::ShapedArray(t, _) => {
                 self.result.has_shape_annotations = true;
                 Type::dense_array(self.annotation(t, vars)?)

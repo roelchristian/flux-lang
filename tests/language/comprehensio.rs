@@ -70,3 +70,18 @@ offset := [y ; x: [2z 4z], y := + x y]
         "([(2, 1) (2, 2)], [5 7], 19, 3)\n",
     );
 }
+
+#[test]
+fn attached_comprehension_openers_do_not_reserve_lexical_callable_names() {
+    run(
+        r#"
+stream(xs:[z]):z := +/ xs
+context(xs:[z]):z := +/ xs
+left := stream[x ; x: [1z 2z]]
+right := context[x ; x: [3z 4z]]
+!^ =>
+    ! print (left, right)
+"#,
+        "(3, 7)\n",
+    );
+}

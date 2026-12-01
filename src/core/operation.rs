@@ -433,6 +433,7 @@ pub enum CoreOp {
     ContextTraverse,
     Iterate,
     StreamFrom,
+    StreamFlatMap,
     StreamRange,
     StreamMap,
     StreamFilter,
@@ -687,6 +688,7 @@ impl CoreOp {
         matches!(
             self,
             Self::StreamFrom
+                | Self::StreamFlatMap
                 | Self::StreamRange
                 | Self::StreamMap
                 | Self::StreamFilter

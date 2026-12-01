@@ -1,6 +1,6 @@
 # Flux language reference
 
-**Draft 0.74 Traversatio IV**
+**Draft 0.75 Comprehensio IV**
 
 Normative language and library rules, with reference implementation limits
 identified separately. See [examples](../examples/README.md),
@@ -1256,6 +1256,54 @@ The first result is `[(2, 1, 3) (2, 2, 4) (3, 1, 4) (3, 2, 5) (3, 3, 6)]`;
 the second is `[(1, 2)]`. See the runnable
 [named comprehension example](../examples/basics/comprehensions-named.flx).
 
+### Dense comprehensions
+
+`[| PROJECTION ; ARRAY]` maps each element of an existing dense array,
+preserving its full shape and row-major order. It does not implicitly
+convert a sequence into an array. Use a named generator to construct a
+rank-one array from a sequence.
+
+```flux
+grid := [|+ (* x 10z) y ; x: [1z 2z], y: [3z 4z 5z]]
+twice := [|* . 2z ; grid]
+```
+
+Named dense generators produce one axis per independent strict sequence,
+in the written order, up to the dense rank limit. Sources are evaluated
+once from left to right, outside the generator bindings. The projection
+sees all bindings; the last axis varies fastest. An empty source retains
+its zero extent and the projection does not run. A projected collection
+is one cell, not a new axis. Filters, guards, dependent generator
+sources, and local qualifier bindings are not admitted.
+
+### Stream comprehensions
+
+In canonical source, `stream[PROJECTION ; SOURCE]` constructs a
+replayable stream plan. The name and bracket must be attached, and a
+lexical binding named `stream` keeps its ordinary meaning. Sources are
+streams, not implicitly converted sequences; use `stream.from` when
+the source is a strict sequence.
+
+The first source expression is evaluated when constructing the plan.
+Projections, guards, and later dependent generators are applied only
+as downstream demand reaches them. Named bindings have the same scope
+as in sequence comprehensions. Commas introduce preselection or named
+qualifiers; a second semicolon introduces predicates on projected
+values. Enumeration is depth-first, with the rightmost generator
+varying fastest. An infinite inner stream can prevent visiting later
+outer elements; there is no implicit fair interleaving. A bounded
+consumer need not visit the whole source. Pulling a plan again starts
+a fresh cursor. No stream comprehension executes an action implicitly.
+
+```flux
+<< "stream"
+pairs := stream[(x, y) ; x: stream.range 1n 3n, y: stream.range 1n x]
+first := stream.collect (stream.take 3n pairs)
+```
+
+Here `first` is `[(1, 1) (2, 1) (2, 2)]`. Strict comprehensions
+retain their own materialization and evaluation barriers.
+
 ### Table and dictionary comprehensions
 
 `#[ROW ; SOURCE, ... ; POSTPREDICATE]` uses the same qualifier and
@@ -2429,10 +2477,15 @@ new ring and leaves earlier snapshots unchanged.
 
 A callback may return an action as an ordinary value; stream execution does
 not force it. Streams are opaque to printing, comparison and hashing. The
-stage limit is 128 transformations or composition edges on any path.
-A plan admits at most 4,096 expanded source and stage occurrences; shared
-plans count once per pull position, not once per alias. Each occurrence has
-fresh cursor state on every terminal run, and unused branches do not open.
+stage limit is 128 transformations or composition edges on any path,
+including the path through a demanded dependent generator. An immutable
+plan admits at most 4,096 expanded source and stage occurrences; shared
+plans count once per pull position, not once per alias. A dynamically
+returned child has its own static occurrence bound and must also fit the
+remaining combined path depth. At runtime the graph permits at most 4,096
+cursor rows and reuses retired slots; an exhausted generator does not
+consume a permanent slot. Each occurrence has fresh cursor state on every
+terminal run, and unused branches do not open.
 Composition does not prefetch or use length hints to reorder pulls. Work (including rejected
 items), exact sizes, tracked memory, live frames and cancellation stay
 under the ordinary runtime policy. A streaming fold may visit more items
@@ -2894,6 +2947,34 @@ in the *composed effect itself* still short-circuits. Raw qualified
 Monadic collection and traversal of a sequence reserve output
 storage before running callbacks or actions. See
 [composed actions](../examples/io/composed-actions.flx) for a runnable example.
+
+### Contextual comprehensions
+
+In canonical source, `context[PROJECTION ; NAME : SOURCE, ...]` is
+an explicit contextual comprehension. A lexical binding named
+`context` keeps its ordinary meaning. The first qualifier and any
+subsequent generator use `NAME : SOURCE`; use `NAME := EXPR` for a
+pure local binding. A generator or binding sees earlier names, and
+the projection sees all of them.
+
+Each generator lowers to checked contextual bind (`@>>`), and the
+projection is introduced into that context with `@1`. A generator or
+expected type must determine the checked context; there is no default
+context. The generators share the same context and fixed parameters,
+including a Result's error type. For example:
+
+```flux
+total := context[+ x y ; x: ?1 2z, y: ?1 (+ x 3z)]
+```
+
+This yields `?1 7`. A guard or postselection is not supported: express
+rejection explicitly in the chosen context. The first source expression
+is evaluated before binding; later qualifiers and the projection run
+only when their continuations are reached. Absence and Result failure
+skip later continuations, and Sequence bind retains source order.
+An Action comprehension does not implicitly execute its source action;
+forcing it runs that action and its continuations in order on each force.
+An inner Result is an Action payload, not an implicit short circuit.
 
 ### Contextual calculus
 

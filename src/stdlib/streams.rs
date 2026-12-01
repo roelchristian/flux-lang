@@ -47,6 +47,14 @@ impl PlanShape {
         }
     }
 
+    fn flat_map(self) -> Self {
+        Self {
+            depth: self.depth + 1,
+            chain: 0,
+            nodes: self.nodes + 1,
+        }
+    }
+
     fn merge(left: Self, right: Self) -> Self {
         // Both operand shapes already passed admission. Count each occurrence
         // even when the immutable branches share the same underlying plan.
@@ -86,6 +94,11 @@ enum Kind {
     },
     Repeat(V),
     Merge(Merge),
+    FlatMap {
+        from: Rc<Plan>,
+        callback: V,
+        signature: Type,
+    },
     Then {
         from: Rc<Plan>,
         step: Step,
@@ -392,7 +405,9 @@ impl Cursor {
                 eval.tick(span)?;
                 return Ok(Some(item.clone()));
             }
-            Kind::Then { .. } | Kind::Merge(_) => unreachable!("cursor has a simple root source"),
+            Kind::Then { .. } | Kind::Merge(_) | Kind::FlatMap { .. } => {
+                unreachable!("cursor has a simple root source")
+            }
         };
         self.index += 1;
         Ok(Some(item))
@@ -429,7 +444,10 @@ impl Cursor {
             let (mut item, begin) = if let Some(seed) = self.scan_seed(eval)? {
                 seed
             } else if self.closed_before.is_none() {
-                let next = if matches!(&self.source.node().kind, Kind::Merge(_)) {
+                let next = if matches!(
+                    &self.source.node().kind,
+                    Kind::Merge(_) | Kind::FlatMap { .. }
+                ) {
                     let Some(next) = delivered.take() else {
                         return Ok(Pull::Source);
                     };
@@ -625,6 +643,15 @@ pub(super) fn apply(
         }
         (StreamRepeat, [item]) => {
             Plan::make(PlanShape::LEAF, None, span, || Kind::Repeat(item.clone()))
+        }
+        (StreamFlatMap, [callback, V::Stream(from)]) => {
+            Plan::make(from.node().shape.flat_map(), Some(&inputs[0]), span, || {
+                Kind::FlatMap {
+                    from: from.clone(),
+                    callback: callback.clone(),
+                    signature: inputs[0].clone(),
+                }
+            })
         }
         (StreamMap | StreamFilter | StreamTakeWhile, [callback, V::Stream(from)]) => {
             Plan::make(from.node().shape.then(), Some(&inputs[0]), span, || {

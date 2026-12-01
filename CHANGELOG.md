@@ -4,6 +4,18 @@ Current rules: [language reference](docs/specification.md). Early drafts, plans,
 reviews, and measurements survive in the [pinned archive index](https://github.com/roelchristian/flux-lang/blob/7562ea9f8b3048f92ce858d7646409f69f977d50/docs/archive/README.md).
 For later snapshots, use the [reference history](https://github.com/roelchristian/flux-lang/commits/main/docs/specification.md).
 
+## Draft 0.75 Comprehensio IV
+
+- Dense comprehensions preserve an array's shape or construct independent
+  Cartesian axes. Named source expressions run once in written order;
+  dependent extents and filters are rejected rather than made ragged.
+- Replayable stream comprehensions admit dependent generation, guards and
+  bounded consumption in depth-first order. Sequences still materialize
+  at their original stage boundaries.
+- Contextual comprehensions lower named generators to checked bind and
+  their final projection to contextual introduction. Result failure,
+  Optional absence and Action suspension retain their contracts.
+
 ## Draft 0.74 Traversatio IV
 
 - Traverse or collect dense arrays with a concrete deterministic context,

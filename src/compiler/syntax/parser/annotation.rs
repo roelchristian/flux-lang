@@ -85,6 +85,22 @@ impl TypeAnnotation {
         }
     }
 
+    pub(super) fn stream_of_hole(span: Range<usize>) -> Self {
+        let item = Self {
+            kind: TypeAnnotationKind::Hole,
+            span: span.clone(),
+            source: "_".into(),
+        };
+        Self {
+            kind: TypeAnnotationKind::NamedApply(
+                crate::core::comprehensio::STREAM_TYPE.into(),
+                vec![item],
+            ),
+            span,
+            source: "stream[_]".into(),
+        }
+    }
+
     pub(super) fn pair_of_holes(span: Range<usize>) -> Self {
         let hole = Self {
             kind: TypeAnnotationKind::Hole,

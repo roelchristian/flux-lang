@@ -14,8 +14,8 @@ impl Engine<'_> {
         let stream_item = want.as_ref().and_then(Type::stream_element);
         let hinted = match (op, want.as_ref(), stream_item) {
             (
-                StreamMap | StreamFold | StreamFoldWith | StreamScan | StreamWindowMap
-                | StreamBatchMap,
+                StreamFlatMap | StreamMap | StreamFold | StreamFoldWith | StreamScan
+                | StreamWindowMap | StreamBatchMap,
                 _,
                 _,
             ) => None,
@@ -51,6 +51,11 @@ impl Engine<'_> {
                     vec![Type::stream(left.clone()), Type::stream(right.clone())],
                     Type::stream(Type::Tuple(vec![left, right])),
                 )
+            }
+            StreamFlatMap => {
+                let mapped = stream_item.cloned().unwrap_or_else(|| self.cx.fresh());
+                let output = Type::stream(mapped);
+                (vec![f(item, output.clone()), source], output)
             }
             StreamMap => {
                 let mapped = stream_item.cloned().unwrap_or_else(|| self.cx.fresh());
@@ -121,7 +126,7 @@ impl Engine<'_> {
         // Infer the source before its callback, so an overloaded reference
         // sees the checked element type. Runtime operand order is unchanged.
         let order: &[usize] = match op {
-            StreamMap | StreamFilter | StreamTakeWhile | StreamIterate => &[1, 0],
+            StreamFlatMap | StreamMap | StreamFilter | StreamTakeWhile | StreamIterate => &[1, 0],
             StreamFold => &[2, 0, 1],
             StreamFoldWith | StreamScan => &[2, 1, 0],
             StreamWindowMap | StreamBatchMap => &[2, 0, 1],

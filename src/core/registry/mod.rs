@@ -598,6 +598,13 @@ pub static REGISTRY: &[Builtin] = with_math_catalog!(math_registry(
 // Typed lowering targets only; no new source or module-export spellings.
 static COLLECTION_KERNELS: &[Builtin] = &[
     internal!(
+        StreamFlatMap,
+        "\0comprehensio.stream-flatmap",
+        2,
+        Household,
+        Dependent
+    ),
+    internal!(
         StreamWindowMap,
         "<stream window map>",
         3,
@@ -664,6 +671,11 @@ pub fn lookup(name: &str) -> Option<&'static Builtin> {
     REGISTRY
         .iter()
         .find(|b| b.canonical == name || b.aliases.contains(&name))
+        .or_else(|| match name {
+            crate::core::comprehensio::STREAM_FLATMAP => for_operation(CoreOp::StreamFlatMap),
+            crate::core::comprehensio::STREAM_LEAF => for_operation(CoreOp::StreamFrom),
+            _ => None,
+        })
 }
 
 /// Unqualified compatibility aliases deprecated by Concordia. Derive their

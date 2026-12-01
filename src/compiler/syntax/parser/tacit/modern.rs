@@ -535,12 +535,39 @@ impl Parser {
                 spelling
                     if (matches!(spelling, "[" | "#[")
                         && self.comprehension_separator("]").is_some())
-                        || (spelling == "#{" && self.dictionary_comprehension_here()) =>
+                        || (spelling == "#{" && self.dictionary_comprehension_here())
+                        || self.attached_comprehension(&token) =>
                 {
                     let mark = self.origins.len();
-                    let expression = self.collection_comprehension(level, spelling, |p| {
-                        // A plain lexical sequence is an ordinary value at
+                    let source = |p: &mut Self| {
+                        // A plain lexical collection is an ordinary value at
                         // this boundary, not a function to apply to the input.
+                        if boundary(p.at(p.pos + 1))
+                            && matches!(p.lookup(p.peek()), Some(Binding::Value))
+                        {
+                            return p.ordinary_comprehension_source(false);
+                        }
+                        let source = p.modern_term(level, cx, Position::Root, captures)?;
+                        let expression = branch(source, cx.cx, &mut p.origins);
+                        p.origins.pop();
+                        Ok(expression)
+                    };
+                    let expression = match spelling {
+                        "stream" => {
+                            self.expect("[")?;
+                            self.collection_comprehension(level, "stream[", source)?
+                        }
+                        "context" => {
+                            self.expect("[")?;
+                            self.contextual_comprehension(token.start, source)?
+                        }
+                        _ => self.collection_comprehension(level, spelling, source)?,
+                    };
+                    Kind::Embedded(expression, self.origins.split_off(mark))
+                }
+                "[|" if self.comprehension_separator("]").is_some() => {
+                    let mark = self.origins.len();
+                    let expression = self.dense_comprehension(level, false, |p| {
                         if boundary(p.at(p.pos + 1))
                             && matches!(p.lookup(p.peek()), Some(Binding::Value))
                         {
