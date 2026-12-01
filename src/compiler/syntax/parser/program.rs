@@ -128,24 +128,47 @@ impl ModuleSyntax {
     /// Each submitted source part closes its layout at its own EOF. A later
     /// REPL fragment cannot accidentally extend an earlier offside region.
     pub(crate) fn append(&mut self, source: &str, base: usize) -> PResult<()> {
-        let eof = source
-            .len()
+        let eof = Self::source_end(source.len(), base)?;
+        let tokens =
+            Self::normalize(source, self.0.grammar).map_err(|error| error.offset_by(base))?;
+        self.append_rebased(tokens, base, eof);
+        Ok(())
+    }
+
+    pub(crate) fn normalize(
+        source: &str,
+        grammar: MigrationProfile,
+    ) -> PResult<Vec<crate::lexer::Token>> {
+        let tokens = grammar.lex(source)?;
+        layout::translate_with_syntax(source, tokens, grammar.surface_syntax())
+    }
+
+    /// Normalized tokens are relative to an independent fragment. Global
+    /// source bases belong to the current graph, not to a cached fragment.
+    pub(crate) fn append_normalized(
+        &mut self,
+        tokens: Vec<crate::lexer::Token>,
+        source_len: usize,
+        base: usize,
+    ) -> PResult<()> {
+        let eof = Self::source_end(source_len, base)?;
+        self.append_rebased(tokens, base, eof);
+        Ok(())
+    }
+
+    fn source_end(source_len: usize, base: usize) -> PResult<usize> {
+        source_len
             .checked_add(base)
-            .ok_or_else(|| Error::new(base, "source location exceeds addressable size"))?;
-        let syntax = self.0.surface_syntax();
-        let mut tokens = self
-            .0
-            .grammar
-            .lex(source)
-            .and_then(|tokens| layout::translate_with_syntax(source, tokens, syntax))
-            .map_err(|error| error.offset_by(base))?;
+            .ok_or_else(|| Error::new(base, "source location exceeds addressable size"))
+    }
+
+    fn append_rebased(&mut self, mut tokens: Vec<crate::lexer::Token>, base: usize, eof: usize) {
         for token in &mut tokens {
             token.start += base;
             token.end += base;
         }
         self.0.toks.append(&mut tokens);
         self.0.eof = eof;
-        Ok(())
     }
 
     pub(crate) fn parse(

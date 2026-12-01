@@ -2,6 +2,7 @@
 use crate::{
     builtins,
     diagnostic::{Category, Diagnostic, Related, Span},
+    lexer::Token,
     parser::{
         ImportedModule, MigrationProfile, ModuleMember, ModuleSyntax, Program, Stmt, SyntaxPolicy,
     },
@@ -20,6 +21,8 @@ const MAX_DEPTH: usize = 128;
 const MAX_FILES: usize = 1024;
 const MAX_SOURCE_BYTES: usize = 8 * 1024 * 1024;
 const MAX_GRAPH_BYTES: usize = 32 * 1024 * 1024;
+const MAX_CACHED_LAYOUT_BYTES: usize = 32 * 1024 * 1024;
+const MAX_CACHED_LAYOUTS: usize = 2 * MAX_FILES;
 
 pub use crate::diagnostic::source_map::{SourceFile, SourceMap};
 
@@ -145,7 +148,7 @@ struct Active {
     import: Option<usize>,
 }
 #[derive(Default)]
-struct Loader {
+struct Loader<'a> {
     sources: SourceMap,
     next_base: usize,
     graph_bytes: usize,
@@ -156,6 +159,7 @@ struct Loader {
     formatting: bool,
     profile: LoadProfile,
     migration_sources: Option<HashMap<PathBuf, Arc<str>>>,
+    repl_cache: Option<&'a mut ReplSourceCache>,
 }
 
 #[derive(Clone, Copy, Default)]
@@ -404,7 +408,7 @@ pub fn load_virtual_parts(
     path: impl AsRef<Path>,
     parts: &[(PathBuf, String)],
 ) -> Result<LoadedProgram, LoadError> {
-    load_parts(path.as_ref(), parts, false)
+    load_parts(path.as_ref(), parts, false, None, |s| Arc::from(s.as_str()))
 }
 
 /// Assemble a virtual module with an explicit admission policy for all parts
@@ -425,7 +429,7 @@ pub fn load_repl_parts(
     path: impl AsRef<Path>,
     parts: &[(PathBuf, String)],
 ) -> Result<LoadedProgram, LoadError> {
-    load_parts(path.as_ref(), parts, true)
+    load_parts(path.as_ref(), parts, true, None, |s| Arc::from(s.as_str()))
 }
 
 /// Assemble REPL fragments under a selected surface mode without mixing policies
@@ -440,19 +444,86 @@ pub fn load_repl_parts_with_syntax(
     load_repl_parts(path, parts)
 }
 
-fn load_parts(
+/// Session-local normalized source cache. Entries are canonical, relative
+/// tokens keyed by exact text, never parsed declarations or evaluated values.
+#[doc(hidden)]
+#[derive(Default)]
+pub struct ReplSourceCache {
+    layouts: HashMap<Arc<str>, Vec<Token>>,
+    bytes: usize,
+    #[cfg(test)]
+    hits: usize,
+}
+
+impl ReplSourceCache {
+    fn append(
+        &mut self,
+        syntax: &mut ModuleSyntax,
+        source: Arc<str>,
+        base: usize,
+    ) -> Result<(), Error> {
+        if let Some(tokens) = self.layouts.get(source.as_ref()) {
+            #[cfg(test)]
+            {
+                self.hits += 1;
+            }
+            return syntax.append_normalized(tokens.clone(), source.len(), base);
+        }
+        let tokens = ModuleSyntax::normalize(&source, MigrationProfile::Current)
+            .map_err(|error| error.offset_by(base))?;
+        let bytes = tokens.iter().fold(
+            source
+                .len()
+                .saturating_add(tokens.len().saturating_mul(std::mem::size_of::<Token>())),
+            |n, token| n.saturating_add(token.text.len()),
+        );
+        let len = source.len();
+        if bytes <= MAX_CACHED_LAYOUT_BYTES {
+            if self.layouts.len() >= MAX_CACHED_LAYOUTS
+                || self.bytes > MAX_CACHED_LAYOUT_BYTES - bytes
+            {
+                // Keep retention bounded even across failed submissions and
+                // dependencies edited or replaced during a long session.
+                self.layouts.clear();
+                self.bytes = 0;
+            }
+            self.bytes += bytes;
+            self.layouts.insert(source, tokens.clone());
+        }
+        syntax.append_normalized(tokens, len, base)
+    }
+}
+
+/// Assembles the same graph as `load_repl_parts`, reusing only lex/layout
+/// results for unchanged pieces. Import paths, file bytes, imported arities,
+/// lexical namespace, and all checking remain fresh on each submission.
+#[doc(hidden)]
+pub fn load_repl_parts_cached(
+    path: impl AsRef<Path>,
+    parts: &[(PathBuf, Arc<str>)],
+    cache: &mut ReplSourceCache,
+) -> Result<LoadedProgram, LoadError> {
+    load_parts(path.as_ref(), parts, true, Some(cache), Arc::clone)
+}
+
+fn load_parts<S: AsRef<str>>(
     path: &Path,
-    parts: &[(PathBuf, String)],
+    parts: &[(PathBuf, S)],
     flush_layout: bool,
+    repl_cache: Option<&mut ReplSourceCache>,
+    share_source: impl Fn(&S) -> Arc<str>,
 ) -> Result<LoadedProgram, LoadError> {
     if parts.is_empty() {
         return load_virtual_with_profile(path, "", LoadProfile::Canonical);
     }
-    let mut loader = Loader::default();
+    let mut loader = Loader {
+        repl_cache,
+        ..Loader::default()
+    };
     let result = virtual_path(path).and_then(|root| {
         let bytes = parts
             .iter()
-            .map(|(_, s)| s.len() + 1)
+            .map(|(_, s)| s.as_ref().len() + 1)
             .try_fold(0usize, usize::checked_add)
             .filter(|n| *n <= MAX_SOURCE_BYTES + 1)
             .ok_or_else(|| issue(0, "virtual root exceeds source byte limit"))?;
@@ -468,11 +539,16 @@ fn load_parts(
             }
             let origin = virtual_path(origin)?;
             let piece_base = base + text.len();
-            loader.source(origin, Arc::from(piece.as_str()), piece_base)?;
+            let source = share_source(piece);
+            loader.source(origin, source.clone(), piece_base)?;
             if let Some(syntax) = &mut syntax {
-                syntax.append(piece, piece_base)?;
+                if let Some(cache) = &mut loader.repl_cache {
+                    cache.append(syntax, source, piece_base)?;
+                } else {
+                    syntax.append(piece.as_ref(), piece_base)?;
+                }
             }
-            text.push_str(piece);
+            text.push_str(piece.as_ref());
         }
         let syntax = match syntax {
             Some(syntax) => syntax,
@@ -508,7 +584,7 @@ fn module_input(f: &LoadedFile) -> ModuleInput {
 
 fn finish(
     path: &Path,
-    mut loader: Loader,
+    mut loader: Loader<'_>,
     result: Result<(PathBuf, usize), Error>,
 ) -> Result<LoadedProgram, LoadError> {
     let (root, i) = match result {
@@ -658,7 +734,7 @@ fn namespace(path: &Path) -> String {
     tag
 }
 
-impl Loader {
+impl Loader<'_> {
     fn source(&mut self, path: PathBuf, text: Arc<str>, at: usize) -> Result<usize, Error> {
         if text.len() > MAX_SOURCE_BYTES {
             return Err(issue(
@@ -735,7 +811,14 @@ impl Loader {
             Some(overlay) => overlay,
             None => {
                 let base = self.source(path.clone(), text.clone(), at)?;
-                (base, self.profile.read(&text, base, import.is_none())?)
+                let syntax = if let Some(cache) = &mut self.repl_cache {
+                    let mut syntax = ModuleSyntax::empty(SyntaxPolicy::Canonical);
+                    cache.append(&mut syntax, text.clone(), base)?;
+                    syntax
+                } else {
+                    self.profile.read(&text, base, import.is_none())?
+                };
+                (base, syntax)
             }
         };
         if import.is_none() {
@@ -1004,6 +1087,82 @@ mod tests {
         )
         .unwrap();
         assert_eq!(ready.run().unwrap().status, 7);
+    }
+
+    #[test]
+    fn cached_repl_layout_reuses_fragments_but_refreshes_imported_arity() {
+        let fx = Fixture::new();
+        let root = fx.0.join("virtual.flx");
+        let lib = fx.put("dep.flx", "read(a:n):n := a\n>> (read)\n");
+        let parts = [
+            (root.clone(), "<< \"./dep.flx\" : dep".into()),
+            (root.clone(), "copy => dep.read".into()),
+            (root.clone(), "! =>\n    copy 7n".into()),
+        ];
+        let mut cache = ReplSourceCache::default();
+        for hits in [0, 4] {
+            let loaded = load_repl_parts_cached(&root, &parts, &mut cache).unwrap();
+            let ready = semantic::prepare_modules(
+                &loaded.program,
+                Mode::Script,
+                Policy::TypedOnly,
+                &loaded.module_inputs,
+            )
+            .unwrap();
+            assert_eq!(ready.run().unwrap().status, 7);
+            assert_eq!(cache.hits, hits);
+        }
+
+        // Existing root fragments retain the same normalized tokens; their
+        // callable arities must nevertheless come from today's import.
+        fs::write(&lib, "read(a,b:n):n := + a b\n>> (read)\n").unwrap();
+        let mut updated = parts;
+        updated[2].1 = "! =>\n    copy 7n 5n".into();
+        let loaded = load_repl_parts_cached(&root, &updated, &mut cache).unwrap();
+        let ready = semantic::prepare_modules(
+            &loaded.program,
+            Mode::Script,
+            Policy::TypedOnly,
+            &loaded.module_inputs,
+        )
+        .unwrap();
+        assert_eq!(ready.run().unwrap().status, 12);
+        assert_eq!(cache.hits, 6);
+    }
+
+    #[test]
+    fn cached_repl_layout_rebases_identical_text_for_each_origin() {
+        let fx = Fixture::new();
+        let root = fx.0.join("virtual.flx");
+        let first = fx.0.join("first.flx");
+        let second = fx.0.join("second.flx");
+        let source: Arc<str> = r#"value:n := "text""#.into();
+        let mut cache = ReplSourceCache::default();
+        load_repl_parts_cached(&root, &[(first, source.clone())], &mut cache).unwrap();
+        let parts = [
+            (root.clone(), Arc::from("-- a preceding fragment")),
+            (second, source),
+        ];
+        let load_and_check = |loaded: LoadedProgram| {
+            let error = match semantic::prepare_modules(
+                &loaded.program,
+                Mode::Inspection,
+                Policy::TypedOnly,
+                &loaded.module_inputs,
+            ) {
+                Err(error) => error,
+                Ok(_) => panic!("a string cannot satisfy a natural annotation"),
+            };
+            loaded.diagnostic(&error)
+        };
+        let cold_parts = parts
+            .clone()
+            .map(|(path, source)| (path, source.to_string()));
+        let cold = load_and_check(load_repl_parts(&root, &cold_parts).unwrap());
+        let warm = load_and_check(load_repl_parts_cached(&root, &parts, &mut cache).unwrap());
+        assert_eq!(warm, cold);
+        assert!(warm.contains("second.flx"), "{warm}");
+        assert_eq!(cache.hits, 1);
     }
 
     #[test]

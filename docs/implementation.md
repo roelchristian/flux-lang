@@ -465,6 +465,14 @@ probability tails and regression in both typed modes.
 
 ## Interactive inspection
 
+The REPL keeps a bounded, session-local cache of canonical lexing and layout
+results. Cache entries are keyed by exact source text and store fragment-relative
+tokens, so repeated submissions and unchanged dependencies avoid re-lexing and
+layout while diagnostics still use the current graph's offsets. Dependencies
+are still resolved and read afresh; namespaces, callable arities, parsing, type
+checking, and independent HIR admission are not reused by this cache. It retains
+no executed values or initializers and is cleared on session reset.
+
 The REPL accepts a declaration-only candidate only after ordinary loading
 and checking. Reuse checked metadata only for matching source and dependency
 identities; never retain frames across HIR generations. Terminal editing
