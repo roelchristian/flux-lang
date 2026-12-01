@@ -15,7 +15,8 @@ use crate::{
 use std::collections::HashMap;
 
 use super::super::{
-    derivations::Derivative, Binding, PResult, Parser, DIRECT_ARITY_LIMIT, ITEM_BOUNDARY,
+    operator_form::{OperatorForm, OperatorPosition},
+    Binding, PResult, Parser, DIRECT_ARITY_LIMIT, ITEM_BOUNDARY,
 };
 
 #[derive(Default)]
@@ -111,11 +112,12 @@ impl Analyzer<'_> {
         self.term(close, depth + 1, true, collect)
     }
 
-    fn contraction(&self, at: usize) -> ScanResult<Option<(usize, usize)>> {
-        let Some(lex) = self.parser.contraction_skeleton(at) else {
-            return Ok(None);
-        };
-        let resolve = |i: usize| -> ScanResult<Option<Binding>> {
+    fn operator_form(
+        &self,
+        at: usize,
+        position: OperatorPosition,
+    ) -> ScanResult<Option<OperatorForm>> {
+        self.parser.operator_form_with(at, position, |i| {
             let name = self.parser.at(i);
             if self
                 .ordinary_shadows
@@ -128,29 +130,7 @@ impl Analyzer<'_> {
                 return Err(ScanFailure::Depends(dependency));
             }
             Ok((self.lookup)(name))
-        };
-        Ok(self
-            .parser
-            .contraction_at(lex, resolve(lex.reduction)?, resolve(lex.mapping)?)?
-            .map(|form| (form.end, form.arity)))
-    }
-
-    fn derivative(&mut self, at: usize) -> ScanResult<Option<Derivative>> {
-        if !self.parser.derivative_candidate(at) {
-            return Ok(None);
-        }
-        let name = self.parser.at(at);
-        if self
-            .ordinary_shadows
-            .iter()
-            .any(|&j| self.parser.at(j) == name)
-        {
-            return Ok(None);
-        }
-        if let Some(dependency) = (self.unresolved)(name) {
-            return Err(ScanFailure::Depends(dependency));
-        }
-        Ok(self.parser.derivative_at(at, (self.lookup)(name))?)
+        })
     }
 
     fn term(&mut self, end: usize, depth: usize, root: bool, collect: bool) -> ScanResult<()> {
@@ -164,45 +144,19 @@ impl Analyzer<'_> {
                 .arity_error(start, "tacit expression depth limit exceeded")
                 .into());
         }
-        if let Some((next, width)) = self.contraction(start)? {
-            self.at = next;
-            if root && self.at < end && !boundary(self.text()) {
-                for _ in 0..width {
-                    self.term(end, depth + 1, false, collect)?;
+        if let Some(form) = self.operator_form(start, OperatorPosition::Tacit)? {
+            self.at = form.end();
+            if form.consumes_tacit_operands(root) && self.at < end && !boundary(self.text()) {
+                for i in form.authored_operands() {
+                    self.term(
+                        end,
+                        depth + 1,
+                        false,
+                        collect && form.callback_arity(i).is_none(),
+                    )?;
                 }
-            } else if collect {
+            } else if let Some(width) = form.bare_arity().filter(|_| collect) {
                 self.evidence.require(self.parser, width, start)?;
-            }
-            return Ok(());
-        }
-        if let Some(form) = self.derivative(start)? {
-            self.at = form.end;
-            if root && self.at < end && !boundary(self.text()) {
-                for _ in 0..form.source_arity() {
-                    self.term(end, depth + 1, false, collect)?;
-                }
-            } else if let Some(width) = form.lift_arity().filter(|_| collect) {
-                self.evidence.require(self.parser, width, start)?;
-            }
-            return Ok(());
-        }
-        if let Some((qualifier, operands)) = self.parser.axis_qualifier_at(start)? {
-            self.at = operands;
-            let roles = qualifier.builtin.tacit_operands();
-            for i in 1..qualifier.builtin.arity {
-                self.term(
-                    end,
-                    depth + 1,
-                    false,
-                    collect && roles.callback_arity(i).is_none(),
-                )?;
-            }
-            return Ok(());
-        }
-        if let Some((qualifier, operands)) = self.parser.tacit_key_qualifier_at(start)? {
-            self.at = operands;
-            for _ in 0..qualifier.width() {
-                self.term(end, depth + 1, false, collect)?;
             }
             return Ok(());
         }
@@ -259,10 +213,8 @@ impl Analyzer<'_> {
                 self.at = self.group(start, end).map_or(end, |close| close + 1);
             }
             "&" => {
-                if let Some((next, _)) = self.contraction(self.at)? {
-                    self.at = next;
-                } else if let Some(form) = self.derivative(self.at)? {
-                    self.at = form.end;
+                if let Some(form) = self.operator_form(self.at, OperatorPosition::Reference)? {
+                    self.at = form.end();
                 } else if let Some(width) =
                     compact_tacit_prefix(&self.parser.toks[start], &self.parser.toks[self.at..])
                 {
@@ -475,39 +427,19 @@ impl Analyzer<'_> {
             self.at = close + 1;
             return Ok(());
         }
-        if let Some((next, width)) = self.contraction(start)? {
-            self.at = next;
-            self.ordinary_operands(0..width, end, depth, |_| false)?;
-            return Ok(());
-        }
-        if let Some(form) = self.derivative(start)? {
-            self.at = form.end;
-            for _ in 0..form.source_arity() {
-                self.ordinary(end, depth + 1)?;
-            }
-            return Ok(());
-        }
-        if let Some((qualifier, operands)) = self.parser.axis_qualifier_at(start)? {
-            self.at = operands;
-            let roles = qualifier.builtin.tacit_operands();
-            self.ordinary_operands(1..qualifier.builtin.arity, end, depth, |i| {
-                roles.callback_arity(i).is_some()
+        if let Some(form) = self.operator_form(start, OperatorPosition::Ordinary)? {
+            self.at = form.end();
+            self.ordinary_operands(form.authored_operands(), end, depth, |i| {
+                form.callback_arity(i).is_some()
             })?;
-            return Ok(());
-        }
-        if let Some((qualifier, operands)) = self.parser.key_qualifier_at(start)? {
-            self.at = operands;
-            self.ordinary_operands(0..qualifier.width(), end, depth, |_| false)?;
             return Ok(());
         }
         let word = self.parser.at(start);
         self.at += 1;
         match word {
             "&" => {
-                if let Some((next, _)) = self.contraction(self.at)? {
-                    self.at = next;
-                } else if let Some(form) = self.derivative(self.at)? {
-                    self.at = form.end;
+                if let Some(form) = self.operator_form(self.at, OperatorPosition::Reference)? {
+                    self.at = form.end();
                 } else if let Some(width) =
                     compact_tacit_prefix(&self.parser.toks[start], &self.parser.toks[self.at..])
                 {
@@ -632,12 +564,8 @@ impl Analyzer<'_> {
                 && self.parser.surface_syntax() == super::super::SyntaxPolicy::Canonical
                 && callback(i)
             {
-                if let Some((next, _)) = self.contraction(self.at)? {
-                    self.at = next;
-                    continue;
-                }
-                if let Some(form) = self.derivative(self.at)? {
-                    self.at = form.end;
+                if let Some(form) = self.operator_form(self.at, OperatorPosition::Reference)? {
+                    self.at = form.end();
                     continue;
                 }
                 let name = self.text();

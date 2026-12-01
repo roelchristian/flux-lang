@@ -1,6 +1,6 @@
 //! Bracket qualifiers attach to selected operators, never to data operands.
 use super::{originated, Expr, Origin, PResult, Parser, SyntaxPolicy};
-use crate::{builtins, lexer::Token, Error};
+use crate::{builtins, Error};
 
 pub(crate) struct AxisForm {
     pub(crate) builtin: &'static str,
@@ -76,7 +76,7 @@ pub(crate) fn qualifier_head(spelling: &str) -> bool {
 
 pub(super) struct AxisQualifier {
     pub builtin: &'static builtins::Builtin,
-    dimensions: Vec<Expr>,
+    dimensions: Vec<usize>,
     list: bool,
     span: std::ops::Range<usize>,
 }
@@ -88,11 +88,15 @@ impl AxisQualifier {
                 .dimensions
                 .iter()
                 .cloned()
-                .map(|dimension| originated(dimension, None, origins))
+                .map(|dimension| originated(Expr::Num(format!("{dimension}n")), None, origins))
                 .collect();
             originated(Expr::Array(dims), Some(self.span.clone()), origins)
         } else {
-            originated(self.dimensions[0].clone(), Some(self.span.clone()), origins)
+            originated(
+                Expr::Num(format!("{}n", self.dimensions[0])),
+                Some(self.span.clone()),
+                origins,
+            )
         }
     }
 }
@@ -160,7 +164,7 @@ impl Parser {
                 )
                 .with_excerpt(token.end));
             }
-            dimensions.push(Expr::Num(format!("{n}n")));
+            dimensions.push(n);
         }
         let form = forms
             .iter()
@@ -182,14 +186,5 @@ impl Parser {
             },
             close + 1,
         )))
-    }
-
-    pub(super) fn axis_qualifier(&mut self, operator: &Token) -> PResult<Option<AxisQualifier>> {
-        debug_assert_eq!(self.toks[self.pos - 1].start, operator.start);
-        let Some((qualifier, end)) = self.axis_qualifier_at(self.pos - 1)? else {
-            return Ok(None);
-        };
-        self.pos = end;
-        Ok(Some(qualifier))
     }
 }

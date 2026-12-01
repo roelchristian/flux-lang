@@ -16,13 +16,13 @@ mod combinators;
 mod comprehensions;
 mod contractions;
 mod declarations;
-pub(crate) use contractions::contraction_edge;
-mod derivations;
-pub(crate) use derivations::{derivation_pair, lift_boundary};
 mod dense_literals;
+mod derivations;
 mod expressions;
 pub(crate) mod keys;
 mod lookahead;
+mod operator_form;
+pub(crate) use operator_form::attached_operator_edge;
 mod origins;
 mod patterns;
 mod pipelines;
@@ -44,9 +44,7 @@ pub use ast::{
     MatchPatternKind, MemberKind, ModuleMember, Program, RecoveryCase, RecoveryPattern, Stmt,
     SyntaxId, Variant,
 };
-pub(crate) use axes::{
-    qualifier_forms as axis_qualifier_forms, qualifier_head as axis_qualifier_head,
-};
+pub(crate) use axes::qualifier_forms as axis_qualifier_forms;
 pub(crate) use combinators::{
     combinator_operands, is_context_composition, shape_combinator, ShapeCombinator,
 };

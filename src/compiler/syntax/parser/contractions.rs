@@ -257,17 +257,6 @@ impl Parser {
         }))
     }
 
-    pub(super) fn resolved_contraction(&self, start: usize) -> PResult<Option<Contraction>> {
-        let Some(lex) = self.contraction_skeleton(start) else {
-            return Ok(None);
-        };
-        self.contraction_at(
-            lex,
-            self.expression_binding(&self.toks[start])?,
-            self.expression_binding(&self.toks[lex.mapping])?,
-        )
-    }
-
     pub(super) fn contraction_mapper(&mut self, form: &Contraction) -> PResult<Expr> {
         let token = self.toks[form.lex.mapping].clone();
         self.pos = form.lex.mapping;

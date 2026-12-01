@@ -121,21 +121,6 @@ fn attached_type_suffix(tokens: &[Token], i: usize, suffix: [&str; 2]) -> bool {
         })
 }
 
-fn derivative_edge(tokens: &[Token], i: usize, syntax: SyntaxPolicy) -> bool {
-    if syntax != SyntaxPolicy::Canonical || i == 0 {
-        return false;
-    }
-    let first = &tokens[i - 1].text;
-    let second = &tokens[i].text;
-    (crate::parser::derivation_pair(first, second)
-        && crate::parser::lift_boundary(&tokens[i], tokens.get(i + 1)))
-        || (second == "["
-            && first != "@"
-            && i >= 2
-            && crate::parser::derivation_pair(&tokens[i - 2].text, first)
-            && tokens[i - 2].end == tokens[i - 1].start)
-}
-
 fn spacing(
     source: &str,
     tokens: &[Token],
@@ -156,9 +141,6 @@ fn spacing(
     }
     if legacy_boundary(source, &tokens[i - 1], &tokens[i]) {
         return 1;
-    }
-    if adjacent && second == "[" && crate::parser::keys::key_qualifier_head(first) {
-        return 0;
     }
     if first == "[|" && matches!(second.as_bytes()[0], b':' | b'|' | b'>') {
         return 1;
@@ -185,9 +167,7 @@ fn spacing(
     // depend on raw source adjacency, or manufacture a composite lexeme.
     if adjacent
         && (matches!(first, "&" | "#" | "!" | "?" | ":#")
-            || second == "[" && crate::parser::axis_qualifier_head(first)
-            || derivative_edge(tokens, i, syntax)
-            || syntax == SyntaxPolicy::Canonical && crate::parser::contraction_edge(tokens, i)
+            || crate::parser::attached_operator_edge(tokens, i, syntax == SyntaxPolicy::Canonical)
             || header_edge(tokens, i)
             || attached_type_suffix(tokens, i, ["/", "1"])
             || tilde_identifier(&tokens[i - 1], &tokens[i])
@@ -581,9 +561,11 @@ fn token_structure_matches(
                     || nominal_bracket(left, right)
                     || tilde_identifier(left, right)
                     || header_edge(old, j + 1)
-                    || derivative_edge(old, j + 1, syntax)
-                    || syntax == SyntaxPolicy::Canonical
-                        && crate::parser::contraction_edge(old, j + 1)
+                    || crate::parser::attached_operator_edge(
+                        old,
+                        j + 1,
+                        syntax == SyntaxPolicy::Canonical,
+                    )
                     || offside
                         && (left.text == "@" && matches!(right.text.as_str(), "{" | "=")
                             || left.text == "$" && right.text.bytes().all(|b| b.is_ascii_digit()));
