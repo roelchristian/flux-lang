@@ -2,7 +2,7 @@
 //! host hash probing, sorting internals or the representation selected.
 use super::{
     script::Script,
-    specialised_arrays::{equivalent, Outcome},
+    specialised_arrays::{equivalent, equivalent_policies, Outcome},
 };
 
 #[test]
