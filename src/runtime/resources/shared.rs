@@ -81,6 +81,10 @@ impl<T> SharedValues<T> {
         })
     }
 
+    pub(in crate::hir_eval) fn has_hidden_prefix(&self) -> bool {
+        self.start != 0
+    }
+
     /// Attach a lease to a previously uninstrumented source at its first
     /// instrumented consumer. Instrumented aliases never reserve again.
     pub(in crate::hir_eval) fn track(&self) -> NumericResult<()> {

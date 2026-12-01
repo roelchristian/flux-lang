@@ -19,6 +19,7 @@ mod frames;
 mod host;
 mod ordered;
 mod primitives;
+mod projected_sort;
 mod shape;
 
 pub(super) use contexts::Suspension;

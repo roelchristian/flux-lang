@@ -877,6 +877,13 @@ impl Eval<'_> {
             SortAsc | SortDesc => {
                 let (f, source) = (a(), a());
                 let values = collection(source, span)?;
+                if let Collection::Table(table) = &values {
+                    if let Some(result) =
+                        super::projected_sort::try_table(self, &f, table, op == SortDesc, span)
+                    {
+                        return result;
+                    }
+                }
                 let mut pairs =
                     resources::TrackedVec::try_with_capacity(values.len()).map_err(fail)?;
                 for v in values.iter_tracked(span) {
