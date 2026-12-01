@@ -193,6 +193,9 @@ pub fn needs_continuation_with_syntax(source: &str, syntax: SyntaxPolicy) -> boo
 // pipeline binding. Every synthetic lambda owns its own resolver scope.
 const DIRECT_ARITY_LIMIT: usize = 64;
 
+/// Virtual layout token selecting the pattern clause grammar.
+pub(crate) const CLAUSAL_BODY: &str = "\0clausal-body";
+
 const APPLICATIVE_LIFT_BINDING_PREFIX: &str = "\0applicative.";
 
 pub(crate) fn is_applicative_lift_bundle(expr: &Expr) -> bool {

@@ -140,6 +140,7 @@ fn lines(source: &str, tokens: &[Token]) -> Vec<Line> {
 enum Mode {
     Pure,
     Cases,
+    Clausal,
     Pipeline,
     TacitPipelineSource,
     TacitPipeline,
@@ -172,7 +173,7 @@ impl Mode {
     }
 
     fn closes_statement(self, item: Item) -> bool {
-        matches!(self, Self::Cases | Self::Schema)
+        matches!(self, Self::Cases | Self::Clausal | Self::Schema)
             || matches!(
                 self,
                 Self::Pure | Self::Action | Self::Fallible | Self::Combined
@@ -595,6 +596,36 @@ fn clear_root_tail<'a>(tokens: impl DoubleEndedIterator<Item = Lexeme<'a>> + Clo
     has_body && debt == 0 && delimiters.is_empty()
 }
 
+// A clausal body begins with what can lexically be a match pattern,
+// then a top-level colon. Do not treat a postfix scalar cast as a clause.
+fn clause_colon(tokens: &[Token], matched: &[usize], row: &Line) -> Option<usize> {
+    let head = tokens[row.first].text.as_str();
+    if !matches!(head, "(" | "[" | ".{" | "_" | "0b" | "1b" | "?0" | "?1")
+        && !is_ident(head)
+        && !head
+            .split_once('.')
+            .is_some_and(|(a, b)| is_ident(a) && is_ident(b))
+    {
+        return None;
+    }
+    let mut index = row.first;
+    while index < row.end {
+        if tokens[index].text == ":" {
+            let conversion = tokens
+                .get(index + 1)
+                .filter(|_| index + 1 < row.end)
+                .is_some_and(|token| matches!(token.text.as_str(), "n" | "z" | "q" | "d" | "r"));
+            return (index > row.first && !conversion).then_some(index);
+        }
+        if matches!(tokens[index].text.as_str(), "=>" | ":=" | "|" | ";") {
+            return None;
+        }
+        let end = matched[index];
+        index = if end > index { end + 1 } else { index + 1 };
+    }
+    None
+}
+
 fn process<'a>(
     source: &str,
     tokens: &'a [Token],
@@ -801,13 +832,24 @@ fn process<'a>(
                             })?
                             .indent
                     };
+                    let clausal = syntax == SyntaxPolicy::Canonical
+                        && !inline
+                        && next
+                            .is_some_and(|child| clause_colon(tokens, &matched, child).is_some());
                     out.push(Part::Source(line.first + i));
                     out.push(virtual_token("{", tok.end));
+                    if clausal {
+                        out.push(virtual_token(super::parser::CLAUSAL_BODY, tok.end));
+                    }
                     frames.push(Frame {
                         margin,
                         header,
                         depth: explicit.len(),
-                        mode: Mode::ModernTacit,
+                        mode: if clausal {
+                            Mode::Clausal
+                        } else {
+                            Mode::ModernTacit
+                        },
                         item: inline.then_some(Item::Value),
                         pending_case: None,
                         inline_declaration: inline,
@@ -1012,6 +1054,33 @@ fn process<'a>(
                     }
                 }
                 out.push(Part::Source(line.first + i));
+                if tok.text == ":"
+                    && i + 1 == row.len()
+                    && frames.last().is_some_and(|frame| {
+                        frame.mode == Mode::Clausal
+                            && frame.margin == line.indent
+                            && frame.depth == explicit.len()
+                    })
+                    && clause_colon(tokens, &matched, line) == Some(position)
+                {
+                    let child =
+                        next.filter(|child| child.indent > line.indent)
+                            .ok_or_else(|| {
+                                Error::new(tok.start, "expected an indented clause body after `:`")
+                                    .with_excerpt(tok.end)
+                            })?;
+                    out.push(virtual_token("{", tok.end));
+                    frames.push(Frame {
+                        margin: child.indent,
+                        header: line.indent,
+                        depth: explicit.len(),
+                        mode: Mode::Pure,
+                        item: None,
+                        pending_case: None,
+                        inline_declaration: false,
+                        operands: Vec::new(),
+                    });
+                }
                 if i + 1 == row.len()
                     && matches!(tok.text.as_str(), ":=" | "::")
                     && declarations[line.first + i]
