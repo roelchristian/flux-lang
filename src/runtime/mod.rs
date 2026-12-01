@@ -7,7 +7,7 @@ use crate::{
 use num_integer::Integer;
 use num_rational::BigRational;
 use num_traits::{Signed, ToPrimitive, Zero};
-use std::{cmp::Ordering, collections::HashMap, rc::Rc};
+use std::{collections::HashMap, rc::Rc};
 mod array;
 mod cancellation;
 pub use cancellation::CancellationToken;
@@ -27,6 +27,7 @@ mod math;
 #[path = "../stdlib/native/mod.rs"]
 mod native;
 mod numeric;
+mod ordering;
 #[path = "../stdlib/records.rs"]
 mod records;
 #[path = "../stdlib/reduce.rs"]

@@ -7,13 +7,13 @@ use crate::{
         array, array_sequences, as_bool, as_seq, collection, collections, column_rows, combinators,
         data_exchange, decimal, domain, effects, equal_metered, error, exact_index, exact_unary,
         finite, invariant, joins, json, layout, lift, lift_one, math, named, native,
-        numeric_reduce, order, order_metered, packed, range_with_fuel, real_of, reduction,
-        relational, relations, resources, scalar_binary, sort_work, stats, to_exact, traversal,
-        wide, wrap_shared, Action, Collection, Domain, Exact, Table, R, V,
+        numeric_reduce, order_metered, ordering, packed, range_with_fuel, real_of, reduction,
+        relational, relations, resources, scalar_binary, stats, to_exact, traversal, wide,
+        wrap_shared, Action, Collection, Domain, Exact, Table, R, V,
     },
     types::{Prim, Type},
 };
-use std::{cmp::Ordering, collections::HashMap, rc::Rc};
+use std::{collections::HashMap, rc::Rc};
 
 /// Builtins whose evaluator needs checked input types, not only the result
 /// type and lift plan. Direct calls and saturated references share this path.
@@ -884,28 +884,13 @@ impl Eval<'_> {
                     let key = self.apply(f.clone(), vec![v.clone()], span)?;
                     pairs.try_push((key, v)).map_err(fail)?;
                 }
-                if let Some((first, _)) = pairs.first() {
-                    for (k, _) in pairs.iter() {
-                        order_metered(first, k).map_err(fail)?;
-                    }
-                }
-                self.charge_work(
-                    sort_work(pairs.len(), pairs.iter().map(|(key, _)| key)).map_err(fail)?,
-                    span,
-                )?;
-                pairs.sort_by(|(a, _), (b, _)| {
-                    let cmp = order(a, b).unwrap_or(Ordering::Equal);
-                    if op == SortAsc {
-                        cmp
-                    } else {
-                        cmp.reverse()
-                    }
-                });
+                let permutation =
+                    ordering::permutation(&pairs, |pair| &pair.0, op == SortDesc, self, span)?;
                 return Ok(wrap_shared(
                     resources::SharedValues::try_collect(
                         pairs.len(),
                         span,
-                        pairs.iter().map(|(_, v)| Ok(v.clone())),
+                        permutation.iter().map(|&index| Ok(pairs[index].1.clone())),
                     )?,
                     values.schema().cloned(),
                 ));

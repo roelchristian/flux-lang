@@ -430,6 +430,20 @@ fn key_parts(parts: &[V], budget: &mut usize, depth: usize) -> Option<Box<[Key]>
 pub(in crate::hir_eval) fn order(a: &V, b: &V) -> NumericResult<Ordering> {
     match (a, b) {
         (V::Exact(a), V::Exact(b)) => Ok(a.order(*b)),
+        (V::Wide(a), V::Wide(b)) => match (a.repr(), b.repr()) {
+            (wide::Wide::Exact { ratio: a, .. }, wide::Wide::Exact { ratio: b, .. }) => {
+                Ok(a.cmp(b))
+            }
+            (wide::Wide::Decimal(a), wide::Wide::Decimal(b)) => {
+                // Equal positive denominators do not need to be materialised.
+                match a.order_at_same_scale(b) {
+                    Some(cmp) => Ok(cmp),
+                    None => Ok(a.exact()?.cmp(&b.exact()?)),
+                }
+            }
+            (wide::Wide::Exact { ratio: a, .. }, wide::Wide::Decimal(b)) => Ok(a.cmp(&b.exact()?)),
+            (wide::Wide::Decimal(a), wide::Wide::Exact { ratio: b, .. }) => Ok(a.exact()?.cmp(b)),
+        },
         (V::Exact(_) | V::Wide(_), V::Exact(_) | V::Wide(_)) => {
             Ok(wide::ratio(a)?.cmp(&wide::ratio(b)?))
         }
@@ -483,6 +497,31 @@ pub(in crate::hir_eval) fn sort_work<'a>(
 mod tests {
     use super::*;
     use crate::{hir_eval::value::VariantValue, resolve::SymbolId};
+
+    #[test]
+    fn wide_order_agrees_with_exact_rational_order() {
+        use crate::hir_eval::{decimal, Domain};
+        let leading = "0".repeat(4095);
+        let values = [
+            decimal::decimal_literal(&format!("-0.{leading}2")).unwrap(),
+            decimal::decimal_literal(&format!("0.{leading}1")).unwrap(),
+            decimal::decimal_literal(&format!("0.{leading}10")).unwrap(),
+            decimal::decimal_literal(&format!("0.{leading}2")).unwrap(),
+            wide::ratio_value(
+                BigRational::from_integer((1_u128 << 127).into()),
+                Domain::Integer,
+            )
+            .unwrap(),
+        ];
+        for a in &values {
+            for b in &values {
+                assert_eq!(
+                    order(a, b).unwrap(),
+                    wide::ratio(a).unwrap().cmp(&wide::ratio(b).unwrap()),
+                );
+            }
+        }
+    }
 
     #[test]
     fn deep_nominal_equality_needs_no_recursive_control_stack() {

@@ -242,3 +242,36 @@ b := @ &t.keep (arr.reshape [1] ["flux"])
     .unwrap();
     fixture.accepts("([2.00], [flux])\n");
 }
+
+#[test]
+fn ordering_paths_share_stability_for_real_and_exact_keys() {
+    let decimal = |digit| format!("0.{}{digit}d", "0".repeat(768));
+    array_program(&format!(
+        r#"
+<< "df"
+<< "query"
+rows := [(-0r,"first") (1r,"high") (0r,"second") (-1r,"low")]
+table := #: rows
+empty : [(r,s)] := []
+wide := [(340282366920938463463374607431768211457z,"b") (0z,"zero")
+         (340282366920938463463374607431768211456z,"a")]
+decimals := [({},"b") ({},"a") ({},"a2")]
+!^ =>
+    ! print (@: .2 (>: .1 rows), @: .2 (<: .1 rows), arr.grade &.1 rows)
+    ! print (.2 (df.sort &.1 table), .2 (query.run (query.sort &.1 1b (query.from table))))
+    ! print (>: .1 empty, arr.grade &.1 empty)
+    ! print (@: .2 (>: .1 wide), arr.grade &.1 wide)
+    ! print (@: .2 (>: .1 decimals), arr.grade &.1 decimals)
+"#,
+        decimal('2'),
+        decimal('1'),
+        decimal('1')
+    ))
+    .accepts(concat!(
+        "([low first second high], [high first second low], [4 1 3 2])\n",
+        "([low first second high], [high first second low])\n",
+        "([], [])\n",
+        "([zero a b], [2 3 1])\n",
+        "([a a2 b], [2 3 1])\n"
+    ));
+}
