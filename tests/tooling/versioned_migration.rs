@@ -173,3 +173,32 @@ fn pre_brevitas_071_keeps_comprehension_semicolons() {
         source
     );
 }
+
+#[test]
+fn migration_separates_legacy_tacit_distinct_but_not_current_qualifiers() {
+    let legacy = concat!(
+        "singleton : .{id:z} -> [z] => =.[.id]\n",
+        "qualified : [.{id:z}] -> [.{id:z}] => =.[.id] .\n",
+        "!^ =>\n",
+        "    ! print singleton .{id := 42z}\n",
+    );
+    let dir = TempDir::with_script("versioned-key-boundary", "root.flx", legacy);
+    for draft in ["0.85", "0.86"] {
+        let revised = stdout(migrate(dir.path(), draft, "current", false));
+        assert_eq!(revised, legacy.replacen("=.[.id]", "=. [.id]", 1));
+        assert_eq!(fs::read_to_string(dir.join("root.flx")).unwrap(), legacy);
+        dir.write("checked.flx", revised);
+        let run = canonical_flux()
+            .current_dir(dir.path())
+            .arg("checked.flx")
+            .output()
+            .unwrap();
+        assert_eq!(stdout(run).replace("\r\n", "\n"), "[42]\n");
+    }
+    let current = "unique : [.{id:z}] -> [.{id:z}] => =.[.id]\n";
+    dir.write("root.flx", current);
+    assert_eq!(
+        stdout(migrate(dir.path(), "current", "current", false)),
+        current
+    );
+}

@@ -29,6 +29,7 @@ pub(crate) enum MigrationProfile {
     PreNumerus,
     PreBrevitas { comprehensions: bool },
     PreMorphology,
+    PreConcordiaIV,
     Current,
 }
 
@@ -51,7 +52,9 @@ impl MigrationProfile {
     pub(crate) fn lex(self, source: &str) -> PResult<Vec<crate::lexer::Token>> {
         let (tokens, signa) = match self {
             Self::Concordia => return crate::lexer::lex_historical(source),
-            Self::Current => return SyntaxPolicy::Canonical.lex_for_profile(source),
+            Self::Current | Self::PreConcordiaIV => {
+                return SyntaxPolicy::Canonical.lex_for_profile(source)
+            }
             Self::PreMorphology => {
                 return super::canonical_tokens(
                     crate::lexer::lex_pre_morphology(source)?,
@@ -155,9 +158,7 @@ impl ModuleSyntax {
         p.namespace = namespace.map(str::to_owned);
         p.source_interfaces = imports.to_vec();
         p.formatting_applications = formatting.then(Vec::new);
-        if formatting
-            && (p.surface_syntax() == SyntaxPolicy::Historical || !p.infers_tacit_inputs())
-        {
+        if formatting && !matches!(p.grammar, MigrationProfile::Current) {
             p.migration_trace = Some(Box::default());
         }
         p.index_groups();
@@ -498,9 +499,11 @@ impl Parser {
         p.exports = exports;
         p.origins = self.origins;
         p.formatting_applications = self.formatting_applications.unwrap_or_default();
-        p.migration_trace = self
-            .migration_trace
-            .filter(|trace| !trace.scopes.is_empty() || !trace.tacit_residuals.is_empty());
+        p.migration_trace = self.migration_trace.filter(|trace| {
+            !trace.scopes.is_empty()
+                || !trace.tacit_residuals.is_empty()
+                || !trace.key_separations.is_empty()
+        });
         Ok(p)
     }
     fn context_declaration(&mut self) -> PResult<ContextDecl> {

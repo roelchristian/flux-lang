@@ -89,3 +89,19 @@ fn attached_lifts_do_not_guess_callable_width_or_context_family() {
         assert!(!out.status.success() && out.stdout.is_empty(), "{source}");
     }
 }
+
+#[test]
+fn lifting_reserves_one_invocation_slot_for_the_callback() {
+    use super::fixture::rejects_canonical;
+
+    let authored = format!(
+        "last/64 => $64\n!^ =>\n    ! print @@64 &last {}64z\n",
+        "1z ".repeat(63)
+    );
+    Fixture::canonical(&authored).accepts("", "64\n");
+    rejects_canonical(
+        "last/64 => $64\nwrapped => last@\n",
+        &["arity 1 through 63"],
+    );
+    rejects_canonical("wrapped := @::64 +\n", &["arity from 2 to 63"]);
+}

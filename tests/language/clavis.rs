@@ -1,4 +1,4 @@
-use super::fixture::Fixture;
+use super::fixture::{rejects_canonical, Fixture};
 
 #[test]
 fn attached_keys_keep_sort_group_and_first_representative_order() {
@@ -11,7 +11,7 @@ rows := [
     .{id := 1z, slot := 3z}
 ]
 sorted => >:[.id, .slot]
-unique => =.[.id] .
+unique => =.[.id]
 groups := =:[.id] rows
 old := =.[1z 2z 1z]
 table := #: rows
@@ -48,10 +48,10 @@ fn attached_keys_format_without_displacing_the_qualifier() {
 }
 
 #[test]
-fn tacit_distinct_preserves_the_old_bare_bracket_operand() {
+fn attached_distinct_infers_the_tacit_source_and_space_preserves_a_bracket_operand() {
     Fixture::canonical(
         r#"
-singleton : .{id:z} -> [z] => =.[.id]
+singleton : .{id:z} -> [z] => =. [.id]
 qualified : [.{id:z}] -> [.{id:z}] => =.[.id] .
 with_hole => =.[.id] _
 rows := [.{id := 2z} .{id := 2z} .{id := 1z}]
@@ -60,4 +60,17 @@ rows := [.{id := 2z} .{id := 2z} .{id := 1z}]
 "#,
     )
     .accepts("", "([42], [2 1], [2 1])\n");
+}
+
+#[test]
+fn a_bare_qualified_unary_operator_cannot_share_a_binary_tacit_body() {
+    rejects_canonical(
+        "bad => ( =.[.id], $2 )\n",
+        &["conflicting tacit arity evidence"],
+    );
+}
+
+#[test]
+fn each_tuple_branch_contributes_arity_evidence() {
+    Fixture::canonical("pair => ($1, $2)\n!^ =>\n    ! print pair 3z 4z\n").accepts("", "(3, 4)\n");
 }

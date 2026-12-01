@@ -1,6 +1,6 @@
 # Flux language reference
 
-**Draft 0.86 Canonica**
+**Draft 0.87 Concordia IV**
 
 Normative language and library rules, with reference implementation limits
 identified separately. See [examples](../examples/README.md),
@@ -1234,13 +1234,12 @@ duplicate combinations, and missing values as the existing same-key
 forms. A composite selector key can be checked against both schemas
 independently. Two-key joins retain their separate callbacks.
 
-In a unary tacit body the source may be implicit for sort and group.
+In a unary tacit body the source may be implicit for sort, group, and keyed
+distinct: `unique => =.[.id]` is equivalent to `unique => =.[.id] .`.
 A keyed join with one written table uses that table on the right.
-Tacit keyed distinct requires a written source, as in `=.[.id] .`:
-the bare `=.[.id]` keeps its existing meaning of applying whole-value
-distinct to the singleton projection branch `[.id]`. Use a separated
-bracket, `=. [.id]`, to make that branch explicit within a larger
-expression. For computed keys,
+For whole-value distinct over a singleton projection branch, separate the
+bracket: `=. [.id]`. Use versioned migration to make this distinction
+explicit in 0.85–0.86 source. For computed keys,
 the expanded sort, group, joined callback forms, and
 `df.distinctby KEY ROWS` remain available.
 
@@ -3075,8 +3074,10 @@ callback stage, the right action, then the final callback stage. None of
 these operations unwraps an additional context returned by the callback.
 
 Canonical application `@::N F X1 … XN` generalizes this construction:
-attach a decimal operand count from 2 through 63 to `@::`. Its first
-operand is a curried callback. Evaluate the callback expression and all
+attach a decimal operand count from 2 through 63 to `@::`. The separately
+written curried callback occupies one slot in the lowered invocation
+bundle, so lifting has room for at most 63 contexts within the 64-operand
+width. This is distinct from the callable arity ceiling of 64. Evaluate the callback expression and all
 context operands once, from left to right, before invoking any callback.
 The checked lift maps the first callback application and performs each
 remaining applicative application in source order, selecting one

@@ -203,6 +203,8 @@ pub fn needs_continuation_with_syntax(source: &str, syntax: SyntaxPolicy) -> boo
 // Lowered binders cannot collide with a bare identifier, module link or
 // pipeline binding. Every synthetic lambda owns its own resolver scope.
 const DIRECT_ARITY_LIMIT: usize = 64;
+// One slot in the generated application bundle is occupied by the callback.
+const APPLICATIVE_LIFT_LIMIT: usize = DIRECT_ARITY_LIMIT - 1;
 
 /// Virtual layout token selecting the pattern clause grammar.
 pub(crate) const CLAUSAL_BODY: &str = "\0clausal-body";
@@ -222,7 +224,7 @@ fn applicative_lift_width(op: &str) -> Option<usize> {
     count
         .parse::<usize>()
         .ok()
-        .filter(|n| (2..DIRECT_ARITY_LIMIT).contains(n))
+        .filter(|n| (2..=APPLICATIVE_LIFT_LIMIT).contains(n))
 }
 
 // Bind authored operands exactly once, in function-first source order,
@@ -269,7 +271,10 @@ impl Parser {
     }
 
     fn uses_current_morphology(&self) -> bool {
-        matches!(self.grammar, MigrationProfile::Current)
+        matches!(
+            self.grammar,
+            MigrationProfile::Current | MigrationProfile::PreConcordiaIV
+        )
     }
 
     fn at(&self, i: usize) -> &str {

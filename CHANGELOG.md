@@ -7,6 +7,7 @@ for later snapshots.
 
 | Drafts | Changes |
 | --- | --- |
+| [0.87](#draft-087-concordia-iv) | Checked sorting and uniform attached operators |
 | [0.86](#draft-086-canonica) | Canonical-only execution and explicit source migration |
 | [0.85–0.78](#draft-085-oeconomia) | Symbolic derivation, contraction, structures, and syntax measurements |
 | [0.77–0.72](#draft-077-potestas-ii) | Effects, shapes, comprehensions, traversal, and Brevitas |
@@ -14,6 +15,17 @@ for later snapshots.
 | [After 0.63–0.56](#after-draft-063) | Algebraic witnesses, effects, and constructor polymorphism |
 | [0.53–0.40](#draft-053-monas-ii) | Contextual operators, text, neighborhoods, and syntax migration |
 | [0.39 and earlier](#draft-039) | Runtime, arrays, streams, and foundational drafts |
+
+## Draft 0.87 Concordia IV
+
+- Ordinatio II: share a checked, stable ordering permutation across
+  sequence and table sorts, deferred queries, and grading. Track scratch,
+  poll cancellation, and preserve input order on ties in either direction.
+- Morphologia: share recognition and lexical operand requirements for
+  attached operators across parser contexts without adding spellings.
+- Concordia IV: make a bare tacit `=.[.field]` a key-qualified distinct
+  operation. The unqualified singleton form is `=. [.field]`; versioned
+  migration inserts the separating space when upgrading the old form.
 
 ## Draft 0.86 Canonica
 

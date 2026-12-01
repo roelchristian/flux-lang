@@ -14,7 +14,7 @@ flux migrate --from 0.51 --to current ./ledger.flx
 flux migrate --from 0.51 --to current --graph ./ledger.flx
 ```
 
-Specify the source draft explicitly. `--to current` (or `--to 0.86`)
+Specify the source draft explicitly. `--to current` (or the running tool’s draft)
 selects the current canonical grammar. The selected source profile
 applies to the whole import graph. These profiles are conservative readers,
 not complete historical compilers.
@@ -28,7 +28,8 @@ not complete historical compilers.
 | `0.48`–`0.51` | Vicinitas through the last pre-Textus draft |
 | `0.52`–`0.71` | Textus through the last pre-Brevitas grammar |
 | `0.72`–`0.77` | Brevitas through Potestas II |
-| `0.85`, `0.86`, `current` | Current canonical source |
+| `0.85`, `0.86` | Preserve legacy tacit distinct by separating a singleton projection operand, e.g. `=. [.id]`. |
+| `current` | Current canonical source |
 
 There is no faithful phase-specific reader for `0.78`–`0.84`: do not
 supply a nearby profile to bypass that rejection. For unsupported drafts

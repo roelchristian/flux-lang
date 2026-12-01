@@ -123,13 +123,17 @@ impl Parser {
             return self.formatting_function(&t);
         }
         let operator = self.resolved_operator_form(self.pos - 1, OperatorPosition::Ordinary)?;
+        let layout = operator
+            .as_ref()
+            .map(OperatorForm::layout)
+            .unwrap_or_default();
         if let Some(OperatorForm::Contraction(form)) = operator {
             let mark = self.origins.len();
             let mapper = self.contraction_mapper(&form)?;
             let mapper = (mapper, self.origins.split_off(mark));
-            let mut inputs = Vec::with_capacity(form.arity);
-            let mut operands = Vec::with_capacity(form.arity);
-            for _ in 0..form.arity {
+            let mut inputs = Vec::with_capacity(layout.authored().len());
+            let mut operands = Vec::with_capacity(layout.authored().len());
+            for _ in layout.authored() {
                 let start = self.offset();
                 let input = self.expr(effect)?;
                 inputs.push((input, self.origins.split_off(mark)));
@@ -144,7 +148,7 @@ impl Parser {
             let mut args =
                 derived.operands(self.canonical(&t.text), t.start..t.end, &mut self.origins);
             let mut operands = self.formatting_applications.as_ref().map(|_| Vec::new());
-            for _ in 0..derived.source_arity() {
+            for _ in layout.authored() {
                 let start = self.offset();
                 args.push(self.expr(effect)?);
                 if let Some(spans) = &mut operands {
@@ -159,9 +163,8 @@ impl Parser {
         if let Some(OperatorForm::Axis(qualifier, end)) = operator {
             self.pos = end;
             let mut args = vec![qualifier.expression(&mut self.origins)];
-            let roles = qualifier.builtin.tacit_operands();
-            for i in 1..qualifier.builtin.arity {
-                args.push(if roles.callback_arity(i).is_some() {
+            for i in layout.authored() {
+                args.push(if layout.callback(i).is_some() {
                     self.callback_operand(effect)?
                 } else {
                     self.expr(effect)?
