@@ -5,7 +5,7 @@ use super::{
 };
 use crate::{
     builtins,
-    lexer::{compact_tacit_prefix, Token},
+    lexer::{compact_tacit_prefix, Delimiter, Token},
     Error,
 };
 
@@ -108,6 +108,10 @@ fn validate_expansion(root: &Tacit, surrounding_depth: usize) -> PResult<()> {
             }
             Kind::Direct(_, args) | Kind::Pair(args) | Kind::Sequence(args) => {
                 pending.extend(args.iter().map(|term| (term, depth)));
+            }
+            Kind::EditBundle(_, edits) => {
+                let depth = depth + edits.len() / 2 + 3;
+                pending.extend(edits.iter().map(|term| (term, depth)));
             }
             Kind::Record(fields) => pending.extend(fields.iter().map(|(_, term)| (term, depth))),
             Kind::Fork(f, args) => {
@@ -715,6 +719,15 @@ impl Parser {
                     }
                     Kind::Sequence(elements)
                 }
+                ".{" if self.syntax == SyntaxPolicy::Canonical && self.has_nested_selection() => {
+                    if cx.cx.arity != 1 {
+                        return Err(Error::new(
+                            start,
+                            "nested record selection requires a unary input",
+                        ));
+                    }
+                    Kind::Record(self.nested_selection("", 0)?)
+                }
                 ".{" if self.syntax == SyntaxPolicy::Canonical => {
                     let mut fields = Vec::new();
                     let mut seen = std::collections::HashSet::new();
@@ -740,7 +753,7 @@ impl Parser {
                         } else if crate::lexer::is_ident(&field.text) {
                             let label = field.text.clone();
                             let branch = if self.eat(":=") {
-                                self.modern_term(level, cx, Position::Root, captures)?
+                                self.modern_product_member(level, cx, captures)?
                             } else if matches!(
                                 self.expression_binding(&field)?,
                                 Some(Binding::Value | Binding::Constructor(0))
@@ -803,6 +816,46 @@ impl Parser {
                         Box::new(left),
                         Box::new(right),
                     )
+                }
+                ".={" | ".@{" if self.syntax == SyntaxPolicy::Canonical => {
+                    let mut fields = Vec::new();
+                    let mut edits = Vec::new();
+                    while !self.eat("}") {
+                        let field = self.bundled_path()?;
+                        structural::check_edit_path(&mut fields, &field)?;
+                        let mark = self.origins.len();
+                        let lens = structural::lens(&field, &mut self.origins)?;
+                        self.origins.pop();
+                        edits.push(Tacit {
+                            kind: Kind::Embedded(lens, self.origins.split_off(mark)),
+                            span: field.start..field.end,
+                        });
+                        self.expect(":=")?;
+                        let value = if token.text == ".@{" {
+                            let callback = self.modern_callback(level, cx, 1, captures)?;
+                            let span = callback.span.clone();
+                            Tacit {
+                                kind: Kind::FunctionArg(Box::new(callback), 1),
+                                span,
+                            }
+                        } else {
+                            self.modern_term(level, cx, Position::Branch, captures)?
+                        };
+                        edits.push(value);
+                        self.data_separator()?;
+                    }
+                    if fields.is_empty() {
+                        return self.err("structural edit bundle requires at least one field");
+                    }
+                    edits.push(if boundary(self.peek()) && cx.cx.arity == 1 {
+                        Tacit {
+                            kind: Kind::Input(0),
+                            span: start..token.end,
+                        }
+                    } else {
+                        self.modern_term(level, cx, Position::Branch, captures)?
+                    });
+                    Kind::EditBundle(token.text.clone(), edits)
                 }
                 ".=" | ".@" => {
                     let field = self.next()?;
@@ -1037,14 +1090,28 @@ impl Parser {
         cx: Modern,
         captures: &mut Vec<Capture>,
     ) -> PResult<Kind> {
-        let first = self.modern_term(level, cx, Position::Root, captures)?;
+        let explicit_first =
+            self.explicit_product_reference() && self.find(self.pos, &[","], &[")"]).is_some();
+        let mut first = self.modern_term(
+            level,
+            cx,
+            if explicit_first {
+                Position::Callback
+            } else {
+                Position::Root
+            },
+            captures,
+        )?;
         if self.eat(",") {
+            if explicit_first {
+                first = Self::as_product_value(first);
+            }
             let mut terms = vec![first];
             loop {
                 if terms.len() >= MAX_BRANCHES {
                     return self.err("tacit tuple arity limit exceeded");
                 }
-                terms.push(self.modern_term(level, cx, Position::Root, captures)?);
+                terms.push(self.modern_product_member(level, cx, captures)?);
                 if !self.eat(",") {
                     break;
                 }
@@ -1055,6 +1122,102 @@ impl Parser {
             self.expect(")")?;
             Ok(first.kind)
         }
+    }
+
+    // A written nested group disambiguates projection-selection from a
+    // record of lexical puns. Never inspect identifiers or their value types.
+    fn has_nested_selection(&self) -> bool {
+        let mut index = self.pos;
+        while index < self.toks.len() && self.at(index) != "}" {
+            if crate::lexer::is_ident(self.at(index))
+                && self.at(index + 1) == ".{"
+                && self.toks[index].end == self.toks[index + 1].start
+            {
+                return true;
+            }
+            if Delimiter::opening(self.at(index)).is_some() {
+                let Some(end) = self.end_of_group(index) else {
+                    return false;
+                };
+                index = end;
+            }
+            index += 1;
+        }
+        false
+    }
+
+    fn nested_selection(&mut self, prefix: &str, depth: usize) -> PResult<Vec<(String, Tacit)>> {
+        if depth >= MAX_DEPTH {
+            return self.err("nested record selection depth limit exceeded");
+        }
+        let mut fields = Vec::new();
+        let mut seen = std::collections::HashSet::new();
+        while !self.eat("}") {
+            if fields.len() >= MAX_BRANCHES {
+                return self.err("nested record selection field limit exceeded");
+            }
+            let field = self.next()?;
+            if !crate::lexer::is_ident(&field.text) {
+                return Err(Error::new(
+                    field.start,
+                    "expected a named field in nested record selection",
+                )
+                .with_excerpt(field.end));
+            }
+            if !seen.insert(field.text.clone()) {
+                return Err(Error::new(
+                    field.start,
+                    format!("duplicate record field `{}`", field.text),
+                )
+                .with_excerpt(field.end));
+            }
+            let path = format!("{prefix}.{}", field.text);
+            structural::check_path(&path, field.start..field.end)?;
+            let kind = if self.offset() == field.end && self.eat(".{") {
+                Kind::Record(self.nested_selection(&path, depth + 1)?)
+            } else {
+                Kind::Reference(path)
+            };
+            let span = field.start..self.toks[self.pos - 1].end;
+            fields.push((field.text, Tacit { kind, span }));
+            self.data_separator()?;
+        }
+        if fields.is_empty() {
+            return self.err("nested record selection requires at least one field");
+        }
+        Ok(fields)
+    }
+
+    fn explicit_product_reference(&self) -> bool {
+        self.syntax == SyntaxPolicy::Canonical
+            && (matches!(self.peek(), "&" | "&{") || self.peek().starts_with("&\""))
+    }
+
+    fn as_product_value(mut term: Tacit) -> Tacit {
+        if let Kind::Nested(expr, origins) = term.kind {
+            term.kind = Kind::Embedded(expr, origins);
+        }
+        term
+    }
+
+    fn modern_product_member(
+        &mut self,
+        level: usize,
+        cx: Modern,
+        captures: &mut Vec<Capture>,
+    ) -> PResult<Tacit> {
+        let explicit = self.explicit_product_reference();
+        let position = if explicit {
+            Position::Callback
+        } else {
+            Position::Root
+        };
+        let term = self.modern_term(level, cx, position, captures)?;
+        Ok(if explicit {
+            Self::as_product_value(term)
+        } else {
+            term
+        })
     }
 
     fn mark_tacit_projection(&self, cx: Modern) -> PResult<()> {

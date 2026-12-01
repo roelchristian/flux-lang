@@ -213,3 +213,136 @@ impl Parser {
         ))
     }
 }
+
+pub(super) const MAX_EDITS: usize = 12;
+
+pub(super) fn check_edit_path(fields: &mut Vec<String>, field: &Token) -> PResult<()> {
+    let prefix = |a: &str, b: &str| {
+        a == b
+            || b.strip_prefix(a)
+                .is_some_and(|suffix| suffix.starts_with('.'))
+    };
+    if fields.len() >= MAX_EDITS {
+        return Err(Error::new(
+            field.start,
+            "structural edit bundle exceeds the field limit",
+        )
+        .with_excerpt(field.end));
+    }
+    if fields
+        .iter()
+        .any(|other| prefix(other, &field.text) || prefix(&field.text, other))
+    {
+        return Err(
+            Error::new(field.start, "overlapping paths in structural edit bundle")
+                .with_excerpt(field.end),
+        );
+    }
+    fields.push(field.text.clone());
+    Ok(())
+}
+
+// Construct lenses and edit operands in authored order, then evaluate the
+// root exactly once. Applying the generated lambda subsequently performs
+// disjoint edits left to right. No source names can capture its parameters.
+pub(super) fn lower_bundle(
+    spelling: &str,
+    edits: Vec<Expr>,
+    detached: Vec<Origin>,
+    span: Range<usize>,
+    origins: &mut Vec<Origin>,
+) -> Expr {
+    let op = spelling.strip_suffix('{').expect("edit opener");
+    let name = update_builtin(op).expect("checked edit operator").canonical;
+    let formals: Vec<_> = (0..edits.len())
+        .map(|i| format!("\0edit:{}:{i}", span.start))
+        .collect();
+    let pair_count = (formals.len() - 1) / 2;
+    // Each nested update visits its lens/value first. Emit those child
+    // origins outermost-first, followed by the innermost (root) argument.
+    let mut pairs: Vec<_> = formals[..formals.len() - 1]
+        .chunks_exact(2)
+        .rev()
+        .map(|pair| {
+            [
+                originated(Expr::Name(pair[0].clone()), None, origins),
+                originated(Expr::Name(pair[1].clone()), None, origins),
+            ]
+        })
+        .collect();
+    let mut root = originated(Expr::Name(formals[pair_count * 2].clone()), None, origins);
+    while let Some([lens, value]) = pairs.pop() {
+        root = originated(
+            Expr::Call(name.into(), vec![lens, value, root]),
+            Some(span.clone()),
+            origins,
+        );
+    }
+    let function = originated(Expr::Lambda(formals, Box::new(root)), None, origins);
+    origins.extend(detached);
+    let args = originated(Expr::Tuple(edits), None, origins);
+    Expr::Call("@@".into(), vec![function, args])
+}
+
+impl Parser {
+    pub(super) fn bundled_path(&mut self) -> PResult<Token> {
+        let mut token = self.next()?;
+        if !token.text.split('.').all(is_ident) {
+            return Err(Error::new(
+                token.start,
+                "expected a bare named path in structural edit bundle",
+            )
+            .with_excerpt(token.end));
+        }
+        token.text.insert(0, '.');
+        while let Some(next) = self
+            .toks
+            .get(self.pos)
+            .filter(|next| next.start == token.end && selector(&next.text))
+        {
+            token.end = next.end;
+            token.text.push_str(&next.text);
+            self.pos += 1;
+            check_path(&token.text, token.start..token.end)?;
+        }
+        Ok(token)
+    }
+
+    pub(super) fn structural_update_bundle(
+        &mut self,
+        token: &Token,
+        effect: bool,
+    ) -> PResult<Expr> {
+        let mut fields = Vec::new();
+        let mut edits = Vec::new();
+        let mark = self.origins.len();
+        while !self.eat("}") {
+            let field = self.bundled_path()?;
+            check_edit_path(&mut fields, &field)?;
+            if self.depth + segments(&field.text) + MAX_EDITS + 3 >= 256 {
+                return self.err("expression depth limit exceeded");
+            }
+            edits.push(lens(&field, &mut self.origins)?);
+            self.expect(":=")?;
+            edits.push(if token.text == ".@{" {
+                self.callback_operand(effect)?
+            } else {
+                self.expr(effect)?
+            });
+            self.data_separator()?;
+        }
+        if fields.is_empty() {
+            return self.err("structural edit bundle requires at least one field");
+        }
+        edits.push(self.expr(effect)?);
+        let span = token.start..self.toks[self.pos - 1].end;
+        let detached = self.origins.split_off(mark);
+        Ok(lower_bundle(
+            &token.text,
+            edits,
+            detached,
+            span,
+            &mut self.origins,
+        ))
+    }
+}

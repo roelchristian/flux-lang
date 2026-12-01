@@ -60,6 +60,7 @@ enum Kind {
     Compose(Box<Tacit>, Box<Tacit>),
     BindCompose(Box<Tacit>, Box<Tacit>),
     SameKeyJoin(String, Box<Tacit>, Box<Tacit>, Box<Tacit>),
+    EditBundle(String, Vec<Tacit>),
     Chain(Vec<Tacit>),
     Pair(Vec<Tacit>),
     Sequence(Vec<Tacit>),
@@ -176,6 +177,15 @@ fn branch(tacit: Tacit, cx: Context, origins: &mut Vec<Origin>) -> Expr {
             let g = function(*g, cx.function(), origins, true);
             let h = branch(*h, cx, origins);
             Expr::Call("@>>".into(), vec![g, h])
+        }
+        Kind::EditBundle(spelling, operands) => {
+            let mark = origins.len();
+            let edits = operands
+                .into_iter()
+                .map(|edit| branch(edit, cx, origins))
+                .collect();
+            let detached = origins.split_off(mark);
+            structural::lower_bundle(&spelling, edits, detached, span.clone(), origins)
         }
         Kind::SameKeyJoin(name, key, left, right) => {
             let key_start = origins.len();

@@ -59,7 +59,7 @@ impl Delimiter {
     pub(crate) fn opening(text: &str) -> Option<Self> {
         match text {
             "{" | "!{" | "!^{" | "#{" | "{." | "?{" | ".{" | "|{" | "|>{" | "|>>{" | "^{"
-            | "&{" => Some(Self::Brace),
+            | "&{" | ".={" | ".@{" => Some(Self::Brace),
             "[" | "#[" | "[|" => Some(Self::Bracket),
             "(" => Some(Self::Paren),
             _ => None,
@@ -802,7 +802,7 @@ fn lex_with<const TEXTUS: bool>(
         }
         let start = i;
         if TEXTUS {
-            if let Some(op) = [".=", "*=:", "*?:", "=:/"]
+            if let Some(op) = [".={", ".@{", ".=", "*=:", "*?:", "=:/"]
                 .into_iter()
                 .find(|op| bytes[i..].starts_with(op.as_bytes()))
             {

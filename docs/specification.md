@@ -1,6 +1,6 @@
 # Flux language reference
 
-**Draft 0.79 Contractio III**
+**Draft 0.80 Structura II**
 
 Normative language and library rules, with reference implementation limits
 identified separately. See [examples](../examples/README.md),
@@ -1145,11 +1145,35 @@ value must have the same field type. They do not mutate, unwrap a context
 or execute an action. First-class lenses remain available for dynamically
 chosen paths. In a unary tacit body the root may be omitted.
 
+Bundle independent edits with `.={status := "closed", customer.active := 0b} row`
+or `.@{customer.name := normalize, amount := (* . 2z)} row`. Each key is a
+bare, attached path of named fields. Duplicate paths and paths that contain
+another edit path are rejected, in either order. Sibling paths are allowed.
+An edit bundle contains one to twelve entries. Evaluate edit operands once
+in source order, then evaluate the root once, then perform edits in source
+order. Transformations receive the old value of their selected field.
+These are the same checked immutable field operations as `.=` and `.@`;
+there is no implicit forcing, unwrapping, or mutation.
+
 A field name alone, `.{site, slot}`, uses the corresponding lexical value
 and keeps the authored field order. A structural record in a tacit body may
 use attached projection puns, `.{.site, .slot, millimetres := .level}`.
 A projection pun takes its output label from the last named segment.
 A name appearing twice after pun expansion is a duplicate field error.
+Tuple and record members in a tacit product share the enclosing input:
+`describe => (#, +/)` returns a count and sum, whereas
+`describe => .{count := #, total := +/, operation := &+/}`
+also stores the summation function without applying it. A written `&`
+at the start of a product member supplies a first-class function value.
+Ordinary overload rules still apply; for example, a signature may need
+to distinguish the source of a cardinality from a sequence, array, or table.
+
+A written nested selection, `select => .{customer.{id, name}, amount, date}`,
+takes its field names from the unary input, not from lexical variables.
+It reconstructs a structural record, keeping the selected fields in their
+written order and nesting the customer subrecord under `customer`. This
+form uses bare field names and one or more attached nested groups. It
+does not implicitly enter an Optional or Result field.
 
 A table is an ordered collection of same-type record or tuple rows.
 `#[...]` builds a table; `#:` takes a row sequence or nonempty record of

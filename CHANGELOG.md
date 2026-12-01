@@ -4,6 +4,13 @@ Current rules: [language reference](docs/specification.md). Early drafts, plans,
 reviews, and measurements survive in the [pinned archive index](https://github.com/roelchristian/flux-lang/blob/7562ea9f8b3048f92ce858d7646409f69f977d50/docs/archive/README.md).
 For later snapshots, use the [reference history](https://github.com/roelchristian/flux-lang/commits/main/docs/specification.md).
 
+## Draft 0.80 Structura II
+
+- Lift tuple and record products in tacit bodies while preserving an
+  explicitly reified function as data.
+- Project nested record structures and perform ordered bundled immutable
+  replacement or transformation. Reject duplicate and overlapping paths.
+
 ## Draft 0.79 Contractio III
 
 - Attach a checked unary or dyadic mapping to an ordered reduction,
