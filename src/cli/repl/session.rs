@@ -15,6 +15,7 @@ use std::{
     borrow::Cow,
     io::{BufRead, Write},
     path::{Path, PathBuf},
+    sync::Arc,
     time::{Duration, Instant},
 };
 
@@ -28,7 +29,8 @@ pub(super) struct Host<'a> {
 }
 
 pub(super) struct Session {
-    declarations: Vec<(PathBuf, String)>,
+    declarations: Vec<(PathBuf, Arc<str>)>,
+    source_cache: modules::ReplSourceCache,
     expressions: Vec<String>,
     checked: Option<SessionInspection>,
     inspected: Option<InspectedExpression>,
@@ -183,6 +185,7 @@ impl Session {
     pub(super) fn new(options: RuntimeOptions, interactive: bool) -> Self {
         Self {
             declarations: vec![(PathBuf::from(ROOT), PRELUDE.into())],
+            source_cache: modules::ReplSourceCache::default(),
             expressions: Vec::new(),
             checked: None,
             inspected: None,
@@ -194,14 +197,19 @@ impl Session {
 
     pub(super) fn reset(&mut self) {
         self.declarations.truncate(1);
+        self.source_cache = modules::ReplSourceCache::default();
         self.checked = None;
         self.inspected = None;
     }
 
-    fn candidate(&self, origin: &Path, text: &str) -> Result<LoadedProgram, modules::LoadError> {
+    fn candidate(
+        &mut self,
+        origin: &Path,
+        text: &str,
+    ) -> Result<LoadedProgram, modules::LoadError> {
         let mut fragments = self.declarations.clone();
-        fragments.push((origin.to_owned(), text.to_owned()));
-        modules::load_repl_parts(ROOT, &fragments)
+        fragments.push((origin.to_owned(), Arc::from(text)));
+        modules::load_repl_parts_cached(ROOT, &fragments, &mut self.source_cache)
     }
 
     fn load_error(&self, error: &modules::LoadError, snippet: Option<&Snippet<'_>>) -> String {
@@ -260,7 +268,7 @@ impl Session {
         // Check the entire candidate without executing any initializer. Only
         // success changes declarations or the cached compiler metadata.
         let checked = inspect_session(loaded).map_err(|e| self.diagnostic(loaded, &e, snippet))?;
-        self.declarations.push((origin, text));
+        self.declarations.push((origin, Arc::from(text)));
         self.checked = Some(checked);
         self.inspected = None;
         Ok(())
@@ -505,8 +513,9 @@ impl Session {
     fn inspection(&mut self) -> Result<&SessionInspection, String> {
         // Re-open the static source graph before reusing typed metadata.
         // Dependency edits must never leave :sig/:scope displaying stale types.
-        let loaded = modules::load_repl_parts(ROOT, &self.declarations)
-            .map_err(|e| self.load_error(&e, None))?;
+        let loaded =
+            modules::load_repl_parts_cached(ROOT, &self.declarations, &mut self.source_cache)
+                .map_err(|e| self.load_error(&e, None))?;
         if !self
             .checked
             .as_ref()
