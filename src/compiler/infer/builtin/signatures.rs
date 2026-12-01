@@ -91,7 +91,10 @@ impl Engine<'_> {
             "df.schema" | "df.describe" => self.tabular_inspection(n, &xs[0])?,
             op if op.starts_with("query.") && arity.is_some() => self.query_types(op, xs, want)?,
             op if op == "form"
-                || op == "\0contractio.contract"
+                || matches!(
+                    op,
+                    "\0contractio.contract" | crate::core::derivatio::PAIR_MAP
+                )
                 || (op.starts_with("arr.") && arity.is_some())
                 || spec
                     .and_then(|entry| entry.op)

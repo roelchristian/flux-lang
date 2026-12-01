@@ -77,3 +77,96 @@ sum_ref := &+/.amount
         );
     }
 }
+
+#[test]
+fn paired_sequence_map_matches_expanded_order_and_empty_reduction() {
+    let fixture = Fixture::canonical(
+        r#"
+pair(a:z,b:z):z := - a b
+sub(a:z,b:z):z := - a b
+left := [10z 20z 30z]
+right := [1z 2z 3z]
+empty : [z] := []
+normal => sub/pair
+reified := &sub/pair
+part := @ reified left
+mapped := @: (&(pair .1 .2)) (*. left right)
+!^ =>
+    ! print (sub/pair left right, @/ sub mapped, normal left right, @ part right)
+    ! print (+/* empty empty, */* empty empty, sub/pair empty empty)
+"#,
+    );
+    super::fixture::canonical_execution_matrix(&fixture, &[], |out| {
+        assert!(out.status.success() && out.stderr.is_empty(), "{out:?}");
+        assert_eq!(
+            out.stdout,
+            b"(?1 -36, ?1 -36, ?1 -36, ?1 -36)\n(0, 1, ?0)\n"
+        );
+    });
+}
+
+#[test]
+fn paired_sequence_map_validates_length_and_completes_before_reduction() {
+    let make = |right| {
+        format!(
+            r#"
+none : ?z := ?0
+pair(a:z,b:z):z := ? (= b 3z) (?! none) (* a b)
+reduce(a:z,b:z):z := :z (/ 1z 0z)
+x := reduce/pair [1z 1z 1z] {right}
+!^ =>
+    ! print x
+"#,
+        )
+    };
+    use super::fixture::assert_canonical_runtime_fault;
+    for (right, fault) in [
+        ("[3z]", "zip requires equal lengths"),
+        ("[1z 2z 3z]", "cannot unwrap ?0"),
+        ("[1z 2z 4z]", "division by zero"),
+    ] {
+        assert_canonical_runtime_fault(&make(right), &[], b"", fault);
+    }
+}
+
+#[test]
+fn paired_sequence_map_does_not_retain_materialized_zip_tuples() {
+    use flux_lang::{
+        parser::parse,
+        semantic::{prepare, Mode, Policy},
+        FsInput, RuntimeOptions,
+    };
+
+    fn profile(expr: &str, optimize: bool) -> (usize, usize) {
+        let ast = parse(&format!(
+            "left := .. 1z 1000z\nright := .. 1z 1000z\nx := {expr}\n!^ =>\n    ! print x\n"
+        ))
+        .unwrap();
+        let prepared = prepare(&ast, Mode::Inspection, Policy::TypedOnly).unwrap();
+        let mut output = Vec::new();
+        let result = prepared
+            .view_timed_with_host_options(
+                &mut FsInput,
+                &mut std::io::empty(),
+                &[],
+                &mut output,
+                RuntimeOptions {
+                    optimize,
+                    ..RuntimeOptions::default()
+                },
+            )
+            .unwrap();
+        assert_eq!(output, b"333833500\n");
+        (
+            result.stats.tracked_peak_bytes.unwrap(),
+            result.stats.work_used,
+        )
+    }
+
+    let paired = profile("+/* left right", false);
+    assert_eq!(profile("+/* left right", true), paired);
+    for optimize in [false, true] {
+        let expanded = profile("+/ (@: (&(* .1 .2)) (*. left right))", optimize);
+        assert!(expanded.0 > paired.0, "{expanded:?} vs {paired:?}");
+    }
+}

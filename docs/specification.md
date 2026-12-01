@@ -1864,9 +1864,12 @@ In canonical source, `R/F` attaches a mapping callback to a reduction.
 `F` can be a lexically known unary callable, attached projection path,
 or parenthesized unary tacit section. A lexically known binary callable
 takes two strict sequences of equal length; its arguments are paired
-by position. The entire mapping completes before the sequence
-reduction runs. Neither a callback nor an action returned in a
-mapped element is executed implicitly beyond this checked application.
+by position. The mapper is evaluated once, before both sources. The
+sources must have equal lengths and the mapped buffer must be admitted
+before any callback runs. Pairs are not materialized as a separate tuple
+sequence; the entire ordered map still completes before the reducer runs.
+Neither a callback nor an action returned in a mapped element is executed
+implicitly beyond this checked application.
 
 ```flux
 xs := [1z 2z 3z]

@@ -254,6 +254,13 @@ pub static REGISTRY: &[Builtin] = with_math_catalog!(math_registry(
         Fold,
         Collection
     ),
+    internal!(
+        SequencePairMap,
+        "\0contractio.pair-map",
+        3,
+        Household,
+        Collection
+    ),
     internal!(ArrayGather, "arr.gather", 3, Lookup, Collection),
     internal!(ArrayScatter, "arr.scatter", 4, Household, Collection),
     internal!(ArrayWindow, "arr.window", 3, Household, Collection),

@@ -406,6 +406,7 @@ pub enum CoreOp {
     ArrayFoldAxes,
     ArrayContract,
     ArrayDerivedContract,
+    SequencePairMap,
     ArrayGather,
     ArrayScatter,
     ArrayWindow,
