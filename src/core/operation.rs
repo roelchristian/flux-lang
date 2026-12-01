@@ -510,6 +510,23 @@ pub enum CoreOp {
     ActOptRecover,
 }
 
+#[derive(Clone, Copy)]
+pub(crate) enum CollectionFamily {
+    Stream,
+    Query,
+}
+
+impl CollectionFamily {
+    pub(crate) const ALL: [Self; 2] = [Self::Stream, Self::Query];
+
+    pub(crate) const fn label(self) -> &'static str {
+        match self {
+            Self::Stream => "stream",
+            Self::Query => "query",
+        }
+    }
+}
+
 impl CoreOp {
     /// Ordinary sequence neighborhoods are not overloaded on dense arrays.
     pub(crate) const fn sequence_window_map(self) -> bool {
@@ -537,7 +554,7 @@ impl CoreOp {
     /// The unit never infers its context from the operand. In particular, a
     /// contextual payload may be wrapped in an entirely different context.
     pub(crate) fn contextual_pure(output: &Type) -> Option<Self> {
-        ContextForm::Pure.builtin_kernel(ContextKind::outer(output)?)
+        Self::ContextPure.contextual_kernel_for(ContextKind::outer(output)?)
     }
 
     pub(crate) fn context_selector<'a>(
@@ -582,8 +599,10 @@ impl CoreOp {
     }
 
     pub(crate) fn context_identity(self, argument: &Type, output: Option<&Type>) -> Option<Self> {
-        let form = ContextForm::alias(self)?;
-        if form == ContextForm::Pure {
+        if !self.context_alias() {
+            return None;
+        }
+        if self == Self::ContextPure {
             let output = output?;
             // Unreachable calls can lose their expected types. The operand
             // cannot return in this case, so this identity never dispatches.
@@ -601,7 +620,7 @@ impl CoreOp {
         } else {
             ContextKind::outer(argument)?
         };
-        form.builtin_kernel(kind)
+        self.contextual_kernel_for(kind)
     }
 
     /// Lexical operand positions that may select a collection implementation.
@@ -617,30 +636,49 @@ impl CoreOp {
 
     /// Select only from an already checked collection type, never its value.
     pub(crate) fn collection_kernel(self, source: &Type) -> Option<Self> {
+        let family = if source.stream_element().is_some() {
+            CollectionFamily::Stream
+        } else if source.query_row().is_some() {
+            CollectionFamily::Query
+        } else {
+            return None;
+        };
+        self.collection_kernel_for(family)
+    }
+
+    pub(crate) const fn collection_kernel_for(self, family: CollectionFamily) -> Option<Self> {
+        use CollectionFamily::*;
         use CoreOp::*;
-        if source.stream_element().is_some() {
-            return Some(match self {
-                Map => StreamMap,
-                Filter => StreamFilter,
-                Take => StreamTake,
-                Drop => StreamDrop,
-                Concat => StreamConcat,
-                Fold => StreamFoldWith,
-                Scan => StreamScan,
-                SequenceWindowMap => StreamWindowMap,
-                SequenceBlockMap => StreamBatchMap,
-                _ => return None,
-            });
+        Some(match (family, self) {
+            (Stream, Map) => StreamMap,
+            (Stream, Filter) => StreamFilter,
+            (Stream, Take) => StreamTake,
+            (Stream, Drop) => StreamDrop,
+            (Stream, Concat) => StreamConcat,
+            (Stream, Fold) => StreamFoldWith,
+            (Stream, Scan) => StreamScan,
+            (Stream, SequenceWindowMap) => StreamWindowMap,
+            (Stream, SequenceBlockMap) => StreamBatchMap,
+            (Query, Filter) => QueryFilter,
+            (Query, SortAsc) => QuerySortAsc,
+            (Query, SortDesc) => QuerySortDesc,
+            _ => return None,
+        })
+    }
+
+    /// Checked contextual specialization of an unqualified surface operation.
+    /// Map retains its shared kernel except on the action contexts; the other
+    /// selector aliases require a concrete contextual kernel at admission.
+    pub(crate) fn contextual_kernel_for(self, kind: ContextKind) -> Option<Self> {
+        if self == Self::Map {
+            return match kind {
+                ContextKind::Action | ContextKind::ActRes | ContextKind::ActOpt => {
+                    ContextForm::Map.builtin_kernel(kind)
+                }
+                _ => None,
+            };
         }
-        if source.query_row().is_some() {
-            return Some(match self {
-                Filter => QueryFilter,
-                SortAsc => QuerySortAsc,
-                SortDesc => QuerySortDesc,
-                _ => return None,
-            });
-        }
-        None
+        ContextForm::alias(self)?.builtin_kernel(kind)
     }
 
     pub(crate) const fn lazy_stream(self) -> bool {

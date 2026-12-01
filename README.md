@@ -3,7 +3,7 @@
 Flux is an executable mathematical notation: a statically typed, tacit-first,
 array-oriented functional language for mathematics, data transformation and
 general computation. Its strict prefix notation writes `+ 2 3` for addition.
-**Draft 0.71 Probatio II** uses the same checked interpreter for scripts and
+**Draft 0.72 Consolidatio II** uses the same checked interpreter for scripts and
 the REPL.
 
 ## Quickstart
@@ -25,8 +25,12 @@ formatting, native documentation and profiling.
 For statistics, try
 `flux examples/statistics/exact-summary.flx` for exact weighted summaries
 or `flux examples/statistics/inference.flx` for real inference with an
-explicit random stream. For contextual programming,
-try [contextual choices](examples/tacit/contextual-choices.flx).
+explicit random stream. For Brevitas, try
+[tacit and explicit pipelines](examples/basics/pipeline.flx),
+[axis-qualified reductions](examples/mathematics/axis-reduction.flx), or
+[deferred observations](examples/tables/deferred-observations.flx).
+The [Brevitas crosswalk](docs/specification.md#brevitas-forms-at-a-glance)
+compares the compact spellings with their expanded forms.
 
 Canonical syntax is the CLI default. For older code, migrate to 0.41
 first, then use `flux migrate --to 0.45 FILE` to update modifier and array
@@ -34,6 +38,8 @@ spellings together. For compact cardinality or pipeline spellings in
 0.51 source, run `flux migrate --to 0.52 FILE`. Migration prints a checked
 candidate without editing the file. Select
 `flux --historical-syntax` to run compatibility source without migrating it.
+[Review Brevitas lexical boundaries](docs/specification.md#brevitas-spelling-changes)
+by hand; the migration command has no Brevitas target.
 
 ## A small program
 

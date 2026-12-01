@@ -51,36 +51,36 @@ pub(super) fn reference(op: Combinator, span: Range<usize>, origins: &mut Vec<Or
             let second = name(SECOND, &span, origins);
             let first = name(INPUT, &span, origins);
             let args = originated(Expr::Tuple(vec![second, first]), None, origins);
-            application("@@", vec![f, args], &span, origins)
+            application(op.lowering_head(), vec![f, args], &span, origins)
         }
         Combinator::Iterate | Combinator::Rank | Combinator::WindowMap => {
             let count = name(LEFT, &span, origins);
             let callback = name(RIGHT, &span, origins);
             let seed = name(INPUT, &span, origins);
-            let operation = match op {
-                Combinator::Iterate => "iter.repeat",
-                Combinator::Rank => "arr.rankmap",
-                Combinator::WindowMap => crate::builtins::WINDOW_MAP,
-                _ => unreachable!("counted modifier"),
-            };
-            application(operation, vec![count, callback, seed], &span, origins)
+            application(
+                op.lowering_head(),
+                vec![count, callback, seed],
+                &span,
+                origins,
+            )
         }
         Combinator::Outer => {
             let callback = name(LEFT, &span, origins);
             let first = name(INPUT, &span, origins);
             let second = name(SECOND, &span, origins);
-            application("arr.outer", vec![callback, first, second], &span, origins)
+            application(
+                op.lowering_head(),
+                vec![callback, first, second],
+                &span,
+                origins,
+            )
         }
         Combinator::Compose | Combinator::BindCompose => {
             let f = name(op.parameters()[0], &span, origins);
             let g = name(RIGHT, &span, origins);
             let value = name(INPUT, &span, origins);
             let mapped = application("@", vec![g, value], &span, origins);
-            let application_head = match op {
-                Combinator::BindCompose => "@>>",
-                _ => "@",
-            };
-            application(application_head, vec![f, mapped], &span, origins)
+            application(op.lowering_head(), vec![f, mapped], &span, origins)
         }
         Combinator::Pair | Combinator::Product => {
             let mut apply = |function, field: &str| {
@@ -90,7 +90,7 @@ pub(super) fn reference(op: Combinator, span: Range<usize>, origins: &mut Vec<Or
                     Combinator::Product => application(field, vec![input], &span, origins),
                     _ => input,
                 };
-                application("@", vec![function, input], &span, origins)
+                application(op.lowering_head(), vec![function, input], &span, origins)
             };
             let first = apply(LEFT, ".1");
             let second = apply(RIGHT, ".2");

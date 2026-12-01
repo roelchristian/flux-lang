@@ -668,8 +668,9 @@ impl Parser {
                         kind: Kind::Embedded(lens, self.origins.split_off(mark)),
                         span: field.start..field.end,
                     };
-                    let over = token.text == ".@";
-                    let value = if over {
+                    let builtin = structural::update_builtin(&token.text)
+                        .expect("registered structural update");
+                    let value = if builtin.op == Some(crate::core::operation::CoreOp::RecOver) {
                         let f = self.modern_callback(level, cx, 1, captures)?;
                         let span = f.span.clone();
                         Tacit {
@@ -687,10 +688,7 @@ impl Parser {
                     } else {
                         self.modern_term(level, cx, Position::Branch, captures)?
                     };
-                    Kind::Direct(
-                        if over { "rec.over" } else { "rec.set" }.into(),
-                        vec![source, value, root],
-                    )
+                    Kind::Direct(builtin.canonical.into(), vec![source, value, root])
                 }
                 spelling if spelling.starts_with("&\"") => {
                     let mark = self.origins.len();

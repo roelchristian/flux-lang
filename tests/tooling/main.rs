@@ -7,6 +7,7 @@ mod cli;
 mod constantia;
 mod instrumenta;
 mod layout;
+mod operation_catalogue;
 mod repl;
 
 mod migration;

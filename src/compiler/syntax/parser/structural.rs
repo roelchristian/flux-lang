@@ -1,10 +1,21 @@
 //! Attached structural syntax lowers to checked projections and lenses.
 use super::{originated, Expr, Origin, PResult, Parser, Stmt};
 use crate::{
+    builtins,
+    core::operation::CoreOp,
     lexer::{is_ident, Token},
     Error,
 };
 use std::ops::Range;
+
+pub(crate) fn update_builtin(spelling: &str) -> Option<&'static builtins::Builtin> {
+    let op = match spelling {
+        ".=" => CoreOp::RecSet,
+        ".@" => CoreOp::RecOver,
+        _ => return None,
+    };
+    builtins::for_operation(op)
+}
 
 const MAX_PATH: usize = 24;
 
@@ -189,15 +200,15 @@ impl Parser {
             return self.err("expression depth limit exceeded");
         }
         let lens = lens(&field, &mut self.origins)?;
-        let over = token.text == ".@";
-        let value = if over {
+        let builtin = update_builtin(&token.text).expect("registered structural update");
+        let value = if builtin.op == Some(CoreOp::RecOver) {
             self.callback_operand(effect)?
         } else {
             self.expr(effect)?
         };
         let root = self.expr(effect)?;
         Ok(Expr::Call(
-            if over { "rec.over" } else { "rec.set" }.into(),
+            builtin.canonical.into(),
             vec![lens, value, root],
         ))
     }

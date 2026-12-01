@@ -23,7 +23,7 @@ mod patterns;
 mod pipelines;
 mod program;
 mod structural;
-pub(crate) use structural::is_same_key_scope;
+pub(crate) use structural::{is_same_key_scope, update_builtin as structural_update_builtin};
 mod tacit;
 #[cfg(test)]
 mod tests;
@@ -39,7 +39,9 @@ pub use ast::{
     MatchPatternKind, MemberKind, ModuleMember, Program, RecoveryCase, RecoveryPattern, Stmt,
     SyntaxId, Variant,
 };
-pub(crate) use axes::qualifier_head as axis_qualifier_head;
+pub(crate) use axes::{
+    qualifier_forms as axis_qualifier_forms, qualifier_head as axis_qualifier_head,
+};
 pub(crate) use combinators::{
     combinator_operands, is_context_composition, shape_combinator, ShapeCombinator,
 };

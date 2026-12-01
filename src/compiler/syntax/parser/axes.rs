@@ -2,11 +2,76 @@
 use super::{originated, Expr, Origin, PResult, Parser, SyntaxPolicy};
 use crate::{builtins, lexer::Token, Error};
 
+pub(crate) struct AxisForm {
+    pub(crate) builtin: &'static str,
+    pub(crate) minimum: usize,
+    pub(crate) exact: bool,
+    list: bool,
+}
+
+impl AxisForm {
+    const fn exact(builtin: &'static str, minimum: usize, list: bool) -> Self {
+        Self {
+            builtin,
+            minimum,
+            exact: true,
+            list,
+        }
+    }
+
+    const fn at_least(builtin: &'static str, minimum: usize) -> Self {
+        Self {
+            builtin,
+            minimum,
+            exact: false,
+            list: true,
+        }
+    }
+
+    fn accepts(&self, count: usize) -> bool {
+        count == self.minimum || (!self.exact && count > self.minimum)
+    }
+}
+
+/// One table drives qualifier recognition, lexical dispatch and help.
+pub(crate) fn qualifier_forms(spelling: &str) -> &'static [AxisForm] {
+    match spelling {
+        "+/" => const { &[AxisForm::exact("arr.sum_axis", 1, false)] },
+        "@/" => {
+            const {
+                &[
+                    AxisForm::exact("arr.red", 1, false),
+                    AxisForm::at_least("arr.reds", 2),
+                ]
+            }
+        }
+        "/:" => {
+            const {
+                &[
+                    AxisForm::exact("arr.fold", 1, false),
+                    AxisForm::at_least("arr.folds", 2),
+                ]
+            }
+        }
+        "\\:" => const { &[AxisForm::exact("arr.scana", 1, false)] },
+        "|:" => const { &[AxisForm::at_least("arr.axes", 0)] },
+        ".:" => const { &[AxisForm::exact("arr.gather", 1, false)] },
+        ".=" => const { &[AxisForm::exact("arr.scatter", 1, false)] },
+        "@[]" => const { &[AxisForm::at_least("arr.@[]", 1)] },
+        "@:" => {
+            const {
+                &[
+                    AxisForm::exact("arr.rankmap", 1, false),
+                    AxisForm::exact("arr.rank2", 2, true),
+                ]
+            }
+        }
+        _ => &[],
+    }
+}
+
 pub(crate) fn qualifier_head(spelling: &str) -> bool {
-    matches!(
-        spelling,
-        "+/" | "@/" | "/:" | "\\:" | "|:" | ".:" | ".=" | "@[]" | "@:"
-    )
+    !qualifier_forms(spelling).is_empty()
 }
 
 pub(super) struct AxisQualifier {
@@ -77,40 +142,33 @@ impl Parser {
                 );
             }
             if dimensions.len() == crate::core::shape::MAX_RANK {
-                return Err(
-                    Error::new(token.start, "axis/rank qualifier rank exceeds 16")
-                        .with_excerpt(token.end),
-                );
+                return Err(Error::new(
+                    token.start,
+                    format!(
+                        "axis/rank qualifier rank exceeds {}",
+                        crate::core::shape::MAX_RANK
+                    ),
+                )
+                .with_excerpt(token.end));
             }
             dimensions.push(Expr::Num(format!("{n}n")));
         }
-        let count = dimensions.len();
-        let (name, list) = match (self.at(start), count) {
-            ("+/", 1) => ("arr.sum_axis", false),
-            ("@/", 1) => ("arr.red", false),
-            ("@/", 2..) => ("arr.reds", true),
-            ("/:", 1) => ("arr.fold", false),
-            ("/:", 2..) => ("arr.folds", true),
-            ("\\:", 1) => ("arr.scana", false),
-            ("|:", _) => ("arr.axes", true),
-            (".:", 1) => ("arr.gather", false),
-            (".=", 1) => ("arr.scatter", false),
-            ("@[]", 1..) => ("arr.@[]", true),
-            ("@:", 1) => ("arr.rankmap", false),
-            ("@:", 2) => ("arr.rank2", true),
-            _ => {
-                return Err(Error::new(
+        let form = qualifier_forms(self.at(start))
+            .iter()
+            .find(|form| form.accepts(dimensions.len()))
+            .ok_or_else(|| {
+                Error::new(
                     open.start,
                     "wrong number of literals in axis/rank qualifier",
                 )
-                .with_excerpt(self.toks[close].end));
-            }
-        };
+                .with_excerpt(self.toks[close].end)
+            })?;
         Ok(Some((
             AxisQualifier {
-                builtin: builtins::lookup(name).expect("registered qualified array operation"),
+                builtin: builtins::lookup(form.builtin)
+                    .expect("registered qualified array operation"),
                 dimensions,
-                list,
+                list: form.list,
                 span: open.start..self.toks[close].end,
             },
             close + 1,
