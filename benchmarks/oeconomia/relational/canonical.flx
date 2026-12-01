@@ -1,0 +1,8 @@
+ledger := #[.{id := 1z, amount := 8z} .{id := 2z, amount := 5z} .{id := 1z, amount := 3z}]
+accounts := #[.{id := 2z, name := "silver"} .{id := 1z, name := "gold"}]
+report := |> =>
+    ledger
+    *=[.id] accounts
+    >:[.1.amount]
+!^ =>
+    ! print (@: .2.name report, @: .1.amount report)

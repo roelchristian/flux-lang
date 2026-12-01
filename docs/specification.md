@@ -1,6 +1,6 @@
 # Flux language reference
 
-**Draft 0.84 Notatio**
+**Draft 0.85 Oeconomia**
 
 Normative language and library rules, with reference implementation limits
 identified separately. See [examples](../examples/README.md),

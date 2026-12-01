@@ -1,0 +1,4 @@
+original := .{customer := .{name := "Ada", active := 1b}, amount := 5z}
+updated := .={customer.active := 0b, amount := 8z} original
+!^ =>
+    ! print (.customer.name updated, .customer.active updated, .amount updated, .amount original)

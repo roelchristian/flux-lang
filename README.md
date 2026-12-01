@@ -3,8 +3,12 @@
 Flux is an executable mathematical notation: a statically typed, tacit-first,
 array-oriented functional language for mathematics, data transformation and
 general computation. Its strict prefix notation writes `+ 2 3` for addition.
-**Draft 0.84 Notatio** uses the same checked interpreter for scripts and
+**Draft 0.85 Oeconomia** uses the same checked interpreter for scripts and
 the REPL.
+
+The [Oeconomia corpus](benchmarks/oeconomia/README.md) checks that compact
+programs have the same observable results as their expanded equivalents
+and records how much source notation each uses.
 
 ## Quickstart
 

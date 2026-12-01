@@ -1,0 +1,3 @@
+spread/2 : z -> z -> z => -
+!^ =>
+    ! print (spread 10z 3z, spread/ [10z 3z 2z])

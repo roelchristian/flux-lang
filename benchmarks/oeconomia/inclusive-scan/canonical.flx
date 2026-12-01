@@ -1,0 +1,3 @@
+balances := +\ [5z -2z 7z]
+!^ =>
+    ! print balances
