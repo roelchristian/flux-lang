@@ -434,13 +434,7 @@ pub(in crate::hir_eval) fn order(a: &V, b: &V) -> NumericResult<Ordering> {
             (wide::Wide::Exact { ratio: a, .. }, wide::Wide::Exact { ratio: b, .. }) => {
                 Ok(a.cmp(b))
             }
-            (wide::Wide::Decimal(a), wide::Wide::Decimal(b)) => {
-                // Equal positive denominators do not need to be materialised.
-                match a.order_at_same_scale(b) {
-                    Some(cmp) => Ok(cmp),
-                    None => Ok(a.exact()?.cmp(&b.exact()?)),
-                }
-            }
+            (wide::Wide::Decimal(a), wide::Wide::Decimal(b)) => Ok(a.numeric_order(b)),
             (wide::Wide::Exact { ratio: a, .. }, wide::Wide::Decimal(b)) => Ok(a.cmp(&b.exact()?)),
             (wide::Wide::Decimal(a), wide::Wide::Exact { ratio: b, .. }) => Ok(a.exact()?.cmp(b)),
         },
