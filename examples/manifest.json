@@ -473,6 +473,10 @@
     "stdout": "11\n?1 [2 3]\n"
   },
   {
+    "entry": "examples/tacit/derived-reductions.flx",
+    "stdout": "(5, [10 7 5], ?1 5)\n(?1 7, ?0)\n"
+  },
+  {
     "entry": "examples/tacit/calculus.flx",
     "stdout": "(array [2] [7 11], 5/8, -4)\n"
   },

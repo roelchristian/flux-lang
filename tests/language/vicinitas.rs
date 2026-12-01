@@ -1,44 +1,17 @@
 //! Conformance of the sequence-only prefix, suffix and block maps.
-use super::fixture::Fixture;
-use crate::support::{configure_execution, script_command, script_output};
+use super::fixture::{assert_canonical_runtime_fault, assert_canonical_runtime_success, Fixture};
+use crate::support::script_output;
 use flux_lang::{lexer, parser, parser::SyntaxPolicy};
-use std::{fmt::Write, process::Output};
+use std::fmt::Write;
 
 const CANONICAL: &str = "--canonical-syntax";
 
-fn all_modes(fixture: &Fixture, limits: &[(&str, &str)], mut check: impl FnMut(Output)) {
-    for flags in [vec![CANONICAL], vec![CANONICAL, "run-hir"]] {
-        for generic in [false, true] {
-            let mut command = script_command(fixture.path(), flags.iter().copied(), "main.flx");
-            configure_execution(&mut command, generic, limits);
-            check(command.output().unwrap());
-        }
-    }
-}
-
 fn accepts(source: &str, limits: &[(&str, &str)], expected: &str) {
-    let fixture = Fixture::new(source);
-    let checked = script_output(fixture.path(), [CANONICAL, "check"], "main.flx");
-    assert!(checked.status.success(), "{checked:?}");
-    all_modes(&fixture, limits, |out| {
-        assert!(out.status.success() && out.stderr.is_empty(), "{out:?}");
-        assert_eq!(out.stdout, expected.as_bytes());
-    });
+    assert_canonical_runtime_success(source, limits, expected);
 }
 
 fn faults(source: &str, limits: &[(&str, &str)], diagnostic: &str) {
-    let fixture = Fixture::new(source);
-    let checked = script_output(fixture.path(), [CANONICAL, "check"], "main.flx");
-    assert!(checked.status.success(), "{checked:?}");
-    all_modes(&fixture, limits, |out| {
-        let stderr = String::from_utf8_lossy(&out.stderr);
-        assert_eq!(out.status.code(), Some(1), "{stderr}");
-        assert_eq!(out.stdout, b"before\n", "{stderr}");
-        assert!(
-            stderr.contains("R0001") && stderr.contains(diagnostic),
-            "expected {diagnostic:?}: {stderr}"
-        );
-    });
+    assert_canonical_runtime_fault(source, limits, b"before\n", diagnostic);
 }
 
 #[test]

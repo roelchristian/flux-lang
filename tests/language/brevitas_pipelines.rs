@@ -1,25 +1,4 @@
-use crate::support::{canonical_flux, TempDir};
-
-fn run(source: &str, expected: &str) {
-    let fixture = TempDir::with_script("flux-brevitas-pipe", "pipeline.flx", source);
-    for mode in [&["check"][..], &["run-hir"][..], &[][..]] {
-        let out = canonical_flux()
-            .current_dir(fixture.path())
-            .args(mode)
-            .arg("pipeline.flx")
-            .output()
-            .expect("invoke Flux CLI");
-        assert!(
-            out.status.success(),
-            "{mode:?}: {}",
-            String::from_utf8_lossy(&out.stderr)
-        );
-        assert_eq!(
-            String::from_utf8_lossy(&out.stdout),
-            if mode == ["check"] { "" } else { expected }
-        );
-    }
-}
+use super::fixture::accepts_canonical_script as run;
 
 #[test]
 fn implicit_pipeline_works_as_a_value_or_unary_function() {

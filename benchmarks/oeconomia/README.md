@@ -17,7 +17,7 @@ Small workloads compare an expanded spelling with an idiomatic canonical spellin
 | Clause | Count leaves with the same exhaustive recursive match |
 | Symbol | Apply and reduce with the same operation under two lexical names |
 
-Run `cargo test --locked --test oeconomia -- --nocapture` to regenerate the table for comparison with [report.md](report.md). The harness checks each file, runs it in checked HIR, and asserts exact stdout with optimization enabled and disabled. When changing a fixture, review the printed metrics and update the checked-in table intentionally. This is not a wall-clock benchmark.
+Run `cargo test --locked --test examples oeconomia::report_matches_authored_source -- --nocapture` to regenerate the table for comparison with [report.md](report.md). The harness checks each file, runs it in checked HIR, and asserts exact stdout with optimization enabled and disabled. When changing a fixture, review the printed metrics and update the checked-in table intentionally. This is not a wall-clock benchmark.
 
 ## Reading the measurements
 

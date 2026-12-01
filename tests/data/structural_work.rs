@@ -11,14 +11,18 @@ fn text_equality_and_unicode_conversion_spend_bytes_not_only_calls() {
     let source = format!(
         "<< \"str\"\na := \"{input}\"\nb := \"{input}\"\n!^ =>\n    ! print \"entered\"\n    ! print (== a b)\n    ! print # (str.lower a)\n"
     );
-    equivalent(&source, Outcome::Ok("entered\n1b\n65536\n"), &[]);
-    equivalent(
+    equivalent_policies(
         &source,
-        Outcome::Fault {
-            stdout: "entered\n",
-            diagnostic: &["R0001", "execution limit exhausted", "== a b"],
-        },
-        &[("FLUX_MAX_WORK", "256")],
+        &[
+            (Outcome::Ok("entered\n1b\n65536\n"), &[]),
+            (
+                Outcome::fault(
+                    "entered\n",
+                    &["R0001", "execution limit exhausted", "== a b"],
+                ),
+                &[("FLUX_MAX_WORK", "256")],
+            ),
+        ],
     );
     equivalent(
         &source,
@@ -118,14 +122,15 @@ fn wide_comparisons_have_a_borrowed_width_cost_before_ratio_work() {
     let source = format!(
         "a := {wide}z\n!^ =>\n    ! print \"before\"\n    ! print (< a a)\n    ! print (== a a)\n"
     );
-    equivalent(&source, Outcome::Ok("before\n0b\n1b\n"), &[]);
-    equivalent(
+    equivalent_policies(
         &source,
-        Outcome::Fault {
-            stdout: "before\n",
-            diagnostic: &["R0001", "execution limit exhausted", "< a a"],
-        },
-        &[("FLUX_MAX_WORK", "64")],
+        &[
+            (Outcome::Ok("before\n0b\n1b\n"), &[]),
+            (
+                Outcome::fault("before\n", &["R0001", "execution limit exhausted", "< a a"]),
+                &[("FLUX_MAX_WORK", "64")],
+            ),
+        ],
     );
     equivalent(
         &source,

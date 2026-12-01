@@ -1,0 +1,24 @@
+--- Read a total, an inclusive running balance, and an optional adjustment.
+
+postings := [.{ amount := 10z } .{ amount := -3z } .{ amount := -2z }]
+amounts := @: .amount postings
+
+--- A projection can feed a reduction directly without binding a sequence.
+--- An inclusive scan keeps the first observation as its first result.
+
+total := +/.amount postings
+balances := +\ amounts
+
+--- A named binary callable can be reduced in written order.
+--- Seedless reduction returns an Optional, even for a nonempty input.
+
+difference : z -> z -> z => -
+difference_total := difference/ [10z 3z 2z]
+
+--- Applicative lifting keeps absence instead of unwrapping the inputs.
+
+adjust : ?z -> ?z -> ?z => +@
+
+!^ =>
+    ! print (total, balances, difference_total)
+    ! print (adjust (?1 total) (?1 2z), adjust (?1 total) ?0)

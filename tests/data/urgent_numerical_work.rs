@@ -1,6 +1,14 @@
 //! Native arithmetic must spend the host's allowance across calls as well as
 //! respecting each operation's own bound.
-use super::specialised_arrays::{equivalent, Outcome};
+use super::specialised_arrays::{equivalent, equivalent_policies, Outcome};
+
+/// Keep each expression in its own process and retain its precise diagnostic.
+fn isolated_math_fault(expression: &str, diagnostic: &[&str], limit: (&str, &str)) {
+    let source = format!(
+        "<< \"math\"\n!^ =>\n    ! print \"before\"\n    answer := {expression}\n    ! print \"after\"\n"
+    );
+    equivalent(&source, Outcome::fault("before\n", diagnostic), &[limit]);
+}
 
 #[test]
 fn polynomial_convolution_spends_work_on_coefficient_pairs() {
@@ -31,18 +39,18 @@ fn successive_polynomial_calls_cannot_reset_the_host_work_allowance() {
     ! print # (poly.mul cs cs)
     ! print # (poly.mul cs cs)
 "#;
-    equivalent(
+    equivalent_policies(
         source,
-        Outcome::Ok("31\n31\n"),
-        &[("FLUX_MAX_WORK", "2000")],
-    );
-    equivalent(
-        source,
-        Outcome::Fault {
-            stdout: "31\n",
-            diagnostic: &["R0001", "execution limit exhausted", "poly.mul cs cs"],
-        },
-        &[("FLUX_MAX_WORK", "800")],
+        &[
+            (Outcome::Ok("31\n31\n"), &[("FLUX_MAX_WORK", "2000")]),
+            (
+                Outcome::fault(
+                    "31\n",
+                    &["R0001", "execution limit exhausted", "poly.mul cs cs"],
+                ),
+                &[("FLUX_MAX_WORK", "800")],
+            ),
+        ],
     );
 }
 
@@ -133,16 +141,10 @@ fn scalar_and_lifted_combinatorics_and_fibonacci_respect_host_work() {
         "math.fib 100000n",
         "math.fib [100000n]",
     ] {
-        let source = format!(
-            "<< \"math\"\n!^ =>\n    ! print \"before\"\n    answer := {expression}\n    ! print \"after\"\n"
-        );
-        equivalent(
-            &source,
-            Outcome::Fault {
-                stdout: "before\n",
-                diagnostic: &["R0001", "execution limit exhausted", expression],
-            },
-            &[("FLUX_MAX_WORK", "256")],
+        isolated_math_fault(
+            expression,
+            &["R0001", "execution limit exhausted", expression],
+            ("FLUX_MAX_WORK", "256"),
         );
     }
 }
@@ -161,16 +163,10 @@ fn growing_number_theory_intermediates_spend_host_work() {
         "math.fib 10000n",
         "math.fib [10000n]",
     ] {
-        let source = format!(
-            "<< \"math\"\n!^ =>\n    ! print \"before\"\n    answer := {expression}\n    ! print \"after\"\n"
-        );
-        equivalent(
-            &source,
-            Outcome::Fault {
-                stdout: "before\n",
-                diagnostic: &["R0001", "execution limit exhausted", expression],
-            },
-            &[("FLUX_MAX_WORK", "1500")],
+        isolated_math_fault(
+            expression,
+            &["R0001", "execution limit exhausted", expression],
+            ("FLUX_MAX_WORK", "1500"),
         );
     }
 }
@@ -180,16 +176,10 @@ fn binomial_reduction_spends_host_work_after_its_products() {
     // The two product trees fit 10,000 units, but the large exact quotient
     // requires additional work after constructing numerator and denominator.
     for expression in ["math.choose 1000n 500n", "math.choose [1000n] [500n]"] {
-        let source = format!(
-            "<< \"math\"\n!^ =>\n    ! print \"before\"\n    answer := {expression}\n    ! print \"after\"\n"
-        );
-        equivalent(
-            &source,
-            Outcome::Fault {
-                stdout: "before\n",
-                diagnostic: &["R0001", "execution limit exhausted", expression],
-            },
-            &[("FLUX_MAX_WORK", "10000")],
+        isolated_math_fault(
+            expression,
+            &["R0001", "execution limit exhausted", expression],
+            ("FLUX_MAX_WORK", "10000"),
         );
     }
 }
@@ -203,17 +193,7 @@ fn modular_arithmetic_and_prime_proofs_respect_host_work() {
         "math.divisors 2305843009213693951n",
         "math.modpow 2n 340282366920938463463374607431768211455n 170141183460469231731687303715884105727n",
     ] {
-        let source = format!(
-            "<< \"math\"\n!^ =>\n    ! print \"before\"\n    answer := {expression}\n    ! print \"after\"\n"
-        );
-        equivalent(
-            &source,
-            Outcome::Fault {
-                stdout: "before\n",
-                diagnostic: &["R0001", "execution limit exhausted"],
-            },
-            &[("FLUX_MAX_WORK", "256")],
-        );
+        isolated_math_fault(expression, &["R0001", "execution limit exhausted"], ("FLUX_MAX_WORK", "256"));
     }
 }
 
@@ -225,18 +205,18 @@ fn successive_number_theory_calls_cannot_reset_the_host_work_allowance() {
     ! print (> (math.fact 500n) 0n)
     ! print (> (math.fact 500n) 0n)
 "#;
-    equivalent(
+    equivalent_policies(
         source,
-        Outcome::Ok("1b\n1b\n"),
-        &[("FLUX_MAX_WORK", "7000")],
-    );
-    equivalent(
-        source,
-        Outcome::Fault {
-            stdout: "1b\n",
-            diagnostic: &["R0001", "execution limit exhausted", "math.fact 500n"],
-        },
-        &[("FLUX_MAX_WORK", "4500")],
+        &[
+            (Outcome::Ok("1b\n1b\n"), &[("FLUX_MAX_WORK", "7000")]),
+            (
+                Outcome::fault(
+                    "1b\n",
+                    &["R0001", "execution limit exhausted", "math.fact 500n"],
+                ),
+                &[("FLUX_MAX_WORK", "4500")],
+            ),
+        ],
     );
 }
 
@@ -250,16 +230,10 @@ fn scalar_and_lifted_combinatorics_respect_host_iteration_limits() {
         "math.choose 100n 50n",
         "math.choose [100n] [50n]",
     ] {
-        let source = format!(
-            "<< \"math\"\n!^ =>\n    ! print \"before\"\n    answer := {expression}\n    ! print \"after\"\n"
-        );
-        equivalent(
-            &source,
-            Outcome::Fault {
-                stdout: "before\n",
-                diagnostic: &["R0001", "iteration", expression],
-            },
-            &[("FLUX_MAX_NUMERIC_ITERATIONS", "10")],
+        isolated_math_fault(
+            expression,
+            &["R0001", "iteration", expression],
+            ("FLUX_MAX_NUMERIC_ITERATIONS", "10"),
         );
     }
 }

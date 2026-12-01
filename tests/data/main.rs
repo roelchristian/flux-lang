@@ -4,6 +4,7 @@ mod support;
 mod array_calculus;
 mod array_views;
 mod arrays;
+mod brevitas_relatio;
 mod cancellation;
 mod comprehensio_equivalence;
 mod contextus_actions;

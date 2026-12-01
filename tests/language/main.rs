@@ -9,6 +9,7 @@ mod brevitas_axes;
 mod brevitas_forma;
 mod brevitas_modules;
 mod brevitas_pipelines;
+mod brevitas_structura;
 mod calculus;
 mod callable_declarations;
 mod clausula;

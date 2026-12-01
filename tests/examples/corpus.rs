@@ -1,11 +1,10 @@
-use crate::support::{canonical_flux as flux, TempDir};
+use crate::support::{canonical_flux as flux, piped_output, TempDir};
 use serde_json::Value;
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs,
-    io::Write,
     path::{Component, Path, PathBuf},
-    process::{Output, Stdio},
+    process::Output,
 };
 
 fn relative(path: &str) -> &Path {
@@ -33,20 +32,35 @@ fn walk(dir: &Path, visit: &mut impl FnMut(&Path, bool)) {
     }
 }
 
-fn snapshot(dir: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
-    let mut files = BTreeMap::new();
+// Capture directories as well as file contents so reused read-only fixtures
+// cannot accidentally carry an unexpected empty directory to the next run.
+type Tree = BTreeMap<PathBuf, Option<Vec<u8>>>;
+
+fn snapshot(dir: &Path) -> Tree {
+    let mut tree = BTreeMap::new();
     walk(dir, &mut |path, is_dir| {
-        if !is_dir {
-            files.insert(
-                path.strip_prefix(dir).unwrap().into(),
-                fs::read(path).unwrap(),
-            );
-        }
+        tree.insert(
+            path.strip_prefix(dir).unwrap().into(),
+            (!is_dir).then(|| fs::read(path).unwrap()),
+        );
     });
-    files
+    tree
 }
 
-fn verify_files(dir: &Path, expected: &BTreeMap<PathBuf, Vec<u8>>, context: &str) {
+fn stage(tree: &Tree) -> TempDir {
+    let dir = TempDir::new("corpus");
+    for (path, bytes) in tree {
+        let dest = dir.join(path);
+        if let Some(bytes) = bytes {
+            fs::write(dest, bytes).unwrap();
+        } else {
+            fs::create_dir(dest).unwrap();
+        }
+    }
+    dir
+}
+
+fn verify_files(dir: &Path, expected: &Tree, context: &str) {
     let actual = snapshot(dir);
     let changed: BTreeSet<_> = actual
         .keys()
@@ -70,34 +84,20 @@ fn run(dir: &Path, spec: &Value, mode: &str, optimize: bool) -> Output {
             cmd.env_remove(key);
         }
     }
-    cmd.env("FLUX_OPTIMIZE", if optimize { "1" } else { "0" });
     cmd.current_dir(dir.join(relative(spec["cwd"].as_str().unwrap_or("."))));
     if !mode.is_empty() {
         cmd.arg(mode);
     }
     cmd.arg(dir.join(relative(spec["entry"].as_str().unwrap())));
-    if mode != "check" {
-        if let Some(args) = spec["args"].as_array().filter(|args| !args.is_empty()) {
-            cmd.arg("--")
-                .args(args.iter().map(|arg| arg.as_str().unwrap()));
-        }
+    if mode == "check" {
+        return cmd.output().unwrap();
     }
-    let mut child = cmd
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .unwrap();
-    if mode != "check" {
-        let input = spec["stdin"].as_str().unwrap_or("");
-        child
-            .stdin
-            .take()
-            .unwrap()
-            .write_all(input.as_bytes())
-            .unwrap();
+    cmd.env("FLUX_OPTIMIZE", if optimize { "1" } else { "0" });
+    if let Some(args) = spec["args"].as_array().filter(|args| !args.is_empty()) {
+        cmd.arg("--")
+            .args(args.iter().map(|arg| arg.as_str().unwrap()));
     }
-    child.wait_with_output().unwrap()
+    piped_output(&mut cmd, spec["stdin"].as_str().unwrap_or("").as_bytes())
 }
 
 fn verify(output: &Output, expected: &Value, context: &str) {
@@ -157,7 +157,15 @@ fn every_public_example_checks_and_runs_with_its_manifest_contract() {
     }
     let mut covered = BTreeSet::new();
     let mut entries = BTreeSet::new();
-    let example_files = snapshot(&repo.join("examples"));
+    let initial = snapshot(&repo.join("examples"));
+    let initial: Tree = std::iter::once((PathBuf::from("examples"), None))
+        .chain(
+            initial
+                .into_iter()
+                .map(|(path, node)| (Path::new("examples").join(path), node)),
+        )
+        .collect();
+    let readonly = stage(&initial);
     for spec in manifest {
         let entry = relative(spec["entry"].as_str().unwrap());
         assert!(entry.starts_with("examples") && entries.insert(entry.to_owned()));
@@ -182,18 +190,26 @@ fn every_public_example_checks_and_runs_with_its_manifest_contract() {
                 .map(|f| f.path.canonicalize().unwrap()),
         );
 
+        // Checking does not read runtime optimization options and must not execute writes.
+        let context = format!("{entry:?} [check]");
+        verify(
+            &run(readonly.path(), &spec, "check", false),
+            &serde_json::json!({"stdout": ""}),
+            &context,
+        );
+        verify_files(readonly.path(), &initial, &context);
+
+        let files = spec["files"].as_object();
         for (mode, optimize) in [
             ("", true),
             ("run-hir", true),
             ("", false),
             ("run-hir", false),
         ] {
-            let dir = TempDir::new("corpus");
-            for (name, contents) in &example_files {
-                let file = dir.join("examples").join(name);
-                fs::create_dir_all(file.parent().unwrap()).unwrap();
-                fs::write(file, contents).unwrap();
-            }
+            // Writers need a clean output path on each first run. A non-writer
+            // reuses the shared copy, which is verified after each invocation.
+            let writable = files.map(|_| stage(&initial));
+            let dir = writable.as_ref().unwrap_or(&readonly).path();
             let context = format!(
                 "{entry:?} [{}, optimized={optimize}]",
                 if mode.is_empty() {
@@ -202,16 +218,10 @@ fn every_public_example_checks_and_runs_with_its_manifest_contract() {
                     mode
                 },
             );
-            let initial = snapshot(dir.path());
-            verify(
-                &run(dir.path(), &spec, "check", optimize),
-                &serde_json::json!({"stdout": ""}),
-                &context,
-            );
-            verify_files(dir.path(), &initial, &context);
-            verify(&run(dir.path(), &spec, mode, optimize), &spec, &context);
-            let mut expected_files = initial;
-            if let Some(files) = spec["files"].as_object() {
+            verify(&run(dir, &spec, mode, optimize), &spec, &context);
+            let mut written = None;
+            if let Some(files) = files {
+                let expected_files = written.insert(initial.clone());
                 let cwd = relative(spec["cwd"].as_str().unwrap_or("."));
                 for (name, expected) in files {
                     let expected =
@@ -221,24 +231,28 @@ fn every_public_example_checks_and_runs_with_its_manifest_contract() {
                     let canonical =
                         |bytes: &[u8]| std::str::from_utf8(bytes).unwrap().replace("\r\n", "\n");
                     assert_eq!(canonical(&bytes), canonical(&expected), "{context}: {name}");
-                    assert!(expected_files
-                        .insert(
-                            generated
-                                .components()
-                                .filter_map(|c| match c {
-                                    Component::Normal(part) => Some(part),
-                                    _ => None,
-                                })
-                                .collect(),
-                            bytes
-                        )
-                        .is_none());
+                    let generated: PathBuf = generated
+                        .components()
+                        .filter_map(|c| match c {
+                            Component::Normal(part) => Some(part),
+                            _ => None,
+                        })
+                        .collect();
+                    for parent in generated
+                        .ancestors()
+                        .skip(1)
+                        .filter(|p| !p.as_os_str().is_empty())
+                    {
+                        expected_files.entry(parent.into()).or_insert(None);
+                    }
+                    assert!(expected_files.insert(generated, Some(bytes)).is_none());
                 }
             }
-            verify_files(dir.path(), &expected_files, &context);
+            let expected = written.as_ref().unwrap_or(&initial);
+            verify_files(dir, expected, &context);
             if let Some(rerun) = spec.get("rerun") {
-                verify(&run(dir.path(), &spec, mode, optimize), rerun, &context);
-                verify_files(dir.path(), &expected_files, &context);
+                verify(&run(dir, &spec, mode, optimize), rerun, &context);
+                verify_files(dir, expected, &context);
             }
         }
     }

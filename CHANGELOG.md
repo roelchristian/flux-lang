@@ -1,163 +1,94 @@
 # Flux changelog
 
-Current rules: [language reference](docs/specification.md). Early drafts, plans,
-reviews, and measurements survive in the [pinned archive index](https://github.com/roelchristian/flux-lang/blob/7562ea9f8b3048f92ce858d7646409f69f977d50/docs/archive/README.md).
-For later snapshots, use the [reference history](https://github.com/roelchristian/flux-lang/commits/main/docs/specification.md).
+See the [language reference](docs/specification.md) for current rules, the
+[pinned archive](https://github.com/roelchristian/flux-lang/blob/7562ea9f8b3048f92ce858d7646409f69f977d50/docs/archive/README.md)
+for early plans and measurements, and the [reference history](https://github.com/roelchristian/flux-lang/commits/main/docs/specification.md)
+for later snapshots.
+
+| Drafts | Changes |
+| --- | --- |
+| [0.85–0.78](#draft-085-oeconomia) | Symbolic derivation, contraction, structures, and syntax measurements |
+| [0.77–0.72](#draft-077-potestas-ii) | Effects, shapes, comprehensions, traversal, and Brevitas |
+| [0.71–0.64](#draft-071-probatio-ii) | Nominal instances, evidence, and canonical defaults |
+| [After 0.63–0.56](#after-draft-063) | Algebraic witnesses, effects, and constructor polymorphism |
+| [0.53–0.40](#draft-053-monas-ii) | Contextual operators, text, neighborhoods, and syntax migration |
+| [0.39 and earlier](#draft-039) | Runtime, arrays, streams, and foundational drafts |
 
 ## Draft 0.85 Oeconomia
 
-- Add twelve paired executable workloads that compare canonical and
-  expanded syntax across arithmetic, arrays, relational processing,
-  recursion, contextual composition, effects, and structural edits.
-- Check output equivalence in both execution modes and record authored
-  tokens, nesting, bindings, and construct families. Add no punctuation.
+- Add [12 executable workload pairs](benchmarks/oeconomia/report.md) comparing canonical and expanded syntax, with token, nesting, binding, and construct counts. Outputs agree in both execution modes. No new syntax.
 
 ## Draft 0.84 Notatio
 
-- Admit the scoped canonical `%%/N` callable, including explicit
-  exposure, import aliases, reification and approved derivatives.
-- Keep primitive percent operators and Historical tokenization unchanged.
-  Symbolic definitions introduce no precedence or associativity rules.
+- Admit scoped `%%/N` definitions with explicit exports, import aliases, reification, and approved derivatives. No change to percent primitives, Historical tokenization, precedence, or associativity.
 
 ## Draft 0.83 Clausula
 
-- Define a callable through offside pattern clauses, with one name,
-  unary by default or explicit arity for multiple operands.
-- Lower through existing checked matching and lexical scopes; keep
-  exhaustiveness, recursion, and written clause order.
+- Define a callable with offside pattern clauses. Arity defaults to unary; multiple operands require an explicit arity. Existing checked matching preserves exhaustiveness, recursion, and clause order.
 
 ## Draft 0.82 Elevatio
 
-- Lift lexically known functions with an attached `@` via existing
-  checked map and N-ary applicative application. Support direct,
-  tacit and reified usage without implicit execution.
-- Keep original application, Cartesian ordering and failure policies.
+- Lift lexically known callables using attached `@` in direct, tacit, and reified forms. Lower to existing map and N-ary applicative operations, preserving Cartesian order, failure behavior, and explicit action execution.
 
 ## Draft 0.81 Clavis
 
-- Attach selector keys to checked sorting, grouping, stable first-key
-  distinct, and shared-key joins. Composite sorting is lexicographic;
-  composite equivalence keys retain existing structural hash semantics.
-- Keep the original separated operands and relation evaluation order.
+- Attach selector keys to sorting, grouping, stable first-key distinct, and shared-key joins. Sort compound keys lexicographically; keep structural key equivalence, separate key operands, and relation evaluation order.
 
 ## Draft 0.80 Structura II
 
-- Lift tuple and record products in tacit bodies while preserving an
-  explicitly reified function as data.
-- Project nested record structures and perform ordered bundled immutable
-  replacement or transformation. Reject duplicate and overlapping paths.
+- Lift tacit tuple and record products without evaluating explicitly reified function fields. Project nested records and apply ordered immutable edit bundles; reject duplicate or overlapping paths.
 
 ## Draft 0.79 Contractio III
 
-- Attach a checked unary or dyadic mapping to an ordered reduction,
-  preserving the strict sequence mapping barrier and equal-length pairing.
-- Pair explicit dense axes with a generic mapper and optional seedless
-  reducer, or retain the numeric contraction for `+/*`.
-- Keep direct, tacit, and reified forms tied to the same checked operations.
+- Attach checked unary or dyadic maps to ordered reductions in direct, tacit, or reified form. Sequences retain strict map-before-reduce order and equal-length pairing; dense axis pairs use generic mapping and optional seedless reduction, or the established numeric `+/*` contraction.
 
 ## Draft 0.78 Derivatio
 
-- Attach reduction and inclusive scan to checked binary callable names,
-  in direct expressions, tacit bodies, or reified function values.
-- Support ordered seedless reductions across qualified array axes and
-  inclusive shape-preserving scans along an explicit array axis.
-- Preserve existing declaration arities, seeded scans, intrinsic reduction
-  identities, and historical admission.
+- Derive reduction and inclusive scan from checked binary callable names in direct, tacit, and reified forms. Dense reductions support qualified axes; scans preserve shape along one explicit axis. Existing arities, seeded scans, intrinsic identities, and Historical admission are unchanged.
 
 ## Draft 0.77 Potestas II
 
-- Independently check finite host requirements on plain and clearly
-  distinguished optional- and result-aware action returns. A declared bound
-  concerns one explicit force, not construction or a returned suspension.
-- Bind whole effect-row variables on explicit plain Action parameters of
-  direct root declarations. Prove result unions and specialize known calls;
-  keep opaque and unqualified requirements conservative.
-- Share native requirement classification with runtime guards. Static
-  checks convey no authority. Interfaces and REPL inspection expose
-  admitted declaration bounds.
+- Check finite host requirements for one explicit force of a plain, Optional-aware, or Result-aware action, not for constructing it or forcing a returned suspension.
+- Bind whole effect-row variables on explicit plain Action parameters of direct root declarations. Check unions at known calls and stay conservative for opaque or unqualified actions.
+- Share classification with runtime guards without granting authority. Interfaces and the REPL expose checked bounds.
 
 ## Draft 0.76 Forma IV
 
-- Allow bounded nested addition and multiplication in computed result
-  extents. A computed contract still checks returned shapes using
-  authored arithmetic order, checked indexing, and existing budgets.
-- Bind up to eight independent leading frame names per callable. Reusing
-  a name requires an exact match; distinct names imply no relationship.
-- Allow one explicit `broadcast` relation between two direct input
-  frames and a fresh result frame. It checks trailing-axis compatibility
-  and the returned frame without broadcasting any value itself.
-- Retain supported literal-axis and rank facts through known callable
-  references, partial application, composition, and checked wrappers.
-  Opaque or computed configurations retain their existing runtime
-  checks; Forma IV does not add general dependent shape equations.
+- Check bounded nested addition and multiplication in result extents, preserving authored arithmetic order, checked indexing, and budgets.
+- Allow up to eight independent leading frame names per callable. Repeated names require an exact match; one explicit `broadcast` relation can link two input frames and a fresh output frame without broadcasting values.
+- Carry supported literal-axis and rank facts through known callable references, partial application, composition, and checked wrappers. Opaque or computed configurations still use runtime checks; general dependent shape equations are not admitted.
 
 ## Draft 0.75 Comprehensio IV
 
-- Dense comprehensions preserve an array's shape or construct independent
-  Cartesian axes. Named source expressions run once in written order;
-  dependent extents and filters are rejected rather than made ragged.
-- Replayable stream comprehensions admit dependent generation, guards and
-  bounded consumption in depth-first order. Sequences still materialize
-  at their original stage boundaries.
-- Contextual comprehensions lower named generators to checked bind and
-  their final projection to contextual introduction. Result failure,
-  Optional absence and Action suspension retain their contracts.
+- Dense comprehensions preserve input shape or build independent Cartesian axes. Evaluate named sources once in written order; reject dependent extents and filters rather than admit ragged output.
+- Replayable stream comprehensions admit dependent generation and guards with bounded, depth-first consumption. Strict sequences retain their materialization barriers.
+- Lower contextual generators to checked bind and the projection to contextual introduction, preserving failure, absence, and suspension.
 
 ## Draft 0.74 Traversatio IV
 
-- Traverse or collect dense arrays with a concrete deterministic context,
-  preserving the source's shape and visiting logical cells in row-major
-  order, including in transposed or otherwise strided views.
-- Admit explicit, checked nominal ordered traversal effects over a sealed
-  Optional or Action carrier. Their order and deferral come from the
-  corresponding native kernel; an Applicative alone is not enough.
-  No scheduler or implicit forcing is introduced.
+- Traverse and collect dense arrays in a deterministic context, preserving shape and logical row-major order even for strided views.
+- Admit checked nominal traversal effects through sealed Optional or Action carriers. Native order and deferral are preserved; an Applicative declaration alone grants no traversal effect, scheduler, or implicit force.
 
 ## Draft 0.73 Genera II
 
-- Extend existing nominal registrations so mapping, introduction,
-  application, bind, folding, and traversal methods on kinded owners
-  can require evidence from fixed unary constructor parameters. A concrete operation checks
-  the selected method's requirements; a polymorphic capability admits
-  the entire class, including its prerequisites.
-- Register the OptionalT, ResultT, ReaderT, and StateT source-library
-  wrappers. Application and bind retain the order and early-exit rules
-  of the chosen transformer. Generic Compose gains Applicative, not
-  Monad. WriterT still takes an explicit monoid witness.
-- Constructor selection is static. Only the existing native contexts
-  satisfy the ordered traversal-effect capability; wrapping or naming
-  a suspension does not execute it.
+- Contextual methods on kinded owners can require evidence from fixed unary constructor parameters. Concrete operations check the selected method; a polymorphic capability includes all prerequisite roles. Constructor selection stays static.
+- Register OptionalT, ResultT, ReaderT, and StateT with their ordering and early-exit policies. Compose gains Applicative, not Monad; WriterT keeps an explicit witness. Ordered traversal effects remain native in this draft, and wrappers do not force actions.
 
 ## Draft 0.72 Consolidatio II
 
-- Reconcile the release manifest, CLI banner, and language reference with
-  the merged Brevitas programme. The consolidation itself adds no
-  syntax or evaluation rules.
-- **B.01 Abstractio II:** admit lexical callback references and scoped
-  sections in registered operand positions; `@@N` applies a first-class
-  function to 2–64 operands with tuple-spreading order.
-- **B.02 Compositio II:** add unary tacit pipelines with `|> =>` and
-  contextual bind pipelines with `|>> =>`. Explicit `| =>` stages
-  still use `$`; an Action is still executed only by `!`.
-- **B.03 Forma III:** write rectangular dense literals with `[|` and
-  dense or shape-refined types with `[|a]` and `[|a | DIMS]`.
-- **B.04 Axes:** attach literal axis and rank qualifiers to selected
-  operators; keep named array operations for computed configurations.
-- **B.05 Structura II:** add attached projection paths, typed immutable
-  updates, and structural record puns.
-- **B.06 Relatio:** share a key in inner and left equijoins and compute
-  one ordered summary per table group.
-- **B.07 Fluxus III:** share selected eager, lazy, and deferred operator
-  spellings without moving materialisation or effect boundaries.
-- **B.08 Monas V:** write counted applicative lifting and explicit
-  composed-action contexts; preserve ordered, suspended action handling.
-- **B.09 Testimonia IV:** group nominal registrations by owner and
-  request inference of constructor-context qualifiers with `| _`.
-  Methods still name checked local callables and publish evidence in
-  exported interfaces.
-- **B.10 Concordia III:** accept compact export lists and document bare
-  registered namespace imports. Update canonical examples and give
-  manual migration guidance for changed lexical boundaries.
+Reconcile the release manifest, CLI banner, and reference without adding
+syntax or changing evaluation. The Brevitas changes consolidated here:
+
+- **B.01 Abstractio II:** implicit callback references and scoped sections; `@@N` takes 2–64 operands in tuple-spreading order.
+- **B.02 Compositio II:** unary tacit and contextual bind pipelines (`|> =>`, `|>> =>`). Explicit `| =>` still uses `$`; actions still require `!`.
+- **B.03 Forma III:** rectangular literals (`[|`) and compact dense and shape-refined types (`[|a]`, `[|a | DIMS]`).
+- **B.04 Axes:** literal axis and rank qualifiers; named operations still accept computed configurations.
+- **B.05 Structura II:** attached projection paths, checked immutable updates, and record puns.
+- **B.06 Relatio:** shared keys for inner and left equijoins, and ordered group summaries.
+- **B.07 Fluxus III:** shared eager, lazy, and deferred spellings with unchanged materialization and effect boundaries.
+- **B.08 Monas V:** counted applicative lifting and explicit composed-action contexts; retain ordered suspension semantics.
+- **B.09 Testimonia IV:** owner-scoped nominal registrations and `| _` inference. Methods name checked local callables and publish evidence in exported interfaces.
+- **B.10 Concordia III:** compact exports, bare registered namespace imports, canonical examples, and manual migration guidance for changed lexical boundaries.
 
 ## Draft 0.71 Probatio II
 
@@ -286,6 +217,7 @@ For later snapshots, use the [reference history](https://github.com/roelchristia
   errors, strict construction, and resource failures across execution modes.
 
 ## Draft 0.52 Textus
+
 - Textus I: Permit direct UTF-8 in string and character literals and in comments; keep the program grammar ASCII and require escaping bidi controls.
 - Textus II: Add paired-hash raw strings and indentation-aware triple-quoted literals; migrate formerly compact cardinality at the lexical boundary.
 - Textus III: Add checked string concatenation with `+` and ordered linear concatenation of a sequence of strings with `+/`.

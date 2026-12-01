@@ -59,6 +59,45 @@ pub fn script_output(
         .expect("invoke Flux CLI")
 }
 
+/// Check admission, HIR introspection, and both CLI execution routes.
+pub fn assert_historical_script(f: &TempDir, from: &str, path: &str, expected: &str) {
+    for cmd in ["check", "hir", "run-hir", ""] {
+        let out = script_output(
+            &f.join(from),
+            Some(cmd).filter(|mode| !mode.is_empty()),
+            path,
+        );
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(out.status.success(), "{cmd} {path}: {stderr}");
+        match cmd {
+            "check" => assert!(stdout.is_empty(), "check executed effects"),
+            "hir" => assert!(stdout.contains("HirProgram"), "missing typed HIR"),
+            _ => assert_eq!(stdout, expected, "{cmd} {path}"),
+        }
+    }
+}
+
+pub fn reject_historical_script(f: &TempDir, path: &str, fragments: &[&str]) -> String {
+    let mut primary = String::new();
+    for cmd in ["check", "run-hir", ""] {
+        let out = script_output(f.path(), Some(cmd).filter(|mode| !mode.is_empty()), path);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            !out.status.success() && out.stdout.is_empty(),
+            "{cmd}: {out:?}"
+        );
+        assert!(
+            fragments.iter().all(|part| stderr.contains(part)),
+            "{cmd}: expected {fragments:?}, got {stderr}",
+        );
+        if cmd == "check" {
+            primary = stderr.into_owned();
+        }
+    }
+    primary
+}
+
 /// Run a finite stdin transcript and close the pipe before waiting for EOF.
 pub fn piped_output(command: &mut Command, input: &[u8]) -> Output {
     let mut child = command
