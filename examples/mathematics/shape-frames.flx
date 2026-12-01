@@ -1,0 +1,26 @@
+--- A result extent can depend on the dimensions of its direct input.
+
+prefixes(x: [|z | ~n]): [|z | (+ ~n 1)] := \: + 0z x
+twice(x: [|z | ~n]): [|z | (+ (+ ~n 1) 1)] := prefixes (prefixes x)
+
+--- Different frame names impose no relationship until a contract declares one.
+
+choose_right(a: [|z | ~left... 2], b: [|z | ~right... 2]): [|z | ~right... 2] := b
+combine(a: [|z | ~left... 2], b: [|z | ~right... 2]): [|z | ~out... 2] | broadcast ~left ~right ~out :=
+    + a b
+
+left := [|[[1z 2z]] [[3z 4z]]]
+right := [|[[10z 20z] [30z 40z] [50z 60z]]]
+chosen : [|z | 1 3 2] := choose_right left right
+combined : [|z | 2 3 2] := combine left right
+
+--- Known axis sections retain exact shapes through composition and Result mapping.
+
+row_sums := @. &(+/[1]) &(|:[2 1])
+matrix : [|z | 2 3] ^ ioerr := ^1 [|[1z 2z 3z] [4z 5z 6z]]
+totals : [|z | 2] ^ ioerr := @: row_sums matrix
+
+!^ =>
+    ! print (#. (twice [|1z 2z]), #. chosen)
+    ! print (#. combined, ,. combined)
+    ! print (,. (^? totals))

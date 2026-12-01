@@ -4,7 +4,8 @@ mod facts;
 use super::{InferError, InferErrorKind, InferResult, R};
 use crate::{
     core::shape::{
-        CallableShape, Dimension, Operand, Refinement, MAX_RANK, MAX_VARIABLES, MAX_WRAPPER_DEPTH,
+        dimension_limit_message, BroadcastFrame, CallableShape, Dimension, DimensionBudget,
+        FrameId, Operand, Refinement, MAX_FRAMES, MAX_RANK, MAX_VARIABLES, MAX_WRAPPER_DEPTH,
     },
     hir::CoreOp,
     parser::{
@@ -15,10 +16,10 @@ use crate::{
     types::{Scheme, Type},
 };
 use facts::{
-    contradict, core_fact, fact, facts_conflict, frame_shape, match_argument, proves, Callable,
-    Extent, Fact, Shape,
+    contradict, core_fact, fact, facts_conflict, frame_shape, match_argument, proves, AxisTemplate,
+    Callable, Extent, Fact, Shape, NO_FRAMES,
 };
-use std::{collections::HashMap, ops::Range, rc::Rc};
+use std::{cmp::Ordering, collections::HashMap, ops::Range, rc::Rc};
 
 // Joining known compositions can share subexpressions. Bound abstract
 // execution independently of source limits, never interpreting actual values.
@@ -29,16 +30,18 @@ struct Contract {
     inputs: Vec<Option<Refinement>>,
     output: Option<Refinement>,
     variables: Vec<String>,
-    frame: Option<String>,
+    frames: Vec<String>,
+    broadcast: Option<BroadcastFrame>,
 }
 
 pub(super) fn check(p: &Program, names: &Resolution, inferred: &mut InferResult) -> R<()> {
-    if !inferred.has_shape_annotations {
+    if !inferred.has_shape_annotations && p.frame_broadcasts.is_empty() {
         return Ok(());
     }
     let mut pass = Pass {
         names,
         types: inferred,
+        frame_broadcasts: &p.frame_broadcasts,
         contracts: HashMap::new(),
         values: HashMap::new(),
     };
@@ -66,6 +69,7 @@ pub(super) fn check(p: &Program, names: &Resolution, inferred: &mut InferResult)
             let output = c.output.filter(Refinement::requires_return_check);
             (output.is_some() || c.inputs.iter().any(Option::is_some)).then(|| {
                 let shape = CallableShape {
+                    broadcast: c.broadcast,
                     inputs: c.inputs,
                     output,
                 };
@@ -99,6 +103,16 @@ impl Contract {
             result.push_str(if i == 0 { " | " } else { ", " });
             result.push_str(&constraint.to_string());
         }
+        if let Some(broadcast) = self.broadcast {
+            let [left, right, output] = [broadcast.left, broadcast.right, broadcast.output]
+                .map(|id| self.frames[id.0].as_str());
+            let separator = if scheme.constraints.is_empty() {
+                " | "
+            } else {
+                ", "
+            };
+            result.push_str(&format!("{separator}broadcast {left} {right} {output}"));
+        }
         result
     }
     fn render(&self, ty: &Type, refinement: Option<&Refinement>) -> String {
@@ -121,27 +135,31 @@ impl Contract {
                     operand(err, failure.as_deref())
                 )
             }
-            (ty, Some(shape @ (Refinement::Array(dims) | Refinement::FramedArray(dims)))) => {
+            (ty, Some(shape @ (Refinement::Array(dims) | Refinement::FramedArray(_, dims)))) => {
                 let Some(element) = ty.array_element() else {
                     return ty.to_string();
                 };
-                let frame = matches!(shape, Refinement::FramedArray(_))
-                    .then(|| format!("{}...", self.frame.as_ref().expect("checked frame name")));
+                let frame = match shape {
+                    Refinement::FramedArray(FrameId(i), _) => {
+                        Some(format!("{}...", self.frames[*i]))
+                    }
+                    _ => None,
+                };
                 let dims = frame
                     .into_iter()
-                    .chain(dims.iter().map(|d| {
-                        let operand = |op| match op {
-                            Operand::Exact(n) => n.to_string(),
-                            Operand::Slot(i) => self.variables[i].clone(),
-                        };
-                        match *d {
-                            Dimension::Exact(n) => n.to_string(),
-                            Dimension::Slot(i) => self.variables[i].clone(),
-                            Dimension::Computed(op, a, b) => {
-                                format!("({} {} {})", op.spelling(), operand(a), operand(b))
-                            }
-                            Dimension::Any => "_".into(),
+                    .chain(dims.iter().map(|d| match d {
+                        Dimension::Exact(n) => n.to_string(),
+                        Dimension::Slot(i) => self.variables[*i].clone(),
+                        Dimension::Computed(op, a, b) => {
+                            let name = |i: usize| self.variables[i].clone();
+                            format!(
+                                "({} {} {})",
+                                op.spelling(),
+                                a.render(&name),
+                                b.render(&name)
+                            )
                         }
+                        Dimension::Any => "_".into(),
                     }))
                     .collect::<Vec<_>>()
                     .join(" ");
@@ -159,6 +177,7 @@ impl Contract {
 struct Pass<'a> {
     names: &'a Resolution,
     types: &'a InferResult,
+    frame_broadcasts: &'a std::collections::BTreeMap<usize, [String; 3]>,
     contracts: HashMap<SymbolId, Contract>,
     values: HashMap<SymbolId, Fact>,
 }
@@ -200,10 +219,64 @@ fn no_shape(t: &TypeAnnotation) -> R<()> {
     }
 }
 
+fn admit_operand(
+    part: &DimOperand,
+    variables: &[String],
+    guaranteed_inputs: &[bool; MAX_VARIABLES],
+    t: &TypeAnnotation,
+    depth: usize,
+    budget: &mut DimensionBudget,
+) -> R<Operand> {
+    if !budget.admit(depth) {
+        return Err(error(t.span.clone(), dimension_limit_message()));
+    }
+    Ok(match part {
+        DimOperand::Exact(n) => {
+            usize::try_from(*n).map_err(|_| {
+                error(
+                    t.span.clone(),
+                    "computed dimension operand exceeds native array size",
+                )
+            })?;
+            Operand::Exact(*n)
+        }
+        DimOperand::Symbol(name) => variables
+            .iter()
+            .position(|v| v == name)
+            .filter(|&index| guaranteed_inputs[index])
+            .map(Operand::Slot)
+            .ok_or_else(|| {
+                error(
+                    t.span.clone(),
+                    format!("computed dimension {name} needs an unconditional shaped array input"),
+                )
+            })?,
+        DimOperand::Computed(op, a, b) => Operand::Computed(
+            *op,
+            Box::new(admit_operand(
+                a,
+                variables,
+                guaranteed_inputs,
+                t,
+                depth + 1,
+                budget,
+            )?),
+            Box::new(admit_operand(
+                b,
+                variables,
+                guaranteed_inputs,
+                t,
+                depth + 1,
+                budget,
+            )?),
+        ),
+    })
+}
+
 fn refinement(
     t: Option<&TypeAnnotation>,
     variables: &mut Vec<String>,
-    frame: &mut Option<String>,
+    frames: &mut Vec<String>,
     binder: bool,
     guaranteed_inputs: &[bool; MAX_VARIABLES],
     depth: usize,
@@ -218,7 +291,7 @@ fn refinement(
             return Ok(refinement(
                 Some(inner),
                 variables,
-                frame,
+                frames,
                 binder,
                 guaranteed_inputs,
                 depth + 1,
@@ -229,7 +302,7 @@ fn refinement(
             let success = refinement(
                 Some(ok),
                 variables,
-                frame,
+                frames,
                 binder,
                 guaranteed_inputs,
                 depth + 1,
@@ -238,7 +311,7 @@ fn refinement(
             let failure = refinement(
                 Some(err),
                 variables,
-                frame,
+                frames,
                 binder,
                 guaranteed_inputs,
                 depth + 1,
@@ -256,59 +329,67 @@ fn refinement(
             return Ok(None);
         }
     };
-    let (framed, dims) = if let [ArrayDimension::Frame(name), tail @ ..] = dims.as_slice() {
+    let (frame, dims) = if let [ArrayDimension::Frame(name), tail @ ..] = dims.as_slice() {
         if binder && depth != 0 {
             return Err(error(
                 t.span.clone(),
                 "a variadic input frame requires a direct shaped array parameter",
             ));
         }
-        match frame.as_ref() {
-            Some(known) if known != name => {
+        let index = match frames.iter().position(|known| known == name) {
+            Some(index) => index,
+            None if binder && frames.len() < MAX_FRAMES => {
+                let index = frames.len();
+                frames.push(name.clone());
+                index
+            }
+            None if binder => {
                 return Err(error(
                     t.span.clone(),
-                    "a callable may use only one named variadic array frame",
-                ))
+                    format!(
+                    "a callable may use at most {MAX_FRAMES} distinct named variadic array frames",
+                ),
+                ));
             }
-            None if binder => *frame = Some(name.clone()),
             None => {
                 return Err(error(
                     t.span.clone(),
-                    "array result frame needs a direct framed array input",
-                ))
+                    "array result frame needs a direct framed array input with the same name",
+                ));
             }
-            _ => {}
-        }
-        (true, tail)
+        };
+        (Some(FrameId(index)), tail)
     } else {
-        (false, dims.as_slice())
+        (None, dims.as_slice())
     };
-    let dims = dims.iter().map(|dim| {
+    let dims = dims
+        .iter()
+        .map(|dim| {
             Ok(match dim {
                 ArrayDimension::Frame(_) => {
-                    return Err(error(t.span.clone(), "a variadic array frame must be first"))
+                    return Err(error(
+                        t.span.clone(),
+                        "a variadic array frame must be first",
+                    ))
                 }
                 ArrayDimension::Computed(op, left, right) => {
                     if binder {
-                        return Err(error(t.span.clone(), "computed dimensions are allowed only in callable results"));
+                        return Err(error(
+                            t.span.clone(),
+                            "computed dimensions are allowed only in callable results",
+                        ));
                     }
-                    let operand = |part: &DimOperand| match part {
-                        DimOperand::Exact(n) => {
-                            usize::try_from(*n).map_err(|_| error(t.span.clone(),
-                                "computed dimension operand exceeds native array size"))?;
-                            Ok(Operand::Exact(*n))
-                        }
-                        DimOperand::Symbol(name) => variables.iter().position(|v| v == name)
-                            .filter(|&index| guaranteed_inputs[index])
-                            .map(Operand::Slot)
-                            .ok_or_else(|| error(t.span.clone(),
-                                format!("computed dimension {name} needs an unconditional shaped array input"))),
-                    };
-                    let (left, right) = (operand(left)?, operand(right)?);
-                    if let (Operand::Exact(a), Operand::Exact(b)) = (left, right) {
-                        if op.evaluate(a, b).is_none() {
-                            return Err(error(t.span.clone(), "computed dimension overflows native array size"));
-                        }
+                    let mut budget = DimensionBudget::new();
+                    budget.admit(0);
+                    let left =
+                        admit_operand(left, variables, guaranteed_inputs, t, 1, &mut budget)?;
+                    let right =
+                        admit_operand(right, variables, guaranteed_inputs, t, 1, &mut budget)?;
+                    if !Dimension::valid_computation(*op, &left, &right) {
+                        return Err(error(
+                            t.span.clone(),
+                            "computed dimension overflows native array size",
+                        ));
                     }
                     Dimension::Computed(*op, left, right)
                 }
@@ -337,8 +418,8 @@ fn refinement(
             })
         })
         .collect::<R<Box<[_]>>>()?;
-    Ok(Some(if framed {
-        Refinement::FramedArray(dims)
+    Ok(Some(if let Some(frame) = frame {
+        Refinement::FramedArray(frame, dims)
     } else {
         Refinement::Array(dims)
     }))
@@ -372,22 +453,58 @@ impl Pass<'_> {
                             refinement(
                                 a.as_ref(),
                                 &mut c.variables,
-                                &mut c.frame,
+                                &mut c.frames,
                                 true,
                                 &[false; MAX_VARIABLES],
                                 0,
                             )
                         })
                         .collect::<R<_>>()?;
+                    if let Some([left, right, output]) = self.frame_broadcasts.get(&stmt.start()) {
+                        let bad = |message| error(stmt.start()..stmt.start(), message);
+                        let input = |name: &str| {
+                            c.frames
+                                .iter()
+                                .position(|frame| frame == name)
+                                .map(FrameId)
+                                .ok_or_else(|| {
+                                    bad("broadcast source frame needs a direct shaped array input")
+                                })
+                        };
+                        let left = input(left)?;
+                        let right = input(right)?;
+                        if left == right {
+                            return Err(bad("broadcast requires two distinct input frame names"));
+                        }
+                        if c.frames.contains(output) || c.frames.len() == MAX_FRAMES {
+                            return Err(bad("broadcast output needs a fresh frame name within the frame slot limit"));
+                        }
+                        c.broadcast = Some(BroadcastFrame {
+                            left,
+                            right,
+                            output: FrameId(c.frames.len()),
+                        });
+                        c.frames.push(output.clone());
+                    }
                     let guaranteed_inputs = crate::core::shape::unconditional_slots(&c.inputs);
                     c.output = refinement(
                         result_type.as_ref(),
                         &mut c.variables,
-                        &mut c.frame,
+                        &mut c.frames,
                         false,
                         &guaranteed_inputs,
                         0,
                     )?;
+                    if c.broadcast.is_some_and(|relation| {
+                        !c.output
+                            .as_ref()
+                            .is_some_and(|output| output.uses_frame(relation.output))
+                    }) {
+                        return Err(error(
+                            stmt.start()..stmt.start(),
+                            "broadcast output frame must appear in the callable result",
+                        ));
+                    }
                     if c.inputs.is_empty() && c.output.as_ref().is_some_and(Refinement::computed) {
                         let t = result_type.as_ref().expect("computed result annotation");
                         return Err(error(
@@ -405,10 +522,7 @@ impl Pass<'_> {
                             "all slots in a checked result contract must bind unconditionally",
                         ));
                     }
-                    if c.frame
-                        .as_ref()
-                        .is_some_and(|name| c.variables.contains(name))
-                    {
+                    if c.frames.iter().any(|name| c.variables.contains(name)) {
                         return Err(error(
                             stmt.start()..stmt.start(),
                             "a variadic frame name cannot also be used as a scalar dimension",
@@ -416,9 +530,17 @@ impl Pass<'_> {
                     }
                     for (&param, dims) in self.names.parameters(stmt).iter().zip(&c.inputs) {
                         if let Some(dims) = dims {
-                            self.values
-                                .insert(param, fact(Some(dims), &|i| Extent::Symbol(id, i), None));
+                            self.values.insert(
+                                param,
+                                fact(Some(dims), &|i| Extent::Symbol(id, i), &NO_FRAMES),
+                            );
                         }
+                    }
+                    if let Some(template) = self.axis_template(self.names.parameters(stmt), body) {
+                        self.values.insert(
+                            id,
+                            Fact::Function(Rc::new(Callable::Axis(Rc::new(template), vec![]))),
+                        );
                     }
                     if c.output.is_some() || c.inputs.iter().any(Option::is_some) {
                         self.contracts.insert(id, c);
@@ -466,7 +588,7 @@ impl Pass<'_> {
             let declared = self.contracts.get(&id).and_then(|c| c.output.as_ref());
             if let Some(want) = declared {
                 let runtime_guard = want.requires_return_check();
-                let want = fact(Some(want), &|i| Extent::Symbol(id, i), None);
+                let want = fact(Some(want), &|i| Extent::Symbol(id, i), &NO_FRAMES);
                 if !proves(&want, &shape) && (!runtime_guard || facts_conflict(&want, &shape)) {
                     let mut failure =
                         error(self.span(body), "array result shape is not established");
@@ -489,6 +611,62 @@ impl Pass<'_> {
             .flatten()
     }
 
+    fn axis_template(&self, formals: &[SymbolId], expr: &Expr) -> Option<AxisTemplate> {
+        let (body, lexical_inputs) =
+            if let Some((lambda_params, body, args)) = self.inline_application(expr) {
+                // Declared tacit arity lowers to an immediate application of a
+                // lambda. Follow only formal parameter forwarding, not arbitrary
+                // computation or captures in the application.
+                let inputs = lambda_params
+                    .into_iter()
+                    .zip(args.into_iter().rev())
+                    .map(|(lambda_param, arg)| {
+                        if !matches!(arg, Expr::Name(_)) {
+                            return None;
+                        }
+                        let supplied = self.names.reference(arg)?;
+                        let slot = formals.iter().position(|&formal| formal == supplied)?;
+                        Some((lambda_param, slot))
+                    })
+                    .collect::<Option<Vec<_>>>()?;
+                (body, inputs)
+            } else {
+                (expr, formals.iter().copied().zip(0..).collect())
+            };
+        let Expr::Call(_, args) = body else {
+            return None;
+        };
+        let op = self.builtin(body)?;
+        let source_count = axis_source_count(op)?;
+        let configuration = literal_fact(args.first()?);
+        if !matches!(configuration, Fact::Natural(_) | Fact::NaturalList(_)) {
+            return None;
+        }
+        let first = args.len().checked_sub(source_count)?;
+        if first == 0 {
+            return None;
+        }
+        let sources = args[first..]
+            .iter()
+            .enumerate()
+            .map(|(i, arg)| {
+                if !matches!(arg, Expr::Name(_)) {
+                    return None;
+                }
+                let id = self.names.reference(arg)?;
+                let slot = lexical_inputs.iter().find(|&&(formal, _)| formal == id)?.1;
+                Some((first + i, slot))
+            })
+            .collect::<Option<_>>()?;
+        Some(AxisTemplate {
+            op,
+            arity: formals.len(),
+            configuration,
+            operand_count: args.len(),
+            sources,
+        })
+    }
+
     fn expr(&mut self, e: &Expr) -> R<Fact> {
         let shape = match e {
             Expr::Name(_) if self.builtin(e) == Some(CoreOp::Absent) => {
@@ -500,14 +678,32 @@ impl Pass<'_> {
                 .and_then(|id| self.values.get(&id))
                 .cloned()
                 .unwrap_or_default(),
+            Expr::Int(_) | Expr::Num(_) => literal_fact(e),
+            Expr::Array(items) => {
+                for item in items {
+                    self.expr(item)?;
+                }
+                literal_fact(e)
+            }
+            Expr::Lambda(.., body) | Expr::TypedLambda(.., body) => {
+                self.expr(body)?;
+                self.axis_template(self.names.lambda_parameters(e), body)
+                    .map(|template| {
+                        Fact::Function(Rc::new(Callable::Axis(Rc::new(template), vec![])))
+                    })
+                    .unwrap_or_default()
+            }
             Expr::Ref(_) => {
                 if let Some(id) = self.names.reference(e) {
                     if self.contracts.contains_key(&id) {
                         return Ok(Fact::Function(Rc::new(Callable::Named(id, vec![]))));
                     }
+                    if let Some(Fact::Function(callable)) = self.values.get(&id) {
+                        return Ok(Fact::Function(callable.clone()));
+                    }
                 }
                 match self.builtin(e) {
-                    Some(op @ (CoreOp::LinSolve | CoreOp::Transpose)) => {
+                    Some(op) if summarized_core(op) => {
                         Fact::Function(Rc::new(Callable::Core(op, vec![])))
                     }
                     _ => Fact::Unknown,
@@ -575,7 +771,13 @@ impl Pass<'_> {
                 if let Some(op) = self.builtin(e) {
                     self.operation(e, op, args, &facts)
                 } else if let Some(id) = self.names.reference(e) {
-                    self.direct_call(id, &facts, Some(args))?
+                    if self.contracts.contains_key(&id) {
+                        self.direct_call(id, &facts, Some(args))?
+                    } else if let Some(function) = self.values.get(&id) {
+                        self.apply_known(function, &facts)
+                    } else {
+                        Fact::Unknown
+                    }
                 } else {
                     Fact::Unknown
                 }
@@ -714,11 +916,11 @@ impl Pass<'_> {
         if facts.len() != c.inputs.len() {
             return Ok(Fact::Unknown);
         }
-        let mut bindings = [Extent::Unknown; MAX_VARIABLES];
-        let mut frame = None;
+        let mut bindings = [const { Extent::Unknown }; MAX_VARIABLES];
+        let mut frames = NO_FRAMES;
         for (i, (expected, got)) in c.inputs.iter().zip(facts).enumerate() {
             if let Some(expected) = expected {
-                if let Err(message) = match_argument(expected, got, &mut bindings, &mut frame) {
+                if let Err(message) = match_argument(expected, got, &mut bindings, &mut frames) {
                     if let Some(args) = authored_args {
                         return Err(error(self.span(&args[i]), message));
                     }
@@ -728,7 +930,22 @@ impl Pass<'_> {
                 }
             }
         }
-        Ok(fact(c.output.as_ref(), &|i| bindings[i], frame.as_deref()))
+        if let Some(relation) = c.broadcast {
+            if let (Some(left), Some(right)) = (&frames[relation.left.0], &frames[relation.right.0])
+            {
+                let Some(result) = broadcast(left, right) else {
+                    if let Some(arg) = authored_args.and_then(|args| args.first()) {
+                        return Err(error(
+                            self.span(arg),
+                            "incompatible trailing axes for array broadcasting",
+                        ));
+                    }
+                    return Ok(Fact::Unknown);
+                };
+                frames[relation.output.0] = Some(result);
+            }
+        }
+        Ok(fact(c.output.as_ref(), &|i| bindings[i].clone(), &frames))
     }
 
     fn apply_known(&self, function: &Fact, args: &[Fact]) -> Fact {
@@ -761,7 +978,24 @@ impl Pass<'_> {
                 if crate::builtins::for_operation(*op).is_some_and(|b| args.len() < b.arity) {
                     Fact::Function(Rc::new(Callable::Core(*op, args)))
                 } else {
-                    core_fact(*op, &args)
+                    summarized_shape(*op, &args)
+                }
+            }
+            Callable::Axis(template, bound) => {
+                let args: Vec<_> = bound.iter().chain(args).cloned().collect();
+                match args.len().cmp(&template.arity) {
+                    Ordering::Less => {
+                        Fact::Function(Rc::new(Callable::Axis(template.clone(), args)))
+                    }
+                    Ordering::Equal => {
+                        let mut facts = vec![Fact::Unknown; template.operand_count];
+                        facts[0] = template.configuration.clone();
+                        for &(operand, input) in &template.sources {
+                            facts[operand] = args[input].clone();
+                        }
+                        summarized_shape(template.op, &facts)
+                    }
+                    Ordering::Greater => Fact::Unknown,
                 }
             }
             Callable::Compose { outer, inner, .. } if args.len() == 1 => {
@@ -806,7 +1040,7 @@ impl Pass<'_> {
             }
             _ => {}
         }
-        let shape = core_fact(op, facts);
+        let shape = summarized_shape(op, facts);
         if matches!(shape, Fact::Unknown) {
             self.array_operation(e, op, args, facts)
                 .map_or(Fact::Unknown, Fact::Array)
@@ -827,7 +1061,6 @@ impl Pass<'_> {
 
         let at = |i: usize| shapes.get(i)?.array();
         let both = |a, b| Some((at(a)?, at(b)?));
-        let integer = |i: usize| args.get(i).and_then(natural);
         let indices = |i: usize, rank: usize| axes(args.get(i)?, rank);
         match op {
             ArrayForm | ArrayReshape => {
@@ -847,77 +1080,20 @@ impl Pass<'_> {
             }
             ArrayOuter => {
                 let (a, b) = both(1, 2)?;
-                (a.len() + b.len() <= MAX_RANK).then(|| a.iter().chain(b).copied().collect())
+                (a.len() + b.len() <= MAX_RANK).then(|| a.iter().chain(b).cloned().collect())
             }
-            Transpose => Some(at(0)?.iter().rev().copied().collect()),
-            ArrayAxes => {
-                let a = at(1)?;
-                let axes = indices(0, a.len())?;
-                (axes.len() == a.len()).then(|| axes.into_iter().map(|i| a[i]).collect())
-            }
-            Sum | Product | Max | Min | All | Any | Reduce | Fold => {
-                let mut shape = at(args.len() - 1)?.clone();
-                shape.pop()?;
-                Some(shape)
-            }
-            ArrayReduce | ArrayFold | ArraySumAxis => {
-                let mut shape = at(args.len() - 1)?.clone();
-                let axis = usize::try_from(integer(0)?).ok()?.checked_sub(1)?;
-                if axis >= shape.len() {
-                    return None;
-                }
-                shape.remove(axis);
-                Some(shape)
-            }
-            ArrayReduceAxes | ArrayFoldAxes => {
-                let shape = at(args.len() - 1)?;
-                let ax = indices(0, shape.len())?;
-                Some(free_axes(shape, &ax).collect())
-            }
-            Scan | ArrayScan | ArrayScanAxis => {
-                let mut shape = at(args.len() - 1)?.clone();
-                let axis = if op == ArrayScanAxis {
-                    usize::try_from(integer(0)?).ok()?.checked_sub(1)?
-                } else {
-                    shape.len().checked_sub(1)?
-                };
-                let axis = shape.get_mut(axis)?;
-                *axis = Extent::compute(DimOp::Add, *axis, Extent::Exact(1));
-                Some(shape)
-            }
+            Transpose => Some(at(0)?.iter().rev().cloned().collect()),
             ArrayDiag => {
                 let [m, n] = at(0)?.as_slice() else {
                     return None;
                 };
-                let dim = match (*m, *n) {
+                let dim = match (m.clone(), n.clone()) {
                     (a, b) if a == b => a,
                     (Extent::Exact(a), Extent::Exact(b)) => Extent::Exact(a.min(b)),
                     (Extent::Exact(0), _) | (_, Extent::Exact(0)) => Extent::Exact(0),
                     _ => Extent::Unknown,
                 };
                 Some(vec![dim])
-            }
-            ArrayRankMap => {
-                let shape = at(2)?;
-                let cell_rank = usize::try_from(integer(0)?).ok()?;
-                frame_shape(shape, cell_rank)
-            }
-            ArrayRankPair => {
-                let Expr::Array(ranks) = args.first()? else {
-                    return None;
-                };
-                let [x, y] = ranks.as_slice() else {
-                    return None;
-                };
-                let (left, right) = both(2, 3)?;
-                let (x, y) = (
-                    usize::try_from(natural(x)?).ok()?,
-                    usize::try_from(natural(y)?).ok()?,
-                );
-                broadcast(
-                    &left[..left.len().checked_sub(x)?],
-                    &right[..right.len().checked_sub(y)?],
-                )
             }
             ArrayStack => {
                 let Expr::Array(cells) = args.first()? else {
@@ -927,7 +1103,7 @@ impl Pass<'_> {
                 (frame.len() + cells.len() <= MAX_RANK).then(|| {
                     frame
                         .iter()
-                        .copied()
+                        .cloned()
                         .chain(
                             cells
                                 .iter()
@@ -951,7 +1127,7 @@ impl Pass<'_> {
                     .map(|(dim, (s, c))| {
                         let s = natural(s)?.checked_sub(1)?;
                         let c = natural(c)?;
-                        Some(match *dim {
+                        Some(match dim {
                             Extent::Exact(n) => Extent::Exact(n.saturating_sub(s).min(c)),
                             _ if c == 0 => Extent::Exact(0),
                             _ => Extent::Unknown,
@@ -964,10 +1140,10 @@ impl Pass<'_> {
                 let ([m, k], [other_k, n]) = (left.as_slice(), right.as_slice()) else {
                     return None;
                 };
-                if contradict(*k, *other_k) {
+                if contradict(k, other_k) {
                     return None;
                 }
-                Some(vec![*m, *n])
+                Some(vec![m.clone(), n.clone()])
             }
             ArrayContract => {
                 let (left, right) = both(2, 3)?;
@@ -975,7 +1151,7 @@ impl Pass<'_> {
                 if x.len() != y.len()
                     || x.iter()
                         .zip(&y)
-                        .any(|(&l, &r)| contradict(left[l], right[r]))
+                        .any(|(&l, &r)| contradict(&left[l], &right[r]))
                 {
                     return None;
                 }
@@ -996,6 +1172,114 @@ impl Pass<'_> {
     }
 }
 
+fn literal_fact(expr: &Expr) -> Fact {
+    if let Expr::Array(items) = expr {
+        if items.len() <= MAX_RANK {
+            return items
+                .iter()
+                .map(natural)
+                .collect::<Option<_>>()
+                .map_or(Fact::Unknown, Fact::NaturalList);
+        }
+    }
+    natural(expr).map_or(Fact::Unknown, Fact::Natural)
+}
+
+fn axis_source_count(op: CoreOp) -> Option<usize> {
+    use CoreOp::*;
+    match op {
+        ArrayAxes | ArrayReduce | ArrayFold | ArraySumAxis | ArrayReduceAxes | ArrayFoldAxes
+        | ArrayScanAxis | ArrayRankMap => Some(1),
+        ArrayRankPair => Some(2),
+        _ => None,
+    }
+}
+
+fn summarized_core(op: CoreOp) -> bool {
+    use CoreOp::*;
+    axis_source_count(op).is_some()
+        || matches!(
+            op,
+            LinSolve
+                | Transpose
+                | Sum
+                | Product
+                | Max
+                | Min
+                | All
+                | Any
+                | Reduce
+                | Fold
+                | Scan
+                | ArrayScan
+        )
+}
+
+fn summarized_shape(op: CoreOp, args: &[Fact]) -> Fact {
+    fn array(op: CoreOp, facts: &[Fact]) -> Option<Shape> {
+        use CoreOp::*;
+        let last = || facts.last()?.array();
+        let integer = || match facts.first()? {
+            Fact::Natural(n) => usize::try_from(*n).ok(),
+            _ => None,
+        };
+        let list = || match facts.first()? {
+            Fact::NaturalList(ns) => Some(ns.as_slice()),
+            _ => None,
+        };
+        match op {
+            ArrayAxes => {
+                let shape = last()?;
+                let axes = checked_axes(list()?.iter().copied(), shape.len())?;
+                (axes.len() == shape.len())
+                    .then(|| axes.into_iter().map(|i| shape[i].clone()).collect())
+            }
+            Sum | Product | Max | Min | All | Any | Reduce | Fold => {
+                let mut shape = last()?.clone();
+                shape.pop()?;
+                Some(shape)
+            }
+            ArrayReduce | ArrayFold | ArraySumAxis => {
+                let mut shape = last()?.clone();
+                let axis = integer()?.checked_sub(1)?;
+                (axis < shape.len()).then(|| {
+                    shape.remove(axis);
+                    shape
+                })
+            }
+            ArrayReduceAxes | ArrayFoldAxes => {
+                let shape = last()?;
+                let axes = checked_axes(list()?.iter().copied(), shape.len())?;
+                Some(free_axes(shape, &axes).collect())
+            }
+            Scan | ArrayScan | ArrayScanAxis => {
+                let mut shape = last()?.clone();
+                let axis = if op == ArrayScanAxis {
+                    integer()?.checked_sub(1)?
+                } else {
+                    shape.len().checked_sub(1)?
+                };
+                let axis = shape.get_mut(axis)?;
+                *axis = Extent::compute(DimOp::Add, axis.clone(), Extent::Exact(1));
+                Some(shape)
+            }
+            ArrayRankMap => frame_shape(last()?, integer()?),
+            ArrayRankPair => {
+                let [x, y] = list()? else { return None };
+                let [.., left, right] = facts else {
+                    return None;
+                };
+                let frame_left = frame_shape(left.array()?, usize::try_from(*x).ok()?)?;
+                let frame_right = frame_shape(right.array()?, usize::try_from(*y).ok()?)?;
+                broadcast(&frame_left, &frame_right)
+            }
+            _ => None,
+        }
+    }
+
+    array(op, args).map_or_else(|| core_fact(op, args), Fact::Array)
+}
+
 fn natural(e: &Expr) -> Option<u64> {
     match e {
         Expr::Int(i) => u64::try_from(*i).ok(),
@@ -1006,10 +1290,15 @@ fn natural(e: &Expr) -> Option<u64> {
 
 fn axes(e: &Expr, rank: usize) -> Option<Vec<usize>> {
     let Expr::Array(xs) = e else { return None };
+    let axes = xs.iter().map(natural).collect::<Option<Vec<_>>>()?;
+    checked_axes(axes.into_iter(), rank)
+}
+
+fn checked_axes(values: impl Iterator<Item = u64>, rank: usize) -> Option<Vec<usize>> {
     let mut seen = [false; MAX_RANK];
-    xs.iter()
-        .map(|a| {
-            let a = usize::try_from(natural(a)?).ok()?.checked_sub(1)?;
+    values
+        .map(|n| {
+            let a = usize::try_from(n).ok()?.checked_sub(1)?;
             if a >= rank || std::mem::replace(&mut seen[a], true) {
                 return None;
             }
@@ -1021,14 +1310,15 @@ fn axes(e: &Expr, rank: usize) -> Option<Vec<usize>> {
 fn free_axes<'a>(dims: &'a [Extent], selected: &'a [usize]) -> impl Iterator<Item = Extent> + 'a {
     dims.iter()
         .enumerate()
-        .filter_map(|(i, d)| (!selected.contains(&i)).then_some(*d))
+        .filter(|(i, _)| !selected.contains(i))
+        .map(|(_, d)| d.clone())
 }
 
 fn broadcast(a: &[Extent], b: &[Extent]) -> Option<Shape> {
     let rank = a.len().max(b.len());
     let axis = |xs: &[Extent], i: usize| {
         i.checked_sub(rank - xs.len())
-            .map_or(Extent::Exact(1), |j| xs[j])
+            .map_or(Extent::Exact(1), |j| xs[j].clone())
     };
     (0..rank)
         .map(|i| {

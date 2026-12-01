@@ -114,15 +114,19 @@ fn definition(
             }
             ty = rest;
         }
+        if contract.broadcast.is_some() && contract.output.is_none() {
+            return Err(bad());
+        }
         if let Some(output) = &contract.output {
             let known = crate::core::shape::unconditional_slots(&contract.inputs);
+            let mut frames = crate::core::shape::unconditional_frames(&contract.inputs);
             if def.formals.is_empty()
                 || !valid_shape(output, ty, 0, true)
                 || !output.requires_return_check()
-                || (output.framed()
-                    && !contract.inputs.iter().flatten().any(|input| {
-                        matches!(input, crate::core::shape::Refinement::FramedArray(_))
-                    }))
+                || !contract.broadcast.is_none_or(|relation| {
+                    relation.derive_slot(&mut frames) && output.uses_frame(relation.output)
+                })
+                || !output.frames_guaranteed(&frames)
                 || !output.slots_guaranteed(&known)
             {
                 return Err(invalid(
@@ -148,33 +152,22 @@ fn valid_shape(
     computed: bool,
 ) -> bool {
     use crate::core::shape::{
-        Dimension, Operand, Refinement, MAX_RANK, MAX_VARIABLES, MAX_WRAPPER_DEPTH,
+        Dimension, FrameId, Refinement, MAX_FRAMES, MAX_RANK, MAX_VARIABLES, MAX_WRAPPER_DEPTH,
     };
 
     if depth > MAX_WRAPPER_DEPTH {
         return false;
     }
     match (input, ty) {
-        (Refinement::Array(dims) | Refinement::FramedArray(dims), ty) => {
-            (computed || depth == 0 || !input.framed())
+        (Refinement::Array(dims) | Refinement::FramedArray(_, dims), ty) => {
+            (!matches!(input, Refinement::FramedArray(FrameId(i), _) if *i >= MAX_FRAMES))
+                && (computed || depth == 0 || !input.framed())
                 && ty.array_element().is_some()
                 && dims.len() <= MAX_RANK
-                && dims.iter().all(|&d| match d {
-                    Dimension::Slot(i) => i < MAX_VARIABLES,
+                && dims.iter().all(|d| match d {
+                    Dimension::Slot(i) => *i < MAX_VARIABLES,
                     Dimension::Computed(op, a, b) => {
-                        let valid = |term| match term {
-                            Operand::Exact(n) => usize::try_from(n).is_ok(),
-                            Operand::Slot(i) => i < MAX_VARIABLES,
-                        };
-                        computed
-                            && valid(a)
-                            && valid(b)
-                            && match (a, b) {
-                                (Operand::Exact(a), Operand::Exact(b)) => {
-                                    op.evaluate(a, b).is_some()
-                                }
-                                _ => true,
-                            }
+                        computed && Dimension::valid_computation(*op, a, b)
                     }
                     _ => true,
                 })

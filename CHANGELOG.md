@@ -4,6 +4,21 @@ Current rules: [language reference](docs/specification.md). Early drafts, plans,
 reviews, and measurements survive in the [pinned archive index](https://github.com/roelchristian/flux-lang/blob/7562ea9f8b3048f92ce858d7646409f69f977d50/docs/archive/README.md).
 For later snapshots, use the [reference history](https://github.com/roelchristian/flux-lang/commits/main/docs/specification.md).
 
+## Draft 0.76 Forma IV
+
+- Allow bounded nested addition and multiplication in computed result
+  extents. A computed contract still checks returned shapes using
+  authored arithmetic order, checked indexing, and existing budgets.
+- Bind up to eight independent leading frame names per callable. Reusing
+  a name requires an exact match; distinct names imply no relationship.
+- Allow one explicit `broadcast` relation between two direct input
+  frames and a fresh result frame. It checks trailing-axis compatibility
+  and the returned frame without broadcasting any value itself.
+- Retain supported literal-axis and rank facts through known callable
+  references, partial application, composition, and checked wrappers.
+  Opaque or computed configurations retain their existing runtime
+  checks; Forma IV does not add general dependent shape equations.
+
 ## Draft 0.75 Comprehensio IV
 
 - Dense comprehensions preserve an array's shape or construct independent

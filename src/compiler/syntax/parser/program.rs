@@ -42,6 +42,7 @@ impl ModuleSyntax {
             depth: 0,
             capture_depth: 0,
             constraints: BTreeMap::new(),
+            frame_broadcasts: BTreeMap::new(),
             origins: Vec::new(),
             formatting_applications: None,
         })
@@ -235,6 +236,7 @@ impl Parser {
             entry: None,
             entry_start: None,
             constraints: BTreeMap::new(),
+            frame_broadcasts: BTreeMap::new(),
             exports: Vec::new(),
             context_instances: Vec::new(),
             origins: Vec::new(),
@@ -451,6 +453,7 @@ impl Parser {
             }
         }
         p.constraints = self.constraints;
+        p.frame_broadcasts = self.frame_broadcasts;
         p.exports = exports;
         p.origins = self.origins;
         p.formatting_applications = self.formatting_applications.unwrap_or_default();
