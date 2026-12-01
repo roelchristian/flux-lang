@@ -261,3 +261,74 @@ fn every_public_example_checks_and_runs_with_its_manifest_contract() {
         "unverified executable or unreferenced library"
     );
 }
+
+#[test]
+fn calibration_checks_shape_statically_and_runtime_inputs_before_output() {
+    let source = include_str!("../../examples/applications/exact-analytics/analytics.flx");
+    let readings = include_str!("../../examples/applications/exact-analytics/measurements.csv");
+    let references = include_str!("../../examples/applications/exact-analytics/references.csv");
+    let absent = TempDir::with_script("calibration-static", "analytics.flx", source);
+    let run = |fixture: &TempDir, mode: &str, entry: &str| {
+        let mut command = flux();
+        crate::support::configure_execution(&mut command, false, &[]);
+        command
+            .current_dir(fixture.path())
+            .args([mode, entry])
+            .output()
+            .unwrap()
+    };
+    verify(
+        &run(&absent, "check", "analytics.flx"),
+        &serde_json::json!({"stdout": ""}),
+        "checking requires no CSV",
+    );
+    let wrong_shape = source.replace("totals : [|d | 2]", "totals : [|d | 3]");
+    assert_ne!(wrong_shape, source);
+    absent.write("wrong.flx", wrong_shape);
+    let rejected = run(&absent, "check", "wrong.flx");
+    assert_eq!(rejected.status.code(), Some(1));
+    assert!(rejected.stdout.is_empty());
+    let error = String::from_utf8_lossy(&rejected.stderr);
+    assert!(
+        error.contains("shape") && !error.contains("analytics_err: input"),
+        "{error}"
+    );
+    assert!(!absent.join("findings.csv").exists());
+
+    let verify_rejection = |fixture: &TempDir, case: &str, diagnostic: &str| {
+        let out = run(fixture, "run-hir", "analytics.flx");
+        assert_eq!(out.status.code(), Some(1), "{case}");
+        assert!(out.stdout.is_empty(), "{case}");
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            stderr.contains("R0101") && stderr.contains(diagnostic),
+            "{case}: {stderr}"
+        );
+        assert!(!fixture.join("findings.csv").exists(), "{case}");
+    };
+    let input = "analytics_err: input ";
+    let grid = "grid expected one reading per sensor and period";
+    verify_rejection(&absent, "missing runtime files", input);
+    let fixture = TempDir::with_script("calibration-rejection", "analytics.flx", source);
+    fixture.write("references.csv", references);
+    for (case, readings, diagnostic) in [
+        (
+            "missing coordinate replaced by duplicate",
+            readings.replace("A,1,10.25", "A,2,10.25"),
+            grid,
+        ),
+        (
+            "unmatched input hidden by inner join",
+            format!("{readings}C,1,1.00\n"),
+            grid,
+        ),
+        (
+            "malformed typed decimal",
+            readings.replace("21.00", "broken"),
+            input,
+        ),
+    ] {
+        fixture.write("measurements.csv", readings);
+        verify_rejection(&fixture, case, diagnostic);
+    }
+}

@@ -17,6 +17,19 @@
     }
   },
   {
+    "entry": "examples/applications/exact-analytics/analytics.flx",
+    "cwd": "examples/applications/exact-analytics",
+    "stdout": "([2 3], [0.50 0.75], 1.9375, 2)\n",
+    "files": {
+      "findings.csv": "examples/applications/exact-analytics/expected.csv"
+    },
+    "rerun": {
+      "status": 1,
+      "stderr_contains": "output fileerr exists findings.csv",
+      "stdout": ""
+    }
+  },
+  {
     "entry": "examples/applications/concordance/main.flx",
     "stdout": "alphabetical (word, frequency)\n[(and, 1) (follows, 2) (rain, 3) (sun, 2) (wind, 2)]\nfrequency (descending; ties alphabetical)\n[(rain, 3) (follows, 2) (sun, 2) (wind, 2) (and, 1)]\n"
   },

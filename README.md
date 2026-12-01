@@ -1,10 +1,14 @@
 # Flux
 
 Flux is an executable mathematical notation: a statically typed, tacit-first,
-array-oriented functional language for mathematics, data transformation and
-general computation. Its strict prefix notation writes `+ 2 3` for addition.
+array-oriented functional language for checked mathematical and analytical
+workflows. Its strict prefix notation writes `+ 2 3` for addition.
 **Draft 0.87 Concordia IV** uses the same checked interpreter for scripts and
 the REPL.
+
+Flux’s focus is exact analysis over finite structured data, from checked input
+to explicitly executed output. The [design contract](docs/philosophy.md)
+distinguishes that goal from performance or production-readiness claims.
 
 The [Oeconomia corpus](benchmarks/oeconomia/README.md) checks that compact
 programs have the same observable results as their expanded equivalents

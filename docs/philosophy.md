@@ -1,12 +1,28 @@
 # Flux design and development philosophy
 
 Flux is an executable mathematical notation: a statically typed, tacit-first,
-array-oriented functional language for mathematics, data transformation and
-general computation.
+array-oriented functional language. Its primary use is exact mathematics and
+analysis over finite structured data, with host input and output made explicit.
 
 Its governing objective is maximum semantic expressivity through minimum
 syntactic and conceptual machinery, under strong static and computational
 guarantees.
+
+## A shared computation model
+
+Prefix notation and lexical arity determine application before type checking.
+The checker selects the operation and verifies value, shape and contextual
+contracts where they apply. Evaluation composes immutable transformations;
+recoverable failures are values, and suspended actions cross the host boundary
+only when explicitly executed. A collection abstraction may reuse the same
+operation without erasing its ordering, demand or failure behavior.
+
+The [fixed-grid calibration workflow](../examples/applications/exact-analytics/README.md)
+uses these contracts together, and rejects well-typed CSV data whose coordinate
+keys cannot substantiate the claimed matrix. The [Oeconomia workflows](../benchmarks/oeconomia/COMPOSITE.md)
+measure notation separately from logical work: a shorter expression can
+perform more work. Neither a finite corpus nor a compact example proves
+universal substitutability, performance parity, or host isolation.
 
 ## I. Compositional primacy
 
