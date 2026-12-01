@@ -86,6 +86,9 @@ a legacy reader must not add another configuration to ordinary admission.
 
 ## Machina execution
 
+The [execution IR boundary](execution-ir.md) explains the admitted borrow
+used for reference execution and reports implementation layer fan-out.
+
 Use the [observation contract](observational-equivalence.md) when proposing
 rewrites, specialization or differential verification.
 
