@@ -310,6 +310,26 @@ fn admit_height(n: usize, span: Span) -> R<()> {
     Ok(())
 }
 
+pub(in crate::hir_eval) fn distinct_by(
+    eval: &mut Eval<'_>,
+    key: V,
+    rows: Collection,
+    span: Span,
+) -> R<V> {
+    admit_height(rows.len(), span)?;
+    let mut seen = Ordered::new();
+    let mut output = Tracked::new();
+    for row in rows.iter_tracked(span) {
+        let row = row?;
+        let representative = eval.apply(key.clone(), vec![row.clone()], span)?;
+        let count = seen.entries.items.len();
+        if seen.bucket(representative, || (), span)? == count {
+            output.push(row, span)?;
+        }
+    }
+    Ok(GroupRows::Values(output).wrap(rows.schema().cloned()))
+}
+
 pub(in crate::hir_eval) fn apply(
     eval: &mut Eval<'_>,
     key: V,

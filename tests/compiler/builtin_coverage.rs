@@ -1237,6 +1237,8 @@ fn every_runtime_registry_entry_has_a_strict_fixture() {
     // Multi-batch execution fixture in data/tabula_exchange.rs.
     .chain(["arrow.fold", "arrow.fold_until"])
     .chain(["\0contractio.contract"])
+    // Internal checked dispatch for =.[.id] in language/clavis.rs (table and sequence).
+    .chain(["df.distinctby"])
     .chain(
         EFFECTS
             .iter()

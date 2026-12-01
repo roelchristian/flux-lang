@@ -606,6 +606,19 @@ impl<'a> CheckedCapabilities<'a> {
                     return Err(bad());
                 }
             }
+            DistinctBy => {
+                let [Type::Fun(argument, _), source] = inputs else {
+                    return Err(bad());
+                };
+                let row = match source {
+                    Type::Seq(row) | Type::Table(row) => row,
+                    _ => return Err(bad()),
+                };
+                if !relational_same(argument, row) || !relational_same(source, output) {
+                    return Err(bad());
+                }
+                hash(0)?;
+            }
             Group => {
                 let ty = key(0)?;
                 let Type::Dict(k, v) = output else {
@@ -804,6 +817,7 @@ pub(super) fn has_class_contract(op: CoreOp) -> bool {
                 | Group
                 | Aggregate
                 | GroupedReduce
+                | DistinctBy
                 | InnerJoin
                 | LeftJoin
                 | SemiJoin

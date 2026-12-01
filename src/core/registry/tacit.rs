@@ -77,6 +77,7 @@ impl Builtin {
                 | SortAsc
                 | SortDesc
                 | Group
+                | DistinctBy
                 | QueryFilter,
             ) => (&[(0, 1)], true),
             Some(
