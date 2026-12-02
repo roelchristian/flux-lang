@@ -29,7 +29,7 @@ not complete historical compilers.
 | `0.52`–`0.71` | Textus through the last pre-Brevitas grammar |
 | `0.72`–`0.77` | Brevitas through Potestas II |
 | `0.85`, `0.86` | Preserve legacy tacit distinct by separating a singleton projection operand, e.g. `=. [.id]`. |
-| `0.87` | Concordia IV, including multiline comments and the earlier callee-expression syntax. |
+| `0.87` | Concordia IV, including multiline comments and the earlier callee-expression syntax. Separates older colon/empty-sequence boundaries as `: []`. |
 | `current` | Current canonical source |
 
 There is no faithful phase-specific reader for `0.78`–`0.84`: do not

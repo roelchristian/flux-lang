@@ -729,6 +729,14 @@ impl Engine<'_> {
                 }
                 Type::Table(b(row))
             }
+            ":[]" => {
+                let source = self.expr(env, &args[0], None, effect)?;
+                if source == Type::Never {
+                    Type::Never
+                } else {
+                    self.materialized_sequence(&source)?
+                }
+            }
             "#:" => {
                 let target = match want.map(|x| self.resolve(x)).transpose()? {
                     Some(Type::Table(row)) => Some(*row),
@@ -748,7 +756,14 @@ impl Engine<'_> {
                     _ => None,
                 };
                 let src = self.expr(env, &args[0], struct_want.as_ref(), effect)?;
-                let r = match self.resolve(&src)? {
+                if src == Type::Never {
+                    return Ok(Type::Never);
+                }
+                let checked = self.resolve(&src)?;
+                let r = match checked {
+                    ref ty if ty.query_row().is_some() => {
+                        ty.query_row().expect("checked query").clone()
+                    }
                     Type::Seq(t) => match self.resolve(&t)? {
                         Type::Record(_) | Type::Tuple(_) => *t,
                         ref ty if self.is_record_schema(ty) => *t,
@@ -757,7 +772,10 @@ impl Engine<'_> {
                     ref ty if matches!(ty, Type::Record(_)) || self.is_record_schema(ty) => {
                         self.column_record(&src)?
                     }
-                    _ => return Err(self.err("#: expects row sequence or record of columns")),
+                    _ => {
+                        return Err(self
+                            .err("#: expects row sequence, record of columns, or deferred query"))
+                    }
                 };
                 Type::Table(b(r))
             }

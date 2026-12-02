@@ -518,6 +518,9 @@ impl Eval<'_> {
                     "checked linear algebra requires operand evidence",
                 ));
             }
+            MaterializeSequence => {
+                return Err(invariant(span, "unresolved materialization operation"));
+            }
             ArrayReshape
             | ArrayForm
             | ArrayShape

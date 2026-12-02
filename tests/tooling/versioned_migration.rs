@@ -354,3 +354,66 @@ fn applicatio_migration_separates_new_derivatives_from_older_prefix_operands() {
         "(9, sum_add@:)\n"
     );
 }
+
+#[test]
+fn conversio_migration_separates_old_empty_operands_only() {
+    let old = r#"-- Delimiter in a comment :[]
+tag := ":[]"
+empty:[z] := [+ x 1z ; x:[]]
+text := $"count {# [+ x 1z ; x:[]]}"
+f(x:?z):[z] := ?= x =>
+    ?0 :[]
+    ?1 n : [n]
+!^ =>
+    ! print (empty, f ?0, tag, text)
+"#;
+    let dir = TempDir::with_script("conversio-boundary", "root.flx", old);
+    let new = stdout(migrate(dir.path(), "0.87", "current", false));
+    assert_eq!(
+        new,
+        old.replace("x:[]", "x: []").replace("?0 :[]", "?0 : []"),
+    );
+    assert_eq!(fs::read_to_string(dir.join("root.flx")).unwrap(), old);
+    dir.write("checked.flx", new);
+    let run = canonical_flux()
+        .current_dir(dir.path())
+        .args(["run-hir", "checked.flx"])
+        .output()
+        .unwrap();
+    assert_eq!(
+        stdout(run).replace("\r\n", "\n"),
+        "([], [], :[], count 0)\n"
+    );
+}
+
+#[test]
+fn concordia_iv_reader_composes_applicatio_and_conversio_edits() {
+    let old = r#"{- Do not rewrite @ or :[] in a comment. -}
+make(x:z): z -> z := \ y -> + x y
+computed := @ make 4z 6z
+empty:[z] := [+ x 1z ; x:[]]
+text := $"count {# [+ x 1z ; x:[]]}"
+!^ =>
+    ! print (computed, empty, text)
+"#;
+    let dir = TempDir::with_script("pre-applicatio-conversio", "root.flx", old);
+    let new = stdout(migrate(dir.path(), "0.87", "current", false));
+    assert_eq!(
+        new,
+        old.replace("@ make 4z", "@ (make 4z)")
+            .replace("x:[]", "x: []")
+    );
+    assert_eq!(fs::read_to_string(dir.join("root.flx")).unwrap(), old);
+    dir.write("checked.flx", new);
+    assert_eq!(
+        stdout(
+            canonical_flux()
+                .current_dir(dir.path())
+                .args(["run-hir", "checked.flx"])
+                .output()
+                .unwrap()
+        )
+        .replace("\r\n", "\n"),
+        "(10, [], count 0)\n"
+    );
+}

@@ -6,7 +6,7 @@ use super::{
 use crate::{
     builtins,
     diagnostic::{Category, Diagnostic, Span},
-    lexer::{lex_canonical, textus_boundary},
+    lexer::{lex_canonical, materializer_boundaries, textus_boundary},
     modules::{self, LoadedProgram, SourceFile},
     parser::{applicatio_migration_derivative_edge, MigrationProfile},
     semantic::Prepared,
@@ -148,20 +148,41 @@ fn plan(
                     replacement: " ".into(),
                 }),
         );
-        return apply_edits(source, &mut edits).map_err(|error| error.offset_by(base));
     }
     // Historical readers retain adjacent braces and signed operands. Separate
     // those bytes before the current lexer can recognize a block comment.
     let mut boundaries = raw
         .windows(2)
         .filter(|pair| {
-            pair[0].end == pair[1].start
+            !selected.block_comments()
+                && pair[0].end == pair[1].start
                 && pair[0].text.ends_with('{')
                 && pair[1].text.starts_with('-')
         })
         .map(|pair| pair[1].start)
         .collect::<BTreeSet<_>>();
-    if matches!(selected, MigrationProfile::PreConcordiaIV) {
+    materializer_boundaries(
+        &raw,
+        selected.block_comments(),
+        |field| selected.lex(field),
+        |at| {
+            if raw.binary_search_by_key(&at, |token| token.start).is_ok() {
+                boundaries.insert(at);
+            } else {
+                // The comparison lexer treats each whole template as one
+                // token. Apply field edits only to the final candidate.
+                edits.push(Edit {
+                    span: at..at,
+                    replacement: " ".into(),
+                });
+            }
+        },
+    )
+    .map_err(|e| e.offset_by(base))?;
+    if matches!(
+        selected,
+        MigrationProfile::PreConcordiaIV | MigrationProfile::PreApplicatio
+    ) {
         edits.extend(boundaries.iter().map(|&at| Edit {
             span: at..at,
             replacement: " ".into(),

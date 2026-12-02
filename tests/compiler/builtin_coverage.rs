@@ -252,6 +252,7 @@ const DERIVED_SCANS: &[Case] = &[
 ];
 
 const CANONICAL_SYMBOLIC: &[Case] = &[
+    (":[]", ":[] [|[1z 2z] [3z 4z]]", "[1 2 3 4]"),
     ("!<", "! (!< (! =>\n        ?1 4z\n    ))", "?1 4"),
     ("!>", "! (!> (!< (! =>\n        ?1 4z\n    )))", "?1 4"),
     ("\0comprehensio.dictionary", "# #{. : * . . ; [2z 3z]}", "2"),

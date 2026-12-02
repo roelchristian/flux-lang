@@ -447,7 +447,9 @@ pub(super) fn is_new_dense_operation(op: CoreOp) -> bool {
     is_tensor_operation(op)
         || matches!(
             op,
-            ArrayForm
+            MaterializeSequence
+                | ArrayForm
+                | ArrayRavel
                 | ArrayGet
                 | ArrayAxes
                 | ArraySection
@@ -484,8 +486,10 @@ pub(super) fn dense_signature(
         ));
     }
     if *output == Type::Never
-        && (!matches!(op, ArrayGet | InclusiveScan | ArrayInclusiveScanAxis)
-            || inputs.contains(&&Type::Never))
+        && (!matches!(
+            op,
+            MaterializeSequence | ArrayRavel | ArrayGet | InclusiveScan | ArrayInclusiveScanAxis
+        ) || inputs.contains(&&Type::Never))
     {
         return Ok(());
     }
@@ -508,6 +512,9 @@ pub(super) fn dense_signature(
         _ => false,
     };
     let checked = match (op, inputs) {
+        (ArrayRavel, [input]) => input.array_element().is_some_and(
+            |item| matches!(output, Type::Seq(actual) if relational_same(item, actual)),
+        ),
         (ArrayGet, [coords, input]) => {
             dimensions(coords)
                 && input

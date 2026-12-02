@@ -1502,3 +1502,33 @@ fn aligned_application_independently_rejects_forged_operand_and_result_evidence(
         assert!(validate(&forged).is_err(), "accepted forged node {id}");
     }
 }
+
+#[test]
+fn symbolic_ravel_elaborates_to_checked_kernel_and_rejects_forged_evidence() {
+    let parsed = crate::parser::parse("x := :[] [|1z 2z]").unwrap();
+    let names = crate::resolve::resolve(&parsed).unwrap();
+    let types = crate::infer::infer(&parsed, &names).unwrap();
+    let ir = lower(&parsed, &types, &names).unwrap();
+    validate(&ir).unwrap();
+    let i = ir
+        .arena
+        .iter()
+        .position(|node| {
+            matches!(
+                node.kind,
+                ExprKind::Call(Target::Builtin(CoreOp::ArrayRavel), _)
+            )
+        })
+        .expect("surface materialization selects the checked ravel kernel");
+
+    let mut incompatible = ir.clone();
+    incompatible.arena[i].ty = Type::Seq(Box::new(Type::Prim(Prim::B)));
+    assert!(validate(&incompatible).is_err());
+
+    let mut unresolved = ir;
+    let ExprKind::Call(target, _) = &mut unresolved.arena[i].kind else {
+        unreachable!()
+    };
+    *target = Target::Builtin(CoreOp::MaterializeSequence);
+    assert!(validate(&unresolved).is_err());
+}

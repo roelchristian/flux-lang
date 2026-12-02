@@ -50,7 +50,7 @@ impl MigrationProfile {
         )
     }
 
-    pub(super) fn block_comments(self) -> bool {
+    pub(crate) fn block_comments(self) -> bool {
         matches!(self, Self::Current | Self::PreApplicatio)
     }
 

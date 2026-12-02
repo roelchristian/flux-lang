@@ -2798,7 +2798,13 @@ items, call callbacks or perform I/O.
 | `stream.batch N S` | Yield consecutive sequences of at most N items. N must be positive and within the collection element limit. Emit a final nonempty partial batch. |
 | `stream.foldwith F SEED S`, `/: F SEED S` | Fold incrementally with a curried callback `acc -> a -> acc`, in upstream order. Callback-first order matches `/:` and `arr.fold AXIS F SEED A`. |
 | `stream.fold SEED F S` | The same stream fold with the original seed-first operand order. |
-| `stream.collect S` | Materialize as `[a]`, subject to the configured element and memory limits. |
+| `stream.collect S`, `:[] S` | Materialize as `[a]`, subject to the configured element and memory limits. |
+
+`:[] A` over a checked dense array uses `arr.ravel`: it returns a strict
+sequence in logical row-major order, including for strided views. Both
+`:[]` forms select their existing kernel from the checked operand type;
+no sequence, table or query is implicitly converted. Use `: []` for a
+delimiter followed by an empty sequence.
 
 With a checked stream source, `@[] N F S` maps F over full windows and
 `@][ N F S` maps F over batches, including any final nonempty partial
@@ -2885,7 +2891,8 @@ contract. `query.window F Q` attaches one value per original row as a
 positional pair, calling F on the whole table; `query.reshape F Q` defers
 a whole-table transformation with a statically checked result schema.
 
-`query.run Q` materializes the plan. `query.profile Q` (also `df.profile`)
+`query.run Q` and `#: Q` materialize the same checked plan as a table;
+`#:` on row sequences or records of columns still constructs a table. `query.profile Q` (also `df.profile`)
 does the same once and returns `plan`, `rows`, logical `work` and `table`.
 `query.explain Q` (also `df.explain`) describes the logical plan without
 running it. A limit cannot hide an upstream failure. Existing eager operations

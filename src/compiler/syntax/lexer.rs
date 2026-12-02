@@ -679,24 +679,79 @@ pub(crate) fn lex_historical(source: &str) -> Result<Vec<Token>, Error> {
 /// operators must be separated explicitly. Historical source may require
 /// migration before using this token stream.
 pub fn lex(source: &str) -> Result<Vec<Token>, Error> {
-    lex_compact::<true, true, true>(source)
+    lex_compact::<true, true, true, true>(source)
 }
 
 pub(crate) fn lex_pre_morphology(source: &str) -> Result<Vec<Token>, Error> {
-    lex_compact::<false, false, false>(source)
+    lex_compact::<false, false, false, false>(source)
 }
 
 /// Preserve the current operator vocabulary before multiline comment syntax.
 pub(crate) fn lex_pre_comments(source: &str) -> Result<Vec<Token>, Error> {
-    lex_compact::<true, false, false>(source)
+    lex_compact::<true, false, false, false>(source)
 }
 
 /// Canonical vocabulary and comments before Applicatio's attachment rules.
 pub(crate) fn lex_pre_applicatio(source: &str) -> Result<Vec<Token>, Error> {
-    lex_compact::<true, true, false>(source)
+    lex_compact::<true, true, false, false>(source)
 }
 
-fn lex_compact<const MORPHOLOGY: bool, const BLOCK_COMMENTS: bool, const APPLICATIO: bool>(
+/// Older colon/empty-sequence boundaries, including authored interpolation
+/// fields. Template text, ordinary strings and comments are never rewritten.
+pub(crate) fn materializer_boundaries(
+    tokens: &[Token],
+    block_comments: bool,
+    lex: impl Fn(&str) -> Result<Vec<Token>, Error>,
+    mut emit: impl FnMut(usize),
+) -> Result<(), Error> {
+    fn walk(
+        tokens: &[Token],
+        base: usize,
+        block_comments: bool,
+        lex: &impl Fn(&str) -> Result<Vec<Token>, Error>,
+        emit: &mut impl FnMut(usize),
+    ) -> Result<(), Error> {
+        for triple in tokens.windows(3) {
+            if triple[0].text == ":"
+                && triple[1].text == "["
+                && triple[2].text == "]"
+                && triple[0].end == triple[1].start
+                && triple[1].end == triple[2].start
+            {
+                emit(base + triple[1].start);
+            }
+        }
+        for token in tokens.iter().filter(|token| token.text.starts_with("$\"")) {
+            let mut fields = Vec::new();
+            text_template::scan(
+                &token.text,
+                0,
+                text_template::Kind::Interpolation,
+                block_comments,
+                |part| {
+                    if let text_template::Part::Field(range) = part {
+                        fields.push(range);
+                    }
+                },
+            )
+            .map_err(|e| e.offset_by(base + token.start))?;
+            for range in fields {
+                let base = base + token.start + range.start;
+                let inner = lex(&token.text[range]).map_err(|e| e.offset_by(base))?;
+                walk(&inner, base, block_comments, lex, emit)?;
+            }
+        }
+        Ok(())
+    }
+    walk(tokens, 0, block_comments, &lex, &mut emit)
+}
+
+fn lex_compact<
+    const MORPHOLOGY: bool,
+    const BLOCK_COMMENTS: bool,
+    const APPLICATIO: bool,
+    const MATERIALIZATION: bool,
+>(
     source: &str,
 ) -> Result<Vec<Token>, Error> {
     lex_with::<true, true, MORPHOLOGY, BLOCK_COMMENTS, APPLICATIO>(source, |bytes| {
@@ -709,7 +764,11 @@ fn lex_compact<const MORPHOLOGY: bool, const BLOCK_COMMENTS: bool, const APPLICA
                     .position(|byte| !byte.is_ascii_whitespace())
                     .is_some_and(|at| rest[at..].starts_with(b"=>"))
         });
-        if dense {
+        if MATERIALIZATION && bytes.starts_with(b"&:[]") {
+            Some("&")
+        } else if MATERIALIZATION && bytes.starts_with(b":[]") {
+            Some(":[]")
+        } else if dense {
             Some("[|")
         } else if bytes.starts_with(b".=[") {
             Some(".=")
