@@ -21,6 +21,49 @@ pub use node::{
 pub use program::HirProgram;
 pub use validate::validate;
 
+/// Revision of the in-process execution admission and inspection contract.
+pub const EXECUTION_IR_REVISION: u32 = 1;
+
+/// A read-only view of HIR that has passed independent admission.
+///
+/// Admission does not grant host permissions or execute code. A changed
+/// program must be admitted again; this borrow prevents mutation of its
+/// public nodes while the witness is live.
+///
+/// ```compile_fail
+/// use flux_lang::hir::{ExecutionIr, HirProgram};
+/// fn change_while_borrowed(raw: &mut HirProgram) {
+///     let checked = ExecutionIr::admit(raw).unwrap();
+///     raw.entry = None;
+///     let _ = checked.program();
+/// }
+/// ```
+#[derive(Clone, Copy, Debug)]
+pub struct ExecutionIr<'a> {
+    program: &'a HirProgram,
+}
+
+impl<'a> ExecutionIr<'a> {
+    /// Independently validate a raw graph before exposing it for execution.
+    pub fn admit(program: &'a HirProgram) -> Result<Self, crate::Error> {
+        validate(program)?;
+        Ok(Self { program })
+    }
+
+    pub fn revision(self) -> u32 {
+        EXECUTION_IR_REVISION
+    }
+
+    /// Internal nodes remain compiler-owned and are not a serialized ABI.
+    pub fn program(self) -> &'a HirProgram {
+        self.program
+    }
+
+    pub(crate) fn from_prepared(program: &'a HirProgram) -> Self {
+        Self { program }
+    }
+}
+
 use crate::types::Type;
 
 fn lift_for_call(

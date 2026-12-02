@@ -312,8 +312,12 @@ pub fn run_in_host(
     host: HostEnvironment<'_>,
     options: RuntimeOptions,
 ) -> Result<Output, Error> {
-    crate::hir::validate(program)?;
-    run_in_host_prevalidated(program, host, options, None)
+    run_admitted_in_host(
+        crate::hir::ExecutionIr::admit(program)?,
+        host,
+        options,
+        None,
+    )
 }
 
 /// Execute restricted HIR with the host's fatal cancellation token.
@@ -323,11 +327,25 @@ pub fn run_in_host_cancellation(
     options: RuntimeOptions,
     token: &CancellationToken,
 ) -> Result<Output, Error> {
-    crate::hir::validate(program)?;
-    run_in_host_prevalidated(program, host, options, Some(token))
+    run_admitted_in_host(
+        crate::hir::ExecutionIr::admit(program)?,
+        host,
+        options,
+        Some(token),
+    )
 }
 
-pub(crate) fn run_in_host_prevalidated(
+/// Reference execution for an admitted, immutable graph with explicit host grants.
+pub fn run_admitted_in_host(
+    program: crate::hir::ExecutionIr<'_>,
+    host: HostEnvironment<'_>,
+    options: RuntimeOptions,
+    token: Option<&CancellationToken>,
+) -> Result<Output, Error> {
+    run_in_host_prevalidated(program.program(), host, options, token)
+}
+
+fn run_in_host_prevalidated(
     program: &HirProgram,
     host: HostEnvironment<'_>,
     options: RuntimeOptions,

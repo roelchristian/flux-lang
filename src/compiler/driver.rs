@@ -82,6 +82,11 @@ impl Prepared<'_> {
         Some(&self.hir)
     }
 
+    /// Borrow the exact independently admitted graph without rechecking it.
+    pub fn execution_ir(&self) -> hir::ExecutionIr<'_> {
+        hir::ExecutionIr::from_prepared(&self.hir)
+    }
+
     /// Compatibility accessor; always returns `None` because prepared programs
     /// always contain checked HIR.
     pub fn migration_reason(&self) -> Option<&str> {
@@ -153,7 +158,7 @@ impl Prepared<'_> {
         host: crate::HostEnvironment<'_>,
         options: crate::RuntimeOptions,
     ) -> Result<eval::Output, Error> {
-        hir_eval::run_in_host_prevalidated(&self.hir, host, options, None)
+        hir_eval::run_admitted_in_host(self.execution_ir(), host, options, None)
     }
 
     /// Execute with explicit host grants and fatal host cancellation.
@@ -163,7 +168,7 @@ impl Prepared<'_> {
         options: crate::RuntimeOptions,
         token: &crate::CancellationToken,
     ) -> Result<eval::Output, Error> {
-        hir_eval::run_in_host_prevalidated(&self.hir, host, options, Some(token))
+        hir_eval::run_admitted_in_host(self.execution_ir(), host, options, Some(token))
     }
 
     pub fn run_with_host_options(

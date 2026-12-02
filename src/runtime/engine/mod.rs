@@ -27,18 +27,17 @@ pub(super) use control::{error, invariant, succeeded, Control, Failure, R};
 use evidence::{contains_open_row, Instances};
 pub(super) use evidence::{fun_arg, inner_type, type_heap_bytes};
 pub use host::{
-    run, run_in_host, run_in_host_cancellation, run_with_host, run_with_host_cancellation,
-    run_with_host_options, run_with_host_resource_metrics, run_with_io, run_with_options,
-    run_with_output, view_entry, view_with_host, view_with_host_options, view_with_io,
-    view_with_options, view_with_output, EvaluationStats, NumericalMetrics, PresentedOutput,
-    ResourceMetrics,
+    run, run_admitted_in_host, run_in_host, run_in_host_cancellation, run_with_host,
+    run_with_host_cancellation, run_with_host_options, run_with_host_resource_metrics, run_with_io,
+    run_with_options, run_with_output, view_entry, view_with_host, view_with_host_options,
+    view_with_io, view_with_options, view_with_output, EvaluationStats, NumericalMetrics,
+    PresentedOutput, ResourceMetrics,
 };
 pub(crate) use host::{
-    run_in_host_prevalidated, run_measured_prevalidated, run_options_prevalidated,
-    run_profiled_prevalidated, run_with_host_cancellation_prevalidated,
-    run_with_host_options_prevalidated, view_options_prevalidated,
-    view_presented_with_host_options_prevalidated, view_timed_with_host_options_prevalidated,
-    view_with_host_options_prevalidated,
+    run_measured_prevalidated, run_options_prevalidated, run_profiled_prevalidated,
+    run_with_host_cancellation_prevalidated, run_with_host_options_prevalidated,
+    view_options_prevalidated, view_presented_with_host_options_prevalidated,
+    view_timed_with_host_options_prevalidated, view_with_host_options_prevalidated,
 };
 pub(super) use primitives::operation_arity;
 
