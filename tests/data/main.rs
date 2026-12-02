@@ -1,6 +1,7 @@
 #[path = "../support/mod.rs"]
 mod support;
 
+mod acquisition;
 mod array_calculus;
 mod array_views;
 mod arrays;

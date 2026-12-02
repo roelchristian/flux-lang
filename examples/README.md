@@ -197,4 +197,6 @@ typed formatting, interpolation, and explicit Unicode normalization.
 
 [Typed action finalization](modules/effects/finalization-demo.flx) preserves primary and cleanup failures. See the [finalization contract](modules/effects/finalization.md).
 
+[Composable acquisitions](modules/effects/acquisition-demo.flx) chains dependent resources with reverse release order and complete typed cleanup outcomes. See the [acquisition contract](modules/effects/acquisition.md).
+
 [Lazy stream windows](basics/stream-windows.flx) request only complete overlapping windows.

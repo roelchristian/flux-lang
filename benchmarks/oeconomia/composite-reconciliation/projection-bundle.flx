@@ -1,0 +1,29 @@
+-- phase: inputs
+ledger := #[
+    .{ id := 1z, due := 800z, paid := 780z }
+    .{ id := 2z, due := 500z, paid := 540z }
+    .{ id := 1z, due := 300z, paid := 300z }
+    .{ id := 2z, due := 500z, paid := 490z }
+    .{ id := 3z, due := 900z, paid := 900z }
+]
+accounts := #[.{ id := 2z, name := "silver" } .{ id := 1z, name := "gold" }]
+-- phase: bridge-join
+joined := *=[.id] ledger accounts
+ordered := >:[.1.due] joined
+projected := #[.{.2.name, .1.due, .1.paid} ; ordered]
+names := .name projected
+due := .due projected
+paid := .paid projected
+-- phase: variance
+variances := [- .1 .2 ; *. due paid]
+exceptions := [. ; variances, /= . 0z]
+balances := +\ variances
+-- phase: bridge-record
+original := .{ gross := 0z, receipts := 0z, net := 0z, count := 0n }
+summary := .={ gross := (+/ due), receipts := (+/ paid), net := (+/ variances), count := (# exceptions) } original
+-- phase: output
+!^ =>
+    ! print (names, due, paid)
+    ! print (variances, exceptions, balances)
+    ! print (.gross summary, .receipts summary, .net summary, .count summary)
+    ! print (.gross original, .net original, # ledger, # joined)

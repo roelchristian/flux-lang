@@ -42,7 +42,7 @@ fn composite_sources_agree_in_checked_hir_and_both_execution_policies() {
 // Phase markers are ordinary comments and are excluded by lex_canonical.
 // They occur only between complete top-level constructs. Keep the source
 // slices borrowed so the production metrics function measures authored text.
-fn phases(source: &str) -> Vec<(&str, &str)> {
+pub(super) fn phases(source: &str) -> Vec<(&str, &str)> {
     let mut result = Vec::new();
     let mut active = None;
     let mut offset = 0;
@@ -65,7 +65,7 @@ fn phases(source: &str) -> Vec<(&str, &str)> {
     result
 }
 
-fn token_characters(source: &str) -> usize {
+pub(super) fn token_characters(source: &str) -> usize {
     super::lex_canonical(source)
         .unwrap()
         .iter()

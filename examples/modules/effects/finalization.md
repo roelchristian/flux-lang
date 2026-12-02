@@ -53,6 +53,12 @@ The [bracket demo](bracket-demo.flx) shows typed error precedence and replay.
 
 ## Dependent pairs of acquisitions
 
+For a reusable chain of dependent resources, use
+[composable acquisitions](acquisition.md). Its `bind` composes acquisition
+plans with a flat release list and shared error domains, avoiding nested
+host action bridges. The helpers below retain their existing signatures
+and nested error representation.
+
 `bracket_pair OPEN_OUTER OPEN_INNER USE CLOSE_INNER CLOSE_OUTER` constructs
 one suspended action. A successful first acquisition supplies the outer
 token to the inner factory. Use receives both tokens. On an ordinary typed
