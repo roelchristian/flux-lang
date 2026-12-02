@@ -75,6 +75,7 @@ and [layout rules](docs/specification.md#restricted-offside-syntax).
   for the language and its development.
 - [Example tour](examples/README.md): runnable programs from basics to applications.
 - [Language reference](docs/specification.md): authoritative syntax and semantics.
+- [Type and evidence judgments](docs/type-evidence.md): how checking composes type, shape, contextual, and effect evidence.
 - [Implementation guide](docs/implementation.md): contributor checks, benchmarks,
   and [host limits](docs/implementation.md#runtime-policy).
 - [Migration guide](docs/migration.md): convert older source or replay a pinned tool.

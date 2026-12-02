@@ -165,3 +165,35 @@ later := @>/ io.read [|["virtual/first" "virtual/not-opened"]]
         assert_eq!(output, b"before\n");
     }
 }
+
+#[test]
+fn strict_dense_traversal_only_refines_success_to_the_source_shape() {
+    Fixture::canonical(
+        r#"
+validate(x: z): z ^ s := ? (>= x 0z) (^1 (+ x 1z)) (^0 "negative")
+maybe(x: z): ?z := ? (>= x 0z) (?1 (+ x 1z)) ?0
+result_grid(xs: [|z | ~m ~n]): [|z | ~m ~n] ^ s := @>/ validate xs
+optional_grid(xs: [|z | ~m ~n]): ?[|z | ~m ~n] := @>/ maybe xs
+collect_grid(xs: [|?z | ~m ~n]): ?[|z | ~m ~n] := @// xs
+collect_result(xs: [|z ^ [|z] | ~m ~n]): [|z | ~m ~n] ^ [|z] := @// xs
+empty : [|z | 0 2] := #* [0n 2n] []
+!^ =>
+    ! print (result_grid [|[1z 2z]])
+    ! print (#. (?! (optional_grid empty)))
+    ! print (result_grid [|[-1z 2z]])
+    ! print (optional_grid [|[-1z 2z]])
+    ! print (#. (?! (collect_grid [|[?1 1z ?1 2z]])))
+    ! print (collect_result [|[^1 1z ^1 2z]], collect_result [|[^0 [|7z] ^1 2z]])
+"#,
+    )
+    .accepts("", "ok array [1 2] [2 3]\n[0 2]\nerr negative\n?0\n[1 2]\n(ok array [1 2] [1 2], err array [1] [7])\n");
+
+    rejects_canonical(
+        "cell(x:z): z ^ s := ^1 x\nwalk(xs:[|z | 1 2]): [|z | 2 1] ^ s := @>/ cell xs\n",
+        &["array result shape", "not established"],
+    );
+    rejects_canonical(
+        "cell(x:z): z ^ [|z] := ^0 [|1z]\nwalk(xs:[|z | 1 2]): [|z | 1 2] ^ [|z | 1 2] := @>/ cell xs\n",
+        &["array result shape", "not established"],
+    );
+}

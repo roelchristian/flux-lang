@@ -1038,6 +1038,29 @@ impl Pass<'_> {
                 };
                 return Fact::result(success, (**failure).clone());
             }
+            (CoreOp::ContextTraverse, [_, Fact::Array(shape)])
+            | (CoreOp::ContextCollect, [Fact::Array(shape)])
+                if args
+                    .last()
+                    .and_then(|arg| self.types.type_of(arg))
+                    .and_then(Type::array_element)
+                    .is_some() =>
+            {
+                // The checked dense traversal kernel rebuilds the source
+                // structure once, only in the strict success/present branch.
+                // Neither the failure payload nor an abstract effect inherits
+                // a shape fact from the source.
+                let present = Fact::Array(shape.clone());
+                match self.types.type_of(e) {
+                    Some(Type::Optional(item)) if item.array_element().is_some() => {
+                        return Fact::optional(true, present);
+                    }
+                    Some(Type::Result(item, _)) if item.array_element().is_some() => {
+                        return Fact::result(present, Fact::Unknown);
+                    }
+                    _ => {}
+                }
+            }
             _ => {}
         }
         let shape = summarized_shape(op, facts);

@@ -1,0 +1,29 @@
+<< "./ring.flx" : algebra
+<< "./checked-batch.flx" : checked
+<< act
+
+same(x: array[~a] ^ s): array[~a] ^ s := x
+observe(x: array[~a]): !(array[~a] ^ s) := ! =>
+    notice := ! print (#. x)
+    ^1 x
+as_action(x: array[~a] ^ s): !< array[~a] ^ s > := !< (act.bind_result &observe (act.pure x))
+
+integers := algebra.ring_semiring algebra.integer
+rationals := algebra.ring_semiring (algebra.field_ring algebra.rational)
+matrix := [|[2z -3z] [4z -5z]]
+rat := [|[(/ 1q 2q) (/ 1q 4q)]]
+empty : [|z | 0 2] := #* [0n 2n] []
+checked_matrix : [|z | 2 2] ^ s := checked.stage integers matrix
+checked_rat : [|q | 1 2] ^ s := checked.stage rationals rat
+later := checked.batch integers as_action [matrix]
+stopped := checked.batch integers as_action [matrix empty matrix]
+
+!^ =>
+    ! print checked_matrix
+    ! print checked_rat
+    ! print (checked.batch integers same [matrix])
+    ! print (checked.batch integers same (?1 matrix))
+    ! print (checked.batch integers same [matrix empty])
+    ! print "constructed"
+    ! print (! later)
+    ! print (! stopped)
