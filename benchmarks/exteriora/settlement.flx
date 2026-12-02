@@ -1,0 +1,26 @@
+<< "./aggregation.flx" : agg
+<< stream
+
+step(state: (n, z, z, z), movement: z): (n, z, z, z) :=
+    balance := + (.2 state) movement
+    low := ? (< balance (.3 state)) balance (.3 state)
+    high := ? (> balance (.4 state)) balance (.4 state)
+    (+ (.1 state) 1n, balance, low, high)
+
+ledger : agg.aggregation[z, (n, z, z, z), (n, z, z, z)] := agg.aggregation =>
+    initial := (0n, 0z, 0z, 0z)
+    step := &step
+    finish := &.
+
+items := [100z -140z 30z 60z -55z 80z -200z 120z]
+item(i: n): z := ?! (.: i items)
+lazy := @: item (stream.range 1n 8n)
+first := agg.run_arrow ledger "ledger.arrow" 4n
+all := agg.run_arrow ledger "ledger.arrow" 10n
+
+!^ =>
+    ! print "constructed"
+    ! print (agg.run ledger ([: 4n items), agg.run_stream ledger ([: 4n lazy))
+    ! print (! first)
+    ! print (agg.run ledger items, agg.run_stream ledger lazy)
+    ! print (! all)

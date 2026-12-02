@@ -57,3 +57,33 @@ These are ordinary sequence adapters. Finished results can be
 suspensions but are not forced. Windows are recomputed, not updated by
 subtraction or reassociation; this preserves authored arithmetic and
 diagnostics. No bounded stream scan or rolling stream API is introduced.
+
+## Bounded external batches
+
+`run_arrow W PATH LIMIT` builds a suspended, typed-fallible aggregate over
+an Arrow IPC **stream** with one column named `item`, using the witness's
+checked item type. That type must be representable by the existing Arrow
+codec. The same initial state, ordered step and finish are used; the
+adapter folds at most LIMIT rows, not at most LIMIT batches. It does no
+file I/O at construction. At zero demand it does not open the path even
+when forced, but still finishes the initial state. Other executions start
+at the beginning every time.
+
+The current batch is admitted and decoded before its callback. A stop in
+the middle of a batch does not undo that decoding or reduce its wire
+charge, but it never steps an unused row and does not read the next frame.
+An exhausted input with unused demand validates the stream terminator.
+Demanded format and I/O errors are typed; host limits and cancellation
+are still fatal. The finish runs once only on successful completion.
+Tracked accounting, opening limits, and both per-batch and cumulative
+codec row limits still apply. The row limit also counts decoded but
+unselected rows in the final frame.
+Bounded demand does not imply bounded state for an arbitrary witness.
+
+The [settlement specimen](../../../benchmarks/exteriora/settlement.flx)
+uses one order-sensitive witness over an eager sequence, lazy stream,
+and external batches. The Rust test generates actual stream frames.
+It checks different partitioning, mid-batch stopping, zero demand,
+replay, a corrupt undemanded suffix, and a fatal input-byte cap.
+This is not an external query scan, out-of-core sort/join, or Parquet
+streaming implementation.
