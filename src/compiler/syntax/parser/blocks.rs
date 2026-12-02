@@ -60,6 +60,10 @@ impl Parser {
                 self.pos += 1;
                 return Ok((stmts, None));
             }
+            if self.destructure_at(self.pos, ":=") {
+                stmts.extend(self.destructuring_definition(effect)?);
+                continue;
+            }
             if self.def_at(self.pos) {
                 stmts.push(self.definition(effect)?);
                 continue;

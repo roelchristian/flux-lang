@@ -141,6 +141,7 @@ direct arity from the inferred type.
 | Form | Contract |
 | --- | --- |
 | `x := EXPR` | Bind an immutable value. A function value is invoked with `@` or `@@`, not direct prefix application to the binding. |
+| `(x, y) := EXPR`, `.{x, field := y} := EXPR` | Evaluate one RHS and bind the named fields immutably. The pattern must match every value of the checked type. |
 | `f => BODY`, `f/N => BODY` | Declare a direct callable. An explicit N fixes the input count; otherwise lexical evidence determines it (unary by default). |
 | `f(x, y) := EXPR` | Declare a direct callable. The parameter list determines its arity. |
 | `t :: SCHEMA` | Declare a nominal record or sum type, optionally with type parameters. |
@@ -153,7 +154,8 @@ An indented body and its item boundaries follow the [layout rules](#restricted-o
 See [types](#types-and-inference) for annotations and qualifiers.
 
 ```text
-declaration     = value | named | tacit | nominal | callable-value ;
+declaration     = value | destructuring | named | tacit | nominal | callable-value ;
+destructuring   = ( tuple-pattern | record-pattern ) ":=" expression ;
 value           = name [ ":" TYPE ] ":=" expression ;
 named           = name "(" parameters ")" [ ":" TYPE ] [ qualifiers ] ":=" expression ;
 tacit           = name [ "/" arity ] [ ":" TYPE ] [ qualifiers ] "=>" tacit-body ;
@@ -177,6 +179,34 @@ Use four spaces per level, vertical operands for long expressions, and
 aligned guards and fields. The [formatter](#native-environment) preserves
 tokens, parentheses, literals and comment wording; formatting is
 idempotent and is not migration.
+
+### Irrefutable bindings
+
+A tuple or record pattern can bind several immutable values from a single
+expression. Patterns can nest. Use `_` to discard a slot, a bare record
+field to bind its own name, or `field := PATTERN` to rename or decompose it.
+
+```flux
+(.{account, amount := due}, (_, paid)) :=
+    (.{account := "Ada", amount := 10z}, (99z, 8z))
+variance := - due paid
+```
+
+The right-hand side evaluates once. A tuple fixes the exact arity; a record
+requires only the fields it lists. The checked pattern must be irrefutable:
+constructor tests, scalar literals and sequence lengths are not binding
+patterns. Duplicate fields or names and patterns with no bindings are
+rejected. Root bindings are values; expose them through separately typed
+exports when a module signature is required. Block bindings enter scope
+after their right-hand side; callable values still use explicit application.
+
+Named sequence, table, dictionary, stream and contextual generators accept
+the same patterns before `:`, for example
+`[+ x y ; (x, y): [(1z, 2z) (3z, 4z)]]`. Pattern bindings are in scope in
+subsequent qualifiers and the projection, but not in their own source.
+The existing generator callback checks the shape and binds each reached
+item; no new filter, cardinality policy, force, or materialization stage is
+introduced. Dense comprehension axes retain their single-name grammar.
 
 ### Ordo canonical syntax
 

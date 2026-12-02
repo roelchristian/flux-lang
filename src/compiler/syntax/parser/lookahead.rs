@@ -169,7 +169,23 @@ impl Parser {
             if matches!(n.as_str(), "" | "}") {
                 break;
             }
-            if self.def_at(i) {
+            if self.destructure_at(i, ":=") {
+                let (_, _, binders) = self.binding_pattern(i)?;
+                for at in binders {
+                    let name = self.at(at).to_owned();
+                    if !names.insert(name.clone()) {
+                        return Err(Error::new(
+                            self.toks[at].start,
+                            format!("duplicate binding `{name}`"),
+                        ));
+                    }
+                    if root {
+                        hoisted.insert(name, Binding::Value);
+                    } else if self.infers_tacit_inputs() {
+                        pending.local_values.push(at);
+                    }
+                }
+            } else if self.def_at(i) {
                 let type_head = self.type_head(i);
                 let is_type = type_head.is_some();
                 if is_type && matches!(n.as_str(), "array" | "cx") {

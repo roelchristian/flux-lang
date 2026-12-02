@@ -10,7 +10,7 @@ use super::{
 use crate::{
     builtins,
     core::applicatio::ApplicationForm,
-    lexer::{compact_tacit_prefix, is_ident},
+    lexer::compact_tacit_prefix,
     Error,
 };
 use std::collections::HashMap;
@@ -178,8 +178,8 @@ impl Analyzer<'_> {
                 .find(start + 2, &[";"], &["]"])
                 .expect("attached opener requires a stage separator");
             self.at = stage + 1;
-            if is_ident(self.text()) && self.parser.at(self.at + 1) == ":" {
-                self.at += 2;
+            if let Some(source) = self.parser.named_generator_source_at(self.at) {
+                self.at = source;
             }
             self.grouped_item(close, depth, collect)?;
             self.at = close + 1;
@@ -209,8 +209,8 @@ impl Analyzer<'_> {
                         .flatten();
                     if let Some(stage) = stage {
                         self.at = stage + 1;
-                        if is_ident(self.text()) && self.parser.at(self.at + 1) == ":" {
-                            self.at += 2; // first named generator's source
+                        if let Some(source) = self.parser.named_generator_source_at(self.at) {
+                            self.at = source;
                         }
                         self.grouped_item(close, depth, collect)?;
                     } else {

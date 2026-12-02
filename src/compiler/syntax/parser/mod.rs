@@ -18,6 +18,7 @@ mod contractions;
 mod declarations;
 mod dense_literals;
 mod derivations;
+mod destructuring;
 mod expressions;
 pub(crate) mod keys;
 mod lookahead;

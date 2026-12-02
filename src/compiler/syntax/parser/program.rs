@@ -451,6 +451,8 @@ impl Parser {
                         && self.at(self.pos + 5) == "::"))
             {
                 p.context_instances.push(self.context_declaration()?);
+            } else if self.destructure_at(self.pos, ":=") {
+                p.defs.extend(self.destructuring_definition(false)?);
             } else if self.def_at(self.pos) {
                 p.defs.push(self.definition(false)?);
             } else {

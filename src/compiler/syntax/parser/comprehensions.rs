@@ -1,7 +1,8 @@
 //! Lower comprehensions to checked, ordered collection operations.
 
 use super::{
-    originated, Binding, Expr, Origin, PResult, Parser, Stmt, SyntaxPolicy, TypeAnnotation,
+    originated, Binding, Expr, MatchCase, MatchPattern, Origin, PResult, Parser, Stmt,
+    SyntaxPolicy, TypeAnnotation,
 };
 use crate::{lexer::is_ident, Error};
 use std::{collections::HashMap, ops::Range};
@@ -35,12 +36,87 @@ impl Piece {
 }
 
 enum Qualifier {
-    Generate(String, Piece),
+    Generate(Generator, Piece),
     Bind(String, Piece),
     Select(Piece),
 }
 
+enum Generator {
+    Name(String),
+    Pattern(MatchPattern),
+}
+
 impl Parser {
+    pub(super) fn named_generator_source_at(&self, at: usize) -> Option<usize> {
+        if is_ident(self.at(at)) && self.at(at + 1) == ":" {
+            Some(at + 2)
+        } else if self.destructure_at(at, ":") {
+            self.end_of_group(at).map(|end| end + 2)
+        } else {
+            None
+        }
+    }
+
+    fn named_generator_at(&self, at: usize) -> bool {
+        self.named_generator_source_at(at).is_some()
+    }
+
+    fn generator(&mut self) -> PResult<(Generator, Vec<String>)> {
+        let (generator, names) = if self.destructure_at(self.pos, ":") {
+            let (pattern, end, binders) = self.binding_pattern(self.pos)?;
+            self.pos = end;
+            let names = binders.iter().map(|&at| self.at(at).to_owned()).collect();
+            (Generator::Pattern(pattern), names)
+        } else {
+            let name = self.ident()?;
+            (Generator::Name(name.clone()), vec![name])
+        };
+        self.expect(":")?;
+        Ok((generator, names))
+    }
+
+    fn generator_scope(names: Vec<String>) -> HashMap<String, Binding> {
+        names
+            .into_iter()
+            .map(|name| (name, Binding::Value))
+            .collect()
+    }
+
+    // Match only when this element is reached by the existing generator
+    // callback. The source and stage boundaries remain untouched.
+    fn generator_callback(&mut self, generator: Generator, mut body: Expr, mark: usize) -> Expr {
+        let name = match generator {
+            Generator::Name(name) => name,
+            Generator::Pattern(pattern) => {
+                let span = pattern.span.clone();
+                let name = format!("\0vinculum:generator:{}", span.start);
+                let body_origins = self.origins.split_off(mark);
+                let subject = originated(
+                    Expr::Name(name.clone()),
+                    Some(span.clone()),
+                    &mut self.origins,
+                );
+                self.origins.extend(body_origins);
+                let case = MatchCase {
+                    pattern,
+                    body,
+                    start: span.start,
+                };
+                body = originated(
+                    Expr::Match(Box::new(subject), vec![case]),
+                    Some(span),
+                    &mut self.origins,
+                );
+                name
+            }
+        };
+        originated(
+            Expr::Lambda(vec![name], Box::new(body)),
+            None,
+            &mut self.origins,
+        )
+    }
+
     pub(super) fn comprehension_separator(&self, closing: &str) -> Option<usize> {
         self.find(self.pos, &[";"], &[closing])
     }
@@ -109,16 +185,14 @@ impl Parser {
             .expect("caller checked for a stage separator");
         let opening = self.toks[self.pos - 1].start;
         let projection_start = self.pos;
-        let named = is_ident(self.at(separator + 1)) && self.at(separator + 2) == ":";
+        let named = self.named_generator_at(separator + 1);
         let mut stages = Vec::new();
         let mut name = if named {
             self.pos = separator + 1;
-            let first = self.ident()?;
-            self.expect(":")?;
+            let (first, names) = self.generator()?;
             let input = self.comprehension_piece(source)?;
             let input = push_stage(&mut stages, opening, self.comprehension_input(input, table));
-            self.scopes
-                .push(HashMap::from([(first.clone(), Binding::Value)]));
+            self.scopes.push(Self::generator_scope(names));
             let elements = self.named_comprehension_tail(projection_start, separator, opener);
             self.scopes.pop();
             let (qualifiers, projection) = elements?;
@@ -212,7 +286,7 @@ impl Parser {
 
     fn named_comprehension(
         &mut self,
-        first: String,
+        first: Generator,
         input: String,
         qualifiers: Vec<Qualifier>,
         projection: Piece,
@@ -257,11 +331,7 @@ impl Parser {
                     )
                 }
                 Qualifier::Generate(name, source) => {
-                    let callback = originated(
-                        Expr::Lambda(vec![name], Box::new(body)),
-                        None,
-                        &mut self.origins,
-                    );
+                    let callback = self.generator_callback(name, body, mark);
                     let span = source.span.clone();
                     let source = source.into_expr(&mut self.origins);
                     originated(
@@ -272,11 +342,7 @@ impl Parser {
                 }
             };
         }
-        let callback = originated(
-            Expr::Lambda(vec![first], Box::new(body)),
-            None,
-            &mut self.origins,
-        );
+        let callback = self.generator_callback(first, body, mark);
         let input = self.comprehension_name(input);
         Piece::detach(
             Expr::Call(bind.into(), vec![callback, input]),
@@ -350,26 +416,22 @@ impl Parser {
         let mut qualifiers = Vec::new();
         while self.eat(",") {
             self.limit_comprehension_qualifiers(qualifiers.len() + 1)?;
-            if is_ident(self.peek()) && matches!(self.at(self.pos + 1), ":" | ":=") {
+            if self.named_generator_at(self.pos) {
+                let position = self.offset();
+                let (generator, names) = self.generator()?;
+                let value = self.ordinary_comprehension_piece(false)?;
+                self.add_comprehension_bindings(names, position)?;
+                qualifiers.push(Qualifier::Generate(
+                    generator,
+                    self.comprehension_input(value, opener == "#["),
+                ));
+            } else if is_ident(self.peek()) && self.at(self.pos + 1) == ":=" {
                 let position = self.offset();
                 let name = self.ident()?;
-                let generate = self.eat(":");
-                if !generate {
-                    self.expect(":=")?;
-                }
+                self.expect(":=")?;
                 let value = self.ordinary_comprehension_piece(false)?;
-                let bindings = self.scopes.last_mut().expect("named comprehension scope");
-                if bindings.insert(name.clone(), Binding::Value).is_some() {
-                    return Err(Error::new(
-                        position,
-                        format!("duplicate comprehension binding `{name}`"),
-                    ));
-                }
-                qualifiers.push(if generate {
-                    Qualifier::Generate(name, self.comprehension_input(value, opener == "#["))
-                } else {
-                    Qualifier::Bind(name, value)
-                });
+                self.add_comprehension_bindings(vec![name.clone()], position)?;
+                qualifiers.push(Qualifier::Bind(name, value));
             } else {
                 if opener == "context[" {
                     return self.err(
@@ -394,6 +456,19 @@ impl Parser {
         }
         self.pos = end;
         Ok((qualifiers, projection))
+    }
+
+    fn add_comprehension_bindings(&mut self, names: Vec<String>, position: usize) -> PResult<()> {
+        let bindings = self.scopes.last_mut().expect("named comprehension scope");
+        for name in names {
+            if bindings.insert(name.clone(), Binding::Value).is_some() {
+                return Err(Error::new(
+                    position,
+                    format!("duplicate comprehension binding `{name}`"),
+                ));
+            }
+        }
+        Ok(())
     }
 
     fn dictionary_projection(&mut self, key: Piece, value: Piece) -> Piece {
@@ -527,14 +602,12 @@ impl Parser {
         };
         let projection_start = self.pos;
         self.pos = separator + 1;
-        if !is_ident(self.peek()) || self.at(self.pos + 1) != ":" {
+        if !self.named_generator_at(self.pos) {
             return self.err("contextual comprehension requires a named generator `NAME : SOURCE`");
         }
-        let first = self.ident()?;
-        self.expect(":")?;
+        let (first, names) = self.generator()?;
         let input = self.comprehension_piece(source)?;
-        self.scopes
-            .push(HashMap::from([(first.clone(), Binding::Value)]));
+        self.scopes.push(Self::generator_scope(names));
         let tail = self.named_comprehension_tail(projection_start, separator, "context[");
         self.scopes.pop();
         let (qualifiers, projection) = tail?;
@@ -553,7 +626,9 @@ impl Parser {
         );
         for qualifier in qualifiers.into_iter().rev() {
             body = match qualifier {
-                Qualifier::Generate(name, input) => self.contextual_generator(name, input, body),
+                Qualifier::Generate(name, input) => {
+                    self.contextual_generator(name, input, body, mark)
+                }
                 Qualifier::Bind(name, value) => {
                     let body_origins = self.origins.split_off(mark);
                     let span = value.span.clone();
@@ -571,7 +646,7 @@ impl Parser {
                 Qualifier::Select(_) => unreachable!("contextual parsing rejects guards"),
             };
         }
-        body = self.contextual_generator(first, input, body);
+        body = self.contextual_generator(first, input, body, mark);
         self.origins.pop(); // The ordinary or tacit parser owns the root.
         let mut pending = vec![(&body, self.depth)];
         while let Some((expr, depth)) = pending.pop() {
@@ -586,12 +661,14 @@ impl Parser {
         Ok(body)
     }
 
-    fn contextual_generator(&mut self, name: String, source: Piece, body: Expr) -> Expr {
-        let callback = originated(
-            Expr::Lambda(vec![name], Box::new(body)),
-            None,
-            &mut self.origins,
-        );
+    fn contextual_generator(
+        &mut self,
+        name: Generator,
+        source: Piece,
+        body: Expr,
+        mark: usize,
+    ) -> Expr {
+        let callback = self.generator_callback(name, body, mark);
         let span = source.span.clone();
         let source = source.into_expr(&mut self.origins);
         originated(

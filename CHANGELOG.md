@@ -29,6 +29,9 @@ for later snapshots.
 
 ## Draft 0.87 Concordia IV
 
+- Vinculum: bind irrefutable tuple and record patterns from one evaluated
+  source in declarations and named comprehensions; keep dense axis rules
+  and the existing demand and enumeration contracts.
 - Bundle terminal syntax highlighting and startup guidance in the installed
   interpreter; `flux repl` explicitly opens the same stateful prompt as `flux`.
   Piped sessions remain plain; `NO_COLOR` and `TERM=dumb` disable syntax colours.
