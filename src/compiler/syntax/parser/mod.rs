@@ -22,7 +22,7 @@ mod expressions;
 pub(crate) mod keys;
 mod lookahead;
 mod operator_form;
-pub(crate) use derivations::applicatio_migration_derivative_edge;
+pub(crate) use derivations::{applicatio_migration_derivative_edge, seeded_derivation_pair};
 pub(crate) use operator_form::attached_operator_edge;
 mod origins;
 mod patterns;

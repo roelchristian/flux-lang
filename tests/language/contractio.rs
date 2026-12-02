@@ -170,3 +170,25 @@ fn paired_sequence_map_does_not_retain_materialized_zip_tuples() {
         assert!(expanded.0 > paired.0, "{expanded:?} vs {paired:?}");
     }
 }
+
+#[test]
+fn attached_axis_vectors_share_the_named_contraction_contract() {
+    Fixture::canonical(
+        r#"
+<< arr
+minus(a:z,b:z):z := - a b
+times(a:z,b:z):z := * a b
+matrix := [|[1z 2z] [3z 4z]]
+generic := minus/times[[2 1] [2 1]] matrix matrix
+intrinsic := +/*[[2 1] [2 1]] matrix matrix
+named := arr.contract [2n 1n] [2n 1n] matrix matrix
+!^ =>
+    ! print (#. generic, ,. generic, ,. intrinsic, == intrinsic named)
+"#,
+    )
+    .accepts("", "([], [?1 -28], [30], 1b)\n");
+    let invalid = Fixture::canonical("bad := +/*[[1 2] [1]] [|1z] [|2z]");
+    let out = invalid.cli("check", "");
+    assert!(!out.status.success());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("equal width"));
+}

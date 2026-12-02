@@ -19,6 +19,7 @@ pub(super) fn handles(op: CoreOp) -> bool {
             | ArrayStack
             | ArrayReduceAxes
             | ArrayFoldAxes
+            | ArraySumAxes
             | ArrayContract
             | ArrayDerivedContract
             | ArrayGather
@@ -93,6 +94,9 @@ pub(super) fn apply(
         (ArrayStack, [shape, cells], [_, _]) => rank::stack(shape, dense(cells, span)?, eval, span),
         (ArrayReduceAxes, [axes, f, a], [_, _, t]) => {
             reduce::reduce(axes, f, dense(a, span)?, element(t, span)?, eval, span)
+        }
+        (ArraySumAxes, [axes, a], [_, t]) => {
+            reduce::sum(axes, dense(a, span)?, element(t, span)?, eval, span)
         }
         (ArrayFoldAxes, [axes, f, seed, a], [_, _, accumulator, t]) => reduce::fold(
             axes,

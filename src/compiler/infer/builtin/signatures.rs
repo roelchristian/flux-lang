@@ -103,7 +103,8 @@ impl Engine<'_> {
                         | crate::core::applicatio::RANK_MAP
                         | crate::core::applicatio::CARTESIAN_MAP
                 )
-                || (op.starts_with("arr.") && arity.is_some())
+                || ((op.starts_with("arr.") || op == crate::core::derivatio::SUM_AXES)
+                    && arity.is_some())
                 || spec
                     .and_then(|entry| entry.op)
                     .is_some_and(|op| op.sequence_window_map()) =>

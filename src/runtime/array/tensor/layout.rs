@@ -47,6 +47,15 @@ impl Axes {
         Ok(Self { order, split, rank })
     }
 
+    pub(super) fn all(rank: usize) -> Self {
+        debug_assert!(rank <= MAX_RANK);
+        Self {
+            order: std::array::from_fn(|axis| axis),
+            split: rank,
+            rank,
+        }
+    }
+
     pub(super) fn selected(&self) -> &[usize] {
         &self.order[..self.split]
     }

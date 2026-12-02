@@ -453,6 +453,7 @@ pub(super) fn is_new_dense_operation(op: CoreOp) -> bool {
                 | ArraySection
                 | ArrayReduce
                 | ArraySumAxis
+                | ArraySumAxes
                 | ArrayFold
                 | ArrayScanAxis
                 | InclusiveScan
@@ -531,6 +532,11 @@ pub(super) fn dense_signature(
         (ArrayAxes, [order, input]) => dimensions(order) && array(input) && array(output),
         (ArraySection, [starts, counts, input]) => {
             dimensions(starts) && dimensions(counts) && array(input) && array(output)
+        }
+        (ArraySumAxes, [axes, input]) => {
+            dimensions(axes)
+                && relational_same(input, output)
+                && input.array_element().is_some_and(numeric)
         }
         (ArraySumAxis, [axis, input]) => {
             natural(axis)

@@ -102,6 +102,7 @@ impl Engine<'_> {
             "arr.grade" => (vec![f(a, b.clone()), sa], dims),
             "arr.permute" => (vec![dims, sa.clone()], sa),
             "arr.sum_axis" => (vec![n, aa.clone()], aa),
+            crate::core::derivatio::SUM_AXES => (vec![dims, aa.clone()], aa),
             "arr.axes" => (vec![dims, aa.clone()], aa),
             "arr.sect" => (vec![dims.clone(), dims, aa.clone()], aa),
             "arr.red" => (
@@ -248,7 +249,7 @@ impl Engine<'_> {
         if let Some(key) = order_key {
             self.req(Class::Ord, &key)?;
         }
-        if op == "arr.sum_axis" {
+        if matches!(op, "arr.sum_axis" | crate::core::derivatio::SUM_AXES) {
             self.req(
                 Class::Num,
                 output.array_element().expect("array sum element"),
@@ -315,7 +316,7 @@ impl Engine<'_> {
         if let Some(key) = order_key {
             self.req(Class::Ord, &key)?;
         }
-        if op == "arr.sum_axis" {
+        if matches!(op, "arr.sum_axis" | crate::core::derivatio::SUM_AXES) {
             self.req(
                 Class::Num,
                 output.array_element().expect("array sum element"),

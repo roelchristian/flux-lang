@@ -82,7 +82,8 @@ impl Builtin {
             Some(
                 ContextApply | OptAp | ResAp | ActionAp | ActionApResult | ActionApOptional
                 | ActResApply | ActOptApply | SeqAp | StreamDrop | StreamZip | StreamConcat
-                | StreamInterleave | ArraySumAxis | ArrayAxes | ArrayGather | ArrayScatter,
+                | StreamInterleave | ArraySumAxis | ArraySumAxes | ArrayAxes | ArrayGather
+                | ArrayScatter,
             ) => (&[], true),
             Some(
                 Reduce | Fold | Scan | InclusiveScan | ArrayScan | StreamFoldWith | StreamScan,

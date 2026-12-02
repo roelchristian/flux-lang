@@ -1848,9 +1848,16 @@ are not hash keys.
 
 ### Attached axis and rank qualifiers
 
+A sum can select multiple distinct original axes, as in `+/[1 3] A`.
+Each lane starts at the additive identity and traverses the selected axes in
+authored order, last specified axis fastest; there is no reassociation into
+separate axis sums. Remaining axes retain their original order. `+/[*] A`
+selects all axes in their original order and yields a rank-zero dense array,
+including the additive identity for an empty input.
+
 A bracket immediately attached to one of these operators is a lexical
-qualifier, not a sequence operand. The qualifier contains only literal
-natural numbers. Axes are one-based; trailing cell ranks can be zero.
+qualifier, not a sequence operand. Apart from the all-axis sum wildcard,
+the qualifier contains only literal natural numbers. Axes are one-based; trailing cell ranks can be zero.
 Ordinary unqualified operators keep their existing types and use whitespace
 before a sequence operand. Computed configurations remain available through
 the qualified `arr` functions.
@@ -1937,6 +1944,12 @@ separating the callable and punctuation preserves ordinary application.
 Intrinsic `+\` and `*\` use the same inclusive scan; their existing
 reductions `+/` and `*/` keep the original empty identities.
 
+Attach `/:` or `\:` to a binary callable to derive a seeded fold or scan.
+The seed precedes the source, as in `combine/: seed xs`. Dense fold accepts
+an attached ordered axis list (`combine/:[1 3] seed a`); dense scan accepts a
+single axis (`combine\:[2] seed a`). The scan includes the seed as its first
+result per lane, like the corresponding unqualified seeded scan.
+
 ```flux
 minus(a:z,b:z):z := - a b
 difference := minus/ [10z 3z 2z]
@@ -1969,6 +1982,11 @@ before any callback runs. Pairs are not materialized as a separate tuple
 sequence; the entire ordered map still completes before the reducer runs.
 Neither a callback nor an action returned in a mapped element is executed
 implicitly beyond this checked application.
+With a dyadic mapper, an attached pair of equal-width natural axis vectors
+is also accepted, for example `+/*[[2 1] [3 1]] a b`. Vectors retain the
+written order and use the same checked paired-axis kernel as `arr.contract`
+or the corresponding generic contraction. The existing `[a b]` shorthand
+selects one axis on each operand.
 
 ```flux
 xs := [1z 2z 3z]

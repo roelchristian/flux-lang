@@ -113,3 +113,43 @@ matrix := #* [2n 2n] [2z 3z 5z 7z]
         ),
     );
 }
+
+#[test]
+fn seeded_derivations_preserve_seeds_shapes_and_authored_axis_order() {
+    Fixture::canonical(
+        r#"
+digits(a:z,b:z):z := + (* a 10z) b
+fold_ref := &digits/:
+scan_ref := &digits\:
+fold => digits/:
+grid := [|[1z 2z 3z] [4z 5z 6z]]
+empty:[|z | 2 0] := [|[] []]
+!^ =>
+    ! print (digits/: 9z [1z 2z], @@ fold_ref (9z, [1z 2z]), fold 9z [1z 2z])
+    ! print (digits\: 9z [1z 2z], @@ scan_ref (9z, []))
+    ! print (,. (digits/:[2 1] 9z grid), ,. (digits/:[1 2] 9z grid))
+    ! print (#. (digits\:[1] 9z grid), ,. (digits\:[1] 9z grid))
+    ! print ,. (digits/:[2] 9z empty)
+"#,
+    )
+    .accepts(
+        "",
+        "(912, 912, 912)\n([9 91 912], [9])\n([9142536], [9123456])\n([3 3], [9 9 9 91 92 93 914 925 936])\n[9 9]\n",
+    );
+}
+
+#[test]
+fn intrinsic_multi_axis_sum_is_ordered_and_has_exact_empty_identities() {
+    Fixture::canonical(
+        r#"
+a := [|[10000000000000000r 1r] [-10000000000000000r 1r]]
+b := #* [2n 2n 2n] [1z 2z 3z 4z 5z 6z 7z 8z]
+empty:[|d | 2 0] := [|[] []]
+!^ =>
+    ! print (,. (+/[1 2] a), ,. (+/[2 1] a), ,. (+/[*] a))
+    ! print (#. (+/[1 3] b), ,. (+/[1 3] b))
+    ! print (#. (+/[*] empty), ,. (+/[*] empty))
+"#,
+    )
+    .accepts("", "([1], [2], [1])\n([2], [14 22])\n([], [0])\n");
+}

@@ -170,6 +170,7 @@ pub enum CoreOp {
     ArraySection,
     ArrayReduce,
     ArraySumAxis,
+    ArraySumAxes,
     ArrayFold,
     ArrayScanAxis,
     ArrayDot,

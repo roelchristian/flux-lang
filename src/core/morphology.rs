@@ -35,7 +35,14 @@ impl AxisForm {
 /// One table drives qualifier recognition, lexical dispatch and help.
 pub(crate) fn axis_forms(spelling: &str) -> &'static [AxisForm] {
     match spelling {
-        "+/" => const { &[AxisForm::exact("arr.sum_axis", 1, false)] },
+        "+/" => {
+            const {
+                &[
+                    AxisForm::exact("arr.sum_axis", 1, false),
+                    AxisForm::at_least(crate::core::derivatio::SUM_AXES, 2),
+                ]
+            }
+        }
         "@/" => {
             const {
                 &[
