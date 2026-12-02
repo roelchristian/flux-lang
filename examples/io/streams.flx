@@ -1,10 +1,10 @@
 << "io"
 
 !^ =>
-    first := ^? ! io.readln
-    blank := ^? ! io.readln
-    last := ^? ! io.readln
-    eof := ^? ! io.readln
+    first := !^ io.readln
+    blank := !^ io.readln
+    last := !^ io.readln
+    eof := !^ io.readln
 
     -- A blank line is a present empty string; EOF is absent.
 

@@ -2,14 +2,14 @@
 
 --- Two locations, each with three readings. Zip over broadcast pairs.
 
-readings: array[q] := form [2 3] [1 2 3 4 5 6]
-offsets: array[q] := form [3] [10 20 30]
-corrected := arr.zip &+ readings offsets
+readings: array[q] := #*[2 3] [1 2 3 4 5 6]
+offsets: array[q] := #*[3] [10 20 30]
+corrected := @:2 + readings offsets
 
 -- A rank-one cell is a row here. Flatten before summing to return a scalar.
 
-totals := arr.rankmap 1 (\ row -> +/ ,. row) corrected
-cumulative := arr.scan &+ 0q readings
+totals := @:[1] (\ row -> +/ ,. row) corrected
+cumulative := \: + 0q readings
 
 -- Grade supplies the permutation; the original labels remain unchanged.
 

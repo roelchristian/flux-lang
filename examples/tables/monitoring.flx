@@ -1,5 +1,4 @@
 << "csv"
-<< "df"
 << "stat"
 
 err ::
@@ -10,24 +9,17 @@ obs ::
     value   : q
     valid   : b
 
-summ(k: s, t:#obs) := .{
-    station := k,
-    count   := # t,
-    mean    := stat.mean .value t,
-    median  := stat.median .value t,
-    sd      := stat.sd .value t
-}
-
 ! =>
     ^ =>
         t:#obs := ^= ! csv.read "examples/data/observations.csv" =>
             e : ^: data e
-        summary := | =>
-            t
-            ?: (.valid $) $
-            ?: (> .value $ 0q) $
-            df.agg &.station &summ $
-            <: &.count $
+        summary := |>(
+            t ;
+            ?: .valid ;
+            ?: (> .value 0q) ;
+            =:/[.station]{ count := #, mean := stat.mean .value, median := stat.median .value, sd := stat.sd .value } ;
+            <: .count
+        )
         ^= ! print summary =>
             e : ^: output e
         ^= ! csv.write "summary.csv" summary =>
