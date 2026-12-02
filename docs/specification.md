@@ -3887,12 +3887,15 @@ bounded. See the [tail loop](../examples/tacit/tail-execution.flx) and
 
 ## Native environment
 
-Run `flux` for a REPL, `flux --help` for options and `flux --version`
-for the language draft and implementation version. Quote symbolic names
-in the shell.
+Run `flux` or `flux repl` for the bundled interactive interpreter,
+`flux --help` for options and `flux --version` for the language draft and
+implementation version. The interpreter uses the same checked evaluator as
+scripts and retains accepted declarations between submissions. Quote symbolic
+names in the shell.
 
 | CLI command | Purpose |
 | --- | --- |
+| `flux`, `flux repl` | Open the interactive interpreter; `repl` takes no file or script arguments |
 | `flux FILE [-- ARGS...]`, `flux run-hir FILE [-- ARGS...]` | Run a checked script; the latter explicitly requires checked HIR |
 | `flux check FILE`, `flux hir FILE`, `flux interface FILE` | Check, inspect HIR or list exports without running the script |
 | `flux fmt FILE`, `flux fmt --check FILE` | Print formatted source or check it without rewriting files |
@@ -3916,9 +3919,22 @@ The discovery and static inspection commands never run initializers,
 callbacks or suspended actions. A failed declaration or load leaves
 the accepted environment intact. Quote a path for `:load` if needed.
 Replay can repeat effects; resetting the environment cannot undo them.
-Bare `:q` quits; `:q 5` is a Flux conversion. Terminal editing and
-navigation use in-memory history. Finish an indented REPL submission
-with a blank line. Piped input has no interactive prompts.
+Bare `:q` quits; `:q 5` is a Flux conversion. A terminal session begins
+with the language and implementation versions and a short help hint.
+Terminal editing and navigation use in-memory history; Tab completes native
+names, admitted bindings and commands, or inserts indentation at the start
+of a line. Enter continues incomplete input with indentation. Finish an
+indented REPL submission with a blank line; Ctrl-C cancels pending input and
+Ctrl-D leaves the interpreter.
+
+The terminal editor highlights Flux literals, comments, symbolic operators,
+native names, scalar types and REPL commands as input is edited, including
+incomplete input. Highlighting uses canonical Flux lexical forms and does
+not change parsing or evaluation. Set the `NO_COLOR` environment variable
+(even to an empty value), or use `TERM=dumb`, to disable syntax colours.
+Piped input and redirected output use a plain reader with no startup banner,
+interactive prompts or syntax colours. To run a script named `repl`, give an
+explicit path such as `flux ./repl`.
 
 For example, enter these commands at the REPL:
 

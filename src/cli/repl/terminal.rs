@@ -1,18 +1,23 @@
 //! Terminal-only editing. The REPL's plain reader owns non-TTY input and
 //! Flux program effects read ordinary cooked stdin between editor sessions.
 use super::commands::needs_more;
+mod highlight;
+
 use flux_lang::lexer;
 use rustyline::{
     completion::{Completer, Pair},
     error::ReadlineError,
-    highlight::Highlighter,
+    highlight::{CmdKind, Highlighter},
     hint::Hinter,
     history::MemHistory,
     validate::{ValidationContext, ValidationResult, Validator},
     Cmd, CompletionType, ConditionalEventHandler, Config, Context, Editor, Event, EventContext,
     EventHandler, Helper, KeyCode, KeyEvent, Modifiers, RepeatCount,
 };
-use std::io::{self, IsTerminal};
+use std::{
+    borrow::Cow,
+    io::{self, IsTerminal},
+};
 
 const INDENT: usize = 4;
 const HISTORY_ENTRIES: usize = 128;
@@ -42,6 +47,7 @@ impl Terminal {
         let mut terminal = Self { editor };
         terminal.editor.set_helper(Some(FluxHelper {
             candidates: Vec::new(),
+            colour: highlight::colour_enabled(),
         }));
         terminal.bind(KeyEvent(KeyCode::Enter, Modifiers::NONE), EditingKey::Enter);
         terminal.bind(KeyEvent::ctrl('J'), EditingKey::Enter);
@@ -79,6 +85,7 @@ impl Terminal {
 #[derive(Default)]
 struct FluxHelper {
     candidates: Vec<String>,
+    colour: bool,
 }
 
 impl Completer for FluxHelper {
@@ -114,7 +121,21 @@ impl Completer for FluxHelper {
 impl Hinter for FluxHelper {
     type Hint = String;
 }
-impl Highlighter for FluxHelper {}
+impl Highlighter for FluxHelper {
+    fn highlight<'l>(&self, line: &'l str, _position: usize) -> Cow<'l, str> {
+        if self.colour {
+            highlight::source(line)
+        } else {
+            Cow::Borrowed(line)
+        }
+    }
+
+    fn highlight_char(&self, _line: &str, _position: usize, _kind: CmdKind) -> bool {
+        // Redraw deletions and token boundaries as well as inserted text, so
+        // removing a quote or finishing a comment cannot leave stale colours.
+        self.colour
+    }
+}
 impl Helper for FluxHelper {}
 impl Validator for FluxHelper {
     fn validate(&self, context: &mut ValidationContext<'_>) -> rustyline::Result<ValidationResult> {

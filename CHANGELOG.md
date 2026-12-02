@@ -18,6 +18,9 @@ for later snapshots.
 
 ## Draft 0.87 Concordia IV
 
+- Bundle terminal syntax highlighting and startup guidance in the installed
+  interpreter; `flux repl` explicitly opens the same stateful prompt as `flux`.
+  Piped sessions remain plain; `NO_COLOR` and `TERM=dumb` disable syntax colours.
 - Add `arr.get` for scalar access at statically proved dense coordinates.
   Preserve dynamic optional lookup and runtime guards on shaped wrappers;
   exercise the access in the Mensura fixed-grid calibration workload.
