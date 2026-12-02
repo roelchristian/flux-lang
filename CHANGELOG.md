@@ -7,6 +7,7 @@ for later snapshots.
 
 | Drafts | Changes |
 | --- | --- |
+| [0.89](#draft-089-economia-ii) | Structural, relational, and contextual composition |
 | [0.88](#draft-088-applicatio) | Counted, aligned, ranked, and derived application |
 | [0.87](#draft-087-concordia-iv) | Checked sorting and uniform attached operators |
 | [0.86](#draft-086-canonica) | Canonical-only execution and explicit source migration |
@@ -17,6 +18,22 @@ for later snapshots.
 | [0.53–0.40](#draft-053-monas-ii) | Contextual operators, text, neighborhoods, and syntax migration |
 | [0.39 and earlier](#draft-039) | Runtime, arrays, streams, and foundational drafts |
 
+## Draft 0.89 Economia II
+
+- Share compound/qualifier metadata in the lexer, parser, formatter and help.
+- Add irrefutable bindings and generators, shared-root projections, mixed
+  immutable edits and disjoint structural record expansion.
+- Add checked join projections, semi/anti joins, and flat grouped summaries
+  without removing eager join or ordered grouping barriers.
+- Add seeded reduction derivatives, paired contraction vectors, ordered
+  multi-axis sums, counted sequence products and eager dictionary generators.
+- Add compact pipelines, static shape and proved-access qualifiers,
+  explicit Optional paths, and combined force and propagation in action scopes.
+- Make structural materialization explicit, and admit module-local transparent
+  type aliases without new nominal identities.
+- Check the composite reconciliation against an independent oracle and
+  preserve validated 0.88 migrations through a separate reader.
+
 ## Draft 0.88 Applicatio
 
 - Use the same lexical callee convention in `@`, `@@`, and `@@N`.
@@ -26,23 +43,9 @@ for later snapshots.
   argument permutations, and attached derivatives extend the same family.
 - Compare aligned application with explicit tuple pairing in the
   [Oeconomia control](benchmarks/oeconomia/applicatio/README.md).
-- Relatio III: attach checked record projection to shared-key inner or left
-  joins and add key-qualified semi and anti joins. Retain the join barrier,
-  stable order, and explicit optional right rows.
-- Mensura II: spell literal construction dimensions as `#*[DIMS] ITEMS`
-  and proved scalar access as `.:#[COORDS] A`. Dynamic construction
-  and optional indexing retain their separated operand forms.
 
 ## Draft 0.87 Concordia IV
 
-- Comprehensio V: add counted strict aligned and Cartesian sequence products,
-  and enumerate dictionaries in checked eager key/value generators.
-- Vinculum: bind irrefutable tuple and record patterns from one evaluated
-  source in declarations and named comprehensions; keep dense axis rules
-  and the existing demand and enumeration contracts.
-- Structura III: share one root across tuple and named projection bundles,
-  mix replacements and transforms in one immutable edit, and expand
-  disjoint structural records in written order.
 - Bundle terminal syntax highlighting and startup guidance in the installed
   interpreter; `flux repl` explicitly opens the same stateful prompt as `flux`.
   Piped sessions remain plain; `NO_COLOR` and `TERM=dumb` disable syntax colours.

@@ -557,7 +557,8 @@ impl Parser {
         input: Piece,
         deferred: bool,
     ) -> Piece {
-        if !self.grammar.economia() || deferred
+        if !self.grammar.economia()
+            || deferred
             || !matches!(generator, Generator::Pattern(super::MatchPattern {
             kind: super::MatchPatternKind::Tuple(items), ..
         }) if items.len() == 2)

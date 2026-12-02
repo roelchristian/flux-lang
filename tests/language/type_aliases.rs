@@ -38,3 +38,17 @@ fn aliases_format_and_keep_nominal_constructor_privileges_separate() {
     flux_lang::check_source(&formatted).unwrap();
     assert!(flux_lang::check_source("money ::= d\nx := money {}\n").is_err());
 }
+
+#[test]
+fn an_alias_cannot_disguise_a_private_nominal_in_an_export() {
+    let f = TempDir::with_script(
+        "flux-type-alias-private",
+        "private.flx",
+        "secret ::\n    amount : z\nhidden ::= secret\nf(x: z): hidden := secret {amount := x}\n>> f\n",
+    );
+    f.write(
+        "main.flx",
+        "<< \"./private.flx\" : module\n!^ =>\n    ! print 1z\n",
+    );
+    reject_script(&f, "main.flx", &["exposes private nominal type"]);
+}

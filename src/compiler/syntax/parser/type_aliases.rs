@@ -411,6 +411,8 @@ missing(x: money): !(money ^ reconerr) := ! =>
             ("a[~t] ::= [a[~t]]\n", "cyclic type alias"),
             ("a ::= missing\n", "unknown type missing"),
             ("a ::= ~t\n", "undeclared type alias parameter"),
+            ("foo ::= (z\n", "complete type alias declaration"),
+            ("fixed[~t] ::= z\n", "unused type alias parameter"),
             (
                 "vector[~a, ~a] ::= [~a]\n",
                 "duplicate or invalid type alias parameter",

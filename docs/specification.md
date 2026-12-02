@@ -1,6 +1,6 @@
 # Flux language reference
 
-**Draft 0.88 Applicatio**
+**Draft 0.89 Economia II**
 
 Normative language and library rules, with reference implementation limits
 identified separately. See [examples](../examples/README.md),
@@ -400,6 +400,7 @@ absolute value of the grouped operand.
 ```flux
 total := |>(.. 1z 100z; sum_large_squares)
 sum_large_squares => |>(@: (* . .); ?: (> . 100z); +/)
+next(x: z): ?z := ?1 (+ x 1z)
 next_twice => |>>(next; next)
 multiple := |(3z; + $ 1z; * $ 2z)
 ```
@@ -1460,6 +1461,8 @@ An attached result projection produces a table with the authored record
 fields, for example:
 
 ```flux
+ledger := #[.{id := 1z, due := 10z, paid := 7z}]
+accounts := #[.{id := 1z, name := "example"}]
 variances := *=[.id]{id := .1.id, name := .2.name, variance := - .1.due .1.paid} ledger accounts
 ```
 
