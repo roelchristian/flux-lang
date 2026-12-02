@@ -15,6 +15,54 @@ fn repl(input: &str) -> (String, String) {
 }
 
 #[test]
+fn interpreter_alias_preserves_state_and_plain_piped_transcripts() {
+    for args in [&[][..], &["repl"][..]] {
+        let mut command = flux();
+        command
+            .args(args)
+            .env("TERM", "xterm-256color")
+            .env_remove("NO_COLOR");
+        let output = piped_output(
+            &mut command,
+            b"seed := 40z\n+ seed 2z\n+ 1\n+ seed 3z\n:q\n",
+        );
+        assert!(output.status.success());
+        assert_eq!(
+            String::from_utf8(output.stdout).unwrap(),
+            "42 : z\n43 : z\n"
+        );
+        assert_eq!(
+            String::from_utf8(output.stderr).unwrap(),
+            "<repl>:1:4: missing operand 2 of 2 for `+`\n"
+        );
+    }
+}
+
+#[test]
+fn interpreter_command_takes_no_arguments_and_explicit_script_paths_still_run() {
+    for args in [
+        ["repl", "file.flx"].as_slice(),
+        ["repl", "--", "argument"].as_slice(),
+    ] {
+        let output = flux().args(args).output().unwrap();
+        assert!(!output.status.success());
+        assert!(output.stdout.is_empty());
+        assert!(String::from_utf8(output.stderr).unwrap().contains("usage:"));
+    }
+
+    let directory = TempDir::new("interpreter-command-path");
+    fs::write(directory.join("repl"), "! =>\n    7\n").unwrap();
+    let output = flux()
+        .current_dir(directory.path())
+        .arg("./repl")
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(7));
+    assert!(output.stdout.is_empty());
+    assert!(output.stderr.is_empty());
+}
+
+#[test]
 fn type_does_not_run_effects_and_conversion_is_not_quit() {
     let (out, err) = repl(":type ! io.print \"not executed\"\n:q 5\n- 5n 2n\n:q\n+ 10 20\n");
     assert!(err.is_empty(), "{err}");

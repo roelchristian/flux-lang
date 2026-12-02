@@ -26,7 +26,7 @@ pub(super) fn cli() -> Result<u8, String> {
         "doc",
     ];
     const USAGE: &str =
-        "flux [FILE [-- ARGS...] | check FILE | hir FILE | interface FILE | run-hir FILE [-- ARGS...] | phases FILE | profile FILE [-- ARGS...] | plan FILE | fmt [--check] FILE | migrate --from VERSION --to current [--graph] FILE | doc [NAME] | --help | --version]";
+        "flux [FILE [-- ARGS...] | repl | check FILE | hir FILE | interface FILE | run-hir FILE [-- ARGS...] | phases FILE | profile FILE [-- ARGS...] | plan FILE | fmt [--check] FILE | migrate --from VERSION --to current [--graph] FILE | doc [NAME] | --help | --version]";
     let args: Vec<_> = std::env::args_os().skip(1).collect();
     let args = match args.split_first() {
         Some((flag, rest)) if flag == "--canonical-syntax" => rest,
@@ -52,15 +52,16 @@ pub(super) fn cli() -> Result<u8, String> {
     };
     let cli_args = &args[..separator.unwrap_or(args.len())];
     if separator.is_some()
-        && !matches!(cli_args, [file] if file.to_str().is_none_or(|text| !text.starts_with('-') && !COMMANDS.contains(&text)))
+        && !matches!(cli_args, [file] if file.to_str().is_none_or(|text| !text.starts_with('-') && text != "repl" && !COMMANDS.contains(&text)))
         && !matches!(cli_args, [cmd, _] if cmd == "run-hir" || cmd == "profile")
     {
         return Err(format!("usage: {USAGE}"));
     }
     let (mode, path) = match cli_args {
         [] => return execution_scope(repl)?,
+        [command] if command == "repl" => return execution_scope(repl)?,
         [flag] if flag == "--help" || flag == "-h" => {
-            println!("Flux Draft {LANGUAGE_DRAFT} {LANGUAGE_RELEASE}\n\nUsage: {USAGE}\n\nRun without arguments for the REPL.\nExecution, checking and formatting accept canonical source; use migrate for legacy source.\ncheck FILE validates without evaluation.\nfmt FILE writes formatted source to stdout; --check verifies it.\nmigrate --from VERSION --to current [--graph] FILE prints validated candidates without editing or running files.\ndoc [NAME] lists native documentation or explains a name (quote symbols).\ninterface FILE lists exports; hir FILE displays checked HIR.\nphases FILE reports compiler and evaluation timings on stderr.\nprofile FILE reports execution resource use on stderr.\nrun-hir FILE explicitly requests checked HIR execution.");
+            println!("Flux Draft {LANGUAGE_DRAFT} {LANGUAGE_RELEASE}\n\nUsage: {USAGE}\n\nRun without arguments or use repl for the interactive interpreter.\nExecution, checking and formatting accept canonical source; use migrate for legacy source.\ncheck FILE validates without evaluation.\nfmt FILE writes formatted source to stdout; --check verifies it.\nmigrate --from VERSION --to current [--graph] FILE prints validated candidates without editing or running files.\ndoc [NAME] lists native documentation or explains a name (quote symbols).\ninterface FILE lists exports; hir FILE displays checked HIR.\nphases FILE reports compiler and evaluation timings on stderr.\nprofile FILE reports execution resource use on stderr.\nrun-hir FILE explicitly requests checked HIR execution.");
             return Ok(0);
         }
         [flag] if flag == "--version" || flag == "-V" => {
@@ -85,9 +86,9 @@ pub(super) fn cli() -> Result<u8, String> {
             return Ok(0);
         }
         [file]
-            if file
-                .to_str()
-                .is_none_or(|text| !COMMANDS.contains(&text) && !text.starts_with('-')) =>
+            if file.to_str().is_none_or(|text| {
+                text != "repl" && !COMMANDS.contains(&text) && !text.starts_with('-')
+            }) =>
         {
             ("run", Path::new(file))
         }

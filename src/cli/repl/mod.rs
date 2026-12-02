@@ -15,6 +15,12 @@ const MAX_PENDING_BYTES: usize = 64 * 1024;
 pub(super) fn repl() -> Result<u8, String> {
     let options = runtime_options()?;
     if let Some(mut terminal) = terminal::Terminal::new()? {
+        println!(
+            "Flux Draft {} {} (implementation {})\nType :help for commands; :quit or Ctrl-D to exit.",
+            flux_lang::LANGUAGE_DRAFT,
+            flux_lang::LANGUAGE_RELEASE,
+            env!("CARGO_PKG_VERSION")
+        );
         let mut session = Session::new(options, true);
         let mut docs = DocPrefix::default();
         loop {

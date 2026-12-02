@@ -18,6 +18,9 @@ for later snapshots.
 
 ## Draft 0.87 Concordia IV
 
+- Bundle terminal syntax highlighting and startup guidance in the installed
+  interpreter; `flux repl` explicitly opens the same stateful prompt as `flux`.
+  Piped sessions remain plain; `NO_COLOR` and `TERM=dumb` disable syntax colours.
 - Ordinatio II: share a checked, stable ordering permutation across
   sequence and table sorts, deferred queries, and grading. Track scratch,
   poll cancellation, and preserve input order on ties in either direction.
