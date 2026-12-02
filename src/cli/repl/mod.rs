@@ -47,10 +47,7 @@ pub(super) fn repl() -> Result<u8, String> {
 }
 
 fn blank(line: &str) -> bool {
-    line.lines().all(|line| {
-        let line = line.trim();
-        line.is_empty() || line.starts_with("--")
-    })
+    flux_lang::lexer::lex(line).is_ok_and(|tokens| tokens.is_empty())
 }
 
 #[derive(Default)]
@@ -68,9 +65,14 @@ impl DocPrefix {
             if source.is_empty() {
                 self.clear();
             }
-            for line in source.lines() {
-                let trimmed = line.trim_start();
-                if trimmed.starts_with("---") && !trimmed.starts_with("----") {
+            let documentation = flux_lang::documentation_comments(source).unwrap_or_default();
+            let mut documentation = documentation.iter().peekable();
+            for (index, line) in source.lines().enumerate() {
+                if documentation
+                    .peek()
+                    .is_some_and(|doc| doc.line == index + 1)
+                {
+                    documentation.next();
                     if line.len() + self.lines.len() + 1 > MAX_PENDING_BYTES {
                         self.clear();
                         return Err("REPL submission exceeds 64 KiB");
@@ -260,7 +262,15 @@ mod tests {
             docs.submission("x := 9z\n").unwrap().unwrap(),
             "--- First.\n--- Second.\nx := 9z\n"
         );
-        for separation in ["\n", "-- regular\n", ":scope\n", "1\n", "---- not docs\n"] {
+        for separation in [
+            "\n",
+            "-- regular\n",
+            "{- regular -}\n",
+            "{-\n--- hidden docs\n-}\n",
+            ":scope\n",
+            "1\n",
+            "---- not docs\n",
+        ] {
             docs.submission("--- Isolated.\n").unwrap();
             docs.submission(separation).unwrap();
             assert_eq!(docs.submission("y := 1z\n").unwrap().unwrap(), "y := 1z\n");

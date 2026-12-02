@@ -97,11 +97,38 @@ struct Line {
 
 fn lines(source: &str, tokens: &[Token]) -> Vec<Line> {
     let bytes = source.as_bytes();
+    // Comments occupy lexer gaps. Keep block interiors opaque to layout,
+    // just as the interiors of multiline literal tokens are opaque below.
+    let mut blocks = Vec::new();
+    let mut gap_start = 0;
+    for token in tokens {
+        let mut at = gap_start;
+        while at < token.start {
+            if bytes[at..].starts_with(b"--") || bytes[at..].starts_with(b"{-") {
+                let end = crate::lexer::source_comment_end(source, at)
+                    .expect("lexer gaps contain complete comments");
+                if bytes[at..].starts_with(b"{-") {
+                    blocks.push(at..end);
+                }
+                at = end;
+            } else {
+                at += 1;
+            }
+        }
+        gap_start = token.end;
+    }
+    let mut blocks = blocks.into_iter().peekable();
     let mut breaks = bytes
         .iter()
         .enumerate()
         .filter_map(|(i, b)| {
-            (*b == b'\n' || (*b == b'\r' && bytes.get(i + 1) != Some(&b'\n'))).then_some(i + 1)
+            if !(*b == b'\n' || (*b == b'\r' && bytes.get(i + 1) != Some(&b'\n'))) {
+                return None;
+            }
+            while blocks.peek().is_some_and(|block| block.end <= i) {
+                blocks.next();
+            }
+            (!blocks.peek().is_some_and(|block| block.contains(&i))).then_some(i + 1)
         })
         .peekable();
     let mut start = 0;
@@ -121,12 +148,16 @@ fn lines(source: &str, tokens: &[Token]) -> Vec<Line> {
             line.end = i + 1;
         } else {
             let leading = &source[start..token.start];
+            let indent = leading
+                .bytes()
+                .take_while(|b| matches!(b, b' ' | b'\t'))
+                .count();
             result.push(Line {
                 start,
-                indent: leading.len(),
+                indent,
                 first: i,
                 end: i + 1,
-                tab: leading
+                tab: leading[..indent]
                     .bytes()
                     .position(|b| b == b'\t')
                     .map(|at| start + at),

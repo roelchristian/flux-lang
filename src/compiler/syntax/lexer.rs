@@ -117,6 +117,19 @@ pub(crate) fn is_callable_name(name: &str) -> bool {
     is_ident(name) || name == NOTATIO_SYMBOL
 }
 
+/// A compound opener consumes its brace before a following minus can begin
+/// a comment. The interpolation scanner must preserve that token boundary.
+pub(super) fn interpolation_brace_opener(bytes: &[u8]) -> Option<usize> {
+    let symbol = if bytes.starts_with(b".={") {
+        ".={"
+    } else if bytes.starts_with(b".@{") {
+        ".@{"
+    } else {
+        canonical_symbol_at::<true, true>(bytes)?
+    };
+    (symbol != "{" && Delimiter::opening(symbol) == Some(Delimiter::Brace)).then_some(symbol.len())
+}
+
 // Group the reserved spelling only when it is the entire percent run.
 // Longer compact sequences keep their independent primitive tokens.
 fn notatio_at(bytes: &[u8], start: usize) -> bool {
@@ -182,7 +195,9 @@ fn pre_signa_symbol_at(bytes: &[u8]) -> Option<&'static str> {
         .find(|op| bytes.starts_with(op.as_bytes()))
 }
 
-fn canonical_symbol_at<const NEIGHBORHOODS: bool>(bytes: &[u8]) -> Option<&'static str> {
+fn canonical_symbol_at<const NEIGHBORHOODS: bool, const BLOCK_COMMENTS: bool>(
+    bytes: &[u8],
+) -> Option<&'static str> {
     if bytes.starts_with(b"@") && matches!(bytes.get(1), Some(b'~' | b'*' | b'#')) {
         if let Some(modifier) = crate::builtins::signa_modifier_at(bytes) {
             return Some(modifier);
@@ -198,7 +213,7 @@ fn canonical_symbol_at<const NEIGHBORHOODS: bool>(bytes: &[u8]) -> Option<&'stat
         }
     }
     if NEIGHBORHOODS {
-        if let Some(operator) = neighborhood_symbol_at(bytes) {
+        if let Some(operator) = neighborhood_symbol_at::<BLOCK_COMMENTS>(bytes) {
             return Some(operator);
         }
     }
@@ -214,7 +229,7 @@ fn canonical_symbol_at<const NEIGHBORHOODS: bool>(bytes: &[u8]) -> Option<&'stat
     tensor_symbol_at(bytes).or_else(|| pre_signa_symbol_at(bytes))
 }
 
-fn neighborhood_symbol_at(bytes: &[u8]) -> Option<&'static str> {
+fn neighborhood_symbol_at<const BLOCK_COMMENTS: bool>(bytes: &[u8]) -> Option<&'static str> {
     match bytes {
         [b'@', b']', b'[', ..] => Some("@]["),
         [b'@', b']', ..] => Some("@]"),
@@ -225,7 +240,8 @@ fn neighborhood_symbol_at(bytes: &[u8]) -> Option<&'static str> {
             if rest
                 .first()
                 .is_none_or(|b| b.is_ascii_whitespace() || matches!(b, b')' | b'}' | b','))
-                || rest.starts_with(b"--") =>
+                || rest.starts_with(b"--")
+                || BLOCK_COMMENTS && rest.starts_with(b"{-") =>
         {
             Some("@[")
         }
@@ -342,7 +358,7 @@ pub(crate) fn migration_boundary(source: &str, left: &Token, right: &Token, sign
     left.end == right.start && {
         let head = &source.as_bytes()[left.start..];
         let compound = if signa {
-            canonical_symbol_at::<true>(head)
+            canonical_symbol_at::<true, false>(head)
         } else {
             pre_signa_symbol_at(head)
         };
@@ -716,22 +732,29 @@ fn numeral_end(bytes: &[u8], start: usize) -> Result<usize, Error> {
 }
 
 pub(crate) fn lex_historical(source: &str) -> Result<Vec<Token>, Error> {
-    lex_with::<false, false, false>(source, symbol_at)
+    lex_with::<false, false, false, false>(source, symbol_at)
 }
 
 /// Scan using canonical longest-match punctuation; adjacent independent
 /// operators must be separated explicitly. Historical source may require
 /// migration before using this token stream.
 pub fn lex(source: &str) -> Result<Vec<Token>, Error> {
-    lex_compact::<true>(source)
+    lex_compact::<true, true>(source)
 }
 
 pub(crate) fn lex_pre_morphology(source: &str) -> Result<Vec<Token>, Error> {
-    lex_compact::<false>(source)
+    lex_compact::<false, false>(source)
 }
 
-fn lex_compact<const MORPHOLOGY: bool>(source: &str) -> Result<Vec<Token>, Error> {
-    lex_with::<true, true, MORPHOLOGY>(source, |bytes| {
+/// Preserve the current operator vocabulary before multiline comment syntax.
+pub(crate) fn lex_pre_comments(source: &str) -> Result<Vec<Token>, Error> {
+    lex_compact::<true, false>(source)
+}
+
+fn lex_compact<const MORPHOLOGY: bool, const BLOCK_COMMENTS: bool>(
+    source: &str,
+) -> Result<Vec<Token>, Error> {
+    lex_with::<true, true, MORPHOLOGY, BLOCK_COMMENTS>(source, |bytes| {
         // Do not consume the first bar of an existing sequence item
         // starting with transpose, disjunction, or a pipeline opener.
         let dense = bytes.strip_prefix(b"[|").is_some_and(|rest| {
@@ -752,7 +775,7 @@ fn lex_compact<const MORPHOLOGY: bool>(source: &str) -> Result<Vec<Token>, Error
         } else if bytes.starts_with(b".@") {
             Some(".@")
         } else {
-            canonical_symbol_at::<true>(bytes)
+            canonical_symbol_at::<true, BLOCK_COMMENTS>(bytes)
         }
     })
 }
@@ -762,12 +785,12 @@ pub use lex as lex_canonical;
 
 /// Textus literal tokens without Brevitas selector paths and counted operators.
 pub(crate) fn lex_pre_brevitas(source: &str) -> Result<Vec<Token>, Error> {
-    lex_with::<true, false, false>(source, canonical_symbol_at::<true>)
+    lex_with::<true, false, false, false>(source, canonical_symbol_at::<true, false>)
 }
 
 /// Keep canonical 0.51 boundaries when migrating to attached Textus fences.
 pub(crate) fn lex_pre_textus(source: &str) -> Result<Vec<Token>, Error> {
-    lex_with::<false, false, false>(source, canonical_symbol_at::<true>)
+    lex_with::<false, false, false, false>(source, canonical_symbol_at::<true, false>)
 }
 
 pub(crate) fn textus_boundary(left: &Token, right: &Token) -> bool {
@@ -778,7 +801,7 @@ pub(crate) fn textus_boundary(left: &Token, right: &Token) -> bool {
 
 /// Keep the canonical 0.47 compounds, but not Vicinitas neighborhoods.
 pub(crate) fn lex_vicinia(source: &str) -> Result<Vec<Token>, Error> {
-    lex_with::<false, false, false>(source, canonical_symbol_at::<false>)
+    lex_with::<false, false, false, false>(source, canonical_symbol_at::<false, false>)
 }
 
 /// A legacy list opener would be subsumed by the new prefix operator.
@@ -787,28 +810,71 @@ pub(crate) fn vicinitas_boundary(source: &str, left: &Token, right: &Token) -> b
     left.text == "@"
         && right.text == "["
         && left.end == right.start
-        && canonical_symbol_at::<true>(&source.as_bytes()[left.start..]) == Some("@[")
+        && canonical_symbol_at::<true, false>(&source.as_bytes()[left.start..]) == Some("@[")
 }
 
 /// The Ordo token stream is retained so migration never has to guess
 /// whether an old adjacent span was a modifier or two separate tokens.
 pub(crate) fn lex_ordo(source: &str) -> Result<Vec<Token>, Error> {
-    lex_with::<false, false, false>(source, pre_signa_symbol_at)
+    lex_with::<false, false, false, false>(source, pre_signa_symbol_at)
 }
 
-pub(super) fn source_comment_end(source: &str, start: usize) -> Result<usize, Error> {
+/// Error used by interactive input to continue an open multiline comment.
+pub(crate) const UNTERMINATED_MULTILINE_COMMENT: &str = "unterminated multiline comment";
+
+/// Return the exclusive byte end of a line or nested multiline comment.
+/// `start` must point at an ASCII `--` or `{-` opener in `source`.
+/// Line comments exclude the line break; multiline comments include `-}`.
+pub(crate) fn source_comment_end(source: &str, start: usize) -> Result<usize, Error> {
+    let Some(tail) = source.as_bytes().get(start..) else {
+        return Err(Error::new(start, "expected a comment opener"));
+    };
     let content = start + 2;
-    let end = take_while(source.as_bytes(), content, |b| !matches!(b, b'\r' | b'\n'));
-    let comment = &source[content..end];
-    if !comment.is_ascii() {
-        if let Some((offset, scalar)) = comment.char_indices().find(|&(_, c)| bidi_control(c)) {
-            return Err(bidi_error(content + offset, scalar));
+    if tail.starts_with(b"--") {
+        let end = take_while(source.as_bytes(), content, |b| !matches!(b, b'\r' | b'\n'));
+        let comment = &source[content..end];
+        if !comment.is_ascii() {
+            if let Some((offset, scalar)) = comment.char_indices().find(|&(_, c)| bidi_control(c)) {
+                return Err(bidi_error(content + offset, scalar));
+            }
+        }
+        return Ok(end);
+    }
+    if !tail.starts_with(b"{-") {
+        return Err(Error::new(start, "expected a comment opener"));
+    }
+    let bytes = source.as_bytes();
+    let mut at = content;
+    let mut depth = 1usize;
+    while let Some(&byte) = bytes.get(at) {
+        if bytes[at..].starts_with(b"{-") {
+            depth += 1;
+            at += 2;
+        } else if bytes[at..].starts_with(b"-}") {
+            depth -= 1;
+            at += 2;
+            if depth == 0 {
+                return Ok(at);
+            }
+        } else if byte.is_ascii() {
+            at += 1;
+        } else {
+            let scalar = source[at..].chars().next().expect("comment scalar");
+            if bidi_control(scalar) {
+                return Err(bidi_error(at, scalar));
+            }
+            at += scalar.len_utf8();
         }
     }
-    Ok(end)
+    Err(Error::new(start, UNTERMINATED_MULTILINE_COMMENT).with_excerpt(content))
 }
 
-fn lex_with<const TEXTUS: bool, const BREVITAS: bool, const MORPHOLOGY: bool>(
+fn lex_with<
+    const TEXTUS: bool,
+    const BREVITAS: bool,
+    const MORPHOLOGY: bool,
+    const BLOCK_COMMENTS: bool,
+>(
     source: &str,
     symbol: impl Fn(&[u8]) -> Option<&'static str>,
 ) -> Result<Vec<Token>, Error> {
@@ -828,7 +894,7 @@ fn lex_with<const TEXTUS: bool, const BREVITAS: bool, const MORPHOLOGY: bool>(
             i += 1;
             continue;
         }
-        if bytes[i..].starts_with(b"--") {
+        if bytes[i..].starts_with(b"--") || BLOCK_COMMENTS && bytes[i..].starts_with(b"{-") {
             i = source_comment_end(source, i)?;
             continue;
         }
@@ -857,7 +923,10 @@ fn lex_with<const TEXTUS: bool, const BREVITAS: bool, const MORPHOLOGY: bool>(
             None
         };
         let special = if let Some(kind) = template {
-            Some(text_template::scan(source, start, kind, |_| {}).map(|template| template.end))
+            Some(
+                text_template::scan(source, start, kind, BLOCK_COMMENTS, |_| {})
+                    .map(|template| template.end),
+            )
         } else if TEXTUS && b == b'"' {
             special_string_end(source, start)
         } else if TEXTUS && b == b'#' && start >= hash_run_end {
@@ -1145,6 +1214,81 @@ mod tests {
         assert!(lex("+// [1 2]").is_err());
         assert!(lex("Upper").is_err());
         assert!(lex("-- Montréal").unwrap().is_empty());
+    }
+
+    #[test]
+    fn nested_multiline_comments_are_trivia_with_original_spans() {
+        let source = "1z{- Montréal\r\n{- nested } [ => -- \" -} tail\r-}2z";
+        let tokens = lex(source).unwrap();
+        assert_eq!(
+            tokens.iter().map(|t| t.text.as_str()).collect::<Vec<_>>(),
+            ["1z", "2z"]
+        );
+        assert_eq!(tokens[1].start, source.rfind("2z").unwrap());
+        assert!(tokens.iter().all(|t| t.text == source[t.start..t.end]));
+        assert_eq!(parts("@[{- inline -}xs"), ["@[", "xs"]);
+        assert_eq!(parts("-- {- not nested\n1z"), ["1z"]);
+        assert_eq!(
+            parts("!{-1z} ! {- ignored -} x"),
+            ["!{", "-1z", "}", "!", "x"]
+        );
+        assert_eq!(parts(r#""{-" "-}" '#'"#), [r#""{-""#, r#""-}""#, "'#'"]);
+    }
+
+    #[test]
+    fn multiline_comment_errors_keep_outer_opener_and_unicode_policy() {
+        for source in ["{-", "1z {- body", "{- {- nested -}"] {
+            let error = lex(source).unwrap_err();
+            assert_eq!(error.start, source.find("{-").unwrap());
+            assert_eq!(error.message, UNTERMINATED_MULTILINE_COMMENT);
+            assert_eq!(error.context().unwrap().primary.end, error.start + 2);
+        }
+        let source = "{- café \u{202e} -}";
+        let error = lex(source).unwrap_err();
+        assert_eq!(error.start, source.find('\u{202e}').unwrap());
+        assert!(error.message.contains("bidirectional control"));
+        // Nesting is iterative and has no parser stack dependency.
+        let source = format!("{}{}", "{-".repeat(20_000), "-}".repeat(20_000));
+        assert!(lex(&source).unwrap().is_empty());
+    }
+
+    #[test]
+    fn pinned_migration_readers_do_not_swallow_multiline_comments() {
+        let source = "{-1z-}";
+        assert!(lex(source).unwrap().is_empty());
+        for reader in [
+            lex_historical,
+            lex_ordo,
+            lex_vicinia,
+            lex_pre_textus,
+            lex_pre_brevitas,
+            lex_pre_morphology,
+            lex_pre_comments,
+        ] {
+            let tokens = reader(source).unwrap();
+            assert_eq!(
+                tokens.iter().map(|t| t.text.as_str()).collect::<Vec<_>>(),
+                ["{", "-1z", "-", "}"]
+            );
+        }
+    }
+
+    #[test]
+    fn interpolation_fields_skip_nested_comments_before_tracking_braces() {
+        let source = r#"$"{+ 1z {- } { \" -- {- nested -} -} 2z}""#;
+        let tokens = lex(source).unwrap();
+        assert_eq!(tokens.len(), 1);
+        assert_eq!(tokens[0].text, source);
+        let source = r#"$"{!{-1z}}""#;
+        assert_eq!(lex(source).unwrap()[0].text, source);
+        let source = r#"$"{1z {- unterminated}""#;
+        let error = lex(source).unwrap_err();
+        assert_eq!(error.start, source.find("{-").unwrap());
+        assert_eq!(error.message, UNTERMINATED_MULTILINE_COMMENT);
+        assert!(lex("$\"{1z {- line\n-}}\"")
+            .unwrap_err()
+            .message
+            .contains("line break"));
     }
 
     #[test]

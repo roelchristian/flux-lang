@@ -238,30 +238,46 @@ impl Output {
     }
 }
 
+fn has_comments(gap: &str) -> bool {
+    !gap.trim_matches([' ', '\t', '\r', '\n']).is_empty()
+}
+
 fn comments(output: &mut Output, gap: &str, from_depth: usize, to_depth: usize) {
-    let mut first = true;
-    let mut pending_blank = false;
-    logical_lines(gap, |line, newline| {
-        // In a lexer gap, non-whitespace can only be a line comment.
-        let s = line.trim_matches([' ', '\t']);
-        if !s.is_empty() {
-            if pending_blank {
-                output.blank();
-            }
-            output.write(s, if first { from_depth } else { to_depth }, 1);
-            // A comment is always followed by end-of-line, even at EOF.
-            output.newline();
-            pending_blank = false;
-        } else if newline && !first {
-            pending_blank = true;
-        }
-        if newline {
+    let mut at = 0;
+    let mut first_line = true;
+    while at < gap.len() {
+        let start = at
+            + gap.as_bytes()[at..]
+                .iter()
+                .take_while(|byte| byte.is_ascii_whitespace())
+                .count();
+        let whitespace = &gap[at..start];
+        if blank_line(whitespace) {
+            output.blank();
+        } else if line_break(whitespace) {
             output.newline();
         }
-        first = false;
-    });
-    if pending_blank {
-        output.blank();
+        if line_break(whitespace) {
+            first_line = false;
+        }
+        if start == gap.len() {
+            break;
+        }
+        // The lexer has already validated every gap. A complete block is
+        // copied as one span, preserving nested fences and interior bytes.
+        let end = crate::lexer::source_comment_end(gap, start)
+            .expect("validated lexer gap contains a complete comment");
+        let block = gap[start..].starts_with("{-");
+        let text = if block {
+            &gap[start..end]
+        } else {
+            gap[start..end].trim_end_matches([' ', '\t'])
+        };
+        output.write(text, if first_line { from_depth } else { to_depth }, 1);
+        if !block {
+            output.newline();
+        }
+        at = end;
     }
 }
 
@@ -454,7 +470,7 @@ fn structure(
                     || segment
                         .iter()
                         .any(|&i| i < mark && Delimiter::opening(&tokens[i].text).is_some())
-                    || (start + 1..=mark).any(|i| original_gap(source, tokens, i).contains("--"))
+                    || (start + 1..=mark).any(|i| has_comments(original_gap(source, tokens, i)))
                 {
                     invalid = true;
                     break;
@@ -499,7 +515,7 @@ fn render(
         let wrapped = layout[i].before
             || i.checked_sub(1)
                 .is_some_and(|p| layout[p].after || tokens[p].text == ";" && depth == 0);
-        if gap.contains("--") {
+        if has_comments(gap) {
             // An inline comment belongs to the preceding line, even when the
             // next lexeme must begin a new structural line.
             let comment_depth = if Delimiter::closing(&token.text).is_some() {
@@ -513,6 +529,9 @@ fn render(
                 previous_depth as usize,
                 comment_depth as usize,
             );
+            if wrapped {
+                output.newline();
+            }
         } else if wrapped || line_break(gap) {
             if blank_line(gap) {
                 output.blank();
@@ -574,7 +593,7 @@ fn token_structure_matches(
 }
 
 /// Normalize only the whitespace and comments between authored tokens.
-fn normalize_gap(output: &mut String, gap: &str, final_gap: bool) {
+fn normalize_whitespace(output: &mut String, gap: &str, final_gap: bool) {
     logical_lines(gap, |line, newline| {
         output.push_str(if newline || final_gap {
             line.trim_end_matches([' ', '\t'])
@@ -585,6 +604,26 @@ fn normalize_gap(output: &mut String, gap: &str, final_gap: bool) {
             output.push('\n');
         }
     });
+}
+
+fn normalize_gap(output: &mut String, gap: &str, final_gap: bool) {
+    let mut at = 0;
+    let mut copied = 0;
+    while at < gap.len() {
+        if gap[at..].starts_with("--") || gap[at..].starts_with("{-") {
+            let end = crate::lexer::source_comment_end(gap, at)
+                .expect("validated lexer gap contains a complete comment");
+            if gap[at..].starts_with("{-") {
+                normalize_whitespace(output, &gap[copied..at], false);
+                output.push_str(&gap[at..end]);
+                copied = end;
+            }
+            at = end;
+        } else {
+            at += 1; // Outside comments, lexer gaps contain only ASCII whitespace.
+        }
+    }
+    normalize_whitespace(output, &gap[copied..], final_gap);
 }
 
 fn offside_candidate(
@@ -600,7 +639,7 @@ fn offside_candidate(
         let aligned = matches!(token.text.as_str(), ":" | ":=" | ":#" | "=>")
             && gap.len() > 1
             && gap.bytes().all(|byte| byte == b' ');
-        if !space || i == 0 || line_break(gap) || gap.contains("--") || aligned {
+        if !space || i == 0 || line_break(gap) || has_comments(gap) || aligned {
             normalize_gap(&mut output, gap, false);
         } else {
             output.extend(std::iter::repeat_n(
@@ -726,6 +765,50 @@ pub(crate) fn format(
 #[cfg(test)]
 mod callable_tests {
     use super::*;
+
+    #[test]
+    fn nested_block_comments_preserve_interior_bytes_and_inline_anchors() {
+        let block = "{- outer  \r\n\t{- nested -} \r\n-}";
+        let source = format!("value:=[1z{{- inline -}}2z {block}3z]\n{{- tail -}}");
+        let out = crate::format_source(&source).unwrap();
+        assert!(out.contains(block), "{out:?}");
+        let tokens = crate::lexer::lex(&out).unwrap();
+        let one = tokens.iter().find(|token| token.text == "1z").unwrap();
+        let two = tokens.iter().find(|token| token.text == "2z").unwrap();
+        let inline = &out[one.end..two.start];
+        assert_eq!(inline.trim_matches([' ', '\t']), "{- inline -}");
+        assert!(out.contains("{- tail -}"), "{out:?}");
+        assert_eq!(crate::format_source(&out).unwrap(), out);
+        let texts = |text: &str| {
+            crate::lexer::lex(text)
+                .unwrap()
+                .into_iter()
+                .map(|token| token.text)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(texts(&source), texts(&out));
+    }
+
+    #[test]
+    fn offside_formatting_normalizes_only_whitespace_outside_blocks() {
+        let block = "{- outer  \r\n\t{- nested -} \r\n-}";
+        let source = format!("value:= =>\r\n   a:=2z {block}\r\n   + a   3z\r\n");
+        let out = crate::format_source(&source).unwrap();
+        assert!(out.contains(block), "{out:?}");
+        assert_eq!(crate::format_source(&out).unwrap(), out);
+        assert_eq!(
+            crate::lexer::lex(&source).unwrap().len(),
+            crate::lexer::lex(&out).unwrap().len()
+        );
+    }
+
+    #[test]
+    fn comment_only_source_retains_nested_blocks_and_line_comment_text() {
+        let source = "{- outer\r\n  {- inner -}\r\n-} -- literal {-\r\n";
+        let out = crate::format_source(source).unwrap();
+        assert!(out.starts_with("{- outer\r\n  {- inner -}\r\n-} -- literal {-"));
+        assert_eq!(crate::format_source(&out).unwrap(), out);
+    }
 
     #[test]
     fn prefix_window_reference_keeps_space_before_sequence_closer() {

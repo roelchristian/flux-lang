@@ -49,11 +49,16 @@ impl MigrationProfile {
         )
     }
 
+    pub(super) fn block_comments(self) -> bool {
+        matches!(self, Self::Current)
+    }
+
     pub(crate) fn lex(self, source: &str) -> PResult<Vec<crate::lexer::Token>> {
         let (tokens, signa) = match self {
             Self::Concordia => return crate::lexer::lex_historical(source),
-            Self::Current | Self::PreConcordiaIV => {
-                return SyntaxPolicy::Canonical.lex_for_profile(source)
+            Self::Current => return SyntaxPolicy::Canonical.lex_for_profile(source),
+            Self::PreConcordiaIV => {
+                return super::canonical_tokens(crate::lexer::lex_pre_comments(source)?, true, true)
             }
             Self::PreMorphology => {
                 return super::canonical_tokens(

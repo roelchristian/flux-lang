@@ -22,7 +22,18 @@ Unicode scalar, not one grapheme cluster. Direct bidirectional control
 characters are rejected in all source, even in comments; use Unicode escapes
 for intentional bidirectional control inside escaped literals.
 Booleans are `0b` and `1b`. Outside literals, `--` starts a line comment;
-standalone `---` is a documentation convention. Comments do not affect execution.
+standalone `---` is a documentation convention. `{-` opens a block comment,
+which ends at its matching `-}` and may span several lines. Block comments
+nest, so `{- outer {- inner -} outer -}` is one comment. Inside a block
+comment, only the nested opening and closing markers have special meaning;
+quotes and `--` are ordinary text. Inside a line comment, block markers are
+ordinary text. An unclosed block comment is an error at its opening marker.
+Comments separate tokens without affecting execution; comment-only lines
+do not start layout items. A block comment's contents, including line breaks
+and tabs, do not contribute layout boundaries or indentation. Code after
+its closing marker continues the logical line containing its opener.
+String and character contents retain comment markers as data, while
+interpolation fields follow ordinary comment rules.
 
 ### Raw and multiline strings
 
@@ -3924,7 +3935,8 @@ Truncation is marked, and control characters are escaped in previews.
 Source documentation uses consecutive standalone `---` comments
 immediately before a declaration. Lookup follows checked names, including
 exported members under import aliases. The compiler does not execute
-comment examples while showing help.
+comment examples while showing help. Triple-hyphen lines inside block
+comments are ordinary comment content and do not supply documentation.
 
 ## Proposed and unimplemented
 

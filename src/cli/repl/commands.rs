@@ -272,6 +272,10 @@ mod tests {
         assert!(!needs_more(":doc ["));
         assert!(needs_more(":type #["));
         assert!(needs_more(":view |> =>"));
+        assert!(needs_more("{- open comment"));
+        assert!(needs_more(":type + 1 {- outer {- nested -}"));
+        assert!(!needs_more(":type + 1 {- closed -} 2"));
+        assert!(!needs_more(":doc {-"));
     }
 
     #[test]

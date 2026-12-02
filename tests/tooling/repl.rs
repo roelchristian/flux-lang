@@ -81,6 +81,34 @@ fn inline_comments_preserve_submission_boundaries() {
 }
 
 #[test]
+fn nested_multiline_comments_continue_input_and_never_submit_their_contents() {
+    let (out, err) = repl(concat!(
+        "{- standalone comment\n",
+        "--- hidden documentation\n",
+        ":quit\n",
+        "{- nested -}\n",
+        "\n",
+        "-}\n",
+        "k := 7n\n",
+        "+ k {- inline\n",
+        "} ] =>\n",
+        "-} 1n\n",
+        ":type + 1n {- command argument\n",
+        "-} 2n\n",
+        ":quit\n",
+    ));
+    assert!(err.is_empty(), "{err}");
+    assert_eq!(out, "8 : n\nn\n");
+}
+
+#[test]
+fn unfinished_multiline_comment_at_eof_reports_incomplete_input() {
+    let (out, err) = repl("1n\n{- outer\n{- nested -}\n");
+    assert_eq!(out, "1 : n\n");
+    assert_eq!(err, "incomplete REPL submission at end of input\n");
+}
+
+#[test]
 fn load_resolves_imports_relative_to_each_fragment_without_executing_actions() {
     let root = TempDir::new("repl-modules");
     let a = root.join("a");
