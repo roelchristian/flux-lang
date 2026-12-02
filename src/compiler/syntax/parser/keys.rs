@@ -9,6 +9,7 @@ pub(super) struct KeyQualifier {
     pub(super) span: Range<usize>,
     fields: Vec<(String, Range<usize>)>,
     pub(super) projection: Option<Range<usize>>,
+    pub(super) summary_open: Option<usize>,
 }
 
 impl KeyQualifier {
@@ -23,6 +24,7 @@ impl KeyQualifier {
             span: span.clone(),
             fields: vec![(field.clone(), span.clone())],
             projection: None,
+            summary_open: None,
         })
     }
 
@@ -36,6 +38,10 @@ impl KeyQualifier {
 
     pub(super) fn builtin(&self) -> &str {
         self.form.target
+    }
+
+    pub(super) fn fields(&self) -> &[(String, Range<usize>)] {
+        &self.fields
     }
 
     // Caller owns the key's root origin.
@@ -121,6 +127,18 @@ impl Parser {
         let Some(close) = self.end_of_group(start + 1) else {
             return Ok(None);
         };
+        let summary_open = if head == "=:/" {
+            if !matches!(self.grammar, super::MigrationProfile::Current) {
+                return Ok(None);
+            }
+            let next = close + 1;
+            if self.at(next) != "{" || self.toks[close].end != self.toks[next].start {
+                return Ok(None);
+            }
+            Some(next)
+        } else {
+            None
+        };
         let authored = &self.toks[start + 2..close];
         // A non-selector operand keeps its old meaning even with no
         // whitespace, e.g. =.[1z 2z] or =.[.id row]. Never reinterpret it.
@@ -132,6 +150,13 @@ impl Parser {
                 .iter()
                 .any(|t| t.text != "," && !structural::selector(&t.text))
         {
+            if summary_open.is_some() {
+                return Err(crate::Error::new(
+                    open.start,
+                    "grouped record requires one or more key selectors",
+                )
+                .with_excerpt(self.toks[close].end));
+            }
             return Ok(None);
         }
         let mut fields = Vec::new();
@@ -173,7 +198,16 @@ impl Parser {
         } else {
             None
         };
-        let end = projection.as_ref().map_or(close + 1, |range| range.end);
+        let end = if let Some(summary_open) = summary_open {
+            self.end_of_group(summary_open).ok_or_else(|| {
+                crate::Error::new(
+                    self.toks[summary_open].start,
+                    "unclosed grouped record summary",
+                )
+            })? + 1
+        } else {
+            projection.as_ref().map_or(close + 1, |range| range.end)
+        };
         Ok(Some((
             KeyQualifier {
                 head: form.spelling,
@@ -181,6 +215,7 @@ impl Parser {
                 span: open.start..self.toks[close].end,
                 fields,
                 projection,
+                summary_open,
             },
             end,
         )))
@@ -257,6 +292,14 @@ impl Parser {
         let mark = self.origins.len();
         let key = qualifier.expression(&mut self.origins);
         let key = originated(key, Some(qualifier.span.clone()), &mut self.origins);
+        if let Some(open) = qualifier.summary_open {
+            let summary = self.grouped_record_callback(&qualifier, open, 0)?;
+            let source = self.expr(effect)?;
+            return Ok(Expr::Call(
+                qualifier.builtin().into(),
+                vec![key, summary, source],
+            ));
+        }
         let operand_mark = self.origins.len();
         let first = self.expr(effect)?;
         if qualifier.join() {

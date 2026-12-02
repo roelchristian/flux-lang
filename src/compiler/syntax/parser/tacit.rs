@@ -91,6 +91,25 @@ pub(crate) fn is_capture(stmt: &Stmt) -> bool {
         if params.is_empty() && name.starts_with(CAPTURE_PREFIX))
 }
 
+fn capture_definitions(captures: Vec<Capture>, origins: &mut Vec<Origin>) -> Vec<Stmt> {
+    // Capture sites were visited in source order. Initialize them in that
+    // order outside the curried closure, even for unused branches.
+    captures
+        .into_iter()
+        .map(|capture| {
+            origins.extend(capture.origins);
+            Stmt::Def {
+                name: capture.name,
+                params: Vec::new(),
+                param_types: Vec::new(),
+                result_type: None,
+                body: capture.body,
+                start: capture.start,
+            }
+        })
+        .collect()
+}
+
 fn input_name(index: usize) -> String {
     if index == 0 {
         INPUT.into()
@@ -490,22 +509,7 @@ impl Parser {
     }
 
     fn finish_tacit_closure(&mut self, tacit: Tacit, cx: Context, captures: Vec<Capture>) -> Expr {
-        // Capture sites were visited in source order. Initialize them in
-        // that order outside the curried closure, even for unused branches.
-        let defs: Vec<_> = captures
-            .into_iter()
-            .map(|capture| {
-                self.origins.extend(capture.origins);
-                Stmt::Def {
-                    name: capture.name,
-                    params: Vec::new(),
-                    param_types: Vec::new(),
-                    result_type: None,
-                    body: capture.body,
-                    start: capture.start,
-                }
-            })
-            .collect();
+        let defs = capture_definitions(captures, &mut self.origins);
         let span = tacit.span.clone();
         let expr = closure(tacit, cx, &mut self.origins);
         if defs.is_empty() {

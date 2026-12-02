@@ -1422,6 +1422,23 @@ retains the checked result layout. A summary can be scalar or structured;
 it is neither unwrapped nor executed if it returns a contextual value.
 For example, `=:/ .city (+/ .amount) rows` yields one sum per city.
 
+For flat checked summaries, write
+`=:/[.city]{total := +/ .amount, count := #} rows`. Both the key
+brackets and the summary braces are attached. Each named summary is a
+unary tacit expression over its group table. With multiple selectors, the
+compound key retains selector order; each output key field takes its final
+named path segment as its label. Key fields appear before summaries, in
+written order. Duplicate key labels, duplicate summaries and collisions
+between the two are rejected. A unary tacit declaration can omit the source.
+
+The attached form lowers to the existing flat grouped aggregation, not a
+map over the nested result of `=:/ KEY SUMMARY TABLE`. All keys are
+evaluated before summaries, groups appear in first-occurrence order, and
+summaries run in written field order over original row order. Checked
+schemas exist even for empty inputs. Summaries do not implicitly unwrap
+or execute their results; ordinary tacit captures are constructed once.
+
+
 ### Sequence comprehensions
 
 `[PROJECTION ; SOURCE]` constructs a sequence. An authored semicolon at

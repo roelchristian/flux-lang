@@ -83,6 +83,7 @@ pub(crate) fn key_form(spelling: &str) -> Option<KeyForm> {
         ">:" => (">:", 1, true),
         "<:" => ("<:", 1, true),
         "=:" => ("=:", 1, false),
+        "=:/" => ("=:/", 1, false),
         "=." => ("=.", 1, false),
         "*=" => ("*=", 2, false),
         "*?" => ("*?", 2, false),
@@ -92,6 +93,7 @@ pub(crate) fn key_form(spelling: &str) -> Option<KeyForm> {
     };
     let target = match spelling {
         "=." => "df.distinctby",
+        "=:/" => "df.agg",
         "*?+" => "df.semi",
         "*?0" => "df.anti",
         other => other,
@@ -192,7 +194,7 @@ mod tests {
                 );
             }
         }
-        for head in [">:", "<:", "=:", "=.", "*=", "*?"] {
+        for head in [">:", "<:", "=:", "=:/", "=.", "*=", "*?"] {
             assert!(bracket_head(head));
             let form = key_form(head).unwrap();
             assert!(

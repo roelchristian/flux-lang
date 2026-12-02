@@ -680,9 +680,7 @@ impl Engine<'_> {
             }
             "df.agg" => {
                 let src = self.expr(env, &args[2], None, effect)?;
-                let Type::Table(row) = self.resolve(&src)? else {
-                    return Err(self.err("df.agg expects a table"));
-                };
+                let row = self.table_row(&src, n)?;
                 let key = self.unary_fn(env, &args[0], &row, None, effect)?;
                 self.req(Class::Hash, &key)?;
                 let summary = match want.map(|x| self.resolve(x)).transpose()? {

@@ -1,7 +1,7 @@
 //! Tacit prefix applications are delimited syntactically, not inferred from types.
 use super::{
-    branch, checked_number, function, Capture, Context, Kind, Tacit, CAPTURE_PREFIX, MAX_BRANCHES,
-    MAX_DEPTH,
+    branch, capture_definitions, checked_number, function, input_name, Capture, Context, Kind,
+    Tacit, CAPTURE_PREFIX, MAX_BRANCHES, MAX_DEPTH,
 };
 use crate::{
     builtins,
@@ -11,8 +11,8 @@ use crate::{
 };
 
 use super::super::{
-    combinators, expressions::scalar_literal, originated, structural, Binding, Expr,
-    FormattingApplication, PResult, Parser, SyntaxPolicy, DIRECT_ARITY_LIMIT,
+    combinators, expressions::scalar_literal, keys::KeyQualifier, originated, structural, Binding,
+    Expr, FormattingApplication, PResult, Parser, SyntaxPolicy, DIRECT_ARITY_LIMIT,
 };
 
 use std::cell::Cell;
@@ -357,6 +357,109 @@ impl Parser {
         }
     }
 
+    /// Parse authored summaries with the structural product grammar's unary
+    /// group input, then build one flat, curried `df.agg` callback.
+    pub(in super::super) fn grouped_record_callback(
+        &mut self,
+        qualifier: &KeyQualifier,
+        open: usize,
+        level: usize,
+    ) -> PResult<Expr> {
+        let opening = self.toks[open].start;
+        self.pos = open + 1;
+        let group = Context::LEGACY;
+        let projections = Cell::default();
+        let cx = Modern {
+            cx: group,
+            projections: &projections,
+            anonymous_compat: false,
+        };
+        let mut captures = Vec::new();
+        let key_name = format!("\0grouped-record:key:{opening}");
+        let mut names = std::collections::HashSet::new();
+        let mut keys = Vec::with_capacity(qualifier.fields().len());
+        for (index, (path, span)) in qualifier.fields().iter().enumerate() {
+            let label = path.rsplit('.').next().expect("checked selector");
+            if !crate::lexer::is_ident(label) {
+                return Err(
+                    Error::new(span.start, "grouped key needs a final named field")
+                        .with_excerpt(span.end),
+                );
+            }
+            if !names.insert(label.to_owned()) {
+                return Err(Error::new(
+                    span.start,
+                    format!("duplicate grouped key label `{label}`"),
+                )
+                .with_excerpt(span.end));
+            }
+            keys.push((label.to_owned(), index, span.clone()));
+        }
+        let mut summaries = Vec::new();
+        while !self.eat("}") {
+            if keys.len() + summaries.len() >= MAX_BRANCHES {
+                return self.err("grouped record field limit exceeded");
+            }
+            let label = self.next()?;
+            if !crate::lexer::is_ident(&label.text) {
+                return Err(Error::new(label.start, "expected a named summary field")
+                    .with_excerpt(label.end));
+            }
+            if !names.insert(label.text.clone()) {
+                return Err(Error::new(
+                    label.start,
+                    format!(
+                        "grouped record field `{}` conflicts with an existing key or summary",
+                        label.text
+                    ),
+                )
+                .with_excerpt(label.end));
+            }
+            self.expect(":=")?;
+            let prior_captures = captures.len();
+            let summary = self.modern_product_member(level + 1, cx, &mut captures)?;
+            self.validate_tacit_closure(&summary, 1, &captures[prior_captures..])?;
+            summaries.push((label.text, summary));
+            self.data_separator()?;
+        }
+        if summaries.is_empty() {
+            return Err(Error::new(
+                opening,
+                "grouped record requires at least one summary",
+            ));
+        }
+        let span = opening..self.toks[self.pos - 1].end;
+        let defs = capture_definitions(captures, &mut self.origins);
+        let single = keys.len() == 1;
+        let mut fields = Vec::with_capacity(keys.len() + summaries.len());
+        for (label, index, span) in keys {
+            let name = Expr::Name(key_name.clone());
+            let value = if single {
+                originated(name, Some(span), &mut self.origins)
+            } else {
+                let key = originated(name, None, &mut self.origins);
+                originated(
+                    Expr::Call(format!(".{}", index + 1), vec![key]),
+                    Some(span),
+                    &mut self.origins,
+                )
+            };
+            fields.push((label, value));
+        }
+        for (label, summary) in summaries {
+            fields.push((label, branch(summary, group, &mut self.origins)));
+        }
+        let body = originated(Expr::Record(fields), Some(span.clone()), &mut self.origins);
+        let lambda = Expr::Lambda(vec![key_name, input_name(0)], Box::new(body));
+        let result = if defs.is_empty() {
+            lambda
+        } else {
+            let lambda = originated(lambda, Some(span.clone()), &mut self.origins);
+            Expr::Block(defs, Some(Box::new(lambda)))
+        };
+        Ok(originated(result, Some(span), &mut self.origins))
+    }
+
     /// Each stage has its own fixed unary input: Numeric arity evidence or
     /// holes inside it never contribute to an enclosing tacit function.
     pub(in super::super) fn comprehension_callback(
@@ -590,7 +693,33 @@ impl Parser {
                     span: selector.span.clone(),
                 }
             };
-            if qualifier.sort() {
+            if let Some(open) = qualifier.summary_open {
+                let key = key_for(&qualifier);
+                let key_span = key.span.clone();
+                let mark = self.origins.len();
+                let summary = self.grouped_record_callback(&qualifier, open, level)?;
+                self.origins.pop(); // The embedded root owns its outer origin.
+                let summary = Tacit {
+                    kind: Kind::Embedded(summary, self.origins.split_off(mark)),
+                    span: self.toks[open].start..self.toks[self.pos - 1].end,
+                };
+                let source = if cx.cx.arity == 1 && boundary(self.peek()) {
+                    implicit()
+                } else {
+                    self.modern_term(level, cx, Position::Branch, captures)?
+                };
+                Kind::Direct(
+                    qualifier.builtin().into(),
+                    vec![
+                        Tacit {
+                            kind: Kind::FunctionArg(Box::new(key), 1),
+                            span: key_span,
+                        },
+                        summary,
+                        source,
+                    ],
+                )
+            } else if qualifier.sort() {
                 let candidates = qualifier
                     .selector_keys()
                     .rev()
