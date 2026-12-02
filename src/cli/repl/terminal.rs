@@ -253,6 +253,14 @@ mod tests {
         );
         assert_eq!(completion_prefix("2 -- ma", 7), None);
         assert_eq!(completion_prefix("\"math.si", 8), None);
+        for source in ["{- math.si", "{- outer\n{- nested -}\nmath.si"] {
+            assert_eq!(completion_prefix(source, source.len()), None);
+        }
+        let source = "{- -- closed -} math.si";
+        assert_eq!(
+            completion_prefix(source, source.len()),
+            Some((16, "math.si"))
+        );
     }
 
     #[test]

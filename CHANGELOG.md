@@ -28,6 +28,9 @@ for later snapshots.
   with suspended dependent bind, reverse release order, and complete typed
   cleanup outcomes. Use existing iterative action plans and flat release
   lists without changing native stack guards or bracket helper contracts.
+- Add nestable `{- ... -}` block comments across source files, interpolation
+  fields, and the REPL. Preserve block comment text when formatting and keep
+  embedded triple-hyphen lines out of source documentation.
 - Ordinatio II: share a checked, stable ordering permutation across
   sequence and table sorts, deferred queries, and grading. Track scratch,
   poll cancellation, and preserve input order on ties in either direction.

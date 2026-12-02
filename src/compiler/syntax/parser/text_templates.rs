@@ -16,8 +16,14 @@ use std::{mem, ops::Range};
 impl Parser {
     pub(super) fn interpolated_string(&mut self, token: &Token) -> PResult<Expr> {
         let mut parts = Vec::new();
-        let template = scan(&token.text, 0, Kind::Interpolation, |part| parts.push(part))
-            .map_err(|err| err.offset_by(token.start))?;
+        let template = scan(
+            &token.text,
+            0,
+            Kind::Interpolation,
+            self.grammar.block_comments(),
+            |part| parts.push(part),
+        )
+        .map_err(|err| err.offset_by(token.start))?;
         let mut segments = Vec::with_capacity(parts.len());
         for part in parts {
             let (segment, span) = match part {
@@ -64,8 +70,8 @@ impl Parser {
 
     fn interpolated_expression(&mut self, source: &str, base: usize) -> PResult<Expr> {
         let mut tokens = self
-            .surface_syntax()
-            .lex_for_profile(source)
+            .grammar
+            .lex(source)
             .and_then(|tokens| layout::translate_with_syntax(source, tokens, self.surface_syntax()))
             .map_err(|err| err.offset_by(base))?;
         if tokens.is_empty() {
@@ -221,8 +227,14 @@ impl FormatParameters {
 impl Parser {
     pub(super) fn formatting_function(&mut self, token: &Token) -> PResult<Expr> {
         let mut parts = Vec::new();
-        let template = scan(&token.text, 0, Kind::Formatting, |part| parts.push(part))
-            .map_err(|err| err.offset_by(token.start))?;
+        let template = scan(
+            &token.text,
+            0,
+            Kind::Formatting,
+            self.grammar.block_comments(),
+            |part| parts.push(part),
+        )
+        .map_err(|err| err.offset_by(token.start))?;
         let mut parameters = FormatParameters::default();
         let mut segments = Vec::with_capacity(parts.len());
         for part in parts {
@@ -305,8 +317,8 @@ impl Parser {
             .map(|annotation| {
                 let offset = annotation_start;
                 let mut tokens = self
-                    .surface_syntax()
-                    .lex_for_profile(annotation)
+                    .grammar
+                    .lex(annotation)
                     .map_err(|err| err.offset_by(offset))?;
                 for token in &mut tokens {
                     token.start += offset;

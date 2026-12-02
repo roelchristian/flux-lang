@@ -1,8 +1,8 @@
 //! Scanner for an opaque text template token and its authored part ranges.
 
 use super::lexer::{
-    block_text, escape, line_break_len, literal_end, source_comment_end, source_scalar,
-    special_string_end,
+    block_text, escape, interpolation_brace_opener, line_break_len, literal_end,
+    source_comment_end, source_scalar, special_string_end,
 };
 use crate::Error;
 use std::ops::Range;
@@ -69,19 +69,22 @@ fn unclosed(start: usize, length: usize, multiline: bool) -> Error {
     Error::new(start, meaning).with_excerpt(start + length)
 }
 
+// Migration scanners keep their pinned comment grammar, including inside fields.
 pub(super) fn scan(
     source: &str,
     start: usize,
     kind: Kind,
+    block_comments: bool,
     mut emit: impl FnMut(Part),
 ) -> Result<Template, Error> {
-    scan_inner(source, start, kind, 0, &mut emit)
+    scan_inner(source, start, kind, block_comments, 0, &mut emit)
 }
 
 fn scan_inner(
     source: &str,
     start: usize,
     kind: Kind,
+    block_comments: bool,
     level: usize,
     emit: &mut dyn FnMut(Part),
 ) -> Result<Template, Error> {
@@ -162,7 +165,7 @@ fn scan_inner(
                     emit(Part::Text(text_start..pos));
                 }
                 let field = pos + 1;
-                pos = field_end(source, pos, kind, multiline, level)? + 1;
+                pos = field_end(source, pos, kind, multiline, block_comments, level)? + 1;
                 emit(Part::Field(field..pos - 1));
                 text_start = pos;
             }
@@ -200,6 +203,7 @@ fn field_end(
     start: usize,
     kind: Kind,
     multiline: bool,
+    block_comments: bool,
     level: usize,
 ) -> Result<usize, Error> {
     let bytes = source.as_bytes();
@@ -218,7 +222,20 @@ fn field_end(
     }
     let mut braces = 0usize;
     while let Some(&b) = bytes.get(pos) {
+        if let Some(width) = block_comments
+            .then(|| interpolation_brace_opener(&bytes[pos..]))
+            .flatten()
+        {
+            braces += 1;
+            pos += width;
+            continue;
+        }
         let next = match b {
+            _ if bytes[pos..].starts_with(b"--")
+                || block_comments && bytes[pos..].starts_with(b"{-") =>
+            {
+                source_comment_end(source, pos)?
+            }
             b'}' if braces == 0 => return Ok(pos),
             b'}' => {
                 braces -= 1;
@@ -228,10 +245,9 @@ fn field_end(
                 braces += 1;
                 pos + 1
             }
-            _ if bytes[pos..].starts_with(b"--") => source_comment_end(source, pos)?,
             _ if self::kind(&bytes[pos..]).is_some() => {
                 let nested = self::kind(&bytes[pos..]).expect("recognized text prefix");
-                scan_inner(source, pos, nested, level + 1, &mut |_| {})?.end
+                scan_inner(source, pos, nested, block_comments, level + 1, &mut |_| {})?.end
             }
             b'#' => {
                 // A hash run without a quote cannot hide an expression brace.

@@ -202,3 +202,24 @@ fn migration_separates_legacy_tacit_distinct_but_not_current_qualifiers() {
         current
     );
 }
+
+#[test]
+fn pre_comment_migration_preserves_adjacent_signed_block_results() {
+    let source = concat!(
+        "-- An old brace-minus sequence is computational syntax: {-\n",
+        "value := {-1z};\n",
+        "!^{ ! print (value,\"{- literal -}\"); };\n",
+    );
+    let dir = TempDir::with_script("versioned-comment-boundary", "root.flx", source);
+    let converted = stdout(migrate(dir.path(), "0.40", "current", false));
+    assert!(converted.contains("-- An old brace-minus sequence is computational syntax: {-"));
+    assert!(converted.contains("\"{- literal -}\""));
+    assert_eq!(fs::read_to_string(dir.join("root.flx")).unwrap(), source);
+    dir.write("checked.flx", converted);
+    let run = canonical_flux()
+        .current_dir(dir.path())
+        .arg("checked.flx")
+        .output()
+        .unwrap();
+    assert_eq!(stdout(run), "(-1, {- literal -})\n");
+}

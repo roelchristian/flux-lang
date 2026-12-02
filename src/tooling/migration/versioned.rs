@@ -119,12 +119,27 @@ fn plan(
             replacement: " ".into(),
         })
         .collect::<Vec<_>>();
-    if matches!(selected, MigrationProfile::PreConcordiaIV) {
-        return apply_edits(source, &mut edits).map_err(|err| err.offset_by(base));
-    }
     let raw = selected
         .lex(source)
         .map_err(|error| error.offset_by(base))?;
+    // Historical readers retain adjacent braces and signed operands. Separate
+    // those bytes before the current lexer can recognize a block comment.
+    let mut boundaries = raw
+        .windows(2)
+        .filter(|pair| {
+            pair[0].end == pair[1].start
+                && pair[0].text.ends_with('{')
+                && pair[1].text.starts_with('-')
+        })
+        .map(|pair| pair[1].start)
+        .collect::<BTreeSet<_>>();
+    if matches!(selected, MigrationProfile::PreConcordiaIV) {
+        edits.extend(boundaries.iter().map(|&at| Edit {
+            span: at..at,
+            replacement: " ".into(),
+        }));
+        return apply_edits(source, &mut edits).map_err(|err| err.offset_by(base));
+    }
     let early = matches!(
         selected,
         MigrationProfile::Concordia | MigrationProfile::Ordo
@@ -153,7 +168,6 @@ fn plan(
                 .with_help("apply the reviewed 0.40 migration to this file before retrying"),
         );
     }
-    let mut boundaries = BTreeSet::new();
     let source_end = base + source.len();
     for &at in loaded.program.legacy_tacit_residuals() {
         if (base..source_end).contains(&at) {

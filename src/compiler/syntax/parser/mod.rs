@@ -201,6 +201,7 @@ pub fn needs_continuation_with_syntax(source: &str, syntax: SyntaxPolicy) -> boo
         Ok(tokens) => tokens,
         Err(error) => {
             return error.message == crate::lexer::UNTERMINATED_MULTILINE_LITERAL
+                || error.message == crate::lexer::UNTERMINATED_MULTILINE_COMMENT
                 || super::text_template::is_unterminated_multiline(&error);
         }
     };
