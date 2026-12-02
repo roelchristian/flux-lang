@@ -44,12 +44,9 @@ impl std::error::Error for PathError {
 }
 
 fn prepare_path(loaded: &modules::LoadedProgram) -> Result<semantic::Prepared<'_>, PathError> {
-    semantic::prepare_modules(
-        &loaded.program,
-        semantic::Mode::Script,
-        &loaded.module_inputs,
-    )
-    .map_err(|error| PathError::semantic(loaded, error))
+    loaded
+        .prepare(semantic::Mode::Script)
+        .map_err(|error| PathError::semantic(loaded, error))
 }
 
 /// Load and type-check a canonical file and its local dependency graph without evaluating.

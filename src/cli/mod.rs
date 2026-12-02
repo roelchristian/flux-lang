@@ -2,6 +2,7 @@ mod commands;
 mod config;
 mod repl;
 
+use flux_lang::parser::MemberKind;
 use std::process::ExitCode;
 
 pub(crate) fn main() -> ExitCode {
@@ -11,6 +12,16 @@ pub(crate) fn main() -> ExitCode {
             eprintln!("{err}");
             ExitCode::from(1)
         }
+    }
+}
+
+fn member_label(kind: &MemberKind) -> String {
+    match kind {
+        MemberKind::Callable(arity) => format!("callable/{arity}"),
+        MemberKind::Constructor(arity) => format!("constructor/{arity}"),
+        MemberKind::Value => "value".into(),
+        MemberKind::Record => "record".into(),
+        MemberKind::Sum => "sum".into(),
     }
 }
 

@@ -5,7 +5,7 @@ use super::{
 use flux_lang::{
     builtin_documentation, format_path, interface_path, modules,
     parser::MemberKind,
-    semantic::{prepare_modules, prepare_modules_timed, Mode as SemanticMode, Timings},
+    semantic::{Mode as SemanticMode, Timings},
     types::Type,
     ResourceMetrics, LANGUAGE_DRAFT, LANGUAGE_RELEASE,
 };
@@ -124,25 +124,18 @@ pub(super) fn cli() -> Result<u8, String> {
         let interface = interface_path(path).map_err(|error| error.diagnostic())?;
         println!("{}", interface.path.display());
         for export in interface.exports {
-            let kind = match export.member.kind {
-                MemberKind::Callable(arity) => {
-                    let slots = export.member.unary_callback_slots;
-                    if slots == 0 {
-                        format!("callable/{arity}")
-                    } else {
-                        let positions = (0..u64::BITS)
-                            .filter(|&i| slots & (1 << i) != 0)
-                            .map(|i| (i + 1).to_string())
-                            .collect::<Vec<_>>()
-                            .join(",");
-                        format!("callable/{arity} callbacks[{positions}]")
-                    }
+            let mut kind = super::member_label(&export.member.kind);
+            if matches!(&export.member.kind, MemberKind::Callable(_)) {
+                let slots = export.member.unary_callback_slots;
+                if slots != 0 {
+                    let positions = (0..u64::BITS)
+                        .filter(|&i| slots & (1 << i) != 0)
+                        .map(|i| (i + 1).to_string())
+                        .collect::<Vec<_>>()
+                        .join(",");
+                    kind.push_str(&format!(" callbacks[{positions}]"));
                 }
-                MemberKind::Constructor(arity) => format!("constructor/{arity}"),
-                MemberKind::Value => "value".into(),
-                MemberKind::Record => "record".into(),
-                MemberKind::Sum => "sum".into(),
-            };
+            }
             if let Some(row) = export.row {
                 let name = export.member.name;
                 if let Type::Applied(_, params) = &export.scheme.ty {
@@ -176,11 +169,9 @@ pub(super) fn cli() -> Result<u8, String> {
     let parse = start.elapsed();
     let diagnostic = |error: flux_lang::Error| loaded.diagnostic(&error);
     let program = &loaded.program;
-    let inputs = &loaded.module_inputs;
     match mode {
         "check" | "hir" | "plan" => {
-            let prepared =
-                prepare_modules(program, SemanticMode::Script, inputs).map_err(diagnostic)?;
+            let prepared = loaded.prepare(SemanticMode::Script).map_err(diagnostic)?;
             if mode == "hir" {
                 println!("{:#?}", prepared.hir());
             } else if mode == "plan" {
@@ -189,7 +180,8 @@ pub(super) fn cli() -> Result<u8, String> {
         }
         "phases" => {
             let mut timing = Timings::default();
-            let plan = prepare_modules_timed(program, SemanticMode::Script, inputs, &mut timing)
+            let plan = loaded
+                .prepare_timed(SemanticMode::Script, &mut timing)
                 .map_err(diagnostic)?;
             let start = Instant::now();
             let measured =
@@ -256,8 +248,7 @@ eval_ns\t{}",
                     path.display()
                 ));
             }
-            let plan =
-                prepare_modules(program, SemanticMode::Script, inputs).map_err(diagnostic)?;
+            let plan = loaded.prepare(SemanticMode::Script).map_err(diagnostic)?;
             let options = runtime_options()?;
             if mode == "profile" {
                 let (output, metrics) = execution_scope(|| {
