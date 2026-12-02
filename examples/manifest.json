@@ -334,6 +334,10 @@
     "stdout": "suspended\nacquire\n(use, 7)\n(release, 7)\nerr after_acquisition both_failed 7 err release failed\nacquire\n(use, 7)\n(release, 7)\nerr after_acquisition both_failed 7 err release failed\n"
   },
   {
+    "entry": "examples/modules/effects/bracket-pair-demo.flx",
+    "stdout": "constructed\nopen outer\n(open inner, 4)\n(use, 4, 7)\n(close inner, 4, 7)\n(close outer, 4)\nok 11\nopen outer\n(open inner, 4)\n(use, 4, 7)\n(close inner, 4, 7)\n(close outer, 4)\nerr after_acquisition both_failed after_acquisition both_failed use rejected err inner close failed err outer close failed\n"
+  },
+  {
     "entry": "examples/modules/effects/finalization-demo.flx",
     "stdout": "suspended\nwork\nclose\nerr both_failed primary err 13\nwork\nclose\nerr both_failed primary err 13\n"
   },

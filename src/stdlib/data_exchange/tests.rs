@@ -861,3 +861,92 @@ fn scoped_arrow_failed_acquisition_creates_no_release_obligation() {
         assert!(trace.closed_at.is_empty());
     }
 }
+
+#[test]
+fn paired_finalization_distinguishes_user_cleanup_from_fatal_host_release() {
+    use crate::semantic::{prepare_modules, Mode, Policy};
+
+    let source = r#"
+<< "./bracket.flx" : scope
+<< arrow
+row :: { id: z }
+update(acc: z, rows: #row): (z, b) := (+ acc (+/ (.id rows)), 0b)
+
+outer : !(z ^ s) := ! =>
+    stamp := ! print "open outer"
+    ^1 4z
+inner(r: z): !(z ^ s) := ! =>
+    stamp := ! print "open inner"
+    ^1 7z
+use_pair(r: z, s: z): !(z ^ dataerr) :=
+    arrow.fold_until "inline-fixture.arrow" (+ r s) &update
+close_inner(r: z, s: z): !(() ^ s) := ! =>
+    stamp := ! print "close inner"
+    ^1 ()
+close_outer(r: z): !(() ^ s) := ! =>
+    stamp := ! print "close outer"
+    ^1 ()
+
+pending := scope.bracket_pair outer &inner &use_pair &close_inner &close_outer
+!^ =>
+    ! print "constructed"
+    ! print (! pending)
+"#;
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("examples/modules/effects/virtual-custodia-pair.flx");
+    let loaded = crate::modules::load_virtual(root, source).unwrap();
+    let prepared = prepare_modules(
+        &loaded.program,
+        Mode::Script,
+        Policy::TypedOnly,
+        &loaded.module_inputs,
+    )
+    .unwrap();
+    let (wire, boundary) = ipc_stream(2, 2);
+
+    for optimize in [false, true] {
+        let options = crate::RuntimeOptions {
+            optimize,
+            ..Default::default()
+        };
+        let prefix = b"constructed\nopen outer\nopen inner\n";
+        let complete = b"constructed\nopen outer\nopen inner\nclose inner\nclose outer\nok 12\n";
+        let mut done = FoldHost::new(&wire);
+        let (out, _) = run_fold_host(prepared.hir().unwrap(), &mut done, optimize).unwrap();
+        assert_eq!(out, complete);
+        assert_eq!(done.trace.borrow().closed_at, [boundary]);
+        assert_eq!(done.trace.borrow().released, 1);
+
+        let mut missing = FoldHost::new(&wire);
+        missing.fail_open = true;
+        let (out, _) = run_fold_host(prepared.hir().unwrap(), &mut missing, optimize).unwrap();
+        let text = String::from_utf8(out).unwrap();
+        assert!(text.starts_with("constructed\nopen outer\nopen inner\nclose inner\nclose outer\n"));
+        assert!(text.contains("primary_failed dataio"), "{text}");
+        assert_eq!(missing.trace.borrow().released, 0);
+
+        let mut cancelled = FoldHost::new(&wire);
+        let token = crate::CancellationToken::new();
+        cancelled.cancel_at = Some((boundary, token.clone()));
+        let mut sink = FoldSink {
+            bytes: Vec::new(),
+            trace: cancelled.trace.clone(),
+        };
+        let error = prepared
+            .run_with_host_cancellation(
+                &mut cancelled,
+                &mut io::empty(),
+                &[],
+                &mut sink,
+                options,
+                &token,
+            )
+            .unwrap_err();
+        assert_eq!(error.message, "R0001: execution cancelled");
+        assert_eq!(sink.bytes, prefix);
+        let trace = cancelled.trace.borrow();
+        assert_eq!(trace.opened, 1);
+        assert_eq!(trace.closed_at, [boundary]);
+        assert_eq!(trace.released, 1);
+    }
+}
