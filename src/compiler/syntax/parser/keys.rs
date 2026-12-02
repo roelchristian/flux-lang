@@ -1,5 +1,5 @@
 //! Attached selector keys are grammar, not computed configuration operands.
-use super::{originated, structural, Expr, Origin, PResult, Parser, SyntaxPolicy};
+use super::{originated, structural, Expr, Origin, PResult, Parser};
 use crate::core::morphology::{key_form, KeyForm};
 use std::ops::Range;
 
@@ -85,9 +85,6 @@ impl Parser {
 
     fn key_qualifier(&self, start: usize) -> PResult<Option<(KeyQualifier, usize)>> {
         let head = self.at(start);
-        if self.surface_syntax() != SyntaxPolicy::Canonical {
-            return Ok(None);
-        }
         let Some(form) = key_form(head) else {
             return Ok(None);
         };
@@ -102,9 +99,6 @@ impl Parser {
             return Ok(None);
         };
         let summary_open = if head == "=:/" {
-            if !self.uses_current_morphology() {
-                return Ok(None);
-            }
             let next = close + 1;
             if self.at(next) != "{" || self.toks[close].end != self.toks[next].start {
                 return Ok(None);
@@ -157,8 +151,7 @@ impl Parser {
             structural::check_path(&field.text, span.clone())?;
             fields.push((field.text.clone(), span));
         }
-        let projection = if self.uses_current_morphology()
-            && matches!(head, "*=" | "*?")
+        let projection = if matches!(head, "*=" | "*?")
             && self.at(close + 1) == "{"
             && self.toks[close].end == self.toks[close + 1].start
         {

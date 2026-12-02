@@ -119,10 +119,7 @@ impl Parser {
         Ok((arity, count.start..count.end))
     }
     pub(super) fn unary_callback_marker(&self, name: usize) -> PResult<()> {
-        if !self.uses_current_morphology()
-            || !matches!(self.at(name + 3), ":" | ":#")
-            || self.declared_arity(name)?.0 != 1
-        {
+        if !matches!(self.at(name + 3), ":" | ":#") || self.declared_arity(name)?.0 != 1 {
             return Err(Error::new(
                 self.toks[name].start,
                 "a callback parameter needs an adjacent `name/1` and a function type",
@@ -133,8 +130,7 @@ impl Parser {
 
     pub(super) fn def_at(&self, i: usize) -> bool {
         if self.at(i) == crate::lexer::NOTATIO_SYMBOL {
-            return self.surface_syntax() == super::SyntaxPolicy::Canonical
-                && self.arity_header_at(i);
+            return self.arity_header_at(i);
         }
         if !is_ident(self.at(i)) {
             return false;
@@ -179,7 +175,7 @@ impl Parser {
                     }
                     if root {
                         hoisted.insert(name, Binding::Value);
-                    } else if self.infers_tacit_inputs() {
+                    } else {
                         pending.local_values.push(at);
                     }
                 }
@@ -234,7 +230,7 @@ impl Parser {
                     "/" => Some(Binding::direct(self.declared_arity(i)?.0)),
                     "=>" | ":" | ":#" if self.implicit_tacit_open_at(i).is_some() => {
                         let open = self.implicit_tacit_open_at(i).unwrap();
-                        if self.infers_tacit_inputs() && self.at(open + 1) != super::CLAUSAL_BODY {
+                        if self.at(open + 1) != super::CLAUSAL_BODY {
                             pending.candidates.push((i, open));
                         }
                         Some(Binding::direct(1))
@@ -276,7 +272,7 @@ impl Parser {
                 }
                 if let Some(b) = b {
                     hoisted.insert(n, b);
-                } else if !is_type && self.infers_tacit_inputs() {
+                } else if !is_type {
                     pending.local_values.push(i);
                 }
             }

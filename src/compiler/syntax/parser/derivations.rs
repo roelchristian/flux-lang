@@ -206,7 +206,7 @@ impl Derivative {
 
 impl Parser {
     pub(super) fn derivative_candidate(&self, start: usize) -> bool {
-        if !self.uses_current_morphology() || self.arity_header_at(start) {
+        if self.arity_header_at(start) {
             return false;
         }
         let [head, suffix, following @ ..] = self.toks.get(start..).unwrap_or_default() else {
@@ -214,10 +214,8 @@ impl Parser {
         };
         head.end == suffix.start
             && ((derivation_pair(&head.text, &suffix.text)
-                && lift_boundary(suffix, following.first())
-                && (self.uses_current_morphology()
-                    || !seeded_derivation_pair(&head.text, &suffix.text)))
-                || (self.uses_current_morphology() && application_postfix(head, suffix, following)))
+                && lift_boundary(suffix, following.first()))
+                || (application_postfix(head, suffix, following)))
     }
 
     pub(super) fn derivative_at(
@@ -233,8 +231,7 @@ impl Parser {
         };
         let name = &self.toks[start];
         let suffix = &self.toks[start + 1];
-        let current = self.uses_current_morphology();
-        if current && rank_open(suffix, &self.toks[start + 2..]) {
+        if rank_open(suffix, &self.toks[start + 2..]) {
             let (axis, end) = self
                 .axis_qualifier_forms_at(start + 1, "@:", axes::qualifier_forms("@:"))?
                 .expect("attached rank qualifier");
@@ -253,7 +250,7 @@ impl Parser {
                 axis: Some(axis),
             }));
         }
-        if current && matches!(suffix.text.as_str(), "@:" | "@>" | "@>/") {
+        if matches!(suffix.text.as_str(), "@:" | "@>" | "@>/") {
             let op = match suffix.text.as_str() {
                 "@:" if (2..=MAX_ALIGNED_WIDTH).contains(&arity) => Operation::Aligned(arity),
                 "@:" => {

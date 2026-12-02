@@ -12,7 +12,7 @@ use crate::{
 
 use super::super::{
     combinators, expressions::scalar_literal, keys::KeyQualifier, originated, structural, Binding,
-    Expr, FormattingApplication, PResult, Parser, SyntaxPolicy, DIRECT_ARITY_LIMIT,
+    Expr, FormattingApplication, PResult, Parser, DIRECT_ARITY_LIMIT,
 };
 
 use std::cell::Cell;
@@ -35,7 +35,6 @@ struct Modern<'a> {
     cx: Context,
     projections: &'a Cell<Projections>,
     // Old anonymous callback projections retain their lexical interpretation.
-    anonymous_compat: bool,
 }
 
 impl Modern<'_> {
@@ -43,7 +42,6 @@ impl Modern<'_> {
         Modern {
             cx: Context { arity, ..self.cx },
             projections,
-            anonymous_compat: self.anonymous_compat,
         }
     }
 }
@@ -192,7 +190,6 @@ impl Parser {
                 arity,
                 extended: true,
             },
-            anonymous_compat: false,
         };
         let mut captures = Vec::new();
         let tacit = self.modern_root(level, cx, arity, "}", &mut captures)?;
@@ -210,7 +207,6 @@ impl Parser {
             Modern {
                 projections: &projections,
                 cx,
-                anonymous_compat: false,
             },
             Position::Callback,
             &mut captures,
@@ -219,7 +215,7 @@ impl Parser {
     }
 
     /// Layout-delimited anonymous forms use the same modern body as the
-    /// compact form. Historical mode keeps its legacy callback contexts.
+    /// compact form.
     pub(in super::super) fn modern_anonymous_tacit(&mut self, level: usize) -> PResult<Expr> {
         let implicit = self.at(self.pos + 1) != ":";
         let cx = if implicit {
@@ -277,7 +273,6 @@ impl Parser {
             Modern {
                 projections: &projections,
                 cx,
-                anonymous_compat: false,
             },
             &mut captures,
         )?;
@@ -330,7 +325,6 @@ impl Parser {
             Modern {
                 projections: &projections,
                 cx,
-                anonymous_compat: !self.uses_current_morphology(),
             },
             0,
             closing,
@@ -362,7 +356,6 @@ impl Parser {
         let cx = Modern {
             cx: group,
             projections: &projections,
-            anonymous_compat: false,
         };
         let mut captures = Vec::new();
         let key_name = format!("\0grouped-record:key:{opening}");
@@ -478,7 +471,6 @@ impl Parser {
             Modern {
                 projections: &projections,
                 cx,
-                anonymous_compat: false,
             },
             Position::Root,
             &mut captures,
@@ -930,7 +922,7 @@ impl Parser {
                     }
                     Kind::Input(0)
                 }
-                "_" if self.infers_tacit_inputs() => {
+                "_" => {
                     let mut used = cx.projections.get();
                     if used.indexed_or_identity {
                         return Err(self.mixed_tacit_inputs(self.pos - 1));
@@ -949,7 +941,7 @@ impl Parser {
                 }
                 "$" => {
                     self.mark_tacit_projection(cx)?;
-                    if matches!(position, Position::Callback) && !cx.anonymous_compat {
+                    if matches!(position, Position::Callback) {
                         return Err(Error::new(start,
                             "a tacit argument projection is not an implicit callback; use an explicit application"));
                     }
@@ -1037,9 +1029,7 @@ impl Parser {
                     }
                     Kind::Sequence(elements)
                 }
-                ".{" if self.surface_syntax() == SyntaxPolicy::Canonical
-                    && self.has_nested_selection() =>
-                {
+                ".{" if self.has_nested_selection() => {
                     if cx.cx.arity != 1 {
                         return Err(Error::new(
                             start,
@@ -1048,9 +1038,7 @@ impl Parser {
                     }
                     Kind::Record(self.nested_selection("", 0)?)
                 }
-                ".{" if self.surface_syntax() == SyntaxPolicy::Canonical => {
-                    Kind::Record(self.modern_record_fields(level, cx, captures)?)
-                }
+                ".{" => Kind::Record(self.modern_record_fields(level, cx, captures)?),
                 "*=:" | "*?:" => {
                     let key = self.modern_callback(level, cx, 1, captures)?;
                     let as_table = |mut term: Tacit| {
@@ -1082,7 +1070,7 @@ impl Parser {
                         Box::new(right),
                     )
                 }
-                ".={" | ".@{" if self.surface_syntax() == SyntaxPolicy::Canonical => {
+                ".={" | ".@{" => {
                     let mut fields = Vec::new();
                     let mut edits = Vec::new();
                     let mut operations = Vec::new();
@@ -1411,7 +1399,6 @@ impl Parser {
         let cx = Modern {
             projections: &projections,
             cx: context,
-            anonymous_compat: false,
         };
         let mut captures = Vec::new();
         let fields = self.modern_record_fields(level, cx, &mut captures)?;
@@ -1554,8 +1541,7 @@ impl Parser {
     }
 
     fn explicit_product_reference(&self) -> bool {
-        self.surface_syntax() == SyntaxPolicy::Canonical
-            && (matches!(self.peek(), "&" | "&{") || self.peek().starts_with("&\""))
+        (matches!(self.peek(), "&" | "&{") || self.peek().starts_with("&\""))
     }
 
     fn as_product_value(mut term: Tacit) -> Tacit {
@@ -1586,14 +1572,12 @@ impl Parser {
     }
 
     fn mark_tacit_projection(&self, cx: Modern) -> PResult<()> {
-        if self.infers_tacit_inputs() {
-            let mut used = cx.projections.get();
-            if used.holes > 0 {
-                return Err(self.mixed_tacit_inputs(self.pos - 1));
-            }
-            used.indexed_or_identity = true;
-            cx.projections.set(used);
+        let mut used = cx.projections.get();
+        if used.holes > 0 {
+            return Err(self.mixed_tacit_inputs(self.pos - 1));
         }
+        used.indexed_or_identity = true;
+        cx.projections.set(used);
         Ok(())
     }
 
@@ -1611,7 +1595,7 @@ impl Parser {
             Position::Callback,
             captures,
         )?;
-        if self.surface_syntax() == SyntaxPolicy::Canonical && !cx.cx.extended {
+        if !cx.cx.extended {
             // The older extended contexts already use the value directly.
             // Root and imported values are dependency-ordered, but a hoisted
             // local callable can run before an enclosing local is initialized.
@@ -1726,8 +1710,8 @@ impl Parser {
             ));
         }
         let callback = match op {
-            "@*" | "@?" if !cx.anonymous_compat => Some(2),
-            "@." | "@>." | "@&" | "@*" | "@?" => Some(1),
+            "@*" | "@?" => Some(2),
+            "@." | "@>." | "@&" => Some(1),
             _ => None,
         };
         let mut first = if let Some(count) = callback {

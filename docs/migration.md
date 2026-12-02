@@ -179,3 +179,12 @@ members. Renaming only the imported namespace (`<< "df" : table`) keeps
 the same lexical alias. `stats` and `statistics` are not removed or
 automatically rewritten: at least their legacy `sd` differs from
 `stat.sd` on wide, closely spaced data.
+
+## Historical regression fixtures
+
+The frozen tree also retains the historical lexer/layout/parser fixtures and
+checks. Run `cargo test --locked --lib compiler::syntax` in that checkout to
+reproduce them. The live compiler and its ordinary fixtures now use the same
+canonical lexer, layout, parser and formatter; there is no test-only parser
+profile. Recognition of retired spellings for diagnostics does not admit
+historical programs.

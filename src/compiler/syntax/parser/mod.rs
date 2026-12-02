@@ -52,37 +52,17 @@ pub(crate) use combinators::{
 };
 use origins::{originated, Origin};
 pub use program::{discover_imports, parse, parse_module, parse_with_layout};
-pub(crate) use program::{parse_for_format_with_profile, standard_owners, ModuleSyntax};
+pub(crate) use program::{standard_owners, ModuleSyntax};
 
-/// Explicit opt-in for historical compiler and runtime fixtures.
-#[cfg(test)]
-pub(crate) fn parse_historical(source: &str) -> PResult<Program> {
-    ModuleSyntax::historical(source, 0)?.parse(None, &[], false)
-}
 pub(crate) use tacit::is_capture;
 
-/// Internal surface profile shared by migration and formatting fixtures.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub(crate) enum SyntaxPolicy {
-    #[cfg(test)]
-    Historical,
-    #[default]
-    Canonical,
-}
-
-impl SyntaxPolicy {
-    pub(crate) fn lex_for_profile(self, source: &str) -> PResult<Vec<Token>> {
-        match self {
-            #[cfg(test)]
-            Self::Historical => crate::lexer::lex_historical(source),
-            Self::Canonical => canonical_tokens(lex(source)?),
-        }
-    }
+pub(crate) fn lex_canonical_source(source: &str) -> PResult<Vec<Token>> {
+    canonical_tokens(lex(source)?)
 }
 
 fn canonical_tokens(tokens: Vec<Token>) -> PResult<Vec<Token>> {
     let stages = if tokens.iter().any(|token| token.text == ";") {
-        crate::lexer::stage_separators(&tokens, true, true)
+        crate::lexer::stage_separators(&tokens)
     } else {
         HashSet::new()
     };
@@ -143,8 +123,6 @@ type Prelude = (
     tacit::PendingArities,
 );
 struct Parser {
-    #[cfg(test)]
-    syntax: SyntaxPolicy,
     toks: Vec<Token>,
     group_ends: Vec<usize>,
     pos: usize,
@@ -174,7 +152,7 @@ fn is_qualified_ident(s: &str) -> bool {
 /// final line commits a complete offside region. Bad tokens and mismatched
 /// closing signs go to normal diagnostics.
 pub fn needs_continuation(source: &str) -> bool {
-    let tokens = match SyntaxPolicy::Canonical.lex_for_profile(source) {
+    let tokens = match lex_canonical_source(source) {
         Ok(tokens) => tokens,
         Err(error) => {
             return error.message == crate::lexer::UNTERMINATED_MULTILINE_LITERAL
@@ -192,7 +170,7 @@ pub fn needs_continuation(source: &str) -> bool {
             }
         }
     }
-    !stack.is_empty() || crate::layout::needs_continuation(source, &tokens, SyntaxPolicy::Canonical)
+    !stack.is_empty() || crate::layout::needs_continuation(source, &tokens)
 }
 
 // Lowered binders cannot collide with a bare identifier, module link or
@@ -272,23 +250,6 @@ fn lower_applicative_lift(
 }
 
 impl Parser {
-    fn surface_syntax(&self) -> SyntaxPolicy {
-        #[cfg(test)]
-        {
-            self.syntax
-        }
-        #[cfg(not(test))]
-        {
-            SyntaxPolicy::Canonical
-        }
-    }
-    fn infers_tacit_inputs(&self) -> bool {
-        self.uses_current_morphology()
-    }
-    fn uses_current_morphology(&self) -> bool {
-        self.surface_syntax() == SyntaxPolicy::Canonical
-    }
-
     fn at(&self, i: usize) -> &str {
         self.toks.get(i).map_or("", |t| t.text.as_str())
     }
@@ -336,19 +297,13 @@ impl Parser {
             Ok(())
         } else {
             let actual = self.found();
-            let expected = if self.surface_syntax() == SyntaxPolicy::Canonical {
-                "newline"
-            } else {
-                "newline or `;`"
-            };
+            let expected = "newline";
             Err(self
                 .error_here(format!("expected {expected} between items, found {actual}"))
                 .with_expected(expected, actual))
         }
     }
-    /// The same lowered token is accepted when virtual or when a caller
-    /// explicitly requests compatibility. Historical formatting/migration
-    /// retains a trace of genuine computational openers, not data braces.
+    /// Accept the lowered token only when synthesized by layout.
     fn computational_opener(&mut self, opener: &Token, replacement: &'static str) -> PResult<()> {
         self.computational_span(opener.start..opener.end, replacement)
     }
@@ -366,14 +321,11 @@ impl Parser {
         if span.is_empty() {
             return Ok(());
         }
-        if self.surface_syntax() == SyntaxPolicy::Canonical {
-            return Err(Error::new(
-                span.start,
-                format!("legacy computational braces; write `{replacement}` with an indented body"),
-            )
-            .with_excerpt(span.end));
-        }
-        Ok(())
+        Err(Error::new(
+            span.start,
+            format!("legacy computational braces; write `{replacement}` with an indented body"),
+        )
+        .with_excerpt(span.end))
     }
 
     fn expect_computational_brace(&mut self, expression_start: usize) -> PResult<()> {
@@ -402,9 +354,7 @@ impl Parser {
         Ok(t)
     }
     fn callable_name(&mut self) -> PResult<String> {
-        if self.surface_syntax() == SyntaxPolicy::Canonical
-            && self.peek() == crate::lexer::NOTATIO_SYMBOL
-        {
+        if self.peek() == crate::lexer::NOTATIO_SYMBOL {
             return Ok(self.next()?.text);
         }
         self.ident()
@@ -439,7 +389,7 @@ impl Parser {
         binding: Option<Binding>,
     ) -> impl Fn(usize) -> Option<usize> + use<> {
         let operation = self.tacit_operation(head);
-        let direct_application = self.uses_current_morphology() && matches!(head, "@" | "@@");
+        let direct_application = matches!(head, "@" | "@@");
         move |index| {
             binding.and_then(|b| b.callback_arity(index)).or_else(|| {
                 let builtin = operation?;
@@ -484,28 +434,26 @@ impl Parser {
         if let Some(binding) = self.scoped_binding(&token.text) {
             return Ok(Some(binding));
         }
-        if self.surface_syntax() == SyntaxPolicy::Canonical {
-            if let Some(replacement) = builtins::concordia_replacement(&token.text) {
-                let error = Error::new(
-                    token.start,
-                    format!(
-                        "legacy builtin `{}`; write `{replacement}` in Ordo",
-                        token.text
-                    ),
-                )
-                .with_excerpt(token.end);
-                return Err(if replacement == "math.sqrt" {
-                    error.with_help("import the Math namespace before calling its square root")
-                } else {
-                    error
-                });
-            }
+        if let Some(replacement) = builtins::concordia_replacement(&token.text) {
+            let error = Error::new(
+                token.start,
+                format!(
+                    "legacy builtin `{}`; write `{replacement}` in Ordo",
+                    token.text
+                ),
+            )
+            .with_excerpt(token.end);
+            return Err(if replacement == "math.sqrt" {
+                error.with_help("import the Math namespace before calling its square root")
+            } else {
+                error
+            });
         }
         Ok(Self::prelude_binding(&token.text))
     }
 
     fn admit_tacit_hook(&self, token: &Token) -> PResult<()> {
-        if self.surface_syntax() == SyntaxPolicy::Canonical && token.text == "@?" {
+        if token.text == "@?" {
             return Err(Error::new(
                 token.start,
                 "legacy tacit hook `@?`; write the identity branch explicitly in Ordo",

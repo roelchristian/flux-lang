@@ -152,9 +152,6 @@ impl Contraction {
 
 impl Parser {
     pub(super) fn contraction_skeleton(&self, start: usize) -> Option<Skeleton> {
-        if !self.uses_current_morphology() {
-            return None;
-        }
         let head = self.toks.get(start)?;
         let (slash, mapping) = if matches!(head.text.as_str(), "+/" | "*/") {
             (head, start + 1)
@@ -228,7 +225,7 @@ impl Parser {
                         .with_excerpt(token.end)
                     })
             };
-            let axes = if self.uses_current_morphology() && self.at(after_map + 1) == "[" {
+            let axes = if self.at(after_map + 1) == "[" {
                 let mut cursor = after_map + 1;
                 let mut vector = || -> PResult<Vec<usize>> {
                     if self.at(cursor) != "[" {

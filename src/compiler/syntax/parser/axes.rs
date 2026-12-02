@@ -1,5 +1,5 @@
 //! Bracket qualifiers attach to selected operators, never to data operands.
-use super::{originated, Expr, Origin, PResult, Parser, SyntaxPolicy};
+use super::{originated, Expr, Origin, PResult, Parser};
 use crate::{
     builtins,
     core::applicatio::{MAX_ALIGNED_WIDTH, RANK_MAP},
@@ -55,11 +55,6 @@ impl Parser {
         start: usize,
     ) -> PResult<Option<(AxisQualifier, usize)>> {
         let head = self.at(start);
-        if !self.uses_current_morphology()
-            && (head == "#*" || head == ".:" && self.at(start + 1) == "#[")
-        {
-            return Ok(None);
-        }
         // The lexer retains the ordinary table opener. Only this particular
         // adjacent pair reuses it as a coordinate qualifier.
         let spelling = if head == ".:" && self.at(start + 1) == "#[" {
@@ -76,7 +71,7 @@ impl Parser {
         spelling: &str,
         forms: &[AxisForm],
     ) -> PResult<Option<(AxisQualifier, usize)>> {
-        if self.surface_syntax() != SyntaxPolicy::Canonical || forms.is_empty() {
+        if forms.is_empty() {
             return Ok(None);
         }
         let bracket = if spelling == ".:#" { "#[" } else { "[" };
@@ -94,9 +89,7 @@ impl Parser {
             )
         })?;
         let tokens = &self.toks[start + 2..close];
-        let wildcard = self.uses_current_morphology()
-            && spelling == "+/"
-            && matches!(tokens, [one] if one.text == "*");
+        let wildcard = spelling == "+/" && matches!(tokens, [one] if one.text == "*");
         let noun = match spelling {
             "#*" => "shape",
             ".:#" => "coordinate",
@@ -153,9 +146,7 @@ impl Parser {
                 if wildcard {
                     form.builtin == crate::core::derivatio::SUM_AXES
                 } else {
-                    (self.uses_current_morphology()
-                        || form.builtin != crate::core::derivatio::SUM_AXES)
-                        && form.accepts(dimensions.len())
+                    form.accepts(dimensions.len())
                 }
             })
             .ok_or_else(|| {

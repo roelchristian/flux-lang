@@ -82,19 +82,14 @@ pub(crate) fn compact_pipeline_edge(left: &Token, right: &Token) -> bool {
 
 /// Authored semicolons immediately inside a comprehension or compact
 /// pipeline. Lexical candidates only: the parser checks stage grammar.
-pub(crate) fn stage_separators(
-    tokens: &[Token],
-    canonical: bool,
-    compact_pipelines: bool,
-) -> std::collections::HashSet<usize> {
+pub(crate) fn stage_separators(tokens: &[Token]) -> std::collections::HashSet<usize> {
     let mut stack = Vec::new();
     let mut stages = std::collections::HashSet::new();
     for (i, token) in tokens.iter().enumerate() {
         if let Some(delimiter) = Delimiter::opening(&token.text) {
             let candidate = match token.text.as_str() {
-                "#[" | "[|" => true,
-                "#{" => canonical,
-                "(" if canonical && compact_pipelines => i.checked_sub(1).is_some_and(|j| {
+                "#[" | "[|" | "#{" => true,
+                "(" => i.checked_sub(1).is_some_and(|j| {
                     tokens[j].end == token.start && compact_pipeline_edge(&tokens[j], token)
                 }),
                 "[" => !i
@@ -149,7 +144,7 @@ fn notatio_at(bytes: &[u8], start: usize) -> bool {
 }
 
 // Canonical candidates are longest-first within each first byte.
-fn pre_signa_symbol_at(bytes: &[u8]) -> Option<&'static str> {
+fn base_symbol_at(bytes: &[u8]) -> Option<&'static str> {
     if bytes.starts_with(b"@>") {
         if let Some(previous) = crate::builtins::historical_modifier_at(bytes) {
             return Some(previous);
@@ -207,95 +202,7 @@ fn canonical_symbol_at<const NEIGHBORHOODS: bool, const BLOCK_COMMENTS: bool>(
     bytes: &[u8],
 ) -> Option<&'static str> {
     crate::core::morphology::compound_at(bytes, NEIGHBORHOODS, BLOCK_COMMENTS)
-        .or_else(|| pre_signa_symbol_at(bytes))
-}
-
-// The compatibility scanner recognizes older compact boundaries for migration.
-// Outside the exceptions, use the pre-Signa inventory.
-#[cfg(test)]
-fn symbol_at(bytes: &[u8]) -> Option<&'static str> {
-    Some(match bytes.first().copied()? {
-        // Preserve compact multiplication followed by a selector, an
-        // existing dot compound, or an existing star compound. Two bare
-        // adjacent multiplications now need whitespace to distinguish `**`.
-        b'*' if bytes.get(1) == Some(&b'.')
-            && (symbol_at(&bytes[1..]).is_some_and(|op| op.len() > 1)
-                || bytes
-                    .get(2)
-                    .is_some_and(|b| ident_start(*b) || b.is_ascii_digit())) =>
-        {
-            "*"
-        }
-        b'*' if bytes.get(1) == Some(&b'*')
-            && matches!(bytes.get(2), Some(b'/' | b':' | b'=' | b'?')) =>
-        {
-            "*"
-        }
-        // A tuple comma may already be adjacent to a selector or an
-        // existing dot compound; retain that lexical boundary.
-        b',' if bytes.get(1) == Some(&b'.')
-            && (symbol_at(&bytes[1..]).is_some_and(|op| op.len() > 1)
-                || bytes
-                    .get(2)
-                    .is_some_and(|b| ident_start(*b) || b.is_ascii_digit())) =>
-        {
-            ","
-        }
-        // Preserve compact ordinary application to an existing compound
-        // operand or selector: @.field, @.1, @?{, @?!, and similar forms.
-        // New star compounds do not split old compact tacit `@**` or `@*.`.
-        // Separate `@*` from the new builtin atom when using it in a fork.
-        b'@' if matches!(bytes.get(1), Some(b'.' | b'?' | b'*' | b'/' | b','))
-            && (symbol_at(&bytes[1..])
-                .is_some_and(|op| op.len() > 1 && !matches!(op, "*." | "**"))
-                || bytes[1] == b'.'
-                    && bytes
-                        .get(2)
-                        .is_some_and(|b| ident_start(*b) || b.is_ascii_digit())) =>
-        {
-            "@"
-        }
-        // The new product sign is separated from its operands. Keep old
-        // compact reference/application forms such as @&f, @&. and @&,.
-        b'@' if bytes.get(1) == Some(&b'&') => {
-            if bytes.get(2).is_none_or(|b| {
-                b.is_ascii_whitespace()
-                    || matches!(b, b';' | b')' | b']' | b'}')
-                    || (*b == b',' && symbol_at(&bytes[2..]) == Some(","))
-            }) {
-                "@&"
-            } else {
-                "@"
-            }
-        }
-        // Only reserve complete result constructor tokens. The prefix
-        // exponentiation alias can still be adjacent to a larger numeral,
-        // a suffixed literal or a pre-existing compound plus operator.
-        b'^' if matches!(bytes.get(1), Some(b'0' | b'1'))
-            && bytes
-                .get(2)
-                .is_some_and(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.')) =>
-        {
-            "^"
-        }
-        b'^' if bytes.get(1) == Some(&b'+')
-            && symbol_at(&bytes[1..]).is_some_and(|op| op.len() > 1) =>
-        {
-            "^"
-        }
-        // Keep a conversion following the separator available without
-        // whitespace, just as before `|:` became a callable spelling.
-        b'|' if bytes.get(1) == Some(&b':')
-            && (symbol_at(&bytes[1..]).is_some_and(|op| op.len() > 1)
-                || matches!(bytes.get(2), Some(b'n' | b'z' | b'q' | b'd' | b'r'))
-                    && bytes.get(3).is_none_or(|b| !ident_continue(*b))
-                    && !(bytes.get(3) == Some(&b'.')
-                        && bytes.get(4).is_some_and(|b| ident_start(*b)))) =>
-        {
-            "|"
-        }
-        _ => return pre_signa_symbol_at(bytes),
-    })
+        .or_else(|| base_symbol_at(bytes))
 }
 
 /// Keep a space where two authored tokens would merge when formatted.
@@ -670,38 +577,11 @@ fn numeral_end(bytes: &[u8], start: usize) -> Result<usize, Error> {
     Ok(i)
 }
 
-#[cfg(test)]
-pub(crate) fn lex_historical(source: &str) -> Result<Vec<Token>, Error> {
-    lex_with::<false, false, false, false, false, false>(source, symbol_at)
-}
-
 /// Scan using canonical longest-match punctuation; adjacent independent
 /// operators must be separated explicitly. Historical source may require
 /// migration before using this token stream.
 pub fn lex(source: &str) -> Result<Vec<Token>, Error> {
-    lex_compact::<true, true, true, true>(source)
-}
-
-#[cfg(test)]
-pub(crate) fn lex_pre_morphology(source: &str) -> Result<Vec<Token>, Error> {
-    lex_compact::<false, false, false, false>(source)
-}
-
-/// Preserve the current operator vocabulary before multiline comment syntax.
-#[cfg(test)]
-pub(crate) fn lex_pre_comments(source: &str) -> Result<Vec<Token>, Error> {
-    lex_compact::<true, false, false, false>(source)
-}
-
-fn lex_compact<
-    const MORPHOLOGY: bool,
-    const BLOCK_COMMENTS: bool,
-    const APPLICATIO: bool,
-    const ECONOMIA: bool,
->(
-    source: &str,
-) -> Result<Vec<Token>, Error> {
-    lex_with::<true, true, MORPHOLOGY, BLOCK_COMMENTS, APPLICATIO, ECONOMIA>(source, |bytes| {
+    lex_with(source, |bytes| {
         // Do not consume the first bar of an existing sequence item
         // starting with transpose, disjunction, or a pipeline opener.
         let dense = bytes.strip_prefix(b"[|").is_some_and(|rest| {
@@ -711,11 +591,11 @@ fn lex_compact<
                     .position(|byte| !byte.is_ascii_whitespace())
                     .is_some_and(|at| rest[at..].starts_with(b"=>"))
         });
-        if ECONOMIA && bytes.starts_with(b"&:[]") {
+        if bytes.starts_with(b"&:[]") {
             Some("&")
-        } else if ECONOMIA && bytes.starts_with(b":[]") {
+        } else if bytes.starts_with(b":[]") {
             Some(":[]")
-        } else if ECONOMIA && bytes.starts_with(b"::=") {
+        } else if bytes.starts_with(b"::=") {
             Some("::=")
         } else if dense {
             Some("[|")
@@ -728,41 +608,13 @@ fn lex_compact<
         } else if bytes.starts_with(b".@") {
             Some(".@")
         } else {
-            canonical_symbol_at::<true, BLOCK_COMMENTS>(bytes)
+            canonical_symbol_at::<true, true>(bytes)
         }
     })
 }
 
 /// Explicit spelling of the current lexer, retained for callers that name it.
 pub use lex as lex_canonical;
-
-/// Textus literal tokens without Brevitas selector paths and counted operators.
-#[cfg(test)]
-pub(crate) fn lex_pre_brevitas(source: &str) -> Result<Vec<Token>, Error> {
-    lex_with::<true, false, false, false, false, false>(source, canonical_symbol_at::<true, false>)
-}
-
-/// Keep canonical 0.51 boundaries when migrating to attached Textus fences.
-#[cfg(test)]
-pub(crate) fn lex_pre_textus(source: &str) -> Result<Vec<Token>, Error> {
-    lex_with::<false, false, false, false, false, false>(source, canonical_symbol_at::<true, false>)
-}
-
-/// Keep the canonical 0.47 compounds, but not Vicinitas neighborhoods.
-#[cfg(test)]
-pub(crate) fn lex_vicinia(source: &str) -> Result<Vec<Token>, Error> {
-    lex_with::<false, false, false, false, false, false>(
-        source,
-        canonical_symbol_at::<false, false>,
-    )
-}
-
-/// The Ordo token stream is retained so migration never has to guess
-/// whether an old adjacent span was a modifier or two separate tokens.
-#[cfg(test)]
-pub(crate) fn lex_ordo(source: &str) -> Result<Vec<Token>, Error> {
-    lex_with::<false, false, false, false, false, false>(source, pre_signa_symbol_at)
-}
 
 /// Error used by interactive input to continue an open multiline comment.
 pub(crate) const UNTERMINATED_MULTILINE_COMMENT: &str = "unterminated multiline comment";
@@ -846,14 +698,7 @@ pub(crate) fn source_comment_end(source: &str, start: usize) -> Result<usize, Er
     Err(Error::new(start, UNTERMINATED_MULTILINE_COMMENT).with_excerpt(content))
 }
 
-fn lex_with<
-    const TEXTUS: bool,
-    const BREVITAS: bool,
-    const MORPHOLOGY: bool,
-    const BLOCK_COMMENTS: bool,
-    const APPLICATIO: bool,
-    const ECONOMIA: bool,
->(
+fn lex_with(
     source: &str,
     symbol: impl Fn(&[u8]) -> Option<&'static str>,
 ) -> Result<Vec<Token>, Error> {
@@ -873,51 +718,35 @@ fn lex_with<
             i += 1;
             continue;
         }
-        if matches!(source_comment_kind(bytes, i), Some(CommentKind::Line))
-            || BLOCK_COMMENTS && bytes[i..].starts_with(b"{-")
-        {
+        if source_comment_kind(bytes, i).is_some() {
             i = source_comment_end(source, i)?;
             continue;
         }
         let start = i;
-        if BREVITAS {
-            if ECONOMIA {
-                if let Some(op) = crate::core::morphology::attached_join_variant(&bytes[i..]) {
-                    i += op.len();
-                    emit(start, i);
-                    continue;
-                }
-            }
-            if MORPHOLOGY && b == b'%' && notatio_at(bytes, start) {
-                i += NOTATIO_SYMBOL.len();
-                emit(start, i);
-                continue;
-            }
-            if let Some(op) = [".={", ".@{", ".=", "*=:", "*?:", "=:/"]
-                .into_iter()
-                .find(|op| {
-                    (MORPHOLOGY || !matches!(*op, ".={" | ".@{"))
-                        && bytes[i..].starts_with(op.as_bytes())
-                })
-            {
-                i += op.len();
-                emit(start, i);
-                continue;
-            }
+        if let Some(op) = crate::core::morphology::attached_join_variant(&bytes[i..]) {
+            i += op.len();
+            emit(start, i);
+            continue;
         }
-        let template = if TEXTUS {
-            text_template::kind(&bytes[start..])
-        } else {
-            None
-        };
+        if b == b'%' && notatio_at(bytes, start) {
+            i += NOTATIO_SYMBOL.len();
+            emit(start, i);
+            continue;
+        }
+        if let Some(op) = [".={", ".@{", ".=", "*=:", "*?:", "=:/"]
+            .into_iter()
+            .find(|op| bytes[i..].starts_with(op.as_bytes()))
+        {
+            i += op.len();
+            emit(start, i);
+            continue;
+        }
+        let template = text_template::kind(&bytes[start..]);
         let special = if let Some(kind) = template {
-            Some(
-                text_template::scan(source, start, kind, BLOCK_COMMENTS, |_| {})
-                    .map(|template| template.end),
-            )
-        } else if TEXTUS && b == b'"' {
+            Some(text_template::scan(source, start, kind, |_| {}).map(|template| template.end))
+        } else if b == b'"' {
             special_string_end(source, start)
-        } else if TEXTUS && b == b'#' && start >= hash_run_end {
+        } else if b == b'#' && start >= hash_run_end {
             // Unattached hash runs remain independent cardinality operators.
             // Do not rescan the whole remaining suffix at each hash.
             hash_run_end = take_while(bytes, start + 1, |b| b == b'#');
@@ -962,7 +791,7 @@ fn lex_with<
                 if bytes.get(end) == Some(&b'.') {
                     if bytes.get(end + 1).is_some_and(|b| ident_start(*b)) {
                         end = take_while(bytes, end + 2, ident_continue);
-                    } else if MORPHOLOGY && notatio_at(bytes, end + 1) {
+                    } else if notatio_at(bytes, end + 1) {
                         end += 1 + NOTATIO_SYMBOL.len();
                     } else if bytes.get(end + 1) == Some(&b'@')
                         && symbol(&bytes[end + 1..]) == Some(crate::builtins::WINDOW_MAP)
@@ -975,9 +804,9 @@ fn lex_with<
                 }
                 end
             }
-            b'@' if BREVITAS => {
+            b'@' => {
                 if let Some((head, _)) =
-                    crate::core::applicatio::ApplicationForm::attached(&bytes[i..], APPLICATIO)
+                    crate::core::applicatio::ApplicationForm::attached(&bytes[i..], true)
                 {
                     numeral_end(bytes, i + head.len())?
                 } else {
@@ -1005,8 +834,7 @@ fn lex_with<
                     };
                     // An explicit optional boundary only exists when both
                     // the question mark and the next selector are attached.
-                    if ECONOMIA
-                        && bytes.get(end..end + 2) == Some(b"?.")
+                    if bytes.get(end..end + 2) == Some(b"?.")
                         && bytes
                             .get(end + 2)
                             .is_some_and(|b| ident_start(*b) || b.is_ascii_digit())
@@ -1014,8 +842,7 @@ fn lex_with<
                         end += 1;
                         continue;
                     }
-                    if !BREVITAS
-                        || bytes.get(end) != Some(&b'.')
+                    if bytes.get(end) != Some(&b'.')
                         || !bytes
                             .get(end + 1)
                             .is_some_and(|b| ident_start(*b) || b.is_ascii_digit())
@@ -1048,10 +875,7 @@ fn lex_with<
                     );
                 }
                 let end = i + op.len();
-                if ECONOMIA
-                    && matches!(op, "*." | "*:")
-                    && bytes.get(end).is_some_and(u8::is_ascii_digit)
-                {
+                if matches!(op, "*." | "*:") && bytes.get(end).is_some_and(u8::is_ascii_digit) {
                     numeral_end(bytes, end)?
                 } else {
                     end
@@ -1081,35 +905,6 @@ mod tests {
                 ".2", "@:", "[", "1", "]"
             ],
         );
-        assert_eq!(
-            words(super::lex_pre_comments("@:2 @.3 @@8 @::9").unwrap()),
-            ["@:", "2", "@.", "3", "@@8", "@::9"],
-        );
-    }
-
-    #[test]
-    fn migration_reader_preserves_retired_token_boundaries() {
-        let words = |source: &str| {
-            super::lex_historical(source)
-                .unwrap()
-                .into_iter()
-                .map(|token| token.text)
-                .collect::<Vec<_>>()
-        };
-        assert_eq!(words("@>. @// @>"), ["@>", ".", "@", "//", "@>"]);
-        assert_eq!(words("%% % % %%%"), ["%", "%", "%", "%", "%", "%", "%"]);
-        assert_eq!(
-            words("@[] @[ @] @]["),
-            ["@", "[", "]", "@", "[", "@", "]", "@", "]", "["]
-        );
-        assert_eq!(words(r#"$"literal""#), ["$", r#""literal""#]);
-        assert_eq!(
-            words("@&f @&. @(& =>\n    .\n) @&,. @& &f &g @, f g @,. @.field @.1"),
-            [
-                "@", "&", "f", "@", "&", ".", "@", "(", "&", "=>", ".", ")", "@", "&", ",.", "@&",
-                "&", "f", "&", "g", "@,", "f", "g", "@", ",.", "@", ".field", "@", ".1",
-            ],
-        );
     }
 
     use super::*;
@@ -1118,21 +913,13 @@ mod tests {
         lex(s).unwrap().into_iter().map(|t| t.text).collect()
     }
 
-    fn historical_parts(source: &str) -> Vec<String> {
-        lex_historical(source)
-            .unwrap()
-            .into_iter()
-            .map(|t| t.text)
-            .collect()
-    }
-
     #[test]
-    fn result_tokens_preserve_existing_compact_compounds_and_longer_exponent_bases() {
+    fn result_tokens_and_separate_exponent_bases_have_distinct_lexemes() {
         assert_eq!(
-            historical_parts("^12 ^1q ^0.5q ^1..3 ^+/ ^+: a^z ^0 ^1 ^+"),
+            parts("** 12 ** 1q ** 0.5q ** 1..3 ** +/ ** +: a^z ^0 ^1 ^+"),
             [
-                "^", "12", "^", "1q", "^", "0.5q", "^", "1", "..", "3", "^", "+/", "^", "+:", "a",
-                "^", "z", "^0", "^1", "^+"
+                "**", "12", "**", "1q", "**", "0.5q", "**", "1", "..", "3", "**", "+/", "**", "+:",
+                "a", "^", "z", "^0", "^1", "^+"
             ],
         );
     }
@@ -1148,32 +935,31 @@ mod tests {
     #[test]
     fn all_symbol_spellings_dispatch_without_truncation() {
         for op in [
-            "&&/", "||/", "+//", "?/", "~/", "~:", "!^{", "!{", "?{", ".{", "|{", "{.", "@@", "<<",
-            ">>", ":=", "::", "->", "&&", "||", "?:", "@:", "=:", ">:", "<:", "*=", "*?", "=.",
-            "+:", ":#", "#:", "/:", "\\:", "!>", "<@", "@>", "//", "-:", "^/", "<=", ">=", "/=",
-            "==", "~=", "..", "&:", "*:", "*.", "**", ".:", "[:", "+/", "*/", ">/", "</", "?0",
-            "?1", "?+", "??", "?!", "?=", "#[", "#{", "(", ")", "{", "}", "[", "]", ",", ";", ":",
-            "!", "?", "@", "&", "|", "+", "-", "*", "/", "%", "^", "<", ">", "=", "~", "#", "\\",
-            "$",
+            "&&/", "||/", "!^{", "!{", "?{", ".{", "|{", "{.", "@@", "<<", ">>", ":=", "::", "->",
+            "&&", "||", "?:", "@:", "=:", ">:", "<:", "*=", "*?", "=.", "+:", ":#", "#:", "/:",
+            "\\:", "!>", "<@", "@>", "//", "-:", "^/", "<=", ">=", "/=", "==", "~=", "..", "&:",
+            "*:", "*.", "**", ".:", "[:", "+/", "*/", ">/", "</", "?0", "?1", "?+", "??", "?!",
+            "?=", "#[", "#{", "(", ")", "{", "}", "[", "]", ",", ";", ":", "!", "?", "@", "&", "|",
+            "+", "-", "*", "/", "%", "^", "<", ">", "=", "~", "#", "\\", "$",
         ] {
-            assert_eq!(symbol_at(op.as_bytes()), Some(op), "{op}");
+            assert_eq!(parts(op), [op], "{op}");
         }
     }
 
     #[test]
     fn star_compounds_preserve_established_compact_selector_and_operator_boundaries() {
         assert_eq!(
-            historical_parts("*.f *.1 *.. *.: *.{ **/ **: **= **?"),
+            parts("* .f * .1 * .. * .: * .{ * */ * *: * *= * *?"),
             [
                 "*", ".f", "*", ".1", "*", "..", "*", ".:", "*", ".{", "*", "*/", "*", "*:", "*",
                 "*=", "*", "*?"
             ]
         );
         assert_eq!(
-            historical_parts("*. ** @** @*. @* ** @* *. @@&** @@&*. @&^/ z^?q"),
+            parts("*. ** @** @*. @* ** @* *. @@&** @@&*. @&^/ z^?q"),
             [
-                "*.", "**", "@*", "*", "@*", ".", "@*", "**", "@*", "*.", "@@", "&", "**", "@@",
-                "&", "*.", "@", "&", "^/", "z", "^?", "q"
+                "*.", "**", "@**", "@*", ".", "@*", "**", "@*", "*.", "@@", "&", "**", "@@", "&",
+                "*.", "@&", "^/", "z", "^?", "q",
             ]
         );
     }
@@ -1195,10 +981,9 @@ mod tests {
     }
 
     #[test]
-    fn tensor_compounds_only_change_canonical_token_boundaries() {
+    fn tensor_compounds_follow_canonical_token_boundaries() {
         let s = "#.field #.1 #* */. */: */# */ #. #* #.{";
         let canonical = lex_canonical(s).unwrap();
-        let historical = lex_historical(s).unwrap();
         assert_eq!(
             canonical
                 .iter()
@@ -1206,20 +991,7 @@ mod tests {
                 .collect::<Vec<_>>(),
             ["#.", "field", "#.", "1", "#*", "*/.", "*/:", "*/#", "*/", "#.", "#*", "#", ".{"]
         );
-        assert_eq!(
-            historical
-                .iter()
-                .map(|t| t.text.as_str())
-                .collect::<Vec<_>>(),
-            [
-                "#", ".field", "#", ".1", "#", "*", "*/", ".", "*/", ":", "*/", "#", "*/", "#",
-                ".", "#", "*", "#", ".{"
-            ]
-        );
-        assert!(canonical
-            .iter()
-            .chain(&historical)
-            .all(|t| s[t.start..t.end] == t.text));
+        assert!(canonical.iter().all(|t| s[t.start..t.end] == t.text));
         for spelling in crate::builtins::TENSOR_SYMBOLS {
             let parts = lex_canonical(spelling).unwrap();
             assert_eq!(parts.len(), 1);
@@ -1280,27 +1052,6 @@ mod tests {
     }
 
     #[test]
-    fn pinned_migration_readers_do_not_swallow_multiline_comments() {
-        let source = "{-1z-}";
-        assert!(lex(source).unwrap().is_empty());
-        for reader in [
-            lex_historical,
-            lex_ordo,
-            lex_vicinia,
-            lex_pre_textus,
-            lex_pre_brevitas,
-            lex_pre_morphology,
-            lex_pre_comments,
-        ] {
-            let tokens = reader(source).unwrap();
-            assert_eq!(
-                tokens.iter().map(|t| t.text.as_str()).collect::<Vec<_>>(),
-                ["{", "-1z", "-", "}"]
-            );
-        }
-    }
-
-    #[test]
     fn interpolation_fields_skip_nested_comments_before_tracking_braces() {
         let source = r#"$"{+ 1z {- } { \" -- {- nested -} -} 2z}""#;
         let tokens = lex(source).unwrap();
@@ -1342,7 +1093,8 @@ mod tests {
     #[test]
     fn direct_unicode_and_escapes_keep_byte_spans_and_scalars() {
         let source = "-- Reykjavík\r\n\"é\\n日本語\" '𐐷' \"\\u{202e}\"";
-        for tokens in [lex_historical(source).unwrap(), lex(source).unwrap()] {
+        let tokens = lex(source).unwrap();
+        {
             assert_eq!(tokens.len(), 3);
             for token in &tokens {
                 assert_eq!(token.text, source[token.start..token.end]);
@@ -1435,21 +1187,10 @@ mod tests {
         for token in &canonical {
             assert_eq!(&source[token.start..token.end], token.text);
         }
-        let old = "@[] @>[] arr.@[]";
-        for legacy in [lex_historical(old).unwrap(), lex_ordo(old).unwrap()] {
-            assert_eq!(
-                legacy
-                    .iter()
-                    .map(|token| token.text.as_str())
-                    .collect::<Vec<_>>(),
-                ["@", "[", "]", "@>", "[", "]", "arr", ".", "@", "[", "]"]
-            );
-            assert!(spacing_boundary(old, &legacy[0], &legacy[1]));
-        }
     }
 
     #[test]
-    fn neighborhood_symbols_respect_longest_match_and_old_bracket_adjacencies() {
+    fn neighborhood_symbols_respect_longest_match_and_bracket_adjacencies() {
         let source = "@[] @>[] @[ @] @][ @] [ @[1z] @[: &@[) &@[, &@[} @[-- comment\n&@[";
         let canonical = lex_canonical(source).unwrap();
         assert_eq!(
@@ -1465,18 +1206,6 @@ mod tests {
         assert!(canonical
             .iter()
             .all(|token| source[token.start..token.end] == token.text));
-
-        let old = "@[ @] @][ @[:";
-        for legacy in [lex_historical(old).unwrap(), lex_ordo(old).unwrap()] {
-            assert_eq!(
-                legacy
-                    .iter()
-                    .map(|token| token.text.as_str())
-                    .collect::<Vec<_>>(),
-                ["@", "[", "@", "]", "@", "]", "[", "@", "[:"]
-            );
-            assert!(!spacing_boundary(old, &legacy[7], &legacy[8]));
-        }
     }
 
     #[test]
@@ -1506,19 +1235,19 @@ mod tests {
     #[test]
     fn symbolic_sequence_aliases_respect_existing_compact_token_boundaries() {
         assert_eq!(
-            historical_parts("[: :] sect ,. |: @/"),
+            parts("[: :] sect ,. |: @/"),
             ["[:", ":]", "sect", ",.", "|:", "@/"]
         );
         assert_eq!(
-            historical_parts("(x,.field) (x,.1) (x,.{ y := 1; }) (x,..1z 3z) (x,.: 1n xs)"),
+            parts("(x, .field) (x, .1) (x, .{ y := 1 }) (x, ..1z 3z) (x, .: 1n xs)"),
             [
                 "(", "x", ",", ".field", ")", "(", "x", ",", ".1", ")", "(", "x", ",", ".{", "y",
-                ":=", "1", ";", "}", ")", "(", "x", ",", "..", "1z", "3z", ")", "(", "x", ",",
-                ".:", "1n", "xs", ")"
+                ":=", "1", "}", ")", "(", "x", ",", "..", "1z", "3z", ")", "(", "x", ",", ".:",
+                "1n", "xs", ")"
             ]
         );
         assert_eq!(
-            historical_parts("|:q |:n |:d |: q @// @/= @/: @ / @/"),
+            parts("| :q | :n | :d |: q @ // @ /= @ /: @ / @/"),
             [
                 "|", ":", "q", "|", ":", "n", "|", ":", "d", "|:", "q", "@", "//", "@", "/=", "@",
                 "/:", "@", "/", "@/"

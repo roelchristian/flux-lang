@@ -104,7 +104,7 @@ impl OperatorForm {
 
 /// Preserve the lexical attachment of supported operator components
 /// without trying to infer a callable or parse a standalone token group.
-pub(crate) fn attached_operator_edge(tokens: &[Token], i: usize, canonical: bool) -> bool {
+pub(crate) fn attached_operator_edge(tokens: &[Token], i: usize) -> bool {
     let Some(left) = i.checked_sub(1).and_then(|j| tokens.get(j)) else {
         return false;
     };
@@ -112,10 +112,10 @@ pub(crate) fn attached_operator_edge(tokens: &[Token], i: usize, canonical: bool
         return false;
     };
     let (first, second) = (left.text.as_str(), right.text.as_str());
-    if canonical && super::structural::projection_bundle_close(tokens, i - 1).is_some() {
+    if super::structural::projection_bundle_close(tokens, i - 1).is_some() {
         return true;
     }
-    if first == "]" && second == "{" && canonical {
+    if first == "]" && second == "{" {
         // Preserve authored relational record attachments, without manufacturing one
         // when the input separates the brace from its qualifier.
         let floor = i.saturating_sub(2 * super::DIRECT_ARITY_LIMIT + 2);
@@ -131,28 +131,24 @@ pub(crate) fn attached_operator_edge(tokens: &[Token], i: usize, canonical: bool
             }
         }
     }
-    if canonical
-        && (crate::lexer::compact_pipeline_edge(left, right)
-            || first == ".:" && second == "#["
-            || first == "!" && second == "^" && left.end == right.start)
+    if crate::lexer::compact_pipeline_edge(left, right)
+        || first == ".:" && second == "#["
+        || first == "!" && second == "^" && left.end == right.start
     {
         return true;
     }
-    if second == "["
-        && (crate::core::morphology::bracket_head(first) || (canonical && first == "@~"))
-    {
+    if second == "[" && (crate::core::morphology::bracket_head(first) || first == "@~") {
         return true;
     }
-    canonical
-        && ((super::derivations::derivation_pair(first, second)
-            && super::derivations::lift_boundary(right, tokens.get(i + 1)))
-            || (second == "["
-                && first != "@"
-                && i >= 2
-                && super::derivations::derivation_pair(&tokens[i - 2].text, first)
-                && tokens[i - 2].end == left.start)
-            || super::derivations::application_edge(tokens, i)
-            || super::contractions::contraction_edge(tokens, i))
+    (super::derivations::derivation_pair(first, second)
+        && super::derivations::lift_boundary(right, tokens.get(i + 1)))
+        || (second == "["
+            && first != "@"
+            && i >= 2
+            && super::derivations::derivation_pair(&tokens[i - 2].text, first)
+            && tokens[i - 2].end == left.start)
+        || super::derivations::application_edge(tokens, i)
+        || super::contractions::contraction_edge(tokens, i)
 }
 
 impl Parser {
@@ -189,26 +185,22 @@ impl Parser {
         position: OperatorPosition,
         mut lookup: impl FnMut(usize) -> Result<Option<Binding>, E>,
     ) -> Result<Option<OperatorForm>, E> {
-        if self.uses_current_morphology() {
-            if let Some((operation, width)) =
-                crate::core::comprehensio::product_form(self.at(start))
-            {
-                let token = &self.toks[start];
-                let span = token.start..token.end;
-                let width = width.ok_or_else(|| {
-                    Error::new(
-                        token.start,
-                        "counted sequence product needs an unsuffixed width from 2 to 64",
-                    )
-                    .with_excerpt(token.end)
-                })?;
-                return Ok(Some(OperatorForm::Product(ProductForm {
-                    operation,
-                    width,
-                    span,
-                    end: start + 1,
-                })));
-            }
+        if let Some((operation, width)) = crate::core::comprehensio::product_form(self.at(start)) {
+            let token = &self.toks[start];
+            let span = token.start..token.end;
+            let width = width.ok_or_else(|| {
+                Error::new(
+                    token.start,
+                    "counted sequence product needs an unsuffixed width from 2 to 64",
+                )
+                .with_excerpt(token.end)
+            })?;
+            return Ok(Some(OperatorForm::Product(ProductForm {
+                operation,
+                width,
+                span,
+                end: start + 1,
+            })));
         }
         if let Some(lex) = self.contraction_skeleton(start) {
             if let Some(form) =

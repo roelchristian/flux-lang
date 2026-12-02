@@ -5,7 +5,6 @@
 
 use crate::{
     lexer::{compact_tacit_opening, is_ident, is_string_literal, Delimiter, Token},
-    parser::SyntaxPolicy,
     Error,
 };
 
@@ -375,7 +374,6 @@ struct Frame {
 struct Delimited {
     end: Delimiter,
     edit_entry_start: Option<usize>,
-    inline: Option<Mode>,
     tacit: Option<TacitStyle>,
     declarations: bool,
     item_start: usize,
@@ -678,11 +676,7 @@ fn clause_colon(tokens: &[Token], matched: &[usize], row: &Line) -> Option<usize
     None
 }
 
-fn process<'a>(
-    source: &str,
-    tokens: &'a [Token],
-    syntax: SyntaxPolicy,
-) -> Result<(Translated<'a>, bool), Error> {
+fn process<'a>(source: &str, tokens: &'a [Token]) -> Result<(Translated<'a>, bool), Error> {
     let rows = lines(source, tokens);
     let matched = grouped_ends(tokens);
     let headers: Vec<_> = rows
@@ -894,8 +888,7 @@ fn process<'a>(
                             })?
                             .indent
                     };
-                    let clausal = syntax == SyntaxPolicy::Canonical
-                        && !inline
+                    let clausal = !inline
                         && next
                             .is_some_and(|child| clause_colon(tokens, &matched, child).is_some());
                     out.push(Part::Source(line.first + i));
@@ -1007,22 +1000,10 @@ fn process<'a>(
                     if body.text != "(" {
                         return Err(Error::new(body.start, "write an indented body after `=>` or delimit an inline body with `(...)`").with_excerpt(body.end));
                     }
-                    if syntax == SyntaxPolicy::Canonical {
-                        return Err(Error::new(
-                            tok.start,
-                            "legacy inline computational scope; write `=>` followed by an indented body",
-                        ).with_excerpt(body.end));
-                    }
-                    explicit.push(Delimited {
-                        end: Delimiter::Paren,
-                        edit_entry_start: None,
-                        inline: Some(mode),
-                        tacit: tacit_mode(mode),
-                        declarations: mode.declarations(),
-                        item_start: out.len(),
-                        pending_case: None,
-                    });
-                    i += 2;
+                    return Err(Error::new(
+                        tok.start,
+                        "legacy inline computational scope; write `=>` followed by an indented body",
+                    ).with_excerpt(body.end));
                 } else {
                     let next = next.filter(|child| child.indent > header).ok_or_else(|| {
                         Error::new(tok.start, "expected an indented body after `=>`")
@@ -1049,15 +1030,7 @@ fn process<'a>(
                         close(&mut out, frames.pop().unwrap(), tok.start);
                     }
                     if explicit.last().is_some_and(|op| op.end == end) {
-                        let closed = explicit.pop().unwrap();
-                        if let Some(mode) = closed.inline {
-                            if mode.closes_statement(item(out.suffix(closed.item_start))) {
-                                separate(&mut out);
-                            }
-                            out.push(virtual_token("}", tok.start));
-                            i += 1;
-                            continue;
-                        }
+                        explicit.pop();
                     }
                 } else if let Some(end) = Delimiter::opening(&tok.text) {
                     if tok.text == "{" {
@@ -1091,9 +1064,7 @@ fn process<'a>(
                     };
                     explicit.push(Delimited {
                         end,
-                        edit_entry_start: (tok.text == ".={" && syntax == SyntaxPolicy::Canonical)
-                            .then_some(position + 1),
-                        inline: None,
+                        edit_entry_start: (tok.text == ".={").then_some(position + 1),
                         tacit,
                         declarations: matches!(tok.text.as_str(), "{" | "!{" | "!^{" | "^{"),
                         item_start: out.len() + 1,
@@ -1217,17 +1188,8 @@ fn process<'a>(
     Ok((out, awaiting))
 }
 
-#[cfg(test)]
-fn translate(source: &str, tokens: Vec<Token>) -> Result<Vec<Token>, Error> {
-    translate_with_syntax(source, tokens, SyntaxPolicy::Historical)
-}
-
-pub(crate) fn translate_with_syntax(
-    source: &str,
-    tokens: Vec<Token>,
-    syntax: SyntaxPolicy,
-) -> Result<Vec<Token>, Error> {
-    let (out, _) = process(source, &tokens, syntax)?;
+pub(crate) fn translate(source: &str, tokens: Vec<Token>) -> Result<Vec<Token>, Error> {
+    let (out, _) = process(source, &tokens)?;
     if out.len() == tokens.len() && out.parts.iter().all(|part| matches!(part, Part::Source(_))) {
         return Ok(tokens);
     }
@@ -1258,7 +1220,7 @@ pub(crate) fn translate_with_syntax(
         .collect())
 }
 
-pub(crate) fn needs_continuation(source: &str, tokens: &[Token], syntax: SyntaxPolicy) -> bool {
+pub(crate) fn needs_continuation(source: &str, tokens: &[Token]) -> bool {
     let Some(last) = tokens.last() else {
         return false;
     };
@@ -1268,13 +1230,13 @@ pub(crate) fn needs_continuation(source: &str, tokens: &[Token], syntax: SyntaxP
     let blank_trailer = source
         .rsplit_once(['\r', '\n'])
         .is_some_and(|(_, last)| last.trim().is_empty());
-    !blank_trailer && process(source, tokens, syntax).is_ok_and(|(_, awaiting)| awaiting)
+    !blank_trailer && process(source, tokens).is_ok_and(|(_, awaiting)| awaiting)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::lexer::lex_historical as lex;
+    use crate::lexer::lex;
 
     fn spell(source: &str) -> Vec<String> {
         translate(source, lex(source).unwrap())
@@ -1355,31 +1317,6 @@ mod tests {
     }
 
     #[test]
-    fn declaration_arrows_do_not_capture_grouped_ordinary_layout() {
-        let source = "f(x:q) := x;\na := (f/1 => (2z));\n";
-        assert_eq!(spell(source), spell("f(x:q) := x; a := (f / 1 { 2z });"));
-    }
-
-    #[test]
-    fn an_ordinary_pairing_operand_can_still_use_inline_layout() {
-        assert_eq!(
-            spell("pair := @, => (&.1) &.2;"),
-            spell("pair := @, { &.1 } &.2;"),
-        );
-    }
-
-    #[test]
-    fn inline_tacit_declaration_ends_before_the_authored_separator() {
-        let source = "a := => (sq/1 => * . .; sq 7z);";
-        let expected = lex("a := { sq/1 => { * . . }; sq 7z };")
-            .unwrap()
-            .into_iter()
-            .map(|t| t.text)
-            .collect::<Vec<_>>();
-        assert_eq!(spell(source), expected);
-    }
-
-    #[test]
     fn mixed_explicit_cases_are_not_reused_as_pending_case_headers() {
         let offside = "value := + ?= 1b { 1b : 3z; _ : 0z; } =>\n    x := 4z\n    x\n";
         let explicit = "value := + ?= 1b { 1b : 3z; _ : 0z; } { x := 4z; x };";
@@ -1401,13 +1338,6 @@ mod tests {
     }
 
     #[test]
-    fn an_immediate_inline_match_subject_remains_a_plain_block() {
-        let offside = "f(x:z):z := ?= => (?1 x) =>\n    ?0 : 0z\n    ?1 n : n\n";
-        let explicit = "f(x:z):z := ?= { ?1 x } { ?0 : 0z; ?1 n : n; };";
-        assert_eq!(spell(offside), spell(explicit));
-    }
-
-    #[test]
     fn wrapped_first_local_definition_activates_the_implicit_scope() {
         let offside = "f(x:z):z :=\n    g(\n        y:z\n    ):z := + y 1z\n    g x\n";
         let explicit = "f(x:z):z := { g(y:z):z := + y 1z; g x };";
@@ -1415,7 +1345,7 @@ mod tests {
     }
 
     #[test]
-    fn legacy_shadowed_identifier_call_does_not_split_its_action_operand() {
+    fn shadowed_identifier_call_does_not_split_its_action_operand() {
         let source = "rev(x:z,y:!z):z := x;\nv := rev 2z\n!{ 9z };\n!^{ ! print v; };";
         let raw = lex(source).unwrap();
         assert_eq!(translate(source, raw.clone()).unwrap(), raw);
@@ -1438,22 +1368,10 @@ mod tests {
     }
 
     #[test]
-    fn many_same_line_inline_scopes_have_independent_virtual_anchors() {
-        let count = 8192;
-        let source = format!("xs := [{}];", "=> (1z) ".repeat(count));
-        let output = translate(&source, lex(&source).unwrap()).unwrap();
-        assert_eq!(output.len(), 5 + 3 * count);
-        for (opening, closing) in output
-            .iter()
-            .filter(|token| matches!(token.text.as_str(), "{" | "}"))
-            .collect::<Vec<_>>()
-            .chunks_exact(2)
-            .map(|pair| (pair[0], pair[1]))
-        {
-            assert_eq!(opening.start, opening.end);
-            assert_eq!(closing.start, closing.end);
-            assert!(source[opening.start..].starts_with("=>"));
-            assert!(source[closing.start..].starts_with(')'));
-        }
+    fn many_legacy_inline_scopes_report_the_first_authored_opener() {
+        let source = format!("xs := [{}]", "=> (1z) ".repeat(8192));
+        let error = translate(&source, lex(&source).unwrap()).unwrap_err();
+        assert!(error.message.contains("legacy inline computational scope"));
+        assert_eq!(error.start, source.find("=>").unwrap());
     }
 }

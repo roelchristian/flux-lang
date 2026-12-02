@@ -11,8 +11,7 @@ const PATTERN_NODES: usize = 256;
 
 impl Parser {
     pub(super) fn destructure_at(&self, at: usize, delimiter: &str) -> bool {
-        self.uses_current_morphology()
-            && matches!(self.at(at), "(" | ".{")
+        matches!(self.at(at), "(" | ".{")
             && self
                 .end_of_group(at)
                 .is_some_and(|end| self.at(end + 1) == delimiter)
