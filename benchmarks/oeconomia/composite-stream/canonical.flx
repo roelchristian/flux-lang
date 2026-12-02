@@ -1,0 +1,20 @@
+-- phase: inputs
+<< stream
+root := stream.range 1n 10n
+-- phase: transform
+source := stream[(* . .) ; root, (> . 1n) ; (< . 70n)]
+-- phase: bridge-window
+sum_window : [n] -> n => +/ .
+sums := @[] 3n sum_window source
+prefix := [: 3n sums
+short := [: 2n source
+short_windows := @[] 3n sum_window short
+-- phase: bridge-scan
+balances := :] 1n (\: &+ 0n prefix)
+-- phase: output
+!^ =>
+    ! print (stream.collect prefix)
+    ! print (stream.collect balances)
+    ! print (stream.collect prefix)
+    ! print (stream.collect short_windows)
+    ! print (stream.collect ([: 0n sums))

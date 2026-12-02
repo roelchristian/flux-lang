@@ -33,3 +33,5 @@ An attached key or a symbolic name may be clearer without making its expression 
 Run `cargo test --locked --test examples oeconomia::paired_sources_agree_in_checked_hir_and_both_execution_policies -- --nocapture` to print the observed-cost CSV. It records authored byte count, parser and compiler phase timings, expanded AST nodes and lambdas, HIR nodes/calls/closures/checked operation evidence, logical work, tracked peak allocation bytes and peak lexical frames. Timing is indicative only and peak bytes do not measure total process memory. The corpus deliberately does not require that compact and expanded spellings use identical amounts of work or memory. For a single checked source, the generic and optimized modes must agree on logical work.
 
 Separate checks cover selected checked export types and callable arities, shape and action evidence recorded by the checked interface, source-attributed failures and their precedence, and completed effects under host cancellation. Pair equivalence is scoped to the fixture contract, not raw HIR equality or a proof for all inputs.
+
+For full workflows and phase-level measurements, see [Oeconomia II](COMPOSITE.md).

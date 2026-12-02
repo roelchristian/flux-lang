@@ -1,6 +1,9 @@
 //! Oeconomia: a paired, executable source-economy corpus.
 use crate::support;
 
+#[path = "oeconomia_composite.rs"]
+mod composite;
+
 use flux_lang::{
     diagnostic::Category,
     hir::{self, ExprKind},
@@ -61,10 +64,14 @@ fn prepare(source: &parser::Program) -> Prepared<'_> {
     semantic::prepare(source, Mode::Script, Policy::TypedOnly).unwrap()
 }
 
-fn prepare_timed(program: &parser::Program) -> (Prepared<'_>, semantic::Timings) {
+fn prepare_timed<'a>(
+    name: &str,
+    form: &str,
+    program: &'a parser::Program,
+) -> (Prepared<'a>, semantic::Timings) {
     let mut timings = semantic::Timings::default();
-    let prepared =
-        semantic::prepare_timed(program, Mode::Script, Policy::TypedOnly, &mut timings).unwrap();
+    let prepared = semantic::prepare_timed(program, Mode::Script, Policy::TypedOnly, &mut timings)
+        .unwrap_or_else(|error| panic!("{name}/{form}: {error}"));
     (prepared, timings)
 }
 
@@ -83,9 +90,9 @@ struct SourceCosts {
     ast_lambdas: usize,
 }
 
-fn parse_measured(source: &str) -> (parser::Program, SourceCosts) {
+fn parse_measured(name: &str, form: &str, source: &str) -> (parser::Program, SourceCosts) {
     let start = Instant::now();
-    let program = parser::parse(source).unwrap();
+    let program = parser::parse(source).unwrap_or_else(|error| panic!("{name}/{form}: {error}"));
     let parse_ns = start.elapsed().as_nanos();
     let (ast_nodes, ast_lambdas) =
         program
@@ -111,12 +118,16 @@ fn parse_measured(source: &str) -> (parser::Program, SourceCosts) {
 
 #[test]
 fn paired_sources_agree_in_checked_hir_and_both_execution_policies() {
+    verify_pairs(PAIRS);
+}
+
+fn verify_pairs(pairs: &[Pair]) {
     println!("task,form,optimized,source_bytes,parse_ns,ast_nodes,ast_lambdas,resolve_ns,infer_ns,lower_and_validate_ns,hir_nodes,hir_calls,hir_closures,hir_evidence,work,peak_bytes,peak_frames");
-    for pair in PAIRS {
-        let (expanded, expanded_costs) = parse_measured(pair.expanded);
-        let (canonical, canonical_costs) = parse_measured(pair.canonical);
-        let (expanded, expanded_phases) = prepare_timed(&expanded);
-        let (canonical, canonical_phases) = prepare_timed(&canonical);
+    for pair in pairs {
+        let (expanded, expanded_costs) = parse_measured(pair.name, "expanded", pair.expanded);
+        let (canonical, canonical_costs) = parse_measured(pair.name, "canonical", pair.canonical);
+        let (expanded, expanded_phases) = prepare_timed(pair.name, "expanded", &expanded);
+        let (canonical, canonical_phases) = prepare_timed(pair.name, "canonical", &canonical);
         let entry = |program: &Prepared<'_>| {
             let hir = program.hir().unwrap();
             let node = &hir.arena[hir.entry.unwrap().0];

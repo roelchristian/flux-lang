@@ -1,0 +1,45 @@
+-- phase: imports
+<< act
+-- phase: inputs
+left : !z := ! =>
+    shown := ! print "invoice"
+    800z
+right : !z := ! =>
+    shown := ! print "adjustment"
+    -20z
+-- phase: bridge-lift
+pending := +@ left right
+-- phase: bridge-bind
+observe(x: z): !z := ! =>
+    shown := ! print x
+    x
+fee(x: z): !z := ! =>
+    shown := ! print "fee"
+    - x 5z
+plan := |>> =>
+    pending
+    observe
+    fee
+    observe
+-- phase: contextual
+positive : z -> ?z => ? (> . 0z) (?1 .) ?0
+square => ?1 (* . .)
+check : ?z -> ?z => |>> =>
+    positive
+    square
+-- phase: bridge-result
+reject : !(z ^ s) := ! =>
+    shown := ! print "rejected"
+    ^0 "invalid"
+after(x: z): !(z ^ s) := ! =>
+    shown := ! print "accepted"
+    ^1 (+ x 1z)
+failed := act.bind_result &after reject
+-- phase: output
+!^ =>
+    ! print "constructed"
+    first_run := ! plan
+    ! print first_run
+    ! print (! plan)
+    ! print (check (?1 first_run), check (?1 0z), check (?1 -1z))
+    ! print (^+ (! failed))

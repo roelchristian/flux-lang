@@ -1,0 +1,21 @@
+-- phase: imports
+-- phase: inputs
+x := [|[1z 2z] [3z 4z] [5z 6z]]
+w := [|[1z] [2z]]
+actual := [5z 8z 12z]
+-- phase: tensor
+fitted := +/*[2 1] x w
+columns := +/[1] x
+predicted := ,. fitted
+-- phase: bridge-residuals
+errors := [- .1 .2 ; *. predicted actual]
+-- phase: loss
+squares := [* . . ; errors]
+exceptions := [. ; squares, > . 1z]
+loss := +/ squares
+material_loss := +/ exceptions
+-- phase: output
+!^ =>
+    ! print (#. fitted, predicted)
+    ! print (,. columns, errors)
+    ! print (loss, material_loss, # exceptions)

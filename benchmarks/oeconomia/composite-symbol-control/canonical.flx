@@ -1,0 +1,11 @@
+-- phase: inputs
+xs := [10z 3z 2z]
+ys := [20z 4z 1z]
+-- phase: bridge-callable
+%%/2 : z -> z -> z => -
+a := %%/ xs
+b := %%/ ys
+c := %% 20z 10z
+-- phase: output
+!^ =>
+    ! print (a, b, c, %% 4z 1z)
