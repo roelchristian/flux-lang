@@ -338,6 +338,10 @@
     "stdout": "constructed\nopen outer\n(open inner, 4)\n(use, 4, 7)\n(close inner, 4, 7)\n(close outer, 4)\nok 11\nopen outer\n(open inner, 4)\n(use, 4, 7)\n(close inner, 4, 7)\n(close outer, 4)\nerr after_acquisition both_failed after_acquisition both_failed use rejected err inner close failed err outer close failed\n"
   },
   {
+    "entry": "examples/modules/effects/acquisition-demo.flx",
+    "stdout": "constructed\n(open, outer)\n(open, inner)\n(open, third)\n(use, (4, 7, 9))\n(close, third, 9)\n(close, inner, 7)\n(close, outer, 4)\nok 20\n(open, outer)\n(open, inner)\n(open, third)\n(use, (4, 7, 9))\n(close, third, 9)\n(close, inner, 7)\n(close, outer, 4)\nok 20\n"
+  },
+  {
     "entry": "examples/modules/effects/finalization-demo.flx",
     "stdout": "suspended\nwork\nclose\nerr both_failed primary err 13\nwork\nclose\nerr both_failed primary err 13\n"
   },

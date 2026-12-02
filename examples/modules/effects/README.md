@@ -1,5 +1,10 @@
 # Source-level effect composition
 
+For dependent resource acquisition, [composable acquisitions](acquisition.md)
+provides suspended `make`, `map`, `bind`, and `using` plans with reverse
+release order and complete typed cleanup outcomes. Its flat obligation
+list uses the iterative Action interpreter.
+
 Run `flux examples/modules/effects/composition-demo.flx` for the checked
 `compose[F,G,A]` wrapper. Its value has the ordered nesting `F[G[A]]`.
 `wrap` and `unwrap` retain that exact nesting. `map F VALUE` changes the
