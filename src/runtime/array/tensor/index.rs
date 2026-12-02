@@ -1,15 +1,13 @@
 //! Explicit gather and immutable replacement of one checked dense axis.
 
 use super::super::{
-    algebra::axis, as_seq, error, exact_index, invariant, resources, volume, Dense, Eval, Rc, Span,
-    R, V,
+    algebra::axis, as_seq, error, exact_index, invariant, one_based_index, resources, volume,
+    Dense, Eval, Rc, Span, R, V,
 };
 
 fn position(value: &V, width: usize, span: Span) -> R<Option<usize>> {
-    Ok(exact_index(value)
-        .map_err(|e| invariant(span, e))?
-        .checked_sub(1)
-        .filter(|&index| index < width))
+    let index = exact_index(value).map_err(|e| invariant(span, e))?;
+    Ok(one_based_index(index, width))
 }
 
 fn valid_indices(items: &[V], width: usize, eval: &mut Eval<'_>, span: Span) -> R<bool> {
