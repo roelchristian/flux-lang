@@ -1646,7 +1646,7 @@ fn exported_module_aliases_use_the_same_typed_operations() {
     let source = r#"
 << "io" : out
 << "statistics" : stat
-<< "table" : tbl
+<< "df" : tbl
 row :: { k:z }
 t:#row := #[row { k := 2z }]
 summ(k:z,g:#row) := .{ k := k, size := # g }

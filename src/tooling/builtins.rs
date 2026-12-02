@@ -23,7 +23,9 @@ fn prelude(name: &str) -> bool {
 fn list() -> String {
     let mut names = BTreeSet::new();
     let mut recognized = BTreeSet::new();
-    let mut historical: BTreeSet<_> = builtins::historical_function_spellings().collect();
+    let mut historical: BTreeSet<_> = builtins::historical_function_spellings()
+        .chain(builtins::retired_spellings())
+        .collect();
     for info in builtins::REGISTRY {
         for name in std::iter::once(info.canonical)
             .chain(info.aliases.iter().copied())
@@ -395,7 +397,8 @@ pub fn builtin_documentation(name: Option<&str>) -> Option<String> {
         axis_qualifiers(name, &mut out);
         return Some(out);
     }
-    let Some(info) = builtins::lookup(name) else {
+    let historical = builtins::concordia_replacement(name);
+    let Some(info) = builtins::lookup(historical.unwrap_or(name)) else {
         if let Some((status, meaning)) = builtins::structural_syntax(name) {
             let mut out = format!("{name}\nForm: structural syntax, not a callable operator.\n");
             if let SyntaxStatus::Historical { replacement } = status {
@@ -422,7 +425,6 @@ pub fn builtin_documentation(name: Option<&str>) -> Option<String> {
             _ => namespace_documentation(name),
         };
     };
-    let historical = builtins::concordia_replacement(name);
     let mut out = format!("{}\n", info.canonical);
     if name != info.canonical {
         writeln!(&mut out, "Requested alias: {name}").unwrap();
@@ -437,7 +439,7 @@ pub fn builtin_documentation(name: Option<&str>) -> Option<String> {
             }
             out.push_str(".\n");
         }
-        if !prelude(name) && namespace(name).is_none() {
+        if historical.is_none() && !prelude(name) && namespace(name).is_none() {
             out.push_str("Visibility: this alias is for registry lookup only.\n");
         }
     }

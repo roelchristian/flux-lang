@@ -168,3 +168,11 @@ The pinned tree also preserves the old lexer/profile and migration tests,
 including its intermediate conversions, unsupported drafts, and checked
 equivalence gates. From that checkout use `cargo test --locked --test tooling`
 to re-run them; these fixtures are not regular tests of the current grammar.
+
+
+The old `table` native namespace is retired; its former 15 exports had
+the same registered operation and arity as the corresponding `df`
+members. Renaming only the imported namespace (`<< "df" : table`) keeps
+the same lexical alias. `stats` and `statistics` are not removed or
+automatically rewritten: at least their legacy `sd` differs from
+`stat.sd` on wide, closely spaced data.

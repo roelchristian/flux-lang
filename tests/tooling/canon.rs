@@ -177,3 +177,47 @@ fn signa_diagnostics_and_help_distinguish_syntax_status() {
     assert!(historical.split_whitespace().any(|word| word == "@?"));
     assert!(unimplemented.split_whitespace().any(|word| word == "~="));
 }
+
+#[test]
+fn unexported_statistical_aliases_are_not_registry_entries() {
+    for namespace in ["stats", "statistics"] {
+        for operation in ["med", "var"] {
+            let spelling = format!("{namespace}.{operation}");
+            assert!(flux_lang::builtins::lookup(&spelling).is_none());
+            let source = format!("<< {namespace}\nvalue := {spelling} [1z 2z]\n");
+            let fixture = TempDir::with_script("unexported-stat", "source.flx", &source);
+            let out = script_output(fixture.path(), ["check"], "source.flx");
+            assert!(!out.status.success() && out.stdout.is_empty(), "{out:?}");
+            assert!(String::from_utf8_lossy(&out.stderr).contains(&spelling));
+        }
+    }
+}
+
+#[test]
+fn legacy_standard_deviation_is_not_a_stat_sd_alias() {
+    check_and_run(
+        r#"<< stats
+<< stat
+values := [10000000000000000r 10000000000000002r]
+!^ =>
+    ! print (stats.sd values, stat.sd values)
+"#,
+        b"(?1 1.4142135623730951, ?1 1)\n",
+    );
+}
+
+#[test]
+fn retired_native_table_namespace_has_no_callable_exports() {
+    let retired = TempDir::with_script("retired-table-namespace", "old.flx", "<< table\n");
+    let output = script_output(retired.path(), ["check"], "old.flx");
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("unknown native namespace `table`"));
+    let canonical = TempDir::with_script(
+        "canonical-table-namespace",
+        "new.flx",
+        "<< \"df\" : table\nrows := #[.{x := 2z}]\nresult := table.take 1n rows\n!^ =>\n    ! print .x result\n",
+    );
+    let output = script_output(canonical.path(), ["run-hir"], "new.flx");
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(output.stdout, b"[2]\n");
+}
