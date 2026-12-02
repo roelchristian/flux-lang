@@ -522,6 +522,7 @@ const ARRAYS_012: &[&str] = &[
 ];
 
 const DENSE_ARRAYS: &[Case] = &[
+    ("arr.get", "arr.get [2n 1n] m", "3"),
     ("form", "dim (form [2n] [1z 2z])", "[2]"),
     ("arr.axes", ",. (arr.axes [2n 1n] m)", "[1 3 2 4]"),
     ("arr.sect", ",. (arr.sect [2n 1n] [1n 2n] m)", "[3 4]"),

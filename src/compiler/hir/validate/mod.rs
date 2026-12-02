@@ -638,6 +638,12 @@ pub fn validate(p: &HirProgram) -> Result<(), Error> {
                     )?;
                 }
                 if let Target::Builtin(op) = t {
+                    if *op == CoreOp::ArrayGet {
+                        return Err(invalid(
+                            at,
+                            "arr.get requires a direct call; use a shaped wrapper for first-class access",
+                        ));
+                    }
                     let spec = builtins::for_operation(*op).expect("validated target");
                     if capabilities::has_class_contract(*op) {
                         capabilities.reference(*op, spec.arity, &node.ty, at)?;

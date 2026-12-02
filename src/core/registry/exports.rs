@@ -55,7 +55,7 @@ const CLOCK: &[Member] = exports!("clock": "now", "monotonic");
 const DT: &[Member] = exports!("dt": "days", "date");
 const JSON: &[Member] = exports!("json": "encode", "decode");
 const ARR: &[Member] = exports!(
-    "arr": "reshape", "shape", "ravel", "at", "map", "zip",
+    "arr": "reshape", "shape", "ravel", "at", "get", "map", "zip",
     "outer", "rankmap", "scan", "windows", "select", "grade", "permute",
     "axes", "sect", "red", "fold", "scana", "dot", "mul", "diag",
     "rank", "rank2", "stack", "reds", "folds", "contract", "gather", "scatter", "window", "@[]", "conv"

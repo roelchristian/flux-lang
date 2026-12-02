@@ -1,12 +1,13 @@
+<< arr
 readings := [(2z, 3z, 2100z) (1z, 2z, 950z) (2z, 1z, 1975z) (1z, 3z, 1075z) (2z, 2z, 2000z) (1z, 1z, 1025z)]
 invalid := +: ([: 5n readings) [(1z, 2z, 1025z)]
 too_large := +: [(2z, 3z, 1000001z)] (:] 1n readings)
-targets := [1000z 2000z]
+targets := [|1000z 2000z]
 coords := [(1z, 1z) (1z, 2z) (1z, 3z) (2z, 1z) (2z, 2z) (2z, 3z)]
 
 key : (z, z, z) -> (z, z) => (.1, .2)
 bounded : z -> b => && (>= . -1000000z) (<= . 1000000z)
-offset(row: (z, z, z)): z := - (.3 row) (?? 0z (.: (? (= (.1 row) 1z) 1n 2n) targets))
+offset(row: (z, z, z)): z := - (.3 row) (? (= (.1 row) 1z) (arr.get [1n] targets) (arr.get [2n] targets))
 sq : z -> z => * . .
 
 summary(xs: [(z, z, z)]): s ^ s :=
@@ -17,9 +18,9 @@ summary(xs: [(z, z, z)]): s ^ s :=
         ^? (? (== (?: bounded values) values) (^1 ()) (^0 "invalid range"))
         positions := @: offset ordered
         matrix : [|z | 2 3] := #* [2n 3n] positions
-        totals := ,. (+/[2] matrix)
+        totals := +/[2] matrix
         count := # (?: (|| (> . 50z) (< . -50z)) positions)
-        $"{?? 0z (.: 1n totals)} {?? 0z (.: 2n totals)} {+/sq positions} {count}"
+        $"{arr.get [1n] totals} {arr.get [2n] totals} {+/sq positions} {count}"
 
 line(xs: [(z, z, z)]): s :=
     ^= (summary xs) =>

@@ -1,6 +1,7 @@
 #[path = "../support/mod.rs"]
 mod support;
 
+mod acquisition;
 mod array_calculus;
 mod array_views;
 mod arrays;
@@ -29,6 +30,7 @@ mod row_runtime;
 mod rows;
 mod runtime_io;
 mod script;
+mod shape_safe_access;
 mod specialised_arrays;
 mod statistica;
 mod stdlib;
