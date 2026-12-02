@@ -4,6 +4,9 @@ use crate::support;
 #[path = "oeconomia_composite.rs"]
 mod composite;
 
+#[path = "oeconomia_projection.rs"]
+mod projection;
+
 use flux_lang::{
     diagnostic::Category,
     hir::{self, ExprKind},
