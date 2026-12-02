@@ -1,4 +1,4 @@
-<< "str"
+<< str
 
 -- The same visible letter can have one or two Unicode scalars.
 

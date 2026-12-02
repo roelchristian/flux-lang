@@ -1,5 +1,5 @@
-<< "lin"
-<< "arr"
+<< lin
+<< arr
 
 near_zero/1 : r -> b => < | 1e-12r
 close/2 : array[r] -> array[r] -> b => &&/ (@: near_zero (,. (- $1 $2)))

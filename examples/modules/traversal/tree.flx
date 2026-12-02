@@ -1,5 +1,5 @@
->> (tree, map, fold, traverse)
-<< "stream"
+>> tree map fold traverse
+<< stream
 << "./ordered.flx" : ordered
 
 tree[~a] ::

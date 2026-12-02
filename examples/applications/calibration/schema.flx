@@ -1,4 +1,4 @@
->> (measurement, reference, count, finding)
+>> measurement reference count finding
 
 measurement ::
     sample      : s

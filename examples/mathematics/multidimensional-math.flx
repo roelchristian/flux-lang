@@ -1,4 +1,4 @@
-<< "math"
+<< math
 
 --- Checked first-class and direct math calls preserve dense shapes.
 

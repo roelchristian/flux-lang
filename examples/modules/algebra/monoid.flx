@@ -1,6 +1,6 @@
 -- Every combination is selected by a checked witness, not by the payload type.
 
->> (semigroup, monoid, reduce1, reduce, scan, writer, tell, writer_pure, writer_map, writer_bind, validation, validate_map, validate_ap)
+>> semigroup monoid reduce1 reduce scan writer tell writer_pure writer_map writer_bind validation validate_map validate_ap
 
 semigroup[~a] ::
     combine/2 : ~a -> ~a -> ~a

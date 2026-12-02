@@ -1,5 +1,5 @@
 << "./optional-transformer.flx" : raw
->> (optional_t, wrap, unwrap, pure, lift, map, ap, bind, recover)
+>> optional_t wrap unwrap pure lift map ap bind recover
 
 optional_t[~m/1, ~a] ::
     value : ~m[?~a]

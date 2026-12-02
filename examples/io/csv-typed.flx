@@ -1,5 +1,5 @@
-<< "csv"
-<< "res"
+<< csv
+<< res
 
 sample ::
     name    : s

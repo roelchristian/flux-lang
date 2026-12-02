@@ -1,7 +1,7 @@
-<< "df"
+<< df
 << "schema.flx" : s
 
->> (raw_counts, repeated)
+>> raw_counts repeated
 
 tagged ::
     sample    : s

@@ -1,4 +1,4 @@
->> (rectangle, area, perimeter, volume)
+>> rectangle area perimeter volume
 rectangle ::
     width  : q
     height : q

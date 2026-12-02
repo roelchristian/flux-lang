@@ -1,4 +1,4 @@
-<< "io"
+<< io
 
 !^ =>
     first := ^? ! io.readln

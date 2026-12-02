@@ -1,6 +1,6 @@
-<< "infer"
-<< "rng"
-<< "stat"
+<< infer
+<< rng
+<< stat
 
 --- The sample mean is exactly at the null hypothesis.
 

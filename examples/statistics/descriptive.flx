@@ -1,6 +1,6 @@
 --- Mean, median and population variance are exact for this rational sample.
 
-<< "stat"
+<< stat
 
 xs := [2q 4q 4q 4q 5q 5q 7q 9q]
 

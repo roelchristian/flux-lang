@@ -1,5 +1,5 @@
->> (identity, twice, ordered, tidy, clean)
-<< "str" : text
+>> identity twice ordered tidy clean
+<< str : text
 
 identity: ~a -> ~a := .
 twice/1 : ~a -> ~a | num ~a => + . .

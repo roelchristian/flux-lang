@@ -1,6 +1,6 @@
-<< "csv"
-<< "df"
-<< "stat"
+<< csv
+<< df
+<< stat
 
 err ::
     | data csverr
