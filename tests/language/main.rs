@@ -78,3 +78,5 @@ mod vocatio;
 
 mod traversatio_dense;
 mod traversatio_ordered;
+
+mod type_aliases;

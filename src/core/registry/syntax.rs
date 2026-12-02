@@ -248,7 +248,8 @@ pub(crate) fn structural_syntax(spelling: &str) -> Option<(SyntaxStatus, &'stati
     Some(match spelling {
         "=>" => (active, "Introduce a body whose grammar is determined by its header."),
         ":=" => (active, "Introduce an immutable value or callable body."),
-        "::" => (active, "Declare a type or schema."),
+        "::" => (active, "Declare a nominal type or schema."),
+        "::=" => (active, "Declare a module-local transparent type alias."),
         "->" => (active, "Separate a function input from its result in a type, or introduce a lambda body."),
         "<<" => (active, "Import a native namespace or a source module."),
         ">>" => (active, "Export declarations from a source module."),

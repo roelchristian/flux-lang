@@ -709,7 +709,9 @@ fn lex_compact<const MORPHOLOGY: bool, const BLOCK_COMMENTS: bool, const APPLICA
                     .position(|byte| !byte.is_ascii_whitespace())
                     .is_some_and(|at| rest[at..].starts_with(b"=>"))
         });
-        if dense {
+        if BLOCK_COMMENTS && bytes.starts_with(b"::=") {
+            Some("::=")
+        } else if dense {
             Some("[|")
         } else if bytes.starts_with(b".=[") {
             Some(".=")

@@ -246,7 +246,7 @@ fn item<'a>(mut tokens: impl Iterator<Item = Lexeme<'a>> + Clone) -> Item {
             depth = next;
         } else if depth == 0 {
             match token.text {
-                ":=" | "::" => return Item::Declaration,
+                ":=" | "::" | "::=" => return Item::Declaration,
                 ";" | ITEM_BOUNDARY | "=>" => break,
                 _ => {}
             }
@@ -299,7 +299,10 @@ fn declaration_head(
         }
     }
     let next = tokens.get(first + 1)?.text.as_str();
-    if !matches!(next, ":=" | "::" | ":" | ":#" | "(" | "[" | "/" | "=>") {
+    if !matches!(
+        next,
+        ":=" | "::" | "::=" | ":" | ":#" | "(" | "[" | "/" | "=>"
+    ) {
         return None;
     }
     if next == "=>" {
@@ -347,7 +350,7 @@ fn declaration_head(
         }
         let text = tokens[cursor].text.as_str();
         match text {
-            ":=" | "::" => return Some(cursor),
+            ":=" | "::" | "::=" => return Some(cursor),
             "=>" if modern => return Some(cursor),
             ";" | "=>" => return None,
             _ if Delimiter::opening(text).is_some() || Delimiter::closing(text).is_some() => {

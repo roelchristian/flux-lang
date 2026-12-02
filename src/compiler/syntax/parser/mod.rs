@@ -34,6 +34,7 @@ mod tacit;
 #[cfg(test)]
 mod tests;
 mod text_templates;
+mod type_aliases;
 
 pub use annotation::{
     parse_type_annotation, parse_type_annotation_with_syntax, ActionEffectRow, ArrayDimension,
@@ -170,6 +171,7 @@ struct Parser {
     eof: usize,
     scopes: Vec<HashMap<String, Binding>>,
     type_scopes: Vec<HashMap<String, String>>,
+    type_aliases: type_aliases::Aliases,
     native_type_names: HashSet<String>,
     source_interfaces: Vec<ImportedModule>,
     links: HashMap<String, String>,
