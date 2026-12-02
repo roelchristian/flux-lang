@@ -215,12 +215,7 @@ impl Parser {
             Position::Callback,
             &mut captures,
         )?;
-        self.validate_tacit_closure(&term, 0, &captures)?;
-        if captures.is_empty() {
-            Ok(function(term, cx, &mut self.origins, false))
-        } else {
-            Ok(self.finish_tacit_closure(term, cx, captures))
-        }
+        self.finish_validated_callback(term, cx, captures)
     }
 
     /// Layout-delimited anonymous forms use the same modern body as the
@@ -290,12 +285,7 @@ impl Parser {
             kind,
             span: start..self.toks[self.pos - 1].end,
         };
-        self.validate_tacit_closure(&tacit, 0, &captures)?;
-        if captures.is_empty() {
-            Ok(function(tacit, cx, &mut self.origins, false))
-        } else {
-            Ok(self.finish_tacit_closure(tacit, cx, captures))
-        }
+        self.finish_validated_callback(tacit, cx, captures)
     }
 
     fn implicit_anonymous_context(&self) -> PResult<Context> {
@@ -350,8 +340,8 @@ impl Parser {
         // even in canonical syntax: wrapping a nested function or modifier in
         // an invocation-time closure would delay its own eager captures.
         // The canonical callback parsing rules above are independent of this.
-        if captures.is_empty() && implicit {
-            Ok(function(tacit, cx, &mut self.origins, false))
+        if implicit {
+            Ok(self.finish_implicit_tacit_value(tacit, cx, captures))
         } else {
             Ok(self.finish_tacit_closure(tacit, cx, captures))
         }
@@ -496,11 +486,31 @@ impl Parser {
         if !ends.contains(&self.peek()) {
             return self.err(expected_end);
         }
+        self.finish_validated_callback(tacit, cx, captures)
+    }
+
+    fn finish_validated_callback(
+        &mut self,
+        tacit: Tacit,
+        context: Context,
+        captures: Vec<Capture>,
+    ) -> PResult<Expr> {
         self.validate_tacit_closure(&tacit, 0, &captures)?;
+        Ok(self.finish_implicit_tacit_value(tacit, context, captures))
+    }
+
+    // An uncaptured function-valued root constructs that value immediately.
+    // Explicit anonymous forms and named declarations retain their own closure rules.
+    fn finish_implicit_tacit_value(
+        &mut self,
+        tacit: Tacit,
+        context: Context,
+        captures: Vec<Capture>,
+    ) -> Expr {
         if captures.is_empty() {
-            Ok(function(tacit, cx, &mut self.origins, false))
+            function(tacit, context, &mut self.origins, false)
         } else {
-            Ok(self.finish_tacit_closure(tacit, cx, captures))
+            self.finish_tacit_closure(tacit, context, captures)
         }
     }
 
@@ -1412,12 +1422,7 @@ impl Parser {
             kind: Kind::Record(fields),
             span: start..self.toks[self.pos - 1].end,
         };
-        self.validate_tacit_closure(&tacit, 0, &captures)?;
-        Ok(if captures.is_empty() {
-            function(tacit, context, &mut self.origins, false)
-        } else {
-            self.finish_tacit_closure(tacit, context, captures)
-        })
+        self.finish_validated_callback(tacit, context, captures)
     }
 
     fn modern_record_fields(
