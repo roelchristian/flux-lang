@@ -114,3 +114,16 @@ values := [|[1r 2r 3r] [4r 5r 6r]]
     assert!(prefixes.contains(b"begin\n".as_slice()));
     assert!(prefixes.contains(complete.as_slice()));
 }
+
+#[test]
+fn mixed_decimal_comparison_needs_no_new_stored_coefficient() {
+    assert_canonical_runtime_success(
+        r#"
+!^ =>
+    ! print (< 8d 0.0001d, > 8d 0.0001d, = 0d 0.0001d)
+    ! print (< -8d -0.0001d, = 0.00d 0.0000d, = 0.1d 0.10d)
+"#,
+        &[("FLUX_MAX_EXACT_BITS", "6")],
+        "(0b, 1b, 0b)\n(1b, 1b, 1b)\n",
+    );
+}

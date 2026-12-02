@@ -114,8 +114,23 @@ impl Decimal {
         self.coefficient.is_negative()
     }
 
-    pub(in crate::hir_eval) fn order_at_same_scale(&self, other: &Self) -> Option<Ordering> {
-        (self.scale == other.scale).then(|| self.coefficient.cmp(&other.coefficient))
+    pub(in crate::hir_eval) fn numeric_order(&self, other: &Self) -> Ordering {
+        if self.scale == other.scale
+            || self.coefficient.sign() != other.coefficient.sign()
+            || self.coefficient.is_zero()
+        {
+            return self.coefficient.cmp(&other.coefficient);
+        }
+        // A common positive decimal denominator preserves signed order.
+        // Align only the smaller scale instead of forming and reducing two
+        // full rationals. The aligned coefficient is transient comparison
+        // scratch, not a stored decimal subject to a result coefficient cap.
+        if self.scale < other.scale {
+            (&self.coefficient * pow10(other.scale - self.scale)).cmp(&other.coefficient)
+        } else {
+            self.coefficient
+                .cmp(&(&other.coefficient * pow10(self.scale - other.scale)))
+        }
     }
 
     pub(in crate::hir_eval) fn exact(&self) -> NumericResult<BigRational> {
@@ -378,6 +393,29 @@ mod tests {
                 .unwrap_err(),
             SCALE_LIMIT
         );
+    }
+
+    #[test]
+    fn mixed_scale_order_matches_independent_rational_comparison() {
+        let signed = [-1050, -100, -10, -1, 0, 1, 10, 100, 1050];
+        let scales = [0, 1, 2, 17, 256, 4096, MAX_DECIMAL_SCALE];
+        let mut values: Vec<_> = scales
+            .into_iter()
+            .flat_map(|scale| {
+                signed
+                    .into_iter()
+                    .map(move |value| Decimal::new(BigInt::from(value), scale).unwrap())
+            })
+            .collect();
+        values.extend([-1, 1].into_iter().map(|sign| {
+            Decimal::new((BigInt::one() << 512usize) * BigInt::from(sign), 257).unwrap()
+        }));
+        let exact: Vec<_> = values.iter().map(|item| item.exact().unwrap()).collect();
+        for (i, left) in values.iter().enumerate() {
+            for (j, right) in values.iter().enumerate() {
+                assert_eq!(left.numeric_order(right), exact[i].cmp(&exact[j]));
+            }
+        }
     }
 
     #[test]
