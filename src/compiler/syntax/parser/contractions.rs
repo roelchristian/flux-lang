@@ -71,7 +71,7 @@ pub(super) struct Contraction {
     pub(super) lex: Skeleton,
     pub(super) arity: usize,
     pub(super) span: Range<usize>,
-    axes: Option<[usize; 2]>,
+    axes: Option<[Vec<usize>; 2]>,
 }
 
 fn call(op: &str, args: Vec<Expr>, span: &Range<usize>, origins: &mut Vec<Origin>) -> Expr {
@@ -102,12 +102,15 @@ impl Contraction {
         inputs: Vec<Located>,
         origins: &mut Vec<Origin>,
     ) -> Expr {
-        if let Some(axes) = self.axes {
+        if let Some(axes) = &self.axes {
             let mut args: Vec<_> = axes
-                .into_iter()
-                .map(|axis| {
-                    let axis = originated(Expr::Num(format!("{axis}n")), None, origins);
-                    originated(Expr::Array(vec![axis]), Some(self.span.clone()), origins)
+                .iter()
+                .map(|vector| {
+                    let axes = vector
+                        .iter()
+                        .map(|axis| originated(Expr::Num(format!("{axis}n")), None, origins))
+                        .collect();
+                    originated(Expr::Array(axes), Some(self.span.clone()), origins)
                 })
                 .collect();
             let op = if reducer == "+/" && matches!(&mapping.0, Expr::Ref(name) if name == "*") {
@@ -205,9 +208,11 @@ impl Parser {
             let close = self.end_of_group(after_map).ok_or_else(|| {
                 Error::new(open.start, "unclosed contraction axis qualifier").with_excerpt(open.end)
             })?;
-            if arity != 2 || close != after_map + 3 {
-                return Err(Error::new(open.start, "contraction axes require a binary mapper and exactly two one-based axis literals")
-                    .with_excerpt(self.toks[close].end));
+            if arity != 2 {
+                return Err(
+                    Error::new(open.start, "contraction axes require a binary mapper")
+                        .with_excerpt(self.toks[close].end),
+                );
             }
             let axis = |i: usize| {
                 let token = &self.toks[i];
@@ -223,10 +228,46 @@ impl Parser {
                         .with_excerpt(token.end)
                     })
             };
-            (
-                Some([axis(after_map + 1)?, axis(after_map + 2)?]),
-                close + 1,
-            )
+            let axes = if self.grammar.economia() && self.at(after_map + 1) == "[" {
+                let mut cursor = after_map + 1;
+                let mut vector = || -> PResult<Vec<usize>> {
+                    if self.at(cursor) != "[" {
+                        return Err(Error::new(
+                            self.toks[cursor].start,
+                            "expected an axis vector",
+                        ));
+                    }
+                    let end = self
+                        .end_of_group(cursor)
+                        .expect("nested qualifier delimiters");
+                    if end - cursor - 1 > crate::core::shape::MAX_RANK {
+                        return Err(Error::new(
+                            self.toks[cursor].start,
+                            "contraction axis vector exceeds dense rank limit",
+                        ));
+                    }
+                    let values = (cursor + 1..end).map(axis).collect::<PResult<Vec<_>>>()?;
+                    cursor = end + 1;
+                    Ok(values)
+                };
+                let left = vector()?;
+                let right = vector()?;
+                if cursor != close || left.len() != right.len() {
+                    return Err(Error::new(
+                        open.start,
+                        "contraction expects exactly two axis vectors of equal width",
+                    )
+                    .with_excerpt(self.toks[close].end));
+                }
+                [left, right]
+            } else {
+                if close != after_map + 3 {
+                    return Err(Error::new(open.start, "contraction axes require two one-based axis literals or two equal-width vectors")
+                        .with_excerpt(self.toks[close].end));
+                }
+                [vec![axis(after_map + 1)?], vec![axis(after_map + 2)?]]
+            };
+            (Some(axes), close + 1)
         } else {
             (None, after_map)
         };

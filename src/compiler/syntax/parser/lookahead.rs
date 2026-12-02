@@ -121,7 +121,9 @@ impl Parser {
     pub(super) fn unary_callback_marker(&self, name: usize) -> PResult<()> {
         if !matches!(
             self.grammar,
-            super::MigrationProfile::Current | super::MigrationProfile::PreApplicatio
+            super::MigrationProfile::Current
+                | super::MigrationProfile::PreApplicatio
+                | super::MigrationProfile::PreEconomia
         ) || !matches!(self.at(name + 3), ":" | ":#")
             || self.declared_arity(name)?.0 != 1
         {
@@ -184,6 +186,19 @@ impl Parser {
                     } else if self.infers_tacit_inputs() {
                         pending.local_values.push(at);
                     }
+                }
+            } else if self.alias_head_at(i).is_some() {
+                if !root {
+                    return Err(Error::new(
+                        self.toks[i].start,
+                        "type aliases must be declared at module root",
+                    ));
+                }
+                if !type_names.insert(n.clone()) {
+                    return Err(Error::new(
+                        self.toks[i].start,
+                        format!("duplicate type {n}"),
+                    ));
                 }
             } else if self.def_at(i) {
                 let type_head = self.type_head(i);

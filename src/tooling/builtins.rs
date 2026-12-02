@@ -304,6 +304,9 @@ fn kernel_name(op: CoreOp) -> String {
 }
 
 fn axis_qualifiers(name: &str, out: &mut String) {
+    if name == ".:" {
+        out.push_str("Attached .:#[COORDS] ARRAY lowers to arr.get and requires statically in-bounds literal coordinates.\n");
+    }
     for form in crate::core::morphology::axis_forms(name) {
         if form.builtin == crate::core::applicatio::RANK_MAP {
             let maximum = crate::core::applicatio::MAX_ALIGNED_WIDTH;

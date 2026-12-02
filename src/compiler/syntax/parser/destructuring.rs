@@ -1,8 +1,7 @@
 //! Shape-only, irrefutable binding patterns shared by declaration discovery
 //! and lowering. The existing checked match owns the shape proof.
 use super::{
-    originated, Binding, Expr, MatchCase, MatchPattern, MatchPatternKind, MigrationProfile,
-    PResult, Parser, Stmt,
+    originated, Binding, Expr, MatchCase, MatchPattern, MatchPatternKind, PResult, Parser, Stmt,
 };
 use crate::{lexer::is_ident, Error};
 use std::collections::HashSet;
@@ -12,7 +11,7 @@ const PATTERN_NODES: usize = 256;
 
 impl Parser {
     pub(super) fn destructure_at(&self, at: usize, delimiter: &str) -> bool {
-        matches!(self.grammar, MigrationProfile::Current)
+        self.grammar.economia()
             && matches!(self.at(at), "(" | ".{")
             && self
                 .end_of_group(at)

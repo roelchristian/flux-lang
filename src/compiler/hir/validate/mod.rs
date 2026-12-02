@@ -271,6 +271,9 @@ fn target(
                         | CoreOp::Default
                         | CoreOp::ComprehensionDictionary
                         | CoreOp::ComprehensionRows
+                        | CoreOp::ComprehensionEntries
+                        | CoreOp::SequenceZipProduct
+                        | CoreOp::SequenceCartesianProduct
                         | CoreOp::InclusiveScan
                         | CoreOp::ArrayInclusiveScanAxis
                         | CoreOp::RenderScalar
@@ -779,6 +782,54 @@ pub fn validate(p: &HirProgram) -> Result<(), Error> {
                 }
                 if let Target::Builtin(op) = t {
                     let spec = builtins::for_operation(*op).expect("validated target");
+                    if matches!(
+                        op,
+                        CoreOp::SequenceZipProduct | CoreOp::SequenceCartesianProduct
+                    ) {
+                        let accepted = match (&p.node(ids[0]).ty, &node.ty) {
+                            (Type::Never, Type::Never) => true,
+                            (Type::Tuple(sources), Type::Seq(item)) => match item.as_ref() {
+                                Type::Tuple(output) => {
+                                    crate::core::comprehensio::PRODUCT_WIDTH
+                                        .contains(&sources.len())
+                                        && sources.len() == output.len()
+                                        && sources.iter().zip(output).all(|(source, out)| {
+                                            matches!(source, Type::Seq(input)
+                                                if operations::relational_same(input, out))
+                                        })
+                                }
+                                _ => false,
+                            },
+                            _ => false,
+                        };
+                        if !accepted {
+                            return Err(invalid(
+                                at,
+                                "invalid HIR counted sequence product signature",
+                            ));
+                        }
+                    }
+                    if *op == CoreOp::ComprehensionEntries {
+                        let accepted = match (&p.node(ids[0]).ty, &node.ty) {
+                            (Type::Never, Type::Never) => true,
+                            (Type::Seq(source), Type::Seq(output))
+                            | (Type::Table(source), Type::Table(output)) => {
+                                operations::relational_same(source, output)
+                            }
+                            (Type::Dict(key, value), Type::Seq(item)) => match item.as_ref() {
+                                Type::Tuple(pair) => matches!(pair.as_slice(), [k, v]
+                                    if operations::relational_same(key, k) && operations::relational_same(value, v)),
+                                _ => false,
+                            },
+                            _ => false,
+                        };
+                        if !accepted {
+                            return Err(invalid(
+                                at,
+                                "invalid HIR dictionary entry generator signature",
+                            ));
+                        }
+                    }
                     if *op == CoreOp::ComprehensionRows {
                         let accepted = match (&p.node(ids[0]).ty, &node.ty) {
                             (Type::Never, Type::Never) => true,

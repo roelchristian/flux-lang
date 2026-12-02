@@ -167,6 +167,13 @@ impl Analyzer<'_> {
             }
             return Ok(());
         }
+        if matches!(self.parser.at(start), "|>" | "|>>") && self.parser.compact_pipeline_at(start) {
+            if collect {
+                self.evidence.require(self.parser, 1, start)?;
+            }
+            self.at = self.group(start + 1, end).map_or(end, |close| close + 1);
+            return Ok(());
+        }
         if let Some(form) = self.operator_form(start, OperatorPosition::Tacit)? {
             self.at = form.end();
             if form.consumes_tacit_operands(root) && self.at < end && !boundary(self.text()) {
@@ -453,6 +460,10 @@ impl Analyzer<'_> {
             self.at = self.group(start, end).map_or(end, |close| close + 1);
             return self.ordinary(end, depth + 1);
         }
+        if self.parser.compact_pipeline_at(start) {
+            self.at = self.group(start + 1, end).map_or(end, |close| close + 1);
+            return Ok(());
+        }
         if let Some(close) = self
             .group(start, end)
             .or_else(|| self.attached_comprehension_close(start, end))
@@ -483,6 +494,13 @@ impl Analyzer<'_> {
         let word = self.parser.at(start);
         self.at += 1;
         match word {
+            "!" if self.parser.grammar.economia()
+                && self.text() == "^"
+                && self.parser.toks[start].end == self.parser.toks[self.at].start =>
+            {
+                self.at += 1;
+                return self.ordinary(end, depth + 1);
+            }
             "&" => {
                 if let Some((_, close)) = self.parser.permutation_at(self.at)? {
                     self.at = close;

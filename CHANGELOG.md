@@ -29,9 +29,14 @@ for later snapshots.
 - Relatio III: attach checked record projection to shared-key inner or left
   joins and add key-qualified semi and anti joins. Retain the join barrier,
   stable order, and explicit optional right rows.
+- Mensura II: spell literal construction dimensions as `#*[DIMS] ITEMS`
+  and proved scalar access as `.:#[COORDS] A`. Dynamic construction
+  and optional indexing retain their separated operand forms.
 
 ## Draft 0.87 Concordia IV
 
+- Comprehensio V: add counted strict aligned and Cartesian sequence products,
+  and enumerate dictionaries in checked eager key/value generators.
 - Vinculum: bind irrefutable tuple and record patterns from one evaluated
   source in declarations and named comprehensions; keep dense axis rules
   and the existing demand and enumeration contracts.

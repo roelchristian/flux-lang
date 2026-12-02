@@ -191,6 +191,7 @@ impl Parser {
             self.pos = separator + 1;
             let (first, names) = self.generator()?;
             let input = self.comprehension_piece(source)?;
+            let input = self.dictionary_generator_input(&first, input, lazy);
             let input = push_stage(&mut stages, opening, self.comprehension_input(input, table));
             self.scopes.push(Self::generator_scope(names));
             let elements = self.named_comprehension_tail(projection_start, separator, opener);
@@ -421,6 +422,11 @@ impl Parser {
                 let (generator, names) = self.generator()?;
                 let value = self.ordinary_comprehension_piece(false)?;
                 self.add_comprehension_bindings(names, position)?;
+                let value = self.dictionary_generator_input(
+                    &generator,
+                    value,
+                    matches!(opener, "stream[" | "context["),
+                );
                 qualifiers.push(Qualifier::Generate(
                     generator,
                     self.comprehension_input(value, opener == "#["),
@@ -543,6 +549,30 @@ impl Parser {
         // named generators after a key:value projection. Preserve them here.
         self.surface_syntax() == super::SyntaxPolicy::Canonical
             && self.comprehension_separator("}").is_some()
+    }
+
+    fn dictionary_generator_input(
+        &mut self,
+        generator: &Generator,
+        input: Piece,
+        deferred: bool,
+    ) -> Piece {
+        if !self.grammar.economia() || deferred
+            || !matches!(generator, Generator::Pattern(super::MatchPattern {
+            kind: super::MatchPatternKind::Tuple(items), ..
+        }) if items.len() == 2)
+        {
+            return input;
+        }
+        let mark = self.origins.len();
+        let span = input.span.clone();
+        let value = input.into_expr(&mut self.origins);
+        Piece::detach(
+            Expr::Call(crate::core::comprehensio::ENTRIES.into(), vec![value]),
+            span,
+            mark,
+            &mut self.origins,
+        )
     }
 
     fn comprehension_input(&mut self, input: Piece, table: bool) -> Piece {

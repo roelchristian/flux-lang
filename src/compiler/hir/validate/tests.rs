@@ -1502,3 +1502,91 @@ fn aligned_application_independently_rejects_forged_operand_and_result_evidence(
         assert!(validate(&forged).is_err(), "accepted forged node {id}");
     }
 }
+
+#[test]
+fn intrinsic_multi_axis_sum_rejects_a_forged_scalar_result() {
+    let program = crate::parser::parse("value := +/[*] [|[1z 2z] [3z 4z]]\n").unwrap();
+    let names = crate::resolve::resolve(&program).unwrap();
+    let types = crate::infer::infer(&program, &names).unwrap();
+    let mut forged = lower(&program, &types, &names).unwrap();
+    validate(&forged).unwrap();
+    forged
+        .arena
+        .iter_mut()
+        .find(|node| {
+            matches!(
+                node.kind,
+                ExprKind::Call(Target::Builtin(CoreOp::ArraySumAxes), _)
+            )
+        })
+        .unwrap()
+        .ty = Type::Prim(Prim::Z);
+    assert!(validate(&forged)
+        .unwrap_err()
+        .message
+        .contains("HIR dense-array operation"));
+}
+
+#[test]
+fn symbolic_ravel_elaborates_to_checked_kernel_and_rejects_forged_evidence() {
+    let parsed = crate::parser::parse("x := :[] [|1z 2z]").unwrap();
+    let names = crate::resolve::resolve(&parsed).unwrap();
+    let types = crate::infer::infer(&parsed, &names).unwrap();
+    let ir = lower(&parsed, &types, &names).unwrap();
+    validate(&ir).unwrap();
+    let i = ir
+        .arena
+        .iter()
+        .position(|node| {
+            matches!(
+                node.kind,
+                ExprKind::Call(Target::Builtin(CoreOp::ArrayRavel), _)
+            )
+        })
+        .expect("surface materialization selects the checked ravel kernel");
+
+    let mut incompatible = ir.clone();
+    incompatible.arena[i].ty = Type::Seq(Box::new(Type::Prim(Prim::B)));
+    assert!(validate(&incompatible).is_err());
+
+    let mut unresolved = ir;
+    let ExprKind::Call(target, _) = &mut unresolved.arena[i].kind else {
+        unreachable!()
+    };
+    *target = Target::Builtin(CoreOp::MaterializeSequence);
+    assert!(validate(&unresolved).is_err());
+}
+
+#[test]
+fn counted_products_and_dictionary_entry_stages_recheck_shapes() {
+    for (source, operation) in [
+        ("out := *.3 [1z] [\"tag\"] [0b]", CoreOp::SequenceZipProduct),
+        (
+            "out := *:3 [1z] [\"tag\"] [0b]",
+            CoreOp::SequenceCartesianProduct,
+        ),
+        (
+            "out := [(k, v) ; (k, v): #{\"x\": 1z}]",
+            CoreOp::ComprehensionEntries,
+        ),
+    ] {
+        let syntax = crate::parser::parse(source).unwrap();
+        let names = crate::resolve::resolve(&syntax).unwrap();
+        let types = crate::infer::infer(&syntax, &names).unwrap();
+        let hir = lower(&syntax, &types, &names).unwrap();
+        validate(&hir).unwrap();
+        let index = hir
+            .arena
+            .iter()
+            .position(|node| {
+                matches!(
+                    node.kind,
+                    ExprKind::Call(Target::Builtin(op), _) if op == operation
+                )
+            })
+            .expect("checked product or entry generator");
+        let mut forged = hir.clone();
+        forged.arena[index].ty = Type::Seq(Box::new(Type::Prim(Prim::Z)));
+        assert!(validate(&forged).is_err(), "{operation:?}");
+    }
+}

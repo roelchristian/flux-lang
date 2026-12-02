@@ -37,6 +37,9 @@ pub enum CoreOp {
     TableRows,
     ComprehensionDictionary,
     ComprehensionRows,
+    ComprehensionEntries,
+    SequenceZipProduct,
+    SequenceCartesianProduct,
     InclusiveScan,
     ArrayInclusiveScanAxis,
     TableFrom,
@@ -154,6 +157,7 @@ pub enum CoreOp {
     ArrayReshape,
     ArrayShape,
     ArrayRavel,
+    MaterializeSequence,
     ArrayAt,
     ArrayGet,
     ArrayMap,
@@ -170,6 +174,7 @@ pub enum CoreOp {
     ArraySection,
     ArrayReduce,
     ArraySumAxis,
+    ArraySumAxes,
     ArrayFold,
     ArrayScanAxis,
     ArrayDot,
@@ -641,6 +646,7 @@ impl CoreOp {
         use CoreOp::*;
         match self {
             Concat => &[0, 1],
+            MaterializeSequence | TableFrom => &[0],
             Map | Filter | Take | Drop | SortAsc | SortDesc => &[1],
             Fold | Scan | SequenceWindowMap | SequenceBlockMap => &[2],
             _ => &[],
@@ -649,6 +655,9 @@ impl CoreOp {
 
     /// Select only from an already checked collection type, never its value.
     pub(crate) fn collection_kernel(self, source: &Type) -> Option<Self> {
+        if self == Self::MaterializeSequence && source.array_element().is_some() {
+            return Some(Self::ArrayRavel);
+        }
         let family = if source.stream_element().is_some() {
             CollectionFamily::Stream
         } else if source.query_row().is_some() {
@@ -664,6 +673,8 @@ impl CoreOp {
         use CoreOp::*;
         Some(match (family, self) {
             (Stream, Map) => StreamMap,
+            (Stream, MaterializeSequence) => StreamCollect,
+            (Query, TableFrom) => QueryMaterialize,
             (Stream, Filter) => StreamFilter,
             (Stream, Take) => StreamTake,
             (Stream, Drop) => StreamDrop,

@@ -3,7 +3,7 @@
 //! a forward declaration without constructing an expression or consulting types.
 use super::{
     axes::AxisQualifier, contractions::Contraction, derivations::Derivative, keys::KeyQualifier,
-    Binding, FormattingApplication, Parser,
+    products::ProductForm, Binding, FormattingApplication, Parser,
 };
 use crate::{builtins::Builtin, lexer::Token, Error};
 use std::ops::Range;
@@ -13,6 +13,7 @@ pub(super) enum OperatorForm {
     Derivative(Derivative),
     Axis(AxisQualifier, usize),
     Key(KeyQualifier, usize),
+    Product(ProductForm),
 }
 
 #[derive(Clone, Copy)]
@@ -56,6 +57,7 @@ impl OperatorForm {
         match self {
             Self::Contraction(form) => form.end,
             Self::Derivative(form) => form.end,
+            Self::Product(form) => form.end,
             Self::Axis(_, end) | Self::Key(_, end) => *end,
         }
     }
@@ -70,6 +72,7 @@ impl OperatorForm {
         match self {
             Self::Contraction(form) => data(form.arity),
             Self::Derivative(form) => data(form.source_arity()),
+            Self::Product(form) => data(form.width),
             Self::Axis(form, _) => OperandLayout {
                 first: 1,
                 end: form
@@ -88,6 +91,7 @@ impl OperatorForm {
         match self {
             Self::Contraction(form) => Some(form.arity),
             Self::Derivative(form) => Some(form.source_arity()),
+            Self::Product(form) => Some(form.width),
             Self::Key(form, _) if !form.join() => Some(1),
             _ => None,
         }
@@ -126,6 +130,13 @@ pub(crate) fn attached_operator_edge(tokens: &[Token], i: usize, canonical: bool
                 return true;
             }
         }
+    }
+    if canonical
+        && (crate::lexer::compact_pipeline_edge(left, right)
+            || first == ".:" && second == "#["
+            || first == "!" && second == "^" && left.end == right.start)
+    {
+        return true;
     }
     if second == "["
         && (crate::core::morphology::bracket_head(first) || (canonical && first == "@~"))
@@ -178,6 +189,27 @@ impl Parser {
         position: OperatorPosition,
         mut lookup: impl FnMut(usize) -> Result<Option<Binding>, E>,
     ) -> Result<Option<OperatorForm>, E> {
+        if self.grammar.economia() {
+            if let Some((operation, width)) =
+                crate::core::comprehensio::product_form(self.at(start))
+            {
+                let token = &self.toks[start];
+                let span = token.start..token.end;
+                let width = width.ok_or_else(|| {
+                    Error::new(
+                        token.start,
+                        "counted sequence product needs an unsuffixed width from 2 to 64",
+                    )
+                    .with_excerpt(token.end)
+                })?;
+                return Ok(Some(OperatorForm::Product(ProductForm {
+                    operation,
+                    width,
+                    span,
+                    end: start + 1,
+                })));
+            }
+        }
         if let Some(lex) = self.contraction_skeleton(start) {
             if let Some(form) =
                 self.contraction_at(lex, lookup(lex.reduction)?, lookup(lex.mapping)?)?

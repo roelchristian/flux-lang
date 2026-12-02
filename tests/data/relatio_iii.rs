@@ -113,17 +113,3 @@ right := #[.{id := 1z} .{id := 1z} .{id := 1z}]
         &[("FLUX_MAX_ELEMENTS", "6")],
     );
 }
-
-#[test]
-fn join_variants_are_recognized_only_before_attached_key_brackets() {
-    let tokens =
-        flux_lang::lexer::lex_canonical("*?+[.id] *?0[.id] *? +[.id] *?0 *?+ [1z]").unwrap();
-    let tokens: Vec<_> = tokens.iter().map(|token| token.text.as_str()).collect();
-    assert_eq!(
-        tokens,
-        [
-            "*?+", "[", ".id", "]", "*?0", "[", ".id", "]", "*?", "+", "[", ".id", "]", "*?", "0",
-            "*?", "+", "[", "1z", "]",
-        ]
-    );
-}

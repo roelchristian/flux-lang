@@ -1325,6 +1325,7 @@ fn axis_source_count(op: CoreOp) -> Option<usize> {
         | ArrayReduce
         | ArrayFold
         | ArraySumAxis
+        | ArraySumAxes
         | ArrayReduceAxes
         | ArrayFoldAxes
         | ArrayScanAxis
@@ -1386,6 +1387,15 @@ fn summarized_shape(op: CoreOp, args: &[Fact]) -> Fact {
                     shape.remove(axis);
                     shape
                 })
+            }
+            ArraySumAxes => {
+                let axes = list()?;
+                if axes.is_empty() {
+                    return Some(Vec::new());
+                }
+                let shape = last()?;
+                let axes = checked_axes(axes.iter().copied(), shape.len())?;
+                Some(free_axes(shape, &axes).collect())
             }
             ArrayReduceAxes | ArrayFoldAxes => {
                 let shape = last()?;

@@ -3,6 +3,16 @@ use super::super::{a, b, f, function, o, p, result, s, Engine, R};
 use crate::types::{Class, Prim, Type};
 
 impl Engine<'_> {
+    pub(super) fn materialized_sequence(&self, source: &Type) -> R<Type> {
+        let source = self.resolve(source)?;
+        source
+            .stream_element()
+            .or_else(|| source.array_element())
+            .cloned()
+            .map(s)
+            .ok_or_else(|| self.err(":[] expects a checked stream or dense array"))
+    }
+
     pub(in super::super) fn builtin_types(
         &mut self,
         n: &str,
@@ -25,6 +35,10 @@ impl Engine<'_> {
                 if let Some(kernel) = op.collection_kernel(&source) {
                     return if kernel.lazy_stream() {
                         self.stream_types(kernel, xs, want)
+                    } else if kernel == crate::hir::CoreOp::ArrayRavel {
+                        self.materialized_sequence(&source)
+                    } else if kernel == crate::hir::CoreOp::QueryMaterialize {
+                        self.query_types("query.run", xs, want)
                     } else {
                         self.query_collection_types(kernel, xs)
                     };
@@ -103,7 +117,8 @@ impl Engine<'_> {
                         | crate::core::applicatio::RANK_MAP
                         | crate::core::applicatio::CARTESIAN_MAP
                 )
-                || (op.starts_with("arr.") && arity.is_some())
+                || ((op.starts_with("arr.") || op == crate::core::derivatio::SUM_AXES)
+                    && arity.is_some())
                 || spec
                     .and_then(|entry| entry.op)
                     .is_some_and(|op| op.sequence_window_map()) =>
@@ -608,6 +623,7 @@ impl Engine<'_> {
                 self.req(Class::Eq, &el)?;
                 s(el)
             }
+            ":[]" => return self.materialized_sequence(&xs[0]),
             "#:" => {
                 let source = self.resolve(&xs[0])?;
                 let row =

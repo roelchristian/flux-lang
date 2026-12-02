@@ -417,9 +417,30 @@ impl Eval<'_> {
             IoRead | IoWrite | IoExists | IoPrint | CheckedDiv => {
                 return Err(invariant(span, "checked operation has no implementation"))
             }
-            AlignedMap | SequencePairMap | Concat | Distinct | Lookup | Zip | Cartesian | Take
-            | Drop | Slice | Reverse | Flatten | Transpose | Variance | Percentile | Min | Max
-            | All | Any | Fold | Scan => {
+            AlignedMap
+            | SequencePairMap
+            | SequenceZipProduct
+            | SequenceCartesianProduct
+            | ComprehensionEntries
+            | Concat
+            | Distinct
+            | Lookup
+            | Zip
+            | Cartesian
+            | Take
+            | Drop
+            | Slice
+            | Reverse
+            | Flatten
+            | Transpose
+            | Variance
+            | Percentile
+            | Min
+            | Max
+            | All
+            | Any
+            | Fold
+            | Scan => {
                 return Err(invariant(
                     span,
                     "checked collection operation has no implementation",
@@ -518,6 +539,9 @@ impl Eval<'_> {
                     "checked linear algebra requires operand evidence",
                 ));
             }
+            MaterializeSequence => {
+                return Err(invariant(span, "unresolved materialization operation"));
+            }
             ArrayReshape
             | ArrayForm
             | ArrayShape
@@ -544,6 +568,7 @@ impl Eval<'_> {
             | ArrayScanAxis
             | ArrayInclusiveScanAxis
             | ArraySumAxis
+            | ArraySumAxes
             | ArrayDot
             | ArrayMatMul
             | ArrayDiag

@@ -447,12 +447,15 @@ pub(super) fn is_new_dense_operation(op: CoreOp) -> bool {
     is_tensor_operation(op)
         || matches!(
             op,
-            ArrayForm
+            MaterializeSequence
+                | ArrayForm
+                | ArrayRavel
                 | ArrayGet
                 | ArrayAxes
                 | ArraySection
                 | ArrayReduce
                 | ArraySumAxis
+                | ArraySumAxes
                 | ArrayFold
                 | ArrayScanAxis
                 | InclusiveScan
@@ -484,8 +487,10 @@ pub(super) fn dense_signature(
         ));
     }
     if *output == Type::Never
-        && (!matches!(op, ArrayGet | InclusiveScan | ArrayInclusiveScanAxis)
-            || inputs.contains(&&Type::Never))
+        && (!matches!(
+            op,
+            MaterializeSequence | ArrayRavel | ArrayGet | InclusiveScan | ArrayInclusiveScanAxis
+        ) || inputs.contains(&&Type::Never))
     {
         return Ok(());
     }
@@ -508,6 +513,9 @@ pub(super) fn dense_signature(
         _ => false,
     };
     let checked = match (op, inputs) {
+        (ArrayRavel, [input]) => input.array_element().is_some_and(
+            |item| matches!(output, Type::Seq(actual) if relational_same(item, actual)),
+        ),
         (ArrayGet, [coords, input]) => {
             dimensions(coords)
                 && input
@@ -531,6 +539,11 @@ pub(super) fn dense_signature(
         (ArrayAxes, [order, input]) => dimensions(order) && array(input) && array(output),
         (ArraySection, [starts, counts, input]) => {
             dimensions(starts) && dimensions(counts) && array(input) && array(output)
+        }
+        (ArraySumAxes, [axes, input]) => {
+            dimensions(axes)
+                && relational_same(input, output)
+                && input.array_element().is_some_and(numeric)
         }
         (ArraySumAxis, [axis, input]) => {
             natural(axis)

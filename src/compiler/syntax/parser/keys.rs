@@ -89,7 +89,9 @@ impl Parser {
     pub(super) fn legacy_key_boundary_at(&self, start: usize) -> Option<usize> {
         if matches!(
             self.grammar,
-            super::MigrationProfile::Current | super::MigrationProfile::PreApplicatio
+            super::MigrationProfile::Current
+                | super::MigrationProfile::PreApplicatio
+                | super::MigrationProfile::PreEconomia
         ) || self.surface_syntax() != SyntaxPolicy::Canonical
             || self.at(start) != "=."
             || self.at(start + 1) != "["
@@ -128,7 +130,7 @@ impl Parser {
             return Ok(None);
         };
         let summary_open = if head == "=:/" {
-            if !matches!(self.grammar, super::MigrationProfile::Current) {
+            if !self.grammar.economia() {
                 return Ok(None);
             }
             let next = close + 1;
@@ -183,7 +185,7 @@ impl Parser {
             structural::check_path(&field.text, span.clone())?;
             fields.push((field.text.clone(), span));
         }
-        let projection = if matches!(self.grammar, super::MigrationProfile::Current)
+        let projection = if self.grammar.economia()
             && matches!(head, "*=" | "*?")
             && self.at(close + 1) == "{"
             && self.toks[close].end == self.toks[close + 1].start

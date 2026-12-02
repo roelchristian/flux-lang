@@ -30,6 +30,7 @@ mod contractio;
 mod derivatio;
 mod derived_contexts;
 mod dictionaries;
+mod effectus_boundaries;
 mod effectus_parser;
 mod elevatio;
 mod fallible_actions;
@@ -77,6 +78,9 @@ mod vicinia;
 mod vicinitas;
 mod vocatio;
 
+mod comprehensio_v;
 mod traversatio_dense;
 mod traversatio_ordered;
 mod vinculum;
+
+mod type_aliases;

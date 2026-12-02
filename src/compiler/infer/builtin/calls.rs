@@ -367,6 +367,51 @@ impl Engine<'_> {
                     }
                 }
             }
+            crate::core::comprehensio::ZIP_PRODUCT
+            | crate::core::comprehensio::CARTESIAN_PRODUCT => {
+                let hint = want.map(|ty| self.cx.resolve(ty)).and_then(|ty| match ty {
+                    Type::Seq(item) => match *item {
+                        Type::Tuple(cells) => Some(Type::Tuple(cells.into_iter().map(s).collect())),
+                        _ => None,
+                    },
+                    _ => None,
+                });
+                let source = self.expr(env, &args[0], hint.as_ref(), effect)?;
+                match self.cx.resolve(&source) {
+                    Type::Never => Type::Never,
+                    Type::Tuple(inputs)
+                        if crate::core::comprehensio::PRODUCT_WIDTH.contains(&inputs.len()) =>
+                    {
+                        let mut fields = Vec::with_capacity(inputs.len());
+                        for input in inputs {
+                            let item = self.cx.fresh();
+                            self.unify(&input, &s(item.clone()))?;
+                            fields.push(item);
+                        }
+                        s(Type::Tuple(fields))
+                    }
+                    _ => {
+                        return Err(self.err("counted sequence product expects two to 64 sequences"))
+                    }
+                }
+            }
+            crate::core::comprehensio::ENTRIES => {
+                let input = self.expr(env, &args[0], None, effect)?;
+                match self.cx.resolve(&input) {
+                    Type::Dict(key, value) => s(Type::Tuple(vec![*key, *value])),
+                    Type::Seq(_) | Type::Table(_) | Type::Never => input,
+                    Type::Var(_) => {
+                        let sequence = s(self.cx.fresh());
+                        self.unify(&input, &sequence)?;
+                        sequence
+                    }
+                    _ => {
+                        return Err(self.err(
+                            "entry generator source must be a sequence, table, or dictionary",
+                        ))
+                    }
+                }
+            }
             crate::core::comprehensio::ROWS => {
                 let input = self.expr(env, &args[0], None, effect)?;
                 match self.cx.resolve(&input) {
@@ -454,7 +499,9 @@ impl Engine<'_> {
             op if op == "form"
                 || matches!(
                     op,
-                    crate::core::derivatio::SCAN | crate::core::derivatio::SCAN_AXIS
+                    crate::core::derivatio::SCAN
+                        | crate::core::derivatio::SCAN_AXIS
+                        | crate::core::derivatio::SUM_AXES
                 )
                 || matches!(
                     op,
@@ -727,6 +774,14 @@ impl Engine<'_> {
                 }
                 Type::Table(b(row))
             }
+            ":[]" => {
+                let source = self.expr(env, &args[0], None, effect)?;
+                if source == Type::Never {
+                    Type::Never
+                } else {
+                    self.materialized_sequence(&source)?
+                }
+            }
             "#:" => {
                 let target = match want.map(|x| self.resolve(x)).transpose()? {
                     Some(Type::Table(row)) => Some(*row),
@@ -746,7 +801,14 @@ impl Engine<'_> {
                     _ => None,
                 };
                 let src = self.expr(env, &args[0], struct_want.as_ref(), effect)?;
-                let r = match self.resolve(&src)? {
+                if src == Type::Never {
+                    return Ok(Type::Never);
+                }
+                let checked = self.resolve(&src)?;
+                let r = match checked {
+                    ref ty if ty.query_row().is_some() => {
+                        ty.query_row().expect("checked query").clone()
+                    }
                     Type::Seq(t) => match self.resolve(&t)? {
                         Type::Record(_) | Type::Tuple(_) => *t,
                         ref ty if self.is_record_schema(ty) => *t,
@@ -755,7 +817,10 @@ impl Engine<'_> {
                     ref ty if matches!(ty, Type::Record(_)) || self.is_record_schema(ty) => {
                         self.column_record(&src)?
                     }
-                    _ => return Err(self.err("#: expects row sequence or record of columns")),
+                    _ => {
+                        return Err(self
+                            .err("#: expects row sequence, record of columns, or deferred query"))
+                    }
                 };
                 Type::Table(b(r))
             }

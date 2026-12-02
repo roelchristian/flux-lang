@@ -389,6 +389,27 @@ according to `@>>`'s contract; constructing an Action pipeline does
 not execute it. Ordinary positional and contextual operations are
 unchanged.
 
+A short pipeline can instead attach a parenthesized body to its opener.
+Separate the source and stages with semicolons, and do not add a trailing
+semicolon. An ordinary expression writes a source; only a reusable
+tacit `|>(...)` or `|>>(...)` begins with the function input. The explicit
+form `|(...)` binds `$` in its later stages. It requires a top-level
+semicolon inside the parentheses; without one, `|(X)` still means
+absolute value of the grouped operand.
+
+```flux
+total := |>(.. 1z 100z; sum_large_squares)
+sum_large_squares => |>(@: (* . .); ?: (> . 100z); +/)
+next_twice => |>>(next; next)
+multiple := |(3z; + $ 1z; * $ 2z)
+```
+
+Compact and offside bodies share the same scopes, ordinary versus contextual
+application, and execution barriers. Parentheses must touch the opener;
+nested delimiters keep their own separators. For a sequence whose first
+element is `|(...)`, separate the opening `[` from `|` so `[|` is not read
+as a dense-array opener.
+
 The reserved source symbol `%%` can name an ordinary callable with an
 explicit adjacent arity. It introduces no precedence or infix grammar and
 does not replace the built-in `%`. It is a local declaration unless
@@ -570,6 +591,26 @@ modifiers. A registered intrinsic reducer can be rank-lifted, for example
 The [0.87 migration](migration.md#convert-to-the-current-draft) preserves old computed
 callee grouping. Existing named constructors with distinct capture timing
 are not silently translated to deferred tacit computations.
+
+### Explicit optional projection paths
+
+`.customer?.address?.city ROOT` enters exactly the Optional fields marked
+by an attached `?.`. The root is evaluated once; an absent marked field
+skips the remainder and produces absence. Several marked boundaries share
+one Optional result. An unmarked Optional endpoint remains a payload, so
+additional nesting is preserved. The notation works as a unary callable,
+including a registered callback or an explicitly reified path. It is not
+a writable lens.
+
+A separate question-mark condition must be separated, as in `.field ? …`;
+the attached spelling marks an Optional boundary.
+
+### Executing and propagating a typed result
+
+Inside a fallible action scope, `!^ ACTION` means `^? (! ACTION)`.
+It forces the action once, yields the successful payload, and propagates
+recoverable failure to the current fallible boundary. Fatal diagnostics
+remain fatal. The `!^ =>` block opener is unchanged.
 
 ### Ordinary callback positions and counted application
 
@@ -1170,6 +1211,31 @@ an empty table or across a module boundary. Unrelated records are never
 interchangeable merely because their fields coincide. Nominal parameters
 range over complete types; GADTs are unavailable.
 
+A module-root type alias uses `::=` instead of the nominal declaration `::`.
+It is an abbreviation in type annotations only: it does not introduce a
+constructor, representation, contextual instance, or numeric conversion.
+
+```flux
+reconerr ::
+    | rejected s
+money ::= d
+matrix[~a] ::= [|~a]
+outcome[~a] ::= !<~a^reconerr>
+```
+
+Supply all arguments to a parameterized alias in adjacent brackets.
+Aliases can refer to later aliases in the same module, but cycles and
+overly large expansions are rejected, even for unused declarations.
+Parameters are ordinary type variables, not shape, row, effect-row or
+constructor variables. Each parameter must occur in the alias body; unlike
+nominal types, aliases cannot have phantom parameters. A fixed dense shape
+may be abbreviated.
+
+An alias is private to its declaring source module. An exported function
+may use aliases in its authored signature; the checked interface exposes
+the expanded types. Importing an alias directly and declaring an alias
+inside a local block are not supported.
+
 `?= VALUE =>` evaluates VALUE once, then runs the first matching indented
 `PATTERN : BODY` arm with fresh immutable bindings. The arms must accept VALUE's
 type and share an output type. Incomplete matches and unreachable arms
@@ -1438,6 +1504,27 @@ summaries run in written field order over original row order. Checked
 schemas exist even for empty inputs. Summaries do not implicitly unwrap
 or execute their results; ordinary tacit captures are constructed once.
 
+### Counted sequence products
+
+`*.N S1 … SN` forms aligned tuples from strict, equal-length sequences.
+`*:N S1 … SN` forms their Cartesian product in source order, with the
+rightmost source varying fastest. Each result is a flat N-field tuple;
+elements from different sources may have different types.
+
+```flux
+aligned := *.3 [1z 2z] ["a" "b"] [1b 0b]
+crossed := *:3 [1z 2z] ["a" "b"] [1b]
+zip_three => *.3
+cartesian_three := &*:3
+```
+
+The attached unsuffixed width is 2–64 and fixes operand count before
+checking. Source expressions evaluate once, left to right. An unequal
+aligned length is a diagnostic, never silent truncation. An empty Cartesian
+operand makes the result empty after all source expressions have evaluated.
+The Cartesian cardinality is checked against runtime limits before result
+allocation. These forms do not change the binary operators or introduce
+dense or lazy product semantics.
 
 ### Sequence comprehensions
 
@@ -1548,6 +1635,15 @@ first := stream.collect (stream.take 3n pairs)
 
 Here `first` is `[(1, 1) (2, 1) (2, 2)]`. Strict comprehensions
 retain their own materialization and evaluation barriers.
+
+### Ordered dictionary entry sources
+
+In an eager named sequence, table or dictionary comprehension, a two-slot
+pattern can enumerate a dictionary as `(KEY, VALUE): DICTIONARY`. Entries
+keep insertion order, and each tuple is passed to the same checked generator
+callback as a sequence item. The complete source stage is formed before
+the dependent projection. This is not an implicit conversion of streams,
+contextual values or dense axes.
 
 ### Table and dictionary comprehensions
 
@@ -1690,9 +1786,10 @@ dropping dimensions.
 | Operation | Contract |
 | --- | --- |
 | `#* SHAPE ITEMS` | Equivalent to `form`. Shape has type `[n]`. Consume a sequence or ravel an array in row-major order. The element count must equal the product of the dimensions; no cycling, truncation or padding. |
+| `#*[DIMS] ITEMS` | Attached literal dimensions. Uses the same checked construction; zero dimensions and rank zero (`#*[]`) are allowed. Separate `#*` from its shape operand to compute dimensions at runtime. |
 | `#. A`, `# A`, `,. A` | Inspect dimensions as `[n]`, count elements as `n`, or ravel to `[a]`, respectively. `dim` and `arr.shape` are equivalent to `#.`. |
 | `.: COORDS A` | Return `?a` at one-based natural coordinates. Wrong coordinate count, zero or an out-of-range coordinate gives absence. For rank zero use `[]`. |
-| `arr.get COORDS A` | Return `a` when source checking proves every one-based coordinate in bounds and the coordinate count equals the known rank. Unknown bounds or coordinates are rejected. For rank zero use `[]`. |
+| `.:#[COORDS] A`, `arr.get COORDS A` | Return `a` when source checking proves every one-based coordinate in bounds and the coordinate count equals the known rank. Unknown bounds or coordinates are rejected. For rank zero use `[]`. |
 | `@: F A` | Map a checked unary function over elements in row-major order, preserving shape. |
 | `\|: A` | Reverse the order of the axes. Rank-zero and rank-one arrays are unchanged. |
 | `arr.axes PERM A` | Rearrange axes in the given order, using a full, one-based permutation. |
@@ -1707,6 +1804,12 @@ as indivisible tokens: separate distinct operators and selectors, for example
 its existing meaning. Shared operators keep their
 [sequence semantics](#sequence-operators-and-reductions) on sequences.
 
+The attached form `.:#[1 2] A` needs no import. It accepts only natural
+coordinate literals and never falls back to optional lookup. Whitespace
+separates the tokens: `.: [1n 2n] A` is an ordinary optional lookup,
+`.:[1] INDICES A` still gathers along an axis.
+A standalone `#[` opens a table, not a coordinate vector.
+
 `arr.get` uses the existing shape facts from dense construction, supported
 array operations, and fixed-shape named parameters. Coordinates must be a
 known literal vector or a binding with the same established vector; computed
@@ -1718,7 +1821,7 @@ partially applied, or composed normally:
 
 ```flux
 << arr
-first(a: [|z | 2]): z := arr.get [1n] a
+first(a: [|z | 2]): z := .:#[1] a
 getter := &first
 ```
 
@@ -1741,7 +1844,7 @@ m : [|z | 2 3] := [|
     [1z 2z 3z]
     [4z 5z 6z]
 ]
-scalar : [|z |] := #* [] [7z]
+scalar : [|z |] := #*[] [7z]
 ```
 
 The type `[|a]` is equivalent to `array[a]`. An explicit shape section
@@ -1941,9 +2044,16 @@ are not hash keys.
 
 ### Attached axis and rank qualifiers
 
+A sum can select multiple distinct original axes, as in `+/[1 3] A`.
+Each lane starts at the additive identity and traverses the selected axes in
+authored order, last specified axis fastest; there is no reassociation into
+separate axis sums. Remaining axes retain their original order. `+/[*] A`
+selects all axes in their original order and yields a rank-zero dense array,
+including the additive identity for an empty input.
+
 A bracket immediately attached to one of these operators is a lexical
-qualifier, not a sequence operand. The qualifier contains only literal
-natural numbers. Axes are one-based; trailing cell ranks can be zero.
+qualifier, not a sequence operand. Apart from the all-axis sum wildcard,
+the qualifier contains only literal natural numbers. Axes are one-based; trailing cell ranks can be zero.
 Ordinary unqualified operators keep their existing types and use whitespace
 before a sequence operand. Computed configurations remain available through
 the qualified `arr` functions.
@@ -2030,6 +2140,12 @@ separating the callable and punctuation preserves ordinary application.
 Intrinsic `+\` and `*\` use the same inclusive scan; their existing
 reductions `+/` and `*/` keep the original empty identities.
 
+Attach `/:` or `\:` to a binary callable to derive a seeded fold or scan.
+The seed precedes the source, as in `combine/: seed xs`. Dense fold accepts
+an attached ordered axis list (`combine/:[1 3] seed a`); dense scan accepts a
+single axis (`combine\:[2] seed a`). The scan includes the seed as its first
+result per lane, like the corresponding unqualified seeded scan.
+
 ```flux
 minus(a:z,b:z):z := - a b
 difference := minus/ [10z 3z 2z]
@@ -2062,6 +2178,11 @@ before any callback runs. Pairs are not materialized as a separate tuple
 sequence; the entire ordered map still completes before the reducer runs.
 Neither a callback nor an action returned in a mapped element is executed
 implicitly beyond this checked application.
+With a dyadic mapper, an attached pair of equal-width natural axis vectors
+is also accepted, for example `+/*[[2 1] [3 1]] a b`. Vectors retain the
+written order and use the same checked paired-axis kernel as `arr.contract`
+or the corresponding generic contraction. The existing `[a b]` shorthand
+selects one axis on each operand.
 
 ```flux
 xs := [1z 2z 3z]
@@ -2891,7 +3012,13 @@ items, call callbacks or perform I/O.
 | `stream.batch N S` | Yield consecutive sequences of at most N items. N must be positive and within the collection element limit. Emit a final nonempty partial batch. |
 | `stream.foldwith F SEED S`, `/: F SEED S` | Fold incrementally with a curried callback `acc -> a -> acc`, in upstream order. Callback-first order matches `/:` and `arr.fold AXIS F SEED A`. |
 | `stream.fold SEED F S` | The same stream fold with the original seed-first operand order. |
-| `stream.collect S` | Materialize as `[a]`, subject to the configured element and memory limits. |
+| `stream.collect S`, `:[] S` | Materialize as `[a]`, subject to the configured element and memory limits. |
+
+`:[] A` over a checked dense array uses `arr.ravel`: it returns a strict
+sequence in logical row-major order, including for strided views. Both
+`:[]` forms select their existing kernel from the checked operand type;
+no sequence, table or query is implicitly converted. Use `: []` for a
+delimiter followed by an empty sequence.
 
 With a checked stream source, `@[] N F S` maps F over full windows and
 `@][ N F S` maps F over batches, including any final nonempty partial
@@ -2978,7 +3105,8 @@ contract. `query.window F Q` attaches one value per original row as a
 positional pair, calling F on the whole table; `query.reshape F Q` defers
 a whole-table transformation with a statically checked result schema.
 
-`query.run Q` materializes the plan. `query.profile Q` (also `df.profile`)
+`query.run Q` and `#: Q` materialize the same checked plan as a table;
+`#:` on row sequences or records of columns still constructs a table. `query.profile Q` (also `df.profile`)
 does the same once and returns `plan`, `rows`, logical `work` and `table`.
 `query.explain Q` (also `df.explain`) describes the logical plan without
 running it. A limit cannot hide an upstream failure. Existing eager operations

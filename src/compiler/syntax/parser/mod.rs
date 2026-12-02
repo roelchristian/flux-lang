@@ -23,18 +23,22 @@ mod expressions;
 pub(crate) mod keys;
 mod lookahead;
 mod operator_form;
-pub(crate) use derivations::applicatio_migration_derivative_edge;
+pub(crate) use derivations::{applicatio_migration_derivative_edge, seeded_derivation_pair};
 pub(crate) use operator_form::attached_operator_edge;
 mod origins;
 mod patterns;
 mod pipelines;
+mod products;
 mod program;
 mod structural;
-pub(crate) use structural::{is_same_key_scope, update_builtin as structural_update_builtin};
+pub(crate) use structural::{
+    is_same_key_scope, projection_bundle_close, update_builtin as structural_update_builtin,
+};
 mod tacit;
 #[cfg(test)]
 mod tests;
 mod text_templates;
+mod type_aliases;
 
 pub use annotation::{
     parse_type_annotation, parse_type_annotation_with_syntax, ActionEffectRow, ArrayDimension,
@@ -95,14 +99,19 @@ impl SyntaxPolicy {
     pub(crate) fn lex_for_profile(self, source: &str) -> PResult<Vec<Token>> {
         match self {
             Self::Historical => lex_historical(source),
-            Self::Canonical => canonical_tokens(lex(source)?, true, true),
+            Self::Canonical => canonical_tokens(lex(source)?, true, true, true),
         }
     }
 }
 
-fn canonical_tokens(tokens: Vec<Token>, signa: bool, comprehensions: bool) -> PResult<Vec<Token>> {
+fn canonical_tokens(
+    tokens: Vec<Token>,
+    signa: bool,
+    comprehensions: bool,
+    economia: bool,
+) -> PResult<Vec<Token>> {
     let stages = if comprehensions && tokens.iter().any(|token| token.text == ";") {
-        crate::lexer::comprehension_separators(&tokens, true)
+        crate::lexer::stage_separators(&tokens, true, economia)
     } else {
         HashSet::new()
     };
@@ -110,7 +119,7 @@ fn canonical_tokens(tokens: Vec<Token>, signa: bool, comprehensions: bool) -> PR
         if token.text == ";" && !stages.contains(&token.start) {
             return Err(Error::new(
                 token.start,
-                "`;` is reserved in Ordo outside comprehension stages; use a newline between items, a comma in compact data, or `|` before array dimensions",
+                "`;` is reserved in Ordo outside comprehension stages or compact pipelines; use a newline between items, a comma in compact data, or `|` before array dimensions",
             )
             .with_excerpt(token.end));
         }
@@ -171,6 +180,7 @@ struct Parser {
     eof: usize,
     scopes: Vec<HashMap<String, Binding>>,
     type_scopes: Vec<HashMap<String, String>>,
+    type_aliases: type_aliases::Aliases,
     native_type_names: HashSet<String>,
     source_interfaces: Vec<ImportedModule>,
     links: HashMap<String, String>,
@@ -310,6 +320,7 @@ impl Parser {
             MigrationProfile::Current
                 | MigrationProfile::PreConcordiaIV
                 | MigrationProfile::PreApplicatio
+                | MigrationProfile::PreEconomia
         )
     }
 
@@ -457,7 +468,7 @@ impl Parser {
     }
 
     fn prelude_binding(n: &str) -> Option<Binding> {
-        if structural::selector(n) {
+        if structural::selector(n) || structural::optional_path(n) {
             Some(Binding::direct(1))
         } else {
             builtins::prelude_arity(n).map(Binding::direct)
@@ -470,8 +481,7 @@ impl Parser {
         binding: Option<Binding>,
     ) -> impl Fn(usize) -> Option<usize> + use<> {
         let operation = self.tacit_operation(head);
-        let direct_application =
-            matches!(self.grammar, MigrationProfile::Current) && matches!(head, "@" | "@@");
+        let direct_application = self.grammar.applicatio() && matches!(head, "@" | "@@");
         move |index| {
             binding.and_then(|b| b.callback_arity(index)).or_else(|| {
                 let builtin = operation?;

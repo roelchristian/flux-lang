@@ -75,6 +75,14 @@ pub enum ArrayDimension {
 }
 
 impl TypeAnnotation {
+    pub(super) fn rebuild(&self, kind: TypeAnnotationKind) -> Self {
+        Self {
+            kind,
+            span: self.span.clone(),
+            source: self.source.clone(),
+        }
+    }
+
     pub(super) fn unit() -> Self {
         Self {
             kind: TypeAnnotationKind::Primitive(TypePrimitive::Unit),

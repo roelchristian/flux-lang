@@ -31,6 +31,7 @@ pub(crate) enum MigrationProfile {
     PreMorphology,
     PreConcordiaIV,
     PreApplicatio,
+    PreEconomia,
     Current,
 }
 
@@ -50,29 +51,55 @@ impl MigrationProfile {
         )
     }
 
-    pub(super) fn block_comments(self) -> bool {
-        matches!(self, Self::Current | Self::PreApplicatio)
+    pub(super) fn applicatio(self) -> bool {
+        matches!(self, Self::Current | Self::PreEconomia)
+    }
+
+    pub(super) fn economia(self) -> bool {
+        matches!(self, Self::Current)
+    }
+
+    pub(crate) fn block_comments(self) -> bool {
+        matches!(
+            self,
+            Self::Current | Self::PreApplicatio | Self::PreEconomia
+        )
     }
 
     pub(crate) fn lex(self, source: &str) -> PResult<Vec<crate::lexer::Token>> {
         let (tokens, signa) = match self {
             Self::Concordia => return crate::lexer::lex_historical(source),
             Self::Current => return SyntaxPolicy::Canonical.lex_for_profile(source),
+            Self::PreEconomia => {
+                return super::canonical_tokens(
+                    crate::lexer::lex_pre_economia(source)?,
+                    true,
+                    true,
+                    false,
+                )
+            }
             Self::PreApplicatio => {
                 return super::canonical_tokens(
                     crate::lexer::lex_pre_applicatio(source)?,
                     true,
                     true,
+                    false,
                 )
             }
             Self::PreConcordiaIV => {
-                return super::canonical_tokens(crate::lexer::lex_pre_comments(source)?, true, true)
+                return super::canonical_tokens(
+                    crate::lexer::lex_pre_comments(source)?,
+                    true,
+                    true,
+                    false,
+                )
             }
             Self::PreMorphology => {
                 return super::canonical_tokens(
                     crate::lexer::lex_pre_morphology(source)?,
                     true,
                     true,
+                    false,
                 );
             }
             Self::PreBrevitas { comprehensions } => {
@@ -80,13 +107,14 @@ impl MigrationProfile {
                     crate::lexer::lex_pre_brevitas(source)?,
                     true,
                     comprehensions,
+                    false,
                 );
             }
             Self::Ordo => (crate::lexer::lex_ordo(source)?, false),
             Self::Vicinia | Self::ViciniaOldArity => (crate::lexer::lex_vicinia(source)?, true),
             Self::PreTextus | Self::PreNumerus => (crate::lexer::lex_pre_textus(source)?, true),
         };
-        super::canonical_tokens(tokens, signa, false)
+        super::canonical_tokens(tokens, signa, false, false)
     }
 }
 
@@ -108,6 +136,7 @@ impl ModuleSyntax {
             eof: 0,
             scopes: Vec::new(),
             type_scopes: Vec::new(),
+            type_aliases: super::type_aliases::Aliases::default(),
             standard: standard_errors::variants("ioerr")
                 .iter()
                 .map(|v| (v.name.to_owned(), Binding::Constructor(v.payload.len())))
@@ -307,6 +336,17 @@ impl Parser {
                 .map(|n| (n.clone(), self.own_name(n)))
                 .collect(),
         );
+        // Install lexical alias names with synthetic identity so a block-local
+        // nominal type of the same spelling can still shadow the root alias.
+        let mut i = 0;
+        while let Some(end) = self.find(i, crate::layout::ITEM_BOUNDARIES, &[]) {
+            if self.alias_head_at(i).is_some() {
+                let name = self.at(i).to_owned();
+                let linked = super::type_aliases::alias_key(&self.own_name(&name));
+                self.type_scopes[0].insert(name, linked);
+            }
+            i = end + 1;
+        }
         let mut used_interfaces = vec![false; self.source_interfaces.len()];
         let mut used_aliases = HashSet::new();
         let mut p = Program {
@@ -408,6 +448,7 @@ impl Parser {
             }
             i = end + 1;
         }
+        self.collect_type_aliases()?;
         self.infer_hoisted_tacit_arities(tacit_arities)?;
         self.pos = 0;
         while !self.peek().is_empty() {
@@ -453,6 +494,11 @@ impl Parser {
                 p.context_instances.push(self.context_declaration()?);
             } else if self.destructure_at(self.pos, ":=") {
                 p.defs.extend(self.destructuring_definition(false)?);
+            } else if self.alias_head_at(self.pos).is_some() {
+                let Some(end) = self.find(self.pos, crate::layout::ITEM_BOUNDARIES, &[]) else {
+                    return self.err("expected a complete type alias declaration");
+                };
+                self.pos = end + 1;
             } else if self.def_at(self.pos) {
                 p.defs.push(self.definition(false)?);
             } else {
@@ -543,6 +589,14 @@ impl Parser {
                 });
             }
             if !found {
+                if self.type_scopes[0]
+                    .get(n)
+                    .is_some_and(|link| link == &super::type_aliases::alias_key(&linked))
+                {
+                    return self.err(format!(
+                        "type alias `{n}` is module-local and cannot be exported"
+                    ));
+                }
                 return self.err(format!("unknown export `{n}`"));
             }
         }

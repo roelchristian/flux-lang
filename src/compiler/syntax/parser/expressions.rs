@@ -11,10 +11,7 @@ use crate::{
     lexer::{compact_tacit_prefix, decode_literal, is_string_literal, Delimiter, Token},
     visible_symbol, Error,
 };
-use std::{
-    collections::{HashMap, HashSet},
-    ops::Range,
-};
+use std::{collections::HashSet, ops::Range};
 
 /// Shared scalar-token decoding for ordinary and tacit value terms.
 pub(super) fn scalar_literal(token: &Token) -> Option<PResult<Expr>> {
@@ -105,6 +102,14 @@ impl Parser {
             .as_ref()
             .map(OperatorForm::layout)
             .unwrap_or_default();
+        if let Some(OperatorForm::Product(form)) = operator {
+            let Expr::Call(_, sources) =
+                self.call(t.text, form.width, effect, form.span.clone())?
+            else {
+                unreachable!("product operands parse as a call")
+            };
+            return Ok(form.call(sources, &mut self.origins));
+        }
         if let Some(OperatorForm::Contraction(form)) = operator {
             let mark = self.origins.len();
             let mapper = self.contraction_mapper(&form)?;
@@ -254,7 +259,7 @@ impl Parser {
                 let historical_dot = (self.surface_syntax() == super::SyntaxPolicy::Historical
                     && t.start == t.end)
                     .then_some(t.start);
-                if matches!(self.grammar, super::MigrationProfile::Current) {
+                if self.grammar.economia() {
                     self.expanded_structural_record(effect, t.start)
                 } else {
                     self.record_fields(effect, historical_dot).map(Expr::Record)
@@ -266,7 +271,11 @@ impl Parser {
             )),
             "|{" => {
                 self.computational_opener(&t, "| =>")?;
-                self.pipeline(effect)
+                self.explicit_pipeline(&t, effect)
+            }
+            "|" if self.compact_pipeline_at(self.pos - 1) => self.explicit_pipeline(&t, effect),
+            "|>" | "|>>" if self.compact_pipeline_at(self.pos - 1) => {
+                self.implicit_pipeline(&t, effect, None, 0)
             }
             "|>{" | "|>>{" => self.implicit_pipeline(&t, effect, None, 0),
             "$" if self.capture_depth > 0
@@ -304,6 +313,27 @@ impl Parser {
             "!^{" => {
                 self.computational_opener(&t, "!^ =>")?;
                 self.combined_action(t.start)
+            }
+            "!" if self.grammar.economia()
+                && self
+                    .toks
+                    .get(self.pos)
+                    .is_some_and(|next| next.text == "^" && t.end == next.start) =>
+            {
+                if !effect {
+                    return Err(Error::new(
+                        t.start,
+                        "action execution is only legal inside an action block",
+                    ));
+                }
+                self.pos += 1;
+                let value = self.expr(effect)?;
+                let force = Expr::Call("!".into(), vec![value]);
+                self.origins.push(Origin::new(
+                    &force,
+                    Some(t.start..self.toks[self.pos - 1].end),
+                ));
+                Ok(Expr::Propagate(Box::new(force)))
             }
             "!" if self.eat("{") => {
                 let end = self.toks[self.pos - 1].end;
@@ -482,6 +512,9 @@ impl Parser {
                 }
                 let operator =
                     self.resolved_operator_form(self.pos - 1, OperatorPosition::Reference)?;
+                if let Some(OperatorForm::Product(form)) = operator {
+                    return Ok(form.reference(&mut self.origins));
+                }
                 if let Some(OperatorForm::Contraction(form)) = operator {
                     let mark = self.origins.len();
                     let mapper = self.contraction_mapper(&form)?;
@@ -740,24 +773,6 @@ impl Parser {
         })
     }
 
-    fn pipeline(&mut self, effect: bool) -> PResult<Expr> {
-        let mut stages = vec![self.expr(effect)?];
-        self.expect_item_boundary()?;
-        self.scopes
-            .push(HashMap::from([("$".to_owned(), Binding::Value)]));
-        let tail = (|| -> PResult<()> {
-            loop {
-                stages.push(self.expr(effect)?);
-                if self.eat("}") {
-                    return Ok(());
-                }
-                self.expect_item_boundary()?;
-            }
-        })();
-        self.scopes.pop();
-        tail?;
-        Ok(Expr::Pipeline(stages))
-    }
     fn call(
         &mut self,
         n: String,
@@ -807,6 +822,15 @@ impl Parser {
                 return Ok(expression);
             }
             let operator = self.resolved_operator_form(self.pos, OperatorPosition::Reference)?;
+            if let Some(OperatorForm::Product(form)) = operator {
+                self.pos = form.end;
+                let expression = form.reference(&mut self.origins);
+                return Ok(super::originated(
+                    expression,
+                    Some(form.span),
+                    &mut self.origins,
+                ));
+            }
             if let Some(OperatorForm::Contraction(form)) = operator {
                 let mark = self.origins.len();
                 let mapper = self.contraction_mapper(&form)?;
@@ -941,7 +965,7 @@ impl Parser {
             let start = self.offset();
             let trace_callee = i == 0
                 && self.migration_trace.is_some()
-                && !matches!(self.grammar, super::MigrationProfile::Current)
+                && !self.grammar.applicatio()
                 && matches!(n.as_str(), "@" | "@@")
                 && !matches!(self.peek(), "(" | "&");
             let arg = if callback(i).is_some() {
