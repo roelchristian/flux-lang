@@ -257,6 +257,7 @@ impl Eval<'_> {
         };
         // The final payload determines whether each completed leaf can
         // release its frames. Only a Result error may retain frames on stop.
+        let reclaim_stop = error_type.is_none_or(|ty| !may_carry_recursive_value(ty));
         let gather = |function: Option<V>, values: V, shape: TraversalShape| Operation::Gather {
             function,
             values,
@@ -265,7 +266,7 @@ impl Eval<'_> {
             reclaim_item: shape
                 .parts(payload)
                 .is_some_and(|(item, _)| !may_carry_recursive_value(item)),
-            reclaim_stop: error_type.is_none_or(|ty| !may_carry_recursive_value(ty)),
+            reclaim_stop,
         };
         // The descriptor decides whether the checked source is traversed as a
         // sequence or as an at-most-one structure. The plan retains its
@@ -304,7 +305,7 @@ impl Eval<'_> {
                         shape,
                         policy,
                         reclaim_item: !may_carry_recursive_value(item),
-                        reclaim_stop: error_type.is_none_or(|ty| !may_carry_recursive_value(ty)),
+                        reclaim_stop,
                     },
                     signature,
                 )
@@ -375,6 +376,22 @@ impl Eval<'_> {
                 next_drop: None,
             })))))),
         )
+    }
+
+    // Both traversal forms prepare a child only after registering the
+    // matching continuation and any collection allocation preflight.
+    fn prepare_traversal_child(
+        &mut self,
+        plan: &Node,
+        function: Option<V>,
+        value: V,
+        policy: ContinuationPolicy,
+    ) -> R<Cursor> {
+        let action = match function {
+            Some(callback) => self.invoke_context(plan, callback, value)?,
+            None => value,
+        };
+        Ok(Cursor::Force(policy.force_operand(action, plan.span)?))
     }
 
     fn invoke_context(&mut self, plan: &Node, f: V, arg: V) -> R<V> {
@@ -450,15 +467,12 @@ impl Eval<'_> {
                                     self,
                                     at,
                                 )?;
-                                let child = match function {
-                                    Some(callback) => self.invoke_context(
-                                        node(&a),
-                                        callback.clone(),
-                                        value.clone(),
-                                    )?,
-                                    None => value.clone(),
-                                };
-                                Cursor::Force(policy.force_operand(child, node(&a).span)?)
+                                self.prepare_traversal_child(
+                                    node(&a),
+                                    function.clone(),
+                                    value.clone(),
+                                    *policy,
+                                )?
                             }
                         },
                         Operation::Gather { values, shape, .. } => {
@@ -659,11 +673,7 @@ impl Gather {
         let a = self.plan.clone();
         let policy = *policy;
         stack.push(Pending::Gather(self), eval, at)?;
-        let child = match f {
-            Some(f) => eval.invoke_context(node(&a), f, x)?,
-            None => x,
-        };
-        Ok(Cursor::Force(policy.force_operand(child, node(&a).span)?))
+        eval.prepare_traversal_child(node(&a), f, x, policy)
     }
 }
 
