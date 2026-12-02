@@ -28,14 +28,10 @@ pub use compiler::{
 pub(crate) use compiler::{symbol_name, syntax::layout};
 pub use core::registry as builtins;
 
-#[allow(deprecated)]
 pub use api::{
-    check_path, check_path_with_syntax, check_source, check_source_with_syntax, interface_path,
-    interface_path_with_syntax, run_path, run_path_with_options, run_path_with_options_and_syntax,
-    run_path_with_syntax, run_source, run_source_with_options, run_source_with_options_and_syntax,
-    run_source_with_syntax, PathError,
+    check_path, check_source, interface_path, run_path, run_path_with_options, run_source,
+    run_source_with_options, PathError,
 };
-pub use parser::SyntaxPolicy;
 
 pub use csv::{FsInput, OpenedInput, RuntimeInput};
 pub use diagnostic::error::Error;
@@ -45,11 +41,10 @@ pub use hir_eval::{
     RuntimeOptions,
 };
 pub use host_capabilities::{HostCapabilities, HostCapability, HostEnvironment};
-#[allow(deprecated)]
 pub use tooling::{
-    builtin_documentation, documentation_comments, format_path, format_path_with_syntax,
-    format_source, format_source_with_syntax, migrate_current, migrate_current_graph, migrate_path,
-    DocComment, MigrationFile, MigrationGraph, MigrationTarget,
+    builtin_documentation, documentation_comments, format_path, format_source, migrate_current,
+    migrate_current_graph, migrate_path, DocComment, MigrationFile, MigrationGraph,
+    MigrationTarget,
 };
 
 /// Current language release, independent of the Cargo package version.

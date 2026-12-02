@@ -2,7 +2,7 @@ use super::specialised_arrays::{equivalent, Outcome};
 use flux_lang::{
     hir::{CoreOp, ExprKind, Target},
     hir_eval, parser,
-    semantic::{prepare, Mode, Policy},
+    semantic::{prepare, Mode},
     types::{Prim, Type},
 };
 
@@ -141,9 +141,9 @@ pairs := s.zip (s.repeat 1n) (s.repeat 0b)
 !^ =>
     ! print (s.collect (s.take 1n pairs))
 "#;
-    let ast = parser::parse_with_syntax(source, parser::SyntaxPolicy::Canonical).unwrap();
-    let ready = prepare(&ast, Mode::Script, Policy::TypedOnly).unwrap();
-    let baseline = ready.hir().unwrap();
+    let ast = parser::parse(source).unwrap();
+    let ready = prepare(&ast, Mode::Script).unwrap();
+    let baseline = ready.hir();
     for reference in [false, true] {
         let mut forged = baseline.clone();
         let node = forged.arena.iter_mut().find(|node| {

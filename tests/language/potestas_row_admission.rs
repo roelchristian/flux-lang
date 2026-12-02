@@ -3,7 +3,7 @@ use super::fixture::{rejects_canonical, Fixture};
 use flux_lang::{
     diagnostic::Category,
     parser,
-    semantic::{prepare, Mode, Policy},
+    semantic::{prepare, Mode},
 };
 
 const ROW_CALLABLES: &str = r#"
@@ -127,7 +127,7 @@ bad(plan:!{~e} z): !{~e} z := ! =>
 
 fn require_hir_rejection(source: &str, diagnostic: &str) {
     let parsed = parser::parse(source).expect("well-formed action effect syntax");
-    let error = prepare(&parsed, Mode::Script, Policy::TypedOnly).unwrap_err();
+    let error = prepare(&parsed, Mode::Script).unwrap_err();
     assert_eq!(
         error.structured().unwrap().category,
         Category::InvalidHir,

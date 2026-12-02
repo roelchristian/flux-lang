@@ -26,7 +26,7 @@ accounts : #.{{id:z, name:s}} := {accounts}
         );
         let parsed = parser::parse(&source).unwrap_or_else(|error| panic!("{form}: {error}"));
         let prepared = prepare(&parsed);
-        let program = prepared.hir().unwrap();
+        let program = prepared.hir();
         hir::validate(program).unwrap();
         if form == "Table bundle" {
             // Empty outputs must carry the same closed heterogeneous schema;

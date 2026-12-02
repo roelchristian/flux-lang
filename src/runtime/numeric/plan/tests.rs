@@ -3,12 +3,11 @@ use crate::hir::{CoreOp, ExprId, ExprKind, HirProgram, Target};
 use crate::hir_eval::{run_with_options, ResourcePolicy, RuntimeOptions};
 
 fn checked(source: &str) -> HirProgram {
-    use crate::semantic::{self, Mode, Policy};
+    use crate::semantic::{self, Mode};
     let program = crate::parser::parse_historical(source).unwrap();
-    semantic::prepare(&program, Mode::Script, Policy::TypedOnly)
+    semantic::prepare(&program, Mode::Script)
         .unwrap()
         .hir()
-        .unwrap()
         .clone()
 }
 

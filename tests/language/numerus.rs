@@ -1,14 +1,12 @@
 use super::fixture::Fixture;
 use crate::support::{configure_execution, flux, script_command, script_output};
-use flux_lang::parser::{parse_with_syntax, SyntaxPolicy};
-
-const CANONICAL: &str = "--canonical-syntax";
+use flux_lang::parser::parse;
 
 fn accepts(source: &str, output: &str) {
     let fixture = Fixture::new(source);
-    let check = script_output(fixture.path(), [CANONICAL, "check"], "main.flx");
+    let check = script_output(fixture.path(), ["check"], "main.flx");
     assert!(check.status.success(), "{check:?}");
-    for mode in [vec![CANONICAL], vec![CANONICAL, "run-hir"]] {
+    for mode in [vec![], vec!["run-hir"]] {
         for generic in [false, true] {
             let mut command = script_command(fixture.path(), mode.iter().copied(), "main.flx");
             configure_execution(&mut command, generic, &[]);
@@ -139,12 +137,12 @@ sum : z -> z -> z => plus
 plus => + _ _
 "#,
     );
-    let run = script_output(fixture.path(), [CANONICAL, "run-hir"], "main.flx");
+    let run = script_output(fixture.path(), ["run-hir"], "main.flx");
     assert!(run.status.success(), "{run:?}");
     assert_eq!(run.stdout, b"(11, 9, 8)\n");
     let interface = flux()
         .current_dir(fixture.path())
-        .args([CANONICAL, "interface", "ops.flx"])
+        .args(["interface", "ops.flx"])
         .output()
         .unwrap();
     assert!(interface.status.success(), "{interface:?}");
@@ -217,7 +215,7 @@ reused => arr.fold 10z _ _
 fold : z -> z -> z -> z => + _ (+ _ _)
 "#,
     );
-    let out = script_output(fixture.path(), [CANONICAL, "run-hir"], "main.flx");
+    let out = script_output(fixture.path(), ["run-hir"], "main.flx");
     assert!(out.status.success(), "{out:?}");
     assert_eq!(out.stdout, b"15\n");
 }
@@ -230,7 +228,7 @@ fn fixed_unary_modifiers_do_not_occlude_mixed_binding_evidence() {
         "f =>\n    @, =>\n        _\n        @** 2n inc\n        .\n",
     ] {
         let source = format!("inc => + . 1z\n{body}");
-        let error = parse_with_syntax(&source, SyntaxPolicy::Canonical).unwrap_err();
+        let error = parse(&source).unwrap_err();
         assert!(
             error.to_string().contains("cannot be mixed"),
             "{body}: {error:?}"
@@ -259,17 +257,17 @@ fn deterministic_conflicts_and_scoped_hole_diagnostics() {
             "computed capture cannot access tacit arguments",
         ),
     ] {
-        let error = parse_with_syntax(source, SyntaxPolicy::Canonical).unwrap_err();
+        let error = parse(source).unwrap_err();
         assert!(error.to_string().contains(message), "{source}: {error:?}");
     }
-    assert!(parse_with_syntax("f/2 => g\ng => f\n", SyntaxPolicy::Canonical).is_ok());
+    assert!(parse("f/2 => g\ng => f\n").is_ok());
 }
 
 #[test]
 fn historical_residual_arity_can_be_pinned_in_canonical_source() {
     let body = "\n!^ =>\n    ! print (@ (partial 3z) 4z)\n";
     let historical = Fixture::new(&format!("partial : z->z->z => +{body}"));
-    let incompatible = script_output(historical.path(), [CANONICAL, "check"], "main.flx");
+    let incompatible = script_output(historical.path(), ["check"], "main.flx");
     assert!(!incompatible.status.success(), "{incompatible:?}");
     let converted = script_output(historical.path(), ["migrate", "--to", "0.46"], "main.flx");
     assert!(converted.status.success(), "{converted:?}");
@@ -315,7 +313,7 @@ fn large_lexical_alias_graph_is_stack_safe_before_type_inference() {
         source.push_str(&format!("f{i} => f{}\n", i + 1));
     }
     source.push_str("f3000 => +\n");
-    let first = parse_with_syntax(&source, SyntaxPolicy::Canonical).unwrap();
+    let first = parse(&source).unwrap();
     assert!(
         matches!(&first.defs[0], flux_lang::parser::Stmt::Def { params, .. } if params.len() == 2)
     );

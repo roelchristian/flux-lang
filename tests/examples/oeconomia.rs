@@ -16,7 +16,7 @@ use flux_lang::{
     hir::{self, ExprKind},
     lexer::lex_canonical,
     modules, parser,
-    semantic::{self, Mode, Policy, Prepared},
+    semantic::{self, Mode, Prepared},
     CancellationToken, FsInput, ResourceMetrics, RuntimeOptions,
 };
 use std::{
@@ -68,7 +68,7 @@ const PAIRS: &[Pair] = &[
 ];
 
 fn prepare(source: &parser::Program) -> Prepared<'_> {
-    semantic::prepare(source, Mode::Script, Policy::TypedOnly).unwrap()
+    semantic::prepare(source, Mode::Script).unwrap()
 }
 
 fn prepare_timed<'a>(
@@ -77,7 +77,7 @@ fn prepare_timed<'a>(
     program: &'a parser::Program,
 ) -> (Prepared<'a>, semantic::Timings) {
     let mut timings = semantic::Timings::default();
-    let prepared = semantic::prepare_timed(program, Mode::Script, Policy::TypedOnly, &mut timings)
+    let prepared = semantic::prepare_timed(program, Mode::Script, &mut timings)
         .unwrap_or_else(|error| panic!("{name}/{form}: {error}"));
     (prepared, timings)
 }
@@ -136,7 +136,7 @@ fn verify_pairs(pairs: &[Pair]) {
         let (expanded, expanded_phases) = prepare_timed(pair.name, "expanded", &expanded);
         let (canonical, canonical_phases) = prepare_timed(pair.name, "canonical", &canonical);
         let entry = |program: &Prepared<'_>| {
-            let hir = program.hir().unwrap();
+            let hir = program.hir();
             let node = &hir.arena[hir.entry.unwrap().0];
             (node.ty.clone(), node.table_schema.clone())
         };
@@ -145,7 +145,7 @@ fn verify_pairs(pairs: &[Pair]) {
             ("expanded", &expanded, expanded_costs, expanded_phases),
             ("canonical", &canonical, canonical_costs, canonical_phases),
         ] {
-            let hir = prepared.hir().unwrap();
+            let hir = prepared.hir();
             hir::validate(hir).unwrap();
             let mut calls = 0;
             let mut closures = 0;

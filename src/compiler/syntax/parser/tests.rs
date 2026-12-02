@@ -780,12 +780,7 @@ fn callable_arity_rejects_invalid_headers_and_checks_expression_types() {
     for source in ["f/1 := 1z", "f/1 := (&.,1z)"] {
         let program =
             parse_historical(source).expect("ordinary RHS parses before checking its type");
-        assert!(crate::semantic::prepare(
-            &program,
-            crate::semantic::Mode::Script,
-            crate::semantic::Policy::TypedOnly,
-        )
-        .is_err());
+        assert!(crate::semantic::prepare(&program, crate::semantic::Mode::Script,).is_err());
     }
 }
 
@@ -902,7 +897,7 @@ fn parses_row_templates_on_named_and_tacit_root_signatures() {
         "adapt(x: !{~e} z): !{file_read, ~e} z := x\n",
         "adapt/1 : !{~e} z -> !{file_read, ~e} z => .\n",
     ] {
-        let parsed = parse_with_syntax(source, SyntaxPolicy::Canonical).unwrap();
+        let parsed = parse(source).unwrap();
         let [Stmt::Def {
             param_types,
             result_type,
@@ -948,17 +943,10 @@ fn malformed_action_effect_terms_reject_without_relaxing_closed_syntax() {
 #[test]
 fn ordinary_parsing_only_admits_the_canonical_grammar() {
     let prior = "n := 42z;";
-    let policy = SyntaxPolicy::Historical;
-    for err in [
-        policy.lex(prior).unwrap_err(),
-        parse_with_syntax(prior, policy).unwrap_err(),
-        parse_module_with_syntax(prior, 10, None, &[], policy).unwrap_err(),
-        parse_with_layout_and_syntax(prior, policy).unwrap_err(),
-        discover_imports_with_syntax("<< io;", 10, policy).unwrap_err(),
-        parse_type_annotation_with_syntax("array[z; 2]", policy).unwrap_err(),
-    ] {
-        assert!(err.message.contains("only available through migration"));
-    }
+    assert!(parse(prior)
+        .unwrap_err()
+        .message
+        .contains("reserved in Ordo"));
     assert!(parse_historical(prior).is_ok());
     assert!(parse("n := 42z\n").is_ok());
 }

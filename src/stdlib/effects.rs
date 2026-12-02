@@ -685,7 +685,7 @@ fn print_value(program: &HirProgram, output: &mut dyn Write, value: &V, span: Sp
 mod print_tests {
     use crate::{
         parser,
-        semantic::{prepare, Mode, Policy},
+        semantic::{prepare, Mode},
     };
     use std::io::{self, Write};
 
@@ -727,7 +727,7 @@ err :: { | sink s; };
         e : ^: sink "unexpected"
 "#;
         let program = parser::parse_historical(source).unwrap();
-        let prepared = prepare(&program, Mode::Script, Policy::TypedOnly).unwrap();
+        let prepared = prepare(&program, Mode::Script).unwrap();
         let mut output = PartlyClosed {
             calls: Vec::new(),
             written: Vec::new(),

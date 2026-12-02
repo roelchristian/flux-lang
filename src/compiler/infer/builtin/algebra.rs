@@ -61,7 +61,7 @@ impl Engine<'_> {
 
 #[cfg(test)]
 mod tests {
-    use crate::semantic::{prepare, Mode, Policy};
+    use crate::semantic::{prepare, Mode};
 
     #[test]
     fn algebra_inference_carries_domain_evidence_across_call_styles() {
@@ -98,7 +98,7 @@ mod tests {
             };
         "#;
         let program = crate::parser::parse_historical(source).unwrap();
-        prepare(&program, Mode::Script, Policy::TypedOnly).unwrap();
+        prepare(&program, Mode::Script).unwrap();
     }
 
     #[test]
@@ -124,7 +124,7 @@ mod tests {
                 "#
             );
             let program = crate::parser::parse_historical(&source).unwrap();
-            prepare(&program, Mode::Script, Policy::TypedOnly).unwrap();
+            prepare(&program, Mode::Script).unwrap();
         }
     }
 
@@ -187,7 +187,7 @@ mod tests {
             components:array[r] := @: &cx.re array1;
         "#;
         let program = crate::parser::parse_historical(source).unwrap();
-        prepare(&program, Mode::Script, Policy::TypedOnly).unwrap();
+        prepare(&program, Mode::Script).unwrap();
 
         for (fragment, diagnostic) in [
             ("mixed := + left 1r;", "cannot unify"),

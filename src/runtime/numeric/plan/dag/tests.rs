@@ -8,15 +8,10 @@ use std::collections::HashMap;
 
 fn program(source: &str) -> HirProgram {
     let syntax = crate::parser::parse_historical(source).unwrap();
-    crate::semantic::prepare(
-        &syntax,
-        crate::semantic::Mode::Script,
-        crate::semantic::Policy::TypedOnly,
-    )
-    .unwrap()
-    .hir()
-    .unwrap()
-    .clone()
+    crate::semantic::prepare(&syntax, crate::semantic::Mode::Script)
+        .unwrap()
+        .hir()
+        .clone()
 }
 
 fn root(p: &HirProgram, op: CoreOp) -> ExprId {

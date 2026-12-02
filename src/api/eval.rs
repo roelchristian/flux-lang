@@ -1,6 +1,6 @@
 use crate::{
     parser::Program,
-    semantic::{prepare, Mode, Policy},
+    semantic::{prepare, Mode},
     Error,
 };
 
@@ -17,9 +17,9 @@ pub struct ReplOutput {
 }
 
 pub fn run(program: &Program) -> Result<Output, Error> {
-    prepare(program, Mode::Script, Policy::TypedOnly)?.run()
+    prepare(program, Mode::Script)?.run()
 }
 
 pub fn view_entry(program: &Program) -> Result<ReplOutput, Error> {
-    prepare(program, Mode::Inspection, Policy::TypedOnly)?.view()
+    prepare(program, Mode::Inspection)?.view()
 }

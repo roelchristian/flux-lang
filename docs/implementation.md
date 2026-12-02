@@ -85,12 +85,13 @@ Callers constructing low-level parser `ModuleMember` values directly should
 set `unary_callback_slots` to the exported operand bitset (zero if none);
 normal module loading supplies it from the declaration. The bitset affects
 parsing only; the checked function type remains independently validated.
-Replace deprecated check, run, interface, and format `*_with_syntax` calls
-with their ordinary counterparts. Compatibility wrappers can select
-`Canonical`, not `Historical`. Ordinary lexing and parsing also use
-canonical token boundaries. The [migration workflow](migration.md) is the
-boundary for older grammars;
-a legacy reader must not add another configuration to ordinary admission.
+The old `*_with_syntax` embedding wrappers and `--canonical-syntax` CLI flag
+are removed; use the ordinary entry points. Preparation always produces
+independently admitted typed HIR on success, so `semantic::prepare*` no
+longer accepts a compilation policy and `Prepared::hir()` returns a direct
+borrow; its old `migration_reason()` accessor is removed. Externally
+supplied HIR still requires independent validation. The
+[migration workflow](migration.md) remains the boundary for older grammars.
 
 ## Machina execution
 

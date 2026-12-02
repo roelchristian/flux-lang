@@ -2,7 +2,7 @@
 use super::*;
 use crate::{
     hir_eval, parser,
-    semantic::{prepare, Mode, Policy},
+    semantic::{prepare, Mode},
     HostCapabilities, HostEnvironment, OpenedInput, RuntimeInput, RuntimeOptions,
 };
 use std::io::{self, Cursor};
@@ -52,12 +52,10 @@ impl RuntimeInput for Probe {
 
 fn checked(extra: &str, entry: &str) -> HirProgram {
     let source = format!("{IMPORTS}{extra}\n{entry}");
-    let parsed = parser::parse_with_syntax(&source, parser::SyntaxPolicy::Canonical)
-        .unwrap_or_else(|error| panic!("{error}: {source}"));
-    prepare(&parsed, Mode::Script, Policy::TypedOnly)
+    let parsed = parser::parse(&source).unwrap_or_else(|error| panic!("{error}: {source}"));
+    prepare(&parsed, Mode::Script)
         .unwrap_or_else(|error| panic!("{error}: {source}"))
         .hir()
-        .unwrap()
         .clone()
 }
 

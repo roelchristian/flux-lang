@@ -109,7 +109,7 @@ fn dense_traversal_keeps_abstract_and_cartesian_effects_out_of_admission() {
 fn cancellation_inside_dense_action_does_not_pull_another_logical_cell() {
     use flux_lang::{
         parser,
-        semantic::{prepare, Mode, Policy},
+        semantic::{prepare, Mode},
         CancellationToken, OpenedInput, RuntimeInput,
     };
     use std::io::{self, Cursor};
@@ -139,7 +139,7 @@ later := @>/ io.read [|["virtual/first" "virtual/not-opened"]]
     ! print (#. result)
 "#;
     let parsed = parser::parse(source).unwrap();
-    let checked = prepare(&parsed, Mode::Script, Policy::TypedOnly).unwrap();
+    let checked = prepare(&parsed, Mode::Script).unwrap();
     for optimize in [false, true] {
         let token = CancellationToken::new();
         let mut host = Input {

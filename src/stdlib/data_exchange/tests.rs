@@ -693,14 +693,10 @@ indirect := @ (@ limited 10z) &step
 "#;
 
 fn fold_hir(update: &str, keep: &str, suffix: &str) -> crate::hir::HirProgram {
-    use crate::semantic::{prepare, Mode, Policy};
+    use crate::semantic::{prepare, Mode};
     let source = FOLD_UNTIL.replace("UPDATE", update).replace("KEEP", keep) + suffix;
     let ast = crate::parser::parse(&source).unwrap();
-    prepare(&ast, Mode::Script, Policy::TypedOnly)
-        .unwrap()
-        .hir()
-        .unwrap()
-        .clone()
+    prepare(&ast, Mode::Script).unwrap().hir().clone()
 }
 
 fn run_fold_host(
@@ -864,7 +860,7 @@ fn scoped_arrow_failed_acquisition_creates_no_release_obligation() {
 
 #[test]
 fn paired_finalization_distinguishes_user_cleanup_from_fatal_host_release() {
-    use crate::semantic::{prepare_modules, Mode, Policy};
+    use crate::semantic::{prepare_modules, Mode};
 
     let source = r#"
 << "./bracket.flx" : scope
@@ -895,13 +891,7 @@ pending := scope.bracket_pair outer &inner &use_pair &close_inner &close_outer
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("examples/modules/effects/virtual-custodia-pair.flx");
     let loaded = crate::modules::load_virtual(root, source).unwrap();
-    let prepared = prepare_modules(
-        &loaded.program,
-        Mode::Script,
-        Policy::TypedOnly,
-        &loaded.module_inputs,
-    )
-    .unwrap();
+    let prepared = prepare_modules(&loaded.program, Mode::Script, &loaded.module_inputs).unwrap();
     let (wire, boundary) = ipc_stream(2, 2);
 
     for optimize in [false, true] {
@@ -912,14 +902,14 @@ pending := scope.bracket_pair outer &inner &use_pair &close_inner &close_outer
         let prefix = b"constructed\nopen outer\nopen inner\n";
         let complete = b"constructed\nopen outer\nopen inner\nclose inner\nclose outer\nok 12\n";
         let mut done = FoldHost::new(&wire);
-        let (out, _) = run_fold_host(prepared.hir().unwrap(), &mut done, optimize).unwrap();
+        let (out, _) = run_fold_host(prepared.hir(), &mut done, optimize).unwrap();
         assert_eq!(out, complete);
         assert_eq!(done.trace.borrow().closed_at, [boundary]);
         assert_eq!(done.trace.borrow().released, 1);
 
         let mut missing = FoldHost::new(&wire);
         missing.fail_open = true;
-        let (out, _) = run_fold_host(prepared.hir().unwrap(), &mut missing, optimize).unwrap();
+        let (out, _) = run_fold_host(prepared.hir(), &mut missing, optimize).unwrap();
         let text = String::from_utf8(out).unwrap();
         assert!(text.starts_with("constructed\nopen outer\nopen inner\nclose inner\nclose outer\n"));
         assert!(text.contains("primary_failed dataio"), "{text}");

@@ -1,7 +1,7 @@
 use super::fixture::{assert_canonical_runtime_fault, assert_canonical_runtime_success};
 use flux_lang::{
     parser,
-    semantic::{self, Mode, Policy},
+    semantic::{self, Mode},
     FsInput, RuntimeOptions,
 };
 
@@ -58,7 +58,7 @@ values := [|[1r 2r 3r] [4r 5r 6r]]
     ! print "end"
 "#;
     let program = parser::parse(source).unwrap();
-    let checked = semantic::prepare(&program, Mode::Script, Policy::TypedOnly).unwrap();
+    let checked = semantic::prepare(&program, Mode::Script).unwrap();
     assert!(checked
         .numerical_plan()
         .contains("candidate: packed numerical DAG"));

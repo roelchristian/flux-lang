@@ -191,7 +191,7 @@ fn demanding_the_bad_stream_branch_is_a_real_failure() {
         let forced = source.replace(marker, "    ! print (stream.collect ([: 1n bad_plan))");
         let parsed = super::parser::parse(&forced).unwrap();
         let prepared = super::prepare(&parsed);
-        super::hir::validate(prepared.hir().unwrap()).unwrap();
+        super::hir::validate(prepared.hir()).unwrap();
         for optimize in [false, true] {
             let mut sink = Vec::new();
             let error = prepared

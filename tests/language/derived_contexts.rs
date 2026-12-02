@@ -3,20 +3,16 @@ use flux_lang::{hir_eval, parser, semantic, ResourcePolicy, RuntimeOptions};
 
 fn output(source: &str, expected: &str) {
     Fixture::canonical(source).accepts("", expected);
-    let program = parser::parse_with_syntax(source, parser::SyntaxPolicy::Canonical).unwrap();
-    let prepared = semantic::prepare(
-        &program,
-        semantic::Mode::Script,
-        semantic::Policy::TypedOnly,
-    )
-    .expect("checked derived operation");
+    let program = parser::parse(source).unwrap();
+    let prepared =
+        semantic::prepare(&program, semantic::Mode::Script).expect("checked derived operation");
     for optimize in [false, true] {
         let options = RuntimeOptions {
             optimize,
             ..Default::default()
         };
         assert_eq!(
-            hir_eval::run_with_options(prepared.hir().unwrap(), options)
+            hir_eval::run_with_options(prepared.hir(), options)
                 .unwrap()
                 .stdout,
             expected
@@ -131,19 +127,15 @@ none : ?z := ?0
 !^ =>
     ! print (opt.lift2 &stage (?1 1z) none)
 "#;
-    let program = parser::parse_with_syntax(source, parser::SyntaxPolicy::Canonical).unwrap();
-    let prepared = semantic::prepare(
-        &program,
-        semantic::Mode::Script,
-        semantic::Policy::TypedOnly,
-    )
-    .expect("checked derived operation");
+    let program = parser::parse(source).unwrap();
+    let prepared =
+        semantic::prepare(&program, semantic::Mode::Script).expect("checked derived operation");
     for optimize in [false, true] {
         let options = RuntimeOptions {
             optimize,
             ..Default::default()
         };
-        let err = hir_eval::run_with_options(prepared.hir().unwrap(), options)
+        let err = hir_eval::run_with_options(prepared.hir(), options)
             .expect_err("strict first callback stage");
         assert!(err.to_string().contains("division by zero"), "{err}");
     }

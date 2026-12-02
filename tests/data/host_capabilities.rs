@@ -1,6 +1,6 @@
 use flux_lang::{
     hir_eval, parser,
-    semantic::{prepare, Mode, Policy},
+    semantic::{prepare, Mode},
     HostCapabilities, HostCapability, HostEnvironment, OpenedInput, RuntimeInput, RuntimeOptions,
 };
 use std::io::{self, Cursor};
@@ -35,7 +35,7 @@ read := io.read "injected.txt"
 "#,
     )
     .unwrap();
-    let program = prepare(&parsed, Mode::Script, Policy::TypedOnly).unwrap();
+    let program = prepare(&parsed, Mode::Script).unwrap();
     let mut files = Files::default();
     let mut stdout = Vec::new();
     let mut stdin = Cursor::new(b"untouched");
@@ -59,7 +59,7 @@ read := io.read "injected.txt"
 
     let grants = HostCapabilities::NONE.with(HostCapability::FileRead);
     let denied = hir_eval::run_in_host(
-        program.hir().unwrap(),
+        program.hir(),
         HostEnvironment {
             files: &mut files,
             stdin: &mut stdin,
@@ -118,7 +118,7 @@ inc(acc:n, b:#row) := (acc, 0b)
 "#,
     )
     .unwrap();
-    let program = prepare(&parsed, Mode::Script, Policy::TypedOnly).unwrap();
+    let program = prepare(&parsed, Mode::Script).unwrap();
     let mut files = Files::default();
     let mut stdout = Vec::new();
     let mut stdin = Cursor::new(b"untouched");
@@ -164,7 +164,7 @@ fn actions_without_a_result_cannot_forge_permission_or_recover_denial() {
     ] {
         let src = format!("<< \"sys\"\n! =>\n    ignored := ! sys.{name}\n    ()\n");
         let parsed = parser::parse(&src).unwrap();
-        let program = prepare(&parsed, Mode::Script, Policy::TypedOnly).unwrap();
+        let program = prepare(&parsed, Mode::Script).unwrap();
         for (permitted, grants) in [
             (false, HostCapabilities::NONE),
             (true, HostCapabilities::NONE.with(capability)),
@@ -201,7 +201,7 @@ fn fatal_host_cancellation_still_precedes_a_granted_effect() {
 "#,
     )
     .unwrap();
-    let program = prepare(&parsed, Mode::Script, Policy::TypedOnly).unwrap();
+    let program = prepare(&parsed, Mode::Script).unwrap();
     let token = flux_lang::CancellationToken::new();
     token.cancel();
     let mut files = Files::default();
@@ -235,7 +235,7 @@ take(path:s): !{file_read} (s^ioerr) := io.read path
 "#,
     )
     .unwrap();
-    let program = prepare(&parsed, Mode::Script, Policy::TypedOnly).unwrap();
+    let program = prepare(&parsed, Mode::Script).unwrap();
     let mut files = Files::default();
     let mut stdout = Vec::new();
     let mut stdin = Cursor::new(b"");
@@ -282,7 +282,7 @@ plan : !{console_output}<()^ioerr> := !< (print "gated")
 "#,
     )
     .unwrap();
-    let program = prepare(&parsed, Mode::Script, Policy::TypedOnly).unwrap();
+    let program = prepare(&parsed, Mode::Script).unwrap();
     let mut files = Files::default();
     let mut stdout = Vec::new();
     let mut stdin = Cursor::new(b"");
@@ -336,7 +336,7 @@ plan : !{file_read,console_output} z := total left (pass right)
         ("!^ =>\n    ! print (! plan)\n", true),
     ] {
         let parsed = parser::parse(&format!("{declarations}\n{entry}")).unwrap();
-        let prepared = prepare(&parsed, Mode::Script, Policy::TypedOnly).unwrap();
+        let prepared = prepare(&parsed, Mode::Script).unwrap();
         let console = HostCapabilities::NONE.with(HostCapability::ConsoleOutput);
         let both = console.with(HostCapability::FileRead);
         for optimize in [false, true] {
@@ -357,7 +357,7 @@ plan : !{file_read,console_output} z := total left (pass right)
                         ..RuntimeOptions::default()
                     };
                     let result = if strict {
-                        hir_eval::run_in_host(prepared.hir().unwrap(), host, options)
+                        hir_eval::run_in_host(prepared.hir(), host, options)
                     } else {
                         prepared.run_in_host(host, options)
                     };

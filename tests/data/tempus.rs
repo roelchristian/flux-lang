@@ -1,6 +1,6 @@
 use flux_lang::{
     parser,
-    semantic::{prepare, Mode, Policy, Prepared},
+    semantic::{prepare, Mode, Prepared},
     CancellationToken, OpenedInput, RuntimeInput, RuntimeOptions,
 };
 use std::io;
@@ -38,7 +38,7 @@ impl RuntimeInput for Clock {
 }
 
 fn checked(program: &parser::Program) -> Prepared<'_> {
-    prepare(program, Mode::Script, Policy::TypedOnly).unwrap()
+    prepare(program, Mode::Script).unwrap()
 }
 
 #[test]

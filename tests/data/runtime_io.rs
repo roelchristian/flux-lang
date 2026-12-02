@@ -1,6 +1,6 @@
 use flux_lang::{
     parser,
-    semantic::{prepare, Mode, Policy},
+    semantic::{prepare, Mode},
     OpenedInput, RuntimeInput,
 };
 use std::io::{self, Cursor, Write};
@@ -40,7 +40,7 @@ unused := io.read "must-not-read"
     result
 "#;
     let program = parser::parse(source).unwrap();
-    let prepared = prepare(&program, Mode::Script, Policy::TypedOnly).unwrap();
+    let prepared = prepare(&program, Mode::Script).unwrap();
     let mut input = Input {
         payload: b"hello".to_vec(),
         paths: Vec::new(),
@@ -83,7 +83,7 @@ err ::
     )
 "#;
     let program = parser::parse(typed).unwrap();
-    let prepared = prepare(&program, Mode::Script, Policy::TypedOnly).unwrap();
+    let prepared = prepare(&program, Mode::Script).unwrap();
     let error = prepared
         .run_with_output(&mut ClosedOutput)
         .expect_err("execution should fail");
@@ -99,20 +99,13 @@ fn checked_host_run(
     strict: bool,
 ) -> Result<flux_lang::eval::Output, flux_lang::Error> {
     let program = parser::parse(source).unwrap();
-    let prepared = prepare(&program, Mode::Script, Policy::TypedOnly).unwrap();
+    let prepared = prepare(&program, Mode::Script).unwrap();
     let options = flux_lang::RuntimeOptions {
         optimize,
         ..Default::default()
     };
     if strict {
-        flux_lang::hir_eval::run_with_host_options(
-            prepared.hir().unwrap(),
-            input,
-            stdin,
-            &[],
-            sink,
-            options,
-        )
+        flux_lang::hir_eval::run_with_host_options(prepared.hir(), input, stdin, &[], sink, options)
     } else {
         prepared.run_with_host_options(input, stdin, &[], sink, options)
     }

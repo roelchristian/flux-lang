@@ -688,7 +688,7 @@ mod tests {
     use super::*;
     use crate::{
         parser::parse,
-        semantic::{prepare, Mode, Policy},
+        semantic::{prepare, Mode},
     };
 
     #[test]
@@ -715,13 +715,13 @@ grow(x:z):z := + x huge
 "#,
         )
         .unwrap();
-        let prepared = prepare(&program, Mode::Script, Policy::TypedOnly).unwrap();
+        let prepared = prepare(&program, Mode::Script).unwrap();
         let options = RuntimeOptions::default();
         let mut input = CountedInput(0);
         let mut sink = Vec::new();
         // Exercise the public raw-HIR path as well as the prepared CLI path.
         let (output, metrics) = run_with_host_resource_metrics(
-            prepared.hir().unwrap(),
+            prepared.hir(),
             &mut input,
             &mut std::io::empty(),
             &[],
@@ -773,9 +773,9 @@ grow(x:z):z := + x huge
         let captures_root = |definition: &str, is_action| {
             let source = format!("bias := 7z\n{definition}\n! =>\n    make 3z\n");
             let program = parse(&source).unwrap();
-            let prepared = prepare(&program, Mode::Inspection, Policy::TypedOnly).unwrap();
+            let prepared = prepare(&program, Mode::Inspection).unwrap();
             let value = evaluate(
-                prepared.hir().unwrap(),
+                prepared.hir(),
                 &mut FsInput,
                 &mut std::io::empty(),
                 &[],
@@ -833,7 +833,7 @@ grow(x:z):z := + x huge
     fn presented_and_timed_paths_execute_and_stream_each_effect_once() {
         let program =
             crate::parser::parse_historical("!^{ ! print \"once\"; [1z 2z 3z] };").unwrap();
-        let prepared = prepare(&program, Mode::Inspection, Policy::TypedOnly).unwrap();
+        let prepared = prepare(&program, Mode::Inspection).unwrap();
         let mut sink = Vec::new();
         let ordinary = prepared.view_with_output(&mut sink).unwrap();
         assert_eq!(sink, b"once\n");

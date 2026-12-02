@@ -307,7 +307,7 @@ fn wide_export_fixture(declarations: &str, exports: &str) -> String {
 
 #[test]
 fn wide_export_interfaces_keep_authored_and_same_name_declaration_order() {
-    use flux_lang::parser::{parse_with_syntax, MemberKind, SyntaxPolicy};
+    use flux_lang::parser::{parse, MemberKind};
 
     let source = r#"first : z := 1z
 shared ::
@@ -320,7 +320,7 @@ point :: { x:z }
 unexported : z := 5z
 "#;
     let source = wide_export_fixture(source, "third, shared, second, point, first");
-    let program = parse_with_syntax(&source, SyntaxPolicy::Canonical).unwrap();
+    let program = parse(&source).unwrap();
     let members = program.module_members();
     let order: Vec<_> = members
         .iter()
@@ -348,7 +348,7 @@ unexported : z := 5z
 
     let importer = script("<< \"./shared.flx\" : m\n");
     importer.write("shared.flx", &source);
-    let checked = invoke(&importer, &["--canonical-syntax", "check"]);
+    let checked = invoke(&importer, &["check"]);
     assert!(
         !checked.status.success() && checked.stdout.is_empty(),
         "{checked:?}"
@@ -362,7 +362,7 @@ unexported : z := 5z
 
 #[test]
 fn wide_export_index_preserves_the_first_authored_diagnostic() {
-    use flux_lang::parser::{parse_with_syntax, SyntaxPolicy};
+    use flux_lang::parser::parse;
 
     let declarations = "a : z := 1z\nb : z := 2z\nc : z := 3z\nd : z := 4z\ne := 5z\n";
     for (exports, expected) in [
@@ -374,7 +374,7 @@ fn wide_export_index_preserves_the_first_authored_diagnostic() {
         ("a, b, a, missing, e", "duplicate export `a`"),
     ] {
         let source = wide_export_fixture(declarations, exports);
-        let error = parse_with_syntax(&source, SyntaxPolicy::Canonical).unwrap_err();
+        let error = parse(&source).unwrap_err();
         assert!(error.to_string().contains(expected), "{error:?}");
     }
 }

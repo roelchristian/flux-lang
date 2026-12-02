@@ -3,7 +3,7 @@
 use super::specialised_arrays::{equivalent, Outcome};
 use flux_lang::{
     hir_eval, parser,
-    semantic::{prepare, Mode, Policy},
+    semantic::{prepare, Mode},
     OpenedInput, RuntimeInput, RuntimeOptions,
 };
 use std::io;
@@ -113,12 +113,12 @@ reads := act.traverse &read ["left" "missing" "right"]
 #[test]
 fn host_reads_are_delayed_and_each_replayed_including_after_a_typed_error() {
     let parsed = parser::parse(READS).unwrap();
-    let program = prepare(&parsed, Mode::Script, Policy::TypedOnly).unwrap();
+    let program = prepare(&parsed, Mode::Script).unwrap();
     for optimize in [false, true] {
         let mut input = Input(Vec::new());
         let mut output = Vec::new();
         hir_eval::run_with_host_options(
-            program.hir().unwrap(),
+            program.hir(),
             &mut input,
             &mut io::empty(),
             &[],
@@ -187,8 +187,8 @@ work := act.traverse &read [CELLS]
     let parse = |tail: &str| parser::parse(&format!("{declarations}\n! =>\n    {tail}\n")).unwrap();
     let inert = parse("()");
     let force = parse("x := ! work\n    ()");
-    let inert = prepare(&inert, Mode::Script, Policy::TypedOnly).unwrap();
-    let force = prepare(&force, Mode::Script, Policy::TypedOnly).unwrap();
+    let inert = prepare(&inert, Mode::Script).unwrap();
+    let force = prepare(&force, Mode::Script).unwrap();
     for optimize in [false, true] {
         let mut host = Input(Vec::new());
         let mut run = |hir: &_, memory| {
@@ -207,16 +207,16 @@ work := act.traverse &read [CELLS]
             )
         };
         let (mut lo, mut hi) = (1, 1 << 20);
-        assert!(run(inert.hir().unwrap(), hi).is_ok());
+        assert!(run(inert.hir(), hi).is_ok());
         while lo < hi {
             let mid = lo + (hi - lo) / 2;
-            if run(inert.hir().unwrap(), mid).is_err() {
+            if run(inert.hir(), mid).is_err() {
                 lo = mid + 1;
             } else {
                 hi = mid;
             }
         }
-        let failed = run(force.hir().unwrap(), hi).expect_err("admission must fail before reading");
+        let failed = run(force.hir(), hi).expect_err("admission must fail before reading");
         assert!(
             failed.message.contains("memory limit"),
             "{}",
@@ -244,7 +244,7 @@ fn host_cancellation_during_traversal_keeps_first_read_and_stops_before_second()
         }
     }
     let parsed = parser::parse(READS).unwrap();
-    let program = prepare(&parsed, Mode::Script, Policy::TypedOnly).unwrap();
+    let program = prepare(&parsed, Mode::Script).unwrap();
     for optimize in [true, false] {
         let token = CancellationToken::new();
         let mut host = CancellingInput {
@@ -253,7 +253,7 @@ fn host_cancellation_during_traversal_keeps_first_read_and_stops_before_second()
         };
         let mut out = Vec::new();
         let err = hir_eval::run_with_host_cancellation(
-            program.hir().unwrap(),
+            program.hir(),
             &mut host,
             &mut io::empty(),
             &[],

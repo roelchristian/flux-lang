@@ -4,8 +4,8 @@ use crate::support::{canonical_flux, configure_execution, TempDir};
 use flux_lang::{
     diagnostic::Category,
     hir_eval,
-    parser::{parse_with_syntax, SyntaxPolicy},
-    semantic::{prepare, Mode, Policy},
+    parser::parse,
+    semantic::{prepare, Mode},
     CancellationToken, OpenedInput, RuntimeInput, RuntimeOptions,
 };
 use std::{io, process::Output};
@@ -273,7 +273,7 @@ plain(x:z):!z := act.pure x
 }
 
 fn parse_canonical(source: &str) -> flux_lang::parser::Program {
-    parse_with_syntax(source, SyntaxPolicy::Canonical).expect("parse canonical source")
+    parse(source).expect("parse canonical source")
 }
 
 const ORIGIN: &str = r#"
@@ -303,10 +303,10 @@ chain := act.map_result &never seed
 fn fallible_map_and_bind_retain_original_raise_and_explicit_propagation_spans() {
     for source in [ORIGIN, MAP_ORIGIN] {
         let parsed = parse_canonical(source);
-        let ready = prepare(&parsed, Mode::Script, Policy::TypedOnly).unwrap();
+        let ready = prepare(&parsed, Mode::Script).unwrap();
         for optimize in [false, true] {
             let error = hir_eval::run_with_options(
-                ready.hir().unwrap(),
+                ready.hir(),
                 RuntimeOptions {
                     optimize,
                     ..Default::default()
@@ -390,7 +390,7 @@ plan := act.traverse_result &io.read ["left" "missing" "right"]
     ! print (^+ a, ^+ b)
 "#;
     let parsed = parse_canonical(source);
-    let ready = prepare(&parsed, Mode::Script, Policy::TypedOnly).unwrap();
+    let ready = prepare(&parsed, Mode::Script).unwrap();
     for optimize in [false, true] {
         let mut host = TraceInput {
             paths: Vec::new(),
@@ -398,7 +398,7 @@ plan := act.traverse_result &io.read ["left" "missing" "right"]
         };
         let mut output = Vec::new();
         hir_eval::run_with_host_options(
-            ready.hir().unwrap(),
+            ready.hir(),
             &mut host,
             &mut io::empty(),
             &[],
@@ -426,7 +426,7 @@ plan := act.traverse_result &io.read ["left" "right"]
     ! print "unreachable"
 "#;
     let parsed = parse_canonical(source);
-    let ready = prepare(&parsed, Mode::Script, Policy::TypedOnly).unwrap();
+    let ready = prepare(&parsed, Mode::Script).unwrap();
     for optimize in [false, true] {
         let token = CancellationToken::new();
         let mut host = TraceInput {
@@ -435,7 +435,7 @@ plan := act.traverse_result &io.read ["left" "right"]
         };
         let mut output = Vec::new();
         let error = hir_eval::run_with_host_cancellation(
-            ready.hir().unwrap(),
+            ready.hir(),
             &mut host,
             &mut io::empty(),
             &[],

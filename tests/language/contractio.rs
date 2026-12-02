@@ -133,7 +133,7 @@ x := reduce/pair [1z 1z 1z] {right}
 fn paired_sequence_map_does_not_retain_materialized_zip_tuples() {
     use flux_lang::{
         parser::parse,
-        semantic::{prepare, Mode, Policy},
+        semantic::{prepare, Mode},
         FsInput, RuntimeOptions,
     };
 
@@ -142,7 +142,7 @@ fn paired_sequence_map_does_not_retain_materialized_zip_tuples() {
             "left := .. 1z 1000z\nright := .. 1z 1000z\nx := {expr}\n!^ =>\n    ! print x\n"
         ))
         .unwrap();
-        let prepared = prepare(&ast, Mode::Inspection, Policy::TypedOnly).unwrap();
+        let prepared = prepare(&ast, Mode::Inspection).unwrap();
         let mut output = Vec::new();
         let result = prepared
             .view_timed_with_host_options(

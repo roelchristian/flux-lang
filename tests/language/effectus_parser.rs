@@ -1,7 +1,7 @@
 use super::fixture::Fixture;
 use flux_lang::{
     hir_eval,
-    semantic::{prepare_modules, Mode, Policy},
+    semantic::{prepare_modules, Mode},
     OpenedInput, RuntimeInput, RuntimeOptions,
 };
 use std::io;
@@ -33,16 +33,10 @@ fn fixture(source: &str) -> Fixture {
 fn run(source: &str, optimize: bool) -> Result<Vec<u8>, flux_lang::Error> {
     let case = fixture(source);
     let checked = flux_lang::check_path(case.path().join("main.flx")).unwrap();
-    let prepared = prepare_modules(
-        &checked.program,
-        Mode::Script,
-        Policy::TypedOnly,
-        &checked.module_inputs,
-    )
-    .unwrap();
+    let prepared = prepare_modules(&checked.program, Mode::Script, &checked.module_inputs).unwrap();
     let mut out = Vec::new();
     hir_eval::run_with_host_options(
-        prepared.hir().unwrap(),
+        prepared.hir(),
         &mut NoInput,
         &mut io::empty(),
         &[],

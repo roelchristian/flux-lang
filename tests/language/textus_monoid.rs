@@ -5,15 +5,11 @@ use std::process::Output;
 
 fn executions(source: &str, limits: &[(&str, &str)], mut expect: impl FnMut(Output)) {
     let fixture = Fixture::new(source);
-    let checked = script_output(fixture.path(), ["--canonical-syntax", "check"], "main.flx");
+    let checked = script_output(fixture.path(), ["check"], "main.flx");
     assert!(checked.status.success(), "{checked:?}");
     for mode in [None, Some("run-hir")] {
         for generic in [false, true] {
-            let mut cli = script_command(
-                fixture.path(),
-                ["--canonical-syntax"].into_iter().chain(mode),
-                "main.flx",
-            );
+            let mut cli = script_command(fixture.path(), mode, "main.flx");
             configure_execution(&mut cli, generic, limits);
             expect(cli.output().unwrap());
         }
@@ -62,7 +58,7 @@ fn strings_do_not_coerce_or_lift_pointwise() {
         r#"*/ ["a" "b"]"#,
     ] {
         let fixture = Fixture::new(&format!("bad := {rejected}\n"));
-        let checked = script_output(fixture.path(), ["--canonical-syntax", "check"], "main.flx");
+        let checked = script_output(fixture.path(), ["check"], "main.flx");
         let stderr = String::from_utf8_lossy(&checked.stderr);
         assert!(
             !checked.status.success() && stderr.contains("E0200"),

@@ -410,16 +410,15 @@ mod tests {
         hir_eval::{
             exact_i128, function, repr, run_with_options, Domain, ResourcePolicy, RuntimeOptions,
         },
-        semantic::{self, Mode, Policy},
+        semantic::{self, Mode},
         types::{Prim, Type},
     };
 
     fn checked(source: &str) -> crate::hir::HirProgram {
         let parsed = crate::parser::parse_historical(source).unwrap();
-        semantic::prepare(&parsed, Mode::Script, Policy::TypedOnly)
+        semantic::prepare(&parsed, Mode::Script)
             .unwrap()
             .hir()
-            .unwrap()
             .clone()
     }
 

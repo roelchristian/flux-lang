@@ -2,15 +2,14 @@ use flux_lang::{
     diagnostic::Category,
     hir::{self, CoreOp, ExprId, ExprKind, LiftMode, Target},
     hir_eval, parser,
-    semantic::{self, Mode, Policy},
+    semantic::{self, Mode},
 };
 
 pub(super) fn checked(source: &str) -> hir::HirProgram {
     let program = flux_lang::parser::parse(source).unwrap();
-    semantic::prepare(&program, Mode::Script, Policy::TypedOnly)
+    semantic::prepare(&program, Mode::Script)
         .unwrap()
         .hir()
-        .unwrap()
         .clone()
 }
 
@@ -334,9 +333,9 @@ pref : ([z] -> z) -> [z] -> [z] := &@[
 suff : ([z] -> z) -> [z] -> [z] := &@]
 block : n -> ([z] -> z) -> [z] -> [z] := &@][
 "#;
-    let parsed = parser::parse_with_syntax(source, parser::SyntaxPolicy::Canonical).unwrap();
-    let prepared = semantic::prepare(&parsed, Mode::Script, Policy::TypedOnly).unwrap();
-    let valid = prepared.hir().unwrap();
+    let parsed = parser::parse(source).unwrap();
+    let prepared = semantic::prepare(&parsed, Mode::Script).unwrap();
+    let valid = prepared.hir();
     for op in [
         CoreOp::PrefixWindowMap,
         CoreOp::SuffixWindowMap,

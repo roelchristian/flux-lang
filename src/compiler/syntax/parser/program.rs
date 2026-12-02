@@ -245,18 +245,6 @@ pub fn parse_module(
     ModuleSyntax::new(source, base, SyntaxPolicy::Canonical)?.parse(namespace, imports, false)
 }
 
-/// Parse a module with an explicit policy and globally rebased locations.
-pub fn parse_module_with_syntax(
-    source: &str,
-    base: usize,
-    namespace: Option<&str>,
-    imports: &[ImportedModule],
-    syntax: SyntaxPolicy,
-) -> PResult<Program> {
-    syntax.require_canonical(base)?;
-    parse_module(source, base, namespace, imports)
-}
-
 /// Like `parse`, collecting original call ranges for source formatting.
 pub fn parse_with_layout(source: &str) -> PResult<Program> {
     parse_for_format_with_profile(source, SyntaxPolicy::Canonical)
@@ -269,32 +257,10 @@ pub(crate) fn parse_for_format_with_profile(
     ModuleSyntax::new(source, 0, syntax)?.parse(None, &[], true)
 }
 
-/// Parse source with the specified surface policy and collect formatting metadata.
-pub fn parse_with_layout_and_syntax(source: &str, syntax: SyntaxPolicy) -> PResult<Program> {
-    syntax.require_canonical(0)?;
-    parse_with_layout(source)
-}
-
-/// Parse source with the specified surface policy.
-pub fn parse_with_syntax(source: &str, syntax: SyntaxPolicy) -> PResult<Program> {
-    syntax.require_canonical(0)?;
-    parse(source)
-}
-
 /// Discover only top-level imports before binding interfaces. No imported
 /// members or callable arities are needed for this lexical pass.
 pub fn discover_imports(source: &str, base: usize) -> PResult<Vec<ImportDecl>> {
     ModuleSyntax::new(source, base, SyntaxPolicy::Canonical)?.imports()
-}
-
-/// Discover top-level imports with the selected admission policy.
-pub fn discover_imports_with_syntax(
-    source: &str,
-    base: usize,
-    syntax: SyntaxPolicy,
-) -> PResult<Vec<ImportDecl>> {
-    syntax.require_canonical(base)?;
-    discover_imports(source, base)
 }
 
 /// Parse source under the current canonical syntax policy.

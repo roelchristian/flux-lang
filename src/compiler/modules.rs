@@ -204,34 +204,13 @@ pub fn read_fragment(path: impl AsRef<Path>) -> Result<(PathBuf, String), LoadEr
     Ok((root, text.to_string()))
 }
 
-fn require_canonical(path: &Path, syntax: SyntaxPolicy) -> Result<(), LoadError> {
-    syntax.require_canonical(0).map_err(|error| LoadError {
-        error,
-        sources: SourceMap::default(),
-        path: path.to_owned(),
-    })
-}
-
 /// Load a root program and its explicit local source imports.
 pub fn load(path: impl AsRef<Path>) -> Result<LoadedProgram, LoadError> {
     load_path(path.as_ref(), false, LoadProfile::default())
 }
 
-/// Load a file graph with an explicit surface syntax policy.
-pub fn load_with_syntax(
-    path: impl AsRef<Path>,
-    syntax: SyntaxPolicy,
-) -> Result<LoadedProgram, LoadError> {
-    require_canonical(path.as_ref(), syntax)?;
-    load(path)
-}
-
 /// Load a graph with root-only formatting and migration metadata.
-pub fn load_for_format_with_syntax(
-    path: impl AsRef<Path>,
-    syntax: SyntaxPolicy,
-) -> Result<LoadedProgram, LoadError> {
-    require_canonical(path.as_ref(), syntax)?;
+pub(crate) fn load_for_format(path: impl AsRef<Path>) -> Result<LoadedProgram, LoadError> {
     load_path(path.as_ref(), true, LoadProfile::default())
 }
 
@@ -300,16 +279,6 @@ fn load_path(
 /// root file itself is not opened; only its declared dependencies are.
 pub fn load_virtual(path: impl AsRef<Path>, source: &str) -> Result<LoadedProgram, LoadError> {
     load_virtual_with_profile(path.as_ref(), source, LoadProfile::default())
-}
-
-/// Load an in-memory root source and its imports in the selected syntax.
-pub fn load_virtual_with_syntax(
-    path: impl AsRef<Path>,
-    source: &str,
-    syntax: SyntaxPolicy,
-) -> Result<LoadedProgram, LoadError> {
-    require_canonical(path.as_ref(), syntax)?;
-    load_virtual(path, source)
 }
 
 pub(crate) fn load_virtual_historical_for_migration(
@@ -411,17 +380,6 @@ pub fn load_virtual_parts(
     load_parts(path.as_ref(), parts, false, None, |s| Arc::from(s.as_str()))
 }
 
-/// Assemble a virtual module with an explicit admission policy for all parts
-/// and imported modules.
-pub fn load_virtual_parts_with_syntax(
-    path: impl AsRef<Path>,
-    parts: &[(PathBuf, String)],
-    syntax: SyntaxPolicy,
-) -> Result<LoadedProgram, LoadError> {
-    require_canonical(path.as_ref(), syntax)?;
-    load_virtual_parts(path, parts)
-}
-
 /// Assemble independently complete REPL submissions. Finish each part's
 /// offside scopes before admitting the next submission into the same module.
 #[doc(hidden)]
@@ -430,18 +388,6 @@ pub fn load_repl_parts(
     parts: &[(PathBuf, String)],
 ) -> Result<LoadedProgram, LoadError> {
     load_parts(path.as_ref(), parts, true, None, |s| Arc::from(s.as_str()))
-}
-
-/// Assemble REPL fragments under a selected surface mode without mixing policies
-/// between a submission and its imported modules.
-#[doc(hidden)]
-pub fn load_repl_parts_with_syntax(
-    path: impl AsRef<Path>,
-    parts: &[(PathBuf, String)],
-    syntax: SyntaxPolicy,
-) -> Result<LoadedProgram, LoadError> {
-    require_canonical(path.as_ref(), syntax)?;
-    load_repl_parts(path, parts)
 }
 
 /// Session-local normalized source cache. Entries are canonical, relative
@@ -888,7 +834,7 @@ impl Loader<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::semantic::{self, Mode, Policy};
+    use crate::semantic::{self, Mode};
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     struct Fixture(PathBuf);
@@ -946,13 +892,8 @@ mod tests {
         assert_eq!(loaded.module_inputs.len(), 4);
         assert_eq!(loaded.sources.files().len(), 4);
         assert_eq!(loaded.program.defs.len(), 3);
-        let ready = semantic::prepare_modules(
-            &loaded.program,
-            Mode::Script,
-            Policy::TypedOnly,
-            &loaded.module_inputs,
-        )
-        .unwrap();
+        let ready = semantic::prepare_modules(&loaded.program, Mode::Script, &loaded.module_inputs)
+            .unwrap();
         assert_eq!(ready.run().unwrap().status, 9);
     }
 
@@ -1035,13 +976,8 @@ mod tests {
         let loaded = load_virtual_parts(&main, &parts).unwrap();
         assert_eq!(loaded.module_inputs.len(), 3);
         assert_eq!(loaded.sources.files().len(), 4);
-        let ready = semantic::prepare_modules(
-            &loaded.program,
-            Mode::Script,
-            Policy::TypedOnly,
-            &loaded.module_inputs,
-        )
-        .unwrap();
+        let ready = semantic::prepare_modules(&loaded.program, Mode::Script, &loaded.module_inputs)
+            .unwrap();
         assert_eq!(ready.run().unwrap().status, 9);
     }
 
@@ -1058,13 +994,8 @@ mod tests {
         );
         let loaded = load(root).unwrap();
         assert_eq!(loaded.imports().len(), 1);
-        let ready = semantic::prepare_modules(
-            &loaded.program,
-            Mode::Script,
-            Policy::TypedOnly,
-            &loaded.module_inputs,
-        )
-        .unwrap();
+        let ready = semantic::prepare_modules(&loaded.program, Mode::Script, &loaded.module_inputs)
+            .unwrap();
         assert_eq!(ready.run().unwrap().status, 5);
     }
 
@@ -1079,13 +1010,8 @@ mod tests {
         ];
         let loaded = load_repl_parts(&root, &parts).unwrap();
         assert_eq!(loaded.program.defs.len(), 2);
-        let ready = semantic::prepare_modules(
-            &loaded.program,
-            Mode::Script,
-            Policy::TypedOnly,
-            &loaded.module_inputs,
-        )
-        .unwrap();
+        let ready = semantic::prepare_modules(&loaded.program, Mode::Script, &loaded.module_inputs)
+            .unwrap();
         assert_eq!(ready.run().unwrap().status, 7);
     }
 
@@ -1102,13 +1028,9 @@ mod tests {
         let mut cache = ReplSourceCache::default();
         for hits in [0, 4] {
             let loaded = load_repl_parts_cached(&root, &parts, &mut cache).unwrap();
-            let ready = semantic::prepare_modules(
-                &loaded.program,
-                Mode::Script,
-                Policy::TypedOnly,
-                &loaded.module_inputs,
-            )
-            .unwrap();
+            let ready =
+                semantic::prepare_modules(&loaded.program, Mode::Script, &loaded.module_inputs)
+                    .unwrap();
             assert_eq!(ready.run().unwrap().status, 7);
             assert_eq!(cache.hits, hits);
         }
@@ -1119,13 +1041,8 @@ mod tests {
         let mut updated = parts;
         updated[2].1 = "! =>\n    copy 7n 5n".into();
         let loaded = load_repl_parts_cached(&root, &updated, &mut cache).unwrap();
-        let ready = semantic::prepare_modules(
-            &loaded.program,
-            Mode::Script,
-            Policy::TypedOnly,
-            &loaded.module_inputs,
-        )
-        .unwrap();
+        let ready = semantic::prepare_modules(&loaded.program, Mode::Script, &loaded.module_inputs)
+            .unwrap();
         assert_eq!(ready.run().unwrap().status, 12);
         assert_eq!(cache.hits, 6);
     }
@@ -1144,13 +1061,9 @@ mod tests {
         let mut cache = ReplSourceCache::default();
         for _ in 0..2 {
             let loaded = load_repl_parts_cached(&root, &parts, &mut cache).unwrap();
-            let ready = semantic::prepare_modules(
-                &loaded.program,
-                Mode::Script,
-                Policy::TypedOnly,
-                &loaded.module_inputs,
-            )
-            .unwrap();
+            let ready =
+                semantic::prepare_modules(&loaded.program, Mode::Script, &loaded.module_inputs)
+                    .unwrap();
             assert_eq!(ready.run().unwrap().status, 4);
         }
         assert!(cache.hits > 0);
@@ -1176,7 +1089,6 @@ mod tests {
             let error = match semantic::prepare_modules(
                 &loaded.program,
                 Mode::Inspection,
-                Policy::TypedOnly,
                 &loaded.module_inputs,
             ) {
                 Err(error) => error,
@@ -1204,13 +1116,8 @@ mod tests {
             (fx.0.join("tail.flx"), "    delta)\n! =>\n    inc 5n".into()),
         ];
         let loaded = load_virtual_parts(&root, &parts).unwrap();
-        let ready = semantic::prepare_modules(
-            &loaded.program,
-            Mode::Script,
-            Policy::TypedOnly,
-            &loaded.module_inputs,
-        )
-        .unwrap();
+        let ready = semantic::prepare_modules(&loaded.program, Mode::Script, &loaded.module_inputs)
+            .unwrap();
         assert_eq!(ready.run().unwrap().status, 8);
     }
 
@@ -1226,7 +1133,7 @@ mod tests {
             .program
             .formatting_applications()
             .is_empty());
-        let loaded = load_for_format_with_syntax(&root, SyntaxPolicy::Canonical).unwrap();
+        let loaded = load_for_format(&root).unwrap();
         let apps = loaded.program.formatting_applications();
         assert_eq!(apps.len(), 2);
         assert_eq!(&source[apps[0].operator.clone()], "+");

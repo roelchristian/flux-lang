@@ -410,10 +410,7 @@ fn candidate(path: &Path, from: &str) -> Result<(LoadedProgram, Sources), String
         .map(|e| (&e.importer, &e.alias, &e.path, &e.target));
     if !old_edges.eq(new_edges)
         || !same_contract(&original, &admitted)
-        || !original
-            .hir()
-            .expect("typed only")
-            .same_migration_execution(admitted.hir().expect("typed only"))
+        || !original.hir().same_migration_execution(admitted.hir())
     {
         return Err(migration_error(&old, super::root_base(&old),
             "migration would change checked execution or module interfaces; convert this source manually").diagnostic());

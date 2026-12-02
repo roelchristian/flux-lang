@@ -1,14 +1,9 @@
-#![allow(deprecated)]
-
 use crate::support::{canonical_flux, piped_output, TempDir};
 use flux_lang::{
-    check_path, check_path_with_syntax, check_source, check_source_with_syntax, format_path,
-    format_path_with_syntax, format_source, format_source_with_syntax, interface_path,
-    interface_path_with_syntax, modules, parser, run_path, run_path_with_options,
-    run_path_with_options_and_syntax, run_path_with_syntax, run_source, run_source_with_options,
-    run_source_with_options_and_syntax, run_source_with_syntax,
-    semantic::{prepare_modules, Mode, Policy},
-    RuntimeOptions, SyntaxPolicy,
+    check_path, check_source, format_path, format_source, interface_path, modules, parser,
+    run_path, run_path_with_options, run_source, run_source_with_options,
+    semantic::{prepare_modules, Mode},
+    RuntimeOptions,
 };
 
 const CANONICAL: &str = "add : z -> z -> z => + $1 $2\n!^ =>\n    ! print add 20z 22z\n    ()\n";
@@ -16,7 +11,6 @@ const HISTORICAL: &str = "n := 42z;\n!^{ ! print n; };\n";
 
 #[test]
 fn source_entry_points_default_to_the_same_canonical_admission() {
-    assert_eq!(SyntaxPolicy::default(), SyntaxPolicy::Canonical);
     assert!(parser::parse(CANONICAL).is_ok());
     assert!(parser::parse_with_layout(CANONICAL).is_ok());
     assert!(check_source(CANONICAL).is_ok());
@@ -42,27 +36,12 @@ fn source_entry_points_default_to_the_same_canonical_admission() {
         assert!(error.message.contains("reserved in Ordo"), "{error}");
     }
 
-    let syntax = SyntaxPolicy::Historical;
-    for error in [
-        parser::parse_with_syntax(HISTORICAL, syntax).unwrap_err(),
-        parser::parse_module_with_syntax("n := 42z;", 10, Some("legacy"), &[], syntax).unwrap_err(),
-        parser::parse_with_layout_and_syntax(HISTORICAL, syntax).unwrap_err(),
-        parser::discover_imports_with_syntax("<< \"io\";", 10, syntax).unwrap_err(),
-        check_source_with_syntax(HISTORICAL, syntax).unwrap_err(),
-        run_source_with_syntax(HISTORICAL, syntax).unwrap_err(),
-        run_source_with_options_and_syntax(HISTORICAL, options, syntax).unwrap_err(),
-        format_source_with_syntax(HISTORICAL, syntax).unwrap_err(),
-        parser::parse_type_annotation_with_syntax("array[z; 2]", syntax).unwrap_err(),
-    ] {
-        assert!(error.message.contains("migrat"), "{error}");
-    }
-    assert!(check_source_with_syntax(CANONICAL, SyntaxPolicy::Canonical).is_ok());
     assert!(parser::parse_type_annotation("array[z | 2]").is_ok());
     assert!(parser::parse_type_annotation("array[z; 2]").is_err());
 }
 
 #[test]
-fn one_policy_applies_to_the_entire_graph_and_virtual_fragments() {
+fn canonical_admission_applies_to_the_entire_graph_and_virtual_fragments() {
     let fixture = TempDir::with_script(
         "flux-syntax-graph",
         "main.flx",
@@ -111,24 +90,6 @@ fn one_policy_applies_to_the_entire_graph_and_virtual_fragments() {
         expected_diagnostic
     );
 
-    let syntax = SyntaxPolicy::Historical;
-    for error in [
-        modules::load_with_syntax(&root, syntax).unwrap_err(),
-        modules::load_virtual_with_syntax(&root, &text, syntax).unwrap_err(),
-        modules::load_virtual_parts_with_syntax(&root, &parts, syntax).unwrap_err(),
-        modules::load_repl_parts_with_syntax(&root, &parts, syntax).unwrap_err(),
-    ] {
-        assert!(error.diagnostic().contains("migrat"), "{error:?}");
-    }
-    for error in [
-        check_path_with_syntax(&root, syntax).unwrap_err(),
-        run_path_with_syntax(&root, syntax).unwrap_err(),
-        run_path_with_options_and_syntax(&root, options, syntax).unwrap_err(),
-        format_path_with_syntax(&root, syntax).unwrap_err(),
-        interface_path_with_syntax(&root, syntax).unwrap_err(),
-    ] {
-        assert!(error.diagnostic().contains("migrat"), "{error:?}");
-    }
     fixture.write("dep.flx", ">> (answer)\nanswer:z := 42z\n");
     let public = interface_path(&root).unwrap();
     assert_eq!(public.exports[0].member.name, "result");
@@ -140,14 +101,8 @@ fn canonical_cli_embedding_and_repl_agree_on_source() {
     let fixture = TempDir::with_script("flux-syntax-parity", "main.flx", CANONICAL);
     let root = fixture.join("main.flx");
     let checked = check_path(&root).unwrap();
-    let prepared = prepare_modules(
-        &checked.program,
-        Mode::Script,
-        Policy::TypedOnly,
-        &checked.module_inputs,
-    )
-    .unwrap();
-    let hir = prepared.hir().unwrap();
+    let prepared = prepare_modules(&checked.program, Mode::Script, &checked.module_inputs).unwrap();
+    let hir = prepared.hir();
     flux_lang::hir::validate(hir).unwrap();
     assert_eq!(run_path(&root).unwrap().stdout, "42\n");
     assert_eq!(
@@ -196,6 +151,28 @@ fn canonical_cli_embedding_and_repl_agree_on_source() {
     assert!(
         String::from_utf8_lossy(&compatible.stderr).contains("historical execution was retired")
     );
+}
+
+#[test]
+fn redundant_canonical_cli_flag_has_been_removed() {
+    let fixture = TempDir::with_script("flux-retired-canonical-flag", "main.flx", CANONICAL);
+    let root = fixture.join("main.flx");
+    let plain = canonical_flux()
+        .args(["check"])
+        .arg(&root)
+        .output()
+        .unwrap();
+    assert!(plain.status.success(), "{plain:?}");
+    let retired = canonical_flux()
+        .args(["--canonical-syntax", "check"])
+        .arg(&root)
+        .output()
+        .unwrap();
+    assert!(
+        !retired.status.success() && retired.stdout.is_empty(),
+        "{retired:?}"
+    );
+    assert!(String::from_utf8_lossy(&retired.stderr).contains("usage: flux"));
 }
 
 #[test]
@@ -255,7 +232,6 @@ items := [[* . .; .] ; [[2z] [3z]]]
     assert!(canonical.contains(r#""[. ; xs]""#), "{canonical}");
     assert_eq!(format_source(&canonical).unwrap(), canonical);
     assert!(check_source(&canonical).is_ok());
-    assert!(check_source_with_syntax(&canonical, SyntaxPolicy::Canonical).is_ok());
 
     // The same punctuation outside a comprehension is still historical.
     for historical in [
@@ -264,10 +240,6 @@ items := [[* . .; .] ; [[2z] [3z]]]
         "id(x: array[z; 2]): array[z; 2] := x\n",
     ] {
         assert!(check_source(historical).is_err(), "{historical}");
-        assert!(
-            check_source_with_syntax(historical, SyntaxPolicy::Historical).is_err(),
-            "{historical}"
-        );
     }
 }
 
@@ -333,7 +305,6 @@ fn dictionary_stage_punctuation_does_not_reinterpret_historical_literals() {
     );
     let stage = "items := #{. : * . . ; [2z 3z]}\n";
     assert!(check_source(stage).is_ok());
-    assert!(check_source_with_syntax(stage, SyntaxPolicy::Historical).is_err());
 }
 
 #[test]

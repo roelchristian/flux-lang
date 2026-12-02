@@ -157,16 +157,10 @@ impl std::fmt::Display for TypeAnnotation {
 /// Standalone type syntax for static library metadata. Program annotations
 /// consume their original tokens directly and retain program-relative spans.
 pub fn parse_type_annotation(source: &str) -> PResult<TypeAnnotation> {
-    annotation_tokens(&SyntaxPolicy::Canonical.lex(source)?, source.len())
-}
-
-/// Parse a standalone type annotation under an explicit syntax policy.
-pub fn parse_type_annotation_with_syntax(
-    source: &str,
-    syntax: SyntaxPolicy,
-) -> PResult<TypeAnnotation> {
-    syntax.require_canonical(0)?;
-    parse_type_annotation(source)
+    annotation_tokens(
+        &SyntaxPolicy::Canonical.lex_for_profile(source)?,
+        source.len(),
+    )
 }
 
 /// Shared recognition for annotations, row tails, sum headers and

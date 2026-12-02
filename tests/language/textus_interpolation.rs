@@ -1,5 +1,5 @@
 use crate::fixture::{rejects_canonical, Fixture};
-use flux_lang::{lexer, parser, parser::SyntaxPolicy};
+use flux_lang::{lexer, parser};
 
 #[test]
 fn textual_parts_are_literal_and_fields_use_ordinary_pure_expressions() {
@@ -118,7 +118,7 @@ fn malformed_fields_and_byte_spans_are_not_hidden_by_opaque_tokens() {
         rejects_canonical(source, &[diagnostic]);
     }
     let source = "x := $\"é {not_found}\"\n";
-    let error = parser::parse_with_syntax(source, SyntaxPolicy::Canonical).unwrap_err();
+    let error = parser::parse(source).unwrap_err();
     assert_eq!(error.start, source.find("not_found").unwrap());
 }
 
@@ -126,13 +126,6 @@ fn malformed_fields_and_byte_spans_are_not_hidden_by_opaque_tokens() {
 fn opener_adjacency_uses_the_default_canonical_lexer() {
     let source = r#"$"literal""#;
     assert_eq!(lexer::lex(source).unwrap().len(), 1);
-    assert_eq!(SyntaxPolicy::Canonical.lex(source).unwrap().len(), 1);
-    assert_eq!(
-        SyntaxPolicy::Canonical.lex(r#"$ "literal""#).unwrap().len(),
-        2
-    );
-    assert!(parser::needs_continuation_with_syntax(
-        "x := $\"\"\"\n    SELECT",
-        SyntaxPolicy::Canonical
-    ));
+    assert_eq!(lexer::lex(r#"$ "literal""#).unwrap().len(), 2);
+    assert!(parser::needs_continuation("x := $\"\"\"\n    SELECT"));
 }

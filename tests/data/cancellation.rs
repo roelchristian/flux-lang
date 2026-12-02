@@ -2,7 +2,7 @@ use flux_lang::{
     diagnostic::Category,
     hir::{BoundaryId, ExprId, ExprKind, LiftMode},
     hir_eval, parser,
-    semantic::{prepare, Mode, Policy},
+    semantic::{prepare, Mode},
     CancellationToken, OpenedInput, RuntimeInput, RuntimeOptions,
 };
 use std::io::{self, Cursor};
@@ -57,7 +57,7 @@ impl RuntimeInput for Input {
 #[test]
 fn cancellation_before_execution_or_during_host_read_is_fatal_and_preserves_effect_order() {
     let program = parser::parse(RECOVERING).unwrap();
-    let prepared = prepare(&program, Mode::Script, Policy::TypedOnly).unwrap();
+    let prepared = prepare(&program, Mode::Script).unwrap();
     let mut output = Vec::new();
 
     let early = CancellationToken::new();
@@ -119,8 +119,8 @@ fn cancellation_before_execution_or_during_host_read_is_fatal_and_preserves_effe
 #[test]
 fn controlled_raw_hir_validates_before_evaluation_even_when_cancelled() {
     let parsed = parser::parse(RECOVERING).unwrap();
-    let ready = prepare(&parsed, Mode::Script, Policy::TypedOnly).unwrap();
-    let original = ready.hir().unwrap();
+    let ready = prepare(&parsed, Mode::Script).unwrap();
+    let original = ready.hir();
     let token = CancellationToken::new();
     token.cancel();
     let corruptions: [fn(&mut flux_lang::hir::HirProgram); 6] = [
@@ -177,8 +177,8 @@ fn controlled_raw_hir_validates_before_evaluation_even_when_cancelled() {
 #[test]
 fn expired_host_deadline_admits_no_effect_in_prepared_or_strict_hir_runs() {
     let program = parser::parse(RECOVERING).unwrap();
-    let prepared = prepare(&program, Mode::Script, Policy::TypedOnly).unwrap();
-    let hir = prepared.hir().unwrap();
+    let prepared = prepare(&program, Mode::Script).unwrap();
+    let hir = prepared.hir();
     let token = CancellationToken::with_deadline(std::time::Instant::now());
     for strict in [false, true] {
         let mut input = Input {

@@ -100,19 +100,14 @@ choose(n: z): () -> ?z := &fallback
     ! print (opt.or_else (choose (// 123z 0z)) (?1 (// 789z 0z)))
 "#;
     let parsed = flux_lang::parser::parse(source).unwrap();
-    let prepared = flux_lang::semantic::prepare(
-        &parsed,
-        flux_lang::semantic::Mode::Script,
-        flux_lang::semantic::Policy::TypedOnly,
-    )
-    .unwrap();
+    let prepared =
+        flux_lang::semantic::prepare(&parsed, flux_lang::semantic::Mode::Script).unwrap();
     for optimize in [false, true] {
         let options = flux_lang::RuntimeOptions {
             optimize,
             ..Default::default()
         };
-        let error =
-            flux_lang::hir_eval::run_with_options(prepared.hir().unwrap(), options).unwrap_err();
+        let error = flux_lang::hir_eval::run_with_options(prepared.hir(), options).unwrap_err();
         let diagnostic = error.structured().unwrap();
         assert!(diagnostic.message.contains("zero"), "{error:?}");
         assert_eq!(diagnostic.primary.start, source.find("(// 123z").unwrap());

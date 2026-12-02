@@ -1,10 +1,8 @@
 //! Conformance of the sequence-only prefix, suffix and block maps.
 use super::fixture::{assert_canonical_runtime_fault, assert_canonical_runtime_success, Fixture};
 use crate::support::script_output;
-use flux_lang::{lexer, parser, parser::SyntaxPolicy};
+use flux_lang::{lexer, parser};
 use std::fmt::Write;
-
-const CANONICAL: &str = "--canonical-syntax";
 
 fn accepts(source: &str, limits: &[(&str, &str)], expected: &str) {
     assert_canonical_runtime_success(source, limits, expected);
@@ -261,7 +259,7 @@ sample : [z] := [1z 2z 3z]
         "@][ 2z &total sample",
     ] {
         let fixture = Fixture::new(&format!("{header}wrong := {call}\n"));
-        let checked = script_output(fixture.path(), [CANONICAL, "check"], "main.flx");
+        let checked = script_output(fixture.path(), ["check"], "main.flx");
         let stderr = String::from_utf8_lossy(&checked.stderr);
         assert!(
             !checked.status.success() && checked.stdout.is_empty() && stderr.contains("E0200"),
@@ -289,14 +287,13 @@ fn canonical_lexing_preserves_compact_application_and_uses_longest_match() {
         ["@[]", "@[", "@]", "@]["]
     );
     {
-        let syntax = SyntaxPolicy::Canonical;
-        let compact = parser::parse_with_syntax("x := @[1z] 2z\n", syntax).unwrap();
+        let compact = parser::parse("x := @[1z] 2z\n").unwrap();
         let parser::Stmt::Def {
             body: parser::Expr::Call(head, args),
             ..
         } = &compact.defs[0]
         else {
-            panic!("application and list should remain separate in {syntax:?}");
+            panic!("application and list should remain separate in canonical syntax");
         };
         assert_eq!(head, "@");
         assert!(matches!(&args[0], parser::Expr::Array(items) if items.len() == 1));

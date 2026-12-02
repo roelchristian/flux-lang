@@ -8,10 +8,7 @@ fn all_execution_modes(source: &str, expected: &str) {
 fn all_fixture_modes(fixture: &Fixture, expected: &str) {
     let check = fixture.cli("check", "");
     assert!(check.status.success(), "{check:?}");
-    for mode in [
-        &["--canonical-syntax"][..],
-        &["--canonical-syntax", "run-hir"][..],
-    ] {
+    for mode in [&[][..], &["run-hir"][..]] {
         for generic in [false, true] {
             let mut cmd = script_command(fixture.path(), mode.iter().copied(), "main.flx");
             configure_execution(&mut cmd, generic, &[]);

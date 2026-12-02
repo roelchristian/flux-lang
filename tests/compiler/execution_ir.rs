@@ -1,16 +1,16 @@
 use flux_lang::{
     hir::{ExecutionIr, EXECUTION_IR_REVISION},
     hir_eval, parser,
-    semantic::{self, Mode, Policy},
+    semantic::{self, Mode},
     FsInput, HostCapabilities, HostCapability, HostEnvironment, RuntimeOptions,
 };
 
 #[test]
 fn prepared_and_independently_readmitted_ir_use_the_same_reference_execution() {
     let source = parser::parse("!^ =>\n    ! print (+ 20z 22z)\n").unwrap();
-    let prepared = semantic::prepare(&source, Mode::Script, Policy::TypedOnly).unwrap();
+    let prepared = semantic::prepare(&source, Mode::Script).unwrap();
     let built = prepared.execution_ir();
-    assert!(std::ptr::eq(built.program(), prepared.hir().unwrap()));
+    assert!(std::ptr::eq(built.program(), prepared.hir()));
     assert_eq!(built.revision(), EXECUTION_IR_REVISION);
     let verified = ExecutionIr::admit(built.program()).unwrap();
     for ir in [built, verified] {
@@ -38,7 +38,7 @@ fn execution_ir_revalidates_modified_raw_graphs() {
     use flux_lang::{diagnostic::Category, hir::ExprId};
 
     let source = parser::parse("! =>\n    1n\n").unwrap();
-    let prepared = semantic::prepare(&source, Mode::Script, Policy::TypedOnly).unwrap();
+    let prepared = semantic::prepare(&source, Mode::Script).unwrap();
     let mut raw = prepared.execution_ir().program().clone();
     raw.entry = Some(ExprId(raw.arena.len()));
     let result = ExecutionIr::admit(&raw).unwrap_err();
@@ -73,7 +73,7 @@ pending := io.read "fixture"
 "#,
     )
     .unwrap();
-    let prepared = semantic::prepare(&source, Mode::Script, Policy::TypedOnly).unwrap();
+    let prepared = semantic::prepare(&source, Mode::Script).unwrap();
     let ir = prepared.execution_ir();
     let allowed = HostCapabilities::NONE
         .with(HostCapability::ConsoleOutput)

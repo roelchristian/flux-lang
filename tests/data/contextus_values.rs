@@ -2,7 +2,7 @@ use super::specialised_arrays::{equivalent, equivalent_canonical, Outcome};
 use flux_lang::{
     diagnostic::Category,
     hir_eval, parser,
-    semantic::{prepare, Mode, Policy},
+    semantic::{prepare, Mode},
     RuntimeOptions,
 };
 
@@ -299,8 +299,8 @@ pick(x:z):z^s := ? (= x 0z) (^0 "first callback") (^1 (// x 0z))
     ];
     for (source, payload, propagations) in sources {
         let parsed = parser::parse(source).unwrap();
-        let prepared = prepare(&parsed, Mode::Script, Policy::TypedOnly).unwrap();
-        let hir = prepared.hir().unwrap();
+        let prepared = prepare(&parsed, Mode::Script).unwrap();
+        let hir = prepared.hir();
         for optimize in [false, true] {
             let options = RuntimeOptions {
                 optimize,

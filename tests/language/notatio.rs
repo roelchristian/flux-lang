@@ -1,5 +1,5 @@
 use super::fixture::{rejects_canonical, Fixture};
-use flux_lang::parser::{self, SyntaxPolicy};
+use flux_lang::{lexer, parser};
 
 #[test]
 fn symbolic_callables_use_ordinary_lexical_scope_and_checked_references() {
@@ -69,24 +69,18 @@ fn only_the_explicit_canonical_symbol_is_declarable() {
     ] {
         rejects_canonical(source, &[]);
     }
-    assert!(parser::parse_with_syntax("%%/2 => +\n", SyntaxPolicy::Historical).is_err());
 }
 
 #[test]
 fn notatio_keeps_nonattached_primitive_percent_tokens() {
-    let words = |source: &str, syntax: SyntaxPolicy| {
-        syntax
-            .lex(source)
+    let words = |source: &str| {
+        lexer::lex(source)
             .unwrap()
             .into_iter()
             .map(|token| token.text)
             .collect::<Vec<_>>()
     };
-    assert_eq!(
-        words("%% % % %%%", SyntaxPolicy::Canonical),
-        ["%%", "%", "%", "%", "%", "%"],
-    );
-    assert!(SyntaxPolicy::Historical.lex("%%").is_err());
+    assert_eq!(words("%% % % %%%"), ["%%", "%", "%", "%", "%", "%"],);
     Fixture::canonical("!^ =>\n    ! print (% % 17z 5z 3z)\n").accepts("", "2\n");
     rejects_canonical("!^ =>\n    ! print (%% 17z 5z 3z)\n", &["%%"]);
 }

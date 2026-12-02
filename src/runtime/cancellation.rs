@@ -143,7 +143,7 @@ mod tests {
     fn controlled_tail_run_polls_after_many_activations() {
         use crate::{
             parser::parse,
-            semantic::{prepare, Mode, Policy},
+            semantic::{prepare, Mode},
             FsInput, RuntimeOptions,
         };
         let source = r#"
@@ -154,7 +154,7 @@ loop(n:n, acc:n):n := ? =>
     ! print loop 100000n 0n
 "#;
         let parsed = parse(source).unwrap();
-        let prepared = prepare(&parsed, Mode::Script, Policy::TypedOnly).unwrap();
+        let prepared = prepare(&parsed, Mode::Script).unwrap();
         let token = CancellationToken::new();
         let mut sink = Vec::new();
         let mut options = RuntimeOptions::default();
@@ -181,8 +181,8 @@ loop(n:n, acc:n):n := ? =>
     #[test]
     fn controlled_stream_cancels_while_discarding_an_open_scan() {
         use crate::{
-            parser::{parse_with_syntax, SyntaxPolicy},
-            semantic::{prepare, Mode, Policy},
+            parser::parse,
+            semantic::{prepare, Mode},
             FsInput, RuntimeOptions,
         };
         let source = r#"<< "stream"
@@ -194,8 +194,8 @@ skipped := stream.drop 20000n scanned
     ! print "before"
     ! print (stream.collect (stream.take 1n skipped))
 "#;
-        let parsed = parse_with_syntax(source, SyntaxPolicy::Canonical).unwrap();
-        let prepared = prepare(&parsed, Mode::Script, Policy::TypedOnly).unwrap();
+        let parsed = parse(source).unwrap();
+        let prepared = prepare(&parsed, Mode::Script).unwrap();
         let run = |optimize| {
             let token = CancellationToken::new();
             let mut sink = Vec::new();
@@ -227,8 +227,8 @@ skipped := stream.drop 20000n scanned
     #[test]
     fn staged_native_window_leaves_keep_every_controlled_checkpoint() {
         use crate::{
-            parser::{parse_with_syntax, SyntaxPolicy},
-            semantic::{prepare, Mode, Policy},
+            parser::parse,
+            semantic::{prepare, Mode},
             FsInput, RuntimeOptions,
         };
         let source = r#"xs : [z] := [0z 1z 2z 3z 4z]
@@ -237,8 +237,8 @@ skipped := stream.drop 20000n scanned
     ! print (@[ &# xs)
     ! print (@][ 2n &+/ xs)
 "#;
-        let parsed = parse_with_syntax(source, SyntaxPolicy::Canonical).unwrap();
-        let prepared = prepare(&parsed, Mode::Script, Policy::TypedOnly).unwrap();
+        let parsed = parse(source).unwrap();
+        let prepared = prepare(&parsed, Mode::Script).unwrap();
         let run = |optimize, cutoff| {
             CANCEL_IN_POLLS.set(Some(cutoff));
             let token = CancellationToken::new();
