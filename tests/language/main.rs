@@ -49,6 +49,7 @@ mod offside_layout;
 mod operatoria;
 mod optio;
 mod ordo_structura;
+mod orthogonalitas;
 mod patterns;
 mod potestas_closed;
 mod potestas_row_admission;

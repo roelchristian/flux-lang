@@ -1118,13 +1118,13 @@ impl Parser {
                         structural::check_path(atom, start..token.end)?;
                     }
                     match self.expression_binding(&token)? {
-                        Some(Binding::Callable(0)) => {
+                        Some(Binding::Callable(0, _)) => {
                             Kind::Direct(self.canonical(atom), Vec::new())
                         }
                         Some(Binding::Constructor(0)) => {
                             Kind::Constant(Expr::Name(self.canonical(atom)))
                         }
-                        Some(Binding::Callable(arity) | Binding::Constructor(arity)) => {
+                        Some(Binding::Callable(arity, _) | Binding::Constructor(arity)) => {
                             let name = self.canonical(atom);
                             if matches!(position, Position::Root) && !boundary(self.peek()) {
                                 self.modern_call(
@@ -1380,12 +1380,11 @@ impl Parser {
             arity,
         } = call;
         let mut args = Vec::with_capacity(arity);
-        let roles = self
-            .tacit_operation(&operator.text)
-            .map_or_else(Default::default, builtins::Builtin::tacit_operands);
+        let (callback, implicit_unary_source) =
+            self.tacit_callback_slots(&operator.text, self.lookup(&operator.text));
         for i in 0..arity {
             if boundary(self.peek()) {
-                if i + 1 == arity && cx.cx.arity == 1 && roles.implicit_unary_source {
+                if i + 1 == arity && cx.cx.arity == 1 && implicit_unary_source {
                     args.push(Tacit {
                         kind: Kind::Input(0),
                         span: operator.start..operator.end,
@@ -1402,7 +1401,7 @@ impl Parser {
                 )
                 .with_excerpt(self.toks.get(self.pos).map_or(self.eof, |next| next.end)));
             }
-            let arg = if let Some(count) = roles.callback_arity(i) {
+            let arg = if let Some(count) = callback(i) {
                 let f = self.modern_callback(level, cx, count, captures)?;
                 let span = f.span.clone();
                 Tacit {

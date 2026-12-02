@@ -1131,6 +1131,35 @@ mod tests {
     }
 
     #[test]
+    fn cached_repl_layout_refreshes_imported_callback_roles_at_the_same_arity() {
+        let fx = Fixture::new();
+        let root = fx.0.join("virtual.flx");
+        let marked = "apply(f/1: n -> n, x: n): n := @ f x\n>> (apply)\n";
+        let lib = fx.put("dep.flx", marked);
+        let parts = [
+            (root.clone(), "<< \"./dep.flx\" : dep".into()),
+            (root.clone(), "bump : n -> n => + . 1n".into()),
+            (root.clone(), "! =>\n    dep.apply bump 3n".into()),
+        ];
+        let mut cache = ReplSourceCache::default();
+        for _ in 0..2 {
+            let loaded = load_repl_parts_cached(&root, &parts, &mut cache).unwrap();
+            let ready = semantic::prepare_modules(
+                &loaded.program,
+                Mode::Script,
+                Policy::TypedOnly,
+                &loaded.module_inputs,
+            )
+            .unwrap();
+            assert_eq!(ready.run().unwrap().status, 4);
+        }
+        assert!(cache.hits > 0);
+        fs::write(&lib, marked.replace("f/1", "f")).unwrap();
+        let result = load_repl_parts_cached(&root, &parts, &mut cache);
+        assert!(matches!(result, Err(e) if e.diagnostic().contains("missing operand 2")));
+    }
+
+    #[test]
     fn cached_repl_layout_rebases_identical_text_for_each_origin() {
         let fx = Fixture::new();
         let root = fx.0.join("virtual.flx");

@@ -118,6 +118,19 @@ impl Parser {
             .with_expected(format!("an unsuffixed integer from 1 to {DIRECT_ARITY_LIMIT}"), format!("`{}`", count.text)))?;
         Ok((arity, count.start..count.end))
     }
+    pub(super) fn unary_callback_marker(&self, name: usize) -> PResult<()> {
+        if !matches!(self.grammar, super::MigrationProfile::Current)
+            || !matches!(self.at(name + 3), ":" | ":#")
+            || self.declared_arity(name)?.0 != 1
+        {
+            return Err(Error::new(
+                self.toks[name].start,
+                "a callback parameter needs an adjacent `name/1` and a function type",
+            ));
+        }
+        Ok(())
+    }
+
     pub(super) fn def_at(&self, i: usize) -> bool {
         if self.at(i) == crate::lexer::NOTATIO_SYMBOL {
             return self.surface_syntax() == super::SyntaxPolicy::Canonical
@@ -189,30 +202,39 @@ impl Parser {
                         None
                     }
                     "::" => Some(Binding::Record),
-                    "/" => Some(Binding::Callable(self.declared_arity(i)?.0)),
+                    "/" => Some(Binding::direct(self.declared_arity(i)?.0)),
                     "=>" | ":" | ":#" if self.implicit_tacit_open_at(i).is_some() => {
                         let open = self.implicit_tacit_open_at(i).unwrap();
                         if self.infers_tacit_inputs() && self.at(open + 1) != super::CLAUSAL_BODY {
                             pending.candidates.push((i, open));
                         }
-                        Some(Binding::Callable(1))
+                        Some(Binding::direct(1))
                     }
                     "(" => {
                         let end = self.end_of_group(i + 1).ok_or_else(|| {
                             Error::new(self.toks[i].start, "unclosed parameter list")
                         })?;
                         let mut j = i + 2;
-                        let mut count = usize::from(j < end);
+                        let mut count = 0;
+                        let mut callbacks = 0;
                         while j < end {
-                            if self.at(j) == "," {
-                                count += 1;
+                            if self.at(j + 1) == "/" {
+                                self.unary_callback_marker(j)?;
+                                if count >= u64::BITS as usize {
+                                    return Err(Error::new(
+                                        self.toks[j].start,
+                                        "callback positions are limited to the first 64 parameters",
+                                    ));
+                                }
+                                callbacks |= 1 << count;
                             }
-                            if Delimiter::opening(self.at(j)).is_some() {
-                                j = self.end_of_group(j).unwrap_or(j);
-                            }
-                            j += 1;
+                            count += 1;
+                            let Some(comma) = self.find(j, &[","], &[")"]) else {
+                                break;
+                            };
+                            j = comma + 1;
                         }
-                        Some(Binding::Callable(count))
+                        Some(Binding::Callable(count, callbacks))
                     }
                     _ if root => Some(Binding::Value),
                     _ => None,

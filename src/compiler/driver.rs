@@ -787,6 +787,7 @@ mod tests {
             name: name.into(),
             linked: name.into(),
             kind,
+            unary_callback_slots: 0,
         }
     }
     fn input(exports: Vec<ModuleMember>, nominal_types: &[&str]) -> ModuleInput {

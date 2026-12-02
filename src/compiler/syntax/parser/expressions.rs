@@ -314,7 +314,7 @@ impl Parser {
             )),
             "\\" => {
                 let (params, types) = if self.peek() == "(" {
-                    self.parameters()?
+                    self.parameters(false)?
                 } else {
                     (vec![self.ident()?], vec![None])
                 };
@@ -512,7 +512,7 @@ impl Parser {
                     ));
                 }
                 let binding = self.expression_binding(&n)?;
-                if matches!(binding,Some(Binding::Callable(k)|Binding::Constructor(k)) if k>0) {
+                if matches!(binding,Some(Binding::Callable(k, _)|Binding::Constructor(k)) if k>0) {
                     Ok(Expr::Ref(self.canonical(&n.text)))
                 } else {
                     let error = Error::new(
@@ -541,7 +541,7 @@ impl Parser {
                 Some(Binding::Value | Binding::Constructor(0)) => {
                     Ok(Expr::Name(self.canonical(&t.text)))
                 }
-                Some(Binding::Constructor(n) | Binding::Callable(n)) => {
+                Some(Binding::Constructor(n) | Binding::Callable(n, _)) => {
                     self.call(self.canonical(&t.text), n, effect, t.start..t.end)
                 }
                 Some(Binding::Record) => self.record(self.canonical(&t.text), effect),
@@ -678,14 +678,13 @@ impl Parser {
             .binary_search_by_key(&operator.start, |token| token.start)
             .ok()
             .map_or(n.as_str(), |i| self.at(i));
-        let operation = self.tacit_operation(authored);
-        self.call_with_roles(n, arity, effect, operator, |i| {
-            operation.and_then(|builtin| builtin.ordinary_callback_arity(i))
-        })
+        let binding = self.scoped_binding(authored);
+        let roles = self.ordinary_callback_slots(authored, binding);
+        self.call_with_roles(n, arity, effect, operator, roles)
     }
 
-    /// Only callback positions explicitly declared in the operation catalogue
-    /// opt into implicit reification. A section must have visible tacit
+    /// Only callback positions explicitly registered by a native operation or
+    /// a named source declaration opt into implicit reification. A section must have visible tacit
     /// input syntax; any other parenthesized expression is an ordinary
     /// expression computing a function value.
     pub(super) fn callback_operand(&mut self, effect: bool) -> PResult<Expr> {
@@ -737,7 +736,7 @@ impl Parser {
                     let expr = structural::reference(&t.text, span.clone(), &mut self.origins);
                     return Ok(super::originated(expr, Some(span), &mut self.origins));
                 }
-                if matches!(self.expression_binding(t)?, Some(Binding::Callable(n) | Binding::Constructor(n)) if n > 0)
+                if matches!(self.expression_binding(t)?, Some(Binding::Callable(n, _) | Binding::Constructor(n)) if n > 0)
                 {
                     let t = self.next()?;
                     let expr = Expr::Ref(self.canonical(&t.text));
@@ -789,7 +788,7 @@ impl Parser {
                     && matches!(self.at(i - 1), "(" | ",")
                     && matches!(self.at(i + 1), ")" | ",")
                     && matches!(self.expression_binding(&self.toks[i]),
-                        Ok(Some(Binding::Callable(n) | Binding::Constructor(n))) if n > 0) =>
+                        Ok(Some(Binding::Callable(n, _) | Binding::Constructor(n))) if n > 0) =>
                 {
                     return true;
                 }

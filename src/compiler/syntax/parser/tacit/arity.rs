@@ -387,22 +387,12 @@ impl Analyzer<'_> {
                 self.term(end, depth + 1, false, false)?;
             }
             _ if root => {
-                // Every remaining root operand is a branch atom, even if
-                // the vocabulary of the user-defined head isn't solved yet.
-                // Builtin callbacks instead get their own argument bundle.
-                let roles = matches!((self.lookup)(word), Some(Binding::Callable(_)))
-                    .then(|| self.parser.tacit_operation(word))
-                    .flatten()
-                    .map_or_else(Default::default, builtins::Builtin::tacit_operands);
+                // Registered callback terms have a separate input bundle.
+                let (callback, _) = self.parser.tacit_callback_slots(word, (self.lookup)(word));
                 let mut index = 0;
                 while self.at < end && !boundary(self.text()) {
                     let before = self.at;
-                    self.term(
-                        end,
-                        depth + 1,
-                        false,
-                        collect && roles.callback_arity(index).is_none(),
-                    )?;
+                    self.term(end, depth + 1, false, collect && callback(index).is_none())?;
                     debug_assert!(self.at > before);
                     index += 1;
                 }
@@ -539,20 +529,17 @@ impl Analyzer<'_> {
             (head, _) if super::super::applicative_lift_width(head).is_some() => {
                 super::super::applicative_lift_width(head).unwrap() + 1
             }
-            (_, Some(Binding::Callable(n) | Binding::Constructor(n))) => n,
+            (_, Some(Binding::Callable(n, _) | Binding::Constructor(n))) => n,
             _ => builtins::syntax_form(word)
                 .filter(|form| form.ordinary)
                 .and_then(|form| form.arity)
                 .unwrap_or(0),
         };
-        let operation = self.parser.tacit_operation(word);
+        let roles = self.parser.ordinary_callback_slots(word, binding);
         let counted = super::super::expressions::counted_application(word).is_some()
             || super::super::applicative_lift_width(word).is_some();
         self.ordinary_operands(0..width, end, depth, |i| {
-            operation
-                .and_then(|builtin| builtin.ordinary_callback_arity(i))
-                .is_some()
-                || i == 0 && counted
+            roles(i).is_some() || i == 0 && counted
         })
     }
 
@@ -579,7 +566,7 @@ impl Analyzer<'_> {
                     .iter()
                     .any(|&j| self.parser.at(j) == name);
                 if !shadowed
-                    && (matches!((self.lookup)(name), Some(Binding::Callable(n) | Binding::Constructor(n)) if n > 0)
+                    && (matches!((self.lookup)(name), Some(Binding::Callable(n, _) | Binding::Constructor(n)) if n > 0)
                         || (self.unresolved)(name).is_some())
                 {
                     self.at += 1;
@@ -638,7 +625,7 @@ impl Parser {
         let (start, end) = self.ungrouped_tacit_body(open + 1, close);
         if start + 1 == end
             && matches!(self.lookup(self.at(start)),
-                Some(Binding::Callable(n) | Binding::Constructor(n)) if n > 1)
+                Some(Binding::Callable(n, _) | Binding::Constructor(n)) if n > 1)
         {
             self.migration_trace
                 .as_mut()
@@ -661,7 +648,7 @@ impl Parser {
             if let Some(dependency) = unresolved(name) {
                 return Err(ScanFailure::Depends(dependency));
             }
-            if let Some(Binding::Callable(n) | Binding::Constructor(n)) = lookup(name) {
+            if let Some(Binding::Callable(n, _) | Binding::Constructor(n)) = lookup(name) {
                 if n > DIRECT_ARITY_LIMIT {
                     return Err(self.arity_error(
                         start,
@@ -764,7 +751,7 @@ impl Parser {
                     end,
                     &|name| {
                         if let Some(&at) = names.get(name) {
-                            arities[at].map(Binding::Callable)
+                            arities[at].map(Binding::direct)
                         } else if local_values.get(name).is_some_and(|at| *at < header) {
                             Some(Binding::Value)
                         } else {
@@ -806,7 +793,7 @@ impl Parser {
             let name = self.at(header).to_owned();
             self.scope().insert(
                 name,
-                Binding::Callable(arity.expect("tacit arity was solved")),
+                Binding::direct(arity.expect("tacit arity was solved")),
             );
         }
         Ok(())

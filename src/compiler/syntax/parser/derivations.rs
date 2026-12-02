@@ -135,7 +135,7 @@ impl Parser {
         if !self.derivative_candidate(start) {
             return Ok(None);
         }
-        let Some(Binding::Callable(arity)) = binding else {
+        let Some(Binding::Callable(arity, _)) = binding else {
             return Ok(None);
         };
         let name = &self.toks[start];

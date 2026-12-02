@@ -181,7 +181,19 @@ pub(super) fn cli() -> Result<u8, String> {
         println!("{}", interface.path.display());
         for export in interface.exports {
             let kind = match export.member.kind {
-                MemberKind::Callable(arity) => format!("callable/{arity}"),
+                MemberKind::Callable(arity) => {
+                    let slots = export.member.unary_callback_slots;
+                    if slots == 0 {
+                        format!("callable/{arity}")
+                    } else {
+                        let positions = (0..u64::BITS)
+                            .filter(|&i| slots & (1 << i) != 0)
+                            .map(|i| (i + 1).to_string())
+                            .collect::<Vec<_>>()
+                            .join(",");
+                        format!("callable/{arity} callbacks[{positions}]")
+                    }
+                }
                 MemberKind::Constructor(arity) => format!("constructor/{arity}"),
                 MemberKind::Value => "value".into(),
                 MemberKind::Record => "record".into(),

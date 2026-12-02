@@ -73,6 +73,10 @@ Public reexports (`check`, `eval`, `parser`, `semantic`, `builtins`) are
 independent of the internal directory layout. Ordinary source, file-graph,
 formatter, and REPL admission use the canonical grammar. Embeddings can
 choose resource and execution options independently of source syntax.
+Callers constructing low-level parser `ModuleMember` values directly should
+set `unary_callback_slots` to the exported operand bitset (zero if none);
+normal module loading supplies it from the declaration. The bitset affects
+parsing only; the checked function type remains independently validated.
 Replace deprecated check, run, interface, and format `*_with_syntax` calls
 with their ordinary counterparts. Compatibility wrappers can select
 `Canonical`, not `Historical`. Ordinary lexing and parsing also use
