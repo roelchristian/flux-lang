@@ -189,17 +189,21 @@ fn sequence_apply(
     Ok(result.finish())
 }
 
-fn traverse(
+/// Schedule strict, finite traversal in source order. Source adapters fetch
+/// only the current leaf after its tick; output adapters rebuild only after
+/// success. Neither step anticipates a later callback or reserves its space.
+fn traverse_partial(
     context: Partial,
-    values: &[V],
-    mut project: impl FnMut(&mut Eval<'_>, &V) -> R<V>,
+    len: usize,
+    mut project: impl FnMut(&mut Eval<'_>, usize) -> R<V>,
+    rebuild: impl FnOnce(resources::SharedValues<V>) -> R<V>,
     eval: &mut Eval<'_>,
     span: Span,
 ) -> R<V> {
     let mut result = OutputBuffer::default();
-    for value in values {
+    for index in 0..len {
         eval.tick(span)?;
-        let projected = project(eval, value)?;
+        let projected = project(eval, index)?;
         match context.open(&projected, span)? {
             Ok(item) => {
                 result.reserve(1, false, span)?;
@@ -208,7 +212,24 @@ fn traverse(
             Err(failed) => return Ok(failed),
         }
     }
-    Ok(context.close(result.finish()))
+    Ok(context.close(rebuild(result.finish_cells())?))
+}
+
+fn traverse(
+    context: Partial,
+    values: &[V],
+    mut project: impl FnMut(&mut Eval<'_>, &V) -> R<V>,
+    eval: &mut Eval<'_>,
+    span: Span,
+) -> R<V> {
+    traverse_partial(
+        context,
+        values.len(),
+        |eval, index| project(eval, &values[index]),
+        |items| Ok(V::Sequence(items)),
+        eval,
+        span,
+    )
 }
 
 struct Dimension {
@@ -445,28 +466,23 @@ fn traverse_dense(
         TraversalShape::Dense,
         span,
     )?;
-    let mut result = OutputBuffer::default();
-    // Follow the strict sequence kernel: one tick per visited leaf, admit
-    // the successful prefix only, and never construct a later callback.
-    for index in 0..dense.len() {
-        eval.tick(span)?;
-        let element = dense.get(index).ok_or_else(|| invalid(span))?;
-        let projected = match (values, types) {
-            ([_], [_]) => element,
-            ([f, _], [Type::Fun(input, mapped), _]) => {
-                invoke(eval, f, &element, input, mapped, span)?
+    traverse_partial(
+        context,
+        dense.len(),
+        |eval, index| {
+            let element = dense.get(index).ok_or_else(|| invalid(span))?;
+            match (values, types) {
+                ([_], [_]) => Ok(element),
+                ([f, _], [Type::Fun(input, mapped), _]) => {
+                    invoke(eval, f, &element, input, mapped, span)
+                }
+                _ => Err(invalid(span)),
             }
-            _ => return Err(invalid(span)),
-        };
-        match context.open(&projected, span)? {
-            Ok(item) => {
-                result.reserve(1, false, span)?;
-                result.items.push(item.clone());
-            }
-            Err(stopped) => return Ok(stopped),
-        }
-    }
-    Ok(context.close(dense.rebuild(result.finish_cells(), span)?))
+        },
+        |items| dense.rebuild(items, span),
+        eval,
+        span,
+    )
 }
 
 /// Preserve the direct contextual callback's checked instance and frame

@@ -197,3 +197,34 @@ empty : [|z | 0 2] := #* [0n 2n] []
         &["array result shape", "not established"],
     );
 }
+
+#[test]
+fn strict_partial_effects_stop_at_the_same_prefix_for_sequence_and_dense() {
+    let source = r#"
+optional(x:z): ?z := ? (= x 2z) ?0 (?1 (// 9z (- x 3z)))
+result(x:z): z^s := ? (= x 2z) (^0 "stop") (^1 (// 9z (- x 3z)))
+sequence := [1z 2z 3z]
+dense := [|[1z 2z 3z]]
+opt_sequence := @>/ optional sequence
+opt_dense := @>/ optional dense
+res_sequence := @>/ result sequence
+res_dense := @>/ result dense
+col_sequence : ?[z] := @// [?1 1z ?0 ?1 3z]
+col_dense : ?([|z]) := @// [|[?1 1z ?0 ?1 3z]]
+!^ =>
+    ! print (opt_sequence, opt_dense, res_sequence, res_dense, col_sequence, col_dense)
+"#;
+    let expected = "(?0, ?0, err stop, err stop, ?0, ?0)\n";
+    Fixture::canonical(source).accepts("", expected);
+    for optimize in [false, true] {
+        let outcome = run_source_with_options(
+            source,
+            RuntimeOptions {
+                optimize,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(outcome.stdout, expected);
+    }
+}
