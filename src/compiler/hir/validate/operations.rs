@@ -414,6 +414,7 @@ pub(super) fn is_new_dense_operation(op: CoreOp) -> bool {
         || matches!(
             op,
             ArrayForm
+                | ArrayGet
                 | ArrayAxes
                 | ArraySection
                 | ArrayReduce
@@ -449,7 +450,8 @@ pub(super) fn dense_signature(
         ));
     }
     if *output == Type::Never
-        && (!matches!(op, InclusiveScan | ArrayInclusiveScanAxis) || inputs.contains(&&Type::Never))
+        && (!matches!(op, ArrayGet | InclusiveScan | ArrayInclusiveScanAxis)
+            || inputs.contains(&&Type::Never))
     {
         return Ok(());
     }
@@ -472,6 +474,12 @@ pub(super) fn dense_signature(
         _ => false,
     };
     let checked = match (op, inputs) {
+        (ArrayGet, [coords, input]) => {
+            dimensions(coords)
+                && input
+                    .array_element()
+                    .is_some_and(|item| relational_same(item, output))
+        }
         (InclusiveScan, [callback, input]) => match input {
             Type::Seq(item) => relational_same(input, output) && reducer(callback, item),
             _ => false,

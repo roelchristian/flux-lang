@@ -1543,6 +1543,7 @@ dropping dimensions.
 | `#* SHAPE ITEMS` | Equivalent to `form`. Shape has type `[n]`. Consume a sequence or ravel an array in row-major order. The element count must equal the product of the dimensions; no cycling, truncation or padding. |
 | `#. A`, `# A`, `,. A` | Inspect dimensions as `[n]`, count elements as `n`, or ravel to `[a]`, respectively. `dim` and `arr.shape` are equivalent to `#.`. |
 | `.: COORDS A` | Return `?a` at one-based natural coordinates. Wrong coordinate count, zero or an out-of-range coordinate gives absence. For rank zero use `[]`. |
+| `arr.get COORDS A` | Return `a` when source checking proves every one-based coordinate in bounds and the coordinate count equals the known rank. Unknown bounds or coordinates are rejected. For rank zero use `[]`. |
 | `@: F A` | Map a checked unary function over elements in row-major order, preserving shape. |
 | `\|: A` | Reverse the order of the axes. Rank-zero and rank-one arrays are unchanged. |
 | `arr.axes PERM A` | Rearrange axes in the given order, using a full, one-based permutation. |
@@ -1556,6 +1557,25 @@ as indivisible tokens: separate distinct operators and selectors, for example
 `# .values R` and `# * A B`. The attached table type `#.{ field:a }` keeps
 its existing meaning. Shared operators keep their
 [sequence semantics](#sequence-operators-and-reductions) on sequences.
+
+`arr.get` uses the existing shape facts from dense construction, supported
+array operations, and fixed-shape named parameters. Coordinates must be a
+known literal vector or a binding with the same established vector; computed
+coordinates and symbolic or erased bounds do not establish access in this
+initial form. Ordinary `.:` and `arr.at` retain their optional results for
+dynamic lookup. Raw `&arr.get` is rejected because its rank-independent
+function type cannot retain the proof. A shaped wrapper can be passed,
+partially applied, or composed normally:
+
+```flux
+<< arr
+first(a: [|z | 2]): z := arr.get [1n] a
+getter := &first
+```
+
+Each saturated wrapper invocation retains its runtime shape guard, including
+calls whose input shape was erased. Access also retains defensive runtime
+coordinate checks and observes logical array order through strided views.
 
 A rectangular literal starts with `[|`. Its leaf cells are evaluated in
 row-major order, using the same checked element and allocation semantics as

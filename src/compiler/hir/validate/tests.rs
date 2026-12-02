@@ -10,6 +10,84 @@ fn checked_hir(source: &str) -> HirProgram {
 }
 
 #[test]
+fn shape_safe_access_rejects_forged_scalar_output_types() {
+    let ir = checked_hir(
+        r#"<< "arr";
+value := arr.get [1n] (form [2n] [4z 8z]);"#,
+    );
+    validate(&ir).unwrap();
+    for output in [
+        Type::Prim(Prim::S),
+        Type::Optional(Box::new(Type::Prim(Prim::Z))),
+        Type::Never,
+    ] {
+        let mut forged = ir.clone();
+        forged
+            .arena
+            .iter_mut()
+            .find(|node| {
+                matches!(
+                    node.kind,
+                    ExprKind::Call(Target::Builtin(CoreOp::ArrayGet), _)
+                )
+            })
+            .unwrap()
+            .ty = output;
+        assert!(validate(&forged)
+            .unwrap_err()
+            .message
+            .contains("HIR dense-array operation"));
+    }
+}
+
+#[test]
+fn shape_safe_access_rejects_forged_primitive_references() {
+    let mut forged = checked_hir(
+        r#"<< "arr";
+access : [n] -> array[z] -> ?z := &arr.at;"#,
+    );
+    let reference = forged
+        .arena
+        .iter_mut()
+        .find(|node| {
+            matches!(
+                node.kind,
+                ExprKind::Reference(Target::Builtin(CoreOp::ArrayAt))
+            )
+        })
+        .unwrap();
+    reference.kind = ExprKind::Reference(Target::Builtin(CoreOp::ArrayGet));
+    assert!(validate(&forged)
+        .unwrap_err()
+        .message
+        .contains("arr.get requires a direct call"));
+}
+
+#[test]
+fn shape_safe_access_keeps_defensive_runtime_bounds_checks() {
+    let mut forged = checked_hir(
+        r#"<< "arr";
+value := arr.get [1n] (form [2n] [4z 8z]);
+!^ =>
+    ! print value
+"#,
+    );
+    let coordinate = forged
+        .arena
+        .iter_mut()
+        .find(|node| matches!(&node.kind, ExprKind::Literal(crate::hir::Literal::Numeric(raw)) if raw.as_ref() == "1n"))
+        .unwrap();
+    coordinate.kind = ExprKind::Literal(crate::hir::Literal::Numeric("3n".into()));
+    validate(&forged).unwrap();
+    let mut output = Vec::new();
+    let failure = crate::hir_eval::run_with_output(&forged, &mut output).unwrap_err();
+    assert!(failure
+        .message
+        .contains("arr.get shape proof disagrees with runtime coordinates"));
+    assert!(output.is_empty());
+}
+
+#[test]
 fn shaped_input_admission_checks_each_result_branch_against_its_own_type() {
     use crate::core::shape::{CallableShape, Dimension, Refinement};
 

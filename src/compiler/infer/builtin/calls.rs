@@ -107,6 +107,11 @@ impl Engine<'_> {
         if spec.op.is_none() || spec.availability != crate::builtins::Availability::Runtime {
             return Err(self.unsupported(unavailable_builtin(spec)));
         }
+        if spec.op == Some(crate::hir::CoreOp::ArrayGet) {
+            return Err(self.err(
+                "arr.get requires a direct call; use a shaped wrapper for first-class access",
+            ));
+        }
         if spec.effect == crate::builtins::Effect::ExecuteAction
             || matches!(
                 spec.canonical,
