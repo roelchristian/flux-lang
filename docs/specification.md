@@ -1554,6 +1554,7 @@ dropping dimensions.
 | `#* SHAPE ITEMS` | Equivalent to `form`. Shape has type `[n]`. Consume a sequence or ravel an array in row-major order. The element count must equal the product of the dimensions; no cycling, truncation or padding. |
 | `#. A`, `# A`, `,. A` | Inspect dimensions as `[n]`, count elements as `n`, or ravel to `[a]`, respectively. `dim` and `arr.shape` are equivalent to `#.`. |
 | `.: COORDS A` | Return `?a` at one-based natural coordinates. Wrong coordinate count, zero or an out-of-range coordinate gives absence. For rank zero use `[]`. |
+| `arr.get COORDS A` | Return `a` when source checking proves every one-based coordinate in bounds and the coordinate count equals the known rank. Unknown bounds or coordinates are rejected. For rank zero use `[]`. |
 | `@: F A` | Map a checked unary function over elements in row-major order, preserving shape. |
 | `\|: A` | Reverse the order of the axes. Rank-zero and rank-one arrays are unchanged. |
 | `arr.axes PERM A` | Rearrange axes in the given order, using a full, one-based permutation. |
@@ -1567,6 +1568,25 @@ as indivisible tokens: separate distinct operators and selectors, for example
 `# .values R` and `# * A B`. The attached table type `#.{ field:a }` keeps
 its existing meaning. Shared operators keep their
 [sequence semantics](#sequence-operators-and-reductions) on sequences.
+
+`arr.get` uses the existing shape facts from dense construction, supported
+array operations, and fixed-shape named parameters. Coordinates must be a
+known literal vector or a binding with the same established vector; computed
+coordinates and symbolic or erased bounds do not establish access in this
+initial form. Ordinary `.:` and `arr.at` retain their optional results for
+dynamic lookup. Raw `&arr.get` is rejected because its rank-independent
+function type cannot retain the proof. A shaped wrapper can be passed,
+partially applied, or composed normally:
+
+```flux
+<< arr
+first(a: [|z | 2]): z := arr.get [1n] a
+getter := &first
+```
+
+Each saturated wrapper invocation retains its runtime shape guard, including
+calls whose input shape was erased. Access also retains defensive runtime
+coordinate checks and observes logical array order through strided views.
 
 A rectangular literal starts with `[|`. Its leaf cells are evaluated in
 row-major order, using the same checked element and allocation semantics as
@@ -3878,12 +3898,15 @@ bounded. See the [tail loop](../examples/tacit/tail-execution.flx) and
 
 ## Native environment
 
-Run `flux` for a REPL, `flux --help` for options and `flux --version`
-for the language draft and implementation version. Quote symbolic names
-in the shell.
+Run `flux` or `flux repl` for the bundled interactive interpreter,
+`flux --help` for options and `flux --version` for the language draft and
+implementation version. The interpreter uses the same checked evaluator as
+scripts and retains accepted declarations between submissions. Quote symbolic
+names in the shell.
 
 | CLI command | Purpose |
 | --- | --- |
+| `flux`, `flux repl` | Open the interactive interpreter; `repl` takes no file or script arguments |
 | `flux FILE [-- ARGS...]`, `flux run-hir FILE [-- ARGS...]` | Run a checked script; the latter explicitly requires checked HIR |
 | `flux check FILE`, `flux hir FILE`, `flux interface FILE` | Check, inspect HIR or list exports without running the script |
 | `flux fmt FILE`, `flux fmt --check FILE` | Print formatted source or check it without rewriting files |
@@ -3907,9 +3930,22 @@ The discovery and static inspection commands never run initializers,
 callbacks or suspended actions. A failed declaration or load leaves
 the accepted environment intact. Quote a path for `:load` if needed.
 Replay can repeat effects; resetting the environment cannot undo them.
-Bare `:q` quits; `:q 5` is a Flux conversion. Terminal editing and
-navigation use in-memory history. Finish an indented REPL submission
-with a blank line. Piped input has no interactive prompts.
+Bare `:q` quits; `:q 5` is a Flux conversion. A terminal session begins
+with the language and implementation versions and a short help hint.
+Terminal editing and navigation use in-memory history; Tab completes native
+names, admitted bindings and commands, or inserts indentation at the start
+of a line. Enter continues incomplete input with indentation. Finish an
+indented REPL submission with a blank line; Ctrl-C cancels pending input and
+Ctrl-D leaves the interpreter.
+
+The terminal editor highlights Flux literals, comments, symbolic operators,
+native names, scalar types and REPL commands as input is edited, including
+incomplete input. Highlighting uses canonical Flux lexical forms and does
+not change parsing or evaluation. Set the `NO_COLOR` environment variable
+(even to an empty value), or use `TERM=dumb`, to disable syntax colours.
+Piped input and redirected output use a plain reader with no startup banner,
+interactive prompts or syntax colours. To run a script named `repl`, give an
+explicit path such as `flux ./repl`.
 
 For example, enter these commands at the REPL:
 

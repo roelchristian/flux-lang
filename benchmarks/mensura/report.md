@@ -1,6 +1,6 @@
 | Peer | Bytes | Scalars | Lines | SHA-256 (prefix) | Runtime | Verification |
 |---|---:|---:|---:|---|---|---|
-| flux | 1189 | 1189 | 31 | `b263e680b595` | 0.87 | Passed |
+| flux | 1209 | 1209 | 32 | `e9f6e1b1c46f` | 0.87 | Passed |
 | j | 674 | 674 | 20 | `a26b1730278c` | J 9.7.1 / j64 | Passed |
 | kona | 660 | 660 | 26 | `a1806ba6bf3b` | Kona / ac4e4c5 | Passed |
 | bqn | 761 | 585 | 26 | `1eb318467944` | CBQN / 2bf102f | Passed |

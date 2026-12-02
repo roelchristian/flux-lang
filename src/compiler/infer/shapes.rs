@@ -35,7 +35,11 @@ struct Contract {
 }
 
 pub(super) fn check(p: &Program, names: &Resolution, inferred: &mut InferResult) -> R<()> {
-    if !inferred.has_shape_annotations && p.frame_broadcasts.is_empty() {
+    let checked_access = inferred
+        .operations
+        .values()
+        .any(|op| matches!(op, super::Operation::Builtin(name) if name == "arr.get"));
+    if !inferred.has_shape_annotations && p.frame_broadcasts.is_empty() && !checked_access {
         return Ok(());
     }
     let mut pass = Pass {
@@ -769,6 +773,23 @@ impl Pass<'_> {
                 }
                 let facts = args.iter().map(|a| self.expr(a)).collect::<R<Vec<_>>>()?;
                 if let Some(op) = self.builtin(e) {
+                    if op == CoreOp::ArrayGet && self.types.type_of(e) != Some(&Type::Never) {
+                        let proved = match facts.as_slice() {
+                            [Fact::NaturalList(coords), Fact::Array(shape)] => {
+                                coords.len() == shape.len()
+                                    && coords.iter().zip(shape).all(|(coord, extent)| {
+                                        matches!(extent, Extent::Exact(bound) if *coord > 0 && coord <= bound)
+                                    })
+                            }
+                            _ => false,
+                        };
+                        if !proved {
+                            return Err(error(
+                                self.span(e),
+                                "arr.get requires statically in-bounds coordinates and a known shape",
+                            ));
+                        }
+                    }
                     self.operation(e, op, args, &facts)
                 } else if let Some(id) = self.names.reference(e) {
                     if self.contracts.contains_key(&id) {

@@ -288,7 +288,13 @@ signature's dimension slots are distinct from both type variables and slots of
 other lexical declarations. The pass checks result assertions and propagates
 facts through a bounded, conservative set of shape-preserving and
 shape-transforming operations. Unsupported operations leave dimensions dynamic.
-Ordinary programs without a shape annotation skip the pass.
+Programs without shape annotations or `arr.get` skip the pass. A direct
+`arr.get` requires a known coordinate vector and exact in-bounds dimensions
+from this pass, even when the source contains no shape annotation. Its scalar
+element signature is checked independently by HIR admission; the source bounds
+proof is not represented as a new HIR witness, and defensive runtime checks
+remain in place. Raw builtin reification is rejected at both boundaries;
+fixed-shape named wrappers retain the usual callable guards.
 
 Lowering records annotated input dimensions in HIR apart from rank-independent
 element schemes. HIR admission checks the guard against each actual callable

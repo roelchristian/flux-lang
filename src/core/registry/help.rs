@@ -288,6 +288,10 @@ impl Builtin {
             RecOver => ("Apply a same-type callback to the focus once, rebuilding only records along the path.",None),
             RecPreview => ("Read a focus through an optional root, preserving absence.",None),
             RecOverSome => ("Update a focus through an optional root. An absent root does not invoke the callback.",None),
+            ArrayGet => (
+                "Read a dense-array element at one-based natural coordinates after static shape evidence proves every coordinate in bounds. Requires a direct call; use a shaped wrapper for first-class access. Dynamic access remains optional through .: or arr.at.",
+                Some("<< \"arr\"\nvalue := arr.get [2n] [|10z 20z]"),
+            ),
             ArrayMap => (
                 "Map a unary callable over the cells of a dense array. The result keeps the dimensions and uses the callback's result as its element type.",
                 None,

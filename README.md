@@ -26,7 +26,23 @@ cargo install --locked --path .
 The first command prints `Salve, munde.`; the second installs the CLI.
 
 Run a file with `flux FILE`, validate it with `flux check FILE`, or open
-`flux` and try `:view +/ [1 2 3]` or `:type / 1 3`. See the
+the bundled interactive interpreter with `flux` or `flux repl`. The
+interpreter keeps declarations between submissions and shows each expression's
+value and checked type:
+
+```text
+flux> seed := 40z
+flux> + seed 2z
+42 : z
+flux> :type / 1 3
+q
+flux> :quit
+```
+
+Terminal input has live Flux syntax highlighting, Tab completion, multiline
+editing and in-memory history. Set `NO_COLOR` or `TERM=dumb` to disable
+syntax colours. Piped input has no banner, prompts or syntax colours. The
+interpreter is included in the installed `flux` executable. See the
 [CLI and REPL reference](docs/specification.md#native-environment) for
 formatting, native documentation and profiling.
 

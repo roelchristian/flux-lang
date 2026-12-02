@@ -155,6 +155,7 @@ pub enum CoreOp {
     ArrayShape,
     ArrayRavel,
     ArrayAt,
+    ArrayGet,
     ArrayMap,
     ArrayZip,
     ArrayOuter,

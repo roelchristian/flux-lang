@@ -45,6 +45,7 @@ impl Engine<'_> {
             "arr.shape" => (vec![aa], dims),
             "arr.ravel" => (vec![aa], sa),
             "arr.at" => (vec![dims, aa], o(a)),
+            "arr.get" => (vec![dims, aa], a),
             "arr.map" => (vec![f(a, b.clone()), aa], array(b)),
             "arr.zip" | "arr.outer" => {
                 (vec![f(a, f(b.clone(), c.clone())), aa, array(b)], array(c))

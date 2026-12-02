@@ -169,6 +169,18 @@ fn classify(line: &str) -> Option<(&'static Spec, &str)> {
         .map(|spec| (spec, args))
 }
 
+/// The terminal uses the same command boundary and argument classification
+/// as dispatch. Paths and settings remain opaque; expression arguments use
+/// the ordinary Flux highlighter. In particular, `:q VALUE` is a conversion.
+pub(super) fn highlight_parts(source: &str) -> Option<(std::ops::Range<usize>, Option<usize>)> {
+    let (spec, _) = classify(source)?;
+    let trimmed = source.trim_start();
+    let start = source.len() - trimmed.len();
+    let head_end = trimmed.find(char::is_whitespace).unwrap_or(trimmed.len());
+    let expression = matches!(spec.args, Arguments::Expression).then_some(start + head_end);
+    Some((start..start + head_end, expression))
+}
+
 pub(super) fn needs_more(source: &str) -> bool {
     match classify(source) {
         Some((spec, _)) => {

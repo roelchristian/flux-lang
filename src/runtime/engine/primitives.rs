@@ -519,6 +519,7 @@ impl Eval<'_> {
             | ArrayShape
             | ArrayRavel
             | ArrayAt
+            | ArrayGet
             | ArrayMap
             | ArrayZip
             | ArrayOuter
