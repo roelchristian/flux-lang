@@ -292,15 +292,14 @@ struct Scan<'a> {
 }
 
 struct Selected {
-    indices: Vec<usize>,
-    memory: resources::MemoryReservation,
+    indices: resources::TrackedVec<usize>,
     work: usize,
 }
 
 impl Selected {
     fn finish(self, eval: &mut Eval<'_>, table: &Table, span: Span) -> R<V> {
         eval.charge_work(self.work, span)
-            .and_then(|()| table.gather(self.indices, self.memory, span))
+            .and_then(|()| table.gather_tracked(self.indices, span))
     }
 }
 
@@ -331,21 +330,15 @@ fn scan(eval: &Eval<'_>, callback: &V, table: &Table, context: Scan<'_>) -> Opti
     {
         return None;
     }
-    let memory = resources::reserve_for::<usize>(table.len()).ok()?;
-    let mut indices = Vec::new();
-    indices.try_reserve_exact(table.len()).ok()?;
+    let mut indices = resources::TrackedVec::try_with_capacity(table.len()).ok()?;
     let mut work = context.already_proven_work + 1;
     for row in 0..table.len() {
         work += 1;
         if as_bool(&predicate.value(table, row, context.slots, &mut work)?).ok()? {
-            indices.push(row);
+            indices.try_push(row).ok()?;
         }
     }
-    Some(Selected {
-        indices,
-        memory,
-        work,
-    })
+    Some(Selected { indices, work })
 }
 
 pub(super) fn filter(eval: &mut Eval<'_>, callback: &V, table: &Table, span: Span) -> Option<R<V>> {

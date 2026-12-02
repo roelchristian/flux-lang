@@ -821,15 +821,15 @@ impl Eval<'_> {
                     }
                     if let Collection::Table(table) = &xs {
                         if table.columnar() {
-                            let memory = resources::reserve_for::<usize>(table.len())
-                                .map_err(|why| error(span, why))?;
-                            let mut selected = Vec::with_capacity(table.len());
+                            let mut selected =
+                                resources::TrackedVec::try_with_capacity(table.len())
+                                    .map_err(|why| error(span, why))?;
                             for (index, value) in mask.iter().enumerate() {
                                 if as_bool(value).map_err(fail)? {
-                                    selected.push(index);
+                                    selected.try_push(index).map_err(|why| error(span, why))?;
                                 }
                             }
-                            return table.gather(selected, memory, span);
+                            return table.gather_tracked(selected, span);
                         }
                     }
                     for (i, b) in mask.iter().enumerate() {

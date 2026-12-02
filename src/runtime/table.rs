@@ -466,6 +466,11 @@ impl Table {
         })
     }
 
+    pub(super) fn gather_tracked(&self, indices: resources::TrackedVec<usize>, span: Span) -> R<V> {
+        let (rows, lease) = indices.into_parts();
+        self.gather(rows, lease, span)
+    }
+
     // Indices are checked in logical order, then rebased once into the
     // backing storage. Repeated filtering cannot create chains of maps.
     pub(super) fn gather(
