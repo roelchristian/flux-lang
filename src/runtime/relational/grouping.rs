@@ -1,8 +1,8 @@
 //! Stable grouping with host-admitted key storage and checked column paths.
 use crate::hir_eval::resources::SharedValues;
 use crate::hir_eval::{
-    cancellation, error, key_with_budget, layout, resources, Collection, Eval, Function, Key, Rc,
-    Span, Table, TableSchema, R, V,
+    cancellation, error, key_with_budget, layout, resources, Collection, Eval, Key, Rc, Span,
+    Table, TableSchema, R, V,
 };
 use resources::MemoryReservation;
 use std::collections::HashMap;
@@ -208,26 +208,8 @@ enum Selection {
     Gather(Vec<usize>, MemoryReservation),
 }
 
-pub(in crate::hir_eval) fn key_slot(f: &V, table: &Table) -> Option<usize> {
-    let V::Fun(function) = f else { return None };
-    if function.bound.is_some() {
-        return None;
-    }
-    let Function::Projection(field) = &function.code else {
-        return None;
-    };
-    match table.schema().as_ref() {
-        TableSchema::Named(fields) => fields.iter().position(|(name, _)| name == field.as_ref()),
-        TableSchema::Positional(fields) => field
-            .parse::<usize>()
-            .ok()?
-            .checked_sub(1)
-            .filter(|&index| index < fields.len()),
-    }
-}
-
 fn column_groups(key: &V, table: &Table, span: Span) -> Option<Groups> {
-    let slot = key_slot(key, table)?;
+    let slot = table.projection_slot(key)?;
     // Pure selectors can probe an index or decline before changing work.
     // Ordinary callbacks always remain strict and in source order.
     table_groups(table, span, true, |row| {
@@ -458,7 +440,7 @@ mod tests {
         ) else {
             panic!("selected column table")
         };
-        let key = function(Function::Projection("key".into()));
+        let key = function(crate::hir_eval::Function::Projection("key".into()));
         let before = resources::available_memory();
         let groups = column_groups(&key, &gathered, s).unwrap();
         let representatives: Vec<_> = groups.items.iter().map(|(rep, _)| repr(rep)).collect();

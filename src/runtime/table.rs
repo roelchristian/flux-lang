@@ -1,10 +1,24 @@
 //! Immutable checked tables. The language schema is independent of layout.
-use super::{as_seq, error, invariant, resources, Rc, Span, TableSchema, R, V};
+use super::{as_seq, error, invariant, resources, Function, Rc, Span, TableSchema, R, V};
 use crate::hir_eval::resources::SharedValues;
 use crate::types::Type;
 
 mod column;
 use column::Column;
+
+/// Resolve a checked table projection without materialising a row.
+pub(super) fn field_slot<'a>(schema: &'a TableSchema, field: &str) -> Option<(usize, &'a Type)> {
+    match schema {
+        TableSchema::Named(fields) => fields
+            .iter()
+            .enumerate()
+            .find_map(|(slot, (name, ty))| (name == field).then_some((slot, ty))),
+        TableSchema::Positional(fields) => {
+            let slot = field.parse::<usize>().ok()?.checked_sub(1)?;
+            Some((slot, fields.get(slot)?))
+        }
+    }
+}
 
 pub(super) struct Table {
     schema: Rc<TableSchema>,
@@ -329,10 +343,21 @@ impl Table {
     }
 
     pub(super) fn slot(&self, field: &str) -> Option<usize> {
-        match self.schema.as_ref() {
-            TableSchema::Named(names) => names.iter().position(|(name, _)| name == field),
-            TableSchema::Positional(_) => field.parse::<usize>().ok()?.checked_sub(1),
+        field_slot(&self.schema, field).map(|(slot, _)| slot)
+    }
+
+    /// Recognise only a direct, unapplied projection; callers own fast-path admission.
+    pub(super) fn projection_slot(&self, callback: &V) -> Option<usize> {
+        let V::Fun(function) = callback else {
+            return None;
+        };
+        if function.bound.is_some() {
+            return None;
         }
+        let Function::Projection(field) = &function.code else {
+            return None;
+        };
+        self.slot(field)
     }
 
     pub(super) fn cell(&self, index: usize, slot: usize) -> Option<V> {
@@ -508,6 +533,23 @@ mod tests {
         hir_eval::{exact_i128, repr, Domain, RuntimeOptions},
         types::{Prim, Type},
     };
+
+    #[test]
+    fn checked_field_lookup_matches_labels_and_bounds_positions() {
+        let z = Type::Prim(Prim::Z);
+        let n = Type::Prim(Prim::N);
+        let named = TableSchema::Named(vec![("2".into(), z.clone()), ("key".into(), n.clone())]);
+        let positional = TableSchema::Positional(vec![z.clone(), n.clone()]);
+
+        assert_eq!(field_slot(&named, "2"), Some((0, &z)));
+        assert_eq!(field_slot(&named, "key"), Some((1, &n)));
+        assert_eq!(field_slot(&named, "1"), None);
+        assert_eq!(field_slot(&positional, "1"), Some((0, &z)));
+        assert_eq!(field_slot(&positional, "2"), Some((1, &n)));
+        for invalid in ["0", "3", "-1", "key"] {
+            assert_eq!(field_slot(&positional, invalid), None);
+        }
+    }
 
     fn table(value: &V) -> &Table {
         let V::Table(value) = value else {

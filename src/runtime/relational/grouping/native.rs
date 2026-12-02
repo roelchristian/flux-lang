@@ -1,5 +1,5 @@
 //! Native grouped reducers over checked callbacks and schema witnesses.
-use super::{admit_height, key_slot, Ordered, Tracked};
+use super::{admit_height, Ordered, Tracked};
 use crate::hir_eval::resources::SharedValues;
 use crate::hir_eval::{
     as_bool, error, exact_i128, invariant, math::statistical, numeric_identity, order, resources,
@@ -22,7 +22,7 @@ impl<'a> Access<'a> {
             ));
         };
         let slot = if resources::optimized() && table.columnar() {
-            key_slot(value, table)
+            table.projection_slot(value)
         } else {
             None
         };

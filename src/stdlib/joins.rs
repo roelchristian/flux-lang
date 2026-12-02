@@ -1,7 +1,7 @@
 //! Stable, bounded typed equijoins over checked row and key witnesses.
 use super::{
-    error, invariant, key_with_budget, relational::grouping::key_slot, resources, CoreOp, Eval,
-    HashMap, Key, Rc, Span, Table, TableSchema, Type, KEY_WORK_LIMIT, R, V,
+    error, invariant, key_with_budget, resources, CoreOp, Eval, HashMap, Key, Rc, Span, Table,
+    TableSchema, Type, KEY_WORK_LIMIT, R, V,
 };
 
 #[path = "joins/asof.rs"]
@@ -28,7 +28,7 @@ struct KeyPlan<'a> {
 impl<'a> KeyPlan<'a> {
     fn new(callback: &'a V, table: &'a Table, row_type: &'a Type, key_type: &'a Type) -> Self {
         let column = (resources::optimized() && table.columnar())
-            .then(|| key_slot(callback, table))
+            .then(|| table.projection_slot(callback))
             .flatten();
         Self {
             callback,
