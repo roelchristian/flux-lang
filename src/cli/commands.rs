@@ -3,12 +3,11 @@ use super::{
     repl::repl,
 };
 use flux_lang::{
-    builtin_documentation, format_path, interface_path, migrate_current, migrate_current_graph,
-    migrate_path, modules,
+    builtin_documentation, format_path, interface_path, modules,
     parser::MemberKind,
     semantic::{prepare_modules, prepare_modules_timed, Mode as SemanticMode, Timings},
     types::Type,
-    MigrationTarget, ResourceMetrics, LANGUAGE_DRAFT, LANGUAGE_RELEASE,
+    ResourceMetrics, LANGUAGE_DRAFT, LANGUAGE_RELEASE,
 };
 use std::{io, path::Path, time::Instant};
 
@@ -26,11 +25,12 @@ pub(super) fn cli() -> Result<u8, String> {
         "doc",
     ];
     const USAGE: &str =
-        "flux [FILE [-- ARGS...] | repl | check FILE | hir FILE | interface FILE | run-hir FILE [-- ARGS...] | phases FILE | profile FILE [-- ARGS...] | plan FILE | fmt [--check] FILE | migrate --from VERSION --to current [--graph] FILE | doc [NAME] | --help | --version]";
+        "flux [FILE [-- ARGS...] | repl | check FILE | hir FILE | interface FILE | run-hir FILE [-- ARGS...] | phases FILE | profile FILE [-- ARGS...] | plan FILE | fmt [--check] FILE | doc [NAME] | --help | --version]";
     let args: Vec<_> = std::env::args_os().skip(1).collect();
     if args.first().is_some_and(|arg| arg == "--historical-syntax") {
         return Err(
-            "historical execution was retired; use flux migrate to convert legacy source".into(),
+            "historical execution was retired; see docs/migration.md for the archived converter"
+                .into(),
         );
     }
     let separator = args.iter().position(|arg| arg == "--");
@@ -56,7 +56,7 @@ pub(super) fn cli() -> Result<u8, String> {
         [] => return execution_scope(repl)?,
         [command] if command == "repl" => return execution_scope(repl)?,
         [flag] if flag == "--help" || flag == "-h" => {
-            println!("Flux Draft {LANGUAGE_DRAFT} {LANGUAGE_RELEASE}\n\nUsage: {USAGE}\n\nRun without arguments or use repl for the interactive interpreter.\nExecution, checking and formatting accept canonical source; use migrate for legacy source.\ncheck FILE validates without evaluation.\nfmt FILE writes formatted source to stdout; --check verifies it.\nmigrate --from VERSION --to current [--graph] FILE prints validated candidates without editing or running files.\ndoc [NAME] lists native documentation or explains a name (quote symbols).\ninterface FILE lists exports; hir FILE displays checked HIR.\nphases FILE reports compiler and evaluation timings on stderr.\nprofile FILE reports execution resource use on stderr.\nrun-hir FILE explicitly requests checked HIR execution.");
+            println!("Flux Draft {LANGUAGE_DRAFT} {LANGUAGE_RELEASE}\n\nUsage: {USAGE}\n\nRun without arguments or use repl for the interactive interpreter.\nExecution, checking and formatting accept canonical source. See docs/migration.md for historical source.\ncheck FILE validates without evaluation.\nfmt FILE writes formatted source to stdout; --check verifies it.\ndoc [NAME] lists native documentation or explains a name (quote symbols).\ninterface FILE lists exports; hir FILE displays checked HIR.\nphases FILE reports compiler and evaluation timings on stderr.\nprofile FILE reports execution resource use on stderr.\nrun-hir FILE explicitly requests checked HIR execution.");
             return Ok(0);
         }
         [flag] if flag == "--version" || flag == "-V" => {
@@ -87,62 +87,10 @@ pub(super) fn cli() -> Result<u8, String> {
         {
             ("run", Path::new(file))
         }
-        [command, from_flag, from, to_flag, to, rest @ ..]
-            if command == "migrate" && from_flag == "--from" && to_flag == "--to" =>
-        {
-            if to != "current" && to != LANGUAGE_DRAFT {
-                return Err(format!(
-                    "migration target must be current ({LANGUAGE_DRAFT})"
-                ));
-            }
-            let from = from
-                .to_str()
-                .ok_or("migration source version must be UTF-8")?;
-            match rest {
-                [flag, file] if flag == "--graph" => {
-                    let graph = migrate_current_graph(file, from)?;
-                    let path_text = |path: &Path| {
-                        path.to_str().map(str::to_owned).ok_or_else(|| {
-                            format!(
-                                "cannot represent migration path as UTF-8: {}",
-                                path.display()
-                            )
-                        })
-                    };
-                    let files = graph
-                        .files
-                        .iter()
-                        .map(|file| {
-                            Ok::<_, String>(serde_json::json!({
-                                "path": path_text(&file.path)?,
-                                "source": file.source,
-                            }))
-                        })
-                        .collect::<Result<Vec<_>, _>>()?;
-                    let output = serde_json::json!({
-                        "root": path_text(&graph.root)?,
-                        "from": graph.from,
-                        "to": graph.to,
-                        "files": files,
-                    });
-                    println!("{output:#}");
-                }
-                [file] if file != "--graph" => print!("{}", migrate_current(file, from)?),
-                _ => return Err(format!("usage: {USAGE}")),
-            }
-            return Ok(0);
-        }
-        [command, flag, version, file] if command == "migrate" && flag == "--to" => {
-            let target = version
-                .to_str()
-                .and_then(MigrationTarget::from_version)
-                .ok_or_else(|| {
-                    "unsupported migration target; available: 0.40, 0.41, 0.42, 0.45, 0.46, 0.48, 0.52"
-                        .to_owned()
-                })?;
-            let source = migrate_path(file, target).map_err(|error| error.diagnostic())?;
-            print!("{source}");
-            return Ok(0);
+        [command, ..] if command == "migrate" => {
+            return Err(
+                "migration has moved to the pinned converter; see docs/migration.md".into(),
+            );
         }
         [command, flag, file] if command == "fmt" && flag == "--check" => {
             ("fmt-check", Path::new(file))

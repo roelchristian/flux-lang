@@ -494,7 +494,7 @@ impl Analyzer<'_> {
         let word = self.parser.at(start);
         self.at += 1;
         match word {
-            "!" if self.parser.grammar.economia()
+            "!" if self.parser.uses_current_morphology()
                 && self.text() == "^"
                 && self.parser.toks[start].end == self.parser.toks[self.at].start =>
             {
@@ -696,27 +696,6 @@ impl Parser {
             end -= 1;
         }
         (start, end)
-    }
-
-    pub(in super::super) fn record_legacy_tacit_residual(&mut self, header: usize) {
-        if self.infers_tacit_inputs() || self.migration_trace.is_none() {
-            return;
-        }
-        let open = self.implicit_tacit_open_at(header).expect("implicit arrow");
-        let Some(close) = self.end_of_group(open) else {
-            return;
-        };
-        let (start, end) = self.ungrouped_tacit_body(open + 1, close);
-        if start + 1 == end
-            && matches!(self.lookup(self.at(start)),
-                Some(Binding::Callable(n, _) | Binding::Constructor(n)) if n > 1)
-        {
-            self.migration_trace
-                .as_mut()
-                .expect("migration formatting")
-                .tacit_residuals
-                .push(self.toks[header].end);
-        }
     }
 
     fn infer_tacit_arity(

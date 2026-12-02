@@ -20,7 +20,7 @@ impl Parser {
             &token.text,
             0,
             Kind::Interpolation,
-            self.grammar.block_comments(),
+            self.uses_current_morphology(),
             |part| parts.push(part),
         )
         .map_err(|err| err.offset_by(token.start))?;
@@ -70,8 +70,8 @@ impl Parser {
 
     fn interpolated_expression(&mut self, source: &str, base: usize) -> PResult<Expr> {
         let mut tokens = self
-            .grammar
-            .lex(source)
+            .surface_syntax()
+            .lex_for_profile(source)
             .and_then(|tokens| layout::translate_with_syntax(source, tokens, self.surface_syntax()))
             .map_err(|err| err.offset_by(base))?;
         if tokens.is_empty() {
@@ -231,7 +231,7 @@ impl Parser {
             &token.text,
             0,
             Kind::Formatting,
-            self.grammar.block_comments(),
+            self.uses_current_morphology(),
             |part| parts.push(part),
         )
         .map_err(|err| err.offset_by(token.start))?;
@@ -317,8 +317,8 @@ impl Parser {
             .map(|annotation| {
                 let offset = annotation_start;
                 let mut tokens = self
-                    .grammar
-                    .lex(annotation)
+                    .surface_syntax()
+                    .lex_for_profile(annotation)
                     .map_err(|err| err.offset_by(offset))?;
                 for token in &mut tokens {
                     token.start += offset;

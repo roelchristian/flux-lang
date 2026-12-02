@@ -2,7 +2,7 @@
 //! so shape, contextual, and effect annotations retain one interpretation.
 use super::{
     annotation::{adjacent_type_variable, annotation_tokens},
-    ArrayDimension, MigrationProfile, PResult, Parser, TypeAnnotation, TypeAnnotationKind as K,
+    ArrayDimension, PResult, Parser, TypeAnnotation, TypeAnnotationKind as K,
 };
 use crate::{lexer::is_ident, Error};
 use std::{
@@ -35,7 +35,7 @@ pub(super) fn alias_key(linked: &str) -> String {
 
 impl Parser {
     pub(super) fn alias_head_at(&self, start: usize) -> Option<usize> {
-        if !matches!(self.grammar, MigrationProfile::Current) || !is_ident(self.at(start)) {
+        if !self.uses_current_morphology() || !is_ident(self.at(start)) {
             return None;
         }
         match self.at(start + 1) {

@@ -269,13 +269,11 @@ fn historical_residual_arity_can_be_pinned_in_canonical_source() {
     let historical = Fixture::new(&format!("partial : z->z->z => +{body}"));
     let incompatible = script_output(historical.path(), ["check"], "main.flx");
     assert!(!incompatible.status.success(), "{incompatible:?}");
-    let converted = script_output(historical.path(), ["migrate", "--to", "0.46"], "main.flx");
-    assert!(converted.status.success(), "{converted:?}");
-    accepts(std::str::from_utf8(&converted.stdout).unwrap(), "7\n");
+    accepts(&format!("partial/1 : z->z->z => +{body}"), "7\n");
 }
 
 #[test]
-fn migration_pins_pre_numerus_binary_aliases_without_writing_files() {
+fn explicit_unary_arity_preserves_residual_binary_aliases() {
     let source = r#"partial : z -> z -> z => (+)
 again => partial
 padded/3 : z -> s -> n -> z => $1
@@ -289,21 +287,10 @@ local(x:z):z :=
     ! print (@ (again 3z) 4z, local 3z)
     ! print (padded 6z "unused" 1n, @@ anonymous (6z,"unused"), @ (explicit 9z) 3z)
 "#;
-    let fixture = Fixture::new(source);
-    let output = script_output(fixture.path(), ["migrate", "--to", "0.46"], "main.flx");
-    assert!(output.status.success(), "{output:?}");
-    let rewritten = String::from_utf8(output.stdout).unwrap();
-    assert_eq!(
-        rewritten,
-        source
-            .replace("partial :", "partial/1 :")
-            .replace("inside :", "inside/1 :"),
-    );
-    assert_eq!(
-        std::fs::read_to_string(fixture.path().join("main.flx")).unwrap(),
-        source
-    );
-    accepts(&rewritten, "(7, 8)\n(6, 6, 6)\n");
+    let canonical = source
+        .replace("partial :", "partial/1 :")
+        .replace("inside :", "inside/1 :");
+    accepts(&canonical, "(7, 8)\n(6, 6, 6)\n");
 }
 
 #[test]

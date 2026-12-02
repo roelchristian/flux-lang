@@ -2,10 +2,8 @@ use crate::support::{canonical_flux, configure_execution, TempDir};
 use flux_lang::{
     hir::{self, CoreOp, ExprKind, Target},
     lexer::lex_canonical,
-    migrate_path,
     parser::parse,
     semantic::{self, Mode},
-    MigrationTarget,
 };
 use std::{collections::BTreeMap, process::Output};
 
@@ -166,30 +164,17 @@ fn contractions_do_not_switch_meaning_by_rank_and_keep_shape_errors() {
 }
 
 #[test]
-fn migration_separates_old_count_projection_and_reduction_without_rewriting_literals() {
-    let old = r##"row := .{ values := [1z 2z 3z] };
-len := #.values row;
-count := #* [1z 2z] [3z 4z];
-total := */.1 ([2z 3z], ());
+fn spaced_cardinality_projection_and_reduction_keep_literal_contents() {
+    let source = r##"row := .{ values := [1z 2z 3z] }
+len := # .values row
+count := # * [1z 2z] [3z 4z]
+total := */ .1 ([2z 3z], ())
 !^ =>
     ! print (len, count, total, "#.values #* */.1")
 "##;
-    let directory = TempDir::with_script("flux-tensor-history", "old.flx", old);
-    let ordo = migrate_path(directory.join("old.flx"), MigrationTarget::Ordo).unwrap();
-    assert!(ordo.contains("#.values row"));
-    let ordo_file = directory.write("ordo.flx", &ordo);
-    let migrated = migrate_path(ordo_file, MigrationTarget::Signa).unwrap();
-    for part in [
-        "# .values row",
-        "# * [1z 2z]",
-        "*/ .1 (",
-        r##""#.values #* */.1""##,
-    ] {
-        assert!(migrated.contains(part), "{part}: {migrated}");
-    }
-    directory.write("new.flx", &migrated);
+    let directory = TempDir::with_script("flux-tensor-boundaries", "root.flx", source);
     assert_eq!(
-        successful(run(&directory, "new.flx", &["run-hir"], true)),
+        successful(run(&directory, "root.flx", &["run-hir"], true)),
         b"(3, 2, 6, #.values #* */.1)\n"
     );
 }

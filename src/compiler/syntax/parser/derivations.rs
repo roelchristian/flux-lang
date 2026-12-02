@@ -93,21 +93,6 @@ pub(crate) fn application_edge(tokens: &[Token], i: usize) -> bool {
         && rank_open(left, &tokens[i..])
 }
 
-/// Separate old adjacent prefix operands that now spell postfix application.
-/// The migration reader, not this lexical filter, proves checked equivalence.
-pub(crate) fn applicatio_migration_derivative_edge(tokens: &[Token], i: usize) -> bool {
-    let Some(head) = i.checked_sub(1).and_then(|j| tokens.get(j)) else {
-        return false;
-    };
-    let Some(suffix) = tokens.get(i) else {
-        return false;
-    };
-    let following = &tokens[i + 1..];
-    head.end == suffix.start
-        && application_postfix(head, suffix, following)
-        && (!derivation_pair(&head.text, &suffix.text) || rank_open(suffix, following))
-}
-
 enum Operation {
     Direct(&'static str),
     Seeded(&'static str),
@@ -230,8 +215,9 @@ impl Parser {
         head.end == suffix.start
             && ((derivation_pair(&head.text, &suffix.text)
                 && lift_boundary(suffix, following.first())
-                && (self.grammar.economia() || !seeded_derivation_pair(&head.text, &suffix.text)))
-                || (self.grammar.applicatio() && application_postfix(head, suffix, following)))
+                && (self.uses_current_morphology()
+                    || !seeded_derivation_pair(&head.text, &suffix.text)))
+                || (self.uses_current_morphology() && application_postfix(head, suffix, following)))
     }
 
     pub(super) fn derivative_at(
@@ -247,7 +233,7 @@ impl Parser {
         };
         let name = &self.toks[start];
         let suffix = &self.toks[start + 1];
-        let current = self.grammar.applicatio();
+        let current = self.uses_current_morphology();
         if current && rank_open(suffix, &self.toks[start + 2..]) {
             let (axis, end) = self
                 .axis_qualifier_forms_at(start + 1, "@:", axes::qualifier_forms("@:"))?

@@ -55,7 +55,8 @@ impl Parser {
         start: usize,
     ) -> PResult<Option<(AxisQualifier, usize)>> {
         let head = self.at(start);
-        if !self.grammar.economia() && (head == "#*" || head == ".:" && self.at(start + 1) == "#[")
+        if !self.uses_current_morphology()
+            && (head == "#*" || head == ".:" && self.at(start + 1) == "#[")
         {
             return Ok(None);
         }
@@ -93,7 +94,7 @@ impl Parser {
             )
         })?;
         let tokens = &self.toks[start + 2..close];
-        let wildcard = self.grammar.economia()
+        let wildcard = self.uses_current_morphology()
             && spelling == "+/"
             && matches!(tokens, [one] if one.text == "*");
         let noun = match spelling {
@@ -152,7 +153,8 @@ impl Parser {
                 if wildcard {
                     form.builtin == crate::core::derivatio::SUM_AXES
                 } else {
-                    (self.grammar.economia() || form.builtin != crate::core::derivatio::SUM_AXES)
+                    (self.uses_current_morphology()
+                        || form.builtin != crate::core::derivatio::SUM_AXES)
                         && form.accepts(dimensions.len())
                 }
             })

@@ -2,7 +2,9 @@
 //! Never render a reconstructed AST: even filtered punctuation and comments
 //! belong to the user's original source.
 use crate::{
-    lexer::{compact_tacit_opening, is_ident, legacy_boundary, stage_separators, Delimiter, Token},
+    lexer::{
+        compact_tacit_opening, is_ident, spacing_boundary, stage_separators, Delimiter, Token,
+    },
     parser::{FormattingApplication, SyntaxPolicy},
     Error,
 };
@@ -136,7 +138,7 @@ fn spacing(
     if attached_type_suffix(tokens, i, ["..", "."]) {
         return 0;
     }
-    if legacy_boundary(source, &tokens[i - 1], &tokens[i]) {
+    if spacing_boundary(source, &tokens[i - 1], &tokens[i]) {
         return 1;
     }
     if first == "[|" && matches!(second.as_bytes()[0], b':' | b'|' | b'>') {
@@ -264,7 +266,8 @@ fn comments(output: &mut Output, gap: &str, from_depth: usize, to_depth: usize) 
         // copied as one span, preserving nested fences and interior bytes.
         let end = crate::lexer::source_comment_end(gap, start)
             .expect("validated lexer gap contains a complete comment");
-        let block = gap[start..].starts_with("{-");
+        let block = crate::lexer::source_comment_kind(gap.as_bytes(), start)
+            == Some(crate::lexer::CommentKind::Block);
         let text = if block {
             &gap[start..end]
         } else {
@@ -604,20 +607,12 @@ fn normalize_whitespace(output: &mut String, gap: &str, final_gap: bool) {
 }
 
 fn normalize_gap(output: &mut String, gap: &str, final_gap: bool) {
-    let mut at = 0;
     let mut copied = 0;
-    while at < gap.len() {
-        if gap[at..].starts_with("--") || gap[at..].starts_with("{-") {
-            let end = crate::lexer::source_comment_end(gap, at)
-                .expect("validated lexer gap contains a complete comment");
-            if gap[at..].starts_with("{-") {
-                normalize_whitespace(output, &gap[copied..at], false);
-                output.push_str(&gap[at..end]);
-                copied = end;
-            }
-            at = end;
-        } else {
-            at += 1; // Outside comments, lexer gaps contain only ASCII whitespace.
+    for (kind, span) in crate::lexer::gap_comments(gap, 0..gap.len()) {
+        if kind == crate::lexer::CommentKind::Block {
+            normalize_whitespace(output, &gap[copied..span.start], false);
+            copied = span.end;
+            output.push_str(&gap[span]);
         }
     }
     normalize_whitespace(output, &gap[copied..], final_gap);

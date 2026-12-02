@@ -1,7 +1,7 @@
 //! Strict prefix parser and its stable public syntax API.
 use crate::builtins;
 use crate::layout::{is_item_boundary, ITEM_BOUNDARY};
-use crate::lexer::{is_ident, lex, lex_historical, Delimiter, Token};
+use crate::lexer::{is_ident, lex, Delimiter, Token};
 pub use crate::Error;
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
@@ -23,7 +23,6 @@ mod expressions;
 pub(crate) mod keys;
 mod lookahead;
 mod operator_form;
-pub(crate) use derivations::{applicatio_migration_derivative_edge, seeded_derivation_pair};
 pub(crate) use operator_form::attached_operator_edge;
 mod origins;
 mod patterns;
@@ -31,9 +30,7 @@ mod pipelines;
 mod products;
 mod program;
 mod structural;
-pub(crate) use structural::{
-    is_same_key_scope, projection_bundle_close, update_builtin as structural_update_builtin,
-};
+pub(crate) use structural::{is_same_key_scope, update_builtin as structural_update_builtin};
 mod tacit;
 #[cfg(test)]
 mod tests;
@@ -46,7 +43,7 @@ pub use annotation::{
 };
 pub(crate) use ast::ContextDecl;
 pub use ast::{
-    Expr, FormattingApplication, ImportDecl, ImportedModule, LegacyScope, MatchCase, MatchPattern,
+    Expr, FormattingApplication, ImportDecl, ImportedModule, MatchCase, MatchPattern,
     MatchPatternKind, MemberKind, ModuleMember, Program, RecoveryCase, RecoveryPattern, Stmt,
     SyntaxId, Variant,
 };
@@ -55,20 +52,19 @@ pub(crate) use combinators::{
 };
 use origins::{originated, Origin};
 pub use program::{discover_imports, parse, parse_module, parse_with_layout};
-pub(crate) use program::{
-    parse_for_format_with_profile, standard_owners, MigrationProfile, ModuleSyntax,
-};
+pub(crate) use program::{parse_for_format_with_profile, standard_owners, ModuleSyntax};
 
 /// Explicit opt-in for historical compiler and runtime fixtures.
 #[cfg(test)]
 pub(crate) fn parse_historical(source: &str) -> PResult<Program> {
-    ModuleSyntax::new(source, 0, SyntaxPolicy::Historical)?.parse(None, &[], false)
+    ModuleSyntax::historical(source, 0)?.parse(None, &[], false)
 }
 pub(crate) use tacit::is_capture;
 
 /// Internal surface profile shared by migration and formatting fixtures.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub(crate) enum SyntaxPolicy {
+    #[cfg(test)]
     Historical,
     #[default]
     Canonical,
@@ -77,20 +73,16 @@ pub(crate) enum SyntaxPolicy {
 impl SyntaxPolicy {
     pub(crate) fn lex_for_profile(self, source: &str) -> PResult<Vec<Token>> {
         match self {
-            Self::Historical => lex_historical(source),
-            Self::Canonical => canonical_tokens(lex(source)?, true, true, true),
+            #[cfg(test)]
+            Self::Historical => crate::lexer::lex_historical(source),
+            Self::Canonical => canonical_tokens(lex(source)?),
         }
     }
 }
 
-fn canonical_tokens(
-    tokens: Vec<Token>,
-    signa: bool,
-    comprehensions: bool,
-    economia: bool,
-) -> PResult<Vec<Token>> {
-    let stages = if comprehensions && tokens.iter().any(|token| token.text == ";") {
-        crate::lexer::stage_separators(&tokens, true, economia)
+fn canonical_tokens(tokens: Vec<Token>) -> PResult<Vec<Token>> {
+    let stages = if tokens.iter().any(|token| token.text == ";") {
+        crate::lexer::stage_separators(&tokens, true, true)
     } else {
         HashSet::new()
     };
@@ -102,7 +94,7 @@ fn canonical_tokens(
             )
             .with_excerpt(token.end));
         }
-        if signa && token.text.starts_with("@>") && token.text.len() == 3 {
+        if token.text.starts_with("@>") && token.text.len() == 3 {
             if let Some(replacement) = builtins::historical_modifier_replacement(&token.text) {
                 return Err(Error::new(
                     token.start,
@@ -112,7 +104,7 @@ fn canonical_tokens(
                     ),
                 )
                 .with_excerpt(token.end)
-                .with_help("run `flux migrate FILE` before using this legacy modifier"));
+                .with_help("see docs/migration.md for the pinned converter"));
             }
         }
     }
@@ -151,8 +143,8 @@ type Prelude = (
     tacit::PendingArities,
 );
 struct Parser {
-    grammar: MigrationProfile,
-    migration_trace: Option<Box<ast::MigrationTrace>>,
+    #[cfg(test)]
+    syntax: SyntaxPolicy,
     toks: Vec<Token>,
     group_ends: Vec<usize>,
     pos: usize,
@@ -281,21 +273,20 @@ fn lower_applicative_lift(
 
 impl Parser {
     fn surface_syntax(&self) -> SyntaxPolicy {
-        self.grammar.surface_syntax()
+        #[cfg(test)]
+        {
+            self.syntax
+        }
+        #[cfg(not(test))]
+        {
+            SyntaxPolicy::Canonical
+        }
     }
-
     fn infers_tacit_inputs(&self) -> bool {
-        self.grammar.infers_tacit_inputs()
+        self.uses_current_morphology()
     }
-
     fn uses_current_morphology(&self) -> bool {
-        matches!(
-            self.grammar,
-            MigrationProfile::Current
-                | MigrationProfile::PreConcordiaIV
-                | MigrationProfile::PreApplicatio
-                | MigrationProfile::PreEconomia
-        )
+        self.surface_syntax() == SyntaxPolicy::Canonical
     }
 
     fn at(&self, i: usize) -> &str {
@@ -368,7 +359,7 @@ impl Parser {
 
     fn computational_scope(
         &mut self,
-        expression_start: usize,
+        _expression_start: usize,
         span: Range<usize>,
         replacement: &'static str,
     ) -> PResult<()> {
@@ -381,13 +372,6 @@ impl Parser {
                 format!("legacy computational braces; write `{replacement}` with an indented body"),
             )
             .with_excerpt(span.end));
-        }
-        if let Some(trace) = &mut self.migration_trace {
-            trace.scopes.push(LegacyScope {
-                opener: span,
-                expression_start,
-                replacement,
-            });
         }
         Ok(())
     }
@@ -455,7 +439,7 @@ impl Parser {
         binding: Option<Binding>,
     ) -> impl Fn(usize) -> Option<usize> + use<> {
         let operation = self.tacit_operation(head);
-        let direct_application = self.grammar.applicatio() && matches!(head, "@" | "@@");
+        let direct_application = self.uses_current_morphology() && matches!(head, "@" | "@@");
         move |index| {
             binding.and_then(|b| b.callback_arity(index)).or_else(|| {
                 let builtin = operation?;

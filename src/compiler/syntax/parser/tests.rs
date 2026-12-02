@@ -6,15 +6,15 @@ fn parse_module_historical(
     namespace: Option<&str>,
     imports: &[ImportedModule],
 ) -> PResult<Program> {
-    ModuleSyntax::new(source, base, SyntaxPolicy::Historical)?.parse(namespace, imports, false)
+    ModuleSyntax::historical(source, base)?.parse(namespace, imports, false)
 }
 
 fn discover_imports_historical(source: &str, base: usize) -> PResult<Vec<ImportDecl>> {
-    ModuleSyntax::new(source, base, SyntaxPolicy::Historical)?.imports()
+    ModuleSyntax::historical(source, base)?.imports()
 }
 
 fn parse_with_layout_historical(source: &str) -> PResult<Program> {
-    ModuleSyntax::new(source, 0, SyntaxPolicy::Historical)?.parse(None, &[], true)
+    ModuleSyntax::historical(source, 0)?.parse(None, &[], true)
 }
 
 fn format_historical(source: &str) -> Result<String, crate::Error> {
@@ -949,30 +949,4 @@ fn ordinary_parsing_only_admits_the_canonical_grammar() {
         .contains("reserved in Ordo"));
     assert!(parse_historical(prior).is_ok());
     assert!(parse("n := 42z\n").is_ok());
-}
-
-#[test]
-fn migration_trace_records_only_authored_computation_openers() {
-    let source = r#"t :: { value:z; };
-row := .{ value := 4z };
-subject := ?1 5z;
-name := "{ literal ; }";
-kept := ?= subject { ?0 : 0z; ?1 n : n; };
-body := { 2z };
-nested := =>
-    1z
-late := ! { () };
-"#;
-    let parsed = parse_with_layout_historical(source).unwrap();
-    let openers = parsed
-        .legacy_scopes()
-        .iter()
-        .map(|site| (&source[site.opener.clone()], site.replacement))
-        .collect::<Vec<_>>();
-    assert_eq!(openers, vec![("{", "=>"), ("{", "=>"), ("! {", "! =>")]);
-    assert!(parse_historical(source).unwrap().migration_trace.is_none());
-    assert!(parse_with_layout("x := + 1z 2z\n")
-        .unwrap()
-        .migration_trace
-        .is_none());
 }

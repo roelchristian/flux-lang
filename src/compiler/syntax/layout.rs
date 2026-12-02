@@ -102,19 +102,11 @@ fn lines(source: &str, tokens: &[Token]) -> Vec<Line> {
     let mut blocks = Vec::new();
     let mut gap_start = 0;
     for token in tokens {
-        let mut at = gap_start;
-        while at < token.start {
-            if bytes[at..].starts_with(b"--") || bytes[at..].starts_with(b"{-") {
-                let end = crate::lexer::source_comment_end(source, at)
-                    .expect("lexer gaps contain complete comments");
-                if bytes[at..].starts_with(b"{-") {
-                    blocks.push(at..end);
-                }
-                at = end;
-            } else {
-                at += 1;
-            }
-        }
+        blocks.extend(
+            crate::lexer::gap_comments(source, gap_start..token.start).filter_map(
+                |(kind, span)| (kind == crate::lexer::CommentKind::Block).then_some(span),
+            ),
+        );
         gap_start = token.end;
     }
     let mut blocks = blocks.into_iter().peekable();

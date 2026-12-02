@@ -145,9 +145,7 @@ fn signa_diagnostics_and_help_distinguish_syntax_status() {
     let diagnostic = String::from_utf8_lossy(&output.stderr);
     assert!(diagnostic.contains("legacy modifier `@>~`"), "{diagnostic}");
     assert!(diagnostic.contains("write `@~`"), "{diagnostic}");
-    let conversion = script_output(fixture.path(), ["migrate", "--to", "0.42"], "retired.flx");
-    assert!(conversion.status.success(), "{conversion:?}");
-    fixture.write("current.flx", conversion.stdout);
+    fixture.write("current.flx", "flip := @~ &-\n");
     assert!(script_output(fixture.path(), ["check"], "current.flx")
         .status
         .success());

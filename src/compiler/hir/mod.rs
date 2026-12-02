@@ -1,6 +1,5 @@
 //! Typed, owned execution IR retaining stable source syntax IDs.
 mod effect_requirements;
-mod equivalence;
 mod lower;
 mod node;
 mod program;

@@ -256,10 +256,9 @@ impl Parser {
                 self.block(false)
             }
             ".{" => {
-                let historical_dot = (self.surface_syntax() == super::SyntaxPolicy::Historical
-                    && t.start == t.end)
-                    .then_some(t.start);
-                if self.grammar.economia() {
+                let historical_dot =
+                    (!self.uses_current_morphology() && t.start == t.end).then_some(t.start);
+                if self.uses_current_morphology() {
                     self.expanded_structural_record(effect, t.start)
                 } else {
                     self.record_fields(effect, historical_dot).map(Expr::Record)
@@ -314,7 +313,7 @@ impl Parser {
                 self.computational_opener(&t, "!^ =>")?;
                 self.combined_action(t.start)
             }
-            "!" if self.grammar.economia()
+            "!" if self.uses_current_morphology()
                 && self
                     .toks
                     .get(self.pos)
@@ -529,7 +528,7 @@ impl Parser {
                         &mut self.origins,
                     ));
                 }
-                if self.surface_syntax() == super::SyntaxPolicy::Historical
+                if !self.uses_current_morphology()
                     && n.text == ".{"
                     && n.start == n.end
                     && t.end == n.start
@@ -963,22 +962,11 @@ impl Parser {
                     ));
             }
             let start = self.offset();
-            let trace_callee = i == 0
-                && self.migration_trace.is_some()
-                && !self.grammar.applicatio()
-                && matches!(n.as_str(), "@" | "@@")
-                && !matches!(self.peek(), "(" | "&");
             let arg = if callback(i).is_some() {
                 self.callback_operand(effect)?
             } else {
                 self.expr(effect)?
             };
-            if trace_callee && matches!(arg, Expr::Call(..)) {
-                let end = self.toks[self.pos - 1].end;
-                if let Some(trace) = &mut self.migration_trace {
-                    trace.application_callees.push(start..end);
-                }
-            }
             args.push(arg);
             if let Some(spans) = &mut spans {
                 spans.push(start..self.toks[self.pos - 1].end);

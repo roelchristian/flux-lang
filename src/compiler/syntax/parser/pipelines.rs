@@ -53,7 +53,7 @@ impl PipelineDelimiter {
 
 impl Parser {
     pub(super) fn compact_pipeline_at(&self, start: usize) -> bool {
-        self.grammar.economia()
+        self.uses_current_morphology()
             && self
                 .toks
                 .get(start)
