@@ -961,6 +961,19 @@ fn lex_with<
                     } else {
                         take_while(bytes, end + 2, |b| b.is_ascii_digit())
                     };
+                    // An explicit optional boundary only exists when both
+                    // the question mark and the next selector are attached.
+                    if APPLICATIO
+                        && MORPHOLOGY
+                        && BLOCK_COMMENTS
+                        && bytes.get(end..end + 2) == Some(b"?.")
+                        && bytes
+                            .get(end + 2)
+                            .is_some_and(|b| ident_start(*b) || b.is_ascii_digit())
+                    {
+                        end += 1;
+                        continue;
+                    }
                     if !BREVITAS
                         || bytes.get(end) != Some(&b'.')
                         || !bytes

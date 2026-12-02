@@ -27,8 +27,18 @@ pub(super) fn selector(text: &str) -> bool {
     })
 }
 
+pub(super) fn optional_path(text: &str) -> bool {
+    let Some((before, after)) = text.rsplit_once("?.") else {
+        return false;
+    };
+    !after.is_empty()
+        && !after.contains('?')
+        && selector(&before.replace("?.", "."))
+        && selector(&format!(".{after}"))
+}
+
 pub(super) fn path(text: &str) -> bool {
-    selector(text) && text[1..].contains('.')
+    (selector(text) && text[1..].contains('.')) || optional_path(text)
 }
 
 pub(super) fn segments(text: &str) -> usize {
@@ -54,6 +64,49 @@ pub(super) fn project(
     span: Range<usize>,
     origins: &mut Vec<Origin>,
 ) -> Expr {
+    if let Some(marker) = text.find("?.") {
+        let prefix = &text[..marker];
+        let suffix = &text[marker + 1..];
+        let projected = project(prefix, input, span.clone(), origins);
+        let projected = originated(projected, Some(span.clone()), origins);
+        let at = span.start + marker;
+        let selected_name = format!("\0optional-projection-selected-{at}");
+        let argument_name = format!("\0optional-projection-payload-{at}");
+        let reference = originated(Expr::Name(argument_name.clone()), None, origins);
+        let suffix_span = at + 1..span.end;
+        let body = project(suffix, reference, suffix_span, origins);
+        let body = originated(body, Some(span.clone()), origins);
+        let callback = originated(
+            Expr::Lambda(vec![argument_name], Box::new(body)),
+            Some(span.clone()),
+            origins,
+        );
+        let selected = originated(Expr::Name(selected_name.clone()), None, origins);
+        let value = originated(
+            Expr::Call(
+                if optional_path(suffix) {
+                    "opt.bind"
+                } else {
+                    "opt.map"
+                }
+                .into(),
+                vec![callback, selected],
+            ),
+            Some(span.clone()),
+            origins,
+        );
+        return Expr::Block(
+            vec![Stmt::Def {
+                name: selected_name,
+                params: Vec::new(),
+                param_types: Vec::new(),
+                result_type: None,
+                body: projected,
+                start: at,
+            }],
+            Some(Box::new(value)),
+        );
+    }
     let mut fields = text[1..].split('.').peekable();
     while let Some(field) = fields.next() {
         input = Expr::Call(format!(".{field}"), vec![input]);
@@ -111,7 +164,7 @@ const SAME_KEY_BINDING: &str = "\0same-key:";
 
 pub(crate) fn is_same_key_scope(definitions: &[Stmt]) -> bool {
     matches!(definitions, [Stmt::Def { name, params, .. }]
-        if params.is_empty() && name.starts_with(SAME_KEY_BINDING))
+        if params.is_empty() && (name.starts_with(SAME_KEY_BINDING) || name.starts_with("\0optional-projection-selected-")))
 }
 
 // A static selector or selector-product can be checked separately against

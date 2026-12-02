@@ -354,3 +354,32 @@ fn applicatio_migration_separates_new_derivatives_from_older_prefix_operands() {
         "(9, sum_add@:)\n"
     );
 }
+
+#[test]
+fn effectus_migration_preserves_adjacent_projection_and_conditional() {
+    let dir = TempDir::new("effectus-projection-boundary");
+    let source = concat!(
+        "row := .{valid := 1b}\n",
+        "left := .{value := 7z}\n",
+        "right := .{value := 9z}\n",
+        "selected := .value?.valid row left right\n",
+        "!^ =>\n",
+        "    ! print selected\n",
+    );
+    fs::write(dir.path().join("root.flx"), source).unwrap();
+    let migrated = stdout(migrate(dir.path(), "0.87", "current", false));
+    assert!(migrated.contains(".value ?.valid"), "{migrated}");
+    assert_eq!(
+        fs::read_to_string(dir.path().join("root.flx")).unwrap(),
+        source
+    );
+    fs::write(dir.path().join("root.flx"), migrated).unwrap();
+    let actual = stdout(
+        canonical_flux()
+            .current_dir(dir.path())
+            .args(["run-hir", "root.flx"])
+            .output()
+            .unwrap(),
+    );
+    assert_eq!(actual, "7\n");
+}

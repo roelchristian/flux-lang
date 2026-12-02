@@ -541,6 +541,26 @@ The [0.87 migration](migration.md#convert-to-the-current-draft) preserves old co
 callee grouping. Existing named constructors with distinct capture timing
 are not silently translated to deferred tacit computations.
 
+### Explicit optional projection paths
+
+`.customer?.address?.city ROOT` enters exactly the Optional fields marked
+by an attached `?.`. The root is evaluated once; an absent marked field
+skips the remainder and produces absence. Several marked boundaries share
+one Optional result. An unmarked Optional endpoint remains a payload, so
+additional nesting is preserved. The notation works as a unary callable,
+including a registered callback or an explicitly reified path. It is not
+a writable lens.
+
+A separate question-mark condition must be separated, as in `.field ? …`;
+the attached spelling marks an Optional boundary.
+
+### Executing and propagating a typed result
+
+Inside a fallible action scope, `!^ ACTION` means `^? (! ACTION)`.
+It forces the action once, yields the successful payload, and propagates
+recoverable failure to the current fallible boundary. Fatal diagnostics
+remain fatal. The `!^ =>` block opener is unchanged.
+
 ### Ordinary callback positions and counted application
 
 In canonical syntax, a lexically resolved callable or projection in a

@@ -30,6 +30,7 @@ mod contractio;
 mod derivatio;
 mod derived_contexts;
 mod dictionaries;
+mod effectus_boundaries;
 mod effectus_parser;
 mod elevatio;
 mod fallible_actions;

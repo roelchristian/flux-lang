@@ -456,6 +456,13 @@ impl Analyzer<'_> {
         let word = self.parser.at(start);
         self.at += 1;
         match word {
+            "!" if self.parser.surface_syntax() == super::super::SyntaxPolicy::Canonical
+                && self.text() == "^"
+                && self.parser.toks[start].end == self.parser.toks[self.at].start =>
+            {
+                self.at += 1;
+                return self.ordinary(end, depth + 1);
+            }
             "&" => {
                 if let Some((_, close)) = self.parser.permutation_at(self.at)? {
                     self.at = close;

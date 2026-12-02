@@ -138,6 +138,33 @@ fn plan(
     let raw = selected
         .lex(source)
         .map_err(|error| error.offset_by(base))?;
+    // An older projection followed by an attached conditional is still
+    // a conditional, not an explicit Optional projection boundary.
+    edits.extend(raw.windows(3).filter_map(|tokens| {
+        let [left, question, right] = tokens else {
+            unreachable!()
+        };
+        let selector = |text: &str| {
+            text.starts_with('.')
+                && text.len() > 1
+                && text[1..].split('.').all(|part| {
+                    !part.is_empty() && part.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+                })
+        };
+        if selector(&left.text)
+            && question.text == "?"
+            && selector(&right.text)
+            && left.end == question.start
+            && question.end == right.start
+        {
+            Some(Edit {
+                span: question.start..question.start,
+                replacement: " ".into(),
+            })
+        } else {
+            None
+        }
+    }));
     if matches!(selected, MigrationProfile::PreApplicatio) {
         edits.extend(
             raw.iter()

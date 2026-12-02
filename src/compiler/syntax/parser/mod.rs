@@ -456,7 +456,7 @@ impl Parser {
     }
 
     fn prelude_binding(n: &str) -> Option<Binding> {
-        if structural::selector(n) {
+        if structural::selector(n) || structural::optional_path(n) {
             Some(Binding::direct(1))
         } else {
             builtins::prelude_arity(n).map(Binding::direct)

@@ -301,6 +301,27 @@ impl Parser {
                 self.computational_opener(&t, "!^ =>")?;
                 self.combined_action(t.start)
             }
+            "!" if self.surface_syntax() == super::SyntaxPolicy::Canonical
+                && self
+                    .toks
+                    .get(self.pos)
+                    .is_some_and(|next| next.text == "^" && t.end == next.start) =>
+            {
+                if !effect {
+                    return Err(Error::new(
+                        t.start,
+                        "action execution is only legal inside an action block",
+                    ));
+                }
+                self.pos += 1;
+                let value = self.expr(effect)?;
+                let force = Expr::Call("!".into(), vec![value]);
+                self.origins.push(Origin::new(
+                    &force,
+                    Some(t.start..self.toks[self.pos - 1].end),
+                ));
+                Ok(Expr::Propagate(Box::new(force)))
+            }
             "!" if self.eat("{") => {
                 let end = self.toks[self.pos - 1].end;
                 self.computational_span(t.start..end, "! =>")?;
