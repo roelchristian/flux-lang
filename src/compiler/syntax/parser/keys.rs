@@ -3,6 +3,8 @@ use super::{originated, structural, Expr, Origin, PResult, Parser, SyntaxPolicy}
 use crate::core::morphology::{key_form, KeyForm};
 use std::ops::Range;
 
+type GroupedSummary = (Expr, Vec<Origin>, Range<usize>);
+
 pub(super) struct KeyQualifier {
     pub(super) head: &'static str,
     form: KeyForm,
@@ -227,7 +229,7 @@ impl Parser {
         &mut self,
         qualifier: &KeyQualifier,
         level: usize,
-    ) -> PResult<Option<(Expr, Vec<Origin>, Range<usize>)>> {
+    ) -> PResult<Option<GroupedSummary>> {
         let Some(range) = &qualifier.projection else {
             return Ok(None);
         };
