@@ -370,6 +370,7 @@ absolute value of the grouped operand.
 ```flux
 total := |>(.. 1z 100z; sum_large_squares)
 sum_large_squares => |>(@: (* . .); ?: (> . 100z); +/)
+next(x: z): ?z := ?1 (+ x 1z)
 next_twice => |>>(next; next)
 multiple := |(3z; + $ 1z; * $ 2z)
 ```
