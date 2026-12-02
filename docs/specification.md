@@ -1394,6 +1394,8 @@ An attached result projection produces a table with the authored record
 fields, for example:
 
 ```flux
+ledger := #[.{id := 1z, due := 10z, paid := 7z}]
+accounts := #[.{id := 1z, name := "example"}]
 variances := *=[.id]{id := .1.id, name := .2.name, variance := - .1.due .1.paid} ledger accounts
 ```
 
