@@ -264,6 +264,8 @@ compiler/host allocations and allocator overhead may escape tracking.
 Algorithm, source and format bounds still apply. Use process isolation
 for untrusted scripts; runtime limits do not bound native memory, CPU or
 filesystem capabilities by themselves.
+For trusted batch runs, see [optional Linux process quotas](process-quotas.md)
+for separate CPU, address-space, wall-clock and captured-output limits.
 
 ### Script resource profiling
 

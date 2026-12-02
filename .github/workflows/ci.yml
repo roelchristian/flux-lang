@@ -42,3 +42,8 @@ jobs:
       - name: Mensura calibration oracle
         if: matrix.os == 'ubuntu-latest'
         run: python3 -B benchmarks/mensura/compare.py --check-report --run flux "$(target/release/flux --version | head -n 1)" target/release/flux
+      - name: Linux process quota contract
+        if: matrix.os == 'ubuntu-latest'
+        run: |
+          python3 -B -m unittest discover -s tools -p test_flux_quota.py
+          test "$(python3 -B tools/flux_quota.py --flux target/release/flux examples/basics/hello.flx)" = "Salve, munde."
