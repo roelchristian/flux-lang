@@ -9,6 +9,7 @@ use super::{
 };
 use crate::{
     builtins,
+    core::applicatio::ApplicationForm,
     lexer::{compact_tacit_prefix, is_ident},
     Error,
 };
@@ -147,6 +148,13 @@ impl Analyzer<'_> {
                 .arity_error(start, "tacit expression depth limit exceeded")
                 .into());
         }
+        if let Some((order, close)) = self.parser.permutation_at(start)? {
+            self.at = close;
+            if collect {
+                self.evidence.require(self.parser, order.len(), start)?;
+            }
+            return self.term(end, depth + 1, false, false);
+        }
         if let Some(form) = self.operator_form(start, OperatorPosition::Tacit)? {
             self.at = form.end();
             if form.consumes_tacit_operands(root) && self.at < end && !boundary(self.text()) {
@@ -217,7 +225,11 @@ impl Analyzer<'_> {
                 self.at = self.group(start, end).map_or(end, |close| close + 1);
             }
             "&" => {
-                if let Some(form) = self.operator_form(self.at, OperatorPosition::Reference)? {
+                if let Some((_, close)) = self.parser.permutation_at(self.at)? {
+                    self.at = close;
+                } else if let Some(form) =
+                    self.operator_form(self.at, OperatorPosition::Reference)?
+                {
                     self.at = form.end();
                 } else if let Some(width) =
                     compact_tacit_prefix(&self.parser.toks[start], &self.parser.toks[self.at..])
@@ -360,19 +372,27 @@ impl Analyzer<'_> {
                     self.term(end, depth + 1, false, collect && !callback)?;
                 }
             }
-            _ if super::super::expressions::counted_application(word).is_some() => {
-                if let Some(n) = super::super::expressions::counted_application(word).flatten() {
-                    self.term(end, depth + 1, false, false)?;
-                    for _ in 0..n {
-                        self.term(end, depth + 1, false, collect)?;
+            _ if ApplicationForm::counted(word).is_some_and(|(form, _)| !form.is_mapping()) => {
+                if collect {
+                    self.evidence.require(self.parser, 1, start)?;
+                }
+                if let Some((form, Some(width))) = ApplicationForm::counted(word) {
+                    for _ in 0..form.operand_count(width) {
+                        self.term(end, depth + 1, false, false)?;
                     }
                 }
             }
-            _ if super::super::applicative_lift_width(word).is_some() => {
-                let width = super::super::applicative_lift_width(word).unwrap();
-                self.term(end, depth + 1, false, collect && self.text() == "$")?;
-                for _ in 0..width {
-                    self.term(end, depth + 1, false, collect)?;
+            _ if ApplicationForm::counted(word).is_some_and(|(form, _)| form.is_mapping()) => {
+                if let Some((form, Some(width))) = ApplicationForm::counted(word) {
+                    self.term(
+                        end,
+                        depth + 1,
+                        false,
+                        collect && form == ApplicationForm::Applicative && self.text() == "$",
+                    )?;
+                    for _ in 0..width {
+                        self.term(end, depth + 1, false, collect)?;
+                    }
                 }
             }
             _ if modifier(word).is_some() => {
@@ -421,6 +441,10 @@ impl Analyzer<'_> {
             self.at = close + 1;
             return Ok(());
         }
+        if let Some((_, close)) = self.parser.permutation_at(start)? {
+            self.at = close;
+            return self.ordinary_operands(0..1, end, depth, |_| true);
+        }
         if let Some(form) = self.operator_form(start, OperatorPosition::Ordinary)? {
             self.at = form.end();
             let layout = form.layout();
@@ -433,7 +457,11 @@ impl Analyzer<'_> {
         self.at += 1;
         match word {
             "&" => {
-                if let Some(form) = self.operator_form(self.at, OperatorPosition::Reference)? {
+                if let Some((_, close)) = self.parser.permutation_at(self.at)? {
+                    self.at = close;
+                } else if let Some(form) =
+                    self.operator_form(self.at, OperatorPosition::Reference)?
+                {
                     self.at = form.end();
                 } else if let Some(width) =
                     compact_tacit_prefix(&self.parser.toks[start], &self.parser.toks[self.at..])
@@ -521,14 +549,9 @@ impl Analyzer<'_> {
         let width = match (word, binding) {
             ("?", _) => 3,
             ("^:" | "^?", _) => 1,
-            (head, _) if super::super::expressions::counted_application(head).is_some() => {
-                super::super::expressions::counted_application(head)
-                    .flatten()
-                    .map_or(0, |n| n + 1)
-            }
-            (head, _) if super::super::applicative_lift_width(head).is_some() => {
-                super::super::applicative_lift_width(head).unwrap() + 1
-            }
+            (head, _) if ApplicationForm::counted(head).is_some() => ApplicationForm::counted(head)
+                .and_then(|(form, width)| width.map(|width| form.operand_count(width)))
+                .unwrap_or(0),
             (_, Some(Binding::Callable(n, _) | Binding::Constructor(n))) => n,
             _ => builtins::syntax_form(word)
                 .filter(|form| form.ordinary)
@@ -536,10 +559,12 @@ impl Analyzer<'_> {
                 .unwrap_or(0),
         };
         let roles = self.parser.ordinary_callback_slots(word, binding);
-        let counted = super::super::expressions::counted_application(word).is_some()
-            || super::super::applicative_lift_width(word).is_some();
+        let counted = ApplicationForm::counted(word);
         self.ordinary_operands(0..width, end, depth, |i| {
-            roles(i).is_some() || i == 0 && counted
+            roles(i).is_some()
+                || counted
+                    .and_then(|(form, width)| form.callback_arity(width?, i))
+                    .is_some()
         })
     }
 
@@ -556,7 +581,11 @@ impl Analyzer<'_> {
                 && self.parser.surface_syntax() == super::super::SyntaxPolicy::Canonical
                 && callback(i)
             {
-                if let Some(form) = self.operator_form(self.at, OperatorPosition::Reference)? {
+                if let Some((_, close)) = self.parser.permutation_at(self.at)? {
+                    self.at = close;
+                } else if let Some(form) =
+                    self.operator_form(self.at, OperatorPosition::Reference)?
+                {
                     self.at = form.end();
                     continue;
                 }
@@ -567,6 +596,7 @@ impl Analyzer<'_> {
                     .any(|&j| self.parser.at(j) == name);
                 if !shadowed
                     && (matches!((self.lookup)(name), Some(Binding::Callable(n, _) | Binding::Constructor(n)) if n > 0)
+                        || super::super::structural::path(name)
                         || (self.unresolved)(name).is_some())
                 {
                     self.at += 1;

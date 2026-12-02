@@ -732,6 +732,35 @@ impl Pass<'_> {
                             _ => Fact::Unknown,
                         });
                     }
+                    Some(ShapeCombinator::ComposeMany(stages)) => {
+                        // Check stages in written order, then build the
+                        // right-associated shape summary without evaluating them.
+                        let stages = stages
+                            .iter()
+                            .map(|stage| self.expr(stage))
+                            .collect::<R<Vec<_>>>()?;
+                        let mut result = Fact::Unknown;
+                        for (i, stage) in stages.into_iter().rev().enumerate() {
+                            if i == 0 {
+                                result = stage;
+                                continue;
+                            }
+                            let (Fact::Function(outer), Fact::Function(inner)) = (stage, result)
+                            else {
+                                return Ok(Fact::Unknown);
+                            };
+                            let steps = 1 + outer.steps() + inner.steps();
+                            if steps > MAX_SUMMARY_STEPS {
+                                return Ok(Fact::Unknown);
+                            }
+                            result = Fact::Function(Rc::new(Callable::Compose {
+                                outer,
+                                inner,
+                                steps,
+                            }));
+                        }
+                        return Ok(result);
+                    }
                     Some(ShapeCombinator::Rank {
                         rank,
                         callback,
@@ -769,6 +798,65 @@ impl Pass<'_> {
                             .map(|a| self.expr(a))
                             .collect::<R<Vec<_>>>()?;
                         return Ok(self.apply_known(&callable, &facts));
+                    }
+                }
+                if self.builtin(e) == Some(CoreOp::ArrayCartesianMany) {
+                    if let [callback, Expr::Tuple(arguments)] = args.as_slice() {
+                        self.expr(callback)?;
+                        let mut shape = Vec::new();
+                        let mut known = true;
+                        for argument in arguments {
+                            let fact = self.expr(argument)?;
+                            if let Some(extents) =
+                                fact.array().filter(|xs| shape.len() + xs.len() <= MAX_RANK)
+                            {
+                                shape.extend_from_slice(extents);
+                            } else {
+                                known = false;
+                            }
+                        }
+                        return Ok(if known {
+                            Fact::Array(shape)
+                        } else {
+                            Fact::Unknown
+                        });
+                    }
+                }
+                if self.builtin(e) == Some(CoreOp::ArrayRankMany) {
+                    if let [Expr::Array(ranks), callback, Expr::Tuple(arguments)] = args.as_slice()
+                    {
+                        let mut frame = Some(Vec::new());
+                        self.expr(callback)?;
+                        if ranks.len() != arguments.len() {
+                            return Ok(Fact::Unknown);
+                        }
+                        for (argument, rank) in arguments.iter().zip(ranks) {
+                            let fact = self.expr(argument)?;
+                            let rank = natural(rank).and_then(|n| usize::try_from(n).ok());
+                            let source = fact
+                                .array()
+                                .zip(rank)
+                                .and_then(|(shape, n)| frame_shape(shape, n));
+                            frame = frame
+                                .as_ref()
+                                .zip(source.as_ref())
+                                .and_then(|(a, b)| broadcast(a, b));
+                        }
+                        return Ok(frame.map_or(Fact::Unknown, Fact::Array));
+                    }
+                }
+                if self.builtin(e) == Some(CoreOp::AlignedMap) {
+                    if let [function, Expr::Tuple(arguments)] = args.as_slice() {
+                        self.expr(function)?;
+                        let mut frame = Some(Vec::new());
+                        for argument in arguments {
+                            let fact = self.expr(argument)?;
+                            frame = frame
+                                .as_ref()
+                                .zip(fact.array())
+                                .and_then(|(a, b)| broadcast(a, b));
+                        }
+                        return Ok(frame.map_or(Fact::Unknown, Fact::Array));
                     }
                 }
                 let facts = args.iter().map(|a| self.expr(a)).collect::<R<Vec<_>>>()?;

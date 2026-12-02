@@ -141,7 +141,7 @@ use Shape::{Collection, Dependent, Elementwise, Reduction, Scalar};
 // Registry defaults keep the entries focused on what distinguishes each operation.
 // Overrides are named so equalities, aliases, and unavailable forms stay visible.
 macro_rules! builtin {
-    ($prelude:literal, $op:expr, $name:literal, $arity:expr, $rule:ident, $shape:expr
+    ($prelude:literal, $op:expr, $name:expr, $arity:expr, $rule:ident, $shape:expr
         $(, $field:ident: $value:expr)* $(,)?) => {
         Builtin {
             $($field: $value,)*
@@ -622,6 +622,27 @@ pub static REGISTRY: &[Builtin] = with_math_catalog!(math_registry(
 // Typed lowering targets only; no new source or module-export spellings.
 static COLLECTION_KERNELS: &[Builtin] = &[
     internal!(
+        ArrayCartesianMany,
+        crate::core::applicatio::CARTESIAN_MAP,
+        2,
+        Map,
+        Collection
+    ),
+    internal!(
+        ArrayRankMany,
+        crate::core::applicatio::RANK_MAP,
+        3,
+        Household,
+        Collection
+    ),
+    internal!(
+        AlignedMap,
+        crate::core::applicatio::ALIGNED_MAP,
+        2,
+        Map,
+        Collection
+    ),
+    internal!(
         StreamFlatMap,
         "\0comprehensio.stream-flatmap",
         2,
@@ -696,6 +717,9 @@ pub fn lookup(name: &str) -> Option<&'static Builtin> {
         .iter()
         .find(|b| b.canonical == name || b.aliases.contains(&name))
         .or_else(|| match name {
+            crate::core::applicatio::CARTESIAN_MAP => for_operation(CoreOp::ArrayCartesianMany),
+            crate::core::applicatio::RANK_MAP => for_operation(CoreOp::ArrayRankMany),
+            crate::core::applicatio::ALIGNED_MAP => for_operation(CoreOp::AlignedMap),
             crate::core::comprehensio::STREAM_FLATMAP => for_operation(CoreOp::StreamFlatMap),
             crate::core::comprehensio::STREAM_LEAF => for_operation(CoreOp::StreamFrom),
             _ => None,

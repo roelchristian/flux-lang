@@ -50,7 +50,7 @@ fn attached_qualifiers_are_static_and_separated_brackets_stay_operands() {
     for (source, expected) in [
         ("x := +/[0] (#* [1n] [1z])\n", "one-based"),
         ("n := 1n\nx := +/[n] (#* [1n] [1z])\n", "natural literals"),
-        ("x := @:[1 2 3] &# (#* [1n] [1z])\n", "wrong number"),
+        ("x := @:[] &# (#* [1n] [1z])\n", "wrong number"),
         ("x := +/[1] (#* [1n] [\"x\"])\n", "num"),
     ] {
         let error = flux_lang::check_source(source).unwrap_err();

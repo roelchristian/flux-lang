@@ -20,9 +20,8 @@ impl TacitOperands {
 
 impl Builtin {
     pub(crate) fn ordinary_callback_arity(&self, index: usize) -> Option<usize> {
-        // These two forms consume a first-class callee expression. Preserve
-        // ordinary prefix parsing there, including bare calls which compute
-        // a function value. This is independent of their tacit operand roles.
+        // The parser selects these callee roles by source profile.
+        // Historical application consumes an ordinary prefix expression.
         if matches!(self.op, Some(CoreOp::Apply | CoreOp::ApplyTuple)) {
             None
         } else {

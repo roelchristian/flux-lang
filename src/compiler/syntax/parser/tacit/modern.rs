@@ -5,6 +5,7 @@ use super::{
 };
 use crate::{
     builtins,
+    core::applicatio::ApplicationForm,
     lexer::{compact_tacit_prefix, Delimiter, Token},
     Error,
 };
@@ -122,6 +123,7 @@ fn validate_expansion(root: &Tacit, surrounding_depth: usize) -> PResult<()> {
                 validate_nested_expression(expr, depth, &term.span)?;
             }
             Kind::FunctionArg(term, _) => pending.push((term, depth)),
+            Kind::Permuted(_, term) => pending.push((term, depth + 6)),
             Kind::Modifier(_, count, callback) => {
                 pending.extend(
                     count
@@ -549,19 +551,25 @@ impl Parser {
                     );
                 } else {
                     if cx.cx.arity != width {
-                        let message = if derived.lift_arity().is_some() {
-                            format!("an implicit applicative lift needs {width} tacit input(s)")
-                        } else {
-                            "an implicit fold or scan source needs unary input".into()
-                        };
-                        return Err(Error::new(start, message).with_excerpt(derived.span.end));
+                        return Err(Error::new(start, derived.implicit_arity_message())
+                            .with_excerpt(derived.span.end));
                     }
                     args.extend((0..width).map(|index| Tacit {
                         kind: Kind::Input(index),
                         span: derived.span.clone(),
                     }));
                 }
-                Kind::Direct(derived.operation(), args)
+                let op = derived.operation();
+                if op == crate::core::applicatio::RANK_MAP {
+                    let sources = args.split_off(2);
+                    let span =
+                        sources.first().unwrap().span.start..sources.last().unwrap().span.end;
+                    args.push(Tacit {
+                        kind: Kind::Pair(sources),
+                        span,
+                    });
+                }
+                Kind::Direct(op, args)
             }
         } else if let Some(scalar) = scalar_literal(&token) {
             Kind::Constant(scalar?)
@@ -679,6 +687,13 @@ impl Parser {
                     self.modern_term(level, cx, Position::Branch, captures)?
                 };
                 args.push(arg);
+            }
+            if qualifier.wide_rank().is_some() {
+                let sources = args.split_off(2);
+                args.push(Tacit {
+                    span: sources[0].span.start..sources.last().expect("rank operands").span.end,
+                    kind: Kind::Pair(sources),
+                });
             }
             Kind::Direct(qualifier.builtin.canonical.into(), args)
         } else {
@@ -1012,26 +1027,57 @@ impl Parser {
                     self.origins.pop();
                     Kind::Nested(expr, self.origins.split_off(mark))
                 }
-                op if super::super::expressions::counted_application(op).is_some() => {
-                    let n = super::super::expressions::application_count(&token)?;
-                    let f = self.modern_callback(level, cx, n, captures)?;
-                    let f = Tacit {
-                        span: f.span.clone(),
-                        kind: Kind::FunctionArg(Box::new(f), n),
+                "@~" if self.permutation_at(self.pos - 1)?.is_some() => {
+                    let (order, end) = self.permutation_at(self.pos - 1)?.expect("permutation");
+                    self.pos = end;
+                    if !matches!(position, Position::Callback) && cx.cx.arity != order.len() {
+                        return Err(Error::new(
+                            start,
+                            "argument permutation must match the tacit input width",
+                        ));
+                    }
+                    let callback = self.modern_callback(level, cx, order.len(), captures)?;
+                    Kind::Permuted(order, Box::new(callback))
+                }
+                op if ApplicationForm::counted(op).is_some_and(|(form, _)| !form.is_mapping()) => {
+                    if !matches!(position, Position::Callback) && cx.cx.arity != 1 {
+                        return Err(Error::new(
+                            start,
+                            "counted combinator needs one tacit input",
+                        ));
+                    }
+                    let (form, _) = ApplicationForm::counted(op).expect("counted combinator");
+                    let width = form.width(&token)?;
+                    let mut args = Vec::with_capacity(form.operand_count(width));
+                    for i in 0..form.operand_count(width) {
+                        let n = form.callback_arity(width, i).expect("callback operand");
+                        let callback = self.modern_callback(level, cx, n, captures)?;
+                        args.push(Tacit {
+                            span: callback.span.clone(),
+                            kind: Kind::FunctionArg(Box::new(callback), n),
+                        });
+                    }
+                    self.format_modern_call(&token, &args);
+                    Kind::Direct(op.to_owned(), args)
+                }
+                op if ApplicationForm::counted(op).is_some_and(|(form, _)| form.is_mapping()) => {
+                    let (form, _) = ApplicationForm::counted(op).expect("counted mapping");
+                    let width = form.width(&token)?;
+                    let callback = if form == ApplicationForm::Applicative && self.peek() == "$" {
+                        self.modern_term(level, cx, Position::Branch, captures)?
+                    } else {
+                        let callback = self.modern_callback(level, cx, width, captures)?;
+                        Tacit {
+                            span: callback.span.clone(),
+                            kind: Kind::FunctionArg(Box::new(callback), width),
+                        }
                     };
-                    let mut args = Vec::with_capacity(n + 1);
-                    args.push(f);
-                    for _ in 0..n {
+                    let mut args = vec![callback];
+                    for _ in 0..width {
                         args.push(self.modern_term(level, cx, Position::Branch, captures)?);
                     }
                     self.format_modern_call(&token, &args);
-                    let terms = args.split_off(1);
-                    let span = terms[0].span.start..terms[n - 1].span.end;
-                    args.push(Tacit {
-                        kind: Kind::Pair(terms),
-                        span,
-                    });
-                    Kind::Direct("@@".into(), args)
+                    Kind::Direct(op.to_owned(), args)
                 }
                 "@" if adjacent && self.eat("=") => self.modern_capture(start, captures)?,
                 "@" if adjacent && self.eat("{") => {
@@ -1051,33 +1097,6 @@ impl Parser {
                     let brace = &self.toks[self.pos - 1];
                     self.computational_scope(start, brace.start..brace.end, "=>")?;
                     Kind::Chain(self.tacit_many(level, cx, 2, true, captures)?)
-                }
-                op if op
-                    .strip_prefix("@::")
-                    .is_some_and(|width| !width.is_empty()) =>
-                {
-                    let width = super::super::applicative_lift_width(op).ok_or_else(|| {
-                        Error::new(
-                            start,
-                            "applicative lift requires an unsuffixed arity from 2 to 63",
-                        )
-                        .with_excerpt(token.end)
-                    })?;
-                    let callback = if self.peek() == "$" {
-                        self.modern_term(level, cx, Position::Branch, captures)?
-                    } else {
-                        let callback = self.modern_callback(level, cx, width, captures)?;
-                        Tacit {
-                            span: callback.span.clone(),
-                            kind: Kind::FunctionArg(Box::new(callback), width),
-                        }
-                    };
-                    let mut args = vec![callback];
-                    for _ in 0..width {
-                        args.push(self.modern_term(level, cx, Position::Branch, captures)?);
-                    }
-                    self.format_modern_call(&token, &args);
-                    Kind::Direct(op.to_owned(), args)
                 }
                 op if op.starts_with('@') && modifier(op).is_some() => {
                     let (op, callback_arity) = modifier(op).expect("known modifier");

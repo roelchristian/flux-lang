@@ -305,6 +305,11 @@ fn kernel_name(op: CoreOp) -> String {
 
 fn axis_qualifiers(name: &str, out: &mut String) {
     for form in crate::parser::axis_qualifier_forms(name) {
+        if form.builtin == crate::core::applicatio::RANK_MAP {
+            let maximum = crate::core::applicatio::MAX_ALIGNED_WIDTH;
+            writeln!(out, "Attached rank form: 3 to {maximum} ranks, followed by one callback and one array per rank.").unwrap();
+            continue;
+        }
         let builtin = builtins::lookup(form.builtin).expect("admitted axis lowering is registered");
         let quantity = if form.exact {
             form.minimum.to_string()

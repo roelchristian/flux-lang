@@ -1,5 +1,6 @@
 //! Arity-selected inference contracts for builtin operations.
 mod algebra;
+mod aligned;
 mod arrays;
 mod calls;
 mod combinators;

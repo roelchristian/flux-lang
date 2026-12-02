@@ -88,8 +88,10 @@ impl Parser {
     // Used only by migration readers. The current grammar always interprets
     // an attached selector-only list as a qualifier, not a collection.
     pub(super) fn legacy_key_boundary_at(&self, start: usize) -> Option<usize> {
-        if matches!(self.grammar, super::MigrationProfile::Current)
-            || self.surface_syntax() != SyntaxPolicy::Canonical
+        if matches!(
+            self.grammar,
+            super::MigrationProfile::Current | super::MigrationProfile::PreApplicatio
+        ) || self.surface_syntax() != SyntaxPolicy::Canonical
             || self.at(start) != "=."
             || self.at(start + 1) != "["
             || self.toks[start].end != self.toks[start + 1].start

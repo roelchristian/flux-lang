@@ -732,29 +732,34 @@ fn numeral_end(bytes: &[u8], start: usize) -> Result<usize, Error> {
 }
 
 pub(crate) fn lex_historical(source: &str) -> Result<Vec<Token>, Error> {
-    lex_with::<false, false, false, false>(source, symbol_at)
+    lex_with::<false, false, false, false, false>(source, symbol_at)
 }
 
 /// Scan using canonical longest-match punctuation; adjacent independent
 /// operators must be separated explicitly. Historical source may require
 /// migration before using this token stream.
 pub fn lex(source: &str) -> Result<Vec<Token>, Error> {
-    lex_compact::<true, true>(source)
+    lex_compact::<true, true, true>(source)
 }
 
 pub(crate) fn lex_pre_morphology(source: &str) -> Result<Vec<Token>, Error> {
-    lex_compact::<false, false>(source)
+    lex_compact::<false, false, false>(source)
 }
 
 /// Preserve the current operator vocabulary before multiline comment syntax.
 pub(crate) fn lex_pre_comments(source: &str) -> Result<Vec<Token>, Error> {
-    lex_compact::<true, false>(source)
+    lex_compact::<true, false, false>(source)
 }
 
-fn lex_compact<const MORPHOLOGY: bool, const BLOCK_COMMENTS: bool>(
+/// Canonical vocabulary and comments before Applicatio's attachment rules.
+pub(crate) fn lex_pre_applicatio(source: &str) -> Result<Vec<Token>, Error> {
+    lex_compact::<true, true, false>(source)
+}
+
+fn lex_compact<const MORPHOLOGY: bool, const BLOCK_COMMENTS: bool, const APPLICATIO: bool>(
     source: &str,
 ) -> Result<Vec<Token>, Error> {
-    lex_with::<true, true, MORPHOLOGY, BLOCK_COMMENTS>(source, |bytes| {
+    lex_with::<true, true, MORPHOLOGY, BLOCK_COMMENTS, APPLICATIO>(source, |bytes| {
         // Do not consume the first bar of an existing sequence item
         // starting with transpose, disjunction, or a pipeline opener.
         let dense = bytes.strip_prefix(b"[|").is_some_and(|rest| {
@@ -785,12 +790,12 @@ pub use lex as lex_canonical;
 
 /// Textus literal tokens without Brevitas selector paths and counted operators.
 pub(crate) fn lex_pre_brevitas(source: &str) -> Result<Vec<Token>, Error> {
-    lex_with::<true, false, false, false>(source, canonical_symbol_at::<true, false>)
+    lex_with::<true, false, false, false, false>(source, canonical_symbol_at::<true, false>)
 }
 
 /// Keep canonical 0.51 boundaries when migrating to attached Textus fences.
 pub(crate) fn lex_pre_textus(source: &str) -> Result<Vec<Token>, Error> {
-    lex_with::<false, false, false, false>(source, canonical_symbol_at::<true, false>)
+    lex_with::<false, false, false, false, false>(source, canonical_symbol_at::<true, false>)
 }
 
 pub(crate) fn textus_boundary(left: &Token, right: &Token) -> bool {
@@ -801,7 +806,7 @@ pub(crate) fn textus_boundary(left: &Token, right: &Token) -> bool {
 
 /// Keep the canonical 0.47 compounds, but not Vicinitas neighborhoods.
 pub(crate) fn lex_vicinia(source: &str) -> Result<Vec<Token>, Error> {
-    lex_with::<false, false, false, false>(source, canonical_symbol_at::<false, false>)
+    lex_with::<false, false, false, false, false>(source, canonical_symbol_at::<false, false>)
 }
 
 /// A legacy list opener would be subsumed by the new prefix operator.
@@ -816,7 +821,7 @@ pub(crate) fn vicinitas_boundary(source: &str, left: &Token, right: &Token) -> b
 /// The Ordo token stream is retained so migration never has to guess
 /// whether an old adjacent span was a modifier or two separate tokens.
 pub(crate) fn lex_ordo(source: &str) -> Result<Vec<Token>, Error> {
-    lex_with::<false, false, false, false>(source, pre_signa_symbol_at)
+    lex_with::<false, false, false, false, false>(source, pre_signa_symbol_at)
 }
 
 /// Error used by interactive input to continue an open multiline comment.
@@ -874,6 +879,7 @@ fn lex_with<
     const BREVITAS: bool,
     const MORPHOLOGY: bool,
     const BLOCK_COMMENTS: bool,
+    const APPLICATIO: bool,
 >(
     source: &str,
     symbol: impl Fn(&[u8]) -> Option<&'static str>,
@@ -987,11 +993,16 @@ fn lex_with<
                 }
                 end
             }
-            b'@' if BREVITAS
-                && bytes[i..].starts_with(b"@::")
-                && bytes.get(i + 3).is_some_and(u8::is_ascii_digit) =>
-            {
-                numeral_end(bytes, i + 3)?
+            b'@' if BREVITAS => {
+                if let Some((head, _)) =
+                    crate::core::applicatio::ApplicationForm::attached(&bytes[i..], APPLICATIO)
+                {
+                    numeral_end(bytes, i + head.len())?
+                } else {
+                    i + symbol(&bytes[i..])
+                        .expect("canonical application symbol")
+                        .len()
+                }
             }
             b'_' => {
                 if bytes.get(i + 1).is_some_and(|b| ident_continue(*b)) {
@@ -1043,14 +1054,7 @@ fn lex_with<
                         Error::new(i, format!("retired operator {op}")).with_excerpt(i + op.len())
                     );
                 }
-                let end = i + op.len();
-                if BREVITAS && op == "@@" && bytes.get(end).is_some_and(u8::is_ascii_digit) {
-                    // Keep the lexical operand count in the operator token.
-                    // An invalid numeric suffix is diagnosed by the parser.
-                    numeral_end(bytes, end)?
-                } else {
-                    end
-                }
+                i + op.len()
             }
         };
         emit(start, i);
@@ -1060,6 +1064,28 @@ fn lex_with<
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn application_widths_require_attached_decimal_spelling() {
+        let source = "@:2 @.3 @>.4 @,5 @&6 @*7 @*:2 @@8 @::9 @: 2 @ .2 @:[1]";
+        let words = |tokens: Vec<super::Token>| {
+            tokens
+                .into_iter()
+                .map(|token| token.text)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            words(super::lex(source).unwrap()),
+            [
+                "@:2", "@.3", "@>.4", "@,5", "@&6", "@*7", "@*:2", "@@8", "@::9", "@:", "2", "@",
+                ".2", "@:", "[", "1", "]"
+            ],
+        );
+        assert_eq!(
+            words(super::lex_pre_comments("@:2 @.3 @@8 @::9").unwrap()),
+            ["@:", "2", "@.", "3", "@@8", "@::9"],
+        );
+    }
+
     #[test]
     fn migration_reader_preserves_retired_token_boundaries() {
         let words = |source: &str| {

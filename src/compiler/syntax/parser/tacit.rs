@@ -4,6 +4,7 @@ use super::{
     Parser, Stmt, DIRECT_ARITY_LIMIT,
 };
 use crate::{
+    core::applicatio::ApplicationForm,
     lexer::{compact_tacit_prefix, Token},
     Error,
 };
@@ -68,6 +69,7 @@ enum Kind {
     Record(Vec<(String, Tacit)>),
     Product(Box<Tacit>, Box<Tacit>),
     Modifier(combinators::Combinator, Option<Box<Tacit>>, Box<Tacit>),
+    Permuted(Vec<usize>, Box<Tacit>),
     Fork(Box<Tacit>, Vec<Tacit>),
     Hook(Box<Tacit>, Box<Tacit>),
 }
@@ -144,14 +146,63 @@ fn branch(tacit: Tacit, cx: Context, origins: &mut Vec<Origin>) -> Expr {
             let arg = branch(operands.pop().expect("path input"), cx, origins);
             structural::project(&name, arg, span.clone(), origins)
         }
-        Kind::Direct(name, operands) if super::applicative_lift_width(&name).is_some() => {
+        Kind::Direct(name, operands)
+            if ApplicationForm::counted(&name).is_some_and(|(form, _)| form.is_mapping()) =>
+        {
+            let (form, _) = ApplicationForm::counted(&name).expect("counted mapping");
+            let tuple_span = operands
+                .get(1)
+                .zip(operands.last())
+                .map(|(first, last)| first.span.start..last.span.end);
             let mark = origins.len();
-            let operands = operands
+            let mut operands = operands
                 .into_iter()
                 .map(|term| branch(term, cx, origins))
                 .collect();
+            match form {
+                ApplicationForm::Direct | ApplicationForm::Aligned | ApplicationForm::Cartesian => {
+                    super::lower_counted_tuple_at(form, &mut operands, tuple_span, origins)
+                }
+                ApplicationForm::Applicative => {
+                    let detached = origins.split_off(mark);
+                    super::lower_applicative_lift(operands, detached, span.clone(), origins)
+                }
+                _ => unreachable!("not a counted mapping"),
+            }
+        }
+        Kind::Direct(name, operands) if ApplicationForm::counted(&name).is_some() => {
+            let width = ApplicationForm::counted(&name)
+                .and_then(|(_, width)| width)
+                .expect("checked combinator width");
+            let mark = origins.len();
+            let args = operands
+                .into_iter()
+                .map(|t| branch(t, cx, origins))
+                .collect();
             let detached = origins.split_off(mark);
-            super::lower_applicative_lift(operands, detached, span.clone(), origins)
+            let constructed =
+                combinators::counted_construct(&name, width, args, detached, span.clone(), origins);
+            let constructed = originated(constructed, Some(span.clone()), origins);
+            let arg = input(0, origins, None);
+            apply(constructed, vec![arg], origins)
+        }
+        Kind::Permuted(order, callback) => {
+            let mark = origins.len();
+            let callback = function(
+                *callback,
+                Context {
+                    arity: order.len(),
+                    ..cx
+                },
+                origins,
+                true,
+            );
+            let detached = origins.split_off(mark);
+            let constructed =
+                combinators::permuted_construct(&order, callback, detached, span.clone(), origins);
+            let constructed = originated(constructed, Some(span.clone()), origins);
+            let args = (0..order.len()).map(|i| input(i, origins, None)).collect();
+            apply(constructed, args, origins)
         }
         Kind::Direct(name, operands) => Expr::Call(
             name,
@@ -332,6 +383,20 @@ fn function(tacit: Tacit, cx: Context, origins: &mut Vec<Origin>, record_root: b
         Kind::Reference(name) => Expr::Ref(name),
         Kind::Value(name) if cx.extended => Expr::Name(name),
         Kind::Capture(name) => Expr::Name(name),
+        Kind::Permuted(order, callback) => {
+            let mark = origins.len();
+            let callback = function(
+                *callback,
+                Context {
+                    arity: order.len(),
+                    ..cx
+                },
+                origins,
+                true,
+            );
+            let detached = origins.split_off(mark);
+            combinators::permuted_construct(&order, callback, detached, span.clone(), origins)
+        }
         Kind::Modifier(op, count, callback) => modifier(op, count, *callback, cx, &span, origins),
         Kind::FunctionArg(term, arity) => function(*term, Context { arity, ..cx }, origins, false),
         Kind::Nested(expr, detached) => {

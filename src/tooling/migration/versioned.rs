@@ -8,7 +8,7 @@ use crate::{
     diagnostic::{Category, Diagnostic, Span},
     lexer::{lex_canonical, textus_boundary},
     modules::{self, LoadedProgram, SourceFile},
-    parser::MigrationProfile,
+    parser::{applicatio_migration_derivative_edge, MigrationProfile},
     semantic::Prepared,
     Error, PathError, LANGUAGE_DRAFT,
 };
@@ -19,7 +19,7 @@ use std::{
 };
 
 pub const MIGRATION_SOURCES: &str =
-    "0.40–0.77, 0.85–0.86, or current (the 0.78–0.84 readers are unavailable)";
+    "0.40–0.77, 0.85–0.87, or current (the 0.78–0.84 readers are unavailable)";
 
 /// Complete replacement text for one changed source at its original path.
 #[derive(Clone, Debug)]
@@ -40,7 +40,7 @@ pub struct MigrationGraph {
 type Sources = HashMap<PathBuf, Arc<str>>;
 
 fn profile(version: &str) -> Option<MigrationProfile> {
-    if version == "current" || (version == LANGUAGE_DRAFT && version != "0.86") {
+    if version == "current" || (version == LANGUAGE_DRAFT && !matches!(version, "0.86" | "0.87")) {
         return Some(MigrationProfile::Current);
     }
     let minor = version.strip_prefix("0.")?;
@@ -59,6 +59,7 @@ fn profile(version: &str) -> Option<MigrationProfile> {
         },
         72..=77 => MigrationProfile::PreMorphology,
         85..=86 => MigrationProfile::PreConcordiaIV,
+        87 => MigrationProfile::PreApplicatio,
         _ => return None,
     })
 }
@@ -119,9 +120,36 @@ fn plan(
             replacement: " ".into(),
         })
         .collect::<Vec<_>>();
+    for span in loaded.program.legacy_application_callees() {
+        if base <= span.start && span.end <= base + source.len() {
+            let (start, end) = (span.start - base, span.end - base);
+            edits.extend([
+                Edit {
+                    span: start..start,
+                    replacement: "(".into(),
+                },
+                Edit {
+                    span: end..end,
+                    replacement: ")".into(),
+                },
+            ]);
+        }
+    }
     let raw = selected
         .lex(source)
         .map_err(|error| error.offset_by(base))?;
+    if matches!(selected, MigrationProfile::PreApplicatio) {
+        edits.extend(
+            raw.iter()
+                .enumerate()
+                .filter(|&(i, _)| applicatio_migration_derivative_edge(&raw, i))
+                .map(|(_, token)| Edit {
+                    span: token.start..token.start,
+                    replacement: " ".into(),
+                }),
+        );
+        return apply_edits(source, &mut edits).map_err(|error| error.offset_by(base));
+    }
     // Historical readers retain adjacent braces and signed operands. Separate
     // those bytes before the current lexer can recognize a block comment.
     let mut boundaries = raw

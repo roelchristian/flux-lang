@@ -84,12 +84,12 @@ return_after(x: (), y: ()): z := 7z
 }
 
 #[test]
-fn ordinary_apply_and_tuple_apply_keep_ungrouped_computed_callees() {
+fn ordinary_apply_and_tuple_apply_admit_grouped_computed_callees() {
     let source = r#"
 make(k:z): z -> z := \x -> + x k
 make_pair(k:z): z -> z -> z := \x -> \y -> + k (+ x y)
 !^ =>
-    ! print (@ make 2z 3z, @@ make_pair 4z (5z, 6z))
+    ! print (@ (make 2z) 3z, @@ (make_pair 4z) (5z, 6z))
 "#;
     Fixture::canonical(source).accepts("", "(5, 15)\n");
     Fixture::new(source).accepts("", "(5, 15)\n");

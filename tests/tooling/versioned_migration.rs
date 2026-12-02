@@ -223,3 +223,134 @@ fn pre_comment_migration_preserves_adjacent_signed_block_results() {
         .unwrap();
     assert_eq!(stdout(run), "(-1, {- literal -})\n");
 }
+
+#[test]
+fn applicatio_migration_groups_old_computed_callees_and_preserves_bound_values() {
+    let source = concat!(
+        "{- 0.87 admits multiline comments. -}\n",
+        "make(x: z): z -> z := \\ y -> + x y\n",
+        "add/2 : z -> z -> z => +\n",
+        "holder ::\n",
+        "    handler : z -> z\n",
+        "f := make 4z\n",
+        "obj := holder {handler := f}\n",
+        "one := @ make 4z 6z\n",
+        "two := @ .handler obj 9z\n",
+        "three := @@ &add (2z, 3z)\n",
+        "four := @ f 2z\n",
+        "!^ =>\n",
+        "    ! print (one, two, three, four)\n",
+    );
+    let dir = TempDir::with_script("versioned-applicatio", "root.flx", source);
+    let migrated = stdout(migrate(dir.path(), "0.87", "current", false));
+    assert_eq!(
+        migrated,
+        source
+            .replace("@ make 4z 6z", "@ (make 4z) 6z")
+            .replace("@ .handler obj 9z", "@ (.handler obj) 9z")
+    );
+    assert_eq!(fs::read_to_string(dir.join("root.flx")).unwrap(), source);
+    dir.write("checked.flx", migrated);
+    assert_eq!(
+        stdout(
+            canonical_flux()
+                .current_dir(dir.path())
+                .args(["run-hir", "checked.flx"])
+                .output()
+                .unwrap()
+        ),
+        "(10, 13, 5, 6)\n"
+    );
+}
+
+#[test]
+fn applicatio_reifies_plain_callees_but_preserves_lexical_shadowing() {
+    let source = concat!(
+        "add/2 : z -> z -> z => +\n",
+        "inc(x: z): z := + x 1z\n",
+        "local(inc: z -> z): z := @ inc 9z\n",
+        "!^ =>\n",
+        "    ! print (@ inc 4z, @@ add (2z, 3z), @ .amount .{amount := 5z}, local &(* _ 2z))\n",
+    );
+    let dir = TempDir::with_script("applicatio-reification", "root.flx", source);
+    assert_eq!(
+        stdout(
+            canonical_flux()
+                .current_dir(dir.path())
+                .args(["run-hir", "root.flx"])
+                .output()
+                .unwrap()
+        ),
+        "(5, 5, 5, 18)\n"
+    );
+}
+
+#[test]
+fn applicatio_migration_preserves_imported_callback_markers_and_groups_nested_callees() {
+    let root = concat!(
+        "<< \"./library.flx\" : left\n",
+        "<< \"./library.flx\" : right\n",
+        "inc(x: z): z := + x 1z\n",
+        "!^ =>\n",
+        "    ! print (left.calc inc 2z, right.calc inc 4z)\n",
+    );
+    let library = concat!(
+        "make_pair(x: z): z -> z -> z := \\ y -> \\ v -> + x (+ y v)\n",
+        "calc(f/1: z -> z, x: z): z := @ f (@ @ make_pair x 3z 4z)\n",
+        ">> calc\n",
+    );
+    let dir = TempDir::with_script("versioned-applicatio-graph", "root.flx", root);
+    dir.write("library.flx", library);
+    let graph: Value =
+        serde_json::from_str(&stdout(migrate(dir.path(), "0.87", "current", true))).unwrap();
+    let files = graph["files"].as_array().unwrap();
+    assert_eq!(files.len(), 1);
+    assert_eq!(
+        files[0]["source"],
+        library.replace("@ @ make_pair x 3z 4z", "@ (@ (make_pair x) 3z) 4z")
+    );
+    assert_eq!(
+        fs::read_to_string(dir.join("library.flx")).unwrap(),
+        library
+    );
+    dir.write("library.flx", files[0]["source"].as_str().unwrap());
+    assert_eq!(
+        stdout(
+            canonical_flux()
+                .current_dir(dir.path())
+                .args(["run-hir", "root.flx"])
+                .output()
+                .unwrap()
+        ),
+        "(10, 12)\n"
+    );
+}
+
+#[test]
+fn applicatio_migration_separates_new_derivatives_from_older_prefix_operands() {
+    let source = concat!(
+        "sum_add(xs: [z], k: z): z := + (+/ xs) k\n",
+        "double(x: z): z := * x 2z\n",
+        "total := sum_add@: double [1z 2z] 3z -- keep sum_add@:\n",
+        "literal := \"sum_add@:\"\n",
+        "!^ =>\n",
+        "    ! print (total, literal)\n",
+    );
+    let dir = TempDir::with_script("versioned-applicatio-boundary", "root.flx", source);
+    let migrated = stdout(migrate(dir.path(), "0.87", "current", false));
+    assert_eq!(
+        migrated,
+        source.replace("sum_add@: double", "sum_add @: double")
+    );
+    dir.write("checked.flx", migrated);
+    assert_eq!(
+        stdout(
+            canonical_flux()
+                .current_dir(dir.path())
+                .args(["run-hir", "checked.flx"])
+                .output()
+                .unwrap()
+        ),
+        "(9, sum_add@:)\n"
+    );
+}

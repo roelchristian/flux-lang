@@ -247,7 +247,7 @@ impl Engine<'_> {
         })
     }
 
-    /// The parser's two-stage Kleisli constructor needs checked callback
+    /// The parser's Kleisli constructor needs checked callback
     /// types before its generated bind can select an outer context. Preserve
     /// expected argument/result types without changing runtime evaluation.
     fn context_composition_bundle(
@@ -262,11 +262,28 @@ impl Engine<'_> {
             Type::Fun(input, output) => (*input, *output),
             _ => (self.cx.fresh(), self.cx.fresh()),
         };
-        let left = f(self.cx.fresh(), output);
-        let right = f(input, self.cx.fresh());
-        let pair = Type::Tuple(vec![left.clone(), right.clone()]);
-        let operands = self.expr(env, bundle, Some(&pair), effect)?;
-        let expected = function([left, right].into_iter(), out.clone());
+        let Expr::Tuple(items) = bundle else {
+            unreachable!("generated Kleisli operands form a tuple");
+        };
+        let width = items.len();
+        let callbacks = (0..width)
+            .map(|i| {
+                let arg = if i + 1 == width {
+                    input.clone()
+                } else {
+                    self.cx.fresh()
+                };
+                let result = if i == 0 {
+                    output.clone()
+                } else {
+                    self.cx.fresh()
+                };
+                f(arg, result)
+            })
+            .collect::<Vec<_>>();
+        let bundle_type = Type::Tuple(callbacks.clone());
+        let operands = self.expr(env, bundle, Some(&bundle_type), effect)?;
+        let expected = function(callbacks.into_iter(), out.clone());
         let constructor = self.expr(env, callee, Some(&expected), effect)?;
         Ok(if operands == Type::Never || constructor == Type::Never {
             Type::Never
@@ -335,6 +352,21 @@ impl Engine<'_> {
             self.saw_result = true;
         }
         let result = match n {
+            crate::core::applicatio::ALIGNED_MAP => {
+                let sources = self.expr(env, &args[1], None, effect)?;
+                if sources == Type::Never {
+                    self.expr(env, &args[0], None, effect)?;
+                    Type::Never
+                } else {
+                    let (callback, result) = self.aligned_signature(&sources, want)?;
+                    let callback = self.expr(env, &args[0], Some(&callback), effect)?;
+                    if callback == Type::Never {
+                        Type::Never
+                    } else {
+                        result
+                    }
+                }
+            }
             crate::core::comprehensio::ROWS => {
                 let input = self.expr(env, &args[0], None, effect)?;
                 match self.cx.resolve(&input) {
@@ -426,7 +458,10 @@ impl Engine<'_> {
                 )
                 || matches!(
                     op,
-                    "\0contractio.contract" | crate::core::derivatio::PAIR_MAP
+                    "\0contractio.contract"
+                        | crate::core::derivatio::PAIR_MAP
+                        | crate::core::applicatio::RANK_MAP
+                        | crate::core::applicatio::CARTESIAN_MAP
                 )
                 || (op.starts_with("arr.") && spec.is_some())
                 || spec
@@ -501,7 +536,7 @@ impl Engine<'_> {
             "@@" => {
                 let out = want.cloned().unwrap_or_else(|| self.cx.fresh());
                 if let Expr::Tuple(xs) = &args[1] {
-                    if xs.len() == 2 && crate::parser::is_context_composition(&args[0]) {
+                    if crate::parser::is_context_composition(&args[0]) {
                         self.context_composition_bundle(env, &args[0], &args[1], out, effect)?
                     } else if self.known_callee(env, &args[0])
                         || crate::parser::combinator_operands(call).is_some()

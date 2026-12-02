@@ -33,6 +33,7 @@ pub(super) struct MigrationTrace {
     pub(super) scopes: Vec<LegacyScope>,
     pub(super) tacit_residuals: Vec<usize>,
     pub(super) key_separations: Vec<usize>,
+    pub(super) application_callees: Vec<Range<usize>>,
 }
 /// The parser links both names in the same independently scoped source module.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -323,6 +324,12 @@ impl Program {
             .map_or(&[], |trace| &trace.key_separations)
     }
 
+    pub(crate) fn legacy_application_callees(&self) -> &[Range<usize>] {
+        self.migration_trace
+            .as_deref()
+            .map_or(&[], |trace| &trace.application_callees)
+    }
+
     pub fn module_members(&self) -> Vec<ModuleMember> {
         self.members.clone()
     }
@@ -348,6 +355,9 @@ impl Program {
                     trace.scopes.append(&mut other.scopes);
                     trace.tacit_residuals.append(&mut other.tacit_residuals);
                     trace.key_separations.append(&mut other.key_separations);
+                    trace
+                        .application_callees
+                        .append(&mut other.application_callees);
                 } else {
                     self.migration_trace = Some(other);
                 }

@@ -1,6 +1,10 @@
 //! Bracket qualifiers attach to selected operators, never to data operands.
 use super::{originated, Expr, Origin, PResult, Parser, SyntaxPolicy};
-use crate::{builtins, Error};
+use crate::{
+    builtins,
+    core::applicatio::{MAX_ALIGNED_WIDTH, RANK_MAP},
+    Error,
+};
 
 pub(crate) struct AxisForm {
     pub(crate) builtin: &'static str,
@@ -63,6 +67,7 @@ pub(crate) fn qualifier_forms(spelling: &str) -> &'static [AxisForm] {
                 &[
                     AxisForm::exact("arr.rankmap", 1, false),
                     AxisForm::exact("arr.rank2", 2, true),
+                    AxisForm::at_least(RANK_MAP, 3),
                 ]
             }
         }
@@ -82,6 +87,18 @@ pub(super) struct AxisQualifier {
 }
 
 impl AxisQualifier {
+    pub(super) fn wide_rank(&self) -> Option<usize> {
+        (self.builtin.canonical == RANK_MAP).then_some(self.dimensions.len())
+    }
+
+    pub(super) fn call(&self, mut args: Vec<Expr>, origins: &mut Vec<Origin>) -> Expr {
+        if self.wide_rank().is_some() {
+            let sources = args.split_off(2);
+            args.push(originated(Expr::Tuple(sources), None, origins));
+        }
+        Expr::Call(self.builtin.canonical.into(), args)
+    }
+
     pub(super) fn expression(&self, origins: &mut Vec<Origin>) -> Expr {
         if self.list {
             let dims = self
@@ -134,6 +151,11 @@ impl Parser {
             )
         })?;
         let mut dimensions = Vec::new();
+        let limit = if spelling == "@:" {
+            MAX_ALIGNED_WIDTH
+        } else {
+            crate::core::shape::MAX_RANK
+        };
         for token in &self.toks[start + 2..close] {
             let number = token.text.strip_suffix('n').unwrap_or(&token.text);
             let Some(n) = number
@@ -154,13 +176,10 @@ impl Parser {
                         .with_excerpt(token.end),
                 );
             }
-            if dimensions.len() == crate::core::shape::MAX_RANK {
+            if dimensions.len() == limit {
                 return Err(Error::new(
                     token.start,
-                    format!(
-                        "axis/rank qualifier rank exceeds {}",
-                        crate::core::shape::MAX_RANK
-                    ),
+                    format!("axis/rank qualifier rank exceeds {}", limit),
                 )
                 .with_excerpt(token.end));
             }

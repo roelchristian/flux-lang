@@ -29,6 +29,7 @@ not complete historical compilers.
 | `0.52`–`0.71` | Textus through the last pre-Brevitas grammar |
 | `0.72`–`0.77` | Brevitas through Potestas II |
 | `0.85`, `0.86` | Preserve legacy tacit distinct by separating a singleton projection operand, e.g. `=. [.id]`. |
+| `0.87` | Concordia IV, including multiline comments and the earlier callee-expression syntax. |
 | `current` | Current canonical source |
 
 There is no faithful phase-specific reader for `0.78`–`0.84`: do not
@@ -54,6 +55,16 @@ lexical identities remain meaningful. When using an intermediate single-file
 converter, convert affected dependencies first. Inspect the diff, check
 the candidate with `flux check`, and use `flux fmt --check` before
 adopting it. A plain `flux fmt` is not a migration.
+
+Starting in Applicatio, the first operands of `@` and `@@` use the
+registered callback grammar. Bare resolved callable names and selectors
+refer to functions; write `@ (.handler row) x` or `@ (builder 3z) x` to
+apply a computed function. Versioned migration derives grouping from the
+old parser's callee spans and checks the translated program without
+executing it. Explicit `&` references and value-bound functions still work.
+The converter also separates newly reserved attached derivatives from
+an old adjacent prefix operand, for example `total@: inc xs` becomes
+`total @: inc xs` when the old application meant `total (@: inc xs)`.
 
 Do not infer old semantics from current parse success. In particular, review:
 

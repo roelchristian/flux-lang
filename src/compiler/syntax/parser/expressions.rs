@@ -3,9 +3,10 @@ use super::operator_form::{OperatorForm, OperatorPosition};
 
 use super::{
     combinators, structural, tacit, Binding, Expr, FormattingApplication, Origin, PResult, Parser,
-    SyntaxPolicy, DIRECT_ARITY_LIMIT,
+    SyntaxPolicy,
 };
 use crate::{
+    core::applicatio::ApplicationForm,
     diagnostic::Span,
     lexer::{compact_tacit_prefix, decode_literal, is_string_literal, Delimiter, Token},
     visible_symbol, Error,
@@ -50,29 +51,6 @@ pub(super) fn scalar_literal(token: &Token) -> Option<PResult<Expr>> {
         }
         _ => return None,
     })
-}
-
-/// The lexer keeps an attached application count in the operator token.
-pub(super) fn counted_application(spelling: &str) -> Option<Option<usize>> {
-    let count = spelling
-        .strip_prefix("@@")
-        .filter(|suffix| !suffix.is_empty())?;
-    Some(
-        count
-            .bytes()
-            .all(|c| c.is_ascii_digit())
-            .then(|| count.parse::<usize>().ok())
-            .flatten()
-            .filter(|n| (2..=DIRECT_ARITY_LIMIT).contains(n)),
-    )
-}
-
-pub(super) fn application_count(token: &Token) -> PResult<usize> {
-    counted_application(&token.text)
-        .flatten()
-        .ok_or_else(|| Error::new(token.start, format!(
-            "direct application requires an unsuffixed arity from 2 to {DIRECT_ARITY_LIMIT} after `@@`"
-        )).with_excerpt(token.end))
 }
 
 fn ordinary_combinator(spelling: &str) -> Option<(combinators::Combinator, usize)> {
@@ -170,11 +148,32 @@ impl Parser {
                     self.expr(effect)?
                 });
             }
-            return Ok(Expr::Call(qualifier.builtin.canonical.into(), args));
+            return Ok(qualifier.call(args, &mut self.origins));
         }
         if let Some(OperatorForm::Key(qualifier, end)) = operator {
             self.pos = end;
             return self.ordinary_key_qualifier(t.start, qualifier, effect);
+        }
+        if let Some((order, end)) = self.permutation_at(self.pos - 1)? {
+            self.pos = end;
+            let span = t.start..self.toks[end - 1].end;
+            let mark = self.origins.len();
+            let start = self.offset();
+            let callback = self.callback_operand(effect)?;
+            let callback_end = self.toks[self.pos - 1].end;
+            self.record_operator_application(
+                span.clone(),
+                std::iter::once(start..callback_end),
+                false,
+            );
+            let detached = self.origins.split_off(mark);
+            return Ok(combinators::permuted_construct(
+                &order,
+                callback,
+                detached,
+                span,
+                &mut self.origins,
+            ));
         }
         if self.attached_comprehension(&t) {
             self.expect("[")?;
@@ -382,12 +381,7 @@ impl Parser {
                 self.computational_opener(&t, "& =>")?;
                 self.tacit_block(0)
             }
-            op if op
-                .strip_prefix("@::")
-                .is_some_and(|width| !width.is_empty()) =>
-            {
-                self.applicative_lift(&t, effect)
-            }
+            op if ApplicationForm::counted(op).is_some() => self.counted_application(&t, effect),
             op if op.starts_with('@') && ordinary_combinator(op).is_some() => {
                 let (op, arity) = ordinary_combinator(op).expect("ordinary combinator syntax");
                 let mark = self.origins.len();
@@ -403,21 +397,6 @@ impl Parser {
                     t.start..t.end,
                     &mut self.origins,
                 ))
-            }
-            op if counted_application(op).is_some() => {
-                let count = application_count(&t)?;
-                let span = t.start..t.end;
-                let Expr::Call(_, mut operands) =
-                    self.call_with_roles(t.text, count + 1, effect, span.clone(), |i| {
-                        (i == 0).then_some(count)
-                    })?
-                else {
-                    unreachable!("arity-qualified application has prefix operands")
-                };
-                let args = operands.split_off(1);
-                let args = super::originated(Expr::Tuple(args), None, &mut self.origins);
-                operands.push(args);
-                Ok(Expr::Call("@@".into(), operands))
             }
             "*=:" | "*?:" => self.ordinary_same_key_join(&t, effect),
             "=:/" => {
@@ -461,6 +440,24 @@ impl Parser {
                     return self.compact_anonymous_tacit(width, 0);
                 }
                 let n = self.next()?;
+                if let Some((order, end)) = self.permutation_at(self.pos - 1)? {
+                    self.pos = end;
+                    return Ok(combinators::permuted_reference(
+                        &order,
+                        n.start..self.toks[end - 1].end,
+                        &mut self.origins,
+                    ));
+                }
+                if let Some((form, _)) = ApplicationForm::counted(&n.text) {
+                    if !form.is_mapping() {
+                        return Ok(combinators::counted_reference(
+                            &n.text,
+                            form.width(&n)?,
+                            n.start..n.end,
+                            &mut self.origins,
+                        ));
+                    }
+                }
                 let operator =
                     self.resolved_operator_form(self.pos - 1, OperatorPosition::Reference)?;
                 if let Some(OperatorForm::Contraction(form)) = operator {
@@ -612,40 +609,40 @@ impl Parser {
         }
         Ok(fields)
     }
-    fn applicative_lift(&mut self, operator: &Token, effect: bool) -> PResult<Expr> {
+    fn counted_application(&mut self, operator: &Token, effect: bool) -> PResult<Expr> {
+        let spelling = operator.text.as_str();
+        let (form, _) = ApplicationForm::counted(spelling).expect("counted application");
+        let width = form.width(operator)?;
         let span = operator.start..operator.end;
-        let width = super::applicative_lift_width(&operator.text).ok_or_else(|| {
-            Error::new(
-                operator.start,
-                "applicative lift requires an unsuffixed arity from 2 to 63",
-            )
-            .with_excerpt(operator.end)
-        })?;
         let mark = self.origins.len();
-        let callback_start = self.offset();
-        let mut operands = vec![self.callback_operand(effect)?];
-        let mut layout = Vec::with_capacity(width + 1);
-        layout.push(callback_start..self.toks[self.pos - 1].end);
-        for _ in 0..width {
-            let start = self.offset();
-            operands.push(self.expr(effect)?);
-            layout.push(start..self.toks[self.pos - 1].end);
-        }
-        if let Some(applications) = &mut self.formatting_applications {
-            applications.push(FormattingApplication {
-                span: span.start..layout.last().expect("applicative operands").end,
-                operator: span.clone(),
-                operands: layout,
-                tacit: false,
-            });
-        }
-        let origins = self.origins.split_off(mark);
-        Ok(super::lower_applicative_lift(
-            operands,
-            origins,
-            span,
-            &mut self.origins,
-        ))
+        let arity = form.operand_count(width);
+        let Expr::Call(_, mut operands) =
+            self.call_with_roles(operator.text.clone(), arity, effect, span.clone(), |i| {
+                form.callback_arity(width, i)
+            })?
+        else {
+            unreachable!("counted application reads ordinary prefix operands")
+        };
+        Ok(match form {
+            ApplicationForm::Direct | ApplicationForm::Aligned | ApplicationForm::Cartesian => {
+                super::lower_counted_tuple(form, &mut operands, &mut self.origins)
+            }
+            ApplicationForm::Applicative => {
+                let origins = self.origins.split_off(mark);
+                super::lower_applicative_lift(operands, origins, span, &mut self.origins)
+            }
+            _ => {
+                let origins = self.origins.split_off(mark);
+                combinators::counted_construct(
+                    form.head(),
+                    width,
+                    operands,
+                    origins,
+                    span,
+                    &mut self.origins,
+                )
+            }
+        })
     }
 
     fn pipeline(&mut self, effect: bool) -> PResult<Expr> {
@@ -841,11 +838,23 @@ impl Parser {
                     ));
             }
             let start = self.offset();
-            args.push(if callback(i).is_some() {
+            let trace_callee = i == 0
+                && self.migration_trace.is_some()
+                && !matches!(self.grammar, super::MigrationProfile::Current)
+                && matches!(n.as_str(), "@" | "@@")
+                && !matches!(self.peek(), "(" | "&");
+            let arg = if callback(i).is_some() {
                 self.callback_operand(effect)?
             } else {
                 self.expr(effect)?
-            });
+            };
+            if trace_callee && matches!(arg, Expr::Call(..)) {
+                let end = self.toks[self.pos - 1].end;
+                if let Some(trace) = &mut self.migration_trace {
+                    trace.application_callees.push(start..end);
+                }
+            }
+            args.push(arg);
             if let Some(spans) = &mut spans {
                 spans.push(start..self.toks[self.pos - 1].end);
             }
