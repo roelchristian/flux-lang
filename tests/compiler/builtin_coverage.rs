@@ -1247,7 +1247,7 @@ fn every_runtime_registry_entry_has_a_strict_fixture() {
     // Both internal contraction dispatches are exercised in language/contractio.rs.
     .chain(["\0contractio.contract", "\0contractio.pair-map"])
     // Internal checked dispatch for =.[.id] in language/clavis.rs (table and sequence).
-    .chain(["df.distinctby"])
+    .chain(["df.distinctby", "\0derivatio.sum-axes"])
     .chain(
         EFFECTS
             .iter()
