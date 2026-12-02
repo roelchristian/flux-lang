@@ -86,18 +86,31 @@ pub(crate) fn key_form(spelling: &str) -> Option<KeyForm> {
         "=." => ("=.", 1, false),
         "*=" => ("*=", 2, false),
         "*?" => ("*?", 2, false),
+        "*?+" => ("*?+", 2, false),
+        "*?0" => ("*?0", 2, false),
         _ => return None,
     };
-    let target = if spelling == "=." {
-        "df.distinctby"
-    } else {
-        spelling
+    let target = match spelling {
+        "=." => "df.distinctby",
+        "*?+" => "df.semi",
+        "*?0" => "df.anti",
+        other => other,
     };
     Some(KeyForm {
         spelling,
         width,
         sort,
         target,
+    })
+}
+
+/// Bracket-only relational modifiers. Outside an immediate qualifier,
+/// the older left-join and adjacent operand boundaries remain unchanged.
+pub(crate) fn attached_join_variant(bytes: &[u8]) -> Option<&'static str> {
+    ["*?+", "*?0"].into_iter().find(|op| {
+        bytes
+            .strip_prefix(op.as_bytes())
+            .is_some_and(|rest| rest.starts_with(b"["))
     })
 }
 

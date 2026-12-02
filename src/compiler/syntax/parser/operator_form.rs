@@ -111,6 +111,22 @@ pub(crate) fn attached_operator_edge(tokens: &[Token], i: usize, canonical: bool
     if canonical && super::structural::projection_bundle_close(tokens, i - 1).is_some() {
         return true;
     }
+    if first == "]" && second == "{" && canonical {
+        // Preserve an authored join projection, without manufacturing one
+        // when the input separates the brace from its qualifier.
+        let floor = i.saturating_sub(2 * super::DIRECT_ARITY_LIMIT + 2);
+        if let Some(head) = (floor..i - 1).rev().find(|&at| tokens[at].text == "[") {
+            if head > 0
+                && matches!(tokens[head - 1].text.as_str(), "*=" | "*?")
+                && tokens[head - 1].end == tokens[head].start
+                && tokens[head + 1..i - 1]
+                    .iter()
+                    .all(|t| t.text == "," || super::structural::selector(&t.text))
+            {
+                return true;
+            }
+        }
+    }
     if second == "["
         && (crate::core::morphology::bracket_head(first) || (canonical && first == "@~"))
     {

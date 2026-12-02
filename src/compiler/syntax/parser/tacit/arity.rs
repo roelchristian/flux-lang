@@ -7,12 +7,7 @@ use super::{
     modern::{boundary, modifier},
     MAX_DEPTH,
 };
-use crate::{
-    builtins,
-    core::applicatio::ApplicationForm,
-    lexer::compact_tacit_prefix,
-    Error,
-};
+use crate::{builtins, core::applicatio::ApplicationForm, lexer::compact_tacit_prefix, Error};
 use std::collections::HashMap;
 
 use super::super::{

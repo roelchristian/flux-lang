@@ -1390,6 +1390,28 @@ in a unary tacit body, the enclosing input is the left table and the written
 table is the right. A grouped unary tacit
 tuple, such as `(.account, .period)`, can select a compound key.
 
+An attached result projection produces a table with the authored record
+fields, for example:
+
+```flux
+variances := *=[.id]{id := .1.id, name := .2.name, variance := - .1.due .1.paid} ledger accounts
+```
+
+The brace must immediately follow the shared key qualifier. If the first
+field is a projection pun, separate it from the brace as in `{ .2.name}`.
+Each field is a unary tacit term over the joined pair. The entire join, including its
+admission checks, completes before the projection is constructed. Projection
+visits completed joins in their existing order and retains the checked schema
+on empty results. No join/projection fusion is implied. With `*?[.id]{...}`,
+`.2` remains an Optional row; use an explicit contextual map (for example
+`name := @: .name .2`) rather than treating a missing match as a record.
+
+`*?+[.id] LEFT RIGHT` and `*?0[.id] LEFT RIGHT` are shared-key semi and
+anti joins respectively. They retain left rows with or without a match and
+never duplicate a row for multiple right matches. They use the same stable
+order and optional-key equality as `df.semi` and `df.anti`. The bracket is
+required for these spellings; use the named operations for computed keys.
+
 `=:/ KEY SUMMARY TABLE` groups a table by the unary key callback and
 invokes the unary summary callback once per group. The callback receives
 a table with the original checked layout and the group's rows in source

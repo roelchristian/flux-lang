@@ -61,6 +61,7 @@ enum Kind {
     Compose(Box<Tacit>, Box<Tacit>),
     BindCompose(Box<Tacit>, Box<Tacit>),
     SameKeyJoin(String, Box<Tacit>, Box<Tacit>, Box<Tacit>),
+    JoinProjection(Box<Tacit>, Expr, Vec<Origin>, Range<usize>),
     EditBundle(Vec<&'static str>, Vec<Tacit>),
     Chain(Vec<Tacit>),
     Pair(Vec<Tacit>),
@@ -241,6 +242,10 @@ fn branch(tacit: Tacit, cx: Context, origins: &mut Vec<Origin>) -> Expr {
                 .collect();
             let detached = origins.split_off(mark);
             structural::lower_bundle(&spelling, edits, detached, span.clone(), origins)
+        }
+        Kind::JoinProjection(join, callback, children, projection_span) => {
+            let joined = branch(*join, cx, origins);
+            super::keys::lower_join_projection(joined, callback, children, projection_span, origins)
         }
         Kind::SameKeyJoin(name, key, left, right) => {
             let key_start = origins.len();

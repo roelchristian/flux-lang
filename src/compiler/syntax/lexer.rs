@@ -846,6 +846,13 @@ fn lex_with<
         }
         let start = i;
         if BREVITAS {
+            if APPLICATIO {
+                if let Some(op) = crate::core::morphology::attached_join_variant(&bytes[i..]) {
+                    i += op.len();
+                    emit(start, i);
+                    continue;
+                }
+            }
             if MORPHOLOGY && b == b'%' && notatio_at(bytes, start) {
                 i += NOTATIO_SYMBOL.len();
                 emit(start, i);

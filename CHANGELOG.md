@@ -26,6 +26,9 @@ for later snapshots.
   argument permutations, and attached derivatives extend the same family.
 - Compare aligned application with explicit tuple pairing in the
   [Oeconomia control](benchmarks/oeconomia/applicatio/README.md).
+- Relatio III: attach checked record projection to shared-key inner or left
+  joins and add key-qualified semi and anti joins. Retain the join barrier,
+  stable order, and explicit optional right rows.
 
 ## Draft 0.87 Concordia IV
 

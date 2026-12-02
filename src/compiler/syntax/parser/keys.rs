@@ -8,6 +8,7 @@ pub(super) struct KeyQualifier {
     form: KeyForm,
     pub(super) span: Range<usize>,
     fields: Vec<(String, Range<usize>)>,
+    pub(super) projection: Option<Range<usize>>,
 }
 
 impl KeyQualifier {
@@ -21,6 +22,7 @@ impl KeyQualifier {
             form: self.form,
             span: span.clone(),
             fields: vec![(field.clone(), span.clone())],
+            projection: None,
         })
     }
 
@@ -156,15 +158,49 @@ impl Parser {
             structural::check_path(&field.text, span.clone())?;
             fields.push((field.text.clone(), span));
         }
+        let projection = if matches!(self.grammar, super::MigrationProfile::Current)
+            && matches!(head, "*=" | "*?")
+            && self.at(close + 1) == "{"
+            && self.toks[close].end == self.toks[close + 1].start
+        {
+            let end = self.end_of_group(close + 1).ok_or_else(|| {
+                crate::Error::new(
+                    self.toks[close + 1].start,
+                    "unclosed join result projection",
+                )
+            })?;
+            Some(close + 1..end + 1)
+        } else {
+            None
+        };
+        let end = projection.as_ref().map_or(close + 1, |range| range.end);
         Ok(Some((
             KeyQualifier {
                 head: form.spelling,
                 form,
                 span: open.start..self.toks[close].end,
                 fields,
+                projection,
             },
-            close + 1,
+            end,
         )))
+    }
+
+    pub(super) fn parse_join_projection(
+        &mut self,
+        qualifier: &KeyQualifier,
+        level: usize,
+    ) -> PResult<Option<(Expr, Vec<Origin>, Range<usize>)>> {
+        let Some(range) = &qualifier.projection else {
+            return Ok(None);
+        };
+        let end = self.pos;
+        self.pos = range.start;
+        let mark = self.origins.len();
+        let callback = self.join_projection_callback(level);
+        let span = self.toks[range.start].start..self.toks[range.end - 1].end;
+        self.pos = end;
+        Ok(Some((callback?, self.origins.split_off(mark), span)))
     }
 
     pub(super) fn ordinary_key_qualifier(
@@ -217,6 +253,7 @@ impl Parser {
             }
             unreachable!("admitted qualifier is nonempty");
         }
+        let projection = self.parse_join_projection(&qualifier, 0)?;
         let mark = self.origins.len();
         let key = qualifier.expression(&mut self.origins);
         let key = originated(key, Some(qualifier.span.clone()), &mut self.origins);
@@ -224,15 +261,63 @@ impl Parser {
         let first = self.expr(effect)?;
         if qualifier.join() {
             let second = self.expr(effect)?;
-            return Ok(structural::same_key_join(
-                &format!("{}:", qualifier.head),
+            let joined = structural::same_key_join(
+                &format!("{}:", qualifier.builtin()),
                 key,
                 [first, second],
                 start,
                 mark..operand_mark,
                 &mut self.origins,
-            ));
+            );
+            return Ok(if let Some((callback, origins, span)) = projection {
+                let join_span = start..self.toks[self.pos - 1].end;
+                let joined = originated(joined, Some(join_span), &mut self.origins);
+                lower_join_projection(joined, callback, origins, span, &mut self.origins)
+            } else {
+                joined
+            });
         }
         Ok(Expr::Call(qualifier.builtin().into(), vec![key, first]))
     }
+}
+
+/// Keep the table join and row-view admission ahead of projection
+/// construction, just as in an explicit table comprehension.
+pub(super) fn lower_join_projection(
+    joined: Expr,
+    callback: Expr,
+    children: Vec<Origin>,
+    span: Range<usize>,
+    origins: &mut Vec<Origin>,
+) -> Expr {
+    let name = format!("\0relatio.join-rows:{}", span.start);
+    let rows = originated(
+        Expr::Call(crate::core::comprehensio::ROWS.into(), vec![joined]),
+        Some(span.clone()),
+        origins,
+    );
+    origins.extend(children);
+    let callback = originated(callback, Some(span.clone()), origins);
+    let source = originated(Expr::Name(name.clone()), None, origins);
+    let projected = originated(
+        Expr::Call("@:".into(), vec![callback, source]),
+        Some(span.clone()),
+        origins,
+    );
+    let table = originated(
+        Expr::Call("#[".into(), vec![projected]),
+        Some(span.clone()),
+        origins,
+    );
+    Expr::Block(
+        vec![super::Stmt::Def {
+            name,
+            params: vec![],
+            param_types: vec![],
+            result_type: None,
+            body: rows,
+            start: span.start,
+        }],
+        Some(Box::new(table)),
+    )
 }

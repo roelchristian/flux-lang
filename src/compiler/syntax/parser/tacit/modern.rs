@@ -122,8 +122,10 @@ fn validate_expansion(root: &Tacit, surrounding_depth: usize) -> PResult<()> {
             Kind::Nested(expr, _) | Kind::Embedded(expr, _) => {
                 validate_nested_expression(expr, depth, &term.span)?;
             }
-            Kind::FunctionArg(term, _) => pending.push((term, depth)),
             Kind::Permuted(_, term) => pending.push((term, depth + 6)),
+            Kind::FunctionArg(term, _) | Kind::JoinProjection(term, ..) => {
+                pending.push((term, depth))
+            }
             Kind::Modifier(_, count, callback) => {
                 pending.extend(
                     count
@@ -575,6 +577,7 @@ impl Parser {
             Kind::Constant(scalar?)
         } else if let Some(OperatorForm::Key(qualifier, end)) = operator {
             self.pos = end;
+            let projection = self.parse_join_projection(&qualifier, level)?;
             let implicit = || Tacit {
                 kind: Kind::Input(0),
                 span: token.start..token.end,
@@ -633,12 +636,25 @@ impl Parser {
                         as_table(self.modern_term(level, cx, Position::Branch, captures)?),
                     )
                 };
-                Kind::SameKeyJoin(
-                    format!("{}:", qualifier.head),
+                let join = Kind::SameKeyJoin(
+                    format!("{}:", qualifier.builtin()),
                     Box::new(key),
                     Box::new(left),
                     Box::new(right),
-                )
+                );
+                if let Some((callback, origins, span)) = projection {
+                    Kind::JoinProjection(
+                        Box::new(Tacit {
+                            kind: join,
+                            span: start..self.toks[self.pos - 1].end,
+                        }),
+                        callback,
+                        origins,
+                        span,
+                    )
+                } else {
+                    join
+                }
             } else {
                 let key = key_for(&qualifier);
                 let source = if cx.cx.arity == 1 && boundary(self.peek()) {
@@ -862,62 +878,7 @@ impl Parser {
                     Kind::Record(self.nested_selection("", 0)?)
                 }
                 ".{" if self.surface_syntax() == SyntaxPolicy::Canonical => {
-                    let mut fields = Vec::new();
-                    let mut seen = std::collections::HashSet::new();
-                    while !self.eat("}") {
-                        if fields.len() >= MAX_BRANCHES {
-                            return self.err("tacit record field limit exceeded");
-                        }
-                        let field = self.next()?;
-                        let (label, branch) = if structural::selector(&field.text) {
-                            structural::check_path(&field.text, field.start..field.end)?;
-                            let label = field.text.rsplit('.').next().expect("selector").to_owned();
-                            if !crate::lexer::is_ident(&label) {
-                                return Err(Error::new(
-                                    field.start,
-                                    "record projection pun requires a final named field",
-                                ));
-                            }
-                            let branch = Tacit {
-                                kind: Kind::Reference(field.text),
-                                span: field.start..field.end,
-                            };
-                            (label, branch)
-                        } else if crate::lexer::is_ident(&field.text) {
-                            let label = field.text.clone();
-                            let branch = if self.eat(":=") {
-                                self.modern_product_member(level, cx, captures)?
-                            } else if matches!(
-                                self.expression_binding(&field)?,
-                                Some(Binding::Value | Binding::Constructor(0))
-                            ) {
-                                Tacit {
-                                    kind: Kind::Constant(Expr::Name(self.canonical(&field.text))),
-                                    span: field.start..field.end,
-                                }
-                            } else {
-                                return Err(Error::new(
-                                    field.start,
-                                    format!("no value in scope for record field pun `{label}`"),
-                                ));
-                            };
-                            (label, branch)
-                        } else {
-                            return Err(Error::new(
-                                field.start,
-                                "expected a record field or attached projection",
-                            ));
-                        };
-                        if !seen.insert(label.clone()) {
-                            return Err(Error::new(
-                                field.start,
-                                format!("duplicate record field `{label}`"),
-                            ));
-                        }
-                        fields.push((label, branch));
-                        self.data_separator()?;
-                    }
-                    Kind::Record(fields)
+                    Kind::Record(self.modern_record_fields(level, cx, captures)?)
                 }
                 "*=:" | "*?:" => {
                     let key = self.modern_callback(level, cx, 1, captures)?;
@@ -1266,6 +1227,97 @@ impl Parser {
             self.expect(")")?;
             Ok(first.kind)
         }
+    }
+
+    pub(in super::super) fn join_projection_callback(&mut self, level: usize) -> PResult<Expr> {
+        let start = self.offset();
+        self.expect("{")?;
+        let context = Context::LEGACY;
+        let projections = Cell::default();
+        let cx = Modern {
+            projections: &projections,
+            cx: context,
+            anonymous_compat: false,
+        };
+        let mut captures = Vec::new();
+        let fields = self.modern_record_fields(level, cx, &mut captures)?;
+        if fields.is_empty() {
+            return self.err("join result projection requires at least one field");
+        }
+        let tacit = Tacit {
+            kind: Kind::Record(fields),
+            span: start..self.toks[self.pos - 1].end,
+        };
+        self.validate_tacit_closure(&tacit, 0, &captures)?;
+        Ok(if captures.is_empty() {
+            function(tacit, context, &mut self.origins, false)
+        } else {
+            self.finish_tacit_closure(tacit, context, captures)
+        })
+    }
+
+    fn modern_record_fields(
+        &mut self,
+        level: usize,
+        cx: Modern,
+        captures: &mut Vec<Capture>,
+    ) -> PResult<Vec<(String, Tacit)>> {
+        let mut fields = Vec::new();
+        let mut seen = std::collections::HashSet::new();
+        while !self.eat("}") {
+            if fields.len() >= MAX_BRANCHES {
+                return self.err("tacit record field limit exceeded");
+            }
+            let field = self.next()?;
+            let (label, branch) = if structural::selector(&field.text) {
+                structural::check_path(&field.text, field.start..field.end)?;
+                let label = field.text.rsplit('.').next().expect("selector").to_owned();
+                if !crate::lexer::is_ident(&label) {
+                    return Err(Error::new(
+                        field.start,
+                        "record projection pun requires a final named field",
+                    ));
+                }
+                let branch = Tacit {
+                    kind: Kind::Reference(field.text),
+                    span: field.start..field.end,
+                };
+                (label, branch)
+            } else if crate::lexer::is_ident(&field.text) {
+                let label = field.text.clone();
+                let branch = if self.eat(":=") {
+                    self.modern_product_member(level, cx, captures)?
+                } else if matches!(
+                    self.expression_binding(&field)?,
+                    Some(Binding::Value | Binding::Constructor(0))
+                ) {
+                    Tacit {
+                        kind: Kind::Constant(Expr::Name(self.canonical(&field.text))),
+                        span: field.start..field.end,
+                    }
+                } else {
+                    return Err(Error::new(
+                        field.start,
+                        format!("no value in scope for record field pun `{label}`"),
+                    ));
+                };
+                (label, branch)
+            } else {
+                return Err(Error::new(
+                    field.start,
+                    "expected a record field or attached projection",
+                ));
+            };
+            if !seen.insert(label.clone()) {
+                return Err(Error::new(
+                    field.start,
+                    format!("duplicate record field `{label}`"),
+                ));
+            }
+            fields.push((label, branch));
+            self.data_separator()?;
+        }
+        Ok(fields)
     }
 
     // A written nested group disambiguates projection-selection from a
