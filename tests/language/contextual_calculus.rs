@@ -266,3 +266,57 @@ offset/1 : z -> z -> ?z := \n -> \x -> @1 (+ n x)
     );
     caller.accepts("", "(err stop, ?1 12)\n");
 }
+
+#[test]
+fn shared_partial_contexts_keep_concrete_constructor_hints_and_short_circuit() {
+    modes(
+        r#"
+<< "res"
+<< "opt"
+bad(x:z):z := // x 0z
+bad_optional(x:z):?z := ?1 (bad x)
+bad_result(x:z):z^s := ^1 (bad x)
+to_optional(x:z):?z := ?1 (+ x 1z)
+to_result(x:z):z^s := ^1 (+ x 1z)
+none:?z := ?0
+failed:z^s := ^0 "original"
+success : d^s := ^1 1
+unit : d -> d^s := &^1
+sequence : z -> [z] := &@1
+stopped : z^s := ^ =>
+    unused : ?z := ?1 (^: "stopped")
+    9z
+!^ =>
+    ! print (success, @ unit 2, @ sequence 3z, stopped)
+    ! print (opt.map bad none, opt.bind bad_optional none, res.map bad failed, res.bind bad_result failed)
+    ! print (opt.bind to_optional (?1 5z), res.bind to_result (^1 7z))
+"#,
+        "(ok 1, ok 2, [3], err stopped)\n(?0, ?0, err original, err original)\n(?1 6, ok 8)\n",
+    );
+}
+
+#[test]
+fn shared_sequence_pure_retains_its_logical_work_boundary() {
+    use super::fixture::{assert_canonical_runtime_fault, assert_canonical_runtime_success};
+
+    let source = "single : [z] := @1 3z\n!^ =>\n    ! print single\n";
+    assert_canonical_runtime_fault(
+        source,
+        &[("FLUX_MAX_WORK", "10")],
+        b"",
+        "prototype execution limit exhausted",
+    );
+    assert_canonical_runtime_success(source, &[("FLUX_MAX_WORK", "11")], "[3]\n");
+}
+
+#[test]
+fn unannotated_direct_map_defaults_to_sequence_but_evidence_can_choose_optional() {
+    let source = r#"
+increment(x:z):z := + x 1z
+default(x) := @: increment x
+generic(f: ~a -> ~b, x: ~m[~a]): ~m[~b] | functor ~m := @: f x
+!^ =>
+    ! print (default [2z 5z], generic &increment (?1 2z))
+"#;
+    modes(source, "([3 6], ?1 3)\n");
+}

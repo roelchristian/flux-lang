@@ -406,7 +406,6 @@ enum ContextPath {
     Action,
     SharedKernel,
     ResultCollection,
-    Legacy,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -458,10 +457,6 @@ impl ContextSignature {
     pub(crate) const fn shared_pure_kernel(self) -> bool {
         matches!(self.path, ContextPath::SharedKernel)
     }
-
-    pub(crate) const fn shared_inference(self) -> bool {
-        !matches!(self.path, ContextPath::Legacy)
-    }
 }
 
 // One entry per admitted operation. It generates both directions so selection
@@ -493,16 +488,16 @@ macro_rules! contextual_operations {
 }
 
 contextual_operations! {
-    Present => Optional Pure Legacy,
-    OptMap => Optional Map Legacy,
+    Present => Optional Pure SharedKernel,
+    OptMap => Optional Map SharedKernel,
     OptAp => Optional Apply SharedKernel,
-    OptBind => Optional Bind Legacy,
+    OptBind => Optional Bind SharedKernel,
     OptTraverse => Optional Traverse SharedKernel,
     OptCollect => Optional Collect SharedKernel,
-    ResultSuccess => Result Pure Legacy,
-    ResMap => Result Map Legacy,
+    ResultSuccess => Result Pure SharedKernel,
+    ResMap => Result Map SharedKernel,
     ResAp => Result Apply SharedKernel,
-    ResBind => Result Bind Legacy,
+    ResBind => Result Bind SharedKernel,
     ResTraverse => Result Traverse SharedKernel,
     ResCollect => Result Collect ResultCollection,
     ResBimap => Result Bimap SharedKernel,
@@ -519,7 +514,7 @@ contextual_operations! {
     ActionBind => Action Bind Action,
     ActionTraverse => Action Traverse Action,
     ActionCollect => Action Collect Action,
-    SequencePure => Sequence Pure Legacy,
+    SequencePure => Sequence Pure SharedKernel,
     SeqAp => Sequence Apply SharedKernel,
     SeqBind => Sequence Bind SharedKernel,
     SeqCollect => Sequence Collect SharedKernel,

@@ -546,3 +546,8 @@ python3 -B benchmarks/tabula.py BEFORE target/release/flux --rows 8192 --runs 3 
 The [benchmark directory](../benchmarks) also contains standalone
 compiler, tacit, relational and REPL timings and independent correctness
 oracles. Compare like workloads and opt into larger runs with explicit budgets.
+
+An otherwise unconstrained direct `@:` source defaults to a sequence.
+This is a current inference choice rather than a second execution route.
+An expected container or an explicit `functor` constraint supplies the
+evidence for a different or polymorphic source.

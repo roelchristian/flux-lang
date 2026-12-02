@@ -102,8 +102,8 @@ impl Engine<'_> {
             {
                 self.record_types(n, xs)?
             }
-            "^0" | "^1" => {
-                let (payload, result) = self.result_constructor(n, want);
+            "^0" => {
+                let (payload, result) = self.result_failure_signature(want);
                 self.unify(&xs[0], &payload)?;
                 result
             }
@@ -135,38 +135,16 @@ impl Engine<'_> {
                 Type::Table(b(Type::Record(self.row(&row)?)))
             }
 
-            "opt.map" | "opt.bind" => {
-                let (a0, b0) = (self.cx.fresh(), self.cx.fresh());
-                let out = if n == "opt.bind" {
-                    o(b0.clone())
-                } else {
-                    b0.clone()
-                };
-                self.unify(&xs[1], &o(a0.clone()))?;
-                self.unify(&xs[0], &f(a0, out))?;
-                o(b0)
-            }
             "opt.result" => {
                 let item = self.cx.fresh();
                 self.unify(&xs[1], &o(item.clone()))?;
                 result(item, xs[0].clone())
             }
-            "res.map" | "res.bind" | "res.maperr" => {
+            "res.maperr" => {
                 let (a0, e0, mapped) = (self.cx.fresh(), self.cx.fresh(), self.cx.fresh());
                 self.unify(&xs[1], &result(a0.clone(), e0.clone()))?;
-                if n != "res.maperr" {
-                    let output = result(mapped.clone(), e0);
-                    let callback = if n == "res.bind" {
-                        output.clone()
-                    } else {
-                        mapped
-                    };
-                    self.unify(&xs[0], &f(a0, callback))?;
-                    output
-                } else {
-                    self.unify(&xs[0], &f(e0, mapped.clone()))?;
-                    result(a0, mapped)
-                }
+                self.unify(&xs[0], &f(e0, mapped.clone()))?;
+                result(a0, mapped)
             }
             "res.partition" => {
                 let (a0, e0) = (self.cx.fresh(), self.cx.fresh());
@@ -353,7 +331,6 @@ impl Engine<'_> {
                     }
                 }
             }
-            "?1" => o(xs[0].clone()),
             "??" => {
                 self.unify(&xs[1], &o(xs[0].clone()))?;
                 xs[0].clone()
