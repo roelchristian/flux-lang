@@ -1248,6 +1248,12 @@ fn every_runtime_registry_entry_has_a_strict_fixture() {
     .chain(["\0contractio.contract", "\0contractio.pair-map"])
     // Internal checked dispatch for =.[.id] in language/clavis.rs (table and sequence).
     .chain(["df.distinctby"])
+    // The strict product and dictionary entry cases live in language/comprehensio_v.rs.
+    .chain([
+        "\0comprehensio.zip-product",
+        "\0comprehensio.cartesian-product",
+        "\0comprehensio.entries",
+    ])
     .chain(
         EFFECTS
             .iter()
