@@ -1376,6 +1376,28 @@ retains the checked result layout. A summary can be scalar or structured;
 it is neither unwrapped nor executed if it returns a contextual value.
 For example, `=:/ .city (+/ .amount) rows` yields one sum per city.
 
+### Counted sequence products
+
+`*.N S1 … SN` forms aligned tuples from strict, equal-length sequences.
+`*:N S1 … SN` forms their Cartesian product in source order, with the
+rightmost source varying fastest. Each result is a flat N-field tuple;
+elements from different sources may have different types.
+
+```flux
+aligned := *.3 [1z 2z] ["a" "b"] [1b 0b]
+crossed := *:3 [1z 2z] ["a" "b"] [1b]
+zip_three => *.3
+cartesian_three := &*:3
+```
+
+The attached unsuffixed width is 2–64 and fixes operand count before
+checking. Source expressions evaluate once, left to right. An unequal
+aligned length is a diagnostic, never silent truncation. An empty Cartesian
+operand makes the result empty after all source expressions have evaluated.
+The Cartesian cardinality is checked against runtime limits before result
+allocation. These forms do not change the binary operators or introduce
+dense or lazy product semantics.
+
 ### Sequence comprehensions
 
 `[PROJECTION ; SOURCE]` constructs a sequence. An authored semicolon at
@@ -1485,6 +1507,15 @@ first := stream.collect (stream.take 3n pairs)
 
 Here `first` is `[(1, 1) (2, 1) (2, 2)]`. Strict comprehensions
 retain their own materialization and evaluation barriers.
+
+### Ordered dictionary entry sources
+
+In an eager named sequence, table or dictionary comprehension, a two-slot
+pattern can enumerate a dictionary as `(KEY, VALUE): DICTIONARY`. Entries
+keep insertion order, and each tuple is passed to the same checked generator
+callback as a sequence item. The complete source stage is formed before
+the dependent projection. This is not an implicit conversion of streams,
+contextual values or dense axes.
 
 ### Table and dictionary comprehensions
 

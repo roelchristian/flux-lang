@@ -76,6 +76,7 @@ mod vicinia;
 mod vicinitas;
 mod vocatio;
 
+mod comprehensio_v;
 mod traversatio_dense;
 mod traversatio_ordered;
 mod vinculum;

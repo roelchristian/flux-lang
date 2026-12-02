@@ -994,7 +994,15 @@ fn lex_with<
                         Error::new(i, format!("retired operator {op}")).with_excerpt(i + op.len())
                     );
                 }
-                i + op.len()
+                let end = i + op.len();
+                if APPLICATIO
+                    && matches!(op, "*." | "*:")
+                    && bytes.get(end).is_some_and(u8::is_ascii_digit)
+                {
+                    numeral_end(bytes, end)?
+                } else {
+                    end
+                }
             }
         };
         emit(start, i);

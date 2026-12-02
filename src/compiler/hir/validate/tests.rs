@@ -1502,3 +1502,37 @@ fn aligned_application_independently_rejects_forged_operand_and_result_evidence(
         assert!(validate(&forged).is_err(), "accepted forged node {id}");
     }
 }
+
+#[test]
+fn counted_products_and_dictionary_entry_stages_recheck_shapes() {
+    for (source, operation) in [
+        ("out := *.3 [1z] [\"tag\"] [0b]", CoreOp::SequenceZipProduct),
+        (
+            "out := *:3 [1z] [\"tag\"] [0b]",
+            CoreOp::SequenceCartesianProduct,
+        ),
+        (
+            "out := [(k, v) ; (k, v): #{\"x\": 1z}]",
+            CoreOp::ComprehensionEntries,
+        ),
+    ] {
+        let syntax = crate::parser::parse(source).unwrap();
+        let names = crate::resolve::resolve(&syntax).unwrap();
+        let types = crate::infer::infer(&syntax, &names).unwrap();
+        let hir = lower(&syntax, &types, &names).unwrap();
+        validate(&hir).unwrap();
+        let index = hir
+            .arena
+            .iter()
+            .position(|node| {
+                matches!(
+                    node.kind,
+                    ExprKind::Call(Target::Builtin(op), _) if op == operation
+                )
+            })
+            .expect("checked product or entry generator");
+        let mut forged = hir.clone();
+        forged.arena[index].ty = Type::Seq(Box::new(Type::Prim(Prim::Z)));
+        assert!(validate(&forged).is_err(), "{operation:?}");
+    }
+}

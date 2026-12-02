@@ -105,6 +105,14 @@ impl Parser {
             .as_ref()
             .map(OperatorForm::layout)
             .unwrap_or_default();
+        if let Some(OperatorForm::Product(form)) = operator {
+            let Expr::Call(_, sources) =
+                self.call(t.text, form.width, effect, form.span.clone())?
+            else {
+                unreachable!("product operands parse as a call")
+            };
+            return Ok(form.call(sources, &mut self.origins));
+        }
         if let Some(OperatorForm::Contraction(form)) = operator {
             let mark = self.origins.len();
             let mapper = self.contraction_mapper(&form)?;
@@ -460,6 +468,9 @@ impl Parser {
                 }
                 let operator =
                     self.resolved_operator_form(self.pos - 1, OperatorPosition::Reference)?;
+                if let Some(OperatorForm::Product(form)) = operator {
+                    return Ok(form.reference(&mut self.origins));
+                }
                 if let Some(OperatorForm::Contraction(form)) = operator {
                     let mark = self.origins.len();
                     let mapper = self.contraction_mapper(&form)?;
@@ -706,6 +717,15 @@ impl Parser {
                 return Ok(expression);
             }
             let operator = self.resolved_operator_form(self.pos, OperatorPosition::Reference)?;
+            if let Some(OperatorForm::Product(form)) = operator {
+                self.pos = form.end;
+                let expression = form.reference(&mut self.origins);
+                return Ok(super::originated(
+                    expression,
+                    Some(form.span),
+                    &mut self.origins,
+                ));
+            }
             if let Some(OperatorForm::Contraction(form)) = operator {
                 let mark = self.origins.len();
                 let mapper = self.contraction_mapper(&form)?;

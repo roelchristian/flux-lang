@@ -29,6 +29,8 @@ for later snapshots.
 
 ## Draft 0.87 Concordia IV
 
+- Comprehensio V: add counted strict aligned and Cartesian sequence products,
+  and enumerate dictionaries in checked eager key/value generators.
 - Vinculum: bind irrefutable tuple and record patterns from one evaluated
   source in declarations and named comprehensions; keep dense axis rules
   and the existing demand and enumeration contracts.

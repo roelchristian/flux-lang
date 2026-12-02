@@ -28,6 +28,7 @@ pub(crate) use operator_form::attached_operator_edge;
 mod origins;
 mod patterns;
 mod pipelines;
+mod products;
 mod program;
 mod structural;
 pub(crate) use structural::{is_same_key_scope, update_builtin as structural_update_builtin};

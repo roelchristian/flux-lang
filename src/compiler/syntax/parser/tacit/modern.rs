@@ -473,7 +473,44 @@ impl Parser {
             .as_ref()
             .map(OperatorForm::layout)
             .unwrap_or_default();
-        let kind = if let Some(OperatorForm::Contraction(form)) = operator {
+        let kind = if let Some(OperatorForm::Product(form)) = operator {
+            if matches!(position, Position::Callback) {
+                let mark = self.origins.len();
+                let reference = form.reference(&mut self.origins);
+                Kind::Nested(reference, self.origins.split_off(mark))
+            } else {
+                let explicit = matches!(position, Position::Root) && !boundary(self.peek());
+                let mut args = Vec::with_capacity(form.width);
+                if explicit {
+                    for _ in 0..form.width {
+                        args.push(self.modern_term(level, cx, Position::Branch, captures)?);
+                    }
+                    self.record_operator_application(
+                        form.span.clone(),
+                        args.iter().map(|arg| arg.span.clone()),
+                        true,
+                    );
+                } else {
+                    if cx.cx.arity != form.width {
+                        return Err(
+                            Error::new(start, "a bare product needs matching tacit arity")
+                                .with_excerpt(form.span.end),
+                        );
+                    }
+                    args.extend((0..form.width).map(|i| Tacit {
+                        kind: Kind::Input(i),
+                        span: form.span.clone(),
+                    }));
+                }
+                Kind::Direct(
+                    form.operation.into(),
+                    vec![Tacit {
+                        kind: Kind::Pair(args),
+                        span: form.span,
+                    }],
+                )
+            }
+        } else if let Some(OperatorForm::Contraction(form)) = operator {
             let mark = self.origins.len();
             let mapper = self.contraction_mapper(&form)?;
             let mapper = (mapper, self.origins.split_off(mark));

@@ -396,6 +396,27 @@ pub static REGISTRY: &[Builtin] = with_math_catalog!(math_registry(
         Table,
         Collection
     ),
+    internal!(
+        ComprehensionEntries,
+        "\0comprehensio.entries",
+        1,
+        Household,
+        Collection
+    ),
+    internal!(
+        SequenceZipProduct,
+        "\0comprehensio.zip-product",
+        1,
+        Household,
+        Collection
+    ),
+    internal!(
+        SequenceCartesianProduct,
+        "\0comprehensio.cartesian-product",
+        1,
+        Household,
+        Collection
+    ),
     internal!(InclusiveScan, "\0derivatio.scan", 2, Fold, Collection),
     internal!(
         ArrayInclusiveScanAxis,
