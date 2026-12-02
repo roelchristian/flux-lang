@@ -1,0 +1,62 @@
+<< "act"
+<< "res"
+
+>> (acquisition, acquisition_error, use_error, make, pure, map, bind, using)
+
+-- A successful pending action carries its token and every outstanding
+-- release action, ordered newest first. Each force creates a fresh stack.
+
+acquisition[~r, ~x, ~c] ::
+    pending : !((~r, [!(() ^ ~c)]) ^ acquisition_error[~x, ~c])
+
+acquisition_error[~x, ~c] ::
+    | acquisition_failed ~x [() ^ ~c]
+
+use_error[~x, ~e, ~c] ::
+    | open_failed acquisition_error[~x, ~c]
+    | use_failed ~e [() ^ ~c]
+    | close_failed [() ^ ~c]
+
+make(open: !(~r ^ ~x), close: ~r -> !(() ^ ~c)): acquisition[~r, ~x, ~c] := acquisition =>
+    pending := act.map (\ outcome ->
+        res.map (\ token -> (token, [act.bind close (act.pure token)]))
+            (res.maperr (\ error -> acquisition_failed error []) outcome)) open
+
+pure(value: ~r): acquisition[~r, ~x, ~c] := acquisition =>
+    pending := act.pure (^1 (value, []))
+
+map(f: ~r -> ~s, plan: acquisition[~r, ~x, ~c]): acquisition[~s, ~x, ~c] := acquisition =>
+    pending := act.map (\ outcome -> res.map (\ opened -> (@ f (.1 opened), .2 opened)) outcome) (.pending plan)
+
+append_closed(closed: [() ^ ~c], error: acquisition_error[~x, ~c]): acquisition_error[~x, ~c] := ?= error =>
+    acquisition_failed primary previous : acquisition_failed primary (+: previous closed)
+
+next_open(next: ~r -> acquisition[~s, ~x, ~c], opened: (~r, [!(() ^ ~c)])): !((~s, [!(() ^ ~c)]) ^ acquisition_error[~x, ~c]) :=
+    act.bind (\ outcome ->
+        ?= res.optional outcome =>
+            ?1 inner : act.pure (^1 (.1 inner, +: (.2 inner) (.2 opened)))
+            ?0 : act.map (\ closed -> res.maperr (@ &append_closed closed) outcome)
+                (act.collect (.2 opened))) (.pending (@ next (.1 opened)))
+
+bind(next: ~r -> acquisition[~s, ~x, ~c], plan: acquisition[~r, ~x, ~c]): acquisition[~s, ~x, ~c] := acquisition =>
+    pending := act.bind (\ outcome ->
+        act.map &res.join (act.traverse (@ &next_open next) outcome)) (.pending plan)
+
+-- Keep the first failed Result itself, so mapping its payload below also
+-- retains that release's original origin and diagnostic.
+
+first_failure(outcomes: [() ^ ~c]): () ^ ~c :=
+    /: (\ selected -> \ outcome -> ? (res.ok selected) outcome selected) (^1 ()) outcomes
+
+settle(primary: ~a ^ ~e, closed: [() ^ ~c]): ~a ^ use_error[~x, ~e, ~c] := ?= res.optional primary =>
+    ?1 value : res.map (\ unused -> value) (res.maperr (\ error -> close_failed closed) (first_failure closed))
+    ?0 : res.maperr (\ error -> use_failed error closed) primary
+
+use_opened(consume: ~r -> !(~a ^ ~e), opened: (~r, [!(() ^ ~c)])): !(~a ^ use_error[~x, ~e, ~c]) :=
+    act.bind (\ primary ->
+        act.map (\ closed -> settle primary closed) (act.collect (.2 opened)))
+        (act.bind consume (act.pure (.1 opened)))
+
+using(consume: ~r -> !(~a ^ ~e), plan: acquisition[~r, ~x, ~c]): !(~a ^ use_error[~x, ~e, ~c]) :=
+    act.bind (\ outcome ->
+        act.map &res.join (act.traverse (@ &use_opened consume) (res.maperr &open_failed outcome))) (.pending plan)

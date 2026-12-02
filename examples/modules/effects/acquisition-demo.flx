@@ -1,0 +1,30 @@
+<< "./acquisition.flx" : acq
+
+open(label: s, value: z): !(z ^ s) := ! =>
+    stamp := ! print ("open", label)
+    ^1 value
+
+close(label: s, value: z): !(() ^ s) := ! =>
+    stamp := ! print ("close", label, value)
+    ^1 ()
+
+inner(outer: z): acq.acquisition[(z, z), s, s] :=
+    acq.map (\ token -> (outer, token))
+        (acq.make (open "inner" (+ outer 3z)) (\ token -> close "inner" token))
+
+third(pair: (z, z)): acq.acquisition[(z, z, z), s, s] :=
+    acq.map (\ token -> (.1 pair, .2 pair, token))
+        (acq.make (open "third" (+ (.2 pair) 2z)) (\ token -> close "third" token))
+
+consume(tokens: (z, z, z)): !(z ^ s) := ! =>
+    stamp := ! print ("use", tokens)
+    ^1 (+ (+ (.1 tokens) (.2 tokens)) (.3 tokens))
+
+outer := acq.make (open "outer" 4z) (\ token -> close "outer" token)
+resources := acq.bind &third (acq.bind &inner outer)
+pending := acq.using &consume resources
+
+!^ =>
+    ! print "constructed"
+    ! print (! pending)
+    ! print (! pending)

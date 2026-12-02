@@ -18,6 +18,10 @@ for later snapshots.
 
 ## Draft 0.87 Concordia IV
 
+- Add source-level [composable acquisitions](examples/modules/effects/acquisition.md)
+  with suspended dependent bind, reverse release order, and complete typed
+  cleanup outcomes. Use existing iterative action plans and flat release
+  lists without changing native stack guards or bracket helper contracts.
 - Ordinatio II: share a checked, stable ordering permutation across
   sequence and table sorts, deferred queries, and grading. Track scratch,
   poll cancellation, and preserve input order on ties in either direction.
