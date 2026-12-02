@@ -59,6 +59,7 @@ mod running_aggregation;
 mod semantica;
 mod sequence_patterns;
 mod sequences;
+mod structura_iii;
 mod symbolic_calculus_phase1;
 mod symbolic_calculus_phase2;
 mod tacit;

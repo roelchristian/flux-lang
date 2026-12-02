@@ -61,7 +61,7 @@ enum Kind {
     Compose(Box<Tacit>, Box<Tacit>),
     BindCompose(Box<Tacit>, Box<Tacit>),
     SameKeyJoin(String, Box<Tacit>, Box<Tacit>, Box<Tacit>),
-    EditBundle(String, Vec<Tacit>),
+    EditBundle(Vec<&'static str>, Vec<Tacit>),
     Chain(Vec<Tacit>),
     Pair(Vec<Tacit>),
     Sequence(Vec<Tacit>),

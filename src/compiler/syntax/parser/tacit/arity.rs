@@ -155,6 +155,23 @@ impl Analyzer<'_> {
             }
             return self.term(end, depth + 1, false, false);
         }
+        if let Some(close) = self
+            .parser
+            .projection_bundle_end(start)
+            .filter(|&close| close < end)
+        {
+            self.at = close + 1;
+            if root && self.at < end && !boundary(self.text()) {
+                self.term(end, depth + 1, false, collect)?;
+            } else if collect {
+                if self.evidence.holes > 0 {
+                    return Err(self.parser.mixed_tacit_inputs(start).into());
+                }
+                self.evidence.shared_input = true;
+                self.evidence.require(self.parser, 1, start)?;
+            }
+            return Ok(());
+        }
         if let Some(form) = self.operator_form(start, OperatorPosition::Tacit)? {
             self.at = form.end();
             if form.consumes_tacit_operands(root) && self.at < end && !boundary(self.text()) {
@@ -227,6 +244,12 @@ impl Analyzer<'_> {
             "&" => {
                 if let Some((_, close)) = self.parser.permutation_at(self.at)? {
                     self.at = close;
+                } else if let Some(close) = self
+                    .parser
+                    .projection_bundle_end(self.at)
+                    .filter(|&close| close < end)
+                {
+                    self.at = close + 1;
                 } else if let Some(form) =
                     self.operator_form(self.at, OperatorPosition::Reference)?
                 {
@@ -319,11 +342,12 @@ impl Analyzer<'_> {
                         {
                             self.at += 1;
                         }
-                        if self.text() != ":=" {
+                        let transform = word == ".@{" || self.text() == "=>";
+                        if self.text() != ":=" && !(word == ".={" && self.text() == "=>") {
                             break;
                         }
                         self.at += 1;
-                        self.term(close, depth + 1, false, collect && word == ".={")?;
+                        self.term(close, depth + 1, false, collect && !transform)?;
                         if matches!(self.text(), "," | ITEM_BOUNDARY) {
                             self.at += 1;
                         } else {
@@ -444,6 +468,14 @@ impl Analyzer<'_> {
         if let Some((_, close)) = self.parser.permutation_at(start)? {
             self.at = close;
             return self.ordinary_operands(0..1, end, depth, |_| true);
+        }
+        if let Some(close) = self
+            .parser
+            .projection_bundle_end(start)
+            .filter(|&close| close < end)
+        {
+            self.at = close + 1;
+            return self.ordinary(end, depth + 1);
         }
         if let Some(form) = self.operator_form(start, OperatorPosition::Ordinary)? {
             self.at = form.end();
@@ -581,8 +613,17 @@ impl Analyzer<'_> {
                 && self.parser.surface_syntax() == super::super::SyntaxPolicy::Canonical
                 && callback(i)
             {
+                if let Some(close) = self
+                    .parser
+                    .projection_bundle_end(self.at)
+                    .filter(|&close| close < end)
+                {
+                    self.at = close + 1;
+                    continue;
+                }
                 if let Some((_, close)) = self.parser.permutation_at(self.at)? {
                     self.at = close;
+                    continue;
                 } else if let Some(form) =
                     self.operator_form(self.at, OperatorPosition::Reference)?
                 {

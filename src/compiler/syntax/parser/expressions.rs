@@ -254,7 +254,11 @@ impl Parser {
                 let historical_dot = (self.surface_syntax() == super::SyntaxPolicy::Historical
                     && t.start == t.end)
                     .then_some(t.start);
-                self.record_fields(effect, historical_dot).map(Expr::Record)
+                if matches!(self.grammar, super::MigrationProfile::Current) {
+                    self.expanded_structural_record(effect, t.start)
+                } else {
+                    self.record_fields(effect, historical_dot).map(Expr::Record)
+                }
             }
             "{." => Err(Error::new(
                 t.start,
@@ -423,6 +427,18 @@ impl Parser {
                     &mut self.origins,
                 ))
             }
+            "." if self.projection_bundle_end(self.pos - 1).is_some() => {
+                let dot = self.pos - 1;
+                let close = self.projection_bundle_end(dot).expect("selector list");
+                let bundle = self.projection_bundle_reference(dot, close)?;
+                let bundle = super::originated(
+                    bundle,
+                    Some(t.start..self.toks[close].end),
+                    &mut self.origins,
+                );
+                let root = self.expr(effect)?;
+                Ok(Expr::Call("@".into(), vec![bundle, root]))
+            }
             "." => Ok(tacit::identity(t.start..t.end, &mut self.origins)),
             "@*" | "@?" => {
                 self.admit_tacit_hook(&t)?;
@@ -456,6 +472,12 @@ impl Parser {
                             n.start..n.end,
                             &mut self.origins,
                         ));
+                    }
+                }
+                let dot = self.pos - 1;
+                if n.text == "." {
+                    if let Some(close) = self.projection_bundle_end(dot) {
+                        return self.projection_bundle_reference(dot, close);
                     }
                 }
                 let operator =
@@ -577,38 +599,111 @@ impl Parser {
                 )
                 .with_excerpt(dot + 1));
             }
-            let n = self.ident()?;
-            if !seen.insert(n.clone()) {
-                return self.err(format!("duplicate record field `{n}`"));
-            }
-            let value = if historical_dot.is_none()
-                && self.surface_syntax() == super::SyntaxPolicy::Canonical
-                && matches!(self.peek(), "," | "}" | super::ITEM_BOUNDARY)
-            {
-                let token = &self.toks[self.pos - 1];
-                if !matches!(
-                    self.expression_binding(token)?,
-                    Some(Binding::Value | Binding::Constructor(0))
-                ) {
-                    return Err(Error::new(
-                        token.start,
-                        format!("no value in scope for record field pun `{n}`"),
-                    )
-                    .with_excerpt(token.end));
-                }
-                let value = Expr::Name(self.canonical(&n));
-                self.origins
-                    .push(Origin::new(&value, Some(token.start..token.end)));
-                value
-            } else {
-                self.expect(":=")?;
-                self.expr(effect)?
-            };
-            fields.push((n, value));
+            fields.push(self.record_entry(effect, historical_dot, &mut seen)?);
             self.data_separator()?;
         }
         Ok(fields)
     }
+    fn record_entry(
+        &mut self,
+        effect: bool,
+        historical_dot: Option<usize>,
+        seen: &mut HashSet<String>,
+    ) -> PResult<(String, Expr)> {
+        let n = self.ident()?;
+        if !seen.insert(n.clone()) {
+            return self.err(format!("duplicate record field `{n}`"));
+        }
+        let value = if historical_dot.is_none()
+            && self.surface_syntax() == super::SyntaxPolicy::Canonical
+            && matches!(self.peek(), "," | "}" | super::ITEM_BOUNDARY)
+        {
+            let token = &self.toks[self.pos - 1];
+            if !matches!(
+                self.expression_binding(token)?,
+                Some(Binding::Value | Binding::Constructor(0))
+            ) {
+                return Err(Error::new(
+                    token.start,
+                    format!("no value in scope for record field pun `{n}`"),
+                )
+                .with_excerpt(token.end));
+            }
+            let value = Expr::Name(self.canonical(&n));
+            self.origins
+                .push(Origin::new(&value, Some(token.start..token.end)));
+            value
+        } else {
+            self.expect(":=")?;
+            self.expr(effect)?
+        };
+        Ok((n, value))
+    }
+
+    // Track each left-associative merge in postorder. Complete record
+    // chunks and each spread operand run once, in written order.
+    fn expanded_structural_record(&mut self, effect: bool, start: usize) -> PResult<Expr> {
+        let mut left = None;
+        let mut local = Vec::new();
+        let mut seen = HashSet::new();
+        let mut spreads = 0;
+        while !self.eat("}") {
+            if self.eat("..") {
+                spreads += 1;
+                let span = self.toks[self.pos - 1].start..self.toks[self.pos - 1].end;
+                if spreads > structural::MAX_EDITS || self.depth + spreads * 2 >= 256 {
+                    return Err(Error::new(
+                        span.start,
+                        "record expansion exceeds the spread limit",
+                    )
+                    .with_excerpt(span.end));
+                }
+                if !local.is_empty() {
+                    let fields = Expr::Record(std::mem::take(&mut local));
+                    let fields = super::originated(fields, None, &mut self.origins);
+                    left = Some(self.append_record_chunk(left, fields, span.clone()));
+                }
+                if left.is_none() {
+                    left = Some(super::originated(
+                        Expr::Record(Vec::new()),
+                        None,
+                        &mut self.origins,
+                    ));
+                }
+                let operand = self.expr(effect)?;
+                left = Some(self.append_record_chunk(left, operand, span));
+            } else {
+                local.push(self.record_entry(effect, None, &mut seen)?);
+            }
+            self.data_separator()?;
+        }
+        if spreads == 0 {
+            return Ok(Expr::Record(local));
+        }
+        if !local.is_empty() {
+            let fields = super::originated(Expr::Record(local), None, &mut self.origins);
+            let span = start..self.toks[self.pos - 1].end;
+            left = Some(self.append_record_chunk(left, fields, span));
+        }
+        // The enclosing ordinary expression applies the final source span.
+        self.origins.pop();
+        let result = left.expect("at least one spread");
+        // Even a lone spread is structural-record construction, not an
+        // unchecked identity on an arbitrary value.
+        Ok(result)
+    }
+
+    fn append_record_chunk(&mut self, left: Option<Expr>, right: Expr, span: Range<usize>) -> Expr {
+        match left {
+            Some(left) => super::originated(
+                Expr::Call("rec.merge".into(), vec![left, right]),
+                Some(span),
+                &mut self.origins,
+            ),
+            None => right,
+        }
+    }
+
     fn counted_application(&mut self, operator: &Token, effect: bool) -> PResult<Expr> {
         let spelling = operator.text.as_str();
         let (form, _) = ApplicationForm::counted(spelling).expect("counted application");
@@ -686,6 +781,12 @@ impl Parser {
     /// expression computing a function value.
     pub(super) fn callback_operand(&mut self, effect: bool) -> PResult<Expr> {
         if self.surface_syntax() == SyntaxPolicy::Canonical {
+            if let Some(close) = self.projection_bundle_end(self.pos) {
+                let dot = self.pos;
+                let span = self.toks[dot].start..self.toks[close].end;
+                let bundle = self.projection_bundle_reference(dot, close)?;
+                return Ok(super::originated(bundle, Some(span), &mut self.origins));
+            }
             if self.peek() == ".{" {
                 let start = self.offset();
                 let expression = self.standalone_tacit_operand()?;

@@ -698,6 +698,41 @@ impl Parser {
             Kind::Direct(qualifier.builtin.canonical.into(), args)
         } else {
             match token.text.as_str() {
+                "." if self.projection_bundle_end(self.pos - 1).is_some() => {
+                    let dot = self.pos - 1;
+                    let close = self.projection_bundle_end(dot).expect("selector list");
+                    let mark = self.origins.len();
+                    let bundle = self.projection_bundle_reference(dot, close)?;
+                    let span = token.start..self.toks[close].end;
+                    let detached = self.origins.split_off(mark);
+                    if matches!(position, Position::Callback) {
+                        return Ok(Tacit {
+                            kind: Kind::Nested(bundle, detached),
+                            span,
+                        });
+                    }
+                    let bundle = Tacit {
+                        kind: Kind::Embedded(bundle, detached),
+                        span: span.clone(),
+                    };
+                    let root = if matches!(position, Position::Root) && !boundary(self.peek()) {
+                        self.modern_term(level, cx, Position::Branch, captures)?
+                    } else {
+                        if cx.cx.arity != 1 {
+                            return Err(Error::new(
+                                start,
+                                "a bare projection bundle needs unary input",
+                            )
+                            .with_excerpt(span.end));
+                        }
+                        self.mark_tacit_projection(cx)?;
+                        Tacit {
+                            kind: Kind::Input(0),
+                            span,
+                        }
+                    };
+                    Kind::Direct("@".into(), vec![bundle, root])
+                }
                 "." => {
                     self.mark_tacit_projection(cx)?;
                     if cx.cx.arity != 1 {
@@ -918,6 +953,7 @@ impl Parser {
                 ".={" | ".@{" if self.surface_syntax() == SyntaxPolicy::Canonical => {
                     let mut fields = Vec::new();
                     let mut edits = Vec::new();
+                    let mut operations = Vec::new();
                     while !self.eat("}") {
                         let field = self.bundled_path()?;
                         structural::check_edit_path(&mut fields, &field)?;
@@ -928,8 +964,13 @@ impl Parser {
                             kind: Kind::Embedded(lens, self.origins.split_off(mark)),
                             span: field.start..field.end,
                         });
-                        self.expect(":=")?;
-                        let value = if token.text == ".@{" {
+                        let op = self.bundle_entry_operator(&token.text)?;
+                        operations.push(
+                            structural::update_builtin(op)
+                                .expect("edit operation")
+                                .canonical,
+                        );
+                        let value = if op == ".@" {
                             let callback = self.modern_callback(level, cx, 1, captures)?;
                             let span = callback.span.clone();
                             Tacit {
@@ -953,7 +994,7 @@ impl Parser {
                     } else {
                         self.modern_term(level, cx, Position::Branch, captures)?
                     });
-                    Kind::EditBundle(token.text.clone(), edits)
+                    Kind::EditBundle(operations, edits)
                 }
                 ".=" | ".@" => {
                     let field = self.next()?;
@@ -1018,6 +1059,7 @@ impl Parser {
                     Kind::Nested(nested, self.origins.split_off(mark))
                 }
                 "&" if matches!(position, Position::Callback)
+                    || self.projection_bundle_end(self.pos).is_some()
                     || self.derivative_candidate(self.pos)
                     || self.contraction_skeleton(self.pos).is_some() =>
                 {

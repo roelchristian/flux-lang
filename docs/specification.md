@@ -1250,6 +1250,19 @@ unwrapping of optional or result values. Whitespace separates two independent
 prefix selectors, as in `.value .latest x`. Write that space when
 migrating older source that treated adjacent selectors independently.
 
+An attached projection bundle shares one root without constructing a table:
+`.[.a .nested.b] root` yields a tuple, while
+`.[first := .a, second := .nested.b] root` yields an ordered structural
+record. Tuple bundles take two or more paths separated by spaces or commas.
+Named bundles use comma-separated, unique output labels. Both admit up to
+24 paths. The root is evaluated once before the paths, which use ordinary
+checked projection in written order. A bundle does not traverse an optional
+or a result. `&.[.a .b]` reifies a unary bundle; a registered callback
+position accepts the same form without `&`. A bare bundle in a unary tacit
+body consumes that input. Whitespace between `.` and `[` keeps the ordinary
+identity and sequence forms separate; only a complete attached selector
+list takes the new meaning.
+
 Use `.= PATH VALUE ROOT` to replace a field or `.@ PATH F ROOT` to
 transform it. These forms require an authored path of named, total record
 fields. They preserve the root's checked type, field order and unchanged
@@ -1259,14 +1272,25 @@ or execute an action. First-class lenses remain available for dynamically
 chosen paths. In a unary tacit body the root may be omitted.
 
 Bundle independent edits with `.={status := "closed", customer.active := 0b} row`
-or `.@{customer.name := normalize, amount := (* . 2z)} row`. Each key is a
-bare, attached path of named fields. Duplicate paths and paths that contain
+or `.@{customer.name := normalize, amount := (* . 2z)} row`. Mix
+replacement and transformation in a single replacement bundle with
+`.={status := "closed", customer.name => normalize} row`: `:=` replaces
+and `=>` transforms. The original `.@{` continues to use `:=` for
+transformations. Each key is a bare, attached path of named fields. Duplicate paths and paths that contain
 another edit path are rejected, in either order. Sibling paths are allowed.
 An edit bundle contains one to twelve entries. Evaluate edit operands once
 in source order, then evaluate the root once, then perform edits in source
 order. Transformations receive the old value of their selected field.
 These are the same checked immutable field operations as `.=` and `.@`;
 there is no implicit forcing, unwrapping, or mutation.
+
+In an ordinary anonymous structural record, `.{ .. prefix, total := 3z,
+.. suffix }` expands records in written order without overwriting. Each
+operand is evaluated once. Expansion uses the same checked disjoint row
+merge as `rec.merge`, including its restriction on extending an open
+left-hand row. A duplicate label is an error whether explicit or supplied
+by a spread. A record admits up to twelve spread operands. Nominal
+constructors and tacit record products do not admit spread entries.
 
 A field name alone, `.{site, slot}`, uses the corresponding lexical value
 and keeps the authored field order. A structural record in a tacit body may
