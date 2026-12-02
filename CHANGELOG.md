@@ -20,9 +20,20 @@ for later snapshots.
 
 ## Unreleased
 
-- Remove obsolete canonical-mode flags and Rust syntax selectors. Successful
-  preparation exposes checked HIR directly; historical source still uses
-  migration, not the ordinary parser.
+- **Expurgatio:** Remove the obsolete canonical-mode flag, Rust syntax
+  selectors and no-op preparation policy. Successful preparation exposes
+  checked HIR directly.
+- Ordinary parsing and module loading no longer carry historical profiles
+  or rewrite state. Historical and intermediate conversion use the
+  [pinned converter](docs/migration.md#frozen-converter-handoff).
+- Retire the old `table` native namespace in favor of `df`. Do not
+  substitute the numerically distinct `stats.sd` with `stat.sd`.
+- Share callable elaboration, contextual kernels, structural access and
+  ordered traversal. Reuse checked contraction geometry, key lookup and
+  table views while retaining resource-sensitive fallbacks.
+- Consolidate loaded-graph preparation across embedding, CLI and REPL.
+  Ordinary inference, independent HIR admission, and runtime fixtures now
+  use canonical source. Older private syntax comparisons remain test-only.
 
 ## Draft 0.89 Economia II
 

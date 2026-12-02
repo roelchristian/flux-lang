@@ -7,7 +7,7 @@ use crate::{
 use std::collections::HashMap;
 
 fn program(source: &str) -> HirProgram {
-    let syntax = crate::parser::parse_historical(source).unwrap();
+    let syntax = crate::parser::parse(source).unwrap();
     crate::semantic::prepare(&syntax, crate::semantic::Mode::Script)
         .unwrap()
         .hir()
@@ -45,11 +45,10 @@ fn loaded(p: &HirProgram, a: V, b: V) -> HashMap<SymbolId, V> {
 #[test]
 fn verifier_preserves_occurrences_order_source_mappings_and_memory_admission() {
     let p = program(
-        r#"
-        a := form [2n 2n] [1r 2r 3r 4r];
-        b := form [1n 2n] [10r 20r];
-        x := -: (+ a b);
-    "#,
+        r#"a := form [2n 2n] [1r 2r 3r 4r]
+b := form [1n 2n] [10r 20r]
+x := -: (+ a b)
+"#,
     );
     let root = root(&p, CoreOp::Negate);
     let values = loaded(
@@ -104,11 +103,10 @@ fn verifier_preserves_occurrences_order_source_mappings_and_memory_admission() {
 #[test]
 fn ordered_reduction_is_eligible_and_stays_left_associated() {
     let p = program(
-        r#"
-        a := form [1n 3n] [10000000000000000r -10000000000000000r 1r];
-        b := form [3n] [0r 0r -0.0r];
-        x := +/ (+ a b);
-    "#,
+        r#"a := form [1n 3n] [10000000000000000r -10000000000000000r 1r]
+b := form [3n] [0r 0r -0.0r]
+x := +/ (+ a b)
+"#,
     );
     let root = root(&p, CoreOp::Sum);
     let values = loaded(
@@ -132,11 +130,10 @@ fn ordered_reduction_is_eligible_and_stays_left_associated() {
 fn narrower_intermediate_is_not_speculatively_repeated_and_empty_leaves_are_valid() {
     let source = |shape, xs| {
         format!(
-            r#"
-        a:array[r] := form {shape} {xs};
-        b := form [2n 3n] [1r 2r 3r 4r 5r 6r];
-        x := + (-: a) b;
-    "#
+            r#"a:array[r] := form {shape} {xs}
+b := form [2n 3n] [1r 2r 3r 4r 5r 6r]
+x := + (-: a) b
+"#
         )
     };
     let p = program(&source("[2n 1n]", "[1r 2r]"));
@@ -149,11 +146,10 @@ fn narrower_intermediate_is_not_speculatively_repeated_and_empty_leaves_are_vali
     // Every stage is explicitly empty. The reduction still produces one
     // identity per row, even though empty inputs use generic backing.
     let p = program(
-        r#"
-        ys:[r] := [];
-        a := form [2n 0n] ys;
-        x := +/ (-: a);
-    "#,
+        r#"ys:[r] := []
+a := form [2n 0n] ys
+x := +/ (-: a)
+"#,
     );
     let a = packed(&[2, 0], &[]);
     let id = root(&p, CoreOp::Sum);
@@ -197,16 +193,14 @@ fn cli(
 #[test]
 fn mixed_dag_strided_rank_zero_and_bool_reduction_preserve_outputs_and_budgets() {
     let p = program(
-        r#"
-        a := |: (form [3n 2n] [-0.0r -1r 2r 3r 5r -1r]);
-        b := form [1n 3n] [0r 1r 2r];
-        c := form [] [-0.0r];
-        !^{
-            ! print (-: (+ a b));
-            ! print (+/ (- (* a b) c));
-            ! print (&&/ (&& (>= a b) (~ (< a c))));
-        };
-    "#,
+        r#"a := |: (form [3n 2n] [-0.0r -1r 2r 3r 5r -1r])
+b := form [1n 3n] [0r 1r 2r]
+c := form [] [-0.0r]
+!^ =>
+    ! print (-: (+ a b))
+    ! print (+/ (- (* a b) c))
+    ! print (&&/ (&& (>= a b) (~ (< a c))))
+"#,
     );
     let default = ResourcePolicy::default();
     let expected = cli(&p, default, false).unwrap();
@@ -238,12 +232,12 @@ fn mixed_dag_strided_rank_zero_and_bool_reduction_preserve_outputs_and_budgets()
 #[test]
 fn speculative_lane_failure_reports_the_earlier_source_operation() {
     let p = program(
-        r#"
-        a := form [2n] [1r 1.7976931348623157e308r];
-        b := form [2n] [1.7976931348623157e308r 1.7976931348623157e308r];
-        c := form [2n] [0r 1r];
-        !^{ ! print (+ (+ a b) (/ b c)); };
-    "#,
+        r#"a := form [2n] [1r 1.7976931348623157e308r]
+b := form [2n] [1.7976931348623157e308r 1.7976931348623157e308r]
+c := form [2n] [0r 1r]
+!^ =>
+    ! print (+ (+ a b) (/ b c))
+"#,
     );
     let id = root(&p, CoreOp::Add);
     let values: HashMap<_, _> = p
@@ -276,11 +270,13 @@ fn speculative_lane_failure_reports_the_earlier_source_operation() {
 #[test]
 fn when_layout_or_leaf_is_unsupported_the_probe_has_no_effects() {
     let p = program(
-        r#"
-        a := form [2n] [1r 2r];
-        leaf := !^{ ! print "once"; form [2n] [3r 4r] };
-        !^{ ! print (-: (+ a (^? ! leaf))); };
-    "#,
+        r#"a := form [2n] [1r 2r]
+leaf := !^ =>
+    ! print "once"
+    form [2n] [3r 4r]
+!^ =>
+    ! print (-: (+ a (^? ! leaf)))
+"#,
     );
     let output = cli(&p, ResourcePolicy::default(), true).unwrap();
     assert_eq!(output, "once\narray [2] [-4 -6]\n");
@@ -291,12 +287,12 @@ fn when_layout_or_leaf_is_unsupported_the_probe_has_no_effects() {
 fn packed_exact_to_real_admission_preserves_cast_bits_and_leaves_wide_values_ordinary() {
     use crate::hir_eval::{exact_i128, Domain};
     let p = program(
-        r#"
-        a := form [4n] [0z 9007199254740993z -9007199254740993z -9223372036854775808z];
-        b := form [4n] [0n 1n 1n 18446744073709551615n];
-        x := -: (+ (:r a) (:r b));
-        !^{ ! print x; };
-    "#,
+        r#"a := form [4n] [0z 9007199254740993z -9007199254740993z -9223372036854775808z]
+b := form [4n] [0n 1n 1n 18446744073709551615n]
+x := -: (+ (:r a) (:r b))
+!^ =>
+    ! print x
+"#,
     );
     let root = root(&p, CoreOp::Negate);
     let ints: [i64; 4] = [0, 9007199254740993, -9007199254740993, i64::MIN];
@@ -352,14 +348,12 @@ fn packed_exact_to_real_admission_preserves_cast_bits_and_leaves_wide_values_ord
 #[test]
 fn tiles_preserve_strided_coordinates_and_rows_across_tile_boundaries() {
     let p = program(
-        r#"
-        a := |: (:r (form [66n 3n] (.. 1 198)));
-        b := :r (form [1n 66n] (.. 1 66));
-        !^{
-            ! print (+/ (+ (-: a) b));
-            ! print (||/ (&& (>= a b) (~ (> a 8r))));
-        };
-    "#,
+        r#"a := |: (:r (form [66n 3n] (.. 1 198)))
+b := :r (form [1n 66n] (.. 1 66))
+!^ =>
+    ! print (+/ (+ (-: a) b))
+    ! print (||/ (&& (>= a b) (~ (> a 8r))))
+"#,
     );
     let limits = ResourcePolicy::default();
     let ordinary = cli(&p, limits, false).unwrap();
@@ -378,12 +372,11 @@ fn callback_regions_authenticate_aliases_and_admit_the_full_reference_schedule()
         types::{Prim, Type},
     };
     let p = program(
-        r#"
-        << "arr";
-        a := form [2n 2n] [1r -2r 3r -4r];
-        f:r -> r := &-:;
-        value := arr.map &-: (@: f a);
-    "#,
+        r#"<< "arr"
+a := form [2n 2n] [1r -2r 3r -4r]
+f:r -> r := &-:
+value := arr.map &-: (@: f a)
+"#,
     );
     let root = root(&p, CoreOp::ArrayMap);
     let r = Type::Prim(Prim::R);
@@ -425,16 +418,16 @@ fn callback_regions_authenticate_aliases_and_admit_the_full_reference_schedule()
 #[test]
 fn functional_regions_preserve_limits_before_observable_partial_operations() {
     let p = program(
-        r#"
-        << "math";
-        a := |: (form [2n 3n] [-0.0r 0r -2r 1e16r 1r -1e16r]);
-        b := form [1n 3n] [0b 1b 0b];
-        f:r -> r := &-:;
-        x := @: f (@: &-: a);
-        y := +/ (@: &-: x);
-        z := &&/ (@: &~ b);
-        !^{ ! print (x,y,z); };
-    "#,
+        r#"<< "math"
+a := |: (form [2n 3n] [-0.0r 0r -2r 1e16r 1r -1e16r])
+b := form [1n 3n] [0b 1b 0b]
+f:r -> r := &-:
+x := @: f (@: &-: a)
+y := +/ (@: &-: x)
+z := &&/ (@: &~ b)
+!^ =>
+    ! print (x,y,z)
+"#,
     );
     let policy = ResourcePolicy::default();
     assert_eq!(
@@ -461,23 +454,23 @@ fn functional_regions_preserve_limits_before_observable_partial_operations() {
     }
 
     let partial = program(
-        r#"
-        << "math";
-        a := form [1n 2n] [1.0e308r 1.0e308r];
-        b := form [1n 2n] [1r 1r];
-        !^{ ! print (+/ (@: &-: (/ a b))); };
-    "#,
+        r#"<< "math"
+a := form [1n 2n] [1.0e308r 1.0e308r]
+b := form [1n 2n] [1r 1r]
+!^ =>
+    ! print (+/ (@: &-: (/ a b)))
+"#,
     );
     let want = cli(&partial, policy, false).unwrap_err();
     assert_eq!(cli(&partial, policy, true).unwrap_err(), want);
     assert!(want.1.contains("nonfinite"), "{want:?}");
 
     let faults = program(
-        r#"
-        << "math";
-        a := form [1n 2n] [0r 1000r];
-        !^{ ! print (@: &math.ln (@: &math.exp a)); };
-    "#,
+        r#"<< "math"
+a := form [1n 2n] [0r 1000r]
+!^ =>
+    ! print (@: &math.ln (@: &math.exp a))
+"#,
     );
     let want = cli(&faults, policy, false).unwrap_err();
     assert_eq!(cli(&faults, policy, true).unwrap_err(), want);
@@ -487,10 +480,9 @@ fn functional_regions_preserve_limits_before_observable_partial_operations() {
 #[test]
 fn lone_fully_packed_map_reduce_keeps_the_fast_strided_reference() {
     let p = program(
-        r#"
-        a := form [2n 3n] [1r 2r 3r 4r 5r 6r];
-        x := +/ (@: &-: a);
-    "#,
+        r#"a := form [2n 3n] [1r 2r 3r 4r 5r 6r]
+x := +/ (@: &-: a)
+"#,
     );
     let id = root(&p, CoreOp::Sum);
     let plain = packed(&[2, 3], &[1., 2., 3., 4., 5., 6.]);

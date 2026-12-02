@@ -6,7 +6,7 @@ use crate::hir_eval::{
 
 fn checked(source: &str) -> HirProgram {
     use crate::semantic::{self, Mode};
-    let program = crate::parser::parse_historical(source).unwrap();
+    let program = crate::parser::parse(source).unwrap();
     semantic::prepare(&program, Mode::Script)
         .unwrap()
         .hir()
@@ -29,7 +29,7 @@ fn plan(program: &HirProgram, root: ExprId, limit: usize) -> Option<CheckedPlan>
 
 #[test]
 fn admits_same_shape_direct_real_negation_and_boolean_not() {
-    let program = checked("x := -: -: -: form [2n] [-0.0r 1r]; y := ~ ~ form [2n] [0b 1b];");
+    let program = checked("x := -: -: -: form [2n] [-0.0r 1r]\ny := ~ ~ form [2n] [0b 1b]");
     let negate = find(&program, CoreOp::Negate);
     assert_eq!(plan(&program, negate, 128).unwrap().stages().len(), 3);
     assert!(plan(&program, negate, 2).is_none());
@@ -40,11 +40,14 @@ fn admits_same_shape_direct_real_negation_and_boolean_not() {
 #[test]
 fn excludes_partial_exact_indirect_and_scalar_expressions() {
     for (source, op) in [
-        ("x := -: -: form [1n] [1z];", CoreOp::Negate),
-        ("x := -: -: 1r;", CoreOp::Negate),
-        ("x := ^/ ^/ form [1n] [4r];", CoreOp::Sqrt),
+        ("x := -: -: form [1n] [1z]", CoreOp::Negate),
+        ("x := -: -: 1r", CoreOp::Negate),
         (
-            "n:array[r]->array[r] := &-:; x := -: @ n (form [1n] [0r]);",
+            "<< math\nx := math.sqrt math.sqrt form [1n] [4r]",
+            CoreOp::Sqrt,
+        ),
+        (
+            "n:array[r]->array[r] := &-:\nx := -: @ n (form [1n] [0r])",
             CoreOp::Negate,
         ),
     ] {
@@ -54,7 +57,7 @@ fn excludes_partial_exact_indirect_and_scalar_expressions() {
 }
 #[test]
 fn fused_unary_chain_does_not_move_work_or_depth_failures() {
-    let program = checked("x := -: -: -: form [4n] [-0.0r 1r -2r 0.0r]; !^{ ! print x; };");
+    let program = checked("x := -: -: -: form [4n] [-0.0r 1r -2r 0.0r]\n!^ =>\n    ! print x");
     let mut passed = false;
     let mut failed = false;
     let mut compare = |limits: ResourcePolicy| {
@@ -102,12 +105,13 @@ fn validates_real_pipeline_and_literal_boolean_edges_only() {
     use super::ir::Kernel;
     use crate::hir_eval::numeric::TotalRealUnary;
     let program = checked(
-        r#"<< "math";
-        a := form [1n] [0r];
-        x := math.tanh math.atan math.cos math.sin | -: a;
-        bits := form [1n] [1b];
-        y := || (&& (~ bits) 1b) 0b;
-        z := && (~ bits) (/= (# bits) 0n);"#,
+        r#"<< "math"
+a := form [1n] [0r]
+x := math.tanh math.atan math.cos math.sin | -: a
+bits := form [1n] [1b]
+y := || (&& (~ bits) 1b) 0b
+z := && (~ bits) (/= (# bits) 0n)
+"#,
     );
     let tanh = find(&program, CoreOp::MathTanh);
     let real = plan(&program, tanh, 128).unwrap();
@@ -153,15 +157,15 @@ fn validates_real_pipeline_and_literal_boolean_edges_only() {
 #[test]
 fn mixed_total_chains_preserve_strided_values_and_work_depth_faults() {
     let program = checked(
-        r#"<< "math";
-        << "arr";
-        raw := form [3n 2n] [-0.0r -1r 1.7976931348623157e308r 2r -5e-324r 3r];
-        real := |: (arr.sect [1n 1n] [3n 2n] raw);
-        flags := |: (form [3n 2n] [0b 1b 1b 0b 0b 1b]);
-        !^{
-            ! print ,. (math.tanh math.atan math.cos math.sin | -: real);
-            ! print ,. (~ (&& (|| (~ flags) 0b) 1b));
-        };"#,
+        r#"<< "math"
+<< "arr"
+raw := form [3n 2n] [-0.0r -1r 1.7976931348623157e308r 2r -5e-324r 3r]
+real := |: (arr.sect [1n 1n] [3n 2n] raw)
+flags := |: (form [3n 2n] [0b 1b 1b 0b 0b 1b])
+!^ =>
+    ! print ,. (math.tanh math.atan math.cos math.sin | -: real)
+    ! print ,. (~ (&& (|| (~ flags) 0b) 1b))
+"#,
     );
     let attempt = |optimize, resources| {
         run_with_options(
@@ -257,10 +261,11 @@ fn tight_tracked_memory_replays_without_repeating_effectful_leaf() {
 #[test]
 fn real_scalar_proof_is_total_without_losing_sign_or_rounding() {
     use super::ir::Kernel;
-    let source = r#"
-        a := form [4n] [-0.0r 0.0r 1.7976931348623157e308r -5e-324r];
-        x := + (- (* (/ (:r a) -2r) -0.5r) 0r) -0.0r;
-        !^{ ! print x; };"#;
+    let source = r#"a := form [4n] [-0.0r 0.0r 1.7976931348623157e308r -5e-324r]
+x := + (- (* (/ (:r a) -2r) -0.5r) 0r) -0.0r
+!^ =>
+    ! print x
+"#;
     let program = checked(source);
     let root = find(&program, CoreOp::Add);
     let plan = plan(&program, root, 128).unwrap();
@@ -307,7 +312,7 @@ fn real_scalar_proof_is_total_without_losing_sign_or_rounding() {
         ("- (-: a) scalar", CoreOp::Sub),
         ("+ (-: a) (form [1n] [0r])", CoreOp::Add),
     ] {
-        let program = checked(&format!("scalar := 0r; a := form [1n] [1r]; x := {expr};"));
+        let program = checked(&format!("scalar := 0r\na := form [1n] [1r]\nx := {expr}"));
         assert!(
             lowering::build(&program, find(&program, op), 128).is_none(),
             "{expr}"

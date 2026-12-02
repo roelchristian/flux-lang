@@ -397,7 +397,7 @@ mod tests {
     };
 
     fn checked(source: &str) -> crate::hir::HirProgram {
-        let parsed = crate::parser::parse_historical(source).unwrap();
+        let parsed = crate::parser::parse(source).unwrap();
         semantic::prepare(&parsed, Mode::Script)
             .unwrap()
             .hir()
@@ -489,20 +489,19 @@ mod tests {
     fn grouping_and_curried_aggregation_preserve_provenance_under_work_cutoffs() {
         let p = checked(
             r#"
-            << "df";
-            t := #: .{
-                key := [1.20d 2d 1.200d 1.2d 2.00d 0.00d];
-                id := [10z 20z 30z 40z 50z 60z];
-            };
-            selected := rev (?: [1b 1b 1b 0b 1b 1b] t);
-            summ(k:d,rs:#.{key:d; id:z;}) :=
-                .{ key := k; count := # rs; items := .id rs; total := +/ .id rs; };
-            !^{
-                ! print :# (df.agg &.key &summ selected);
-                ! print :# (df.agg &.key &summ ([: 0n selected));
-                ! print =: &.1 #[ (1z,"a") (2z,"b") (1z,"c") ];
-            };
-        "#,
+<< "df"
+t := #: .{
+    key := [1.20d 2d 1.200d 1.2d 2.00d 0.00d],
+    id := [10z 20z 30z 40z 50z 60z]
+}
+selected := rev (?: [1b 1b 1b 0b 1b 1b] t)
+summ(k:d,rs:#.{key:d, id:z}) :=
+    .{ key := k, count := # rs, items := .id rs, total := +/ .id rs }
+!^ =>
+    ! print :# (df.agg &.key &summ selected)
+    ! print :# (df.agg &.key &summ ([: 0n selected))
+    ! print =: &.1 #[ (1z,"a") (2z,"b") (1z,"c") ]
+"#,
         );
         let attempt = |optimize, resources| {
             run_with_options(
@@ -554,36 +553,35 @@ mod tests {
     fn grouped_reducers_preserve_order_exact_domains_and_empty_schema() {
         let p = checked(
             r#"
-            << "df";
-            t := rev (#: .{
-                key := ["b" "a" "b" "a" "c"];
-                x := [1.20d 2.00d 3.20d 4.00d 5.00d];
-                y := [2.40d 4.00d 6.40d 8.00d 10.00d];
-                flag := [1b 0b 0b 0b 1b];
-            });
-            !^{
-                ct := df.countby &.key t;
-                ! print (.key ct);
-                ! print (.value ct);
-                ! print (.value (df.ndistinctby &.key &.flag t));
-                ! print (.value (df.sumby &.key &.x t));
-                ! print (.value (df.prodby &.key &.x t));
-                ! print (.value (df.meanby &.key &.x t));
-                ! print (.value (df.medianby &.key &.x t));
-                ! print (.value (df.quantileby 0.25q &.key &.x t));
-                ! print (.value (df.varby &.key &.x t));
-                ! print (.value (df.sdby &.key &.x t));
-                ! print (.value (df.minby &.key &.x t));
-                ! print (.value (df.maxby &.key &.x t));
-                ! print (.value (df.firstby &.key &.x t));
-                ! print (.value (df.lastby &.key &.x t));
-                ! print (.value (df.allby &.key &.flag t));
-                ! print (.value (df.anyby &.key &.flag t));
-                ! print (.value (df.covby &.key &.x &.y t));
-                ! print (.value (df.corby &.key &.x &.y t));
-                ! print (.value (df.meanby &.key &.x ([: 0n t)));
-            };
-        "#,
+<< "df"
+t := rev (#: .{
+    key := ["b" "a" "b" "a" "c"],
+    x := [1.20d 2.00d 3.20d 4.00d 5.00d],
+    y := [2.40d 4.00d 6.40d 8.00d 10.00d],
+    flag := [1b 0b 0b 0b 1b]
+})
+!^ =>
+    ct := df.countby &.key t
+    ! print (.key ct)
+    ! print (.value ct)
+    ! print (.value (df.ndistinctby &.key &.flag t))
+    ! print (.value (df.sumby &.key &.x t))
+    ! print (.value (df.prodby &.key &.x t))
+    ! print (.value (df.meanby &.key &.x t))
+    ! print (.value (df.medianby &.key &.x t))
+    ! print (.value (df.quantileby 0.25q &.key &.x t))
+    ! print (.value (df.varby &.key &.x t))
+    ! print (.value (df.sdby &.key &.x t))
+    ! print (.value (df.minby &.key &.x t))
+    ! print (.value (df.maxby &.key &.x t))
+    ! print (.value (df.firstby &.key &.x t))
+    ! print (.value (df.lastby &.key &.x t))
+    ! print (.value (df.allby &.key &.flag t))
+    ! print (.value (df.anyby &.key &.flag t))
+    ! print (.value (df.covby &.key &.x &.y t))
+    ! print (.value (df.corby &.key &.x &.y t))
+    ! print (.value (df.meanby &.key &.x ([: 0n t)))
+"#,
         );
         let resources = ResourcePolicy::default();
         let oracle = result(&p, resources, false).unwrap();
@@ -623,24 +621,36 @@ mod tests {
     fn grouped_values_are_eager_and_pair_callbacks_remain_in_row_order() {
         let fold = checked(
             r#"
-            << "df";
-            row :: { key:z; id:z; x:r; };
-            t := #: [row { key:=0; id:=1; x:=1.7976931348623157e308r; }
-                    row { key:=0; id:=2; x:=1.7976931348623157e308r; }
-                    row { key:=0; id:=3; x:=1r; }];
-            value(r:row):r := ?{ = .id r 3 : / 1r 0r; _: .x r; };
-            !^{ ! print (df.sumby &.key &value t); };
-        "#,
+<< "df"
+row :: { key:z, id:z, x:r }
+t := #: [row { key:=0, id:=1, x:=1.7976931348623157e308r }
+        row { key:=0, id:=2, x:=1.7976931348623157e308r }
+        row { key:=0, id:=3, x:=1r }]
+value(r:row):r := (? =>
+    = .id r 3 : / 1r 0r
+    _: .x r
+)
+!^ =>
+    ! print (df.sumby &.key &value t)
+"#,
         );
         let pair = checked(
             r#"
-            << "df";
-            row :: { key:z; id:z; x:r; };
-            t := #: [row { key:=0; id:=1; x:=1r; } row { key:=0; id:=2; x:=2r; }];
-            a(r:row):r := ?{ = .id r 2 : ^/ -1r; _: .x r; };
-            b(r:row):r := ?{ = .id r 1 : / 1r 0r; _: .x r; };
-            !^{ ! print (df.covby &.key &a &b t); };
-        "#,
+<< "df"
+<< math
+row :: { key:z, id:z, x:r }
+t := #: [row { key:=0, id:=1, x:=1r } row { key:=0, id:=2, x:=2r }]
+a(r:row):r := (? =>
+    = .id r 2 : math.sqrt -1r
+    _ : .x r
+)
+b(r:row):r := (? =>
+    = .id r 1 : / 1r 0r
+    _ : .x r
+)
+!^ =>
+    ! print (df.covby &.key &a &b t)
+"#,
         );
         let resources = ResourcePolicy::default();
         for p in [&fold, &pair] {
@@ -654,13 +664,12 @@ mod tests {
     fn checked_groups_are_no_longer_limited_to_8192_rows() {
         let p = checked(
             r#"
-            << "df";
-            t := #: .{ k := % (.. 1 10000) 4; };
-            !^{
-                ! print (.value (df.countby &.k t));
-                ! print (# (=: &.k t));
-            };
-        "#,
+<< "df"
+t := #: .{ k := % (.. 1 10000) 4 }
+!^ =>
+    ! print (.value (df.countby &.k t))
+    ! print (# (=: &.k t))
+"#,
         );
         for optimize in [false, true] {
             assert_eq!(

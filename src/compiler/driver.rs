@@ -792,14 +792,16 @@ mod tests {
 
     #[test]
     fn module_interfaces_use_resolved_symbols_and_checked_schemes() {
-        let p = parser::parse_historical(
+        let p = parser::parse(
             r#"
-            row :: { value:z; };
-            issue :: { | bad row; };
-            poly(x:~a):~a := x;
-            callback:z->z := &poly;
-            hidden := 7;
-        "#,
+row ::
+    value:z
+issue ::
+    | bad row
+poly(x:~a):~a := x
+callback:z->z := &poly
+hidden := 7
+"#,
         )
         .unwrap();
         let metadata = input(
@@ -834,15 +836,15 @@ mod tests {
     fn rejects_export_with_private_nominal_in_signature_or_record_layout() {
         for (src, public) in [
             (
-                "hidden :: { v:z; }; make(x:z):hidden := hidden { v:=x; };",
+                "hidden ::\n    v:z\nmake(x:z):hidden := hidden { v:=x }\n",
                 member("make", MemberKind::Callable(1)),
             ),
             (
-                "hidden :: { v:z; }; container :: { child:hidden; };",
+                "hidden ::\n    v:z\ncontainer ::\n    child:hidden\n",
                 member("container", MemberKind::Record),
             ),
         ] {
-            let p = parser::parse_historical(src).unwrap();
+            let p = parser::parse(src).unwrap();
             let meta = input(vec![public], &["hidden", "container"]);
             let e = check_module_interfaces(&p, &[meta]).unwrap_err();
             assert!(e.message.contains("private nominal type hidden"), "{e:?}");
@@ -851,8 +853,7 @@ mod tests {
 
     #[test]
     fn permits_signatures_over_imported_public_type_without_reexport() {
-        let p =
-            parser::parse_historical("upstream :: { n:z; }; local(x:upstream):z := .n x;").unwrap();
+        let p = parser::parse("upstream ::\n    n:z\nlocal(x:upstream):z := .n x\n").unwrap();
         let mut a = input(vec![member("upstream", MemberKind::Record)], &["upstream"]);
         a.path = PathBuf::from("/fixture/other.flx");
         a.dependencies.clear();

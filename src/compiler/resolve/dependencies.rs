@@ -118,8 +118,8 @@ mod tests {
 
     #[test]
     fn independent_top_level_cycles_keep_existing_diagnostic_priority() {
-        let source = "early := oldest; oldest := early; late := latest; latest := late;";
-        let parsed = crate::parser::parse_historical(source).unwrap();
+        let source = "early := oldest\noldest := early\nlate := latest\nlatest := late\n";
+        let parsed = crate::parser::parse(source).unwrap();
         let error = crate::resolve::resolve(&parsed).unwrap_err();
         assert_eq!(error.start, source.find("late :=").unwrap());
         assert_eq!(

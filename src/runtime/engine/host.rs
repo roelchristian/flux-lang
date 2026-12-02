@@ -832,7 +832,7 @@ grow(x:z):z := + x huge
     #[test]
     fn presented_and_timed_paths_execute_and_stream_each_effect_once() {
         let program =
-            crate::parser::parse_historical("!^{ ! print \"once\"; [1z 2z 3z] };").unwrap();
+            crate::parser::parse("!^ =>\n    ! print \"once\"\n    [1z 2z 3z]\n").unwrap();
         let prepared = prepare(&program, Mode::Inspection).unwrap();
         let mut sink = Vec::new();
         let ordinary = prepared.view_with_output(&mut sink).unwrap();

@@ -94,7 +94,11 @@ meaning of source.
 Every extension shall demonstrate its necessity, generality, composability and
 consistency with this contract. Consolidation and simplification shall take
 precedence over feature accumulation. Specifications, implementation, tests and
-documentation shall evolve together.
+documentation shall evolve together. A replacement shall identify what it
+supersedes and retire it in the same development cycle, or state which
+current semantic or measured performance requirement justifies retaining it.
+A compatibility accommodation must identify its scope and retirement
+condition. Independent verification is not a duplicate execution path.
 
 Any departure from these principles requires an explicit amendment to this
 contract.

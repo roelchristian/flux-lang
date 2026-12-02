@@ -7,7 +7,7 @@ use num_bigint::BigInt;
 use num_rational::BigRational;
 
 fn compile(source: &str) -> HirProgram {
-    let p = crate::parser::parse_historical(source).unwrap();
+    let p = crate::parser::parse(source).unwrap();
     let names = crate::resolve::resolve(&p).unwrap();
     let types = crate::infer::infer(&p, &names).unwrap();
     crate::hir::lower(&p, &types, &names).unwrap()
@@ -17,15 +17,19 @@ fn compile(source: &str) -> HirProgram {
 fn owned_typed_hir_runs_after_surface_tree_is_dropped() {
     let ir = compile(
         r#"
-        << "io"; emit(x) := !{ ^= ! io.print x { _ : (); } };
-        id(x) := x;
-        f := |{ 4; \y -> + $ y };
-        !{
-            ! emit id 9;
-            ! emit id "polymorphic";
-            ! emit @ f 5;
-        };
-    "#,
+<< "io"
+emit(x) := ! =>
+    ^= ! io.print x =>
+        _ : ()
+id(x) := x
+f := | =>
+    4
+    \y -> + $ y
+! =>
+    ! emit id 9
+    ! emit id "polymorphic"
+    ! emit @ f 5
+"#,
     );
     let result = run(&ir).unwrap();
     assert_eq!(result.stdout, "9\npolymorphic\n9\n");
@@ -36,13 +40,21 @@ fn owned_typed_hir_runs_after_surface_tree_is_dropped() {
 fn typed_pipeline_and_lexical_closures() {
     let ir = compile(
         r#"
-        << "io"; emit(x) := !{ ^= ! io.print x { _ : (); } };
-        twice(x:z):z := + x x;
-        !{
-            x := |{ ! !{ ! emit "once"; 4 }; + $ $; @ &twice $ };
-            ! emit x;
-        };
-    "#,
+<< "io"
+emit(x) := ! =>
+    ^= ! io.print x =>
+        _ : ()
+twice(x:z):z := + x x
+! =>
+    x := | =>
+        ! (! =>
+            ! emit "once"
+            4
+        )
+        + $ $
+        @ &twice $
+    ! emit x
+"#,
     );
     assert_eq!(run(&ir).unwrap().stdout, "once\n16\n");
 }
@@ -50,25 +62,35 @@ fn typed_pipeline_and_lexical_closures() {
 #[test]
 fn typed_hir_runtime_domain_error_and_lazy_branches() {
     let good = compile(
-        r#" << "io"; emit(x) := !{ ^= ! io.print x { _ : (); } }; !{ ! emit ? 1b (/ 3 2) (/ 1 0); }; "#,
+        r#"
+<< "io"
+emit(x) := ! =>
+    ^= ! io.print x =>
+        _ : ()
+! =>
+    ! emit ? 1b (/ 3 2) (/ 1 0)
+"#,
     );
     assert_eq!(run(&good).unwrap().stdout, "3/2\n");
-    let bad = compile("a := 1;\nb := / a 0;\n!{ (); };");
+    let source = "a := 1\nb := / a 0\n! =>\n    ()\n";
+    let bad = compile(source);
     let error = run(&bad).err().unwrap();
-    assert_eq!(error.start, 13);
+    assert_eq!(error.start, source.find("/ a 0").unwrap());
     assert!(error.message.contains("division by zero"));
 }
 #[test]
 fn typed_row_generalization_runs_without_legacy() {
     let ir = compile(
         r#"
-        << "io"; emit(x) := !{ ^= ! io.print x { _ : (); } };
-        amount(x) := .amount x;
-        !{
-            ! emit amount .{ amount:=12; label:="kept"; };
-            ! emit amount .{ amount:=9; approved:=1b; };
-        };
-    "#,
+<< "io"
+emit(x) := ! =>
+    ^= ! io.print x =>
+        _ : ()
+amount(x) := .amount x
+! =>
+    ! emit amount .{ amount:=12, label:="kept" }
+    ! emit amount .{ amount:=9, approved:=1b }
+"#,
     );
     assert_eq!(run(&ir).unwrap().stdout, "12\n9\n");
     assert!(ir
@@ -80,14 +102,13 @@ fn typed_row_generalization_runs_without_legacy() {
 fn typed_table_aggregate_uses_static_layout_even_for_no_rows() {
     let ir = compile(
         r#"
-        << "df";
-        helper(k:s) := .{ station:=k; impossible:=/ 1 0; };
-        summarize(k:s,g:#.{station:s;}) := helper k;
-        !{
-            t:#.{station:s;} := #: .{ station:=[]; };
-            df.agg &.station &summarize t
-        };
-    "#,
+<< "df"
+helper(k:s) := .{ station:=k, impossible:=/ 1 0 }
+summarize(k:s,g:#.{station:s}) := helper k
+! =>
+    t:#.{station:s} := #: .{ station:=[] }
+    df.agg &.station &summarize t
+"#,
     );
     let p = view_entry(&ir).unwrap();
     assert_eq!(p.value, "station | impossible\n--------+-----------");
@@ -98,13 +119,17 @@ fn lifted_direct_calls_encode_all_static_shape_modes() {
     use LiftMode::*;
     let ir = compile(
         r#"
-        << "io"; emit(x) := !{ ^= ! io.print x { _ : (); } };
-        x := + 1 2;
-        y := - [4 6] 1;
-        z := - 9 [1 2];
-        w := * [1 2] [2 3];
-        !{ ! emit (x,y,z,w); };
-    "#,
+<< "io"
+emit(x) := ! =>
+    ^= ! io.print x =>
+        _ : ()
+x := + 1 2
+y := - [4 6] 1
+z := - 9 [1 2]
+w := * [1 2] [2 3]
+! =>
+    ! emit (x,y,z,w)
+"#,
     );
     let found = ir
         .groups
@@ -114,7 +139,7 @@ fn lifted_direct_calls_encode_all_static_shape_modes() {
         .collect::<Vec<_>>();
     assert_eq!(found, vec![Scalar, LeftSequence, RightSequence, Pairwise]);
     assert_eq!(run(&ir).unwrap().stdout, "(3, [3 5], [8 7], [2 6])\n");
-    let ir = compile("x := + [1 2] [3]; !{ (); };");
+    let ir = compile("x := + [1 2] [3]\n! =>\n    ()");
     assert!(run(&ir)
         .err()
         .unwrap()
@@ -125,28 +150,30 @@ fn lifted_direct_calls_encode_all_static_shape_modes() {
 fn checked_instances_cover_numeric_closures_and_indirect_broadcast() {
     let ir = compile(
         r#"
-        << "io"; emit(x) := !{ ^= ! io.print x { _ : (); } };
-        twice(x) := + x x;
-        through(f,x) := @ f x;
-        twice_with(f,x) := @ (@ f x) x;
-        plus := &+;
-        factory(x) := \y -> + x y;
-        add:[z] z->[z] := &+;
-        scale:z [z]->[z] := &*;
-        pair:[z] [z]->[z] := &-;
-        f := factory 0.5q;
-        !{
-            ! emit twice 4z;
-            ! emit twice 0.25q;
-            ! emit twice 0.25r;
-            ! emit through &twice 0.25r;
-            ! emit twice_with plus 0.25q;
-            ! emit @ f 0.25q;
-            ! emit @@ add ([1 2],4);
-            ! emit @ (@ scale 2) [4 5];
-            ! emit @@ pair ([9 8],[3 2]);
-        };
-    "#,
+<< "io"
+emit(x) := ! =>
+    ^= ! io.print x =>
+        _ : ()
+twice(x) := + x x
+through(f,x) := @ f x
+twice_with(f,x) := @ (@ f x) x
+plus := &+
+factory(x) := \y -> + x y
+add:[z] z->[z] := &+
+scale:z [z]->[z] := &*
+pair:[z] [z]->[z] := &-
+f := factory 0.5q
+! =>
+    ! emit twice 4z
+    ! emit twice 0.25q
+    ! emit twice 0.25r
+    ! emit through &twice 0.25r
+    ! emit twice_with plus 0.25q
+    ! emit @ f 0.25q
+    ! emit @@ add ([1 2],4)
+    ! emit @ (@ scale 2) [4 5]
+    ! emit @@ pair ([9 8],[3 2])
+"#,
     );
     assert_eq!(
         run(&ir).unwrap().stdout,
@@ -157,14 +184,14 @@ fn checked_instances_cover_numeric_closures_and_indirect_broadcast() {
 
 #[test]
 fn indirect_pairwise_preserves_the_shape_check() {
-    let ir = compile("add:[z] [z]->[z] := &+; fail := @@ add ([1 2],[3]); !{ (); };");
+    let ir = compile("add:[z] [z]->[z] := &+\nfail := @@ add ([1 2],[3])\n! =>\n    ()");
     let err = run(&ir).err().unwrap();
     assert!(err.message.contains("shape mismatch"));
 }
 
 #[test]
 fn generic_natural_instance_preserves_underflow() {
-    let ir = compile("sub(x,y) := - x y; fail := sub 1n 2n; !{ (); };");
+    let ir = compile("sub(x,y) := - x y\nfail := sub 1n 2n\n! =>\n    ()");
     assert!(run(&ir)
         .err()
         .unwrap()
@@ -175,10 +202,15 @@ fn generic_natural_instance_preserves_underflow() {
 fn failure_provenance_is_not_part_of_result_equality() {
     let ir = compile(
         r#"
-        first(x:z):z^z := ^{ ^: x };
-        second(x:z):z^z := ^{ ^? first x };
-        !{ == (first 3z) (second 3z) };
-    "#,
+first(x:z):z^z := (^ =>
+    ^: x
+)
+second(x:z):z^z := (^ =>
+    ^? first x
+)
+! =>
+    == (first 3z) (second 3z)
+"#,
     );
     assert_eq!(view_entry(&ir).unwrap().value, "1b");
 }
@@ -187,16 +219,17 @@ fn failure_provenance_is_not_part_of_result_equality() {
 fn optional_tuple_keys_and_duplicate_join_rows_are_stable() {
     let ir = compile(
         r#"
-        l:#(?s,z) := #[(?0,1) (?1 "x",2) (?0,3)];
-        r:#(?s,z) := #[(?0,4) (?0,5) (?1 "y",6)];
-        key(row:(?s,z)) := (.1 row,0z);
-        j := *= &key &key l r;
-        wanted:#((?s,z),(?s,z)) := #[
-            ((?0,1),(?0,4)) ((?0,1),(?0,5))
-            ((?0,3),(?0,4)) ((?0,3),(?0,5))
-        ];
-        !{ == j wanted };
-    "#,
+l:#(?s,z) := #[(?0,1) (?1 "x",2) (?0,3)]
+r:#(?s,z) := #[(?0,4) (?0,5) (?1 "y",6)]
+key(row:(?s,z)) := (.1 row,0z)
+j := *= &key &key l r
+wanted:#((?s,z),(?s,z)) := #[
+    ((?0,1),(?0,4)) ((?0,1),(?0,5))
+    ((?0,3),(?0,4)) ((?0,3),(?0,5))
+]
+! =>
+    == j wanted
+"#,
     );
     assert_eq!(view_entry(&ir).unwrap().value, "1b");
 }
@@ -205,10 +238,11 @@ fn optional_tuple_keys_and_duplicate_join_rows_are_stable() {
 fn real_signed_zeros_share_one_join_key() {
     let ir = compile(
         r#"
-        left:#(r,z) := #[(-0.0r,4z)];
-        right:#(r,z) := #[(0.0r,5z)];
-        !{ # (*= &.1 &.1 left right) };
-    "#,
+left:#(r,z) := #[(-0.0r,4z)]
+right:#(r,z) := #[(0.0r,5z)]
+! =>
+    # (*= &.1 &.1 left right)
+"#,
     );
     assert_eq!(view_entry(&ir).unwrap().value, "1");
 }
@@ -217,13 +251,14 @@ fn real_signed_zeros_share_one_join_key() {
 fn empty_join_keeps_instantiated_paired_layout() {
     let ir = compile(
         r#"
-        left:#(z,s) := #[];
-        right:#(z,b) := #[(1,1b)];
-        lk(row:(z,s)) := .1 row;
-        rk(row:(z,b)) := .1 row;
-        outer := &*?;
-        !{ @@ outer (&lk,&rk,left,right) };
-    "#,
+left:#(z,s) := #[]
+right:#(z,b) := #[(1,1b)]
+lk(row:(z,s)) := .1 row
+rk(row:(z,b)) := .1 row
+outer := &*?
+! =>
+    @@ outer (&lk,&rk,left,right)
+"#,
     );
     let out = view_entry(&ir).unwrap().value;
     assert!(out.contains(".1 | .2"), "{out}");
@@ -234,20 +269,19 @@ fn empty_join_keeps_instantiated_paired_layout() {
 fn tacit_lowering_equivalents_keep_polymorphism_and_numeric_evidence() {
     let ir = compile(
         r#"
-        square := \x -> @@ &* (x,x);
-        square_field := \x -> @@ &* (@ &.value x,@ &.value x);
-        field := \x -> @ &.value (@ &.inner x);
-        vector_square:[n]->[n] := \x -> @@ &* (x,x);
-        curried := \x -> \y -> @@ &+ (x,y);
-        !{
-            (@ square 3n, @ square 0.5q,
-             @ square_field .{ value:=3n; text:="ignored"; },
-             @ square_field .{ value:=0.5q; tag:=1b; },
-             @ field .{ inner:=.{value:="text"; extra:=1n;}; },
-             @ vector_square [2n 3n],
-             @@ curried (2n,3n), @@ curried (0.25q,0.5q))
-        };
-    "#,
+square := \x -> @@ &* (x,x)
+square_field := \x -> @@ &* (@ &.value x,@ &.value x)
+field := \x -> @ &.value (@ &.inner x)
+vector_square:[n]->[n] := \x -> @@ &* (x,x)
+curried := \x -> \y -> @@ &+ (x,y)
+! =>
+    (@ square 3n, @ square 0.5q,
+     @ square_field .{ value:=3n, text:="ignored" },
+     @ square_field .{ value:=0.5q, tag:=1b },
+     @ field .{ inner:=.{value:="text", extra:=1n} },
+     @ vector_square [2n 3n],
+     @@ curried (2n,3n), @@ curried (0.25q,0.5q))
+"#,
     );
     assert_eq!(
         view_entry(&ir).unwrap().value,
@@ -259,11 +293,12 @@ fn tacit_lowering_equivalents_keep_polymorphism_and_numeric_evidence() {
 fn tacit_fork_lowering_evaluates_the_left_branch_first() {
     let ir = compile(
         r#"
-        left(x:n):n := - x 10n;
-        right(x:n):n := // x 0n;
-        both := \x -> @@ &+ (@ &left x,@ &right x);
-        !{ @ both 1n };
-    "#,
+left(x:n):n := - x 10n
+right(x:n):n := // x 0n
+both := \x -> @@ &+ (@ &left x,@ &right x)
+! =>
+    @ both 1n
+"#,
     );
     let err = view_entry(&ir).err().unwrap();
     assert!(
@@ -276,12 +311,20 @@ fn tacit_fork_lowering_evaluates_the_left_branch_first() {
 #[test]
 fn result_combinators_keep_first_failure_and_failure_provenance() {
     let source = r#"
-        << "res";
-        first(x:z):z^z := ^{ ^: x };
-        second(x:z):z^z := ^{ ^? first x };
-        shifted := res.maperr (\x -> + x 100z) res.collect [second 5z first 2z];
-        !{ ^{ ^? shifted; () } };
-    "#;
+<< "res"
+first(x:z):z^z := (^ =>
+    ^: x
+)
+second(x:z):z^z := (^ =>
+    ^? first x
+)
+shifted := res.maperr (\x -> + x 100z) res.collect [second 5z first 2z]
+! =>
+    (^ =>
+        ^? shifted
+        ()
+    )
+"#;
     let ir = compile(source);
     let err = run(&ir).err().unwrap();
     assert!(err.message.contains("105"), "{}", err.message);
@@ -300,13 +343,14 @@ fn result_combinators_keep_first_failure_and_failure_provenance() {
 fn option_combinators_use_checked_callback_instances_and_skip_missing_payload() {
     let ir = compile(
         r#"
-        << "opt";
-        choose := &opt.map;
-        inc(x) := + x 1n;
-        bad(x:n):n := - x 99n;
-        none:?n := ?0;
-        !{ (@@ choose (&inc,?1 5n), opt.map &bad none) };
-    "#,
+<< "opt"
+choose := &opt.map
+inc(x) := + x 1n
+bad(x:n):n := - x 99n
+none:?n := ?0
+! =>
+    (@@ choose (&inc,?1 5n), opt.map &bad none)
+"#,
     );
     assert_eq!(view_entry(&ir).unwrap().value, "(?1 6, ?0)");
 }
@@ -315,19 +359,35 @@ fn option_combinators_use_checked_callback_instances_and_skip_missing_payload() 
 fn recover_selects_one_arm_once_and_wildcard_payload_slots_do_not_bind() {
     let ir = compile(
         r#"
-        trouble :: { | other; | both z z; };
-        raise_two(x:z):z^trouble := ^{ ^: both 9z x };
-        !{ ^= raise_two 3z { other : // 2z 0z; both _ y : y; } };
-    "#,
+trouble ::
+    | other
+    | both z z
+raise_two(x:z):z^trouble := (^ =>
+    ^: both 9z x
+)
+! =>
+    ^= raise_two 3z =>
+        other : // 2z 0z
+        both _ y : y
+"#,
     );
     assert_eq!(view_entry(&ir).unwrap().value, "3");
 }
 
 #[test]
 fn uncaught_result_contains_original_span_and_each_propagation() {
-    let source = "first(x:z):z^z := ^{ ^: x };
-second(x:z):z^z := ^{ ^? first x };
-!{ ^{ lost := ^? second 5z; () } };";
+    let source = r#"first(x:z):z^z := (^ =>
+    ^: x
+)
+second(x:z):z^z := (^ =>
+    ^? first x
+)
+! =>
+    (^ =>
+        lost := ^? second 5z
+        ()
+    )
+"#;
     let ir = compile(source);
     let err = match run(&ir) {
         Ok(_) => panic!("failure became successful"),
@@ -353,10 +413,15 @@ second(x:z):z^z := ^{ ^? first x };
 fn runtime_result_instantiation_is_polymorphic() {
     let ir = compile(
         r#"
-        keep(x:~a):~a^z := ^{ x };
-        get(fallback:~a,wrapped:~a^z):~a := ^= wrapped { _ : fallback; };
-        !{ (get 1z (keep 8z), get "stale" (keep "fresh")) };
-    "#,
+keep(x:~a):~a^z := (^ =>
+    x
+)
+get(fallback:~a,wrapped:~a^z):~a := (^= wrapped =>
+    _ : fallback
+)
+! =>
+    (get 1z (keep 8z), get "stale" (keep "fresh"))
+"#,
     );
     assert_eq!(view_entry(&ir).unwrap().value, "(8, \"fresh\")");
 }
@@ -377,13 +442,14 @@ fn injectable_reader_drives_action_and_does_not_reexecute_it() {
     }
     let ir = compile(
         r#"
-        << "io";
-        !{ ^{
-            data := ^? ! io.read "virtual-fixture";
-            ^? ! io.print data;
-            ()
-        } };
-    "#,
+<< "io"
+! =>
+    (^ =>
+        data := ^? ! io.read "virtual-fixture"
+        ^? ! io.print data
+        ()
+    )
+"#,
     );
     let mut host = Host { reads: vec![] };
     let mut output = Vec::new();
@@ -397,22 +463,24 @@ fn injectable_reader_drives_action_and_does_not_reexecute_it() {
 fn registry_collection_calls_keep_checked_higher_order_instances() {
     let ir = compile(
         r#"
-        << "io";
-        emit(x) := !{ ^= ! io.print x { _ : (); } };
-        fold := /: &+ 0z [1z 2z 3z];
-        scan := \: &+ 0z [1z 2z 3z];
-        concat:[z] [z]->[z] := &+:;
-        lookup:n [z]->?z := &.:;
-        varof:[q]->?q := &var;
-        sqrt:z->r := &^/;
-        !{
-            ! emit (fold, scan);
-            ! emit @ (@ concat [1z]) [2z];
-            ! emit @@ lookup (2n, [1z 2z]);
-            ! emit @ varof [1q 2q 3q];
-            ! emit @ sqrt 9z;
-        };
-    "#,
+<< "io"
+<< math
+emit(x) := ! =>
+    ^= ! io.print x =>
+        _ : ()
+fold := /: &+ 0z [1z 2z 3z]
+scan := \: &+ 0z [1z 2z 3z]
+concat:[z] [z]->[z] := &+:
+lookup:n [z]->?z := &.:
+varof:[q]->?q := &var
+sqrt:z->r := &math.sqrt
+! =>
+    ! emit (fold, scan)
+    ! emit @ (@ concat [1z]) [2z]
+    ! emit @@ lookup (2n, [1z 2z])
+    ! emit @ varof [1q 2q 3q]
+    ! emit @ sqrt 9z
+"#,
     );
     assert_eq!(
         run(&ir).unwrap().stdout,
