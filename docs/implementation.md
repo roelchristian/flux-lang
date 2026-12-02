@@ -317,19 +317,27 @@ array checks or infer types from runtime values.
 
 ## Numerical execution plans
 
-The packed DAG planner re-derives a fixed-size graph of instructions and
-occurrences from checked HIR over ready immutable inputs. It admits same-shape real negation, absolute value, sine,
-cosine, arctangent, hyperbolic tangent and identity `:r`; Boolean complement,
-conjunction and disjunction with right literals; and finite real right
-literals proven total (add/subtract signed zero, multiply by magnitude at
-most one, divide by magnitude at least one). Checked compact integer-to-real
-conversions also qualify. Eligible operations use the ordinary trailing-axis
-broadcast rules and walk strided views in logical order without replication.
-Narrower computed intermediates, general pair broadcasting, partial
-operations such as exponential, and arbitrary callbacks stay on the ordinary
-path. Final-axis sum, all and any consume fused cells in original lane
-order. The checked leaf is evaluated once and original stages are charged;
-there is no SIMD or parallelism.
+Two planners share checked numerical kernels but have different admission
+boundaries. The packed DAG planner re-derives a fixed-size graph from checked
+HIR without evaluating its operands. It reads ready immutable packed inputs
+and scalar literals. An admitted region includes a dense binary operation
+with two array operands, a checked callback map, or an ordered final-axis
+reduction, not just a chain of unary or array-scalar operations. It supports
+compatible broadcasting, strided views in logical order, and checked compact
+integer-to-real conversions. Final-axis sum, all and any consume fused cells
+in the original order.
+
+The chain planner handles at least two shape-preserving direct real or Boolean
+stages, including cases where the DAG cannot read the input in advance. It
+admits real negation, absolute value, sine, cosine, arctangent, hyperbolic
+tangent and identity `:r`; Boolean complement, conjunction and disjunction
+with right literals; and finite real right literals proven total (add/subtract
+signed zero, multiply by magnitude at most one, divide by magnitude at least
+one). It evaluates its checked input once, including any effects already
+explicit in that input. With enough headroom it fuses the stages while charging
+their original logical work. Otherwise it evaluates the original stages over
+that same input. The numerical-plan candidate, fusion and replay counters
+report the DAG only.
 
 Machina IV can include dense `@:` and `arr.map` stages when the callback
 is a direct builtin reference or a ready, unbound alias with a proven
@@ -352,13 +360,14 @@ Captured value loads, opaque calls and arbitrary closures keep their
 existing evaluator; no capture relocation, SIMD or parallel execution
 is performed.
 
-Admission checks source order, depth, volume, logical work and live-buffer
+DAG admission checks source order, depth, volume, logical work and live-buffer
 headroom before evaluating cells. A failed tentative cell abandons the packed
-output and replays ordinary checked stages once, without recursively retrying
-the DAG. This preserves the original failing stage and span. Exact wide,
-unsupported callbacks, unsafe shapes and other unproven regions use existing
-execution paths. Packed matrix multiplication uses independent output-column
-panels only after an overflow proof; it never reassociates a dot product.
+output and replays checked execution once, with the DAG disabled but the
+chain planner still available. This preserves the original failing stage
+and span. Exact wide, unsupported callbacks, unsafe shapes and other unproven
+regions use existing execution paths. Packed matrix multiplication uses
+independent output-column panels only after an overflow proof; it never
+reassociates a dot product.
 
 Machina V specializes checked unbound `#` and natural/integer `+/`
 references over already admitted sequence windows, prefixes, suffixes

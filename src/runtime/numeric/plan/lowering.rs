@@ -1,5 +1,8 @@
 //! Discover a bounded direct-call spine without evaluating anything.
-use super::ir::{Candidate, Kernel, LiteralBool, LiteralReal, Stage};
+use super::{
+    finite_real_literal,
+    ir::{Candidate, Kernel, LiteralBool, LiteralReal, Stage},
+};
 use crate::{
     hir::{CoreOp, ExprId, ExprKind, HirProgram, LiftMode, Literal, Target},
     hir_eval::numeric::TotalRealUnary,
@@ -18,22 +21,17 @@ fn total_real_scalar(program: &HirProgram, op: CoreOp, id: ExprId) -> Option<Lit
     if node.ty != Type::Prim(Prim::R) {
         return None;
     }
-    // Mirror checked r-literal decoding. Never speculate on a binding,
-    // conversion or function call.
-    let value: f64 = match &node.kind {
-        ExprKind::Literal(Literal::Integer(x)) => *x as f64,
-        ExprKind::Literal(Literal::Numeric(text)) => {
-            text.strip_suffix('r').unwrap_or(text).parse().ok()?
-        }
-        _ => return None,
+    // Never speculate on a binding, conversion or function call.
+    let ExprKind::Literal(literal) = &node.kind else {
+        return None;
     };
-    let total = value.is_finite()
-        && match op {
-            CoreOp::Add | CoreOp::Sub => value == 0.0,
-            CoreOp::Mul => value.abs() <= 1.0,
-            CoreOp::Div => value.abs() >= 1.0,
-            _ => false,
-        };
+    let value = finite_real_literal(literal)?;
+    let total = match op {
+        CoreOp::Add | CoreOp::Sub => value == 0.0,
+        CoreOp::Mul => value.abs() <= 1.0,
+        CoreOp::Div => value.abs() >= 1.0,
+        _ => false,
+    };
     total.then_some(LiteralReal {
         id,
         bits: value.to_bits(),
