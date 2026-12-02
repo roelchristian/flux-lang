@@ -9,6 +9,52 @@ use super::{
     ordered,
 };
 
+/// The common lexical axes, cell shape and ordered output frame. Work,
+/// typed callbacks and output allocation are admitted by the caller.
+struct Geometry {
+    left_axes: Axes,
+    right_axes: Axes,
+    left_cell: Rc<[usize]>,
+    right_frame: Rc<[usize]>,
+    shape: Rc<[usize]>,
+    len: usize,
+}
+impl Geometry {
+    fn admit(
+        left_axes: &V,
+        right_axes: &V,
+        left: &Dense,
+        right: &Dense,
+        mismatch: &'static str,
+        span: Span,
+    ) -> R<Self> {
+        let left_axes = Axes::parse(left_axes, left.shape().len(), span)?;
+        let right_axes = Axes::parse(right_axes, right.shape().len(), span)?;
+        let left_cell = dims_at(left.shape(), left_axes.selected());
+        let right_cell = dims_at(right.shape(), right_axes.selected());
+        if left_cell != right_cell {
+            return Err(error(span, mismatch));
+        }
+
+        let left_frame = dims_at(left.shape(), left_axes.remaining());
+        let right_frame = dims_at(right.shape(), right_axes.remaining());
+        let shape: Rc<[usize]> = left_frame
+            .iter()
+            .chain(right_frame.iter())
+            .copied()
+            .collect();
+        let len = volume(&shape, span)?;
+        Ok(Self {
+            left_axes,
+            right_axes,
+            left_cell,
+            right_frame,
+            shape,
+            len,
+        })
+    }
+}
+
 pub(super) fn contract(
     left_axes: &V,
     right_axes: &V,
@@ -18,25 +64,21 @@ pub(super) fn contract(
     eval: &mut Eval<'_>,
     span: Span,
 ) -> R<V> {
-    let left_axes = Axes::parse(left_axes, left.shape().len(), span)?;
-    let right_axes = Axes::parse(right_axes, right.shape().len(), span)?;
-    let left_cell = dims_at(left.shape(), left_axes.selected());
-    let right_cell = dims_at(right.shape(), right_axes.selected());
-    if left_cell != right_cell {
-        return Err(error(
-            span,
-            "arr.contract paired axes must have matching dimensions",
-        ));
-    }
-
-    let left_frame = dims_at(left.shape(), left_axes.remaining());
-    let right_frame = dims_at(right.shape(), right_axes.remaining());
-    let shape: Rc<[usize]> = left_frame
-        .iter()
-        .chain(right_frame.iter())
-        .copied()
-        .collect();
-    let len = volume(&shape, span)?;
+    let Geometry {
+        left_axes,
+        right_axes,
+        left_cell,
+        right_frame,
+        shape,
+        len,
+    } = Geometry::admit(
+        left_axes,
+        right_axes,
+        left,
+        right,
+        "arr.contract paired axes must have matching dimensions",
+        span,
+    )?;
     if len == 0 {
         return Dense::pack(shape, [].into(), span);
     }
@@ -86,23 +128,21 @@ pub(super) fn derived(
     eval: &mut Eval<'_>,
     span: Span,
 ) -> R<V> {
-    let left_axes = Axes::parse(left_axes, left.shape().len(), span)?;
-    let right_axes = Axes::parse(right_axes, right.shape().len(), span)?;
-    let left_cell = dims_at(left.shape(), left_axes.selected());
-    if left_cell != dims_at(right.shape(), right_axes.selected()) {
-        return Err(error(
-            span,
-            "paired contraction axes must have matching dimensions",
-        ));
-    }
-    let left_frame = dims_at(left.shape(), left_axes.remaining());
-    let right_frame = dims_at(right.shape(), right_axes.remaining());
-    let shape: Rc<[usize]> = left_frame
-        .iter()
-        .chain(right_frame.iter())
-        .copied()
-        .collect();
-    let len = volume(&shape, span)?;
+    let Geometry {
+        left_axes,
+        right_axes,
+        left_cell,
+        right_frame,
+        shape,
+        len,
+    } = Geometry::admit(
+        left_axes,
+        right_axes,
+        left,
+        right,
+        "paired contraction axes must have matching dimensions",
+        span,
+    )?;
     if len == 0 {
         return Dense::pack(shape, [].into(), span);
     }
