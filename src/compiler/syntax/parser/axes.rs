@@ -6,78 +6,7 @@ use crate::{
     Error,
 };
 
-pub(crate) struct AxisForm {
-    pub(crate) builtin: &'static str,
-    pub(crate) minimum: usize,
-    pub(crate) exact: bool,
-    list: bool,
-}
-
-impl AxisForm {
-    pub(super) const fn exact(builtin: &'static str, minimum: usize, list: bool) -> Self {
-        Self {
-            builtin,
-            minimum,
-            exact: true,
-            list,
-        }
-    }
-
-    const fn at_least(builtin: &'static str, minimum: usize) -> Self {
-        Self {
-            builtin,
-            minimum,
-            exact: false,
-            list: true,
-        }
-    }
-
-    fn accepts(&self, count: usize) -> bool {
-        count == self.minimum || (!self.exact && count > self.minimum)
-    }
-}
-
-/// One table drives qualifier recognition, lexical dispatch and help.
-pub(crate) fn qualifier_forms(spelling: &str) -> &'static [AxisForm] {
-    match spelling {
-        "+/" => const { &[AxisForm::exact("arr.sum_axis", 1, false)] },
-        "@/" => {
-            const {
-                &[
-                    AxisForm::exact("arr.red", 1, false),
-                    AxisForm::at_least("arr.reds", 2),
-                ]
-            }
-        }
-        "/:" => {
-            const {
-                &[
-                    AxisForm::exact("arr.fold", 1, false),
-                    AxisForm::at_least("arr.folds", 2),
-                ]
-            }
-        }
-        "\\:" => const { &[AxisForm::exact("arr.scana", 1, false)] },
-        "|:" => const { &[AxisForm::at_least("arr.axes", 0)] },
-        ".:" => const { &[AxisForm::exact("arr.gather", 1, false)] },
-        ".=" => const { &[AxisForm::exact("arr.scatter", 1, false)] },
-        "@[]" => const { &[AxisForm::at_least("arr.@[]", 1)] },
-        "@:" => {
-            const {
-                &[
-                    AxisForm::exact("arr.rankmap", 1, false),
-                    AxisForm::exact("arr.rank2", 2, true),
-                    AxisForm::at_least(RANK_MAP, 3),
-                ]
-            }
-        }
-        _ => &[],
-    }
-}
-
-pub(crate) fn qualifier_head(spelling: &str) -> bool {
-    !qualifier_forms(spelling).is_empty()
-}
+pub(crate) use crate::core::morphology::{axis_forms as qualifier_forms, AxisForm};
 
 pub(super) struct AxisQualifier {
     pub builtin: &'static builtins::Builtin,

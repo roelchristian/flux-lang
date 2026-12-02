@@ -109,9 +109,7 @@ pub(crate) fn attached_operator_edge(tokens: &[Token], i: usize, canonical: bool
     };
     let (first, second) = (left.text.as_str(), right.text.as_str());
     if second == "["
-        && (super::axes::qualifier_head(first)
-            || super::keys::key_qualifier_head(first)
-            || (canonical && first == "@~"))
+        && (crate::core::morphology::bracket_head(first) || (canonical && first == "@~"))
     {
         return true;
     }

@@ -45,7 +45,6 @@ pub use ast::{
     MatchPatternKind, MemberKind, ModuleMember, Program, RecoveryCase, RecoveryPattern, Stmt,
     SyntaxId, Variant,
 };
-pub(crate) use axes::qualifier_forms as axis_qualifier_forms;
 pub(crate) use combinators::{
     combinator_operands, is_context_composition, shape_combinator, ShapeCombinator,
 };

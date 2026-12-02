@@ -811,6 +811,15 @@ mod callable_tests {
     }
 
     #[test]
+    fn canonical_bracket_heads_keep_axis_and_key_attachments() {
+        let source = "grid:=[|[1z 2z] [3z 4z]]\ntotal:=+/[1] grid\nrows:=[.{id:=2z} .{id:=1z}]\nordered:=>:[.id] rows\n";
+        let out = crate::format_source(source).unwrap();
+        assert!(out.contains("+/[1] grid"), "{out}");
+        assert!(out.contains(">:[.id] rows"), "{out}");
+        assert_eq!(crate::format_source(&out).unwrap(), out);
+    }
+
+    #[test]
     fn prefix_window_reference_keeps_space_before_sequence_closer() {
         let input = "items := [&@[  ]\n";
         let expected = "items := [&@[ ]\n";
