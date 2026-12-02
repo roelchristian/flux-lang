@@ -150,6 +150,23 @@ fn fmt_normalizes_whitespace_without_editing_input() {
 }
 
 #[test]
+fn numerical_plan_identifies_staged_inputs_without_running_the_boundary() {
+    let script = script(
+        r#"leaf := !^ =>
+    ! print "once"
+    form [2n] [1r 2r]
+!^ =>
+    ! print (-: | -: (^? ! leaf))
+"#,
+    );
+    let checked = invoke(&script, &["plan"]);
+    assert!(checked.status.success(), "{}", text(&checked.stderr));
+    let shown = text(&checked.stdout);
+    assert!(shown.contains("candidate: staged single-input region"));
+    assert!(!shown.contains("once"));
+}
+
+#[test]
 fn numerical_plan_inspection_is_static_and_metrics_execute_effects_once() {
     let script = script(
         r#"

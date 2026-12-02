@@ -8,7 +8,7 @@ use super::{
     Eval,
 };
 use crate::{
-    hir::{CoreOp, ExprId, ExprKind, LiftMode, Literal, Pattern, Span, Step, Target},
+    hir::{CoreOp, ExprId, ExprKind, Literal, Pattern, Span, Step, Target},
     hir_eval::{
         as_bool, decimal, domain, effects, error, finite, function, invariant, native,
         numerical_plan, parse_exact, projection, resources, wide, Action, Domain, Exact, Function,
@@ -167,12 +167,12 @@ impl Eval<'_> {
                         return result.map(Evaluation::Value);
                     }
                 }
-                if !self.suppress_dag && n.ty.array_element().is_some() {
+                if n.ty.array_element().is_some() {
                     if let Target::Builtin(op) = target {
-                        // The ordinary evaluator already charged root entry. A
-                        // rejected speculation decides no observable failure.
+                        // Root entry was already charged. Replay suppresses
+                        // only speculation over ready inputs, not staged regions.
                         use numerical_plan::Attempt;
-                        match numerical_plan::try_dag(self, *op, id, env) {
+                        match numerical_plan::try_eval(self, *op, id, env, !self.suppress_dag) {
                             Attempt::Done(result) => return result.map(Evaluation::Value),
                             Attempt::Replay => {
                                 self.suppress_dag = true;
@@ -182,13 +182,6 @@ impl Eval<'_> {
                             }
                             Attempt::Miss => {}
                         }
-                    }
-                }
-                if n.lift_mode == Some(LiftMode::LeftArray)
-                    && matches!(target, Target::Builtin(op) if numerical_plan::can_start(*op))
-                {
-                    if let Some(result) = numerical_plan::try_eval(self, id, env) {
-                        return result.map(Evaluation::Value);
                     }
                 }
                 let f = match target {

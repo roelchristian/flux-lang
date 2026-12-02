@@ -41,9 +41,78 @@ pub(super) enum Unary {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Binary {
-    Real(CoreOp),
+    Real(RealBinary),
     Compare(CoreOp),
-    Bool(CoreOp),
+    Bool(BoolBinary),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum RealBinary {
+    Add,
+    Sub,
+    Mul,
+    Div,
+}
+
+impl RealBinary {
+    pub(super) fn checked(op: CoreOp) -> Option<Self> {
+        Some(match op {
+            CoreOp::Add => Self::Add,
+            CoreOp::Sub => Self::Sub,
+            CoreOp::Mul => Self::Mul,
+            CoreOp::Div => Self::Div,
+            _ => return None,
+        })
+    }
+
+    #[inline]
+    pub(super) fn apply(self, left: f64, right: f64) -> f64 {
+        match self {
+            Self::Add => left + right,
+            Self::Sub => left - right,
+            Self::Mul => left * right,
+            Self::Div => left / right,
+        }
+    }
+
+    pub(super) fn total_with_right(self, right: f64) -> bool {
+        right.is_finite()
+            && match self {
+                Self::Add | Self::Sub => right == 0.0,
+                Self::Mul => right.abs() <= 1.0,
+                Self::Div => right.abs() >= 1.0,
+            }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum BoolBinary {
+    And,
+    Or,
+    Equal,
+    NotEqual,
+}
+
+impl BoolBinary {
+    pub(super) fn checked(op: CoreOp) -> Option<Self> {
+        Some(match op {
+            CoreOp::And => Self::And,
+            CoreOp::Or => Self::Or,
+            CoreOp::Equal => Self::Equal,
+            CoreOp::NotEqual => Self::NotEqual,
+            _ => return None,
+        })
+    }
+
+    #[inline]
+    pub(super) fn apply(self, left: bool, right: bool) -> bool {
+        match self {
+            Self::And => left & right,
+            Self::Or => left | right,
+            Self::Equal => left == right,
+            Self::NotEqual => left != right,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -179,10 +248,38 @@ pub(super) fn can_start(op: CoreOp) -> bool {
     ) || TotalRealUnary::from_core(op).is_some()
 }
 
-fn literal(literal: &Literal, domain: Domain) -> Option<Lane> {
+pub(super) fn literal(literal: &Literal, domain: Domain) -> Option<Lane> {
     match (literal, domain) {
         (_, Domain::Real) => Some(Lane::Real(finite_real_literal(literal)?.to_bits())),
         (Literal::Bool(v), Domain::Bool) => Some(Lane::Bool(*v)),
+        _ => None,
+    }
+}
+
+/// Domain checking common to ready instructions and single-input regions.
+pub(super) fn unary(op: CoreOp, output: Domain, input: Domain) -> Option<Unary> {
+    match (op, output, input) {
+        (CoreOp::Not, Domain::Bool, Domain::Bool) => Some(Unary::Not),
+        (CoreOp::ToReal, Domain::Real, Domain::Real | Domain::Integer | Domain::Natural) => {
+            Some(Unary::ToReal)
+        }
+        (op, Domain::Real, Domain::Real) => Some(Unary::Real(TotalRealUnary::from_core(op)?)),
+        _ => None,
+    }
+}
+
+pub(super) fn binary(op: CoreOp, output: Domain, left: Domain, right: Domain) -> Option<Binary> {
+    use CoreOp::*;
+    match (op, output, left, right) {
+        (op, Domain::Bool, Domain::Bool, Domain::Bool) => {
+            Some(Binary::Bool(BoolBinary::checked(op)?))
+        }
+        (op, Domain::Real, Domain::Real, Domain::Real) => {
+            Some(Binary::Real(RealBinary::checked(op)?))
+        }
+        (op @ (Equal | NotEqual | Lt | Le | Gt | Ge), Domain::Bool, Domain::Real, Domain::Real) => {
+            Some(Binary::Compare(op))
+        }
         _ => None,
     }
 }
@@ -281,40 +378,9 @@ pub(super) fn source(p: &HirProgram, id: ExprId) -> Option<Source> {
             {
                 return None;
             }
-            match (*op, ids.as_slice(), domain, ld, rd) {
-                (Not, [x], Domain::Bool, Domain::Bool, _) => Some(Source::Unary(Unary::Not, *x)),
-                (
-                    ToReal,
-                    [x],
-                    Domain::Real,
-                    Domain::Real | Domain::Integer | Domain::Natural,
-                    _,
-                ) => Some(Source::Unary(Unary::ToReal, *x)),
-                (op, [x], Domain::Real, Domain::Real, _) => Some(Source::Unary(
-                    Unary::Real(TotalRealUnary::from_core(op)?),
-                    *x,
-                )),
-                (
-                    op @ (And | Or | Equal | NotEqual),
-                    [a, b],
-                    Domain::Bool,
-                    Domain::Bool,
-                    Domain::Bool,
-                ) => Some(Source::Binary(Binary::Bool(op), *a, *b)),
-                (
-                    op @ (Add | Sub | Mul | Div),
-                    [a, b],
-                    Domain::Real,
-                    Domain::Real,
-                    Domain::Real,
-                ) => Some(Source::Binary(Binary::Real(op), *a, *b)),
-                (
-                    op @ (Equal | NotEqual | Lt | Le | Gt | Ge),
-                    [a, b],
-                    Domain::Bool,
-                    Domain::Real,
-                    Domain::Real,
-                ) => Some(Source::Binary(Binary::Compare(op), *a, *b)),
+            match ids.as_slice() {
+                [x] => Some(Source::Unary(unary(*op, domain, ld)?, *x)),
+                [a, b] => Some(Source::Binary(binary(*op, domain, ld, rd)?, *a, *b)),
                 _ => None,
             }
         }

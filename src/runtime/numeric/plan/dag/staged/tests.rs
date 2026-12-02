@@ -1,4 +1,4 @@
-use super::{lowering, validation::CheckedPlan};
+use super::{Region, Step, Unary};
 use crate::hir::{CoreOp, ExprId, ExprKind, HirProgram, Target};
 use crate::hir_eval::{
     run_measured_prevalidated, run_with_options, FsInput, ResourcePolicy, RuntimeOptions,
@@ -23,18 +23,18 @@ fn find(program: &HirProgram, op: CoreOp) -> ExprId {
     )
 }
 
-fn plan(program: &HirProgram, root: ExprId, limit: usize) -> Option<CheckedPlan> {
-    CheckedPlan::validate(program, lowering::build(program, root, limit)?, limit)
+fn plan(program: &HirProgram, root: ExprId, limit: usize) -> Option<Region> {
+    Region::admit(program, root, limit)
 }
 
 #[test]
 fn admits_same_shape_direct_real_negation_and_boolean_not() {
     let program = checked("x := -: -: -: form [2n] [-0.0r 1r]\ny := ~ ~ form [2n] [0b 1b]");
     let negate = find(&program, CoreOp::Negate);
-    assert_eq!(plan(&program, negate, 128).unwrap().stages().len(), 3);
+    assert_eq!(plan(&program, negate, 128).unwrap().stages.len(), 3);
     assert!(plan(&program, negate, 2).is_none());
     let not = find(&program, CoreOp::Not);
-    assert_eq!(plan(&program, not, 128).unwrap().stages().len(), 2);
+    assert_eq!(plan(&program, not, 128).unwrap().stages.len(), 2);
 }
 
 #[test]
@@ -102,7 +102,6 @@ fn fused_unary_chain_does_not_move_work_or_depth_failures() {
 
 #[test]
 fn validates_real_pipeline_and_literal_boolean_edges_only() {
-    use super::ir::Kernel;
     use crate::hir_eval::numeric::TotalRealUnary;
     let program = checked(
         r#"<< "math"
@@ -116,9 +115,9 @@ z := && (~ bits) (/= (# bits) 0n)
     let tanh = find(&program, CoreOp::MathTanh);
     let real = plan(&program, tanh, 128).unwrap();
     assert_eq!(
-        real.stages()
+        real.stages
             .iter()
-            .map(|stage| stage.kernel)
+            .map(|stage| stage.step)
             .collect::<Vec<_>>(),
         [
             TotalRealUnary::Tanh,
@@ -128,30 +127,29 @@ z := && (~ bits) (/= (# bits) 0n)
             TotalRealUnary::Abs,
             TotalRealUnary::Negate
         ]
-        .map(Kernel::Real)
+        .map(|op| Step::Unary(Unary::Real(op)))
     );
     let or = find(&program, CoreOp::Or);
     let bools = plan(&program, or, 128).unwrap();
-    assert_eq!(bools.stages().len(), 3);
+    assert_eq!(bools.stages.len(), 3);
     assert!(bools.boolean(false));
     assert!(!bools.boolean(true));
     assert!(plan(&program, find(&program, CoreOp::And), 128).is_none());
 
-    let too_deep = lowering::build(&program, tanh, 128).unwrap();
-    assert!(CheckedPlan::validate(&program, too_deep, 5).is_none());
-    let mut wrong_edges = lowering::build(&program, tanh, 128).unwrap();
-    wrong_edges.stages.swap(1, 2);
-    assert!(CheckedPlan::validate(&program, wrong_edges, 128).is_none());
-    let mut wrong_leaf = lowering::build(&program, tanh, 128).unwrap();
-    wrong_leaf.leaf = tanh;
-    assert!(CheckedPlan::validate(&program, wrong_leaf, 128).is_none());
-    let mut wrong_literal = lowering::build(&program, or, 128).unwrap();
-    if let Kernel::Or(ref mut rhs) = wrong_literal.stages[0].kernel {
-        rhs.value = true;
-    } else {
-        panic!("expected a Boolean literal proof");
-    }
-    assert!(CheckedPlan::validate(&program, wrong_literal, 128).is_none());
+    assert!(plan(&program, tanh, 5).is_none());
+    // Forge the HIR rather than mutating untrusted plan data: the private
+    // checked region is now built directly from verified source edges.
+    let mut wrong_edge = program.clone();
+    let ExprKind::Call(_, args) = &mut wrong_edge.arena[tanh.0].kind else {
+        panic!("expected checked stage")
+    };
+    args[0] = tanh;
+    assert!(plan(&wrong_edge, tanh, 128).is_none());
+
+    let mut wrong_evidence = program.clone();
+    let negate = find(&program, CoreOp::Negate);
+    wrong_evidence.arena[negate.0].evidence = None;
+    assert!(plan(&wrong_evidence, tanh, 128).is_none());
 }
 
 #[test]
@@ -260,7 +258,6 @@ fn tight_tracked_memory_replays_without_repeating_effectful_leaf() {
 
 #[test]
 fn real_scalar_proof_is_total_without_losing_sign_or_rounding() {
-    use super::ir::Kernel;
     let source = r#"a := form [4n] [-0.0r 0.0r 1.7976931348623157e308r -5e-324r]
 x := + (- (* (/ (:r a) -2r) -0.5r) 0r) -0.0r
 !^ =>
@@ -269,19 +266,20 @@ x := + (- (* (/ (:r a) -2r) -0.5r) 0r) -0.0r
     let program = checked(source);
     let root = find(&program, CoreOp::Add);
     let plan = plan(&program, root, 128).unwrap();
-    assert_eq!(plan.stages().len(), 5);
+    assert_eq!(plan.stages.len(), 5);
     assert_eq!(
         (plan.real(-0.0).to_bits(), plan.real(0.0).to_bits()),
         ((-0.0_f64).to_bits(), 0)
     );
     assert!(plan.real(f64::MAX).is_finite());
     assert!(plan.real(-f64::MAX).is_finite());
-    let mut wrong = lowering::build(&program, root, 128).unwrap();
-    let Kernel::RealScalar { literal, .. } = &mut wrong.stages[0].kernel else {
-        panic!("real literal proof")
+    let mut wrong = program.clone();
+    let ExprKind::Call(_, ref args) = wrong.arena[root.0].kind else {
+        panic!("expected checked stage")
     };
-    literal.bits = 0;
-    assert!(CheckedPlan::validate(&program, wrong, 128).is_none());
+    let literal = args[1];
+    wrong.arena[literal.0].ty = crate::types::Type::Prim(crate::types::Prim::B);
+    assert!(Region::admit(&wrong, root, 128).is_none());
 
     let attempt = |optimize, resources| {
         run_with_options(
@@ -314,8 +312,98 @@ x := + (- (* (/ (:r a) -2r) -0.5r) 0r) -0.0r
     ] {
         let program = checked(&format!("scalar := 0r\na := form [1n] [1r]\nx := {expr}"));
         assert!(
-            lowering::build(&program, find(&program, op), 128).is_none(),
+            Region::admit(&program, find(&program, op), 128).is_none(),
             "{expr}"
         );
     }
+}
+
+#[test]
+fn evaluated_boundary_can_exceed_ready_graph_slot_limit() {
+    // Rust test threads have less native stack than the CLI parser.
+    std::thread::Builder::new()
+        .stack_size(16 * 1024 * 1024)
+        .spawn(|| {
+            const COUNT: usize = 48;
+            let stages = ["-:"; COUNT].join(" ");
+            let source = format!("!^ =>\n    ! print ({stages} form [2n] [-0.0r 0.0r])\n");
+            let program = checked(&source);
+            let root = find(&program, CoreOp::Negate);
+            let long = Region::admit(&program, root, COUNT).unwrap();
+            assert_eq!(long.stages.len(), COUNT);
+            assert_eq!(long.negation_parity(), Some(false));
+            assert!(Region::admit(&program, root, COUNT - 1).is_none());
+            for optimize in [false, true] {
+                let output = run_with_options(
+                    &program,
+                    RuntimeOptions {
+                        optimize,
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
+                assert_eq!(output.stdout, "array [2] [-0 0]\n");
+            }
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+}
+
+#[test]
+fn controlled_execution_cancels_once_at_the_effectful_input() {
+    use crate::hir_eval::{run_with_host_cancellation, CancellationToken};
+    use std::io::{self, Write};
+    struct CancellingOutput<'a> {
+        token: &'a CancellationToken,
+        seen: Vec<u8>,
+    }
+    impl Write for CancellingOutput<'_> {
+        fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+            self.seen.extend_from_slice(bytes);
+            if self.seen.ends_with(b"once\n") {
+                self.token.cancel();
+            }
+            Ok(bytes.len())
+        }
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    let source = r#"leaf := !^ =>
+    cells := form [2n] [1r 2r]
+    ! print "once"
+    cells
+!^ =>
+    ! print (-: | -: (^? ! leaf))
+"#;
+    let program = checked(source);
+    let run = |optimize| {
+        let token = CancellationToken::new();
+        let mut sink = CancellingOutput {
+            token: &token,
+            seen: Vec::new(),
+        };
+        let error = run_with_host_cancellation(
+            &program,
+            &mut FsInput,
+            &mut io::empty(),
+            &[],
+            &mut sink,
+            RuntimeOptions {
+                optimize,
+                ..Default::default()
+            },
+            &token,
+        )
+        .unwrap_err();
+        assert_eq!(sink.seen, b"once\n");
+        assert!(token.is_cancelled());
+        assert_eq!(error.message, "R0001: execution cancelled");
+        assert!(source[error.start..].starts_with("! print"));
+        error.start
+    };
+    // Both options must remain on the controlled reference schedule.
+    assert_eq!(run(true), run(false));
 }

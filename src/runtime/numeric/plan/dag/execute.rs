@@ -1,12 +1,12 @@
 //! One tracked packed output, computed in fixed cache-sized typed tiles.
 //! A tentative failure leaves ordinary source precedence to replay.
 use super::{
-    kernel::{Binary, Domain, Reduction, Source, Unary},
+    kernel::{Binary, BoolBinary, Domain, RealBinary, Reduction, Source, Unary},
     layout::{Reader, Shape},
     proof::{Candidate, Checked, Input, LIMIT},
     Attempt,
 };
-use crate::hir_eval::{array::Dense, resources, CoreOp, Rc, Span, V};
+use crate::hir_eval::{array::Dense, error, resources, CoreOp, Rc, Span, R, V};
 
 const WIDTH: usize = 64;
 const RANK: usize = resources::RANK_CEILING;
@@ -144,13 +144,20 @@ impl<'a> Program<'a> {
                         let dst = &mut current[0][..n];
                         let (left, right) = (&previous[left][..n], &previous[right][..n]);
                         match op {
-                            CoreOp::Add => zip(dst, left, right, |a, b| a + b),
-                            CoreOp::Sub => zip(dst, left, right, |a, b| a - b),
-                            CoreOp::Mul => zip(dst, left, right, |a, b| a * b),
+                            RealBinary::Add => {
+                                zip(dst, left, right, |a, b| RealBinary::Add.apply(a, b))
+                            }
+                            RealBinary::Sub => {
+                                zip(dst, left, right, |a, b| RealBinary::Sub.apply(a, b))
+                            }
+                            RealBinary::Mul => {
+                                zip(dst, left, right, |a, b| RealBinary::Mul.apply(a, b))
+                            }
                             // IEEE division by ±0 yields inf/NaN. A replay
                             // will produce the original domain diagnostic.
-                            CoreOp::Div => zip(dst, left, right, |a, b| a / b),
-                            _ => return None,
+                            RealBinary::Div => {
+                                zip(dst, left, right, |a, b| RealBinary::Div.apply(a, b))
+                            }
                         }
                         if !dst.iter().all(|x| x.is_finite()) {
                             return None;
@@ -174,11 +181,18 @@ impl<'a> Program<'a> {
                         let dst = &mut current[0][..n];
                         let (left, right) = (&previous[left][..n], &previous[right][..n]);
                         match op {
-                            CoreOp::And => zip(dst, left, right, |a, b| a & b),
-                            CoreOp::Or => zip(dst, left, right, |a, b| a | b),
-                            CoreOp::Equal => zip(dst, left, right, |a, b| a == b),
-                            CoreOp::NotEqual => zip(dst, left, right, |a, b| a != b),
-                            _ => return None,
+                            BoolBinary::And => {
+                                zip(dst, left, right, |a, b| BoolBinary::And.apply(a, b))
+                            }
+                            BoolBinary::Or => {
+                                zip(dst, left, right, |a, b| BoolBinary::Or.apply(a, b))
+                            }
+                            BoolBinary::Equal => {
+                                zip(dst, left, right, |a, b| BoolBinary::Equal.apply(a, b))
+                            }
+                            BoolBinary::NotEqual => {
+                                zip(dst, left, right, |a, b| BoolBinary::NotEqual.apply(a, b))
+                            }
                         }
                     }
                 },
@@ -322,4 +336,54 @@ pub(super) fn run(candidate: &Candidate<'_>, checked: &Checked, span: Span) -> A
         Domain::Bool => program.emit::<bool>(checked, span),
         Domain::Integer | Domain::Natural => Attempt::Miss,
     }
+}
+
+/// Emit a one-input program. Its stages were checked total and its input
+/// and fuel already committed, so unlike a tentative tile, allocation
+/// failure must retain this span rather than restart source evaluation.
+pub(super) fn emit_real(
+    input: &Dense,
+    cells: impl ExactSizeIterator<Item = f64>,
+    negate: Option<bool>,
+    apply: impl Fn(f64) -> f64,
+    span: Span,
+) -> R<V> {
+    emit_linear(input, cells.len(), span, || {
+        match (negate, input.real_slice()) {
+            // Keep the signed-zero-safe negation parity and contiguous copy.
+            (Some(false), Some(slice)) => slice.to_vec(),
+            (Some(false), None) => cells.collect(),
+            (Some(true), Some(slice)) => slice.iter().map(|cell| -cell).collect(),
+            (Some(true), None) => cells.map(|cell| -cell).collect(),
+            (None, _) => cells.map(apply).collect(),
+        }
+    })
+}
+
+pub(super) fn emit_bool(
+    input: &Dense,
+    cells: impl ExactSizeIterator<Item = bool>,
+    (when_false, when_true): (bool, bool),
+    span: Span,
+) -> R<V> {
+    let len = cells.len();
+    emit_linear(input, len, span, || {
+        match (when_false, when_true, input.bool_slice()) {
+            (false, true, Some(slice)) => slice.to_vec(),
+            (false, true, None) => cells.collect(),
+            (true, false, Some(slice)) => slice.iter().map(|cell| !cell).collect(),
+            (true, false, None) => cells.map(|cell| !cell).collect(),
+            (constant, _, _) => vec![constant; len],
+        }
+    })
+}
+
+fn emit_linear<T: Cell>(
+    input: &Dense,
+    len: usize,
+    span: Span,
+    fill: impl FnOnce() -> Vec<T>,
+) -> R<V> {
+    let lease = resources::reserve_for::<T>(len).map_err(|why| error(span, why))?;
+    T::pack(input.shape().into(), fill(), lease, span)
 }
