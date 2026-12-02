@@ -11,10 +11,7 @@ use crate::{
     lexer::{compact_tacit_prefix, decode_literal, is_string_literal, Delimiter, Token},
     visible_symbol, Error,
 };
-use std::{
-    collections::{HashMap, HashSet},
-    ops::Range,
-};
+use std::{collections::HashSet, ops::Range};
 
 /// Shared scalar-token decoding for ordinary and tacit value terms.
 pub(super) fn scalar_literal(token: &Token) -> Option<PResult<Expr>> {
@@ -262,7 +259,11 @@ impl Parser {
             )),
             "|{" => {
                 self.computational_opener(&t, "| =>")?;
-                self.pipeline(effect)
+                self.explicit_pipeline(&t, effect)
+            }
+            "|" if self.compact_pipeline_at(self.pos - 1) => self.explicit_pipeline(&t, effect),
+            "|>" | "|>>" if self.compact_pipeline_at(self.pos - 1) => {
+                self.implicit_pipeline(&t, effect, None, 0)
             }
             "|>{" | "|>>{" => self.implicit_pipeline(&t, effect, None, 0),
             "$" if self.capture_depth > 0
@@ -645,24 +646,6 @@ impl Parser {
         })
     }
 
-    fn pipeline(&mut self, effect: bool) -> PResult<Expr> {
-        let mut stages = vec![self.expr(effect)?];
-        self.expect_item_boundary()?;
-        self.scopes
-            .push(HashMap::from([("$".to_owned(), Binding::Value)]));
-        let tail = (|| -> PResult<()> {
-            loop {
-                stages.push(self.expr(effect)?);
-                if self.eat("}") {
-                    return Ok(());
-                }
-                self.expect_item_boundary()?;
-            }
-        })();
-        self.scopes.pop();
-        tail?;
-        Ok(Expr::Pipeline(stages))
-    }
     fn call(
         &mut self,
         n: String,

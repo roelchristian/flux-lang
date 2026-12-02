@@ -108,6 +108,9 @@ pub(crate) fn attached_operator_edge(tokens: &[Token], i: usize, canonical: bool
         return false;
     };
     let (first, second) = (left.text.as_str(), right.text.as_str());
+    if canonical && crate::lexer::compact_pipeline_edge(left, right) {
+        return true;
+    }
     if second == "["
         && (crate::core::morphology::bracket_head(first) || (canonical && first == "@~"))
     {

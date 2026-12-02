@@ -2,10 +2,7 @@
 //! Never render a reconstructed AST: even filtered punctuation and comments
 //! belong to the user's original source.
 use crate::{
-    lexer::{
-        compact_tacit_opening, comprehension_separators, is_ident, legacy_boundary, Delimiter,
-        Token,
-    },
+    lexer::{compact_tacit_opening, is_ident, legacy_boundary, stage_separators, Delimiter, Token},
     parser::{FormattingApplication, SyntaxPolicy},
     Error,
 };
@@ -707,7 +704,7 @@ pub(crate) fn format(
     let tokens = syntax.lex_for_profile(source)?;
     let translated = crate::layout::translate_with_syntax(source, tokens.clone(), syntax)
         .map_err(|error| error.offset_by(base))?;
-    let separators = comprehension_separators(&tokens, syntax == SyntaxPolicy::Canonical);
+    let separators = stage_separators(&tokens, syntax == SyntaxPolicy::Canonical);
     let stages: Vec<_> = tokens
         .iter()
         .map(|t| separators.contains(&t.start))

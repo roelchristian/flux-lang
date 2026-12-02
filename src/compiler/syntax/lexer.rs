@@ -76,11 +76,15 @@ impl Delimiter {
     }
 }
 
-/// Authored semicolons immediately inside collection-expression delimiters.
-/// Lexical candidates only: the parser checks stage count and grammar.
-pub(crate) fn comprehension_separators(
+pub(crate) fn compact_pipeline_edge(left: &Token, right: &Token) -> bool {
+    matches!(left.text.as_str(), "|" | "|>" | "|>>") && right.text == "("
+}
+
+/// Authored semicolons immediately inside a comprehension or compact
+/// pipeline. Lexical candidates only: the parser checks stage grammar.
+pub(crate) fn stage_separators(
     tokens: &[Token],
-    canonical_dictionary: bool,
+    canonical: bool,
 ) -> std::collections::HashSet<usize> {
     let mut stack = Vec::new();
     let mut stages = std::collections::HashSet::new();
@@ -88,7 +92,10 @@ pub(crate) fn comprehension_separators(
         if let Some(delimiter) = Delimiter::opening(&token.text) {
             let candidate = match token.text.as_str() {
                 "#[" | "[|" => true,
-                "#{" => canonical_dictionary,
+                "#{" => canonical,
+                "(" if canonical => i.checked_sub(1).is_some_and(|j| {
+                    tokens[j].end == token.start && compact_pipeline_edge(&tokens[j], token)
+                }),
                 "[" => !i
                     .checked_sub(1)
                     .is_some_and(|j| tokens[j].text == "array" && tokens[j].end == token.start),

@@ -101,7 +101,7 @@ impl SyntaxPolicy {
 
 fn canonical_tokens(tokens: Vec<Token>, signa: bool, comprehensions: bool) -> PResult<Vec<Token>> {
     let stages = if comprehensions && tokens.iter().any(|token| token.text == ";") {
-        crate::lexer::comprehension_separators(&tokens, true)
+        crate::lexer::stage_separators(&tokens, true)
     } else {
         HashSet::new()
     };
@@ -109,7 +109,7 @@ fn canonical_tokens(tokens: Vec<Token>, signa: bool, comprehensions: bool) -> PR
         if token.text == ";" && !stages.contains(&token.start) {
             return Err(Error::new(
                 token.start,
-                "`;` is reserved in Ordo outside comprehension stages; use a newline between items, a comma in compact data, or `|` before array dimensions",
+                "`;` is reserved in Ordo outside comprehension stages or compact pipelines; use a newline between items, a comma in compact data, or `|` before array dimensions",
             )
             .with_excerpt(token.end));
         }
