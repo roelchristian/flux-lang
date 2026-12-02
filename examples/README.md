@@ -90,6 +90,10 @@ arithmetic, separate frames and one declared broadcast relation. Move on to
 
 ## 4. Analyse structured observations
 
+[Exact analytics](applications/exact-analytics/README.md) joins measured values
+to a typed reference, builds a checked decimal matrix, and explicitly writes a
+report.
+
 [Column selection](tables/column-selection.flx) filters by a mask, renames checked
 fields and sorts explicitly. [Open rows](tables/open-rows.flx) let one function
 work across schemas. Browse [tables](tables/) for joins, duplicate keys and

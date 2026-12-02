@@ -1,0 +1,54 @@
+<< csv
+
+measurement ::
+    sensor : s
+    period : n
+    reading_mm : d
+reference ::
+    sensor : s
+    target_mm : d
+finding ::
+    sensor : s
+    period : n
+    offset_mm : d
+analytics_err ::
+    | input csverr
+    | grid s
+    | output csverr
+    | trace ioerr
+
+pairs_key : (measurement, reference) -> (s, n) => (.1.sensor, .1.period)
+residual : (measurement, reference) -> d => - .1.reading_mm .2.target_mm
+sq : d -> d => * . .
+row_totals : [|d | ~rows ~cols] -> [|d | ~rows] => +/[2]
+report_row(x: (measurement, reference)): finding := finding {
+    sensor := .1.sensor x,
+    period := .1.period x,
+    offset_mm := residual x
+}
+outside : finding -> b => || (> .offset_mm 0.50d) (< .offset_mm -0.50d)
+
+report : !(() ^ analytics_err) := ! =>
+    ^ =>
+        m : #measurement := ^= ! csv.read "measurements.csv" =>
+            e : ^: input e
+        r : #reference := ^= ! csv.read "references.csv" =>
+            e : ^: input e
+        ordered := >:[.1.sensor .1.period] (*=[.sensor] m r)
+        expected := [("A", 1n) ("A", 2n) ("A", 3n) ("B", 1n) ("B", 2n) ("B", 3n)]
+        present := && (= (# m) 6n) (&& (= (# r) 2n) (== (@: pairs_key ordered) expected))
+        ^? (? present (^1 ()) (^0 (grid "expected one reading per sensor and period")))
+        report_rows := @: report_row ordered
+        offsets := @: .offset_mm report_rows
+        matrix : [|d | 2 3] := #* [2n 3n] offsets
+        totals : [|d | 2] := row_totals matrix
+        squared := +/sq offsets
+        findings := #: (?: outside report_rows)
+        ^= ! csv.write "findings.csv" findings =>
+            e : ^: output e
+        ^= ! print (#. matrix, ,. totals, squared, # findings) =>
+            e : ^: trace e
+        ()
+
+! =>
+    ! report
