@@ -3,9 +3,7 @@ use crate::{
     builtins,
     diagnostic::{Category, Diagnostic, Related, Span},
     lexer::Token,
-    parser::{
-        ImportedModule, MigrationProfile, ModuleMember, ModuleSyntax, Program, Stmt, SyntaxPolicy,
-    },
+    parser::{ImportedModule, ModuleMember, ModuleSyntax, Program, Stmt, SyntaxPolicy},
     semantic::ModuleInput,
     Error,
 };
@@ -157,35 +155,46 @@ struct Loader<'a> {
     complete: HashMap<PathBuf, usize>,
     root_text: Option<Arc<str>>,
     formatting: bool,
-    profile: LoadProfile,
-    migration_sources: Option<HashMap<PathBuf, Arc<str>>>,
+    reader: Option<&'a dyn GraphReader>,
     repl_cache: Option<&'a mut ReplSourceCache>,
 }
 
-#[derive(Clone, Copy, Default)]
-enum LoadProfile {
-    #[default]
-    Canonical,
-    Migration(MigrationProfile),
-    OrdoRoot,
+/// A tool-supplied source reader for graph operations that cannot use the
+/// current grammar. The ordinary entry points never construct a reader.
+pub(crate) trait GraphReader {
+    fn syntax(&self, source: &str, base: usize, is_root: bool) -> Result<ModuleSyntax, Error>;
+    fn source_override(&self, path: &Path) -> Option<Arc<str>>;
+    fn graph_metadata(&self) -> bool;
 }
 
-impl LoadProfile {
-    fn read(self, source: &str, base: usize, is_root: bool) -> Result<ModuleSyntax, Error> {
-        match self {
-            Self::Canonical => ModuleSyntax::new(source, base, SyntaxPolicy::Canonical),
-            Self::Migration(profile) => ModuleSyntax::migration(source, base, profile),
-            Self::OrdoRoot => ModuleSyntax::migration(
-                source,
-                base,
-                if is_root {
-                    MigrationProfile::Ordo
-                } else {
-                    MigrationProfile::PreNumerus
-                },
-            ),
-        }
+#[derive(Clone, Copy)]
+pub(crate) enum RootIdentity {
+    File,
+    Virtual,
+}
+
+pub(crate) fn load_graph(
+    path: &Path,
+    identity: RootIdentity,
+    root_source: Option<&str>,
+    formatting: bool,
+    reader: Option<&dyn GraphReader>,
+) -> Result<LoadedProgram, LoadError> {
+    let mut loader = Loader {
+        formatting,
+        reader,
+        ..Loader::default()
+    };
+    let result = match identity {
+        RootIdentity::File => fs::canonicalize(path)
+            .map_err(|error| issue(0, format!("cannot resolve root file: {error}"))),
+        RootIdentity::Virtual => virtual_path(path),
     }
+    .and_then(|root| {
+        let root_index = loader.visit(root.clone(), None, root_source.map(Arc::from), None)?;
+        Ok((root, root_index))
+    });
+    finish(path, loader, result)
 }
 
 /// Read a bounded, regular UTF-8 source fragment without parsing or executing it.
@@ -206,168 +215,24 @@ pub fn read_fragment(path: impl AsRef<Path>) -> Result<(PathBuf, String), LoadEr
 
 /// Load a root program and its explicit local source imports.
 pub fn load(path: impl AsRef<Path>) -> Result<LoadedProgram, LoadError> {
-    load_path(path.as_ref(), false, LoadProfile::default())
+    load_graph(path.as_ref(), RootIdentity::File, None, false, None)
 }
 
 /// Load a graph with root-only formatting and migration metadata.
 pub(crate) fn load_for_format(path: impl AsRef<Path>) -> Result<LoadedProgram, LoadError> {
-    load_path(path.as_ref(), true, LoadProfile::default())
-}
-
-/// Read historical source solely as input to checked migration.
-pub(crate) fn load_historical_for_migration(
-    path: impl AsRef<Path>,
-    formatting: bool,
-) -> Result<LoadedProgram, LoadError> {
-    load_path(
-        path.as_ref(),
-        formatting,
-        LoadProfile::Migration(MigrationProfile::Concordia),
-    )
-}
-
-/// Canonical spelling from before Numerus, keeping the omitted-unary rule.
-pub(crate) fn load_for_numerus_migration(path: &Path) -> Result<LoadedProgram, LoadError> {
-    load_path(
-        path,
-        true,
-        LoadProfile::Migration(MigrationProfile::PreNumerus),
-    )
-}
-
-/// Check source overlays together, at the original paths, without writing or
-/// falling back to newer syntax for a dependency.
-pub(crate) fn load_migration_graph(
-    path: &Path,
-    profile: MigrationProfile,
-    overlays: HashMap<PathBuf, Arc<str>>,
-) -> Result<LoadedProgram, LoadError> {
-    let mut loader = Loader {
-        profile: LoadProfile::Migration(profile),
-        migration_sources: Some(overlays),
-        ..Loader::default()
-    };
-    let result = fs::canonicalize(path)
-        .map_err(|error| issue(0, format!("cannot resolve root file: {error}")))
-        .and_then(|root| {
-            let root_index = loader.visit(root.clone(), None, None, None)?;
-            Ok((root, root_index))
-        });
-    finish(path, loader, result)
-}
-
-fn load_path(
-    path: &Path,
-    formatting: bool,
-    profile: LoadProfile,
-) -> Result<LoadedProgram, LoadError> {
-    let mut loader = Loader {
-        formatting,
-        profile,
-        ..Loader::default()
-    };
-    let begin =
-        || fs::canonicalize(path).map_err(|e| issue(0, format!("cannot resolve root file: {e}")));
-    let result = begin().and_then(|root| {
-        let root_index = loader.visit(root.clone(), None, None, None)?;
-        Ok((root, root_index))
-    });
-    finish(path, loader, result)
+    load_graph(path.as_ref(), RootIdentity::File, None, true, None)
 }
 
 /// Load a source string with an explicit path identity and import base. The
 /// root file itself is not opened; only its declared dependencies are.
 pub fn load_virtual(path: impl AsRef<Path>, source: &str) -> Result<LoadedProgram, LoadError> {
-    load_virtual_with_profile(path.as_ref(), source, LoadProfile::default())
-}
-
-pub(crate) fn load_virtual_historical_for_migration(
-    path: &Path,
-    source: &str,
-) -> Result<LoadedProgram, LoadError> {
-    load_virtual_with_profile(
-        path,
-        source,
-        LoadProfile::Migration(MigrationProfile::Concordia),
+    load_graph(
+        path.as_ref(),
+        RootIdentity::Virtual,
+        Some(source),
+        false,
+        None,
     )
-}
-
-pub(crate) fn load_virtual_for_pre_numerus_migration(
-    path: &Path,
-    source: &str,
-) -> Result<LoadedProgram, LoadError> {
-    load_virtual_with_profile(
-        path,
-        source,
-        LoadProfile::Migration(MigrationProfile::PreNumerus),
-    )
-}
-
-fn load_virtual_with_profile(
-    path: &Path,
-    source: &str,
-    profile: LoadProfile,
-) -> Result<LoadedProgram, LoadError> {
-    let mut loader = Loader {
-        profile,
-        ..Loader::default()
-    };
-    let result = virtual_path(path).and_then(|root| {
-        let root_index = loader.visit(root.clone(), None, Some(source.into()), None)?;
-        Ok((root, root_index))
-    });
-    finish(path, loader, result)
-}
-
-/// Read a 0.41 candidate or an Ordo root with already migrated dependencies.
-pub(crate) fn load_ordo_for_migration(
-    path: &Path,
-    overlay: Option<&str>,
-) -> Result<LoadedProgram, LoadError> {
-    let mut loader = Loader {
-        profile: if overlay.is_some() {
-            LoadProfile::Migration(MigrationProfile::Ordo)
-        } else {
-            LoadProfile::OrdoRoot
-        },
-        ..Loader::default()
-    };
-    let result = virtual_path(path).and_then(|root| {
-        let root_index = loader.visit(root.clone(), None, overlay.map(Arc::from), None)?;
-        Ok((root, root_index))
-    });
-    finish(path, loader, result)
-}
-
-/// Read the complete input graph using canonical 0.47 tokens, never guessing
-/// whether a new neighborhood sign was meant as a legacy application.
-pub(crate) fn load_vicinia_for_migration(path: &Path) -> Result<LoadedProgram, LoadError> {
-    let mut loader = Loader {
-        profile: LoadProfile::Migration(MigrationProfile::Vicinia),
-        ..Loader::default()
-    };
-    let result = virtual_path(path).and_then(|root| {
-        let root_index = loader.visit(root.clone(), None, None, None)?;
-        Ok((root, root_index))
-    });
-    finish(path, loader, result)
-}
-
-/// Read an entire canonical 0.51 graph, or check a prior draft migration
-/// candidate as that version admitted it, without interpreting Textus fences.
-pub(crate) fn load_pre_textus_for_migration(
-    path: &Path,
-    overlay: Option<&str>,
-) -> Result<LoadedProgram, LoadError> {
-    let mut loader = Loader {
-        profile: LoadProfile::Migration(MigrationProfile::PreTextus),
-        ..Loader::default()
-    };
-    let result = virtual_path(path).and_then(|root| {
-        let root_index = loader.visit(root.clone(), None, overlay.map(Arc::from), None)?;
-        Ok((root, root_index))
-    });
-    finish(path, loader, result)
 }
 
 /// A single virtual lexical module assembled from pieces that retain their
@@ -415,8 +280,8 @@ impl ReplSourceCache {
             }
             return syntax.append_normalized(tokens.clone(), source.len(), base);
         }
-        let tokens = ModuleSyntax::normalize(&source, MigrationProfile::Current)
-            .map_err(|error| error.offset_by(base))?;
+        let tokens =
+            ModuleSyntax::normalize_canonical(&source).map_err(|error| error.offset_by(base))?;
         let bytes = tokens.iter().fold(
             source
                 .len()
@@ -460,7 +325,7 @@ fn load_parts<S: AsRef<str>>(
     share_source: impl Fn(&S) -> Arc<str>,
 ) -> Result<LoadedProgram, LoadError> {
     if parts.is_empty() {
-        return load_virtual_with_profile(path, "", LoadProfile::Canonical);
+        return load_virtual(path, "");
     }
     let mut loader = Loader {
         repl_cache,
@@ -748,8 +613,8 @@ impl Loader<'_> {
         }
         let text = match source {
             Some(source) => source,
-            None => match self.migration_sources.as_ref().and_then(|s| s.get(&path)) {
-                Some(source) => Arc::clone(source),
+            None => match self.reader.and_then(|reader| reader.source_override(&path)) {
+                Some(source) => source,
                 None => read_source(&path, at)?,
             },
         };
@@ -761,8 +626,10 @@ impl Loader<'_> {
                     let mut syntax = ModuleSyntax::empty(SyntaxPolicy::Canonical);
                     cache.append(&mut syntax, text.clone(), base)?;
                     syntax
+                } else if let Some(reader) = self.reader {
+                    reader.syntax(&text, base, import.is_none())?
                 } else {
-                    self.profile.read(&text, base, import.is_none())?
+                    ModuleSyntax::new(&text, base, SyntaxPolicy::Canonical)?
                 };
                 (base, syntax)
             }
@@ -805,7 +672,8 @@ impl Loader<'_> {
             });
         }
         let tag = namespace(&path);
-        let metadata = self.migration_sources.is_some() || (self.formatting && import.is_none());
+        let metadata = self.reader.is_some_and(GraphReader::graph_metadata)
+            || (self.formatting && import.is_none());
         let program = syntax.parse(Some(&tag), &interfaces, metadata)?;
         if import.is_some() && program.entry.is_some() {
             return Err(issue(
