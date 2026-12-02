@@ -29,6 +29,7 @@ mod row_runtime;
 mod rows;
 mod runtime_io;
 mod script;
+mod shape_safe_access;
 mod specialised_arrays;
 mod statistica;
 mod stdlib;

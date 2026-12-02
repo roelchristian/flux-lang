@@ -303,6 +303,7 @@ pub(super) fn handles(op: CoreOp) -> bool {
             | ArrayShape
             | ArrayRavel
             | ArrayAt
+            | ArrayGet
             | ArrayMap
             | ArrayZip
             | ArrayOuter
@@ -355,6 +356,13 @@ pub(super) fn apply(
         (Count, [xs], [_]) => Ok(exact_i128(dense(xs, span)?.len() as i128, Domain::Natural)),
         (ArrayRavel | Flatten, [xs], [_]) => dense(xs, span)?.sequence(span),
         (ArrayAt | Lookup, [coords, xs], [_, _]) => at(coords, dense(xs, span)?, span),
+        (ArrayGet, [coords, xs], [_, _]) => match at(coords, dense(xs, span)?, span)? {
+            V::Optional(Some(value)) => Ok((*value).clone()),
+            _ => Err(invariant(
+                span,
+                "arr.get shape proof disagrees with runtime coordinates",
+            )),
+        },
         (ArrayMap | Map, [f, xs], [_, t]) => {
             let array = dense(xs, span)?;
             let input = element(t, span)?;

@@ -238,6 +238,7 @@ pub static REGISTRY: &[Builtin] = with_math_catalog!(math_registry(
     internal!(ArrayShape, "arr.shape", 1, Household, Collection, aliases: &["dim", SHAPE_SYMBOL]),
     internal!(ArrayRavel, "arr.ravel", 1, Household, Collection),
     internal!(ArrayAt, "arr.at", 2, Household, Collection),
+    internal!(ArrayGet, "arr.get", 2, Lookup, Collection),
     internal!(ArrayMap, "arr.map", 2, Household, Collection),
     internal!(ArrayZip, "arr.zip", 3, Household, Collection),
     internal!(ArrayOuter, "arr.outer", 3, Household, Collection),

@@ -18,6 +18,9 @@ for later snapshots.
 
 ## Draft 0.87 Concordia IV
 
+- Add `arr.get` for scalar access at statically proved dense coordinates.
+  Preserve dynamic optional lookup and runtime guards on shaped wrappers;
+  exercise the access in the Mensura fixed-grid calibration workload.
 - Ordinatio II: share a checked, stable ordering permutation across
   sequence and table sorts, deferred queries, and grading. Track scratch,
   poll cancellation, and preserve input order on ties in either direction.

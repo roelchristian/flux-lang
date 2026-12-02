@@ -48,9 +48,19 @@ precision in every implementation, or runtime speed.
 
 Flux is **not** the shortest program on this control. The compact array
 variants do especially well at coordinate validation, while Flux has
-separate tuple typing, safe access, and typed-result handling. The evidence
+separate tuple typing, shape-safe access, and typed-result handling. The evidence
 supports investigating whether those boundaries can compose more directly,
 not removing checked behavior to win on source length.
+
+The Flux entry keeps targets and reduced totals dense and uses `arr.get` at
+proved coordinates, replacing its three former `?? 0z` indexing fallbacks.
+The sensor choice selects between two individually proved accesses; the
+checker does not infer bounds from a computed conditional index. Grid and
+range rejection still precede residual arithmetic. This experiment establishes
+checked scalar access for known shapes; it does not establish dynamic index
+refinements or a source-economy improvement: the complete program grows from
+1,189 to 1,209 bytes and from 31 to 32 lines. The report records the rerun Flux
+entry alongside the unchanged peers' previously verified sources.
 
 ## Reproduce
 
