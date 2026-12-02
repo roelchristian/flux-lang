@@ -1597,9 +1597,10 @@ dropping dimensions.
 | Operation | Contract |
 | --- | --- |
 | `#* SHAPE ITEMS` | Equivalent to `form`. Shape has type `[n]`. Consume a sequence or ravel an array in row-major order. The element count must equal the product of the dimensions; no cycling, truncation or padding. |
+| `#*[DIMS] ITEMS` | Attached literal dimensions. Uses the same checked construction; zero dimensions and rank zero (`#*[]`) are allowed. Separate `#*` from its shape operand to compute dimensions at runtime. |
 | `#. A`, `# A`, `,. A` | Inspect dimensions as `[n]`, count elements as `n`, or ravel to `[a]`, respectively. `dim` and `arr.shape` are equivalent to `#.`. |
 | `.: COORDS A` | Return `?a` at one-based natural coordinates. Wrong coordinate count, zero or an out-of-range coordinate gives absence. For rank zero use `[]`. |
-| `arr.get COORDS A` | Return `a` when source checking proves every one-based coordinate in bounds and the coordinate count equals the known rank. Unknown bounds or coordinates are rejected. For rank zero use `[]`. |
+| `.:#[COORDS] A`, `arr.get COORDS A` | Return `a` when source checking proves every one-based coordinate in bounds and the coordinate count equals the known rank. Unknown bounds or coordinates are rejected. For rank zero use `[]`. |
 | `@: F A` | Map a checked unary function over elements in row-major order, preserving shape. |
 | `\|: A` | Reverse the order of the axes. Rank-zero and rank-one arrays are unchanged. |
 | `arr.axes PERM A` | Rearrange axes in the given order, using a full, one-based permutation. |
@@ -1614,6 +1615,12 @@ as indivisible tokens: separate distinct operators and selectors, for example
 its existing meaning. Shared operators keep their
 [sequence semantics](#sequence-operators-and-reductions) on sequences.
 
+The attached form `.:#[1 2] A` needs no import. It accepts only natural
+coordinate literals and never falls back to optional lookup. Whitespace
+separates the tokens: `.: [1n 2n] A` is an ordinary optional lookup,
+`.:[1] INDICES A` still gathers along an axis.
+A standalone `#[` opens a table, not a coordinate vector.
+
 `arr.get` uses the existing shape facts from dense construction, supported
 array operations, and fixed-shape named parameters. Coordinates must be a
 known literal vector or a binding with the same established vector; computed
@@ -1625,7 +1632,7 @@ partially applied, or composed normally:
 
 ```flux
 << arr
-first(a: [|z | 2]): z := arr.get [1n] a
+first(a: [|z | 2]): z := .:#[1] a
 getter := &first
 ```
 
@@ -1648,7 +1655,7 @@ m : [|z | 2 3] := [|
     [1z 2z 3z]
     [4z 5z 6z]
 ]
-scalar : [|z |] := #* [] [7z]
+scalar : [|z |] := #*[] [7z]
 ```
 
 The type `[|a]` is equivalent to `array[a]`. An explicit shape section

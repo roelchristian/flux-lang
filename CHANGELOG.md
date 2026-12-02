@@ -26,6 +26,9 @@ for later snapshots.
   argument permutations, and attached derivatives extend the same family.
 - Compare aligned application with explicit tuple pairing in the
   [Oeconomia control](benchmarks/oeconomia/applicatio/README.md).
+- Mensura II: spell literal construction dimensions as `#*[DIMS] ITEMS`
+  and proved scalar access as `.:#[COORDS] A`. Dynamic construction
+  and optional indexing retain their separated operand forms.
 
 ## Draft 0.87 Concordia IV
 

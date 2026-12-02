@@ -54,6 +54,8 @@ pub(crate) fn axis_forms(spelling: &str) -> &'static [AxisForm] {
         }
         "\\:" => const { &[AxisForm::exact("arr.scana", 1, false)] },
         "|:" => const { &[AxisForm::at_least("arr.axes", 0)] },
+        "#*" => const { &[AxisForm::at_least("form", 0)] },
+        ".:#" => const { &[AxisForm::at_least("arr.get", 0)] },
         ".:" => const { &[AxisForm::exact("arr.gather", 1, false)] },
         ".=" => const { &[AxisForm::exact("arr.scatter", 1, false)] },
         "@[]" => const { &[AxisForm::at_least("arr.@[]", 1)] },

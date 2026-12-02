@@ -354,3 +354,15 @@ fn applicatio_migration_separates_new_derivatives_from_older_prefix_operands() {
         "(9, sum_add@:)\n"
     );
 }
+
+#[test]
+fn earlier_computed_shape_operand_does_not_become_a_literal_qualifier() {
+    let original = "n := 2n\nmatrix := #*[n] [4z 5z]\n";
+    let dir = TempDir::with_script("versioned-mensura-shape", "root.flx", original);
+    for version in ["0.85", "0.87"] {
+        assert_eq!(
+            stdout(migrate(dir.path(), version, "current", false)),
+            original.replace("#*[", "#* [")
+        );
+    }
+}

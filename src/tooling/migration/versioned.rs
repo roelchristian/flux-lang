@@ -138,6 +138,22 @@ fn plan(
     let raw = selected
         .lex(source)
         .map_err(|error| error.offset_by(base))?;
+    // Separate historical boundaries before current admission can read them
+    // as a block comment or as an attached shape/coordinate qualifier.
+    let mut boundaries = raw
+        .windows(2)
+        .filter(|pair| {
+            pair[0].end == pair[1].start
+                && ((!matches!(selected, MigrationProfile::PreApplicatio)
+                    && pair[0].text.ends_with('{')
+                    && pair[1].text.starts_with('-'))
+                    || matches!(
+                        (pair[0].text.as_str(), pair[1].text.as_str()),
+                        ("#*", "[") | (".:", "#[")
+                    ))
+        })
+        .map(|pair| pair[1].start)
+        .collect::<BTreeSet<_>>();
     if matches!(selected, MigrationProfile::PreApplicatio) {
         edits.extend(
             raw.iter()
@@ -148,19 +164,12 @@ fn plan(
                     replacement: " ".into(),
                 }),
         );
+        edits.extend(boundaries.iter().map(|&at| Edit {
+            span: at..at,
+            replacement: " ".into(),
+        }));
         return apply_edits(source, &mut edits).map_err(|error| error.offset_by(base));
     }
-    // Historical readers retain adjacent braces and signed operands. Separate
-    // those bytes before the current lexer can recognize a block comment.
-    let mut boundaries = raw
-        .windows(2)
-        .filter(|pair| {
-            pair[0].end == pair[1].start
-                && pair[0].text.ends_with('{')
-                && pair[1].text.starts_with('-')
-        })
-        .map(|pair| pair[1].start)
-        .collect::<BTreeSet<_>>();
     if matches!(selected, MigrationProfile::PreConcordiaIV) {
         edits.extend(boundaries.iter().map(|&at| Edit {
             span: at..at,

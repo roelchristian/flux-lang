@@ -54,7 +54,20 @@ impl Parser {
         &self,
         start: usize,
     ) -> PResult<Option<(AxisQualifier, usize)>> {
-        self.axis_qualifier_forms_at(start, self.at(start), qualifier_forms(self.at(start)))
+        let head = self.at(start);
+        if !matches!(self.grammar, super::MigrationProfile::Current)
+            && (head == "#*" || head == ".:" && self.at(start + 1) == "#[")
+        {
+            return Ok(None);
+        }
+        // The lexer retains the ordinary table opener. Only this particular
+        // adjacent pair reuses it as a coordinate qualifier.
+        let spelling = if head == ".:" && self.at(start + 1) == "#[" {
+            ".:#"
+        } else {
+            head
+        };
+        self.axis_qualifier_forms_at(start, spelling, qualifier_forms(spelling))
     }
 
     pub(super) fn axis_qualifier_forms_at(
@@ -66,10 +79,11 @@ impl Parser {
         if self.surface_syntax() != SyntaxPolicy::Canonical || forms.is_empty() {
             return Ok(None);
         }
+        let bracket = if spelling == ".:#" { "#[" } else { "[" };
         let Some(open) = self
             .toks
             .get(start + 1)
-            .filter(|open| open.text == "[" && self.toks[start].end == open.start)
+            .filter(|open| open.text == bracket && self.toks[start].end == open.start)
         else {
             return Ok(None);
         };
@@ -79,6 +93,11 @@ impl Parser {
                 "expected a closing bracket for the attached axis qualifier",
             )
         })?;
+        let noun = match spelling {
+            "#*" => "shape",
+            ".:#" => "coordinate",
+            _ => "axis/rank",
+        };
         let mut dimensions = Vec::new();
         let limit = if spelling == "@:" {
             MAX_ALIGNED_WIDTH
@@ -94,21 +113,31 @@ impl Parser {
             else {
                 return Err(Error::new(
                     token.start,
-                    "axis/rank qualifiers require natural literals",
+                    format!("{noun} qualifiers require natural literals"),
                 )
                 .with_excerpt(token.end)
-                .with_help("Use the named arr operation for computed axes or ranks."));
+                .with_help(match spelling {
+                    "#*" => "Use spaced `#* DIMS VALUES` for a computed shape.",
+                    ".:#" => "Use `arr.get COORDS ARRAY` for already established coordinates, or `arr.at` for optional dynamic lookup.",
+                    _ => "Use the named arr operation for computed axes or ranks.",
+                }));
             };
-            if spelling != "@:" && n == 0 {
-                return Err(
-                    Error::new(token.start, "axes in attached qualifiers are one-based")
-                        .with_excerpt(token.end),
-                );
+            if !matches!(spelling, "@:" | "#*") && n == 0 {
+                let label = if spelling == ".:#" {
+                    "coordinates"
+                } else {
+                    "axes"
+                };
+                return Err(Error::new(
+                    token.start,
+                    format!("{label} in attached qualifiers are one-based"),
+                )
+                .with_excerpt(token.end));
             }
             if dimensions.len() == limit {
                 return Err(Error::new(
                     token.start,
-                    format!("axis/rank qualifier rank exceeds {}", limit),
+                    format!("{noun} qualifier rank exceeds {limit}"),
                 )
                 .with_excerpt(token.end));
             }
@@ -120,7 +149,7 @@ impl Parser {
             .ok_or_else(|| {
                 Error::new(
                     open.start,
-                    "wrong number of literals in axis/rank qualifier",
+                    format!("wrong number of literals in {noun} qualifier"),
                 )
                 .with_excerpt(self.toks[close].end)
             })?;

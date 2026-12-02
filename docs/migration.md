@@ -115,3 +115,12 @@ replace source files.
 These commands do not cover every intermediate draft. If they succeed,
 review their output, then use the corresponding `--from` profile for
 forward conversion or complete the remaining edits manually.
+
+### Attached shape and coordinate qualifiers
+
+Mensura II reserves `#*[...]` for literal shape dimensions. To keep a
+computed dimension in a previously adjacent operand, write `#* [n] values`
+with a space. The same rule applies to an independent table operand:
+`.: #[...]` is two authored forms, while `.:#[...]` requires statically
+proved coordinates and never returns an optional value. Older versioned
+readers separate these boundaries during forward migration.
