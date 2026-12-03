@@ -155,6 +155,10 @@ fn callback_free(op: CoreOp) -> bool {
             | ResultFailure
             | ResOk
             | ResOptional
+            | LinEigvalsh
+            | LinEigh
+            | LinEigvalshRange
+            | LinEighRange
     )
 }
 

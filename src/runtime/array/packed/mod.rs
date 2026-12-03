@@ -249,6 +249,47 @@ pub(in crate::hir_eval) fn bool_cells(
     dense_cells(dense)
 }
 
+/// An admitted numeric vector can construct its diagonal matrix directly
+/// in the same packed domain. A generic/wide source remains with its
+/// checked, representation-preserving caller.
+pub(in crate::hir_eval) fn diagonal_matrix(
+    source: &Dense,
+    diagonal: array::Diagonal,
+    len: usize,
+    element: &Type,
+    span: Span,
+) -> Fast<V> {
+    if !resources::optimized() {
+        return None;
+    }
+    match element {
+        Type::Prim(Prim::R) => construct_diagonal(source, diagonal, len, 0.0_f64, span),
+        Type::Prim(Prim::N) => construct_diagonal(source, diagonal, len, 0_u64, span),
+        Type::Prim(Prim::Z) => construct_diagonal(source, diagonal, len, 0_i64, span),
+        _ => None,
+    }
+}
+
+fn construct_diagonal<T: Packed>(
+    source: &Dense,
+    diagonal: array::Diagonal,
+    len: usize,
+    zero: T,
+    span: Span,
+) -> Fast<V> {
+    let values = dense_cells(source)?;
+    Some((|| {
+        let lease = resources::reserve_for::<T>(len).map_err(|why| error(span, why))?;
+        let mut cells = Vec::new();
+        cells
+            .try_reserve_exact(len)
+            .map_err(|_| error(span, "linear algebra allocation exceeded host resources"))?;
+        cells.resize(len, zero);
+        diagonal.write(&mut cells, values);
+        T::pack(diagonal.shape().into(), cells, lease, span)
+    })())
+}
+
 fn finite_real(x: f64) -> NumericResult<f64> {
     if x.is_finite() {
         Ok(x)

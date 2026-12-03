@@ -1,6 +1,12 @@
 //! Bounded binary64 kernels. All traversals of input views are logical.
-use super::{bounded, real, Ctx, Fault, Matrix, Result, Rhs, Vector};
-use crate::hir_eval::{math::natural, resources::MemoryReservation, wide, CoreOp, V};
+use super::{
+    bounded,
+    matrix_power::{positive_power, PowerBuffer},
+    real, Ctx, Fault, Matrix, Result, Rhs, Vector,
+};
+use crate::hir_eval::{
+    array::ordered_matrix_product, math::natural, resources::MemoryReservation, wide, CoreOp, V,
+};
 
 mod lu;
 mod qr;
@@ -152,22 +158,6 @@ fn cholesky(value: &V, ctx: &mut Ctx<'_, '_>) -> Result<V> {
     lower.output(&[n, n], ctx)
 }
 
-fn matrix_multiply(a: &[f64], b: &[f64], n: usize, ctx: &Ctx<'_, '_>) -> Result<Buffer> {
-    let mut out = Buffer::zeroed(ctx, a.len())?;
-    // LinPow uses the same multiply-then-add and order as arr.mul.
-    for i in 0..n {
-        for j in 0..n {
-            let mut sum = 0.0;
-            for k in 0..n {
-                let term = bounded(a[i * n + k] * b[k * n + j])?;
-                sum = bounded(sum + term)?;
-            }
-            out.cells[i * n + j] = sum;
-        }
-    }
-    Ok(out)
-}
-
 fn power(value: &V, exponent: &V, ctx: &mut Ctx<'_, '_>) -> Result<V> {
     let matrix = Matrix::read(value, ctx)?;
     let n = matrix.square()?;
@@ -193,27 +183,32 @@ fn power(value: &V, exponent: &V, ctx: &mut Ctx<'_, '_>) -> Result<V> {
         }
         return out.output(&[n, n], ctx);
     }
-    let mut base = Buffer::matrix(ctx, &matrix)?;
-    if bits == 1 {
-        return base.output(&[n, n], ctx);
-    }
-    let mut out: Option<Buffer> = None;
-    for bit in 0..bits {
-        if exponent.bit(bit as u64) {
-            out = Some(if let Some(ref previous) = out {
-                matrix_multiply(&previous.cells, &base.cells, n, ctx)?
-            } else {
-                let mut start = Buffer::zeroed(ctx, base.cells.len())?;
-                start.cells.copy_from_slice(&base.cells);
-                start
-            });
-        }
-        if bit + 1 < bits {
-            base = matrix_multiply(&base.cells, &base.cells, n, ctx)?;
+    let mut base = PowerBuffer::new(ctx, matrix.dense.len())?;
+    if let Some(cells) = matrix.dense.real_slice() {
+        base.cells.extend_from_slice(cells);
+    } else {
+        for value in matrix.dense.iter() {
+            base.cells.push(real(value, ctx)?);
         }
     }
-    out.ok_or_else(|| ctx.invariant("nonzero linear power has no set bits"))?
-        .output(&[n, n], ctx)
+    let powered = positive_power(
+        ctx,
+        base,
+        exponent,
+        None,
+        |_| Ok(()),
+        |left, right, output, _| {
+            ordered_matrix_product(
+                [n, n, n],
+                output,
+                || Ok(((), 0.0)),
+                |i, j| (left[i], right[j]),
+                |_, x, y| bounded(x * y),
+                |sum, product| bounded(sum + product),
+            )
+        },
+    )?;
+    ctx.real_array(&[n, n], powered.cells, powered.reservation)
 }
 
 pub(super) fn apply(op: CoreOp, args: &[V], ctx: &mut Ctx<'_, '_>) -> Result<V> {

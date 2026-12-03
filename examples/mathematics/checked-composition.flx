@@ -1,0 +1,17 @@
+<< arr
+<< poly
+
+--- Horner's fold in Flux; this exact witness does not change poly.eval.
+
+horner(x: q, coefficients: [q]): q :=
+    step/2 : q -> q -> q => + (* $1 (@= x)) $2
+    /: step 0q (rev coefficients)
+
+coefficients := [1q 2q 3q]
+matrix := [|[1q 2q 3q] [4q 5q 6q]]
+rows := +/[2] matrix
+seeded := arr.fold 2n &+ 0q matrix
+
+!^ =>
+    ! print (horner 2q coefficients, poly.eval coefficients 2q)
+    ! print (,. rows, == rows seeded)
