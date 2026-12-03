@@ -6,6 +6,8 @@ policy	ref	unsupported	No enrolled VM owner for this operation/representation as
 policy	core-gap	unsupported	No independently admitted general VM call descriptor for this CoreOp. Existing HIR/native semantics and incidental callback islands do not count.	src/compiler/hir/executable/lower.rs	_ => return None,
 policy	scalar-payload	native-owned	On admitted closed scalar calls only: the VM schedules evaluated operands; the scalar implementation and numerical guards remain native. Not a claim about other signatures.	src/runtime/engine/scalar_vm.rs	eval.core(op, args.into_vec()
 policy	native-site	native-owned	A verified whole-value native call site can be entered by an eligible VM island; the native kernel owns the operation, not startup, callbacks or the entire program.	src/compiler/hir/kernel_call.rs	impl NativeKernelSite {
+policy	closed-optional	native-owned	Only injection, presence and unwrap for one Optional layer over an admitted scalar. No abstract dictionaries, nested payloads, actions or callbacks.	src/compiler/hir/kernel_call.rs	fn closed_optional_signature(
+policy	optional-value	mixed	The existing Optional value may cross opt-in VM registers with a single scalar payload; other carriers and nested, opaque or effectful payloads retain their existing owners.	src/compiler/hir/kernel_call.rs	fn optional_scalar(
 policy	entry	mixed	Execution reaches the shared host entry. HIR installs and initializes globals and forces the entry result. Opt-in images can execute eligible bodies only.	src/runtime/engine/host.rs	eval.execute(v, program.node(id).span)
 policy	select	mixed	Reference construction, shell, arm selection, frame or continuation orchestration remains outside the VM; an admitted body or selected edge may enter it.	src/runtime/engine/scalar_vm.rs	fn eligible_edge(
 policy	leaf	mixed	On eligible, independently admitted scalar expressions the register loop schedules the expression; other types/shapes or the ordinary backend use HIR.	src/compiler/hir/executable/lower.rs	ExprKind::Cases {
@@ -61,7 +63,7 @@ operation.CoreOp	core-gap	DistDuniform DistExponential DistF DistGamma DistGeome
 operation.CoreOp	core-gap	DistQuantile DistSf DistT DistUniform DistVar Distinct DistinctBy Drop DropNa DtDate DtDays Execute
 operation.CoreOp	core-gap	Extend Fill Filter Flatten FsBase FsJoin FsList FsMkdir FullJoin Group GroupAll GroupAny GroupCor
 operation.CoreOp	core-gap	GroupCount GroupCov GroupDistinctCount GroupFirst GroupLast GroupMax GroupMean GroupMedian GroupMin
-operation.CoreOp	core-gap	GroupProduct GroupQuantile GroupSd GroupSum GroupVariance GroupedReduce Has InclusiveScan
+operation.CoreOp	core-gap	GroupProduct GroupQuantile GroupSd GroupSum GroupVariance GroupedReduce InclusiveScan
 operation.CoreOp	core-gap	InferBootstrap InferChisq InferCorr InferMeanci InferMeanciWith InferPaired InferTtest InferWelch
 operation.CoreOp	core-gap	InnerJoin IoExists IoPrint IoRead IoWrite Iterate JsonDecode JsonEncode LeftJoin LinCholesky LinDet
 operation.CoreOp	core-gap	LinDiag LinEye LinFrob LinInv LinLstsq LinLu LinNorm LinPow LinQr LinRank LinSolve LinTrace Lookup
@@ -73,7 +75,7 @@ operation.CoreOp	core-gap	MathRecip MathRoot MathRound MathSign MathSin MathSinh
 operation.CoreOp	core-gap	Median Min NumBisect NumDiff NumIntegrate NumInterp NumNewton OptAp OptBind OptCollect OptFilter
 operation.CoreOp	core-gap	OptFold OptGuard OptJoin OptLift2 OptMap OptOrElse OptResult OptTraverse OptZip ParquetRead
 operation.CoreOp	core-gap	ParquetWrite Percentile PolyAdd PolyDegree PolyDeriv PolyEval PolyInteg PolyMul PolySub
-operation.CoreOp	core-gap	PrefixWindowMap Present PresentOnly Product Quantize QueryAggregate QueryAnti QueryDistinct
+operation.CoreOp	core-gap	PrefixWindowMap PresentOnly Product Quantize QueryAggregate QueryAnti QueryDistinct
 operation.CoreOp	core-gap	QueryExplain QueryFilter QueryJoin QueryLeft QueryProfile QueryReshape QuerySelect QuerySemi
 operation.CoreOp	core-gap	QuerySort QuerySortAsc QuerySortDesc QueryWindow Range ReadLine RecDrop RecGet RecMerge RecOver
 operation.CoreOp	core-gap	RecOverSome RecPath RecPreview RecSet RecThen Reduce RegMultiple RegOls RegOlsWith RegSimple RegWls
@@ -93,11 +95,12 @@ operation.CoreOp	core-gap	StreamFoldWith StreamFrom StreamInterleave StreamItera
 operation.CoreOp	core-gap	StreamUnfold StreamWindow StreamWindowMap StreamZip StructuralRows SuffixWindowMap Sum SysArgs
 operation.CoreOp	core-gap	SysEnv SysPid TableDescribeInfo TableDistinct TableExplode TableFrom TablePivot TableRows
 operation.CoreOp	core-gap	TableSchemaInfo TableSelect TableUnion TableUnpivot Take ToComplex ToDecimal ToInteger ToNatural
-operation.CoreOp	core-gap	ToRational ToReal Transpose Unwrap Variance WindowCumsum WindowDenseRank WindowLag WindowLead
+operation.CoreOp	core-gap	ToRational ToReal Transpose Variance WindowCumsum WindowDenseRank WindowLag WindowLead
 operation.CoreOp	core-gap	WindowRank WindowRollMean WindowRownum Zip
 operation.CoreOp	fold	Fold
 operation.CoreOp	native-site	ArrayAxes ArrayDot ArrayMatMul ArrayRavel QueryFrom QueryLimit QueryMaterialize StreamCollect StreamRange StreamRepeat
 operation.CoreOp	native-site	StreamTake
+operation.CoreOp	closed-optional	Has Present Unwrap
 operation.CoreOp	scalar-payload	Abs Add And Div Equal EqualWhole Ge Gt Le Lt Mul Negate Not NotEqual Or Pow Quotient Remainder Sqrt
 operation.CoreOp	scalar-payload	Sub
 operation.CoreOp	vm-calls	Apply
@@ -106,7 +109,8 @@ operation.Operation	ref	ScalarLift
 operation.Operation	shared-evidence	Builtin Numeric
 
 value.V	action	Action ComposedAction
-value.V	ref	Dict Lens Optional Outcome Record String Tuple Variant
+value.V	ref	Dict Lens Outcome Record String Tuple Variant
+value.V	optional-value	Optional
 value.V	scalar-value	Bool Char Complex Exact Real Unit Wide
 value.V	vm-calls	Fun
 value.V	whole-value	Dense Query Sequence Stream Table
@@ -156,6 +160,7 @@ image.Instruction	literal-payload	Constant
 image.Instruction	vm-loop	BranchFalse Enter Finish Jump Move Return TailArm
 
 kernel.KernelFamily	native-site	Dense Query Stream
+kernel.KernelFamily	closed-optional	ClosedOptional
 
 stream.Kind	stream-protocol	FlatMap Iterate Merge Range Repeat Sequence Then Unfold
 

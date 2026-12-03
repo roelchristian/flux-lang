@@ -659,3 +659,60 @@ shape(a:array[r]):[n] := dim a
     image.whole_types[usize::from(id)] = original;
     verify::module(ir, &image).unwrap();
 }
+
+#[test]
+fn closed_optional_native_call_rejects_forged_context_evidence() {
+    const SOURCE: &str = "\
+injected(x : z) : ?z := @1 x
+explicit(x : z) : ?z := ?1 x
+present(x : ?z) : b := ?+ x
+extract(x : ?z) : z := ?! x
+";
+    let syntax = crate::parser::parse(SOURCE).unwrap();
+    let prepared = prepare(&syntax, Mode::Script).unwrap();
+    let ir = prepared.execution_ir();
+    let mut image = lower::islands(ir).unwrap();
+    verify::module(ir, &image).unwrap();
+    let present_sites: Vec<_> = image
+        .sites
+        .iter()
+        .enumerate()
+        .filter_map(|(index, site)| match site.callee {
+            Callee::Native(native) if native.operation == CoreOp::Present => {
+                assert_eq!(native.family, crate::hir::KernelFamily::ClosedOptional);
+                Some((index, native))
+            }
+            _ => None,
+        })
+        .collect();
+    let [(index, native), (_, other)] = present_sites.as_slice() else {
+        panic!("expected independent explicit and contextual injection sites");
+    };
+    for forged in [
+        crate::hir::NativeKernelSite {
+            family: crate::hir::KernelFamily::Dense,
+            ..*native
+        },
+        crate::hir::NativeKernelSite {
+            operation: CoreOp::ActionPure,
+            ..*native
+        },
+        crate::hir::NativeKernelSite {
+            operation: CoreOp::Unwrap,
+            ..*native
+        },
+        *other,
+    ] {
+        image.sites[*index].callee = Callee::Native(forged);
+        assert!(verify::module(ir, &image).is_err(), "{forged:?}");
+    }
+    image.sites[*index].callee = Callee::Native(*native);
+    let checked_evidence = image.sites[*index].evidence.clone();
+    image.sites[*index].evidence = Some(crate::core::operation::Operation::ScalarLift);
+    assert!(verify::module(ir, &image)
+        .unwrap_err()
+        .message
+        .contains("evidence"));
+    image.sites[*index].evidence = checked_evidence;
+    verify::module(ir, &image).unwrap();
+}

@@ -67,6 +67,7 @@ counters! {
     vm_tail_transfers: VmTailTransfer,
     vm_fold_callback_resumes: VmFoldCallbackResume,
     vm_fold_callback_vm_returns: VmFoldCallbackVmReturn,
+    vm_closed_optional_calls: VmClosedOptional,
     vm_match_selected: VmMatchSelected,
     vm_recover_selected: VmRecoverSelected,
     nucleus_array_calls: NucleusArrayCall,

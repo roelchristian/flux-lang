@@ -46,3 +46,18 @@ For new forms, prefer a shared lexical or semantic descriptor and
 measure the integration spread. Keep the independently validating
 boundary separate even when producer and consumer share a contract:
 eliminating that check is not a simplification.
+
+### Testimonium: closed Optional call evidence
+
+Opt-in executable bodies can now carry a single Optional layer over an
+admitted scalar and invoke the shared native boundary for injection
+(`?1` or `@1` resolved to Optional), presence (`?+`) and unwrap (`?!`).
+Admission binds each call to its authored origin, the exact Optional
+payload and result equation, the resolved operation, and its verified
+operand window. A Boolean or different scalar cannot substitute for the
+required Optional carrier or its payload.
+
+These three strict operations run through the existing native kernels with
+their original resource charges and diagnostics. Neither abstract or nominal
+witness selection, lazy defaulting, callbacks, nor any action construction
+or execution is enrolled. The default backend is unchanged.

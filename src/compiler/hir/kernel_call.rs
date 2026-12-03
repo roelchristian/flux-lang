@@ -1,7 +1,10 @@
 //! A native call's source-bound metadata, borrowed from admitted HIR.
 //! This is not permission to execute earlier, skip operands, or force a value.
 use super::{CoreOp, ExecutionIr, ExprId, ExprKind, ExprNode, LiftMode, Span, TableSchema, Target};
-use crate::{core::operation::Operation, types::Type};
+use crate::{
+    core::operation::Operation,
+    types::{Prim, Type},
+};
 use std::rc::Rc;
 
 /// The call metadata shared by a source evaluator and a verified executable
@@ -75,6 +78,7 @@ pub(crate) enum KernelFamily {
     Dense,
     Query,
     Stream,
+    ClosedOptional,
 }
 
 /// Small executable site. Its authored origin is independently checked
@@ -103,6 +107,7 @@ impl NativeKernelSite {
             | CoreOp::StreamRepeat
             | CoreOp::StreamTake
             | CoreOp::StreamCollect => KernelFamily::Stream,
+            CoreOp::Present | CoreOp::Has | CoreOp::Unwrap => KernelFamily::ClosedOptional,
             // A lone dense shape read does not amortize VM entry. Numerical
             // regions retain their independent pre-operand HIR schedule.
             _ => return None,
@@ -113,14 +118,24 @@ impl NativeKernelSite {
         {
             return None;
         }
-        // HIR verifies full signatures. The image requires every value to
-        // additionally live in the closed, explicitly supported slot domain.
-        if !native_register_type(call.result())
+        if family == KernelFamily::ClosedOptional {
+            let [input] = call.operands() else {
+                return None;
+            };
+            let output = &call.source.ty;
+            if call.result() != output
+                || !closed_optional_signature(operation, &ir.program().node(*input).ty, output)
+            {
+                return None;
+            }
+        } else if !native_register_type(call.result())
             || call
                 .operands()
                 .iter()
                 .any(|id| !native_register_type(&ir.program().node(*id).ty))
         {
+            // Do not widen the pre-existing native cohorts merely because
+            // Optional now fits a register for a separately verified family.
             return None;
         }
         Some(Self {
@@ -129,6 +144,27 @@ impl NativeKernelSite {
             family,
         })
     }
+}
+
+/// Register compatibility is not enough: prove the exact carrier and
+/// payload equation for this instruction and its actual authored result.
+fn closed_optional_signature(op: CoreOp, input: &Type, output: &Type) -> bool {
+    match op {
+        CoreOp::Present => optional_scalar(output).is_some_and(|ty| ty == input),
+        CoreOp::Has => optional_scalar(input).is_some() && *output == Type::Prim(Prim::B),
+        CoreOp::Unwrap => optional_scalar(input).is_some_and(|ty| ty == output),
+        _ => false,
+    }
+}
+
+fn optional_scalar(ty: &Type) -> Option<&Type> {
+    let Type::Optional(payload) = ty else {
+        return None;
+    };
+    let Type::Prim(primitive) = **payload else {
+        return None;
+    };
+    super::executable::ExecutableModule::supports_primitive(primitive).then_some(payload)
 }
 
 /// Bound descriptor complexity, not logical collection sizes. In particular,
@@ -150,13 +186,14 @@ pub(super) fn native_whole_type(ty: &Type) -> bool {
     }
     match ty {
         Type::Seq(element) => item(element),
+        Type::Optional(_) => optional_scalar(ty).is_some(),
         Type::Table(element) => row(element),
         _ => false,
     }
 }
 
 fn native_register_type(ty: &Type) -> bool {
-    matches!(ty, Type::Prim(_)) || native_whole_type(ty)
+    !matches!(ty, Type::Optional(_)) && (matches!(ty, Type::Prim(_)) || native_whole_type(ty))
 }
 
 #[cfg(test)]
@@ -294,5 +331,59 @@ c := id 1z
                 assert_eq!(excluded, 3);
             },
         );
+    }
+    #[test]
+    fn closed_optional_native_eligibility_excludes_actions_and_opaque_carriers() {
+        with_program(
+            r#"
+inject(x:z):?z := @1 x
+check(x:?z):b := ?+ x
+get(x:?z):z := ?! x
+suspend(x:z):!z := @1 x
+nest(x:?z):?(?z) := ?1 x
+present_text(x:?s):b := ?+ x
+"#,
+            |ir| {
+                let mut admitted = Vec::new();
+                let mut declined = Vec::new();
+                for def in ir.program().groups.iter().flatten() {
+                    let at = def.body;
+                    let call = ir.kernel_call(at).unwrap();
+                    match NativeKernelSite::admit(ir, at) {
+                        Some(site) => {
+                            assert_eq!(site.family, KernelFamily::ClosedOptional);
+                            admitted.push(call.operation());
+                        }
+                        None => declined.push(call.operation()),
+                    }
+                }
+                for op in [CoreOp::Present, CoreOp::Has, CoreOp::Unwrap] {
+                    assert_eq!(admitted.iter().filter(|&&actual| actual == op).count(), 1);
+                }
+                for op in [CoreOp::Present, CoreOp::Has, CoreOp::ActionPure] {
+                    assert_eq!(declined.iter().filter(|&&actual| actual == op).count(), 1);
+                }
+            },
+        );
+    }
+    #[test]
+    fn closed_optional_signature_rejects_wrong_carrier_and_payload_types() {
+        let z = Type::Prim(Prim::Z);
+        let b = Type::Prim(Prim::B);
+        let optional = Type::Optional(Box::new(z.clone()));
+        let action = Type::Action(Box::new(z.clone()));
+        assert!(native_whole_type(&optional));
+        assert!(!native_register_type(&optional));
+        for (op, input, output) in [
+            (CoreOp::Present, &b, &optional),
+            (CoreOp::Present, &z, &action),
+            (CoreOp::Has, &optional, &z),
+            (CoreOp::Has, &action, &b),
+            (CoreOp::Unwrap, &optional, &b),
+            (CoreOp::Unwrap, &action, &z),
+            (CoreOp::ActionPure, &z, &action),
+        ] {
+            assert!(!closed_optional_signature(op, input, output), "{op:?}");
+        }
     }
 }

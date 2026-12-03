@@ -222,8 +222,9 @@ def declared_native_ops(root):
     if body[-len(deny):] != deny:
         raise ValueError("review native default: unlisted operations must decline")
     body = body[:-len(deny)]
-    ids = []
+    families = {}
     while body:
+        ids = []
         while True:
             if body[:3] != ["CoreOp", ":", ":"] or not re.fullmatch(IDENT, body[3]):
                 raise ValueError("review native admission patterns")
@@ -239,6 +240,11 @@ def declared_native_ops(root):
         body = body[int(block):]
         if body[:3] != ["KernelFamily", ":", ":"] or not re.fullmatch(IDENT, body[3]):
             raise ValueError("review native family selector")
+        family = body[3]
+        for name in ids:
+            if name in families:
+                raise ValueError(f"duplicate native kernel alternative: {name}")
+            families[name] = family
         body = body[4:]
         if block:
             if body[:1] != ["}"]:
@@ -248,7 +254,7 @@ def declared_native_ops(root):
             body = body[1:]
         elif not block:
             raise ValueError("review native family separator")
-    return unique(ids, "native kernel alternatives")
+    return families
 
 
 def check(root, manifest=None):
@@ -281,12 +287,21 @@ def check(root, manifest=None):
     if missing or retired:
         render = lambda entries: ", ".join("::".join(pair) for pair in sorted(entries))
         raise ValueError(f"unclassified: {render(missing)}; no longer present: {render(retired)}")
-    for policy, found in (("scalar-payload", declared_scalar_ops(root)),
-                          ("native-site", declared_native_ops(root))):
-        reviewed = {name for (family, name), category in rows.items()
-                    if family == "operation.CoreOp" and category == policy}
-        if reviewed != found:
-            raise ValueError(f"{policy} eligibility identities changed: {sorted(reviewed ^ found)}")
+    def checked_ids(policy):
+        return {name for (family, name), category in rows.items()
+                if family == "operation.CoreOp" and category == policy}
+
+    scalar = declared_scalar_ops(root)
+    if checked_ids("scalar-payload") != scalar:
+        raise ValueError(f"scalar-payload eligibility identities changed: {sorted(checked_ids('scalar-payload') ^ scalar)}")
+    native = declared_native_ops(root)
+    reviewed_native = checked_ids("native-site") | checked_ids("closed-optional")
+    if reviewed_native != native.keys():
+        raise ValueError(f"native-site eligibility identities changed: {sorted(reviewed_native ^ native.keys())}")
+    reviewed_optional = checked_ids("closed-optional")
+    optional = {name for name, family in native.items() if family == "ClosedOptional"}
+    if reviewed_optional != optional:
+        raise ValueError(f"closed-optional eligibility identities changed: {sorted(reviewed_optional ^ optional)}")
     if set(rows.values()) != set(policies):
         raise ValueError("unresolved or unused policy")
     return [{"family": family, "name": name, "policy": policy, **policies[policy]}

@@ -33,13 +33,15 @@ Examples in the tracked implementation:
   may run as verified islands. See the selected-arm and fold regressions in
   [Continuatio](../tests/data/continuatio.rs).
 * The scalar Add payload remains native: Callee::Scalar calls eval.core.
-  The bounded native site admits eleven additional operation identities across
-  dense, query and stream families, subject to signature and register
-  constraints. Constructio adds dense view permutation and logical-order
+  The bounded native site admits fourteen additional operation identities
+  across dense, query, stream and closed Optional families, subject to
+  signature and register constraints. Constructio adds dense view permutation
+  and logical-order
   materialisation; their array layout and checks remain native, and nominal
-  element types still take HIR. Other signatures remain on their original
-  path. Fold only
-  qualifies for the callback/return protocol at an admitted strict-sequence
+  element types still take HIR. Testimonium admits only scalar Optional
+  injection, presence and unwrap; it does not enroll actions or callbacks.
+  Other signatures remain on their original path. Fold only qualifies for
+  the callback/return protocol at an admitted strict-sequence
   site with an eligible user reducer. See [Nucleus](../benchmarks/NUCLEUS.md)
   and [the scalar machine regressions](../tests/tooling/cli.rs).
 * Program preparation is not execution. Running a file, running an admitted

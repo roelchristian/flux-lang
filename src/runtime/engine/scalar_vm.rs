@@ -699,6 +699,7 @@ impl<'a> Machine<'a> {
                                 KernelFamily::Dense => Event::NucleusArrayCall,
                                 KernelFamily::Query => Event::NucleusRelationalCall,
                                 KernelFamily::Stream => Event::NucleusStreamCall,
+                                KernelFamily::ClosedOptional => Event::VmClosedOptional,
                             });
                             eval.record(Event::DirectValueBuffer);
                             let value = eval.invoke_kernel_call(
@@ -929,6 +930,69 @@ reduce(acc:z, x:z):z := + acc (* x (arr.dot weights weights))
             assert_eq!(vm.nucleus_array_calls, 3);
             assert_eq!(vm.vm_fold_callback_vm_returns, 3);
             assert_eq!(vm.vm_fold_callback_resumes, 6);
+        }
+    }
+
+    #[test]
+    fn verified_closed_optional_calls_share_value_work_and_fatal_behavior() {
+        const SOURCE: &str = r#"
+inject(x:z):?z := @1 x
+made(x:z):b := ?+ (?1 x)
+item(x:?z):z := ?! x
+!^ =>
+    ! print (made 7z, item (inject 8z))
+"#;
+        for fail in [false, true] {
+            let source = if fail {
+                format!("{SOURCE}    ! print (item (?0))\n")
+            } else {
+                SOURCE.to_owned()
+            };
+            let syntax = crate::parser::parse(&source).unwrap();
+            let prepared =
+                crate::semantic::prepare(&syntax, crate::semantic::Mode::Script).unwrap();
+            for optimize in [false, true] {
+                let run = |enabled| {
+                    let mut output = Vec::new();
+                    let result = with_registrum(enabled, || {
+                        prepared.run_with_host_execution_metrics(
+                            &mut crate::FsInput,
+                            &mut std::io::empty(),
+                            &[],
+                            &mut output,
+                            crate::RuntimeOptions {
+                                optimize,
+                                ..crate::RuntimeOptions::default()
+                            },
+                            true,
+                        )
+                    });
+                    (result, output)
+                };
+                let (reference, expected_output) = run(false);
+                let (vm, actual_output) = run(true);
+                assert_eq!(actual_output, expected_output);
+                assert_eq!(actual_output, b"(1b, 8)\n");
+                if fail {
+                    let expected = reference.unwrap_err();
+                    assert!(
+                        expected.message.contains("cannot unwrap ?0"),
+                        "{expected:?}"
+                    );
+                    assert_eq!(expected.start, source.find("?! x").unwrap());
+                    assert_eq!(vm.unwrap_err(), expected);
+                } else {
+                    let (expected, ref_metrics, ref_numerical) = reference.unwrap();
+                    let (actual, vm_metrics, vm_numerical) = vm.unwrap();
+                    assert_eq!(actual.status, expected.status);
+                    assert_eq!(ref_metrics.vm_closed_optional_calls, 0);
+                    assert_eq!(vm_metrics.vm_closed_optional_calls, 4);
+                    assert_eq!(
+                        vm_numerical.unwrap().work_units,
+                        ref_numerical.unwrap().work_units,
+                    );
+                }
+            }
         }
     }
 
