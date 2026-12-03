@@ -123,6 +123,8 @@ counters! {
     vm_raise: VmRaise,
     vm_propagate: VmPropagate,
     vm_recover_selected: VmRecoverSelected,
+    vm_ready_packed_commits: VmReadyPackedCommit,
+    vm_ready_packed_replays: VmReadyPackedReplay,
     nucleus_array_calls: NucleusArrayCall,
     vm_owned_query_materialize: VmOwnedQueryMaterialize,
     vm_query_callback_entries: VmQueryCallbackEnter,

@@ -1111,12 +1111,19 @@ impl<'a> Verify<'a> {
                     .sites
                     .get(self.site)
                     .ok_or_else(|| invalid("missing call descriptor"))?;
+                let packed_replay = (self.image.islands
+                    && call.lift.is_some_and(|mode| mode != LiftMode::Scalar))
+                .then(|| {
+                    ready_packed::replay_site(self.source, frame.owner.origin, frame.owner.body, id)
+                })
+                .flatten();
                 if call.lift != node.lift_mode
                     || call.lift.is_some_and(|mode| mode != LiftMode::Scalar)
+                        && packed_replay.is_none()
                     || call.evidence != node.evidence
                     || call.operands.len() != args.len()
                 {
-                    return Err(invalid("call arity, scalar lifting or evidence mismatch"));
+                    return Err(invalid("call arity, lifting or evidence mismatch"));
                 }
                 let window = OperandWindow::new(frame.next_register, args.len())
                     .ok_or_else(|| invalid("operand register window overflow"))?;
@@ -1228,7 +1235,9 @@ impl<'a> Verify<'a> {
                             && super::super::NativeKernelSite::admit(
                                 ExecutionIr::from_prepared(self.source),
                                 id,
-                            ) == Some(actual) =>
+                            )
+                            .or(packed_replay)
+                                == Some(actual) =>
                     {
                         false
                     }

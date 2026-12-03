@@ -1,7 +1,7 @@
 //! Verified numerical regions and reference fallback beneath checked HIR.
 mod dag;
 
-pub(in crate::hir_eval) use dag::try_eval;
+pub(in crate::hir_eval) use dag::{try_eval, try_vm_ready};
 
 use crate::{
     hir::Literal,
@@ -27,11 +27,12 @@ pub(in crate::hir_eval) enum Attempt {
 }
 
 /// Inspect checked numerical operations without executing a source program.
-pub(crate) fn describe(program: &crate::hir::HirProgram) -> String {
+pub(crate) fn describe(ir: crate::hir::ExecutionIr<'_>) -> String {
     use crate::hir::{CoreOp, ExprId, ExprKind, Target};
     use std::fmt::Write;
 
     const MAX_NODES: usize = 2048;
+    let program = ir.program();
     let mut report = String::from("Numerical plan (checked HIR; not executed)\n");
     let mut count = 0;
     for (id, node) in program.arena.iter().enumerate() {
@@ -86,6 +87,13 @@ pub(crate) fn describe(program: &crate::hir::HirProgram) -> String {
             node.ty, node.lift_mode
         )
         .unwrap();
+        if let Some((occurrences, operands)) = dag::describe_pure(ir, ExprId(id)) {
+            writeln!(
+                report,
+                "       verified pure occurrence tape: {occurrences} nodes, {operands} operand links (inspection only)"
+            )
+            .unwrap();
+        }
     }
     if count == 0 {
         report.push_str("  No direct dense operations.\n");

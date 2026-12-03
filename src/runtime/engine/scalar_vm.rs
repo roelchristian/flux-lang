@@ -61,6 +61,8 @@ pub(super) mod mensura;
 #[cfg(test)]
 mod opcode_pairs;
 #[cfg(test)]
+mod ready_packed_tests;
+#[cfg(test)]
 mod reditus;
 
 thread_local! {
@@ -1093,6 +1095,36 @@ impl<'a> Machine<'a> {
         Ok(())
     }
 
+    #[inline(never)]
+    fn attempt_ready_packed(&mut self, eval: &mut Eval<'_>, at: Pc, span: Span) -> R<()> {
+        use crate::hir_eval::numerical_plan::{self, Attempt};
+        let Some(site) = self
+            .image
+            .code
+            .ready_packed_entry(eval.p, self.active.function, at)
+        else {
+            return Ok(());
+        };
+        match numerical_plan::try_vm_ready(eval, site.origin, self.active.env) {
+            Attempt::Done(value) => {
+                self.put(site.dest, value?, span)?;
+                let scope = self.scopes.last_mut().ok_or_else(|| {
+                    invariant(span, "verified packed root lacks an expression scope")
+                })?;
+                scope.builtin = true;
+                self.active.pc = site.finish;
+                eval.record(Event::VmReadyPackedCommit);
+            }
+            Attempt::Replay => {
+                eval.record(Event::VmReadyPackedReplay);
+                #[cfg(test)]
+                ready_packed_tests::record_replay();
+            }
+            Attempt::Miss => {}
+        }
+        Ok(())
+    }
+
     fn execute<'h>(
         &mut self,
         eval: &mut Eval<'h>,
@@ -1151,6 +1183,7 @@ impl<'a> Machine<'a> {
                             }
                             _ => {}
                         }
+                        self.attempt_ready_packed(eval, at, span)?;
                     }
                 }
                 Instruction::Constant { dest, value } => {
