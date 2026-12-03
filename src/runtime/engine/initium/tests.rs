@@ -394,7 +394,7 @@ fn initium_ii_publishes_closed_aggregates_and_inert_environments() {
 }
 
 #[test]
-fn initium_ii_owns_three_query_bindings_without_claiming_the_root() {
+fn initium_ii_owns_three_query_bindings_without_changing_the_preview_root() {
     let loaded = crate::modules::load(concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/benchmarks/nucleus_ii/ready-in-query.flx"
@@ -436,13 +436,14 @@ fn initium_ii_owns_three_query_bindings_without_claiming_the_root() {
             })
             .collect::<Vec<_>>();
         assert_eq!(published, expected);
-        let (output, unsupported) =
+        let (strict_output, strict) =
             crate::ExecutionBackend::Vm.during(|| measured(&ready, true, options));
-        assert!(output.is_empty());
-        assert!(unsupported
-            .unwrap_err()
-            .message
-            .contains("cannot own this program entry"));
+        let (status, strict, strict_work) = strict.unwrap();
+        assert_eq!((status, strict_output, strict_work), (0, output, work));
+        assert_eq!(strict.vm_startup_initializer_publications, 3);
+        assert_eq!(strict.hir_dispatches, 0);
+        assert_eq!(strict.hir_fallback_dispatches, 0);
+        assert_eq!(strict.hir_root_action_entries, 0);
     }
 }
 

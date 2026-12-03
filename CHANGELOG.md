@@ -20,6 +20,11 @@ for later snapshots.
 
 ## Unreleased
 
+- **Transitus B (0.101.06 Compositio):** Let a verified action root use
+  already-published startup values without entering HIR. Compose the
+  query, stream, fold and packed witnesses with a checked table-to-rows
+  projection. Opaque demand and the production default are unchanged.
+
 - **Transitus B (0.101.05 Radix):** Verify ordinary guarded action roots
   without relying on an unrelated contextual operation. Root construction,
   forcing, fallible scopes and ordered traversal can stay on one VM.

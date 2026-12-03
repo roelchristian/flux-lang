@@ -19,6 +19,15 @@ mod constructio;
 mod exceptio;
 
 pub(super) fn module(ir: ExecutionIr<'_>, image: &ExecutableModule) -> Result<(), Error> {
+    module_with_startup(ir, image, None)
+}
+
+pub(super) fn module_with_startup(
+    ir: ExecutionIr<'_>,
+    image: &ExecutableModule,
+    startup: Option<&VerifiedStartup>,
+) -> Result<(), Error> {
+    image.verify_action_imports(ir, startup)?;
     Verify::new(ir.program(), image)?.verify()?;
     if image.general_actions() {
         let bindings = super::captura::CapturaBindings::new(ir.program(), true);
@@ -30,17 +39,18 @@ pub(super) fn module(ir: ExecutionIr<'_>, image: &ExecutableModule) -> Result<()
         })?;
     }
     if image.islands
-        && image.sites.iter().any(|site| {
-            matches!(
-                site.callee,
-                Callee::Seeded(_)
-                    | Callee::Context(_)
-                    | Callee::Stream(_)
-                    | Callee::Query(_)
-                    | Callee::Traversal(_)
-                    | Callee::Spectral(_)
-            )
-        })
+        && (!image.action_imports.is_empty()
+            || image.sites.iter().any(|site| {
+                matches!(
+                    site.callee,
+                    Callee::Seeded(_)
+                        | Callee::Context(_)
+                        | Callee::Stream(_)
+                        | Callee::Query(_)
+                        | Callee::Traversal(_)
+                        | Callee::Spectral(_)
+                )
+            }))
     {
         let mut graph = seeded_graph::SeededGraph::new(image.functions.len());
         for (owner, function) in image.functions.iter().enumerate() {
@@ -51,7 +61,10 @@ pub(super) fn module(ir: ExecutionIr<'_>, image: &ExecutableModule) -> Result<()
                 }
             }
         }
-        if image.general_actions() && graph.unsafe_dynamic_action_image() {
+        if image.general_actions()
+            && (graph.unsafe_dynamic_action_image()
+                || !image.action_imports.is_empty() && graph.has_legacy_demand())
+        {
             return Err(diagnose(
                 Span::default(),
                 "owned action image can reach a deferred native callback",
@@ -1326,11 +1339,9 @@ impl<'a> Verify<'a> {
                                     id,
                                 )
                             } else {
-                                super::super::NativeKernelSite::admit(
-                                    ExecutionIr::from_prepared(self.source),
-                                    id,
-                                )
-                                .or(packed_replay)
+                                self.image
+                                    .post_operand_site(ExecutionIr::from_prepared(self.source), id)
+                                    .or(packed_replay)
                             }) == Some(actual) =>
                     {
                         false

@@ -1,9 +1,15 @@
 use super::*;
 
-/// A fully claimed image for lexical plain-action roots. The first
-/// general cohort has installed callable shells but no eager initializers
-/// or abstract evidence. Every action producer in the graph must lower.
+/// Lexical plain-action roots without cross-image startup dependencies.
 pub(in super::super) fn actions(ir: ExecutionIr<'_>) -> Option<ExecutableModule> {
+    actions_with_imports(ir, Vec::new())
+}
+
+/// The composed root shares already published values, not initializer code.
+pub(in super::super) fn actions_with_imports(
+    ir: ExecutionIr<'_>,
+    imports: Vec<StartupImport>,
+) -> Option<ExecutableModule> {
     let source = ir.program();
     let scope = source.entry?;
     PlainAction::admit(source, scope)?;
@@ -16,12 +22,21 @@ pub(in super::super) fn actions(ir: ExecutionIr<'_>) -> Option<ExecutableModule>
         return None;
     }
     let mut lower = Lower::new(source, true);
+    lower.image.action_imports = imports;
     // Set the root mode before interning any action-bearing checked types.
     let root = FunctionId(0);
     lower.image.entry = Some(Entry::ClosedAction { scope, tail: root });
     lower.add_action_owner(scope)?;
     for (group, defs) in source.groups.iter().enumerate() {
         for (slot, def) in defs.iter().enumerate() {
+            if def.formals.is_empty() {
+                if lower.image.action_imports.is_empty() {
+                    return None;
+                }
+                // Program admission checks every imported identity and
+                // initialization order independently before exposing the root.
+                continue;
+            }
             let before = lower.decls.len();
             lower.add_definition(
                 Origin::Named {
@@ -97,6 +112,7 @@ pub(in super::super) fn actions(ir: ExecutionIr<'_>) -> Option<ExecutableModule>
         lower.image.functions.push(function);
     }
     if graph.unsafe_dynamic_action_image()
+        || !lower.image.action_imports.is_empty() && graph.has_legacy_demand()
         || super::super::action::action_force_ownership(source, &lower.image, &lower.captura)
             .is_err()
         || lower.image.sites.iter().any(|site| {

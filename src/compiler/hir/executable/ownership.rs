@@ -506,12 +506,67 @@ impl OperandWindow {
     }
 }
 
-/// The only runtime constructor. The caller must use the existing module
-/// admission gates; this graph is checked afterwards, before any Eval.
+pub(crate) struct StartupSelection {
+    owner: StartupOwner,
+    plan: Option<VerifiedStartup>,
+}
+
+impl StartupSelection {
+    pub(crate) fn plan(&self) -> Option<&VerifiedStartup> {
+        self.plan.as_ref()
+    }
+}
+
+pub(crate) fn select_startup(
+    ir: ExecutionIr<'_>,
+    images: [Option<&ExecutableModule>; 2],
+) -> Result<StartupSelection, Error> {
+    let first_eager = ir
+        .program()
+        .groups
+        .iter()
+        .flatten()
+        .find(|def| def.formals.is_empty());
+    let mut startup = None;
+    let mut scheduled = first_eager.map_or(StartupOwner::NoInitializers, |first| {
+        StartupOwner::Reference(first.body)
+    });
+    for region in [Region::Full, Region::Island] {
+        let Some(image) = images[region.slot()] else {
+            continue;
+        };
+        if let Some(plan) = VerifiedStartup::claim(ir, image)? {
+            scheduled = StartupOwner::Verified(region);
+            startup = Some(plan);
+            break;
+        }
+    }
+    Ok(StartupSelection {
+        owner: scheduled,
+        plan: startup,
+    })
+}
+
+#[cfg(test)]
 pub(crate) fn assemble(
     ir: ExecutionIr<'_>,
     images: [Option<&ExecutableModule>; 3],
 ) -> Result<Ownership, Error> {
+    let selection = select_startup(ir, [images[0], images[1]])?;
+    assemble_with_startup(ir, images, selection)
+}
+
+/// The only runtime constructor. The caller must use the existing module
+/// admission gates; this graph is checked afterwards, before any Eval.
+pub(crate) fn assemble_with_startup(
+    ir: ExecutionIr<'_>,
+    images: [Option<&ExecutableModule>; 3],
+    selection: StartupSelection,
+) -> Result<Ownership, Error> {
+    let StartupSelection {
+        owner: scheduled,
+        plan: startup,
+    } = selection;
     let mut regions = [None, None, None];
     for region in Region::ORDER {
         let Some(image) = images[region.slot()] else {
@@ -545,26 +600,6 @@ pub(crate) fn assemble(
             target: OwnedFunction { region, function },
         })
     });
-    let first_eager = ir
-        .program()
-        .groups
-        .iter()
-        .flatten()
-        .find(|def| def.formals.is_empty());
-    let mut startup = None;
-    let mut scheduled = first_eager.map_or(StartupOwner::NoInitializers, |first| {
-        StartupOwner::Reference(first.body)
-    });
-    for region in [Region::Full, Region::Island] {
-        let Some(image) = images[region.slot()] else {
-            continue;
-        };
-        if let Some(plan) = VerifiedStartup::claim(ir, image)? {
-            scheduled = StartupOwner::Verified(region);
-            startup = Some(plan);
-            break;
-        }
-    }
     let ingress = Ingress {
         startup: scheduled,
         closed,
@@ -586,6 +621,9 @@ fn verify_ingress(
 ) -> Result<(), Error> {
     let full = images[Region::Full.slot()];
     let action = images[Region::Action.slot()];
+    if let Some(image) = action {
+        image.verify_action_imports(ir, startup)?;
+    }
     let expected_closed = if full
         .is_some_and(|image| matches!(image.entry, Some(Entry::ClosedAction { .. })))
     {

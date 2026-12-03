@@ -153,6 +153,32 @@ impl NativeKernelSite {
             })
     }
 
+    /// Table -> Seq of the exact same closed row. This does not extend
+    /// generic native register compatibility to arbitrary sequences of records.
+    pub(crate) fn admit_composed_rows(ir: ExecutionIr<'_>, origin: ExprId) -> Option<Self> {
+        let call = ir.kernel_call(origin)?;
+        let [operand] = call.operands() else {
+            return None;
+        };
+        let spec = crate::builtins::for_operation(CoreOp::Rows)?;
+        let input = &ir.program().node(*operand).ty;
+        let (Type::Table(before), Type::Seq(after)) = (input, call.result()) else {
+            return None;
+        };
+        let contract = spec.execution_contract(&[input], call.result(), None);
+        (call.operation() == CoreOp::Rows
+            && before == after
+            && native_whole_type(input)
+            && call.result() == &call.source.ty
+            && call.lift().is_none()
+            && call.schema().is_none()
+            && spec.arity == 1
+            && contract.effect == crate::builtins::Effect::Pure
+            && contract.callbacks == crate::core::semantics::CallbackBehavior::NoCallbacks
+            && matches!(&call.source.evidence, Some(Operation::Builtin(name)) if name == spec.canonical))
+            .then_some(Self { origin, operation: CoreOp::Rows, family: KernelFamily::Query })
+    }
+
     pub(crate) fn admit(ir: ExecutionIr<'_>, origin: ExprId) -> Option<Self> {
         let call = ir.kernel_call(origin)?;
         let operation = call.operation();

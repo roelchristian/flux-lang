@@ -200,6 +200,28 @@ pub(crate) struct VerifiedStartup {
     initializers: Box<[FunctionId]>,
 }
 
+/// A value crosses from an initializer image only through this lexical
+/// address. An action image may not import an initializer's function/PC.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) struct StartupImport {
+    pub(super) slot: usize,
+    pub(super) symbol: crate::resolve::SymbolId,
+    pub(super) body: ExprId,
+}
+
+impl StartupImport {
+    fn from_step(step: StartupStep<'_>) -> Option<Self> {
+        match step {
+            StartupStep::Initializer { slot, def, .. } => Some(Self {
+                slot,
+                symbol: def.symbol,
+                body: def.body,
+            }),
+            StartupStep::Callable { .. } => None,
+        }
+    }
+}
+
 pub(crate) enum StartupStep<'hir> {
     Callable {
         slot: usize,
@@ -356,6 +378,33 @@ impl VerifiedStartup {
                 "startup belongs to another HIR admission",
             ))
         }
+    }
+
+    pub(super) fn action_imports(&self, ir: ExecutionIr<'_>) -> Result<Vec<StartupImport>, Error> {
+        Ok(self
+            .view(ir)?
+            .steps()
+            .filter_map(StartupImport::from_step)
+            .collect())
+    }
+
+    pub(super) fn verify_imports(
+        &self,
+        ir: ExecutionIr<'_>,
+        imports: &[StartupImport],
+    ) -> Result<(), Error> {
+        let view = self.view(ir)?;
+        if !view
+            .steps()
+            .filter_map(StartupImport::from_step)
+            .eq(imports.iter().copied())
+        {
+            return Err(diagnose(
+                Span::default(),
+                "incorrect action startup import identity or order",
+            ));
+        }
+        Ok(())
     }
 
     pub(super) fn verify_attachment(

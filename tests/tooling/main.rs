@@ -7,6 +7,7 @@ mod backend_audit;
 mod canon;
 mod captura_ii;
 mod cli;
+mod compositio;
 mod constantia;
 mod derivatio;
 mod electio;

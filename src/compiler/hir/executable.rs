@@ -6,6 +6,7 @@ mod host_leaf;
 
 pub(crate) use action::ContextSite;
 use action::{action_force_type, PlainAction};
+use startup::StartupImport;
 mod lower;
 pub(crate) mod ownership;
 mod query_site;
@@ -539,6 +540,9 @@ pub(crate) struct ExecutableModule {
     /// Install callable shells before each group's eager initializers.
     groups: Vec<Group>,
     islands: bool,
+    // Exact values supplied by a separately verified startup, never executable
+    // transfers. Only an explicitly composed Action image can have imports.
+    action_imports: Vec<StartupImport>,
     pub(crate) globals: Vec<FunctionId>,
     entry: Option<Entry>,
     constants: Vec<Constant>,
@@ -1061,6 +1065,58 @@ impl ExecutableModule {
             verify::module(ir, image)?;
         }
         Ok(image)
+    }
+
+    fn post_operand_site(
+        &self,
+        ir: ExecutionIr<'_>,
+        source: ExprId,
+    ) -> Option<super::NativeKernelSite> {
+        super::NativeKernelSite::admit(ir, source).or_else(|| {
+            if self.action_imports.is_empty() {
+                None
+            } else {
+                super::NativeKernelSite::admit_composed_rows(ir, source)
+            }
+        })
+    }
+
+    pub(crate) fn admit_composed_actions(
+        ir: ExecutionIr<'_>,
+        startup: &VerifiedStartup,
+    ) -> Result<Option<Self>, Error> {
+        let imports = startup.action_imports(ir)?;
+        let image = lower::actions_with_imports(ir, imports);
+        if let Some(image) = &image {
+            verify::module_with_startup(ir, image, Some(startup))?;
+        }
+        Ok(image)
+    }
+
+    fn verify_action_imports(
+        &self,
+        ir: ExecutionIr<'_>,
+        startup: Option<&VerifiedStartup>,
+    ) -> Result<(), Error> {
+        let eager = ir
+            .program()
+            .groups
+            .iter()
+            .flatten()
+            .any(|def| def.formals.is_empty());
+        match (
+            self.general_actions(),
+            self.action_imports.is_empty(),
+            eager,
+            startup,
+        ) {
+            (false, true, _, _) | (true, true, false, _) => Ok(()),
+            (true, false, true, Some(plan)) => plan.verify_imports(ir, &self.action_imports),
+            _ => Err(diagnose(
+                Span::default(),
+                "action image has missing or unverified startup imports",
+            )),
+        }
     }
 
     pub(crate) fn admit_islands(ir: ExecutionIr<'_>) -> Result<Option<Self>, Error> {
