@@ -2,7 +2,7 @@
 use super::{
     evidence::{
         callable_lift, dynamic_schema_operation, fit_instance, fun_arg, result_type,
-        type_heap_bytes,
+        type_heap_bytes, FrameEvidence,
     },
     execution::Evaluation,
     measure::Event,
@@ -10,7 +10,7 @@ use super::{
     Eval,
 };
 use crate::{
-    hir::Span,
+    hir::{EvidencePlan, Span},
     hir_eval::{
         error, invariant, projection, resources, value::BoundArgs, wide, Action, Function, R, V,
     },
@@ -65,7 +65,7 @@ impl Eval<'_> {
     /// in HIR. Never infer container contents from runtime value tags.
     pub(super) fn frame_free_at(&self, ty: &Type, env: usize) -> bool {
         frame_free_type(ty)
-            || (self.frames[env].type_scope.is_some() && frame_free_type(&self.type_at(ty, env)))
+            || (self.type_scope(env).is_some() && frame_free_type(&self.type_at(ty, env)))
     }
 
     /// Keep intermediate callback closures alive until the whole checked
@@ -212,7 +212,17 @@ impl Eval<'_> {
             | Function::OrderedCarrier(_) => None,
         };
         let suggested = f.instance.as_ref();
-        let out = out_type.or_else(|| suggested.map(|sig| result_type(sig, args.len()).clone()));
+        let closed_user = matches!(
+            &f.code,
+            Function::User { descriptor, .. } if matches!(descriptor.evidence, EvidencePlan::Closed)
+        );
+        let out = if count == arity && closed_user {
+            // No output witness is consumed by a closed user body. Partial
+            // and native calls still carry the caller's checked output.
+            None
+        } else {
+            out_type.or_else(|| suggested.map(|sig| result_type(sig, args.len()).clone()))
+        };
         if args.is_empty() && count < arity {
             // Empty tuple application leaves the existing prefix shared.
             f.instance = out;
@@ -261,24 +271,33 @@ impl Eval<'_> {
                 let body = descriptor.body;
                 let declared = &descriptor.declared;
                 let shape_return = self.shape_call(&descriptor, &values, span)?;
-                let mut instances = None;
                 let admission = |reason| error(span, reason);
-                let payload_at = |owner: &crate::types::NominalId| {
-                    self.p.nominal_payload_positions.get(owner).copied()
+                let compact = match descriptor.evidence {
+                    EvidencePlan::Compact(plan) => plan.encode(&types, out.as_ref()),
+                    _ => None,
                 };
-                for (i, arg) in types.iter().enumerate() {
-                    if let Some(p) = fun_arg(declared, i) {
-                        fit_instance(p, arg, &mut instances, &payload_at).map_err(admission)?;
+                let mut instances = None;
+                if matches!(descriptor.evidence, EvidencePlan::Closed) {
+                    self.record(Event::ClosedInstanceCall);
+                } else if compact.is_none() {
+                    self.record(Event::StructuralInstanceCall);
+                    let payload_at = |owner: &crate::types::NominalId| {
+                        self.p.nominal_payload_positions.get(owner).copied()
+                    };
+                    for (i, arg) in types.iter().enumerate() {
+                        if let Some(p) = fun_arg(declared, i) {
+                            fit_instance(p, arg, &mut instances, &payload_at).map_err(admission)?;
+                        }
                     }
-                }
-                if let Some(out) = out.as_ref() {
-                    fit_instance(
-                        result_type(declared, arity),
-                        out,
-                        &mut instances,
-                        &payload_at,
-                    )
-                    .map_err(admission)?;
+                    if let Some(out) = out.as_ref() {
+                        fit_instance(
+                            result_type(declared, arity),
+                            out,
+                            &mut instances,
+                            &payload_at,
+                        )
+                        .map_err(admission)?;
+                    }
                 }
                 let mut guarded = false;
                 if let Some(mark) = frame_mark {
@@ -296,8 +315,14 @@ impl Eval<'_> {
                 let scope = self.frame(env, span)?;
                 if let Some(instances) = instances {
                     self.record(Event::InstanceFrame);
-                    self.frames[scope].instances = Some(instances.into_frame().map_err(admission)?);
-                    self.frames[scope].type_scope = Some(scope);
+                    self.record(Event::StructuralInstanceFrame);
+                    self.frames[scope].evidence =
+                        FrameEvidence::Structural(instances.into_frame().map_err(admission)?);
+                } else if let Some(evidence) = compact.filter(|id| !id.is_empty()) {
+                    self.record(Event::InstanceFrame);
+                    self.record(Event::CompactInstanceFrame);
+                    self.frames[scope].evidence =
+                        FrameEvidence::Compact(Rc::clone(&descriptor), evidence);
                 }
                 for (s, v) in descriptor.formals.iter().zip(values) {
                     self.put(scope, *s, v, span)?;

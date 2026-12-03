@@ -1,5 +1,6 @@
 //! Typed, owned execution IR retaining stable source syntax IDs.
 mod callable;
+mod callable_evidence;
 mod effect_requirements;
 mod lower;
 mod node;
@@ -12,6 +13,7 @@ pub use crate::core::{
 };
 pub use crate::diagnostic::Span;
 pub(crate) use callable::CallableDescriptor;
+pub(crate) use callable_evidence::{EvidenceId, EvidencePlan};
 pub(crate) use effect_requirements::{EffectContract, EffectContractKind};
 pub(crate) use lower::lower_live;
 pub use lower::{lower, Boundary, BoundaryKind};

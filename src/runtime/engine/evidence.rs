@@ -2,11 +2,74 @@
 use super::Eval;
 use crate::{
     core::operation::{ContextForm, ContextKind, ContextMethod},
-    hir::{CoreOp, LiftMode},
+    hir::{CallableDescriptor, CoreOp, EvidenceId, EvidencePlan, LiftMode},
     hir_eval::{resources, NumericResult, V},
-    types::{ConstructorHead, ConstructorHeadRef, FixedNominalHead, NominalId, Row, Type},
+    types::{ConstructorHead, ConstructorHeadRef, FixedNominalHead, NominalId, Prim, Row, Type},
 };
 use std::{borrow::Cow, rc::Rc};
+
+/// Combine the scope link and the optional owned witness in one slot.
+/// A compact scalar witness shares its admission-time layout with callable
+/// values; the ID is just a value, so nothing survives the final owner.
+#[derive(Default)]
+pub(super) enum FrameEvidence {
+    #[default]
+    None,
+    Inherited(usize),
+    Compact(Rc<CallableDescriptor>, EvidenceId),
+    Structural(Box<Instances>),
+}
+
+impl FrameEvidence {
+    pub(super) fn scope(&self, own: usize) -> Option<usize> {
+        match self {
+            Self::None => None,
+            Self::Inherited(index) => Some(*index),
+            Self::Compact(..) | Self::Structural(_) => Some(own),
+        }
+    }
+
+    pub(super) fn inherited(scope: Option<usize>) -> Self {
+        scope.map_or(Self::None, Self::Inherited)
+    }
+
+    fn instance(&self) -> Option<&Instances> {
+        match self {
+            Self::Structural(inner) => Some(inner),
+            _ => None,
+        }
+    }
+
+    fn compact_type(&self, variable: u32) -> Option<Prim> {
+        let Self::Compact(descriptor, evidence) = self else {
+            return None;
+        };
+        let EvidencePlan::Compact(plan) = descriptor.evidence else {
+            unreachable!("compact evidence holds its admitted layout")
+        };
+        plan.resolve(*evidence, variable)
+    }
+
+    fn head(&self, variable: u32) -> Option<&ConstructorHead> {
+        match self {
+            Self::Compact(descriptor, evidence) => {
+                let EvidencePlan::Compact(plan) = descriptor.evidence else {
+                    unreachable!("compact evidence holds its admitted layout")
+                };
+                plan.head(*evidence, variable)
+            }
+            Self::Structural(instance) => instance.constructors.get(&variable).map(|e| &e.value),
+            _ => None,
+        }
+    }
+}
+
+impl Eval<'_> {
+    #[inline]
+    pub(super) fn type_scope(&self, frame: usize) -> Option<usize> {
+        self.frames[frame].evidence.scope(frame)
+    }
+}
 
 #[derive(Default)]
 pub(super) struct Instances {
@@ -383,18 +446,14 @@ impl Eval<'_> {
         env: usize,
     ) -> Option<ContextualMethod> {
         let form = ContextForm::evidence_form(op)?;
-        let mut cursor = self.frames[env].type_scope;
+        let mut cursor = self.type_scope(env);
         for _ in 0..64 {
             let frame = &self.frames[cursor?];
-            cursor = frame.parent.and_then(|p| self.frames[p].type_scope);
-            let Some(witness) = frame
-                .instances
-                .as_ref()
-                .and_then(|i| i.constructors.get(&head))
-            else {
+            cursor = frame.parent.and_then(|p| self.type_scope(p));
+            let Some(witness) = frame.evidence.head(head) else {
                 continue;
             };
-            let kind = match &witness.value {
+            let kind = match witness {
                 ConstructorHead::Var(next) => {
                     head = *next;
                     continue;
@@ -406,7 +465,7 @@ impl Eval<'_> {
                 ConstructorHead::ActRes(_) => ContextKind::ActRes,
                 ConstructorHead::ActOpt => ContextKind::ActOpt,
                 ConstructorHead::Named(_) | ConstructorHead::NamedFixed(_) => {
-                    let owner = match &witness.value {
+                    let owner = match witness {
                         ConstructorHead::Named(owner) => owner,
                         ConstructorHead::NamedFixed(head) => &head.owner,
                         _ => unreachable!(),
@@ -431,7 +490,7 @@ impl Eval<'_> {
     /// Borrow checked types that dispatch only reads. Closed types are
     /// independent of the active evidence, even within a polymorphic frame.
     pub(super) fn type_for_dispatch<'ty>(&self, ty: &'ty Type, env: usize) -> Cow<'ty, Type> {
-        if self.frames[env].type_scope.is_none() || !needs_lexical_instance(ty) {
+        if self.type_scope(env).is_none() || !needs_lexical_instance(ty) {
             Cow::Borrowed(ty)
         } else {
             Cow::Owned(self.type_at(ty, env))
@@ -453,16 +512,12 @@ impl Eval<'_> {
                 }
                 steps -= 1;
                 let frame = &e.frames[i];
-                scope = frame.parent.and_then(|p| e.frames[p].type_scope);
-                let Some(witness) = frame
-                    .instances
-                    .as_ref()
-                    .and_then(|i| i.constructors.get(&wanted))
-                else {
+                scope = frame.parent.and_then(|p| e.type_scope(p));
+                let Some(witness) = frame.evidence.head(wanted) else {
                     continue;
                 };
                 e.record(Event::TypeEvidence);
-                match &witness.value {
+                match witness {
                     ConstructorHead::Var(next) => wanted = *next,
                     other => return (Some(other), scope, steps, wanted),
                 }
@@ -480,16 +535,20 @@ impl Eval<'_> {
                     let mut cursor = scope;
                     while let Some(i) = cursor {
                         let frame = &e.frames[i];
-                        if let Some(t) = frame.instances.as_ref().and_then(|i| i.types.get(id)) {
+                        if let Some(primitive) = frame.evidence.compact_type(*id) {
+                            e.record(Event::TypeEvidence);
+                            return Type::Prim(primitive);
+                        }
+                        if let Some(t) = frame.evidence.instance().and_then(|i| i.types.get(id)) {
                             e.record(Event::TypeEvidence);
                             return subst(
                                 e,
                                 &t.value,
-                                frame.parent.and_then(|p| e.frames[p].type_scope),
+                                frame.parent.and_then(|p| e.type_scope(p)),
                                 fuel - 1,
                             );
                         }
-                        cursor = frame.parent.and_then(|p| e.frames[p].type_scope);
+                        cursor = frame.parent.and_then(|p| e.type_scope(p));
                     }
                     ty.clone()
                 }
@@ -554,9 +613,9 @@ impl Eval<'_> {
                         }
                         steps -= 1;
                         let frame = &e.frames[i];
-                        cursor = frame.parent.and_then(|p| e.frames[p].type_scope);
+                        cursor = frame.parent.and_then(|p| e.type_scope(p));
                         let Some(witness) =
-                            frame.instances.as_ref().and_then(|i| i.rows.get(&tail))
+                            frame.evidence.instance().and_then(|i| i.rows.get(&tail))
                         else {
                             continue;
                         };
@@ -589,7 +648,7 @@ impl Eval<'_> {
                 _ => ty.clone(),
             }
         }
-        subst(self, ty, self.frames[env].type_scope, 64)
+        subst(self, ty, self.type_scope(env), 64)
     }
     pub(super) fn specialize_fun(&self, v: V, ty: &Type, env: usize) -> V {
         if matches!(&v, V::Fun(_)) && matches!(ty, Type::Fun(..) | Type::Var(_)) {

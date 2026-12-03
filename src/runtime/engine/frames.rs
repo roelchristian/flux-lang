@@ -79,13 +79,13 @@ impl Eval<'_> {
         if id >= self.frames.cap {
             return Err(error(span, "runtime live lexical frame limit exceeded"));
         }
-        let type_scope = self.frames[parent].type_scope;
+        let evidence = super::FrameEvidence::inherited(self.type_scope(parent));
         self.frames
             .children
             .try_push_classified(
                 Frame {
                     parent: Some(parent),
-                    type_scope,
+                    evidence,
                     ..Frame::default()
                 },
                 crate::hir_eval::resources::ReservationClass::FrameArena,

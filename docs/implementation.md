@@ -316,6 +316,34 @@ Preparation carries one metadata copy per callable even if that callable is
 never constructed. Runtime instance matching, builtin reference metadata,
 and lexical frame reclamation are unchanged.
 
+### Compact execution evidence (Testimonium, 0.92.03)
+
+Admission also classifies each callable's signature. At saturated closed
+user calls, neither the inputs nor the return can contribute lexical type
+substitutions, so execution skips the instance fitter. A direct saturated
+closed call reuses its checked signature instead of constructing a
+specialized callable. This does not skip shape, work, or frame admission.
+
+For up to four arguments and a result with admitted primitive/value
+variables or simple constructor applications, a declaration-local
+`EvidenceId` packs primitive type IDs and supported constructor heads.
+The same layout and checked witness inputs yield the same encoded ID;
+saturated repetitions with that evidence do not allocate type trees,
+hash entries, or cache keys. Initially the compact heads are Optional,
+Sequence and Action; the runtime never derives them from values or host
+authority. Actual composite types in a binder, fixed-error heads, nominal
+identities, ordered rows, and other rich signatures use the existing
+tracked structural fitter. This is neither a global type interner nor
+new runtime instance search. Each frame owns only its needed admitted
+metadata; inherited scope order and the existing first witness win.
+
+The opt-in `FLUX_EXECUTION_METRICS=1 flux phases FILE` counters distinguish
+saturated closed calls that skip fitting (`closed_instance_calls`),
+structural fitter entries (`structural_instance_calls`), and compact or
+structural evidence frames. The pre-existing `instance_frames` is their
+total, not a heap allocation count. Runtime shape obligations, lexical
+constructor order, and host enforcement happen at their existing boundaries.
+
 ## Array shape refinements
 
 Forma's opt-in shape pass runs after canonical element-type inference. It keys

@@ -87,7 +87,7 @@ impl RuntimeLayouts {
             callable_instance: layout::<value::Fun>(),
             bound_args: layout::<value::BoundArgs>(),
             type_descriptor: layout::<Type>(),
-            lexical_evidence: layout::<super::Instances>(),
+            lexical_evidence: layout::<super::evidence::Instances>(),
             action: layout::<value::Action>(),
             record_field: layout::<(Box<str>, V)>(),
             shared_values: layout::<resources::SharedValues<V>>(),
