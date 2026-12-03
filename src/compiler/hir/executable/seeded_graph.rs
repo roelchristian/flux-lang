@@ -49,6 +49,10 @@ impl SeededGraph {
                 self.seeded[owner] = true;
                 edge(site.callback);
             }
+            Callee::Spectral(site) => {
+                self.seeded[owner] = true;
+                edge(site.callback);
+            }
             Callee::CapturedIndirect { function, .. } => edge(function),
             Callee::Native(site)
                 if matches!(
