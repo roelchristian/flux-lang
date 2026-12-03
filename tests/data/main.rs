@@ -15,6 +15,7 @@ mod custodia_pair;
 mod effectus;
 mod effectus_order;
 mod effectus_wrappers;
+mod exceptio;
 mod exteriora;
 mod linear_algebra;
 mod mathematical_library;
