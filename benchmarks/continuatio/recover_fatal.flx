@@ -1,0 +1,11 @@
+error ::
+    | bad z
+
+fault(x: z): z ^ error := ^ =>
+    // 1z x
+
+!^ =>
+    ! print "before"
+    recovered := ^= (fault 0z) =>
+        bad value : + value 19z
+    ! print recovered

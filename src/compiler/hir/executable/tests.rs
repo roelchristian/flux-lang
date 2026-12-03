@@ -372,3 +372,206 @@ unrelated(x:z):z := + x 1z
         expected
     );
 }
+
+#[test]
+fn continuatio_owns_scalar_match_bodies_but_not_scrutinees_or_unsupported_arms() {
+    let source = r#"
+choose(x:?z):z := ?= x =>
+    ?0 : 6z
+    ?1 value : + value 2z
+mixed(x:b):z := ?= x =>
+    0b : +/ [13z]
+    1b : 17z
+aggregate(x:b):?z := ?= x =>
+    0b : ?0
+    1b : ?1 19z
+"#;
+    let parsed = crate::parser::parse(source).unwrap();
+    let prepared = prepare(&parsed, Mode::Script).unwrap();
+    let ir = prepared.execution_ir();
+    let mut image = lower::islands(ir).unwrap();
+    assert_eq!(image, lower::islands(ir).unwrap());
+    verify::module(ir, &image).unwrap();
+    assert_eq!(image.functions.len(), 3);
+
+    for (i, node) in ir.program().arena.iter().enumerate() {
+        let ExprKind::Match { value, arms } = &node.kind else {
+            continue;
+        };
+        let scope = ExprId(i);
+        assert!(image
+            .code
+            .iter()
+            .all(|code| code.source != scope && code.source != *value));
+        for (arm, checked) in arms.iter().enumerate() {
+            let id = image.functions.iter().position(|body| {
+                body.origin
+                    == Origin::MatchArm {
+                        scope,
+                        arm: arm as u32,
+                    }
+            });
+            let node = ir.program().node(checked.body);
+            if scalar(&node.ty).is_none()
+                || matches!(&node.kind, ExprKind::Call(_, args) if args.iter().any(|arg| scalar(&ir.program().node(*arg).ty).is_none()))
+            {
+                assert!(id.is_none(), "unsupported arm acquired a VM owner");
+            } else {
+                let function = &image.functions[id.expect("scalar arm")];
+                assert_eq!(image.code[function.start.0 as usize].source, checked.body);
+                assert_eq!(function.arity, 0);
+                assert!(function.variables.is_empty());
+            }
+        }
+    }
+
+    let read = image
+        .code
+        .iter_mut()
+        .find(|code| {
+            matches!(
+                code.op,
+                Instruction::Read {
+                    binding: Binding::Lexical(_),
+                    ..
+                }
+            )
+        })
+        .expect("the selected arm loads its pattern binder from its lexical entry");
+    let Instruction::Read { binding, .. } = &mut read.op else {
+        unreachable!();
+    };
+    *binding = Binding::Formal(Reg(0));
+    assert!(verify::module(ir, &image).is_err());
+}
+
+#[test]
+fn continuatio_rejects_corrupted_match_arm_owner_and_signature() {
+    let source = "choose(x:b):z := ?= x =>\n    0b : 1z\n    1b : 2z\n";
+    let parsed = crate::parser::parse(source).unwrap();
+    let prepared = prepare(&parsed, Mode::Script).unwrap();
+    let ir = prepared.execution_ir();
+    let mut image = lower::islands(ir).unwrap();
+    verify::module(ir, &image).unwrap();
+    let [first, second] = image.functions.as_slice() else {
+        panic!("expected exactly two verified arm bodies");
+    };
+    let origin = first.origin;
+    let other = second.origin;
+    let Origin::MatchArm { scope, arm: 0 } = origin else {
+        panic!("expected first arm owner");
+    };
+    let body = image.code[first.start.0 as usize].source;
+
+    for forged in [
+        Origin::MatchArm {
+            scope,
+            arm: u32::MAX,
+        },
+        Origin::MatchArm {
+            scope: body,
+            arm: 0,
+        },
+        Origin::MatchArm {
+            scope: ExprId(usize::MAX),
+            arm: 0,
+        },
+        // Same checked type does not make two distinct arms interchangeable.
+        other,
+    ] {
+        image.functions[0].origin = forged;
+        assert!(verify::module(ir, &image).is_err(), "{forged:?}");
+    }
+    image.functions[0].origin = origin;
+    image.functions[0].arity = 1;
+    assert!(verify::module(ir, &image).is_err());
+    image.functions[0].arity = 0;
+    image.functions[0].variables = Box::new([0]);
+    assert!(verify::module(ir, &image).is_err());
+    image.functions[0].variables = Box::new([]);
+    let result = image.functions[0].result;
+    image.functions[0].result = scalar(&Type::Prim(Prim::B)).unwrap();
+    assert!(verify::module(ir, &image).is_err());
+    image.functions[0].result = result;
+    verify::module(ir, &image).unwrap();
+}
+
+#[test]
+fn continuatio_verifies_typed_recovery_owners_without_compiling_protected_computations() {
+    let source = r#"
+problem ::
+    | plain
+    | detail z
+    | other
+recover(value:z^problem):z := ^= value =>
+    plain : 7z
+    detail payload : + payload 1z
+    other : +/ [11z]
+"#;
+    let parsed = crate::parser::parse(source).unwrap();
+    let prepared = prepare(&parsed, Mode::Script).unwrap();
+    let ir = prepared.execution_ir();
+    let mut image = lower::islands(ir).unwrap();
+    assert_eq!(image, lower::islands(ir).unwrap());
+    verify::module(ir, &image).unwrap();
+
+    let (scope, protected, arms) = ir
+        .program()
+        .arena
+        .iter()
+        .enumerate()
+        .find_map(|(scope, node)| match &node.kind {
+            ExprKind::Recover { result, arms } => Some((ExprId(scope), *result, arms)),
+            _ => None,
+        })
+        .unwrap();
+    assert!(image
+        .code
+        .iter()
+        .all(|code| code.source != scope && code.source != protected));
+    assert_eq!(image.functions.len(), 2);
+    for (arm, function) in image.functions.iter().enumerate() {
+        assert_eq!(
+            function.origin,
+            Origin::RecoveryArm {
+                scope,
+                arm: arm as u32,
+            }
+        );
+        assert_eq!(image.code[function.start.0 as usize].source, arms[arm].body);
+        assert_eq!(function.arity, 0);
+        assert!(function.variables.is_empty());
+    }
+    assert!(image.code.iter().any(|code| matches!(
+        code.op,
+        Instruction::Read {
+            binding: Binding::Lexical(_),
+            ..
+        }
+    )));
+
+    let first = image.functions[0].origin;
+    for forged in [
+        Origin::MatchArm { scope, arm: 0 },
+        Origin::RecoveryArm {
+            scope: protected,
+            arm: 0,
+        },
+        Origin::RecoveryArm {
+            scope,
+            arm: u32::MAX,
+        },
+        image.functions[1].origin,
+    ] {
+        image.functions[0].origin = forged;
+        assert!(verify::module(ir, &image).is_err(), "{forged:?}");
+    }
+    image.functions[0].origin = first;
+    verify::module(ir, &image).unwrap();
+
+    // A scalar protected operand is not a typed failure contract, even if
+    // the selected handler's output would otherwise agree with the image.
+    let mut raw = ir.program().clone();
+    raw.arena[protected.0].ty = Type::Prim(Prim::Z);
+    assert!(verify::module(ExecutionIr::from_prepared(&raw), &image).is_err());
+}

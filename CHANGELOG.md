@@ -20,6 +20,11 @@ for later snapshots.
 
 ## Unreleased
 
+- **Machina VII (0.91.06):** Resume the checked strict sequence fold from
+  scalar VM callback returns and dispatch verified scalar bodies of selected
+  pattern and typed recovery arms. Selection, suspended action forcing
+  and host authority retain their checked reference contracts.
+
 - **Machina VII (0.91.05):** Execute verified scalar bodies of escaping
   closures and local recursive callable groups; reuse owned capture slots
   and compact primitive evidence, keeping unsupported instances in HIR.

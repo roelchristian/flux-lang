@@ -10,7 +10,7 @@ use super::{
 };
 use super::{evidence::ContextualMethod, measure::Event};
 use crate::{
-    hir::{CoreOp, ExprId, ExprKind, Literal, Pattern, Span, Step, Target},
+    hir::{executable::Origin, CoreOp, ExprId, ExprKind, Literal, Pattern, Span, Step, Target},
     hir_eval::{
         as_bool, decimal, domain, effects, error, finite, function, invariant, native,
         numerical_plan, parse_exact, projection, resources, wide, Action, Domain, Exact, Function,
@@ -26,6 +26,13 @@ use std::rc::Rc;
 pub(super) enum Evaluation {
     Value(V),
     Next(ExprId, usize),
+    /// The reference matcher selected this exact arm and installed its
+    /// bindings. Only this edge can enter the independently verified body.
+    SelectedArm {
+        body: ExprId,
+        env: usize,
+        origin: Origin,
+    },
     /// The next activation can carry recursively owned data or a newly
     /// escaping environment. Retain a checked bound until all heap-value
     /// destruction/formatting paths are themselves iterative.
@@ -48,6 +55,7 @@ impl Eval<'_> {
         // evaluation. It is not the ownership boundary on return.
         let mut mark = entry_mark;
         let mut retained = 0u16;
+        let mut selected_arm = None;
         let mut outer_instance = None;
         let mut embedded_guard = None;
         let mut shape_returns = resources::TrackedVec::new();
@@ -66,9 +74,10 @@ impl Eval<'_> {
             if matches!(n.kind, ExprKind::Call(Target::Builtin(_), _)) {
                 embedded_guard = Some(n.span);
             }
+            let edge = selected_arm.take();
             let evaluated = if let Some((image, function)) = self
                 .executable
-                .and_then(|images| images.eligible(self, id, env))
+                .and_then(|images| images.eligible_edge(self, id, env, edge))
             {
                 super::scalar_vm::run(self, image, function, env, (mark, retained))
                     .map(Evaluation::Value)
@@ -85,6 +94,15 @@ impl Eval<'_> {
                     env = scope;
                 }
                 Evaluation::Next(body, scope) => {
+                    id = body;
+                    env = scope;
+                }
+                Evaluation::SelectedArm {
+                    body,
+                    env: scope,
+                    origin,
+                } => {
+                    selected_arm = Some(origin);
                     id = body;
                     env = scope;
                 }
@@ -224,6 +242,21 @@ impl Eval<'_> {
             _ => &n.ty,
         };
         let ty = self.type_for_dispatch(declared, env);
+        if let (CoreOp::Fold, Some(images)) = (op, self.executable) {
+            // Check the exact admitted call site before taking its native
+            // continuation. All other fold domains retain normal dispatch.
+            let eligible = images
+                .fold_site(id)
+                .is_some_and(|site| site.operands == ids);
+            if eligible && super::scalar_vm::can_resume_fold(self.p, &values[0], images) {
+                self.tick(s)?;
+                let Ok([f, seed, source]) = <[V; 3]>::try_from(values) else {
+                    return Err(invariant(s, "verified fold requires three operands"));
+                };
+                return super::scalar_vm::run_fold(self, images, f, seed, source, s)
+                    .map(Evaluation::Value);
+            }
+        }
         let value = if let Some(op) = witnessed_op(op) {
             let inputs = ids
                 .iter()
@@ -703,7 +736,7 @@ impl Eval<'_> {
             },
             ExprKind::Match { value, arms } => {
                 let value = self.eval(*value, env)?;
-                for arm in arms {
+                for (index, arm) in arms.iter().enumerate() {
                     if let Some(bindings) = self.match_value(&arm.pattern, &value)? {
                         let local = self.frame(env, self.entry_layout(arm.body, s)?, s)?;
                         // Only the selected arm may allocate bound sequence suffixes.
@@ -716,6 +749,18 @@ impl Eval<'_> {
                             };
                             self.put(local, id, value, arm.pattern.span)?;
                         }
+                        if self.executable.is_some() {
+                            if let Ok(index) = u32::try_from(index) {
+                                return Ok(Evaluation::SelectedArm {
+                                    body: arm.body,
+                                    env: local,
+                                    origin: Origin::MatchArm {
+                                        scope: id,
+                                        arm: index,
+                                    },
+                                });
+                            }
+                        }
                         return Ok(Evaluation::Next(arm.body, local));
                     }
                 }
@@ -724,7 +769,7 @@ impl Eval<'_> {
             ExprKind::Recover { result, arms } => match self.eval(*result, env)? {
                 V::Outcome(Ok(v)) => v.as_ref().clone(),
                 V::Outcome(Err(f)) => {
-                    for arm in arms {
+                    for (index, arm) in arms.iter().enumerate() {
                         let bindings = match &arm.pattern {
                             Pattern::Wildcard => Vec::new(),
                             Pattern::Bind(id) => vec![(*id, f.payload.as_ref().clone())],
@@ -752,6 +797,18 @@ impl Eval<'_> {
                         let local = self.frame(env, self.entry_layout(arm.body, s)?, s)?;
                         for (id, v) in bindings {
                             self.put(local, id, v, arm.span)?;
+                        }
+                        if self.executable.is_some() {
+                            if let Ok(index) = u32::try_from(index) {
+                                return Ok(Evaluation::SelectedArm {
+                                    body: arm.body,
+                                    env: local,
+                                    origin: Origin::RecoveryArm {
+                                        scope: id,
+                                        arm: index,
+                                    },
+                                });
+                            }
                         }
                         return Ok(Evaluation::Next(arm.body, local));
                     }
@@ -896,7 +953,7 @@ impl Eval<'_> {
             Evaluation::Next(body, scope) | Evaluation::Guarded(body, scope) => {
                 (self.eval(body, scope)?, Some((body, scope)))
             }
-            Evaluation::ShapeReturn(..) => {
+            Evaluation::ShapeReturn(..) | Evaluation::SelectedArm { .. } => {
                 unreachable!("block preparation only yields a body or value")
             }
         };
