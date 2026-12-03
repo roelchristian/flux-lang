@@ -1,20 +1,17 @@
 << arr
 
---- A A^T is the Gram matrix of row dot products. arr.mul accepts a
---- strided transpose directly; here we materialize the right operand
---- to illustrate a different storage choice with the same arithmetic.
+--- A A^T is the Gram matrix of row dot products. The contraction reads
+--- the transpose view directly, without rebuilding the right operand.
 
 a := : r (form [64n 64n] (.. 1z 4096z))
-transpose := |: a
-b := form [64n 64n] (,. transpose)
-gram := arr.mul a b
+gram := */: a (|: a)
 diagonal := arr.diag gram
 
 --- The first and last rows give an independent dot product.
 
 first := : r (form [64n] (.. 1z 64z))
 last := : r (form [64n] (.. 4033z 4096z))
-cross := arr.dot first last
+cross := */. first last
 
 !^ =>
     ! print (dim gram, .: [1n] diagonal, .: [64n] diagonal)

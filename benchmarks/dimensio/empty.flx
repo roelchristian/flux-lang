@@ -1,0 +1,34 @@
+<< "../../examples/mathematics/batched/batch.flx" : batch
+<< arr
+<< lin
+no_reals: [r] := []
+no_ints: [z] := []
+empty := form [0n 2n 2n] no_reals
+empty_right := form [0n 2n 1n] no_reals
+empty_tall := form [0n 3n 2n] no_reals
+zero_squares := form [2n 0n 0n] no_reals
+zero_right := form [2n 0n 3n] no_reals
+zero_columns := form [2n 3n 0n] no_reals
+one := : r lin.eye 2n
+many := #*[2 2 2] [1r 0r 0r 1r 1r 0r 0r 1r]
+one_rhs := #*[2 1] [2r 8r]
+wrong := form [0n 2n 1n] no_reals
+
+trap(x: array[z]): array[z] ^ linerr := ^ =>
+    result := // 1z 0z
+    form [1n 1n] [result]
+
+shapes := ^ =>
+    inverses := ^? batch.inv empty
+    solutions := ^? batch.solve empty empty_right
+    thin := ^? batch.qr empty_tall
+    one_inverse := ^? batch.inv one
+    zero_thin := ^? batch.qr zero_columns
+    zero_solve := ^? batch.solve zero_squares zero_right
+    (dim inverses, dim solutions, dim (.q thin), dim (.r thin), dim one_inverse,
+     dim (.q zero_thin), dim (.r zero_thin), dim zero_solve)
+
+!^ =>
+    ! print shapes
+    ! print (batch.solve many one_rhs, batch.inv wrong, batch.inv [|1r])
+    ! print batch.map_matrix [2n 2n] (form [0n 2n 2n] no_ints) &trap

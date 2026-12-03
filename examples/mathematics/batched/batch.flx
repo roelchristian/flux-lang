@@ -1,0 +1,59 @@
+<< arr
+<< lin
+
+-- Only trailing cells; logical frame order is the row-major order.
+
+>> map_matrix inv solve qr
+
+matrix_axes(dims: [n]): ([n], [n]) ^ linerr := ^ =>
+    ? (< (# dims) 2n) (^: lin.badshape) ()
+    leading := - (# dims) 2n
+    ([: leading dims, :] leading dims)
+
+rows(cell: [n]): n := ?! .: 1n cell
+cols(cell: [n]): n := ?! .: 2n cell
+
+-- This map only forms logical matrix views. It does not call a solver.
+
+matrix_cells(a: array[~a]): [array[~a]] := ,. (@:[2] . a)
+
+stack_cells(a: array[~a], frame: [n], wanted: [n], f: array[~a] -> array[~b] ^ linerr): array[~b] ^ linerr := ^ =>
+    checked(cell) := ^ =>
+        value := ^? @ f cell
+        ? =>
+            == (dim value) wanted : value
+            _ : ^: lin.badshape
+
+    -- Traverse the Result itself, not a previously evaluated array of Results.
+
+    values := ^? @>/ checked (matrix_cells a)
+    arr.stack wanted (form frame values)
+
+map_matrix(wanted: [n], a: array[~a], f: array[~a] -> array[~b] ^ linerr): array[~b] ^ linerr := ^ =>
+    (frame, _) := ^? matrix_axes (dim a)
+    ^? stack_cells a frame wanted f
+
+inv(a: array[r]): array[r] ^ linerr := ^ =>
+    (frame, cell) := ^? matrix_axes (dim a)
+    ? =>
+        = (rows cell) (cols cell) : ^? stack_cells a frame cell &lin.inv
+        _ : ^: lin.badshape
+
+solve(a: array[r], b: array[r]): array[r] ^ linerr := ^ =>
+    (aframe, acell) := ^? matrix_axes (dim a)
+    (bframe, bcell) := ^? matrix_axes (dim b)
+    same_system := && (= (rows acell) (cols acell)) (= (rows acell) (rows bcell))
+    ? (&& (== aframe bframe) same_system) () (^: lin.badshape)
+    values := ^? @>/ (lin.solve .1 .2) (*. (matrix_cells a) (matrix_cells b))
+    arr.stack bcell (form bframe values)
+
+qr(a: array[r]): .{ q: array[r], r: array[r] } ^ linerr := ^ =>
+    (frame, cell) := ^? matrix_axes (dim a)
+    m := rows cell
+    n := cols cell
+    k := ? (< m n) m n
+    factors := ^? @>/ lin.qr (matrix_cells a)
+    .{
+        q := arr.stack [m k] (form frame [.q ; factors]),
+        r := arr.stack [k n] (form frame [.r ; factors])
+    }

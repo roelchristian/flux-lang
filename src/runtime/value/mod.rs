@@ -104,6 +104,8 @@ pub(in crate::hir_eval) enum Function {
     Identity,
     /// Invoke the original checked callback and project its sealed carrier.
     OrderedCarrier(Rc<OrderedCarrier>),
+    /// Immutable, checked native factors, never a user-authored matrix/record.
+    LinearSolver(Rc<crate::hir_eval::math::linear::LinearSolver>),
 }
 
 pub(in crate::hir_eval) struct OrderedCarrier {

@@ -1,0 +1,28 @@
+<< "ring.flx" : a
+<< "contraction.flx" : t
+
+--- Explicit witnesses let us observe the reduction order.
+
+add(x: s, y: s): s := + (+ x "|") y
+mul(x: s, y: s): s := + (+ x "*") y
+ordered := a.semiring { add := &add, multiply := &mul, zero := "seed", one := "" }
+ints := a.ring_semiring a.integer
+empty: [z] := []
+
+left := [|"a" "b"]
+right := [|"x" "y"]
+zero_inner := t.matmul ints (#* [2n 0n] empty) (#* [0n 3n] empty)
+zero_frame := t.matmul ints (#* [0n 1n] empty) (form [1n 2n] [4z 5z])
+rows := [|[1z 2z]]
+
+!^ =>
+    ! print (t.dot ordered left right)
+    ! print (@: ,. (t.contract ordered [] [] left right))
+    ! print zero_inner
+    ! print zero_frame
+    ! print (t.contract ints [3n] [2n 3n] rows rows)
+    ! print (t.contract ints [3n] [2n] rows rows)
+    ! print (t.contract ints [1n] [3n] rows rows)
+    ! print (t.contract ints [1n] [2n] rows rows)
+    ! print (t.matmul ints [|1z] [|2z])
+    ! print (t.matmul ints rows [|2z])
