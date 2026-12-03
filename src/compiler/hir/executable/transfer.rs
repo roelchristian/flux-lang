@@ -4,7 +4,7 @@
 
 use super::*;
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Eq, PartialEq)]
 pub(crate) struct ReturnSite {
     pub(crate) caller: FunctionId,
     pub(crate) dest: Reg,
@@ -42,6 +42,30 @@ impl ExecutableModule {
             && finish.source == source.origin
             && finish.op == Instruction::Finish(dest))
         .then_some((source, dest, resume))
+    }
+
+    pub(crate) fn context_force_site(&self, caller: FunctionId, at: Pc) -> Option<ReturnSite> {
+        let owner = self.functions.get(caller.0 as usize)?;
+        let next = at.0.checked_add(1)?;
+        if at.0 < owner.start.0
+            || next >= owner.end.0
+            || !self.general_actions()
+            || !matches!(owner.origin, Origin::ActionBody { .. })
+        {
+            return None;
+        }
+        let force = self.code.get(at.0 as usize)?;
+        let Instruction::Action(ActionInstruction::Force { dest, .. }) = force.op else {
+            return None;
+        };
+        let finish = self.code.get(next as usize)?;
+        (finish.source == force.source && finish.op == Instruction::Finish(dest)).then_some(
+            ReturnSite {
+                caller,
+                dest,
+                resume: Pc(next),
+            },
+        )
     }
 
     /// The caller's Finish is replaced by the body for a saturated call;

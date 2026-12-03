@@ -1,0 +1,387 @@
+//! Transfer contextual work to the existing VM and resume the shared native
+//! cursor exactly once. Explicit force owns the authored Finish; its internal
+//! child demands never claim another Execute or a separate machine.
+use super::super::{
+    call_args::CallArgs,
+    contexts::{self, ContextCursor, ContextStep, Demand, PendingReturn},
+};
+use super::*;
+use crate::{hir::executable::ContextSite, hir_eval::resources};
+
+pub(super) struct ContextReturn {
+    caller: Activation,
+    force: ReturnSite,
+    expected_base: usize,
+    expected_scopes: usize,
+    token: PendingReturn,
+    child: Child,
+    _storage: resources::MemoryReservation,
+}
+
+enum Child {
+    Block {
+        target: ActionBlock,
+        lease: BlockLease,
+        _hold: Rc<Action>,
+    },
+    Callback {
+        mark: usize,
+        application_frame_free: bool,
+        continuation_frame_free: bool,
+    },
+}
+
+impl Machine<'_> {
+    pub(super) fn construct_context(
+        &mut self,
+        eval: &mut Eval<'_>,
+        site: ContextSite,
+        args: CallArgs<V>,
+        dest: Reg,
+        span: Span,
+    ) -> R<()> {
+        let call = ExecutionIr::from_prepared(eval.p)
+            .kernel_call(site.origin)
+            .filter(|call| call.operation() == site.op && call.span() == span)
+            .ok_or_else(|| invariant(span, "missing verified context constructor origin"))?;
+        if let Some(function) = site.callback {
+            let (Some(callee), Some(&operand)) = (args.iter().next(), call.operands().first())
+            else {
+                return Err(invariant(span, "missing checked context callback operand"));
+            };
+            self.check_context_callback(callee, function, &eval.p.node(operand).ty, span)?;
+        }
+        eval.record(Event::DirectValueBuffer);
+        let mut value =
+            eval.invoke_kernel_call(site.origin, &call, self.active.env, args.into_vec())?;
+        if site.op == crate::hir::CoreOp::Absent {
+            if !matches!(&value, V::Optional(None)) {
+                return Err(invariant(
+                    span,
+                    "checked absence returned a different value",
+                ));
+            }
+        } else if ContextSite::leaf(site.op) {
+            let valid = matches!((&value, site.op), (V::Action(action), crate::hir::CoreOp::IoRead)
+                if matches!(action.as_ref(), Action::IoRead(_)))
+                || matches!((&value, site.op), (V::Action(action), crate::hir::CoreOp::IoPrint)
+                    if matches!(action.as_ref(), Action::IoPrint(_)));
+            if !valid {
+                return Err(invariant(
+                    span,
+                    "guarded contextual constructor lost its leaf",
+                ));
+            }
+        } else {
+            contexts::own_context(&mut value, site, span)?;
+            eval.record(Event::VmContextActionConstructed);
+        }
+        self.put(dest, value, span)?;
+        Ok(())
+    }
+
+    pub(super) fn start_context_force(
+        &mut self,
+        eval: &mut Eval<'_>,
+        at: Pc,
+        action: Rc<Action>,
+        span: Span,
+    ) -> R<()> {
+        let force = self
+            .image
+            .code
+            .context_force_site(self.active.function, at)
+            .filter(|site| self.active.pc == site.resume)
+            .ok_or_else(|| invariant(span, "context force lost its authored destination"))?;
+        self.scopes
+            .last_mut()
+            .ok_or_else(|| invariant(span, "missing verified context force scope"))?
+            .builtin = true;
+        // The authored Execute was charged by the caller. Match the actual
+        // execute protocol and the cursor's with_expression entry separately.
+        eval.before_force(span)?;
+        eval.enter_expression(span)?;
+        eval.record(Event::VmContextActionForced);
+        self.advance_context(eval, force, ContextCursor::new(action, span, true), span)
+    }
+
+    fn advance_context(
+        &mut self,
+        eval: &mut Eval<'_>,
+        force: ReturnSite,
+        cursor: ContextCursor,
+        span: Span,
+    ) -> R<()> {
+        let mut cursor = cursor;
+        loop {
+            match cursor.step(eval)? {
+                ContextStep::Done(value) => {
+                    // Leave the native cursor's depth lease before the outer
+                    // execute checkpoint and its authored Finish.
+                    eval.depth -= 1;
+                    crate::hir_eval::cancellation::checkpoint(span)?;
+                    self.put(force.dest, value, span)?;
+                    eval.record(Event::VmContextActionReturned);
+                    return Ok(());
+                }
+                ContextStep::Request(Demand::Force(V::Action(action)), token)
+                    if matches!(action.as_ref(), Action::IoRead(_) | Action::IoPrint(_)) =>
+                {
+                    // This leaf cannot invoke Flux. Consume it in the shared
+                    // checked host adapter, not via recursive force or replay.
+                    eval.record(Event::VmContextChildEntered);
+                    let value = eval.execute_context_leaf(&action, token.at)?;
+                    eval.record(Event::VmContextChildReturned);
+                    cursor = token.accept(Ok(value))?;
+                }
+                ContextStep::Request(demand, token) => {
+                    return self.enter_context_child(eval, force, demand, token)
+                }
+            }
+        }
+    }
+
+    fn enter_context_child(
+        &mut self,
+        eval: &mut Eval<'_>,
+        force: ReturnSite,
+        demand: Demand,
+        token: PendingReturn,
+    ) -> R<()> {
+        let child_span = token.resume_at;
+        let storage =
+            resources::reserve_for::<ContextReturn>(1).map_err(|why| error(child_span, why))?;
+        let (function, env, child) = match demand {
+            Demand::Force(V::Action(hold)) => {
+                let Action::Block { expr, env: parent } = hold.as_ref() else {
+                    return Err(invariant(
+                        child_span,
+                        "context requested a non-owned action leaf",
+                    ));
+                };
+                let target = self
+                    .image
+                    .actions
+                    .as_ref()
+                    .and_then(|owners| owners.get(expr.0).copied().flatten())
+                    .and_then(|function| self.image.code.action_block(function))
+                    .filter(|target| target.scope == *expr)
+                    .ok_or_else(|| {
+                        invariant(child_span, "context child has no checked action body")
+                    })?;
+                // An implicit cursor edge has no authored Execute charge.
+                // The normal block lease performs the two original polls
+                // and checks the active effect depth on every actual force.
+                let (env, lease) = enter_block(eval, target, parent.clone(), token.at, false)?;
+                eval.record(Event::VmContextChildEntered);
+                (
+                    target.function,
+                    env,
+                    Child::Block {
+                        target,
+                        lease,
+                        _hold: hold,
+                    },
+                )
+            }
+            Demand::Force(_) => {
+                return Err(invariant(
+                    child_span,
+                    "verified context force lost its action value",
+                ));
+            }
+            Demand::Invoke {
+                plan,
+                function,
+                argument,
+            } => {
+                let (site, signature) = contexts::checked_callback(&plan, child_span)?;
+                let Type::Fun(input, output) = signature else {
+                    return Err(invariant(
+                        child_span,
+                        "invalid checked context callback signature",
+                    ));
+                };
+                let target = site.callback.ok_or_else(|| {
+                    invariant(
+                        child_span,
+                        "context demand has no executable callback owner",
+                    )
+                })?;
+                self.check_context_callback(&function, target, signature, child_span)?;
+                let mark = eval.frames.len();
+                let frame_free = Eval::application_frame_free(&function, 1, Some(output));
+                let pending = eval.prepare_apply(
+                    function,
+                    CallArgs::unary(argument),
+                    Some(CallArgs::unary((**input).clone())),
+                    Some((**output).clone()),
+                    child_span,
+                    None,
+                )?;
+                let (Evaluation::Next(body, env) | Evaluation::Guarded(body, env)) = pending else {
+                    return Err(invariant(
+                        child_span,
+                        "verified context callback left its admitted call phase",
+                    ));
+                };
+                if self.image.body(body) != Some(target) {
+                    return Err(invariant(
+                        child_span,
+                        "verified context callback resolved to another body",
+                    ));
+                }
+                let application_frame_free =
+                    frame_free || eval.frame_free_at(&eval.p.node(body).ty, env);
+                eval.record(Event::VmContextCallbackEntered);
+                (
+                    target,
+                    env,
+                    Child::Callback {
+                        mark,
+                        application_frame_free,
+                        continuation_frame_free: frame_free,
+                    },
+                )
+            }
+        };
+        let expected_base = self.regs.len();
+        let expected_scopes = self.scopes.len();
+        let next = self
+            .image
+            .start(function, env, expected_base, expected_scopes);
+        let caller = std::mem::replace(&mut self.active, next);
+        self.entering_mark = Some(eval.frames.len());
+        self.returns.push_context(
+            Box::new(ContextReturn {
+                caller,
+                force,
+                expected_base,
+                expected_scopes,
+                token,
+                child,
+                _storage: storage,
+            }),
+            child_span,
+        )
+    }
+
+    pub(super) fn return_context(
+        &mut self,
+        eval: &mut Eval<'_>,
+        packet: ContextReturn,
+        value: V,
+        span: Span,
+    ) -> R<()> {
+        let ContextReturn {
+            caller,
+            force,
+            expected_base,
+            expected_scopes,
+            token,
+            child,
+            _storage: storage,
+        } = packet;
+        let authored_force = force.resume.0.checked_sub(1).map(Pc).and_then(|at| {
+            self.image
+                .code
+                .context_force_site(caller.function, at)
+                .zip(self.image.code.code.get(at.0 as usize))
+        });
+        if !authored_force
+            .is_some_and(|(site, op)| site == force && self.image.code.span(op.source) == token.at)
+            || caller.function != force.caller
+            || caller.pc != force.resume
+            || self.active.base != expected_base
+            || self.active.scopes_base != expected_scopes
+        {
+            return Err(invariant(
+                span,
+                "context child returned to a different checked owner",
+            ));
+        }
+        let value = match child {
+            Child::Block {
+                target,
+                lease,
+                _hold,
+            } => {
+                if self.active.function != target.function {
+                    return Err(invariant(
+                        span,
+                        "context force returned from a different action owner",
+                    ));
+                }
+                let value = finish_block(eval, lease, Ok(value))?;
+                eval.record(Event::VmNestedActionReturned);
+                eval.record(Event::VmContextChildReturned);
+                value
+            }
+            Child::Callback {
+                mark,
+                application_frame_free,
+                continuation_frame_free,
+            } => {
+                if self.active_is_action() {
+                    return Err(invariant(
+                        span,
+                        "an action body cannot return as a contextual callback",
+                    ));
+                }
+                eval.finish_frame_scope(mark, &value, |_| application_frame_free);
+                // invoke_context has the same outer typed frame scope as its
+                // synchronous driver even when preparation is already closed.
+                eval.finish_frame_scope(mark, &value, |_| continuation_frame_free);
+                eval.record(Event::VmContextCallbackReturned);
+                value
+            }
+        };
+        self.regs.truncate(self.active.base);
+        self.active = caller;
+        let at = token.at;
+        let cursor = token.accept(Ok(value))?;
+        drop(storage);
+        self.advance_context(eval, force, cursor, at)
+    }
+
+    fn check_context_callback(
+        &self,
+        callee: &V,
+        target: FunctionId,
+        signature: &Type,
+        span: Span,
+    ) -> R<()> {
+        let V::Fun(value) = callee else {
+            return Err(invariant(
+                span,
+                "verified context callback is not a callable",
+            ));
+        };
+        let Function::User { descriptor, .. } = &value.code else {
+            return Err(invariant(
+                span,
+                "verified context callback is not a Flux body",
+            ));
+        };
+        if self.image.body(descriptor.body) != Some(target)
+            || descriptor.formals.len() != 1
+            || descriptor.shape_contract.is_some()
+            || descriptor.open_rows
+            || value.bound.is_some()
+            || &descriptor.declared != signature
+            || value
+                .instance
+                .as_ref()
+                .is_some_and(|instance| instance != signature)
+        {
+            return Err(invariant(
+                span,
+                "checked context callback provenance or signature changed",
+            ));
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests;

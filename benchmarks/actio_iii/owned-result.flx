@@ -1,0 +1,13 @@
+<< act
+<< io
+
+next(ignored:s):!(s^ioerr) := io.read "second"
+
+! =>
+    plan := act.bind_result &next (io.read "first")
+    got := ! plan
+    message := ^= got =>
+        _ : "first failed"
+    printed := ! io.print message
+    ^= printed =>
+        _ : ()

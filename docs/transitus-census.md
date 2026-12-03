@@ -68,11 +68,18 @@ Examples in the tracked implementation:
   the callback/return protocol at an admitted strict-sequence
   site with an eligible user reducer. Continuatio II additionally admits
   strict sequence fold and scan sites whose operands and both callable stages
-  can be verified inside one machine. The reference/native fallback remains
-  for other shapes, open type evidence, unproven callbacks and any seeded
-  owner that can reach deferred stream or query demand through its
-  call graph. Actio's yielded ordinary leaf and final result are
-  native reference-cursor transitions, not VM-owned action execution. See
+  can be verified inside one machine. Other shapes, open evidence, unproven
+  callbacks and seeded owners reaching deferred demand keep their old paths.
+  Whole-action images containing a seeded or contextual site decline when
+  unproven deferred demand is present. Ordinary, seeded, contextual and
+  forced owners share LIFO order; shape guards key on combined logical depth.
+  Actio III adds owned contextual pure/map/bind plans and exact typed
+  Optional/Result map/bind for closed unary Flux callbacks. Checked source
+  producers and bind-returned actions are verified before entry. The cursor
+  yields owned blocks and callbacks back to the machine; exact guarded
+  file-read and console leaves go through the original force-time adapters,
+  once. The reference driver still executes unowned plans, including opaque
+  action carriers, arbitrary native operations and generic finalization. See
   [Nucleus](../benchmarks/NUCLEUS.md) and the
   [audited route regressions](../tests/tooling/backend_audit.rs).
 * Program preparation is not execution. Running a file, running an admitted

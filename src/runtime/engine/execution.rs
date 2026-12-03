@@ -1036,6 +1036,25 @@ impl Eval<'_> {
         Ok(())
     }
 
+    /// Force one independently admitted, callback-free context leaf using
+    /// today's host grants and the same adapter as the reference evaluator.
+    /// The caller owns the authored Execute charge, if any.
+    pub(super) fn execute_context_leaf(&mut self, action: &Action, span: Span) -> R<V> {
+        if !matches!(action, Action::IoRead(_) | Action::IoPrint(_)) {
+            return Err(invariant(
+                span,
+                "context force lost its guarded leaf operation",
+            ));
+        }
+        self.before_force(span)?;
+        self.record(Event::VmHostLeafEntered);
+        let value = effects::apply_action(action, self, span)
+            .ok_or_else(|| invariant(span, "missing admitted context leaf adapter"))??;
+        super::super::cancellation::checkpoint(span)?;
+        self.record(Event::VmHostLeafReturned);
+        Ok(value)
+    }
+
     fn execute_action(&mut self, v: V, span: Span) -> R<V> {
         let V::Action(action) = v else {
             return Err(error(span, "expected a suspended action"));

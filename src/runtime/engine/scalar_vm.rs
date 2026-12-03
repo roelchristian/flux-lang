@@ -39,6 +39,7 @@ mod captura_tests;
 mod constructio;
 #[cfg(test)]
 mod constructio_tests;
+mod context_action;
 mod exceptio;
 #[cfg(test)]
 mod exceptio_tests;
@@ -335,6 +336,7 @@ struct BlockReturn {
 enum Return {
     Ordinary(Continuation),
     Seeded(Box<seeded::SeededReturn>),
+    Context(Box<context_action::ContextReturn>),
     Force(BlockReturn),
     Root,
 }
@@ -351,6 +353,7 @@ struct ReturnStack<'a> {
 enum ReturnEntry {
     Ordinary(Continuation),
     Seeded(Box<seeded::SeededReturn>),
+    Context(Box<context_action::ContextReturn>),
 }
 
 impl<'a> ReturnStack<'a> {
@@ -373,6 +376,12 @@ impl<'a> ReturnStack<'a> {
             .map_err(|why| error(span, why))
     }
 
+    fn push_context(&mut self, resume: Box<context_action::ContextReturn>, span: Span) -> R<()> {
+        self.ordinary
+            .try_push(ReturnEntry::Context(resume))
+            .map_err(|why| error(span, why))
+    }
+
     fn depth(&self) -> usize {
         self.ordinary.len() + self.force.live_len()
     }
@@ -392,6 +401,7 @@ impl<'a> ReturnStack<'a> {
         match self.ordinary.pop() {
             Some(ReturnEntry::Ordinary(resume)) => Return::Ordinary(resume),
             Some(ReturnEntry::Seeded(resume)) => Return::Seeded(resume),
+            Some(ReturnEntry::Context(resume)) => Return::Context(resume),
             None => Return::Root,
         }
     }
@@ -1382,6 +1392,10 @@ impl<'a> Machine<'a> {
                             scope.builtin = true;
                             self.start_seeded(eval, at, plan, args, span)?;
                         }
+                        Callee::Context(site) => {
+                            scope.builtin = true;
+                            self.construct_context(eval, site, args, dest, span)?;
+                        }
                         Callee::Native(native) => {
                             scope.builtin = true;
                             // Both origin and register window were independently
@@ -1698,6 +1712,9 @@ impl<'a> Machine<'a> {
                             self.put(resume.dest, value, span)?;
                         }
                         Return::Seeded(resume) => self.return_seeded(eval, resume, value, span)?,
+                        Return::Context(resume) => {
+                            self.return_context(eval, *resume, value, span)?
+                        }
                         Return::Force(resume) => {
                             if self.active.function != resume.target.function {
                                 return Err(invariant(

@@ -26,6 +26,13 @@ impl SeededGraph {
                 edge(plan.prefix.function);
                 edge(plan.element.function);
             }
+            Callee::Context(site) => {
+                // Context stages have the same fully-owned demand obligation.
+                self.seeded[owner] = true;
+                if let Some(target) = site.callback {
+                    edge(target);
+                }
+            }
             Callee::CapturedIndirect { function, .. } => edge(function),
             Callee::Native(site)
                 if matches!(

@@ -1,0 +1,17 @@
+<< act
+<< io
+
+settle(primary:s^ioerr):!(n^ioerr) := ! =>
+    cleanup := ! io.read "cleanup"
+    ^ =>
+        ignored := ^? cleanup
+        message := ^= primary =>
+            _ : "primary failure"
+        shown := ^? (! io.print message)
+        19n
+
+! =>
+    plan := act.bind &settle (io.read "primary")
+    outcome := ! plan
+    ^= outcome =>
+        _ : 23n

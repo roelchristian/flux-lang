@@ -56,6 +56,32 @@ impl CapturaBindings {
         }
     }
 
+    /// Exact action producers for the first whole-image contextual cohort.
+    /// Never infer an executable owner from the type of a formal, projected
+    /// value, captured result, native leaf or arbitrary callable result.
+    pub(super) fn owns_action(&self, source: &HirProgram, id: ExprId, fuel: u8) -> bool {
+        let Some(fuel) = fuel.checked_sub(1) else {
+            return false;
+        };
+        match &source.node(id).kind {
+            ExprKind::Block {
+                suspended: true, ..
+            } => PlainAction::admit(source, id).is_some(),
+            ExprKind::Load(symbol) => self
+                .values
+                .get(symbol)
+                .is_some_and(|&body| self.owns_action(source, body, fuel)),
+            ExprKind::Call(Target::Builtin(CoreOp::ActionPure), args) => args.len() == 1,
+            ExprKind::Call(Target::Builtin(op), args) if ContextSite::callback_op(*op) => {
+                matches!(args.as_slice(), [_, child] if self.owns_action(source, *child, fuel))
+            }
+            ExprKind::Call(Target::Builtin(op), _) if ContextSite::leaf(*op) => {
+                ContextSite::leaf_source(source, id)
+            }
+            _ => false,
+        }
+    }
+
     pub(super) fn flow(&self, source: &HirProgram, id: ExprId) -> Option<CallableFlow> {
         // Every admitted binding has immutable identity. A forward alias can
         // still fault at its authored read; this only describes a successful
