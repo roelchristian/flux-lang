@@ -20,6 +20,11 @@ for later snapshots.
 
 ## Unreleased
 
+- **Mathematica II (0.100.01 Concordia Mathematicorum):** Add a registry-driven
+  [mathematical API census](docs/mathematica.md), a checked Flux composition
+  example, and a policy for comparing semantics, authored density and runtime
+  cost before moving mathematical code. No native behavior or syntax changes.
+
 - **Transitus (0.99.08 Continuatio II):** Schedule admitted strict sequence
   fold and scan operands and both curried callback stages on one opt-in VM.
   Settle shaped returns before accepting elements; retain HIR by default.

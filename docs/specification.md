@@ -2617,7 +2617,9 @@ See [geometry](../examples/modules/geometry/demo.flx) and
 
 These signatures list fixed operands in call order, not annotation
 syntax. See the [registry](../src/core/registry/mod.rs) for names and aliases,
-and [relational operations](#relational-operations) for `df`.
+and [relational operations](#relational-operations) for `df`. The
+[mathematical library maintenance guide](mathematica.md) explains how to
+audit exported names, checked kernels and Flux-authored alternatives.
 Use `stat` for statistics; see
 [compatibility contracts](#statistical-compatibility-operations) for
 older library operations that remain available. The `flux doc` index
