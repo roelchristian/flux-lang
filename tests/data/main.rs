@@ -44,6 +44,7 @@ mod script;
 mod shape_safe_access;
 mod specialised_arrays;
 mod statistica;
+mod statistica_dense;
 mod stdlib;
 mod structural_work;
 mod tempus;
