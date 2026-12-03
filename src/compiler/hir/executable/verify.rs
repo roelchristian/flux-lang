@@ -29,6 +29,7 @@ struct Verify<'a> {
     globals: HashMap<SymbolId, GlobalSlot>,
     callables: HashMap<SymbolId, FunctionId>,
     callable_types: HashMap<&'a Type, Ty>,
+    whole_types: HashMap<&'a Type, Ty>,
     pc: usize,
     constant: usize,
     literal_bytes: usize,
@@ -49,6 +50,8 @@ impl<'a> Verify<'a> {
             || image.code.len() > MAX_CODE
             || image.functions.len() > MAX_NODES + 1
             || image.callable_types.len() > MAX_CALLABLE_TYPES
+            || image.whole_types.len() > MAX_WHOLE_TYPES
+            || !image.islands && !image.whole_types.is_empty()
             || image.constants.len() > source.arena.len()
             || image.sites.len() > source.arena.len()
             || !image.islands
@@ -77,6 +80,14 @@ impl<'a> Verify<'a> {
                 return Err(invalid("unsupported or duplicate callable type"));
             }
         }
+        let mut whole_types = HashMap::new();
+        for (index, ty) in image.whole_types.iter().enumerate() {
+            if !super::super::kernel_call::native_whole_type(ty)
+                || whole_types.insert(ty, Ty::Whole(index as u16)).is_some()
+            {
+                return Err(invalid("unsupported or duplicate whole register type"));
+            }
+        }
         let mut result = Self {
             source,
             image,
@@ -84,6 +95,7 @@ impl<'a> Verify<'a> {
             globals: HashMap::new(),
             callables: HashMap::new(),
             callable_types,
+            whole_types,
             pc: 0,
             constant: 0,
             literal_bytes: 0,
@@ -230,8 +242,10 @@ impl<'a> Verify<'a> {
             if !seen.insert(body) {
                 return Err(invalid("duplicate executable body owner"));
             }
-            let (inputs, result, variables) = island_signature(declared, formals.len())
-                .ok_or_else(|| invalid("unsupported island callable signature"))?;
+            let (inputs, result, variables) = island_signature(declared, formals.len(), |ty| {
+                self.whole_types.get(ty).copied()
+            })
+            .ok_or_else(|| invalid("unsupported island callable signature"))?;
             if function.result != result
                 || usize::from(function.arity) != formals.len()
                 || !function.registers.starts_with(&inputs)
@@ -257,7 +271,7 @@ impl<'a> Verify<'a> {
         if self.image.islands {
             return scalar(ty).or_else(|| match ty {
                 Type::Var(id) if frame.info.variables.contains(id) => Some(Ty::Variable(*id)),
-                _ => None,
+                _ => self.whole_types.get(ty).copied(),
             });
         }
         self.ty(ty)
@@ -522,6 +536,12 @@ impl<'a> Verify<'a> {
                                 .all(|arg| scalar(&self.source.node(*arg).ty).is_some())
                             && crate::builtins::for_operation(*op)
                                 .is_some_and(|b| b.arity == args.len()) => {}
+                    (Target::Builtin(_), Callee::Native(actual))
+                        if self.image.islands
+                            && super::super::NativeKernelSite::admit(
+                                ExecutionIr::from_prepared(self.source),
+                                id,
+                            ) == Some(actual) => {}
                     (Target::Symbol(symbol), Callee::Direct(actual))
                         if self.callables.get(symbol) == Some(&actual) =>
                     {
@@ -530,7 +550,8 @@ impl<'a> Verify<'a> {
                             || args.len() > usize::from(function.arity)
                             || self.image.islands
                                 && (args.len() != usize::from(function.arity)
-                                    || !function.variables.is_empty())
+                                    || !function.variables.is_empty()
+                                    || !matches!(function.result, Ty::Scalar(_)))
                         {
                             return Err(invalid("direct call signature mismatch"));
                         }

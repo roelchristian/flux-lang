@@ -23,6 +23,7 @@ const MAX_CODE: usize = MAX_NODES * 8;
 const MAX_DEPTH: usize = 96;
 const MAX_LITERAL_BYTES: usize = 4 * 1024 * 1024;
 const MAX_CALLABLE_TYPES: usize = 4_096;
+const MAX_WHOLE_TYPES: usize = 1_024;
 const SCALARS: [Prim; 9] = [
     Prim::N,
     Prim::Z,
@@ -39,6 +40,7 @@ const SCALARS: [Prim; 9] = [
 enum Ty {
     Scalar(u8),
     Callable(u16),
+    Whole(u16),
     Variable(u32),
 }
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -124,6 +126,7 @@ enum Entry {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Callee {
     Scalar(CoreOp),
+    Native(super::NativeKernelSite),
     Direct(FunctionId),
     Indirect,
 }
@@ -253,6 +256,7 @@ pub(crate) struct ExecutableModule {
     pub(crate) sites: Vec<CallSite>,
     types: [Prim; SCALARS.len()],
     callable_types: Vec<Type>,
+    whole_types: Vec<Type>,
     sources: Vec<Source>,
 }
 
@@ -264,15 +268,19 @@ impl Function {
 
 /// Shared type-domain check; the verifier still establishes ownership, scope,
 /// expression structure and every emitted slot independently.
-fn island_signature(declared: &Type, formals: usize) -> Option<(Vec<Ty>, Ty, Vec<u32>)> {
+fn island_signature<'a>(
+    declared: &'a Type,
+    formals: usize,
+    mut whole: impl FnMut(&'a Type) -> Option<Ty>,
+) -> Option<(Vec<Ty>, Ty, Vec<u32>)> {
     if formals == 0 || formals > 64 {
         return None;
     }
     let mut ty = declared;
     let mut input = Vec::with_capacity(formals);
     let mut variables = Vec::new();
-    let mut slot = |ty: &Type| {
-        scalar(ty).or_else(|| {
+    let mut slot = |ty: &'a Type| {
+        scalar(ty).or_else(|| whole(ty)).or_else(|| {
             let &Type::Var(id) = ty else {
                 return None;
             };
@@ -432,9 +440,18 @@ impl ExecutableModule {
     pub(crate) fn register_callable(&self, function: FunctionId, register: Reg) -> Option<&Type> {
         match self.functions[function.0 as usize].registers[usize::from(register.0)] {
             Ty::Callable(id) => self.callable_types.get(usize::from(id)),
-            Ty::Scalar(_) | Ty::Variable(_) => None,
+            Ty::Scalar(_) | Ty::Variable(_) | Ty::Whole(_) => None,
         }
     }
+
+    pub(crate) fn register_whole(&self, function: FunctionId, register: Reg) -> Option<&Type> {
+        let Ty::Whole(id) = self.functions[function.0 as usize].registers[usize::from(register.0)]
+        else {
+            return None;
+        };
+        self.whole_types.get(usize::from(id))
+    }
+
     pub(crate) fn constant(&self, id: ConstId) -> (&Literal, Prim) {
         let constant = &self.constants[id.0 as usize];
         let Ty::Scalar(id) = constant.ty else {

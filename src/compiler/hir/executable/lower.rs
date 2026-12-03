@@ -23,6 +23,7 @@ struct Lower<'a> {
     decls: Vec<Decl>,
     literal_bytes: usize,
     callable_types: HashMap<&'a Type, Ty>,
+    whole_types: HashMap<&'a Type, Ty>,
     active_owner: Option<(Origin, ExprId, Vec<u32>)>,
 }
 
@@ -60,6 +61,7 @@ impl<'a> Lower<'a> {
                 sites: Vec::new(),
                 types: SCALARS,
                 callable_types: Vec::new(),
+                whole_types: Vec::new(),
                 sources: source
                     .arena
                     .iter()
@@ -74,6 +76,7 @@ impl<'a> Lower<'a> {
             decls: Vec::new(),
             literal_bytes: 0,
             callable_types: HashMap::new(),
+            whole_types: HashMap::new(),
             active_owner: None,
         }
     }
@@ -120,10 +123,10 @@ impl<'a> Lower<'a> {
             return Some(ty);
         }
         if let Some((_, _, variables)) = &self.active_owner {
-            return match ty {
-                Type::Var(id) if variables.contains(id) => Some(Ty::Variable(*id)),
-                _ => None,
-            };
+            if let Type::Var(id) = ty {
+                return variables.contains(id).then_some(Ty::Variable(*id));
+            }
+            return self.whole_type(ty);
         }
         if !callable_type(ty) {
             return None;
@@ -137,6 +140,21 @@ impl<'a> Lower<'a> {
         let id = Ty::Callable(u16::try_from(self.image.callable_types.len()).ok()?);
         self.image.callable_types.push(ty.clone());
         self.callable_types.insert(ty, id);
+        Some(id)
+    }
+
+    fn whole_type(&mut self, ty: &'a Type) -> Option<Ty> {
+        if let Some(id) = self.whole_types.get(ty) {
+            return Some(*id);
+        }
+        if self.image.whole_types.len() == MAX_WHOLE_TYPES
+            || !super::super::kernel_call::native_whole_type(ty)
+        {
+            return None;
+        }
+        let id = Ty::Whole(self.image.whole_types.len() as u16);
+        self.image.whole_types.push(ty.clone());
+        self.whole_types.insert(ty, id);
         Some(id)
     }
 
@@ -316,6 +334,12 @@ impl<'a> Lower<'a> {
                     {
                         Callee::Scalar(*op)
                     }
+                    Target::Builtin(_) if self.image.islands => {
+                        Callee::Native(super::super::NativeKernelSite::admit(
+                            ExecutionIr::from_prepared(self.source),
+                            id,
+                        )?)
+                    }
                     Target::Builtin(CoreOp::Apply) if !self.image.islands => {
                         let [callee, operand] = args.as_slice() else {
                             return None;
@@ -338,7 +362,10 @@ impl<'a> Lower<'a> {
                         if args.len() > decl.formals.len()
                             || args.is_empty()
                             || self.image.islands
-                                && (args.len() != decl.formals.len() || !decl.variables.is_empty())
+                                && (args.len() != decl.formals.len()
+                                    || !decl.variables.is_empty()
+                                    || !matches!(decl.result, Ty::Scalar(_))
+                                    || decl.inputs.iter().any(|ty| !matches!(ty, Ty::Scalar(_))))
                         {
                             return None;
                         }
@@ -585,7 +612,7 @@ impl<'a> Lower<'a> {
         body: ExprId,
         symbol: Option<SymbolId>,
         formals: &[SymbolId],
-        declared: &Type,
+        declared: &'a Type,
     ) {
         let Some(descriptor) = self.source.callable_descriptor(body) else {
             return;
@@ -593,7 +620,9 @@ impl<'a> Lower<'a> {
         if descriptor.shape_contract.is_some() || self.decls.len() >= MAX_NODES {
             return;
         }
-        let Some((inputs, result, variables)) = island_signature(declared, formals.len()) else {
+        let Some((inputs, result, variables)) =
+            island_signature(declared, formals.len(), |ty| self.whole_type(ty))
+        else {
             return;
         };
         if let Some(symbol) = symbol {

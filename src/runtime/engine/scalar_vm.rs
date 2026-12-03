@@ -12,7 +12,7 @@ use super::{
 use crate::{
     hir::{
         executable::{Binding, Callee, ExecutableModule, FunctionId, Instruction, Origin, Pc, Reg},
-        Definition, ExecutionIr, ExprId, HirProgram, Span,
+        Definition, ExecutionIr, ExprId, HirProgram, KernelFamily, Span,
     },
     hir_eval::{as_bool, resources::TrackedVec, wide, Function, V},
     resolve::SymbolId,
@@ -461,7 +461,10 @@ impl<'a> Machine<'a> {
         if let Some(signature) = callable {
             value = Eval::specialize_result(value, signature.clone());
         }
-        eval.finish_frame_scope(scope.mark, &value, |_| callable.is_none());
+        let whole = self.image.code.register_whole(self.active.function, reg);
+        eval.finish_frame_scope(scope.mark, &value, |eval| {
+            callable.is_none() && whole.is_none_or(|ty| eval.frame_free_at(ty, self.active.env))
+        });
         self.put(reg, value, span)
     }
 
@@ -682,6 +685,30 @@ impl<'a> Machine<'a> {
                                 eval.core(op, args.into_vec(), &result, None, call.lift, span)?;
                             self.put(dest, value, span)?;
                         }
+                        Callee::Native(native) => {
+                            scope.builtin = true;
+                            // Both origin and register window were independently
+                            // checked against this immutable HIR. Never fall
+                            // back or enter a speculative planner after a claim.
+                            let descriptor = ExecutionIr::from_prepared(eval.p)
+                                .kernel_call(native.origin)
+                                .ok_or_else(|| {
+                                    invariant(span, "invalid verified native call origin")
+                                })?;
+                            eval.record(match native.family {
+                                KernelFamily::Dense => Event::NucleusArrayCall,
+                                KernelFamily::Query => Event::NucleusRelationalCall,
+                                KernelFamily::Stream => Event::NucleusStreamCall,
+                            });
+                            eval.record(Event::DirectValueBuffer);
+                            let value = eval.invoke_kernel_call(
+                                native.origin,
+                                &descriptor,
+                                self.active.env,
+                                args.into_vec(),
+                            )?;
+                            self.put(dest, value, span)?;
+                        }
                         Callee::Direct(function) => {
                             eval.record(Event::VmDirectCall);
                             if args.len() > 2 {
@@ -857,6 +884,53 @@ impl<'a> Machine<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn nucleus_native_dot_can_run_inside_a_continuatio_fold_callback() {
+        let source = r#"
+<< arr
+weights := form [1n] [2z]
+reduce(acc:z, x:z):z := + acc (* x (arr.dot weights weights))
+! =>
+    ? =>
+        = (/: reduce 0z [1z 2z 3z]) 24z : 0n
+        _ : 1n
+"#;
+        let program = crate::parser::parse(source).unwrap();
+        let prepared = crate::semantic::prepare(&program, crate::semantic::Mode::Script).unwrap();
+        for optimize in [false, true] {
+            let run = |enabled| {
+                with_registrum(enabled, || {
+                    let options = crate::RuntimeOptions {
+                        optimize,
+                        ..crate::RuntimeOptions::default()
+                    };
+                    let mut output = Vec::new();
+                    let (exit, metrics, numerical) = prepared
+                        .run_with_host_execution_metrics(
+                            &mut crate::FsInput,
+                            &mut std::io::empty(),
+                            &[],
+                            &mut output,
+                            options,
+                            true,
+                        )
+                        .unwrap();
+                    assert_eq!(exit.status, 0);
+                    assert!(output.is_empty());
+                    (metrics, numerical.unwrap().work_units)
+                })
+            };
+            let (reference, work) = run(false);
+            let (vm, vm_work) = run(true);
+            assert_eq!(vm_work, work);
+            assert_eq!(reference.nucleus_array_calls, 0);
+            assert_eq!(reference.vm_fold_callback_vm_returns, 0);
+            assert_eq!(vm.nucleus_array_calls, 3);
+            assert_eq!(vm.vm_fold_callback_vm_returns, 3);
+            assert_eq!(vm.vm_fold_callback_resumes, 6);
+        }
+    }
 
     #[test]
     fn registrum_runs_deep_non_tail_mutual_and_tail_calls_on_a_small_native_stack() {

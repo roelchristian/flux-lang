@@ -20,6 +20,11 @@ for later snapshots.
 
 ## Unreleased
 
+- **Machina VII (0.91.07):** Dispatch selected dense, deferred-query and stream
+  operations from verified VM islands over checked whole-value registers.
+  Share native invocation and preserve the pre-operand numerical and
+  relational optimisation schedules. See the [Nucleus gate](benchmarks/NUCLEUS.md).
+
 - **Machina VII (0.91.06):** Resume the checked strict sequence fold from
   scalar VM callback returns and dispatch verified scalar bodies of selected
   pattern and typed recovery arms. Selection, suspended action forcing

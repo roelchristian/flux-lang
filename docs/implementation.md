@@ -426,6 +426,21 @@ Capture counters distinguish `vm_owned_capture_reads` and
 whole-body fallback. They report behavior of the selected prototype, not
 overhead savings or memory measurements.
 
+Nucleus shares the native call seam between the interpreter and selected VM
+body islands. Closed arrays, primitive-element sequences and streams, and
+tables and deferred queries over small closed record schemas occupy
+whole-value register slots. Verified sites currently support dense shape,
+dot and matrix products, query limit and materialisation, and bounded stream
+construction and collection. Native kernels preserve checked arguments,
+dynamic guards, work, and callback order; a query limit cannot mask an
+upstream failing stage, and a stream limit does not demand an excluded
+suffix. Materialisation uses the existing guarded callback route, not a new
+universal resumable kernel. A returned deferred object still follows the
+reference lifetime rule even when its element type is primitive. Numerical
+DAG and projected-sort plans keep their pre-operand reference schedules.
+The [Nucleus gate](../benchmarks/NUCLEUS.md) distinguishes actual VM dispatch,
+successful packed contraction, and preserved numerical fusion.
+
 With `FLUX_EXECUTION_METRICS=1 flux phases FILE`, the
 `scalar_vm_instructions` row is zero in reference or declined runs and counts
 actual instruction dispatches in the experiment. This is not a work-unit
