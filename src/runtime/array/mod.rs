@@ -14,6 +14,7 @@ pub(super) mod sequence;
 mod storage;
 mod tensor;
 
+pub(in crate::hir_eval) use algebra::ordered_matrix_product;
 use algebra::{axis, last_axis, LaneOp};
 pub(super) use storage::{checked_volume, Dense};
 use storage::{volume, Storage};

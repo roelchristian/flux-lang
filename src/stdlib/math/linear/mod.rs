@@ -9,6 +9,7 @@ use resources::MemoryReservation;
 mod approximate;
 pub(in crate::hir_eval) use approximate::{regression_fit, RegQrError};
 mod exact;
+mod matrix_power;
 
 enum Fault {
     BadShape(&'static str),
@@ -74,11 +75,6 @@ impl Ctx<'_, '_> {
         lease: MemoryReservation,
     ) -> Result<V> {
         Dense::pack_values_reserved(shape.into(), cells, lease, self.span).map_err(Into::into)
-    }
-
-    fn array(&self, shape: &[usize], cells: Vec<V>) -> Result<V> {
-        let len = self.volume(shape)?;
-        self.array_reserved(shape, cells, self.reserve::<V>(len)?)
     }
 
     fn real_array(&self, shape: &[usize], cells: Vec<f64>, lease: MemoryReservation) -> Result<V> {
