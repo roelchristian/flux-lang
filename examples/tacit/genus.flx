@@ -1,4 +1,4 @@
-<< "act"
+<< act
 
 -- The callback's payload may change, but all occurrences choose the same head.
 

@@ -1,5 +1,5 @@
 << "./result-transformer.flx" : raw
->> (result_t, wrap, unwrap, pure, lift, map, ap, bind, recover)
+>> result_t wrap unwrap pure lift map ap bind recover
 
 result_t[~m/1, ~e, ~a] ::
     value : ~m[~a ^ ~e]

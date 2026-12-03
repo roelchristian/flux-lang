@@ -1,7 +1,7 @@
-<< "act"
-<< "res"
+<< act
+<< res
 
->> (retry, replay, compensation_error, compensate)
+>> retry replay compensation_error compensate
 
 -- The budget counts additional attempts after the first. Each factory call
 -- occurs under the original suspension's ordinary work and cancellation

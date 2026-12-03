@@ -1,11 +1,10 @@
-<< "opt"
-<< "res"
+<< opt
 
 --- Each observation offers its raw value and a half-unit correction.
 
 candidates(value: q): [q] := [value (+ value (/ 1z 2z))]
 
-from_readings : [[q]] := @>/ &candidates [1q 2q]
+from_readings : [[q]] := @>/ candidates [1q 2q]
 from_choices : [[q]] := @// [[1q (/ 3z 2z)] [2q (/ 5z 2z)]]
 
 --- Choose a default lazily, and combine two exact successful values.
@@ -16,11 +15,11 @@ selected := opt.or_else &default reading
 
 initial : q ^ s := @1 4q
 offset : q ^ s := @1 (/ 5z 2z)
-corrected := res.lift2 &- initial offset
+corrected := @::2 - initial offset
 
 --- Traverse a single selected payload without losing the source optional.
 
-options := @>/ &candidates reading
+options := @>/ candidates reading
 
 !^ =>
     ! print (== from_readings from_choices, from_readings)

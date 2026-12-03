@@ -832,12 +832,14 @@ pub(crate) fn lex_ordo(source: &str) -> Result<Vec<Token>, Error> {
 }
 
 /// Error used by interactive input to continue an open multiline comment.
-pub(crate) const UNTERMINATED_MULTILINE_COMMENT: &str = "unterminated multiline comment";
+#[doc(hidden)]
+pub const UNTERMINATED_MULTILINE_COMMENT: &str = "unterminated multiline comment";
 
 /// Return the exclusive byte end of a line or nested multiline comment.
 /// `start` must point at an ASCII `--` or `{-` opener in `source`.
 /// Line comments exclude the line break; multiline comments include `-}`.
-pub(crate) fn source_comment_end(source: &str, start: usize) -> Result<usize, Error> {
+#[doc(hidden)]
+pub fn source_comment_end(source: &str, start: usize) -> Result<usize, Error> {
     let Some(tail) = source.as_bytes().get(start..) else {
         return Err(Error::new(start, "expected a comment opener"));
     };

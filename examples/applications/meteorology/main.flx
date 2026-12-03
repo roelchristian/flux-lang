@@ -1,8 +1,8 @@
-<< "csv"
-<< "df"
-<< "dt"
-<< "res"
-<< "stat"
+<< csv
+<< df
+<< dt
+<< res
+<< stat
 
 reading ::
     station       : s

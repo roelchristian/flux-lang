@@ -1,6 +1,6 @@
-<< "df"
-<< "io"
-<< "str"
+<< df
+<< io
+<< str
 
 apperr ::
     | input ioerr

@@ -1,5 +1,5 @@
->> (state, from, run, pure, get, put, modify, map, ap, bind, bind_discard, bind_keep)
-<< "res"
+>> state from run pure get put modify map ap bind bind_discard bind_keep
+<< res
 
 state[~s, ~a] ::
     run/1 : ~s -> (~a, ~s)

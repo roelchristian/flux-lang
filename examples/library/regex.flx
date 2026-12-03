@@ -1,4 +1,4 @@
-<< "rx"
+<< rx
 
 first := ^= rx.find "[A-Z]+-[0-9]+" "ticket AB-42 then CD-3" =>
     badpattern _ : ?0

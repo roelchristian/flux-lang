@@ -1,13 +1,13 @@
-<< "arr"
+<< arr
 
 --- Sliding pairs of successive samples from two sensors.
 
-signals := #*[2n 4n] [12z 19z 23z 27z 8z 15z 21z 26z]
+signals := [|[12z 19z 23z 27z] [8z 15z 21z 26z]]
 pairs := arr.window [2n] [2n] signals
 
 --- Broadcast the calibration frame, not the paired trailing cells.
 
-difference/2 : array[z] -> array[z] -> array[z] => - $1 $2
+difference/2 : [|z] -> [|z] -> [|z] => - $1 $2
 reference := #*[1n 1n 2n] [10z 20z]
 corrections := @:[1 1] difference pairs reference
 corrected := arr.stack [2n] corrections

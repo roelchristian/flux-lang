@@ -93,18 +93,21 @@ fn paint(out: &mut String, text: &str, style: Option<Style>) {
 
 // Gaps in a successful token stream contain only whitespace and comments.
 // Inspect those gaps, never literal contents, for comment openers.
-fn gap(out: &mut String, text: &str) {
-    for line in text.split_inclusive('\n') {
-        let content = line.trim_start_matches([' ', '\t']);
-        if content.starts_with("--") {
-            let margin = line.len() - content.len();
-            out.push_str(&line[..margin]);
-            let comment = content.trim_end_matches(['\r', '\n']);
-            paint(out, comment, Some(Style::Comment));
-            out.push_str(&content[comment.len()..]);
-        } else {
-            out.push_str(line);
+fn gap(out: &mut String, mut text: &str) {
+    while !text.is_empty() {
+        let margin = text.len() - text.trim_start_matches([' ', '\t', '\r', '\n']).len();
+        out.push_str(&text[..margin]);
+        text = &text[margin..];
+        if text.is_empty() {
+            break;
         }
+        let Ok(end) = lexer::source_comment_end(text, 0) else {
+            // Do not lose source bytes if a future lexer admits other trivia.
+            out.push_str(text);
+            return;
+        };
+        paint(out, &text[..end], Some(Style::Comment));
+        text = &text[end..];
     }
 }
 
@@ -112,22 +115,28 @@ fn gap(out: &mut String, text: &str) {
 /// error can fall inside a numeral, escape or nested template; shortening at
 /// that error can expose its opening token on the next pass. Any remaining
 /// unrecognised tail stays plain rather than inventing a parallel lexer.
-fn prefix(source: &str) -> (Vec<lexer::Token>, usize) {
+fn prefix(source: &str) -> (Vec<lexer::Token>, usize, Option<usize>) {
     let mut end = source.len();
-    for _ in 0..3 {
+    let mut comment_start = None;
+    for attempt in 0..3 {
         match lexer::lex_canonical(&source[..end]) {
-            Ok(tokens) => return (tokens, end),
+            Ok(tokens) => return (tokens, end, comment_start),
             Err(error) if error.start < end && source.is_char_boundary(error.start) => {
+                // Only the original scan certifies an actual open comment.
+                // Truncating on a different error can create a spurious one.
+                if attempt == 0 && error.message == lexer::UNTERMINATED_MULTILINE_COMMENT {
+                    comment_start = Some(error.start);
+                }
                 end = error.start;
             }
             Err(_) => break,
         }
     }
-    (Vec::new(), 0)
+    (Vec::new(), 0, comment_start)
 }
 
 fn flux(out: &mut String, source: &str) {
-    let (tokens, end) = prefix(source);
+    let (tokens, end, comment_start) = prefix(source);
     let mut at = 0;
     for token in tokens {
         gap(out, &source[at..token.start]);
@@ -135,8 +144,12 @@ fn flux(out: &mut String, source: &str) {
         at = token.end;
     }
     gap(out, &source[at..end]);
-    let tail = &source[end..];
+    let tail_end = comment_start.unwrap_or(source.len());
+    let tail = &source[end..tail_end];
     paint(out, tail, literal(tail).then_some(Style::Literal));
+    if let Some(start) = comment_start {
+        paint(out, &source[start..], Some(Style::Comment));
+    }
 }
 
 pub(super) fn source(source: &str) -> Cow<'_, str> {
@@ -217,6 +230,76 @@ mod tests {
             assert_eq!(painted.matches("\x1b[90m").count(), 1, "{painted:?}");
             assert!(painted.contains("\x1b[90m-- fin\x1b[0m"));
         }
+    }
+
+    #[test]
+    fn nested_block_comments_use_one_span_and_preserve_adjacent_token_styles() {
+        let outer = "{- café {- 日本語 -} -- still block\r\nend -}";
+        let input = format!("+ 1z{outer}{{- second -}}2z -- last\r\n# [1z]");
+        let painted = source(&input);
+        assert_eq!(unpaint(&painted), input);
+        assert!(painted.contains(&format!("\x1b[90m{outer}{RESET}")));
+        assert!(painted.contains("\x1b[90m{- second -}\x1b[0m\x1b[36m2z\x1b[0m"));
+        assert!(painted.contains("\x1b[90m-- last\x1b[0m\r\n"));
+        assert_eq!(painted.matches("\x1b[90m").count(), 3);
+    }
+
+    #[test]
+    fn comment_markers_in_literals_are_not_comment_spans() {
+        for literal in [
+            r#""{- ordinary -}""#,
+            r##"#"{- raw -}"#"##,
+            "\"\"\"\n    {- multiline -}\n    \"\"\"",
+            "'{'",
+            r#"$"{{- text -}} {+ 1z {- genuine nested {- comment -} -} 2z}""#,
+            r#"&"{{- formatting text -}} {:z}""#,
+        ] {
+            let input = format!("{literal}{{- outside -}}");
+            let painted = source(&input);
+            assert_eq!(unpaint(&painted), input);
+            // An admitted interpolation template stays one literal token.
+            assert!(painted.starts_with(&format!("\x1b[32m{literal}{RESET}")));
+            assert_eq!(painted.matches("\x1b[90m").count(), 1, "{painted:?}");
+            assert!(painted.ends_with("\x1b[90m{- outside -}\x1b[0m"));
+        }
+    }
+
+    #[test]
+    fn unfinished_block_comments_are_coloured_from_the_outer_opener() {
+        for (before, comment) in [
+            ("", "{-"),
+            ("+ 1z ", "{- café {- 日本語 -}\r\n  {- inner"),
+            (":type + 1z ", "{- 日本語\n  nested"),
+            (r#"x := $"{{- text -}} {+ 1z "#, "{- genuine {- nested"),
+        ] {
+            let input = format!("{before}{comment}");
+            let painted = source(&input);
+            assert_eq!(unpaint(&painted), input);
+            assert!(
+                painted.ends_with(&format!("\x1b[90m{comment}{RESET}")),
+                "{painted:?}"
+            );
+            assert_eq!(painted.matches("\x1b[90m").count(), 1);
+        }
+    }
+
+    #[test]
+    fn recovery_is_bounded_and_does_not_invent_comments_after_errors() {
+        for input in [
+            "+ 1z \"unfinished {- literal",
+            "+ 1z {- invalid \u{202e}",
+            "+ 1z Upper {- not reached",
+        ] {
+            let painted = source(input);
+            assert_eq!(unpaint(&painted), input);
+            assert!(!painted.contains("\x1b[90m"), "{painted:?}");
+        }
+        let nested = format!("{}{}", "{-".repeat(12_000), "-}".repeat(12_000));
+        let painted = source(&nested);
+        assert_eq!(unpaint(&painted), nested);
+        assert_eq!(painted.matches("\x1b[90m").count(), 1);
+        let oversized = "{-".repeat(MAX_SOURCE_BYTES / 2 + 1);
+        assert!(matches!(source(&oversized), Cow::Borrowed(_)));
     }
 
     #[test]

@@ -1,4 +1,4 @@
-<< "stat"
+<< stat
 
 --- Rational readings stay exact in weighted summaries and rolling windows.
 

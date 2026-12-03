@@ -1,5 +1,5 @@
 << "./aggregation.flx" : agg
-<< "stream"
+<< stream
 
 count_step(count: n, unused: ~a): n := + count 1n
 to_integer(x: n): z := : z x

@@ -1,4 +1,4 @@
-<< "arr"
+<< arr
 
 --- A A^T is the Gram matrix of row dot products. arr.mul accepts a
 --- strided transpose directly; here we materialize the right operand

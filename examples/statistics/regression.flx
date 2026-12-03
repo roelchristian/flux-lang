@@ -1,5 +1,5 @@
-<< "reg"
-<< "stat"
+<< reg
+<< stat
 
 near/2 : r -> r -> b => < (| (- $1 $2)) 1e-10r
 
