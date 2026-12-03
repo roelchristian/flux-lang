@@ -1,0 +1,11 @@
+<< query
+rows := #: .{id:=[1z 2z]}
+run(gate:z, input:#.{id:z}):#.{id:z} :=
+    checked(t:#.{id:z}):#.{id:z} :=
+        proof := // 1z gate
+        t
+    query.run (query.limit 1n (query.reshape &checked (query.from input)))
+!^ =>
+    ! print "before"
+    ! print (:# run 1z rows)
+    ! print "after"

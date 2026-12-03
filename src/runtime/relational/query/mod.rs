@@ -12,6 +12,7 @@ use std::{mem::size_of, rc::Rc};
 
 mod barriers;
 mod column;
+pub(in crate::hir_eval) mod demand;
 
 pub(in crate::hir_eval) struct Query {
     row: Type,
@@ -49,7 +50,7 @@ enum Plan {
 }
 
 impl Plan {
-    fn children(&self) -> [Option<&Query>; 2] {
+    fn children(&self) -> [Option<&Child>; 2] {
         let input = match self {
             Self::Source(_) => return [None, None],
             Self::Join { left, right, .. } => return [Some(left), Some(right)],
@@ -219,93 +220,18 @@ impl Query {
         })))
     }
 
-    fn materialize(&self, eval: &mut Eval<'_>, span: Span) -> R<V> {
-        // Stable postorder evaluation, independently of DAG sharing. The
-        // depth bound also limits the native Rc destructor chain.
-        enum Visit<'a> {
-            Enter(&'a Query),
-            Execute(&'a Query),
-            FilterProject {
-                filter: &'a Query,
-                project: &'a Query,
-            },
+    fn materialize(self: &Rc<Self>, eval: &mut Eval<'_>, span: Span) -> R<V> {
+        let ticket = demand::Ticket::prepare(self, None).expect("unrestricted reference plan");
+        let mut step = ticket.open(span)?.step(eval)?;
+        loop {
+            step = match step {
+                demand::Step::Done(value) => return Ok(value),
+                demand::Step::Call(call, pending) => {
+                    let result = call.run_reference(eval)?;
+                    pending.accept(eval, result)?
+                }
+            };
         }
-        let bound = usize::from(self.depth);
-        let _stack =
-            resources::reserve_for::<Visit<'_>>(2 * bound).map_err(|why| error(span, why))?;
-        let _values = resources::reserve_for::<V>(bound).map_err(|why| error(span, why))?;
-        let mut tasks = Vec::new();
-        let mut values = Vec::new();
-        let allocation = |_| error(span, "cannot allocate query execution stack");
-        tasks.try_reserve_exact(2 * bound).map_err(allocation)?;
-        values.try_reserve_exact(bound).map_err(allocation)?;
-        tasks.push(Visit::Enter(self));
-        while let Some(visit) = tasks.pop() {
-            match visit {
-                Visit::Enter(node) => {
-                    if resources::optimized() {
-                        if let Plan::Filter(_, project) = &node.kind {
-                            if let Plan::Project(_, source) = &project.kind {
-                                tasks.push(Visit::FilterProject {
-                                    filter: node,
-                                    project,
-                                });
-                                tasks.push(Visit::Enter(source));
-                                continue;
-                            }
-                        }
-                    }
-                    match node.kind.children() {
-                        [Some(left), right] => {
-                            tasks.push(Visit::Execute(node));
-                            if let Some(right) = right {
-                                tasks.push(Visit::Enter(right));
-                            }
-                            tasks.push(Visit::Enter(left));
-                        }
-                        _ => {
-                            let Plan::Source(table) = &node.kind else {
-                                unreachable!("query leaf")
-                            };
-                            eval.tick(node.span)?;
-                            values.push(V::Table(table.clone()));
-                        }
-                    }
-                }
-                Visit::FilterProject { filter, project } => {
-                    let value = values.pop().expect("checked query projection input");
-                    let (Plan::Project(mapper, _), Plan::Filter(predicate, _)) =
-                        (&project.kind, &filter.kind)
-                    else {
-                        unreachable!("checked query pushdown")
-                    };
-                    if let V::Table(table) = &value {
-                        if let Some(fast) = column::push_filter(
-                            eval,
-                            table,
-                            &mapper.callback,
-                            project.schema(),
-                            &predicate.callback,
-                            filter.span,
-                        ) {
-                            values.push(fast?);
-                            continue;
-                        }
-                    }
-                    // Leaf already evaluated, no rollback/re-evaluation.
-                    let projected = project.evaluate_stage(eval, value, None)?;
-                    values.push(filter.evaluate_stage(eval, projected, None)?);
-                }
-                Visit::Execute(node) => {
-                    let pop =
-                        |values: &mut Vec<V>| values.pop().expect("checked query stack balance");
-                    let right = node.kind.children()[1].map(|_| pop(&mut values));
-                    let left = pop(&mut values);
-                    values.push(node.evaluate_stage(eval, left, right)?);
-                }
-            }
-        }
-        Ok(values.pop().expect("checked query root"))
     }
 
     fn evaluate_stage(&self, eval: &mut Eval<'_>, value: V, right: Option<V>) -> R<V> {
@@ -396,10 +322,7 @@ impl Query {
                 None,
                 span,
             ),
-            Plan::Window(mapper, _) => {
-                barriers::window(mapper, value, input_type, self.schema(), eval, span)
-            }
-            Plan::Reshape(mapper, _) => barriers::reshape(mapper, value, input_type, eval, span),
+            Plan::Window(..) | Plan::Reshape(..) => unreachable!("whole table barrier demand"),
             Plan::Distinct(_) => {
                 eval.tick(span)?;
                 relations::apply(

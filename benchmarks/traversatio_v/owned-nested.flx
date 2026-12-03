@@ -1,0 +1,8 @@
+<< "stream"
+inc(x:n):n := + x 1n
+combine(a:n,x:n):n := + a x
+single(x:n):n := /: combine 0n (stream.collect (stream.take 1n (stream.map &inc (stream.repeat x))))
+load(start:n):[n] := stream.collect (stream.map &single (stream.range start 2n))
+score(a:n,x:n):n := + (* a 10n) x
+! =>
+    /: score 0n (load 1n)

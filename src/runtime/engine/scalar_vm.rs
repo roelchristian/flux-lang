@@ -43,7 +43,10 @@ mod context_action;
 mod exceptio;
 #[cfg(test)]
 mod exceptio_tests;
+mod native_demand;
+mod query_demand;
 mod seeded;
+mod stream_demand;
 
 #[cfg(test)]
 pub(super) fn test_reference_entry_forbidden() -> bool {
@@ -337,6 +340,7 @@ enum Return {
     Ordinary(Continuation),
     Seeded(Box<seeded::SeededReturn>),
     Context(Box<context_action::ContextReturn>),
+    Demand(Box<native_demand::NativeReturn>),
     Force(BlockReturn),
     Root,
 }
@@ -354,6 +358,7 @@ enum ReturnEntry {
     Ordinary(Continuation),
     Seeded(Box<seeded::SeededReturn>),
     Context(Box<context_action::ContextReturn>),
+    Demand(Box<native_demand::NativeReturn>),
 }
 
 impl<'a> ReturnStack<'a> {
@@ -382,6 +387,12 @@ impl<'a> ReturnStack<'a> {
             .map_err(|why| error(span, why))
     }
 
+    fn push_demand(&mut self, resume: Box<native_demand::NativeReturn>, span: Span) -> R<()> {
+        self.ordinary
+            .try_push(ReturnEntry::Demand(resume))
+            .map_err(|why| error(span, why))
+    }
+
     fn depth(&self) -> usize {
         self.ordinary.len() + self.force.live_len()
     }
@@ -402,6 +413,7 @@ impl<'a> ReturnStack<'a> {
             Some(ReturnEntry::Ordinary(resume)) => Return::Ordinary(resume),
             Some(ReturnEntry::Seeded(resume)) => Return::Seeded(resume),
             Some(ReturnEntry::Context(resume)) => Return::Context(resume),
+            Some(ReturnEntry::Demand(resume)) => Return::Demand(resume),
             None => Return::Root,
         }
     }
@@ -1396,6 +1408,14 @@ impl<'a> Machine<'a> {
                             scope.builtin = true;
                             self.construct_context(eval, site, args, dest, span)?;
                         }
+                        Callee::Stream(site) => {
+                            scope.builtin = true;
+                            self.stream_operation(eval, at, site, args, dest, span)?;
+                        }
+                        Callee::Query(site) => {
+                            scope.builtin = true;
+                            self.query_operation(eval, at, site, args, dest, span)?;
+                        }
                         Callee::Native(native) => {
                             scope.builtin = true;
                             // Both origin and register window were independently
@@ -1715,6 +1735,7 @@ impl<'a> Machine<'a> {
                         Return::Context(resume) => {
                             self.return_context(eval, *resume, value, span)?
                         }
+                        Return::Demand(resume) => self.return_demand(eval, resume, value, span)?,
                         Return::Force(resume) => {
                             if self.active.function != resume.target.function {
                                 return Err(invariant(

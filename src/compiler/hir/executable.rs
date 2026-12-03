@@ -7,14 +7,18 @@ mod host_leaf;
 pub(crate) use action::ContextSite;
 use action::{action_force_type, PlainAction};
 mod lower;
+mod query_site;
 mod seeded_graph;
 mod shape_call;
 mod startup;
+mod stream_site;
+pub(crate) use stream_site::StreamSite;
 mod transfer;
 
 pub(crate) use transfer::ReturnSite;
 
 pub(crate) use host_leaf::HostLeafSite;
+pub(crate) use query_site::{QuerySite, QUERY_DEMAND_PLAN_LIMIT};
 pub(crate) use shape_call::ShapeSite;
 mod verify;
 
@@ -206,6 +210,8 @@ pub(crate) enum Callee {
     Native(super::NativeKernelSite),
     Seeded(SeededPlan),
     Context(ContextSite),
+    Stream(StreamSite),
+    Query(QuerySite),
     Direct(FunctionId),
     Shaped(ShapeSite),
     Indirect,
@@ -627,7 +633,9 @@ fn structural_type(ty: &Type) -> bool {
 }
 
 fn vm_whole_type(ty: &Type, actions: bool) -> bool {
-    super::kernel_call::native_whole_type(ty) || structural_value_type(ty, actions)
+    super::kernel_call::native_whole_type(ty)
+        || structural_value_type(ty, actions)
+        || query_site::reshape_signature(ty)
 }
 
 fn block_slot(source: &HirProgram, layout: LayoutId, symbol: SymbolId) -> Option<u16> {

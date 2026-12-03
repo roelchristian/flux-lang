@@ -1,0 +1,7 @@
+<< "stream"
+small(x:n):b := < x 4n
+plus(x:n):n := + x 1n
+load(limit:n):[n] := stream.collect (stream.take limit (stream.map &plus (stream.takewhile &small (stream.range 1n 9n))))
+score(a:n,x:n):n := + (* a 10n) x
+! =>
+    /: score 0n (load 5n)

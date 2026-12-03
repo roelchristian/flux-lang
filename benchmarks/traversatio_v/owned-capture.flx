@@ -1,0 +1,5 @@
+<< "stream"
+load(limit:n, offset:n):[n] := stream.collect (stream.take limit (stream.map (\x -> + x offset) (stream.from [1n 2n 3n])))
+score(a:n,x:n):n := + (* a 10n) x
+! =>
+    /: score 0n (load 2n 4n)

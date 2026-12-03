@@ -30,10 +30,12 @@ pub(super) fn module(ir: ExecutionIr<'_>, image: &ExecutableModule) -> Result<()
         })?;
     }
     if image.islands
-        && image
-            .sites
-            .iter()
-            .any(|site| matches!(site.callee, Callee::Seeded(_) | Callee::Context(_)))
+        && image.sites.iter().any(|site| {
+            matches!(
+                site.callee,
+                Callee::Seeded(_) | Callee::Context(_) | Callee::Stream(_) | Callee::Query(_)
+            )
+        })
     {
         let mut graph = seeded_graph::SeededGraph::new(image.functions.len());
         for (owner, function) in image.functions.iter().enumerate() {
@@ -98,6 +100,17 @@ struct Frame<'a> {
 }
 
 impl<'a> Verify<'a> {
+    fn checked_stream_site(&self, id: ExprId) -> Option<StreamSite> {
+        StreamSite::admit(self.source, id, &self.captura, |body| {
+            let function = *self.bodies.get(&body)?;
+            let code = self.image.functions.get(function.0 as usize)?;
+            (code.arity == 1
+                && code.variables.is_empty()
+                && self.image.capture_heads(function).next().is_none())
+            .then_some(function)
+        })
+    }
+
     fn new(source: &'a HirProgram, image: &'a ExecutableModule) -> Result<Self, Error> {
         let invalid = |message| diagnose(Span::default(), message);
         if source.arena.len() > MAX_NODES
@@ -608,6 +621,17 @@ impl<'a> Verify<'a> {
             ));
         }
         Ok(())
+    }
+
+    fn query_site(&self, source: ExprId) -> Option<QuerySite> {
+        QuerySite::admit(self.source, source, &self.captura, |body| {
+            let function = *self.bodies.get(&body)?;
+            let code = self.image.functions.get(function.0 as usize)?;
+            (code.arity == 1
+                && code.variables.is_empty()
+                && self.image.capture_heads(function).next().is_none())
+            .then_some(function)
+        })
     }
 
     fn take(&mut self, id: ExprId, frame: &Frame<'_>) -> Result<&'a Instruction, Error> {
@@ -1167,8 +1191,22 @@ impl<'a> Verify<'a> {
                     {
                         false
                     }
+                    (Target::Builtin(_), Callee::Stream(actual))
+                        if self.image.islands && self.checked_stream_site(id) == Some(actual) =>
+                    {
+                        false
+                    }
+                    (Target::Builtin(_), Callee::Query(actual))
+                        if self.image.islands && self.query_site(id) == Some(actual) =>
+                    {
+                        false
+                    }
                     (Target::Builtin(_), Callee::Native(actual))
                         if self.image.islands
+                            && (actual.operation != CoreOp::StreamCollect
+                                || self.checked_stream_site(id).is_none())
+                            && (actual.operation != CoreOp::QueryMaterialize
+                                || self.query_site(id).is_none())
                             && super::super::NativeKernelSite::admit(
                                 ExecutionIr::from_prepared(self.source),
                                 id,

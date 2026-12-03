@@ -20,6 +20,9 @@ policy	vm-calls	mixed	A verified ordinary call can resume above a live block ret
 policy	shape-return	mixed	A verified closed named call owns its input-check schedule and pending result return within the VM, using shared native shape guards. The outer entry and unsupported or indirect shaped calls are not enrolled.	src/runtime/engine/scalar_vm.rs	eval.check_shape_return(&mut pending.guard, &value)?
 policy	fold	mixed	Strict-sequence fold can still use the reference caller or a hybrid callback route. Independently admitted same-machine seeded sites have a separate policy.	src/runtime/engine/scalar_vm.rs	fn can_resume_fold(
 policy	seeded	mixed	Only admitted strict sequence Fold and Scan expressions in a verified VM caller with statically owned callback stages. Shared native prefix storage and application/shape checks retain their own custody. Source, callback types, output, and both return stages are verified.	src/runtime/engine/scalar_vm/seeded.rs	fn start_seeded(
+policy	native-demand-edge	vm-owned	A checked unary native callback occupies one ordered VM return entry and resumes its own cursor stage before publication.	src/runtime/engine/scalar_vm/native_demand.rs	fn return_demand(
+policy	query-owned	mixed	An exact inline Source/Limit/Reshape plan may own staged whole-table demand on one VM. Other plans and callbacks keep reference materialization.	src/runtime/engine/scalar_vm/query_demand.rs	fn query_operation(
+policy	stream-owned	mixed	Only source-proved linear stream collect owns its reader, scalar callback stages, and publication on one VM. Stored/dependent or otherwise unproved plans retain guarded reference materialization.	src/runtime/engine/scalar_vm/stream_demand.rs	fn stream_operation(
 policy	seeded-edge	vm-owned	A verified seed/scan callback return uses the same order as ordinary and force returns and resumes only its own suspended stage. No reference callback execution is allowed on this edge.	src/runtime/engine/scalar_vm.rs	Return::Seeded(resume)
 policy	actio-context	mixed	Only independently verified lexical producers and closed unary callbacks over contextual pure/map/bind in a complete action image. Closed Optional absence and guarded read/console leaves support that cohort, not general ordinary images.	src/compiler/hir/executable/action.rs	impl ContextSite {
 policy	actio-context-edge	vm-owned	A parked native cursor owns one callback or block return on Reditus' existing ordered stack; only its exact caller and authored destination may resume it.	src/runtime/engine/scalar_vm/context_action.rs	fn return_context(
@@ -105,7 +108,7 @@ operation.CoreOp	core-gap	Median Min NumBisect NumDiff NumIntegrate NumInterp Nu
 operation.CoreOp	core-gap	OptFold OptGuard OptJoin OptLift2 OptMap OptOrElse OptResult OptTraverse OptZip ParquetRead
 operation.CoreOp	core-gap	ParquetWrite Percentile PolyAdd PolyDegree PolyDeriv PolyEval PolyInteg PolyMul PolySub
 operation.CoreOp	core-gap	PrefixWindowMap PresentOnly Product Quantize QueryAggregate QueryAnti QueryDistinct
-operation.CoreOp	core-gap	QueryExplain QueryFilter QueryJoin QueryLeft QueryProfile QueryReshape QuerySelect QuerySemi
+operation.CoreOp	core-gap	QueryExplain QueryFilter QueryJoin QueryLeft QueryProfile QuerySelect QuerySemi
 operation.CoreOp	core-gap	QuerySort QuerySortAsc QuerySortDesc QueryWindow Range ReadLine RecDrop RecGet RecMerge RecOver
 operation.CoreOp	core-gap	RecOverSome RecPath RecPreview RecSet RecThen Reduce RegMultiple RegOls RegOlsWith RegSimple RegWls
 operation.CoreOp	core-gap	RenderFormat RenderScalar ResAp ResBimap ResBind ResCollect ResJoin ResLift2 ResMap ResMapErr ResOk
@@ -130,6 +133,7 @@ operation.CoreOp	guarded-host-leaf	SysPid
 operation.CoreOp	seeded	Fold Scan
 operation.CoreOp	native-site	ArrayAxes ArrayDot ArrayMatMul ArrayRavel QueryFrom QueryLimit QueryMaterialize StreamCollect StreamRange StreamRepeat
 operation.CoreOp	native-site	StreamTake
+operation.CoreOp	query-owned	QueryReshape
 operation.CoreOp	closed-optional	Has Present Unwrap
 operation.CoreOp	scalar-payload	Abs Add And Div Equal EqualWhole Ge Gt Le Lt Mul Negate Not NotEqual Or Pow Quotient Remainder Sqrt
 operation.CoreOp	scalar-payload	Sub
@@ -197,6 +201,8 @@ image.Origin	select	Anonymous Entry MatchArm Named RecoveryArm Scoped
 image.Callee	native-site	Native
 image.Callee	seeded	Seeded
 image.Callee	actio-context	Context
+image.Callee	stream-owned	Stream
+image.Callee	query-owned	Query
 seeded.SeededMode	seeded	Fold Scan
 image.Callee	scalar-payload	Scalar
 image.Callee	vm-calls	Direct Indirect
@@ -293,3 +299,5 @@ vm.Return	actio-context-edge	Context
 vm.ReturnEntry	actio-context-edge	Context
 vm.Return	closed-action-edge	Force
 boundary.executable-transfer	vm-calls	return-site
+vm.Return	native-demand-edge	Demand
+vm.ReturnEntry	native-demand-edge	Demand

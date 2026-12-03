@@ -33,6 +33,18 @@ impl SeededGraph {
                     edge(target);
                 }
             }
+            Callee::Stream(site) => {
+                self.seeded[owner] = true;
+                if let Some(target) = site.callback {
+                    edge(target);
+                }
+            }
+            Callee::Query(site) => {
+                self.seeded[owner] = true;
+                if let Some(target) = site.callback {
+                    edge(target);
+                }
+            }
             Callee::CapturedIndirect { function, .. } => edge(function),
             Callee::Native(site)
                 if matches!(
