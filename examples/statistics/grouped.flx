@@ -1,7 +1,7 @@
 --- Summarize repeated measurements by field site in first-seen order.
 
-<< "df"
-<< "stat"
+<< df
+<< stat
 
 sample ::
     site   : s

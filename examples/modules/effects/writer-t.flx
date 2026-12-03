@@ -1,5 +1,5 @@
 << "../algebra/monoid.flx" : algebra
->> (writer_t, wrap, unwrap, pure, lift, tell, map, bind)
+>> writer_t wrap unwrap pure lift tell map bind
 
 writer_t[~m/1, ~w, ~a] ::
     value : ~m[(~a, ~w)]

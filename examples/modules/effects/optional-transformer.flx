@@ -1,4 +1,4 @@
->> (pure, lift, map, ap, bind, recover)
+>> pure lift map ap bind recover
 
 pure(value: ~a): ~m[?~a] | applicative ~m :=
     @1 (?1 value)

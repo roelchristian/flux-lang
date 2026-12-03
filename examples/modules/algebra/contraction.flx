@@ -1,8 +1,8 @@
 -- Ordered generic contractions over an explicit semiring.
 
-<< "arr"
+<< arr
 << "ring.flx" : ring
->> (contracterr, contract, dot, matmul)
+>> contracterr contract dot matmul
 
 contracterr ::
     | axis_count n n

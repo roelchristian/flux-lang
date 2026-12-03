@@ -1,4 +1,4 @@
->> (reader_t, wrap, run, pure, lift, ask, local, map, ap, bind)
+>> reader_t wrap run pure lift ask local map ap bind
 
 reader_t[~m/1, ~r, ~a] ::
     run/1 : ~r -> ~m[~a]

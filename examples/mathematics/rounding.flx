@@ -1,6 +1,6 @@
 --- Exact decimal scale is retained; quantize is explicit half-even rounding.
 
-<< "math"
+<< math
 a := + 1.20d 2.3d
 b := * 1.20d 2.0d
 

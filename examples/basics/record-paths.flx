@@ -1,6 +1,6 @@
 --- Correct the latest reading without changing its sample, site, or earlier value.
 
-<< "rec"
+<< rec
 
 reading[~a] ::
     value : ~a

@@ -1,4 +1,4 @@
-<< "act"
+<< act
 << "./optional-transformer.flx" : ot
 << "./result-transformer.flx" : rt
 

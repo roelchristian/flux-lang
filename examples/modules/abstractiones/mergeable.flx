@@ -1,4 +1,4 @@
->> (mergeable, to_aggregation, run, run_chunks)
+>> mergeable to_aggregation run run_chunks
 
 << "./aggregation.flx" : agg
 
