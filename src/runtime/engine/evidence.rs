@@ -222,24 +222,6 @@ struct RowInstance {
     fixed: Vec<String>,
 }
 
-pub(super) fn contains_open_row(ty: &Type) -> bool {
-    match ty {
-        Type::Record(row) => {
-            row.tail.is_some() || row.fields.iter().any(|(_, ty)| contains_open_row(ty))
-        }
-        Type::Seq(t)
-        | Type::Table(t)
-        | Type::Optional(t)
-        | Type::Action(t)
-        | Type::ApplyCtor(_, t) => contains_open_row(t),
-        Type::Dict(a, b) | Type::Fun(a, b) | Type::Result(a, b) => {
-            contains_open_row(a) || contains_open_row(b)
-        }
-        Type::Tuple(ts) | Type::Applied(_, ts) => ts.iter().any(contains_open_row),
-        Type::Constructor(head) => head.fixed_arguments().iter().any(contains_open_row),
-        _ => false,
-    }
-}
 pub(super) fn dynamic_schema_operation(op: CoreOp) -> bool {
     matches!(
         op,

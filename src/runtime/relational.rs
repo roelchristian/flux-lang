@@ -125,16 +125,18 @@ impl<'a> Projection<'a> {
         if fun.bound.is_some() {
             return None;
         }
-        let Function::User { formals, body, .. } = &fun.code else {
+        let Function::User { descriptor, .. } = &fun.code else {
             return None;
         };
-        let [row] = formals.as_ref() else { return None };
+        let [row] = descriptor.formals.as_ref() else {
+            return None;
+        };
         let (TableSchema::Named(source), TableSchema::Named(output)) =
             (table.schema().as_ref(), target.as_ref())
         else {
             return None;
         };
-        let ExprKind::Record(fields) = &eval.p.node(*body).kind else {
+        let ExprKind::Record(fields) = &eval.p.node(descriptor.body).kind else {
             return None;
         };
         if fields.len() != output.len() {

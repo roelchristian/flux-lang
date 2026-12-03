@@ -267,8 +267,8 @@ fn predicate(eval: &Eval<'_>, callback: &V, schema: &TableSchema) -> Option<Scal
                 depth: 0,
             }
         }
-        Function::User { formals, body, .. } => {
-            let [formal] = formals.as_ref() else {
+        Function::User { descriptor, .. } => {
+            let [formal] = descriptor.formals.as_ref() else {
                 return None;
             };
             Lower {
@@ -277,7 +277,7 @@ fn predicate(eval: &Eval<'_>, callback: &V, schema: &TableSchema) -> Option<Scal
                 schema,
                 fuel: NODE_LIMIT,
             }
-            .expr(*body, 0)?
+            .expr(descriptor.body, 0)?
         }
         _ => return None,
     };

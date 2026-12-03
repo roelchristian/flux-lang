@@ -193,7 +193,7 @@ impl Eval<'_> {
         }
         let mut f = Rc::unwrap_or_clone(f);
         let arity = match &f.code {
-            Function::User { formals, .. } => formals.len(),
+            Function::User { descriptor, .. } => descriptor.formals.len(),
             Function::Core(op, ..) => operation_arity(*op, span)?,
             Function::Projection(_) | Function::Identity | Function::OrderedCarrier(_) => 1,
             Function::Constructor(_, arity) => *arity,
@@ -204,7 +204,8 @@ impl Eval<'_> {
             .filter(|count| *count <= arity)
             .ok_or_else(|| error(span, "too many arguments for function"))?;
         let signature = match &f.code {
-            Function::User { declared, .. } | Function::Core(_, declared, _) => Some(declared),
+            Function::User { descriptor, .. } => Some(&descriptor.declared),
+            Function::Core(_, declared, _) => Some(declared),
             Function::Projection(_)
             | Function::Constructor(..)
             | Function::Identity
@@ -256,31 +257,23 @@ impl Eval<'_> {
             (bound.values, bound.types, Some(bound._memory))
         };
         match f.code {
-            Function::User {
-                formals,
-                body,
-                env,
-                declared,
-                shape_contracts,
-                ..
-            } => {
-                let shape_return = shape_contracts
-                    .map(|contract| self.shape_call(contract, &values, span))
-                    .transpose()?
-                    .flatten();
+            Function::User { descriptor, env } => {
+                let body = descriptor.body;
+                let declared = &descriptor.declared;
+                let shape_return = self.shape_call(&descriptor, &values, span)?;
                 let mut instances = None;
                 let admission = |reason| error(span, reason);
                 let payload_at = |owner: &crate::types::NominalId| {
                     self.p.nominal_payload_positions.get(owner).copied()
                 };
                 for (i, arg) in types.iter().enumerate() {
-                    if let Some(p) = fun_arg(&declared, i) {
+                    if let Some(p) = fun_arg(declared, i) {
                         fit_instance(p, arg, &mut instances, &payload_at).map_err(admission)?;
                     }
                 }
                 if let Some(out) = out.as_ref() {
                     fit_instance(
-                        result_type(&declared, arity),
+                        result_type(declared, arity),
                         out,
                         &mut instances,
                         &payload_at,
@@ -306,7 +299,7 @@ impl Eval<'_> {
                     self.frames[scope].instances = Some(instances.into_frame().map_err(admission)?);
                     self.frames[scope].type_scope = Some(scope);
                 }
-                for (s, v) in formals.iter().zip(values) {
+                for (s, v) in descriptor.formals.iter().zip(values) {
                     self.put(scope, *s, v, span)?;
                 }
                 Ok(if let Some(guard) = shape_return {

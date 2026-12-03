@@ -199,6 +199,7 @@ pub(crate) fn lower_live(
         arena: lower.arena,
         root_captures: Default::default(),
         early_callables: Default::default(),
+        callable_descriptors: Default::default(),
         shape_contracts: inference.shape_contracts.clone(),
         effect_contracts: inference.effect_contracts.clone(),
         ordered_effects: inference.ordered_effects.clone(),

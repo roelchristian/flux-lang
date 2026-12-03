@@ -2,7 +2,7 @@
 use super::{
     array_builder,
     control::{succeeded, Control, Failure},
-    evidence::{contains_open_row, dynamic_schema_operation, result_type},
+    evidence::{dynamic_schema_operation, result_type},
     primitives::witnessed_op,
     Eval,
 };
@@ -393,7 +393,7 @@ impl Eval<'_> {
                 let mut f = f.expect("callee loaded");
                 if let Some(sig) = n.callee_type.as_ref() {
                     f = self.specialize_fun(f, sig, env);
-                    if !matches!(&f, V::Fun(f) if matches!(f.code, Function::User { open_rows: true, .. }))
+                    if !matches!(&f, V::Fun(f) if matches!(&f.code, Function::User { descriptor, .. } if descriptor.open_rows))
                     {
                         return self.prepare_apply(f, args, None, None, s, Some(mark));
                     }
@@ -531,16 +531,8 @@ impl Eval<'_> {
                 }
                 return Ok(Evaluation::Next(*otherwise, env));
             }
-            ExprKind::Closure { formals, body } => {
-                self.record(Event::UserClosure);
-                function(Function::User {
-                    formals: formals.clone().into(),
-                    body: *body,
-                    env: self.captured_env(id, env),
-                    declared: n.ty.clone(),
-                    open_rows: contains_open_row(&n.ty),
-                    shape_contracts: None,
-                })
+            ExprKind::Closure { body, .. } => {
+                self.user_function(*body, self.captured_env(id, env), s)?
             }
             ExprKind::Pipeline(stages) => {
                 let mut value = V::Unit;

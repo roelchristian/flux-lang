@@ -2,7 +2,7 @@
 use super::{array, engine::Failure, wide::TrackedWide, Exact, Table};
 use crate::hir_eval::resources::{MemoryReservation, SharedValues};
 use crate::{
-    hir::{CoreOp, ExprId, TableSchema},
+    hir::{CallableDescriptor, CoreOp, ExprId, TableSchema},
     resolve::SymbolId,
     types::Type,
 };
@@ -81,12 +81,8 @@ impl ActionFlavor {
 #[derive(Clone)]
 pub(in crate::hir_eval) enum Function {
     User {
-        formals: Rc<[SymbolId]>,
-        body: ExprId,
+        descriptor: Rc<CallableDescriptor>,
         env: usize,
-        declared: Type,
-        open_rows: bool,
-        shape_contracts: Option<crate::core::shape::Contract>,
     },
     Core(CoreOp, Type, Option<Rc<TableSchema>>),
     Constructor(SymbolId, usize),

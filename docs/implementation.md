@@ -299,6 +299,23 @@ counts and can be combined with the numerical report in the same run.
 See the [Machina VII baseline](../benchmarks/MACHINA_VII.md) for counter
 boundaries and an output-free, reproducible workload suite.
 
+## Callable descriptors
+
+Independent HIR admission derives one immutable descriptor for each named
+function and anonymous callable, keyed by its uniquely owned body. The
+descriptor holds formal symbols, the checked signature, open-row admission
+metadata, and any shape contract. A raw HIR recheck discards old descriptors;
+there is no global cache or new public HIR format.
+
+Closure construction and cloning share the descriptor; lexical environments,
+applied type instances, and partial-argument leases remain per runtime value.
+A pending shape return shares the same descriptor and keeps only its own
+observed dimensions and frame bindings. Thus no closure construction or user
+callable copy duplicates a checked signature, formal list, or shape contract.
+Preparation carries one metadata copy per callable even if that callable is
+never constructed. Runtime instance matching, builtin reference metadata,
+and lexical frame reclamation are unchanged.
+
 ## Array shape refinements
 
 Forma's opt-in shape pass runs after canonical element-type inference. It keys

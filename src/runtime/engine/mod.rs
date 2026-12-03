@@ -27,7 +27,7 @@ mod shape;
 
 pub(super) use contexts::Suspension;
 pub(super) use control::{error, invariant, succeeded, Control, Failure, R};
-use evidence::{contains_open_row, Instances};
+use evidence::Instances;
 pub(super) use evidence::{fun_arg, inner_type, type_heap_bytes};
 pub use host::{
     run, run_admitted_in_host, run_in_host, run_in_host_cancellation, run_with_host,
@@ -183,16 +183,17 @@ impl Eval<'_> {
     }
     fn define_fun(&mut self, d: &Definition, env: usize) -> R<()> {
         self.prepare_binding(env, d.symbol, d.span)?;
-        let code = Function::User {
-            formals: d.formals.clone().into(),
-            body: d.body,
-            env,
-            declared: d.scheme.ty.clone(),
-            open_rows: contains_open_row(&d.scheme.ty),
-            shape_contracts: self.p.shape_contracts(d.symbol).cloned(),
-        };
+        let callable = self.user_function(d.body, env, d.span)?;
+        self.put(env, d.symbol, callable, d.span)
+    }
+
+    fn user_function(&self, body: crate::hir::ExprId, env: usize, span: Span) -> R<V> {
+        let descriptor = self
+            .p
+            .callable_descriptor(body)
+            .ok_or_else(|| invariant(span, "admitted callable descriptor is unavailable"))?;
         self.record(measure::Event::UserClosure);
-        self.put(env, d.symbol, function(code), d.span)
+        Ok(function(Function::User { descriptor, env }))
     }
     fn make_variant(&mut self, id: SymbolId, fields: Vec<V>, span: Span) -> R<V> {
         let info = self

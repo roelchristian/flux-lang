@@ -90,6 +90,8 @@ pub struct HirProgram {
     /// edited after lowering or cloning, so every admission refreshes it.
     pub(super) root_captures: RefCell<Option<Rc<[bool]>>>,
     pub(super) early_callables: RefCell<Option<Rc<EarlyCallables>>>,
+    /// One immutable cache shared by clones of the same admitted graph.
+    pub(super) callable_descriptors: RefCell<Option<Rc<super::callable::CallableDescriptors>>>,
 }
 
 // Keep the public HIR dump about typed source, not cached admission facts.
