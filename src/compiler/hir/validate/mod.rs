@@ -210,6 +210,28 @@ fn check_arity(expected: usize, received: usize, span: Span) -> Result<(), Error
     Ok(())
 }
 
+fn declared_scalar_signature(scheme: &crate::types::Scheme, arity: usize) -> bool {
+    let scalar = |ty: &Type| {
+        matches!(ty, Type::Prim(_))
+            || (matches!(ty, Type::Var(_))
+                && scheme
+                    .constraints
+                    .iter()
+                    .any(|c| c.ty == *ty && c.class.entails(crate::types::Class::Num)))
+    };
+    let mut rest = &scheme.ty;
+    for _ in 0..arity {
+        let Type::Fun(input, tail) = rest else {
+            return false;
+        };
+        if !scalar(input) {
+            return false;
+        }
+        rest = tail;
+    }
+    scalar(rest)
+}
+
 /// Independently check the unlifted callable and its one-level pointwise
 /// application. A forged witness cannot change the callee's signature or
 /// reinterpret an action, an aggregate or a residual function as a scalar.
@@ -263,33 +285,13 @@ fn scalar_lift_signature(
     }
     check_scalar(result)?;
     match target {
-        Target::Symbol(id) => {
-            // The declared scheme must itself describe scalars. A forged
-            // call may not disguise an unconstrained polymorphic callable
-            // as scalar merely by picking a primitive instance.
-            let scheme = capabilities.declared_scheme(*id).ok_or_else(bad)?;
-            let declared_scalar = |ty: &Type| {
-                matches!(ty, Type::Prim(_))
-                    || (matches!(ty, Type::Var(_))
-                        && scheme
-                            .constraints
-                            .iter()
-                            .any(|c| c.ty == *ty && c.class.entails(crate::types::Class::Num)))
-            };
-            let mut rest = &scheme.ty;
-            for _ in args {
-                let Type::Fun(input, tail) = rest else {
-                    return Err(bad());
-                };
-                if !declared_scalar(input) {
-                    return Err(bad());
-                }
-                rest = tail;
-            }
-            if !declared_scalar(rest) {
-                return Err(bad());
-            }
-        }
+        // An unconstrained declaration is not made scalar by forging a
+        // primitive instance. Check the declaration separately from the
+        // checked instance verified by capabilities::visit.
+        Target::Symbol(id)
+            if capabilities
+                .declared_scheme(*id)
+                .is_some_and(|scheme| declared_scalar_signature(scheme, args.len())) => {}
         Target::Builtin(op) => {
             let spec = builtins::for_operation(*op).ok_or_else(bad)?;
             if !spec.algebra_signature().is_some_and(|sig| sig.complex()) {
@@ -856,6 +858,19 @@ pub fn validate(p: &HirProgram) -> Result<(), Error> {
                 if matches!(&node.evidence, Some(Operation::ScalarLift)) {
                     scalar_lift_signature(p, &capabilities, t, ids, node)?;
                     continue;
+                }
+                if let Target::Symbol(id) = t {
+                    // Removing the lift witness must not make a collection
+                    // argument admissible to a checked scalar-only callee.
+                    if ids.iter().any(|arg| {
+                        let ty = &p.node(*arg).ty;
+                        matches!(ty, Type::Seq(_)) || ty.array_element().is_some()
+                    }) && capabilities
+                        .declared_scheme(*id)
+                        .is_some_and(|scheme| declared_scalar_signature(scheme, ids.len()))
+                    {
+                        return Err(invalid(at, "missing HIR scalar lifting witness"));
+                    }
                 }
                 if let Target::Constructor(id) = t {
                     kinds::variant(p, *id, Some(ids), &node.ty, at)?;
