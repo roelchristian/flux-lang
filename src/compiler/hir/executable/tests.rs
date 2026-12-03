@@ -150,7 +150,7 @@ fn declines_unsupported_declarations_and_action_only_modules() {
         let parsed = crate::parser::parse(source).unwrap();
         let prepared = prepare(&parsed, Mode::Script).unwrap();
         assert_eq!(
-            describe(prepared.execution_ir()).unwrap(),
+            describe_body_image(prepared.execution_ir()).unwrap(),
             "executable_ir\tdeclined\n"
         );
     }

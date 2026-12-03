@@ -46,3 +46,19 @@ For new forms, prefer a shared lexical or semantic descriptor and
 measure the integration spread. Keep the independently validating
 boundary separate even when producer and consumer share a contract:
 eliminating that check is not a simplification.
+
+### Principium (0.98.02): root schedule inspection
+
+With `FLUX_EXECUTABLE_IR=1`, `flux plan SCRIPT` reports a separate
+`startup_schedule` result. A validated schedule identifies early contextual
+callable shells (including their pre-install polls), callable shells in each
+dependency group, eager value initializers, and the terminal entry. Imported
+definitions retain their resolved identities. The schedule is checked against
+independently derived lexical root slots and the exact HIR entry; it can be
+valid even when the scalar body image declines. Inspection never evaluates an
+initializer, forces an action, or reserves runtime resources.
+
+This is executable metadata, **not a VM startup cutover**. Root activation,
+slot admission before initializer evaluation, runtime checks, entry forcing
+and process termination still belong to the existing interpreter until the
+same continuation and host protocol can execute all required bodies.

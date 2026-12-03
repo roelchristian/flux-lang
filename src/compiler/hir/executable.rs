@@ -1,6 +1,7 @@
 //! Private, typed register image derived from independently admitted HIR.
 //! Registrum optionally executes the verified scalar image.
 mod lower;
+mod startup;
 mod verify;
 
 #[cfg(test)]
@@ -480,6 +481,12 @@ impl ExecutableModule {
 }
 
 pub(crate) fn describe(ir: ExecutionIr<'_>) -> Result<String, Error> {
+    let mut report = describe_body_image(ir)?;
+    startup::describe(ir, &mut report)?;
+    Ok(report)
+}
+
+fn describe_body_image(ir: ExecutionIr<'_>) -> Result<String, Error> {
     let Some(image) = ExecutableModule::admit(ir)? else {
         return Ok("executable_ir\tdeclined\n".to_owned());
     };
