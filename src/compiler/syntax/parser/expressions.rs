@@ -509,24 +509,8 @@ impl Parser {
                         return self.projection_bundle_reference(dot, close);
                     }
                 }
-                let operator =
-                    self.resolved_operator_form(self.pos - 1, OperatorPosition::Reference)?;
-                if let Some(OperatorForm::Product(form)) = operator {
-                    return Ok(form.reference(&mut self.origins));
-                }
-                if let Some(OperatorForm::Contraction(form)) = operator {
-                    let mark = self.origins.len();
-                    let mapper = self.contraction_mapper(&form)?;
-                    let mapper = (mapper, self.origins.split_off(mark));
-                    return Ok(self.contraction_reference(&form, mapper));
-                }
-                if let Some(OperatorForm::Derivative(derived)) = operator {
-                    self.pos = derived.end;
-                    return Ok(derived.reference(
-                        self.canonical(&n.text),
-                        n.start..n.end,
-                        &mut self.origins,
-                    ));
+                if let Some((reference, _)) = self.attached_operator_reference(self.pos - 1)? {
+                    return Ok(reference);
                 }
                 if !self.uses_current_morphology()
                     && n.text == ".{"
@@ -820,36 +804,10 @@ impl Parser {
                 ));
                 return Ok(expression);
             }
-            let operator = self.resolved_operator_form(self.pos, OperatorPosition::Reference)?;
-            if let Some(OperatorForm::Product(form)) = operator {
-                self.pos = form.end;
-                let expression = form.reference(&mut self.origins);
-                return Ok(super::originated(
-                    expression,
-                    Some(form.span),
-                    &mut self.origins,
-                ));
-            }
-            if let Some(OperatorForm::Contraction(form)) = operator {
-                let mark = self.origins.len();
-                let mapper = self.contraction_mapper(&form)?;
-                let mapper = (mapper, self.origins.split_off(mark));
-                let expr = self.contraction_reference(&form, mapper);
-                return Ok(super::originated(expr, Some(form.span), &mut self.origins));
+            if let Some((reference, span)) = self.attached_operator_reference(self.pos)? {
+                return Ok(super::originated(reference, Some(span), &mut self.origins));
             }
             if let Some(t) = self.toks.get(self.pos) {
-                if let Some(OperatorForm::Derivative(derived)) = operator {
-                    let start = t.start;
-                    let span = t.start..t.end;
-                    let name = self.canonical(&t.text);
-                    self.pos = derived.end;
-                    let expr = derived.reference(name, span, &mut self.origins);
-                    return Ok(super::originated(
-                        expr,
-                        Some(start..derived.span.end),
-                        &mut self.origins,
-                    ));
-                }
                 if structural::path(&t.text) {
                     let t = self.next()?;
                     let span = t.start..t.end;
@@ -870,6 +828,39 @@ impl Parser {
             }
         }
         self.expr(effect)
+    }
+
+    /// Reification shares the attached operator descriptor; the caller owns
+    /// the outer expression origin (a callback head or the explicit ampersand).
+    fn attached_operator_reference(
+        &mut self,
+        head: usize,
+    ) -> PResult<Option<(Expr, std::ops::Range<usize>)>> {
+        let reference = match self.resolved_operator_form(head, OperatorPosition::Reference)? {
+            Some(OperatorForm::Product(form)) => {
+                self.pos = form.end;
+                (form.reference(&mut self.origins), form.span)
+            }
+            Some(OperatorForm::Contraction(form)) => {
+                let mark = self.origins.len();
+                let mapper = self.contraction_mapper(&form)?;
+                let mapped = (mapper, self.origins.split_off(mark));
+                (self.contraction_reference(&form, mapped), form.span)
+            }
+            Some(OperatorForm::Derivative(form)) => {
+                let token = &self.toks[head];
+                let start = token.start;
+                let name = self.canonical(&token.text);
+                let head_span = start..token.end;
+                self.pos = form.end;
+                (
+                    form.reference(name, head_span, &mut self.origins),
+                    start..form.span.end,
+                )
+            }
+            _ => return Ok(None),
+        };
+        Ok(Some(reference))
     }
 
     /// Scan a section's own lexical scope; callback bodies introduced by
