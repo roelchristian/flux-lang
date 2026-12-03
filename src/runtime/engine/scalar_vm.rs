@@ -2049,7 +2049,8 @@ reduce(acc:z, x:z):z := + acc (* x (arr.dot weights weights))
             assert_eq!(vm_work, work);
             assert_eq!(reference.nucleus_array_calls, 0);
             assert_eq!(reference.vm_fold_callback_vm_returns, 0);
-            assert_eq!(vm.nucleus_array_calls, 3);
+            assert_eq!(vm.vm_startup_initializer_publications, 1);
+            assert_eq!(vm.nucleus_array_calls, 4); // one dense constructor and three dots
             assert_eq!(vm.vm_fold_callback_vm_returns, 3);
             assert_eq!(vm.vm_fold_callback_resumes, 6);
         }
