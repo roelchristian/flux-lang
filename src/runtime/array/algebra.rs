@@ -346,18 +346,3 @@ pub(super) fn matmul(
     }
     Dense::pack_values_reserved(shape, cells, lease, span)
 }
-
-pub(super) fn diag(input: &Dense, span: Span) -> R<V> {
-    let [m, n] = input.shape.as_ref() else {
-        return Err(error(span, "arr.diag requires a rank-two array"));
-    };
-    let len = *m.min(n);
-    let stride = if len <= 1 {
-        0
-    } else {
-        input.strides[0]
-            .checked_add(input.strides[1])
-            .ok_or_else(|| error(span, "array diagonal stride exceeds the resource limit"))?
-    };
-    input.view(Rc::from([len]), Rc::from([stride]), input.offset, span)
-}

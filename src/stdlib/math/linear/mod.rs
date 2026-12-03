@@ -3,7 +3,7 @@ use super::super::{
     array, effects, error, exact_i128, exact_index, invariant, numeric_identity, resources,
     scalar_binary, succeeded, Control, CoreOp, Domain, Eval, NumericResult, Prim, Span, Type, R, V,
 };
-use array::Dense;
+use array::{Dense, Diagonal};
 use resources::MemoryReservation;
 
 mod approximate;
@@ -221,56 +221,65 @@ fn common(op: CoreOp, args: &[V], element: &Type, ctx: &mut Ctx<'_, '_>) -> Resu
     match (op, args) {
         (CoreOp::LinEye, [n]) => {
             let n = exact_index(n).map_err(|msg| ctx.invariant(msg))?;
-            let shape = [n, n];
+            let diagonal = Diagonal::square(n);
+            let shape = diagonal.shape();
             let len = ctx.volume(&shape)?;
             ctx.charge(len)?;
             if resources::optimized() {
                 let (mut cells, lease) = ctx.zeros(len, 0_i64)?;
-                for i in 0..n {
-                    cells[i * n + i] = 1;
-                }
+                diagonal.write(&mut cells, std::iter::repeat(1));
                 return Dense::pack_int_reserved(shape.into(), cells, lease, ctx.span)
                     .map_err(Into::into);
             }
             let (mut cells, lease) = ctx.zeros(len, exact_i128(0, Domain::Integer))?;
-            for i in 0..n {
-                cells[i * n + i] = exact_i128(1, Domain::Integer);
-            }
+            diagonal.write(
+                &mut cells,
+                std::iter::repeat(exact_i128(1, Domain::Integer)),
+            );
             ctx.array_reserved(&shape, cells, lease)
         }
-        (CoreOp::LinDiag, [V::Dense(dense)]) => match *dense.shape() {
-            [n] => {
-                let shape = [n, n];
+        (CoreOp::LinDiag, [V::Dense(dense)]) => {
+            if let &[n] = dense.shape() {
+                let diagonal = Diagonal::square(n);
+                let shape = diagonal.shape();
                 let len = ctx.volume(&shape)?;
                 ctx.charge(len)?;
+                if let Some(result) =
+                    array::packed::diagonal_matrix(dense, diagonal, len, element, ctx.span)
+                {
+                    return result.map_err(Into::into);
+                }
                 let zero = ctx.numeric(numeric_identity(element, false))?;
                 let (mut cells, lease) = ctx.zeros(len, zero)?;
-                for i in 0..n {
-                    cells[i * n + i] = dense.value(i);
-                }
-                ctx.array_reserved(&shape, cells, lease)
+                diagonal.write(&mut cells, dense.iter());
+                return ctx.array_reserved(&shape, cells, lease);
             }
-            [rows, cols] => {
-                let n = rows.min(cols);
-                ctx.charge(n)?;
-                let (mut cells, lease) = ctx.zeros(n, V::Unit)?;
-                for (i, cell) in cells.iter_mut().enumerate() {
-                    *cell = dense.value(i * cols + i);
-                }
-                ctx.array_reserved(&[n], cells, lease)
-            }
-            _ => Err(Fault::BadShape(
+
+            let diagonal = Diagonal::from_matrix(dense.shape()).ok_or(Fault::BadShape(
                 "lin.diag expects a vector or rank-two matrix",
-            )),
-        },
+            ))?;
+            let n = diagonal.len();
+            ctx.charge(n)?;
+            // Keep an owned result: a narrow diagonal must not retain the
+            // entire backing array after the caller releases its matrix.
+            let (mut cells, lease) = ctx.zeros(n, V::Unit)?;
+            for (cell, index) in cells.iter_mut().zip(diagonal.indices()) {
+                *cell = dense.value(index);
+            }
+            ctx.array_reserved(&[n], cells, lease)
+        }
         (CoreOp::LinTrace, [value]) => {
             let matrix = Matrix::read(value, ctx)?;
             let n = matrix.square()?;
             ctx.charge(n)?;
             let mut total = ctx.numeric(numeric_identity(element, false))?;
-            for i in 0..n {
-                total =
-                    ctx.numeric(scalar_binary(CoreOp::Add, total, matrix.get(i, i), element))?;
+            for index in Diagonal::square(n).indices() {
+                total = ctx.numeric(scalar_binary(
+                    CoreOp::Add,
+                    total,
+                    matrix.dense.value(index),
+                    element,
+                ))?;
             }
             Ok(total)
         }

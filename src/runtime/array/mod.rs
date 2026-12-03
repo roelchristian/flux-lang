@@ -9,6 +9,8 @@ use crate::hir_eval::resources::SharedValues;
 mod algebra;
 pub(super) mod aligned;
 pub(super) mod builder;
+mod diagonal;
+pub(in crate::hir_eval) use diagonal::Diagonal;
 pub(super) mod packed;
 pub(super) mod sequence;
 mod storage;
@@ -545,7 +547,7 @@ pub(super) fn apply(
             eval,
             span,
         ),
-        (ArrayDiag, [a], [_]) => algebra::diag(dense(a, span)?, span),
+        (ArrayDiag, [a], [_]) => diagonal::view(dense(a, span)?, span),
         _ => Err(invariant(span, "invalid checked array operands")),
     }
 }
