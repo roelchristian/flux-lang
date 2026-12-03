@@ -15,6 +15,7 @@ mod captures;
 pub(in crate::hir_eval) use captures::LexicalEnv;
 mod contexts;
 mod continuatio;
+pub(in crate::hir_eval) use continuatio::SeededPrefix;
 mod control;
 mod dictionary;
 mod evidence;

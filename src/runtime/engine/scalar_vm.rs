@@ -360,7 +360,7 @@ fn finish_fold_callback(eval: &mut Eval<'_>, pending: PendingFold, value: V) -> 
     Ok(match pending.resume(Ok(value))? {
         Resumed::Call(callback) => FoldStep::Call(callback),
         Resumed::Element(completed) => completed
-            .finish(|mark, value| eval.finish_frame_scope(mark, value, |_| true))
+            .finish(|mark, value| eval.finish_frame_scope(mark, value, |_| true))?
             .step(eval.frames.len()),
     })
 }
