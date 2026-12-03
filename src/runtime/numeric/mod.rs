@@ -4,6 +4,7 @@ pub(in crate::hir_eval) mod callback;
 pub(in crate::hir_eval) mod complex;
 pub(super) mod decimal;
 pub(super) mod plan;
+pub(in crate::hir_eval) mod real_lane;
 mod weighted;
 pub(super) mod wide;
 

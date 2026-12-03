@@ -26,11 +26,45 @@ for later snapshots.
   HIR. The production default remains HIR; the mixed Registrum preview is
   still available as a separate developer mode.
 
+- **Transitus (0.101.01 Probatio V):** Optionally attribute bounded reference
+  evaluator entries to startup, roots, callbacks and actual VM transfers.
+  Preserve schema-2 receipt compatibility and the HIR default.
+
 - **Spectrum:** Add full and index-selected symmetric real eigensolvers in
   `lin`, and `lin.eigsh_apply` for budgeted matrix-free approximations
   with measured residuals, not certified eigenvalue indices. Cover the new
   `lin.nonsymmetric` and `lin.badrange` alternatives in exhaustive
   `linerr` patterns. No syntax or default execution backend changes.
+- **Mathematica II (0.100.01 Concordia Mathematicorum):** Add a registry-driven
+  [mathematical API census](docs/mathematica.md), a checked Flux composition
+  example, and a policy for comparing semantics, authored density and runtime
+  cost before moving mathematical code. No native behavior or syntax changes.
+- **Mathematica II (0.100.03 Diagonalis):** Share diagonal geometry across
+  array extraction, linear diagonal construction, identity and trace.
+  Construct eligible packed diagonal matrices directly, retaining typed
+  shape errors, exact/decimal fallbacks and scalar trace order.
+- **Mathematica II (0.100.07 Mathesis II):** Fuse verified ready real
+  transcendental arrays without materializing intermediate stages. Keep
+  reference diagnostic order on speculative failure, signed-zero behavior
+  and exact-wide rounding. See the [Gaussian gate](benchmarks/mathesis_ii/).
+- **Mathematica II (0.100.08 Polynomium II):** Evaluate scalar, sequence,
+  or dense point batches by ordered Horner and preserve their shape.
+  Use rank-one dense coefficients with the existing polynomial operations;
+  multiplication remains full Cauchy convolution, not valid-window convolution.
+- **Mathematica II (0.100.09 Factorisatio):** Prepare tracked, reusable real
+  LU, QR and Cholesky solvers once; apply them to vector or columnwise matrix
+  right-hand sides. Existing one-shot operations remain available.
+- **Mathematica II (0.100.10 Complexa II):** Add checked complex inner
+  products, matrix composition and adjoints. Eligible dense backings
+  preserve the two binary64 components directly without changing
+  scalar arithmetic, branch cuts, ordering rules or host limits.
+- **Mathematica II (0.100.11 Probabilitas II):** Evaluate checked distributions
+  over strict real sequences and dense grids. Produce packed `rng.samples`
+  with the same explicit successor as repeated version-1 draws.
+- **Mathematica II (0.100.12 Brevitas Mathematica):** Use direct matrix-vector
+  contraction and strided transposes in the examples. Preserve ordered
+  semiring callbacks and typed validation, and add checked Bratu, weighted
+  regression, seeded Monte Carlo and compact Hamiltonian examples.
 
 - **Transitus (0.99.08 Continuatio II):** Schedule admitted strict sequence
   fold and scan operands and both curried callback stages on one opt-in VM.

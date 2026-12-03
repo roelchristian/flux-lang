@@ -6,6 +6,7 @@ use crate::{
     types::{Prim, Type},
 };
 
+#[derive(Clone)]
 pub(super) struct RenderCheck {
     value: Type,
     precision: bool,

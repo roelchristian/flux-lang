@@ -2617,7 +2617,9 @@ See [geometry](../examples/modules/geometry/demo.flx) and
 
 These signatures list fixed operands in call order, not annotation
 syntax. See the [registry](../src/core/registry/mod.rs) for names and aliases,
-and [relational operations](#relational-operations) for `df`.
+and [relational operations](#relational-operations) for `df`. The
+[mathematical library maintenance guide](mathematica.md) explains how to
+audit exported names, checked kernels and Flux-authored alternatives.
 Use `stat` for statistics; see
 [compatibility contracts](#statistical-compatibility-operations) for
 older library operations that remain available. The `flux doc` index
@@ -2732,24 +2734,34 @@ See [integer functions](../examples/mathematics/integer-functions.flx).
 
 #### Polynomials
 
-A polynomial is a homogeneous numeric sequence in ascending degree
-order: `[a b c]` means a + bx + cx². Trailing zeros are removed from
-inputs and outputs; they affect neither degree nor evaluation scale.
-`[]` is zero. Coefficients and evaluation point share one numeric
-domain; ordinary literal context applies, and explicit domains must
-be converted to match.
+A polynomial is a homogeneous strict numeric sequence or a rank-one dense
+array in ascending degree order: `[a b c]` means a + bx + cx². Coefficient
+operations ignore trailing zeros and remove them from their results.
+The empty sequence and the dense vector of length zero represent zero.
+Binary coefficient operations require matching carriers. Coefficients and
+evaluation points share one numeric domain; explicitly different domains
+must be converted to match.
 
 | Operation | Contract |
 | --- | --- |
-| `poly.eval CS X` | Evaluate at X by Horner's rule. |
-| `poly.add A B`, `poly.sub A B`, `poly.mul A B` | Coefficientwise addition and subtraction, or convolution for multiplication. Natural subtraction retains its usual underflow diagnostic. |
-| `poly.deriv CS`, `poly.integ CS` | Differentiate, or integrate with integration constant zero. Integration of exact inputs returns rational coefficients; real input stays real. |
-| `poly.degree CS` | Return the optional natural degree; any representation of zero has no degree. |
+| `poly.eval CS X` | Evaluate by Horner's rule. A scalar point gives a scalar. A sequence gives a sequence; dense points keep their exact logical shape, including rank zero and empty axes. |
+| `poly.add A B`, `poly.sub A B`, `poly.mul A B` | Coefficientwise addition and subtraction or full Cauchy convolution, preserving the coefficient carrier. Natural subtraction retains its usual underflow diagnostic. |
+| `poly.deriv CS`, `poly.integ CS` | Differentiate, or integrate with constant zero, preserving the coefficient carrier. Integration of exact inputs returns rational coefficients; real input stays real. |
+| `poly.degree CS` | Return the optional natural degree; zero has no degree. |
 
-There is no lifting over polynomials; failures are numeric diagnostics.
-**Reference implementation:** at most 100,000 coefficients, 1,000,000
-convolution pairs, 4,000,000 weighted work units and 64 MiB of retained
-wide output. See [polynomial operations](../examples/mathematics/polynomial-operations.flx).
+Each batch visits points in logical order. Within each point, checked
+Horner multiplies first and then adds, with no arithmetic reassociation.
+The first failing point stops the operation; there is no partial result.
+Convolution accumulates ascending coefficient pairs, left index outermost,
+from checked zero. Unlike `arr.conv`, it includes all zero-extended
+coefficients instead of only complete windows. These operations accept
+one polynomial at a time, not a collection of polynomials.
+
+**Reference implementation:** at most the active collection limit for
+input coefficients and produced elements, 1,000,000 convolution pairs,
+4,000,000 weighted work units and 64 MiB of retained wide output. One
+Horner batch shares a work allowance. See
+[polynomial operations](../examples/mathematics/polynomial-operations.flx).
 
 #### Bounded numerical methods
 
@@ -2928,6 +2940,63 @@ acceptable pairs within the configured attempts returns
 not recoverable `linerr` results. Avoiding the dense matrix does not
 exempt the basis, output, work or callback applications from host limits.
 
+#### Batched mathematics with rank cells
+
+`@:[2] lin.det A` preserves the frame of a batch of trailing matrices.
+Each cell result in that frame is a Result, for example
+`array[z ^ linerr]` for integer matrices. Similarly, `@:[1] stat.mean A`
+keeps an Optional for each trailing vector. A zero-width vector is a
+present cell with mean `?0`; an empty frame has no cells. To work on a
+different axis or group of axes, move them to the end with `arr.axes`
+before invoking the rank operation.
+
+Ordinary rank mapping evaluates in logical frame order and never stacks
+matrix-valued results. For an explicit batch that should fail at the
+first typed error, extract logical cell views, traverse them in the
+Result context with `@>/`, and then use `arr.stack` with the declared
+cell shape. Traversing an already computed array of Results cannot
+undo later callbacks that rank mapping already evaluated. A declared
+cell shape determines the stacked output even on an empty frame.
+
+The [batched Flux demo](../examples/mathematics/batched/demo.flx) exercises a
+companion module that implements inverse, matrix-RHS solve and thin QR.
+Its solve requires identical frames rather than broadcasting them.
+The primitive operations always keep their original rank contracts;
+these source wrappers do not add a native batched overload.
+
+#### Reusable real linear solvers
+
+For several right-hand sides with the same real matrix, construct a solver
+once and apply that ordinary unary function, e.g. `@ solver rhs`. The type of
+each factory result is `(array[r] -> array[r]^linerr)^linerr`. The inner result
+belongs to that particular solve, not to the original factorization.
+
+| Factory | Construction check and retained factor |
+| --- | --- |
+| `lin.lu_solver A` | Square nonsingular real matrix; checked partial-pivot LU and its permutation. The solve uses `lin.solve`'s real triangular substitution. |
+| `lin.qr_solver TOL A` | Real m × n matrix with m ≥ n and full column rank at 0 < TOL < 1; packed Householder reflectors and R. Subsequent solves minimize the residual in the same sense as `lin.lstsq`, without forming Q. |
+| `lin.cholesky_solver A` | Symmetric positive-definite real square matrix; checked lower Cholesky factor. Subsequent solves use L and its transpose. |
+
+Input arrays can be views. A right-hand side is a vector of the input row
+count or a rank-two matrix with that many rows and one right-hand side per
+column. Output has one entry or row per column of the original matrix and
+retains the rank and number of right-hand sides. Empty shapes are permitted
+under the same shape rules; higher-rank batch inputs are not folded into
+right-hand sides. Exact input requires an explicit conversion to real.
+
+Only checked construction creates the immutable factors. The callable does
+not take a public LU/QR record, triangular matrix, or unverified factor
+certificate. A same-typed Flux callable remains ordinary code and cannot
+enter this private implementation. Aliases share factor storage; each
+invocation reserves independent scratch and pays for its own substitutions.
+Typed `linerr` values represent numerical/domain failures; cancellation
+and resource exhaustion remain fatal at the factory or application that
+encounters them. The existing one-shot solvers and inspectable
+`lin.lu`, `lin.qr`, and `lin.cholesky` operations are unchanged.
+
+Run the [Factorisatio benchmark](../benchmarks/factorisatio.py) for a checked
+comparison of repeated LU, QR, and Cholesky solves.
+
 #### Complex arithmetic
 
 `cx` is distinct from real `r` and character `c`.
@@ -2944,6 +3013,27 @@ returns `cx`. These functions use the same one-level direct scalar lifting
 as named scalar functions. For example, `cx.make [3r 5r] 4r` pairs each
 real component with the same imaginary component, and `cx.abs POINTS`
 preserves the collection shape. Their first-class references remain scalar.
+
+The following matrix and vector operations are not scalar lifts. Their
+operands must be dense `array[cx]`, with no implicit real promotion or
+broadcasting. They each return a result with error type `linerr`.
+
+| Form | Success type and contract |
+| --- | --- |
+| `cx.dot A B` | `cx`. Hermitian inner product of equally long rank-one vectors: conjugate the left element before each product. |
+| `cx.mul A B` | `array[cx]`. Ordinary rank-two matrix product, without conjugating either input. Output shape is the left row count followed by the right column count. |
+| `cx.adjoint A` | `array[cx]`. Transpose a rank-two array and conjugate each cell, including flipping the imaginary zero's sign. |
+
+Contractions multiply then add, in ascending order of the shared axis,
+starting each sum at `cx.make 0r 0r`. Each multiplication and addition
+retains the ordinary scalar rounding and finite-result checks; no
+reassociation or fused multiply-add is used. Empty sums give the same
+additive identity. The operations return `lin.badshape` for incompatible
+ranks or dimensions; a nonfinite contraction intermediate returns
+`lin.nonfinite`. Host resource failures and cancellation remain fatal.
+Import `lin` to name qualified error constructors in patterns. See
+[Hermitian products](../examples/mathematics/hermitian-products.flx).
+
 
 `+`, `-`, `*`, `/` take two complex operands and return `cx`, with
 ordinary one-level lifting over sequences or arrays. Addition and
@@ -3035,6 +3125,29 @@ feed back into the accumulator. For `[1e16r 1r -1e16r]`, the last prefix is
 prefixes `[1.20 3.50 4.50]`. Select the operation that implements the desired
 accumulation and rounding policy.
 
+#### Shared descriptive summary
+
+`stat.describe X` returns a record with fields `count`, `mean`,
+`variance`, `sd`, `min`, `max`, `q1`, `median` and `q3`, in
+that order. It accepts the same homogeneous numeric sequences and rank-one
+dense arrays as `stat.mean`. The count is natural; other fields are Optional.
+For exact inputs the numeric fields are rational except for `sd`, which is
+real. For real inputs all numeric fields are real. Its variance and standard
+deviation use the population convention. Quartiles and median use linear
+interpolation at `(count - 1) p` with `p = 1/4, 1/2, 3/4`.
+
+Empty input returns count zero and all other fields absent. A finite nonempty
+sample has no absent fields. If a field cannot be represented or a resource
+limit is exceeded, the operation fails rather than publishing a partial record.
+Exact-domain moments retain checked centered arithmetic. Real moments combine
+exact binary64 samples before rounding the emitted values. The ordered fields
+reuse one stable ordering of the sample; this does not change the existing
+standalone or sliding statistics.
+
+The record can also serve as a [grouped summary](#shared-key-joins-and-grouped-summaries):
+`=:/ .desk (stat.describe .exposure) ledger`, for example. Group order and
+callback behavior are those of ordinary grouped aggregation.
+
 #### Statistical compatibility operations
 
 The following operations remain available with their existing behavior. The
@@ -3089,6 +3202,17 @@ Quantile searches and iterative tails charge both logical work and the host
 numerical iteration limit. Host exhaustion is a diagnostic, not a statistical
 result.
 
+The point argument to `dist.pdf`, `dist.cdf`, `dist.sf` and
+`dist.quantile` can also be a strict real sequence or dense real array.
+A batch decodes one sealed distribution, visits points in logical row-major
+order, and preserves the input carrier and shape, including rank zero and
+empty axes. It returns a single `[r]^staterr` or `array[r]^staterr`:
+the first failing point stops the batch and no partial result is returned.
+An empty batch has no failing point. Each calculation receives the same
+numerical iteration limit as its scalar counterpart; the batch pays work
+for the visits in addition to the calculations. There is no exact-number
+coercion or implicit stream materialization.
+
 `rng.seed SEED` creates `rngstate^staterr` from a 64-bit natural.
 Version 1 uses fixed-step SplitMix64. It is reproducible with explicit
 state, and unsuitable for cryptography. `rng.derive R LABEL` uses a
@@ -3104,8 +3228,17 @@ the pair directly rather than as a result.
 | `rng.shuffle R X`, `rng.pick R K REPLACE X` | Shuffled sequence, or K sampled input values |
 | `rng.bootstrap R N K B` | B with-replacement index samples of size K from 1 through N |
 | `rng.sample R D` | Distribution draw via its quantile at a uniform probability strictly between zero and one |
+| `rng.samples R D SHAPE` | A dense real array from successive draws, with natural dimensions in SHAPE |
 
-See [distributions and streams](../examples/statistics/distributions-and-streams.flx).
+For `rng.samples`, admit shape and result storage before drawing. Draws
+and successor state match repeated `rng.sample` calls in row-major order
+using the existing version-1 stream. A zero-volume shape returns the exact
+starting state; a rank-zero shape draws once. Failure publishes neither
+a partial array nor a successor. The original state remains reusable.
+No batch draws consult time, I/O or global randomness.
+
+See [distributions and streams](../examples/statistics/distributions-and-streams.flx)
+and [strict grids, lazy replay and resampling](../examples/statistics/probability-grids.flx).
 
 #### Regression and inference
 

@@ -173,8 +173,14 @@ The old `table` native namespace is retired; its former 15 exports had
 the same registered operation and arity as the corresponding `df`
 members. Renaming only the imported namespace (`<< "df" : table`) keeps
 the same lexical alias. `stats` and `statistics` are not removed or
-automatically rewritten: at least their legacy `sd` differs from
-`stat.sd` on wide, closely spaced data.
+automatically rewritten. Preserve unqualified `sd`, `stats.sd`, or
+`statistics.sd` when an existing report requires the historical result.
+For new calculations, import `stat` and use `stat.sd`. To migrate an
+existing calculation intentionally, run the old and new calls on the
+same already-evaluated data and recheck tolerances and stored baselines.
+For example, `[10000000000000000r 10000000000000002r]` produces
+`?1 1.4142135623730951` historically and `?1 1` under `stat.sd`.
+This is a numerical method change, not an import or punctuation rewrite.
 
 ## Historical regression fixtures
 

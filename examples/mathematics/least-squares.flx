@@ -1,10 +1,10 @@
 << lin
-<< arr
 
 near_zero/1 : r -> b => < | 1e-12r
 close/2 : array[r] -> array[r] -> b => &&/ (@: near_zero (,. (- $1 $2)))
 
 --- Sample y at x = 0, 1, 2. Each row of the design is (1, x).
+--- Contract the design against the coefficient vector without reshaping it.
 
 design := form [3 2] [1r 0r 1r 1r 1r 2r]
 
@@ -18,7 +18,7 @@ repeated_column := form [3 2] [1r 1r 1r 1r 1r 1r]
 
 fit := ^ =>
     coefficients := ^? lin.lstsq 1e-12r design observed
-    estimated := form [3] (arr.mul design (form [2 1] coefficients))
+    estimated := +/*[2 1] design coefficients
     residual := - observed estimated
     (
         close coefficients (form [2] [1r 2r]),

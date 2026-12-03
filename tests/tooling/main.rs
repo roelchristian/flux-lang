@@ -13,6 +13,7 @@ mod electio;
 mod elevatio;
 mod instrumenta;
 mod layout;
+mod mathematica;
 mod operation_catalogue;
 mod repl;
 

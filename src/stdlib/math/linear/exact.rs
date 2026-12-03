@@ -1,8 +1,14 @@
 //! Fraction-free determinants and exact elimination for checked real-domain matrices.
-use super::{Ctx, Fault, Matrix, Result};
+use super::{
+    matrix_power::{positive_power, PowerBuffer},
+    Ctx, Fault, Matrix, Result,
+};
 use crate::{
     hir::CoreOp,
-    hir_eval::{domain, error, exact_binary, exact_i128, numeric_identity, wide, Domain, V},
+    hir_eval::{
+        array::ordered_matrix_product, domain, error, exact_binary, exact_i128, numeric_identity,
+        wide, Domain, V,
+    },
     types::Type,
 };
 use num_bigint::BigInt;
@@ -246,32 +252,6 @@ fn solve(matrix: &Matrix<'_>, rhs: Option<&V>, ctx: &mut Ctx<'_, '_>) -> Result<
     ctx.array_reserved(&shape, values, output_lease)
 }
 
-fn product(
-    left: &[V],
-    right: &[V],
-    n: usize,
-    kind: Domain,
-    zero: &V,
-    ctx: &mut Ctx<'_, '_>,
-) -> Result<Vec<V>> {
-    let len = count(ctx, n, n)?;
-    let mut result = Vec::with_capacity(len);
-    for i in 0..n {
-        for j in 0..n {
-            ctx.charge(n)?;
-            let mut total = zero.clone();
-            for k in 0..n {
-                let p = exact_binary(CoreOp::Mul, &left[i * n + k], &right[k * n + j], kind)
-                    .map_err(|message| host(ctx, message))?;
-                total = exact_binary(CoreOp::Add, &total, &p, kind)
-                    .map_err(|message| host(ctx, message))?;
-            }
-            result.push(total);
-        }
-    }
-    Ok(result)
-}
-
 fn powers(
     matrix: &Matrix<'_>,
     exponent: &V,
@@ -279,50 +259,66 @@ fn powers(
     kind: Domain,
     ctx: &mut Ctx<'_, '_>,
 ) -> Result<V> {
-    let mut exponent = wide::exponent(exponent).map_err(|message| host(ctx, message))?;
+    let exponent = wide::exponent(exponent).map_err(|message| host(ctx, message))?;
     let n = matrix.rows;
     let len = count(ctx, n, n)?;
-    let _lease = ctx.reserve::<V>(if exponent.is_zero() {
-        len
+    // Admit the reachable scratch capacity before work, as the original
+    // exact path did. Unlike its fixed three-buffer reservation, no
+    // squaring/accumulator slot is reserved if the exponent cannot use it.
+    let bits = exponent.bits();
+    let slots = if bits <= 1 {
+        1
+    } else if exponent.magnitude().trailing_zeros() == Some(bits - 1) {
+        2
     } else {
-        count(ctx, len, 3)?
-    })?;
+        3
+    };
+    let mut admission = Some(ctx.reserve::<V>(count(ctx, len, slots)?)?);
     let zero = numeric_identity(ty, false).map_err(|message| host(ctx, message))?;
     let one = numeric_identity(ty, true).map_err(|message| host(ctx, message))?;
     ctx.charge(len)?;
+    let mut base = PowerBuffer::allocate(ctx, len, &mut admission)?;
     if exponent.is_zero() {
-        let identity = (0..len)
-            .map(|i| {
-                if i / n == i % n {
-                    one.clone()
-                } else {
-                    zero.clone()
-                }
-            })
-            .collect();
-        return ctx.array(&[n, n], identity);
+        base.cells.extend((0..len).map(|i| {
+            if i / n == i % n {
+                one.clone()
+            } else {
+                zero.clone()
+            }
+        }));
+        return ctx.array_reserved(&[n, n], base.cells, base.reservation);
     }
-    // No product is needed for a zero square or for the first set exponent bit.
-    // This preserves exact decimal representation for exponent one.
     if n == 0 {
-        return ctx.array(&[0, 0], Vec::new());
+        return ctx.array_reserved(&[0, 0], base.cells, base.reservation);
     }
-    let mut base: Vec<V> = (0..len).map(|i| matrix.get(i / n, i % n)).collect();
-    let mut result: Option<Vec<V>> = None;
-    while !exponent.is_zero() {
-        ctx.charge(1)?;
-        if exponent.is_odd() {
-            result = Some(match result {
-                Some(ref left) => product(left, &base, n, kind, &zero, ctx)?,
-                None => base.clone(),
-            });
-        }
-        exponent >>= 1;
-        if !exponent.is_zero() {
-            base = product(&base, &base, n, kind, &zero, ctx)?;
-        }
-    }
-    ctx.array(&[n, n], result.expect("positive exponent"))
+
+    base.cells
+        .extend((0..len).map(|i| matrix.get(i / n, i % n)));
+    let span = ctx.span;
+    let powered = positive_power(
+        ctx,
+        base,
+        exponent.magnitude(),
+        admission,
+        |ctx| ctx.charge(1),
+        |left, right, output, ctx| {
+            let numeric_fault = |e| Fault::Host(error(span, e));
+            ordered_matrix_product(
+                [n, n, n],
+                output,
+                || {
+                    ctx.charge(n)?;
+                    Ok(((), zero.clone()))
+                },
+                |i, j| (&left[i], &right[j]),
+                |_, x, y| exact_binary(CoreOp::Mul, x, y, kind).map_err(numeric_fault),
+                |sum, product| {
+                    exact_binary(CoreOp::Add, &sum, &product, kind).map_err(numeric_fault)
+                },
+            )
+        },
+    )?;
+    ctx.array_reserved(&[n, n], powered.cells, powered.reservation)
 }
 
 pub(super) fn apply(op: CoreOp, args: &[V], types: &[Type], ctx: &mut Ctx<'_, '_>) -> Result<V> {

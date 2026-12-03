@@ -58,7 +58,15 @@ impl Eval<'_> {
         // A root-linked closure or lexical suspension has no younger
         // environment. Do not extend this exception to partial applications,
         // opaque actions, or aggregates containing callables.
+        let native_solver = |value: &V| {
+            matches!(value, V::Fun(f)
+                if f.bound.is_none() && matches!(f.code, Function::LinearSolver(_)))
+        };
         let root_only = match value {
+            // A sealed solver never owns a lexical frame. Returning the
+            // factory result may therefore release its original A binding
+            // even in reference mode, keeping only retained factor storage.
+            V::Outcome(Ok(result)) if native_solver(result) => true,
             V::Fun(f) => {
                 f.bound.is_none()
                     && matches!(
@@ -66,7 +74,7 @@ impl Eval<'_> {
                         Function::User {
                             env: LexicalEnv::Linked(0),
                             ..
-                        }
+                        } | Function::LinearSolver(_)
                     )
             }
             V::Action(action) => matches!(
@@ -263,6 +271,11 @@ impl Eval<'_> {
         mark: usize,
         frame_free: bool,
     ) -> R<V> {
+        #[cfg(feature = "backend-audit")]
+        let _phase = self
+            .reference_audit
+            .and_then(super::audit::ReferenceAudit::trace)
+            .and_then(|trace| trace.application(matches!(pending, Evaluation::ShapeReturn(..))));
         let (value, body_type) = match pending {
             Evaluation::Value(value) => (value, None),
             Evaluation::Next(body, scope) | Evaluation::Guarded(body, scope) => {
@@ -376,7 +389,10 @@ impl Eval<'_> {
         let arity = match &f.code {
             Function::User { descriptor, .. } => descriptor.formals.len(),
             Function::Core(op, ..) => operation_arity(*op, span)?,
-            Function::Projection(..) | Function::Identity | Function::OrderedCarrier(_) => 1,
+            Function::Projection(..)
+            | Function::Identity
+            | Function::OrderedCarrier(_)
+            | Function::LinearSolver(_) => 1,
             Function::Constructor(_, arity) => *arity,
         };
         let prebound = f.bound.as_ref().map_or(0, |bound| bound.values.len());
@@ -390,7 +406,8 @@ impl Eval<'_> {
             Function::Projection(..)
             | Function::Constructor(..)
             | Function::Identity
-            | Function::OrderedCarrier(_) => None,
+            | Function::OrderedCarrier(_)
+            | Function::LinearSolver(_) => None,
         };
         let suggested = f.instance.as_ref();
         let closed_user = matches!(
@@ -576,6 +593,13 @@ impl Eval<'_> {
                 )?;
                 projection("value", wrapped, span).map(Evaluation::Value)
             }
+            Function::LinearSolver(solver) => solver
+                .solve(
+                    values.into_iter().next().expect("checked solver arity"),
+                    self,
+                    span,
+                )
+                .map(Evaluation::Value),
             Function::Identity => Ok(Evaluation::Value(
                 values.into_iter().next().expect("checked identity arity"),
             )),

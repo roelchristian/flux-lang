@@ -449,14 +449,15 @@ impl Eval<'_> {
             StatMedian | StatVar | StatVars | StatMad | StatIqr | StatSds | StatSkew | StatKurt
             | StatMode | StatCummin | StatCummax | StatRank | StatCumsum | StatCummean
             | StatCumvar | StatCenter | StatScale | StatStandardize | StatNormalize | StatFreq
-            | StatMean | StatSd | StatQuantile | StatPercentile | StatCov | StatCovs | StatCor
-            | StatSpearman | StatWmean | StatWvar | StatWquantile | StatHistogram | StatRollsum
-            | StatRollmean | StatRollvar | StatRollmin | StatRollmax | StatRollcor | StatLag
-            | StatLead | StatDiff | StatAutocov | StatAutocor | StatEwma | DistNormal
-            | DistUniform | DistDuniform | DistExponential | DistGamma | DistBeta | DistT
-            | DistChisq | DistF | DistBernoulli | DistBinomial | DistPoisson | DistGeometric
-            | DistPdf | DistCdf | DistSf | DistQuantile | DistMean | DistVar | RngSeed
-            | RngDerive | RngUint | RngReal | RngPerm | RngIndices | RngBootstrap | RngSample
+            | StatMean | StatDescribe | StatSd | StatQuantile | StatPercentile | StatCov
+            | StatCovs | StatCor | StatSpearman | StatWmean | StatWvar | StatWquantile
+            | StatHistogram | StatRollsum | StatRollmean | StatRollvar | StatRollmin
+            | StatRollmax | StatRollcor | StatLag | StatLead | StatDiff | StatAutocov
+            | StatAutocor | StatEwma | DistNormal | DistUniform | DistDuniform
+            | DistExponential | DistGamma | DistBeta | DistT | DistChisq | DistF
+            | DistBernoulli | DistBinomial | DistPoisson | DistGeometric | DistPdf | DistCdf
+            | DistSf | DistQuantile | DistMean | DistVar | RngSeed | RngDerive | RngUint
+            | RngReal | RngPerm | RngIndices | RngBootstrap | RngSample | RngSamples
             | RngShuffle | RngPick | RegOls | RegOlsWith | RegWls | RegSimple | RegMultiple
             | InferMeanci | InferMeanciWith | InferTtest | InferWelch | InferPaired
             | InferChisq | InferCorr | InferBootstrap => {
@@ -534,7 +535,8 @@ impl Eval<'_> {
             Reduce => return Err(invariant(span, "checked reduce requires operand evidence")),
             LinEye | LinDiag | LinTrace | LinNorm | LinFrob | LinDet | LinRank | LinSolve
             | LinInv | LinPow | LinLu | LinQr | LinCholesky | LinLstsq | LinEigvalsh | LinEigh
-            | LinEigvalshRange | LinEighRange | LinEigshApply => {
+            | LinEigvalshRange | LinEighRange | LinEigshApply | LinLuSolver | LinQrSolver
+            | LinCholeskySolver | CxDot | CxMatMul | CxAdjoint => {
                 return Err(invariant(
                     span,
                     "checked linear algebra requires operand evidence",

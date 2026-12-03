@@ -10,7 +10,7 @@ from unittest.mock import patch
 
 from transitus import (
     MAX_AUDIT_BYTES, REFERENCE_BOUNDARY, REFERENCE_ENV, REFERENCE_MODE, REFERENCE_REFUSALS,
-    Case, Witness, compare, embedding_case, perf_report, read_audit,
+    Case, Witness, compare, embedding_case, perf_report, read_audit, validate_reference_trace,
 )
 
 
@@ -247,6 +247,59 @@ class GateTests(unittest.TestCase):
                        {"vm_instructions": -1}, {"backend": "hir"}):
             with self.subTest(values=values), self.assertRaises(ValueError):
                 self.check([{**valid(), **values}])
+
+
+class ReferenceTraceTests(unittest.TestCase):
+    def entry(self):
+        return {"number": 1, "parent": None, "expr_id": 7, "syntax_id": 4, "start": 10, "end": 18,
+                "family": "call", "operation": "+", "stage": "root_force",
+                "phase": "callback_execution", "origin": "stream.unary", "continuation": "stream_cursor",
+                "owner": "vm", "refused": True, "hir_dispatches": 0, "first_reference_reason": None,
+                "delegate": None, "machine": {"function": 0, "pc": 4, "expr_id": 9,
+                                               "instruction": "stream.collect",
+                                               "continuation": "machine_root"}}
+
+    def row(self):
+        return {**valid(), REFERENCE_BOUNDARY: 1, REFERENCE_REFUSALS: 1,
+                "reference_trace": {"version": 1, "limit": 1, "recorded": 1, "dropped": 0,
+                                    "complete": True, "allocation_failed": False,
+                                    "entries": [self.entry()]}}
+
+    def test_complete_reference_trace_positive_and_legacy_compatibility(self):
+        self.assertEqual(validate_reference_trace(self.row()), [self.entry()])
+        with self.assertRaisesRegex(ValueError, "missing reference trace evidence"):
+            validate_reference_trace(valid())
+
+    def test_incomplete_prefix_can_be_reported_but_not_qualified(self):
+        row = self.row()
+        row[REFERENCE_BOUNDARY] = 2
+        row["reference_trace"].update(complete=False, dropped=1)
+        with self.assertRaisesRegex(ValueError, "1 entries omitted"):
+            validate_reference_trace(row)
+        self.assertEqual(validate_reference_trace(row, require_complete=False), [self.entry()])
+        row["reference_trace"].update(allocation_failed=True, recorded=0, dropped=2, entries=[])
+        with self.assertRaisesRegex(ValueError, "allocation failed"):
+            validate_reference_trace(row)
+
+    def test_forged_locations_ownership_and_counts_are_rejected(self):
+        for name, value in (
+            ("parent", 1), ("number", True), ("start", 19), ("expr_id", True),
+            ("refused", False), ("owner", "hir"), ("machine", None), ("phase", "claimed"), ("hir_dispatches", 1),
+            ("delegate", {"function": 2, "expr_id": 8, "origin": "named"}),
+        ):
+            row = self.row()
+            row["reference_trace"]["entries"][0][name] = value
+            with self.subTest(name=name), self.assertRaises(ValueError):
+                validate_reference_trace(row)
+        row = self.row()
+        del row["reference_trace"]["entries"][0]["machine"]
+        with self.assertRaisesRegex(ValueError, "machine"):
+            validate_reference_trace(row)
+        for key, value in [(REFERENCE_REFUSALS, 0), (REFERENCE_BOUNDARY, 2), ("hir_eval_entries", 1)]:
+            row = self.row()
+            row[key] = value
+            with self.subTest(key=key), self.assertRaisesRegex(ValueError, "reconcile"):
+                validate_reference_trace(row)
 
 
 if __name__ == "__main__":
