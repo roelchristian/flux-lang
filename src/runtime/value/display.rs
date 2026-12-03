@@ -262,8 +262,10 @@ impl Printer {
             Child::Row(table, row) => return self.open_row(table, row),
         };
         match val {
-            V::Exact(n) if n.d == 1 => self.format(format_args!("{}", n.n))?,
-            V::Exact(n) => self.format(format_args!("{}/{}", n.n, n.d))?,
+            V::Exact(n) if n.denominator() == 1 => {
+                self.format(format_args!("{}", n.numerator()))?
+            }
+            V::Exact(n) => self.format(format_args!("{}/{}", n.numerator(), n.denominator()))?,
             V::Wide(n) => {
                 self.wide_leaf(n.repr())?;
                 self.format(format_args!("{n}"))?;
@@ -553,8 +555,8 @@ fn render(value: &V, style: Style) -> String {
     let show = |v: &V| render(v, style);
     let join = |xs: &[V], sep: &str| xs.iter().map(show).collect::<Vec<_>>().join(sep);
     match value {
-        V::Exact(n) if n.d == 1 => n.n.to_string(),
-        V::Exact(n) => format!("{}/{}", n.n, n.d),
+        V::Exact(n) if n.denominator() == 1 => n.numerator().to_string(),
+        V::Exact(n) => format!("{}/{}", n.numerator(), n.denominator()),
         V::Wide(n) => format!("{n}"),
         V::Real(n) => n.to_string(),
         V::Complex([re, im]) => format!("cx({re}, {im})"),

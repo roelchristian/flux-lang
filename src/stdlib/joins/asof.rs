@@ -21,7 +21,7 @@ enum Direction {
 
 fn direction(value: &V, span: Span) -> R<Direction> {
     match value {
-        V::Exact(n) if n.d == 1 => match n.n {
+        V::Exact(n) if n.denominator() == 1 => match n.numerator() {
             -1 => Ok(Direction::Backward),
             0 => Ok(Direction::Nearest),
             1 => Ok(Direction::Forward),
@@ -57,8 +57,8 @@ fn bits(value: &V) -> u64 {
     match value {
         V::Real(_) => 1_129, // An exact binary64 mantissa and worst dyadic denominator.
         V::Exact(x) => {
-            u64::from(u128::BITS - x.n.unsigned_abs().leading_zeros())
-                + u64::from(u128::BITS - x.d.unsigned_abs().leading_zeros())
+            u64::from(u128::BITS - x.numerator().unsigned_abs().leading_zeros())
+                + u64::from(u128::BITS - x.denominator().unsigned_abs().leading_zeros())
         }
         V::Wide(x) => match x.repr() {
             Wide::Exact { ratio, .. } => ratio.numer().bits().saturating_add(ratio.denom().bits()),
@@ -125,7 +125,7 @@ fn order(a: &V, b: &V, eval: &mut Eval<'_>, span: Span) -> R<Ordering> {
 fn is_negative(x: &V, eval: &mut Eval<'_>, span: Span) -> R<bool> {
     match x {
         V::Real(r) => Ok(*r < 0.0),
-        V::Exact(n) => Ok(n.n < 0),
+        V::Exact(n) => Ok(n.numerator() < 0),
         _ => exact(&[x], eval, span, |xs| xs[0].is_negative()),
     }
 }
@@ -167,8 +167,13 @@ fn distance_order(
                 return Ok(ra.partial_cmp(&rb).expect("finite residuals are ordered"));
             }
         }
-        (V::Exact(x), V::Exact(a), V::Exact(b)) if x.d == 1 && a.d == 1 && b.d == 1 => {
-            return Ok(x.n.abs_diff(a.n).cmp(&x.n.abs_diff(b.n)));
+        (V::Exact(x), V::Exact(a), V::Exact(b))
+            if x.denominator() == 1 && a.denominator() == 1 && b.denominator() == 1 =>
+        {
+            return Ok(x
+                .numerator()
+                .abs_diff(a.numerator())
+                .cmp(&x.numerator().abs_diff(b.numerator())));
         }
         _ => {}
     }
@@ -191,8 +196,10 @@ fn within(center: &V, match_key: &V, tol: &V, eval: &mut Eval<'_>, span: Span) -
                 return Ok(residual <= 0.0);
             }
         }
-        (V::Exact(x), V::Exact(y), V::Exact(t)) if x.d == 1 && y.d == 1 && t.d == 1 => {
-            return Ok(x.n.abs_diff(y.n) <= t.n as u128);
+        (V::Exact(x), V::Exact(y), V::Exact(t))
+            if x.denominator() == 1 && y.denominator() == 1 && t.denominator() == 1 =>
+        {
+            return Ok(x.numerator().abs_diff(y.numerator()) <= t.numerator() as u128);
         }
         _ => {}
     }

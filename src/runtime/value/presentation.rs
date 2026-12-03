@@ -331,8 +331,10 @@ impl Presenter {
         }
         let child = depth + 1;
         match value {
-            V::Exact(n) if n.d == 1 => self.output.atom(&n.n.to_string()),
-            V::Exact(n) => self.output.atom(&format!("{}/{}", n.n, n.d)),
+            V::Exact(n) if n.denominator() == 1 => self.output.atom(&n.numerator().to_string()),
+            V::Exact(n) => self
+                .output
+                .atom(&format!("{}/{}", n.numerator(), n.denominator())),
             V::Wide(n) => self.wide(n.repr()),
             V::Real(n) => self.number(*n),
             V::Complex([re, im]) => {

@@ -177,11 +177,7 @@ impl OrderKey {
                 let rational = wide::ratio(&v).map_err(|message| error(span, message))?;
                 if let (Some(n), Some(d)) = (rational.numer().to_i128(), rational.denom().to_i128())
                 {
-                    return Ok(Self::Exact(Exact {
-                        n,
-                        d,
-                        domain: Domain::Rational,
-                    }));
+                    return Ok(Self::Exact(Exact::from_reduced(n, d, Domain::Rational)));
                 }
                 let bytes = rational
                     .numer()
@@ -211,7 +207,7 @@ impl OrderKey {
     }
 
     fn compare(&self, other: &Self) -> Ordering {
-        let exact = |x: &Exact| BigRational::new_raw(x.n.into(), x.d.into());
+        let exact = |x: &Exact| BigRational::new_raw(x.numerator().into(), x.denominator().into());
         match (self, other) {
             (Self::Missing(a), Self::Missing(b)) => a.cmp(b),
             (Self::Missing(_), _) => Ordering::Less,

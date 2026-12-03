@@ -319,23 +319,35 @@ fn statistical_sequence_result_keeps_its_existing_capacity_reservation() {
 
 #[test]
 fn a_projected_bootstrap_sample_keeps_its_share_of_the_output_reservation() {
-    let source = r#"
+    let sample = "?! (.: 1n (.1 (?! (res.optional (rng.bootstrap seed 1n 1000n 1n)))))";
+    let source = |use_sample: &str| {
+        format!(
+            r#"
 << "rng"
 << "res"
 !^ =>
     seed := ?! (res.optional (rng.seed 7n))
-    kept := ?! (.: 1n (.1 (?! (res.optional (rng.bootstrap seed 1n 1000n 1n)))))
-    ! print # kept
+    {use_sample}
     extra := .1 (?! (res.optional (rng.perm seed 1000n)))
     ! print # extra
-"#;
+"#
+        )
+    };
+    let policy = [("FLUX_MAX_MEMORY", "110000")];
+    // Both samples fit on their own. Keeping the projected sample retains its
+    // inner reservation, even after the outer bootstrap result is dropped.
     equivalent(
-        source,
+        &source(&format!("! print # ({sample})")),
+        Outcome::Ok("1000\n1000\n"),
+        &policy,
+    );
+    equivalent(
+        &source(&format!("kept := {sample}\n    ! print # kept")),
         Outcome::Fault {
             stdout: "1000\n",
             diagnostic: &["R0001", "tracked runtime memory limit"],
         },
-        &[("FLUX_MAX_MEMORY", "130000")],
+        &policy,
     );
 }
 

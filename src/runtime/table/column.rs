@@ -83,12 +83,16 @@ impl Data {
         match (self, value) {
             (Self::Bool(xs), Some(V::Bool(true))) => xs[row / 64] |= 1_u64 << (row % 64),
             (Self::Bool(_), Some(V::Bool(false)) | None) => {}
-            (Self::Int(xs), Some(V::Exact(x))) if x.d == 1 && x.domain == Domain::Integer => {
-                xs.push(x.n.try_into().ok()?)
+            (Self::Int(xs), Some(V::Exact(x)))
+                if x.denominator() == 1 && x.domain == Domain::Integer =>
+            {
+                xs.push(x.numerator().try_into().ok()?)
             }
             (Self::Int(xs), None) => xs.push(0),
-            (Self::Nat(xs), Some(V::Exact(x))) if x.d == 1 && x.domain == Domain::Natural => {
-                xs.push(x.n.try_into().ok()?)
+            (Self::Nat(xs), Some(V::Exact(x)))
+                if x.denominator() == 1 && x.domain == Domain::Natural =>
+            {
+                xs.push(x.numerator().try_into().ok()?)
             }
             (Self::Nat(xs), None) => xs.push(0),
             (Self::Real(xs), Some(V::Real(x))) => xs.push(*x),
