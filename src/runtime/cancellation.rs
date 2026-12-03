@@ -272,6 +272,54 @@ skipped := stream.drop 20000n scanned
     }
 
     #[test]
+    fn pondus_ordering_preserves_lift_and_permutation_cancellation_checkpoints() {
+        use crate::{
+            hir_eval::with_registrum,
+            parser::parse,
+            semantic::{prepare, Mode},
+            FsInput, RuntimeOptions,
+        };
+
+        let source = include_str!("../../benchmarks/pondus/order.flx");
+        let parsed = parse(source).unwrap();
+        let program = prepare(&parsed, Mode::Script).unwrap();
+        let run = |vm, cutoff| {
+            CANCEL_IN_POLLS.set(Some(cutoff));
+            let token = CancellationToken::new();
+            let mut output = Vec::new();
+            let result = with_registrum(vm, || {
+                program.run_with_host_cancellation(
+                    &mut FsInput,
+                    &mut std::io::empty(),
+                    &[],
+                    &mut output,
+                    RuntimeOptions::default(),
+                    &token,
+                )
+            });
+            CANCEL_IN_POLLS.set(None);
+            (output, result.err())
+        };
+        let mut lift = false;
+        let mut grade = false;
+        for cutoff in 0..256 {
+            let observed = run(false, cutoff);
+            assert_eq!(observed, run(true, cutoff), "poll cutoff {cutoff}");
+            let (output, failure) = observed;
+            let Some(failure) = failure else {
+                assert!(lift && grade);
+                assert_eq!(output, b"before\n[0b 1b 0b]\n[2 1 3]\n");
+                return;
+            };
+            assert_eq!(failure.message, format!("R0001: {CANCELLED}"));
+            lift |= source[failure.start..].starts_with("(< keys bravo)") && output == b"before\n";
+            grade |= source[failure.start..].starts_with("(arr.grade &. keys)")
+                && output == b"before\n[0b 1b 0b]\n";
+        }
+        panic!("controlled ordering specimen did not run to completion");
+    }
+
+    #[test]
     fn registrum_cancels_at_the_same_scalar_checkpoint_as_the_reference() {
         use crate::{
             parser::parse,
