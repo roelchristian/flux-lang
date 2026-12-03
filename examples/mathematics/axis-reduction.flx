@@ -19,12 +19,12 @@ with_seed := prefixes no_columns
 
 --- Shape [0 2] has no rows to reduce.
 
-no_rows := #* [0n 2n] empty
+no_rows := #*[0 2] empty
 no_totals := +/ no_rows
 
 -- Shape [] has rank zero but contains one element at the empty index [].
 
-scalar := #* [] [42z]
+scalar := #*[] [42z]
 
 !^ =>
     ! print (#. differences, ,. differences)

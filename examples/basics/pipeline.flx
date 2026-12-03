@@ -1,10 +1,6 @@
 --- A pipeline names each previous result with $. Its stages run top to bottom.
 
-piped := | =>
-    .. 1z 100z
-    @: &(* . .) $
-    ?: &(> . 100z) $
-    +/ $
+piped := |(.. 1z 100z ; @: (* . .) $ ; ?: (> . 100z) $ ; +/ $)
 
 --- A reusable tacit pipeline takes its source from the function input.
 

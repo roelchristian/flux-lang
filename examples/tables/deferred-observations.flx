@@ -37,11 +37,7 @@ samples:#observation := #[
 
 --- Filter and sort the deferred plan before materialising it.
 
-valid := |> =>
-    query.from samples
-    ?: .valid
-    >: .slot
-    query.run
+valid := |>(query.from samples ; ?: .valid ; >: .slot ; #:)
 means := df.meanby &.site &.level valid
 positions := df.rownum &.site &.slot samples
 previous := df.lag 1n &.site &.slot &.level samples

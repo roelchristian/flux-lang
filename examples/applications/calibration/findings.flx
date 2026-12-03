@@ -53,11 +53,11 @@ deviation(x: (s.measurement, s.reference)): s.finding := s.finding {
 
 audit(m:#s.measurement, r:#s.reference):#s.finding :=
     repeats := matching.repeated m r
-    clean_m := df.anti &.sample &.sample m repeats
-    clean_r := df.anti &.sample &.sample r repeats
-    m_only := df.anti &.sample &.sample clean_m clean_r
-    r_only := df.anti &.sample &.sample clean_r clean_m
-    paired := *= &.sample &.sample clean_m clean_r
+    clean_m := *?0[.sample] m repeats
+    clean_r := *?0[.sample] r repeats
+    m_only := *?0[.sample] clean_m clean_r
+    r_only := *?0[.sample] clean_r clean_m
+    paired := *=[.sample] clean_m clean_r
     present := ?: reference_present paired
     absent := ?: reference_missing paired
     changed := ?: &deviates present

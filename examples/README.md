@@ -27,8 +27,8 @@ Start with [direct tacit functions](tacit/callable.flx): `sq => * . .`
 squares its one input. Bare callable bodies and holes can infer higher
 arity; use an explicit suffix such as `/2` to fix it.
 The [multiple-input example](tacit/nary.flx) also shows counted application
-with `@@2`. The pipeline tutorial contrasts explicitly supplied `$` stages with a
-reusable tacit pipeline of unary stages. Then compare
+with `@@2`. The pipeline tutorial contrasts compact `|(...; ...)` stages using
+`$` with a reusable offside tacit pipeline of unary stages. Then compare
 [constants and identity branches](tacit/combinators.flx),
 [multiple inputs](tacit/nary.flx) and [captures and partial application](tacit/partial.flx).
 [Projection](tacit/projection.flx) composes field access in compact and
@@ -101,9 +101,10 @@ fields and sorts explicitly. [Open rows](tables/open-rows.flx) let one function
 work across schemas. Browse [tables](tables/) for joins, duplicate keys and
 missing values, then [statistics](statistics/) for distributions and grouping.
 
-[Deferred observations](tables/deferred-observations.flx) uses a tacit
-pipeline to filter and sort a deferred query before materialising the
-table, then computes grouped means and partitioned windows.
+[Deferred observations](tables/deferred-observations.flx) filters and
+sorts a deferred query in a compact pipeline, then materialises it with
+`#:`. [Monitoring](tables/monitoring.flx) builds a flat grouped summary
+with `=:/[.station]{…}` and explicitly writes the same CSV report.
 [Resampling](tables/resampling.flx) illustrates a tolerance-bounded as-of join.
 The station report calibrates filtered measurements and flags any that
 reach a configured limit.

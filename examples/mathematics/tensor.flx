@@ -8,13 +8,13 @@ pairs := arr.window [2n] [2n] signals
 --- Broadcast the calibration frame, not the paired trailing cells.
 
 difference/2 : [|z] -> [|z] -> [|z] => - $1 $2
-reference := form [1n 1n 2n] [10z 20z]
+reference := #*[1n 1n 2n] [10z 20z]
 corrections := @:[1 1] difference pairs reference
 corrected := arr.stack [2n] corrections
 
 --- A flipped [1,-1] kernel gives the forward difference.
 
-slope := arr.conv [2n] (form [2n] [1z -1z]) signals
+slope := arr.conv [2n] (#*[2n] [1z -1z]) signals
 
 !^ =>
     ! print (dim corrections, dim corrected, ,. corrected)
