@@ -1,0 +1,93 @@
+{
+  "schema": 1,
+  "training": [
+    {
+      "id": "functions",
+      "family": "scalar",
+      "path": "examples/basics/functions.flx",
+      "repetitions": 4,
+      "stdout_sha256": "cce95f1ae5a413740b2f1ef6603db3c808c9bd0ec0adb51d4dde430e0a0d06f5"
+    },
+    {
+      "id": "model",
+      "family": "tensor",
+      "path": "benchmarks/oeconomia/composite-model/canonical.flx",
+      "repetitions": 4,
+      "stdout_sha256": "3c143a406d44228c6c5acbd91661300ad23f3f6013a5e4714411127c48088b55"
+    },
+    {
+      "id": "ring",
+      "family": "exact",
+      "path": "examples/modules/algebra/ring-demo.flx",
+      "repetitions": 4,
+      "stdout_sha256": "09738bcf930db25546c0d91467d3bb50d229db8a0f4e69ac2d82c1dffeb4e099"
+    },
+    {
+      "id": "reconciliation",
+      "family": "relational",
+      "path": "benchmarks/oeconomia/composite-reconciliation/canonical.flx",
+      "repetitions": 3,
+      "stdout_sha256": "961c03d188a0d7181ff4051616c87ec98ca9f3baef5e29fa46c9a090deaaf0d7"
+    },
+    {
+      "id": "geometry",
+      "family": "modules",
+      "path": "examples/modules/geometry/demo.flx",
+      "repetitions": 3,
+      "stdout_sha256": "d5eb2207aa2a14ac8c8331a84df2c862dfa67e14b4b8fe54152c5794bc30db78"
+    },
+    {
+      "id": "stream",
+      "family": "stream",
+      "path": "benchmarks/oeconomia/composite-stream/canonical.flx",
+      "repetitions": 2,
+      "stdout_sha256": "2b989e4af0bd9fd0fe5bf974837d7e191900e5bbf620b31085d4461c3e7830a5"
+    },
+    {
+      "id": "settlement",
+      "family": "effects",
+      "path": "benchmarks/oeconomia/composite-effect/canonical.flx",
+      "repetitions": 2,
+      "stdout_sha256": "acd57d678aa4c16c822420da970e687e15a025f48e18d23f8ce25b25554e1680"
+    }
+  ],
+  "tuning": [
+    {
+      "id": "pipeline",
+      "family": "scalar",
+      "path": "examples/basics/pipeline.flx",
+      "repetitions": 1,
+      "stdout_sha256": "b9604986e5a1355fbcb7c7d264a368406a413dfd68440e8d97d951da79a62d99"
+    },
+    {
+      "id": "checked-batch",
+      "family": "tensor",
+      "path": "examples/modules/algebra/checked-batch-demo.flx",
+      "repetitions": 1,
+      "stdout_sha256": "bdb16bc6bd930e87f2890922b2baf248567496d75b5cd1072c272d75caafd793"
+    }
+  ],
+  "held_out": [
+    {
+      "id": "astronomy",
+      "family": "scientific-csv",
+      "path": "examples/applications/astronomy/main.flx",
+      "repetitions": 1,
+      "stdout_sha256": "42435bc10504b23dbd91f2b32caa841354026c7af8ed0c2dc67f45ed62c7c474"
+    },
+    {
+      "id": "concordance",
+      "family": "text-analytics",
+      "path": "examples/applications/concordance/main.flx",
+      "repetitions": 1,
+      "stdout_sha256": "333585de347295a1b5dbea7073eb4a7d338e66408533b59cf34c01600f79944f"
+    },
+    {
+      "id": "demand-control",
+      "family": "stream-demand",
+      "path": "benchmarks/oeconomia/composite-demand-control/canonical.flx",
+      "repetitions": 1,
+      "stdout_sha256": "0c7bc1c6a45194ed2638c37810b0e68c83964cb1f0a3224c8ca054bebb035f36"
+    }
+  ]
+}
