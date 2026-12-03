@@ -1162,6 +1162,31 @@ an empty table or across a module boundary. Unrelated records are never
 interchangeable merely because their fields coincide. Nominal parameters
 range over complete types; GADTs are unavailable.
 
+A module-root type alias uses `::=` instead of the nominal declaration `::`.
+It is an abbreviation in type annotations only: it does not introduce a
+constructor, representation, contextual instance, or numeric conversion.
+
+```flux
+reconerr ::
+    | rejected s
+money ::= d
+matrix[~a] ::= [|~a]
+outcome[~a] ::= !<~a^reconerr>
+```
+
+Supply all arguments to a parameterized alias in adjacent brackets.
+Aliases can refer to later aliases in the same module, but cycles and
+overly large expansions are rejected, even for unused declarations.
+Parameters are ordinary type variables, not shape, row, effect-row or
+constructor variables. Each parameter must occur in the alias body; unlike
+nominal types, aliases cannot have phantom parameters. A fixed dense shape
+may be abbreviated.
+
+An alias is private to its declaring source module. An exported function
+may use aliases in its authored signature; the checked interface exposes
+the expanded types. Importing an alias directly and declaring an alias
+inside a local block are not supported.
+
 `?= VALUE =>` evaluates VALUE once, then runs the first matching indented
 `PATTERN : BODY` arm with fresh immutable bindings. The arms must accept VALUE's
 type and share an output type. Incomplete matches and unreachable arms

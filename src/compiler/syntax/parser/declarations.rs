@@ -12,7 +12,10 @@ use crate::{
 use std::collections::HashSet;
 
 impl Parser {
-    fn annotation_links(&self, mut node: TypeAnnotation) -> PResult<TypeAnnotation> {
+    fn annotation_links(&self, node: TypeAnnotation) -> PResult<TypeAnnotation> {
+        self.expand_type_aliases(self.link_annotation(node)?)
+    }
+    pub(super) fn link_annotation(&self, mut node: TypeAnnotation) -> PResult<TypeAnnotation> {
         fn rewrite(p: &Parser, t: &mut TypeAnnotation) -> PResult<()> {
             use TypeAnnotationKind::*;
             match &mut t.kind {

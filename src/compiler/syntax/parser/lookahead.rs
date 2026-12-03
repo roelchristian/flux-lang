@@ -169,7 +169,20 @@ impl Parser {
             if matches!(n.as_str(), "" | "}") {
                 break;
             }
-            if self.def_at(i) {
+            if self.alias_head_at(i).is_some() {
+                if !root {
+                    return Err(Error::new(
+                        self.toks[i].start,
+                        "type aliases must be declared at module root",
+                    ));
+                }
+                if !type_names.insert(n.clone()) {
+                    return Err(Error::new(
+                        self.toks[i].start,
+                        format!("duplicate type {n}"),
+                    ));
+                }
+            } else if self.def_at(i) {
                 let type_head = self.type_head(i);
                 let is_type = type_head.is_some();
                 if is_type && matches!(n.as_str(), "array" | "cx") {

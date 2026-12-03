@@ -108,6 +108,7 @@ impl ModuleSyntax {
             eof: 0,
             scopes: Vec::new(),
             type_scopes: Vec::new(),
+            type_aliases: super::type_aliases::Aliases::default(),
             standard: standard_errors::variants("ioerr")
                 .iter()
                 .map(|v| (v.name.to_owned(), Binding::Constructor(v.payload.len())))
@@ -307,6 +308,17 @@ impl Parser {
                 .map(|n| (n.clone(), self.own_name(n)))
                 .collect(),
         );
+        // Install lexical alias names with synthetic identity so a block-local
+        // nominal type of the same spelling can still shadow the root alias.
+        let mut i = 0;
+        while let Some(end) = self.find(i, crate::layout::ITEM_BOUNDARIES, &[]) {
+            if self.alias_head_at(i).is_some() {
+                let name = self.at(i).to_owned();
+                let linked = super::type_aliases::alias_key(&self.own_name(&name));
+                self.type_scopes[0].insert(name, linked);
+            }
+            i = end + 1;
+        }
         let mut used_interfaces = vec![false; self.source_interfaces.len()];
         let mut used_aliases = HashSet::new();
         let mut p = Program {
@@ -408,6 +420,7 @@ impl Parser {
             }
             i = end + 1;
         }
+        self.collect_type_aliases()?;
         self.infer_hoisted_tacit_arities(tacit_arities)?;
         self.pos = 0;
         while !self.peek().is_empty() {
@@ -451,6 +464,11 @@ impl Parser {
                         && self.at(self.pos + 5) == "::"))
             {
                 p.context_instances.push(self.context_declaration()?);
+            } else if self.alias_head_at(self.pos).is_some() {
+                let Some(end) = self.find(self.pos, crate::layout::ITEM_BOUNDARIES, &[]) else {
+                    return self.err("expected a complete type alias declaration");
+                };
+                self.pos = end + 1;
             } else if self.def_at(self.pos) {
                 p.defs.push(self.definition(false)?);
             } else {
@@ -541,6 +559,14 @@ impl Parser {
                 });
             }
             if !found {
+                if self.type_scopes[0]
+                    .get(n)
+                    .is_some_and(|link| link == &super::type_aliases::alias_key(&linked))
+                {
+                    return self.err(format!(
+                        "type alias `{n}` is module-local and cannot be exported"
+                    ));
+                }
                 return self.err(format!("unknown export `{n}`"));
             }
         }
