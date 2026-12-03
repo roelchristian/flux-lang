@@ -1,7 +1,7 @@
-<< "res"
+<< res
 << "./reader-t.flx" : reader
 << "./state-t.flx" : state
->> (read_pair, choose, keep)
+>> read_pair choose keep
 
 -- Tokens are supplied by ReaderT. The cursor is a one-based StateT value,
 -- not a mutable reference. A mismatch returns the expected token and cursor.

@@ -1,13 +1,10 @@
-sq/1 => * . .
+sq => * . .
 affine/3 => + (* $1 $2) $3
 
-m: array[z] := form [2 3] [
-    1 2 3
-    4 5 6
-]
-v: array[z] := form [3] [10 20 30]
+m := [|[1z 2z 3z] [4z 5z 6z]]
+v := [|10z 20z 30z]
 corrected := + m v
-squares := @: &sq corrected
+squares := @: sq corrected
 totals := +/ squares
 
 !^ =>

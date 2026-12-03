@@ -1256,7 +1256,7 @@ fn every_runtime_registry_entry_has_a_strict_fixture() {
         "\0derivatio.sum-axes",
     ])
     // Internal checked dispatch for =.[.id] in language/clavis.rs (table and sequence).
-    .chain(["df.distinctby"])
+    .chain(["df.distinctby", "\0derivatio.sum-axes"])
     .chain(
         EFFECTS
             .iter()

@@ -1,5 +1,5 @@
-<< "dist"
-<< "rng"
+<< dist
+<< rng
 
 --- A distribution and its random stream are both explicit values.
 

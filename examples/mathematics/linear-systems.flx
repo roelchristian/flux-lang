@@ -1,5 +1,5 @@
-<< "lin"
-<< "arr"
+<< lin
+<< arr
 
 --- Solve A x = b exactly, even when A and b contain only naturals.
 

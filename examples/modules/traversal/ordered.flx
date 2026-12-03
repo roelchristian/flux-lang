@@ -1,4 +1,4 @@
->> (checked_rebuild, traverse)
+>> checked_rebuild traverse
 
 --- The codec reports a zero-based count, not a trusted proof of its shape law.
 --- Invalid counts are fatal; they are not a new absorbing effect value.

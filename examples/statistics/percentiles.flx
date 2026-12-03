@@ -1,7 +1,7 @@
 --- Interpolate in sorted order at position (count - 1) * p / 100.
 --- Rational input keeps interpolation exact; 0 and 100 give the extremes.
 
-<< "stat"
+<< stat
 
 xs := [14q 2q 8q 20q]
 at : q -> ?q => stat.percentile . (@= xs)

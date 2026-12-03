@@ -1,6 +1,6 @@
-<< "math"
-<< "num"
-<< "res"
+<< math
+<< num
+<< res
 
 f/1 : r -> r => - (* . .) 2r
 df/1 : r -> r => * 2r .

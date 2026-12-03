@@ -1,8 +1,8 @@
-<< "act"
-<< "res"
+<< act
+<< res
 << "./finalization.flx" : fin
 
->> (bracket_error, bracket, bracket_pair)
+>> bracket_error bracket bracket_pair
 
 bracket_error[~acquire, ~use, ~close] ::
     | acquisition_failed ~acquire

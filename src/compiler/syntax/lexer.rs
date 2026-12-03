@@ -765,7 +765,8 @@ pub(crate) fn lex_ordo(source: &str) -> Result<Vec<Token>, Error> {
 }
 
 /// Error used by interactive input to continue an open multiline comment.
-pub(crate) const UNTERMINATED_MULTILINE_COMMENT: &str = "unterminated multiline comment";
+#[doc(hidden)]
+pub const UNTERMINATED_MULTILINE_COMMENT: &str = "unterminated multiline comment";
 
 /// Kind of a comment opener at a byte boundary, shared by trivia consumers.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -805,7 +806,8 @@ pub(crate) fn gap_comments(
 /// Return the exclusive byte end of a line or nested multiline comment.
 /// `start` must point at an ASCII `--` or `{-` opener in `source`.
 /// Line comments exclude the line break; multiline comments include `-}`.
-pub(crate) fn source_comment_end(source: &str, start: usize) -> Result<usize, Error> {
+#[doc(hidden)]
+pub fn source_comment_end(source: &str, start: usize) -> Result<usize, Error> {
     let Some(kind) = source_comment_kind(source.as_bytes(), start) else {
         return Err(Error::new(start, "expected a comment opener"));
     };

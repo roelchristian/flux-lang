@@ -1,4 +1,4 @@
-<< "math"
+<< math
 
 --- Exact counts quickly exceed machine integer widths.
 
