@@ -38,7 +38,9 @@ close(a: array[r], b: array[r]): b :=
     < (?! >/ (,. (| (- a b)))) 1e-12r
 
 seed := [|1r -2r 3r 4r]
+
 -- Even parity reduces this grid to a 2×2 block with off-diagonal -1.
+
 energy := - 2.25r (math.sqrt (+ 1r (* 0.075r 0.075r)))
 ratio := - 2.325r energy
 eigenvector := [|1r ratio ratio 1r]
