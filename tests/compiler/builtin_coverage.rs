@@ -681,6 +681,31 @@ const ALGEBRA: &[Case] = &[
         "lin.lstsq 1e-12r (form [3 2] [1r 0r 0r 1r 0r 0r]) (form [3] [2r 3r 4r])",
         "ok array [2] [2 3]",
     ),
+    (
+        "lin.eigvalsh",
+        "lin.eigvalsh (form [2 2] [1r 0r 0r 2r])",
+        "ok array [2] [1 2]",
+    ),
+    (
+        "lin.eigh",
+        "lin.eigh (form [2 2] [1r 0r 0r 2r])",
+        "ok {values := array [2] [1 2]; vectors := array [2 2] [1 0 0 1]}",
+    ),
+    (
+        "lin.eigvalsh_range",
+        "lin.eigvalsh_range 2n 2n (form [2 2] [1r 0r 0r 2r])",
+        "ok array [1] [2]",
+    ),
+    (
+        "lin.eigh_range",
+        "lin.eigh_range 2n 2n (form [2 2] [1r 0r 0r 2r])",
+        "ok {values := array [1] [2]; vectors := array [2 1] [0 1]}",
+    ),
+    (
+        "lin.eigsh_apply",
+        "lin.eigsh_apply 1n 1n &. .{ basis := 1n, max_restarts := 0n, tolerance := 1e-12r }",
+        "ok {values := array [1] [1]; vectors := array [1 1] [1]; residuals := array [1] [0]; iterations := 2}",
+    ),
     ("cx.make", "cx.make 3r 4r", "cx(3, 4)"),
     ("cx.re", "cx.re a", "3"),
     ("cx.im", "cx.im a", "4"),

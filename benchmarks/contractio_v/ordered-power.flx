@@ -1,0 +1,33 @@
+<< lin
+
+a := |: (form [2n 2n] [2.00d 1.0d 0.000d 1d])
+b := form [3n 3n] [1e16r 1r -1e16r 0r 1r 0r 0r 1r 1r]
+c := form [2n 2n] [(/ 1z 2z) (/ 1z 3z) (/ 0z 1z) (/ 2z 3z)]
+z := form [2n 2n] [1z 1z 1z 0z]
+zn := form [2n 2n] [1n 1n 1n 0n]
+
+a2 := */: a a
+a4 := */: a2 a2
+a8 := */: a4 a4
+a13 := */: (*/: a a4) a8
+c2 := */: c c
+z2 := */: z z
+z4 := */: z2 z2
+z8 := */: z4 z4
+z13 := */: (*/: z z4) z8
+
+comparisons := ^ =>
+    a0 := ^? lin.pow a 0n
+    a1 := ^? lin.pow a 1n
+    powered_a := ^? lin.pow a 13n
+    powered_b := ^? lin.pow b 2n
+    powered_c := ^? lin.pow c 2n
+    powered_z := ^? lin.pow z 13n
+    powered_zn := ^? lin.pow zn 2n
+    ((== a0 (: d lin.eye 2n), ,. a1, == powered_a a13)
+    , (== powered_b (*/: b b), ?! (.: [1n 2n] powered_b))
+    , (== powered_c c2, == powered_z z13, == powered_zn (*/: zn zn))
+    )
+
+!^ =>
+    ! print comparisons

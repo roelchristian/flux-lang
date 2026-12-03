@@ -534,7 +534,8 @@ impl Eval<'_> {
             }
             Reduce => return Err(invariant(span, "checked reduce requires operand evidence")),
             LinEye | LinDiag | LinTrace | LinNorm | LinFrob | LinDet | LinRank | LinSolve
-            | LinInv | LinPow | LinLu | LinQr | LinCholesky | LinLstsq => {
+            | LinInv | LinPow | LinLu | LinQr | LinCholesky | LinLstsq | LinEigvalsh | LinEigh
+            | LinEigvalshRange | LinEighRange | LinEigshApply => {
                 return Err(invariant(
                     span,
                     "checked linear algebra requires operand evidence",
