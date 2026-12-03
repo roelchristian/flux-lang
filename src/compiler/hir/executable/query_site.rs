@@ -1,9 +1,12 @@
 //! Exact HIR-origin proof for one query barrier and its strict terminal.
-//! Owned terminal calls cannot accept an opaque, previously stored plan.
+//! Owned terminals accept only an inline producer or an independently
+//! resolved same-frame immutable alias of that producer. Storage itself
+//! is not evidence of an executable plan.
 use super::super::kernel_call::native_whole_type;
 use super::*;
 
 pub(crate) const QUERY_DEMAND_PLAN_LIMIT: usize = 24;
+const QUERY_LOCAL_ALIAS_LIMIT: u8 = 32;
 
 /// This type fits a register; it does not itself authorize invocation.
 pub(super) fn reshape_signature(ty: &Type) -> bool {
@@ -63,14 +66,37 @@ impl QuerySite {
         owner(flow.body)
     }
 
-    fn inline_plan(
+    fn owned_plan(
         source: &HirProgram,
         mut id: ExprId,
         bindings: &captura::CapturaBindings,
         owner: &impl Fn(ExprId) -> Option<FunctionId>,
     ) -> Option<()> {
         let ir = ExecutionIr::from_prepared(source);
-        for _ in 0..QUERY_DEMAND_PLAN_LIMIT {
+        let slots = source.lexical_slots()?;
+        let mut stages = QUERY_DEMAND_PLAN_LIMIT;
+        let mut aliases = QUERY_LOCAL_ALIAS_LIMIT;
+        loop {
+            let node = source.arena.get(id.0)?;
+            if let ExprKind::Load(symbol) = &node.kind {
+                aliases = aliases.checked_sub(1)?;
+                let bound = slots.binding(*symbol)?;
+                if bound.layout == LayoutId::ROOT
+                    || slots.read(id) != Some(crate::hir::DirectSlot::Current(bound.index))
+                {
+                    return None;
+                }
+                // The successful read still uses the authored bytecode and
+                // initialization checks. Do not descend through arbitrary
+                // producers or use another activation's value as its proof.
+                let value = bindings.immutable_value(*symbol)?;
+                if source.arena.get(value.0)?.ty != node.ty || node.ty.query_row().is_none() {
+                    return None;
+                }
+                id = value;
+                continue;
+            }
+            stages = stages.checked_sub(1)?;
             let call = ir.kernel_call(id)?;
             if call.lift().is_some() || !native_whole_type(call.result()) {
                 return None;
@@ -96,7 +122,6 @@ impl QuerySite {
                 _ => return None,
             }
         }
-        None
     }
 
     pub(super) fn admit(
@@ -117,7 +142,7 @@ impl QuerySite {
                 if source.arena.get(input.0)?.ty.query_row()? != row.as_ref() {
                     return None;
                 }
-                Self::inline_plan(source, *input, bindings, &owner)?;
+                Self::owned_plan(source, *input, bindings, &owner)?;
                 None
             }
             (CoreOp::QueryReshape, args) => Some(Self::reshape_callback(
@@ -197,13 +222,42 @@ mod tests {
         assert!(verify::module(simple, &image).is_err());
     }
 
+    const TERMINAL: &str = "query.run (query.limit 1n (query.reshape &checked (query.from input)))";
+    const STORED: &str = include_str!("../../../../benchmarks/query_aliases/stored-repeat.flx");
+    const OPAQUE: &str = include_str!("../../../../benchmarks/query_aliases/opaque-formal.flx");
+    const ESCAPED: &str = include_str!("../../../../benchmarks/query_aliases/opaque-returned.flx");
+
     #[test]
-    fn opaque_plan_is_not_an_owned_query_terminal() {
-        let opaque = OWNED.replace(
-            "query.run (query.limit 1n (query.reshape &checked (query.from input)))",
-            "staged := query.limit 1n (query.reshape &checked (query.from input))\n    query.run staged",
-        );
-        let syntax = crate::parser::parse(&opaque).unwrap();
+    fn stored_local_terminal_cannot_be_relabelled_or_downgraded() {
+        let syntax = crate::parser::parse(STORED).unwrap();
+        let prepared = crate::semantic::prepare(&syntax, crate::semantic::Mode::Script).unwrap();
+        let ir = prepared.execution_ir();
+        let mut image = lower::islands(ir).unwrap();
+        verify::module(ir, &image).unwrap();
+        let terminals: Vec<_> = image
+            .sites
+            .iter()
+            .enumerate()
+            .filter_map(|(i, call)| match call.callee {
+                Callee::Query(site) if site.operation == CoreOp::QueryMaterialize => {
+                    Some((i, site))
+                }
+                _ => None,
+            })
+            .collect();
+        let [(first, a), (second, b)] = terminals.as_slice() else {
+            panic!("expected two independently verified materializations");
+        };
+        image.sites[*first].callee = Callee::Query(*b);
+        assert!(verify::module(ir, &image).is_err());
+        image.sites[*first].callee = Callee::Query(*a);
+        image.sites[*second].callee =
+            Callee::Native(super::super::super::NativeKernelSite::admit(ir, b.origin).unwrap());
+        assert!(verify::module(ir, &image).is_err());
+    }
+
+    fn terminal_owner(source: &str) -> bool {
+        let syntax = crate::parser::parse(source).unwrap();
         let plan = crate::semantic::prepare(&syntax, crate::semantic::Mode::Script).unwrap();
         let ir = plan.execution_ir();
         let source = ir.program();
@@ -214,12 +268,40 @@ mod tests {
                     .is_some_and(|call| call.operation() == CoreOp::QueryMaterialize)
             })
             .unwrap();
-        assert!(QuerySite::admit(
+        QuerySite::admit(
             source,
             terminal,
             &captura::CapturaBindings::new(source, true),
-            |_| Some(FunctionId(0))
+            |_| Some(FunctionId(0)),
         )
-        .is_none());
+        .is_some()
+    }
+
+    #[test]
+    fn opaque_formals_and_nonlocal_queries_are_not_owned_terminal_producers() {
+        assert!(!terminal_owner(OPAQUE));
+        assert!(!terminal_owner(ESCAPED));
+        let captured = OWNED.replace(
+            TERMINAL,
+            "staged := query.limit 1n (query.reshape &checked (query.from input))\n    read(x:z):#.{id:z} := query.run staged\n    read 0z",
+        );
+        assert!(!terminal_owner(&captured));
+    }
+
+    #[test]
+    fn alias_budget_is_independent_of_the_query_stage_budget() {
+        let template = |count| {
+            let mut bindings =
+                String::from("q0 := query.limit 1n (query.reshape &checked (query.from input))");
+            for i in 1..count {
+                use std::fmt::Write;
+                write!(bindings, "\n    q{i} := q{}", i - 1).unwrap();
+            }
+            use std::fmt::Write;
+            write!(bindings, "\n    query.run q{}", count - 1).unwrap();
+            OWNED.replace(TERMINAL, &bindings)
+        };
+        assert!(terminal_owner(&template(QUERY_LOCAL_ALIAS_LIMIT)));
+        assert!(!terminal_owner(&template(QUERY_LOCAL_ALIAS_LIMIT + 1)));
     }
 }

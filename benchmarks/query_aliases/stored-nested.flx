@@ -1,0 +1,15 @@
+<< query
+rows := #: .{id:=[1z 2z]}
+run(gate:z, input:#.{id:z}):#.{id:z} :=
+    inner(t:#.{id:z}):#.{id:z} :=
+        proof := // 1z gate
+        t
+    outer(t:#.{id:z}):#.{id:z} :=
+        saved := query.reshape &inner (query.from t)
+        query.run saved
+    pending := query.limit 1n (query.reshape &outer (query.from input))
+    query.run pending
+!^ =>
+    ! print "before"
+    ! print (:# run 1z rows)
+    ! print "after"

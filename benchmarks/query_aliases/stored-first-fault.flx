@@ -1,0 +1,17 @@
+<< query
+rows := #: .{id:=[1z 2z]}
+run(gate:z, input:#.{id:z}):#.{id:z} :=
+    earlier(t:#.{id:z}):#.{id:z} :=
+        proof := // 1z gate
+        t
+    later(t:#.{id:z}):#.{id:z} :=
+        proof := // 2z gate
+        t
+    plan := query.reshape &earlier (query.from input)
+    staged := query.reshape &later plan
+    empty := query.limit 0n staged
+    query.run empty
+!^ =>
+    ! print "before"
+    ! print (:# run 0z rows)
+    ! print "after"
