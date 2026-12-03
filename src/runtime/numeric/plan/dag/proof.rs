@@ -187,12 +187,13 @@ impl<'a> Candidate<'a> {
             kernels: 0,
             fork: false,
             mapped: false,
+            checked_real: false,
             run_shape,
         };
         self.visit(p, self.root, depth, true, &mut proof, &lookup)?;
         if proof.next != self.count
             || proof.kernels < 2
-            || (!proof.fork && !proof.mapped && lane_root == self.root)
+            || (!proof.fork && !proof.mapped && !proof.checked_real && lane_root == self.root)
         {
             return None;
         }
@@ -298,6 +299,9 @@ impl<'a> Candidate<'a> {
                 if stage.input.is_some() {
                     return None;
                 }
+                // A partial real chain is not eligible for the committed
+                // staged schedule. A ready chain can still retry on fault.
+                proof.checked_real |= checked.checked_real();
                 if let Source::Binary(..) = checked {
                     proof.fork |= self.shape_at(stage.children[0])?.is_some()
                         && self.shape_at(stage.children[1])?.is_some();
@@ -357,6 +361,7 @@ struct Walk {
     kernels: usize,
     fork: bool,
     mapped: bool,
+    checked_real: bool,
     run_shape: Shape,
 }
 

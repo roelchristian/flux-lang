@@ -7,7 +7,10 @@ at_three := poly.eval cs 3q
 slope := poly.deriv cs
 area := poly.integ [1z -2z 3z]
 product := poly.mul [1z 1z] [1z -1z]
+grid := form [2n 2n] [0q 1q 2q 3q]
+batch := poly.eval cs grid
 
 !^ =>
     ! print (at_three, slope, area)
     ! print (product, poly.degree product, poly.degree [0z 0z])
+    ! print (dim batch, ,. batch)

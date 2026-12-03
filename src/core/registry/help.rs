@@ -389,6 +389,18 @@ impl Builtin {
                 "Compute valid convolution over distinct one-based axes. A kernel axis corresponds to the axis in the same list position. Flipped kernel weights are accumulated in checked numeric order without intermediate windows.",
                 None,
             ),
+            LinEigvalsh | LinEigh => (
+                "Return the ascending spectrum of a finite, exactly symmetric square real matrix. lin.eigh also returns orthonormal real eigenvectors in columns. Repeated eigenvalues keep their multiplicity; no particular basis inside a repeated eigenspace is specified.",
+                Some("<< lin\na := form [2 2] [2r 1r 1r 2r]\nresult := lin.eigh a"),
+            ),
+            LinEigvalshRange | LinEighRange => (
+                "Compute only the inclusive one-based positions LO through HI of the ascending spectrum of a finite, exactly symmetric square real matrix. Arguments are LO HI A. lin.eigh_range returns corresponding eigenvectors in columns.",
+                None,
+            ),
+            LinEigshApply => (
+                "Approximate the lowest Ritz pairs from repeated applications of a pure unary real vector operator, without constructing a dense input matrix. Arguments are N K F OPTS. Options are basis, max_restarts and tolerance; iterations counts operator applications. Accepted residuals do not certify global eigenvalue positions.",
+                None,
+            ),
             LinSolve => (
                 "Solve A x = B. A must be square and B must be a vector or a matrix of right-hand-side columns, with the same leading dimension as A. The output keeps B's rank. Exact input returns rationals; real input returns binary64. Shape errors, singularity and nonfinite real results are linerr values. Host resource failures remain fatal.",
                 Some("<< \"lin\"\n\nout := lin.solve (form [2 2] [2z 1z 1z 2z]) (form [2] [1z 0z])"),

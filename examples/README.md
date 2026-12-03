@@ -89,6 +89,9 @@ arithmetic, separate frames and one declared broadcast relation. Move on to
 [numerical plans](mathematics/numerical-plans.flx),
 [exact linear systems](mathematics/linear-systems.flx) and
 [real least-squares fitting](mathematics/least-squares.flx).
+[Batched mathematics](mathematics/batched/demo.flx) uses trailing rank cells
+for means and determinants, then explicitly traverses and stacks the
+matrix results of inverse, solve and QR.
 
 ## 4. Analyse structured observations
 

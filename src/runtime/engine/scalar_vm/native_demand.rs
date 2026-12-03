@@ -2,7 +2,7 @@
 //! token owns its cursor; this envelope owns the ordinary callable lease and
 //! the exact authored terminal destination on the shared ordered return stack.
 use super::super::call_args::CallArgs;
-use super::{traversal_demand::TraversalPending, *};
+use super::{spectral_demand::SpectralPending, traversal_demand::TraversalPending, *};
 use crate::hir_eval::{
     relational::query::demand::Pending as PendingQuery, resources, streams::PendingCollect,
 };
@@ -12,6 +12,7 @@ pub(super) enum NativeFamily {
     Stream,
     Query,
     Traversal,
+    Spectral,
 }
 
 impl NativeFamily {
@@ -20,6 +21,7 @@ impl NativeFamily {
             Self::Stream => Event::VmStreamCallbackEnter,
             Self::Query => Event::VmQueryCallbackEnter,
             Self::Traversal => Event::VmTraversalCallbackEnter,
+            Self::Spectral => Event::VmSpectralCallbackEnter,
         }
     }
     fn returned(self) -> Event {
@@ -27,6 +29,7 @@ impl NativeFamily {
             Self::Stream => Event::VmStreamCallbackReturn,
             Self::Query => Event::VmQueryCallbackReturn,
             Self::Traversal => Event::VmTraversalCallbackReturn,
+            Self::Spectral => Event::VmSpectralCallbackReturn,
         }
     }
     fn publication(self) -> Event {
@@ -34,6 +37,7 @@ impl NativeFamily {
             Self::Stream => Event::VmStreamPublication,
             Self::Query => Event::VmQueryPublication,
             Self::Traversal => Event::VmTraversalPublication,
+            Self::Spectral => Event::VmSpectralPublication,
         }
     }
 }
@@ -44,6 +48,7 @@ pub(super) enum NativePending {
     Stream(PendingCollect),
     Query(PendingQuery),
     Traversal(TraversalPending),
+    Spectral(SpectralPending),
 }
 
 impl NativePending {
@@ -54,6 +59,7 @@ impl NativePending {
             }
             Self::Query(pending) => super::query_demand::query_step(pending.accept(eval, value)?),
             Self::Traversal(pending) => pending.accept(eval, value),
+            Self::Spectral(pending) => pending.accept(eval, value),
         }
     }
 }
