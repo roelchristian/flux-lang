@@ -1,0 +1,17 @@
+make(s:z):n -> z := =>
+    first(k:n):z := ? =>
+        = k 0n : s
+        _ : + 1z (second (- k 1n))
+    second(k:n):z := ? =>
+        = k 0n : s
+        _ : + 2z (first (- k 1n))
+    &first
+late(x:z):z -> z := =>
+    alias := &future
+    next := + x 1z
+    future(y:z):z := + next y
+    alias
+!^ =>
+    a := make 10z
+    b := make 30z
+    ! print (@ a 4n, @ b 5n, @ a 1n, @ (late 4z) 8z)

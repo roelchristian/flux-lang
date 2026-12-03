@@ -272,6 +272,49 @@ skipped := stream.drop 20000n scanned
     }
 
     #[test]
+    fn registrum_cancels_at_the_same_scalar_checkpoint_as_the_reference() {
+        use crate::{
+            parser::parse,
+            semantic::{prepare, Mode},
+            FsInput, RuntimeOptions,
+        };
+        let source = r#"
+loop(n:n, acc:n):n := ? =>
+    = n 0n : acc
+    _ : loop (- n 1n) (+ acc 1n)
+!^ =>
+    ! print "before"
+    ! print loop 1000n 0n
+"#;
+        let parsed = parse(source).unwrap();
+        let prepared = prepare(&parsed, Mode::Script).unwrap();
+        let run = |vm, cutoff| {
+            crate::hir_eval::with_registrum(vm, || {
+                CANCEL_IN_POLLS.set(Some(cutoff));
+                let token = CancellationToken::new();
+                let mut sink = Vec::new();
+                let result = prepared.run_with_host_cancellation(
+                    &mut FsInput,
+                    &mut std::io::empty(),
+                    &[],
+                    &mut sink,
+                    RuntimeOptions::default(),
+                    &token,
+                );
+                CANCEL_IN_POLLS.set(None);
+                let failure = result.unwrap_err();
+                assert!(token.is_cancelled());
+                assert_eq!(failure.message, "R0001: execution cancelled");
+                (sink, failure)
+            })
+        };
+        for cutoff in [0, 12, 45, 60, 391, 1024, 4096] {
+            assert_eq!(run(false, cutoff), run(true, cutoff), "poll {cutoff}");
+        }
+        assert_eq!(run(true, 4096).0, b"before\n");
+    }
+
+    #[test]
     fn ordinary_and_controlled_nested_scopes_restore_the_outer_signal() {
         let outer = CancellationToken::new();
         let inner = CancellationToken::new();

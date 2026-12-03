@@ -1,0 +1,8 @@
+make(x: z): z -> z := =>
+    unrelated := .. 1z 512z
+    base := + x (: z (# unrelated))
+    local(y: z): z := + base y
+    &local
+call(f: z -> z): z := @ f 7z
+!^ =>
+    ! print (+/ (@: call (@: make (.. 1z 200z))))

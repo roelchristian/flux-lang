@@ -1,0 +1,6 @@
+choose(value: ?z): z := ?= value =>
+    ?0 : * (* 8z 8z) 0z
+    ?1 item : + item 2z
+
+!^ =>
+    ! print choose (?1 7z)

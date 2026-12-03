@@ -1,0 +1,982 @@
+//! Opt-in iterative execution of the independently verified scalar image.
+//! HIR still owns lexical frame leases, the shared call ABI and host actions.
+use super::{
+    continuatio::{FoldSite, PendingFold, ReadyFold, Resumed, Step as FoldStep},
+    control::Control,
+    error,
+    execution::Evaluation,
+    invariant,
+    measure::Event,
+    Eval, LexicalEnv, R,
+};
+use crate::{
+    hir::{
+        executable::{Binding, Callee, ExecutableModule, FunctionId, Instruction, Origin, Pc, Reg},
+        Definition, ExecutionIr, ExprId, HirProgram, KernelFamily, Span,
+    },
+    hir_eval::{as_bool, resources::TrackedVec, wide, Function, V},
+    resolve::SymbolId,
+    types::Type,
+};
+use std::cell::Cell;
+
+thread_local! {
+    static ENABLED: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Scoped developer-only execution opt-in used by the CLI and differential
+/// tests. Nested invocations and unwinding restore the previous selection.
+#[doc(hidden)]
+pub fn with_registrum<T>(enabled: bool, run: impl FnOnce() -> T) -> T {
+    struct Restore(bool);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            ENABLED.set(self.0);
+        }
+    }
+    let _reset = Restore(ENABLED.replace(enabled));
+    run()
+}
+
+pub(super) struct Image {
+    code: ExecutableModule,
+    bodies: Vec<Option<FunctionId>>,
+}
+
+pub(super) struct Images {
+    scalar: [Option<Image>; 2],
+    folds: Box<[FoldSite]>,
+}
+
+impl Images {
+    pub(super) fn eligible(
+        &self,
+        eval: &Eval<'_>,
+        body: ExprId,
+        env: usize,
+    ) -> Option<(&Image, FunctionId)> {
+        self.eligible_edge(eval, body, env, None)
+    }
+
+    pub(super) fn eligible_edge(
+        &self,
+        eval: &Eval<'_>,
+        body: ExprId,
+        env: usize,
+        selected_arm: Option<Origin>,
+    ) -> Option<(&Image, FunctionId)> {
+        self.scalar.iter().flatten().find_map(|image| {
+            let function = image.body(body)?;
+            let origin = image.code.functions[function.0 as usize].origin;
+            if matches!(origin, Origin::MatchArm { .. } | Origin::RecoveryArm { .. })
+                && selected_arm != Some(origin)
+            {
+                return None;
+            }
+            image
+                .eligible(eval, function, env)
+                .then_some((image, function))
+        })
+    }
+
+    pub(super) fn fold_site(&self, origin: ExprId) -> Option<FoldSite> {
+        self.folds
+            .binary_search_by_key(&origin.0, |site| site.origin.0)
+            .ok()
+            .map(|index| self.folds[index])
+    }
+}
+
+pub(super) fn admit(program: &HirProgram) -> R<Option<Images>> {
+    if !ENABLED.get() {
+        return Ok(None);
+    }
+    let ir = ExecutionIr::from_prepared(program);
+    let root = ExecutableModule::admit(ir).map_err(Control::Fatal)?;
+    let scoped = program.arena.iter().any(|node| match &node.kind {
+        crate::hir::ExprKind::Closure { .. }
+        | crate::hir::ExprKind::Match { .. }
+        | crate::hir::ExprKind::Recover { .. } => true,
+        crate::hir::ExprKind::Block { steps, .. }
+        | crate::hir::ExprKind::Fallible { steps, .. } => steps
+            .iter()
+            .any(|step| matches!(step, crate::hir::Step::Define(def) if !def.formals.is_empty())),
+        _ => false,
+    });
+    let islands = if root.is_none() || scoped {
+        ExecutableModule::admit_islands(ir).map_err(Control::Fatal)?
+    } else {
+        None
+    };
+    if root.is_none() && islands.is_none() {
+        return Ok(None);
+    }
+    let scalar = [root, islands].map(|code| code.map(|code| Image::new(code, program.arena.len())));
+    let folds = (0..program.arena.len())
+        .filter_map(|index| FoldSite::admit(ir, ExprId(index)))
+        .filter(|site| site.verify(ir))
+        .collect();
+    Ok(Some(Images { scalar, folds }))
+}
+
+impl Image {
+    fn new(code: ExecutableModule, arena_len: usize) -> Self {
+        let mut bodies = vec![None; arena_len];
+        for (index, function) in code.functions.iter().enumerate() {
+            let body = code.code[function.start.0 as usize].source;
+            bodies[body.0] = Some(FunctionId(index as u32));
+        }
+        Self { code, bodies }
+    }
+
+    fn body(&self, body: ExprId) -> Option<FunctionId> {
+        self.bodies.get(body.0).copied().flatten()
+    }
+
+    pub(super) fn eligible(&self, eval: &Eval<'_>, function: FunctionId, env: usize) -> bool {
+        use super::evidence::FrameEvidence;
+        let info = &self.code.functions[function.0 as usize];
+        if info.variables.is_empty() {
+            return true;
+        }
+        let evidence = &eval.frames[env].evidence;
+        let body = self.code.code[info.start.0 as usize].source;
+        let eligible = matches!(evidence, FrameEvidence::Compact(descriptor, _) if descriptor.body == body)
+            && info.variables.iter().all(|&variable| {
+                evidence
+                    .compact_type(variable)
+                    .is_some_and(ExecutableModule::supports_primitive)
+            });
+        eval.record(if eligible {
+            Event::VmCompactBodyEntry
+        } else {
+            Event::VmEvidenceDecline
+        });
+        eligible
+    }
+
+    fn declaration<'a>(
+        &self,
+        program: &'a HirProgram,
+        function: FunctionId,
+    ) -> Option<&'a Definition> {
+        self.code.functions[function.0 as usize]
+            .origin
+            .definition(program)
+    }
+
+    fn start(
+        &self,
+        function: FunctionId,
+        env: usize,
+        base: usize,
+        scopes_base: usize,
+    ) -> Activation {
+        Activation {
+            function,
+            pc: self.code.functions[function.0 as usize].start,
+            env,
+            base,
+            scopes_base,
+            fresh: true,
+            retained: 0,
+        }
+    }
+}
+
+/// Cursor over one function's operand/register window. Arguments still live
+/// in an existing checked lexical activation; only temporaries live here.
+struct Activation {
+    function: FunctionId,
+    pc: Pc,
+    env: usize,
+    base: usize,
+    scopes_base: usize,
+    fresh: bool,
+    retained: u16,
+}
+
+struct Continuation {
+    caller: Activation,
+    dest: Reg,
+    mark: usize,
+}
+
+struct Expression {
+    mark: usize,
+    resolved: Option<V>,
+    builtin: bool,
+}
+
+struct Machine<'a> {
+    image: &'a Image,
+    regs: TrackedVec<Option<V>>,
+    scopes: TrackedVec<Expression>,
+    continuations: TrackedVec<Continuation>,
+    active: Activation,
+    // An authored arm or tail callable inherits its eval-entry reclamation
+    // mark but replaces its logical depth slot instead of nesting it.
+    entering_mark: Option<usize>,
+}
+
+pub(super) fn run(
+    eval: &mut Eval<'_>,
+    image: &Image,
+    function: FunctionId,
+    env: usize,
+    entry: (usize, u16),
+) -> R<V> {
+    let (entry_mark, retained) = entry;
+    let depth = eval.depth;
+    let mut vm = Machine {
+        image,
+        regs: TrackedVec::new(),
+        scopes: TrackedVec::new(),
+        continuations: TrackedVec::new(),
+        active: image.start(function, env, 0, 0),
+        entering_mark: Some(entry_mark),
+    };
+    vm.active.retained = retained;
+    let result = vm.execute(eval, None);
+    // The reference stack would have unwound each with_expression scope on
+    // failure. Reset only this bridge's contribution, including on cancel.
+    eval.depth = depth;
+    result
+}
+
+/// The strict fold's driver and verified scalar callback code share one
+/// iterative machine. A non-scalar prefix can use the ordinary application
+/// bridge once; supported scalar callbacks return directly to the fold driver
+/// without a Rust stack bridge for each iteration.
+pub(super) fn run_fold<'a>(
+    eval: &mut Eval<'_>,
+    images: &'a Images,
+    f: V,
+    seed: V,
+    source: V,
+    span: Span,
+) -> R<V> {
+    let depth = eval.depth;
+    let ready = ReadyFold::start(f, seed, source, span)?;
+    let step = ready.step(eval.frames.len());
+    let (entry, pending) = match advance_fold(eval, images, step)? {
+        FoldDispatch::Call(entry, pending) => (entry, pending),
+        FoldDispatch::Done(value) => return Ok(value),
+    };
+    let mut vm = Machine {
+        image: entry.image,
+        regs: TrackedVec::new(),
+        scopes: TrackedVec::new(),
+        continuations: TrackedVec::new(),
+        active: entry.image.start(entry.function, entry.env, 0, 0),
+        entering_mark: Some(entry.body_mark),
+    };
+    let mut pending = Some(pending);
+    let mut call_mark = entry.application_mark;
+    let mut callback_span = entry.span;
+    let mut receive = |vm: &mut Machine<'a>, eval: &mut Eval<'_>, value: V| {
+        let value = wide::guard_value(value).map_err(|why| error(callback_span, why))?;
+        eval.finish_frame_scope(call_mark, &value, |_| true);
+        eval.record(Event::VmFoldCallbackVmReturn);
+        let returned = pending
+            .take()
+            .ok_or_else(|| invariant(span, "missing native callback return token"))?;
+        let next = finish_fold_callback(eval, returned, value)?;
+        match advance_fold(eval, images, next)? {
+            FoldDispatch::Done(value) => Ok(Some(value)),
+            FoldDispatch::Call(entry, resume) => {
+                pending = Some(resume);
+                call_mark = entry.application_mark;
+                callback_span = entry.span;
+                vm.regs.truncate(0);
+                vm.image = entry.image;
+                vm.active = entry.image.start(entry.function, entry.env, 0, 0);
+                vm.entering_mark = Some(entry.body_mark);
+                Ok(None)
+            }
+        }
+    };
+    let result = vm.execute(eval, Some(&mut receive));
+    eval.depth = depth;
+    result
+}
+
+struct FoldEntry<'a> {
+    image: &'a Image,
+    function: FunctionId,
+    env: usize,
+    /// Preserve the frame prepared by the application while its body is
+    /// live, including during any ordinary tail transfer by that body.
+    body_mark: usize,
+    /// Clean up the application frame only after delivery of its result.
+    application_mark: usize,
+    span: Span,
+}
+
+enum FoldDispatch<'a> {
+    Done(V),
+    Call(FoldEntry<'a>, PendingFold),
+}
+
+/// Only an ordinary user callable can begin the native protocol. A known
+/// direct scalar callback or a code image with a checked candidate closure
+/// can make progress. Authority and contextual dispatch are never checked
+/// early or inferred from successful callback execution.
+pub(super) fn can_resume_fold(program: &HirProgram, value: &V, images: &Images) -> bool {
+    use crate::hir::ExprKind;
+    let V::Fun(f) = value else {
+        return false;
+    };
+    let Function::User { descriptor, .. } = &f.code else {
+        return false;
+    };
+    let has_executable_body = |body: ExprId| {
+        matches!(program.node(body).ty, Type::Prim(_))
+            && images
+                .scalar
+                .iter()
+                .flatten()
+                .any(|image| image.body(body).is_some())
+    };
+    if has_executable_body(descriptor.body) {
+        return true;
+    }
+    // Support the exact, statically known falling-through closure body, not
+    // an arbitrary computed or branched function result. The checked
+    // first stage still evaluates all its steps in the original order.
+    let body = match &program.node(descriptor.body).kind {
+        ExprKind::Block {
+            suspended: false,
+            tail: Some(tail),
+            ..
+        } => *tail,
+        _ => descriptor.body,
+    };
+    matches!(program.node(body).kind, ExprKind::Closure { body, .. } if has_executable_body(body))
+}
+
+fn finish_fold_callback(eval: &mut Eval<'_>, pending: PendingFold, value: V) -> R<FoldStep> {
+    eval.record(Event::VmFoldCallbackResume);
+    Ok(match pending.resume(Ok(value))? {
+        Resumed::Call(callback) => FoldStep::Call(callback),
+        Resumed::Element(completed) => completed
+            .finish(|mark, value| eval.finish_frame_scope(mark, value, |_| true))
+            .step(eval.frames.len()),
+    })
+}
+
+fn advance_fold<'a>(
+    eval: &mut Eval<'_>,
+    images: &'a Images,
+    mut step: FoldStep,
+) -> R<FoldDispatch<'a>> {
+    use super::call_args::CallArgs;
+    loop {
+        let call = match step {
+            FoldStep::Call(call) => call,
+            FoldStep::Done(value) => return Ok(FoldDispatch::Done(value)),
+        };
+        let mark = eval.frames.len();
+        let frame_free = Eval::application_frame_free(&call.callee, 1, None);
+        let prepared = eval.prepare_apply(
+            call.callee,
+            CallArgs::unary(call.argument),
+            None,
+            None,
+            call.span,
+            None,
+        )?;
+        if let Evaluation::Next(body, env) | Evaluation::Guarded(body, env) = prepared {
+            // Closed scalar output cannot retain a callback frame or require
+            // a deferred shape guard. Callable results and unchecked evidence
+            // keep the existing application and ownership boundary.
+            let node = eval.p.node(body);
+            if matches!(node.ty, Type::Prim(_)) {
+                if let Some((image, function)) = images.eligible(eval, body, env) {
+                    return Ok(FoldDispatch::Call(
+                        FoldEntry {
+                            image,
+                            function,
+                            env,
+                            body_mark: eval.frames.len(),
+                            application_mark: mark,
+                            span: node.span,
+                        },
+                        call.return_to,
+                    ));
+                }
+            }
+        }
+        let value = eval.finish_application(prepared, mark, frame_free)?;
+        step = finish_fold_callback(eval, call.return_to, value)?;
+    }
+}
+
+type RootReturn<'a, 'h, 'f> = dyn FnMut(&mut Machine<'a>, &mut Eval<'h>, V) -> R<Option<V>> + 'f;
+
+impl<'a> Machine<'a> {
+    fn index(&self, reg: Reg, span: Span) -> R<usize> {
+        let formals = self.image.code.functions[self.active.function.0 as usize].arity;
+        let index = reg
+            .0
+            .checked_sub(formals)
+            .ok_or_else(|| invariant(span, "formal used as a VM temporary"))?;
+        Ok(self.active.base + usize::from(index))
+    }
+
+    fn take(&mut self, reg: Reg, span: Span) -> R<V> {
+        let index = self.index(reg, span)?;
+        self.regs
+            .get_mut(index)
+            .and_then(Option::take)
+            .ok_or_else(|| invariant(span, "uninitialized verified scalar register"))
+    }
+
+    fn put(&mut self, reg: Reg, value: V, span: Span) -> R<()> {
+        let index = self.index(reg, span)?;
+        let cell = self
+            .regs
+            .get_mut(index)
+            .ok_or_else(|| invariant(span, "invalid verified scalar destination"))?;
+        *cell = Some(value);
+        Ok(())
+    }
+
+    fn exit_expression(&mut self, eval: &mut Eval<'_>, span: Span) -> R<Expression> {
+        let scope = self
+            .scopes
+            .pop()
+            .ok_or_else(|| invariant(span, "missing VM expression scope"))?;
+        eval.depth -= 1;
+        Ok(scope)
+    }
+
+    fn end_value(&mut self, eval: &mut Eval<'_>, reg: Reg, span: Span) -> R<()> {
+        let scope = self.exit_expression(eval, span)?;
+        let mut value = wide::guard_value(self.take(reg, span)?).map_err(|why| error(span, why))?;
+        if scope.builtin {
+            value = wide::guard_embedded(value).map_err(|why| error(span, why))?;
+        }
+        let callable = self.image.code.register_callable(self.active.function, reg);
+        if let Some(signature) = callable {
+            value = Eval::specialize_result(value, signature.clone());
+        }
+        let whole = self.image.code.register_whole(self.active.function, reg);
+        eval.finish_frame_scope(scope.mark, &value, |eval| {
+            callable.is_none() && whole.is_none_or(|ty| eval.frame_free_at(ty, self.active.env))
+        });
+        self.put(reg, value, span)
+    }
+
+    fn binding(&self, program: &HirProgram, binding: Binding, span: Span) -> R<(usize, SymbolId)> {
+        match binding {
+            Binding::Formal(id) => self.image.code.functions[self.active.function.0 as usize]
+                .origin
+                .formals(program)
+                .and_then(|formals| formals.get(usize::from(id.0)))
+                .map(|symbol| (self.active.env, *symbol))
+                .ok_or_else(|| invariant(span, "invalid verified scalar formal")),
+            Binding::Lexical(symbol) => Ok((self.active.env, symbol)),
+            Binding::Capture { .. } => Err(invariant(span, "capture requires checked index")),
+            Binding::Global(id) => self
+                .image
+                .declaration(program, self.image.code.globals[id.0 as usize])
+                .map(|decl| (0, decl.symbol))
+                .ok_or_else(|| invariant(span, "invalid verified scalar global")),
+        }
+    }
+
+    fn consume_scope(&mut self, eval: &mut Eval<'_>, span: Span) -> R<()> {
+        self.exit_expression(eval, span).map(drop)
+    }
+
+    fn enter_call(
+        &mut self,
+        eval: &mut Eval<'_>,
+        function: FunctionId,
+        env: usize,
+        dest: Reg,
+        mark: usize,
+        span: Span,
+    ) -> R<()> {
+        self.enter_checked_call(eval, function, env, dest, (mark, false), span)
+    }
+
+    fn enter_checked_call(
+        &mut self,
+        eval: &mut Eval<'_>,
+        function: FunctionId,
+        env: usize,
+        dest: Reg,
+        (mark, guarded): (usize, bool),
+        span: Span,
+    ) -> R<()> {
+        self.consume_scope(eval, span)?;
+        self.entering_mark = Some(mark);
+        let scopes = self.scopes.len();
+        let tail = scopes == self.active.scopes_base;
+        let retained = u16::from(guarded) + if tail { self.active.retained } else { 0 };
+        if guarded && retained >= eval.max_depth {
+            return Err(error(span, "tail call may retain a recursively nested value or environment beyond the configured depth limit"));
+        }
+        if tail {
+            eval.record(Event::VmTailTransfer);
+            self.regs.truncate(self.active.base);
+            self.active = self.image.start(function, env, self.active.base, scopes);
+            self.active.retained = retained;
+        } else {
+            // Finish belongs to the replaced call expression. Its actual
+            // value guard is inherited by the callee's authored expression.
+            self.active.pc.0 += 1;
+            let mut next = self.image.start(function, env, self.regs.len(), scopes);
+            next.retained = retained;
+            let caller = std::mem::replace(&mut self.active, next);
+            self.continuations
+                .try_push(Continuation { caller, dest, mark })
+                .map_err(|why| error(span, why))?;
+        }
+        Ok(())
+    }
+
+    fn execute<'h>(
+        &mut self,
+        eval: &mut Eval<'h>,
+        mut on_root_return: Option<&mut RootReturn<'a, 'h, '_>>,
+    ) -> R<V> {
+        use super::call_args::CallArgs;
+        loop {
+            let instruction = &self.image.code.code[self.active.pc.0 as usize];
+            self.active.pc.0 += 1;
+            let span = self.image.code.span(instruction.source);
+            eval.record(Event::ScalarVmInstruction);
+            match instruction.op {
+                Instruction::Enter => {
+                    eval.enter_expression(span)?;
+                    let mark = self
+                        .entering_mark
+                        .take()
+                        .unwrap_or_else(|| eval.frames.len());
+                    self.scopes
+                        .try_push(Expression {
+                            mark,
+                            resolved: None,
+                            builtin: false,
+                        })
+                        .map_err(|why| error(span, why))?;
+                    if self.active.fresh {
+                        let desc = &self.image.code.functions[self.active.function.0 as usize];
+                        for _ in usize::from(desc.arity)..desc.register_count() {
+                            self.regs.try_push(None).map_err(|why| error(span, why))?;
+                        }
+                        self.active.fresh = false;
+                        match desc.origin {
+                            Origin::MatchArm { .. } => eval.record(Event::VmMatchSelected),
+                            Origin::RecoveryArm { .. } => eval.record(Event::VmRecoverSelected),
+                            _ => {}
+                        }
+                    }
+                }
+                Instruction::Constant { dest, value } => {
+                    let (literal, primitive) = self.image.code.constant(value);
+                    let value =
+                        eval.eval_literal(literal, &Type::Prim(primitive), self.active.env, span)?;
+                    self.put(dest, value, span)?;
+                }
+                Instruction::Read { dest, binding } => {
+                    let value = if let Binding::Capture { slot, symbol } = binding {
+                        eval.vm_capture(self.active.env, instruction.source, slot, symbol, span)?
+                    } else {
+                        let (env, symbol) = self.binding(eval.p, binding, span)?;
+                        eval.load_at(env, instruction.source, symbol, span)?
+                    };
+                    self.put(dest, value, span)?;
+                }
+                Instruction::Reference { dest, function } => {
+                    let decl = self
+                        .image
+                        .declaration(eval.p, function)
+                        .ok_or_else(|| invariant(span, "missing verified callable declaration"))?;
+                    let value =
+                        eval.load_at(self.active.env, instruction.source, decl.symbol, span)?;
+                    self.put(dest, value, span)?;
+                }
+                Instruction::Resolve(id) => {
+                    let Callee::Direct(function) = self.image.code.sites[id.0 as usize].callee
+                    else {
+                        return Err(invariant(span, "non-direct verified resolver"));
+                    };
+                    let decl = self
+                        .image
+                        .declaration(eval.p, function)
+                        .ok_or_else(|| invariant(span, "missing verified callable declaration"))?;
+                    let value =
+                        eval.load_at(self.active.env, instruction.source, decl.symbol, span)?;
+                    self.scopes
+                        .last_mut()
+                        .ok_or_else(|| invariant(span, "missing verified call scope"))?
+                        .resolved = Some(value);
+                }
+                Instruction::Call { dest, site } => {
+                    let call = &self.image.code.sites[site.0 as usize];
+                    if let Callee::Direct(function) = call.callee {
+                        if !self.image.code.islands()
+                            && call.operands.len() > 2
+                            && self
+                                .image
+                                .code
+                                .register_callable(self.active.function, dest)
+                                .is_none()
+                        {
+                            let scope = self
+                                .scopes
+                                .last_mut()
+                                .ok_or_else(|| invariant(span, "missing verified call scope"))?;
+                            let mark = scope.mark;
+                            let callable = scope.resolved.take().ok_or_else(|| {
+                                invariant(span, "missing verified resolved callable")
+                            })?;
+                            let first = self.index(
+                                call.operands.iter().next().expect("nonempty call window"),
+                                span,
+                            )?;
+                            let window = self
+                                .regs
+                                .get_mut(first..first + call.operands.len())
+                                .ok_or_else(|| {
+                                    invariant(span, "invalid verified call register window")
+                                })?;
+                            eval.record(Event::VmDirectCall);
+                            eval.record(Event::VmRegisterCall);
+                            let (body, env) =
+                                eval.prepare_register_call(callable, window, span, mark)?;
+                            if self.image.body(body) != Some(function) {
+                                return Err(invariant(
+                                    span,
+                                    "verified register call resolved to a different declaration",
+                                ));
+                            }
+                            self.enter_call(eval, function, env, dest, mark, span)?;
+                            continue;
+                        }
+                    }
+                    let args = CallArgs::try_from_exact(
+                        call.operands.iter().map(|reg| self.take(reg, span)),
+                    )?;
+                    let scope = self
+                        .scopes
+                        .last_mut()
+                        .ok_or_else(|| invariant(span, "missing verified call scope"))?;
+                    let mut mark = scope.mark;
+                    match call.callee {
+                        Callee::Scalar(op) => {
+                            scope.builtin = true;
+                            let result = match &call.evidence {
+                                Some(crate::core::operation::Operation::Numeric {
+                                    result, ..
+                                }) => result.clone(),
+                                _ => Type::Prim(
+                                    self.image
+                                        .code
+                                        .register_primitive(self.active.function, dest),
+                                ),
+                            };
+                            eval.record(Event::DirectValueBuffer);
+                            let value =
+                                eval.core(op, args.into_vec(), &result, None, call.lift, span)?;
+                            self.put(dest, value, span)?;
+                        }
+                        Callee::Native(native) => {
+                            scope.builtin = true;
+                            // Both origin and register window were independently
+                            // checked against this immutable HIR. Never fall
+                            // back or enter a speculative planner after a claim.
+                            let descriptor = ExecutionIr::from_prepared(eval.p)
+                                .kernel_call(native.origin)
+                                .ok_or_else(|| {
+                                    invariant(span, "invalid verified native call origin")
+                                })?;
+                            eval.record(match native.family {
+                                KernelFamily::Dense => Event::NucleusArrayCall,
+                                KernelFamily::Query => Event::NucleusRelationalCall,
+                                KernelFamily::Stream => Event::NucleusStreamCall,
+                            });
+                            eval.record(Event::DirectValueBuffer);
+                            let value = eval.invoke_kernel_call(
+                                native.origin,
+                                &descriptor,
+                                self.active.env,
+                                args.into_vec(),
+                            )?;
+                            self.put(dest, value, span)?;
+                        }
+                        Callee::Direct(function) => {
+                            eval.record(Event::VmDirectCall);
+                            if args.len() > 2 {
+                                eval.record(Event::DirectValueBuffer);
+                            }
+                            let callable = scope.resolved.take().ok_or_else(|| {
+                                invariant(span, "missing verified resolved callable")
+                            })?;
+                            if let Some(output) = self
+                                .image
+                                .code
+                                .register_callable(self.active.function, dest)
+                            {
+                                let node = eval.p.node(instruction.source);
+                                let callable = if let Some(sig) = &node.callee_type {
+                                    eval.specialize_fun(callable, sig, self.active.env)
+                                } else {
+                                    callable
+                                };
+                                let pending = eval.prepare_apply(
+                                    callable,
+                                    args,
+                                    None,
+                                    Some(output.clone()),
+                                    span,
+                                    Some(&mut mark),
+                                )?;
+                                let Evaluation::Value(value @ V::Fun(_)) = pending else {
+                                    return Err(invariant(
+                                        span,
+                                        "verified direct partial application produced no callable",
+                                    ));
+                                };
+                                eval.record(Event::VmPartialCall);
+                                self.put(dest, value, span)?;
+                            } else {
+                                let pending = eval.prepare_apply(
+                                    callable,
+                                    args,
+                                    None,
+                                    None,
+                                    span,
+                                    Some(&mut mark),
+                                )?;
+                                let (body, env, guarded) = match pending {
+                                    Evaluation::Next(body, env) => (body, env, false),
+                                    Evaluation::Guarded(body, env) if self.image.code.islands() => {
+                                        (body, env, true)
+                                    }
+                                    _ => {
+                                        return Err(invariant(
+                                            span,
+                                            "verified direct call left its execution cohort",
+                                        ))
+                                    }
+                                };
+                                if self.image.body(body) != Some(function) {
+                                    return Err(invariant(
+                                        span,
+                                        "verified direct call resolved to a different declaration",
+                                    ));
+                                }
+                                self.enter_checked_call(
+                                    eval,
+                                    function,
+                                    env,
+                                    dest,
+                                    (mark, guarded),
+                                    span,
+                                )?;
+                            }
+                        }
+                        Callee::Indirect => {
+                            scope.builtin = true;
+                            eval.record(Event::VmIndirectCall);
+                            let CallArgs::Binary([callable, arg]) = args else {
+                                return Err(invariant(span, "invalid verified indirect operands"));
+                            };
+                            let reg = call
+                                .operands
+                                .iter()
+                                .next()
+                                .expect("verified callee operand");
+                            let Some(Type::Fun(input, output)) =
+                                self.image.code.register_callable(self.active.function, reg)
+                            else {
+                                return Err(invariant(span, "missing verified indirect signature"));
+                            };
+                            let V::Fun(fun) = &callable else {
+                                return Err(invariant(
+                                    span,
+                                    "verified indirect target is not callable",
+                                ));
+                            };
+                            let Function::User {
+                                descriptor,
+                                env: LexicalEnv::Linked(0),
+                            } = &fun.code
+                            else {
+                                return Err(invariant(
+                                    span,
+                                    "verified indirect target left its execution cohort",
+                                ));
+                            };
+                            let function = self.image.body(descriptor.body).ok_or_else(|| {
+                                invariant(span, "verified indirect target has no executable body")
+                            })?;
+                            let pending = eval.prepare_apply(
+                                callable,
+                                CallArgs::unary(arg),
+                                Some(CallArgs::unary((**input).clone())),
+                                Some((**output).clone()),
+                                span,
+                                Some(&mut mark),
+                            )?;
+                            match pending {
+                                Evaluation::Value(value @ V::Fun(_))
+                                    if matches!(**output, Type::Fun(..)) =>
+                                {
+                                    eval.record(Event::VmPartialCall);
+                                    self.put(dest, value, span)?;
+                                }
+                                Evaluation::Next(body, env)
+                                    if self.image.body(body) == Some(function) =>
+                                {
+                                    self.enter_call(eval, function, env, dest, mark, span)?;
+                                }
+                                _ => {
+                                    return Err(invariant(
+                                        span,
+                                        "verified indirect call produced an unsupported transfer",
+                                    ))
+                                }
+                            }
+                        }
+                    }
+                }
+                Instruction::BranchFalse { cond, next } => {
+                    if !as_bool(&self.take(cond, span)?).map_err(|why| error(span, why))? {
+                        self.active.pc = next;
+                    }
+                }
+                Instruction::TailArm => {
+                    self.entering_mark = Some(self.exit_expression(eval, span)?.mark);
+                }
+                Instruction::Move { dest, source } => {
+                    let value = self.take(source, span)?;
+                    self.put(dest, value, span)?;
+                }
+                Instruction::Jump(pc) => self.active.pc = pc,
+                Instruction::Finish(reg) => self.end_value(eval, reg, span)?,
+                Instruction::Return(reg) => {
+                    let value = self.take(reg, span)?;
+                    let Some(resume) = self.continuations.pop() else {
+                        if let Some(handler) = &mut on_root_return {
+                            if let Some(result) = handler(self, eval, value)? {
+                                return Ok(result);
+                            }
+                            continue;
+                        }
+                        return Ok(value);
+                    };
+                    eval.frames.truncate(resume.mark);
+                    self.regs.truncate(self.active.base);
+                    self.active = resume.caller;
+                    self.put(resume.dest, value, span)?;
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn nucleus_native_dot_can_run_inside_a_continuatio_fold_callback() {
+        let source = r#"
+<< arr
+weights := form [1n] [2z]
+reduce(acc:z, x:z):z := + acc (* x (arr.dot weights weights))
+! =>
+    ? =>
+        = (/: reduce 0z [1z 2z 3z]) 24z : 0n
+        _ : 1n
+"#;
+        let program = crate::parser::parse(source).unwrap();
+        let prepared = crate::semantic::prepare(&program, crate::semantic::Mode::Script).unwrap();
+        for optimize in [false, true] {
+            let run = |enabled| {
+                with_registrum(enabled, || {
+                    let options = crate::RuntimeOptions {
+                        optimize,
+                        ..crate::RuntimeOptions::default()
+                    };
+                    let mut output = Vec::new();
+                    let (exit, metrics, numerical) = prepared
+                        .run_with_host_execution_metrics(
+                            &mut crate::FsInput,
+                            &mut std::io::empty(),
+                            &[],
+                            &mut output,
+                            options,
+                            true,
+                        )
+                        .unwrap();
+                    assert_eq!(exit.status, 0);
+                    assert!(output.is_empty());
+                    (metrics, numerical.unwrap().work_units)
+                })
+            };
+            let (reference, work) = run(false);
+            let (vm, vm_work) = run(true);
+            assert_eq!(vm_work, work);
+            assert_eq!(reference.nucleus_array_calls, 0);
+            assert_eq!(reference.vm_fold_callback_vm_returns, 0);
+            assert_eq!(vm.nucleus_array_calls, 3);
+            assert_eq!(vm.vm_fold_callback_vm_returns, 3);
+            assert_eq!(vm.vm_fold_callback_resumes, 6);
+        }
+    }
+
+    #[test]
+    fn registrum_runs_deep_non_tail_mutual_and_tail_calls_on_a_small_native_stack() {
+        std::thread::Builder::new()
+            .stack_size(1024 * 1024)
+            .spawn(|| {
+                let source = r#"
+count(a:n):n := ? =>
+    = a 0n : 0n
+    _ : + 1n (peer (- a 1n))
+peer(a:n):n := ? =>
+    = a 0n : 0n
+    _ : + 1n (count (- a 1n))
+call(x:n):n := ? =>
+    = x 0n : 0n
+    _ : + 1n (@ &call (- x 1n))
+loop(a:n, b:n):n := ? =>
+    = a 0n : b
+    _ : loop (- a 1n) (+ b 1n)
+!^ =>
+    ! print count 103n
+    ! print loop 12000n 0n
+    ! print call 103n
+"#;
+                let program = crate::parser::parse(source).unwrap();
+                let prepared =
+                    crate::semantic::prepare(&program, crate::semantic::Mode::Script).unwrap();
+                with_registrum(true, || {
+                    let mut output = Vec::new();
+                    let (_, metrics, _) = prepared
+                        .run_with_host_execution_metrics(
+                            &mut crate::FsInput,
+                            &mut std::io::empty(),
+                            &[],
+                            &mut output,
+                            crate::RuntimeOptions::default(),
+                            false,
+                        )
+                        .unwrap();
+                    assert_eq!(output, b"103\n12000\n103\n");
+                    assert_eq!(metrics.vm_indirect_calls, 103);
+                    assert!(metrics.scalar_vm_instructions > 100_000);
+                });
+            })
+            .unwrap()
+            .join()
+            .unwrap();
+    }
+}

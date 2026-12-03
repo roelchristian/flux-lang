@@ -1,5 +1,6 @@
 //! Structural admission checks for stand-alone typed HIR.
 mod capabilities;
+mod captures;
 mod contextual;
 mod kinds;
 mod lexical;
@@ -545,8 +546,10 @@ pub fn validate(p: &HirProgram) -> Result<(), Error> {
     *p.record_slots.borrow_mut() = None;
     // Public raw HIR may have been edited since its last successful check.
     *p.callable_descriptors.borrow_mut() = None;
+    *p.lexical_slots.borrow_mut() = None;
     ordered_effects::catalogue(p)?;
     *p.root_captures.borrow_mut() = None;
+    *p.precise_captures.borrow_mut() = None;
     *p.early_callables.borrow_mut() = None;
     if let Some(entry) = p.entry {
         edge(entry, p.arena.len(), Span::default())?;
@@ -1349,8 +1352,9 @@ pub fn validate(p: &HirProgram) -> Result<(), Error> {
             return Err(invalid(at, format!("unknown HIR error boundary {}", id.0)));
         }
     }
-    validate_lexical_ownership(p, &capabilities)?;
+    let lexical_slots = validate_lexical_ownership(p, &capabilities)?;
     super::effect_requirements::validate_contracts(p)?;
+    *p.lexical_slots.borrow_mut() = Some(lexical_slots);
     p.record_callable_descriptors(capabilities.definitions().values().copied());
     p.derive_record_slots();
     Ok(())

@@ -1,13 +1,47 @@
 //! Indexed lexical environments. The root is inline; heap growth is charged to
 //! this evaluation. Truncation drops bindings without pretending the arena's
 //! retained capacity has been returned to the allocator.
-use super::{error, Eval, Frame, R};
+use super::{error, Eval, Frame, LexicalEnv, R};
 use crate::{
-    hir::Span,
+    hir::{LayoutId, Span},
     hir_eval::resources::{max_frames, TrackedVec},
     types::Type,
 };
 use std::ops::{Index, IndexMut};
+
+/// A reservation attaches to slot backing, not to readiness. Unacquired
+/// indices and reserved-but-uninitialized slots are both unreadable.
+pub(super) struct BindingSlots(TrackedVec<Option<super::V>>);
+
+impl Default for BindingSlots {
+    fn default() -> Self {
+        Self(TrackedVec::new())
+    }
+}
+
+impl BindingSlots {
+    pub(super) fn get(&self, index: usize) -> Option<&super::V> {
+        self.0.get(index)?.as_ref()
+    }
+
+    pub(super) fn prepare(&mut self, index: usize, width: usize) -> Result<(), &'static str> {
+        while self.0.len() <= index {
+            self.0.try_push_bounded(None, width)?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn put(
+        &mut self,
+        index: usize,
+        width: usize,
+        value: super::V,
+    ) -> Result<(), &'static str> {
+        self.prepare(index, width)?;
+        self.0[index] = Some(value);
+        Ok(())
+    }
+}
 
 pub(super) struct FrameArena {
     root: Frame,
@@ -49,10 +83,25 @@ impl FrameArena {
         mark: usize,
         callee_env: usize,
         actual_inputs: &[Type],
-    ) {
-        if callee_env < mark && actual_inputs.iter().all(|ty| matches!(ty, Type::Prim(_))) {
-            self.truncate(mark);
+        callee_layout: Option<LayoutId>,
+    ) -> Option<BindingSlots> {
+        if callee_env >= mark || actual_inputs.iter().any(|ty| !matches!(ty, Type::Prim(_))) {
+            return None;
         }
+        // Reuse only the first retired activation with this exact layout.
+        // Its bounded slot capacity already has a lease; keep that backing,
+        // but discard all values and readiness before any argument is put.
+        let slots = self
+            .children
+            .get_mut(mark - 1)
+            .filter(|frame| Some(frame.layout) == callee_layout)
+            .map(|frame| {
+                let mut slots = std::mem::take(&mut frame.ready);
+                slots.0.truncate(0);
+                slots
+            });
+        self.truncate(mark);
+        slots
     }
 }
 
@@ -74,19 +123,37 @@ impl IndexMut<usize> for FrameArena {
 }
 
 impl Eval<'_> {
-    pub(super) fn frame(&mut self, parent: usize, span: Span) -> R<usize> {
+    pub(super) fn frame(&mut self, parent: usize, layout: LayoutId, span: Span) -> R<usize> {
+        self.frame_with_slots(
+            LexicalEnv::Linked(parent),
+            layout,
+            span,
+            BindingSlots::default(),
+        )
+    }
+
+    pub(super) fn frame_with_slots(
+        &mut self,
+        parent: LexicalEnv,
+        layout: LayoutId,
+        span: Span,
+        ready: BindingSlots,
+    ) -> R<usize> {
         let id = self.frames.len();
         if id >= self.frames.cap {
             return Err(error(span, "runtime live lexical frame limit exceeded"));
         }
-        let type_scope = self.frames[parent].type_scope;
+        let evidence = super::FrameEvidence::inherited(
+            parent.linked_frame().and_then(|id| self.type_scope(id)),
+        );
         self.frames
             .children
             .try_push_classified(
                 Frame {
                     parent: Some(parent),
-                    type_scope,
-                    ..Frame::default()
+                    layout,
+                    evidence,
+                    ready,
                 },
                 crate::hir_eval::resources::ReservationClass::FrameArena,
             )
@@ -126,19 +193,53 @@ mod tests {
         let mark = arena.len();
         pushed(&mut arena);
         assert_eq!(resources::available_memory(), 0);
-        arena.reclaim_scalar_tail(mark, 0, &[Type::Var(0)]);
+        arena.reclaim_scalar_tail(mark, 0, &[Type::Var(0)], Some(LayoutId::ROOT));
         assert_eq!(arena.len(), 2);
-        arena.reclaim_scalar_tail(mark, 1, &[Type::Prim(Prim::Z)]);
+        arena.reclaim_scalar_tail(mark, 1, &[Type::Prim(Prim::Z)], Some(LayoutId::ROOT));
         assert_eq!(arena.len(), 2);
         assert!(arena.children.try_push(Frame::default()).is_err());
         for _ in 0..1000 {
-            arena.reclaim_scalar_tail(mark, 0, &[Type::Prim(Prim::Z)]);
+            arena.reclaim_scalar_tail(mark, 0, &[Type::Prim(Prim::Z)], Some(LayoutId::ROOT));
             assert_eq!(arena.len(), mark);
             pushed(&mut arena);
         }
         assert_eq!(scope.tracked_memory(), (bytes, bytes));
         drop(arena);
         assert_eq!(resources::available_memory(), bytes);
+    }
+
+    #[test]
+    fn reserved_slots_do_not_publish_values_and_tail_reuse_clears_readiness() {
+        let cap = size_of::<Frame>() + 2 * size_of::<Option<super::super::V>>();
+        let scope = resources::enter_measured(
+            RuntimeOptions {
+                resources: ResourcePolicy {
+                    max_memory: cap,
+                    ..Default::default()
+                },
+                ..Default::default()
+            },
+            true,
+        )
+        .unwrap();
+        let mut arena = FrameArena::new();
+        let mark = arena.len();
+        pushed(&mut arena);
+        let slots = &mut arena[1].ready;
+        assert!(slots.get(0).is_none());
+        slots.prepare(0, 2).unwrap();
+        assert!(slots.get(0).is_none());
+        slots.put(0, 2, super::super::V::Bool(true)).unwrap();
+        slots.put(1, 2, super::super::V::Bool(false)).unwrap();
+        assert_eq!(resources::available_memory(), 0);
+        let mut reused = arena
+            .reclaim_scalar_tail(mark, 0, &[Type::Prim(Prim::B)], Some(LayoutId::ROOT))
+            .expect("same layout reuse");
+        assert_eq!(arena.len(), mark);
+        assert!(reused.get(0).is_none());
+        assert!(reused.get(1).is_none());
+        reused.put(1, 2, super::super::V::Bool(false)).unwrap();
+        assert_eq!(scope.tracked_memory(), (cap, cap));
     }
 
     #[test]

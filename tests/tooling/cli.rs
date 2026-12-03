@@ -274,7 +274,7 @@ partial := @ add 3z
     for key in [
         "hir_dispatches",
         "lexical_lookups",
-        "lexical_frame_probes",
+        "lexical_slot_reads",
         "lexical_value_clones",
         "type_queries",
         "call_preparations",
@@ -289,6 +289,74 @@ partial := @ add 3z
     assert!(!exhausted.status.success());
     assert_eq!(exhausted.status, exhausted_observed.status);
     assert_eq!(exhausted.stderr, exhausted_observed.stderr);
+}
+
+#[test]
+fn testimonium_uses_compact_scalar_witnesses_without_reinterpreting_rows() {
+    let file = script(
+        r#"
+inc(x:z):z := + x 1z
+identity(x) := x
+forward(f:~a -> ~a, xs:[~a]):[~a] := @: f xs
+name(x:.{ key:s, | ~row }):s := .key x
+!^ =>
+    ! print (inc 5z, forward &identity [2z 3z 4z], forward &identity [1r 2r], name .{ note := 1b, key := "row" })
+"#,
+    );
+    for optimize in ["0", "1"] {
+        let output = flux()
+            .env("FLUX_OPTIMIZE", optimize)
+            .env("FLUX_EXECUTION_METRICS", "1")
+            .arg("phases")
+            .arg(file.join("test.flx"))
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{}", text(&output.stderr));
+        assert_eq!(text(&output.stdout), "(6, [2 3 4], [1 2], row)\n");
+        let metric = |key: &str| -> usize {
+            text(&output.stderr)
+                .lines()
+                .find_map(|line| {
+                    let (name, value) = line.split_once('\t')?;
+                    (name == key).then(|| value.parse().unwrap())
+                })
+                .unwrap()
+        };
+        assert_eq!(metric("closed_instance_calls"), 1);
+        assert_eq!(metric("compact_instance_frames"), 5);
+        assert_eq!(metric("structural_instance_frames"), 3);
+        assert_eq!(metric("instance_frames"), 8);
+    }
+}
+
+#[test]
+fn testimonium_dispatches_compact_builtin_constructor_heads() {
+    let file = script(
+        r#"
+inject(x: ~a): ~m[~a] | applicative ~m := @1 x
+maybe: ?z := inject 3z
+items: [z] := inject 5z
+deferred: !z := inject 7z
+!^ =>
+    ! print (maybe, items, ! deferred)
+"#,
+    );
+    for optimize in ["0", "1"] {
+        let output = flux()
+            .env("FLUX_OPTIMIZE", optimize)
+            .env("FLUX_EXECUTION_METRICS", "1")
+            .arg("phases")
+            .arg(file.join("test.flx"))
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{}", text(&output.stderr));
+        assert_eq!(text(&output.stdout), "(?1 3, [5], 7)\n");
+        let observed = text(&output.stderr);
+        assert!(observed.lines().any(|s| s == "compact_instance_frames\t3"));
+        assert!(observed
+            .lines()
+            .any(|s| s == "structural_instance_calls\t0"));
+    }
 }
 
 #[test]
@@ -470,5 +538,746 @@ fn wide_export_index_preserves_the_first_authored_diagnostic() {
         let source = wide_export_fixture(declarations, exports);
         let error = parse(&source).unwrap_err();
         assert!(error.to_string().contains(expected), "{error:?}");
+    }
+}
+
+#[test]
+fn applicatio_uses_inline_argument_bundles_and_elides_only_transient_scalar_prefixes() {
+    let file = script(
+        r#"
+inc(x:z):z := + x 1z
+add(a:z,b:z):z := + a b
+saved := @ add 100z
+!^ =>
+    ! print (inc 4z, add 1z 2z, @ inc 5z, @@2 add 6z 7z, @ saved 1z)
+    ! print (@: inc [2z 3z])
+    ! print (@:2 add [1z 2z 3z] [4z 5z 6z])
+"#,
+    );
+    for optimize in ["0", "1"] {
+        let observed = flux()
+            .env("FLUX_EXECUTION_METRICS", "1")
+            .env("FLUX_MACHINA_METRICS", "1")
+            .env("FLUX_OPTIMIZE", optimize)
+            .arg("phases")
+            .arg(file.join("test.flx"))
+            .output()
+            .unwrap();
+        assert!(observed.status.success(), "{}", text(&observed.stderr));
+        assert_eq!(observed.stdout, b"(5, 3, 6, 13, 101)\n[3 4]\n[5 7 9]\n");
+        let metrics = text(&observed.stderr)
+            .lines()
+            .filter_map(|line| {
+                let (name, value) = line.split_once('\t')?;
+                Some((name, value.parse::<usize>().ok()?))
+            })
+            .collect::<std::collections::BTreeMap<_, _>>();
+        assert_eq!(metrics["elided_scalar_prefixes"], 4);
+        assert_eq!(metrics["partial_backings"], 1);
+        assert_eq!(metrics["checked_unary_value_buffers"], 0);
+        assert_eq!(metrics["inline_user_value_bundles"], 9);
+        assert_eq!(metrics["inline_user_type_bundles"], 9);
+
+        // Use the observed budget itself to check that the last unit still
+        // matters; elided stages must not skip their application charges.
+        for (budget, ok) in [
+            (metrics["work_units"], true),
+            (metrics["work_units"] - 1, false),
+        ] {
+            let run = flux()
+                .env("FLUX_MAX_WORK", budget.to_string())
+                .env("FLUX_OPTIMIZE", optimize)
+                .arg("phases")
+                .arg(file.join("test.flx"))
+                .output()
+                .unwrap();
+            assert_eq!(run.status.success(), ok, "{}", text(&run.stderr));
+            if ok {
+                assert_eq!(run.stdout, observed.stdout);
+            } else {
+                assert!(text(&run.stderr).contains("limit exhausted"));
+            }
+        }
+    }
+}
+
+#[test]
+fn applicatio_keeps_strict_arguments_and_executable_curried_stages_in_order() {
+    let file = script(
+        r#"<< io
+pair(a:s,b:s):(s,s) := (a,b)
+curried(a:z):z -> z := ? =>
+    = a 0z : ?! (?0)
+    _ : \b -> + a b
+!^ =>
+    ! print (pair (?? "missing" (^? ! io.readln)) (?? "missing" (^? ! io.readln)))
+    ! print (@@2 curried 1z 2z)
+    ! print (@@2 curried 0z 2z)
+"#,
+    );
+    for optimize in ["0", "1"] {
+        let run = piped_output(
+            flux()
+                .env("FLUX_OPTIMIZE", optimize)
+                .arg(file.join("test.flx")),
+            b"first\nsecond\n",
+        );
+        assert!(!run.status.success());
+        assert_eq!(run.stdout, b"(first, second)\n3\n");
+        assert!(text(&run.stderr).contains(":4:14: R0001: cannot unwrap ?0"));
+    }
+}
+
+#[test]
+fn applicatio_keeps_shape_argument_and_return_guards_on_inline_calls() {
+    let file = script(
+        r#"<< arr
+erase(a:[|z]):[|z] := a
+known(x:z):[|z | 2] := [|x (-: x)]
+first(a:[|z | 2]):z := arr.get [1n] a
+!^ =>
+    ! print (@ known 5z)
+    ! print "before"
+    ! print (@ first (erase [|1z]))
+"#,
+    );
+    for optimize in ["0", "1"] {
+        let run = |vm| {
+            flux()
+                .env("FLUX_OPTIMIZE", optimize)
+                .env("FLUX_REGISTRUM", vm)
+                .arg(file.join("test.flx"))
+                .output()
+                .unwrap()
+        };
+        let reference = run("0");
+        let opted_in = run("1");
+        assert_eq!(reference.status, opted_in.status);
+        assert_eq!(reference.stdout, opted_in.stdout);
+        assert_eq!(reference.stderr, opted_in.stderr);
+        assert!(!opted_in.status.success());
+        assert_eq!(opted_in.stdout, b"array [2] [5 -5]\nbefore\n");
+        assert!(text(&opted_in.stderr).contains(
+            ":8:13: R0001: array argument 1 axis 1 dimension mismatch: expected 2, got 1"
+        ));
+    }
+}
+
+#[test]
+fn executable_ir_plan_is_opt_in_and_does_not_evaluate_initializers() {
+    let file = script("f(x: q): q := * x 2q\nboom := f (/ 1q 0q)\n");
+    let run = |inspect| {
+        flux()
+            .env("FLUX_EXECUTABLE_IR", inspect)
+            .arg("plan")
+            .arg(file.join("test.flx"))
+            .output()
+            .unwrap()
+    };
+    let off = run("0");
+    let on = run("1");
+    assert!(off.status.success(), "{}", text(&off.stderr));
+    assert!(on.status.success(), "{}", text(&on.stderr));
+    assert!(!text(&off.stdout).contains("executable_ir"));
+    assert!(text(&on.stdout).starts_with(text(&off.stdout)));
+    assert!(text(&on.stdout).contains("executable_ir\tvalidated\n"));
+    assert!(text(&on.stdout).contains("functions\t2\n"));
+
+    // An authored action entry stays opaque even with a compiled scalar
+    // declaration cohort. The existing interpreter still runs the action.
+    let entry = script("twice(x: n): n := + x x\n! =>\n    twice 7n\n");
+    let inspect_entry = flux()
+        .env("FLUX_EXECUTABLE_IR", "1")
+        .arg("plan")
+        .arg(entry.join("test.flx"))
+        .output()
+        .unwrap();
+    assert!(
+        inspect_entry.status.success(),
+        "{}",
+        text(&inspect_entry.stderr)
+    );
+    assert!(text(&inspect_entry.stdout).contains("entry\treference\n"));
+    assert_eq!(invoke(&entry, &[]).status.code(), Some(14));
+
+    let unsupported = script("xs := [1z 2z]\n");
+    let inspected = flux()
+        .env("FLUX_EXECUTABLE_IR", "1")
+        .arg("plan")
+        .arg(unsupported.join("test.flx"))
+        .output()
+        .unwrap();
+    assert!(inspected.status.success(), "{}", text(&inspected.stderr));
+    assert!(text(&inspected.stdout).contains("executable_ir\tdeclined\n"));
+}
+
+#[test]
+fn applicatio_keeps_recursive_native_callback_headroom() {
+    for (call, count, at) in [("@:2 walk", 9, ":3:23:"), ("walk", 11, ":3:22:")] {
+        let file = script(&format!(
+            r#"walk(a:z,b:z):z := ? =>
+    = a 0z : b
+    _ : +/ ({call} [(- a 1z)] [(+ b 1z)])
+!^ =>
+    ! print (walk {count}z 0z)
+"#,
+        ));
+        for optimize in ["0", "1"] {
+            let run = |depth| {
+                flux()
+                    .env("FLUX_OPTIMIZE", optimize)
+                    .env("FLUX_MAX_DEPTH", depth)
+                    .arg(file.join("test.flx"))
+                    .output()
+                    .unwrap()
+            };
+            let ordinary = run("128");
+            assert!(ordinary.status.success(), "{}", text(&ordinary.stderr));
+            assert_eq!(ordinary.stdout, format!("{count}\n").as_bytes());
+
+            let bounded = run("24");
+            assert!(!bounded.status.success());
+            assert!(bounded.stdout.is_empty());
+            let diagnostic =
+                format!("{at} R0001: prototype nesting or recursion limit (24) exceeded");
+            assert!(
+                text(&bounded.stderr).contains(&diagnostic),
+                "{}",
+                text(&bounded.stderr)
+            );
+        }
+    }
+}
+
+#[test]
+fn locus_direct_scalar_recursion_uses_slots_without_symbol_or_parent_search() {
+    let file = script(
+        r#"
+offset := 7z
+loop(n:n, acc:z):z := ? =>
+    = n 0n : + acc offset
+    _ : loop (- n 1n) (+ acc 1z)
+!^ =>
+    ! print loop 1000n 0z
+"#,
+    );
+    for optimize in ["0", "1"] {
+        let output = flux()
+            .env("FLUX_OPTIMIZE", optimize)
+            .env("FLUX_MAX_FRAMES", "8")
+            .env("FLUX_EXECUTION_METRICS", "1")
+            .arg("phases")
+            .arg(file.join("test.flx"))
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{}", text(&output.stderr));
+        assert_eq!(output.stdout, b"1007\n");
+        let metric = |key: &str| -> usize {
+            text(&output.stderr)
+                .lines()
+                .find_map(|line| {
+                    let (name, value) = line.split_once('\t')?;
+                    (name == key).then(|| value.parse().unwrap())
+                })
+                .unwrap()
+        };
+        assert_eq!(metric("lexical_lookups"), metric("lexical_slot_reads"));
+        assert!(metric("lexical_slot_reads") > 4000);
+        assert_eq!(metric("lexical_symbol_lookups"), 0);
+        assert_eq!(metric("lexical_frame_probes"), 0);
+        assert_eq!(metric("reused_lexical_slot_buffers"), 1000);
+    }
+}
+
+#[test]
+fn locus_preserves_captured_shadowed_locals_and_match_stages() {
+    let file = script(
+        r#"
+offset := 7z
+produce(x:z):z -> z :=
+    saved := + x offset
+    local(x:z):z := + saved x
+    &local
+!^ =>
+    f := produce 5z
+    picked := ?= [4z 6z] =>
+        [] : 0z
+        [head | _] : | =>
+            head
+            + $ 2z
+    ! print (@ f 3z, picked)
+"#,
+    );
+    for args in [&[][..], &["run-hir"][..]] {
+        let output = invoke(&file, args);
+        assert!(output.status.success(), "{}", text(&output.stderr));
+        assert_eq!(output.stdout, b"(15, 6)\n");
+    }
+}
+
+#[test]
+fn registrum_matches_scalar_calls_control_and_authored_fault_order() {
+    let file = script(
+        r#"base := + 3n 4n
+sum(x:n):n := ? =>
+    = x 0n : base
+    _ : + x (sum (- x 1n))
+even(x:n):b := ? =>
+    = x 0n : 1b
+    _ : odd (- x 1n)
+odd(x:n):b := ? =>
+    = x 0n : 0b
+    _ : even (- x 1n)
+pick(x:q):q := ? =>
+    = x 0q : 7q
+    _ : / 1q x
+bad(x:q):q := + (/ 1q x) (/ 0q 0q)
+!^ =>
+    ! print "before"
+    ! print sum 9n
+    ! print odd 30n
+    ! print pick 0q
+    ! print bad 0q
+"#,
+    );
+    let invocation = |frontend: &[&str], optimize, vm, work: usize, depth: u16| {
+        flux()
+            .env("FLUX_REGISTRUM", vm)
+            .env("FLUX_OPTIMIZE", optimize)
+            .env("FLUX_MAX_WORK", work.to_string())
+            .env("FLUX_MAX_DEPTH", depth.to_string())
+            .args(frontend)
+            .arg(file.join("test.flx"))
+            .output()
+            .unwrap()
+    };
+    for frontend in [vec![], vec!["run-hir"]] {
+        for optimize in ["0", "1"] {
+            let mut checked_failure = false;
+            for (work, depth) in [
+                (20, 128),
+                (200, 128),
+                (284, 128),
+                (1_000_000, 7),
+                (1_000_000, 128),
+            ] {
+                let reference = invocation(&frontend, optimize, "0", work, depth);
+                let vm = invocation(&frontend, optimize, "1", work, depth);
+                assert_eq!(reference.status, vm.status);
+                assert_eq!(reference.stdout, vm.stdout);
+                assert_eq!(reference.stderr, vm.stderr);
+                assert!(!vm.status.success());
+                if work == 1_000_000 && depth == 128 {
+                    assert_eq!(vm.stdout, b"before\n52\n0b\n7\n");
+                    assert!(text(&vm.stderr).contains(":14:"), "{}", text(&vm.stderr));
+                    assert!(text(&vm.stderr).contains("division by zero"));
+                    checked_failure = true;
+                }
+            }
+            assert!(checked_failure);
+        }
+    }
+}
+
+#[test]
+fn registrum_counts_executed_instructions_and_keeps_exact_work_boundary() {
+    let file = script(
+        r#"sum(x:n):n := ? =>
+    = x 0n : 0n
+    _ : + x (sum (- x 1n))
+!^ =>
+    ! print sum 11n
+"#,
+    );
+    for optimize in ["0", "1"] {
+        let run = |vm: &str, mode: &str, work: &str| {
+            flux()
+                .env("FLUX_REGISTRUM", vm)
+                .env("FLUX_OPTIMIZE", optimize)
+                .env("FLUX_MACHINA_METRICS", "1")
+                .env("FLUX_EXECUTION_METRICS", "1")
+                .env("FLUX_MAX_WORK", work)
+                .arg(mode)
+                .arg(file.join("test.flx"))
+                .output()
+                .unwrap()
+        };
+        let metric = |output: &Output, name: &str| {
+            text(&output.stderr)
+                .lines()
+                .filter_map(|line| line.split_once('\t'))
+                .find_map(|(key, value)| (key == name).then(|| value.parse::<usize>().unwrap()))
+                .unwrap()
+        };
+        let reference = run("0", "phases", "1000000");
+        let vm = run("1", "phases", "1000000");
+        assert!(reference.status.success(), "{}", text(&reference.stderr));
+        assert!(vm.status.success(), "{}", text(&vm.stderr));
+        assert!(vm.stdout.starts_with(b"66\n"));
+        assert_eq!(metric(&reference, "scalar_vm_instructions"), 0);
+        assert!(metric(&vm, "scalar_vm_instructions") > 100);
+        let work = metric(&vm, "work_units");
+        assert_eq!(metric(&reference, "work_units"), work);
+        assert_eq!(
+            metric(&reference, "call_preparations"),
+            metric(&vm, "call_preparations")
+        );
+        for (fuel, success) in [(work, true), (work - 1, false)] {
+            let fuel = fuel.to_string();
+            let reference = run("0", "run-hir", &fuel);
+            let vm = run("1", "run-hir", &fuel);
+            assert_eq!(reference.status, vm.status);
+            assert_eq!(reference.stdout, vm.stdout);
+            assert_eq!(reference.stderr, vm.stderr);
+            assert_eq!(vm.status.success(), success);
+        }
+    }
+}
+
+#[test]
+fn registrum_declines_unsupported_cohorts_and_keeps_unselected_atoms_lazy() {
+    let unsupported = script("xs := [1z 2z]\n!^ =>\n    ! print xs\n");
+    let output = flux()
+        .env("FLUX_REGISTRUM", "1")
+        .env("FLUX_EXECUTION_METRICS", "1")
+        .arg("phases")
+        .arg(unsupported.join("test.flx"))
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    assert!(text(&output.stderr).contains("scalar_vm_instructions\t0"));
+    assert!(output.stdout.starts_with(b"[1 2]\n"));
+    let lazy = script(
+        "x := ? =>\n    1b : 7z\n    _ : 12345678901234567890123456789012345678901234567890z\n!^ =>\n    ! print x\n",
+    );
+    let call = |enabled| {
+        flux()
+            .env("FLUX_REGISTRUM", enabled)
+            .env("FLUX_MAX_EXACT_BITS", "8")
+            .arg(lazy.join("test.flx"))
+            .output()
+            .unwrap()
+    };
+    let reference = call("0");
+    let vm = call("1");
+    assert!(vm.status.success(), "{}", text(&vm.stderr));
+    assert_eq!(reference.stdout, vm.stdout);
+    assert_eq!(vm.stdout, b"7\n");
+}
+
+#[test]
+fn captura_reclaims_unrelated_locals_of_escaping_named_callables() {
+    let file = script(include_str!("../../benchmarks/memoria/captura.flx"));
+    let measured = |optimize, frames| {
+        flux()
+            .env("FLUX_OPTIMIZE", optimize)
+            .env("FLUX_MAX_FRAMES", frames)
+            .env("FLUX_EXECUTION_METRICS", "1")
+            .arg("phases")
+            .arg(file.join("test.flx"))
+            .output()
+            .unwrap()
+    };
+    let metric = |output: &Output, key: &str| -> usize {
+        text(&output.stderr)
+            .lines()
+            .find_map(|line| {
+                let (name, value) = line.split_once('\t')?;
+                (name == key).then(|| value.parse().unwrap())
+            })
+            .unwrap()
+    };
+    let reference = measured("0", "1000");
+    let candidate = measured("1", "12");
+    for output in [&reference, &candidate] {
+        assert!(output.status.success(), "{}", text(&output.stderr));
+        assert_eq!(output.stdout, b"123900\n");
+    }
+    assert_eq!(metric(&reference, "owned_capture_environments"), 0);
+    assert_eq!(metric(&candidate, "owned_capture_environments"), 200);
+    assert!(metric(&candidate, "owned_capture_reclaims") >= 200);
+    let rejected = measured("0", "12");
+    assert!(!rejected.status.success());
+    assert!(text(&rejected.stderr).contains("live lexical frame limit"));
+}
+
+#[test]
+fn captura_preserves_ready_and_deferred_aliases_across_actions_and_escapes() {
+    let file = script(
+        r#"
+<< "res"
+make(x:z):!(z^ioerr) := !^ =>
+    ^? (! (print x))
+    + x 1z
+late(x:z):z -> z := =>
+    alias := &future
+    base := + x 1z
+    future(y:z):z := + base y
+    alias
+recursive(base:z):n -> z := =>
+    local(k:n):z := ? =>
+        = k 0n : base
+        _ : local (- k 1n)
+    &local
+throw(x:z):z^(z->z) := ^ =>
+    ^: (\y -> + x y)
+apply(f:z->z):z := @ f 10z
+!^ =>
+    pair := (make 3z, make 9z)
+    ! print "before"
+    a := ^? (! (.1 pair))
+    b := ^? (! (.2 pair))
+    ! print (a, b, @ (late 4z) 8z, @ (recursive 43z) 6n)
+    ! print (res.maperr &apply (throw 2z))
+"#,
+    );
+    for optimize in ["0", "1"] {
+        let output = flux()
+            .env("FLUX_OPTIMIZE", optimize)
+            .arg("run-hir")
+            .arg(file.join("test.flx"))
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{}", text(&output.stderr));
+        assert_eq!(output.stdout, b"before\n3\n9\n(4, 10, 13, 43)\nerr 12\n");
+    }
+}
+
+#[test]
+fn captura_agrees_for_transitive_and_aggregate_aliases() {
+    let file = script(
+        r#"
+<< stream
+box ::
+    | kept (z -> z)
+stash(x:z): box := kept (\y -> + x y)
+record(x:z): .{f:z -> z} := .{f := (\y -> + x y)}
+dict(x:z) := #{ 1z : (\y -> + x y) }
+nested(x:z): z -> z -> z := \y -> (\z -> + x (+ y z))
+polymorphic(x:~a): z -> ~a := \v -> x
+collect_later(x:z): stream[z] := stream.map (\y -> + x y) (stream.from [6z 7z])
+unbox(b:box):z := ?= b =>
+    (kept f): @ f 10z
+!^ =>
+    ! print (unbox (stash 4z))
+    ! print (@ (.f (record 5z)) 10z)
+    ! print (@ (?! (.: 1z (dict 6z))) 10z)
+    ! print (@@2 (nested 7z) 10z 11z)
+    ! print (@ (polymorphic "evidence") 10z)
+    ! print (stream.collect (collect_later 8z))
+"#,
+    );
+    for optimize in ["0", "1"] {
+        let output = flux()
+            .env("FLUX_OPTIMIZE", optimize)
+            .arg("run-hir")
+            .arg(file.join("test.flx"))
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{}", text(&output.stderr));
+        assert_eq!(output.stdout, b"14\n15\n16\n28\nevidence\n[14 15]\n");
+    }
+}
+
+#[test]
+fn vocatio_matches_partial_captures_and_elides_wide_argument_buffers() {
+    let file = script(include_str!("../../benchmarks/vocatio.flx"));
+    let metric = |output: &Output, key| {
+        text(&output.stderr)
+            .lines()
+            .filter_map(|line| line.split_once('\t'))
+            .find_map(|(name, value)| (name == key).then(|| value.parse::<usize>().unwrap()))
+            .unwrap()
+    };
+    for optimize in ["0", "1"] {
+        let run = |vm| {
+            flux()
+                .env("FLUX_REGISTRUM", vm)
+                .env("FLUX_OPTIMIZE", optimize)
+                .env("FLUX_MACHINA_METRICS", "1")
+                .env("FLUX_EXECUTION_METRICS", "1")
+                .arg("phases")
+                .arg(file.join("test.flx"))
+                .output()
+                .unwrap()
+        };
+        let reference = run("0");
+        let vm = run("1");
+        assert!(reference.status.success(), "{}", text(&reference.stderr));
+        assert!(vm.status.success(), "{}", text(&vm.stderr));
+        assert_eq!(reference.stdout, vm.stdout);
+        assert!(vm.stdout.starts_with(b"21\n42\n55\n"));
+        assert_eq!(metric(&vm, "vm_direct_calls"), 1);
+        assert_eq!(metric(&vm, "vm_register_calls"), 1);
+        assert_eq!(metric(&vm, "vm_indirect_calls"), 5);
+        assert_eq!(metric(&vm, "vm_partial_calls"), 2);
+        assert_eq!(metric(&vm, "vm_tail_transfers"), 2);
+        assert_eq!(metric(&vm, "partial_backings"), 2);
+        assert_eq!(metric(&vm, "work_units"), metric(&reference, "work_units"));
+        assert_eq!(
+            metric(&vm, "call_preparations"),
+            metric(&reference, "call_preparations")
+        );
+        assert_eq!(
+            metric(&vm, "direct_value_buffers") + 1,
+            metric(&reference, "direct_value_buffers")
+        );
+    }
+}
+
+#[test]
+fn vocatio_keeps_partial_creation_and_invocation_failures_ordered() {
+    let file = script(
+        r#"ratio(a:q, b:q):q := / a b
+selected := &ratio
+safe := @ selected 7q
+fail(x:q):q := @ safe x
+!^ =>
+    ! print "started"
+    ! print fail 0q
+"#,
+    );
+    for mode in [&[][..], &["run-hir"][..]] {
+        for optimize in ["0", "1"] {
+            for fuel in ["7", "20", "28", "1000000"] {
+                let run = |vm| {
+                    flux()
+                        .env("FLUX_REGISTRUM", vm)
+                        .env("FLUX_OPTIMIZE", optimize)
+                        .env("FLUX_MAX_WORK", fuel)
+                        .args(mode)
+                        .arg(file.join("test.flx"))
+                        .output()
+                        .unwrap()
+                };
+                let reference = run("0");
+                let vm = run("1");
+                assert_eq!(reference.status, vm.status);
+                assert_eq!(reference.stdout, vm.stdout);
+                assert_eq!(reference.stderr, vm.stderr);
+                if fuel == "1000000" {
+                    assert_eq!(vm.stdout, b"started\n");
+                    assert!(text(&vm.stderr).contains(":1:22: R0001: division by zero"));
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn vm_captura_executes_owned_and_linked_captures_and_compact_instances() {
+    let cases = [
+        (
+            include_str!("../fixtures/vm-captura/escaping.flx"),
+            &b"before\n(15, 38, 21, 12)\n"[..],
+            true,
+        ),
+        (
+            include_str!("../fixtures/vm-captura/groups.flx"),
+            &b"(16, 37, 11, 13)\n"[..],
+            false,
+        ),
+        (
+            include_str!("../fixtures/vm-captura/evidence.flx"),
+            &b"11\n5\nb\n1b\n[2]\n"[..],
+            false,
+        ),
+        (
+            include_str!("../fixtures/vm-captura/strict_and_scoped.flx"),
+            &b"12\n"[..],
+            true,
+        ),
+    ];
+    let metric = |out: &Output, key: &str| -> usize {
+        text(&out.stderr)
+            .lines()
+            .find_map(|line| {
+                let (name, value) = line.split_once('\t')?;
+                (name == key).then(|| value.parse().unwrap())
+            })
+            .unwrap_or_else(|| panic!("missing {key}: {}", text(&out.stderr)))
+    };
+    for (index, (source, expected, owns)) in cases.into_iter().enumerate() {
+        let file = script(source);
+        let path = file.join("test.flx");
+        for optimize in ["0", "1"] {
+            let measured = |vm| {
+                flux()
+                    .env("FLUX_OPTIMIZE", optimize)
+                    .env("FLUX_EXECUTION_METRICS", "1")
+                    .env("FLUX_MACHINA_METRICS", "1")
+                    .env("FLUX_REGISTRUM", vm)
+                    .arg("phases")
+                    .arg(&path)
+                    .output()
+                    .unwrap()
+            };
+            let original = measured("0");
+            let candidate = measured("1");
+            for output in [&original, &candidate] {
+                assert!(output.status.success(), "{}", text(&output.stderr));
+                assert_eq!(output.stdout, expected);
+            }
+            assert_eq!(metric(&original, "scalar_vm_instructions"), 0);
+            assert!(metric(&candidate, "scalar_vm_instructions") > 0);
+            assert_eq!(
+                metric(&candidate, "work_units"),
+                metric(&original, "work_units")
+            );
+            if owns && optimize == "1" {
+                assert_eq!(
+                    metric(&candidate, "vm_owned_capture_reads"),
+                    if index == 0 { 4 } else { 1 }
+                );
+            } else if index != 2 {
+                assert!(metric(&candidate, "vm_linked_capture_reads") > 0);
+            }
+            if index == 1 {
+                assert_eq!(metric(&candidate, "vm_direct_calls"), 10);
+            }
+            if index == 2 {
+                assert_eq!(metric(&candidate, "vm_compact_body_entries"), 4);
+                assert_eq!(metric(&candidate, "vm_evidence_declines"), 1);
+            }
+            for vm in ["0", "1"] {
+                let out = flux()
+                    .env("FLUX_OPTIMIZE", optimize)
+                    .env("FLUX_REGISTRUM", vm)
+                    .arg("run-hir")
+                    .arg(&path)
+                    .output()
+                    .unwrap();
+                assert!(out.status.success(), "{}", text(&out.stderr));
+                assert_eq!(out.stdout, expected);
+            }
+        }
+    }
+}
+
+#[test]
+fn vm_captura_keeps_exact_fault_origin_and_no_effect_replay() {
+    let file = script(include_str!("../fixtures/vm-captura/fault.flx"));
+    let path = file.join("test.flx");
+    for optimize in ["0", "1"] {
+        for frontend in [&[][..], &["run-hir"][..]] {
+            let run = |vm| {
+                flux()
+                    .env("FLUX_OPTIMIZE", optimize)
+                    .env("FLUX_REGISTRUM", vm)
+                    .env("FLUX_MAX_EXACT_BITS", "6")
+                    .args(frontend)
+                    .arg(&path)
+                    .output()
+                    .unwrap()
+            };
+            let reference = run("0");
+            let candidate = run("1");
+            assert!(!candidate.status.success());
+            assert_eq!(reference.status, candidate.status);
+            assert_eq!(reference.stdout, b"before\n");
+            assert_eq!(reference.stdout, candidate.stdout);
+            assert_eq!(reference.stderr, candidate.stderr);
+            assert!(text(&candidate.stderr).contains("division by zero"));
+        }
     }
 }

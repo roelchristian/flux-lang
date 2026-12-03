@@ -1,0 +1,7 @@
+next(x:z, n:n):z := ? =>
+    = n 0n : x
+    _ : next (+ x 1z) (- n 1n)
+digit(acc:z, x:z):z := next (+ acc x) 4n
+!^ =>
+    ! print "before"
+    ! print (/: digit 0z [1z 2z])

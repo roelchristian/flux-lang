@@ -187,7 +187,7 @@ fn row_groups(eval: &mut Eval<'_>, f: V, rows: &Collection, span: Span) -> R<Gro
     let mut groups = Ordered::new();
     for row in rows.iter_tracked(span) {
         let row = row?;
-        let key = eval.apply(f.clone(), vec![row.clone()], span)?;
+        let key = eval.apply_one(f.clone(), row.clone(), span)?;
         let index = groups.bucket(key, || GroupRows::Values(Tracked::new()), span)?;
         let GroupRows::Values(items) = &mut groups.entries.items[index].1 else {
             unreachable!("ordinary groups retain row values");
@@ -303,7 +303,7 @@ pub(in crate::hir_eval) fn distinct_by(
     let mut output = Tracked::new();
     for row in rows.iter_tracked(span) {
         let row = row?;
-        let representative = eval.apply(key.clone(), vec![row.clone()], span)?;
+        let representative = eval.apply_one(key.clone(), row.clone(), span)?;
         let count = seen.entries.items.len();
         if seen.bucket(representative, || (), span)? == count {
             output.push(row, span)?;
@@ -347,7 +347,7 @@ pub(in crate::hir_eval) fn apply(
             let value = table.get_tracked(row, span)?.ok_or_else(|| {
                 crate::hir_eval::invariant(span, "checked group table row is absent")
             })?;
-            eval.apply(key.clone(), vec![value], span)
+            eval.apply_one(key.clone(), value, span)
         })?
     } else {
         row_groups(eval, key, &rows, span)?
@@ -360,16 +360,15 @@ pub(in crate::hir_eval) fn apply(
         let mut out = Tracked::exact(groups.items.len(), span)?;
         for (key, items) in groups.items {
             let row = if keyed {
-                let summary =
-                    eval.apply(f.clone(), vec![items.wrap(source_layout.clone())], span)?;
+                let summary = eval.apply_one(f.clone(), items.wrap(source_layout.clone()), span)?;
                 V::named_record(SharedValues::try_collect(
                     2,
                     span,
                     [Ok(("key".into(), key)), Ok(("summary".into(), summary))],
                 )?)
             } else {
-                let partial = eval.apply(f.clone(), vec![key], span)?;
-                eval.apply(partial, vec![items.wrap(source_layout.clone())], span)?
+                let partial = eval.apply_one(f.clone(), key, span)?;
+                eval.apply_one(partial, items.wrap(source_layout.clone()), span)?
             };
             out.items.push(row);
         }

@@ -1,5 +1,5 @@
 //! Shared callable prototypes derived from the independently admitted arena.
-use super::{Definition, ExprId, ExprKind, HirProgram};
+use super::{Definition, EvidencePlan, ExprId, ExprKind, HirProgram};
 use crate::{core::shape::Contract, resolve::SymbolId, types::Type};
 use std::{collections::HashMap, rc::Rc};
 
@@ -10,6 +10,7 @@ pub(crate) struct CallableDescriptor {
     pub(crate) formals: Box<[SymbolId]>,
     pub(crate) body: ExprId,
     pub(crate) declared: Type,
+    pub(crate) evidence: EvidencePlan,
     pub(crate) open_rows: bool,
     pub(crate) shape_contract: Option<Contract>,
 }
@@ -30,6 +31,7 @@ impl HirProgram {
                         formals: formals.into(),
                         body,
                         declared: declared.clone(),
+                        evidence: EvidencePlan::checked(declared, formals.len()),
                         open_rows: contains_open_row(declared),
                         shape_contract: shape.cloned(),
                     }),

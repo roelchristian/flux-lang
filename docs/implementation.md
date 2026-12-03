@@ -239,7 +239,17 @@ inline scalar costs are unchanged.
 Synchronous calls release newly created frames only if the checked result
 cannot capture them. Functions and suspended blocks may use the root if
 admitted HIR proves no local bindings or active type evidence are needed.
-Escaping captures, lexical failures and uncertain values keep environments.
+An independently admitted free-local plan also permits a small, immutable
+snapshot of ready, frame-free scalar bindings when the enclosing activation
+supplies no type evidence. This includes eligible anonymous callables,
+reified named callables and suspended blocks; it does not move an early
+callable shell or force a block. Captured storage is leased until the last
+alias drops. A bounded check on a returned value can reclaim its defining
+frames even when an owned capture escapes inside a structural value or typed
+failure payload. Pending bindings, recursive references, dynamic evidence
+and opaque value graphs retain the original links. Reference execution
+(`FLUX_OPTIMIZE=0`) keeps linked environments. See the
+[Captura retention workload](../benchmarks/memoria/README.md#captura-retention).
 Potentially retained nominal or environment-bearing inputs still count
 against depth. Sum constructors have a separate 256-level aggregate guard.
 Opaque recursive native callbacks and actions have a host-entry-relative
@@ -299,6 +309,147 @@ counts and can be combined with the numerical report in the same run.
 See the [Machina VII baseline](../benchmarks/MACHINA_VII.md) for counter
 boundaries and an output-free, reproducible workload suite.
 
+### Executable IR inspection (Machina VII)
+
+`FLUX_EXECUTABLE_IR=1 flux plan FILE` adds a developer-only admission
+summary. It neither selects a backend nor executes any expression. Ordinary
+planning, checking, interpretation, and the public typed-HIR admission
+interface are unchanged. No executable image is serialized.
+
+The independently admitted HIR is the input to a private register image
+with typed slots, direct call descriptors, original literal spellings and
+source provenance. At this stage the linked root declarations must all be
+monomorphic primitive scalar code: literals and lexical reads, explicitly
+vetted strict scalar kernels, saturated named calls and ordered guards.
+The scalar graph may be recursive: lowering never traverses a callee from
+its call site. An authored suspended entry can coexist with this cohort,
+but stays opaque and reference-only (the summary's `entry` field says
+`reference`). There is no pruning of mixed root declarations.
+Shape/effect contracts, action-valued declarations, closures, higher
+order/indirect calls, contextual evidence, aggregates, and graphs beyond
+the private bounds decline without altering HIR admission.
+
+A separate verifier consumes the image against admitted HIR. It checks
+function ownership and startup order, call arity and operand order, closed
+types, scalar lifting and evidence, table bounds and original source spans.
+The checked instruction forms prove register initialization: each operand
+comes from its verified child result and each branch writes the common
+result before joining. No branch can target an unrelated region. The
+explicit expression boundaries, resolve-before-operand instructions and
+selected-arm tail transfers preserve the information needed for later
+resource/depth charging, guard behavior, and cancellation. Numeric tokens
+are not parsed or admitted against a runtime budget during this step.
+
+### Indexed lexical frames (Memoria II Locus)
+
+Independent typed-HIR admission assigns ordered slot layouts to the root,
+callable formals, block declarations, pipeline inputs, and selected match
+and recovery arms. Raw HIR cannot supply an address or carry an old plan
+through readmission. Local reads in the current activation and root reads
+at an authored HIR site go directly to an index. Captures and site-less
+native probes use the admitted symbol table and lexical parent links:
+these paths can still traverse frames, but no lexical frame owns a hash
+table. This does not change the VM's private register instruction format.
+
+Value backing is charged lazily at the original binding preparation or
+insertion sites; allocating space does not mark a binding ready. A
+proven scalar tail transfer may carry the exact same-layout slot backing
+into its replacement activation after clearing all former values. This
+reuse does not retain captures or bypass structural evidence allocations.
+The original frame cap, expression/work charges, evaluation and
+initializer order are unchanged. Measured bytes describe the new physical
+layout, not an unchanged allocation model or process heap footprint.
+
+`FLUX_EXECUTION_METRICS=1 flux phases FILE` reports direct
+`lexical_slot_reads`, fallback `lexical_symbol_lookups`, parent-path
+`lexical_frame_probes`, and `reused_lexical_slot_buffers`. A frame probe
+is now a check on the fallback path, not a per-binding hash probe. See the
+[matched Locus measurements](../benchmarks/LOCUS.md).
+
+### Registrum scalar execution (experimental)
+
+The ordinary interpreter is the reference and remains the default.
+`FLUX_REGISTRUM=1 flux FILE` (also `run-hir`, `profile`, and `phases`)
+can execute the privately verified Forma Machinae scalar image. This is a
+developer experiment, not a stability or performance guarantee. It admits
+the complete supported root declaration cohort before running any initializer
+or charging an expression; an unsupported image declines cleanly to HIR.
+The surrounding authored action entry remains in the reference interpreter.
+No work already performed is replayed after selecting a scalar activation.
+
+Registrum shares checked lexical frames, application admission, scalar
+kernels and literal guards with HIR. Its tracked temporary register windows
+and continuation stack do not allocate a native Rust frame per scalar call:
+non-tail calls save explicit continuations and tail transfers replace the
+active window. Expression scopes still observe the same configured depth,
+numeric limits, fuel and cooperative cancellation checkpoints. Scratch
+register/continuation leases raise tracked peak memory in some workloads; the
+prototype does not claim lower RSS or superior throughput. A failed lease
+after execution begins is fatal, not a reason to attempt the expression twice.
+
+Vocatio III adds verified contiguous operand windows, first-order callable
+references, partial application, and ordinary indirect `@` to this cohort.
+A callable can come from an admitted root declaration, an initialized
+callable-valued root binding, a case arm, or a checked partial application.
+The verifier checks reference ownership, exact closed signatures, and
+the full ordered source expressions in each register window. Named direct
+calls still resolve the callable before evaluating operands. Indirect
+calls evaluate the callable expression first and use the same checked
+application ABI as the reference. A partial constructs its retained prefix
+without invoking the body. The register path for a saturated root call of
+more than two primitive arguments transfers operands straight into its
+checked lexical slots, without a transient argument or type vector.
+
+Captura adds verified scalar body islands for anonymous closures, local
+named callables, and scoped recursive groups. The reference evaluator
+still creates and owns the callable and performs ordinary application
+admission. The VM uses the same environment: an eligible owned capture
+is read by a checked slot and lexical identity, while linked captures
+retain the existing readiness and lifetime rules. Declined factories do
+not prevent admitted closures they create from using the VM. The original
+closed-root cohort retains the contiguous register fast path.
+
+For a scalar signature with compact type evidence, the same body image can
+be used for distinct primitive instances. The body entry verifies the
+existing declaration-local witness before charging any of that body's work.
+A nonprimitive or unproved instance uses HIR from the start of the body.
+No instance cache, alternate capture store, or runtime type discovery is
+introduced. The island cohort does not execute closure construction,
+arbitrary indirect calls, contextual evidence, shape-bearing signatures or
+effects. Those operations and pending result checks still use the reference
+contracts. A prebound prefix retains its existing tracked allocation policy.
+See the [Vocatio counter fixture](../benchmarks/VOCATIO.md).
+
+Capture counters distinguish `vm_owned_capture_reads` and
+`vm_linked_capture_reads`. `vm_compact_body_entries` and
+`vm_evidence_declines` distinguish admitted primitive body executions from
+whole-body fallback. They report behavior of the selected prototype, not
+overhead savings or memory measurements.
+
+Nucleus shares the native call seam between the interpreter and selected VM
+body islands. Closed arrays, primitive-element sequences and streams, and
+tables and deferred queries over small closed record schemas occupy
+whole-value register slots. Verified sites currently support dense dot
+and matrix products, query limit and materialisation, and bounded stream
+construction and collection. Native kernels preserve checked arguments,
+dynamic guards, work, and callback order; a query limit cannot mask an
+upstream failing stage, and a stream limit does not demand an excluded
+suffix. Materialisation uses the existing guarded callback route, not a new
+universal resumable kernel. A returned deferred object still follows the
+reference lifetime rule even when its element type is primitive. Numerical
+DAG and projected-sort plans keep their pre-operand reference schedules, and
+cheap shape-only consumers retain their existing HIR path.
+The [Nucleus gate](../benchmarks/NUCLEUS.md) distinguishes actual VM dispatch,
+successful packed contraction, and preserved numerical fusion.
+
+With `FLUX_EXECUTION_METRICS=1 flux phases FILE`, the
+`scalar_vm_instructions` row is zero in reference or declined runs and counts
+actual instruction dispatches in the experiment. This is not a work-unit
+counter. Reference HIR dispatch counts naturally fall when Registrum handles
+scalar operations; the measured logical resource contract remains shared.
+The experimental image is built once at host entry and verified before
+execution; its construction is included in this prototype's `eval_ns`.
+
 ## Callable descriptors
 
 Independent HIR admission derives one immutable descriptor for each named
@@ -315,6 +466,69 @@ callable copy duplicates a checked signature, formal list, or shape contract.
 Preparation carries one metadata copy per callable even if that callable is
 never constructed. Runtime instance matching, builtin reference metadata,
 and lexical frame reclamation are unchanged.
+
+
+Continuatio admits two additional opt-in execution paths. It binds an
+executable scalar arm to its exact HIR pattern or typed recovery edge: the reference
+matcher still evaluates the scrutinee once, probes arms in source order, and
+materialises bindings only for the selected arm. A strict, closed scalar
+sequence fold takes a checked native continuation whose two logical
+applications share one per-element frame scope. Actual scalar callback
+returns can resume the same VM, with the reference evaluator still handling
+unsupported bodies, compound accumulators, stream/dense/contextual folds,
+lexical failure dispatch, effect suspension/force, and finalization. No path retries
+an already started callback. See the [Continuatio verification
+matrix](../benchmarks/CONTINUATIO.md).
+
+### Compact execution evidence (Testimonium, 0.92.03)
+
+Admission also classifies each callable's signature. At saturated closed
+user calls, neither the inputs nor the return can contribute lexical type
+substitutions, so execution skips the instance fitter. A direct saturated
+closed call reuses its checked signature instead of constructing a
+specialized callable. This does not skip shape, work, or frame admission.
+
+For up to four arguments and a result with admitted primitive/value
+variables or simple constructor applications, a declaration-local
+`EvidenceId` packs primitive type IDs and supported constructor heads.
+The same layout and checked witness inputs yield the same encoded ID;
+saturated repetitions with that evidence do not allocate type trees,
+hash entries, or cache keys. Initially the compact heads are Optional,
+Sequence and Action; the runtime never derives them from values or host
+authority. Actual composite types in a binder, fixed-error heads, nominal
+identities, ordered rows, and other rich signatures use the existing
+tracked structural fitter. This is neither a global type interner nor
+new runtime instance search. Each frame owns only its needed admitted
+metadata; inherited scope order and the existing first witness win.
+
+The opt-in `FLUX_EXECUTION_METRICS=1 flux phases FILE` counters distinguish
+saturated closed calls that skip fitting (`closed_instance_calls`),
+structural fitter entries (`structural_instance_calls`), and compact or
+structural evidence frames. The pre-existing `instance_frames` is their
+total, not a heap allocation count. Runtime shape obligations, lexical
+constructor order, and host enforcement happen at their existing boundaries.
+
+### Checked invocation storage
+
+The application protocol accepts an owned buffer or inline storage for zero,
+one, or two argument values and their checked input types. Direct named
+calls and native callbacks use the same path. Primitive dispatch still
+receives owned arguments when needed, and an escaping partial application
+retains an immutable, charged prefix. The ABI neither changes lexical arity
+nor precomputes any operand.
+
+A monomorphic binary user call can skip the intermediate partial when the
+admitted descriptor, checked operand/result types and any specialization
+agree on primitive types, with no bound prefix or shape contract. Both
+application checkpoints still occur in order, before and after the second
+cell is obtained when a native operation supplies it. A callable that runs
+its first stage to compute its second stage keeps ordinary curried dispatch.
+Logical work and cancellation charges do not depend on whether the transient
+prefix needed heap storage. Ordinary native dispatch and outer ScalarLift
+scheduling stay separate from inline packet marshalling. Saturated scalar
+callback preparation returns to a thin continuation before reentering the
+evaluator. These boundaries preserve native stack headroom without changing
+the bridge safety limit.
 
 ## Array shape refinements
 

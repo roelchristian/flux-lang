@@ -20,11 +20,40 @@ for later snapshots.
 
 ## Unreleased
 
+- **Machina VII (0.91.07):** Dispatch selected dense, deferred-query and stream
+  operations from verified VM islands over checked whole-value registers.
+  Share native invocation and preserve the pre-operand numerical and
+  relational optimisation schedules. See the [Nucleus gate](benchmarks/NUCLEUS.md).
+
+- **Machina VII (0.91.06):** Resume the checked strict sequence fold from
+  scalar VM callback returns and dispatch verified scalar bodies of selected
+  pattern and typed recovery arms. Selection, suspended action forcing
+  and host authority retain their checked reference contracts.
+
+- **Machina VII (0.91.05):** Execute verified scalar bodies of escaping
+  closures and local recursive callable groups; reuse owned capture slots
+  and compact primitive evidence, keeping unsupported instances in HIR.
+
+- **Machina VII (0.91.04):** Verify contiguous application windows, closed
+  first-order indirect calls and partial application in the experimental VM.
+  Saturated wide scalar calls transfer register values without an argument
+  vector. Shape-bearing calls keep the reference admission and return checks.
+
+- **Machina VII (0.91.03):** Execute the verified closed scalar register image
+  with iterative continuations behind the developer-only Registrum switch.
+
 - **0.90.01:** Lift direct complex and named scalar calls over
   sequences or dense arrays, preserving strict alignment and broadcasting.
 - **0.90.02:** Add explicit `:cx` conversion for numeric scalars,
   sequences, and dense arrays, without implicit complex promotion.
 
+- **Memoria II (0.92.06):** Use admitted, immutable local captures for
+  eligible escaping closures and suspended blocks instead of retaining
+  their defining frames.
+- **Memoria II (0.92.05):** Use admitted lexical slots for local and
+  root reads, with bounded slot-buffer reuse on same-layout scalar tails.
+- **Memoria II (0.92.03):** Skip closed callable instance fitting and encode
+  primitive and simple contextual witnesses in activation-local evidence IDs.
 - **Machina VII (0.91.01):** Add opt-in HIR execution counters and a verified
   [baseline suite](benchmarks/MACHINA_VII.md) without changing the backend.
 - **Expurgatio:** Remove the obsolete canonical-mode flag, Rust syntax
@@ -41,6 +70,9 @@ for later snapshots.
 - Consolidate loaded-graph preparation across embedding, CLI and REPL.
   Ordinary inference, independent HIR admission, and runtime fixtures now
   use canonical source. Older private syntax comparisons remain test-only.
+- **Machina VII (0.91.02):** Derive and verify a private executable
+  register image for closed scalar HIR. Developer inspection can report
+  admission; ordinary execution still uses the reference evaluator.
 
 ## Draft 0.89 Economia II
 

@@ -176,6 +176,9 @@ pub(super) fn cli() -> Result<u8, String> {
                 println!("{:#?}", prepared.hir());
             } else if mode == "plan" {
                 print!("{}", prepared.numerical_plan());
+                if std::env::var_os("FLUX_EXECUTABLE_IR").is_some_and(|value| value == "1") {
+                    print!("{}", prepared.executable_ir_summary().map_err(diagnostic)?);
+                }
             }
         }
         "phases" => {

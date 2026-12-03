@@ -411,12 +411,20 @@ via := &wrong
 "#;
     let fixture = script("computed-shape-mismatch", source);
     for mode in [&[][..], &["run-hir"][..]] {
-        let output = canonical_flux()
-            .current_dir(fixture.path())
-            .args(mode)
-            .arg("test.flx")
-            .output()
-            .unwrap();
+        let run = |vm| {
+            canonical_flux()
+                .env("FLUX_REGISTRUM", vm)
+                .current_dir(fixture.path())
+                .args(mode)
+                .arg("test.flx")
+                .output()
+                .unwrap()
+        };
+        let reference = run("0");
+        let output = run("1");
+        assert_eq!(reference.status, output.status);
+        assert_eq!(reference.stdout, output.stdout);
+        assert_eq!(reference.stderr, output.stderr);
         assert!(
             !output.status.success() && output.stdout.is_empty(),
             "{output:?}"

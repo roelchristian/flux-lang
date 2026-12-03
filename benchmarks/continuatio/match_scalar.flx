@@ -1,0 +1,7 @@
+pick(values: [z]): z := ?= values =>
+    [] : 7z
+    [one] : + one 1z
+    [first | _] : * first 2z
+
+!^ =>
+    ! print (pick [], pick [9z], pick [9z 4z])
