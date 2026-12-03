@@ -741,6 +741,11 @@ const STATISTICA: &[Case] = &[
     ("stat.normalize", "stat.normalize xs", "?1 [0 1/2 1]"),
     ("stat.freq", "stat.freq [1z 1z 2z]", "[(1, 2) (2, 1)]"),
     ("stat.mean", "stat.mean xs", "?1 2"),
+    (
+        "stat.describe",
+        "stat.describe [0q 2q]",
+        "{count := 2; mean := ?1 1; variance := ?1 1; sd := ?1 1; min := ?1 0; max := ?1 2; q1 := ?1 1/2; median := ?1 1; q3 := ?1 3/2}",
+    ),
     ("stat.sd", "stat.sd [0q 2q]", "?1 1"),
     ("stat.quantile", "stat.quantile (/ 1q 4q) xs", "?1 3/2"),
     ("stat.percentile", "stat.percentile 25q xs", "?1 3/2"),

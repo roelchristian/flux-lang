@@ -449,17 +449,18 @@ impl Eval<'_> {
             StatMedian | StatVar | StatVars | StatMad | StatIqr | StatSds | StatSkew | StatKurt
             | StatMode | StatCummin | StatCummax | StatRank | StatCumsum | StatCummean
             | StatCumvar | StatCenter | StatScale | StatStandardize | StatNormalize | StatFreq
-            | StatMean | StatSd | StatQuantile | StatPercentile | StatCov | StatCovs | StatCor
-            | StatSpearman | StatWmean | StatWvar | StatWquantile | StatHistogram | StatRollsum
-            | StatRollmean | StatRollvar | StatRollmin | StatRollmax | StatRollcor | StatLag
-            | StatLead | StatDiff | StatAutocov | StatAutocor | StatEwma | DistNormal
-            | DistUniform | DistDuniform | DistExponential | DistGamma | DistBeta | DistT
-            | DistChisq | DistF | DistBernoulli | DistBinomial | DistPoisson | DistGeometric
-            | DistPdf | DistCdf | DistSf | DistQuantile | DistMean | DistVar | RngSeed
-            | RngDerive | RngUint | RngReal | RngPerm | RngIndices | RngBootstrap | RngSample
-            | RngShuffle | RngPick | RegOls | RegOlsWith | RegWls | RegSimple | RegMultiple
-            | InferMeanci | InferMeanciWith | InferTtest | InferWelch | InferPaired
-            | InferChisq | InferCorr | InferBootstrap => {
+            | StatMean | StatDescribe | StatSd | StatQuantile | StatPercentile | StatCov
+            | StatCovs | StatCor | StatSpearman | StatWmean | StatWvar | StatWquantile
+            | StatHistogram | StatRollsum | StatRollmean | StatRollvar | StatRollmin
+            | StatRollmax | StatRollcor | StatLag | StatLead | StatDiff | StatAutocov
+            | StatAutocor | StatEwma | DistNormal | DistUniform | DistDuniform
+            | DistExponential | DistGamma | DistBeta | DistT | DistChisq | DistF
+            | DistBernoulli | DistBinomial | DistPoisson | DistGeometric | DistPdf | DistCdf
+            | DistSf | DistQuantile | DistMean | DistVar | RngSeed | RngDerive | RngUint
+            | RngReal | RngPerm | RngIndices | RngBootstrap | RngSample | RngShuffle | RngPick
+            | RegOls | RegOlsWith | RegWls | RegSimple | RegMultiple | InferMeanci
+            | InferMeanciWith | InferTtest | InferWelch | InferPaired | InferChisq | InferCorr
+            | InferBootstrap => {
                 return Err(invariant(
                     span,
                     "checked statistical operation requires operand evidence",

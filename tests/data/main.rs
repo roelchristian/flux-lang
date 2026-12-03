@@ -47,6 +47,7 @@ mod specialised_arrays;
 mod spectrum;
 mod statistica;
 mod statistica_dense;
+mod statistica_momenta;
 mod stdlib;
 mod structural_work;
 mod tempus;

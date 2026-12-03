@@ -11,9 +11,11 @@ use num_traits::{One, Signed, ToPrimitive, Zero};
 use resources::MemoryReservation;
 use std::{borrow::Cow, ops::Deref, rc::Rc};
 
+mod dyadic;
 mod moments;
 mod order;
 mod series;
+mod summary;
 
 struct Call<'a, 'e> {
     eval: &'a mut Eval<'e>,
@@ -303,6 +305,10 @@ pub(in crate::hir_eval) fn apply(
         Arithmetic::Exact
     };
     match (op, args) {
+        (StatDescribe, [xs]) => {
+            let xs = call.series(xs)?;
+            summary::describe(xs, ar, &mut call)
+        }
         (StatMean | StatVar | StatVars | StatSd | StatSds | StatSkew | StatKurt, [xs]) => {
             let xs = call.series(xs)?;
             call.work(

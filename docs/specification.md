@@ -3037,6 +3037,29 @@ feed back into the accumulator. For `[1e16r 1r -1e16r]`, the last prefix is
 prefixes `[1.20 3.50 4.50]`. Select the operation that implements the desired
 accumulation and rounding policy.
 
+#### Shared descriptive summary
+
+`stat.describe X` returns a record with fields `count`, `mean`,
+`variance`, `sd`, `min`, `max`, `q1`, `median` and `q3`, in
+that order. It accepts the same homogeneous numeric sequences and rank-one
+dense arrays as `stat.mean`. The count is natural; other fields are Optional.
+For exact inputs the numeric fields are rational except for `sd`, which is
+real. For real inputs all numeric fields are real. Its variance and standard
+deviation use the population convention. Quartiles and median use linear
+interpolation at `(count - 1) p` with `p = 1/4, 1/2, 3/4`.
+
+Empty input returns count zero and all other fields absent. A finite nonempty
+sample has no absent fields. If a field cannot be represented or a resource
+limit is exceeded, the operation fails rather than publishing a partial record.
+Exact-domain moments retain checked centered arithmetic. Real moments combine
+exact binary64 samples before rounding the emitted values. The ordered fields
+reuse one stable ordering of the sample; this does not change the existing
+standalone or sliding statistics.
+
+The record can also serve as a [grouped summary](#shared-key-joins-and-grouped-summaries):
+`=:/ .desk (stat.describe .exposure) ledger`, for example. Group order and
+callback behavior are those of ordinary grouped aggregation.
+
 #### Statistical compatibility operations
 
 The following operations remain available with their existing behavior. The

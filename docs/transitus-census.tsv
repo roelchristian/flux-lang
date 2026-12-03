@@ -121,7 +121,7 @@ operation.CoreOp	core-gap	RngDerive RngIndices RngPerm RngPick RngReal RngSample
 operation.CoreOp	core-gap	SemiJoin SeqAp SeqBind SeqCollect SeqJoin SeqLift2 SeqTraverse SequenceBlockMap
 operation.CoreOp	core-gap	SequenceCartesianProduct SequencePairMap SequencePure SequenceWindowMap SequenceZipProduct Slice
 operation.CoreOp	core-gap	SortAsc SortDesc StatAutocor StatAutocov StatCenter StatCor StatCov StatCovs StatCummax StatCummean
-operation.CoreOp	core-gap	StatCummin StatCumsum StatCumvar StatDiff StatEwma StatFreq StatHistogram StatIqr StatKurt StatLag
+operation.CoreOp	core-gap	StatCummin StatCumsum StatCumvar StatDescribe StatDiff StatEwma StatFreq StatHistogram StatIqr StatKurt StatLag
 operation.CoreOp	core-gap	StatLead StatMad StatMean StatMedian StatMode StatNormalize StatPercentile StatQuantile StatRank
 operation.CoreOp	core-gap	StatRollcor StatRollmax StatRollmean StatRollmin StatRollsum StatRollvar StatScale StatSd StatSds
 operation.CoreOp	core-gap	StatSkew StatSpearman StatStandardize StatVar StatVars StatWmean StatWquantile StatWvar StdDev
