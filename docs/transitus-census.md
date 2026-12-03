@@ -57,12 +57,14 @@ Examples in the tracked implementation:
   HIR preparation, indirect shaped applications, or general shape execution.
   These are not claims of general actions, patterns or host effects.
 * The scalar Add payload remains native: Callee::Scalar calls eval.core.
-  The bounded native site admits fourteen additional operation identities
+  The bounded native site admits sixteen additional operation identities
   across dense, query, stream and closed Optional families, subject to
-  signature and register constraints. Constructio adds dense view permutation
-  and logical-order
-  materialisation; their array layout and checks remain native, and nominal
-  element types still take HIR. Testimonium admits only scalar Optional
+  signature and register constraints. Constructio adds dense permutation
+  and logical-order materialisation. The T.11 dense-view cohort also admits
+  axis reversal and sections when the source and result have the same
+  primitive element type. The shared kernel retains rank, bounds, offsets
+  and strides. List transpose and nominal element types still take HIR.
+  Testimonium admits only scalar Optional
   injection, presence and unwrap; it does not enroll actions or callbacks.
   Other signatures remain on their original path. Fold only qualifies for
   the callback/return protocol at an admitted strict-sequence

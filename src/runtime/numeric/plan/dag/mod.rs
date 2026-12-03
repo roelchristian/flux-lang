@@ -10,7 +10,10 @@ mod execute;
 mod kernel;
 mod layout;
 mod proof;
+mod skeleton;
 mod staged;
+
+pub(super) use skeleton::describe_pure;
 
 pub(super) fn can_start(op: CoreOp) -> bool {
     kernel::can_start(op)
@@ -45,24 +48,7 @@ pub(in crate::hir_eval) fn try_eval(
         return Attempt::Miss;
     }
     if allow_ready {
-        let candidate = eval.numerical_metrics.is_some() && static_stage(eval.p, root);
-        let result = try_ready(eval, root, env);
-        if let Some(metrics) = &mut eval.numerical_metrics {
-            if candidate {
-                metrics.plan_candidates += 1;
-            }
-            match &result {
-                Attempt::Done(Ok(value)) => {
-                    metrics.plan_fused += 1;
-                    if let V::Dense(result) = value {
-                        metrics.fused_output_cells =
-                            metrics.fused_output_cells.saturating_add(result.len());
-                    }
-                }
-                Attempt::Replay => metrics.plan_replayed += 1,
-                Attempt::Done(Err(_)) | Attempt::Miss => {}
-            }
-        }
+        let result = measured_ready(eval, root, env);
         if !matches!(result, Attempt::Miss) {
             return result;
         }
@@ -77,6 +63,39 @@ pub(in crate::hir_eval) fn try_eval(
         }
     }
     Attempt::Miss
+}
+
+/// The VM has charged its verified root entry. This seam only tries ready
+/// values: it never evaluates a staged input or enters the reference driver.
+/// A miss or tentative fault leaves the verified ordinary instructions live.
+pub(in crate::hir_eval) fn try_vm_ready(eval: &mut Eval<'_>, root: ExprId, env: usize) -> Attempt {
+    if resources::optimized() {
+        measured_ready(eval, root, env)
+    } else {
+        Attempt::Miss
+    }
+}
+
+fn measured_ready(eval: &mut Eval<'_>, root: ExprId, env: usize) -> Attempt {
+    let candidate = eval.numerical_metrics.is_some() && static_stage(eval.p, root);
+    let result = try_ready(eval, root, env);
+    if let Some(metrics) = &mut eval.numerical_metrics {
+        if candidate {
+            metrics.plan_candidates += 1;
+        }
+        match &result {
+            Attempt::Done(Ok(value)) => {
+                metrics.plan_fused += 1;
+                if let V::Dense(result) = value {
+                    metrics.fused_output_cells =
+                        metrics.fused_output_cells.saturating_add(result.len());
+                }
+            }
+            Attempt::Replay => metrics.plan_replayed += 1,
+            Attempt::Done(Err(_)) | Attempt::Miss => {}
+        }
+    }
+    result
 }
 
 fn try_ready(eval: &mut Eval<'_>, root: ExprId, env: usize) -> Attempt {

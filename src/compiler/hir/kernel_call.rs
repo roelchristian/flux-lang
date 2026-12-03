@@ -103,6 +103,9 @@ impl NativeKernelSite {
             CoreOp::ArrayMatMul | CoreOp::ArrayDot | CoreOp::ArrayAxes | CoreOp::ArrayRavel => {
                 KernelFamily::Dense
             }
+            // These geometry views never evaluate another Flux expression
+            // after their exact closed dense signature has been verified.
+            CoreOp::Transpose | CoreOp::ArraySection => KernelFamily::Dense,
             CoreOp::QueryFrom | CoreOp::QueryLimit | CoreOp::QueryMaterialize => {
                 KernelFamily::Query
             }
@@ -117,9 +120,12 @@ impl NativeKernelSite {
             // regions retain their independent pre-operand HIR schedule.
             _ => return None,
         };
-        if call.lift().is_some()
-            || crate::builtins::for_operation(operation)
-                .is_none_or(|spec| spec.arity != call.operands().len())
+        let spec = crate::builtins::for_operation(operation)?;
+        if call.lift().is_some() || spec.arity != call.operands().len() {
+            return None;
+        }
+        if matches!(operation, CoreOp::Transpose | CoreOp::ArraySection)
+            && !closed_dense_view(ir, &call, spec)
         {
             return None;
         }
@@ -151,6 +157,43 @@ impl NativeKernelSite {
             family,
         })
     }
+}
+
+/// A dense section or axis reversal must preserve the checked element
+/// type. List transpose is a different overload; neither callable values,
+/// open/nominal payloads nor a fabricated numeric witness select this lane.
+/// The shared kernel still checks concrete rank, extents and offsets after
+/// all authored operands have been evaluated, in source order.
+fn closed_dense_view(
+    ir: ExecutionIr<'_>,
+    call: &KernelCallDescriptor<'_>,
+    spec: &crate::builtins::Builtin,
+) -> bool {
+    use crate::builtins::{Availability, Effect};
+    let source = call.source;
+    if spec.availability != Availability::Runtime
+        || spec.effect != Effect::Pure
+        || source.table_schema.is_some()
+        || !matches!(&source.evidence, Some(Operation::Builtin(name))
+            if crate::builtins::lookup(name).and_then(|entry| entry.op) == Some(call.operation()))
+    {
+        return false;
+    }
+    let ty = |id| &ir.program().node(id).ty;
+    let dimensions = |id| matches!(ty(id), Type::Seq(n) if **n == Type::Prim(Prim::N));
+    let input = match (call.operation(), call.operands()) {
+        (CoreOp::Transpose, [input]) => *input,
+        (CoreOp::ArraySection, [starts, counts, input])
+            if dimensions(*starts) && dimensions(*counts) =>
+        {
+            *input
+        }
+        _ => return false,
+    };
+    ty(input)
+        .array_element()
+        .zip(source.ty.array_element())
+        .is_some_and(|(before, after)| matches!(before, Type::Prim(_)) && before == after)
 }
 
 /// Register compatibility is not enough: prove the exact carrier and

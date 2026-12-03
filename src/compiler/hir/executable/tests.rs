@@ -665,7 +665,7 @@ fn nucleus_authenticates_whole_registers_and_native_instruction_origins() {
 mult(a:array[r], b:array[r]):array[r] := arr.mul a b
 limited(q:query[.{key:z, slot:z}]):#.{key:z, slot:z} := query.run (query.limit 3n q)
 prefix(input:stream[z]):[z] := stream.collect (stream.take 4000n input)
-staged(a:array[r]):array[b] := <= (-: a) a
+staged(a:array[r]):array[r] := -: -: a
 shape(a:array[r]):[n] := dim a
 !^ =>
     ! print 0z
@@ -1454,4 +1454,88 @@ fn mensura_v_independent_image_admission_rejects_forged_shape_call_or_resume() {
     // can have the very same admitted array type.
     *resume = Some(image.functions[shape.target.0 as usize].start);
     assert!(verify::module(ir, &image).is_err());
+}
+
+#[test]
+fn nucleus_dense_view_sites_bind_source_operation_and_exact_result_type() {
+    use super::super::{KernelFamily, NativeKernelSite};
+    let source = r#"
+<< arr
+view(starts:[n], counts:[n], input:array[z]):array[z] := |: (arr.sect starts counts input)
+list_transpose(input:[[z]]):[[z]] := |: input
+stamp ::
+    | ticket z
+nominal_transpose(input:array[stamp]):array[stamp] := |: input
+"#;
+    let parsed = crate::parser::parse(source).unwrap();
+    let prepared = prepare(&parsed, Mode::Script).unwrap();
+    let ir = prepared.execution_ir();
+    let mut image = lower::islands(ir).expect("closed primitive dense view");
+    verify::module(ir, &image).unwrap();
+
+    let native = image
+        .sites
+        .iter()
+        .enumerate()
+        .filter_map(|(index, site)| match site.callee {
+            Callee::Native(route) => Some((index, route)),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(native.len(), 2, "admit only the dense view: {native:?}");
+    let (section_index, section) = native
+        .iter()
+        .find(|(_, route)| route.operation == CoreOp::ArraySection)
+        .unwrap();
+    let (_, transpose) = native
+        .iter()
+        .find(|(_, route)| route.operation == CoreOp::Transpose)
+        .unwrap();
+    assert_eq!(section.family, KernelFamily::Dense);
+    assert_eq!(transpose.family, KernelFamily::Dense);
+
+    let original = image.sites[*section_index].callee;
+    for forged in [
+        NativeKernelSite {
+            origin: transpose.origin,
+            ..*section
+        },
+        NativeKernelSite {
+            operation: CoreOp::ArrayAxes,
+            ..*section
+        },
+        NativeKernelSite {
+            family: KernelFamily::Query,
+            ..*section
+        },
+    ] {
+        image.sites[*section_index].callee = Callee::Native(forged);
+        assert!(verify::module(ir, &image).is_err());
+    }
+    image.sites[*section_index].callee = original;
+    let whole = image
+        .whole_types
+        .iter()
+        .position(|ty| ty.array_element() == Some(&Type::Prim(Prim::Z)))
+        .expect("a closed dense integer slot");
+    let mut changed = image.whole_types[whole].clone();
+    let Type::Applied(_, arguments) = &mut changed else {
+        panic!("expected a dense array type");
+    };
+    arguments[0] = Type::Prim(Prim::R);
+    let original_type = std::mem::replace(&mut image.whole_types[whole], changed);
+    assert!(verify::module(ir, &image).is_err());
+    image.whole_types[whole] = original_type;
+    verify::module(ir, &image).unwrap();
+
+    for evidence in [None, Some(Operation::Builtin("arr.axes".into()))] {
+        let mut forged_source = ir.program().clone();
+        forged_source.arena[section.origin.0].evidence = evidence;
+        // General HIR validation may reject first; otherwise the executable
+        // gate must still require this call's own checked witness.
+        if let Ok(forged_ir) = ExecutionIr::admit(&forged_source) {
+            assert!(NativeKernelSite::admit(forged_ir, section.origin).is_none());
+            assert!(verify::module(forged_ir, &image).is_err());
+        }
+    }
 }

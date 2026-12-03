@@ -192,7 +192,7 @@ impl Prepared<'_> {
 
     /// Describe checked numerical candidates without evaluating operands.
     pub fn numerical_plan(&self) -> String {
-        hir_eval::describe_numerical_plan(&self.hir)
+        hir_eval::describe_numerical_plan(self.execution_ir())
     }
 
     /// Internal developer inspection; never selects an execution backend.

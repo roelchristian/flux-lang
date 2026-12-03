@@ -192,16 +192,16 @@ impl Callback {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Source {
+pub(super) enum Source<L = Lane> {
     Load(SymbolId),
-    Literal(Lane),
+    Literal(L),
     Unary(Unary, ExprId),
     Binary(Binary, ExprId, ExprId),
     Reduce(Reduction, ExprId),
     Map(Callback, ExprId),
 }
 
-impl Source {
+impl<L> Source<L> {
     pub(super) fn operands(self) -> [Option<ExprId>; 2] {
         match self {
             Self::Unary(_, x) | Self::Reduce(_, x) | Self::Map(_, x) => [Some(x), None],
@@ -287,6 +287,33 @@ pub(super) fn binary(op: CoreOp, output: Domain, left: Domain, right: Domain) ->
 /// Re-derive every instruction from its original HIR node. This verifier
 /// does not consult dynamic cell tags for type or overload selection.
 pub(super) fn source(p: &HirProgram, id: ExprId) -> Option<Source> {
+    classify(p, id, literal, true)
+}
+
+/// A pure metadata probe never decodes literal bytes or admits callbacks.
+/// Even a classified load may be unavailable at the eventual schedule point.
+pub(super) fn source_meta(p: &HirProgram, id: ExprId) -> Option<Source<()>> {
+    classify(
+        p,
+        id,
+        |atom, domain| {
+            matches!(
+                (domain, atom),
+                (Domain::Real, Literal::Integer(_) | Literal::Numeric(_))
+                    | (Domain::Bool, Literal::Bool(_))
+            )
+            .then_some(())
+        },
+        false,
+    )
+}
+
+fn classify<L>(
+    p: &HirProgram,
+    id: ExprId,
+    literal: impl FnOnce(&Literal, Domain) -> Option<L>,
+    allow_callback: bool,
+) -> Option<Source<L>> {
     use CoreOp::*;
     let node = p.arena.get(id.0)?;
     let (domain, dense) = type_shape(&node.ty)?;
@@ -308,7 +335,8 @@ pub(super) fn source(p: &HirProgram, id: ExprId) -> Option<Source> {
                 return None;
             }
             if let (Map | ArrayMap, [callback, input]) = (*op, ids.as_slice()) {
-                if node.lift_mode.is_some()
+                if !allow_callback
+                    || node.lift_mode.is_some()
                     || !matches!(domain, Domain::Real | Domain::Bool)
                     || p.arena.get(input.0)?.ty != node.ty
                     || !matches!(&node.evidence, Some(Operation::Builtin(name)) if crate::builtins::lookup(name).and_then(|entry| entry.op) == Some(*op))
