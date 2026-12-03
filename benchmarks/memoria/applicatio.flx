@@ -1,0 +1,14 @@
+--- Output-free call storage witness: two ordinary direct calls, one indirect
+--- unary application, and 2,000 items each through unary and dyadic callbacks.
+inc(x:z):z := + x 1z
+add(a:z,b:z):z := + a b
+! =>
+    xs := .. 1z 2000z
+    unary := +/ (@: inc xs)
+    binary := +/ (@:2 add xs xs)
+    direct := inc (add 4z 7z)
+    counted := @@2 add 7z 9z
+    indirect := @ inc 9z
+    ? =>
+        = (+ (+ unary binary) (+ direct (+ counted indirect))) 6005038z : 0n
+        _ : 1n

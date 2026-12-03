@@ -1,8 +1,10 @@
 //! Strict expression, block, pattern and suspended-action execution.
 use super::{
+    application::scalar_dyadic_prefix,
     array_builder,
+    call_args::CallArgs,
     control::{succeeded, Control, Failure},
-    evidence::{dynamic_schema_operation, result_type},
+    evidence::{dynamic_schema_operation, fun_arg, result_type},
     primitives::witnessed_op,
     Eval,
 };
@@ -185,26 +187,165 @@ impl Eval<'_> {
                         }
                     }
                 }
-                let f = match target {
-                    Target::Symbol(sid) => Some(self.load(env, *sid, s)?),
-                    Target::Builtin(_)
-                    | Target::Contextual(..)
-                    | Target::OrderedContext(..)
-                    | Target::NominalContext(..)
-                    | Target::Projection(_)
-                    | Target::Constructor(_) => None,
-                };
-                if !ids.is_empty() {
-                    self.record(Event::DirectValueBuffer);
+                if matches!(
+                    &n.evidence,
+                    Some(crate::core::operation::Operation::ScalarLift)
+                ) {
+                    return self.eval_scalar_lift(id, env, target, ids);
                 }
-                let mut args = Vec::with_capacity(ids.len());
-                for &operand in ids {
-                    args.push(self.eval(operand, env)?);
+                if let Target::Builtin(op) = target {
+                    if !matches!(op, CoreOp::Apply | CoreOp::ApplyTuple) {
+                        return self.eval_native_call(id, env, *op, ids);
+                    }
                 }
-                self.dispatch_call(id, env, f, args, mark)
+                self.eval_application_call(id, env, target, ids, mark)
             }
             _ => self.eval_noncall(id, env),
         }
+    }
+
+    /// Keep ordinary native recursive bridges on the owned-vector protocol.
+    /// The inline packet only serves routes which consume it, and must not
+    /// enlarge every recursively reentered native evaluator activation.
+    #[inline(never)]
+    fn eval_native_call(
+        &mut self,
+        id: ExprId,
+        env: usize,
+        op: CoreOp,
+        ids: &[ExprId],
+    ) -> R<Evaluation> {
+        let n = self.p.node(id);
+        let s = n.span;
+        if !ids.is_empty() {
+            self.record(Event::DirectValueBuffer);
+        }
+        let values = self.eval_owned_operands(ids, env)?;
+        let declared = match &n.evidence {
+            Some(crate::core::operation::Operation::Numeric { result, .. }) => result,
+            _ => &n.ty,
+        };
+        let ty = self.type_for_dispatch(declared, env);
+        let value = if let Some(op) = witnessed_op(op) {
+            let inputs = ids
+                .iter()
+                .map(|id| self.type_at(&self.p.node(*id).ty, env))
+                .collect::<Vec<_>>();
+            self.witnessed_core(op, values, &inputs, &ty, n.table_schema.as_ref(), s)?
+        } else {
+            let layout = if dynamic_schema_operation(op) && self.type_scope(env).is_some() {
+                self.p.instance_schema(&ty)
+            } else {
+                None
+            };
+            self.core(
+                op,
+                values,
+                &ty,
+                layout.as_ref().or(n.table_schema.as_ref()),
+                n.lift_mode,
+                s,
+            )?
+        };
+        Ok(Evaluation::Value(value))
+    }
+
+    /// A scalar lift also reenters through a native scheduler. Build the
+    /// outer collection sources once, in this thin dispatch path, and keep
+    /// only the small per-cell operands inline.
+    #[inline(never)]
+    fn eval_scalar_lift(
+        &mut self,
+        id: ExprId,
+        env: usize,
+        target: &Target,
+        ids: &[ExprId],
+    ) -> R<Evaluation> {
+        let n = self.p.node(id);
+        let s = n.span;
+        let f = match target {
+            Target::Symbol(sid) => Some(self.load(env, *sid, s)?),
+            Target::Builtin(_) => None,
+            _ => return Err(invariant(s, "invalid checked scalar lift target")),
+        };
+        if !ids.is_empty() {
+            self.record(Event::DirectValueBuffer);
+        }
+        let args = self.eval_owned_operands(ids, env)?;
+        let output = self.type_at(&n.ty, env);
+        let sources = ids
+            .iter()
+            .map(|id| self.type_at(&self.p.node(*id).ty, env))
+            .collect::<Vec<_>>();
+        let callable = if let Target::Symbol(_) = target {
+            let signature = n
+                .callee_type
+                .as_ref()
+                .ok_or_else(|| invariant(s, "missing checked scalar callable signature"))?;
+            Some(self.specialize_fun(f.expect("callee loaded"), signature, env))
+        } else {
+            None
+        };
+        crate::hir_eval::array::aligned::scalar(
+            (&args, &sources),
+            &output,
+            self,
+            s,
+            callable.is_none(),
+            |eval, cells, item| match (target, &callable) {
+                (Target::Symbol(_), Some(f)) => {
+                    eval.apply_args(f.clone(), cells, None, Some(item.clone()), s)
+                }
+                (Target::Builtin(op), _) => eval.core(*op, cells.into_vec(), item, None, None, s),
+                _ => Err(invariant(s, "invalid checked scalar lift target")),
+            },
+        )
+        .map(Evaluation::Value)
+    }
+
+    #[inline(never)]
+    fn eval_owned_operands(&mut self, ids: &[ExprId], env: usize) -> R<Vec<V>> {
+        let mut values = Vec::with_capacity(ids.len());
+        for &operand in ids {
+            values.push(self.eval(operand, env)?);
+        }
+        Ok(values)
+    }
+
+    #[inline(never)]
+    fn eval_application_call(
+        &mut self,
+        id: ExprId,
+        env: usize,
+        target: &Target,
+        ids: &[ExprId],
+        mark: &mut usize,
+    ) -> R<Evaluation> {
+        let s = self.p.node(id).span;
+        let f = match target {
+            Target::Symbol(sid) => Some(self.load(env, *sid, s)?),
+            Target::Builtin(_)
+            | Target::Contextual(..)
+            | Target::OrderedContext(..)
+            | Target::NominalContext(..)
+            | Target::Projection(_)
+            | Target::Constructor(_) => None,
+        };
+        let args = if ids.len() <= 2
+            && matches!(
+                target,
+                Target::Symbol(_)
+                    | Target::NominalContext(..)
+                    | Target::Builtin(CoreOp::Apply | CoreOp::ApplyTuple)
+            ) {
+            CallArgs::try_from_exact(ids.iter().map(|&operand| self.eval(operand, env)))?
+        } else {
+            if !ids.is_empty() {
+                self.record(Event::DirectValueBuffer);
+            }
+            CallArgs::Owned(self.eval_owned_operands(ids, env)?)
+        };
+        self.dispatch_call(id, env, f, args, mark)
     }
 
     fn dispatch_call(
@@ -212,7 +353,7 @@ impl Eval<'_> {
         id: ExprId,
         env: usize,
         f: Option<V>,
-        args: Vec<V>,
+        args: CallArgs<V>,
         mark: &mut usize,
     ) -> R<Evaluation> {
         let p = self.p;
@@ -222,53 +363,43 @@ impl Eval<'_> {
             return Err(invariant(s, "missing checked call target"));
         };
         let arg_types = |eval: &Self| {
-            ids.iter()
-                .map(|id| eval.type_at(&p.node(*id).ty, env))
-                .collect::<Vec<_>>()
+            CallArgs::from_exact(ids.iter().map(|id| eval.type_at(&p.node(*id).ty, env)))
         };
-        if matches!(
-            &n.evidence,
-            Some(crate::core::operation::Operation::ScalarLift)
-        ) {
-            let output = self.type_at(&n.ty, env);
-            let sources = arg_types(self);
-            let callable = if let Target::Symbol(_) = target {
-                let signature = n
-                    .callee_type
-                    .as_ref()
-                    .ok_or_else(|| invariant(s, "missing checked scalar callable signature"))?;
-                Some(self.specialize_fun(f.expect("callee loaded"), signature, env))
-            } else {
-                None
-            };
-            return crate::hir_eval::array::aligned::scalar(
-                (&args, &sources),
-                &output,
-                self,
-                s,
-                |eval, cells, item| match (target, &callable) {
-                    (Target::Symbol(_), Some(f)) => {
-                        eval.apply_checked(f.clone(), cells, None, Some(item.clone()), s)
-                    }
-                    (Target::Builtin(op), _) => eval.core(*op, cells, item, None, None, s),
-                    _ => Err(invariant(s, "invalid checked scalar lift target")),
-                },
-            )
-            .map(Evaluation::Value);
-        }
         Ok(Evaluation::Value(match target {
             Target::Builtin(CoreOp::Apply | CoreOp::ApplyTuple) => {
-                let [f, arg]: [V; 2] = args
-                    .try_into()
-                    .map_err(|_| error(s, "invalid typed application"))?;
+                let [f, arg] = match args {
+                    CallArgs::Binary(values) => values,
+                    _ => return Err(error(s, "invalid typed application")),
+                };
                 let input = self.type_at(&p.node(ids[1]).ty, env);
                 let output = self.type_at(&n.ty, env);
                 if matches!(target, Target::Builtin(CoreOp::ApplyTuple)) {
                     let (V::Tuple(v), Type::Tuple(types)) = (arg, input) else {
                         return Err(error(s, "@@ expects a checked tuple bundle"));
                     };
-                    let mut f = f;
                     let sig = self.type_at(&p.node(ids[0]).ty, env);
+                    if let ([first, second], [a, b]) = (&v[..], types.as_slice()) {
+                        // As in callback application, only a proven inert
+                        // prefix may be elided. Keep both application ticks
+                        // and the second stage's tail/shape return policy.
+                        if scalar_dyadic_prefix(&f, a, b, &output)
+                            && fun_arg(&sig, 0) == Some(a)
+                            && fun_arg(&sig, 1) == Some(b)
+                            && result_type(&sig, 2) == &output
+                        {
+                            let first = first.clone();
+                            self.elide_scalar_prefix(s)?;
+                            return self.prepare_apply(
+                                f,
+                                CallArgs::Binary([first, second.clone()]),
+                                Some(CallArgs::Binary([a.clone(), b.clone()])),
+                                Some(output),
+                                s,
+                                Some(mark),
+                            );
+                        }
+                    }
+                    let mut f = f;
                     for (i, (operand, actual)) in v.iter().zip(types).enumerate() {
                         let next = result_type(&sig, i + 1);
                         let result = if i + 1 == v.len() {
@@ -279,8 +410,8 @@ impl Eval<'_> {
                         if i + 1 == v.len() {
                             return self.prepare_apply(
                                 f,
-                                vec![operand.clone()],
-                                Some(vec![actual]),
+                                CallArgs::unary(operand.clone()),
+                                Some(CallArgs::unary(actual)),
                                 Some(result),
                                 s,
                                 Some(mark),
@@ -292,46 +423,15 @@ impl Eval<'_> {
                 } else {
                     return self.prepare_apply(
                         f,
-                        vec![arg],
-                        Some(vec![input]),
+                        CallArgs::unary(arg),
+                        Some(CallArgs::unary(input)),
                         Some(output),
                         s,
                         Some(mark),
                     );
                 }
             }
-            Target::Builtin(op) => {
-                let ty = match &n.evidence {
-                    Some(crate::core::operation::Operation::Numeric { result, .. }) => result,
-                    _ => &n.ty,
-                };
-                let ty = self.type_for_dispatch(ty, env);
-                if let Some(op) = witnessed_op(*op) {
-                    self.witnessed_core(
-                        op,
-                        args,
-                        &arg_types(self),
-                        &ty,
-                        n.table_schema.as_ref(),
-                        s,
-                    )?
-                } else {
-                    let layout = if dynamic_schema_operation(*op) && self.type_scope(env).is_some()
-                    {
-                        self.p.instance_schema(&ty)
-                    } else {
-                        None
-                    };
-                    self.core(
-                        *op,
-                        args,
-                        &ty,
-                        layout.as_ref().or(n.table_schema.as_ref()),
-                        n.lift_mode,
-                        s,
-                    )?
-                }
-            }
+            Target::Builtin(_) => return Err(invariant(s, "invalid application dispatch target")),
             Target::Contextual(op, head) => {
                 let method = self.contextual_method(*op, *head, env).ok_or_else(|| {
                     invariant(s, "missing admitted contextual constructor witness")
@@ -341,7 +441,14 @@ impl Eval<'_> {
                     ContextualMethod::Ordered(owner) => {
                         let output = self.type_for_dispatch(&n.ty, env);
                         return self
-                            .ordered_context(*op, &owner, args, &arg_types(self), &output, s)
+                            .ordered_context(
+                                *op,
+                                &owner,
+                                args.into_vec(),
+                                &arg_types(self),
+                                &output,
+                                s,
+                            )
                             .map(Evaluation::Value);
                     }
                     ContextualMethod::Source(method) => {
@@ -360,14 +467,14 @@ impl Eval<'_> {
                 };
                 let output = self.type_for_dispatch(&n.ty, env);
                 if let Some(op) = witnessed_op(op) {
-                    self.witnessed_core(op, args, &arg_types(self), &output, None, s)?
+                    self.witnessed_core(op, args.into_vec(), &arg_types(self), &output, None, s)?
                 } else {
-                    self.core(op, args, &output, None, None, s)?
+                    self.core(op, args.into_vec(), &output, None, None, s)?
                 }
             }
             Target::OrderedContext(op, owner) => {
                 let output = self.type_for_dispatch(&n.ty, env);
-                self.ordered_context(*op, owner, args, &arg_types(self), &output, s)?
+                self.ordered_context(*op, owner, args.into_vec(), &arg_types(self), &output, s)?
             }
             Target::NominalContext(_, method) => {
                 let callable = self.load(0, *method, s)?;
@@ -382,9 +489,10 @@ impl Eval<'_> {
                     Some(mark),
                 );
             }
-            Target::Constructor(id) => self.make_variant(*id, args, s)?,
+            Target::Constructor(id) => self.make_variant(*id, args.into_vec(), s)?,
             Target::Projection(field) => {
                 let [v]: [V; 1] = args
+                    .into_vec()
                     .try_into()
                     .map_err(|_| error(s, "invalid projection operand count"))?;
                 projection(field, v, s)?

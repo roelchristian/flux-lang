@@ -540,3 +540,155 @@ fn wide_export_index_preserves_the_first_authored_diagnostic() {
         assert!(error.to_string().contains(expected), "{error:?}");
     }
 }
+
+#[test]
+fn applicatio_uses_inline_argument_bundles_and_elides_only_transient_scalar_prefixes() {
+    let file = script(
+        r#"
+inc(x:z):z := + x 1z
+add(a:z,b:z):z := + a b
+saved := @ add 100z
+!^ =>
+    ! print (inc 4z, add 1z 2z, @ inc 5z, @@2 add 6z 7z, @ saved 1z)
+    ! print (@: inc [2z 3z])
+    ! print (@:2 add [1z 2z 3z] [4z 5z 6z])
+"#,
+    );
+    for optimize in ["0", "1"] {
+        let observed = flux()
+            .env("FLUX_EXECUTION_METRICS", "1")
+            .env("FLUX_MACHINA_METRICS", "1")
+            .env("FLUX_OPTIMIZE", optimize)
+            .arg("phases")
+            .arg(file.join("test.flx"))
+            .output()
+            .unwrap();
+        assert!(observed.status.success(), "{}", text(&observed.stderr));
+        assert_eq!(observed.stdout, b"(5, 3, 6, 13, 101)\n[3 4]\n[5 7 9]\n");
+        let metrics = text(&observed.stderr)
+            .lines()
+            .filter_map(|line| {
+                let (name, value) = line.split_once('\t')?;
+                Some((name, value.parse::<usize>().ok()?))
+            })
+            .collect::<std::collections::BTreeMap<_, _>>();
+        assert_eq!(metrics["elided_scalar_prefixes"], 4);
+        assert_eq!(metrics["partial_backings"], 1);
+        assert_eq!(metrics["checked_unary_value_buffers"], 0);
+        assert_eq!(metrics["inline_user_value_bundles"], 9);
+        assert_eq!(metrics["inline_user_type_bundles"], 9);
+
+        // Use the observed budget itself to check that the last unit still
+        // matters; elided stages must not skip their application charges.
+        for (budget, ok) in [
+            (metrics["work_units"], true),
+            (metrics["work_units"] - 1, false),
+        ] {
+            let run = flux()
+                .env("FLUX_MAX_WORK", budget.to_string())
+                .env("FLUX_OPTIMIZE", optimize)
+                .arg("phases")
+                .arg(file.join("test.flx"))
+                .output()
+                .unwrap();
+            assert_eq!(run.status.success(), ok, "{}", text(&run.stderr));
+            if ok {
+                assert_eq!(run.stdout, observed.stdout);
+            } else {
+                assert!(text(&run.stderr).contains("limit exhausted"));
+            }
+        }
+    }
+}
+
+#[test]
+fn applicatio_keeps_strict_arguments_and_executable_curried_stages_in_order() {
+    let file = script(
+        r#"<< io
+pair(a:s,b:s):(s,s) := (a,b)
+curried(a:z):z -> z := ? =>
+    = a 0z : ?! (?0)
+    _ : \b -> + a b
+!^ =>
+    ! print (pair (?? "missing" (^? ! io.readln)) (?? "missing" (^? ! io.readln)))
+    ! print (@@2 curried 1z 2z)
+    ! print (@@2 curried 0z 2z)
+"#,
+    );
+    for optimize in ["0", "1"] {
+        let run = piped_output(
+            flux()
+                .env("FLUX_OPTIMIZE", optimize)
+                .arg(file.join("test.flx")),
+            b"first\nsecond\n",
+        );
+        assert!(!run.status.success());
+        assert_eq!(run.stdout, b"(first, second)\n3\n");
+        assert!(text(&run.stderr).contains(":4:14: R0001: cannot unwrap ?0"));
+    }
+}
+
+#[test]
+fn applicatio_keeps_shape_argument_and_return_guards_on_inline_calls() {
+    let file = script(
+        r#"<< arr
+erase(a:[|z]):[|z] := a
+known(x:z):[|z | 2] := [|x (-: x)]
+first(a:[|z | 2]):z := arr.get [1n] a
+!^ =>
+    ! print (@ known 5z)
+    ! print "before"
+    ! print (@ first (erase [|1z]))
+"#,
+    );
+    for optimize in ["0", "1"] {
+        let run = flux()
+            .env("FLUX_OPTIMIZE", optimize)
+            .arg(file.join("test.flx"))
+            .output()
+            .unwrap();
+        assert!(!run.status.success());
+        assert_eq!(run.stdout, b"array [2] [5 -5]\nbefore\n");
+        assert!(text(&run.stderr).contains(
+            ":8:13: R0001: array argument 1 axis 1 dimension mismatch: expected 2, got 1"
+        ));
+    }
+}
+
+#[test]
+fn applicatio_keeps_recursive_native_callback_headroom() {
+    for (call, count, at) in [("@:2 walk", 9, ":3:23:"), ("walk", 11, ":3:22:")] {
+        let file = script(&format!(
+            r#"walk(a:z,b:z):z := ? =>
+    = a 0z : b
+    _ : +/ ({call} [(- a 1z)] [(+ b 1z)])
+!^ =>
+    ! print (walk {count}z 0z)
+"#,
+        ));
+        for optimize in ["0", "1"] {
+            let run = |depth| {
+                flux()
+                    .env("FLUX_OPTIMIZE", optimize)
+                    .env("FLUX_MAX_DEPTH", depth)
+                    .arg(file.join("test.flx"))
+                    .output()
+                    .unwrap()
+            };
+            let ordinary = run("128");
+            assert!(ordinary.status.success(), "{}", text(&ordinary.stderr));
+            assert_eq!(ordinary.stdout, format!("{count}\n").as_bytes());
+
+            let bounded = run("24");
+            assert!(!bounded.status.success());
+            assert!(bounded.stdout.is_empty());
+            let diagnostic =
+                format!("{at} R0001: prototype nesting or recursion limit (24) exceeded");
+            assert!(
+                text(&bounded.stderr).contains(&diagnostic),
+                "{}",
+                text(&bounded.stderr)
+            );
+        }
+    }
+}

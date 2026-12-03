@@ -10,6 +10,7 @@ use std::{
 };
 mod application;
 mod array_builder;
+pub(in crate::hir_eval) mod call_args;
 mod contexts;
 mod control;
 mod dictionary;

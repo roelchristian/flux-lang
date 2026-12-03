@@ -49,10 +49,13 @@ charges, process allocation counts, or attempts to count every Rust clone.
 | `instance_frames` | Install user call-site type evidence into its activation. |
 | `call_preparations` | Enter the shared application protocol after the work charge. |
 | `direct_value_buffers` | Build a nonempty argument value vector at a direct HIR call. |
-| `checked_unary_value_buffers` | Build a one-value vector at the common checked unary application helper, used by many native callbacks. Other callback routes need not use it. |
+| `checked_unary_value_buffers` | Build a one-value vector at the common checked unary helper for primitive dispatch. Other primitive or retained-prefix allocations are not counted here. |
 | `partial_backings` | Allocate persistent argument backing for a newly returned partial application. |
 | `shared_callable_copies` | Copy a shared callable instance at the application boundary instead of unwrapping a unique owner; a Signatura user instance only clones the shared descriptor handle. |
 | `user_closure_builds` | Build a user callable for a named definition or anonymous closure. |
+| `inline_user_value_bundles` | Saturated user calls consuming nonempty inline argument storage. |
+| `inline_user_type_bundles` | Saturated user calls consuming nonempty inline checked input types. |
+| `elided_scalar_prefixes` | An admitted scalar dyadic call replaced an inert first partial with its application checkpoint. |
 
 Counts identify where to look, not which operation dominates wall time.
 Changes to instrumentation itself, allocation behavior or workload size can
