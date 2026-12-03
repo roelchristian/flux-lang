@@ -1,5 +1,6 @@
 //! Lossless source migration for historical spellings. The migration planner
 //! uses bound expression origins, not substrings or reconstructed source.
+mod reader;
 mod versioned;
 use crate::{
     builtins,
@@ -219,7 +220,7 @@ fn verify_alias_bindings(
         let (i, site) = aliases.first_key_value().expect("a rewritten alias exists");
         unsafe_binding(base, &tokens[*i], site.canonical)
     };
-    let candidate = modules::load_virtual_historical_for_migration(&original.root, rewritten)
+    let candidate = reader::load_virtual_historical_for_migration(&original.root, rewritten)
         .map_err(|_| first_failure())?;
     let bound = resolve_live(&candidate.program).map_err(|_| first_failure())?;
     // Alias replacements keep lexical arities. Changing expression shape
@@ -350,7 +351,7 @@ fn canonical_boundaries(source: &str) -> Result<String, Error> {
 pub fn migrate_path(path: impl AsRef<Path>, target: MigrationTarget) -> Result<String, PathError> {
     match target {
         MigrationTarget::Concordia => {
-            let loaded = modules::load_historical_for_migration(path.as_ref(), false)?;
+            let loaded = reader::load_historical_for_migration(path.as_ref(), false)?;
             concordia(&loaded, false).map_err(|error| PathError::semantic(&loaded, error))
         }
         MigrationTarget::Ordo => ordo(path.as_ref()),
@@ -370,7 +371,7 @@ fn checked(loaded: &LoadedProgram) -> Result<semantic::Prepared<'_>, PathError> 
 fn numerus(path: &Path) -> Result<String, PathError> {
     use crate::diagnostic::{Category, Diagnostic, Span};
 
-    let old = modules::load_for_numerus_migration(path)?;
+    let old = reader::load_for_numerus_migration(path)?;
     let prepared = checked(&old)?;
     let base = root_base(&old);
     let source = old.root_source();
@@ -386,7 +387,7 @@ fn numerus(path: &Path) -> Result<String, PathError> {
         .collect();
     let migrated = apply_edits(source, &mut edits)
         .map_err(|error| PathError::semantic(&old, error.offset_by(base)))?;
-    let candidate = modules::load_pre_textus_for_migration(&old.root, Some(&migrated))?;
+    let candidate = reader::load_pre_textus_for_migration(&old.root, Some(&migrated))?;
     let canonical = checked(&candidate)?;
     if !prepared.hir().same_migration_execution(canonical.hir()) {
         let diagnostic = Diagnostic::new(
@@ -400,19 +401,19 @@ fn numerus(path: &Path) -> Result<String, PathError> {
 }
 
 fn vicinitas(path: &Path) -> Result<String, PathError> {
-    let old = modules::load_vicinia_for_migration(path)?;
+    let old = reader::load_vicinia_for_migration(path)?;
     migrate_compact_boundaries(
         &old,
         lex_vicinia,
         vicinitas_boundary,
-        |path, source| modules::load_pre_textus_for_migration(path, Some(source)),
+        |path, source| reader::load_pre_textus_for_migration(path, Some(source)),
         "Vicinitas migration could change checked execution",
         "separate the legacy application and list opener as `@ [`",
     )
 }
 
 fn textus(path: &Path) -> Result<String, PathError> {
-    let old = modules::load_pre_textus_for_migration(path, None)?;
+    let old = reader::load_pre_textus_for_migration(path, None)?;
     migrate_compact_boundaries(
         &old,
         lex_pre_textus,
@@ -460,18 +461,18 @@ fn migrate_compact_boundaries(
 }
 
 fn ordo(path: &Path) -> Result<String, PathError> {
-    let old = modules::load_historical_for_migration(path, true)?;
+    let old = reader::load_historical_for_migration(path, true)?;
     let prepared = checked(&old)?;
     let source = super::ordo::rewrite(&old).map_err(|error| PathError::semantic(&old, error))?;
     let intermediate = (source != old.root_source())
-        .then(|| modules::load_virtual_historical_for_migration(&old.root, &source))
+        .then(|| reader::load_virtual_historical_for_migration(&old.root, &source))
         .transpose()?;
     let laid_out = intermediate.as_ref().unwrap_or(&old);
     let migrated =
         concordia(laid_out, true).map_err(|error| PathError::semantic(laid_out, error))?;
     // Only the root is an overlay. Dependencies must already be canonical;
     // every source edge is still resolved from its authored module directory.
-    let candidate = modules::load_ordo_for_migration(&old.root, Some(&migrated))?;
+    let candidate = reader::load_ordo_for_migration(&old.root, Some(&migrated))?;
     let canonical = checked(&candidate)?;
     if !prepared.hir().same_migration_execution(canonical.hir()) {
         let has_math = |program: &LoadedProgram| {
@@ -559,7 +560,7 @@ fn array_edits(
 }
 
 fn symbolic(path: &Path, normalize_arrays: bool) -> Result<String, PathError> {
-    let old = modules::load_ordo_for_migration(path, None)?;
+    let old = reader::load_ordo_for_migration(path, None)?;
     let prepared = checked(&old)?;
     let source = old.root_source();
     let base = root_base(&old);
@@ -593,7 +594,7 @@ fn symbolic(path: &Path, normalize_arrays: bool) -> Result<String, PathError> {
     }
     let migrated = apply_edits(source, &mut edits)
         .map_err(|error| PathError::semantic(&old, error.offset_by(base)))?;
-    let candidate = modules::load_virtual_for_pre_numerus_migration(&old.root, &migrated)?;
+    let candidate = reader::load_virtual_for_pre_numerus_migration(&old.root, &migrated)?;
     let canonical = checked(&candidate)?;
     if !prepared.hir().same_migration_execution(canonical.hir()) {
         let first = edits.first().map_or(0..0, |edit| edit.span.clone());

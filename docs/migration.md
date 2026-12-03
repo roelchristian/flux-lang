@@ -125,3 +125,14 @@ with a space. The same rule applies to an independent table operand:
 `.: #[...]` is two authored forms, while `.:#[...]` requires statically
 proved coordinates and never returns an optional value. Older versioned
 readers separate these boundaries during forward migration.
+
+## Maintainer boundary
+
+The graph loader resolves identities, source locations, imports and limits.
+Only migration tooling selects historical grammars or overlays authored
+source. Canonical embedding, path loading and REPL preparation never pass a
+historical graph reader. This separation does not remove any reader yet.
+Before retiring a reader, pin a working converter, verify the old and new
+graphs within that converter's generation, and independently admit the
+candidate with the current compiler. Matching raw HIR across compiler
+generations is not evidence of equivalence.

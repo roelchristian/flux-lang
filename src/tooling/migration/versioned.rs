@@ -7,7 +7,7 @@ use crate::{
     builtins,
     diagnostic::{Category, Diagnostic, Span},
     lexer::{lex_canonical, migration_token_scopes, textus_boundary},
-    modules::{self, LoadedProgram, SourceFile},
+    modules::{LoadedProgram, SourceFile},
     parser::{applicatio_migration_derivative_edge, MigrationProfile},
     semantic::Prepared,
     Error, PathError, LANGUAGE_DRAFT,
@@ -368,7 +368,7 @@ fn candidate(path: &Path, from: &str) -> Result<(LoadedProgram, Sources), String
     let selected = profile(from).ok_or_else(|| {
         format!("unsupported migration source {from:?}; supported: {MIGRATION_SOURCES}; use the pinned historical tool for other drafts")
     })?;
-    let old = modules::load_migration_graph(path, selected, Sources::new())
+    let old = super::reader::load_migration_graph(path, selected, Sources::new())
         .map_err(|error| error.diagnostic())?;
     let original = checked(&old).map_err(|error| error.diagnostic())?;
     let original_sources = sources(&old);
@@ -381,7 +381,7 @@ fn candidate(path: &Path, from: &str) -> Result<(LoadedProgram, Sources), String
             revised.insert(file.path.clone(), text.into());
         }
         Some(
-            modules::load_migration_graph(&old.root, selected, revised)
+            super::reader::load_migration_graph(&old.root, selected, revised)
                 .map_err(|error| error.diagnostic())?,
         )
     } else {
@@ -397,7 +397,7 @@ fn candidate(path: &Path, from: &str) -> Result<(LoadedProgram, Sources), String
         }
     }
     let canonical =
-        modules::load_migration_graph(&old.root, MigrationProfile::Current, overlays.clone())
+        super::reader::load_migration_graph(&old.root, MigrationProfile::Current, overlays.clone())
             .map_err(|error| error.diagnostic())?;
     let admitted = checked(&canonical).map_err(|error| error.diagnostic())?;
     let old_edges = old

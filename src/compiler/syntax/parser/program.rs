@@ -177,6 +177,10 @@ impl ModuleSyntax {
         Ok(())
     }
 
+    pub(crate) fn normalize_canonical(source: &str) -> PResult<Vec<crate::lexer::Token>> {
+        Self::normalize(source, MigrationProfile::Current)
+    }
+
     pub(crate) fn normalize(
         source: &str,
         grammar: MigrationProfile,
