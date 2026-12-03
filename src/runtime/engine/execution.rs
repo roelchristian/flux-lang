@@ -4,13 +4,16 @@ use super::{
     array_builder,
     call_args::CallArgs,
     control::{succeeded, Control, Failure},
-    evidence::{dynamic_schema_operation, fun_arg, result_type},
+    evidence::{fun_arg, result_type},
     primitives::witnessed_op,
     Eval, LexicalEnv,
 };
 use super::{evidence::ContextualMethod, measure::Event};
 use crate::{
-    hir::{executable::Origin, CoreOp, ExprId, ExprKind, Literal, Pattern, Span, Step, Target},
+    hir::{
+        executable::Origin, CoreOp, ExecutionIr, ExprId, ExprKind, Literal, Pattern, Span, Step,
+        Target,
+    },
     hir_eval::{
         as_bool, decimal, domain, effects, error, finite, function, invariant, native,
         numerical_plan, parse_exact, projection, resources, wide, Action, Domain, Exact, Function,
@@ -211,7 +214,7 @@ impl Eval<'_> {
                 }
                 if let Target::Builtin(op) = target {
                     if !matches!(op, CoreOp::Apply | CoreOp::ApplyTuple) {
-                        return self.eval_native_call(id, env, *op, ids);
+                        return self.eval_native_call(id, env);
                     }
                 }
                 self.eval_application_call(id, env, target, ids, mark)
@@ -224,61 +227,17 @@ impl Eval<'_> {
     /// The inline packet only serves routes which consume it, and must not
     /// enlarge every recursively reentered native evaluator activation.
     #[inline(never)]
-    fn eval_native_call(
-        &mut self,
-        id: ExprId,
-        env: usize,
-        op: CoreOp,
-        ids: &[ExprId],
-    ) -> R<Evaluation> {
-        let n = self.p.node(id);
-        let s = n.span;
+    fn eval_native_call(&mut self, origin: ExprId, env: usize) -> R<Evaluation> {
+        let call = ExecutionIr::from_prepared(self.p)
+            .kernel_call(origin)
+            .ok_or_else(|| invariant(self.p.node(origin).span, "invalid native dispatch origin"))?;
+        let ids = call.operands();
         if !ids.is_empty() {
             self.record(Event::DirectValueBuffer);
         }
         let values = self.eval_owned_operands(ids, env)?;
-        let declared = match &n.evidence {
-            Some(crate::core::operation::Operation::Numeric { result, .. }) => result,
-            _ => &n.ty,
-        };
-        let ty = self.type_for_dispatch(declared, env);
-        if let (CoreOp::Fold, Some(images)) = (op, self.executable) {
-            // Check the exact admitted call site before taking its native
-            // continuation. All other fold domains retain normal dispatch.
-            let eligible = images
-                .fold_site(id)
-                .is_some_and(|site| site.operands == ids);
-            if eligible && super::scalar_vm::can_resume_fold(self.p, &values[0], images) {
-                self.tick(s)?;
-                let Ok([f, seed, source]) = <[V; 3]>::try_from(values) else {
-                    return Err(invariant(s, "verified fold requires three operands"));
-                };
-                return super::scalar_vm::run_fold(self, images, f, seed, source, s)
-                    .map(Evaluation::Value);
-            }
-        }
-        let value = if let Some(op) = witnessed_op(op) {
-            let inputs = ids
-                .iter()
-                .map(|id| self.type_at(&self.p.node(*id).ty, env))
-                .collect::<Vec<_>>();
-            self.witnessed_core(op, values, &inputs, &ty, n.table_schema.as_ref(), s)?
-        } else {
-            let layout = if dynamic_schema_operation(op) && self.type_scope(env).is_some() {
-                self.p.instance_schema(&ty)
-            } else {
-                None
-            };
-            self.core(
-                op,
-                values,
-                &ty,
-                layout.as_ref().or(n.table_schema.as_ref()),
-                n.lift_mode,
-                s,
-            )?
-        };
-        Ok(Evaluation::Value(value))
+        self.invoke_kernel_call(origin, &call, env, values)
+            .map(Evaluation::Value)
     }
 
     /// A scalar lift also reenters through a native scheduler. Build the

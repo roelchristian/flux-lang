@@ -9,7 +9,7 @@
 
 use super::{error, R, V};
 use crate::{
-    hir::{CoreOp, ExecutionIr, ExprId, ExprKind, Span, Target},
+    hir::{CoreOp, ExecutionIr, ExprId, Span},
     hir_eval::resources::SharedValues,
     types::Type,
 };
@@ -25,11 +25,11 @@ pub(super) struct FoldSite {
 impl FoldSite {
     pub(super) fn admit(ir: ExecutionIr<'_>, origin: ExprId) -> Option<Self> {
         let program = ir.program();
-        let node = program.arena.get(origin.0)?;
-        let ExprKind::Call(Target::Builtin(CoreOp::Fold), args) = &node.kind else {
+        let call = ir.kernel_call(origin)?;
+        if call.operation() != CoreOp::Fold {
             return None;
-        };
-        let [callback, seed, source] = args[..] else {
+        }
+        let [callback, seed, source] = *call.operands() else {
             return None;
         };
         let [callback_type, seed_type, source_type] =
@@ -48,8 +48,8 @@ impl FoldSite {
             && first.as_ref() == seed_type
             && second == item_type
             && output.as_ref() == seed_type
-            && &node.ty == seed_type
-            && node.lift_mode.is_none()
+            && call.result() == seed_type
+            && call.lift().is_none()
         {
             Some(Self {
                 origin,

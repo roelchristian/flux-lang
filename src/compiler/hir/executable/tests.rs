@@ -575,3 +575,87 @@ recover(value:z^problem):z := ^= value =>
     raw.arena[protected.0].ty = Type::Prim(Prim::Z);
     assert!(verify::module(ExecutionIr::from_prepared(&raw), &image).is_err());
 }
+
+#[test]
+fn nucleus_authenticates_whole_registers_and_native_instruction_origins() {
+    use super::super::{KernelFamily, NativeKernelSite};
+
+    let source = r#"
+<< arr
+<< query
+<< stream
+mult(a:array[r], b:array[r]):array[r] := arr.mul a b
+limited(q:query[.{key:z, slot:z}]):#.{key:z, slot:z} := query.run (query.limit 3n q)
+prefix(input:stream[z]):[z] := stream.collect (stream.take 4000n input)
+staged(a:array[r]):array[b] := <= (-: a) a
+shape(a:array[r]):[n] := dim a
+!^ =>
+    ! print 0z
+"#;
+    let program = crate::parser::parse(source).unwrap();
+    let prepared = prepare(&program, Mode::Script).unwrap();
+    let ir = prepared.execution_ir();
+    assert!(lower::module(ir).is_none());
+    let mut image = lower::islands(ir).unwrap();
+    assert_eq!(image, lower::islands(ir).unwrap());
+    verify::module(ir, &image).unwrap();
+    assert_eq!(
+        image.functions.len(),
+        3,
+        "staged numerical arithmetic and trivial shape reads must retain the HIR route"
+    );
+
+    let sites: Vec<_> = image
+        .sites
+        .iter()
+        .filter_map(|site| match site.callee {
+            Callee::Native(native) => Some(native),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(sites.len(), 5);
+    for required in [
+        KernelFamily::Dense,
+        KernelFamily::Query,
+        KernelFamily::Stream,
+    ] {
+        assert!(sites.iter().any(|site| site.family == required));
+    }
+    let native_index = image
+        .sites
+        .iter()
+        .position(|site| matches!(site.callee, Callee::Native(_)))
+        .unwrap();
+    let original = image.sites[native_index].callee;
+    let Callee::Native(site) = original else {
+        unreachable!()
+    };
+    let forged = [
+        NativeKernelSite {
+            origin: ExprId(usize::MAX),
+            ..site
+        },
+        NativeKernelSite {
+            operation: CoreOp::IoRead,
+            ..site
+        },
+        NativeKernelSite {
+            family: KernelFamily::Stream,
+            ..site
+        },
+    ];
+    for claim in forged {
+        image.sites[native_index].callee = Callee::Native(claim);
+        assert!(verify::module(ir, &image).is_err());
+    }
+    image.sites[native_index].callee = original;
+
+    let Ty::Whole(id) = image.functions[0].registers[0] else {
+        panic!("matrix formal should have a whole-value register type");
+    };
+    let entry = &mut image.whole_types[usize::from(id)];
+    let original = std::mem::replace(entry, Type::Action(Box::new(Type::Prim(Prim::R))));
+    assert!(verify::module(ir, &image).is_err());
+    image.whole_types[usize::from(id)] = original;
+    verify::module(ir, &image).unwrap();
+}
