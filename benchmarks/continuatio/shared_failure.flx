@@ -1,0 +1,21 @@
+phase_fault ::
+    | stopped z
+
+origin(payload: z): z ^ phase_fault := ^ =>
+    ^: stopped payload
+
+recover_path(received: z ^ phase_fault): z ^ phase_fault := ^ =>
+    ^? received
+
+escape_path(saved: z ^ phase_fault): z ^ phase_fault := ^ =>
+    ^? saved
+
+!^ =>
+    shared := origin 6z
+    started := ! print "start"
+    restored := ^= (recover_path shared) =>
+        stopped payload : * payload payload
+    published := ! print restored
+    terminal := ^? (escape_path shared)
+    ended := ! print "after"
+    ()

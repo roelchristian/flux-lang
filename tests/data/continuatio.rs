@@ -234,3 +234,103 @@ fn continuatio_fold_keeps_prepared_frames_live_across_callback_tail_transfers() 
         }
     }
 }
+
+#[test]
+fn continuatio_seeded_sequence_scan_keeps_shape_and_exact_work_boundary() {
+    use flux_lang::FsInput;
+    let source = r#"
+digit(a:z, b:z):z := + (* a 10z) b
+!^ =>
+    ! print (\: digit 7z [], \: digit 7z [1z], \: digit 7z [1z 2z 3z])
+"#;
+    let parsed = parser::parse(source).unwrap();
+    let prepared = prepare(&parsed, Mode::Script).unwrap();
+    for optimize in [false, true] {
+        let options = RuntimeOptions {
+            optimize,
+            ..RuntimeOptions::default()
+        };
+        let run = |vm, work| {
+            let mut options = options;
+            options.resources.max_work = work;
+            let mut stdout = Vec::new();
+            let outcome = with_registrum(vm, || {
+                prepared.run_with_host_execution_metrics(
+                    &mut FsInput,
+                    &mut io::empty(),
+                    &[],
+                    &mut stdout,
+                    options,
+                    true,
+                )
+            })
+            .map(|(status, events, costs)| {
+                // The new prefix does not enroll Scan as a VM native callback path.
+                assert_eq!(events.vm_fold_callback_resumes, 0);
+                (status.status, costs.unwrap().work_units)
+            });
+            (stdout, outcome)
+        };
+        let expected = b"([7], [7 71], [7 71 712 7123])\n";
+        let (out, success) = run(false, options.resources.max_work);
+        assert_eq!(out, expected);
+        let (status, work) = success.unwrap();
+        assert_eq!(status, 0);
+        for cap in 1..work {
+            let reference = run(false, cap);
+            assert_eq!(run(true, cap), reference, "cap={cap}");
+            assert!(reference
+                .1
+                .unwrap_err()
+                .message
+                .contains("execution limit exhausted"));
+        }
+        for vm in [false, true] {
+            assert_eq!(run(vm, work), (expected.to_vec(), Ok((0, work))));
+        }
+    }
+}
+
+#[test]
+fn continuatio_seeded_sequence_scan_exits_at_the_first_failed_callback_stage() {
+    use flux_lang::FsInput;
+    for (seed, start) in [(0, "// 1z a"), (1, "// (* checked x) 0z")] {
+        let source = format!(
+            r#"
+step(a:z):z -> z :=
+    checked := // 1z a
+    \ x -> // (* checked x) 0z
+!^ =>
+    ! print "before"
+    ! print (\: step {seed}z [1z 2z])
+    ! print "unreachable"
+"#
+        );
+        let parsed = parser::parse(&source).unwrap();
+        let prepared = prepare(&parsed, Mode::Script).unwrap();
+        for optimize in [false, true] {
+            let options = RuntimeOptions {
+                optimize,
+                ..RuntimeOptions::default()
+            };
+            let [reference, candidate] = [false, true].map(|vm| {
+                let mut stdout = Vec::new();
+                let error = with_registrum(vm, || {
+                    prepared.run_with_host_options(
+                        &mut FsInput,
+                        &mut io::empty(),
+                        &[],
+                        &mut stdout,
+                        options,
+                    )
+                })
+                .unwrap_err();
+                assert_eq!(stdout, b"before\n");
+                assert!(error.message.contains("division by zero"));
+                assert_eq!(error.start, source.find(start).unwrap());
+                error
+            });
+            assert_eq!(candidate, reference);
+        }
+    }
+}

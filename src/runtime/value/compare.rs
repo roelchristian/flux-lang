@@ -453,7 +453,14 @@ pub(in crate::hir_eval) fn order(a: &V, b: &V) -> NumericResult<Ordering> {
     }
 }
 
-pub(in crate::hir_eval) fn order_metered(a: &V, b: &V) -> NumericResult<Ordering> {
+/// Both callers are synchronous value-only kernels with the execution's
+/// already-owned work account. Their existing polls surround this comparison;
+/// taking another evaluator tick here would change cancellation precedence.
+pub(in crate::hir_eval) fn order_metered(
+    a: &V,
+    b: &V,
+    budget: &resources::WorkBudget,
+) -> NumericResult<Ordering> {
     let work = match (a, b) {
         (V::String(a), V::String(b)) => resources::byte_work(a.len().min(b.len())),
         (V::Exact(_) | V::Wide(_), V::Exact(_) | V::Wide(_)) => {
@@ -462,7 +469,7 @@ pub(in crate::hir_eval) fn order_metered(a: &V, b: &V) -> NumericResult<Ordering
         _ => 0,
     };
     if work != 0 {
-        resources::charge_native_work(work)?;
+        budget.charge(work)?;
     }
     order(a, b)
 }
@@ -496,6 +503,49 @@ pub(in crate::hir_eval) fn sort_work<'a>(
 mod tests {
     use super::*;
     use crate::{hir_eval::value::VariantValue, resolve::SymbolId};
+
+    #[test]
+    fn pondus_order_metered_charges_only_the_explicit_live_budget() {
+        use crate::hir_eval::{Domain, RuntimeOptions};
+
+        let policy = |fuel| {
+            let mut options = RuntimeOptions::default();
+            options.resources.max_work = fuel;
+            options
+        };
+        let a = V::String(Text::adopt("a".repeat(129)).unwrap());
+        let b = V::String(Text::adopt("b".repeat(130)).unwrap());
+        let wide = |offset: u8| {
+            let magnitude = (num_bigint::BigInt::from(1u8) << 600) + offset;
+            wide::ratio_value(BigRational::from_integer(magnitude), Domain::Integer).unwrap()
+        };
+        let (low, high) = (wide(1), wide(2));
+        let outer = resources::enter(policy(6)).unwrap();
+        let old = outer.work();
+        {
+            let inner = resources::enter(policy(5)).unwrap();
+            let current = inner.work();
+            // Narrowest string operand: ceil(129 / 64) = 3.
+            assert_eq!(order_metered(&a, &b, &old), Ok(Ordering::Less));
+            assert_eq!(old.remaining(), 3);
+            assert_eq!(current.remaining(), 5);
+            resources::charge_native_work(1).unwrap();
+            // Each wide operand has 601 numerator bits plus one denominator
+            // bit, costing two 512-bit quanta per operand.
+            assert_eq!(order_metered(&low, &high, &old), Err(resources::WORK_LIMIT));
+            assert_eq!(old.remaining(), 3);
+            assert_eq!(order_metered(&low, &high, &current), Ok(Ordering::Less));
+            assert_eq!(current.remaining(), 0);
+            assert_eq!(old.remaining(), 3);
+        }
+        resources::charge_native_work(3).unwrap();
+        assert_eq!(old.remaining(), 0);
+        assert_eq!(
+            order_metered(&V::Char('a'), &V::Char('b'), &old),
+            Ok(Ordering::Less),
+        );
+        assert_eq!(old.remaining(), 0);
+    }
 
     #[test]
     fn wide_order_agrees_with_exact_rational_order() {
@@ -550,3 +600,7 @@ mod tests {
         while c.pop().is_some() {}
     }
 }
+
+#[cfg(test)]
+#[path = "compare/pondus_tests.rs"]
+mod pondus_tests;

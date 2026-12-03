@@ -255,6 +255,26 @@ fn permute(indices: &V, input: &V, span: Span) -> R<V> {
     .map(V::Sequence)
 }
 
+// Keep the callback expression lexical: an ordinary closure adds a native
+// frame to debug builds, where grade can synchronously reenter Flux. Share
+// the actual reserve-then-select stage without changing that stack bridge.
+macro_rules! stage_grade_keys {
+    ($input:expr, $span:expr, $admit:expr, |$value:ident| $select:expr $(,)?) => {{
+        let input = $input;
+        let span = $span;
+        let memory_error = |why| $crate::hir_eval::error(span, why);
+        let mut keys = ($admit)(input.len()).map_err(memory_error)?;
+        for $value in input {
+            let key = $select?;
+            keys.try_push(key).map_err(memory_error)?;
+        }
+        keys
+    }};
+}
+
+#[cfg(test)]
+pub(in crate::hir_eval) use stage_grade_keys;
+
 fn grade(selector: &V, input: &V, types: &[Type], eval: &mut Eval<'_>, span: Span) -> R<V> {
     let [Type::Fun(item, key), Type::Seq(_)] = types else {
         return Err(invariant(
@@ -262,21 +282,24 @@ fn grade(selector: &V, input: &V, types: &[Type], eval: &mut Eval<'_>, span: Spa
             "arr.grade is missing its checked selector type",
         ));
     };
-    let input = seq(input, span)?;
-    let mut keys = TrackedVec::try_with_capacity(input.len()).map_err(|why| error(span, why))?;
-    for value in input {
-        let key = eval.apply_unary(
-            selector.clone(),
-            value.clone(),
-            (**item).clone(),
-            (**key).clone(),
-            span,
-        )?;
-        keys.try_push(key).map_err(|why| error(span, why))?;
-    }
-    let permutation = ordering::permutation(&keys, |key| key, false, eval, span)?;
+    // End the lifetime of the key payloads and their staging lease after
+    // the permutation's final cancellation checkpoint but before result
+    // admission. The one-based result needs only the owned permutation.
+    let permutation = {
+        let input = seq(input, span)?;
+        let keys = stage_grade_keys!(input, span, TrackedVec::try_with_capacity, |value| {
+            eval.apply_unary(
+                selector.clone(),
+                value.clone(),
+                (**item).clone(),
+                (**key).clone(),
+                span,
+            )
+        });
+        ordering::permutation(&keys, |key| key, false, eval, span)
+    }?;
     SharedValues::try_collect(
-        keys.len(),
+        permutation.len(),
         span,
         permutation
             .iter()

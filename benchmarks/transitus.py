@@ -1,0 +1,466 @@
+#!/usr/bin/env python3
+"""Compare the matched HIR oracle and a possible production VM. Fail closed on cutover."""
+
+import argparse
+from dataclasses import dataclass, field, replace
+import json
+import os
+from pathlib import Path
+import platform
+import re
+from statistics import median
+import subprocess
+import sys
+from tempfile import TemporaryDirectory, TemporaryFile
+from time import perf_counter_ns, sleep
+
+from common import paired_samples, process_env, sha256
+from nucleus import workloads
+
+BENCH = Path(__file__).resolve().parent
+CORPUS = BENCH / "transitus"
+ORACLE = "a507ce80dda58cb3b24b459bd1ca180fdb25e5f6"
+PHASES = ("parse_ns", "resolve_ns", "infer_ns", "elaborate_ns", "eval_ns")
+PACKED = {
+    "packed-expression": ("packed_kernel",),
+    "fused-comparison": ("packed_kernel", "fused_kernel"),
+    "packed-contraction": ("packed_kernel", "packed_matrix_completed"),
+}
+MAX_RATIO = 1.10
+COUNTS = ("image_entries", "vm_instructions", "hir_eval_entries", "hir_fallback_entries",
+          "hir_root_action_entries", "unsupported_entries")
+FORBIDDEN = COUNTS[2:]
+# This census sizes what must be independently reviewed; dynamic samples cannot
+# certify all admitted instruction/type/evidence classes. See TRANSITUS.md.
+CENSUS = {"hir_nodes", "types_and_evidence", "scalar_ops", "native_operations",
+          "callbacks", "effects_and_control", "entry_points", "production_reachability"}
+
+
+@dataclass(frozen=True)
+class Case:
+    name: str
+    args: tuple
+    stdout: bytes
+    diagnostics: tuple = ()
+    stdin: bytes = b""
+    env: dict = field(default_factory=dict)
+    paths: tuple = ("scalar",)
+    route: str = "cli"
+    status: int = 0
+
+
+def script(name, stdout, *, case=None, errors=(), stdin=b"", env=None, paths=("scalar",)):
+    return Case(case or name, (str(CORPUS / (name + ".flx")),), stdout, errors, stdin,
+                env or {}, paths, status=int(bool(errors)))
+
+
+def corpus_cases():
+    yield Case("closed-root", (str(CORPUS / "closed-root.flx"),), b"", status=42,
+               paths=("root_action_constructed", "root_action_forced", "scalar"))
+    yield Case("root-locals", (str(CORPUS / "root-locals.flx"),), b"", status=42,
+               paths=("root_action_constructed", "root_action_forced", "root_local_binds", "scalar"))
+    yield Case("root-branch", (str(CORPUS / "root-branch.flx"),), b"", status=42,
+               paths=("root_action_constructed", "root_action_forced", "root_local_binds", "scalar"))
+    yield Case("ordinary-suspension", (str(CORPUS / "ordinary-suspension.flx"),), b"", status=42,
+               paths=("root_action_constructed", "root_action_forced", "nested_action_constructed",
+                      "nested_action_entered", "nested_action_returned", "scalar"))
+    yield Case("root-recovery", (str(CORPUS / "root-recovery.flx"),), b"", status=42,
+               paths=("root_action_constructed", "root_action_forced", "root_local_binds",
+                      "selected_recovery_arm_body", "scalar"))
+    yield script("controller", b"(270, 28)\n2.300\n9223372036854775808\n",
+                 paths=("scalar", "direct_call", "tail_transfer"))
+    yield script("controller", b"", case="fuel", env={"FLUX_MAX_WORK": "24"},
+                 errors=(b"controller.flx:3:9:", b"execution limit exhausted"),
+                 paths=("scalar", "tail_transfer"))
+    yield script("controller", b"", case="output-budget", env={"FLUX_MAX_OUTPUT_BYTES": "5"},
+                 errors=(b"controller.flx:6:5:", b"output byte limit exceeded"),
+                 paths=("scalar", "host_force"))
+    yield script("exact-limit", b"before\n", errors=(b"exact-limit.flx:3:16:", b"bit limit"),
+                 env={"FLUX_MAX_EXACT_BITS": "6"}, paths=("scalar", "host_force"))
+    yield script("exact-order", b"0\n", env={"FLUX_MAX_EXACT_BITS": "6"})
+    yield script("closures", b"[8 11 16]\n",
+                 paths=("closure_capture", "indirect_call", "native_callback"))
+    yield script("evidence", b"?1 42\n[2 3 4]\n",
+                 paths=("contextual_evidence", "native_callback"))
+    yield script("structure", b"[2 2]\n[19 22 43 50]\n",
+                 paths=("shape_guard", "native_kernel"))
+    yield script("shape-fault", b"entered\n",
+                 errors=(b"shape-fault.flx:8:13:", b"array argument 1 axis 1 dimension mismatch"),
+                 paths=("shape_guard", "indirect_call"))
+    yield script("ordered", b"(alpha, ?1 beta)\n(empty, exact, false prefix, two true, other)\n",
+                 stdin=b"alpha\nbeta\n", paths=("pattern_match", "host_force"))
+    yield script("boundaries", b"(ok 20, ok 11)\n",
+                 paths=("suspend", "typed_propagation", "selected_recovery_arm_body", "pattern_match"))
+    yield Case("match-scalar", (str(BENCH / "continuatio/match_scalar.flx"),), b"(7, 10, 18)\n",
+               paths=("pattern_match", "selected_match_arm_body"))
+    yield Case("recover-fatal", (str(BENCH / "continuatio/recover_fatal.flx"),), b"before\n",
+               diagnostics=(b"recover_fatal.flx:5:5:", b"division by zero"),
+               paths=("typed_propagation",), status=1)
+    yield script("provenance", b"before\n",
+                 errors=(b"provenance.flx:5:5:", b"R0101:", b"provenance.flx:8:5:",
+                         b"provenance.flx:13:9:"),
+                 paths=("typed_propagation", "host_force"))
+    yield script("fold", b"(123456, 77)\n",
+                 paths=("native_callback", "indirect_call", "strict_fold_vm_returns"))
+    yield script("fold_first_failure", b"before\n",
+                 errors=(b"fold_first_failure.flx:2:16:", b"division by zero"),
+                 paths=("native_callback",))
+    yield script("fold_second_failure", b"before\n",
+                 errors=(b"fold_second_failure.flx:3:12:", b"division by zero"),
+                 paths=("native_callback",))
+    yield script("finalization", b"suspended\nwork\ncleanup\nok 19\nwork\ncleanup\n"
+                 b"err primary_failed primary\nwork\ncleanup\nerr cleanup_failed 11\n"
+                 b"work\ncleanup\nerr both_failed primary err 11\n"
+                 b"work\ncleanup\nerr both_failed primary err 11\n",
+                 paths=("suspend", "host_force", "finalize"))
+    for kind, paths in (
+        ("stream", ("stream_pull", "native_callback")),
+        ("reconciliation", ("relational_kernel", "native_callback")),
+    ):
+        folder = BENCH / "oeconomia" / f"composite-{kind}"
+        yield Case(kind, (str(folder / "canonical.flx"),), (folder / "expected.stdout").read_bytes(),
+                   paths=paths)
+    yield Case("repl-session", ("repl",), b"z\n42 : z\n3 : z\n",
+               diagnostics=(b"<repl>:1:15:", b"`;` is reserved"),
+               stdin=(CORPUS / "session.txt").read_bytes(), paths=("direct_call",),
+               route="repl")
+
+
+def process(binary, args, env, stdin=b""):
+    return subprocess.run([binary, *args], capture_output=True, input=stdin, env=env, timeout=30)
+
+
+def fingerprint(result):
+    return result.returncode, result.stdout, result.stderr
+
+
+def golden(case, result):
+    if (result.returncode != case.status or result.stdout != case.stdout
+            or bool(case.diagnostics) != bool(result.stderr)
+            or any(fragment not in result.stderr for fragment in case.diagnostics)):
+        raise ValueError(f"{case.name} golden mismatch: {fingerprint(result)!r}")
+
+
+def read_audit(file, route, paths, *, strict=True):
+    if not file.is_file():
+        raise ValueError("candidate produced no independent backend audit")
+    rows = [json.loads(line) for line in file.read_text(encoding="utf-8").splitlines()]
+    expected = {"cli": 1, "phases": 1, "profile": 1, "repl": 2, "embedding": 5}[route]
+    if len(rows) != expected:
+        raise ValueError(f"expected {expected} execution records, got {len(rows)}")
+    total = {}
+    counts = dict.fromkeys(COUNTS, 0)
+    backends = {}
+    for row in rows:
+        if (not isinstance(row, dict) or type(row.get("schema")) is not int
+                or row["schema"] != 2 or row.get("route") != route):
+            raise ValueError(f"wrong audit schema or route: {row!r}")
+        if any(type(row.get(name)) is not int or row[name] < 0 for name in COUNTS):
+            raise ValueError("invalid audit counters")
+        if row["hir_fallback_entries"] > row["hir_eval_entries"]:
+            raise ValueError("fallback entered without a recorded HIR dispatch")
+        if row["vm_instructions"] and not row["image_entries"]:
+            raise ValueError("VM instruction recorded without an image entry")
+        if row["image_entries"] and row["unsupported_entries"]:
+            raise ValueError("image execution recorded after all lowering declined")
+        hir = row["hir_eval_entries"] or row["hir_root_action_entries"]
+        vm = row["vm_instructions"]
+        backend = ("mixed" if vm else "hir") if hir else ("vm" if vm else "none")
+        if row.get("backend") != backend:
+            raise ValueError(f"audit backend contradicts observed execution: {row!r}")
+        if strict and backend != "vm":
+            raise ValueError(f"execution is not VM-only: {row!r}")
+        if strict and any(row[name] for name in FORBIDDEN):
+            raise ValueError("legacy evaluator, fallback or unsupported execution observed")
+        events = row.get("paths")
+        if not isinstance(events, dict) or any(type(n) is not int or n < 0
+                                               for n in events.values()):
+            raise ValueError("invalid feature census")
+        for key, count in events.items():
+            total[key] = total.get(key, 0) + count
+        for key in counts:
+            counts[key] += row[key]
+        backends[backend] = backends.get(backend, 0) + 1
+    if strict and (missing := set(paths).difference(k for k, n in total.items() if n > 0)):
+        raise ValueError(f"candidate did not exercise {sorted(missing)}")
+    return {"executions": len(rows), "paths": total, "counts": counts, "backends": backends}
+
+
+def compare(case, reference, candidate, optimize, *, baseline, switches, proof=None, strict=True):
+    settings = {**case.env, "FLUX_OPTIMIZE": str(optimize), "NO_COLOR": "1"}
+    ref_env = process_env({**settings, **baseline})
+    cand_env = process_env({**settings, **switches})
+    ref = process(reference, case.args, ref_env, case.stdin)
+    cand = process(candidate, case.args, cand_env, case.stdin)
+    golden(case, ref)
+    golden(case, cand)
+    if fingerprint(ref) != fingerprint(cand):
+        raise ValueError(f"{case.name} backend mismatch: {fingerprint(ref)!r} vs "
+                         f"{fingerprint(cand)!r}")
+    if proof is None:
+        return None
+    audited = process(candidate, case.args, {**cand_env, "FLUX_BACKEND_AUDIT": str(proof)}, case.stdin)
+    if fingerprint(audited) != fingerprint(cand):
+        raise ValueError(f"{case.name} audit changed the observation")
+    return read_audit(proof, case.route, case.paths, strict=strict)
+
+
+def measure(binary, path, env, *, vm=False):
+    # wait4 supplies this child's high water mark; RUSAGE_CHILDREN aggregates
+    # earlier workloads and cannot identify the workload being sampled.
+    with TemporaryFile() as stdout, TemporaryFile() as stderr:
+        start = perf_counter_ns()
+        with subprocess.Popen([binary, "phases", path], stdout=stdout, stderr=stderr, env=env) as p:
+            while not (waited := os.wait4(p.pid, os.WNOHANG))[0]:
+                if perf_counter_ns() - start > 30_000_000_000:
+                    p.kill()
+                    p.wait()
+                    raise ValueError(f"{path.name} timed out")
+                sleep(0.001)
+            p.returncode = os.waitstatus_to_exitcode(waited[1])
+            end = perf_counter_ns()
+        stdout.seek(0)
+        stderr.seek(0)
+        err = stderr.read()
+        if p.returncode or stdout.read():
+            raise ValueError(f"{path.name} invalid silent phase sample: {err!r}")
+        if not all(re.fullmatch(rb"\w+\t[0-9]+", line) for line in err.splitlines()):
+            raise ValueError(f"{path.name} invalid phase data: {err!r}")
+        phases = dict((k.decode("ascii"), int(v)) for k, v in
+                      (line.split(b"\t") for line in err.splitlines()))
+        if not set(PHASES).issubset(phases) or not all(phases[k] > 0 for k in PHASES):
+            raise ValueError(f"{path.name} missing or empty phase data: {err!r}")
+        return {**{k: phases[k] for k in PHASES}, "peak_rss_kib": waited[2].ru_maxrss,
+                "wall_ns": end - start}
+
+
+def perf_report(reference, candidate, root, runs, switches, baseline, *, strict):
+    result = []
+    for workload in workloads():
+        name, source = workload.name, workload.source
+        if name not in PACKED:
+            continue
+        path = root / f"{name}.flx"
+        path.write_text(source, encoding="ascii")
+        envs = [process_env({"FLUX_OPTIMIZE": "1", **overrides}) for overrides in (baseline, switches)]
+        for binary, env in zip((reference, candidate), envs):
+            run = process(binary, (path,), env)
+            if fingerprint(run) != (0, b"", b""):
+                raise ValueError(f"{name} failed its independent numeric assertion: {fingerprint(run)!r}")
+        if strict:
+            expected = PACKED[name]
+            proof = root / f"{name}.jsonl"
+            audited = process(candidate, (path,), {**envs[1], "FLUX_BACKEND_AUDIT": str(proof)})
+            if fingerprint(audited) != (0, b"", b""):
+                raise ValueError(f"{name} audit affected its numerical assertion")
+            read_audit(proof, "cli", expected)
+            proof = root / f"{name}-phases.jsonl"
+            measure(candidate, path, {**envs[1], "FLUX_BACKEND_AUDIT": str(proof)}, vm=True)
+            read_audit(proof, "phases", expected)
+        a, b = paired_samples(
+            [lambda: measure(reference, path, envs[0]),
+             lambda: measure(candidate, path, envs[1], vm=strict)],
+            runs,
+        )
+        for row in (*a, *b):
+            if row["peak_rss_kib"] <= 0:
+                raise ValueError("per-child peak RSS not supported by this host")
+        ratios = {key: median(row[key] for row in b) / median(row[key] for row in a)
+                  for key in ("eval_ns", "peak_rss_kib")}
+        result.append({
+            "name": name, "source_sha256": sha256(path), "ratios": ratios,
+            "reference": a, "candidate": b,
+            "threshold_met": all(ratio <= MAX_RATIO for ratio in ratios.values()) if strict else None,
+        })
+    if {row["name"] for row in result} != set(PACKED):
+        raise ValueError("packed acceptance workloads not found")
+    return result
+
+
+
+def resource_profile(binary, settings):
+    args = ("profile", CORPUS / "structure.flx")
+    result = process(binary, args, settings)
+    if result.returncode or result.stdout != b"[2 2]\n[19 22 43 50]\n":
+        raise ValueError(f"profile changed ordinary execution: {fingerprint(result)!r}")
+    lines = result.stderr.splitlines()
+    if not lines or lines[0] != b"Resource profile":
+        raise ValueError(f"missing resource profile: {result.stderr!r}")
+    if not all(re.fullmatch(rb"\w+\t[0-9]+", line) for line in lines[1:]):
+        raise ValueError(f"unknown resource profile: {result.stderr!r}")
+    metrics = dict((k.decode("ascii"), int(v)) for k, v in
+                   (line.split(b"\t") for line in lines[1:]))
+    # Physical reservations and frame retention may improve. These charge and
+    # wire observations are part of the language contract, not physical RSS.
+    return {key: metrics[key] for key in ("work_units", "input_bytes", "output_bytes")}
+
+
+def verify_receipt(args, binaries):
+    receipt = json.loads(args.receipt.read_text(encoding="utf-8"))
+    if receipt.get("schema") != 1 or receipt.get("reference_revision") != ORACLE:
+        raise ValueError(f"reference release receipt does not name pinned revision {ORACLE}")
+    rev = receipt.get("candidate_revision", "")
+    if rev == ORACLE or not re.fullmatch("[0-9a-f]{40}", rev):
+        raise ValueError("candidate receipt must name a distinct full commit")
+    if receipt.get("profile") != "release" or not receipt.get("rust_toolchain"):
+        raise ValueError("matched release build and toolchain receipt required")
+    if receipt.get("binaries") != binaries:
+        raise ValueError("candidate/reference binaries do not match the build receipt")
+    if binaries["reference"] == binaries["candidate"]:
+        raise ValueError("candidate must not be the pinned reference executable")
+    if receipt.get("production_census") != dict.fromkeys(CENSUS, "complete"):
+        raise ValueError("the independent production lowering/reachability census is incomplete")
+    if receipt.get("unsupported") != []:
+        raise ValueError("unsupported admitted operations or types remain")
+    return receipt
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("reference", type=Path)
+    parser.add_argument("candidate", type=Path)
+    parser.add_argument("--reference-probe", type=Path)
+    parser.add_argument("--candidate-probe", type=Path)
+    parser.add_argument("--cutover", action="store_true")
+    parser.add_argument("--receipt", type=Path, help="Matched release build and review receipt (JSON)")
+    parser.add_argument("--registrum-preview", action="store_true",
+                        help="Opt in on the CLI only for today's scalar preview; not a cutover check")
+    parser.add_argument("--audit-preview", action="store_true",
+                        help="Validate actual backend sidecars without certifying a cutover")
+    parser.add_argument("--skip-perf", action="store_true")
+    parser.add_argument("--runs", type=int, default=9)
+    args = parser.parse_args()
+    if args.runs < 1:
+        parser.error("--runs must be positive")
+    if bool(args.reference_probe) != bool(args.candidate_probe):
+        parser.error("supply both embedding probes or neither")
+    if args.cutover and (not args.receipt or not args.reference_probe or args.registrum_preview
+                         or args.audit_preview or args.skip_perf or args.runs < 9):
+        parser.error("cutover needs a receipt, both probes, >=9 measured pairs, and the default VM")
+    if not args.skip_perf and platform.system() != "Linux":
+        parser.error("RSS gate requires Linux wait4; use --skip-perf for calibration elsewhere")
+    binaries = {
+        key: digest
+        for key, value in {
+            "reference": args.reference, "candidate": args.candidate,
+            "reference_probe": args.reference_probe, "candidate_probe": args.candidate_probe,
+        }.items() if value is not None
+        for digest in (sha256(value.resolve()),)
+    }
+    reference, candidate = args.reference.resolve(), args.candidate.resolve()
+    switches = {"FLUX_REGISTRUM": "1"} if args.registrum_preview else {}
+    receipt = verify_receipt(args, binaries) if args.cutover else None
+    report = {
+        "mode": "cutover" if args.cutover else "calibration",
+        "cutover_eligible": False,
+        "platform": platform.platform(),
+        "build": receipt,
+        "starting_load": os.getloadavg() if hasattr(os, "getloadavg") else None,
+        "binaries": binaries,
+        "binary_versions": {
+            label: subprocess.check_output([binary, "--version"], timeout=30, text=True,
+                                           env=process_env()).strip()
+            for label, binary in (("reference", reference), ("candidate", candidate))
+        },
+        "runner_sha256": sha256(Path(__file__)),
+        "corpus": {path.name: sha256(path) for path in sorted(CORPUS.iterdir()) if path.is_file()},
+        "comparisons": [],
+        "blockers": [],
+    }
+    imported = BENCH.parent / "examples/modules/effects/finalization.flx"
+    report["corpus"]["examples/modules/effects/finalization.flx"] = sha256(imported)
+    cases = list(corpus_cases())
+    for case in cases:
+        for path in (Path(arg) for arg in case.args):
+            if path.is_file():
+                report["corpus"][str(path.relative_to(BENCH))] = sha256(path)
+                expected = path.parent / "expected.stdout"
+                if expected.is_file():
+                    report["corpus"][str(expected.relative_to(BENCH))] = sha256(expected)
+    with TemporaryDirectory(prefix="transitus-") as directory:
+        work = Path(directory)
+        native_paths = {
+            "packed-expression": ("packed_kernel",),
+            "fused-comparison": ("fused_kernel",),
+            "packed-contraction": ("dense_vm_native_dispatch",),
+            "deferred-order": ("query_vm_native_dispatch",),
+            "stream-demand": ("stream_vm_native_dispatch",),
+        }
+        for workload in workloads():
+            if workload.name in native_paths:
+                path = work / f"{workload.name}.flx"
+                path.write_text(workload.source, encoding="utf-8")
+                report["corpus"][f"generated/{path.name}"] = sha256(path)
+                cases.append(Case(workload.name, (str(path),), workload.stdout.encode("utf-8"),
+                                  paths=native_paths[workload.name]))
+        for optimize in (0, 1):
+            try:
+                settings = {"FLUX_OPTIMIZE": str(optimize)}
+                expected_profile = resource_profile(reference, process_env(settings))
+                if resource_profile(candidate, process_env({**settings, **switches})) != expected_profile:
+                    raise ValueError("candidate changed logical-work or wire-byte observations")
+                profile_audit = None
+                if args.cutover or args.audit_preview:
+                    proof = work / f"profile-{optimize}.jsonl"
+                    audited = resource_profile(candidate, process_env({
+                        **settings, **switches, "FLUX_BACKEND_AUDIT": str(proof),
+                    }))
+                    if audited != expected_profile:
+                        raise ValueError("audit changed the logical profile")
+                    profile_audit = read_audit(
+                        proof, "profile", ("native_kernel",), strict=args.cutover,
+                    )
+                report["comparisons"].append({
+                    "case": "profile", "optimize": optimize, "audit": profile_audit,
+                    "logical_metrics": expected_profile,
+                })
+            except (ValueError, KeyError, subprocess.SubprocessError) as error:
+                report["blockers"].append(f"profile (optimize={optimize}): {error}")
+            modes = [(case, reference, candidate, switches) for case in cases]
+            modes += [
+                (replace(case, name=f"{case.name}-checked", args=("run-hir", *case.args)),
+                 reference, candidate, switches) for case in cases if case.route == "cli"
+            ]
+            if args.reference_probe:
+                modes.append((
+                    Case("embedding", (),
+                         b"embedding: source, prepared, admitted, authority, replay, cancel, malformed HIR\n",
+                         route="embedding", paths=("source_api", "prepared_api", "admitted_api",
+                                                    "host_force", "authority_guard", "cancel")),
+                    args.reference_probe.resolve(), args.candidate_probe.resolve(), {},
+                ))
+            for case, old, new, env in modes:
+                try:
+                    proof = (work / f"{case.name}-{optimize}.jsonl"
+                             if args.cutover or args.audit_preview else None)
+                    audit = compare(case, old, new, optimize, baseline={}, switches=env,
+                                    proof=proof, strict=args.cutover)
+                    report["comparisons"].append({"case": case.name, "optimize": optimize, "audit": audit})
+                except (ValueError, subprocess.SubprocessError) as error:
+                    report["blockers"].append(f"{case.name} (optimize={optimize}): {error}")
+        if not args.skip_perf:
+            try:
+                report["performance"] = perf_report(reference, candidate, work, args.runs,
+                                                     switches, {}, strict=args.cutover)
+                for row in report["performance"]:
+                    if row["threshold_met"] is False:
+                        report["blockers"].append(
+                            f"{row['name']} exceeded the packed gate: {row['ratios']!r}"
+                        )
+            except (ValueError, subprocess.SubprocessError) as error:
+                report["blockers"].append(f"performance: {error}")
+    report["ending_load"] = os.getloadavg() if hasattr(os, "getloadavg") else None
+    report["cutover_eligible"] = args.cutover and not report["blockers"]
+    if not args.cutover:
+        report["calibration_only"] = (
+            "Outcome agreement and samples are not evidence that the VM ran every operation."
+        )
+    print(json.dumps(report, indent=2))
+    return int(bool(report["blockers"]))
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except (ValueError, OSError, subprocess.SubprocessError) as error:
+        sys.exit(f"Transitus blocked: {error}")

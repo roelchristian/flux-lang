@@ -1,0 +1,7 @@
+a := #* [2n 2n] [1z 2z 3z 4z]
+b := #* [2n 2n] [5z 6z 7z 8z]
+product := */: a b
+one(x:[|z | 2 2]):[|z | 2 2] := x
+!^ =>
+    ! print (dim (one product))
+    ! print (,. product)

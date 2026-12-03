@@ -1,0 +1,8 @@
+<< arr
+erase(a: [|z]): [|z] := a
+first(a: [|z | 2]): z := arr.get [1n] a
+getter := &first
+a := erase [|10z]
+!^ =>
+    ! print "entered"
+    ! print (@ getter a)

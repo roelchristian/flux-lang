@@ -1,0 +1,6 @@
+inc(x: z): z := + x 1z
+make(x: z): ((z, z), z) := ((inc x, * x 3z), - x 1z)
+project(x: z): z := .2 (.1 ((inc x, * x 3z), - x 1z))
+!^ =>
+    ! print (make 5z)
+    ! print (project 7z)

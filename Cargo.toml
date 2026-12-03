@@ -13,6 +13,10 @@ name = "flux_lang"
 name = "flux"
 path = "src/main.rs"
 
+[features]
+# Developer-only route witness; never selects a backend.
+backend-audit = []
+
 [dependencies]
 arrow-array = { version = "=59.3.3", default-features = false }
 arrow-schema = { version = "=59.3.3", default-features = false }

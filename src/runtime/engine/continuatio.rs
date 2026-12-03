@@ -10,7 +10,7 @@
 use super::{error, R, V};
 use crate::{
     hir::{CoreOp, ExecutionIr, ExprId, Span},
-    hir_eval::resources::SharedValues,
+    hir_eval::resources::{SharedValues, TrackedVec},
     types::Type,
 };
 
@@ -68,30 +68,83 @@ impl FoldSite {
     }
 }
 
+/// A scan reserves its entire seed-plus-elements prefix before callbacks.
+/// Scan and fold have different output policies but share the cursor steps.
+#[must_use = "the checked prefix must be published or abandoned"]
+pub(in crate::hir_eval) struct SeededPrefix(TrackedVec<V>);
+
+impl SeededPrefix {
+    pub(in crate::hir_eval) fn admit(len: usize, seed: &V, span: Span) -> R<Self> {
+        let width = len
+            .checked_add(1)
+            .ok_or_else(|| error(span, "scan allocation exceeds addressable size"))?;
+        let mut prefix = TrackedVec::try_with_capacity(width).map_err(|why| error(span, why))?;
+        prefix
+            .try_push(seed.clone())
+            .map_err(|why| error(span, why))?;
+        Ok(Self(prefix))
+    }
+
+    pub(in crate::hir_eval) fn append(&mut self, value: &V, span: Span) -> R<()> {
+        self.0
+            .try_push(value.clone())
+            .map_err(|why| error(span, why))
+    }
+
+    pub(in crate::hir_eval) fn publish(self) -> V {
+        V::Sequence(SharedValues::from_tracked(self.0))
+    }
+}
+
+pub(super) trait SeededOutput {
+    fn append(&mut self, value: &V, span: Span) -> R<()>;
+    fn finish(self, value: V) -> V;
+}
+
+// Keep the existing fold continuation's output state zero-sized.
+impl SeededOutput for () {
+    fn append(&mut self, _: &V, _: Span) -> R<()> {
+        Ok(())
+    }
+    fn finish(self, value: V) -> V {
+        value
+    }
+}
+
+impl SeededOutput for SeededPrefix {
+    fn append(&mut self, value: &V, span: Span) -> R<()> {
+        Self::append(self, value, span)
+    }
+    fn finish(self, _: V) -> V {
+        self.publish()
+    }
+}
+
 #[must_use = "a ready fold must either finish or issue a checked callback"]
-pub(super) struct ReadyFold {
-    cursor: Cursor,
+pub(super) struct ReadyFold<O = ()> {
+    cursor: Cursor<O>,
     accumulator: V,
 }
 
-struct Cursor {
+struct Cursor<O> {
     reducer: V,
     source: SharedValues<V>,
+    output: O,
     index: usize,
     span: Span,
 }
 
-pub(super) enum Step {
+pub(super) enum Step<O = ()> {
     Done(V),
-    Call(Callback),
+    Call(Callback<O>),
 }
 
 #[must_use = "the machine must issue this callback and retain its return token"]
-pub(super) struct Callback {
+pub(super) struct Callback<O = ()> {
     pub(super) callee: V,
     pub(super) argument: V,
     pub(super) span: Span,
-    pub(super) return_to: PendingFold,
+    pub(super) return_to: PendingFold<O>,
 }
 
 enum Stage {
@@ -100,35 +153,49 @@ enum Stage {
 }
 
 #[must_use = "the activation that received this token must return through it"]
-pub(super) struct PendingFold {
-    cursor: Cursor,
+pub(super) struct PendingFold<O = ()> {
+    cursor: Cursor<O>,
     stage: Stage,
     frame_mark: usize,
 }
 
-pub(super) enum Resumed {
-    Call(Callback),
-    Element(CompletedElement),
+pub(super) enum Resumed<O = ()> {
+    Call(Callback<O>),
+    Element(CompletedElement<O>),
 }
 
 #[must_use = "complete the per-element scope before entering the next element"]
-pub(super) struct CompletedElement {
-    fold: ReadyFold,
+pub(super) struct CompletedElement<O = ()> {
+    fold: ReadyFold<O>,
     frame_mark: usize,
 }
 
 impl ReadyFold {
-    /// The dispatcher enters only for an admitted strict sequence fold. Like
+    pub(super) fn start(reducer: V, seed: V, source: V, span: Span) -> R<Self> {
+        Self::with_output(reducer, seed, source, span, |_, _, _| Ok(()))
+    }
+}
+
+impl<O: SeededOutput> ReadyFold<O> {
+    /// The dispatcher enters only for an admitted strict seeded reduction. Like
     /// the reference kernel, reject a malformed source before using a seed or
     /// requesting any callback. Taking the backing never copies its slots.
-    pub(super) fn start(reducer: V, seed: V, source: V, span: Span) -> R<Self> {
+    fn with_output(
+        reducer: V,
+        seed: V,
+        source: V,
+        span: Span,
+        admit: impl FnOnce(usize, &V, Span) -> R<O>,
+    ) -> R<Self> {
         let V::Sequence(source) = source else {
             return Err(error(span, "expected a sequence"));
         };
+        let output = admit(source.len(), &seed, span)?;
         Ok(Self {
             cursor: Cursor {
                 reducer,
                 source,
+                output,
                 index: 0,
                 span,
             },
@@ -138,13 +205,13 @@ impl ReadyFold {
 
     /// Sample the existing frame-arena mark at the start of the element,
     /// before its first unary application. The empty path touches no reducer.
-    pub(super) fn step(self, frame_mark: usize) -> Step {
+    pub(super) fn step(self, frame_mark: usize) -> Step<O> {
         let Self {
             cursor,
             accumulator,
         } = self;
         if cursor.index == cursor.source.len() {
-            return Step::Done(accumulator);
+            return Step::Done(cursor.output.finish(accumulator));
         }
         Step::Call(Callback {
             callee: cursor.reducer.clone(),
@@ -159,12 +226,12 @@ impl ReadyFold {
     }
 }
 
-impl PendingFold {
+impl<O: SeededOutput> PendingFold<O> {
     /// The token belongs to the activation that is returning. The first
     /// application need not be a binding-only partial application: it can
     /// execute arbitrary admitted code and produce a new callable. Only
     /// obtain its element operand after it has returned successfully.
-    pub(super) fn resume(self, outcome: R<V>) -> R<Resumed> {
+    pub(super) fn resume(self, outcome: R<V>) -> R<Resumed<O>> {
         let value = outcome?;
         let Self {
             mut cursor,
@@ -201,15 +268,20 @@ impl PendingFold {
     }
 }
 
-impl CompletedElement {
+impl<O: SeededOutput> CompletedElement<O> {
     /// The dispatcher supplies the same lease/reclamation rule as
     /// `checked_frame_scope`. The residual callable was allowed to use the
     /// first application's activation, so reclamation at the first return
     /// instead would be unsound. There's no successful materialisation or
     /// reclamation based on a failure's unrelated payload type.
-    pub(super) fn finish(self, reclaim: impl FnOnce(usize, &V)) -> ReadyFold {
-        reclaim(self.frame_mark, &self.fold.accumulator);
-        self.fold
+    pub(super) fn finish(mut self, reclaim: impl FnOnce(usize, &V)) -> R<ReadyFold<O>> {
+        let accumulator = &self.fold.accumulator;
+        reclaim(self.frame_mark, accumulator);
+        let cursor = &mut self.fold.cursor;
+        // Scan publishes a prefix value only after both callback stages
+        // have completed and the ordinary per-element scope is settled.
+        cursor.output.append(accumulator, cursor.span)?;
+        Ok(self.fold)
     }
 }
 
@@ -230,7 +302,7 @@ mod tests {
             .expect("well-formed fold input")
     }
 
-    fn call(step: Step) -> Callback {
+    fn call<O>(step: Step<O>) -> Callback<O> {
         let Step::Call(call) = step else {
             panic!("expected a callback");
         };
@@ -238,7 +310,7 @@ mod tests {
         call
     }
 
-    fn element_call(pending: PendingFold, callee: V) -> Callback {
+    fn element_call<O: SeededOutput>(pending: PendingFold<O>, callee: V) -> Callback<O> {
         let Ok(Resumed::Call(call)) = pending.resume(Ok(callee)) else {
             panic!("expected to apply the newly returned callable");
         };
@@ -298,10 +370,12 @@ optional := /: add 1z (?1 2z)
         let Ok(Resumed::Element(completed)) = next.return_to.resume(Ok(V::Bool(true))) else {
             panic!("expected one finished element");
         };
-        let fold = completed.finish(|mark, value| {
+        let Ok(fold) = completed.finish(|mark, value| {
             assert_eq!(mark, 7);
             assert!(matches!(value, V::Bool(true)));
-        });
+        }) else {
+            panic!("fold has no output allocation")
+        };
 
         let first = call(fold.step(11));
         assert!(matches!(first.callee, V::Bool(false)));
@@ -312,10 +386,12 @@ optional := /: add 1z (?1 2z)
         let Ok(Resumed::Element(completed)) = next.return_to.resume(Ok(V::Char('r'))) else {
             panic!("expected final element to finish");
         };
-        let fold = completed.finish(|mark, value| {
+        let Ok(fold) = completed.finish(|mark, value| {
             assert_eq!(mark, 11);
             assert!(matches!(value, V::Char('r')));
-        });
+        }) else {
+            panic!("fold has no output allocation")
+        };
         assert!(matches!(fold.step(13), Step::Done(V::Char('r'))));
     }
 
@@ -349,6 +425,110 @@ optional := /: add 1z (?1 2z)
             };
             assert_eq!(error.start, origin.start);
             assert_eq!(error.message, "R0001: execution cancelled");
+        }
+    }
+
+    fn scan(source: &[V]) -> R<ReadyFold<SeededPrefix>> {
+        ReadyFold::with_output(
+            V::Unit,
+            V::Char('s'),
+            V::Sequence(source.into()),
+            SPAN,
+            SeededPrefix::admit,
+        )
+    }
+
+    #[test]
+    fn continuatio_seeded_prefix_is_admitted_once_and_published_after_return() {
+        use crate::hir_eval::{resources, RuntimeOptions};
+        let slot = std::mem::size_of::<V>();
+        let source = [V::Char('a'), V::Char('b')];
+        let mut options = RuntimeOptions::default();
+        options.resources.max_memory = 3 * slot - 1;
+        {
+            let scope = resources::enter_profiled(options).unwrap();
+            let Err(Control::Fatal(error)) = scan(&source) else {
+                panic!("the complete prefix must be admitted before the first reducer stage")
+            };
+            assert_eq!(error.start, SPAN.start);
+            assert_eq!(
+                error.message,
+                "R0001: tracked runtime memory limit exceeded"
+            );
+            assert_eq!(scope.tracked_live_bytes(), 0);
+        }
+
+        options.resources.max_memory += 1;
+        let scope = resources::enter_profiled(options).unwrap();
+        let Ok(mut ready) = scan(&source) else {
+            panic!("exact prefix cap")
+        };
+        assert_eq!(scope.tracked_live_bytes(), 3 * slot);
+        for (mark, before, next) in [(1, 's', 'a'), (2, 'a', 'b')] {
+            let first = call(ready.step(mark));
+            assert!(matches!(first.argument, V::Char(c) if c == before));
+            let next_call = element_call(first.return_to, V::Unit);
+            assert!(matches!(next_call.argument, V::Char(c) if c == next));
+            let Ok(Resumed::Element(completed)) = next_call.return_to.resume(Ok(V::Char(next)))
+            else {
+                panic!("second stage completes the element")
+            };
+            let Ok(next_ready) = completed.finish(|at, value| {
+                assert_eq!(at, mark);
+                assert!(matches!(value, V::Char(c) if *c == next));
+            }) else {
+                panic!("append must reuse the already admitted prefix")
+            };
+            ready = next_ready;
+            assert_eq!(scope.tracked_live_bytes(), 3 * slot);
+        }
+        let Step::Done(V::Sequence(prefix)) = ready.step(3) else {
+            panic!("complete prefix")
+        };
+        assert!(matches!(
+            &*prefix,
+            [V::Char('s'), V::Char('a'), V::Char('b')]
+        ));
+        assert_eq!(scope.tracked_live_bytes(), 3 * slot);
+        drop(prefix);
+        assert_eq!(scope.tracked_live_bytes(), 0);
+
+        let Ok(empty) = scan(&[]) else {
+            panic!("one seed slot fits")
+        };
+        let Step::Done(V::Sequence(prefix)) = empty.step(0) else {
+            panic!("empty scan has its seed and no calls")
+        };
+        assert!(matches!(&*prefix, [V::Char('s')]));
+    }
+
+    #[test]
+    fn continuatio_cancelled_reducer_releases_the_unpublished_prefix_at_either_stage() {
+        use crate::hir_eval::{cancellation, resources, CancellationToken, RuntimeOptions};
+        let scope = resources::enter_profiled(RuntimeOptions::default()).unwrap();
+        for second in [false, true] {
+            let Ok(ready) = scan(&[V::Unit, V::Unit]) else {
+                panic!("prefix fits")
+            };
+            let first = call(ready.step(0));
+            let pending = if second {
+                element_call(first.return_to, V::Unit).return_to
+            } else {
+                first.return_to
+            };
+            assert!(scope.tracked_live_bytes() > 0);
+            let token = CancellationToken::new();
+            let _cancel = cancellation::Scope::enter(Some(&token));
+            token.cancel();
+            let origin = Span::new(20, 24);
+            let Err(Control::Fatal(error)) =
+                pending.resume(cancellation::checkpoint(origin).map(|()| V::Unit))
+            else {
+                panic!("cancellation cannot publish a prefix or schedule another element")
+            };
+            assert_eq!(error.start, origin.start);
+            assert_eq!(error.message, "R0001: execution cancelled");
+            assert_eq!(scope.tracked_live_bytes(), 0);
         }
     }
 

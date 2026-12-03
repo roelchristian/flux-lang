@@ -4,7 +4,7 @@ use crate::{
     hir::TableSchema,
     hir_eval::{
         cancellation, error, invariant,
-        resources::{self, SharedValues, TrackedVec},
+        resources::{self, SharedValues, TrackedVec, WorkBudget},
         wide::Wide,
         NumericResult, Span, R,
     },
@@ -15,6 +15,10 @@ use std::{
     fmt::{self, Write as _},
     rc::Rc,
 };
+
+#[cfg(test)]
+#[path = "display/pondus_tests.rs"]
+mod pondus_tests;
 
 #[derive(Clone, Copy)]
 enum Style {
@@ -196,6 +200,7 @@ struct Printer {
     span: Span,
     poll: cancellation::Periodic,
     basic_visits: Cell<u8>,
+    work: Option<WorkBudget>,
 }
 
 impl Printer {
@@ -207,6 +212,10 @@ impl Printer {
             span,
             poll: cancellation::Periodic::new(),
             basic_visits: Cell::new(INCLUDED_NODES),
+            // Rendering has no host or Flux callback. Keep an alias to
+            // the one active account only while this internal staging
+            // printer is live, never in the returned line or host writer.
+            work: resources::active_work_budget(),
         }
     }
 
@@ -214,6 +223,10 @@ impl Printer {
         let text = std::str::from_utf8(&self.bytes)
             .map_err(|_| invariant(self.span, "scalar formatter produced non-UTF-8 bytes"))?;
         super::Text::copy(text).map_err(|why| error(self.span, why))
+    }
+
+    fn charge_work(&self, units: usize) -> NumericResult<()> {
+        self.work.as_ref().map_or(Ok(()), |work| work.charge(units))
     }
 
     fn visit(&self) -> R<()> {
@@ -224,7 +237,7 @@ impl Printer {
             self.basic_visits.set(left - 1);
             Ok(())
         } else {
-            resources::charge_native_work(1).map_err(|why| error(self.span, why))
+            self.charge_work(1).map_err(|why| error(self.span, why))
         }
     }
 
@@ -249,7 +262,7 @@ impl Printer {
             .ok_or(OUTPUT_LIMIT)?;
         // Account byte traversal once per quantum, not once per delimiter
         // written: Rust's formatting may present the same bytes in chunks.
-        resources::charge_native_work(
+        self.charge_work(
             resources::byte_work(end.saturating_sub(INCLUDED_BYTES))
                 - resources::byte_work(before.saturating_sub(INCLUDED_BYTES)),
         )?;
@@ -389,7 +402,7 @@ impl Printer {
     fn field<'a>(&self, fields: &'a Fields, key: &str) -> R<Option<&'a V>> {
         for (name, value) in fields.iter() {
             self.visit()?;
-            resources::charge_native_work(resources::byte_work(name.len().min(key.len())))
+            self.charge_work(resources::byte_work(name.len().min(key.len())))
                 .map_err(|why| error(self.span, why))?;
             if name == key {
                 return Ok(Some(value));

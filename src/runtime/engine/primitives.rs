@@ -396,7 +396,7 @@ impl Eval<'_> {
                 if matches!((&x, &y), (V::String(_), V::String(_)))
                     || matches!((&x, &y), (V::Wide(_), _) | (_, V::Wide(_)))
                 {
-                    return order_metered(&x, &y).map(|c| {
+                    return order_metered(&x, &y, &self.fuel).map(|c| {
                         V::Bool(match op {
                             Lt => c.is_lt(),
                             Le => !c.is_gt(),

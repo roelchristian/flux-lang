@@ -275,3 +275,60 @@ decimals := [({},"b") ({},"a") ({},"a2")]
         "([a a2 b], [2 3 1])\n"
     ));
 }
+
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#[test]
+fn grade_releases_finished_key_storage_without_waiving_earlier_admission() {
+    use super::specialised_arrays::{equivalent_policies, Outcome};
+
+    // These ceilings are between the old (keys, indices, result) overlap
+    // and the new high-water mark. The lower caps still reject grade itself.
+    for (source, out, fits, too_small) in [
+        (
+            include_str!("../../benchmarks/alveus/grade-inline.flx"),
+            "(1024, ?1 1, ?1 1024)\n",
+            "100000",
+            "85000",
+        ),
+        (
+            include_str!("../../benchmarks/alveus/grade-wide.flx"),
+            "(1024, ?1 1024, ?1 1)\n",
+            "230000",
+            "215000",
+        ),
+    ] {
+        equivalent_policies(
+            source,
+            &[
+                (Outcome::Ok(out), &[("FLUX_MAX_MEMORY", fits)]),
+                (
+                    Outcome::fault(
+                        "",
+                        &["5:12: R0001", "tracked runtime memory limit exceeded"],
+                    ),
+                    &[("FLUX_MAX_MEMORY", too_small)],
+                ),
+            ],
+        );
+    }
+}
+
+#[test]
+fn grade_selector_failure_keeps_its_original_diagnostic() {
+    use super::specialised_arrays::{equivalent, Outcome};
+
+    // The selector failure precedes reconstruction, and the completed prior
+    // effect remains observable under both execution policies.
+    equivalent(
+        r#"<< "arr"
+input := .. 1z 16z
+key(x:z):z := // 1z (- x 2z)
+!^ =>
+    ! print "before"
+    idx := arr.grade &key input
+    ! print (# idx)
+"#,
+        Outcome::fault("before\n", &["3:15: R0001", "division by zero"]),
+        &[("FLUX_MAX_MEMORY", "100000")],
+    );
+}

@@ -6,7 +6,10 @@ use super::{
     exact_index, find_key, invariant, key_metered, layout, order, rational, resources, wrap_shared,
     CoreOp, Domain, Eval, NumericResult, Rc, Span, TableSchema, Type, R, V,
 };
-use crate::hir_eval::resources::{SharedValues, TrackedVec};
+use crate::hir_eval::{
+    engine::SeededPrefix,
+    resources::{SharedValues, TrackedVec},
+};
 use num_integer::Integer;
 use num_traits::{Signed, ToPrimitive, Zero};
 use std::collections::HashSet;
@@ -29,15 +32,9 @@ fn fold_scan(eval: &mut Eval<'_>, args: &[V], ty: &Type, scan: bool, span: Span)
     let [f, mut acc, sequence] = [args[0].clone(), args[1].clone(), args[2].clone()];
     let items = as_seq(&sequence).map_err(|e| error(span, e))?;
     let mut prefix = if scan {
-        let n = items
-            .len()
-            .checked_add(1)
-            .ok_or_else(|| error(span, "scan allocation exceeds addressable size"))?;
-        let mut out = TrackedVec::try_with_capacity(n).map_err(|why| error(span, why))?;
-        out.try_push(acc.clone()).map_err(|why| error(span, why))?;
-        out
+        Some(SeededPrefix::admit(items.len(), &acc, span)?)
     } else {
-        TrackedVec::new()
+        None
     };
     for item in items {
         // A curried callback may retain the first application's frame in
@@ -47,17 +44,11 @@ fn fold_scan(eval: &mut Eval<'_>, args: &[V], ty: &Type, scan: bool, span: Span)
             let part = eval.apply_one(f.clone(), acc, span)?;
             eval.apply_one(part, item.clone(), span)
         })?;
-        if scan {
-            prefix
-                .try_push(acc.clone())
-                .map_err(|why| error(span, why))?;
+        if let Some(prefix) = &mut prefix {
+            prefix.append(&acc, span)?;
         }
     }
-    Ok(if scan {
-        V::Sequence(SharedValues::from_tracked(prefix))
-    } else {
-        acc
-    })
+    Ok(prefix.map_or(acc, SeededPrefix::publish))
 }
 
 fn concat(args: &[V], span: Span) -> R<V> {

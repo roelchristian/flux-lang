@@ -1,0 +1,4 @@
+<< sys
+! =>
+    pid := ! sys.pid
+    ? (> pid 0n) 42n 41n

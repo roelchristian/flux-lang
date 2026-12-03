@@ -144,7 +144,12 @@ impl Eval<'_> {
     }
 
     fn eval_kind(&mut self, id: ExprId, env: usize, mark: &mut usize) -> R<Evaluation> {
-        self.record(Event::HirDispatch);
+        if let Some(counters) = self.execution_metrics {
+            counters.record(Event::HirDispatch);
+            if self.vm_requested {
+                counters.record(Event::HirFallbackDispatch);
+            }
+        }
         let p = self.p;
         let n = p.node(id);
         let s = n.span;
@@ -928,12 +933,7 @@ impl Eval<'_> {
         parent: LexicalEnv,
         span: Span,
     ) -> R<Evaluation> {
-        let env = self.frame_with_slots(
-            parent,
-            self.block_layout(expr, span)?,
-            span,
-            super::frames::BindingSlots::default(),
-        )?;
+        let env = self.block_frame(expr, parent, span)?;
         for step in steps {
             if let Step::Define(d) = step {
                 if !d.formals.is_empty() {
@@ -966,14 +966,41 @@ impl Eval<'_> {
 }
 
 impl Eval<'_> {
+    #[inline(always)]
+    pub(super) fn block_frame(&mut self, expr: ExprId, parent: LexicalEnv, span: Span) -> R<usize> {
+        self.frame_with_slots(
+            parent,
+            self.block_layout(expr, span)?,
+            span,
+            super::frames::BindingSlots::default(),
+        )
+    }
+
     pub(in crate::hir_eval) fn execute(&mut self, v: V, span: Span) -> R<V> {
+        self.before_force(span)?;
+        let result = self.execute_action(v, span)?;
+        super::super::cancellation::checkpoint(span)?;
+        Ok(result)
+    }
+
+    #[inline(always)]
+    pub(super) fn before_force(&self, span: Span) -> R<()> {
         super::super::cancellation::checkpoint(span)?;
         if self.effects > 1 {
             self.check_native_bridge(span)?;
         }
-        let result = self.execute_action(v, span)?;
-        super::super::cancellation::checkpoint(span)?;
-        Ok(result)
+        Ok(())
+    }
+
+    #[inline(always)]
+    pub(super) fn check_action_block_depth(&self, span: Span) -> R<()> {
+        if self.effects >= 128 {
+            return Err(error(
+                span,
+                "prototype action recursion limit (128) exceeded",
+            ));
+        }
+        Ok(())
     }
 
     fn execute_action(&mut self, v: V, span: Span) -> R<V> {
@@ -1004,12 +1031,7 @@ impl Eval<'_> {
                 let ExprKind::Block { steps, tail, .. } = &p.node(*expr).kind else {
                     return Err(error(span, "invalid action expression in typed HIR"));
                 };
-                if self.effects >= 128 {
-                    return Err(error(
-                        span,
-                        "prototype action recursion limit (128) exceeded",
-                    ));
-                }
+                self.check_action_block_depth(span)?;
                 self.effects += 1;
                 let result = self.block_in(*expr, steps, *tail, env.clone(), p.node(*expr).span);
                 self.effects -= 1;

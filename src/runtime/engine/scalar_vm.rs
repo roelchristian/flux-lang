@@ -11,14 +11,26 @@ use super::{
 };
 use crate::{
     hir::{
-        executable::{Binding, Callee, ExecutableModule, FunctionId, Instruction, Origin, Pc, Reg},
-        Definition, ExecutionIr, ExprId, HirProgram, KernelFamily, Span,
+        executable::{
+            ActionBlock, Binding, Callee, ExecutableModule, FunctionId, Instruction, Origin, Pc,
+            Reg,
+        },
+        Definition, ExecutionIr, ExprId, ExprKind, HirProgram, KernelFamily, Span, Target,
     },
-    hir_eval::{as_bool, resources::TrackedVec, wide, Function, V},
+    hir_eval::{
+        as_bool,
+        resources::{TrackedVec, ValueBuilder},
+        wide, Action, Function, V,
+    },
     resolve::SymbolId,
     types::Type,
 };
-use std::cell::Cell;
+use std::{cell::Cell, rc::Rc};
+
+#[cfg(test)]
+mod leaf_trial;
+#[cfg(test)]
+mod opcode_pairs;
 
 thread_local! {
     static ENABLED: Cell<bool> = const { Cell::new(false) };
@@ -49,6 +61,12 @@ pub(super) struct Images {
 }
 
 impl Images {
+    pub(super) fn closed_root_action(&self, entry: ExprId) -> Option<(&Image, FunctionId)> {
+        let image = self.scalar[0].as_ref()?;
+        let (scope, tail) = image.code.closed_root_action()?;
+        (scope == entry).then_some((image, tail))
+    }
+
     pub(super) fn eligible(
         &self,
         eval: &Eval<'_>,
@@ -68,7 +86,10 @@ impl Images {
         self.scalar.iter().flatten().find_map(|image| {
             let function = image.body(body)?;
             let origin = image.code.functions[function.0 as usize].origin;
-            if matches!(origin, Origin::MatchArm { .. } | Origin::RecoveryArm { .. })
+            if matches!(
+                origin,
+                Origin::RootActionTail { .. } | Origin::NestedActionBody { .. }
+            ) || matches!(origin, Origin::MatchArm { .. } | Origin::RecoveryArm { .. })
                 && selected_arm != Some(origin)
             {
                 return None;
@@ -87,8 +108,12 @@ impl Images {
     }
 }
 
+pub(super) fn enabled() -> bool {
+    ENABLED.get()
+}
+
 pub(super) fn admit(program: &HirProgram) -> R<Option<Images>> {
-    if !ENABLED.get() {
+    if !enabled() {
         return Ok(None);
     }
     let ir = ExecutionIr::from_prepared(program);
@@ -131,6 +156,13 @@ impl Image {
 
     fn body(&self, body: ExprId) -> Option<FunctionId> {
         self.bodies.get(body.0).copied().flatten()
+    }
+
+    fn single_block(&self, function: FunctionId, scope: ExprId, span: Span) -> R<ActionBlock> {
+        self.code
+            .action_block(function)
+            .filter(|block| block.scope == scope)
+            .ok_or_else(|| invariant(span, "invalid verified action descriptor"))
     }
 
     pub(super) fn eligible(&self, eval: &Eval<'_>, function: FunctionId, env: usize) -> bool {
@@ -196,10 +228,31 @@ struct Activation {
     retained: u16,
 }
 
+/// A return handoff authorized by the executable verifier for this exact
+/// call site. Its destination cannot retain a frame. Whole results and
+/// returns with pending shape checks do not use this handoff.
+struct ReturnTo {
+    dest: Reg,
+    resume: Option<Pc>,
+}
+
 struct Continuation {
     caller: Activation,
     dest: Reg,
     mark: usize,
+}
+
+struct BlockLease {
+    mark: usize,
+    force_span: Span,
+}
+
+struct BlockReturn {
+    caller: Activation,
+    dest: Reg,
+    lease: BlockLease,
+    // Keep the original action live until the force has returned.
+    _action: Rc<Action>,
 }
 
 struct Expression {
@@ -208,15 +261,205 @@ struct Expression {
     builtin: bool,
 }
 
+/// The strictly bounded scalar root borrows inline scratch. Every other
+/// machine keeps the same tracked allocation and growth protocol.
+enum Scratch<'a, T> {
+    Tracked(TrackedVec<T>),
+    Inline {
+        slots: &'a mut [Option<T>],
+        len: usize,
+    },
+}
+
+impl<T> Scratch<'_, T> {
+    fn len(&self) -> usize {
+        match self {
+            Self::Tracked(values) => values.len(),
+            Self::Inline { len, .. } => *len,
+        }
+    }
+
+    fn get_mut(&mut self, index: usize) -> Option<&mut T> {
+        match self {
+            Self::Tracked(values) => values.get_mut(index),
+            Self::Inline { slots, len } if index < *len => slots[index].as_mut(),
+            Self::Inline { .. } => None,
+        }
+    }
+
+    fn tracked_window_mut(&mut self, range: std::ops::Range<usize>) -> Option<&mut [T]> {
+        match self {
+            Self::Tracked(values) => values.get_mut(range),
+            // Verified straight inline roots cannot perform a user call.
+            Self::Inline { .. } => None,
+        }
+    }
+
+    fn last_mut(&mut self) -> Option<&mut T> {
+        let index = self.len().checked_sub(1)?;
+        self.get_mut(index)
+    }
+
+    fn try_push(&mut self, value: T) -> Result<(), &'static str> {
+        match self {
+            Self::Tracked(values) => values.try_push(value),
+            Self::Inline { slots, len } => {
+                let slot = slots
+                    .get_mut(*len)
+                    .ok_or("invalid verified inline scratch extent")?;
+                *slot = Some(value);
+                *len += 1;
+                Ok(())
+            }
+        }
+    }
+
+    fn pop(&mut self) -> Option<T> {
+        match self {
+            Self::Tracked(values) => values.pop(),
+            Self::Inline { slots, len } => {
+                *len = len.checked_sub(1)?;
+                slots[*len].take()
+            }
+        }
+    }
+
+    fn truncate(&mut self, to: usize) {
+        match self {
+            Self::Tracked(values) => values.truncate(to),
+            Self::Inline { slots, len } => {
+                if to < *len {
+                    for slot in &mut slots[to..*len] {
+                        *slot = None;
+                    }
+                    *len = to;
+                }
+            }
+        }
+    }
+}
+
+struct PendingTuple {
+    depth: usize,
+    values: ValueBuilder<V>,
+}
+
 struct Machine<'a> {
     image: &'a Image,
-    regs: TrackedVec<Option<V>>,
-    scopes: TrackedVec<Expression>,
+    regs: Scratch<'a, Option<V>>,
+    scopes: Scratch<'a, Expression>,
     continuations: TrackedVec<Continuation>,
+    tuples: TrackedVec<PendingTuple>,
+    // Only the bounded root borrows a continuation slot. Ordinary
+    // VM and native callback paths never allocate an action stack here.
+    block_return: Option<&'a mut Option<BlockReturn>>,
     active: Activation,
     // An authored arm or tail callable inherits its eval-entry reclamation
     // mark but replaces its logical depth slot instead of nesting it.
     entering_mark: Option<usize>,
+}
+
+/// The root driver and the explicit VM force share ownership and the two
+/// force polls. Admission and construction do not enter this protocol.
+fn enter_block(
+    eval: &mut Eval<'_>,
+    block: ActionBlock,
+    parent: LexicalEnv,
+    force_span: Span,
+    root: bool,
+) -> R<(usize, BlockLease)> {
+    eval.before_force(force_span)?;
+    eval.check_action_block_depth(force_span)?;
+    eval.effects += 1;
+    if root {
+        eval.record(Event::VmRootActionForced);
+    }
+    let mark = eval.frames.len();
+    let span = eval.p.node(block.scope).span;
+    match eval.block_frame(block.scope, parent, span) {
+        Ok(env) => Ok((env, BlockLease { mark, force_span })),
+        Err(error) => {
+            eval.effects -= 1;
+            Err(error)
+        }
+    }
+}
+
+fn finish_block(eval: &mut Eval<'_>, lease: BlockLease, result: R<V>) -> R<V> {
+    if let Ok(value) = &result {
+        // Admission restricts both ordinary block results to frame-free
+        // scalars. Fatal/cancel exits retain the reference failure path.
+        eval.finish_frame_scope(lease.mark, value, |_| true);
+    }
+    eval.effects -= 1;
+    let value = result?;
+    crate::hir_eval::cancellation::checkpoint(lease.force_span)?;
+    Ok(value)
+}
+
+pub(super) fn run_closed_root_action(
+    eval: &mut Eval<'_>,
+    image: &Image,
+    function: FunctionId,
+    scope: ExprId,
+) -> R<V> {
+    let span = eval.p.node(scope).span;
+    let block = image.single_block(function, scope, span)?;
+    let parent = eval.with_expression(span, |eval| Ok(eval.capture_environment(scope, 0)))?;
+    eval.record(Event::VmRootActionConstructed);
+    let (env, lease) = enter_block(eval, block, parent, span, true)?;
+    let entry_mark = eval.frames.len();
+    let result = if image.code.has_root_locals() {
+        run_inline_root(eval, image, block.function, env, entry_mark)
+    } else {
+        run(eval, image, block.function, env, (entry_mark, 0))
+    };
+    finish_block(eval, lease, result)
+}
+
+/// Keep the bounded inline carriers off the normal action/VM stack. The
+/// admitted body cannot transfer to another function or grow a continuation.
+#[inline(never)]
+fn run_inline_root(
+    eval: &mut Eval<'_>,
+    image: &Image,
+    function: FunctionId,
+    env: usize,
+    entry_mark: usize,
+) -> R<V> {
+    use crate::hir::executable::{MAX_ROOT_LOCAL_DEPTH, MAX_ROOT_LOCAL_REGISTERS};
+    const _: () = assert!(
+        size_of::<[Option<Option<V>>; MAX_ROOT_LOCAL_REGISTERS]>()
+            + size_of::<[Option<Expression>; MAX_ROOT_LOCAL_DEPTH]>()
+            <= 8 * 1024
+    );
+    let mut registers = std::array::from_fn::<_, MAX_ROOT_LOCAL_REGISTERS, _>(|_| None);
+    let mut scopes = std::array::from_fn::<_, MAX_ROOT_LOCAL_DEPTH, _>(|_| None);
+    let depth = eval.depth;
+    let effects = eval.effects;
+    let mut block_return = None;
+    let mut vm = Machine {
+        image,
+        regs: Scratch::Inline {
+            slots: &mut registers,
+            len: 0,
+        },
+        scopes: Scratch::Inline {
+            slots: &mut scopes,
+            len: 0,
+        },
+        continuations: TrackedVec::new(),
+        tuples: TrackedVec::new(),
+        block_return: Some(&mut block_return),
+        active: image.start(function, env, 0, 0),
+        entering_mark: Some(entry_mark),
+    };
+    let result = vm.execute(eval, None);
+    // A failing child never resumes, but its dynamic effect/depth entry
+    // must unwind before the outer action's own ownership boundary.
+    eval.depth = depth;
+    eval.effects = effects;
+    result
 }
 
 pub(super) fn run(
@@ -230,9 +473,11 @@ pub(super) fn run(
     let depth = eval.depth;
     let mut vm = Machine {
         image,
-        regs: TrackedVec::new(),
-        scopes: TrackedVec::new(),
+        regs: Scratch::Tracked(TrackedVec::new()),
+        scopes: Scratch::Tracked(TrackedVec::new()),
         continuations: TrackedVec::new(),
+        tuples: TrackedVec::new(),
+        block_return: None,
         active: image.start(function, env, 0, 0),
         entering_mark: Some(entry_mark),
     };
@@ -265,9 +510,11 @@ pub(super) fn run_fold<'a>(
     };
     let mut vm = Machine {
         image: entry.image,
-        regs: TrackedVec::new(),
-        scopes: TrackedVec::new(),
+        regs: Scratch::Tracked(TrackedVec::new()),
+        scopes: Scratch::Tracked(TrackedVec::new()),
         continuations: TrackedVec::new(),
+        tuples: TrackedVec::new(),
+        block_return: None,
         active: entry.image.start(entry.function, entry.env, 0, 0),
         entering_mark: Some(entry.body_mark),
     };
@@ -360,7 +607,7 @@ fn finish_fold_callback(eval: &mut Eval<'_>, pending: PendingFold, value: V) -> 
     Ok(match pending.resume(Ok(value))? {
         Resumed::Call(callback) => FoldStep::Call(callback),
         Resumed::Element(completed) => completed
-            .finish(|mark, value| eval.finish_frame_scope(mark, value, |_| true))
+            .finish(|mark, value| eval.finish_frame_scope(mark, value, |_| true))?
             .step(eval.frames.len()),
     })
 }
@@ -414,6 +661,20 @@ fn advance_fold<'a>(
 
 type RootReturn<'a, 'h, 'f> = dyn FnMut(&mut Machine<'a>, &mut Eval<'h>, V) -> R<Option<V>> + 'f;
 
+#[inline(never)]
+fn wrap_scalar_result(
+    eval: &mut Eval<'_>,
+    env: usize,
+    source: ExprId,
+    value: V,
+    span: Span,
+) -> R<V> {
+    let call = ExecutionIr::from_prepared(eval.p)
+        .kernel_call(source)
+        .ok_or_else(|| invariant(span, "missing verified scalar Result constructor"))?;
+    eval.invoke_kernel_call(source, &call, env, vec![value])
+}
+
 impl<'a> Machine<'a> {
     fn index(&self, reg: Reg, span: Span) -> R<usize> {
         let formals = self.image.code.functions[self.active.function.0 as usize].arity;
@@ -434,6 +695,15 @@ impl<'a> Machine<'a> {
 
     fn put(&mut self, reg: Reg, value: V, span: Span) -> R<()> {
         let index = self.index(reg, span)?;
+        if self.image.code.has_root_locals() {
+            // Do not lease registers of unvisited later initializers
+            // or the tail before an earlier authored failure can occur. A
+            // taken branch can skip register indices; any gaps filled here
+            // are empty cells in the bounded inline array, not allocations.
+            while self.regs.len() <= index {
+                self.regs.try_push(None).map_err(|why| error(span, why))?;
+            }
+        }
         let cell = self
             .regs
             .get_mut(index)
@@ -495,11 +765,11 @@ impl<'a> Machine<'a> {
         eval: &mut Eval<'_>,
         function: FunctionId,
         env: usize,
-        dest: Reg,
+        target: ReturnTo,
         mark: usize,
         span: Span,
     ) -> R<()> {
-        self.enter_checked_call(eval, function, env, dest, (mark, false), span)
+        self.enter_checked_call(eval, function, env, target, (mark, false), span)
     }
 
     fn enter_checked_call(
@@ -507,10 +777,22 @@ impl<'a> Machine<'a> {
         eval: &mut Eval<'_>,
         function: FunctionId,
         env: usize,
-        dest: Reg,
+        target: ReturnTo,
         (mark, guarded): (usize, bool),
         span: Span,
     ) -> R<()> {
+        if self.block_return.is_some() {
+            // Closed-action admission never mixes this ordinary return
+            // stack with the disjoint block-return lease.
+            return Err(invariant(span, "ordinary call in verified closed action"));
+        }
+        let ReturnTo {
+            dest,
+            resume: Some(resume),
+        } = target
+        else {
+            return Err(invariant(span, "missing verified call continuation"));
+        };
         self.consume_scope(eval, span)?;
         self.entering_mark = Some(mark);
         let scopes = self.scopes.len();
@@ -527,7 +809,7 @@ impl<'a> Machine<'a> {
         } else {
             // Finish belongs to the replaced call expression. Its actual
             // value guard is inherited by the callee's authored expression.
-            self.active.pc.0 += 1;
+            self.active.pc = resume;
             let mut next = self.image.start(function, env, self.regs.len(), scopes);
             next.retained = retained;
             let caller = std::mem::replace(&mut self.active, next);
@@ -544,13 +826,24 @@ impl<'a> Machine<'a> {
         mut on_root_return: Option<&mut RootReturn<'a, 'h, '_>>,
     ) -> R<V> {
         use super::call_args::CallArgs;
+        eval.record(Event::VmImageEntry);
+        #[cfg(test)]
+        let (profiling, mut previous) = (opcode_pairs::active(), None);
+        #[cfg(test)]
+        let literal_finish_trial = leaf_trial::enabled();
         loop {
             let instruction = &self.image.code.code[self.active.pc.0 as usize];
+            #[cfg(test)]
+            if profiling {
+                let site =
+                    opcode_pairs::Site::new(self.active.function, self.active.pc, instruction);
+                opcode_pairs::observe(previous.replace(site), site);
+            }
             self.active.pc.0 += 1;
             let span = self.image.code.span(instruction.source);
             eval.record(Event::ScalarVmInstruction);
             match instruction.op {
-                Instruction::Enter => {
+                Instruction::Enter | Instruction::EnterRecoveryArm => {
                     eval.enter_expression(span)?;
                     let mark = self
                         .entering_mark
@@ -563,15 +856,23 @@ impl<'a> Machine<'a> {
                             builtin: false,
                         })
                         .map_err(|why| error(span, why))?;
+                    if matches!(instruction.op, Instruction::EnterRecoveryArm) {
+                        eval.record(Event::VmRecoverSelected);
+                    }
                     if self.active.fresh {
                         let desc = &self.image.code.functions[self.active.function.0 as usize];
-                        for _ in usize::from(desc.arity)..desc.register_count() {
-                            self.regs.try_push(None).map_err(|why| error(span, why))?;
+                        if !self.image.code.has_root_locals() {
+                            for _ in usize::from(desc.arity)..desc.register_count() {
+                                self.regs.try_push(None).map_err(|why| error(span, why))?;
+                            }
                         }
                         self.active.fresh = false;
                         match desc.origin {
                             Origin::MatchArm { .. } => eval.record(Event::VmMatchSelected),
                             Origin::RecoveryArm { .. } => eval.record(Event::VmRecoverSelected),
+                            Origin::NestedActionBody { .. } => {
+                                eval.record(Event::VmNestedActionEntered)
+                            }
                             _ => {}
                         }
                     }
@@ -581,6 +882,32 @@ impl<'a> Machine<'a> {
                     let value =
                         eval.eval_literal(literal, &Type::Prim(primitive), self.active.env, span)?;
                     self.put(dest, value, span)?;
+                    #[cfg(test)]
+                    if literal_finish_trial {
+                        if let Some((end, reg)) = self
+                            .image
+                            .code
+                            .literal_finish(self.active.function, self.active.pc)
+                        {
+                            // Only the next dispatcher loop is omitted. Both
+                            // virtual instructions still report their original
+                            // attempted dispatch, at its original guard.
+                            if profiling {
+                                let site = opcode_pairs::Site::new(
+                                    self.active.function,
+                                    self.active.pc,
+                                    end,
+                                );
+                                opcode_pairs::observe(previous.replace(site), site);
+                            }
+                            self.active.pc.0 += 1;
+                            let end_span = self.image.code.span(end.source);
+                            eval.record(Event::ScalarVmInstruction);
+                            leaf_trial::attempt();
+                            self.end_value(eval, reg, end_span)?;
+                            leaf_trial::complete();
+                        }
+                    }
                 }
                 Instruction::Read { dest, binding } => {
                     let value = if let Binding::Capture { slot, symbol } = binding {
@@ -589,6 +916,161 @@ impl<'a> Machine<'a> {
                         let (env, symbol) = self.binding(eval.p, binding, span)?;
                         eval.load_at(env, instruction.source, symbol, span)?
                     };
+                    self.put(dest, value, span)?;
+                }
+                Instruction::PrepareRootLocal { slot, span } => {
+                    eval.prepare_slot(self.active.env, usize::from(slot), span)?;
+                }
+                Instruction::StoreRootLocal { slot, source, span } => {
+                    let value = self.take(source, span)?;
+                    eval.put_slot(self.active.env, usize::from(slot), value, span)?;
+                    eval.record(Event::VmRootLocalBind);
+                }
+                Instruction::BeginTuple { width } => {
+                    let values = ValueBuilder::try_slots(usize::from(width))
+                        .map_err(|reason| error(span, reason))?;
+                    self.tuples
+                        .try_push(PendingTuple {
+                            depth: self.scopes.len(),
+                            values,
+                        })
+                        .map_err(|reason| error(span, reason))?;
+                }
+                Instruction::PushTuple { child } => {
+                    let value = self.take(child, span)?;
+                    let tuple = self
+                        .tuples
+                        .last_mut()
+                        .filter(|tuple| tuple.depth == self.scopes.len())
+                        .ok_or_else(|| {
+                            invariant(span, "verified tuple operand lacks its pending buffer")
+                        })?;
+                    tuple.values.push(Ok(value), |reason| error(span, reason))?;
+                }
+                Instruction::FinishTuple { dest } => {
+                    let tuple = self
+                        .tuples
+                        .pop()
+                        .filter(|tuple| tuple.depth == self.scopes.len())
+                        .ok_or_else(|| {
+                            invariant(span, "verified tuple lacks its pending buffer")
+                        })?;
+                    let value = tuple
+                        .values
+                        .finish()
+                        .map_err(|reason| error(span, reason))?;
+                    self.put(dest, V::Tuple(value), span)?;
+                    eval.record(Event::VmTupleConstructions);
+                }
+                Instruction::Project {
+                    dest,
+                    operand,
+                    field_slot,
+                } => {
+                    let ExprKind::Call(Target::Projection(field), _) =
+                        &eval.p.node(instruction.source).kind
+                    else {
+                        return Err(invariant(
+                            span,
+                            "verified structural projection lost its source",
+                        ));
+                    };
+                    let value = self.take(operand, span)?;
+                    let projected = crate::hir_eval::value::projection_at(
+                        field,
+                        Some(usize::from(field_slot)),
+                        value,
+                        span,
+                    )?;
+                    self.put(dest, projected, span)?;
+                    eval.record(Event::VmStructuralProjection);
+                }
+                Instruction::ReadRootLocal { dest, slot } => {
+                    let value = eval.load_current_slot(self.active.env, usize::from(slot), span)?;
+                    self.put(dest, value, span)?;
+                }
+                Instruction::SuspendBlock { dest, function } => {
+                    let block = self
+                        .image
+                        .single_block(function, instruction.source, span)?;
+                    let parent = eval.capture_environment(block.scope, self.active.env);
+                    if parent.linked_frame() != Some(0) {
+                        return Err(invariant(
+                            span,
+                            "verified ordinary action left its capture cohort",
+                        ));
+                    }
+                    self.put(
+                        dest,
+                        V::Action(Rc::new(Action::Block {
+                            expr: block.scope,
+                            env: parent,
+                        })),
+                        span,
+                    )?;
+                    eval.record(Event::VmNestedActionConstructed);
+                }
+                Instruction::ForceBlock { dest, action } => {
+                    let V::Action(hold) = self.take(action, span)? else {
+                        return Err(invariant(span, "verified force operand is not an action"));
+                    };
+                    // The checked core also charges after evaluating the
+                    // operand and before making its force pre-check.
+                    eval.tick(span)?;
+                    if eval.effects == 0 {
+                        return Err(error(
+                            span,
+                            "execution is only permitted inside an effect block",
+                        ));
+                    }
+                    let Action::Block { expr, env: parent } = hold.as_ref() else {
+                        return Err(invariant(span, "verified force lost its authored block"));
+                    };
+                    let block =
+                        self.image.code.nested_action(*expr).ok_or_else(|| {
+                            invariant(span, "missing verified nested action body")
+                        })?;
+                    let pending = self
+                        .block_return
+                        .as_deref_mut()
+                        .filter(|state| state.is_none())
+                        .ok_or_else(|| {
+                            invariant(span, "nested action continuation exceeds verified bound")
+                        })?;
+                    self.scopes
+                        .last_mut()
+                        .ok_or_else(|| invariant(span, "missing verified force scope"))?
+                        .builtin = true;
+                    let (env, lease) = enter_block(eval, block, parent.clone(), span, false)?;
+                    let next =
+                        self.image
+                            .start(block.function, env, self.regs.len(), self.scopes.len());
+                    let caller = std::mem::replace(&mut self.active, next);
+                    // The explicit force still owns its caller scope. Only
+                    // the new body's inner evaluation begins after the frame.
+                    self.entering_mark = Some(eval.frames.len());
+                    *pending = Some(BlockReturn {
+                        caller,
+                        dest,
+                        lease,
+                        _action: hold,
+                    });
+                }
+                Instruction::ConstructHostLeaf { dest, site } => {
+                    self.scopes
+                        .last_mut()
+                        .ok_or_else(|| invariant(span, "missing verified host construction scope"))?
+                        .builtin = true;
+                    let action = super::host_leaf::construct(eval, site, span)?;
+                    self.put(dest, action, span)?;
+                }
+                Instruction::ForceHostLeaf { dest, action, site } => {
+                    let value = self.take(action, span)?;
+                    self.scopes
+                        .last_mut()
+                        .ok_or_else(|| invariant(span, "missing verified host force scope"))?
+                        .builtin = true;
+                    let value = super::host_leaf::force(eval, site, value, span)?;
                     self.put(dest, value, span)?;
                 }
                 Instruction::Reference { dest, function } => {
@@ -616,7 +1098,8 @@ impl<'a> Machine<'a> {
                         .ok_or_else(|| invariant(span, "missing verified call scope"))?
                         .resolved = Some(value);
                 }
-                Instruction::Call { dest, site } => {
+                Instruction::Call { dest, site, resume } => {
+                    let target = ReturnTo { dest, resume };
                     let call = &self.image.code.sites[site.0 as usize];
                     if let Callee::Direct(function) = call.callee {
                         if !self.image.code.islands()
@@ -641,7 +1124,7 @@ impl<'a> Machine<'a> {
                             )?;
                             let window = self
                                 .regs
-                                .get_mut(first..first + call.operands.len())
+                                .tracked_window_mut(first..first + call.operands.len())
                                 .ok_or_else(|| {
                                     invariant(span, "invalid verified call register window")
                                 })?;
@@ -655,7 +1138,7 @@ impl<'a> Machine<'a> {
                                     "verified register call resolved to a different declaration",
                                 ));
                             }
-                            self.enter_call(eval, function, env, dest, mark, span)?;
+                            self.enter_call(eval, function, env, target, mark, span)?;
                             continue;
                         }
                     }
@@ -699,6 +1182,7 @@ impl<'a> Machine<'a> {
                                 KernelFamily::Dense => Event::NucleusArrayCall,
                                 KernelFamily::Query => Event::NucleusRelationalCall,
                                 KernelFamily::Stream => Event::NucleusStreamCall,
+                                KernelFamily::ClosedOptional => Event::VmClosedOptional,
                             });
                             eval.record(Event::DirectValueBuffer);
                             let value = eval.invoke_kernel_call(
@@ -775,7 +1259,7 @@ impl<'a> Machine<'a> {
                                     eval,
                                     function,
                                     env,
-                                    dest,
+                                    target,
                                     (mark, guarded),
                                     span,
                                 )?;
@@ -834,7 +1318,7 @@ impl<'a> Machine<'a> {
                                 Evaluation::Next(body, env)
                                     if self.image.body(body) == Some(function) =>
                                 {
-                                    self.enter_call(eval, function, env, dest, mark, span)?;
+                                    self.enter_call(eval, function, env, target, mark, span)?;
                                 }
                                 _ => {
                                     return Err(invariant(
@@ -843,6 +1327,47 @@ impl<'a> Machine<'a> {
                                     ))
                                 }
                             }
+                        }
+                    }
+                }
+                Instruction::WrapScalarResult { dest, payload } => {
+                    let value = self.take(payload, span)?;
+                    let wrapped =
+                        wrap_scalar_result(eval, self.active.env, instruction.source, value, span)?;
+                    self.scopes
+                        .last_mut()
+                        .ok_or_else(|| invariant(span, "missing scalar Result expression"))?
+                        .builtin = true;
+                    self.put(dest, wrapped, span)?;
+                }
+                Instruction::RecoverScalarResult {
+                    dest,
+                    result,
+                    handler,
+                    success,
+                } => {
+                    match self.take(result, span)? {
+                        V::Outcome(Ok(value)) => {
+                            self.put(dest, value.as_ref().clone(), span)?;
+                            self.end_value(eval, dest, span)?;
+                            self.active.pc = success;
+                        }
+                        V::Outcome(Err(_)) => {
+                            // Recovery selects only a typed failure value. An
+                            // operand diagnostic or cancellation never enters
+                            // this branch. Preserve the authored lexical frame
+                            // and inherit the tail's initial cleanup mark.
+                            let env = eval.frame(
+                                self.active.env,
+                                eval.entry_layout(handler, span)?,
+                                span,
+                            )?;
+                            let scope = self.exit_expression(eval, span)?;
+                            self.active.env = env;
+                            self.entering_mark = Some(scope.mark);
+                        }
+                        _ => {
+                            return Err(invariant(span, "verified recovery operand is not Result"))
                         }
                     }
                 }
@@ -862,6 +1387,14 @@ impl<'a> Machine<'a> {
                 Instruction::Finish(reg) => self.end_value(eval, reg, span)?,
                 Instruction::Return(reg) => {
                     let value = self.take(reg, span)?;
+                    if let Some(resume) = self.block_return.as_deref_mut().and_then(Option::take) {
+                        let value = finish_block(eval, resume.lease, Ok(value))?;
+                        eval.record(Event::VmNestedActionReturned);
+                        self.regs.truncate(self.active.base);
+                        self.active = resume.caller;
+                        self.put(resume.dest, value, span)?;
+                        continue;
+                    }
                     let Some(resume) = self.continuations.pop() else {
                         if let Some(handler) = &mut on_root_return {
                             if let Some(result) = handler(self, eval, value)? {
@@ -929,6 +1462,128 @@ reduce(acc:z, x:z):z := + acc (* x (arr.dot weights weights))
             assert_eq!(vm.nucleus_array_calls, 3);
             assert_eq!(vm.vm_fold_callback_vm_returns, 3);
             assert_eq!(vm.vm_fold_callback_resumes, 6);
+        }
+    }
+
+    #[test]
+    fn verified_closed_optional_calls_share_value_work_and_fatal_behavior() {
+        const SOURCE: &str = r#"
+inject(x:z):?z := @1 x
+made(x:z):b := ?+ (?1 x)
+item(x:?z):z := ?! x
+!^ =>
+    ! print (made 7z, item (inject 8z))
+"#;
+        for fail in [false, true] {
+            let source = if fail {
+                format!("{SOURCE}    ! print (item (?0))\n")
+            } else {
+                SOURCE.to_owned()
+            };
+            let syntax = crate::parser::parse(&source).unwrap();
+            let prepared =
+                crate::semantic::prepare(&syntax, crate::semantic::Mode::Script).unwrap();
+            for optimize in [false, true] {
+                let run = |enabled| {
+                    let mut output = Vec::new();
+                    let result = with_registrum(enabled, || {
+                        prepared.run_with_host_execution_metrics(
+                            &mut crate::FsInput,
+                            &mut std::io::empty(),
+                            &[],
+                            &mut output,
+                            crate::RuntimeOptions {
+                                optimize,
+                                ..crate::RuntimeOptions::default()
+                            },
+                            true,
+                        )
+                    });
+                    (result, output)
+                };
+                let (reference, expected_output) = run(false);
+                let (vm, actual_output) = run(true);
+                assert_eq!(actual_output, expected_output);
+                assert_eq!(actual_output, b"(1b, 8)\n");
+                if fail {
+                    let expected = reference.unwrap_err();
+                    assert!(
+                        expected.message.contains("cannot unwrap ?0"),
+                        "{expected:?}"
+                    );
+                    assert_eq!(expected.start, source.find("?! x").unwrap());
+                    assert_eq!(vm.unwrap_err(), expected);
+                } else {
+                    let (expected, ref_metrics, ref_numerical) = reference.unwrap();
+                    let (actual, vm_metrics, vm_numerical) = vm.unwrap();
+                    assert_eq!(actual.status, expected.status);
+                    assert_eq!(ref_metrics.vm_closed_optional_calls, 0);
+                    assert_eq!(vm_metrics.vm_closed_optional_calls, 4);
+                    assert_eq!(
+                        vm_numerical.unwrap().work_units,
+                        ref_numerical.unwrap().work_units,
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn verified_return_handoffs_preserve_authored_budget_and_partial_application() {
+        let source = r#"
+quad(a:n,b:n,c:n,d:n):n := + a (+ b (+ c d))
+partial := @ &quad 8n
+answer := + (quad 1n 2n 3n 4n) (@ (@ (@ partial 20n) 300n) 4000n)
+!^ =>
+    ! print answer
+"#;
+        let program = crate::parser::parse(source).unwrap();
+        let prepared = crate::semantic::prepare(&program, crate::semantic::Mode::Script).unwrap();
+        for optimize in [false, true] {
+            let run = |enabled, max_work| {
+                let mut output = Vec::new();
+                let result = with_registrum(enabled, || {
+                    let options = crate::RuntimeOptions {
+                        optimize,
+                        resources: crate::ResourcePolicy {
+                            max_work,
+                            ..crate::ResourcePolicy::default()
+                        },
+                    };
+                    prepared.run_with_host_execution_metrics(
+                        &mut crate::FsInput,
+                        &mut std::io::empty(),
+                        &[],
+                        &mut output,
+                        options,
+                        true,
+                    )
+                });
+                (result, output)
+            };
+            let (reference, ref_out) = run(false, crate::ResourcePolicy::default().max_work);
+            let (ref_exit, ref_metrics, ref_numerical) = reference.unwrap();
+            let (vm, vm_out) = run(true, crate::ResourcePolicy::default().max_work);
+            let (vm_exit, vm_metrics, vm_numerical) = vm.unwrap();
+            assert_eq!(ref_exit.status, 0);
+            assert_eq!(vm_exit.status, ref_exit.status);
+            assert_eq!(vm_out, b"4338\n");
+            assert_eq!(vm_out, ref_out);
+            assert_eq!(ref_metrics.vm_direct_calls, 0);
+            assert_eq!(vm_metrics.vm_register_calls, 1);
+            assert_eq!(vm_metrics.vm_indirect_calls, 4);
+            assert_eq!(vm_metrics.vm_partial_calls, 3);
+            assert_eq!(vm_metrics.vm_tail_transfers, 0);
+            let work = ref_numerical.unwrap().work_units;
+            assert_eq!(vm_numerical.unwrap().work_units, work);
+            // Charge conservation includes the exact authored location of
+            // every exhausted budget, not just the final successful total.
+            for limit in 1..work {
+                let (reference, ref_out) = run(false, limit);
+                let (vm, vm_out) = run(true, limit);
+                assert_eq!(vm_out, ref_out, "budget {limit}");
+                assert_eq!(vm.unwrap_err(), reference.unwrap_err(), "budget {limit}");
+            }
         }
     }
 

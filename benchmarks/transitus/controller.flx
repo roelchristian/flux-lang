@@ -1,0 +1,8 @@
+loop(n:n, sum:z):z := ? =>
+    = n 0n : sum
+    _ : loop (- n 1n) (+ sum 1z)
+poly(x:z):z := + (* x x) (* 3z x)
+!^ =>
+    ! print (loop 270n 0z, poly 4z)
+    ! print (* 1.0d 2.30d)
+    ! print (+ 9223372036854775807z 1z)

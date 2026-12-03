@@ -36,9 +36,10 @@ silence a preceding failing stage.
 
 The reference and register evaluators share the private post-operand
 `KernelCallDescriptor` invocation seam. A VM island may lower selected dense
-dot and matrix product calls, deferred query source/limit/materialise
-calls, and stream range/repeat/take/collect calls. The executable verifier
-checks the source-bound operation, ordered register window, closed input
+dot and matrix product calls, dense `arr.axes` view construction and
+`arr.ravel` materialisation, deferred query source/limit/materialise calls,
+and stream range/repeat/take/collect calls. The executable verifier checks
+the source-bound operation, ordered register window, closed input
 and result register types, lift mode and evidence. The closed type pool is
 bounded and admits no actions, open rows, opaque nominal values or arbitrary
 higher-order signatures. The VM uses the existing ordered native effect and
@@ -52,6 +53,15 @@ HIR stages. A VM callable can consume the value those schedules produced, but
 does not execute arithmetic leaves from such regions ahead of proof and
 resource admission. Unsupported bodies keep the reference route before
 invocation. No fallback replays already-executed native calls.
+
+Constructio admits these two dense operations only within the existing
+closed register domain. The native implementation still checks the actual
+one-based permutation and retains the view's backing, offset and strides;
+materialisation follows logical row-major order, not backing storage order.
+The `constructio` integration tests check strided, empty and rank-zero
+values, complete diagnostics for a dynamic bad permutation, and continued
+HIR execution for an array with nominal elements. Array formation and
+sectioning used by those tests remain on the existing HIR path.
 
 ## Reproducible check
 

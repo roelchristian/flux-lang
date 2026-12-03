@@ -1,0 +1,154 @@
+"""Independent negative tests: additions must not inherit a default owner."""
+import json
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+
+import transitus_census as census
+
+
+class CensusTests(unittest.TestCase):
+    def test_installed_cli_and_representative_routes(self):
+        out = subprocess.check_output([sys.executable, "-B", str(census.ROOT / "tools/transitus_census.py"),
+                                       "--json"], cwd=tempfile.gettempdir())
+        items = json.loads(out)
+        keys = [(r["family"], r["name"]) for r in items]
+        self.assertEqual(keys, sorted(set(keys)))
+        rows = dict(zip(keys, items))
+        for family, name, owner in (
+            ("hir.ExprKind", "Recover", "mixed"), ("hir.ExprKind", "Dictionary", "unsupported"),
+            ("operation.CoreOp", "Fold", "mixed"), ("operation.CoreOp", "Add", "native-owned"),
+            ("image.Entry", "Scalar", "mixed"), ("image.Binding", "Formal", "mixed"), ("image.Instruction", "Constant", "mixed"),
+            ("operation.CoreOp", "ArrayDot", "native-owned"), ("image.Instruction", "Jump", "vm-owned"),
+            ("operation.CoreOp", "ArrayAxes", "native-owned"), ("operation.CoreOp", "ArrayRavel", "native-owned"),
+            ("kernel.KernelFamily", "ClosedOptional", "native-owned"), ("value.V", "Optional", "mixed"),
+            ("operation.CoreOp", "Present", "native-owned"), ("operation.CoreOp", "Unwrap", "native-owned"),
+            ("operation.CoreOp", "Has", "native-owned"), ("operation.CoreOp", "ActionPure", "unsupported"),
+            ("value.Action", "IoRead", "unsupported"), ("api.host", "run_admitted_in_host", "mixed"),
+            ("repl.Expression", "Schema", "unsupported"), ("boundary.runtime", "force-entry", "unsupported"),
+            ("effects.ActionStep", "Done", "native-owned"), ("effects.ActionStep", "Leaf", "native-owned"),
+            ("vm.Scratch", "Inline", "native-owned"), ("image.Entry", "ClosedAction", "vm-owned"),
+            ("image.Instruction", "ForceBlock", "vm-owned"), ("image.Instruction", "ForceHostLeaf", "mixed"),
+            ("image.Instruction", "RecoverScalarResult", "mixed"), ("image.Instruction", "Project", "mixed"),
+            ("boundary.machine", "block-return", "vm-owned"), ("boundary.machine", "checked-call-handoff", "mixed"),
+            ("operation.CoreOp", "SysPid", "mixed"), ("hir.ExprKind", "Tuple", "mixed"),
+            ("hir.Target", "Projection", "mixed"), ("value.V", "Record", "mixed"),
+        ):
+            self.assertEqual(rows[family, name]["owner"], owner, (family, name))
+
+    def test_enum_reader_handles_payloads_trivia_and_last_variant(self):
+        source = '''
+        // enum X { Pretend }
+        const TEXT: &str = r##"enum X { NotRust }"##;
+        enum X<'a> {
+            /* Pretend, /* nested , */ */
+            #[doc = "a,b}"] A, B(&'a (One, Two)), C { nested: Vec<(One, Two)> },
+            D
+        }
+        '''
+        self.assertEqual(census.variants(census.tokens(source), "X"), {"A", "B", "C", "D"})
+        for invalid in ("enum X { A = 1 }", "enum X { rows!() }", "enum X { A(u32] }",
+                        "enum X { A, A }", "enum X {/* never closed }"):
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                census.variants(census.tokens(invalid), "X")
+
+    def test_only_the_reviewed_generic_heads_keep_existing_ownership(self):
+        for name, variants in (
+            ("Step", ("Done", "Call")), ("Resumed", ("Call", "Element")),
+        ):
+            members = f"{variants[0]}(Value), {variants[1]}(Callback<O>)"
+            key = f"continuation.{name}"
+            self.assertEqual(
+                census.variants(census.tokens(f"enum {name}<O /* lease */ = ()> {{ {members} }}"), name, key),
+                set(variants),
+            )
+            # Old revisions had no generic source header on these cursor types.
+            plain = f"enum {name} {{ {variants[0]}, {variants[1]} }}"
+            self.assertEqual(census.variants(census.tokens(plain), name, key), set(variants))
+            for bad in ("<O = bool>", "<O: Copy = ()>", "<O = (), T>", "<T = ()>", "<'a>"):
+                with self.subTest(name=name, bad=bad), self.assertRaisesRegex(
+                        ValueError, f"unsupported generic header in {key}"):
+                    census.variants(census.tokens(f"enum {name}{bad} {{ {members} }}"), name, key)
+
+        # These use similar Rust tokens but must not borrow the Continuatio
+        # exception. The existing VM scratch storage has its own signature.
+        scratch = "enum Scratch<'a, T> { Inline(&'a mut [T]), Tracked(Vec<T>) }"
+        self.assertEqual(census.variants(census.tokens(scratch), "Scratch", "vm.Scratch"),
+                         {"Inline", "Tracked"})
+        self.assertEqual(census.variants(census.tokens("enum Pair<'a, 'b,> { V(&'a &'b str) }"), "Pair"),
+                         {"V"})
+        for source, name, key in (
+            ("enum Step<O = ()> { Call }", "Step", "stream.Step"),
+            ("enum Resumed<O = ()> { Call }", "Resumed", "vm.Resumed"),
+            ("enum Scratch<'a, T = ()> { Inline }", "Scratch", "vm.Scratch"),
+            ("enum Owner<'a: 'b> { Call }", "Owner", "hir.Owner"),
+            ("enum Owner<'a> where T: Copy { Call }", "Owner", "hir.Owner"),
+        ):
+            with self.subTest(key=key, source=source), self.assertRaisesRegex(
+                    ValueError, "unsupported (?:generic |enum )header"):
+                census.variants(census.tokens(source), name, key)
+
+    def test_mutations_in_repository_sources_are_rejected(self):
+        # Copies references only; do not write into the checkout under test.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for folder in ("src", "docs"):
+                shutil.copytree(census.ROOT / folder, root / folder)
+            def rejected(path, old, new, error):
+                p = root / path
+                before = p.read_text()
+                self.assertIn(old, before)
+                p.write_text(before.replace(old, new, 1))
+                try:
+                    with self.assertRaisesRegex(ValueError, error):
+                        census.check(root)
+                finally:
+                    p.write_text(before)
+            for path, old, new, error in (
+                ("src/core/operation.rs", "pub enum CoreOp {", "pub enum CoreOp { NewKernel,", "unclassified.*NewKernel"),
+                ("src/compiler/hir/node.rs", "pub enum ExprKind {", "pub enum ExprKind { NewExpr(u8),", "unclassified.*NewExpr"),
+                ("src/runtime/value/mod.rs", "enum Action {", "enum Action { NewPlan,", "unclassified.*NewPlan"),
+                ("src/runtime/engine/contexts.rs", "enum ActionStep {",
+                 "enum ActionStep { InventedVmResume,", "unclassified.*InventedVmResume"),
+                ("src/runtime/engine/scalar_vm.rs", "enum Scratch<'a, T> {",
+                 "enum Scratch<'a, T = ()> {", "unsupported generic header.*vm.Scratch"),
+                ("src/cli/commands.rs", '[] => return execution_scope("repl", repl)',
+                 '[] => return execution_scope("cli", repl)', "lost entry boundary interactive"),
+                ("src/runtime/engine/host.rs", "scalar_vm::run_closed_root_action(",
+                 "scalar_vm::assume_closed_root_action(", "lost runtime boundary force-closed-entry"),
+                ("src/api/eval.rs", "pub fn run(", "pub fn launch() {}\npub fn run(", "unclassified.*launch"),
+                ("src/compiler/hir/node.rs", "    Dictionary(Vec<(ExprId, ExprId)>),", "", "no longer present.*Dictionary"),
+                ("src/compiler/hir/executable.rs", "Add | Sub", "Min | Add | Sub", "scalar-payload eligibility"),
+                ("src/compiler/hir/kernel_call.rs", "CoreOp::ArrayMatMul | CoreOp::ArrayDot",
+                 "CoreOp::Min | CoreOp::ArrayMatMul | CoreOp::ArrayDot", "native-site eligibility"),
+                ("src/compiler/hir/kernel_call.rs", "CoreOp::Present | CoreOp::Has",
+                 "CoreOp::ActionPure | CoreOp::Present | CoreOp::Has", "native-site eligibility"),
+                ("src/compiler/hir/kernel_call.rs", "CoreOp::Has | CoreOp::Unwrap => KernelFamily::ClosedOptional",
+                 "CoreOp::Has | CoreOp::Unwrap => KernelFamily::Dense", "closed-optional eligibility"),
+                ("src/compiler/hir/kernel_call.rs", "_ => return None,", "_ => KernelFamily::Dense,",
+                 "review native default"),
+                ("src/runtime/engine/scalar_vm.rs", "Cell::new(false)", "Cell::new(true)", "review default"),
+                ("src/runtime/engine/scalar_vm.rs", "if !enabled()", "if enabled()", "review default"),
+                ("src/runtime/engine/scalar_vm.rs", "fn enabled() -> bool {\n    ENABLED.get()",
+                 "fn enabled() -> bool {\n    true", "review default"),
+                ("src/cli/config.rs", '.is_some_and(|value| value == "1")',
+                 '.is_none_or(|value| value == "1")', "review default"),
+                ("src/cli/config.rs", "with_registrum(registrum, run)", "with_registrum(true, run)",
+                 "review default"),
+                ("src/runtime/engine/execution.rs", "fn execute_action(", "fn execute_plan(", "lost evidence"),
+                ("src/compiler/hir/executable/host_leaf.rs", "operation @ CoreOp::SysPid",
+                 "operation @ CoreOp::SysArgs", "review guarded host leaf.*SysPid"),
+                ("src/compiler/hir/executable/host_leaf.rs", "effect.guard != HostCapability::ProcessId",
+                 "effect.guard != HostCapability::FileRead", "review guarded host leaf.*ProcessId"),
+                ("src/runtime/engine/host_leaf.rs", "native::apply_action(&action, eval, span)",
+                 "native::discard_action(&action, eval, span)", "review guarded host leaf.*apply_action"),
+            ):
+                with self.subTest(path=path, before=old):
+                    rejected(path, old, new, error)
+
+
+if __name__ == "__main__":
+    unittest.main()

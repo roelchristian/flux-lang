@@ -423,183 +423,218 @@ impl Eval<'_> {
         let mut stack = Stack(resources::TrackedVec::new());
         let mut cursor = Cursor::Force(V::Action(action));
         loop {
-            // Each logical force/continuation is fueled. This is also a
-            // Fundamenta cancellation checkpoint, before any later effect.
-            self.tick(at)?;
-            cursor = match cursor {
-                Cursor::Force(V::Action(a)) if matches!(a.as_ref(), Action::Context(_)) => {
-                    match &node(&a).op {
-                        Operation::Pure(value) => Cursor::Return(value.clone()),
-                        Operation::Inject(value, policy) => {
-                            Cursor::Return(policy.wrap(value.clone()))
-                        }
-                        Operation::Join(source)
-                        | Operation::Lift { source, .. }
-                        | Operation::Recover { source, .. }
-                        | Operation::Map { source, .. }
-                        | Operation::Ap {
-                            function: source, ..
-                        } => {
-                            let child = source.clone();
-                            stack.push(Pending::Callback(a), self, at)?;
-                            Cursor::Force(child)
-                        }
-                        Operation::TraverseOne {
-                            function,
-                            source,
-                            shape,
-                            policy,
-                            reclaim_item,
-                            reclaim_stop,
-                        } => match traversal::selected(source, *shape, node(&a).span)? {
-                            None => Cursor::Return(policy.wrap(source.clone())),
-                            Some(value) => {
-                                let frame_mark = self.frames.len();
-                                stack.push(
-                                    Pending::RebuildTraversal {
-                                        shape: *shape,
-                                        policy: *policy,
-                                        reclaim_item: *reclaim_item,
-                                        reclaim_stop: *reclaim_stop,
-                                        frame_mark,
-                                        origin: node(&a).span,
-                                    },
-                                    self,
-                                    at,
-                                )?;
-                                self.prepare_traversal_child(
-                                    node(&a),
-                                    function.clone(),
-                                    value.clone(),
-                                    *policy,
-                                )?
-                            }
-                        },
-                        Operation::Gather { values, shape, .. } => {
-                            let n = traversal::Many::admit(values, *shape, at)?.len();
-                            if n > resources::limits().max_elements {
-                                return Err(error(
-                                    at,
-                                    "action traversal exceeds collection element limit",
-                                ));
-                            }
-                            // Output cardinality is known. Admit capacity before
-                            // invoking any callback or performing source I/O.
-                            let storage =
-                                resources::reserve_for::<V>(n).map_err(|m| error(at, m))?;
-                            let mut output = Vec::new();
-                            output
-                                .try_reserve_exact(n)
-                                .map_err(|_| error(at, "action traversal allocation failed"))?;
-                            Gather {
-                                plan: a,
-                                output,
-                                storage,
-                                frame_mark: self.frames.len(),
-                            }
-                            .next(self, &mut stack, at)?
-                        }
-                    }
+            match advance_action(self, cursor, &mut stack, at)? {
+                ActionStep::Done(value) => return Ok(value),
+                ActionStep::Leaf(action) => {
+                    let pending = LeafReturn { stack, at };
+                    // An implicit plan edge, not another authored Execute.
+                    let value = self.execute(action, pending.at)?;
+                    (stack, cursor) = pending.accept(value);
                 }
-                // Only a leaf (block or native action) enters the ordinary
-                // effect executor, retaining the original force-site span.
-                Cursor::Force(leaf) => Cursor::Return(self.execute(leaf, at)?),
-                Cursor::Return(value) => match stack.pop() {
-                    None => return Ok(value),
-                    Some(Pending::Callback(a)) => {
-                        let plan = node(&a);
-                        match &plan.op {
-                            Operation::Join(_) => Cursor::Force(value),
-                            Operation::Lift { policy, .. } => Cursor::Return(policy.wrap(value)),
-                            Operation::Recover {
-                                function, policy, ..
-                            } => match policy.peel(value.clone(), plan.span)? {
-                                Ok(_) => Cursor::Return(value),
-                                Err(stop) => {
-                                    let payload = match stop {
-                                        V::Outcome(Err(failure)) => {
-                                            failure.payload.as_ref().clone()
-                                        }
-                                        V::Optional(None) => V::Unit,
-                                        _ => {
-                                            return Err(invariant(
-                                                plan.span,
-                                                "invalid checked recovery",
-                                            ))
-                                        }
-                                    };
-                                    let next =
-                                        self.invoke_context(plan, function.clone(), payload)?;
-                                    Cursor::Force(policy.force_operand(next, plan.span)?)
-                                }
-                            },
-                            Operation::Map {
-                                function,
-                                policy,
-                                flatten,
-                                ..
-                            } => match policy.peel(value, plan.span)? {
-                                Err(stop) => Cursor::Return(stop),
-                                Ok(payload) => {
-                                    let value =
-                                        self.invoke_context(plan, function.clone(), payload)?;
-                                    if *flatten {
-                                        Cursor::Force(policy.force_operand(value, plan.span)?)
-                                    } else {
-                                        Cursor::Return(policy.wrap(value))
-                                    }
-                                }
-                            },
-                            Operation::Ap { source, policy, .. } => {
-                                match policy.peel(value, plan.span)? {
-                                    Err(stop) => Cursor::Return(stop),
-                                    Ok(f) => {
-                                        let child = source.clone();
-                                        stack.push(Pending::Argument(a, f), self, at)?;
-                                        Cursor::Force(child)
-                                    }
-                                }
-                            }
-                            _ => unreachable!("callback continuation"),
-                        }
+            }
+        }
+    }
+}
+
+enum ActionStep {
+    Done(V),
+    Leaf(V),
+}
+
+/// The pending non-context force owns the existing tracked stack. A fatal
+/// force drops it; a successful force transfers it back into the cursor.
+struct LeafReturn {
+    stack: Stack,
+    at: Span,
+}
+
+impl LeafReturn {
+    fn accept(self, value: V) -> (Stack, Cursor) {
+        (self.stack, Cursor::Return(value))
+    }
+}
+
+// Keep the state in the driver across ordinary plan turns. Only the value
+// crosses this seam; ownership of the stack moves at actual force sites.
+#[inline(always)]
+fn advance_action(
+    eval: &mut Eval<'_>,
+    mut cursor: Cursor,
+    stack: &mut Stack,
+    at: Span,
+) -> R<ActionStep> {
+    loop {
+        // Each logical force/continuation is fueled. This is also a
+        // Fundamenta cancellation checkpoint, before any later effect.
+        eval.tick(at)?;
+        cursor = match cursor {
+            Cursor::Force(V::Action(a)) if matches!(a.as_ref(), Action::Context(_)) => {
+                match &node(&a).op {
+                    Operation::Pure(value) => Cursor::Return(value.clone()),
+                    Operation::Inject(value, policy) => Cursor::Return(policy.wrap(value.clone())),
+                    Operation::Join(source)
+                    | Operation::Lift { source, .. }
+                    | Operation::Recover { source, .. }
+                    | Operation::Map { source, .. }
+                    | Operation::Ap {
+                        function: source, ..
+                    } => {
+                        let child = source.clone();
+                        stack.push(Pending::Callback(a), eval, at)?;
+                        Cursor::Force(child)
                     }
-                    Some(Pending::Argument(a, f)) => {
-                        let plan = node(&a);
-                        let Operation::Ap { policy, .. } = plan.op else {
-                            unreachable!("argument continuation")
-                        };
-                        match policy.peel(value, plan.span)? {
-                            Err(stop) => Cursor::Return(stop),
-                            Ok(payload) => {
-                                Cursor::Return(policy.wrap(self.invoke_context(plan, f, payload)?))
-                            }
-                        }
-                    }
-                    Some(Pending::Gather(gather)) => gather.accept(value, self, &mut stack, at)?,
-                    Some(Pending::RebuildTraversal {
+                    Operation::TraverseOne {
+                        function,
+                        source,
                         shape,
                         policy,
                         reclaim_item,
                         reclaim_stop,
-                        frame_mark,
-                        origin,
-                    }) => match policy.peel(value, origin)? {
-                        Ok(value) => {
-                            if reclaim_item {
-                                self.frames.truncate(frame_mark);
-                            }
-                            Cursor::Return(policy.wrap(traversal::replace(shape, value, origin)?))
-                        }
-                        Err(stop) => {
-                            if reclaim_stop {
-                                self.frames.truncate(frame_mark);
-                            }
-                            Cursor::Return(stop)
+                    } => match traversal::selected(source, *shape, node(&a).span)? {
+                        None => Cursor::Return(policy.wrap(source.clone())),
+                        Some(value) => {
+                            let frame_mark = eval.frames.len();
+                            stack.push(
+                                Pending::RebuildTraversal {
+                                    shape: *shape,
+                                    policy: *policy,
+                                    reclaim_item: *reclaim_item,
+                                    reclaim_stop: *reclaim_stop,
+                                    frame_mark,
+                                    origin: node(&a).span,
+                                },
+                                eval,
+                                at,
+                            )?;
+                            eval.prepare_traversal_child(
+                                node(&a),
+                                function.clone(),
+                                value.clone(),
+                                *policy,
+                            )?
                         }
                     },
+                    Operation::Gather { values, shape, .. } => {
+                        let n = traversal::Many::admit(values, *shape, at)?.len();
+                        if n > resources::limits().max_elements {
+                            return Err(error(
+                                at,
+                                "action traversal exceeds collection element limit",
+                            ));
+                        }
+                        // Output cardinality is known. Admit capacity before
+                        // invoking any callback or performing source I/O.
+                        let storage = resources::reserve_for::<V>(n).map_err(|m| error(at, m))?;
+                        let mut output = Vec::new();
+                        output
+                            .try_reserve_exact(n)
+                            .map_err(|_| error(at, "action traversal allocation failed"))?;
+                        Gather {
+                            plan: a,
+                            output,
+                            storage,
+                            frame_mark: eval.frames.len(),
+                        }
+                        .next(eval, stack, at)?
+                    }
+                }
+            }
+            // Return the ordinary action before dispatch. The driver
+            // restores this exact continuation only after force succeeds.
+            Cursor::Force(action) => {
+                return Ok(ActionStep::Leaf(action));
+            }
+            Cursor::Return(value) => match stack.pop() {
+                None => return Ok(ActionStep::Done(value)),
+                Some(Pending::Callback(a)) => {
+                    let plan = node(&a);
+                    match &plan.op {
+                        Operation::Join(_) => Cursor::Force(value),
+                        Operation::Lift { policy, .. } => Cursor::Return(policy.wrap(value)),
+                        Operation::Recover {
+                            function, policy, ..
+                        } => match policy.peel(value.clone(), plan.span)? {
+                            Ok(_) => Cursor::Return(value),
+                            Err(stop) => {
+                                let payload = match stop {
+                                    V::Outcome(Err(failure)) => failure.payload.as_ref().clone(),
+                                    V::Optional(None) => V::Unit,
+                                    _ => {
+                                        return Err(invariant(
+                                            plan.span,
+                                            "invalid checked recovery",
+                                        ))
+                                    }
+                                };
+                                let next = eval.invoke_context(plan, function.clone(), payload)?;
+                                Cursor::Force(policy.force_operand(next, plan.span)?)
+                            }
+                        },
+                        Operation::Map {
+                            function,
+                            policy,
+                            flatten,
+                            ..
+                        } => match policy.peel(value, plan.span)? {
+                            Err(stop) => Cursor::Return(stop),
+                            Ok(payload) => {
+                                let value = eval.invoke_context(plan, function.clone(), payload)?;
+                                if *flatten {
+                                    Cursor::Force(policy.force_operand(value, plan.span)?)
+                                } else {
+                                    Cursor::Return(policy.wrap(value))
+                                }
+                            }
+                        },
+                        Operation::Ap { source, policy, .. } => {
+                            match policy.peel(value, plan.span)? {
+                                Err(stop) => Cursor::Return(stop),
+                                Ok(f) => {
+                                    let child = source.clone();
+                                    stack.push(Pending::Argument(a, f), eval, at)?;
+                                    Cursor::Force(child)
+                                }
+                            }
+                        }
+                        _ => unreachable!("callback continuation"),
+                    }
+                }
+                Some(Pending::Argument(a, f)) => {
+                    let plan = node(&a);
+                    let Operation::Ap { policy, .. } = plan.op else {
+                        unreachable!("argument continuation")
+                    };
+                    match policy.peel(value, plan.span)? {
+                        Err(stop) => Cursor::Return(stop),
+                        Ok(payload) => {
+                            Cursor::Return(policy.wrap(eval.invoke_context(plan, f, payload)?))
+                        }
+                    }
+                }
+                Some(Pending::Gather(gather)) => gather.accept(value, eval, stack, at)?,
+                Some(Pending::RebuildTraversal {
+                    shape,
+                    policy,
+                    reclaim_item,
+                    reclaim_stop,
+                    frame_mark,
+                    origin,
+                }) => match policy.peel(value, origin)? {
+                    Ok(value) => {
+                        if reclaim_item {
+                            eval.frames.truncate(frame_mark);
+                        }
+                        Cursor::Return(policy.wrap(traversal::replace(shape, value, origin)?))
+                    }
+                    Err(stop) => {
+                        if reclaim_stop {
+                            eval.frames.truncate(frame_mark);
+                        }
+                        Cursor::Return(stop)
+                    }
                 },
-            };
-        }
+            },
+        };
     }
 }
 

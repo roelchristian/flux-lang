@@ -1,0 +1,244 @@
+# T.01 review declarations, not output of the checker. Tab-separated.
+# policy<TAB>key<TAB>owner<TAB>domain<TAB>source<TAB>anchor
+# family<TAB>policy<TAB>explicit space-delimited members. No wildcards.
+
+policy	ref	unsupported	No enrolled VM owner for this operation/representation as a whole. The reference executor or its native implementation remains required. This is not a language rejection.	src/runtime/engine/execution.rs	fn eval_kind(
+policy	core-gap	unsupported	No independently admitted general VM call descriptor for this CoreOp. Existing HIR/native semantics and incidental callback islands do not count.	src/compiler/hir/executable/lower.rs	_ => return None,
+policy	scalar-payload	native-owned	On admitted closed scalar calls only: the VM schedules evaluated operands; the scalar implementation and numerical guards remain native. Not a claim about other signatures.	src/runtime/engine/scalar_vm.rs	eval.core(op, args.into_vec()
+policy	native-site	native-owned	A verified whole-value native call site can be entered by an eligible VM island; the native kernel owns the operation, not startup, callbacks or the entire program.	src/compiler/hir/kernel_call.rs	impl NativeKernelSite {
+policy	closed-optional	native-owned	Only injection, presence and unwrap for one Optional layer over an admitted scalar. No abstract dictionaries, nested payloads, actions or callbacks.	src/compiler/hir/kernel_call.rs	fn closed_optional_signature(
+policy	optional-value	mixed	The existing Optional value may cross opt-in VM registers with a single scalar payload; other carriers and nested, opaque or effectful payloads retain their existing owners.	src/compiler/hir/kernel_call.rs	fn optional_scalar(
+policy	entry	mixed	Execution reaches the shared host entry. The host installs globals and orders their initializers; the checked HIR driver handles non-closed roots. Opt-in images may execute eligible bodies and the separately admitted closed-root route.	src/runtime/engine/host.rs	eval.execute(v, program.node(id).span)
+policy	select	mixed	Reference construction, shell, arm selection, frame or continuation orchestration remains outside the VM; an admitted body or selected edge may enter it.	src/runtime/engine/scalar_vm.rs	fn eligible_edge(
+policy	leaf	mixed	On eligible, independently admitted scalar expressions the register loop schedules the expression; other types/shapes or the ordinary backend use HIR.	src/compiler/hir/executable/lower.rs	ExprKind::Cases {
+policy	scalar-value	mixed	Eligible scalar values cross VM registers using the existing runtime representation and guards. Representability is not VM ownership of every producer or consumer.	src/runtime/engine/scalar_vm.rs	Instruction::Constant { dest, value }
+policy	whole-value	mixed	Only bounded admitted whole-value slot types cross native call sites; construction, callbacks and general operations remain with their existing owners.	src/compiler/hir/kernel_call.rs	fn native_whole_type(
+policy	vm-loop	vm-owned	Only the verified opt-in instruction, activation or return transition itself (not the surrounding entry, value ownership or native operation).	src/runtime/engine/scalar_vm.rs	let Some(resume) = self.continuations.pop()
+policy	read-frame	mixed	The image identifies the binding, but formal/global/lexical reads consult HIR lexical storage; captures use the checked capture frame. The destination VM register does not own name lookup.	src/runtime/engine/scalar_vm.rs	eval.load_at(env, instruction.source, symbol, span)?
+policy	literal-payload	mixed	The image supplies a checked literal descriptor; decoding, execution-time guards and value construction still use the reference literal implementation.	src/runtime/engine/scalar_vm.rs	eval.eval_literal(literal, &Type::Prim(primitive)
+policy	vm-calls	mixed	The verified VM call site shares checked application, lexical storage and native operation machinery. This is not blanket VM ownership of application.	src/runtime/engine/scalar_vm.rs	eval.prepare_apply(
+policy	fold	mixed	Only admitted strict-sequence fold with an eligible user reducer. Native stage/return protocol may interleave with VM callback bodies; the shared scan prefix uses reference callbacks and this is not a VM scan claim.	src/runtime/engine/scalar_vm.rs	fn can_resume_fold(
+policy	effect-cursor	native-owned	Iterative forcing protocol only; callback invocation, host effects and nested HIR expression evaluation retain their respective owners.	src/runtime/engine/contexts.rs	fn interpret_suspension(
+policy	stream-protocol	native-owned	Native stream plan, cursor or pull transition only. Deferred callbacks use the existing checked application machinery.	src/stdlib/streams.rs	fn pull(
+policy	query-plan	native-owned	Native materialization of an already constructed plan, not the upstream table or any internally invoked callback.	src/runtime/relational/query/mod.rs	fn evaluate_stage(
+policy	action	unsupported	No general VM force owner for this whole action value or plan. The bounded image-owner exceptions have separate rows; general force, current host authority, cleanup and errors keep the existing path.	src/runtime/engine/execution.rs	fn execute_action(
+policy	noexec	unsupported	Non-executing preparation, inspection, formatting, configuration, documentation or migration API: no runtime owner is applicable.	src/cli/commands.rs	const COMMANDS:
+policy	closed-action-edge	vm-owned	Only the independently admitted, opt-in construction, force or return transition for a bounded scalar root or its nested plain block. No general contextual actions, mixed call/force return stack, or host effect ownership.	src/runtime/engine/scalar_vm.rs	fn run_closed_root_action(
+policy	closed-action-form	mixed	Only the independently admitted bounded plain block may use the closed VM root or nested edge. General action construction and force remain on the checked reference path.	src/compiler/hir/executable/lower.rs	self.image.entry = Some(Entry::ClosedAction
+policy	closed-slot	mixed	The verified root prefix orders each admitted local preparation/store/read; lexical storage, work and reclaim rules remain shared. This is not a general slot or initializer claim.	src/runtime/engine/scalar_vm.rs	Instruction::PrepareRootLocal
+policy	closed-structure	mixed	A verified closed tuple/projection path may run in opt-in images; its tracked allocation and checked structural access use shared runtime operations. Other aggregate and view behavior is not inferred.	src/runtime/engine/scalar_vm.rs	Instruction::BeginTuple
+policy	closed-recovery	mixed	Only a bounded root wildcard scalar Result branch and its owner/selected body are verified here. General typed propagation, structured pattern selection and fatal handling keep their checked paths.	src/runtime/engine/scalar_vm.rs	Instruction::RecoverScalarResult
+policy	guarded-host-leaf	mixed	Only the independently verified handle and force at an authored zero-argument sys.pid leaf; the current authority, checked result and cancellation remain with the shared adapter. No generic or earlier host execution.	src/runtime/engine/host_leaf.rs	fn force(
+policy	scratch-storage	native-owned	Inline or tracked slot storage used by eligible machines. The representation itself does not widen admission or confer ownership over a caller's logical or host semantics.	src/runtime/engine/scalar_vm.rs	enum Scratch<'a, T>
+policy	shared-evidence	mixed	Source-bound evidence used by both evaluators within admitted operand/type restrictions; a descriptor alone cannot execute an operation.	src/compiler/hir/kernel_call.rs	struct KernelCallDescriptor
+
+hir.ExprKind	leaf	Cases Literal Load Reference
+hir.ExprKind	ref	Dictionary Pipeline Propagate Raise Record Sequence
+hir.ExprKind	closed-structure	Tuple
+hir.ExprKind	closed-action-form	Block
+hir.ExprKind	closed-recovery	Recover
+hir.ExprKind	select	Closure Fallible Match
+hir.ExprKind	vm-calls	Call
+
+hir.Target	ref	Constructor Contextual NominalContext OrderedContext
+hir.Target	closed-structure	Projection
+hir.Target	vm-calls	Builtin Symbol
+
+hir.Step	select	Define Evaluate
+
+hir.Pattern	ref	Bind Constructor Wildcard
+
+hir.ValuePatternKind	ref	Bind Bool Constructor Optional Record Sequence Tuple Unit Wildcard
+
+hir.Literal	ref	String
+hir.Literal	scalar-value	Bool Char Integer Numeric Unit
+
+operation.CoreOp	core-gap	Absent ActOptApply ActOptBind ActOptCollect ActOptFromInner ActOptLift ActOptMap ActOptPure
+operation.CoreOp	core-gap	ActOptRecover ActOptTraverse ActOptUnwrap ActOptWrap ActResApply ActResBind ActResCollect
+operation.CoreOp	core-gap	ActResFromInner ActResLift ActResMap ActResPure ActResRecover ActResTraverse ActResUnwrap ActResWrap
+operation.CoreOp	core-gap	ActionAp ActionApOptional ActionApResult ActionBind ActionBindOptional ActionBindResult
+operation.CoreOp	core-gap	ActionCollect ActionCollectOptional ActionCollectResult ActionJoin ActionLift2 ActionMap
+operation.CoreOp	core-gap	ActionMapOptional ActionMapResult ActionPure ActionTraverse ActionTraverseOptional
+operation.CoreOp	core-gap	ActionTraverseResult Aggregate AlignedMap All AntiJoin Any ApplyTuple ArrayAt
+operation.CoreOp	core-gap	ArrayBindVector ArrayCartesianMany ArrayContract ArrayConvolve ArrayDerivedContract ArrayDiag
+operation.CoreOp	core-gap	ArrayFold ArrayFoldAxes ArrayForm ArrayGather ArrayGet ArrayGrade ArrayInclusiveScanAxis ArrayMap
+operation.CoreOp	core-gap	ArrayOuter ArrayPermute ArrayRankMany ArrayRankMap ArrayRankPair ArrayReduce
+operation.CoreOp	core-gap	ArrayReduceAxes ArrayReshape ArrayScan ArrayScanAxis ArrayScatter ArraySection ArraySelect
+operation.CoreOp	core-gap	ArrayShape ArrayStack ArraySumAxes ArraySumAxis ArrayWindow ArrayWindowMap ArrayWindows ArrayZip
+operation.CoreOp	core-gap	ArrowFold ArrowFoldUntil ArrowRead ArrowWrite AsofJoin Cartesian CheckedDiv CheckedExp CheckedLn
+operation.CoreOp	core-gap	CheckedLog CheckedSqrt ClockMonotonic ClockNow ComposedUnwrap ComposedWrap ComprehensionDictionary
+operation.CoreOp	core-gap	ComprehensionEntries ComprehensionRows Concat ContextApply ContextBind ContextCollect ContextPure
+operation.CoreOp	core-gap	ContextTraverse Count CrossJoin CsvDecode CsvEncode CsvRead CsvWrite CxAbs CxArg CxConj CxExp CxIm
+operation.CoreOp	core-gap	CxLn CxMake CxPolar CxRe CxRoot CxSqrt Default DistBernoulli DistBeta DistBinomial DistCdf DistChisq
+operation.CoreOp	core-gap	DistDuniform DistExponential DistF DistGamma DistGeometric DistMean DistNormal DistPdf DistPoisson
+operation.CoreOp	core-gap	DistQuantile DistSf DistT DistUniform DistVar Distinct DistinctBy Drop DropNa DtDate DtDays Execute
+operation.CoreOp	core-gap	Extend Fill Filter Flatten FsBase FsJoin FsList FsMkdir FullJoin Group GroupAll GroupAny GroupCor
+operation.CoreOp	core-gap	GroupCount GroupCov GroupDistinctCount GroupFirst GroupLast GroupMax GroupMean GroupMedian GroupMin
+operation.CoreOp	core-gap	GroupProduct GroupQuantile GroupSd GroupSum GroupVariance GroupedReduce InclusiveScan
+operation.CoreOp	core-gap	InferBootstrap InferChisq InferCorr InferMeanci InferMeanciWith InferPaired InferTtest InferWelch
+operation.CoreOp	core-gap	InnerJoin IoExists IoPrint IoRead IoWrite Iterate JsonDecode JsonEncode LeftJoin LinCholesky LinDet
+operation.CoreOp	core-gap	LinDiag LinEye LinFrob LinInv LinLstsq LinLu LinNorm LinPow LinQr LinRank LinSolve LinTrace Lookup
+operation.CoreOp	core-gap	Map MaterializeSequence MathAcos MathAcosh MathAsin MathAsinh MathAtan MathAtan2 MathAtanh MathBeta
+operation.CoreOp	core-gap	MathCeil MathChoose MathCos MathCosh MathDeg MathDivisors MathE MathErf MathErfc MathExp MathExpm1
+operation.CoreOp	core-gap	MathFact MathFactor MathFib MathFloor MathFrac MathGamma MathGcd MathHypot MathIsqrt MathLcm
+operation.CoreOp	core-gap	MathLgamma MathLn MathLog MathLog10 MathLog1p MathModPow MathPerm MathPi MathPow MathPrime MathRad
+operation.CoreOp	core-gap	MathRecip MathRoot MathRound MathSign MathSin MathSinh MathTan MathTanh MathTau MathTrunc Max Mean
+operation.CoreOp	core-gap	Median Min NumBisect NumDiff NumIntegrate NumInterp NumNewton OptAp OptBind OptCollect OptFilter
+operation.CoreOp	core-gap	OptFold OptGuard OptJoin OptLift2 OptMap OptOrElse OptResult OptTraverse OptZip ParquetRead
+operation.CoreOp	core-gap	ParquetWrite Percentile PolyAdd PolyDegree PolyDeriv PolyEval PolyInteg PolyMul PolySub
+operation.CoreOp	core-gap	PrefixWindowMap PresentOnly Product Quantize QueryAggregate QueryAnti QueryDistinct
+operation.CoreOp	core-gap	QueryExplain QueryFilter QueryJoin QueryLeft QueryProfile QueryReshape QuerySelect QuerySemi
+operation.CoreOp	core-gap	QuerySort QuerySortAsc QuerySortDesc QueryWindow Range ReadLine RecDrop RecGet RecMerge RecOver
+operation.CoreOp	core-gap	RecOverSome RecPath RecPreview RecSet RecThen Reduce RegMultiple RegOls RegOlsWith RegSimple RegWls
+operation.CoreOp	core-gap	RenderFormat RenderScalar ResAp ResBimap ResBind ResCollect ResJoin ResLift2 ResMap ResMapErr ResOk
+operation.CoreOp	core-gap	ResOptional ResPartition ResTraverse ResultFailure ResultSuccess Reverse RightJoin RngBootstrap
+operation.CoreOp	core-gap	RngDerive RngIndices RngPerm RngPick RngReal RngSample RngSeed RngShuffle RngUint Rows RxFind Scan
+operation.CoreOp	core-gap	SemiJoin SeqAp SeqBind SeqCollect SeqJoin SeqLift2 SeqTraverse SequenceBlockMap
+operation.CoreOp	core-gap	SequenceCartesianProduct SequencePairMap SequencePure SequenceWindowMap SequenceZipProduct Slice
+operation.CoreOp	core-gap	SortAsc SortDesc StatAutocor StatAutocov StatCenter StatCor StatCov StatCovs StatCummax StatCummean
+operation.CoreOp	core-gap	StatCummin StatCumsum StatCumvar StatDiff StatEwma StatFreq StatHistogram StatIqr StatKurt StatLag
+operation.CoreOp	core-gap	StatLead StatMad StatMean StatMedian StatMode StatNormalize StatPercentile StatQuantile StatRank
+operation.CoreOp	core-gap	StatRollcor StatRollmax StatRollmean StatRollmin StatRollsum StatRollvar StatScale StatSd StatSds
+operation.CoreOp	core-gap	StatSkew StatSpearman StatStandardize StatVar StatVars StatWmean StatWquantile StatWvar StdDev
+operation.CoreOp	core-gap	StrGraphemeCount StrGraphemes StrJoin StrLower StrNfc StrNfd StrNfkc StrNfkd StrSplit StrTrim
+operation.CoreOp	core-gap	StrUpper StreamBatch StreamBatchMap StreamConcat StreamDrop StreamFilter StreamFlatMap StreamFold
+operation.CoreOp	core-gap	StreamFoldWith StreamFrom StreamInterleave StreamIterate StreamMap StreamScan StreamTakeWhile
+operation.CoreOp	core-gap	StreamUnfold StreamWindow StreamWindowMap StreamZip StructuralRows SuffixWindowMap Sum SysArgs
+operation.CoreOp	core-gap	SysEnv TableDescribeInfo TableDistinct TableExplode TableFrom TablePivot TableRows
+operation.CoreOp	core-gap	TableSchemaInfo TableSelect TableUnion TableUnpivot Take ToComplex ToDecimal ToInteger ToNatural
+operation.CoreOp	core-gap	ToRational ToReal Transpose Variance WindowCumsum WindowDenseRank WindowLag WindowLead
+operation.CoreOp	core-gap	WindowRank WindowRollMean WindowRownum Zip
+operation.CoreOp	guarded-host-leaf	SysPid
+operation.CoreOp	fold	Fold
+operation.CoreOp	native-site	ArrayAxes ArrayDot ArrayMatMul ArrayRavel QueryFrom QueryLimit QueryMaterialize StreamCollect StreamRange StreamRepeat
+operation.CoreOp	native-site	StreamTake
+operation.CoreOp	closed-optional	Has Present Unwrap
+operation.CoreOp	scalar-payload	Abs Add And Div Equal EqualWhole Ge Gt Le Lt Mul Negate Not NotEqual Or Pow Quotient Remainder Sqrt
+operation.CoreOp	scalar-payload	Sub
+operation.CoreOp	vm-calls	Apply
+
+operation.Operation	ref	ScalarLift
+operation.Operation	shared-evidence	Builtin Numeric
+
+value.V	action	ComposedAction
+value.V	closed-action-form	Action
+value.V	ref	Dict Lens String Variant
+value.V	closed-recovery	Outcome
+value.V	closed-structure	Record Tuple
+value.V	optional-value	Optional
+value.V	scalar-value	Bool Char Complex Exact Real Unit Wide
+value.V	vm-calls	Fun
+value.V	whole-value	Dense Query Sequence Stream Table
+
+value.Function	ref	Constructor Identity OrderedCarrier Projection
+value.Function	vm-calls	Core User
+
+value.Action	closed-action-form	Block
+value.Action	action	Context CsvRead CsvWrite DataFold DataRead DataWrite IoExists IoPrint IoRead IoWrite Library
+
+value.ActionFlavor	action	Optional Result
+
+continuation.Step	fold	Call Done
+
+continuation.Stage	fold	Element Prefix
+
+continuation.Resumed	fold	Call Element
+
+effects.Operation	effect-cursor	Ap Gather Inject Join Lift Map Pure Recover TraverseOne
+
+effects.ContinuationPolicy	effect-cursor	Optional Ordinary Result
+
+effects.ActionStep	effect-cursor	Done Leaf
+effects.Cursor	effect-cursor	Force Return
+
+effects.Pending	effect-cursor	Argument Callback Gather RebuildTraversal
+
+control.Control	ref	Fatal Raise
+
+eval.Evaluation	ref	Guarded ShapeReturn Value
+eval.Evaluation	select	Next SelectedArm
+
+vm.FoldDispatch	fold	Call Done
+
+vm.Scratch	scratch-storage	Inline Tracked
+
+image.Entry	closed-action-edge	ClosedAction
+image.Entry	ref	Reference
+image.Entry	entry	Scalar
+
+image.Origin	closed-action-edge	NestedActionBody RootActionTail
+image.Origin	select	Anonymous Entry MatchArm Named RecoveryArm Scoped
+
+image.Callee	native-site	Native
+image.Callee	scalar-payload	Scalar
+image.Callee	vm-calls	Direct Indirect
+
+image.Binding	read-frame	Capture Formal Global Lexical
+
+image.Instruction	vm-calls	Call Reference Resolve
+image.Instruction	read-frame	Read
+image.Instruction	literal-payload	Constant
+image.Instruction	closed-action-edge	SuspendBlock ForceBlock
+image.Instruction	closed-slot	PrepareRootLocal ReadRootLocal StoreRootLocal
+image.Instruction	closed-structure	BeginTuple PushTuple FinishTuple Project
+image.Instruction	closed-recovery	EnterRecoveryArm RecoverScalarResult WrapScalarResult
+image.Instruction	guarded-host-leaf	ConstructHostLeaf ForceHostLeaf
+image.Instruction	vm-loop	BranchFalse Enter Finish Jump Move Return TailArm
+
+kernel.KernelFamily	native-site	Dense Query Stream
+kernel.KernelFamily	closed-optional	ClosedOptional
+
+stream.Kind	stream-protocol	FlatMap Iterate Merge Range Repeat Sequence Then Unfold
+
+stream.Step	stream-protocol	Batch Drop Filter Map Scan Take TakeWhile Window
+
+stream.State	stream-protocol	Buffer Drop Pass Scan Take Window
+
+stream.Pull	stream-protocol	End Item Source
+
+query.Plan	query-plan	Aggregate Distinct Filter Join Limit Project Reshape Sort Source Window
+
+repl.Expression	entry	Present Time View
+repl.Expression	noexec	Schema Type
+
+api.host	entry	run run_admitted_in_host run_execution_measured_prevalidated run_in_host run_in_host_cancellation
+api.host	entry	run_measured_prevalidated run_options_prevalidated run_profiled_prevalidated run_with_host
+api.host	entry	run_with_host_cancellation run_with_host_cancellation_prevalidated run_with_host_options
+api.host	entry	run_with_host_options_prevalidated run_with_host_resource_metrics run_with_io run_with_options
+api.host	entry	run_with_output view_entry view_options_prevalidated view_presented_with_host_options_prevalidated
+api.host	entry	view_timed_with_host_options_prevalidated view_with_host view_with_host_options
+api.host	entry	view_with_host_options_prevalidated view_with_io view_with_options view_with_output
+
+api.prepared	entry	run run_in_host run_in_host_cancellation run_with_host run_with_host_cancellation
+api.prepared	entry	run_with_host_execution_metrics run_with_host_numerical_metrics run_with_host_options
+api.prepared	entry	run_with_host_resource_metrics run_with_io run_with_options run_with_output view
+api.prepared	entry	view_presented_with_host_options view_timed_with_host_options view_with_host view_with_host_options
+api.prepared	entry	view_with_options view_with_output
+api.prepared	noexec	check_module_interfaces executable_ir_summary execution_ir hir inspection
+api.prepared	noexec	inspection_action_effect_parameters inspection_action_effects module_interfaces numerical_plan
+api.prepared	noexec	prepare prepare_modules prepare_modules_timed prepare_timed public_text
+
+api.source	entry	run_source run_source_with_options
+api.source	noexec	check_source
+
+api.path	entry	run_path run_path_with_options
+api.path	noexec	check_path diagnostic interface_path semantic
+
+api.eval	entry	run view_entry
+
+api.session	entry	expression replay submission
+api.session	noexec	completions declaration documentation history load modules new reset scope signature visible
+
+cli.commands	entry	phases profile run-hir
+cli.commands	noexec	check doc fmt hir interface migrate plan
+
+boundary.entry	entry	file interactive named-repl
+
+boundary.runtime	entry	evaluate-entry initialize
+boundary.runtime	ref	force-entry install-callables
+boundary.runtime	closed-action-edge	force-closed-entry
+
+boundary.machine	fold	fold-callback-return
+boundary.machine	vm-loop	activation return-frame
+boundary.machine	closed-action-edge	block-return
+boundary.machine	vm-calls	checked-call-handoff

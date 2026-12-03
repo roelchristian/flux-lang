@@ -1,0 +1,4 @@
+!^ =>
+    ! print "before"
+    ! print (* (* 8z 8z) 0z)
+    ! print "unreachable"
