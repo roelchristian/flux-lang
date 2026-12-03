@@ -7,7 +7,7 @@ use array::Dense;
 use resources::MemoryReservation;
 
 mod approximate;
-pub(in crate::hir_eval) use approximate::{regression_fit, RegQrError};
+pub(in crate::hir_eval) use approximate::{regression_fit, LinearSolver, RegQrError};
 mod exact;
 
 enum Fault {
@@ -302,6 +302,7 @@ pub(in crate::hir_eval) fn apply(
             &mut ctx,
         ),
         LinLstsq => approximate::apply(op, args, &mut ctx),
+        LinLuSolver | LinQrSolver | LinCholeskySolver => approximate::retained(op, args, &mut ctx),
         LinDet | LinRank | LinSolve | LinInv | LinPow | LinNorm | LinFrob | LinLu | LinQr
         | LinCholesky => {
             if element == Some(&Type::Prim(Prim::R)) {
@@ -312,6 +313,10 @@ pub(in crate::hir_eval) fn apply(
         }
         _ => Err(ctx.invariant("unknown checked linear algebra operation")),
     };
+    package(outcome, &ctx)
+}
+
+fn package(outcome: Result<V>, ctx: &Ctx<'_, '_>) -> R<V> {
     let fault = match outcome {
         Ok(value) => return Ok(succeeded(value)),
         Err(fault) => fault,
@@ -325,6 +330,6 @@ pub(in crate::hir_eval) fn apply(
         Fault::BadTolerance(detail) => ("badtol", detail),
         Fault::Nonfinite(detail) => ("nonfinite", detail),
     };
-    let value = effects::variant(ctx.eval.p, "linerr", tag, vec![], span)?;
-    Ok(effects::failure(value, span, Some(detail.to_owned())))
+    let value = effects::variant(ctx.eval.p, "linerr", tag, vec![], ctx.span)?;
+    Ok(effects::failure(value, ctx.span, Some(detail.to_owned())))
 }

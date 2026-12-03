@@ -99,8 +99,8 @@ operation.CoreOp	core-gap	Extend Fill Filter Flatten FsBase FsJoin FsList FsMkdi
 operation.CoreOp	core-gap	GroupCount GroupCov GroupDistinctCount GroupFirst GroupLast GroupMax GroupMean GroupMedian GroupMin
 operation.CoreOp	core-gap	GroupProduct GroupQuantile GroupSd GroupSum GroupVariance GroupedReduce InclusiveScan
 operation.CoreOp	core-gap	InferBootstrap InferChisq InferCorr InferMeanci InferMeanciWith InferPaired InferTtest InferWelch
-operation.CoreOp	core-gap	InnerJoin IoExists IoWrite Iterate JsonDecode JsonEncode LeftJoin LinCholesky LinDet
-operation.CoreOp	core-gap	LinDiag LinEye LinFrob LinInv LinLstsq LinLu LinNorm LinPow LinQr LinRank LinSolve LinTrace Lookup
+operation.CoreOp	core-gap	InnerJoin IoExists IoWrite Iterate JsonDecode JsonEncode LeftJoin LinCholesky LinCholeskySolver LinDet
+operation.CoreOp	core-gap	LinDiag LinEye LinFrob LinInv LinLstsq LinLu LinLuSolver LinNorm LinPow LinQr LinQrSolver LinRank LinSolve LinTrace Lookup
 operation.CoreOp	core-gap	Map MaterializeSequence MathAcos MathAcosh MathAsin MathAsinh MathAtan MathAtan2 MathAtanh MathBeta
 operation.CoreOp	core-gap	MathCeil MathChoose MathCos MathCosh MathDeg MathDivisors MathE MathErf MathErfc MathExp MathExpm1
 operation.CoreOp	core-gap	MathFact MathFactor MathFib MathFloor MathFrac MathGamma MathGcd MathHypot MathIsqrt MathLcm
@@ -156,7 +156,7 @@ value.V	scalar-value	Bool Char Complex Exact Real Unit Wide
 value.V	vm-calls	Fun
 value.V	whole-value	Dense Query Stream Table
 
-value.Function	ref	Constructor Identity OrderedCarrier Projection
+value.Function	ref	Constructor Identity LinearSolver OrderedCarrier Projection
 value.Function	vm-calls	Core User
 
 value.Action	closed-action-form	Block

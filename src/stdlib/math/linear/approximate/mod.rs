@@ -4,7 +4,11 @@ use crate::hir_eval::{math::natural, resources::MemoryReservation, wide, CoreOp,
 
 mod lu;
 mod qr;
+mod retained;
 pub(in crate::hir_eval) use qr::{regression_fit, RegQrError};
+use retained::cholesky;
+pub(super) use retained::prepare as retained;
+pub(in crate::hir_eval) use retained::LinearSolver;
 
 struct Buffer {
     cells: Vec<f64>,
@@ -29,9 +33,38 @@ impl Buffer {
         Ok(work)
     }
 
+    fn matrix_checked(
+        ctx: &Ctx<'_, '_>,
+        matrix: &Matrix<'_>,
+        mut checkpoint: impl FnMut() -> Result<()>,
+    ) -> Result<Self> {
+        let mut work = Self::zeroed(ctx, matrix.dense.len())?;
+        if let Some(cells) = matrix.dense.real_slice() {
+            for (out, input) in work.cells.chunks_mut(256).zip(cells.chunks(256)) {
+                checkpoint()?;
+                out.copy_from_slice(input);
+            }
+        } else {
+            for (cell, value) in work.cells.iter_mut().zip(matrix.dense.iter()) {
+                checkpoint()?;
+                *cell = real(value, ctx)?;
+            }
+        }
+        Ok(work)
+    }
+
     fn rhs(ctx: &Ctx<'_, '_>, rhs: &Rhs<'_>) -> Result<Self> {
+        Self::rhs_checked(ctx, rhs, || Ok(()))
+    }
+
+    fn rhs_checked(
+        ctx: &Ctx<'_, '_>,
+        rhs: &Rhs<'_>,
+        mut checkpoint: impl FnMut() -> Result<()>,
+    ) -> Result<Self> {
         let mut work = Self::zeroed(ctx, rhs.dense.len())?;
         for (cell, value) in work.cells.iter_mut().zip(rhs.dense.iter()) {
+            checkpoint()?;
             *cell = real(value, ctx)?;
         }
         Ok(work)
@@ -39,6 +72,17 @@ impl Buffer {
 
     fn output(self, shape: &[usize], ctx: &Ctx<'_, '_>) -> Result<V> {
         ctx.real_array(shape, self.cells, self.lease)
+    }
+}
+
+/// Poll bounded native loops without changing the precharged logical cost.
+/// Baseline one-shot calls retain their historical checkpoint ordering.
+fn checkpoint(ctx: &Ctx<'_, '_>) -> impl FnMut() -> Result<()> {
+    let span = ctx.span;
+    let poll = crate::hir_eval::cancellation::Periodic::new();
+    move || {
+        poll.step()
+            .map_err(|why| Fault::Host(crate::hir_eval::error(span, why)))
     }
 }
 
@@ -55,8 +99,13 @@ fn charge(ctx: &mut Ctx<'_, '_>, terms: &[&[usize]]) -> Result<()> {
     ctx.charge(total.ok_or_else(|| ctx.host("linear algebra work count exceeds host limits"))?)
 }
 
-fn max_abs(values: &[f64]) -> f64 {
-    values.iter().fold(0.0_f64, |max, &x| max.max(x.abs()))
+fn max_abs(values: &[f64], mut checkpoint: impl FnMut() -> Result<()>) -> Result<f64> {
+    let mut scale = 0.0_f64;
+    for &cell in values {
+        checkpoint()?;
+        scale = scale.max(cell.abs());
+    }
+    Ok(scale)
 }
 
 fn relative_epsilon(rows: usize, cols: usize) -> f64 {
@@ -110,46 +159,6 @@ fn norm(op: CoreOp, value: &V, ctx: &mut Ctx<'_, '_>) -> Result<V> {
         }
     }
     Ok(V::Real(accumulator.norm()?))
-}
-
-fn cholesky(value: &V, ctx: &mut Ctx<'_, '_>) -> Result<V> {
-    let matrix = Matrix::read(value, ctx)?;
-    let n = matrix.square()?;
-    ctx.iterations(n)?;
-    charge(ctx, &[&[n, n], &[n, n, n]])?;
-    let mut lower = Buffer::zeroed(ctx, matrix.dense.len())?;
-    for i in 0..n {
-        for j in 0..i {
-            if real(matrix.get(i, j), ctx)? != real(matrix.get(j, i), ctx)? {
-                return Err(Fault::NotPositiveDefinite(
-                    "lin.cholesky requires a symmetric matrix",
-                ));
-            }
-        }
-    }
-    for i in 0..n {
-        for j in 0..=i {
-            let original = real(matrix.get(i, j), ctx)?;
-            let mut remaining = original;
-            for k in 0..j {
-                remaining =
-                    bounded((-lower.cells[i * n + k]).mul_add(lower.cells[j * n + k], remaining))?;
-            }
-            lower.cells[i * n + j] = if i == j {
-                // Compare to this original diagonal, not the global norm:
-                // a scaled positive definite diagonal can span all of binary64.
-                if remaining <= 0.0 || remaining / original <= relative_epsilon(n, n) {
-                    return Err(Fault::NotPositiveDefinite(
-                        "lin.cholesky encountered a nonpositive or numerically zero pivot",
-                    ));
-                }
-                remaining.sqrt()
-            } else {
-                bounded(remaining / lower.cells[j * n + j])?
-            };
-        }
-    }
-    lower.output(&[n, n], ctx)
 }
 
 fn matrix_multiply(a: &[f64], b: &[f64], n: usize, ctx: &Ctx<'_, '_>) -> Result<Buffer> {

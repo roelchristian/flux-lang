@@ -8,7 +8,7 @@ use crate::hir_eval::{
     Control, Eval, Span, V,
 };
 
-struct Householder {
+pub(super) struct Householder {
     factor: Buffer,
     heads: Vec<f64>,
     _heads_lease: MemoryReservation,
@@ -24,28 +24,42 @@ enum Delta {
 }
 
 impl Delta {
-    fn read(len: usize, read: impl Fn(usize) -> (f64, f64)) -> Self {
+    fn read(len: usize, read: impl Fn(usize) -> (f64, f64)) -> Result<Self> {
+        Self::read_checked(len, read, || Ok(()))
+    }
+
+    fn read_checked(
+        len: usize,
+        read: impl Fn(usize) -> (f64, f64),
+        mut checkpoint: impl FnMut() -> Result<()>,
+    ) -> Result<Self> {
         let mut dot = 0.0;
         for i in 0..len {
+            checkpoint()?;
             let (v, x) = read(i);
             dot = v.mul_add(x, dot);
         }
         let twice = 2.0 * dot;
         if twice.is_finite() {
-            return Self::Plain(twice);
+            return Ok(Self::Plain(twice));
         }
         // The transformation can be representable even when the dot
         // or its doubled value alone would overflow.
-        let scale = (0..len).fold(0.0_f64, |scale, i| scale.max(read(i).1.abs()));
+        let mut scale = 0.0_f64;
+        for i in 0..len {
+            checkpoint()?;
+            scale = scale.max(read(i).1.abs());
+        }
         let mut normal = 0.0;
         for i in 0..len {
+            checkpoint()?;
             let (v, x) = read(i);
             normal = v.mul_add(x / scale, normal);
         }
-        Self::Scaled {
+        Ok(Self::Scaled {
             amount: 2.0 * normal,
             scale,
-        }
+        })
     }
 
     fn apply(self, v: f64, value: f64) -> Result<f64> {
@@ -67,6 +81,40 @@ fn coefficient(a: &[f64], n: usize, column: usize, head: f64, row: usize) -> f64
     }
 }
 
+/// One stored reflector applies to every RHS column, in authored order.
+struct Reflector<'a> {
+    cells: &'a [f64],
+    rows: usize,
+    cols: usize,
+    column: usize,
+    head: f64,
+}
+
+impl Reflector<'_> {
+    fn apply(
+        self,
+        rhs: &mut [f64],
+        width: usize,
+        mut checkpoint: impl FnMut() -> Result<()>,
+    ) -> Result<()> {
+        let start = self.column;
+        let coef = |row| coefficient(self.cells, self.cols, start, self.head, row);
+        for j in 0..width {
+            let delta = Delta::read_checked(
+                self.rows - start,
+                |i| (coef(start + i), rhs[(start + i) * width + j]),
+                &mut checkpoint,
+            )?;
+            for row in start..self.rows {
+                checkpoint()?;
+                let slot = &mut rhs[row * width + j];
+                *slot = delta.apply(coef(row), *slot)?;
+            }
+        }
+        Ok(())
+    }
+}
+
 impl Householder {
     fn factor(a: &Matrix<'_>, rhs: Option<(&mut [f64], usize)>, ctx: &Ctx<'_, '_>) -> Result<Self> {
         Self::factor_buffer(a.rows, a.cols, Buffer::matrix(ctx, a)?, rhs, ctx)
@@ -75,17 +123,29 @@ impl Householder {
     fn factor_buffer(
         m: usize,
         n: usize,
+        factor: Buffer,
+        rhs: Option<(&mut [f64], usize)>,
+        ctx: &Ctx<'_, '_>,
+    ) -> Result<Self> {
+        Self::factor_buffer_checked(m, n, factor, rhs, ctx, || Ok(()))
+    }
+
+    fn factor_buffer_checked(
+        m: usize,
+        n: usize,
         mut factor: Buffer,
         mut rhs: Option<(&mut [f64], usize)>,
         ctx: &Ctx<'_, '_>,
+        mut checkpoint: impl FnMut() -> Result<()>,
     ) -> Result<Self> {
         let k = m.min(n);
-        let scale = max_abs(&factor.cells);
+        let scale = max_abs(&factor.cells, &mut checkpoint)?;
         let (mut heads, lease) = ctx.zeros(k, 0.0)?;
         let cells = &mut factor.cells;
         for (j, head) in heads.iter_mut().enumerate() {
             let mut squares = ScaledSquares::default();
             for i in j..m {
+                checkpoint()?;
                 squares.add(cells[i * n + j]);
             }
             if squares.scale == 0.0 {
@@ -101,40 +161,39 @@ impl Householder {
             let length = (2.0 * norm * (norm + scaled_first.abs())).sqrt();
             *head = scaled_head / length;
             for i in j + 1..m {
+                checkpoint()?;
                 cells[i * n + j] = (cells[i * n + j] / scale) / length;
             }
             cells[j * n + j] = bounded(-(scale * norm).copysign(first))?;
 
             for column in j + 1..n {
-                let delta = Delta::read(m - j, |i| {
-                    let row = j + i;
-                    (
-                        coefficient(cells, n, j, *head, row),
-                        cells[row * n + column],
-                    )
-                });
+                let delta = Delta::read_checked(
+                    m - j,
+                    |i| {
+                        let row = j + i;
+                        (
+                            coefficient(cells, n, j, *head, row),
+                            cells[row * n + column],
+                        )
+                    },
+                    &mut checkpoint,
+                )?;
                 for row in j..m {
+                    checkpoint()?;
                     let v = coefficient(cells, n, j, *head, row);
                     let slot = &mut cells[row * n + column];
                     *slot = delta.apply(v, *slot)?;
                 }
             }
             if let Some((b, width)) = &mut rhs {
-                let width = *width;
-                for column in 0..width {
-                    let delta = Delta::read(m - j, |i| {
-                        let row = j + i;
-                        (
-                            coefficient(cells, n, j, *head, row),
-                            b[row * width + column],
-                        )
-                    });
-                    for row in j..m {
-                        let v = coefficient(cells, n, j, *head, row);
-                        let slot = &mut b[row * width + column];
-                        *slot = delta.apply(v, *slot)?;
-                    }
+                Reflector {
+                    cells,
+                    rows: m,
+                    cols: n,
+                    column: j,
+                    head: *head,
                 }
+                .apply(b, *width, &mut checkpoint)?;
             }
         }
         Ok(Self {
@@ -145,6 +204,86 @@ impl Householder {
             n,
             scale,
         })
+    }
+
+    pub(super) fn retained(tol: &V, value: &V, ctx: &mut Ctx<'_, '_>) -> Result<Self> {
+        let tolerance = least_squares_tolerance(tol, ctx)?;
+        let a = least_squares_matrix(value, ctx)?;
+        let (m, n) = (a.rows, a.cols);
+        ctx.iterations(n)?;
+        charge(ctx, &[&[m, n], &[m, n, n]])?;
+        let mut checkpoint = super::checkpoint(ctx);
+        let data = Buffer::matrix_checked(ctx, &a, &mut checkpoint)?;
+        let factor = Self::factor_buffer_checked(m, n, data, None, ctx, &mut checkpoint)?;
+        factor.full_rank(tolerance, &mut checkpoint)?;
+        Ok(factor)
+    }
+
+    pub(super) fn solve(&self, b: &V, ctx: &mut Ctx<'_, '_>) -> Result<V> {
+        let (m, n) = (self.m, self.n);
+        let rhs = Rhs::read(b, m, ctx)?;
+        let (shape, rank) = rhs.out_shape(n);
+        let width = rhs.cols;
+        let out_len = ctx.volume(&shape[..rank])?;
+        if n == 0 {
+            return Buffer::zeroed(ctx, 0)?.output(&shape[..rank], ctx);
+        }
+        ctx.iterations(n)?;
+        charge(ctx, &[&[m, n, width, 2], &[n, n, width], &[m, width]])?;
+        let mut checkpoint = super::checkpoint(ctx);
+        let mut transformed = Buffer::rhs_checked(ctx, &rhs, &mut checkpoint)?;
+        for (j, &head) in self.heads.iter().enumerate() {
+            if head != 0.0 {
+                Reflector {
+                    cells: &self.factor.cells,
+                    rows: m,
+                    cols: n,
+                    column: j,
+                    head,
+                }
+                .apply(&mut transformed.cells, width, &mut checkpoint)?;
+            }
+        }
+        let out = self.back_substitute(&transformed, width, out_len, ctx, checkpoint)?;
+        drop(transformed);
+        out.output(&shape[..rank], ctx)
+    }
+
+    fn full_rank(&self, tolerance: f64, mut checkpoint: impl FnMut() -> Result<()>) -> Result<()> {
+        for i in 0..self.n {
+            checkpoint()?;
+            if negligible(self.factor.cells[i * self.n + i], self.scale, tolerance) {
+                return Err(Fault::RankDeficient(
+                    "lin.lstsq requires full column rank at the supplied tolerance",
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    fn back_substitute(
+        &self,
+        transformed: &Buffer,
+        width: usize,
+        out_len: usize,
+        ctx: &Ctx<'_, '_>,
+        mut checkpoint: impl FnMut() -> Result<()>,
+    ) -> Result<Buffer> {
+        let n = self.n;
+        let r = &self.factor.cells;
+        let mut out = Buffer::zeroed(ctx, out_len)?;
+        for i in (0..n).rev() {
+            for j in 0..width {
+                checkpoint()?;
+                let mut value = transformed.cells[i * width + j];
+                for k in i + 1..n {
+                    checkpoint()?;
+                    value = bounded((-r[i * n + k]).mul_add(out.cells[k * width + j], value))?;
+                }
+                out.cells[i * width + j] = bounded(value / r[i * n + i])?;
+            }
+        }
+        Ok(out)
     }
 
     fn thin_q(&self, ctx: &Ctx<'_, '_>, len: usize) -> Result<Buffer> {
@@ -166,7 +305,7 @@ impl Householder {
                         coefficient(cells, self.n, j, head, row),
                         q.cells[row * k + column],
                     )
-                });
+                })?;
                 for row in j..self.m {
                     let v = coefficient(cells, self.n, j, head, row);
                     let slot = &mut q.cells[row * k + column];
@@ -206,20 +345,30 @@ pub(super) fn decompose(value: &V, ctx: &mut Ctx<'_, '_>) -> Result<V> {
     .map_err(Into::into)
 }
 
-pub(super) fn least_squares(tol: &V, a: &V, b: &V, ctx: &mut Ctx<'_, '_>) -> Result<V> {
+fn least_squares_tolerance(tol: &V, ctx: &Ctx<'_, '_>) -> Result<f64> {
     let tolerance = real(tol.clone(), ctx)?;
     if !(0.0 < tolerance && tolerance < 1.0) {
         return Err(Fault::BadTolerance(
             "lin.lstsq tolerance must be strictly between zero and one",
         ));
     }
+    Ok(tolerance)
+}
+
+fn least_squares_matrix<'a>(a: &'a V, ctx: &Ctx<'_, '_>) -> Result<Matrix<'a>> {
     let a = Matrix::read(a, ctx)?;
-    let (m, n) = (a.rows, a.cols);
-    if m < n {
+    if a.rows < a.cols {
         return Err(Fault::BadShape(
             "lin.lstsq requires at least as many rows as columns",
         ));
     }
+    Ok(a)
+}
+
+pub(super) fn least_squares(tol: &V, a: &V, b: &V, ctx: &mut Ctx<'_, '_>) -> Result<V> {
+    let tolerance = least_squares_tolerance(tol, ctx)?;
+    let a = least_squares_matrix(a, ctx)?;
+    let (m, n) = (a.rows, a.cols);
     let rhs = Rhs::read(b, m, ctx)?;
     let (shape, rank) = rhs.out_shape(n);
     let width = rhs.cols;
@@ -241,24 +390,8 @@ pub(super) fn least_squares(tol: &V, a: &V, b: &V, ctx: &mut Ctx<'_, '_>) -> Res
     )?;
     let mut transformed = Buffer::rhs(ctx, &rhs)?;
     let factor = Householder::factor(&a, Some((&mut transformed.cells, width)), ctx)?;
-    let r = &factor.factor.cells;
-    for i in 0..n {
-        if negligible(r[i * n + i], factor.scale, tolerance) {
-            return Err(Fault::RankDeficient(
-                "lin.lstsq requires full column rank at the supplied tolerance",
-            ));
-        }
-    }
-    let mut out = Buffer::zeroed(ctx, out_len)?;
-    for i in (0..n).rev() {
-        for j in 0..width {
-            let mut value = transformed.cells[i * width + j];
-            for k in i + 1..n {
-                value = bounded((-r[i * n + k]).mul_add(out.cells[k * width + j], value))?;
-            }
-            out.cells[i * width + j] = bounded(value / r[i * n + i])?;
-        }
-    }
+    factor.full_rank(tolerance, || Ok(()))?;
+    let out = factor.back_substitute(&transformed, width, out_len, ctx, || Ok(()))?;
     drop(factor);
     drop(transformed);
     out.output(&shape[..rank], ctx)

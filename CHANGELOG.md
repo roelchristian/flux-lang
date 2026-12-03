@@ -20,6 +20,10 @@ for later snapshots.
 
 ## Unreleased
 
+- **Mathematica II (0.100.09 Factorisatio):** Prepare tracked, reusable real
+  LU, QR and Cholesky solvers once; apply them to vector or columnwise matrix
+  right-hand sides. Existing one-shot operations remain available.
+
 - **Transitus (0.99.08 Continuatio II):** Schedule admitted strict sequence
   fold and scan operands and both curried callback stages on one opt-in VM.
   Settle shaped returns before accepting elements; retain HIR by default.
