@@ -1,0 +1,159 @@
+name: 'One-off Fabrica PGO #263'
+
+on:
+  push:
+    branches:
+      - codex/validation-fabrica-pgo-263
+
+permissions:
+  contents: read
+
+concurrency:
+  group: one-off-fabrica-pgo-263
+  cancel-in-progress: false
+
+env:
+  FABRICA_EXPECTED_REV: 6bc27ec864798b4a092e348a8b026fa254caf371
+  FABRICA_EXPECTED_TREE: 46447bbc27762935d25197836affd941fc9da1b4
+
+jobs:
+  pgo:
+    if: github.repository == 'roelchristian/flux-lang' && github.ref == 'refs/heads/codex/validation-fabrica-pgo-263'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - name: Check out only the admitted experiment source
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: 6bc27ec864798b4a092e348a8b026fa254caf371
+          path: source
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Verify source and create a fresh external evidence directory
+        shell: bash
+        working-directory: source
+        run: |
+          test "$(git rev-parse HEAD)" = "$FABRICA_EXPECTED_REV"
+          test "$(git rev-parse 'HEAD^{tree}')" = "$FABRICA_EXPECTED_TREE"
+          test -z "$(git status --porcelain=v1 --untracked-files=all)"
+          root="${RUNNER_TEMP}/fabrica-263-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          mkdir -- "$root"
+          mkdir -- "$root/evidence"
+          printf 'FABRICA_RUN_ROOT=%s\n' "$root" >> "$GITHUB_ENV"
+          python3 -B - <<'PY' >> "$GITHUB_ENV"
+          import os
+          import sys
+
+          if sys.version_info < (3, 11):
+              raise SystemExit("Fabrica requires Python 3.11 or newer")
+          cpus = sorted(os.sched_getaffinity(0))[:2]
+          if not cpus:
+              raise SystemExit("No available Linux CPU for Fabrica")
+          print("FABRICA_CPUS=" + ",".join(map(str, cpus)))
+          print("FABRICA_JOBS=" + str(len(cpus)))
+          PY
+          git show --no-patch --format='revision=%H%ntree=%T' HEAD > "$root/evidence/checkout.txt"
+
+      - name: Install Rust 1.85.0 and its matching official LLVM tools
+        shell: bash
+        timeout-minutes: 8
+        run: |
+          env -u RUSTUP_DIST_SERVER -u RUSTUP_UPDATE_ROOT \
+            rustup toolchain install 1.85.0 --profile minimal --component llvm-tools-preview \
+            2>&1 | tee "$FABRICA_RUN_ROOT/evidence/toolchain-install.log"
+
+      - name: Verify the toolchain without creating an experiment directory
+        shell: bash
+        working-directory: source
+        timeout-minutes: 4
+        run: |
+          python3 -B tools/fabrica_pgo.py --preflight \
+            --output "$FABRICA_RUN_ROOT/preflight-work" \
+            --cargo-home "$FABRICA_RUN_ROOT/cargo-home" \
+            --jobs "$FABRICA_JOBS" \
+            > "$FABRICA_RUN_ROOT/evidence/preflight.json" \
+            2> "$FABRICA_RUN_ROOT/evidence/preflight.err.log"
+          test ! -e "$FABRICA_RUN_ROOT/preflight-work"
+
+      - name: Generate, train, merge, rebuild, and check the PGO candidate
+        shell: bash
+        working-directory: source
+        timeout-minutes: 30
+        run: |
+          # Deliver SIGINT before the step deadline so the harness can stop a
+          # subprocess group and write its interrupted receipt. The outer
+          # deadline is below the step limit, leaving time for artifact upload.
+          timeout --signal=INT --kill-after=20s 28m \
+            taskset -c "$FABRICA_CPUS" python3 -B tools/fabrica_pgo.py \
+            --output "$FABRICA_RUN_ROOT/pgo-work" \
+            --cargo-home "$FABRICA_RUN_ROOT/cargo-home" \
+            --cpu generic --opt-level 3 --lto thin --codegen-units 1 \
+            --jobs "$FABRICA_JOBS" --build-timeout 750 --workload-timeout 30 \
+            > "$FABRICA_RUN_ROOT/evidence/pgo.stdout.json" \
+            2> "$FABRICA_RUN_ROOT/evidence/pgo.err.log"
+
+      - name: Confirm full candidate evidence, without certifying any release
+        shell: bash
+        working-directory: source
+        run: |
+          python3 -B - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+
+          root = Path(os.environ["FABRICA_RUN_ROOT"])
+          preflight = json.loads((root / "evidence/preflight.json").read_text())
+          full = json.loads((root / "pgo-work/report.json").read_text())
+          expected = {
+              "revision": os.environ["FABRICA_EXPECTED_REV"],
+              "tree": os.environ["FABRICA_EXPECTED_TREE"],
+          }
+
+          def require(condition, message):
+              if not condition:
+                  raise SystemExit(message)
+
+          for report in (preflight, full):
+              require(all(report["source"].get(key) == val for key, val in expected.items()),
+                      "Receipt did not use the intended source")
+              require(report.get("release_certified") is False, "Receipt is not experimental")
+          require(preflight.get("status") == "toolchain_verified", "Missing pinned toolchain preflight")
+          require(full.get("status") == "profiled_candidate_checked", "Missing completed PGO check")
+          require(full["toolchain"] == preflight["toolchain"], "Compiler, linker or LLVM identity changed")
+          require(full["corpus"] == preflight["corpus"], "Checked workload corpus changed")
+          require(full["cpu"] == "generic" and full["portable_cpu_policy"] is True, "Used host-specific codegen")
+          require(full["jobs"] == int(os.environ["FABRICA_JOBS"]), "Unexpected build job count")
+          require(full["builds"]["generate"]["sha256"] != full["builds"]["use"]["sha256"],
+                  "Profile-use candidate must differ from the instrumented binary")
+          require(all(full["merged_profile"]["counts"][name] > 0
+                      for name in ("Total functions", "Maximum function count")), "Missing positive merged counts")
+          for split in ("training", "tuning", "held_out"):
+              expected_ids = [row["id"] for row in full["corpus"][split]
+                              for _ in range(row["repetitions"])]
+              actual_ids = [row["id"] for row in full["observations"] if row["split"] == split]
+              require(actual_ids == expected_ids, f"Incomplete {split} observations")
+          print("Verified profile generation, profile use, and golden workloads at", expected["revision"])
+          print("Experiment only; no release certification or benchmark conclusion.")
+          PY
+
+      - name: Preserve only receipts and diagnostic logs
+        if: ${{ always() && env.FABRICA_RUN_ROOT != '' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: fabrica-263-pgo-${{ github.run_id }}-${{ github.run_attempt }}
+          retention-days: 7
+          if-no-files-found: error
+          path: |
+            ${{ env.FABRICA_RUN_ROOT }}/evidence/checkout.txt
+            ${{ env.FABRICA_RUN_ROOT }}/evidence/toolchain-install.log
+            ${{ env.FABRICA_RUN_ROOT }}/evidence/preflight.json
+            ${{ env.FABRICA_RUN_ROOT }}/evidence/preflight.err.log
+            ${{ env.FABRICA_RUN_ROOT }}/evidence/pgo.err.log
+            ${{ env.FABRICA_RUN_ROOT }}/pgo-work/report.json
+            ${{ env.FABRICA_RUN_ROOT }}/pgo-work/logs/build-generate.err.log
+            ${{ env.FABRICA_RUN_ROOT }}/pgo-work/logs/build-use.out.log
+            ${{ env.FABRICA_RUN_ROOT }}/pgo-work/logs/build-use.err.log
+            ${{ env.FABRICA_RUN_ROOT }}/pgo-work/logs/merge.err.log
+            ${{ env.FABRICA_RUN_ROOT }}/pgo-work/logs/profile-summary.out.log
+            ${{ env.FABRICA_RUN_ROOT }}/pgo-work/logs/profile-summary.err.log
