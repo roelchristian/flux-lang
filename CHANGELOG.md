@@ -51,6 +51,10 @@ for later snapshots.
 - **Mathematica II (0.100.11 Probabilitas II):** Evaluate checked distributions
   over strict real sequences and dense grids. Produce packed `rng.samples`
   with the same explicit successor as repeated version-1 draws.
+- **Mathematica II (0.100.12 Brevitas Mathematica):** Use direct matrix-vector
+  contraction and strided transposes in the examples. Preserve ordered
+  semiring callbacks and typed validation, and add checked Bratu, weighted
+  regression, seeded Monte Carlo and compact Hamiltonian examples.
 
 - **Transitus (0.99.08 Continuatio II):** Schedule admitted strict sequence
   fold and scan operands and both curried callback stages on one opt-in VM.

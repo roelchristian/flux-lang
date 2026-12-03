@@ -85,13 +85,20 @@ Compare scalar dot products, matrix multiplication and rank-zero results in
 [Shape frames](mathematics/shape-frames.flx) demonstrates bounded result
 arithmetic, separate frames and one declared broadcast relation. Move on to
 [matrix contraction](mathematics/matrix-contraction.flx),
-[explicit semiring contraction](modules/algebra/contraction-demo.flx),
+[explicit semiring contraction](modules/algebra/contraction-demo.flx) and its
+[empty and ordered cases](modules/algebra/contraction-edges.flx),
 [numerical plans](mathematics/numerical-plans.flx),
 [exact linear systems](mathematics/linear-systems.flx) and
 [real least-squares fitting](mathematics/least-squares.flx).
 [Batched mathematics](mathematics/batched/demo.flx) uses trailing rank cells
 for means and determinants, then explicitly traverses and stacks the
 matrix results of inverse, solve and QR.
+
+[Bratu](mathematics/bratu.flx)
+checks Chebyshev differentiation against a cubic, then finds and verifies both
+solution branches with a bounded Newton iteration. [Hamiltonian](mathematics/hamiltonian.flx)
+compares a dense contraction with matrix-free stencil application and
+checks an analytic eigenpair of a small coupled oscillator.
 
 ## 4. Analyse structured observations
 
@@ -119,6 +126,9 @@ Start with [exact weighted summaries](statistics/exact-summary.flx).
 shows a probability mass, a continuous CDF, and sampling with explicit
 reusable state. [Regression](statistics/regression.flx) checks a fitted
 intercept and slope and recovers from rank deficiency.
+[Weighted regression](statistics/weighted-regression.flx) leaves a zero-weight
+outlier out of the fit and its degrees of freedom. [Monte Carlo](statistics/monte-carlo.flx)
+consumes explicitly seeded draws with an ordered streaming fold.
 [Inference](statistics/inference.flx) checks a t test, an analytic mean
 interval, and a reproducible percentile bootstrap.
 
