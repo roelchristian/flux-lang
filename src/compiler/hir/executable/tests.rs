@@ -659,3 +659,5 @@ shape(a:array[r]):[n] := dim a
     image.whole_types[usize::from(id)] = original;
     verify::module(ir, &image).unwrap();
 }
+
+mod imperium;
