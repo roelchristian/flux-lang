@@ -92,6 +92,7 @@ pub struct HirProgram {
     pub(super) early_callables: RefCell<Option<Rc<EarlyCallables>>>,
     /// One immutable cache shared by clones of the same admitted graph.
     pub(super) callable_descriptors: RefCell<Option<Rc<super::callable::CallableDescriptors>>>,
+    pub(super) lexical_slots: RefCell<Option<Rc<super::lexical_slots::LexicalSlots>>>,
 }
 
 // Keep the public HIR dump about typed source, not cached admission facts.
@@ -200,6 +201,10 @@ impl HirProgram {
     pub(crate) fn instance_schema(&self, ty: &Type) -> Option<Rc<TableSchema>> {
         table_schema(ty, |ty| self.nominal_layout(ty))
     }
+    pub(crate) fn lexical_slots(&self) -> Option<Rc<super::lexical_slots::LexicalSlots>> {
+        self.lexical_slots.borrow().clone()
+    }
+
     pub(crate) fn early_callables(&self) -> Option<Rc<EarlyCallables>> {
         self.early_callables.borrow().clone()
     }

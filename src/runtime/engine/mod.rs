@@ -1,7 +1,7 @@
 //! Internal typed HIR interpreter: frames, closures, dispatch and host entry points.
 use super::{function, resources, Function, RuntimeInput, VariantValue, V};
 use crate::{
-    hir::{Definition, HirProgram, Span},
+    hir::{Definition, DirectSlot, ExprId, HirProgram, LayoutId, LexicalSlots, Span},
     resolve::SymbolId,
 };
 use std::{
@@ -53,7 +53,8 @@ pub(in crate::hir_eval) const NATIVE_LEAF_DEPTH_CEILING: u16 = 8;
 #[derive(Default)]
 struct Frame {
     parent: Option<usize>,
-    ready: resources::TrackedMap<SymbolId, V>,
+    layout: LayoutId,
+    ready: frames::BindingSlots,
     evidence: FrameEvidence,
 }
 
@@ -65,6 +66,7 @@ struct ResourceWatermarks {
 pub(in crate::hir_eval) struct Eval<'a> {
     pub(in crate::hir_eval) p: &'a HirProgram,
     frames: frames::FrameArena,
+    lexical_slots: Rc<LexicalSlots>,
     pub(in crate::hir_eval) input: &'a mut dyn RuntimeInput,
     pub(in crate::hir_eval) output: &'a mut dyn Write,
     pub(in crate::hir_eval) capabilities: crate::HostCapabilities,
@@ -145,36 +147,94 @@ impl Eval<'_> {
         result
     }
 
+    fn entry_layout(&self, body: ExprId, span: Span) -> R<LayoutId> {
+        self.lexical_slots
+            .entry(body)
+            .ok_or_else(|| invariant(span, "checked lexical entry layout is absent"))
+    }
+
+    fn block_layout(&self, expr: ExprId, span: Span) -> R<LayoutId> {
+        self.lexical_slots
+            .block(expr)
+            .ok_or_else(|| invariant(span, "checked lexical block layout is absent"))
+    }
+
+    fn binding_index(&self, env: usize, symbol: SymbolId, span: Span) -> R<usize> {
+        self.lexical_slots
+            .binding(symbol)
+            .filter(|slot| slot.layout == self.frames[env].layout)
+            .map(|slot| slot.index)
+            .ok_or_else(|| invariant(span, "checked binding is not in the active lexical layout"))
+    }
+
     fn prepare_binding(&mut self, env: usize, symbol: SymbolId, span: Span) -> R<()> {
-        self.frames[env]
+        let index = self.binding_index(env, symbol, span)?;
+        let frame = &mut self.frames[env];
+        frame
             .ready
-            .prepare(&symbol)
+            .prepare(index, self.lexical_slots.width(frame.layout))
             .map_err(|why| error(span, why))
     }
+
     fn put(&mut self, env: usize, symbol: SymbolId, value: V, span: Span) -> R<()> {
-        self.frames[env]
+        let index = self.binding_index(env, symbol, span)?;
+        self.put_slot(env, index, value, span)
+    }
+
+    fn put_slot(&mut self, env: usize, index: usize, value: V, span: Span) -> R<()> {
+        let frame = &mut self.frames[env];
+        frame
             .ready
-            .try_insert(symbol, value)
+            .put(index, self.lexical_slots.width(frame.layout), value)
             .map_err(|why| error(span, why))
     }
-    pub(in crate::hir_eval) fn ready_numeric(
-        &self,
-        mut env: usize,
-        symbol: SymbolId,
-    ) -> Option<&V> {
+
+    pub(in crate::hir_eval) fn ready_numeric(&self, env: usize, symbol: SymbolId) -> Option<&V> {
         self.record(measure::Event::LexicalLookup);
+        self.lookup_binding(env, symbol)
+    }
+
+    /// Site-less native references and captured bindings resolve their admitted
+    /// symbol address once, then locate the owner among live lexical parents.
+    /// No frame stores a hash table; captures still use the established link.
+    fn lookup_binding(&self, mut env: usize, symbol: SymbolId) -> Option<&V> {
+        self.record(measure::Event::LexicalSymbolLookup);
+        let slot = self.lexical_slots.binding(symbol)?;
+        if slot.layout == LayoutId::ROOT {
+            return self.frames[0].ready.get(slot.index);
+        }
         loop {
             let frame = self.frames.get(env)?;
             self.record(measure::Event::LexicalProbe);
-            if let Some(value) = frame.ready.get(&symbol) {
-                return Some(value);
+            if frame.layout == slot.layout {
+                return frame.ready.get(slot.index);
             }
             env = frame.parent?;
         }
     }
 
+    fn load_at(&self, env: usize, expr: ExprId, symbol: SymbolId, span: Span) -> R<V> {
+        self.record(measure::Event::LexicalLookup);
+        let value = match self.lexical_slots.read(expr) {
+            Some(DirectSlot::Root(index)) => {
+                self.record(measure::Event::LexicalSlotRead);
+                self.frames[0].ready.get(index)
+            }
+            Some(DirectSlot::Current(index)) => {
+                self.record(measure::Event::LexicalSlotRead);
+                self.frames[env].ready.get(index)
+            }
+            None => self.lookup_binding(env, symbol),
+        };
+        self.loaded(value, span)
+    }
+
     fn load(&self, env: usize, symbol: SymbolId, span: Span) -> R<V> {
-        self.ready_numeric(env, symbol)
+        self.loaded(self.ready_numeric(env, symbol), span)
+    }
+
+    fn loaded(&self, value: Option<&V>, span: Span) -> R<V> {
+        value
             .map(|value| {
                 self.record(measure::Event::LexicalClone);
                 value.clone()
