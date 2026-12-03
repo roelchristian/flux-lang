@@ -50,6 +50,12 @@ enum MatchBinding<'a> {
 
 impl Eval<'_> {
     pub(in crate::hir_eval) fn eval(&mut self, mut id: ExprId, mut env: usize) -> R<V> {
+        if self.vm_startup_active {
+            return Err(invariant(
+                self.p.node(id).span,
+                "reference evaluator entered during VM startup",
+            ));
+        }
         #[cfg(test)]
         if super::scalar_vm::test_reference_entry_forbidden() {
             return Err(invariant(

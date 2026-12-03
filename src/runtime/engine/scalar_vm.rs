@@ -80,6 +80,20 @@ pub(super) struct Images {
 }
 
 impl Images {
+    pub(super) fn startup<'hir>(
+        &self,
+        ir: ExecutionIr<'hir>,
+    ) -> R<Option<(&Image, crate::hir::executable::ExecutableStartup<'hir, '_>)>> {
+        let Some(image) = self.scalar[0].as_ref() else {
+            return Ok(None);
+        };
+        Ok(image
+            .code
+            .claim_startup(ir)
+            .map_err(Control::Fatal)?
+            .map(|startup| (image, startup)))
+    }
+
     pub(super) fn closed_root_action(&self, entry: ExprId) -> Option<(&Image, FunctionId)> {
         let image = self.scalar[0].as_ref()?;
         let (scope, tail) = image.code.closed_root_action()?;
