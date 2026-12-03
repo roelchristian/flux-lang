@@ -991,7 +991,10 @@ impl Parser {
                     let nested = self.formatting_function(&token)?;
                     Kind::Nested(nested, self.origins.split_off(mark))
                 }
-                "|>{" | "|>>{" => {
+                "|>" | "|>>" | "|>{" | "|>>{"
+                    if matches!(token.text.as_str(), "|>{" | "|>>{")
+                        || self.compact_pipeline_at(self.pos - 1) =>
+                {
                     if cx.cx.arity != 1 {
                         return Err(Error::new(start, "a reusable pipeline needs one input"));
                     }

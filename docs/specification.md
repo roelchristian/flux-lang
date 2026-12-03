@@ -359,6 +359,28 @@ according to `@>>`'s contract; constructing an Action pipeline does
 not execute it. Ordinary positional and contextual operations are
 unchanged.
 
+A short pipeline can instead attach a parenthesized body to its opener.
+Separate the source and stages with semicolons, and do not add a trailing
+semicolon. An ordinary expression writes a source; only a reusable
+tacit `|>(...)` or `|>>(...)` begins with the function input. The explicit
+form `|(...)` binds `$` in its later stages. It requires a top-level
+semicolon inside the parentheses; without one, `|(X)` still means
+absolute value of the grouped operand.
+
+```flux
+total := |>(.. 1z 100z; sum_large_squares)
+sum_large_squares => |>(@: (* . .); ?: (> . 100z); +/)
+next(x: z): ?z := ?1 (+ x 1z)
+next_twice => |>>(next; next)
+multiple := |(3z; + $ 1z; * $ 2z)
+```
+
+Compact and offside bodies share the same scopes, ordinary versus contextual
+application, and execution barriers. Parentheses must touch the opener;
+nested delimiters keep their own separators. For a sequence whose first
+element is `|(...)`, separate the opening `[` from `|` so `[|` is not read
+as a dense-array opener.
+
 The reserved source symbol `%%` can name an ordinary callable with an
 explicit adjacent arity. It introduces no precedence or infix grammar and
 does not replace the built-in `%`. It is a local declaration unless
