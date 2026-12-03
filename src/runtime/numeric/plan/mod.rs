@@ -10,9 +10,20 @@ mod validation;
 mod tests;
 
 use crate::{
-    hir::{CoreOp, ExprId},
+    hir::{CoreOp, ExprId, Literal},
     hir_eval::{resources, Eval, R, V},
 };
+
+/// Decode the scalar literal subset shared by both planners. Callers must
+/// have checked the real domain and keep their own admission requirements.
+fn finite_real_literal(literal: &Literal) -> Option<f64> {
+    let value: f64 = match literal {
+        Literal::Integer(value) => *value as f64,
+        Literal::Numeric(text) => text.strip_suffix('r').unwrap_or(text).parse().ok()?,
+        _ => return None,
+    };
+    value.is_finite().then_some(value)
+}
 
 /// A speculative failure must replay checked execution, not report a lane error.
 pub(in crate::hir_eval) enum Attempt {

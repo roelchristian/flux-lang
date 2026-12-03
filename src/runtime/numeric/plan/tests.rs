@@ -1,6 +1,8 @@
 use super::{lowering, validation::CheckedPlan};
 use crate::hir::{CoreOp, ExprId, ExprKind, HirProgram, Target};
-use crate::hir_eval::{run_with_options, ResourcePolicy, RuntimeOptions};
+use crate::hir_eval::{
+    run_measured_prevalidated, run_with_options, FsInput, ResourcePolicy, RuntimeOptions,
+};
 
 fn checked(source: &str) -> HirProgram {
     use crate::semantic::{self, Mode};
@@ -197,19 +199,27 @@ fn mixed_total_chains_preserve_strided_values_and_work_depth_faults() {
 
 #[test]
 fn tight_tracked_memory_replays_without_repeating_effectful_leaf() {
-    // The literal and lexical frames are now charged too. This budget admits
-    // their preparation but cannot admit the planner's 3 * len * sizeof(V)
-    // scratch proof at the evaluated leaf.
-    let cells = ["-0.0r 2r"; 32].join(" ");
-    let program = checked(&format!(
-        r#"leaf := !^{{ ! print "once"; form [64n] [{cells}] }};
-        !^{{ ! print (-: | -: (^? ! leaf)); }};"#
-    ));
-    let expected = format!("once\narray [64] [{}]\n", ["-0 -2"; 32].join(" "));
-    let value_bytes = 64 * size_of::<crate::hir_eval::V>();
+    use crate::semantic::{self, Mode};
+
+    // The tight budget admits the leaf but not the chain's 3 * len * sizeof(V)
+    // headroom proof, so its stages must run normally without repeating the leaf.
+    const N: usize = 64;
+    let cells = ["-0.0r 2r"; N / 2].join(" ");
+    let source = format!(
+        r#"leaf := !^ =>
+    ! print "once"
+    form [{N}n] [{cells}]
+!^ =>
+    ! print (-: | -: (^? ! leaf))
+"#
+    );
+    let parsed = crate::parser::parse(&source).unwrap();
+    let checked = semantic::prepare(&parsed, Mode::Script).unwrap();
+    let expected = format!("once\narray [{N}] [{}]\n", ["-0 -2"; N / 2].join(" "));
+    let value_bytes = N * size_of::<crate::hir_eval::V>();
     let tight = value_bytes + 2048;
     assert!(tight < 3 * value_bytes);
-    for max_memory in [tight, ResourcePolicy::default().max_memory] {
+    let measured = |max_memory| {
         let options = RuntimeOptions {
             resources: ResourcePolicy {
                 max_memory,
@@ -217,9 +227,31 @@ fn tight_tracked_memory_replays_without_repeating_effectful_leaf() {
             },
             optimize: true,
         };
-        let output = run_with_options(&program, options).unwrap();
-        assert_eq!(output.stdout, expected);
-    }
+        let mut sink = Vec::new();
+        let (output, metrics) = run_measured_prevalidated(
+            checked.hir(),
+            &mut FsInput,
+            &mut std::io::empty(),
+            &[],
+            &mut sink,
+            options,
+        )
+        .unwrap();
+        assert_eq!(output.status, 0);
+        assert_eq!(sink, expected.as_bytes());
+        assert_eq!(metrics.plan_fused, 0, "this leaf cannot enter the DAG");
+        metrics
+    };
+    let staged = measured(tight);
+    let fused = measured(ResourcePolicy::default().max_memory);
+    assert_eq!(staged.work_units, fused.work_units);
+    // With headroom, the chain skips two packed intermediate allocations.
+    assert_eq!(
+        staged
+            .tracked_alloc_bytes
+            .checked_sub(fused.tracked_alloc_bytes),
+        Some(2 * N * size_of::<f64>())
+    );
 }
 
 #[test]

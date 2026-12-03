@@ -1,4 +1,5 @@
 //! Admission-time selection of concrete, checked lane operations.
+use super::super::finite_real_literal;
 use crate::{
     builtins::{for_operation, CallbackBehavior, Effect},
     core::operation::Operation,
@@ -180,10 +181,7 @@ pub(super) fn can_start(op: CoreOp) -> bool {
 
 fn literal(literal: &Literal, domain: Domain) -> Option<Lane> {
     match (literal, domain) {
-        (Literal::Integer(n), Domain::Real) => Lane::real(*n as f64),
-        (Literal::Numeric(n), Domain::Real) => {
-            Lane::real(n.strip_suffix('r').unwrap_or(n).parse().ok()?)
-        }
+        (_, Domain::Real) => Some(Lane::Real(finite_real_literal(literal)?.to_bits())),
         (Literal::Bool(v), Domain::Bool) => Some(Lane::Bool(*v)),
         _ => None,
     }
