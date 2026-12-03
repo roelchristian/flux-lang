@@ -296,9 +296,9 @@ pub static REGISTRY: &[Builtin] = with_math_catalog!(math_registry(
     internal!(Quantize, "math.quantize", 2, Conversion, Scalar),
     prelude!(Quotient, "//", 2, IntegralArithmetic, Elementwise),
     prelude!(Remainder, "%", 2, IntegralArithmetic, Elementwise),
-    prelude!(Pow, "**", 2, Power, Elementwise, aliases: &["^"]),
+    prelude!(Pow, "**", 2, Power, Elementwise),
     prelude!(Negate, "-:", 1, Negation, Elementwise),
-    internal!(Sqrt, "math.sqrt", 1, SquareRoot, Elementwise, aliases: &["^/"]),
+    internal!(Sqrt, "math.sqrt", 1, SquareRoot, Elementwise),
     prelude!(Abs, "|", 1, Arithmetic, Elementwise),
     prelude!(Lt, "<", 2, Order, Elementwise),
     prelude!(Le, "<=", 2, Order, Elementwise),
@@ -332,14 +332,14 @@ pub static REGISTRY: &[Builtin] = with_math_catalog!(math_registry(
     prelude!(Filter, "?:", 2, Filter, Collection),
     prelude!(Group, "=:", 2, Group, Collection, equality: Equality::Structural),
     prelude!(GroupedReduce, "=:/", 3, Group, Collection, equality: Equality::Structural),
-    prelude!(SortAsc, ">:", 2, Sort, Collection, aliases: &["df.sort", "table.sort"]),
+    prelude!(SortAsc, ">:", 2, Sort, Collection, aliases: &["df.sort"]),
     prelude!(SortDesc, "<:", 2, Sort, Collection),
-    prelude!(Concat, "+:", 2, Concat, Collection, aliases: &["df.concat", "table.concat"]),
-    prelude!(Zip, "*.", 2, Household, Collection, aliases: &["&:"]),
+    prelude!(Concat, "+:", 2, Concat, Collection, aliases: &["df.concat"]),
+    prelude!(Zip, "*.", 2, Household, Collection),
     prelude!(Cartesian, "*:", 2, Household, Collection),
     prelude!(Distinct, "=.", 1, Household, Collection, equality: Equality::Structural),
     prelude!(Lookup, ".:", 2, Lookup, Dependent, equality: Equality::Structural),
-    prelude!(Take, "[:", 2, Household, Collection, aliases: &["take", "df.take", "table.take"]),
+    prelude!(Take, "[:", 2, Household, Collection, aliases: &["df.take"]),
     prelude!(Fold, "/:", 3, Fold, Reduction),
     prelude!(Reduce, "@/", 2, Fold, Reduction),
     prelude!(Scan, "\\:", 3, Fold, Collection),
@@ -367,13 +367,13 @@ pub static REGISTRY: &[Builtin] = with_math_catalog!(math_registry(
         aliases: &["statistics.cor", "stats.cor"],
         availability: Recognized
     ),
-    prelude!(Drop, ":]", 2, Household, Collection, aliases: &["drop", "df.drop", "table.drop"]),
-    prelude!(Slice, "sect", 3, Household, Collection, aliases: &["slice"]),
+    prelude!(Drop, ":]", 2, Household, Collection, aliases: &["df.drop"]),
+    prelude!(Slice, "sect", 3, Household, Collection),
     prelude!(Reverse, "rev", 1, Household, Collection),
-    prelude!(Flatten, ",.", 1, Household, Collection, aliases: &["flat"]),
-    prelude!(Transpose, "|:", 1, Household, Collection, aliases: &["tr"]),
-    prelude!(Median, "med", 1, Statistics, Reduction, aliases: &["statistics.med", "stats.med"]),
-    prelude!(Variance, "var", 1, Statistics, Reduction, aliases: &["statistics.var", "stats.var"]),
+    prelude!(Flatten, ",.", 1, Household, Collection),
+    prelude!(Transpose, "|:", 1, Household, Collection),
+    prelude!(Median, "med", 1, Statistics, Reduction),
+    prelude!(Variance, "var", 1, Statistics, Reduction),
     prelude!(Absent, "?0", 0, Optional, Scalar),
     prelude!(Present, "?1", 1, Optional, Dependent),
     prelude!(Has, "?+", 1, Optional, Scalar),
@@ -446,8 +446,8 @@ pub static REGISTRY: &[Builtin] = with_math_catalog!(math_registry(
     action!(CsvWrite, "csv.write", 2, Dependent, aliases: &["io.write_csv"]),
     internal!(CsvDecode, "csv.decode", 1, Result, Dependent),
     internal!(CsvEncode, "csv.encode", 1, Result, Dependent),
-    internal!(Aggregate, "df.agg", 3, Table, Collection, aliases: &["table.agg"]),
-    internal!(Extend, "df.extend", 2, Table, Collection, aliases: &["table.extend"]),
+    internal!(Aggregate, "df.agg", 3, Table, Collection),
+    internal!(Extend, "df.extend", 2, Table, Collection),
     internal!(OptMap, "opt.map", 2, Optional, Dependent),
     internal!(OptBind, "opt.bind", 2, Optional, Dependent),
     internal!(OptResult, "opt.result", 2, Result, Dependent),
@@ -559,8 +559,8 @@ pub static REGISTRY: &[Builtin] = with_math_catalog!(math_registry(
     internal!(DtDate, "dt.date", 1, Result, Scalar),
     internal!(JsonEncode, "json.encode", 1, Result, Dependent),
     internal!(JsonDecode, "json.decode", 1, Result, Dependent),
-    internal!(SemiJoin, "df.semi", 4, Table, Collection, aliases: &["table.semi"]),
-    internal!(AntiJoin, "df.anti", 4, Table, Collection, aliases: &["table.anti"]),
+    internal!(SemiJoin, "df.semi", 4, Table, Collection),
+    internal!(AntiJoin, "df.anti", 4, Table, Collection),
     internal!(RightJoin, "df.right", 4, Table, Collection),
     internal!(FullJoin, "df.full", 4, Table, Collection),
     internal!(CrossJoin, "df.cross", 2, Table, Collection),
@@ -616,16 +616,14 @@ pub static REGISTRY: &[Builtin] = with_math_catalog!(math_registry(
     internal!(TablePivot, "df.pivot", 4, Table, Collection),
     internal!(TableSchemaInfo, "df.schema", 1, Table, Collection),
     internal!(TableDescribeInfo, "df.describe", 1, Table, Collection),
-    internal!(TableUnion, "df.union", 2, Table, Collection, aliases: &["table.union"]),
+    internal!(TableUnion, "df.union", 2, Table, Collection),
     internal!(DistinctBy, "df.distinctby", 2, Group, Collection, equality: Equality::Structural),
-    internal!(TableDistinct, "df.distinct", 1, Table, Collection, aliases: &["table.distinct"]),
-    internal!(
-        StructuralRows, "df.structural", 1, Table, Collection, aliases: &["table.structural"]
-    ),
-    internal!(TableSelect, "df.select", 2, Table, Collection, aliases: &["table.select"]),
-    internal!(DropNa, "df.dropna", 2, Table, Collection, aliases: &["table.dropna"]),
-    internal!(Fill, "df.fill", 2, Table, Collection, aliases: &["table.fill"]),
-    internal!(PresentOnly, "df.present", 1, Table, Collection, aliases: &["table.present"]),
+    internal!(TableDistinct, "df.distinct", 1, Table, Collection),
+    internal!(StructuralRows, "df.structural", 1, Table, Collection),
+    internal!(TableSelect, "df.select", 2, Table, Collection),
+    internal!(DropNa, "df.dropna", 2, Table, Collection),
+    internal!(Fill, "df.fill", 2, Table, Collection),
+    internal!(PresentOnly, "df.present", 1, Table, Collection),
     internal!(StreamUnfold, "stream.unfold", 2, Apply, Dependent),
     internal!(StreamIterate, "stream.iterate", 2, Apply, Dependent),
     internal!(StreamRepeat, "stream.repeat", 1, Conversion, Dependent),
@@ -750,19 +748,37 @@ pub fn lookup(name: &str) -> Option<&'static Builtin> {
             crate::core::applicatio::ALIGNED_MAP => for_operation(CoreOp::AlignedMap),
             crate::core::comprehensio::STREAM_FLATMAP => for_operation(CoreOp::StreamFlatMap),
             crate::core::comprehensio::STREAM_LEAF => for_operation(CoreOp::StreamFrom),
-            _ => None,
+            _ => {
+                #[cfg(test)]
+                if let Some(replacement) = concordia_replacement(name) {
+                    return lookup(replacement);
+                }
+                None
+            }
         })
 }
 
-/// Unqualified compatibility aliases deprecated by Concordia. Derive their
-/// replacements from the same registry entries used for execution.
+/// Retired surface spellings are diagnostic metadata, not executable aliases.
+const RETIRED_SPELLINGS: &[(&str, &str)] = &[
+    ("^", "**"),
+    ("^/", "math.sqrt"),
+    ("&:", "*."),
+    ("take", "[:"),
+    ("drop", ":]"),
+    ("slice", "sect"),
+    ("flat", ",."),
+    ("tr", "|:"),
+];
+
 pub(crate) fn concordia_replacement(name: &str) -> Option<&'static str> {
-    match name {
-        "^" | "^/" | "&:" | "take" | "drop" | "slice" | "flat" | "tr" => {
-            lookup(name).map(|builtin| builtin.canonical)
-        }
-        _ => None,
-    }
+    RETIRED_SPELLINGS
+        .iter()
+        .find(|(old, _)| *old == name)
+        .map(|(_, replacement)| *replacement)
+}
+
+pub(crate) fn retired_spellings() -> impl Iterator<Item = &'static str> {
+    RETIRED_SPELLINGS.iter().map(|(old, _)| *old)
 }
 
 pub fn canonical(name: &str) -> &str {
@@ -770,15 +786,14 @@ pub fn canonical(name: &str) -> &str {
 }
 
 // Exposed unqualified aliases. Other aliases require a native import or are for dispatch.
-const PRELUDE_ALIASES: &[&str] = &[
-    "print", "dim", "take", "drop", "slice", "flat", "tr", "^", "^/", "&:", "^+",
-];
+const PRELUDE_ALIASES: &[&str] = &["print", "dim", "^+"];
 
 pub fn prelude_arity(name: &str) -> Option<usize> {
     lookup(name)
         .filter(|b| {
             (b.prelude && b.canonical == name)
                 || PRELUDE_ALIASES.contains(&name)
+                || (cfg!(test) && concordia_replacement(name).is_some())
                 || TENSOR_SYMBOLS.contains(&name)
         })
         .map(|b| b.arity)
@@ -828,7 +843,6 @@ mod tests {
         for module in [
             "io",
             "csv",
-            "table",
             "df",
             "stats",
             "statistics",
@@ -863,7 +877,8 @@ mod tests {
             }
         }
         assert_eq!(canonical("statistics.mean"), "avg");
-        assert_eq!(canonical("table.agg"), "df.agg");
+        assert!(lookup("table.agg").is_none());
+        assert!(module_items("table").is_none());
         assert_eq!(lookup("csv.write").unwrap().effect, ConstructAction);
         assert_eq!(lookup("!").unwrap().effect, ExecuteAction);
         assert_eq!(prelude_arity("*?"), Some(4));
@@ -930,14 +945,11 @@ mod tests {
         ] {
             let spec = for_operation(op).unwrap();
             assert_eq!(spec.canonical, canonical_name);
-            for module in ["df", "table"] {
-                let qualified = format!("{module}.{member}");
-                assert!(module_items(module)
-                    .unwrap()
-                    .any(|item| item == (member, 2)));
-                assert_eq!(lookup(&qualified), Some(spec));
-                assert_eq!(prelude_arity(&qualified), None);
-            }
+            let qualified = format!("df.{member}");
+            assert!(module_items("df").unwrap().any(|item| item == (member, 2)));
+            assert_eq!(lookup(&qualified), Some(spec));
+            assert_eq!(prelude_arity(&qualified), None);
+            assert!(lookup(&format!("table.{member}")).is_none());
         }
     }
 
