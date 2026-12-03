@@ -62,10 +62,12 @@ right := form [2n] [0r 4r]
         assert_eq!(output, expected);
         assert_eq!(output, b"array [2] [1b 0b]\n");
         assert_eq!(numerical.work_units, work);
-        assert_eq!(counts.vm_image_entries, 1);
+        assert_eq!(counts.vm_startup_initializer_publications, 2);
+        assert_eq!(counts.vm_image_entries, 3); // two dense producers and one packed body
         assert_eq!(counts.vm_ready_packed_commits, usize::from(optimize));
         assert_eq!(counts.vm_ready_packed_replays, 0);
-        assert_eq!(counts.nucleus_array_calls, if optimize { 0 } else { 2 });
+        // Both policies now dispatch the two eager dense constructors.
+        assert_eq!(counts.nucleus_array_calls, if optimize { 2 } else { 4 });
         assert_eq!(numerical.fused_output_cells, if optimize { 2 } else { 0 });
         for max_work in 1..work {
             let limited = ResourcePolicy {
@@ -207,7 +209,11 @@ fn ready_packed_finishes_inside_the_same_query_stream_and_fold_machine() {
                         .unwrap();
                     assert_eq!(exit.status, 0);
                     assert_eq!(output, b"before\n[{id := 1}]\nafter\n");
-                    assert_eq!(counts.vm_image_entries, usize::from(vm));
+                    assert_eq!(
+                        counts.vm_startup_initializer_publications,
+                        if vm { 3 } else { 0 }
+                    );
+                    assert_eq!(counts.vm_image_entries, if vm { 4 } else { 0 });
                     if vm {
                         assert_eq!(counts.vm_owned_query_materialize, 1);
                         assert_eq!(counts.vm_query_callback_entries, 1);
@@ -220,7 +226,7 @@ fn ready_packed_finishes_inside_the_same_query_stream_and_fold_machine() {
                         assert_eq!(counts.vm_seeded_fold_publications, 1);
                         assert_eq!(counts.vm_ready_packed_commits, usize::from(optimize));
                         assert_eq!(counts.vm_ready_packed_replays, 0);
-                        assert_eq!(counts.nucleus_array_calls, if optimize { 3 } else { 5 });
+                        assert_eq!(counts.nucleus_array_calls, if optimize { 5 } else { 7 });
                     }
                     work.unwrap().work_units
                 })
@@ -255,7 +261,11 @@ fn staged_opaque_input_stays_on_reference_and_executes_once() {
                         .unwrap();
                     assert_eq!(exit.status, 0);
                     assert_eq!(output, b"staged input\narray [3 2] [0 -0 -1 -3 2 4]\n");
-                    assert_eq!(counts.vm_image_entries, 0);
+                    // Construction is inert; the producer's force and
+                    // numerical suffix still remain on the reference root.
+                    assert_eq!(counts.vm_startup_initializer_publications, usize::from(vm));
+                    assert_eq!(counts.vm_image_entries, usize::from(vm));
+                    assert_eq!(counts.hir_root_action_entries, 1);
                     assert_eq!(counts.vm_ready_packed_commits, 0);
                     assert_eq!(counts.vm_ready_packed_replays, 0);
                     work.unwrap().work_units

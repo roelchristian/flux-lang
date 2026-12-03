@@ -45,6 +45,17 @@ units. The recorded baseline is not redefined by these live checks.
 Explicit VM still refuses either root before running the verified startup.
 Root construction and forcing remain separate qualification work.
 
+Preview image and native-array counters include the new startup entries.
+The shaped-call, nested query and numerical continuation witnesses now
+account for those entries separately from owned callbacks or a packed
+commit. For the staged opaque case, the startup image only constructs the
+suspension; one reference root still forces the producer and no VM packed
+commit or replay occurs. The opcode profiler's unowned control concatenates
+two sequences at startup: no initializer is published through the VM,
+no VM instruction is profiled, and eleven HIR fallback dispatches are
+observed under each optimisation policy. Published historical opcode data
+is not regenerated.
+
 Reproduce the local focused checks with:
 
 ```sh

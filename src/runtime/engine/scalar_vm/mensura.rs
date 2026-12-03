@@ -72,7 +72,8 @@ fn mensura_v_vm_owns_tail_and_non_tail_shape_returns_inside_enrolled_bodies() {
         assert_eq!(vm_counters.vm_shape_calls, 3);
         assert_eq!(vm_counters.vm_shape_returns, 3);
         assert_eq!(vm_counters.vm_tail_transfers, 2);
-        assert_eq!(vm_counters.vm_image_entries, 2);
+        assert_eq!(vm_counters.vm_startup_initializer_publications, 1);
+        assert_eq!(vm_counters.vm_image_entries, 3); // initializer plus the two body entries
         let work = ref_work.unwrap().work_units;
         assert_eq!(vm_work.unwrap().work_units, work);
         for budget in 1..work {

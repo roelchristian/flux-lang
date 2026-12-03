@@ -79,5 +79,11 @@ produced the same counts:
 | Guard short circuit | 18 | 17 | 10 | 6 |
 | Unsupported sequence | No VM dispatch | — | — | — |
 
+The unsupported sequence in this table is historical. Since Initium II
+owns literal sequence startup, the current unowned survey control
+concatenates two sequences instead. It still profiles zero VM
+instructions and explicitly witnesses reference execution in Preview.
+The archived rows above have not been recomputed.
+
 These are counts for three executing micro-workloads, not representative
 hardware rates or a prediction of eliminated dispatches.
