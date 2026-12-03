@@ -84,7 +84,7 @@ operation.CoreOp	core-gap	ActionTraverseResult Aggregate AlignedMap All AntiJoin
 operation.CoreOp	core-gap	ArrayBindVector ArrayCartesianMany ArrayContract ArrayConvolve ArrayDerivedContract ArrayDiag
 operation.CoreOp	core-gap	ArrayFold ArrayFoldAxes ArrayForm ArrayGather ArrayGet ArrayGrade ArrayInclusiveScanAxis ArrayMap
 operation.CoreOp	core-gap	ArrayOuter ArrayPermute ArrayRankMany ArrayRankMap ArrayRankPair ArrayReduce
-operation.CoreOp	core-gap	ArrayReduceAxes ArrayReshape ArrayScan ArrayScanAxis ArrayScatter ArraySection ArraySelect
+operation.CoreOp	core-gap	ArrayReduceAxes ArrayReshape ArrayScan ArrayScanAxis ArrayScatter ArraySelect
 operation.CoreOp	core-gap	ArrayShape ArrayStack ArraySumAxes ArraySumAxis ArrayWindow ArrayWindowMap ArrayWindows ArrayZip
 operation.CoreOp	core-gap	ArrowFold ArrowFoldUntil ArrowRead ArrowWrite AsofJoin Cartesian CheckedDiv CheckedExp CheckedLn
 operation.CoreOp	core-gap	CheckedLog CheckedSqrt ClockMonotonic ClockNow ComposedUnwrap ComposedWrap ComprehensionDictionary
@@ -127,12 +127,12 @@ operation.CoreOp	core-gap	StreamFoldWith StreamFrom StreamInterleave StreamItera
 operation.CoreOp	core-gap	StreamUnfold StreamWindow StreamWindowMap StreamZip StructuralRows SuffixWindowMap Sum SysArgs
 operation.CoreOp	core-gap	SysEnv TableDescribeInfo TableDistinct TableExplode TableFrom TablePivot TableRows
 operation.CoreOp	core-gap	TableSchemaInfo TableSelect TableUnion TableUnpivot Take ToComplex ToDecimal ToInteger ToNatural
-operation.CoreOp	core-gap	ToRational ToReal Transpose Variance WindowCumsum WindowDenseRank WindowLag WindowLead
+operation.CoreOp	core-gap	ToRational ToReal Variance WindowCumsum WindowDenseRank WindowLag WindowLead
 operation.CoreOp	core-gap	WindowRank WindowRollMean WindowRownum Zip
 operation.CoreOp	guarded-host-leaf	SysPid
 operation.CoreOp	seeded	Fold Scan
-operation.CoreOp	native-site	ArrayAxes ArrayDot ArrayMatMul ArrayRavel QueryFrom QueryLimit QueryMaterialize StreamCollect StreamRange StreamRepeat
-operation.CoreOp	native-site	StreamTake
+operation.CoreOp	native-site	ArrayAxes ArrayDot ArrayMatMul ArrayRavel ArraySection QueryFrom QueryLimit QueryMaterialize StreamCollect StreamRange StreamRepeat
+operation.CoreOp	native-site	StreamTake Transpose
 operation.CoreOp	query-owned	QueryReshape
 operation.CoreOp	closed-optional	Has Present Unwrap
 operation.CoreOp	scalar-payload	Abs Add And Div Equal EqualWhole Ge Gt Le Lt Mul Negate Not NotEqual Or Pow Quotient Remainder Sqrt

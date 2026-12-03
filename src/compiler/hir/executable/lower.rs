@@ -761,9 +761,12 @@ impl<'a> Lower<'a> {
                 )?;
             }
             ExprKind::Call(target, args) => {
-                if node.lift_mode.is_some_and(|mode| mode != LiftMode::Scalar) {
-                    return None;
-                }
+                let packed_replay = if node.lift_mode.is_some_and(|mode| mode != LiftMode::Scalar) {
+                    let (owner, root, _) = self.active_owner.as_ref()?;
+                    Some(ready_packed::replay_site(self.source, *owner, *root, id)?)
+                } else {
+                    None
+                };
                 let callee = match target {
                     Target::Builtin(op)
                         if scalar_kernel(*op)
@@ -861,10 +864,13 @@ impl<'a> Lower<'a> {
                         {
                             Callee::Query(site)
                         } else {
-                            Callee::Native(super::super::NativeKernelSite::admit(
-                                ExecutionIr::from_prepared(self.source),
-                                id,
-                            )?)
+                            Callee::Native(
+                                super::super::NativeKernelSite::admit(
+                                    ExecutionIr::from_prepared(self.source),
+                                    id,
+                                )
+                                .or(packed_replay)?,
+                            )
                         }
                     }
                     Target::Builtin(CoreOp::Apply) if !self.image.islands => {
@@ -1214,20 +1220,20 @@ impl<'a> Lower<'a> {
         // Reject a direct unsupported builtin before interning the signature
         // or allocating register scaffolding for a declined body.
         if let ExprKind::Call(Target::Builtin(op), _) = self.source.node(body).kind {
-            let special = op == CoreOp::Apply
+            let admitted = op == CoreOp::Apply
+                || self.image.general_actions() && ContextSite::supports(op)
                 || scalar_kernel(op)
                 || StreamSite::can_stage(op)
                 || QuerySite::can_stage(op)
-                || (self.image.general_actions() && ContextSite::supports(op));
-            if !special
-                && super::super::SeededSite::admit(ExecutionIr::from_prepared(self.source), body)
-                    .is_none()
-                && super::super::NativeKernelSite::admit(
+                || ready_packed::body(self.source, origin, body)
+                || super::super::SeededSite::admit(ExecutionIr::from_prepared(self.source), body)
+                    .is_some()
+                || super::super::NativeKernelSite::admit(
                     ExecutionIr::from_prepared(self.source),
                     body,
                 )
-                .is_none()
-            {
+                .is_some();
+            if !admitted {
                 return;
             }
         }

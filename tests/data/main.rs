@@ -27,6 +27,7 @@ mod mathematical_library;
 mod mensura_qualifiers;
 mod monad_laws;
 mod monas_ii;
+mod nucleus_dense_views;
 mod numerical_fusion;
 mod numerical_methods;
 mod numerics;
