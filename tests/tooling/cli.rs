@@ -705,31 +705,38 @@ fn executable_ir_plan_is_opt_in_and_does_not_evaluate_initializers() {
 
 #[test]
 fn applicatio_keeps_recursive_native_callback_headroom() {
-    let file = script(
-        r#"walk(a:z,b:z):z := ? =>
+    for (call, count, at) in [("@:2 walk", 9, ":3:23:"), ("walk", 11, ":3:22:")] {
+        let file = script(&format!(
+            r#"walk(a:z,b:z):z := ? =>
     = a 0z : b
-    _ : +/ (@:2 walk [(- a 1z)] [(+ b 1z)])
+    _ : +/ ({call} [(- a 1z)] [(+ b 1z)])
 !^ =>
-    ! print (walk 9z 0z)
+    ! print (walk {count}z 0z)
 "#,
-    );
-    for optimize in ["0", "1"] {
-        let run = |depth| {
-            flux()
-                .env("FLUX_OPTIMIZE", optimize)
-                .env("FLUX_MAX_DEPTH", depth)
-                .arg(file.join("test.flx"))
-                .output()
-                .unwrap()
-        };
-        let ordinary = run("128");
-        assert!(ordinary.status.success(), "{}", text(&ordinary.stderr));
-        assert_eq!(ordinary.stdout, b"9\n");
+        ));
+        for optimize in ["0", "1"] {
+            let run = |depth| {
+                flux()
+                    .env("FLUX_OPTIMIZE", optimize)
+                    .env("FLUX_MAX_DEPTH", depth)
+                    .arg(file.join("test.flx"))
+                    .output()
+                    .unwrap()
+            };
+            let ordinary = run("128");
+            assert!(ordinary.status.success(), "{}", text(&ordinary.stderr));
+            assert_eq!(ordinary.stdout, format!("{count}\n").as_bytes());
 
-        let bounded = run("24");
-        assert!(!bounded.status.success());
-        assert!(bounded.stdout.is_empty());
-        assert!(text(&bounded.stderr)
-            .contains(":3:23: R0001: prototype nesting or recursion limit (24) exceeded"));
+            let bounded = run("24");
+            assert!(!bounded.status.success());
+            assert!(bounded.stdout.is_empty());
+            let diagnostic =
+                format!("{at} R0001: prototype nesting or recursion limit (24) exceeded");
+            assert!(
+                text(&bounded.stderr).contains(&diagnostic),
+                "{}",
+                text(&bounded.stderr)
+            );
+        }
     }
 }
