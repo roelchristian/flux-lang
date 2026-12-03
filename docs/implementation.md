@@ -730,6 +730,16 @@ otherwise. These are correctness gates, not performance measurements.
 
 ### Statistica verification
 
+Momenta gives `stat.describe` one stable ratio-key workspace for its
+five ordered fields. Finite binary64 moments accumulate integer multiples of
+`2^-1074` (and squared units); bounded chunks merge by adding their
+counts, sums and squares. The final mean and centered population variance
+are exact ratios before existing binary64 emission. For exact input types,
+the operation uses guarded centered passes rather than mergeable raw sums,
+which could exceed the exact-number limit on otherwise admissible data.
+Standalone and sliding statistics retain their own established kernels.
+See the [paired and grouped fixtures](../benchmarks/momenta/README.md).
+
 Regression shares the checked QR implementation; inference reuses
 distribution kernels. See the
 [statistical contracts](specification.md#statistics-probability-and-inference-statistica)

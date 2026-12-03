@@ -290,6 +290,7 @@ pub enum CoreOp {
     StatNormalize,
     StatFreq,
     StatMean,
+    StatDescribe,
     StatSd,
     StatQuantile,
     StatPercentile,

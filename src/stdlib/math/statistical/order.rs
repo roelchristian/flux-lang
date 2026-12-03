@@ -32,6 +32,24 @@ fn interpolate(p: &Q, len: usize, at: impl Fn(usize) -> Q, ar: Arithmetic) -> Nu
     ar.add(&lo, &ar.mul(&weight, &interval)?)
 }
 
+/// Derive all selected quantiles and extrema from one stable workspace.
+pub(super) fn five_number(xs: Series<'_>, ar: Arithmetic, call: &mut Call<'_, '_>) -> R<[V; 5]> {
+    let sorted = ordered(xs, ar, call)?;
+    let point = |a, b| {
+        call.number(
+            interpolate(&fraction(a, b), sorted.len(), |i| sorted[i].0.clone(), ar)
+                .and_then(|n| ar.value(n).map(some)),
+        )
+    };
+    Ok([
+        point(0, 1)?,
+        point(1, 1)?,
+        point(1, 4)?,
+        point(1, 2)?,
+        point(3, 4)?,
+    ])
+}
+
 fn fraction(n: usize, d: usize) -> Q {
     Q::new(BigInt::from(n), BigInt::from(d))
 }
