@@ -1,0 +1,35 @@
+name: Fabrica build and ELF contracts
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - .github/workflows/fabrica.yml
+      - tools/fabrica_*.py
+      - tools/test_fabrica_*.py
+      - docs/fabrica-*.md
+
+permissions:
+  contents: read
+
+concurrency:
+  group: fabrica-contract-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  elf-contracts:
+    name: Fabrica receipts and GNU ELF fixtures (no timing gate)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      # actions/checkout v4.2.2
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Check real x86-64 ELF fixtures and receipt validation
+        run: |
+          test "$(uname -sm)" = "Linux x86_64"
+          for tool in gcc readelf strip; do
+            command -v "$tool" || exit 1
+          done
+          python3 -B -m unittest discover -s tools -p 'test_fabrica_*.py' -v

@@ -186,12 +186,16 @@ def pgo_build(report, selected, directory):
 
 def convert(path, *, selected=None, binary=None, allow_host_specific=False, require_certified=False):
     require(not require_certified, "Fabrica build reports cannot certify performance or a release")
-    raw = path.read_bytes()
+    return convert_bytes(path.read_bytes(), path.resolve().parent, selected=selected, binary=binary,
+                         allow_host_specific=allow_host_specific)
+
+
+def convert_bytes(raw, folder, *, selected=None, binary=None, allow_host_specific=False):
+    """Validate a report snapshot; resolve artifact paths at the original report root."""
     report = json.loads(raw, object_pairs_hook=strict_object)
     require(isinstance(report, dict) and type(report["schema"]) is int and report["schema"] == 1
             and report["series"] in ("0.94.01", "0.94.02") and report["release_certified"] is False,
             "expected an experimental Fabrica 0.94.01 or 0.94.02 report")
-    folder = path.resolve().parent
     build = (matrix_build(report, selected or "control") if report["series"] == "0.94.01"
              else pgo_build(report, selected, folder))
     flags = build["rustflags"]
