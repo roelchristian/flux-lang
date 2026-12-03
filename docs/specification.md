@@ -2865,7 +2865,8 @@ and resource exhaustion remain fatal at the factory or application that
 encounters them. The existing one-shot solvers and inspectable
 `lin.lu`, `lin.qr`, and `lin.cholesky` operations are unchanged.
 
-See [a reusable LU, QR, and Cholesky example](../benchmarks/factorisatio/repeated.flx).
+Run the [Factorisatio benchmark](../benchmarks/factorisatio.py) for a checked
+comparison of repeated LU, QR, and Cholesky solves.
 
 #### Complex arithmetic
 
