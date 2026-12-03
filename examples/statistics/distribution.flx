@@ -1,6 +1,6 @@
 --- A frequency table for the observed number of events per interval.
 
-<< "df"
+<< df
 obs ::
     events: n
 observation(events: n): obs := obs {

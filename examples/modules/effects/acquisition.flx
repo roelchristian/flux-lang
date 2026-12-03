@@ -1,7 +1,7 @@
-<< "act"
-<< "res"
+<< act
+<< res
 
->> (acquisition, acquisition_error, use_error, make, pure, map, bind, using)
+>> acquisition acquisition_error use_error make pure map bind using
 
 -- A successful pending action carries its token and every outstanding
 -- release action, ordered newest first. Each force creates a fresh stack.

@@ -16,4 +16,4 @@ difference : z -> z -> z => -
 
 !^ =>
     ! print (first "flux" 7z, affine 3z 4z 2z)
-    ! print (sqdiff 3z 8z, @@ &difference (11z, 4z))
+    ! print (sqdiff 3z 8z, @@2 difference 11z 4z)

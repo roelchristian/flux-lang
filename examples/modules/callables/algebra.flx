@@ -1,4 +1,4 @@
->> (sq, add, increment)
+>> sq add increment
 
 --- A public callable declares its prefix arity and complete type.
 

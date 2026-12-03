@@ -1,5 +1,5 @@
 << "./ring.flx" : algebra
->> (stage, batch)
+>> stage batch
 
 stage(w: algebra.semiring[~a], xs: [|~a | ~m ~n]): [|~a | ~m ~n] ^ s :=
     ? (> (*/ (#. xs)) 0n)

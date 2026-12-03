@@ -1,4 +1,4 @@
->> (reader, from, run, pure, ask, map, ap, bind, local)
+>> reader from run pure ask map ap bind local
 
 reader[~env, ~a] ::
     run/1 : ~env -> ~a

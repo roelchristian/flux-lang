@@ -1,4 +1,4 @@
-<< "str"
+<< str
 
 --- Compose a normalisation function, then explicitly map it over the inputs.
 

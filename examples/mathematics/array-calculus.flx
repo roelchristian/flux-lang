@@ -1,4 +1,4 @@
-<< "arr"
+<< arr
 
 --- The trailing axis has length three, so each row gets the same offsets.
 

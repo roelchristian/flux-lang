@@ -1,4 +1,4 @@
->> (state_t, wrap, run, pure, lift, get, put, modify, map, ap, bind)
+>> state_t wrap run pure lift get put modify map ap bind
 
 state_t[~m/1, ~s, ~a] ::
     run/1 : ~s -> ~m[(~a, ~s)]

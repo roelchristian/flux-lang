@@ -1,8 +1,8 @@
 -- Explicit structures do not change the meaning of built-in arithmetic.
 
 << "monoid.flx" : m
-<< "stream"
->> (group, semiring, ring, field, sum_witness, product_witness, additive_group, ring_semiring, field_ring, difference, divide, power, polynomial, natural, boolean, integer, rational)
+<< stream
+>> group semiring ring field sum_witness product_witness additive_group ring_semiring field_ring difference divide power polynomial natural boolean integer rational
 
 group[~a] ::
     combine/2 : ~a -> ~a -> ~a

@@ -1,6 +1,6 @@
->> (aggregation, run, run_stream, run_arrow, scan, window, map, contramap, filter, product)
+>> aggregation run run_stream run_arrow scan window map contramap filter product
 
-<< "stream"
+<< stream
 << arrow
 << act
 

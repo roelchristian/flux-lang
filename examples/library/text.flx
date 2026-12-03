@@ -1,4 +1,4 @@
-<< "str" : text
+<< str : text
 
 line := text.trim "  Stra\u{df}e,FlUx,,end  "
 

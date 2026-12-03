@@ -1,4 +1,4 @@
-<< "stream" : s
+<< stream : s
 
 base := s.range 1n 3n
 words := s.from ["one" "two"]
