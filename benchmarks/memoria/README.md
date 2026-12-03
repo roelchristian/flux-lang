@@ -158,3 +158,30 @@ The table describes events, not throughput or all allocations. Scalar
 result types and actual checked operand types are consulted before elision.
 General curried calls, shaped calls and retained partials remain covered by
 their existing representation and checks. No timings are claimed.
+
+### Captura retention
+
+`benchmarks/memoria/captura.flx` retains 200 named callables. Each needs
+one scalar computed using an unrelated 512-element sequence; only the
+scalar is free in the callable body. Run both binaries on the same file:
+
+```sh
+FLUX_OPTIMIZE=1 ./flux profile benchmarks/memoria/captura.flx
+FLUX_OPTIMIZE=0 ./flux profile benchmarks/memoria/captura.flx
+```
+
+Rust 1.85 locked Linux development builds, Locus reference and Captura:
+
+| Metric | Locus | Captura, optimized | Captura, reference |
+|---|---:|---:|---:|
+| Printed result | 123900 | 123900 | 123900 |
+| Logical work units | 107,419 | 107,419 | 107,419 |
+| Peak retained frames | 405 | 5 | 405 |
+| Peak tracked live bytes | 5,013,952 | 68,384 | 5,013,952 |
+| Cumulative tracked bytes | 5,042,662 | 5,026,022 | 5,042,662 |
+
+The optimization therefore changed retention much more than cumulative
+tracked bytes in this workload. These are ledger measurements, not native
+allocator counts, process memory, timings or a guarantee for every capture.
+The CLI regression also uses a 12-frame limit: the optimized run succeeds
+and the linked reference reaches the frame limit.

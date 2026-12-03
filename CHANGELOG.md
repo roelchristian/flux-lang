@@ -28,6 +28,9 @@ for later snapshots.
 - **0.90.02:** Add explicit `:cx` conversion for numeric scalars,
   sequences, and dense arrays, without implicit complex promotion.
 
+- **Memoria II (0.92.06):** Use admitted, immutable local captures for
+  eligible escaping closures and suspended blocks instead of retaining
+  their defining frames.
 - **Memoria II (0.92.05):** Use admitted lexical slots for local and
   root reads, with bounded slot-buffer reuse on same-layout scalar tails.
 - **Memoria II (0.92.03):** Skip closed callable instance fitting and encode

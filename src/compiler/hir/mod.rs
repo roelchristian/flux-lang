@@ -25,6 +25,7 @@ pub use node::{
     BoundaryId, ConstructorDef, Definition, ExprId, ExprKind, ExprNode, Literal, MatchArm, Pattern,
     PipelineStage, RecoveryArm, Step, TableSchema, Target, ValuePattern, ValuePatternKind,
 };
+pub(crate) use program::CaptureSite;
 pub use program::HirProgram;
 pub use validate::validate;
 

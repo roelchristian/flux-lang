@@ -6,7 +6,7 @@ use super::{
     control::{succeeded, Control, Failure},
     evidence::{dynamic_schema_operation, fun_arg, result_type},
     primitives::witnessed_op,
-    Eval,
+    Eval, LexicalEnv,
 };
 use super::{evidence::ContextualMethod, measure::Event};
 use crate::{
@@ -40,17 +40,6 @@ enum MatchBinding<'a> {
 }
 
 impl Eval<'_> {
-    fn captured_env(&self, id: ExprId, env: usize) -> usize {
-        // An anonymous body that only reads globals (or its own locals) can
-        // use root directly. Keep the lexical frame when it supplies applied
-        // type/row evidence. This does not resolve or copy any binding.
-        if env != 0 && self.type_scope(env).is_none() && self.p.root_only_capture(id) {
-            0
-        } else {
-            env
-        }
-    }
-
     pub(in crate::hir_eval) fn eval(&mut self, mut id: ExprId, mut env: usize) -> R<V> {
         let p = self.p;
         let entry = (id, env);
@@ -573,7 +562,9 @@ impl Eval<'_> {
         Ok(Evaluation::Value(match &n.kind {
             ExprKind::Literal(v) => self.eval_literal(v, &n.ty, env, s)?,
             ExprKind::Load(sid) => self.load_at(env, id, *sid, s)?,
-            ExprKind::Reference(Target::Symbol(sid)) => self.load_at(env, id, *sid, s)?,
+            ExprKind::Reference(Target::Symbol(sid)) => {
+                self.snapshot_named_reference(self.load_at(env, id, *sid, s)?)
+            }
             ExprKind::Reference(Target::Constructor(id)) => {
                 let arity = p
                     .constructors
@@ -660,7 +651,7 @@ impl Eval<'_> {
                 return Ok(Evaluation::Next(*otherwise, env));
             }
             ExprKind::Closure { body, .. } => {
-                self.user_function(*body, self.captured_env(id, env), s)?
+                self.user_function(*body, self.capture_environment(id, env), s)?
             }
             ExprKind::Pipeline(stages) => {
                 let mut value = V::Unit;
@@ -774,10 +765,10 @@ impl Eval<'_> {
                 suspended: true, ..
             } => V::Action(Rc::new(Action::Block {
                 expr: id,
-                env: self.captured_env(id, env),
+                env: self.capture_environment(id, env),
             })),
             ExprKind::Block { steps, tail, .. } => {
-                return self.prepare_block(id, steps, *tail, env, s);
+                return self.prepare_block(id, steps, *tail, LexicalEnv::Linked(env), s);
             }
         }))
     }
@@ -887,6 +878,17 @@ impl Eval<'_> {
         parent: usize,
         span: Span,
     ) -> R<V> {
+        self.block_in(expr, steps, tail, LexicalEnv::Linked(parent), span)
+    }
+
+    fn block_in(
+        &mut self,
+        expr: ExprId,
+        steps: &[Step],
+        tail: Option<ExprId>,
+        parent: LexicalEnv,
+        span: Span,
+    ) -> R<V> {
         let mark = self.frames.len();
         let (value, body_type) = match self.prepare_block(expr, steps, tail, parent, span)? {
             Evaluation::Value(value) => (value, None),
@@ -908,10 +910,15 @@ impl Eval<'_> {
         expr: ExprId,
         steps: &[Step],
         tail: Option<ExprId>,
-        parent: usize,
+        parent: LexicalEnv,
         span: Span,
     ) -> R<Evaluation> {
-        let env = self.frame(parent, self.block_layout(expr, span)?, span)?;
+        let env = self.frame_with_slots(
+            parent,
+            self.block_layout(expr, span)?,
+            span,
+            super::frames::BindingSlots::default(),
+        )?;
         for step in steps {
             if let Step::Define(d) = step {
                 if !d.formals.is_empty() {
@@ -989,7 +996,7 @@ impl Eval<'_> {
                     ));
                 }
                 self.effects += 1;
-                let result = self.block(*expr, steps, *tail, *env, p.node(*expr).span);
+                let result = self.block_in(*expr, steps, *tail, env.clone(), p.node(*expr).span);
                 self.effects -= 1;
                 result
             }

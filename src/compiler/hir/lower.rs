@@ -198,6 +198,7 @@ pub(crate) fn lower_live(
     Ok(HirProgram {
         arena: lower.arena,
         root_captures: Default::default(),
+        precise_captures: Default::default(),
         early_callables: Default::default(),
         callable_descriptors: Default::default(),
         lexical_slots: Default::default(),

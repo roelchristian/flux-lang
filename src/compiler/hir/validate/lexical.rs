@@ -216,9 +216,9 @@ pub(super) fn validate_lexical_ownership(
     }
     // Each introducer encloses the use, so the furthest introducer in the
     // postorder arena is sufficient for a subtree. Root bindings have no
-    // local introducer. No per-closure walk or free-variable set is needed.
+    // local introducer. This root-only test does not need free-variable sets.
     let mut last_introducer = has_capture.then(|| vec![0; p.arena.len()]);
-    for (symbol, i) in uses {
+    for &(symbol, i) in &uses {
         if let Some(&(first, last, introducer)) = local.get(&symbol) {
             if !(first..=last).contains(&i) {
                 return Err(invalid(
@@ -276,6 +276,7 @@ pub(super) fn validate_lexical_ownership(
             })),
     );
     *p.early_callables.borrow_mut() = early;
+    super::captures::prepare(p, &begins, &uses, &local);
     if let Some(mut last_introducer) = last_introducer {
         for (i, parent) in parents.iter().copied().enumerate() {
             if let Some(parent) = parent {

@@ -444,3 +444,34 @@ bad_callback := &bad
         assert!(sink.is_empty());
     }
 }
+
+#[test]
+fn editing_public_hir_refreshes_the_admitted_free_binding_set() {
+    let mut ir = checked(
+        r#"make(x:z,y:z):z -> z := \k -> + k x
+!^ =>
+    ! print (@ (make 3z 5z) 11z)
+"#,
+    );
+    let make = ir
+        .groups
+        .iter()
+        .flatten()
+        .find(|d| d.formals.len() == 2)
+        .unwrap();
+    let replacement = make.formals[1];
+    let ExprKind::Closure { body, .. } = ir.node(make.body).kind else {
+        panic!("expected a closure");
+    };
+    let ExprKind::Call(_, args) = &ir.node(body).kind else {
+        panic!("expected two operands");
+    };
+    let read = args[1];
+    let mut output = Vec::new();
+    hir_eval::run_with_output(&ir, &mut output).unwrap();
+    assert_eq!(output, b"14\n");
+    ir.arena[read.0].kind = ExprKind::Load(replacement);
+    output.clear();
+    hir_eval::run_with_output(&ir, &mut output).unwrap();
+    assert_eq!(output, b"16\n");
+}
