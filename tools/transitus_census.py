@@ -1,0 +1,313 @@
+"""T.01: check the declared owners of the transition surfaces, never run Flux."""
+import argparse
+import collections
+import json
+from pathlib import Path
+import re
+import sys
+
+ROOT = Path(__file__).resolve().parents[1]
+MANIFEST = Path("docs/transitus-census.tsv")
+OWNERS = {"vm-owned", "native-owned", "mixed", "unsupported"}
+# Bound the inventory to authoritative types, not their textual usages. Changing
+# a type's name/path fails the gate rather than silently emptying a family.
+ENUMS = {
+    "hir": ("src/compiler/hir/node.rs", "ExprKind Target Step Pattern ValuePatternKind Literal"),
+    "operation": ("src/core/operation.rs", "CoreOp Operation"),
+    "value": ("src/runtime/value/mod.rs", "V Function Action ActionFlavor"),
+    "continuation": ("src/runtime/engine/continuatio.rs", "Step Stage Resumed"),
+    "effects": ("src/runtime/engine/contexts.rs", "Operation ContinuationPolicy Cursor Pending"),
+    "control": ("src/runtime/engine/control.rs", "Control"),
+    "eval": ("src/runtime/engine/execution.rs", "Evaluation"),
+    "vm": ("src/runtime/engine/scalar_vm.rs", "FoldDispatch"),
+    "image": ("src/compiler/hir/executable.rs", "Entry Origin Callee Binding Instruction"),
+    "kernel": ("src/compiler/hir/kernel_call.rs", "KernelFamily"),
+    "stream": ("src/stdlib/streams.rs", "Kind Step State Pull"),
+    "query": ("src/runtime/relational/query/mod.rs", "Plan"),
+    "repl": ("src/cli/repl/session.rs", "Expression"),
+}
+# Discover *all* public functions in these modules, including non-executing
+# surfaces. Do not use a run*/view* allowlist that misses differently named APIs.
+APIS = {
+    "host": "src/runtime/engine/host.rs",
+    "prepared": "src/compiler/driver.rs",
+    "source": "src/api/source.rs",
+    "path": "src/api/path.rs",
+    "eval": "src/api/eval.rs",
+    "session": "src/cli/repl/session.rs",
+}
+IDENT = r"[A-Za-z_][A-Za-z_0-9]*"
+# The bounded grammar below recognizes Rust enum item headers and skips opaque
+# balanced payloads. Unknown variant syntax is a failure, not an omitted row.
+TOKEN = re.compile(r'//[^\n]*|/\*|\*/|(?:b?r)(#*)"(.*?)"\1|"(?:\\.|[^"\\])*"|'
+                   r"'(?:\\.|[^'\\\n])'|[A-Za-z_][A-Za-z_0-9]*|\S", re.S)
+
+
+def tokens(source):
+    out = []
+    pos = 0
+    while match := TOKEN.search(source, pos):
+        word = match[0]
+        pos = match.end()
+        if word == "/*":
+            depth = 1
+            for comment in re.finditer(r"/\*|\*/", source[pos:]):
+                depth += 1 if comment[0] == "/*" else -1
+                if not depth:
+                    pos += comment.end()
+                    break
+            else:
+                raise ValueError("unterminated Rust block comment")
+        elif not word.startswith("//"):
+            out.append(word)
+    return out
+
+
+def balanced(ts, at):
+    pairs = {"(": ")", "[": "]", "{": "}"}
+    stack = [pairs[ts[at]]]
+    i = at + 1
+    while stack and i < len(ts):
+        token = ts[i]
+        i += 1
+        if token in pairs:
+            stack.append(pairs[token])
+        elif token in pairs.values() and token != stack.pop():
+            raise ValueError("mismatched item delimiters")
+    if stack:
+        raise ValueError("unclosed item delimiters")
+    return i
+
+
+def variants(ts, name):
+    starts = [i for i in range(len(ts)-1) if ts[i:i+2] == ["enum", name]]
+    if len(starts) != 1:
+        raise ValueError(f"expected exactly one enum {name}, found {len(starts)}")
+    i = starts[0] + 2
+    if ts[i] == "<":  # The inventoried generic headers only declare lifetimes.
+        while ts[i] != ">":
+            if ts[i] in ("{", ";"):
+                raise ValueError(f"unsupported generic header in {name}")
+            i += 1
+        i += 1
+    if ts[i] != "{":
+        raise ValueError(f"unsupported enum header in {name}")
+    end = balanced(ts, i) - 1
+    i += 1
+    result = []
+    while i < end:
+        while ts[i:i+2] == ["#", "["]:
+            i = balanced(ts, i+1)
+        variant = ts[i]
+        if not re.fullmatch(IDENT, variant):
+            raise ValueError(f"unsupported variant in {name}: {variant}")
+        i += 1
+        if ts[i] in ("(", "{"):
+            i = balanced(ts, i)
+        if i != end and ts[i] != ",":
+            raise ValueError(f"unsupported enum syntax after {name}::{variant}: {ts[i]}")
+        result.append(variant)
+        i += i != end
+    return unique(result, name)
+
+
+def unique(values, label):
+    values = list(values)
+    if not values or len(values) != len(set(values)):
+        raise ValueError(f"empty or duplicate names in {label}")
+    return set(values)
+
+
+def inventory(root):
+    data = {}
+    for family, (path, names) in ENUMS.items():
+        ts = tokens((root / path).read_text())
+        for name in names.split():
+            data[f"{family}.{name}"] = variants(ts, name)
+    for mod, path in APIS.items():
+        # Public items in these modules have unique names. Match item headers
+        # on token boundaries, not marker strings/comments/examples.
+        ts = tokens((root / path).read_text())
+        items = []
+        for i, token in enumerate(ts):
+            if token != "pub":
+                continue
+            j = balanced(ts, i+1) if ts[i+1] == "(" else i+1
+            while ts[j] in ("const", "async", "unsafe"):
+                j += 1
+            if ts[j] == "fn":
+                items.append(ts[j+1])
+        data[f"api.{mod}"] = unique(items, mod)
+    # Named CLI modes; default script/repl also have independent source anchors.
+    source = (root / "src/cli/commands.rs").read_text()
+    ts = tokens(source)
+    starts = [i for i in range(len(ts)-2) if ts[i:i+2] == ["const", "COMMANDS"]]
+    if len(starts) != 1:
+        raise ValueError("missing or duplicated CLI command catalogue")
+    pos = ts.index("=", starts[0]) + 1
+    if ts[pos:pos+2] != ["&", "["]:
+        raise ValueError("unsupported CLI command catalogue")
+    names = ts[pos+2:balanced(ts, pos+1)-1]
+    if not all(re.fullmatch(r'"[\w-]+"', name) for name in names[::2]) or any(
+            value != "," for value in names[1::2]):
+        raise ValueError("unsupported CLI command entry")
+    data["cli.commands"] = unique((n[1:-1] for n in names[::2]), "CLI")
+    # These independent boundaries are not members of the named CLI command enum.
+    anchors = {
+        "entry": ("src/cli/commands.rs", {"file": '("run", Path::new(file))',
+                                           "interactive": "[] => return execution_scope(repl)",
+                                           "named-repl": 'command == "repl" => return execution_scope(repl)'}),
+        "runtime": ("src/runtime/engine/host.rs", {"install-callables": "eval.define_fun(",
+                   "initialize": "eval.eval(d.body, 0)", "evaluate-entry": "eval.eval(id, 0)",
+                   "force-entry": "eval.execute(v, program.node(id).span)"}),
+        "machine": ("src/runtime/engine/scalar_vm.rs", {"activation": "struct Activation {",
+                    "return-frame": "struct Continuation {", "fold-callback-return": "fn finish_fold_callback("}),
+    }
+    for group, (path, markers) in anchors.items():
+        text = (root / path).read_text()
+        for name, marker in markers.items():
+            if marker not in text:
+                raise ValueError(f"lost {group} boundary {name}")
+        data[f"boundary.{group}"] = set(markers)
+    return data
+
+
+def require_route_selection(root):
+    """Tripwire on the reviewed selector, not a general control-flow proof."""
+    vm = tokens((root / "src/runtime/engine/scalar_vm.rs").read_text())
+    cli = tokens((root / "src/cli/config.rs").read_text())
+
+    def require(ts, snippet):
+        required = tokens(snippet)
+        if sum(ts[i:i+len(required)] == required for i in range(len(ts))) != 1:
+            raise ValueError("review default/opt-in route selection: " + snippet)
+
+    require(vm, "static ENABLED: Cell<bool> = const { Cell::new(false) };")
+    require(vm, "fn admit(program: &HirProgram) -> R<Option<Images>> { "
+                "if !ENABLED.get() { return Ok(None); }")
+    require(cli, 'let registrum = std::env::var_os("FLUX_REGISTRUM")'
+                 '.is_some_and(|value| value == "1");')
+    require(cli, "flux_lang::hir_eval::with_registrum(registrum, run)")
+
+
+def declared_scalar_ops(root):
+    """Reconcile the opt-in scalar allowlist, even when CoreOp is unchanged."""
+    ts = tokens((root / "src/compiler/hir/executable.rs").read_text())
+    matches = [i for i in range(len(ts)-2) if ts[i:i+2] == ["fn", "scalar_kernel"]]
+    if len(matches) != 1:
+        raise ValueError("expected one scalar_kernel")
+    j = ts.index("{", matches[0])
+    body = ts[j+1:balanced(ts, j)-1]
+    start = ["use", "CoreOp", ":", ":", "*", ";", "matches", "!", "(", "op", ","]
+    if body[:len(start)] != start or body[-1:] != [")"]:
+        raise ValueError("review revised scalar kernel selector")
+    arms = body[len(start):-1]
+    if any(value != "|" for value in arms[1::2]) or not all(
+            re.fullmatch(IDENT, name) for name in arms[::2]):
+        raise ValueError("review revised scalar kernel alternatives")
+    return unique(arms[::2], "scalar kernel alternatives")
+
+
+def declared_native_ops(root):
+    """Identity check only: value restrictions still belong to native admission."""
+    ts = tokens((root / "src/compiler/hir/kernel_call.rs").read_text())
+    starts = [i for i in range(len(ts)-3) if ts[i:i+3] == ["match", "operation", "{"]]
+    if len(starts) != 1:
+        raise ValueError("review revised native kernel admission")
+    j = starts[0]+2
+    body = ts[j+1:balanced(ts, j)-1]
+    deny = ["_", "=", ">", "return", "None"]
+    if body[-1:] == [","]:
+        body.pop()
+    if body[-len(deny):] != deny:
+        raise ValueError("review native default: unlisted operations must decline")
+    body = body[:-len(deny)]
+    ids = []
+    while body:
+        while True:
+            if body[:3] != ["CoreOp", ":", ":"] or not re.fullmatch(IDENT, body[3]):
+                raise ValueError("review native admission patterns")
+            ids.append(body[3])
+            body = body[4:]
+            if body[:1] != ["|"]:
+                break
+            body = body[1:]
+        if body[:2] != ["=", ">"]:
+            raise ValueError("review native admission guard")
+        body = body[2:]
+        block = body[:1] == ["{"]
+        body = body[int(block):]
+        if body[:3] != ["KernelFamily", ":", ":"] or not re.fullmatch(IDENT, body[3]):
+            raise ValueError("review native family selector")
+        body = body[4:]
+        if block:
+            if body[:1] != ["}"]:
+                raise ValueError("review native family block")
+            body = body[1:]
+        if body[:1] == [","]:
+            body = body[1:]
+        elif not block:
+            raise ValueError("review native family separator")
+    return unique(ids, "native kernel alternatives")
+
+
+def check(root, manifest=None):
+    actual = inventory(root)
+    require_route_selection(root)
+    policies, rows = {}, {}
+    for num, text in enumerate((manifest or root / MANIFEST).read_text().splitlines(), 1):
+        if not text or text.startswith("#"):
+            continue
+        parts = text.split("\t")
+        if parts[0] == "policy":
+            if len(parts) != 6:
+                raise ValueError(f"malformed policy at line {num}")
+            _, key, owner, domain, path, anchor = parts
+            if key in policies or owner not in OWNERS or not domain or not anchor:
+                raise ValueError(f"invalid/duplicate policy at line {num}")
+            if anchor not in (root / path).read_text():
+                raise ValueError(f"lost evidence {key}: {path}: {anchor}")
+            policies[key] = dict(owner=owner, domain=domain, evidence=f"{path}: {anchor}")
+        elif len(parts) == 3:
+            family, key, ids = parts
+            for name in ids.split():
+                if (family, name) in rows:
+                    raise ValueError(f"duplicate declaration {family}::{name}")
+                rows[family, name] = key
+        else:
+            raise ValueError(f"malformed row at line {num}")
+    expected = {(family, name) for family, members in actual.items() for name in members}
+    missing, retired = expected - rows.keys(), rows.keys() - expected
+    if missing or retired:
+        render = lambda entries: ", ".join("::".join(pair) for pair in sorted(entries))
+        raise ValueError(f"unclassified: {render(missing)}; no longer present: {render(retired)}")
+    for policy, found in (("scalar-payload", declared_scalar_ops(root)),
+                          ("native-site", declared_native_ops(root))):
+        reviewed = {name for (family, name), category in rows.items()
+                    if family == "operation.CoreOp" and category == policy}
+        if reviewed != found:
+            raise ValueError(f"{policy} eligibility identities changed: {sorted(reviewed ^ found)}")
+    if set(rows.values()) != set(policies):
+        raise ValueError("unresolved or unused policy")
+    return [{"family": family, "name": name, "policy": policy, **policies[policy]}
+            for (family, name), policy in sorted(rows.items())]
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--json", action="store_true", help="emit every row and its ownership domain")
+    args = parser.parse_args()
+    try:
+        rows = check(ROOT)
+    except (ValueError, OSError, IndexError) as error:
+        sys.exit(f"transitus census: {error}")
+    if args.json:
+        print(json.dumps(rows, indent=2))
+    else:
+        counts = collections.Counter(row["owner"] for row in rows)
+        print(f"{len(rows)} declared constructs; " + ", ".join(f"{k}={v}" for k, v in sorted(counts.items())))
+        print("Ownership is scoped to each stated domain; this inventory does not authorize cutover.")
+
+
+if __name__ == "__main__":
+    main()
