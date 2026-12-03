@@ -170,6 +170,9 @@ fn evaluate_observed(
         execution,
         cancellation: token,
     } = observed;
+    // Admit (or decline) the experimental scalar image before any runtime
+    // charge, initializer, or host interaction. No replay after selection.
+    let executable = super::scalar_vm::admit(program)?;
     // Install even for ordinary nested runs, so their execution is isolated
     // from a calling host's unrelated token.
     let _io = crate::hir_eval::io_budget::Scope::enter();
@@ -210,6 +213,7 @@ fn evaluate_observed(
         effects: 0,
         suppress_dag: false,
         execution_metrics: execution,
+        executable: executable.as_ref(),
         controlled: token.is_some(),
         numerical_metrics: numerical.is_some().then(NumericalMetrics::default),
         resource_watermarks: resource.is_some().then_some(super::ResourceWatermarks {

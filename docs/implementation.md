@@ -356,6 +356,35 @@ layout, not an unchanged allocation model or process heap footprint.
 is now a check on the fallback path, not a per-binding hash probe. See the
 [matched Locus measurements](../benchmarks/LOCUS.md).
 
+### Registrum scalar execution (experimental)
+
+The ordinary interpreter is the reference and remains the default.
+`FLUX_REGISTRUM=1 flux FILE` (also `run-hir`, `profile`, and `phases`)
+can execute the privately verified Forma Machinae scalar image. This is a
+developer experiment, not a stability or performance guarantee. It admits
+the complete supported root declaration cohort before running any initializer
+or charging an expression; an unsupported image declines cleanly to HIR.
+The surrounding authored action entry remains in the reference interpreter.
+No work already performed is replayed after selecting a scalar activation.
+
+Registrum shares checked lexical frames, application admission, scalar
+kernels and literal guards with HIR. Its tracked temporary register windows
+and continuation stack do not allocate a native Rust frame per scalar call:
+non-tail calls save explicit continuations and tail transfers replace the
+active window. Expression scopes still observe the same configured depth,
+numeric limits, fuel and cooperative cancellation checkpoints. Scratch
+register/continuation leases raise tracked peak memory in some workloads; the
+prototype does not claim lower RSS or superior throughput. A failed lease
+after execution begins is fatal, not a reason to attempt the expression twice.
+
+With `FLUX_EXECUTION_METRICS=1 flux phases FILE`, the
+`scalar_vm_instructions` row is zero in reference or declined runs and counts
+actual instruction dispatches in the experiment. This is not a work-unit
+counter. Reference HIR dispatch counts naturally fall when Registrum handles
+scalar operations; the measured logical resource contract remains shared.
+The experimental image is built once at host entry and verified before
+execution; its construction is included in this prototype's `eval_ns`.
+
 ## Callable descriptors
 
 Independent HIR admission derives one immutable descriptor for each named

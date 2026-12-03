@@ -806,3 +806,153 @@ produce(x:z):z -> z :=
         assert_eq!(output.stdout, b"(15, 6)\n");
     }
 }
+
+#[test]
+fn registrum_matches_scalar_calls_control_and_authored_fault_order() {
+    let file = script(
+        r#"base := + 3n 4n
+sum(x:n):n := ? =>
+    = x 0n : base
+    _ : + x (sum (- x 1n))
+even(x:n):b := ? =>
+    = x 0n : 1b
+    _ : odd (- x 1n)
+odd(x:n):b := ? =>
+    = x 0n : 0b
+    _ : even (- x 1n)
+pick(x:q):q := ? =>
+    = x 0q : 7q
+    _ : / 1q x
+bad(x:q):q := + (/ 1q x) (/ 0q 0q)
+!^ =>
+    ! print "before"
+    ! print sum 9n
+    ! print odd 30n
+    ! print pick 0q
+    ! print bad 0q
+"#,
+    );
+    let invocation = |frontend: &[&str], optimize, vm, work: usize, depth: u16| {
+        flux()
+            .env("FLUX_REGISTRUM", vm)
+            .env("FLUX_OPTIMIZE", optimize)
+            .env("FLUX_MAX_WORK", work.to_string())
+            .env("FLUX_MAX_DEPTH", depth.to_string())
+            .args(frontend)
+            .arg(file.join("test.flx"))
+            .output()
+            .unwrap()
+    };
+    for frontend in [vec![], vec!["run-hir"]] {
+        for optimize in ["0", "1"] {
+            let mut checked_failure = false;
+            for (work, depth) in [
+                (20, 128),
+                (200, 128),
+                (284, 128),
+                (1_000_000, 7),
+                (1_000_000, 128),
+            ] {
+                let reference = invocation(&frontend, optimize, "0", work, depth);
+                let vm = invocation(&frontend, optimize, "1", work, depth);
+                assert_eq!(reference.status, vm.status);
+                assert_eq!(reference.stdout, vm.stdout);
+                assert_eq!(reference.stderr, vm.stderr);
+                assert!(!vm.status.success());
+                if work == 1_000_000 && depth == 128 {
+                    assert_eq!(vm.stdout, b"before\n52\n0b\n7\n");
+                    assert!(text(&vm.stderr).contains(":14:"), "{}", text(&vm.stderr));
+                    assert!(text(&vm.stderr).contains("division by zero"));
+                    checked_failure = true;
+                }
+            }
+            assert!(checked_failure);
+        }
+    }
+}
+
+#[test]
+fn registrum_counts_executed_instructions_and_keeps_exact_work_boundary() {
+    let file = script(
+        r#"sum(x:n):n := ? =>
+    = x 0n : 0n
+    _ : + x (sum (- x 1n))
+!^ =>
+    ! print sum 11n
+"#,
+    );
+    for optimize in ["0", "1"] {
+        let run = |vm: &str, mode: &str, work: &str| {
+            flux()
+                .env("FLUX_REGISTRUM", vm)
+                .env("FLUX_OPTIMIZE", optimize)
+                .env("FLUX_MACHINA_METRICS", "1")
+                .env("FLUX_EXECUTION_METRICS", "1")
+                .env("FLUX_MAX_WORK", work)
+                .arg(mode)
+                .arg(file.join("test.flx"))
+                .output()
+                .unwrap()
+        };
+        let metric = |output: &Output, name: &str| {
+            text(&output.stderr)
+                .lines()
+                .filter_map(|line| line.split_once('\t'))
+                .find_map(|(key, value)| (key == name).then(|| value.parse::<usize>().unwrap()))
+                .unwrap()
+        };
+        let reference = run("0", "phases", "1000000");
+        let vm = run("1", "phases", "1000000");
+        assert!(reference.status.success(), "{}", text(&reference.stderr));
+        assert!(vm.status.success(), "{}", text(&vm.stderr));
+        assert!(vm.stdout.starts_with(b"66\n"));
+        assert_eq!(metric(&reference, "scalar_vm_instructions"), 0);
+        assert!(metric(&vm, "scalar_vm_instructions") > 100);
+        let work = metric(&vm, "work_units");
+        assert_eq!(metric(&reference, "work_units"), work);
+        assert_eq!(
+            metric(&reference, "call_preparations"),
+            metric(&vm, "call_preparations")
+        );
+        for (fuel, success) in [(work, true), (work - 1, false)] {
+            let fuel = fuel.to_string();
+            let reference = run("0", "run-hir", &fuel);
+            let vm = run("1", "run-hir", &fuel);
+            assert_eq!(reference.status, vm.status);
+            assert_eq!(reference.stdout, vm.stdout);
+            assert_eq!(reference.stderr, vm.stderr);
+            assert_eq!(vm.status.success(), success);
+        }
+    }
+}
+
+#[test]
+fn registrum_declines_unsupported_cohorts_and_keeps_unselected_atoms_lazy() {
+    let unsupported = script("xs := [1z 2z]\n!^ =>\n    ! print xs\n");
+    let output = flux()
+        .env("FLUX_REGISTRUM", "1")
+        .env("FLUX_EXECUTION_METRICS", "1")
+        .arg("phases")
+        .arg(unsupported.join("test.flx"))
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    assert!(text(&output.stderr).contains("scalar_vm_instructions\t0"));
+    assert!(output.stdout.starts_with(b"[1 2]\n"));
+    let lazy = script(
+        "x := ? =>\n    1b : 7z\n    _ : 12345678901234567890123456789012345678901234567890z\n!^ =>\n    ! print x\n",
+    );
+    let call = |enabled| {
+        flux()
+            .env("FLUX_REGISTRUM", enabled)
+            .env("FLUX_MAX_EXACT_BITS", "8")
+            .arg(lazy.join("test.flx"))
+            .output()
+            .unwrap()
+    };
+    let reference = call("0");
+    let vm = call("1");
+    assert!(vm.status.success(), "{}", text(&vm.stderr));
+    assert_eq!(reference.stdout, vm.stdout);
+    assert_eq!(vm.stdout, b"7\n");
+}

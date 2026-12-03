@@ -50,6 +50,7 @@ macro_rules! counters {
 
 counters! {
     hir_dispatches: HirDispatch,
+    scalar_vm_instructions: ScalarVmInstruction,
     lexical_lookups: LexicalLookup,
     lexical_frame_probes: LexicalProbe,
     lexical_slot_reads: LexicalSlotRead,

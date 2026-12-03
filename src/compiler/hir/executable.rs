@@ -1,5 +1,5 @@
 //! Private, typed register image derived from independently admitted HIR.
-//! This milestone compiles and verifies the image; no evaluator consumes it.
+//! Registrum optionally executes the verified scalar image.
 mod lower;
 mod verify;
 
@@ -28,20 +28,20 @@ const SCALARS: [Prim; 9] = [
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 struct Ty(u8);
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-struct Reg(u16);
+pub(crate) struct Reg(pub(crate) u16);
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-struct Pc(u32);
+pub(crate) struct Pc(pub(crate) u32);
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-struct FunctionId(u32);
+pub(crate) struct FunctionId(pub(crate) u32);
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-struct GlobalSlot(u32);
+pub(crate) struct GlobalSlot(pub(crate) u32);
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-struct ConstId(u32);
+pub(crate) struct ConstId(pub(crate) u32);
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-struct CallId(u32);
+pub(crate) struct CallId(pub(crate) u32);
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum Origin {
+pub(crate) enum Origin {
     Named { group: u32, slot: u32 },
     Entry,
 }
@@ -54,19 +54,19 @@ enum Entry {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum Callee {
+pub(crate) enum Callee {
     Scalar(CoreOp),
     Direct(FunctionId),
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum Binding {
+pub(crate) enum Binding {
     Formal(Reg),
     Global(GlobalSlot),
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
-enum Instruction {
+pub(crate) enum Instruction {
     /// Begin an authored expression; the future machine charges it here.
     Enter,
     Constant {
@@ -100,9 +100,9 @@ enum Instruction {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
-struct Located {
-    source: ExprId,
-    op: Instruction,
+pub(crate) struct Located {
+    pub(crate) source: ExprId,
+    pub(crate) op: Instruction,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -118,19 +118,19 @@ struct Constant {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
-struct CallSite {
-    callee: Callee,
-    operands: Box<[Reg]>,
-    lift: Option<LiftMode>,
-    evidence: Option<Operation>,
+pub(crate) struct CallSite {
+    pub(crate) callee: Callee,
+    pub(crate) operands: Box<[Reg]>,
+    pub(crate) lift: Option<LiftMode>,
+    pub(crate) evidence: Option<Operation>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
-struct Function {
-    origin: Origin,
-    start: Pc,
+pub(crate) struct Function {
+    pub(crate) origin: Origin,
+    pub(crate) start: Pc,
     end: Pc,
-    arity: u16,
+    pub(crate) arity: u16,
     result: Ty,
     registers: Box<[Ty]>,
 }
@@ -143,16 +143,22 @@ struct Group {
 
 #[derive(Debug, Eq, PartialEq)]
 pub(crate) struct ExecutableModule {
-    code: Vec<Located>,
-    functions: Vec<Function>,
+    pub(crate) code: Vec<Located>,
+    pub(crate) functions: Vec<Function>,
     /// Install callable shells before each group's eager initializers.
     groups: Vec<Group>,
-    globals: Vec<FunctionId>,
+    pub(crate) globals: Vec<FunctionId>,
     entry: Option<Entry>,
     constants: Vec<Constant>,
-    sites: Vec<CallSite>,
+    pub(crate) sites: Vec<CallSite>,
     types: [Prim; SCALARS.len()],
     sources: Vec<Source>,
+}
+
+impl Function {
+    pub(crate) fn register_count(&self) -> usize {
+        self.registers.len()
+    }
 }
 
 fn scalar(ty: &crate::types::Type) -> Option<Ty> {
@@ -227,6 +233,20 @@ fn diagnose(span: Span, message: &str) -> Error {
 }
 
 impl ExecutableModule {
+    pub(crate) fn span(&self, id: ExprId) -> Span {
+        self.sources[id.0].span
+    }
+
+    pub(crate) fn register_primitive(&self, function: FunctionId, register: Reg) -> Prim {
+        let id = self.functions[function.0 as usize].registers[usize::from(register.0)];
+        self.types[usize::from(id.0)]
+    }
+
+    pub(crate) fn constant(&self, id: ConstId) -> (&Literal, Prim) {
+        let constant = &self.constants[id.0 as usize];
+        (&constant.literal, self.types[usize::from(constant.ty.0)])
+    }
+
     /// Compile below the HIR admission boundary. A clean decline is different
     /// from a malformed compiler image.
     pub(crate) fn admit(ir: ExecutionIr<'_>) -> Result<Option<Self>, Error> {
