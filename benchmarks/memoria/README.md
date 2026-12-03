@@ -138,8 +138,10 @@ no output rendering. For two locked binaries on the same source, use:
 FLUX_OPTIMIZE=0 FLUX_EXECUTION_METRICS=1 FLUX_MACHINA_METRICS=1   ./flux phases benchmarks/memoria/applicatio.flx
 ```
 
-Example Rust 1.85 Linux development build, before and after Applicatio
-(with admitted Signatura callables in both, before Testimonium integration):
+Example Rust 1.85 Linux development builds, comparing the standalone
+Testimonium control with the integrated Applicatio candidate, which also
+includes the complex-number changes. This workload does not use context
+dependent on those changes. Both optimization policies gave the same counts:
 
 | Event | Before | After |
 |---|---:|---:|

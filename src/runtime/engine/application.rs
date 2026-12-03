@@ -128,13 +128,32 @@ impl Eval<'_> {
         out: &Type,
         span: Span,
     ) -> R<V> {
+        let mark = self.frames.len();
+        let pending = self.prepare_scalar_dyadic(f, a, next, b, out, span)?;
+        self.finish_application(pending, mark, true)
+    }
+
+    /// Consume the inline packet before entering a recursively reentered
+    /// evaluator. In debug builds our bridge must not carry these transient
+    /// operands through the entire nested application.
+    #[inline(never)]
+    fn prepare_scalar_dyadic(
+        &mut self,
+        f: &V,
+        a: (V, &Type),
+        next: impl FnOnce() -> R<V>,
+        b: &Type,
+        out: &Type,
+        span: Span,
+    ) -> R<Evaluation> {
         self.elide_scalar_prefix(span)?;
-        self.apply_args(
+        self.prepare_apply(
             f.clone(),
             CallArgs::Binary([a.0, next()?]),
             Some(CallArgs::Binary([a.1.clone(), b.clone()])),
             Some(out.clone()),
             span,
+            None,
         )
     }
 
@@ -212,18 +231,22 @@ impl Eval<'_> {
             _ => None,
         });
         let frame_free = checked_output.is_some_and(frame_free_type);
-        let (value, body_type) =
-            match self.prepare_apply(f, args, supplied_types, out_type, span, None)? {
-                Evaluation::Value(value) => (value, None),
-                Evaluation::Next(body, scope) | Evaluation::Guarded(body, scope) => {
-                    (self.eval(body, scope)?, Some((body, scope)))
-                }
-                Evaluation::ShapeReturn(body, scope, mut guard) => {
-                    let value = self.eval(body, scope)?;
-                    self.check_shape_return(&mut guard, &value)?;
-                    (value, Some((body, scope)))
-                }
-            };
+        let pending = self.prepare_apply(f, args, supplied_types, out_type, span, None)?;
+        self.finish_application(pending, mark, frame_free)
+    }
+
+    fn finish_application(&mut self, pending: Evaluation, mark: usize, frame_free: bool) -> R<V> {
+        let (value, body_type) = match pending {
+            Evaluation::Value(value) => (value, None),
+            Evaluation::Next(body, scope) | Evaluation::Guarded(body, scope) => {
+                (self.eval(body, scope)?, Some((body, scope)))
+            }
+            Evaluation::ShapeReturn(body, scope, mut guard) => {
+                let value = self.eval(body, scope)?;
+                self.check_shape_return(&mut guard, &value)?;
+                (value, Some((body, scope)))
+            }
+        };
         self.finish_frame_scope(mark, &value, |eval| {
             frame_free
                 || body_type

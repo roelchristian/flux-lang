@@ -187,37 +187,111 @@ impl Eval<'_> {
                         }
                     }
                 }
-                let f = match target {
-                    Target::Symbol(sid) => Some(self.load(env, *sid, s)?),
-                    Target::Builtin(_)
-                    | Target::Contextual(..)
-                    | Target::OrderedContext(..)
-                    | Target::NominalContext(..)
-                    | Target::Projection(_)
-                    | Target::Constructor(_) => None,
-                };
-                let args = if ids.len() <= 2
-                    && matches!(
-                        target,
-                        Target::Symbol(_)
-                            | Target::NominalContext(..)
-                            | Target::Builtin(CoreOp::Apply | CoreOp::ApplyTuple)
-                    ) {
-                    CallArgs::try_from_exact(ids.iter().map(|&operand| self.eval(operand, env)))?
-                } else {
-                    if !ids.is_empty() {
-                        self.record(Event::DirectValueBuffer);
+                if let Target::Builtin(op) = target {
+                    if !matches!(op, CoreOp::Apply | CoreOp::ApplyTuple)
+                        && !matches!(
+                            &n.evidence,
+                            Some(crate::core::operation::Operation::ScalarLift)
+                        )
+                    {
+                        return self.eval_native_call(id, env, *op, ids);
                     }
-                    let mut values = Vec::with_capacity(ids.len());
-                    for &operand in ids {
-                        values.push(self.eval(operand, env)?);
-                    }
-                    CallArgs::Owned(values)
-                };
-                self.dispatch_call(id, env, f, args, mark)
+                }
+                self.eval_application_call(id, env, target, ids, mark)
             }
             _ => self.eval_noncall(id, env),
         }
+    }
+
+    /// Keep ordinary native recursive bridges on the owned-vector protocol.
+    /// The inline packet only serves routes which consume it, and must not
+    /// enlarge every recursively reentered native evaluator activation.
+    #[inline(never)]
+    fn eval_native_call(
+        &mut self,
+        id: ExprId,
+        env: usize,
+        op: CoreOp,
+        ids: &[ExprId],
+    ) -> R<Evaluation> {
+        let n = self.p.node(id);
+        let s = n.span;
+        if !ids.is_empty() {
+            self.record(Event::DirectValueBuffer);
+        }
+        let values = self.eval_owned_operands(ids, env)?;
+        let declared = match &n.evidence {
+            Some(crate::core::operation::Operation::Numeric { result, .. }) => result,
+            _ => &n.ty,
+        };
+        let ty = self.type_for_dispatch(declared, env);
+        let value = if let Some(op) = witnessed_op(op) {
+            let inputs = ids
+                .iter()
+                .map(|id| self.type_at(&self.p.node(*id).ty, env))
+                .collect::<Vec<_>>();
+            self.witnessed_core(op, values, &inputs, &ty, n.table_schema.as_ref(), s)?
+        } else {
+            let layout = if dynamic_schema_operation(op) && self.type_scope(env).is_some() {
+                self.p.instance_schema(&ty)
+            } else {
+                None
+            };
+            self.core(
+                op,
+                values,
+                &ty,
+                layout.as_ref().or(n.table_schema.as_ref()),
+                n.lift_mode,
+                s,
+            )?
+        };
+        Ok(Evaluation::Value(value))
+    }
+
+    #[inline(never)]
+    fn eval_owned_operands(&mut self, ids: &[ExprId], env: usize) -> R<Vec<V>> {
+        let mut values = Vec::with_capacity(ids.len());
+        for &operand in ids {
+            values.push(self.eval(operand, env)?);
+        }
+        Ok(values)
+    }
+
+    #[inline(never)]
+    fn eval_application_call(
+        &mut self,
+        id: ExprId,
+        env: usize,
+        target: &Target,
+        ids: &[ExprId],
+        mark: &mut usize,
+    ) -> R<Evaluation> {
+        let s = self.p.node(id).span;
+        let f = match target {
+            Target::Symbol(sid) => Some(self.load(env, *sid, s)?),
+            Target::Builtin(_)
+            | Target::Contextual(..)
+            | Target::OrderedContext(..)
+            | Target::NominalContext(..)
+            | Target::Projection(_)
+            | Target::Constructor(_) => None,
+        };
+        let args = if ids.len() <= 2
+            && matches!(
+                target,
+                Target::Symbol(_)
+                    | Target::NominalContext(..)
+                    | Target::Builtin(CoreOp::Apply | CoreOp::ApplyTuple)
+            ) {
+            CallArgs::try_from_exact(ids.iter().map(|&operand| self.eval(operand, env)))?
+        } else {
+            if !ids.is_empty() {
+                self.record(Event::DirectValueBuffer);
+            }
+            CallArgs::Owned(self.eval_owned_operands(ids, env)?)
+        };
+        self.dispatch_call(id, env, f, args, mark)
     }
 
     fn dispatch_call(
@@ -336,38 +410,7 @@ impl Eval<'_> {
                     );
                 }
             }
-            Target::Builtin(op) => {
-                let ty = match &n.evidence {
-                    Some(crate::core::operation::Operation::Numeric { result, .. }) => result,
-                    _ => &n.ty,
-                };
-                let ty = self.type_for_dispatch(ty, env);
-                if let Some(op) = witnessed_op(*op) {
-                    self.witnessed_core(
-                        op,
-                        args.into_vec(),
-                        &arg_types(self),
-                        &ty,
-                        n.table_schema.as_ref(),
-                        s,
-                    )?
-                } else {
-                    let layout = if dynamic_schema_operation(*op) && self.type_scope(env).is_some()
-                    {
-                        self.p.instance_schema(&ty)
-                    } else {
-                        None
-                    };
-                    self.core(
-                        *op,
-                        args.into_vec(),
-                        &ty,
-                        layout.as_ref().or(n.table_schema.as_ref()),
-                        n.lift_mode,
-                        s,
-                    )?
-                }
-            }
+            Target::Builtin(_) => return Err(invariant(s, "invalid application dispatch target")),
             Target::Contextual(op, head) => {
                 let method = self.contextual_method(*op, *head, env).ok_or_else(|| {
                     invariant(s, "missing admitted contextual constructor witness")
