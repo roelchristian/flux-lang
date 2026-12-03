@@ -13,17 +13,10 @@ pub fn documentation_comments(source: &str) -> Result<Vec<DocComment<'_>>, Error
     let mut at = 0;
     for token in tokens.iter().map(Some).chain([None]) {
         let end = token.map_or(source.len(), |token| token.start);
-        while at < end {
-            if source[at..].starts_with("--") || source[at..].starts_with("{-") {
-                let comment_end = lexer::source_comment_end(source, at)?;
-                if source[at..].starts_with("{-") {
-                    block_comments.push(at..comment_end);
-                }
-                at = comment_end;
-            } else {
-                at += 1; // Gaps outside comments contain only ASCII whitespace.
-            }
-        }
+        block_comments.extend(
+            lexer::gap_comments(source, at..end)
+                .filter_map(|(kind, span)| (kind == lexer::CommentKind::Block).then_some(span)),
+        );
         if let Some(token) = token {
             at = token.end;
         }

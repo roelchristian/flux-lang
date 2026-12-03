@@ -82,10 +82,6 @@ struct Capture {
     origins: Vec<Origin>,
 }
 
-pub(super) fn key_source_follows(token: &str) -> bool {
-    !modern::boundary(token)
-}
-
 pub(crate) fn is_capture(stmt: &Stmt) -> bool {
     matches!(stmt, Stmt::Def { name, params, .. }
         if params.is_empty() && name.starts_with(CAPTURE_PREFIX))

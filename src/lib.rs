@@ -42,9 +42,7 @@ pub use hir_eval::{
 };
 pub use host_capabilities::{HostCapabilities, HostCapability, HostEnvironment};
 pub use tooling::{
-    builtin_documentation, documentation_comments, format_path, format_source, migrate_current,
-    migrate_current_graph, migrate_path, DocComment, MigrationFile, MigrationGraph,
-    MigrationTarget,
+    builtin_documentation, documentation_comments, format_path, format_source, DocComment,
 };
 
 /// Current language release, independent of the Cargo package version.

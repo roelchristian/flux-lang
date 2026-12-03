@@ -189,7 +189,7 @@ impl Parser {
         position: OperatorPosition,
         mut lookup: impl FnMut(usize) -> Result<Option<Binding>, E>,
     ) -> Result<Option<OperatorForm>, E> {
-        if self.grammar.economia() {
+        if self.uses_current_morphology() {
             if let Some((operation, width)) =
                 crate::core::comprehensio::product_form(self.at(start))
             {

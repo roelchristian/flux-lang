@@ -340,7 +340,7 @@ impl Parser {
             Modern {
                 projections: &projections,
                 cx,
-                anonymous_compat: self.surface_syntax() == SyntaxPolicy::Historical,
+                anonymous_compat: !self.uses_current_morphology(),
             },
             0,
             closing,
@@ -568,11 +568,6 @@ impl Parser {
         let start = token.start;
         let adjacent = self.offset() == token.end;
         use super::super::operator_form::{OperatorForm, OperatorPosition};
-        if let Some(at) = self.legacy_key_boundary_at(self.pos - 1) {
-            if let Some(trace) = &mut self.migration_trace {
-                trace.key_separations.push(at);
-            }
-        }
         let operator = self.resolved_operator_form(self.pos - 1, OperatorPosition::Tacit)?;
         let layout = operator
             .as_ref()

@@ -3,7 +3,7 @@ use crate::{
     builtins,
     diagnostic::{Category, Diagnostic, Related, Span},
     lexer::Token,
-    parser::{ImportedModule, ModuleMember, ModuleSyntax, Program, Stmt, SyntaxPolicy},
+    parser::{ImportedModule, ModuleMember, ModuleSyntax, Program, Stmt},
     semantic::ModuleInput,
     Error,
 };
@@ -155,34 +155,23 @@ struct Loader<'a> {
     complete: HashMap<PathBuf, usize>,
     root_text: Option<Arc<str>>,
     formatting: bool,
-    reader: Option<&'a dyn GraphReader>,
     repl_cache: Option<&'a mut ReplSourceCache>,
 }
 
-/// A tool-supplied source reader for graph operations that cannot use the
-/// current grammar. The ordinary entry points never construct a reader.
-pub(crate) trait GraphReader {
-    fn syntax(&self, source: &str, base: usize, is_root: bool) -> Result<ModuleSyntax, Error>;
-    fn source_override(&self, path: &Path) -> Option<Arc<str>>;
-    fn graph_metadata(&self) -> bool;
-}
-
 #[derive(Clone, Copy)]
-pub(crate) enum RootIdentity {
+enum RootIdentity {
     File,
     Virtual,
 }
 
-pub(crate) fn load_graph(
+fn load_graph(
     path: &Path,
     identity: RootIdentity,
     root_source: Option<&str>,
     formatting: bool,
-    reader: Option<&dyn GraphReader>,
 ) -> Result<LoadedProgram, LoadError> {
     let mut loader = Loader {
         formatting,
-        reader,
         ..Loader::default()
     };
     let result = match identity {
@@ -215,24 +204,18 @@ pub fn read_fragment(path: impl AsRef<Path>) -> Result<(PathBuf, String), LoadEr
 
 /// Load a root program and its explicit local source imports.
 pub fn load(path: impl AsRef<Path>) -> Result<LoadedProgram, LoadError> {
-    load_graph(path.as_ref(), RootIdentity::File, None, false, None)
+    load_graph(path.as_ref(), RootIdentity::File, None, false)
 }
 
 /// Load a graph with root-only formatting and migration metadata.
 pub(crate) fn load_for_format(path: impl AsRef<Path>) -> Result<LoadedProgram, LoadError> {
-    load_graph(path.as_ref(), RootIdentity::File, None, true, None)
+    load_graph(path.as_ref(), RootIdentity::File, None, true)
 }
 
 /// Load a source string with an explicit path identity and import base. The
 /// root file itself is not opened; only its declared dependencies are.
 pub fn load_virtual(path: impl AsRef<Path>, source: &str) -> Result<LoadedProgram, LoadError> {
-    load_graph(
-        path.as_ref(),
-        RootIdentity::Virtual,
-        Some(source),
-        false,
-        None,
-    )
+    load_graph(path.as_ref(), RootIdentity::Virtual, Some(source), false)
 }
 
 /// A single virtual lexical module assembled from pieces that retain their
@@ -343,7 +326,7 @@ fn load_parts<S: AsRef<str>>(
         }
         let mut text = String::with_capacity(bytes);
         let base = loader.next_base;
-        let mut syntax = flush_layout.then(|| ModuleSyntax::empty(SyntaxPolicy::Canonical));
+        let mut syntax = flush_layout.then(ModuleSyntax::empty);
         for (i, (origin, piece)) in parts.iter().enumerate() {
             if i > 0 {
                 text.push('\n');
@@ -363,7 +346,7 @@ fn load_parts<S: AsRef<str>>(
         }
         let syntax = match syntax {
             Some(syntax) => syntax,
-            None => ModuleSyntax::new(&text, base, SyntaxPolicy::Canonical)?,
+            None => ModuleSyntax::new(&text, base)?,
         };
         let idx = loader.visit(
             root.clone(),
@@ -613,23 +596,18 @@ impl Loader<'_> {
         }
         let text = match source {
             Some(source) => source,
-            None => match self.reader.and_then(|reader| reader.source_override(&path)) {
-                Some(source) => source,
-                None => read_source(&path, at)?,
-            },
+            None => read_source(&path, at)?,
         };
         let (base, mut syntax) = match overlay {
             Some(overlay) => overlay,
             None => {
                 let base = self.source(path.clone(), text.clone(), at)?;
                 let syntax = if let Some(cache) = &mut self.repl_cache {
-                    let mut syntax = ModuleSyntax::empty(SyntaxPolicy::Canonical);
+                    let mut syntax = ModuleSyntax::empty();
                     cache.append(&mut syntax, text.clone(), base)?;
                     syntax
-                } else if let Some(reader) = self.reader {
-                    reader.syntax(&text, base, import.is_none())?
                 } else {
-                    ModuleSyntax::new(&text, base, SyntaxPolicy::Canonical)?
+                    ModuleSyntax::new(&text, base)?
                 };
                 (base, syntax)
             }
@@ -672,8 +650,7 @@ impl Loader<'_> {
             });
         }
         let tag = namespace(&path);
-        let metadata = self.reader.is_some_and(GraphReader::graph_metadata)
-            || (self.formatting && import.is_none());
+        let metadata = self.formatting && import.is_none();
         let program = syntax.parse(Some(&tag), &interfaces, metadata)?;
         if import.is_some() && program.entry.is_some() {
             return Err(issue(

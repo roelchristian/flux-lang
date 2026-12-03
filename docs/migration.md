@@ -9,9 +9,13 @@ is rejected; `FLUX_HISTORICAL_SYNTAX` no longer changes source admission.
 
 ## Convert to the current draft
 
+Use the [frozen converter](#frozen-converter-handoff), not the current
+`flux` executable. These commands assume you set `ARCHIVED_FLUX` to its
+absolute path. Its `--to current` means its own canonical draft (0.89).
+
 ```sh
-flux migrate --from 0.51 --to current ./ledger.flx
-flux migrate --from 0.51 --to current --graph ./ledger.flx
+"$ARCHIVED_FLUX" migrate --from 0.51 --to current ./ledger.flx
+"$ARCHIVED_FLUX" migrate --from 0.51 --to current --graph ./ledger.flx
 ```
 
 Specify the source draft explicitly. `--to current` (or the running tool’s draft)
@@ -99,7 +103,7 @@ executable does not accept historical execution.
 ## Intermediate conversion targets
 
 For recovery, the following explicit source-only conversions remain available
-on the current executable and on the pinned tool. These commands target
+only on the pinned tool. These commands target
 older intermediate grammars, not the current draft; they do not run or
 replace source files.
 
@@ -131,8 +135,36 @@ readers separate these boundaries during forward migration.
 The graph loader resolves identities, source locations, imports and limits.
 Only migration tooling selects historical grammars or overlays authored
 source. Canonical embedding, path loading and REPL preparation never pass a
-historical graph reader. This separation does not remove any reader yet.
+historical graph reader. Expurgatio removes the embedded readers; the frozen converter retains them.
 Before retiring a reader, pin a working converter, verify the old and new
 graphs within that converter's generation, and independently admit the
 candidate with the current compiler. Matching raw HIR across compiler
 generations is not evidence of equivalence.
+
+## Frozen converter handoff
+
+The current `migrate` command reports this handoff and does not open input
+files or launch an external binary. The pre-retirement converter is pinned to the
+verified
+[Economia II source tree](https://github.com/roelchristian/flux-lang/tree/f05bbde5e3da5532de3e7050b75d3c254a5cb82b).
+Build it from a separate checkout with `cargo build --locked --release`
+and use its binary by explicit path. The converter compares the
+historical and converted graphs inside its own generation. Once the
+candidate is ready for review, independently check it using the current
+compiler before applying it to the original project. No converter is
+downloaded or executed automatically by the current compiler.
+
+The synthetic archive handoff gate checks one historical graph and one
+0.88 source file with both binaries:
+
+```sh
+python3 -B tools/migration_archive/check.py PATH_TO_PINNED_FLUX PATH_TO_CURRENT_FLUX
+```
+
+The gate checks that conversion is deterministic and does not mutate
+its input. Execution is limited to the gate's own synthetic fixtures.
+
+The pinned tree also preserves the old lexer/profile and migration tests,
+including its intermediate conversions, unsupported drafts, and checked
+equivalence gates. From that checkout use `cargo test --locked --test tooling`
+to re-run them; these fixtures are not regular tests of the current grammar.

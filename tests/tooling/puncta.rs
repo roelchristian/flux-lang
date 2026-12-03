@@ -38,7 +38,7 @@ lookup := #{ "first" : 1z, "second" : 2z }
 }
 
 #[test]
-fn authored_retired_forms_get_precise_diagnostics_and_can_be_converted_explicitly() {
+fn authored_retired_forms_get_precise_diagnostics() {
     let cases = [
         ("x := 3z;\n", "main.flx:1:8", "`;` is reserved"),
         (
@@ -88,18 +88,6 @@ fn authored_retired_forms_get_precise_diagnostics_and_can_be_converted_explicitl
             "{source}: {diagnostic}"
         );
     }
-
-    let dir = TempDir::with_script(
-        "puncta-legacy",
-        "main.flx",
-        "id(x:array[z;]):array[z;] := x;\n!^{ ! print ,. id (form [] [2z]); };\n",
-    );
-    let converted = script_output(dir.path(), ["migrate", "--to", "0.41"], "main.flx");
-    assert!(converted.status.success(), "{converted:?}");
-    dir.write("canonical.flx", converted.stdout);
-    let current = script_output(dir.path(), ["run-hir"], "canonical.flx");
-    assert!(current.status.success(), "{current:?}");
-    assert_eq!(current.stdout, b"[2]\n");
 }
 
 #[test]
@@ -116,13 +104,7 @@ fn imported_source_cannot_bypass_canonical_mode() {
         text(&strict.stderr).contains("lib.flx:2:12: legacy computational braces"),
         "{strict:?}"
     );
-    let converted = script_output(dir.path(), ["migrate", "--to", "0.41"], "lib.flx");
-    assert!(converted.status.success(), "{converted:?}");
-    assert_eq!(
-        std::fs::read_to_string(dir.join("lib.flx")).unwrap(),
-        ">> (value)\nvalue:z := { 11z }\n"
-    );
-    dir.write("lib.flx", converted.stdout);
+    dir.write("lib.flx", ">> (value)\nvalue:z := =>\n    11z\n");
     let current = script_output(dir.path(), ["run-hir"], "main.flx");
     assert!(current.status.success(), "{current:?}");
     assert_eq!(current.stdout, b"11\n");
@@ -143,63 +125,14 @@ fn canonical_repl_reports_authored_locations_and_keeps_admitted_fragments() {
 }
 
 #[test]
-fn migration_changes_only_author_written_computational_braces() {
-    let source = r#"t :: { value:z; };
-row := .{ value := 4z };
-subject := ?1 5z;
-name := "{ literal ; }";
-kept := ?= subject { ?0 : 0z; ?1 n : n; };
-body := { 2z };
-nested := =>
-    1z
-late := ! { () };
-"#;
-    let dir = TempDir::with_script("puncta-openers", "main.flx", source);
-    let converted = script_output(dir.path(), ["migrate", "--to", "0.41"], "main.flx");
-    assert!(converted.status.success(), "{converted:?}");
-    let current = text(&converted.stdout);
-    for expected in [
-        "t :: { value:z",
-        "row := .{ value := 4z",
-        "{ literal ; }",
-        "?= subject =>",
-        "body := (=>",
-        "nested := =>",
-        "late := (! =>",
-    ] {
-        assert!(current.contains(expected), "{expected:?}: {current}");
+fn identity_adjacent_to_scope_can_be_grouped() {
+    for callable in ["(.)", "(&.)"] {
+        let source = format!("use(f:z->z,x:z):z := @ f x\nv := use {callable} =>\n    nine := 9z\n    nine\n!^ =>\n    ! print v\n");
+        let dir = TempDir::with_script("puncta-dot", "main.flx", &source);
+        let grouped = script_output(dir.path(), ["run-hir"], "main.flx");
+        assert!(grouped.status.success(), "{grouped:?}");
+        assert_eq!(grouped.stdout, b"9\n");
     }
-}
-
-#[test]
-fn historical_identity_adjacent_to_scope_gets_targeted_grouping_diagnostic() {
-    let source = "use(f:z->z,x:z):z := @ f x\nv := use . =>\n    nine := 9z\n    nine\n!^ =>\n    ! print v\n";
-    let dir = TempDir::with_script("puncta-dot", "main.flx", source);
-    let old = script_output(dir.path(), ["migrate", "--to", "0.41"], "main.flx");
-    assert!(!old.status.success());
-    let err = text(&old.stderr);
-    assert!(
-        err.contains("main.flx:2:10:") && err.contains("write `(.) =>`"),
-        "{err}"
-    );
-    dir.write("main.flx", source.replace("use . =>", "use (.) =>"));
-    let grouped = script_output(dir.path(), ["run-hir"], "main.flx");
-    assert!(grouped.status.success(), "{grouped:?}");
-    assert_eq!(grouped.stdout, b"9\n");
-
-    let reference = source.replace("use . =>", "use &. =>");
-    dir.write("main.flx", &reference);
-    let old = script_output(dir.path(), ["migrate", "--to", "0.41"], "main.flx");
-    assert!(!old.status.success());
-    let err = text(&old.stderr);
-    assert!(
-        err.contains("main.flx:2:10:") && err.contains("write `(&.) =>`"),
-        "{err}"
-    );
-    dir.write("main.flx", reference.replace("use &. =>", "use (&.) =>"));
-    let grouped = script_output(dir.path(), ["run-hir"], "main.flx");
-    assert!(grouped.status.success(), "{grouped:?}");
-    assert_eq!(grouped.stdout, b"9\n");
 }
 
 #[test]

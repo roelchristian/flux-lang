@@ -17,119 +17,11 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 /// Both discovery and parsing consume the same normalized token stream.
 pub(crate) struct ModuleSyntax(Parser);
 
-/// Private readers for migration input. A profile selects punctuation,
-/// canonical diagnostics and arity together instead of mixing switches.
-#[derive(Clone, Copy)]
-pub(crate) enum MigrationProfile {
-    Concordia,
-    Ordo,
-    ViciniaOldArity,
-    Vicinia,
-    PreTextus,
-    PreNumerus,
-    PreBrevitas { comprehensions: bool },
-    PreMorphology,
-    PreConcordiaIV,
-    PreApplicatio,
-    PreEconomia,
-    Current,
-}
-
-impl MigrationProfile {
-    pub(super) fn surface_syntax(self) -> SyntaxPolicy {
-        if matches!(self, Self::Concordia) {
-            SyntaxPolicy::Historical
-        } else {
-            SyntaxPolicy::Canonical
-        }
-    }
-
-    pub(super) fn infers_tacit_inputs(self) -> bool {
-        !matches!(
-            self,
-            Self::Concordia | Self::Ordo | Self::ViciniaOldArity | Self::PreNumerus
-        )
-    }
-
-    pub(super) fn applicatio(self) -> bool {
-        matches!(self, Self::Current | Self::PreEconomia)
-    }
-
-    pub(super) fn economia(self) -> bool {
-        matches!(self, Self::Current)
-    }
-
-    pub(crate) fn block_comments(self) -> bool {
-        matches!(
-            self,
-            Self::Current | Self::PreApplicatio | Self::PreEconomia
-        )
-    }
-
-    pub(crate) fn lex(self, source: &str) -> PResult<Vec<crate::lexer::Token>> {
-        let (tokens, signa) = match self {
-            Self::Concordia => return crate::lexer::lex_historical(source),
-            Self::Current => return SyntaxPolicy::Canonical.lex_for_profile(source),
-            Self::PreEconomia => {
-                return super::canonical_tokens(
-                    crate::lexer::lex_pre_economia(source)?,
-                    true,
-                    true,
-                    false,
-                )
-            }
-            Self::PreApplicatio => {
-                return super::canonical_tokens(
-                    crate::lexer::lex_pre_applicatio(source)?,
-                    true,
-                    true,
-                    false,
-                )
-            }
-            Self::PreConcordiaIV => {
-                return super::canonical_tokens(
-                    crate::lexer::lex_pre_comments(source)?,
-                    true,
-                    true,
-                    false,
-                )
-            }
-            Self::PreMorphology => {
-                return super::canonical_tokens(
-                    crate::lexer::lex_pre_morphology(source)?,
-                    true,
-                    true,
-                    false,
-                );
-            }
-            Self::PreBrevitas { comprehensions } => {
-                return super::canonical_tokens(
-                    crate::lexer::lex_pre_brevitas(source)?,
-                    true,
-                    comprehensions,
-                    false,
-                );
-            }
-            Self::Ordo => (crate::lexer::lex_ordo(source)?, false),
-            Self::Vicinia | Self::ViciniaOldArity => (crate::lexer::lex_vicinia(source)?, true),
-            Self::PreTextus | Self::PreNumerus => (crate::lexer::lex_pre_textus(source)?, true),
-        };
-        super::canonical_tokens(tokens, signa, false, false)
-    }
-}
-
 impl ModuleSyntax {
-    pub(crate) fn empty(syntax: SyntaxPolicy) -> Self {
-        Self::empty_with_grammar(match syntax {
-            SyntaxPolicy::Canonical => MigrationProfile::Current,
-            SyntaxPolicy::Historical => MigrationProfile::Concordia,
-        })
-    }
-
-    fn empty_with_grammar(grammar: MigrationProfile) -> Self {
+    pub(crate) fn empty() -> Self {
         Self(Parser {
-            grammar,
-            migration_trace: None,
+            #[cfg(test)]
+            syntax: SyntaxPolicy::Canonical,
             toks: Vec::new(),
             group_ends: Vec::new(),
             pos: 0,
@@ -155,38 +47,40 @@ impl ModuleSyntax {
         })
     }
 
-    pub(crate) fn new(source: &str, base: usize, policy: SyntaxPolicy) -> PResult<Self> {
-        let mut syntax = Self::empty(policy);
+    pub(crate) fn new(source: &str, base: usize) -> PResult<Self> {
+        let mut syntax = Self::empty();
         syntax.append(source, base)?;
         Ok(syntax)
     }
 
-    pub(crate) fn migration(source: &str, base: usize, profile: MigrationProfile) -> PResult<Self> {
-        let mut syntax = Self::empty_with_grammar(profile);
-        syntax.append(source, base)?;
-        Ok(syntax)
+    #[cfg(test)]
+    pub(super) fn historical(source: &str, base: usize) -> PResult<Self> {
+        let mut module = Self::empty();
+        module.0.syntax = SyntaxPolicy::Historical;
+        module.append(source, base)?;
+        Ok(module)
     }
 
     /// Each submitted source part closes its layout at its own EOF. A later
     /// REPL fragment cannot accidentally extend an earlier offside region.
     pub(crate) fn append(&mut self, source: &str, base: usize) -> PResult<()> {
         let eof = Self::source_end(source.len(), base)?;
-        let tokens =
-            Self::normalize(source, self.0.grammar).map_err(|error| error.offset_by(base))?;
+        let tokens = Self::normalize(source, self.0.surface_syntax())
+            .map_err(|error| error.offset_by(base))?;
         self.append_rebased(tokens, base, eof);
         Ok(())
     }
 
     pub(crate) fn normalize_canonical(source: &str) -> PResult<Vec<crate::lexer::Token>> {
-        Self::normalize(source, MigrationProfile::Current)
+        Self::normalize(source, SyntaxPolicy::Canonical)
     }
 
     pub(crate) fn normalize(
         source: &str,
-        grammar: MigrationProfile,
+        syntax: SyntaxPolicy,
     ) -> PResult<Vec<crate::lexer::Token>> {
-        let tokens = grammar.lex(source)?;
-        layout::translate_with_syntax(source, tokens, grammar.surface_syntax())
+        let tokens = syntax.lex_for_profile(source)?;
+        layout::translate_with_syntax(source, tokens, syntax)
     }
 
     /// Normalized tokens are relative to an independent fragment. Global
@@ -227,9 +121,6 @@ impl ModuleSyntax {
         p.namespace = namespace.map(str::to_owned);
         p.source_interfaces = imports.to_vec();
         p.formatting_applications = formatting.then(Vec::new);
-        if formatting && !matches!(p.grammar, MigrationProfile::Current) {
-            p.migration_trace = Some(Box::default());
-        }
         p.index_groups();
         p.program()
     }
@@ -246,7 +137,7 @@ pub fn parse_module(
     namespace: Option<&str>,
     imports: &[ImportedModule],
 ) -> PResult<Program> {
-    ModuleSyntax::new(source, base, SyntaxPolicy::Canonical)?.parse(namespace, imports, false)
+    ModuleSyntax::new(source, base)?.parse(namespace, imports, false)
 }
 
 /// Like `parse`, collecting original call ranges for source formatting.
@@ -258,13 +149,18 @@ pub(crate) fn parse_for_format_with_profile(
     source: &str,
     syntax: SyntaxPolicy,
 ) -> PResult<Program> {
-    ModuleSyntax::new(source, 0, syntax)?.parse(None, &[], true)
+    #[cfg(test)]
+    if syntax == SyntaxPolicy::Historical {
+        return ModuleSyntax::historical(source, 0)?.parse(None, &[], true);
+    }
+    let _ = syntax;
+    ModuleSyntax::new(source, 0)?.parse(None, &[], true)
 }
 
 /// Discover only top-level imports before binding interfaces. No imported
 /// members or callable arities are needed for this lexical pass.
 pub fn discover_imports(source: &str, base: usize) -> PResult<Vec<ImportDecl>> {
-    ModuleSyntax::new(source, base, SyntaxPolicy::Canonical)?.imports()
+    ModuleSyntax::new(source, base)?.imports()
 }
 
 /// Parse source under the current canonical syntax policy.
@@ -331,7 +227,6 @@ impl Parser {
             origins: Vec::new(),
             members: Vec::new(),
             formatting_applications: Vec::new(),
-            migration_trace: None,
         };
         let mut exports = Vec::new();
         // Resolve top-level interfaces before any expression is parsed;
@@ -575,12 +470,6 @@ impl Parser {
         p.exports = exports;
         p.origins = self.origins;
         p.formatting_applications = self.formatting_applications.unwrap_or_default();
-        p.migration_trace = self.migration_trace.filter(|trace| {
-            !trace.scopes.is_empty()
-                || !trace.tacit_residuals.is_empty()
-                || !trace.key_separations.is_empty()
-                || !trace.application_callees.is_empty()
-        });
         Ok(p)
     }
     fn context_declaration(&mut self) -> PResult<ContextDecl> {

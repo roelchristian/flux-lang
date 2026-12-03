@@ -24,17 +24,8 @@ pub struct Program {
     pub(super) origins: Vec<Origin>,
     pub(super) members: Vec<ModuleMember>,
     pub(super) formatting_applications: Vec<FormattingApplication>,
-    pub(super) migration_trace: Option<Box<MigrationTrace>>,
 }
 
-/// Rewrite spans collected only by migration and historical formatting.
-#[derive(Debug, Default, Clone, PartialEq, Eq)]
-pub(super) struct MigrationTrace {
-    pub(super) scopes: Vec<LegacyScope>,
-    pub(super) tacit_residuals: Vec<usize>,
-    pub(super) key_separations: Vec<usize>,
-    pub(super) application_callees: Vec<Range<usize>>,
-}
 /// The parser links both names in the same independently scoped source module.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ContextDecl {
@@ -44,17 +35,6 @@ pub(crate) struct ContextDecl {
     pub(crate) methods: Vec<(crate::core::operation::ContextMethod, String)>,
     pub(crate) start: usize,
 }
-/// An authored computational opener recognized by the historical parser.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct LegacyScope {
-    /// Original byte span through the opening brace, including any split marker.
-    pub opener: Range<usize>,
-    /// Where the enclosing expression starts, before any match/recovery subject.
-    pub expression_start: usize,
-    /// Canonical offside marker to use when safely migrating the body.
-    pub replacement: &'static str,
-}
-
 /// Original source ranges for one ordinary prefix or tacit application.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FormattingApplication {
@@ -305,31 +285,6 @@ impl Program {
         &self.formatting_applications
     }
 
-    /// Authored computational braces from a migration read.
-    pub fn legacy_scopes(&self) -> &[LegacyScope] {
-        self.migration_trace
-            .as_deref()
-            .map_or(&[], |trace| &trace.scopes)
-    }
-
-    pub(crate) fn legacy_tacit_residuals(&self) -> &[usize] {
-        self.migration_trace
-            .as_deref()
-            .map_or(&[], |trace| &trace.tacit_residuals)
-    }
-
-    pub(crate) fn legacy_key_separations(&self) -> &[usize] {
-        self.migration_trace
-            .as_deref()
-            .map_or(&[], |trace| &trace.key_separations)
-    }
-
-    pub(crate) fn legacy_application_callees(&self) -> &[Range<usize>] {
-        self.migration_trace
-            .as_deref()
-            .map_or(&[], |trace| &trace.application_callees)
-    }
-
     pub fn module_members(&self) -> Vec<ModuleMember> {
         self.members.clone()
     }
@@ -350,18 +305,6 @@ impl Program {
             self.constraints.append(&mut lib.constraints);
             self.frame_broadcasts.append(&mut lib.frame_broadcasts);
             self.context_instances.append(&mut lib.context_instances);
-            if let Some(mut other) = lib.migration_trace.take() {
-                if let Some(trace) = &mut self.migration_trace {
-                    trace.scopes.append(&mut other.scopes);
-                    trace.tacit_residuals.append(&mut other.tacit_residuals);
-                    trace.key_separations.append(&mut other.key_separations);
-                    trace
-                        .application_callees
-                        .append(&mut other.application_callees);
-                } else {
-                    self.migration_trace = Some(other);
-                }
-            }
             for x in lib.imports {
                 if seen.insert(x.clone()) {
                     imports.push(x);

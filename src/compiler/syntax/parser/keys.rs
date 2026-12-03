@@ -80,37 +80,7 @@ impl Parser {
         &self,
         start: usize,
     ) -> PResult<Option<(KeyQualifier, usize)>> {
-        if self.legacy_key_boundary_at(start).is_some() {
-            return Ok(None);
-        }
         self.key_qualifier(start)
-    }
-
-    // Used only by migration readers. The current grammar always interprets
-    // an attached selector-only list as a qualifier, not a collection.
-    pub(super) fn legacy_key_boundary_at(&self, start: usize) -> Option<usize> {
-        if matches!(
-            self.grammar,
-            super::MigrationProfile::Current
-                | super::MigrationProfile::PreApplicatio
-                | super::MigrationProfile::PreEconomia
-        ) || self.surface_syntax() != SyntaxPolicy::Canonical
-            || self.at(start) != "=."
-            || self.at(start + 1) != "["
-            || self.toks[start].end != self.toks[start + 1].start
-        {
-            return None;
-        }
-        let close = self.end_of_group(start + 1)?;
-        let selectors = &self.toks[start + 2..close];
-        (!super::tacit::key_source_follows(self.at(close + 1))
-            && selectors
-                .first()
-                .is_some_and(|t| structural::selector(&t.text))
-            && selectors
-                .iter()
-                .all(|t| t.text == "," || structural::selector(&t.text)))
-        .then_some(self.toks[start + 1].start)
     }
 
     fn key_qualifier(&self, start: usize) -> PResult<Option<(KeyQualifier, usize)>> {
@@ -132,7 +102,7 @@ impl Parser {
             return Ok(None);
         };
         let summary_open = if head == "=:/" {
-            if !self.grammar.economia() {
+            if !self.uses_current_morphology() {
                 return Ok(None);
             }
             let next = close + 1;
@@ -187,7 +157,7 @@ impl Parser {
             structural::check_path(&field.text, span.clone())?;
             fields.push((field.text.clone(), span));
         }
-        let projection = if self.grammar.economia()
+        let projection = if self.uses_current_morphology()
             && matches!(head, "*=" | "*?")
             && self.at(close + 1) == "{"
             && self.toks[close].end == self.toks[close + 1].start

@@ -557,7 +557,7 @@ impl Parser {
         input: Piece,
         deferred: bool,
     ) -> Piece {
-        if !self.grammar.economia()
+        if !self.uses_current_morphology()
             || deferred
             || !matches!(generator, Generator::Pattern(super::MatchPattern {
             kind: super::MatchPatternKind::Tuple(items), ..
