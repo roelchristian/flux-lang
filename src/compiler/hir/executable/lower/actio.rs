@@ -2,7 +2,7 @@ use super::*;
 
 /// Lexical plain-action roots without cross-image startup dependencies.
 pub(in super::super) fn actions(ir: ExecutionIr<'_>) -> Option<ExecutableModule> {
-    actions_with_claims(ir, Vec::new(), false, None, false)
+    actions_with_claims(ir, Vec::new(), false, None, false, None)
 }
 
 /// The composed root shares already published values, not initializer code.
@@ -10,12 +10,12 @@ pub(in super::super) fn actions_with_imports(
     ir: ExecutionIr<'_>,
     imports: Vec<StartupImport>,
 ) -> Option<ExecutableModule> {
-    actions_with_claims(ir, imports, false, None, true)
+    actions_with_claims(ir, imports, false, None, true, None)
 }
 
 /// Explicit VM only; this lane cannot borrow an eager initializer image.
 pub(in super::super) fn actions_with_formals(ir: ExecutionIr<'_>) -> Option<ExecutableModule> {
-    actions_with_claims(ir, Vec::new(), true, None, true)
+    actions_with_claims(ir, Vec::new(), true, None, true, None)
 }
 
 pub(in super::super) fn actions_with_imported_formals(
@@ -23,7 +23,15 @@ pub(in super::super) fn actions_with_imported_formals(
     imports: Vec<StartupImport>,
     donors: &captura::ImportedDonors,
 ) -> Option<ExecutableModule> {
-    actions_with_claims(ir, imports, true, Some(donors), true)
+    actions_with_claims(ir, imports, true, Some(donors), true, None)
+}
+
+pub(in super::super) fn actions_with_stream_import(
+    ir: ExecutionIr<'_>,
+    imports: Vec<StartupImport>,
+    stream: startup::StreamStartup,
+) -> Option<ExecutableModule> {
+    actions_with_claims(ir, imports, false, None, true, Some(stream))
 }
 
 fn actions_with_claims(
@@ -32,6 +40,7 @@ fn actions_with_claims(
     admit_formals: bool,
     donors: Option<&captura::ImportedDonors>,
     local_stream_aliases: bool,
+    stream: Option<startup::StreamStartup>,
 ) -> Option<ExecutableModule> {
     let source = ir.program();
     let scope = source.entry?;
@@ -49,6 +58,15 @@ fn actions_with_claims(
     if local_stream_aliases && imports.is_empty() {
         lower.stream_formals =
             stream_site::formals::FormalSuppliers::derive(source, &lower.captura);
+    } else if let Some(proof) = stream {
+        if imports != [proof.import] {
+            return None;
+        }
+        lower.stream_formals = stream_site::formals::FormalSuppliers::derive_with_stream(
+            source,
+            &lower.captura,
+            proof,
+        )?;
     }
     if admit_formals {
         lower.formal_bindings = captura::FormalBindings::derive(source, &lower.captura, donors)?;

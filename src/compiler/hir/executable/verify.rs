@@ -27,21 +27,28 @@ pub(super) fn module_with_startup(
     image: &ExecutableModule,
     startup: Option<&VerifiedStartup>,
 ) -> Result<(), Error> {
-    module_with_policy(ir, image, startup, false, startup.is_some())
+    module_with_policy(ir, image, startup, false, startup.is_some(), false)
+}
+
+pub(super) fn module_with_stream_startup(
+    ir: ExecutionIr<'_>,
+    image: &ExecutableModule,
+) -> Result<(), Error> {
+    module_with_policy(ir, image, None, false, false, true)
 }
 
 pub(super) fn module_with_local_streams(
     ir: ExecutionIr<'_>,
     image: &ExecutableModule,
 ) -> Result<(), Error> {
-    module_with_policy(ir, image, None, false, true)
+    module_with_policy(ir, image, None, false, true, false)
 }
 
 pub(super) fn module_with_formals(
     ir: ExecutionIr<'_>,
     image: &ExecutableModule,
 ) -> Result<(), Error> {
-    module_with_policy(ir, image, None, true, true)
+    module_with_policy(ir, image, None, true, true, false)
 }
 
 pub(super) fn module_with_imported_formals(
@@ -49,7 +56,7 @@ pub(super) fn module_with_imported_formals(
     image: &ExecutableModule,
     startup: &VerifiedStartup,
 ) -> Result<(), Error> {
-    module_with_policy(ir, image, Some(startup), true, true)
+    module_with_policy(ir, image, Some(startup), true, true, false)
 }
 
 fn module_with_policy(
@@ -58,13 +65,44 @@ fn module_with_policy(
     startup: Option<&VerifiedStartup>,
     admit_formals: bool,
     local_stream_aliases: bool,
+    stream_startup: bool,
 ) -> Result<(), Error> {
+    if stream_startup {
+        if !image.islands
+            || image.general_actions()
+            || image.startup_stream.is_none()
+            || image.startup_stream != startup::StreamStartup::derive(ir)
+        {
+            return Err(diagnose(
+                Span::default(),
+                "incorrect startup-only stream image",
+            ));
+        }
+    } else if image.startup_stream.is_some() {
+        return Err(diagnose(
+            Span::default(),
+            "unexpected startup-only stream image",
+        ));
+    }
     image.verify_action_imports(ir, startup)?;
     let mut verifier = Verify::new(ir.program(), image)?;
     verifier.local_stream_aliases = local_stream_aliases && image.general_actions();
     if verifier.local_stream_aliases && image.action_imports.is_empty() {
         verifier.stream_formals =
             stream_site::formals::FormalSuppliers::derive(ir.program(), &verifier.captura);
+    } else if verifier.local_stream_aliases {
+        let stream = startup
+            .map(|plan| plan.stream_import(ir, &image.action_imports))
+            .transpose()?
+            .flatten();
+        if let Some(proof) = stream {
+            verifier.stream_formals = stream_site::formals::FormalSuppliers::derive_with_stream(
+                ir.program(),
+                &verifier.captura,
+                proof,
+            )
+            .ok_or_else(|| diagnose(Span::default(), "missing sealed stream formal consumer"))?;
+        }
     }
     if admit_formals {
         if !image.general_actions() || image.action_imports.is_empty() != startup.is_none() {
@@ -487,7 +525,12 @@ impl<'a> Verify<'a> {
                     || !def.scheme.constraints.is_empty()
                     || !def.scheme.row_lacks.is_empty()
                     || def.scheme.ty != self.source.node(body).ty
-                    || !startup::value_type(&def.scheme.ty)
+                    || !startup::initializer_value(
+                        ExecutionIr::from_prepared(self.source),
+                        function.origin,
+                        def,
+                        self.image.startup_stream,
+                    )
                     || scalar(&def.scheme.ty)
                         .or_else(|| self.whole_types.get(&def.scheme.ty).copied())
                         != Some(function.result)
@@ -832,6 +875,7 @@ impl<'a> Verify<'a> {
                 ExecutionIr::from_prepared(self.source),
                 frame.owner.origin,
                 id,
+                self.image.startup_stream,
             )
         {
             return Err(invalid(
@@ -1431,9 +1475,11 @@ impl<'a> Verify<'a> {
                             && (actual.operation != CoreOp::QueryMaterialize
                                 || self.query_site(id).is_none())
                             && (if initializer {
-                                super::super::NativeKernelSite::admit_initializer(
+                                startup::initializer_kernel(
                                     ExecutionIr::from_prepared(self.source),
+                                    frame.owner.origin,
                                     id,
+                                    self.image.startup_stream,
                                 )
                             } else {
                                 self.image

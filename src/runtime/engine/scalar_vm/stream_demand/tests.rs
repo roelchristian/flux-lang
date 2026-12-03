@@ -603,3 +603,224 @@ fn strict_stream_formal_controls_cancellation_before_and_after_root_output() {
         assert!(settled && cancelled_after_before);
     }
 }
+
+const FROZEN_EAGER: &str = include_str!("../../../../../benchmarks/probatio_v/opaque.flx");
+const FROZEN_EAGER_MIN: &str = include_str!("../../../../../benchmarks/probatio_v/opaque-min.flx");
+
+#[test]
+fn strict_stream_eager_startup_publishes_a_deferred_plan_before_the_frozen_collects() {
+    use crate::ExecutionBackend;
+    for (source, stdout, callbacks) in [
+        (FROZEN_EAGER, b"before\n[2 3]\nafter\n".as_slice(), 2),
+        (FROZEN_EAGER_MIN, b"before\n[2]\nafter\n".as_slice(), 1),
+    ] {
+        let syntax = parser::parse(source).unwrap();
+        let prepared = prepare(&syntax, Mode::Script).unwrap();
+        for optimize in [false, true] {
+            let run = |backend: ExecutionBackend| {
+                backend.during(|| {
+                    let mut output = Vec::new();
+                    let mut execute = || {
+                        prepared.run_with_host_execution_metrics(
+                            &mut FsInput,
+                            &mut std::io::empty(),
+                            &[],
+                            &mut output,
+                            RuntimeOptions {
+                                optimize,
+                                ..RuntimeOptions::default()
+                            },
+                            true,
+                        )
+                    };
+                    // Preview deliberately retains the historical HIR bridge.
+                    let result = if backend == ExecutionBackend::Vm {
+                        watch::during(execute)
+                    } else {
+                        execute()
+                    };
+                    (result.unwrap(), output)
+                })
+            };
+            let ((reference, _, reference_work), output) = run(ExecutionBackend::Hir);
+            assert_eq!(reference.status, 0);
+            assert_eq!(output, stdout);
+            let ((machine, metrics, work), output) = run(ExecutionBackend::Vm);
+            assert_eq!(machine.status, 0);
+            assert_eq!(output, stdout);
+            assert_eq!(work.unwrap().work_units, reference_work.unwrap().work_units);
+            assert_eq!(metrics.hir_dispatches, 0);
+            assert_eq!(metrics.hir_fallback_dispatches, 0);
+            assert_eq!(metrics.hir_root_action_entries, 0);
+            assert_eq!(metrics.vm_startup_initializer_entries, 1);
+            assert_eq!(metrics.vm_startup_initializer_publications, 1);
+            assert_eq!(metrics.vm_root_action_forced, 1);
+            assert_eq!(metrics.vm_owned_stream_collects, 1);
+            assert_eq!(metrics.vm_stream_publications, 1);
+            assert_eq!(metrics.vm_stream_callback_entries, callbacks);
+            assert_eq!(metrics.vm_stream_callback_returns, callbacks);
+
+            let ((preview, metrics, _), output) = run(ExecutionBackend::Preview);
+            assert_eq!(preview.status, 0);
+            assert_eq!(output, stdout);
+            assert!(metrics.hir_dispatches > 0);
+            assert_eq!(metrics.vm_startup_initializer_publications, 0);
+            assert_eq!(metrics.vm_owned_stream_collects, 0);
+        }
+    }
+}
+
+#[test]
+fn strict_stream_eager_startup_is_inert_even_when_the_mapper_will_fail() {
+    use crate::ExecutionBackend;
+    let source = FROZEN_EAGER.replace("+ x 1z", "// 12z (- 2z x)");
+    assert_ne!(source, FROZEN_EAGER);
+    let syntax = parser::parse(&source).unwrap();
+    let prepared = prepare(&syntax, Mode::Script).unwrap();
+    for optimize in [false, true] {
+        let options = RuntimeOptions {
+            optimize,
+            ..RuntimeOptions::default()
+        };
+        let run = |backend: ExecutionBackend, max_work| {
+            let mut options = options;
+            options.resources.max_work = max_work;
+            backend.during(|| {
+                watch::during(|| {
+                    let mut output = Vec::new();
+                    let result = prepared
+                        .run_with_host_options(
+                            &mut FsInput,
+                            &mut std::io::empty(),
+                            &[],
+                            &mut output,
+                            options,
+                        )
+                        .map(|value| value.status);
+                    (result, output)
+                })
+            })
+        };
+        let terminal = run(ExecutionBackend::Hir, options.resources.max_work);
+        assert_eq!(
+            run(ExecutionBackend::Vm, options.resources.max_work),
+            terminal
+        );
+        assert_eq!(terminal.1, b"before\n");
+        let fault = terminal.0.as_ref().unwrap_err();
+        assert_eq!(fault.start, source.find("// 12z").unwrap());
+        assert!(fault.message.contains("division by zero"));
+
+        let mut reached_fault = false;
+        for work in 1..=256 {
+            let expected = run(ExecutionBackend::Hir, work);
+            assert_eq!(run(ExecutionBackend::Vm, work), expected, "work {work}");
+            if work == 1 {
+                assert!(expected.0.is_err() && expected.1.is_empty());
+            }
+            if expected == terminal {
+                reached_fault = true;
+                break;
+            }
+        }
+        assert!(reached_fault);
+    }
+}
+
+#[test]
+fn strict_stream_eager_startup_never_pulls_an_unrequested_failing_mapper() {
+    use crate::ExecutionBackend;
+    // The sealed direct supplier is present in the program but never
+    // called by the action. Publication must remain inert even in this case.
+    let source = FROZEN_EAGER.replace("+ x 1z", "// 12z (- x x)").replace(
+        "!^ =>\n    ! print \"before\"\n    ! print (drain src)\n    ! print \"after\"",
+        "read_unused(k:n):[z] := drain src\n!^ =>\n    ! print \"published\"",
+    );
+    assert!(source.contains("read_unused"));
+    let syntax = parser::parse(&source).unwrap();
+    let prepared = prepare(&syntax, Mode::Script).unwrap();
+    for optimize in [false, true] {
+        let run = |backend: ExecutionBackend| {
+            backend.during(|| {
+                watch::during(|| {
+                    let mut output = Vec::new();
+                    let (result, metrics, work) = prepared
+                        .run_with_host_execution_metrics(
+                            &mut FsInput,
+                            &mut std::io::empty(),
+                            &[],
+                            &mut output,
+                            RuntimeOptions {
+                                optimize,
+                                ..RuntimeOptions::default()
+                            },
+                            true,
+                        )
+                        .unwrap();
+                    assert_eq!(result.status, 0);
+                    assert_eq!(output, b"published\n");
+                    assert_eq!(metrics.vm_owned_stream_collects, 0);
+                    assert_eq!(metrics.vm_stream_callback_entries, 0);
+                    assert_eq!(metrics.vm_stream_callback_returns, 0);
+                    if backend == ExecutionBackend::Vm {
+                        assert_eq!(metrics.vm_startup_initializer_publications, 1);
+                        assert_eq!(metrics.hir_dispatches, 0);
+                        assert_eq!(metrics.hir_fallback_dispatches, 0);
+                        assert_eq!(metrics.hir_root_action_entries, 0);
+                    }
+                    work.unwrap().work_units
+                })
+            })
+        };
+        assert_eq!(run(ExecutionBackend::Vm), run(ExecutionBackend::Hir));
+    }
+}
+
+#[test]
+fn strict_stream_eager_startup_preserves_controlled_cancellation_checkpoints() {
+    use crate::{CancellationToken, ExecutionBackend};
+    let syntax = parser::parse(FROZEN_EAGER).unwrap();
+    let prepared = prepare(&syntax, Mode::Script).unwrap();
+    let run = |backend: ExecutionBackend, poll| {
+        backend.during(|| {
+            watch::during(|| {
+                let mut output = Vec::new();
+                let token = CancellationToken::new();
+                let result = during_poll_countdown(poll, || {
+                    prepared.run_with_host_cancellation(
+                        &mut FsInput,
+                        &mut std::io::empty(),
+                        &[],
+                        &mut output,
+                        RuntimeOptions::default(),
+                        &token,
+                    )
+                })
+                .map(|value| value.status);
+                (result, output)
+            })
+        })
+    };
+
+    let mut settled = false;
+    let mut cancelled_during_demand = false;
+    for poll in 0..512 {
+        let reference = run(ExecutionBackend::Hir, poll);
+        assert_eq!(run(ExecutionBackend::Vm, poll), reference, "poll {poll}");
+        if reference.0.is_ok() {
+            assert_eq!(reference.1, b"before\n[2 3]\nafter\n");
+            settled = true;
+            break;
+        }
+        assert!(reference
+            .0
+            .unwrap_err()
+            .message
+            .contains("execution cancelled"));
+        if poll == 0 {
+            assert!(reference.1.is_empty());
+        }
+        cancelled_during_demand |= reference.1 == b"before\n";
+    }
+    assert!(settled && cancelled_during_demand);
+}

@@ -1,6 +1,7 @@
-//! The first formal-supplied cohort: one unimported, unary named consumer
+//! The first formal-supplied cohort: one unary named consumer
 //! whose whole body collects its stream. Types constrain, not identify,
 //! donors; one unknown call or callable escape seals no terminal.
+use super::super::startup::StreamStartup;
 use super::{PlanProof, StreamSite};
 use crate::{
     hir::{DirectSlot, EvidencePlan, ExecutionIr, ExprId, ExprKind, HirProgram, LiftMode, Target},
@@ -30,21 +31,31 @@ impl FormalSuppliers {
         source: &HirProgram,
         captura: &super::super::captura::CapturaBindings,
     ) -> Self {
-        Self::closed(source, captura).unwrap_or_default()
+        Self::closed(source, captura, None).unwrap_or_default()
+    }
+
+    pub(in super::super) fn derive_with_stream(
+        source: &HirProgram,
+        captura: &super::super::captura::CapturaBindings,
+        stream: StreamStartup,
+    ) -> Option<Self> {
+        Self::closed(source, captura, Some(stream))
     }
 
     fn closed(
         source: &HirProgram,
         captura: &super::super::captura::CapturaBindings,
+        stream: Option<StreamStartup>,
     ) -> Option<Self> {
         use super::super::{CoreOp, Origin, MAX_NODES};
         if source.arena.len() > MAX_NODES
             || source.groups.len() > MAX_NODES
-            || source
-                .groups
-                .iter()
-                .flatten()
-                .any(|def| def.formals.is_empty())
+            || stream.is_none()
+                && source
+                    .groups
+                    .iter()
+                    .flatten()
+                    .any(|def| def.formals.is_empty())
             || source
                 .early_callables()
                 .is_some_and(|early| !early.positions.is_empty())
@@ -149,13 +160,18 @@ impl FormalSuppliers {
                     {
                         return None;
                     }
-                    let PlanProof {
-                        stored: true,
-                        callback,
-                        ..
-                    } = StreamSite::owned_plan(source, *actual, captura, &Some, true)?
-                    else {
-                        return None;
+                    let callback = if let Some(published) = stream {
+                        Some(published.supplying_callback(source, *actual)?)
+                    } else {
+                        let PlanProof {
+                            stored: true,
+                            callback,
+                            ..
+                        } = StreamSite::owned_plan(source, *actual, captura, &Some, true)?
+                        else {
+                            return None;
+                        };
+                        callback
                     };
                     if expected.is_some_and(|prior| prior != callback) {
                         return None;

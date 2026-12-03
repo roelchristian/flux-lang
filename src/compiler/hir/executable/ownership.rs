@@ -130,6 +130,8 @@ impl CallClaim {
             Callee::Native(site) => match site.operation {
                 CoreOp::StreamCollect | CoreOp::QueryMaterialize => LegacyDemand,
                 CoreOp::StreamRange
+                | CoreOp::StreamFrom
+                | CoreOp::StreamMap
                 | CoreOp::StreamRepeat
                 | CoreOp::StreamTake
                 | CoreOp::QueryFrom

@@ -11,6 +11,9 @@ use crate::{
 };
 use std::{borrow::Cow, fmt::Write, rc::Rc};
 
+mod stream;
+pub(super) use stream::StreamStartup;
+
 /// Closed, bounded register types for startup. Streams and queries carry
 /// latent native demand, and cannot be smuggled in through another carrier.
 pub(super) fn value_type(ty: &Type) -> bool {
@@ -27,11 +30,22 @@ pub(super) fn value_type(ty: &Type) -> bool {
 
 /// Classify only the current expression. The iterative executable verifier
 /// separately proves exact child order, checked operand types and return.
-pub(super) fn may_evaluate(ir: ExecutionIr<'_>, owner: Origin, id: ExprId) -> bool {
+pub(super) fn may_evaluate(
+    ir: ExecutionIr<'_>,
+    owner: Origin,
+    id: ExprId,
+    stream: Option<StreamStartup>,
+) -> bool {
     let source = ir.program();
     let Some(def) = owner.definition(source) else {
         return false;
     };
+    if stream
+        .and_then(|proof| proof.kernel(ir, owner, id))
+        .is_some()
+    {
+        return true;
+    }
     let node = source.node(id);
     if !value_type(&node.ty) {
         return false;
@@ -71,6 +85,29 @@ pub(super) fn may_evaluate(ir: ExecutionIr<'_>, owner: Origin, id: ExprId) -> bo
         }
         _ => false,
     }
+}
+
+pub(super) fn initializer_kernel(
+    ir: ExecutionIr<'_>,
+    owner: Origin,
+    id: ExprId,
+    stream: Option<StreamStartup>,
+) -> Option<NativeKernelSite> {
+    stream
+        .and_then(|proof| proof.kernel(ir, owner, id))
+        .or_else(|| NativeKernelSite::admit_initializer(ir, id))
+}
+
+pub(super) fn initializer_value(
+    ir: ExecutionIr<'_>,
+    owner: Origin,
+    def: &Definition,
+    stream: Option<StreamStartup>,
+) -> bool {
+    value_type(&def.scheme.ty)
+        || stream
+            .and_then(|proof| proof.kernel(ir, owner, def.body))
+            .is_some()
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -198,6 +235,7 @@ pub(crate) struct VerifiedStartup {
     schedule: Startup,
     slots: Rc<LexicalSlots>,
     initializers: Box<[FunctionId]>,
+    stream: Option<StreamStartup>,
 }
 
 /// A value crosses from an initializer image only through this lexical
@@ -258,6 +296,7 @@ impl VerifiedStartup {
             schedule,
             slots,
             initializers,
+            stream: image.startup_stream,
         }))
     }
 
@@ -283,6 +322,12 @@ impl VerifiedStartup {
         schedule: &Startup,
         ids: &[FunctionId],
     ) -> Result<bool, Error> {
+        if image.startup_stream.is_some() && image.startup_stream != StreamStartup::derive(ir) {
+            return Err(diagnose(
+                Span::default(),
+                "incorrect inert startup stream certificate",
+            ));
+        }
         let program = ir.program();
         let mut initializers = ids.iter();
         let mut supported = true;
@@ -340,7 +385,7 @@ impl VerifiedStartup {
                 scalar(&def.scheme.ty) == Some(function.result)
                     || matches!(function.result, Ty::Whole(index)
                         if image.whole_types.get(usize::from(index)) == Some(&def.scheme.ty)
-                            && value_type(&def.scheme.ty))
+                            && initializer_value(ir, function.origin, def, image.startup_stream))
             } else {
                 matches!(function.result, Ty::Scalar(_))
             };
@@ -388,6 +433,27 @@ impl VerifiedStartup {
             .collect())
     }
 
+    /// Only the exact single startup publication may supply the stream
+    /// formal. Recheck same-HIR identity and import coordinates before
+    /// exposing even its source callback body to the action verifier.
+    pub(super) fn stream_import(
+        &self,
+        ir: ExecutionIr<'_>,
+        imports: &[StartupImport],
+    ) -> Result<Option<StreamStartup>, Error> {
+        let Some(proof) = self.stream else {
+            return Ok(None);
+        };
+        self.verify_imports(ir, imports)?;
+        if imports != [proof.import] || StreamStartup::derive(ir) != Some(proof) {
+            return Err(diagnose(
+                Span::default(),
+                "incorrect verified stream publication",
+            ));
+        }
+        Ok(Some(proof))
+    }
+
     pub(super) fn verify_imports(
         &self,
         ir: ExecutionIr<'_>,
@@ -415,6 +481,7 @@ impl VerifiedStartup {
         self.verify_source(ir)?;
         self.schedule.verify(ir)?;
         if self.initializers != Self::image_initializers(image)
+            || self.stream != image.startup_stream
             || !Self::check_functions(ir, image, &self.schedule, &self.initializers)?
         {
             return Err(diagnose(

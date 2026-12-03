@@ -33,3 +33,17 @@ same-frame producers, with either no deferred callback or the same sole
 image-local callback body. Another supplier, an escaping recipient, eager
 or imported bindings, and general deferred/cross-image plans do not acquire
 ownership. This cohort shares the same cursor and return continuations.
+
+## One inert eager publication
+
+Explicit VM also has a startup-only proof for the frozen `opaque.flx` and
+`opaque-min.flx` pattern: exactly one eager root value, a scalar sequence
+converted by `stream.from` and mapped by one closed named unary callback
+from an earlier installed root slot. The verified startup publishes the
+immutable plan without opening its cursor. The action-side verifier binds
+the single published lexical slot to the existing closed formal collector;
+it resolves the callback body in the consuming image, not the startup
+image. The legacy Preview probe and default selection are unchanged.
+
+Computed or anonymous producers, nested stream carriers, extra stages,
+eager terminals and multiple eager declarations are outside this cohort.

@@ -554,6 +554,7 @@ pub(crate) struct ExecutableModule {
     /// Install callable shells before each group's eager initializers.
     groups: Vec<Group>,
     islands: bool,
+    startup_stream: Option<startup::StreamStartup>,
     // Exact values supplied by a separately verified startup, never executable
     // transfers. Only an explicitly composed Action image can have imports.
     action_imports: Vec<StartupImport>,
@@ -1113,10 +1114,21 @@ impl ExecutableModule {
         ir: ExecutionIr<'_>,
         startup: &VerifiedStartup,
     ) -> Result<Option<Self>, Error> {
-        let image = lower::actions_with_imports(ir, startup.action_imports(ir)?);
+        let imports = startup.action_imports(ir)?;
+        let stream = startup.stream_import(ir, &imports)?;
+        let image = if let Some(proof) = stream {
+            lower::actions_with_stream_import(ir, imports, proof)
+        } else {
+            lower::actions_with_imports(ir, imports)
+        };
         if let Some(image) = image {
             verify::module_with_startup(ir, &image, Some(startup))?;
             return Ok(Some(image));
+        }
+        if stream.is_some() {
+            // A startup plan supplies a stream formal only through its
+            // own certificate; it is not a generic callable donor.
+            return Ok(None);
         }
 
         // This facade is reached only by explicit VM. Never let a failed
@@ -1158,6 +1170,17 @@ impl ExecutableModule {
                 "action image has missing or unverified startup imports",
             )),
         }
+    }
+
+    pub(crate) fn admit_stream_startup_islands(ir: ExecutionIr<'_>) -> Result<Option<Self>, Error> {
+        let image = lower::islands_stream_startup(ir);
+        if let Some(image) = &image {
+            verify::module_with_stream_startup(ir, image)?;
+            if VerifiedStartup::claim(ir, image)?.is_none() {
+                return Ok(None);
+            }
+        }
+        Ok(image)
     }
 
     pub(crate) fn admit_islands(ir: ExecutionIr<'_>) -> Result<Option<Self>, Error> {
