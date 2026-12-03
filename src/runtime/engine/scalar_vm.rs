@@ -49,6 +49,12 @@ pub(super) struct Images {
 }
 
 impl Images {
+    pub(super) fn closed_root_action(&self, entry: ExprId) -> Option<(&Image, FunctionId)> {
+        let image = self.scalar[0].as_ref()?;
+        let (scope, tail) = image.code.closed_root_action()?;
+        (scope == entry).then_some((image, tail))
+    }
+
     pub(super) fn eligible(
         &self,
         eval: &Eval<'_>,
@@ -68,8 +74,9 @@ impl Images {
         self.scalar.iter().flatten().find_map(|image| {
             let function = image.body(body)?;
             let origin = image.code.functions[function.0 as usize].origin;
-            if matches!(origin, Origin::MatchArm { .. } | Origin::RecoveryArm { .. })
-                && selected_arm != Some(origin)
+            if matches!(origin, Origin::RootActionTail { .. })
+                || matches!(origin, Origin::MatchArm { .. } | Origin::RecoveryArm { .. })
+                    && selected_arm != Some(origin)
             {
                 return None;
             }
@@ -221,6 +228,55 @@ struct Machine<'a> {
     // An authored arm or tail callable inherits its eval-entry reclamation
     // mark but replaces its logical depth slot instead of nesting it.
     entering_mark: Option<usize>,
+}
+
+/// The private closed suspension never escapes or contains user effects.
+/// Construction does not execute its tail. Keep the original force policy
+/// and lexical lease, but take the tail through the admitted executable.
+pub(super) fn run_closed_root_action(
+    eval: &mut Eval<'_>,
+    image: &Image,
+    tail: FunctionId,
+    scope: ExprId,
+) -> R<V> {
+    struct Suspension<'a> {
+        parent: LexicalEnv,
+        image: &'a Image,
+        tail: FunctionId,
+    }
+    let span = eval.p.node(scope).span;
+    let suspension = eval.with_expression(span, |eval| {
+        Ok(Suspension {
+            parent: eval.capture_environment(scope, 0),
+            image,
+            tail,
+        })
+    })?;
+    eval.record(Event::VmRootActionConstructed);
+    eval.before_force(span)?;
+    eval.check_action_block_depth(span)?;
+    eval.effects += 1;
+    eval.record(Event::VmRootActionForced);
+    let result: R<V> = (|| {
+        let block_mark = eval.frames.len();
+        let env = eval.block_frame(scope, suspension.parent, span)?;
+        let entry_mark = eval.frames.len();
+        let value = run(
+            eval,
+            suspension.image,
+            suspension.tail,
+            env,
+            (entry_mark, 0),
+        )?;
+        // The independently checked tail can only return a natural
+        // scalar or unit; neither can retain its lexical lease.
+        eval.finish_frame_scope(block_mark, &value, |_| true);
+        Ok(value)
+    })();
+    eval.effects -= 1;
+    let value = result?;
+    crate::hir_eval::cancellation::checkpoint(span)?;
+    Ok(value)
 }
 
 pub(super) fn run(

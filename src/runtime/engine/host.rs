@@ -266,11 +266,17 @@ fn evaluate_observed(
         }
     }
     let value = if let Some(id) = program.entry {
-        let v = eval.eval(id, 0)?;
-        // All public executions with a source entry still call the legacy
-        // action driver here, even if the evaluated value came from a VM.
-        eval.record(super::measure::Event::HirRootActionEntry);
-        eval.execute(v, program.node(id).span)?
+        if let Some((image, tail)) = executable
+            .as_ref()
+            .and_then(|images| images.closed_root_action(id))
+        {
+            super::scalar_vm::run_closed_root_action(&mut eval, image, tail, id)?
+        } else {
+            let v = eval.eval(id, 0)?;
+            // A scalar expression result can still reach this legacy driver.
+            eval.record(super::measure::Event::HirRootActionEntry);
+            eval.execute(v, program.node(id).span)?
+        }
     } else {
         V::Unit
     };

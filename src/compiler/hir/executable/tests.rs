@@ -659,3 +659,73 @@ shape(a:array[r]):[n] := dim a
     image.whole_types[usize::from(id)] = original;
     verify::module(ir, &image).unwrap();
 }
+
+#[test]
+fn closed_root_action_owns_a_verified_scalar_tail() {
+    with_image("! =>\n    + 20n 22n\n", |ir, image| {
+        let scope = ir.program().entry.unwrap();
+        let ExprKind::Block {
+            tail: Some(body), ..
+        } = ir.program().node(scope).kind
+        else {
+            panic!("fixture must be an authored action");
+        };
+        assert_eq!(image.closed_root_action(), Some((scope, FunctionId(0))));
+        assert_eq!(image.functions[0].origin, Origin::RootActionTail { scope });
+        assert_eq!(image.code[0].source, body);
+        assert!(describe(ir).unwrap().contains("entry\tclosed_action\n"));
+
+        let mut wrong = lower::module(ir).unwrap();
+        wrong.entry = Some(Entry::ClosedAction {
+            scope: body,
+            tail: FunctionId(0),
+        });
+        assert!(verify::module(ir, &wrong).is_err());
+        wrong.entry = Some(Entry::ClosedAction {
+            scope,
+            tail: FunctionId(1),
+        });
+        assert!(verify::module(ir, &wrong).is_err());
+        let mut wrong = lower::module(ir).unwrap();
+        wrong.functions[0].origin = Origin::Entry;
+        assert!(verify::module(ir, &wrong).is_err());
+        let mut wrong = lower::module(ir).unwrap();
+        wrong.code[0].source = scope;
+        assert!(verify::module(ir, &wrong).is_err());
+        let mut wrong = lower::module(ir).unwrap();
+        wrong.functions[0].result = scalar(&Type::Prim(Prim::Unit)).unwrap();
+        assert!(verify::module(ir, &wrong).is_err());
+
+        let mut malformed = ir.program().clone();
+        let ExprKind::Block { suspended, .. } = &mut malformed.arena[scope.0].kind else {
+            unreachable!();
+        };
+        *suspended = false;
+        // Legacy raw HIR admission is deliberately unchanged. The new
+        // independent executable verifier must reject this stronger claim.
+        let raw = ExecutionIr::admit(&malformed).unwrap();
+        assert!(verify::module(raw, &image)
+            .unwrap_err()
+            .message
+            .contains("plain suspension"));
+        assert!(ExecutableModule::admit(raw).unwrap().is_none());
+    });
+}
+
+#[test]
+fn closed_root_action_declines_other_action_or_binding_contracts() {
+    for source in [
+        "value := 1n\n! =>\n    value\n",
+        "! =>\n    value := 1n\n    value\n",
+        "!^ =>\n    ! print 1n\n",
+        "!^ =>\n    1n\n",
+    ] {
+        let parsed = crate::parser::parse(source).unwrap();
+        let prepared = prepare(&parsed, Mode::Script).unwrap();
+        let image = lower::module(prepared.execution_ir());
+        assert!(
+            image.is_none_or(|image| image.closed_root_action().is_none()),
+            "{source}"
+        );
+    }
+}

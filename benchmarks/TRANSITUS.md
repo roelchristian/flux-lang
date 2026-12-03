@@ -202,9 +202,9 @@ when the audited results and diagnostics agree.
 
 | Still blocked | Required before cutover |
 |---|---|
-| Runtime ownership and default routing | Lower each authoritative HIR family and exit path, including generic application/partial/shape-return and initializers; certify script, profile, phases, REPL and public embedding under the same VM default. Current root orchestration and unsupported islands remain HIR. |
+| Runtime ownership and default routing | Lower each authoritative HIR family and exit path, including generic application/partial/shape-return and initializers; certify script, profile, phases, REPL and public embedding under the same VM default. Except for the closed scalar checkpoint, authored root orchestration and unsupported islands remain HIR. |
 | Typed control | Own scrutinee/guard selection, typed recovery and lexical propagation end to end. The measured selected body events leave their owner in HIR. Fatal errors must never enter typed recovery. |
-| Suspension and explicit force | Demonstrate separate VM-owned suspension creation and explicit force. Prove no host interaction during admission/construction, current authority at the actual operation, independent repeated force, cancellation at the authored checkpoint, and unchanged fatal/typed distinction. |
+| Suspension and explicit force | Extend the closed scalar construction/force proof to remaining admitted actions. Prove no host interaction during admission/construction, current authority at the actual operation, independent repeated force, cancellation at the authored checkpoint, and unchanged fatal/typed distinction. |
 | Cleanup and resource continuations | Demonstrate cleanup via the same checked control machine on normal and typed-failure exits, fatal bypass where specified, and independent native RAII under cancellation. Avoid effect replay or running later cleanup after fatal errors. |
 | Native and dynamic coverage | Verify generic callback routes, query/stream materialization, suspension/effect-aware traversal, and all authoritative type/evidence families. Existing synchronous native callback bridges and the HIR numerical DAG and projected sorts remain, including pre-operand fusion. |
 | Release performance and external review | Separate executable lowering time, collect matched optimized release pairs and Linux RSS on a quiet host, inspect every authoritative class and production call chain, and generate the truthful build/review receipt only after that review. |
@@ -247,13 +247,20 @@ Transitus run or its whole-process RSS gate.
 
 ### Mandatory root work versus callback-only execution
 
-Every currently authored script and evaluated REPL expression enters
-through an Action wrapper. For example, even a script containing just
-`! =>` with result `0n`, or a REPL expression `+ 1z 2z`, is still HIR.
-The root wrapper and force use the legacy driver; this is not merely a
-callback fallback. A scalar callable reached below that wrapper,
-selected arm-body code, or a scalar fold callback returning to the VM
-driver does not remove the uncovered root work.
+An authored script or evaluated REPL expression enters through an
+Action wrapper. At the schema-2 baseline the legacy wrapper and force
+were mandatory, even for `! =>` with result `0n`. A scalar callable,
+selected arm-body code, or a scalar fold callback below that wrapper
+does not remove the uncovered root work.
+
+The [closed scalar checkpoint](TRANSITUS-ROOT.md) covers verified
+declaration-free and step-free plain suspensions with supported
+natural/unit tails. Under developer opt-in, the ordinary script
+`! =>` followed by `+ 20n 22n` exits 42 and witnesses actual VM
+construction, force and instructions with zero HIR/root/fallback
+entries. The untouched default still uses HIR. An effectful, stepped,
+capturing or typed-result root still uses its legacy path; the
+checkpoint is not a general suspension calculus or release sign-off.
 
 The smallest public all-VM success observed is an initializer-only
 embedding request with developer Registrum opt-in:

@@ -371,3 +371,202 @@ values := :r (form [4n] (.. 1z 4z))
     assert!(row["paths"].get("packed_kernel").is_none());
     assert!(row["paths"].get("fused_kernel").is_none());
 }
+
+#[cfg(feature = "backend-audit")]
+#[test]
+fn closed_root_cli_runs_only_the_verified_vm_and_preserves_status() {
+    let dir = TempDir::with_script("closed-root-audit", "root.flx", "! =>\n    + 20n 22n\n");
+    for optimize in ["0", "1"] {
+        let audited = dir.join(format!("root-{optimize}.jsonl"));
+        let run = |vm| {
+            let mut command = flux();
+            command
+                .current_dir(dir.path())
+                .arg("root.flx")
+                .env("FLUX_OPTIMIZE", optimize)
+                .env("FLUX_REGISTRUM", vm);
+            if vm == "1" {
+                command.env("FLUX_BACKEND_AUDIT", &audited);
+            }
+            command.output().unwrap()
+        };
+        let reference = run("0");
+        let candidate = run("1");
+        assert_eq!(reference.status.code(), Some(42));
+        assert_eq!(reference.status, candidate.status);
+        assert_eq!(reference.stdout, candidate.stdout);
+        assert_eq!(reference.stderr, candidate.stderr);
+        assert!(candidate.stdout.is_empty() && candidate.stderr.is_empty());
+        let rows = read(&audited);
+        assert_eq!(rows.len(), 1);
+        let row = &rows[0];
+        assert_eq!(row["backend"], "vm");
+        assert_eq!(row["route"], "cli");
+        assert_eq!(row["image_entries"], 1);
+        assert!(row["vm_instructions"].as_u64().unwrap() > 0);
+        assert_eq!(row["hir_eval_entries"], 0);
+        assert_eq!(row["hir_fallback_entries"], 0);
+        assert_eq!(row["hir_root_action_entries"], 0);
+        assert_eq!(row["unsupported_entries"], 0);
+        assert_eq!(row["paths"]["root_action_constructed"], 1);
+        assert_eq!(row["paths"]["root_action_forced"], 1);
+    }
+}
+
+#[test]
+fn closed_root_boundaries_are_exact_in_both_optimizers() {
+    type Case<'a> = (&'a str, &'a str, &'a [(&'a str, &'a str)], u8, &'a str);
+    let cases: &[Case<'_>] = &[
+        (
+            "depth-one",
+            "! =>\n    7n\n",
+            &[("FLUX_MAX_DEPTH", "1")],
+            7,
+            "",
+        ),
+        (
+            "depth-nested",
+            "! =>\n    + 1n 2n\n",
+            &[("FLUX_MAX_DEPTH", "1")],
+            1,
+            ":2:7:",
+        ),
+        ("unit", "! =>\n    ()\n", &[("FLUX_MAX_DEPTH", "1")], 0, ""),
+        ("status-max", "! =>\n    255n\n", &[], 255, ""),
+        ("status-invalid", "! =>\n    256n\n", &[], 1, ":1:1:"),
+        (
+            "wide-status",
+            "! =>\n    18446744073709551616n\n",
+            &[],
+            1,
+            "exit status",
+        ),
+        (
+            "lazy-arm",
+            "! =>\n    ? =>\n        1b : 7n\n        _ : // 1n 0n\n",
+            &[],
+            7,
+            "",
+        ),
+        (
+            "fuel",
+            "! =>\n    7n\n",
+            &[("FLUX_MAX_WORK", "1")],
+            1,
+            ":2:5:",
+        ),
+        (
+            "frame",
+            "! =>\n    7n\n",
+            &[("FLUX_MAX_FRAMES", "1"), ("FLUX_MAX_WORK", "1")],
+            1,
+            ":1:1:",
+        ),
+        ("division", "! =>\n    // 1n 0n\n", &[], 1, ":2:5:"),
+        (
+            "exact",
+            "! =>\n    * (* 8n 8n) 0n\n",
+            &[("FLUX_MAX_EXACT_BITS", "6")],
+            1,
+            ":2:7:",
+        ),
+        (
+            "step-decline",
+            "! =>\n    value := 7n\n    value\n",
+            &[],
+            7,
+            "",
+        ),
+        (
+            "initializer-decline",
+            "value := // 1n 0n\n! =>\n    7n\n",
+            &[],
+            1,
+            ":1:10:",
+        ),
+    ];
+    for (name, source, limits, status, message) in cases {
+        let dir = TempDir::with_script(name, "root.flx", source);
+        for optimize in ["0", "1"] {
+            let run = |vm| {
+                flux()
+                    .current_dir(dir.path())
+                    .arg("root.flx")
+                    .env("FLUX_OPTIMIZE", optimize)
+                    .env("FLUX_REGISTRUM", vm)
+                    .envs(limits.iter().copied())
+                    .output()
+                    .unwrap()
+            };
+            let reference = run("0");
+            let candidate = run("1");
+            assert_eq!(
+                reference.status.code(),
+                Some(i32::from(*status)),
+                "{name}: {reference:?}"
+            );
+            assert_eq!(reference.status, candidate.status, "{name}");
+            assert_eq!(reference.stdout, candidate.stdout, "{name}");
+            assert_eq!(reference.stderr, candidate.stderr, "{name}");
+            let stderr = std::str::from_utf8(&reference.stderr).unwrap();
+            if message.is_empty() {
+                assert!(stderr.is_empty(), "{name}: {reference:?}");
+            } else {
+                assert!(stderr.contains(message), "{name}: {reference:?}");
+            }
+        }
+    }
+}
+
+#[cfg(feature = "backend-audit")]
+#[test]
+fn closed_root_force_does_not_hide_frame_admission_or_replay_declined_effects() {
+    let dir = TempDir::new("closed-root-stages");
+    for (name, source) in [
+        ("frame", "! =>\n    0n\n"),
+        ("effect", "!^ =>\n    ! print \"once\"\n"),
+        ("initializer", "value := // 1n 0n\n! =>\n    7n\n"),
+    ] {
+        let script = dir.join(format!("{name}.flx"));
+        let audit = dir.join(format!("{name}.jsonl"));
+        fs::write(&script, source).unwrap();
+        let mut command = flux();
+        command
+            .arg(&script)
+            .env("FLUX_REGISTRUM", "1")
+            .env("FLUX_BACKEND_AUDIT", &audit);
+        if name == "frame" {
+            command.env("FLUX_MAX_FRAMES", "1");
+        }
+        let output = command.output().unwrap();
+        let rows = read(&audit);
+        assert_eq!(rows.len(), 1);
+        let row = &rows[0];
+        match name {
+            "frame" => {
+                assert_eq!(output.status.code(), Some(1));
+                assert_eq!(row["backend"], "none");
+                assert_eq!(row["paths"]["root_action_constructed"], 1);
+                assert_eq!(row["paths"]["root_action_forced"], 1);
+                assert_eq!(row["hir_root_action_entries"], 0);
+                assert_eq!(row["vm_instructions"], 0);
+            }
+            "effect" => {
+                assert!(output.status.success());
+                assert_eq!(output.stdout, b"once\n");
+                assert_eq!(row["backend"], "hir");
+                assert_eq!(row["paths"]["root_action_constructed"], 0);
+                assert_eq!(row["paths"]["root_action_forced"], 0);
+                assert_eq!(row["hir_root_action_entries"], 1);
+            }
+            "initializer" => {
+                assert_eq!(output.status.code(), Some(1));
+                assert!(output.stdout.is_empty());
+                assert_eq!(row["paths"]["root_action_constructed"], 0);
+                assert_eq!(row["paths"]["root_action_forced"], 0);
+                assert_eq!(row["hir_root_action_entries"], 0);
+            }
+            _ => unreachable!(),
+        }
+    }
+}

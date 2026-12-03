@@ -315,6 +315,55 @@ loop(n:n, acc:n):n := ? =>
     }
 
     #[test]
+    fn closed_root_suspension_cancellation_matches_every_controlled_poll() {
+        use crate::{
+            semantic::{prepare, Mode},
+            FsInput, RuntimeOptions,
+        };
+        let parsed = crate::parser::parse("! =>\n    + 20n 22n\n").unwrap();
+        let prepared = prepare(&parsed, Mode::Script).unwrap();
+        let execute = |enable, cutoff| {
+            crate::hir_eval::with_registrum(enable, || {
+                CANCEL_IN_POLLS.set(Some(cutoff));
+                let token = CancellationToken::new();
+                let mut output = Vec::new();
+                let result = prepared.run_with_host_cancellation(
+                    &mut FsInput,
+                    &mut std::io::empty(),
+                    &[],
+                    &mut output,
+                    RuntimeOptions::default(),
+                    &token,
+                );
+                CANCEL_IN_POLLS.set(None);
+                let observation = result.map(|result| result.status);
+                (output, observation, token.is_cancelled())
+            })
+        };
+        let mut cancelled = 0;
+        for cutoff in 0..32 {
+            let reference = execute(false, cutoff);
+            assert_eq!(reference, execute(true, cutoff), "root poll {cutoff}");
+            assert!(reference.0.is_empty());
+            if reference.1.is_ok() {
+                assert_eq!(reference.1.unwrap(), 42);
+                assert!(
+                    cancelled >= 7,
+                    "must reach construction, forcing and tail polls"
+                );
+                return;
+            }
+            assert_eq!(
+                reference.1.unwrap_err().message,
+                "R0001: execution cancelled"
+            );
+            assert!(reference.2);
+            cancelled += 1;
+        }
+        panic!("closed root never completed");
+    }
+
+    #[test]
     fn ordinary_and_controlled_nested_scopes_restore_the_outer_signal() {
         let outer = CancellationToken::new();
         let inner = CancellationToken::new();

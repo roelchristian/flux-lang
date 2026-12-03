@@ -78,6 +78,9 @@ pub(crate) enum Origin {
         arm: u32,
     },
     Entry,
+    RootActionTail {
+        scope: ExprId,
+    },
 }
 
 impl Origin {
@@ -119,7 +122,12 @@ impl Origin {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Entry {
     Scalar(FunctionId),
-    /// An authored suspended entry is left to the reference interpreter.
+    /// A checked closed suspension and its separately callable scalar tail.
+    ClosedAction {
+        scope: ExprId,
+        tail: FunctionId,
+    },
+    /// Other authored suspended entries keep the reference route.
     Reference(ExprId),
 }
 
@@ -417,6 +425,13 @@ fn diagnose(span: Span, message: &str) -> Error {
 }
 
 impl ExecutableModule {
+    pub(crate) fn closed_root_action(&self) -> Option<(ExprId, FunctionId)> {
+        match self.entry {
+            Some(Entry::ClosedAction { scope, tail }) => Some((scope, tail)),
+            _ => None,
+        }
+    }
+
     pub(crate) fn islands(&self) -> bool {
         self.islands
     }
@@ -485,6 +500,7 @@ pub(crate) fn describe(ir: ExecutionIr<'_>) -> Result<String, Error> {
     };
     let entry = match image.entry {
         Some(Entry::Scalar(_)) => "scalar",
+        Some(Entry::ClosedAction { .. }) => "closed_action",
         Some(Entry::Reference(_)) => "reference",
         None => "none",
     };

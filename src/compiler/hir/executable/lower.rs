@@ -230,6 +230,36 @@ impl<'a> Lower<'a> {
                     result,
                     variables: Vec::new(),
                 });
+            } else if let (
+                true,
+                Type::Action(result),
+                ExprKind::Block {
+                    suspended: true,
+                    steps,
+                    tail: Some(tail),
+                },
+            ) = (self.source.groups.is_empty(), &node.ty, &node.kind)
+            {
+                // No globals and no local/formal bindings; the ordinary
+                // module emitter cannot lower a load in this closed tail.
+                if !steps.is_empty()
+                    || !matches!(result.as_ref(), Type::Prim(Prim::N | Prim::Unit))
+                    || self.source.node(*tail).ty != **result
+                {
+                    return None;
+                }
+                self.image.entry = Some(Entry::ClosedAction {
+                    scope: body,
+                    tail: FunctionId(0),
+                });
+                self.decls.push(Decl {
+                    origin: Origin::RootActionTail { scope: body },
+                    body: *tail,
+                    formals: Vec::new(),
+                    inputs: Vec::new(),
+                    result: scalar(result)?,
+                    variables: Vec::new(),
+                });
             } else if reference_entry(node) && !self.decls.is_empty() {
                 self.image.entry = Some(Entry::Reference(body));
             } else {

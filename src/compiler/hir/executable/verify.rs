@@ -129,6 +129,45 @@ impl<'a> Verify<'a> {
                 if body == entry
                     && !result.owners.is_empty()
                     && reference_entry(source.node(body)) => {}
+            (Some(root), Some(Entry::ClosedAction { scope, tail })) => {
+                if root != scope || tail != FunctionId(0) || !source.groups.is_empty() {
+                    return Err(invalid("closed action does not own the only root entry"));
+                }
+                let root = source.node(root);
+                let (
+                    Type::Action(expected),
+                    ExprKind::Block {
+                        suspended: true,
+                        steps,
+                        tail: Some(body),
+                    },
+                ) = (&root.ty, &root.kind)
+                else {
+                    return Err(invalid("closed root does not name a plain suspension"));
+                };
+                let function = image
+                    .functions
+                    .first()
+                    .ok_or_else(|| invalid("missing closed root tail"))?;
+                if !steps.is_empty()
+                    || !matches!(expected.as_ref(), Type::Prim(Prim::N | Prim::Unit))
+                    || source.node(*body).ty != **expected
+                    || function.origin != (Origin::RootActionTail { scope })
+                    || function.arity != 0
+                    || !function.variables.is_empty()
+                    || Some(function.result) != scalar(expected)
+                {
+                    return Err(invalid("closed root tail owner or signature mismatch"));
+                }
+                // The ordinary verifier then consumes exact body instructions
+                // against this owner. Neither formal nor global reads are
+                // available, and lexical captures are only legal in islands.
+                result.owners.push(Owner {
+                    origin: function.origin,
+                    body: *body,
+                    formals: &[],
+                });
+            }
             (Some(body), Some(Entry::Scalar(entry))) if entry.0 as usize == result.owners.len() => {
                 let function = image
                     .functions
