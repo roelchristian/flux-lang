@@ -28,7 +28,7 @@ PACKED = {
 }
 MAX_RATIO = 1.10
 COUNTS = ("image_entries", "vm_instructions", "hir_eval_entries", "hir_fallback_entries",
-          "unsupported_entries")
+          "hir_root_action_entries", "unsupported_entries")
 FORBIDDEN = COUNTS[2:]
 # This census sizes what must be independently reviewed; dynamic samples cannot
 # certify all admitted instruction/type/evidence classes. See TRANSITUS.md.
@@ -141,7 +141,7 @@ def read_audit(file, route, paths, *, strict=True):
     backends = {}
     for row in rows:
         if (not isinstance(row, dict) or type(row.get("schema")) is not int
-                or row["schema"] != 1 or row.get("route") != route):
+                or row["schema"] != 2 or row.get("route") != route):
             raise ValueError(f"wrong audit schema or route: {row!r}")
         if any(type(row.get(name)) is not int or row[name] < 0 for name in COUNTS):
             raise ValueError("invalid audit counters")
@@ -151,7 +151,8 @@ def read_audit(file, route, paths, *, strict=True):
             raise ValueError("VM instruction recorded without an image entry")
         if row["image_entries"] and row["unsupported_entries"]:
             raise ValueError("image execution recorded after all lowering declined")
-        hir, vm = row["hir_eval_entries"], row["vm_instructions"]
+        hir = row["hir_eval_entries"] or row["hir_root_action_entries"]
+        vm = row["vm_instructions"]
         backend = ("mixed" if vm else "hir") if hir else ("vm" if vm else "none")
         if row.get("backend") != backend:
             raise ValueError(f"audit backend contradicts observed execution: {row!r}")

@@ -267,6 +267,9 @@ fn evaluate_observed(
     }
     let value = if let Some(id) = program.entry {
         let v = eval.eval(id, 0)?;
+        // All public executions with a source entry still call the legacy
+        // action driver here, even if the evaluated value came from a VM.
+        eval.record(super::measure::Event::HirRootActionEntry);
         eval.execute(v, program.node(id).span)?
     } else {
         V::Unit

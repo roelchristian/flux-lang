@@ -56,6 +56,7 @@ macro_rules! counters {
 counters! {
     hir_dispatches: HirDispatch,
     hir_fallback_dispatches: HirFallbackDispatch,
+    hir_root_action_entries: HirRootActionEntry,
     vm_image_entries: VmImageEntry,
     scalar_vm_instructions: ScalarVmInstruction,
     vm_owned_capture_reads: VmOwnedCaptureRead,

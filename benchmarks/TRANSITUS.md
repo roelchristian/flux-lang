@@ -66,14 +66,17 @@ Example record shape (counts are illustrative, not an assertion about
 the current runtime):
 
 ```json
-{"schema":1,"route":"cli","backend":"vm","image_entries":1,"vm_instructions":42,"hir_eval_entries":0,"hir_fallback_entries":0,"unsupported_entries":0,"paths":{"scalar":8,"direct_call":4,"tail_transfer":3}}
+{"schema":2,"route":"cli","backend":"vm","image_entries":1,"vm_instructions":42,"hir_eval_entries":0,"hir_fallback_entries":0,"hir_root_action_entries":0,"unsupported_entries":0,"paths":{"scalar":8,"direct_call":4,"tail_transfer":3}}
 ```
 
 Count only validated instructions actually dispatched. Record an execution
 at its outermost request, including graceful failure or cancellation;
 do not emit phantom runs for `check`, `interface`, `:type`, or failed
 admission. Count entry to recursive HIR interpretation and every per-node
-fallback from the actual fallback path, not from flags. Count feature paths
+fallback from the actual fallback path, not from flags. Also count
+entry to the legacy root action driver independently of node dispatch.
+A checked scalar image can hand its result to that driver even if no HIR
+node was evaluated. Both kinds of legacy activity disqualify cutover. Count feature paths
 where checked operations execute, not when syntax is seen or their image
 is lowered. This distinction applies especially to suspended actions,
 effect authority, capture, callbacks, packed/fused execution and demand.
@@ -233,6 +236,40 @@ packed and fused expressions on their HIR route. A faster sampled
 fallback does not resolve Transitus's execution ownership requirement.
 Packed matmul/dot and selected query/stream native descriptors remain
 separately visible in the audit.
+
+The revised Nucleus paired release gate passed its dedicated 61-pair
+repeat against pinned 0.90 (packed expression +6.8%, fused comparison
++5.9%, packed matrix −0.35%) and its 31-pair same-tree control.
+The corrected 31-pair repeat against pinned 0.90 that first measured
++10.2% for the packed expression remains disclosed. These results
+qualify the deliberately narrower Nucleus contract, not an all-VM
+Transitus run or its whole-process RSS gate.
+
+### Mandatory root work versus callback-only execution
+
+Every currently authored script and evaluated REPL expression enters
+through an Action wrapper. For example, even a script containing just
+`! =>` with result `0n`, or a REPL expression `+ 1z 2z`, is still HIR.
+The root wrapper and force use the legacy driver; this is not merely a
+callback fallback. A scalar callable reached below that wrapper,
+selected arm-body code, or a scalar fold callback returning to the VM
+driver does not remove the uncovered root work.
+
+The smallest public all-VM success observed is an initializer-only
+embedding request with developer Registrum opt-in:
+`flux_lang::run_source("value := 1n\n")`. It has no action entry,
+returns status 0 and prints nothing, and witnesses one image entry
+and four VM instructions with zero HIR nodes, fallback, or root action
+entries. The shared host initialization shell still installs and stores
+declarations. The source CLI requires an executable action root.
+
+A raw scalar entry assembled from that admitted literal through
+`ExecutionIr::admit` is different. The scalar image returns, then the
+legacy root action driver rejects it with `R0001: expected a suspended
+action`. It reaches no HIR expression node, but audit schema 2 records
+one legacy root action entry and classifies it as mixed. This is a
+regression test, not a supported user program or sign-off on raw
+scalar entry execution.
 
 The fallback and HIR evaluator are deliberate retention in this draft.
 Do not open an unblocked cutover or publish the numbered release until

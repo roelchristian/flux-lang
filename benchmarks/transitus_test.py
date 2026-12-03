@@ -10,8 +10,9 @@ from transitus import read_audit
 
 def valid():
     return {
-        "schema": 1, "route": "cli", "backend": "vm", "image_entries": 1, "vm_instructions": 10,
-        "hir_eval_entries": 0, "hir_fallback_entries": 0, "unsupported_entries": 0,
+        "schema": 2, "route": "cli", "backend": "vm", "image_entries": 1, "vm_instructions": 10,
+        "hir_eval_entries": 0, "hir_fallback_entries": 0, "hir_root_action_entries": 0,
+        "unsupported_entries": 0,
         "paths": {"scalar": 1, "native_kernel": 2},
     }
 
@@ -41,6 +42,13 @@ class GateTests(unittest.TestCase):
         for name in ("hir_eval_entries", "hir_fallback_entries", "unsupported_entries"):
             with self.subTest(name=name), self.assertRaises(ValueError):
                 self.check([{**valid(), name: 1}])
+
+    def test_root_action_driver_is_not_vm_execution(self):
+        row = {**valid(), "backend": "mixed", "hir_root_action_entries": 1}
+        self.assertEqual(self.check([row], strict=False)["counts"]["hir_root_action_entries"], 1)
+        self.assertEqual(self.check([row], strict=False)["counts"]["hir_eval_entries"], 0)
+        with self.assertRaises(ValueError):
+            self.check([row])
 
     def test_every_execution_must_have_a_vm_image(self):
         good = {**valid(), "route": "repl"}

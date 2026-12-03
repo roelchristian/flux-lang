@@ -48,7 +48,7 @@ fn read(path: &Path) -> Vec<serde_json::Value> {
 
 #[cfg(feature = "backend-audit")]
 fn positive_mixed(row: &serde_json::Value, route: &str) {
-    assert_eq!(row["schema"], 1);
+    assert_eq!(row["schema"], 2);
     assert_eq!(row["route"], route);
     assert_eq!(row["backend"], "mixed");
     assert!(row["image_entries"].as_u64().unwrap() > 0);
@@ -88,11 +88,13 @@ fn cli_routes_witness_actual_execution_and_preserve_output() {
         let rows = read(&sidecar);
         assert_eq!(rows.len(), 1, "{mode:?}");
         positive_mixed(&rows[0], expected_route);
+        assert_eq!(rows[0]["hir_root_action_entries"], 1);
         if mode == Some("phases") {
             let phases = String::from_utf8(audited.stderr).unwrap();
             for (audit_field, phase_field) in [
                 ("hir_eval_entries", "hir_dispatches"),
                 ("hir_fallback_entries", "hir_fallback_dispatches"),
+                ("hir_root_action_entries", "hir_root_action_entries"),
                 ("image_entries", "vm_image_entries"),
                 ("vm_instructions", "scalar_vm_instructions"),
             ] {
@@ -150,6 +152,7 @@ fn repl_tags_only_evaluated_inputs() {
     assert_eq!(rows.len(), 2, "{rows:?}");
     for row in rows {
         positive_mixed(&row, "repl");
+        assert_eq!(row["hir_root_action_entries"], 1);
     }
 }
 
@@ -166,7 +169,7 @@ fn embedding_parent() {
         .unwrap();
     assert!(result.status.success(), "{result:?}");
     let rows = read(&file);
-    assert_eq!(rows.len(), 3, "{rows:?}");
+    assert_eq!(rows.len(), 5, "{rows:?}");
     positive_mixed(&rows[0], "embedding");
     positive_mixed(&rows[1], "embedding");
     assert_eq!(rows[2]["route"], "embedding");
@@ -174,6 +177,26 @@ fn embedding_parent() {
     assert_eq!(rows[2]["image_entries"], 0);
     assert_eq!(rows[2]["vm_instructions"], 0);
     assert_eq!(rows[2]["hir_eval_entries"], 0);
+    assert_eq!(rows[2]["hir_root_action_entries"], 0);
+
+    // An initializer-only public embedding is a genuine all-VM request.
+    assert_eq!(rows[3]["route"], "embedding");
+    assert_eq!(rows[3]["backend"], "vm");
+    assert_eq!(rows[3]["image_entries"], 1);
+    assert_eq!(rows[3]["vm_instructions"], 4);
+    assert_eq!(rows[3]["hir_eval_entries"], 0);
+    assert_eq!(rows[3]["hir_root_action_entries"], 0);
+    assert_eq!(rows[3]["hir_fallback_entries"], 0);
+
+    // The same pure image can feed a raw entry into the old action driver.
+    // Its independent counter disqualifies the request even with no HIR nodes.
+    assert_eq!(rows[4]["route"], "embedding");
+    assert_eq!(rows[4]["backend"], "mixed");
+    assert_eq!(rows[4]["image_entries"], 1);
+    assert_eq!(rows[4]["vm_instructions"], 4);
+    assert_eq!(rows[4]["hir_eval_entries"], 0);
+    assert_eq!(rows[4]["hir_root_action_entries"], 1);
+    assert_eq!(rows[4]["hir_fallback_entries"], 0);
 }
 
 #[cfg(feature = "backend-audit")]
@@ -207,6 +230,34 @@ fn embedding_child() {
             .unwrap_err();
         assert_eq!(cancelled.message, "R0001: execution cancelled");
         assert!(output.is_empty());
+
+        let source = "value := 1n\n";
+        let output = flux_lang::run_source(source).unwrap();
+        assert_eq!(output.status, 0);
+        assert!(output.stdout.is_empty());
+
+        let scalar = flux_lang::parser::parse(source).unwrap();
+        let prepared =
+            flux_lang::semantic::prepare(&scalar, flux_lang::semantic::Mode::Script).unwrap();
+        let mut raw = prepared.hir().clone();
+        raw.entry = Some(raw.groups.remove(0).remove(0).body);
+        let checked = flux_lang::hir::ExecutionIr::admit(&raw).unwrap();
+        let result = flux_lang::hir_eval::run_admitted_in_host(
+            checked,
+            flux_lang::HostEnvironment {
+                files: &mut flux_lang::FsInput,
+                stdin: &mut std::io::empty(),
+                arguments: &[],
+                stdout: &mut Vec::new(),
+                capabilities: flux_lang::HostCapabilities::NONE,
+            },
+            flux_lang::RuntimeOptions::default(),
+            None,
+        );
+        assert_eq!(
+            result.unwrap_err().message,
+            "R0001: expected a suspended action"
+        );
     });
 }
 

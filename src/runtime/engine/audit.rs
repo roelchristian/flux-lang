@@ -79,20 +79,24 @@ impl Drop for Observation<'_> {
 }
 
 fn record(route: &str, metrics: ExecutionMetrics, image_declined: bool) -> Value {
-    let backend = match (metrics.hir_dispatches, metrics.scalar_vm_instructions) {
-        (0, 0) => "none",
-        (_, 0) => "hir",
-        (0, _) => "vm",
-        (_, _) => "mixed",
+    // A request can leave a scalar image and enter the legacy root action
+    // driver even when no HIR expression was dispatched (e.g. raw HIR).
+    let legacy = metrics.hir_dispatches > 0 || metrics.hir_root_action_entries > 0;
+    let backend = match (legacy, metrics.scalar_vm_instructions > 0) {
+        (false, false) => "none",
+        (true, false) => "hir",
+        (false, true) => "vm",
+        (true, true) => "mixed",
     };
     json!({
-        "schema": 1,
+        "schema": 2,
         "route": route,
         "backend": backend,
         "image_entries": metrics.vm_image_entries,
         "vm_instructions": metrics.scalar_vm_instructions,
         // Count actual HIR node dispatches, including any HIR callback.
         "hir_eval_entries": metrics.hir_dispatches,
+        "hir_root_action_entries": metrics.hir_root_action_entries,
         "hir_fallback_entries": metrics.hir_fallback_dispatches,
         // A requested image that declined all lowering. Partial lowering is
         // reported by the actual fallbacks above, not by planned node counts.
