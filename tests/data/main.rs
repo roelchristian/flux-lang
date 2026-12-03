@@ -2,6 +2,7 @@
 mod support;
 
 mod acquisition;
+mod actio;
 mod array_calculus;
 mod array_views;
 mod arrays;
