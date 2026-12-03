@@ -275,3 +275,100 @@ fn verifies_reference_ownership_and_indirect_operand_window() {
         },
     );
 }
+
+#[test]
+fn captura_verifies_source_owners_capture_indices_and_evidence_layouts() {
+    let source = r#"
+make(x:z):z -> z := =>
+    f(y:z):z := + x y
+    &f
+pick(a:~a, b:~a, wanted:b):~a := ? =>
+    wanted : a
+    _ : b
+!^ =>
+    ! print @ (make 1z) 2z
+    ! print pick 11z 13z 1b
+"#;
+    let program = crate::parser::parse(source).unwrap();
+    let prepared = prepare(&program, Mode::Script).unwrap();
+    let ir = prepared.execution_ir();
+    let mut image = lower::islands(ir).unwrap();
+    assert_eq!(image, lower::islands(ir).unwrap());
+    verify::module(ir, &image).unwrap();
+    let position = image
+        .code
+        .iter()
+        .position(|entry| {
+            matches!(
+                entry.op,
+                Instruction::Read {
+                    binding: Binding::Capture { .. },
+                    ..
+                }
+            )
+        })
+        .unwrap();
+    let original = image.code[position].op.clone();
+    let Instruction::Read {
+        binding: Binding::Capture { ref mut slot, .. },
+        ..
+    } = image.code[position].op
+    else {
+        unreachable!()
+    };
+    *slot = u8::MAX;
+    assert!(verify::module(ir, &image).is_err());
+    image.code[position].op = original;
+
+    let scoped = image
+        .functions
+        .iter()
+        .position(|body| matches!(body.origin, Origin::Scoped { .. }))
+        .unwrap();
+    let original = image.functions[scoped].origin;
+    image.functions[scoped].origin = Origin::Anonymous(ExprId(0));
+    assert!(verify::module(ir, &image).is_err());
+    image.functions[scoped].origin = original;
+
+    let generic = image
+        .functions
+        .iter_mut()
+        .find(|body| !body.variables.is_empty())
+        .unwrap();
+    generic.variables[0] ^= 1;
+    assert!(verify::module(ir, &image).is_err());
+}
+
+#[test]
+fn captura_declines_incomplete_dependencies_without_losing_unrelated_islands() {
+    let source = r#"
+bad(x:z):z := +/ [x]
+caller(x:z):z := bad x
+unrelated(x:z):z := + x 1z
+!^ =>
+    ! print (caller 3z, unrelated 4z)
+"#;
+    let program = crate::parser::parse(source).unwrap();
+    let prepared = prepare(&program, Mode::Script).unwrap();
+    let ir = prepared.execution_ir();
+    let image = lower::islands(ir).unwrap();
+    verify::module(ir, &image).unwrap();
+    assert_eq!(image.functions.len(), 1);
+    let expected = ir
+        .program()
+        .groups
+        .iter()
+        .flatten()
+        .find(|d| {
+            matches!(
+                ir.program().node(d.body).kind,
+                ExprKind::Call(crate::hir::Target::Builtin(CoreOp::Add), _)
+            )
+        })
+        .unwrap()
+        .body;
+    assert_eq!(
+        image.code[image.functions[0].start.0 as usize].source,
+        expected
+    );
+}

@@ -1,0 +1,13 @@
+offset := 7z
+make(x:z):z -> z := =>
+    saved := + x offset
+    noise := [11z 22z 33z]
+    local(x:z):z := + saved x
+    &local
+make_anon(x:z):z -> z := \y -> + x y
+!^ =>
+    a := make 5z
+    b := make 30z
+    c := make_anon 9z
+    ! print "before"
+    ! print (@ a 3z, @ b 1z, @ a 9z, @ c 3z)

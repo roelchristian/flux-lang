@@ -36,7 +36,7 @@ struct Verify<'a> {
 }
 
 struct Frame<'a> {
-    formals: &'a [SymbolId],
+    owner: Owner<'a>,
     info: &'a Function,
     next_register: usize,
 }
@@ -51,9 +51,10 @@ impl<'a> Verify<'a> {
             || image.callable_types.len() > MAX_CALLABLE_TYPES
             || image.constants.len() > source.arena.len()
             || image.sites.len() > source.arena.len()
-            || source
-                .early_callables()
-                .is_some_and(|early| !early.positions.is_empty())
+            || !image.islands
+                && source
+                    .early_callables()
+                    .is_some_and(|early| !early.positions.is_empty())
         {
             return Err(invalid("unsupported module dimensions or startup"));
         }
@@ -88,6 +89,10 @@ impl<'a> Verify<'a> {
             literal_bytes: 0,
             site: 0,
         };
+        if image.islands {
+            result.verify_island_owners()?;
+            return Ok(result);
+        }
         if source.groups.len() != image.groups.len() {
             return Err(invalid("startup group count mismatch"));
         }
@@ -135,6 +140,88 @@ impl<'a> Verify<'a> {
             return Err(invalid("unowned executable function"));
         }
         Ok(result)
+    }
+
+    fn verify_island_owners(&mut self) -> Result<(), Error> {
+        let invalid = |message| diagnose(Span::default(), message);
+        if !self.image.groups.is_empty()
+            || !self.image.globals.is_empty()
+            || self.image.entry.is_some()
+            || !self.image.callable_types.is_empty()
+            || self.image.functions.is_empty()
+        {
+            return Err(invalid("invalid executable island table"));
+        }
+        let mut seen = std::collections::HashSet::new();
+        for (index, function) in self.image.functions.iter().enumerate() {
+            let (body, formals, declared, symbol) = match function.origin {
+                Origin::Anonymous(expr) => {
+                    let node = self
+                        .source
+                        .arena
+                        .get(expr.0)
+                        .ok_or_else(|| invalid("invalid anonymous owner"))?;
+                    let ExprKind::Closure { formals, body } = &node.kind else {
+                        return Err(invalid("anonymous executable owner is not a closure"));
+                    };
+                    (*body, formals.as_slice(), &node.ty, None)
+                }
+                origin => {
+                    let def = origin
+                        .definition(self.source)
+                        .ok_or_else(|| invalid("invalid lexical callable owner"))?;
+                    if !def.scheme.constraints.is_empty()
+                        || !def.scheme.row_lacks.is_empty()
+                        || self.source.shape_contracts(def.symbol).is_some()
+                        || self
+                            .source
+                            .action_effect_contracts()
+                            .contains_key(&def.symbol)
+                    {
+                        return Err(invalid("unsupported island callable contract"));
+                    }
+                    (
+                        def.body,
+                        def.formals.as_slice(),
+                        &def.scheme.ty,
+                        Some(def.symbol),
+                    )
+                }
+            };
+            if !seen.insert(body) {
+                return Err(invalid("duplicate executable body owner"));
+            }
+            let (inputs, result, variables) = island_signature(declared, formals.len())
+                .ok_or_else(|| invalid("unsupported island callable signature"))?;
+            if function.result != result
+                || usize::from(function.arity) != formals.len()
+                || !function.registers.starts_with(&inputs)
+                || *function.variables != variables
+            {
+                return Err(invalid(
+                    "island formal, result or compact evidence mismatch",
+                ));
+            }
+            if let Some(symbol) = symbol {
+                self.callables.insert(symbol, FunctionId(index as u32));
+            }
+            self.owners.push(Owner {
+                origin: function.origin,
+                body,
+                formals,
+            });
+        }
+        Ok(())
+    }
+
+    fn frame_type(&self, ty: &Type, frame: &Frame<'_>) -> Option<Ty> {
+        if self.image.islands {
+            return scalar(ty).or_else(|| match ty {
+                Type::Var(id) if frame.info.variables.contains(id) => Some(Ty::Variable(*id)),
+                _ => None,
+            });
+        }
+        self.ty(ty)
     }
 
     fn ty(&self, ty: &Type) -> Option<Ty> {
@@ -217,6 +304,7 @@ impl<'a> Verify<'a> {
             let invalid = |message| diagnose(self.source.node(owner.body).span, message);
             let end = info.end.0 as usize;
             if info.origin != owner.origin
+                || (!self.image.islands && !info.variables.is_empty())
                 || self.pc != info.start.0 as usize
                 || end <= self.pc
                 || end > self.image.code.len()
@@ -224,7 +312,7 @@ impl<'a> Verify<'a> {
                 return Err(invalid("overlapping or invalid function instruction range"));
             }
             let mut frame = Frame {
-                formals: owner.formals,
+                owner,
                 info,
                 next_register: owner.formals.len(),
             };
@@ -281,7 +369,7 @@ impl<'a> Verify<'a> {
         if depth >= MAX_DEPTH {
             return Err(invalid("expression nesting exceeds executable limit"));
         }
-        let Some(ty) = self.ty(&node.ty) else {
+        let Some(ty) = self.frame_type(&node.ty, frame) else {
             return Err(invalid("unsupported value type"));
         };
         let dest = if let Some(reg) = assigned {
@@ -319,29 +407,35 @@ impl<'a> Verify<'a> {
                 self.expect(id, frame, Instruction::Constant { dest, value })?;
             }
             ExprKind::Load(symbol) => {
-                let (binding, expected) =
-                    if let Some(i) = frame.formals.iter().position(|s| s == symbol) {
-                        (
-                            Binding::Formal(Reg(i as u16)),
-                            frame.info.registers.get(i).copied(),
-                        )
-                    } else {
-                        let global = *self
-                            .globals
-                            .get(symbol)
-                            .ok_or_else(|| invalid("invalid lexical access"))?;
-                        let init = self.image.globals[global.0 as usize];
-                        (
-                            Binding::Global(global),
-                            Some(self.image.functions[init.0 as usize].result),
-                        )
-                    };
+                let (binding, expected) = if let Some(i) =
+                    frame.owner.formals.iter().position(|s| s == symbol)
+                {
+                    (
+                        Binding::Formal(Reg(i as u16)),
+                        frame.info.registers.get(i).copied(),
+                    )
+                } else if self.image.islands {
+                    (
+                        lexical_binding(self.source, frame.owner.origin, frame.owner.body, *symbol),
+                        Some(ty),
+                    )
+                } else {
+                    let global = *self
+                        .globals
+                        .get(symbol)
+                        .ok_or_else(|| invalid("invalid lexical access"))?;
+                    let init = self.image.globals[global.0 as usize];
+                    (
+                        Binding::Global(global),
+                        Some(self.image.functions[init.0 as usize].result),
+                    )
+                };
                 if expected != Some(ty) {
                     return Err(invalid("invalid lexical access type"));
                 }
                 self.expect(id, frame, Instruction::Read { dest, binding })?;
             }
-            ExprKind::Reference(Target::Symbol(symbol)) => {
+            ExprKind::Reference(Target::Symbol(symbol)) if !self.image.islands => {
                 let function = *self
                     .callables
                     .get(symbol)
@@ -393,15 +487,19 @@ impl<'a> Verify<'a> {
                         if self.callables.get(symbol) == Some(&actual) =>
                     {
                         let function = &self.image.functions[actual.0 as usize];
-                        if args.is_empty() || args.len() > usize::from(function.arity) {
+                        if args.is_empty()
+                            || args.len() > usize::from(function.arity)
+                            || self.image.islands
+                                && (args.len() != usize::from(function.arity)
+                                    || !function.variables.is_empty())
+                        {
                             return Err(invalid("direct call signature mismatch"));
                         }
-                        let Origin::Named { group, slot } = self.owners[actual.0 as usize].origin
-                        else {
-                            return Err(invalid("direct call owner is not a declaration"));
-                        };
-                        let mut signature =
-                            &self.source.groups[group as usize][slot as usize].scheme.ty;
+                        let decl = self.owners[actual.0 as usize]
+                            .origin
+                            .definition(self.source)
+                            .ok_or_else(|| invalid("direct call owner is not a declaration"))?;
+                        let mut signature = &decl.scheme.ty;
                         if node
                             .callee_type
                             .as_ref()
@@ -425,7 +523,7 @@ impl<'a> Verify<'a> {
                         }
                         self.expect(id, frame, Instruction::Resolve(site))?;
                     }
-                    (Target::Builtin(CoreOp::Apply), Callee::Indirect) => {
+                    (Target::Builtin(CoreOp::Apply), Callee::Indirect) if !self.image.islands => {
                         let [callee, arg] = args.as_slice() else {
                             return Err(invalid("indirect call arity mismatch"));
                         };
@@ -498,7 +596,7 @@ impl<'a> Verify<'a> {
         frame: &mut Frame<'_>,
         depth: usize,
     ) -> Result<(), Error> {
-        if self.ty(&self.source.node(arm).ty) != Some(ty) {
+        if self.frame_type(&self.source.node(arm).ty, frame) != Some(ty) {
             return Err(diagnose(
                 self.source.node(id).span,
                 "conditional arm type mismatch",

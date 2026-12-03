@@ -400,12 +400,31 @@ without invoking the body. The register path for a saturated root call of
 more than two primitive arguments transfers operands straight into its
 checked lexical slots, without a transient argument or type vector.
 
-This is deliberately not general closure execution. Callable inputs,
-anonymous closures, shape-bearing signatures and tuple-spreading forms
-remain outside the image. Their reference calls retain their existing
-shape admission, pending return guards and execution boundaries. A
-prebound prefix still has its existing tracked allocation contract.
+Captura adds verified scalar body islands for anonymous closures, local
+named callables, and scoped recursive groups. The reference evaluator
+still creates and owns the callable and performs ordinary application
+admission. The VM uses the same environment: an eligible owned capture
+is read by a checked slot and lexical identity, while linked captures
+retain the existing readiness and lifetime rules. Declined factories do
+not prevent admitted closures they create from using the VM. The original
+closed-root cohort retains the contiguous register fast path.
+
+For a scalar signature with compact type evidence, the same body image can
+be used for distinct primitive instances. The body entry verifies the
+existing declaration-local witness before charging any of that body's work.
+A nonprimitive or unproved instance uses HIR from the start of the body.
+No instance cache, alternate capture store, or runtime type discovery is
+introduced. The island cohort does not execute closure construction,
+arbitrary indirect calls, contextual evidence, shape-bearing signatures or
+effects. Those operations and pending result checks still use the reference
+contracts. A prebound prefix retains its existing tracked allocation policy.
 See the [Vocatio counter fixture](../benchmarks/VOCATIO.md).
+
+Capture counters distinguish `vm_owned_capture_reads` and
+`vm_linked_capture_reads`. `vm_compact_body_entries` and
+`vm_evidence_declines` distinguish admitted primitive body executions from
+whole-body fallback. They report behavior of the selected prototype, not
+overhead savings or memory measurements.
 
 With `FLUX_EXECUTION_METRICS=1 flux phases FILE`, the
 `scalar_vm_instructions` row is zero in reference or declined runs and counts

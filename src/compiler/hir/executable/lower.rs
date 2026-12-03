@@ -12,6 +12,7 @@ struct Decl {
     formals: Vec<SymbolId>,
     inputs: Vec<Ty>,
     result: Ty,
+    variables: Vec<u32>,
 }
 
 struct Lower<'a> {
@@ -22,6 +23,7 @@ struct Lower<'a> {
     decls: Vec<Decl>,
     literal_bytes: usize,
     callable_types: HashMap<&'a Type, Ty>,
+    active_owner: Option<(Origin, ExprId, Vec<u32>)>,
 }
 
 pub(super) fn module(ir: ExecutionIr<'_>) -> Option<ExecutableModule> {
@@ -34,36 +36,50 @@ pub(super) fn module(ir: ExecutionIr<'_>) -> Option<ExecutableModule> {
     {
         return None;
     }
-    let mut lower = Lower {
-        source,
-        image: ExecutableModule {
-            code: Vec::new(),
-            functions: Vec::new(),
-            groups: Vec::new(),
-            globals: Vec::new(),
-            entry: None,
-            constants: Vec::new(),
-            sites: Vec::new(),
-            types: SCALARS,
-            callable_types: Vec::new(),
-            sources: source
-                .arena
-                .iter()
-                .map(|node| Source {
-                    syntax: node.source_id,
-                    span: node.span,
-                })
-                .collect(),
-        },
-        symbols: HashMap::new(),
-        globals: HashMap::new(),
-        decls: Vec::new(),
-        literal_bytes: 0,
-        callable_types: HashMap::new(),
-    };
+    let mut lower = Lower::new(source, false);
     lower.declare_all()?;
-    for index in 0..lower.decls.len() {
-        let decl = &lower.decls[index];
+    for i in 0..lower.decls.len() {
+        let function = lower.emit_body(i)?;
+        lower.image.functions.push(function);
+    }
+    Some(lower.image)
+}
+
+impl<'a> Lower<'a> {
+    fn new(source: &'a HirProgram, islands: bool) -> Self {
+        Self {
+            source,
+            image: ExecutableModule {
+                code: Vec::new(),
+                functions: Vec::new(),
+                groups: Vec::new(),
+                islands,
+                globals: Vec::new(),
+                entry: None,
+                constants: Vec::new(),
+                sites: Vec::new(),
+                types: SCALARS,
+                callable_types: Vec::new(),
+                sources: source
+                    .arena
+                    .iter()
+                    .map(|node| Source {
+                        syntax: node.source_id,
+                        span: node.span,
+                    })
+                    .collect(),
+            },
+            symbols: HashMap::new(),
+            globals: HashMap::new(),
+            decls: Vec::new(),
+            literal_bytes: 0,
+            callable_types: HashMap::new(),
+            active_owner: None,
+        }
+    }
+
+    fn emit_body(&mut self, index: usize) -> Option<Function> {
+        let decl = &self.decls[index];
         let locals: HashMap<_, _> = decl
             .formals
             .iter()
@@ -77,29 +93,37 @@ pub(super) fn module(ir: ExecutionIr<'_>) -> Option<ExecutableModule> {
             decl.result,
             u16::try_from(registers.len()).ok()?,
         );
-        let start = lower.pc();
-        let last = lower.expr(body, &locals, &mut registers, 0, None)?;
+        let variables = decl.variables.clone();
+        self.active_owner = self
+            .image
+            .islands
+            .then(|| (origin, body, variables.clone()));
+        let start = self.pc();
+        let last = self.expr(body, &locals, &mut registers, 0, None)?;
         if registers[usize::from(last.0)] != result {
             return None;
         }
-        lower.emit(body, Instruction::Return(last))?;
-        let end = lower.pc();
-        lower.image.functions.push(Function {
+        self.emit(body, Instruction::Return(last))?;
+        let end = self.pc();
+        Some(Function {
             origin,
             start,
             end,
             arity,
             result,
             registers: registers.into_boxed_slice(),
-        });
+            variables: variables.into_boxed_slice(),
+        })
     }
-    Some(lower.image)
-}
-
-impl<'a> Lower<'a> {
     fn ty(&mut self, ty: &'a Type) -> Option<Ty> {
         if let Some(ty) = scalar(ty) {
             return Some(ty);
+        }
+        if let Some((_, _, variables)) = &self.active_owner {
+            return match ty {
+                Type::Var(id) if variables.contains(id) => Some(Ty::Variable(*id)),
+                _ => None,
+            };
         }
         if !callable_type(ty) {
             return None;
@@ -168,6 +192,7 @@ impl<'a> Lower<'a> {
                     formals,
                     inputs,
                     result,
+                    variables: Vec::new(),
                 });
             }
             self.image.groups.push(Group {
@@ -185,6 +210,7 @@ impl<'a> Lower<'a> {
                     formals: Vec::new(),
                     inputs: Vec::new(),
                     result,
+                    variables: Vec::new(),
                 });
             } else if reference_entry(node) && !self.decls.is_empty() {
                 self.image.entry = Some(Entry::Reference(body));
@@ -196,10 +222,15 @@ impl<'a> Lower<'a> {
     }
 
     fn signature(&self, id: FunctionId) -> Option<&'a Type> {
-        let Origin::Named { group, slot } = self.decls.get(id.0 as usize)?.origin else {
-            return None;
-        };
-        Some(&self.source.groups[group as usize][slot as usize].scheme.ty)
+        Some(
+            &self
+                .decls
+                .get(id.0 as usize)?
+                .origin
+                .definition(self.source)?
+                .scheme
+                .ty,
+        )
     }
 
     fn pc(&self) -> Pc {
@@ -257,12 +288,14 @@ impl<'a> Lower<'a> {
             ExprKind::Load(symbol) => {
                 let binding = if let Some(reg) = locals.get(symbol) {
                     Binding::Formal(*reg)
+                } else if let Some((origin, body, _)) = &self.active_owner {
+                    lexical_binding(self.source, *origin, *body, *symbol)
                 } else {
                     Binding::Global(*self.globals.get(symbol)?)
                 };
                 self.emit(id, Instruction::Read { dest, binding })?;
             }
-            ExprKind::Reference(Target::Symbol(symbol)) => {
+            ExprKind::Reference(Target::Symbol(symbol)) if !self.image.islands => {
                 let function = *self.symbols.get(symbol)?;
                 if self.signature(function)? != &node.ty {
                     return None;
@@ -283,7 +316,7 @@ impl<'a> Lower<'a> {
                     {
                         Callee::Scalar(*op)
                     }
-                    Target::Builtin(CoreOp::Apply) => {
+                    Target::Builtin(CoreOp::Apply) if !self.image.islands => {
                         let [callee, operand] = args.as_slice() else {
                             return None;
                         };
@@ -302,7 +335,11 @@ impl<'a> Lower<'a> {
                     Target::Symbol(symbol) => {
                         let target = *self.symbols.get(symbol)?;
                         let decl = &self.decls[target.0 as usize];
-                        if args.len() > decl.formals.len() || args.is_empty() {
+                        if args.len() > decl.formals.len()
+                            || args.is_empty()
+                            || self.image.islands
+                                && (args.len() != decl.formals.len() || !decl.variables.is_empty())
+                        {
                             return None;
                         }
                         let signature = self.signature(target)?;
@@ -377,5 +414,162 @@ impl<'a> Lower<'a> {
         }
         self.emit(id, Instruction::Finish(dest))?;
         Some(dest)
+    }
+}
+
+// The normal root image remains unchanged. If its deliberately strict cohort
+// declines, select a bounded set of source-owned callable bodies. A declined
+// factory does not prevent a scalar closure born inside it from running.
+pub(super) fn islands(ir: ExecutionIr<'_>) -> Option<ExecutableModule> {
+    use crate::hir::Step;
+    let source = ir.program();
+    if source.arena.len() > MAX_NODES || source.groups.len() > MAX_NODES {
+        return None;
+    }
+    let mut lower = Lower::new(source, true);
+    for (group, defs) in source.groups.iter().enumerate() {
+        for (slot, def) in defs.iter().enumerate() {
+            lower.add_definition(
+                Origin::Named {
+                    group: group as u32,
+                    slot: slot as u32,
+                },
+                def,
+            );
+        }
+    }
+    for (i, node) in source.arena.iter().enumerate() {
+        let scope = ExprId(i);
+        if let ExprKind::Closure { formals, body } = &node.kind {
+            lower.add_island(Origin::Anonymous(scope), *body, None, formals, &node.ty);
+        }
+        if let ExprKind::Block { steps, .. } | ExprKind::Fallible { steps, .. } = &node.kind {
+            for (step, item) in steps.iter().enumerate() {
+                if let Step::Define(def) = item {
+                    lower.add_definition(
+                        Origin::Scoped {
+                            scope,
+                            step: step as u32,
+                        },
+                        def,
+                    );
+                }
+            }
+        }
+    }
+    // Attribute a lowering miss to its owner, then remove dependents by
+    // reverse edges. This also rejects an incomplete recursive group without
+    // retrying its bodies or walking the call graph recursively.
+    let mut reverse = vec![Vec::new(); lower.decls.len()];
+    let mut rejected = vec![false; lower.decls.len()];
+    let mut queue = Vec::new();
+    for (i, reject) in rejected.iter_mut().enumerate() {
+        if lower.emit_body(i).is_some() {
+            for site in &lower.image.sites {
+                if let Callee::Direct(target) = site.callee {
+                    reverse[target.0 as usize].push(i);
+                }
+            }
+        } else {
+            *reject = true;
+            queue.push(i);
+        }
+        lower.image.code.clear();
+        lower.image.constants.clear();
+        lower.image.sites.clear();
+        lower.literal_bytes = 0;
+    }
+    while let Some(bad) = queue.pop() {
+        for &caller in &reverse[bad] {
+            if !std::mem::replace(&mut rejected[caller], true) {
+                queue.push(caller);
+            }
+        }
+    }
+    let mut index = 0;
+    let mut next = 0;
+    let relocated: Vec<_> = rejected
+        .iter()
+        .map(|&rejected| {
+            if rejected {
+                None
+            } else {
+                let id = FunctionId(next);
+                next += 1;
+                Some(id)
+            }
+        })
+        .collect();
+    lower.decls.retain(|_| {
+        let keep = !rejected[index];
+        index += 1;
+        keep
+    });
+    lower.symbols.retain(|_, id| {
+        if let Some(relocated) = relocated[id.0 as usize] {
+            *id = relocated;
+            true
+        } else {
+            false
+        }
+    });
+    if lower.decls.is_empty() {
+        return None;
+    }
+    for i in 0..lower.decls.len() {
+        let function = lower.emit_body(i)?;
+        lower.image.functions.push(function);
+    }
+    Some(lower.image)
+}
+
+impl<'a> Lower<'a> {
+    fn add_definition(&mut self, origin: Origin, def: &'a Definition) {
+        if def.scheme.constraints.is_empty()
+            && def.scheme.row_lacks.is_empty()
+            && !self
+                .source
+                .action_effect_contracts()
+                .contains_key(&def.symbol)
+        {
+            self.add_island(
+                origin,
+                def.body,
+                Some(def.symbol),
+                &def.formals,
+                &def.scheme.ty,
+            );
+        }
+    }
+
+    fn add_island(
+        &mut self,
+        origin: Origin,
+        body: ExprId,
+        symbol: Option<SymbolId>,
+        formals: &[SymbolId],
+        declared: &Type,
+    ) {
+        let Some(descriptor) = self.source.callable_descriptor(body) else {
+            return;
+        };
+        if descriptor.shape_contract.is_some() || self.decls.len() >= MAX_NODES {
+            return;
+        }
+        let Some((inputs, result, variables)) = island_signature(declared, formals.len()) else {
+            return;
+        };
+        if let Some(symbol) = symbol {
+            self.symbols
+                .insert(symbol, FunctionId(self.decls.len() as u32));
+        }
+        self.decls.push(Decl {
+            origin,
+            body,
+            formals: formals.into(),
+            inputs,
+            result,
+            variables,
+        });
     }
 }

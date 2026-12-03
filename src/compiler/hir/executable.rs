@@ -6,10 +6,14 @@ mod verify;
 #[cfg(test)]
 mod tests;
 
-use super::{CoreOp, ExecutionIr, ExprId, LiftMode, Literal, Span};
+use super::{
+    CaptureSite, CoreOp, Definition, ExecutionIr, ExprId, ExprKind, HirProgram, LiftMode, Literal,
+    Span, Step,
+};
 use crate::{
     core::operation::Operation,
     parser::SyntaxId,
+    resolve::SymbolId,
     types::{Prim, Type},
     Error,
 };
@@ -35,6 +39,7 @@ const SCALARS: [Prim; 9] = [
 enum Ty {
     Scalar(u8),
     Callable(u16),
+    Variable(u32),
 }
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct Reg(pub(crate) u16);
@@ -52,7 +57,45 @@ pub(crate) struct CallId(pub(crate) u32);
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Origin {
     Named { group: u32, slot: u32 },
+    Scoped { scope: ExprId, step: u32 },
+    Anonymous(ExprId),
     Entry,
+}
+
+impl Origin {
+    pub(crate) fn definition(self, source: &HirProgram) -> Option<&Definition> {
+        match self {
+            Self::Named { group, slot } => source.groups.get(group as usize)?.get(slot as usize),
+            Self::Scoped { scope, step } => match &source.arena.get(scope.0)?.kind {
+                ExprKind::Block { steps, .. } | ExprKind::Fallible { steps, .. } => {
+                    match steps.get(step as usize)? {
+                        Step::Define(def) if !def.formals.is_empty() => Some(def),
+                        _ => None,
+                    }
+                }
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
+    pub(crate) fn formals(self, source: &HirProgram) -> Option<&[SymbolId]> {
+        if let Self::Anonymous(expr) = self {
+            let ExprKind::Closure { formals, .. } = &source.arena.get(expr.0)?.kind else {
+                return None;
+            };
+            return Some(formals);
+        }
+        Some(&self.definition(source)?.formals)
+    }
+
+    fn capture_site(self, body: ExprId) -> Option<CaptureSite> {
+        match self {
+            Self::Anonymous(expr) => Some(CaptureSite::Expression(expr)),
+            Self::Scoped { .. } => Some(CaptureSite::CallableBody(body)),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -73,6 +116,8 @@ pub(crate) enum Callee {
 pub(crate) enum Binding {
     Formal(Reg),
     Global(GlobalSlot),
+    Lexical(SymbolId),
+    Capture { slot: u8, symbol: SymbolId },
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -170,6 +215,7 @@ pub(crate) struct Function {
     pub(crate) arity: u16,
     result: Ty,
     registers: Box<[Ty]>,
+    pub(crate) variables: Box<[u32]>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -184,6 +230,7 @@ pub(crate) struct ExecutableModule {
     pub(crate) functions: Vec<Function>,
     /// Install callable shells before each group's eager initializers.
     groups: Vec<Group>,
+    islands: bool,
     pub(crate) globals: Vec<FunctionId>,
     entry: Option<Entry>,
     constants: Vec<Constant>,
@@ -197,6 +244,60 @@ impl Function {
     pub(crate) fn register_count(&self) -> usize {
         self.registers.len()
     }
+}
+
+/// Shared type-domain check; the verifier still establishes ownership, scope,
+/// expression structure and every emitted slot independently.
+fn island_signature(declared: &Type, formals: usize) -> Option<(Vec<Ty>, Ty, Vec<u32>)> {
+    if formals == 0 || formals > 64 {
+        return None;
+    }
+    let mut ty = declared;
+    let mut input = Vec::with_capacity(formals);
+    let mut variables = Vec::new();
+    let mut slot = |ty: &Type| {
+        scalar(ty).or_else(|| {
+            let &Type::Var(id) = ty else {
+                return None;
+            };
+            if !variables.contains(&id) {
+                variables.push(id);
+            }
+            Some(Ty::Variable(id))
+        })
+    };
+    for _ in 0..formals {
+        let Type::Fun(argument, tail) = ty else {
+            return None;
+        };
+        input.push(slot(argument)?);
+        ty = tail;
+    }
+    let result = slot(ty)?;
+    if !variables.is_empty()
+        && !matches!(
+            super::EvidencePlan::checked(declared, formals),
+            super::EvidencePlan::Compact(_)
+        )
+    {
+        return None;
+    }
+    variables.sort_unstable();
+    Some((input, result, variables))
+}
+
+fn lexical_binding(source: &HirProgram, owner: Origin, body: ExprId, symbol: SymbolId) -> Binding {
+    owner
+        .capture_site(body)
+        .and_then(|site| {
+            source.with_capture_plan(site, |symbols| symbols.binary_search(&symbol).ok())
+        })
+        .flatten()
+        .and_then(|slot| u8::try_from(slot).ok())
+        .map_or(Binding::Lexical(symbol), |slot| Binding::Capture {
+            slot,
+            symbol,
+        })
 }
 
 fn scalar(ty: &crate::types::Type) -> Option<Ty> {
@@ -292,6 +393,14 @@ fn diagnose(span: Span, message: &str) -> Error {
 }
 
 impl ExecutableModule {
+    pub(crate) fn islands(&self) -> bool {
+        self.islands
+    }
+
+    pub(crate) fn supports_primitive(primitive: Prim) -> bool {
+        SCALARS.contains(&primitive)
+    }
+
     pub(crate) fn span(&self, id: ExprId) -> Span {
         self.sources[id.0].span
     }
@@ -307,7 +416,7 @@ impl ExecutableModule {
     pub(crate) fn register_callable(&self, function: FunctionId, register: Reg) -> Option<&Type> {
         match self.functions[function.0 as usize].registers[usize::from(register.0)] {
             Ty::Callable(id) => self.callable_types.get(usize::from(id)),
-            Ty::Scalar(_) => None,
+            Ty::Scalar(_) | Ty::Variable(_) => None,
         }
     }
     pub(crate) fn constant(&self, id: ConstId) -> (&Literal, Prim) {
@@ -316,6 +425,14 @@ impl ExecutableModule {
             unreachable!("verified scalar constant")
         };
         (&constant.literal, self.types[usize::from(id)])
+    }
+
+    pub(crate) fn admit_islands(ir: ExecutionIr<'_>) -> Result<Option<Self>, Error> {
+        let image = lower::islands(ir);
+        if let Some(image) = &image {
+            verify::module(ir, image)?;
+        }
+        Ok(image)
     }
 
     /// Compile below the HIR admission boundary. A clean decline is different

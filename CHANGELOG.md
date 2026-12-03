@@ -20,6 +20,10 @@ for later snapshots.
 
 ## Unreleased
 
+- **Machina VII (0.91.05):** Execute verified scalar bodies of escaping
+  closures and local recursive callable groups; reuse owned capture slots
+  and compact primitive evidence, keeping unsupported instances in HIR.
+
 - **Machina VII (0.91.04):** Verify contiguous application windows, closed
   first-order indirect calls and partial application in the experimental VM.
   Saturated wide scalar calls transfer register values without an argument

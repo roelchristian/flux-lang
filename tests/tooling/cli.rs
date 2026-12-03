@@ -1163,3 +1163,121 @@ fail(x:q):q := @ safe x
         }
     }
 }
+
+#[test]
+fn vm_captura_executes_owned_and_linked_captures_and_compact_instances() {
+    let cases = [
+        (
+            include_str!("../fixtures/vm-captura/escaping.flx"),
+            &b"before\n(15, 38, 21, 12)\n"[..],
+            true,
+        ),
+        (
+            include_str!("../fixtures/vm-captura/groups.flx"),
+            &b"(16, 37, 11, 13)\n"[..],
+            false,
+        ),
+        (
+            include_str!("../fixtures/vm-captura/evidence.flx"),
+            &b"11\n5\nb\n1b\n[2]\n"[..],
+            false,
+        ),
+        (
+            include_str!("../fixtures/vm-captura/strict_and_scoped.flx"),
+            &b"12\n"[..],
+            true,
+        ),
+    ];
+    let metric = |out: &Output, key: &str| -> usize {
+        text(&out.stderr)
+            .lines()
+            .find_map(|line| {
+                let (name, value) = line.split_once('\t')?;
+                (name == key).then(|| value.parse().unwrap())
+            })
+            .unwrap_or_else(|| panic!("missing {key}: {}", text(&out.stderr)))
+    };
+    for (index, (source, expected, owns)) in cases.into_iter().enumerate() {
+        let file = script(source);
+        let path = file.join("test.flx");
+        for optimize in ["0", "1"] {
+            let measured = |vm| {
+                flux()
+                    .env("FLUX_OPTIMIZE", optimize)
+                    .env("FLUX_EXECUTION_METRICS", "1")
+                    .env("FLUX_MACHINA_METRICS", "1")
+                    .env("FLUX_REGISTRUM", vm)
+                    .arg("phases")
+                    .arg(&path)
+                    .output()
+                    .unwrap()
+            };
+            let original = measured("0");
+            let candidate = measured("1");
+            for output in [&original, &candidate] {
+                assert!(output.status.success(), "{}", text(&output.stderr));
+                assert_eq!(output.stdout, expected);
+            }
+            assert_eq!(metric(&original, "scalar_vm_instructions"), 0);
+            assert!(metric(&candidate, "scalar_vm_instructions") > 0);
+            assert_eq!(
+                metric(&candidate, "work_units"),
+                metric(&original, "work_units")
+            );
+            if owns && optimize == "1" {
+                assert_eq!(
+                    metric(&candidate, "vm_owned_capture_reads"),
+                    if index == 0 { 4 } else { 1 }
+                );
+            } else if index != 2 {
+                assert!(metric(&candidate, "vm_linked_capture_reads") > 0);
+            }
+            if index == 1 {
+                assert_eq!(metric(&candidate, "vm_direct_calls"), 10);
+            }
+            if index == 2 {
+                assert_eq!(metric(&candidate, "vm_compact_body_entries"), 4);
+                assert_eq!(metric(&candidate, "vm_evidence_declines"), 1);
+            }
+            for vm in ["0", "1"] {
+                let out = flux()
+                    .env("FLUX_OPTIMIZE", optimize)
+                    .env("FLUX_REGISTRUM", vm)
+                    .arg("run-hir")
+                    .arg(&path)
+                    .output()
+                    .unwrap();
+                assert!(out.status.success(), "{}", text(&out.stderr));
+                assert_eq!(out.stdout, expected);
+            }
+        }
+    }
+}
+
+#[test]
+fn vm_captura_keeps_exact_fault_origin_and_no_effect_replay() {
+    let file = script(include_str!("../fixtures/vm-captura/fault.flx"));
+    let path = file.join("test.flx");
+    for optimize in ["0", "1"] {
+        for frontend in [&[][..], &["run-hir"][..]] {
+            let run = |vm| {
+                flux()
+                    .env("FLUX_OPTIMIZE", optimize)
+                    .env("FLUX_REGISTRUM", vm)
+                    .env("FLUX_MAX_EXACT_BITS", "6")
+                    .args(frontend)
+                    .arg(&path)
+                    .output()
+                    .unwrap()
+            };
+            let reference = run("0");
+            let candidate = run("1");
+            assert!(!candidate.status.success());
+            assert_eq!(reference.status, candidate.status);
+            assert_eq!(reference.stdout, b"before\n");
+            assert_eq!(reference.stdout, candidate.stdout);
+            assert_eq!(reference.stderr, candidate.stderr);
+            assert!(text(&candidate.stderr).contains("division by zero"));
+        }
+    }
+}

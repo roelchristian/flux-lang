@@ -68,9 +68,10 @@ impl Eval<'_> {
             }
             let evaluated = if let Some((image, function)) = self
                 .executable
-                .and_then(|image| image.body(id).map(|f| (image, f)))
+                .and_then(|images| images.eligible(self, id, env))
             {
-                super::scalar_vm::run(self, image, function, env, mark).map(Evaluation::Value)
+                super::scalar_vm::run(self, image, function, env, (mark, retained))
+                    .map(Evaluation::Value)
             } else {
                 self.with_expression(n.span, |eval| eval.eval_kind(id, env, &mut mark))
             };

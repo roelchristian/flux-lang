@@ -89,7 +89,7 @@ pub(in crate::hir_eval) struct Eval<'a> {
     pub(in crate::hir_eval) numerical_metrics: Option<NumericalMetrics>,
     resource_watermarks: Option<ResourceWatermarks>,
     execution_metrics: Option<&'a measure::Counters>,
-    executable: Option<&'a scalar_vm::Image>,
+    executable: Option<&'a scalar_vm::Images>,
 }
 
 impl Eval<'_> {

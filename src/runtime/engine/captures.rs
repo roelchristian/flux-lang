@@ -31,6 +31,10 @@ impl LexicalEnv {
 }
 
 impl Captured {
+    fn get_indexed(&self, slot: u8, symbol: SymbolId) -> Option<&V> {
+        let (identity, value) = self.slots.get(usize::from(slot))?;
+        (*identity == symbol).then_some(value)
+    }
     pub(super) fn get(&self, symbol: SymbolId) -> Option<&V> {
         let slot = self
             .slots
@@ -55,6 +59,28 @@ fn scalar(value: &V) -> bool {
 }
 
 impl Eval<'_> {
+    /// The image proves the admitted capture index and lexical identity.
+    /// Linked environments retain the ordinary readiness and lookup policy.
+    pub(super) fn vm_capture(
+        &self,
+        env: usize,
+        expr: ExprId,
+        slot: u8,
+        symbol: SymbolId,
+        span: crate::hir::Span,
+    ) -> super::R<V> {
+        if let Some(LexicalEnv::Owned(capture)) = self.frames[env].parent.as_ref() {
+            let value = capture.get_indexed(slot, symbol).ok_or_else(|| {
+                super::invariant(span, "owned capture does not match its verified layout")
+            })?;
+            self.record(super::measure::Event::LexicalLookup);
+            self.record(super::measure::Event::VmOwnedCaptureRead);
+            return self.loaded(Some(value), span);
+        }
+        self.record(super::measure::Event::VmLinkedCaptureRead);
+        self.load_at(env, expr, symbol, span)
+    }
+
     pub(super) fn capture_environment(&self, id: ExprId, env: usize) -> LexicalEnv {
         if env == 0 {
             return LexicalEnv::Linked(0);
