@@ -79,13 +79,15 @@ impl Parser {
                 "expected a closing bracket for the attached axis qualifier",
             )
         })?;
+        let tokens = &self.toks[start + 2..close];
+        let wildcard = spelling == "+/" && matches!(tokens, [one] if one.text == "*");
         let mut dimensions = Vec::new();
         let limit = if spelling == "@:" {
             MAX_ALIGNED_WIDTH
         } else {
             crate::core::shape::MAX_RANK
         };
-        for token in &self.toks[start + 2..close] {
+        for token in tokens.iter().filter(|_| !wildcard) {
             let number = token.text.strip_suffix('n').unwrap_or(&token.text);
             let Some(n) = number
                 .parse::<usize>()
@@ -116,7 +118,13 @@ impl Parser {
         }
         let form = forms
             .iter()
-            .find(|form| form.accepts(dimensions.len()))
+            .find(|form| {
+                if wildcard {
+                    form.builtin == crate::core::derivatio::SUM_AXES
+                } else {
+                    form.accepts(dimensions.len())
+                }
+            })
             .ok_or_else(|| {
                 Error::new(
                     open.start,

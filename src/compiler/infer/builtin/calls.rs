@@ -454,7 +454,9 @@ impl Engine<'_> {
             op if op == "form"
                 || matches!(
                     op,
-                    crate::core::derivatio::SCAN | crate::core::derivatio::SCAN_AXIS
+                    crate::core::derivatio::SCAN
+                        | crate::core::derivatio::SCAN_AXIS
+                        | crate::core::derivatio::SUM_AXES
                 )
                 || matches!(
                     op,

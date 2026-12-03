@@ -544,6 +544,7 @@ impl Eval<'_> {
             | ArrayScanAxis
             | ArrayInclusiveScanAxis
             | ArraySumAxis
+            | ArraySumAxes
             | ArrayDot
             | ArrayMatMul
             | ArrayDiag

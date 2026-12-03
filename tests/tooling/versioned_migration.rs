@@ -354,3 +354,18 @@ fn applicatio_migration_separates_new_derivatives_from_older_prefix_operands() {
         "(9, sum_add@:)\n"
     );
 }
+
+#[test]
+fn derivation_migration_preserves_independent_seeded_operator_boundaries() {
+    let old = "twice(x:z):z := + x x\n!^ =>\n    ! print twice/: + 0z [1z 2z]\n";
+    let dir = TempDir::with_script("seeded-boundary", "root.flx", old);
+    let migrated = stdout(migrate(dir.path(), "0.87", "current", false));
+    assert_eq!(migrated, old.replace("twice/:", "twice /:"));
+    dir.write("converted.flx", migrated);
+    let run = canonical_flux()
+        .current_dir(dir.path())
+        .args(["run-hir", "converted.flx"])
+        .output()
+        .unwrap();
+    assert_eq!(stdout(run), "6\n");
+}

@@ -138,6 +138,19 @@ fn plan(
     let raw = selected
         .lex(source)
         .map_err(|error| error.offset_by(base))?;
+    // Preserve compact applications in older profiles whose operand
+    // begins with an independent seeded operator.
+    edits.extend(
+        raw.windows(2)
+            .filter(|pair| {
+                pair[0].end == pair[1].start
+                    && crate::parser::seeded_derivation_pair(&pair[0].text, &pair[1].text)
+            })
+            .map(|pair| Edit {
+                span: pair[1].start..pair[1].start,
+                replacement: " ".into(),
+            }),
+    );
     if matches!(selected, MigrationProfile::PreApplicatio) {
         edits.extend(
             raw.iter()

@@ -1502,3 +1502,27 @@ fn aligned_application_independently_rejects_forged_operand_and_result_evidence(
         assert!(validate(&forged).is_err(), "accepted forged node {id}");
     }
 }
+
+#[test]
+fn intrinsic_multi_axis_sum_rejects_a_forged_scalar_result() {
+    let program = crate::parser::parse("value := +/[*] [|[1z 2z] [3z 4z]]\n").unwrap();
+    let names = crate::resolve::resolve(&program).unwrap();
+    let types = crate::infer::infer(&program, &names).unwrap();
+    let mut forged = lower(&program, &types, &names).unwrap();
+    validate(&forged).unwrap();
+    forged
+        .arena
+        .iter_mut()
+        .find(|node| {
+            matches!(
+                node.kind,
+                ExprKind::Call(Target::Builtin(CoreOp::ArraySumAxes), _)
+            )
+        })
+        .unwrap()
+        .ty = Type::Prim(Prim::Z);
+    assert!(validate(&forged)
+        .unwrap_err()
+        .message
+        .contains("HIR dense-array operation"));
+}

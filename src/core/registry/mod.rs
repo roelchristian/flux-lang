@@ -275,6 +275,13 @@ pub static REGISTRY: &[Builtin] = with_math_catalog!(math_registry(
     internal!(ArrayAxes, "arr.axes", 2, Household, Collection),
     internal!(ArraySection, "arr.sect", 3, Household, Collection),
     internal!(ArraySumAxis, "arr.sum_axis", 2, Arithmetic, Reduction),
+    internal!(
+        ArraySumAxes,
+        "\0derivatio.sum-axes",
+        2,
+        Arithmetic,
+        Reduction
+    ),
     internal!(ArrayReduce, "arr.red", 3, Fold, Reduction),
     internal!(ArrayFold, "arr.fold", 4, Fold, Reduction),
     internal!(ArrayScanAxis, "arr.scana", 4, Fold, Collection),

@@ -21,8 +21,13 @@ fn derivation_head(name: &str) -> bool {
     )
 }
 
+pub(crate) fn seeded_derivation_pair(head: &str, suffix: &str) -> bool {
+    matches!(suffix, "/:" | "\\:") && derivation_head(head)
+}
+
 pub(crate) fn derivation_pair(head: &str, suffix: &str) -> bool {
-    (matches!(suffix, "/" | "\\" | "@") && derivation_head(head))
+    seeded_derivation_pair(head, suffix)
+        || (matches!(suffix, "/" | "\\" | "@") && derivation_head(head))
         || (matches!(suffix, "\\" | "@") && matches!(head, "+" | "*"))
 }
 
@@ -105,6 +110,7 @@ pub(crate) fn applicatio_migration_derivative_edge(tokens: &[Token], i: usize) -
 
 enum Operation {
     Direct(&'static str),
+    Seeded(&'static str),
     Lift(usize),
     Aligned(usize),
     Rank(usize, &'static str),
@@ -120,7 +126,7 @@ pub(super) struct Derivative {
 impl Derivative {
     pub(super) fn operation(&self) -> String {
         match self.op {
-            Operation::Direct(op) => op.into(),
+            Operation::Direct(op) | Operation::Seeded(op) => op.into(),
             Operation::Lift(1) => "@:".into(),
             Operation::Lift(n) => format!("@::{n}"),
             Operation::Aligned(n) => format!("@:{n}"),
@@ -131,6 +137,7 @@ impl Derivative {
     pub(super) fn source_arity(&self) -> usize {
         match self.op {
             Operation::Lift(n) | Operation::Aligned(n) | Operation::Rank(n, _) => n,
+            Operation::Seeded(_) => 2,
             Operation::Direct(_) => 1,
         }
     }
@@ -142,7 +149,7 @@ impl Derivative {
             Operation::Rank(_, _) => "rank map",
             Operation::Direct("@>>") => "bind",
             Operation::Direct("@>/") => "traversal",
-            Operation::Direct(_) => "fold or scan",
+            Operation::Direct(_) | Operation::Seeded(_) => "fold or scan",
         };
         format!(
             "an implicit {kind} needs {} tacit input(s)",
@@ -222,7 +229,9 @@ impl Parser {
         };
         head.end == suffix.start
             && ((derivation_pair(&head.text, &suffix.text)
-                && lift_boundary(suffix, following.first()))
+                && lift_boundary(suffix, following.first())
+                && (matches!(self.grammar, super::MigrationProfile::Current)
+                    || !seeded_derivation_pair(&head.text, &suffix.text)))
                 || (matches!(self.grammar, super::MigrationProfile::Current)
                     && application_postfix(head, suffix, following)))
     }
@@ -312,32 +321,38 @@ impl Parser {
             )
             .with_excerpt(suffix.end));
         }
-        let qualified = if suffix.text == "/" {
-            self.axis_qualifier_forms_at(start + 1, "@/", axes::qualifier_forms("@/"))?
-        } else {
-            self.axis_qualifier_forms_at(
+        let seeded = matches!(suffix.text.as_str(), "/:" | "\\:");
+        let qualified = match suffix.text.as_str() {
+            "/" => self.axis_qualifier_forms_at(start + 1, "@/", axes::qualifier_forms("@/"))?,
+            "/:" => self.axis_qualifier_forms_at(start + 1, "/:", axes::qualifier_forms("/:"))?,
+            "\\:" => {
+                self.axis_qualifier_forms_at(start + 1, "\\:", axes::qualifier_forms("\\:"))?
+            }
+            _ => self.axis_qualifier_forms_at(
                 start + 1,
                 "\\:",
                 const { &[axes::AxisForm::exact(derivatio::SCAN_AXIS, 1, false)] },
-            )?
+            )?,
         };
         let (op, axis, end) = if let Some((axis, end)) = qualified {
             (axis.builtin.canonical, Some(axis), end)
         } else {
-            (
-                if suffix.text == "/" {
-                    "@/"
-                } else {
-                    derivatio::SCAN
-                },
-                None,
-                start + 2,
-            )
+            let target = match suffix.text.as_str() {
+                "/" => "@/",
+                "/:" => "/:",
+                "\\:" => "\\:",
+                _ => derivatio::SCAN,
+            };
+            (target, None, start + 2)
         };
         Ok(Some(Derivative {
             end,
             span: name.start..self.toks[end - 1].end,
-            op: Operation::Direct(op),
+            op: if seeded {
+                Operation::Seeded(op)
+            } else {
+                Operation::Direct(op)
+            },
             axis,
         }))
     }

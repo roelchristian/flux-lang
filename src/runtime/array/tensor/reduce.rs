@@ -1,15 +1,25 @@
 //! Ordered checked reductions over a list of axes.
 
 use super::{
-    super::{dense, error, resources, volume, Dense, Eval, Rc, Span, Type, R, V},
+    super::{
+        as_seq, dense, error, invariant, numeric_reduce, resources, volume, CoreOp, Dense, Eval,
+        Rc, Span, Type, R, V,
+    },
     layout::{dims_at, Axes},
     ordered,
 };
 
 #[derive(Clone, Copy)]
 enum Reduction<'a> {
-    Unseeded,
-    Seeded { seed: &'a V, accumulator: &'a Type },
+    Unseeded {
+        callback: &'a V,
+    },
+    Seeded {
+        callback: &'a V,
+        seed: &'a V,
+        accumulator: &'a Type,
+    },
+    Sum,
 }
 
 pub(super) fn reduce(
@@ -20,7 +30,14 @@ pub(super) fn reduce(
     eval: &mut Eval<'_>,
     span: Span,
 ) -> R<V> {
-    along(axes, callback, input, item, Reduction::Unseeded, eval, span)
+    along(
+        axes,
+        input,
+        item,
+        Reduction::Unseeded { callback },
+        eval,
+        span,
+    )
 }
 
 pub(super) fn fold(
@@ -34,10 +51,13 @@ pub(super) fn fold(
 ) -> R<V> {
     along(
         axes,
-        callback,
         input,
         item,
-        Reduction::Seeded { seed, accumulator },
+        Reduction::Seeded {
+            callback,
+            seed,
+            accumulator,
+        },
         eval,
         span,
     )
@@ -45,14 +65,20 @@ pub(super) fn fold(
 
 fn along(
     axes: &V,
-    callback: &V,
     input: &Dense,
     item: &Type,
     reduction: Reduction<'_>,
     eval: &mut Eval<'_>,
     span: Span,
 ) -> R<V> {
-    let axes = Axes::parse(axes, input.shape().len(), span)?;
+    let axes = if matches!(reduction, Reduction::Sum)
+        && as_seq(axes).map_err(|e| invariant(span, e))?.is_empty()
+    {
+        // The parser reserves an empty list here for the all-axis wildcard.
+        Axes::all(input.shape().len())
+    } else {
+        Axes::parse(axes, input.shape().len(), span)?
+    };
     let shape = dims_at(input.shape(), axes.remaining());
     let lanes = volume(&shape, span)?;
     // A zero frame needs no cell volume, even if the pair of shapes is so
@@ -77,7 +103,7 @@ fn along(
         checkpoint.step().map_err(|e| error(span, e))?;
         let mut items = ordered::lane(view, index, width);
         let value = match reduction {
-            Reduction::Unseeded => {
+            Reduction::Unseeded { callback } => {
                 let first = items.next();
                 let acc = first
                     .map(|first| {
@@ -88,19 +114,37 @@ fn along(
                     .transpose()?;
                 V::Optional(acc.map(Rc::new))
             }
-            Reduction::Seeded { seed, accumulator } => {
-                items.try_fold(seed.clone(), |acc, value| {
-                    eval.apply_dyadic(
-                        callback,
-                        (acc, accumulator),
-                        (value, item),
-                        accumulator,
-                        span,
-                    )
-                })?
+            Reduction::Sum => {
+                numeric_reduce(CoreOp::Sum, items, item).map_err(|e| error(span, e))?
             }
+            Reduction::Seeded {
+                callback,
+                seed,
+                accumulator,
+            } => items.try_fold(seed.clone(), |acc, value| {
+                eval.apply_dyadic(
+                    callback,
+                    (acc, accumulator),
+                    (value, item),
+                    accumulator,
+                    span,
+                )
+            })?,
         };
         result.push(value);
     }
     Dense::pack_values_reserved(shape, result, lease, span)
+}
+
+// Empty descriptor is reserved for the authored wildcard. Single-axis
+// authored sums keep the old specialized kernel; these lanes are reduced
+// once, from the additive identity, in the written axis order.
+pub(super) fn sum(
+    selected: &V,
+    input: &Dense,
+    item: &Type,
+    eval: &mut Eval<'_>,
+    span: Span,
+) -> R<V> {
+    along(selected, input, item, Reduction::Sum, eval, span)
 }
