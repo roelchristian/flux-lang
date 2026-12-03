@@ -2734,24 +2734,34 @@ See [integer functions](../examples/mathematics/integer-functions.flx).
 
 #### Polynomials
 
-A polynomial is a homogeneous numeric sequence in ascending degree
-order: `[a b c]` means a + bx + cx². Trailing zeros are removed from
-inputs and outputs; they affect neither degree nor evaluation scale.
-`[]` is zero. Coefficients and evaluation point share one numeric
-domain; ordinary literal context applies, and explicit domains must
-be converted to match.
+A polynomial is a homogeneous strict numeric sequence or a rank-one dense
+array in ascending degree order: `[a b c]` means a + bx + cx². Coefficient
+operations ignore trailing zeros and remove them from their results.
+The empty sequence and the dense vector of length zero represent zero.
+Binary coefficient operations require matching carriers. Coefficients and
+evaluation points share one numeric domain; explicitly different domains
+must be converted to match.
 
 | Operation | Contract |
 | --- | --- |
-| `poly.eval CS X` | Evaluate at X by Horner's rule. |
-| `poly.add A B`, `poly.sub A B`, `poly.mul A B` | Coefficientwise addition and subtraction, or convolution for multiplication. Natural subtraction retains its usual underflow diagnostic. |
-| `poly.deriv CS`, `poly.integ CS` | Differentiate, or integrate with integration constant zero. Integration of exact inputs returns rational coefficients; real input stays real. |
-| `poly.degree CS` | Return the optional natural degree; any representation of zero has no degree. |
+| `poly.eval CS X` | Evaluate by Horner's rule. A scalar point gives a scalar. A sequence gives a sequence; dense points keep their exact logical shape, including rank zero and empty axes. |
+| `poly.add A B`, `poly.sub A B`, `poly.mul A B` | Coefficientwise addition and subtraction or full Cauchy convolution, preserving the coefficient carrier. Natural subtraction retains its usual underflow diagnostic. |
+| `poly.deriv CS`, `poly.integ CS` | Differentiate, or integrate with constant zero, preserving the coefficient carrier. Integration of exact inputs returns rational coefficients; real input stays real. |
+| `poly.degree CS` | Return the optional natural degree; zero has no degree. |
 
-There is no lifting over polynomials; failures are numeric diagnostics.
-**Reference implementation:** at most 100,000 coefficients, 1,000,000
-convolution pairs, 4,000,000 weighted work units and 64 MiB of retained
-wide output. See [polynomial operations](../examples/mathematics/polynomial-operations.flx).
+Each batch visits points in logical order. Within each point, checked
+Horner multiplies first and then adds, with no arithmetic reassociation.
+The first failing point stops the operation; there is no partial result.
+Convolution accumulates ascending coefficient pairs, left index outermost,
+from checked zero. Unlike `arr.conv`, it includes all zero-extended
+coefficients instead of only complete windows. These operations accept
+one polynomial at a time, not a collection of polynomials.
+
+**Reference implementation:** at most the active collection limit for
+input coefficients and produced elements, 1,000,000 convolution pairs,
+4,000,000 weighted work units and 64 MiB of retained wide output. One
+Horner batch shares a work allowance. See
+[polynomial operations](../examples/mathematics/polynomial-operations.flx).
 
 #### Bounded numerical methods
 

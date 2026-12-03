@@ -56,7 +56,7 @@ pub struct Constructor {
     pub id: SymbolId,
     pub payload: Vec<Type>,
 }
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 pub struct InferResult {
     syntax: std::sync::Arc<SyntaxLocator>,
     pub(crate) program_shape: Option<std::sync::Arc<ProgramShape>>,
@@ -202,7 +202,10 @@ struct Signature {
     qualifiers: Vec<Constraint>,
     infer_contextual: bool,
 }
+#[derive(Clone)]
 struct Engine<'r> {
+    // Shared across alternatives so nested failed probes cannot multiply work.
+    observation_probes: std::rc::Rc<std::cell::Cell<usize>>,
     cx: InferCtx,
     relations: relations::Relations,
     result: InferResult,
@@ -331,6 +334,7 @@ fn infer_once(
     provisional: &ContextRequirements,
 ) -> R<(InferResult, ContextRequirements)> {
     let e = Engine {
+        observation_probes: std::rc::Rc::new(std::cell::Cell::new(65_536)),
         cx: InferCtx::new(),
         relations: relations::Relations::default(),
         result: InferResult {
