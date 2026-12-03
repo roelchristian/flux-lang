@@ -1,5 +1,6 @@
 //! Private, typed register image derived from independently admitted HIR.
 //! Registrum optionally executes the verified scalar image.
+mod captura;
 mod host_leaf;
 mod lower;
 mod startup;
@@ -11,6 +12,8 @@ pub(crate) use host_leaf::HostLeafSite;
 pub(crate) use startup::{ExecutableStartup, StartupStep};
 mod verify;
 
+#[cfg(test)]
+mod captura_tests;
 #[cfg(test)]
 mod constructio_tests;
 #[cfg(test)]
@@ -68,7 +71,7 @@ enum Ty {
 pub(crate) struct Reg(pub(crate) u16);
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct Pc(pub(crate) u32);
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub(crate) struct FunctionId(pub(crate) u32);
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct GlobalSlot(pub(crate) u32);
@@ -168,6 +171,7 @@ pub(crate) enum Callee {
     Native(super::NativeKernelSite),
     Direct(FunctionId),
     Indirect,
+    CapturedIndirect { function: FunctionId, bound: u16 },
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -231,6 +235,14 @@ pub(crate) enum Construct {
     Text(Reg),
 }
 
+/// An authored closure creation or named reification, with no HIR execution.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum Capture {
+    Make { dest: Reg, body: ExprId },
+    Reify { dest: Reg, symbol: SymbolId },
+    Pure { dest: Reg, operand: Reg, head: u32 },
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) enum Instruction {
     /// Begin an authored expression; the future machine charges it here.
@@ -246,6 +258,7 @@ pub(crate) enum Instruction {
         binding: Binding,
     },
     Construct(Construct),
+    Capture(Capture),
     PrepareRootLocal {
         slot: u16,
         span: Span,
@@ -481,8 +494,10 @@ fn lexical_binding(source: &HirProgram, owner: Origin, body: ExprId, symbol: Sym
         })
 }
 
-/// First-order structural slots exclude open rows, callable/action values
-/// and constructor variables. Bound the type tree, not the size of values.
+/// Structural slots exclude open rows and actions. An admitted constructor
+/// variable keeps its lexical witness; its runtime domain is not inferred.
+/// Callable payloads retain their closed checked types, not body ownership.
+/// Bound the type tree, not the size of values.
 /// A nominal type is an identity, not a recursive walk of its schema.
 fn structural_value_type(ty: &Type) -> bool {
     fn visit(ty: &Type, depth: usize, nodes: &mut usize) -> bool {
@@ -498,8 +513,11 @@ fn structural_value_type(ty: &Type) -> bool {
                 .fields
                 .iter()
                 .all(|(label, item)| label.len() <= 128 && visit(item, depth + 1, nodes)),
-            Type::Seq(item) => visit(item, depth + 1, nodes),
-            Type::Dict(key, value) => {
+            Type::Seq(item) | Type::Optional(item) | Type::ApplyCtor(_, item) => {
+                visit(item, depth + 1, nodes)
+            }
+            Type::Result(ok, err) => visit(ok, depth + 1, nodes) && visit(err, depth + 1, nodes),
+            Type::Dict(key, value) | Type::Fun(key, value) => {
                 visit(key, depth + 1, nodes) && visit(value, depth + 1, nodes)
             }
             Type::Prim(_) | Type::Nominal(_) => true,
@@ -851,14 +869,26 @@ impl ExecutableModule {
         self.types[usize::from(id)]
     }
 
+    pub(crate) fn capture_heads(&self, function: FunctionId) -> impl Iterator<Item = u32> + '_ {
+        let info = &self.functions[function.0 as usize];
+        self.code
+            .get(info.start.0 as usize..info.end.0 as usize)
+            .into_iter()
+            .flatten()
+            .filter_map(|located| match located.op {
+                Instruction::Capture(Capture::Pure { head, .. }) => Some(head),
+                _ => None,
+            })
+    }
+
     pub(crate) fn register_callable(&self, function: FunctionId, register: Reg) -> Option<&Type> {
         match self.functions[function.0 as usize].registers[usize::from(register.0)] {
             Ty::Callable(id) => self.callable_types.get(usize::from(id)),
-            Ty::Scalar(_)
-            | Ty::Variable(_)
-            | Ty::Whole(_)
-            | Ty::Suspended(_)
-            | Ty::ScalarResult { .. } => None,
+            Ty::Whole(id) => self
+                .whole_types
+                .get(usize::from(id))
+                .filter(|ty| matches!(ty, Type::Fun(..))),
+            Ty::Scalar(_) | Ty::Variable(_) | Ty::Suspended(_) | Ty::ScalarResult { .. } => None,
         }
     }
 

@@ -5,6 +5,7 @@ mod aesthetics;
 mod applicatio;
 mod backend_audit;
 mod canon;
+mod captura_ii;
 mod cli;
 mod constantia;
 mod derivatio;

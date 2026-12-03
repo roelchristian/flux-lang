@@ -1,0 +1,12 @@
+make(seed:z): (n -> z, n -> z) := =>
+    early := &walk_a
+    start := + seed 2z
+    walk_a(n:n):z := ? (= n 0n) start (+ 1z (walk_b (- n 1n)))
+    walk_b(n:n):z := ? (= n 0n) start (+ 2z (walk_a (- n 1n)))
+    wrap(n:n):z := @ early n
+    (&wrap, &walk_b)
+!^ =>
+    a := make 10z
+    b := make 30z
+    ! print (@ (.1 a) 4n, @ (.2 b) 3n, @ (.2 a) 1n, @ (.1 b) 1n)
+    ! print (@ (.1 a) 0n, @ (.1 b) 0n)

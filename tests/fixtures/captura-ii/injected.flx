@@ -1,0 +1,8 @@
+make(s:z): (z -> ~m[z]) | applicative ~m := \x -> @1 (+ s x)
+a: z -> ?z := make 10z
+b: z -> [z] := make 20z
+c: z -> z^s := make 30z
+later: z -> !z := make 40z
+!^ =>
+    ! print (@ a 2z, @ b 5z, @ c 7z)
+    ! print (@ c 1z, @ a 3z, @ b 7z, ! (@ later 4z))

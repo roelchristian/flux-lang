@@ -31,6 +31,8 @@ struct Lower<'a> {
     callable_types: HashMap<&'a Type, Ty>,
     whole_types: HashMap<&'a Type, Ty>,
     active_owner: Option<(Origin, ExprId, Vec<u32>)>,
+    captura: captura::CapturaBindings,
+    bodies: HashMap<ExprId, FunctionId>,
 }
 
 pub(super) fn module(ir: ExecutionIr<'_>) -> Option<ExecutableModule> {
@@ -113,6 +115,8 @@ impl<'a> Lower<'a> {
             callable_types: HashMap::new(),
             whole_types: HashMap::new(),
             active_owner: None,
+            captura: captura::CapturaBindings::new(source, islands),
+            bodies: HashMap::new(),
         }
     }
 
@@ -478,6 +482,23 @@ impl<'a> Lower<'a> {
                 };
                 self.emit(id, Instruction::Read { dest, binding })?;
             }
+            ExprKind::Closure { body, .. } if self.image.islands => {
+                self.source.callable_descriptor(*body)?;
+                self.emit(
+                    id,
+                    Instruction::Capture(Capture::Make { dest, body: *body }),
+                )?;
+            }
+            ExprKind::Reference(Target::Symbol(symbol)) if self.image.islands => {
+                self.source.lexical_slots()?.binding(*symbol)?;
+                self.emit(
+                    id,
+                    Instruction::Capture(Capture::Reify {
+                        dest,
+                        symbol: *symbol,
+                    }),
+                )?;
+            }
             ExprKind::Reference(Target::Symbol(symbol)) if !self.image.islands => {
                 let function = *self.symbols.get(symbol)?;
                 if self.signature(function)? != &node.ty {
@@ -640,6 +661,28 @@ impl<'a> Lower<'a> {
                 };
                 return Some(dest);
             }
+            ExprKind::Call(Target::Contextual(CoreOp::ContextPure, head), args)
+                if self.image.islands =>
+            {
+                let [child] = args.as_slice() else {
+                    return None;
+                };
+                if node.lift_mode.is_some()
+                    || !matches!(&node.ty, Type::ApplyCtor(id, item)
+                        if *id == *head && **item == self.source.node(*child).ty)
+                {
+                    return None;
+                }
+                let operand = self.expr(*child, locals, registers, depth + 1, None)?;
+                self.emit(
+                    id,
+                    Instruction::Capture(Capture::Pure {
+                        dest,
+                        operand,
+                        head: *head,
+                    }),
+                )?;
+            }
             ExprKind::Call(target, args) => {
                 if node.lift_mode.is_some_and(|mode| mode != LiftMode::Scalar) {
                     return None;
@@ -653,6 +696,30 @@ impl<'a> Lower<'a> {
                                 .all(|arg| scalar(&self.source.node(*arg).ty).is_some()) =>
                     {
                         Callee::Scalar(*op)
+                    }
+                    Target::Builtin(CoreOp::Apply) if self.image.islands => {
+                        let [callee, operand] = args.as_slice() else {
+                            return None;
+                        };
+                        let Type::Fun(input, output) = &self.source.node(*callee).ty else {
+                            return None;
+                        };
+                        if **input != self.source.node(*operand).ty || **output != node.ty {
+                            return None;
+                        }
+                        let flow = self.captura.flow(self.source, *callee)?;
+                        let function = *self.bodies.get(&flow.body)?;
+                        let decl = &self.decls[function.0 as usize];
+                        if !decl.variables.is_empty() || flow.arity as usize != decl.formals.len() {
+                            return None;
+                        }
+                        if flow.bound + 1 == flow.arity && decl.result != ty {
+                            return None;
+                        }
+                        Callee::CapturedIndirect {
+                            function,
+                            bound: flow.bound,
+                        }
                     }
                     Target::Builtin(_) if self.image.islands => {
                         Callee::Native(super::super::NativeKernelSite::admit(
@@ -681,11 +748,7 @@ impl<'a> Lower<'a> {
                         let decl = &self.decls[target.0 as usize];
                         if args.len() > decl.formals.len()
                             || args.is_empty()
-                            || self.image.islands
-                                && (args.len() != decl.formals.len()
-                                    || !decl.variables.is_empty()
-                                    || !matches!(decl.result, Ty::Scalar(_))
-                                    || decl.inputs.iter().any(|ty| !matches!(ty, Ty::Scalar(_))))
+                            || self.image.islands && !decl.variables.is_empty()
                         {
                             return None;
                         }
@@ -731,9 +794,18 @@ impl<'a> Lower<'a> {
                 for (&arg, reg) in args.iter().zip(operands.iter()) {
                     self.expr(arg, locals, registers, depth + 1, Some(reg))?;
                 }
-                let resume = (matches!(ty, Ty::Scalar(_))
-                    && matches!(callee, Callee::Direct(_) | Callee::Indirect))
-                .then(|| Pc(self.pc().0 + 2)); // after this Call and its Finish
+                let transfers = match callee {
+                    Callee::CapturedIndirect { function, bound } => {
+                        usize::from(bound) + 1 == self.decls[function.0 as usize].formals.len()
+                    }
+                    Callee::Direct(function) => {
+                        let decl = &self.decls[function.0 as usize];
+                        args.len() == decl.formals.len() && decl.result == ty
+                    }
+                    Callee::Indirect => matches!(ty, Ty::Scalar(_)),
+                    _ => false,
+                };
+                let resume = transfers.then(|| Pc(self.pc().0 + 2)); // after Call and Finish
                 self.emit(id, Instruction::Call { dest, site, resume })?;
             }
             ExprKind::Cases {
@@ -839,10 +911,23 @@ pub(super) fn islands(ir: ExecutionIr<'_>) -> Option<ExecutableModule> {
     let mut reverse = vec![Vec::new(); lower.decls.len()];
     let mut rejected = vec![false; lower.decls.len()];
     let mut queue = Vec::new();
+    let mut scoped_pure = Vec::new();
     for (i, reject) in rejected.iter_mut().enumerate() {
         if lower.emit_body(i).is_some() {
+            if lower
+                .image
+                .code
+                .iter()
+                .any(|loc| matches!(loc.op, Instruction::Capture(Capture::Pure { .. })))
+            {
+                scoped_pure.push(i);
+            }
             for site in &lower.image.sites {
-                if let Callee::Direct(target) = site.callee {
+                if let Callee::Direct(target)
+                | Callee::CapturedIndirect {
+                    function: target, ..
+                } = site.callee
+                {
                     reverse[target.0 as usize].push(i);
                 }
             }
@@ -854,6 +939,16 @@ pub(super) fn islands(ir: ExecutionIr<'_>) -> Option<ExecutableModule> {
         lower.image.constants.clear();
         lower.image.sites.clear();
         lower.literal_bytes = 0;
+    }
+    // An island entered from HIR preflights the live constructor evidence.
+    // An internal call has no such ingress claim yet, so only the contextual
+    // body itself (not any potential machine caller) can use this lane.
+    for target in scoped_pure {
+        for &caller in &reverse[target] {
+            if !std::mem::replace(&mut rejected[caller], true) {
+                queue.push(caller);
+            }
+        }
     }
     while let Some(bad) = queue.pop() {
         for &caller in &reverse[bad] {
@@ -881,6 +976,14 @@ pub(super) fn islands(ir: ExecutionIr<'_>) -> Option<ExecutableModule> {
         index += 1;
         keep
     });
+    lower.bodies.retain(|_, id| {
+        if let Some(relocated) = relocated[id.0 as usize] {
+            *id = relocated;
+            true
+        } else {
+            false
+        }
+    });
     lower.symbols.retain(|_, id| {
         if let Some(relocated) = relocated[id.0 as usize] {
             *id = relocated;
@@ -901,7 +1004,11 @@ pub(super) fn islands(ir: ExecutionIr<'_>) -> Option<ExecutableModule> {
 
 impl<'a> Lower<'a> {
     fn add_definition(&mut self, origin: Origin, def: &'a Definition) {
-        if def.scheme.constraints.is_empty()
+        if def
+            .scheme
+            .constraints
+            .iter()
+            .all(|witness| witness.class == crate::types::Class::Applicative)
             && def.scheme.row_lacks.is_empty()
             && !self
                 .source
@@ -954,7 +1061,8 @@ impl<'a> Lower<'a> {
         // Reject a direct unsupported builtin before interning the signature
         // or allocating register scaffolding for a declined body.
         if let ExprKind::Call(Target::Builtin(op), _) = self.source.node(body).kind {
-            if !scalar_kernel(op)
+            if op != CoreOp::Apply
+                && !scalar_kernel(op)
                 && super::super::NativeKernelSite::admit(
                     ExecutionIr::from_prepared(self.source),
                     body,
@@ -969,10 +1077,11 @@ impl<'a> Lower<'a> {
         else {
             return;
         };
+        let function = FunctionId(self.decls.len() as u32);
         if let Some(symbol) = symbol {
-            self.symbols
-                .insert(symbol, FunctionId(self.decls.len() as u32));
+            self.symbols.insert(symbol, function);
         }
+        self.bodies.insert(body, function);
         self.decls.push(Decl {
             origin,
             body,

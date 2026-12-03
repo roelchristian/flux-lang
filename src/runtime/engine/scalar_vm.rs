@@ -12,8 +12,8 @@ use super::{
 use crate::{
     hir::{
         executable::{
-            ActionBlock, Binding, Callee, ExecutableModule, FunctionId, Instruction, Origin, Pc,
-            Reg, ReturnSite,
+            ActionBlock, Binding, Callee, Capture, ExecutableModule, FunctionId, Instruction,
+            Origin, Pc, Reg, ReturnSite,
         },
         Definition, ExecutionIr, ExprId, ExprKind, HirProgram, KernelFamily, Span, Target,
     },
@@ -27,6 +27,9 @@ use crate::{
 };
 use std::{cell::Cell, rc::Rc};
 
+mod captura;
+#[cfg(test)]
+mod captura_tests;
 mod constructio;
 #[cfg(test)]
 mod constructio_tests;
@@ -64,6 +67,8 @@ pub fn with_registrum<T>(enabled: bool, run: impl FnOnce() -> T) -> T {
 pub(super) struct Image {
     code: ExecutableModule,
     bodies: Vec<Option<FunctionId>>,
+    /// Only functions with a callback-free lexical site are stored here.
+    contextual_captures: std::collections::HashMap<FunctionId, Box<[u32]>>,
 }
 
 pub(super) struct Images {
@@ -172,11 +177,23 @@ pub(super) fn admit(program: &HirProgram) -> R<Option<Images>> {
 impl Image {
     fn new(code: ExecutableModule, arena_len: usize) -> Self {
         let mut bodies = vec![None; arena_len];
+        let mut contextual_captures = std::collections::HashMap::new();
         for (index, function) in code.functions.iter().enumerate() {
             let body = code.code[function.start.0 as usize].source;
-            bodies[body.0] = Some(FunctionId(index as u32));
+            let id = FunctionId(index as u32);
+            bodies[body.0] = Some(id);
+            let mut heads = code.capture_heads(id).collect::<Vec<_>>();
+            if !heads.is_empty() {
+                heads.sort_unstable();
+                heads.dedup();
+                contextual_captures.insert(id, heads.into_boxed_slice());
+            }
         }
-        Self { code, bodies }
+        Self {
+            code,
+            bodies,
+            contextual_captures,
+        }
     }
 
     fn body(&self, body: ExprId) -> Option<FunctionId> {
@@ -193,6 +210,18 @@ impl Image {
     pub(super) fn eligible(&self, eval: &Eval<'_>, function: FunctionId, env: usize) -> bool {
         use super::evidence::FrameEvidence;
         let info = &self.code.functions[function.0 as usize];
+        if self
+            .contextual_captures
+            .get(&function)
+            .is_some_and(|heads| {
+                heads
+                    .iter()
+                    .any(|head| captura::injection(eval, *head, env).is_none())
+            })
+        {
+            eval.record(Event::VmEvidenceDecline);
+            return false;
+        }
         if info.variables.is_empty() {
             return true;
         }
@@ -237,6 +266,7 @@ impl Image {
             scopes_base,
             fresh: true,
             retained: 0,
+            embedded_guard: None,
         }
     }
 }
@@ -251,6 +281,9 @@ struct Activation {
     scopes_base: usize,
     fresh: bool,
     retained: u16,
+    // A tail transfer through an authored application still owes its
+    // embedded-result guard. Encode the admitted source index compactly.
+    embedded_guard: Option<std::num::NonZeroU32>,
 }
 
 /// The caller is saved with its verified resume already installed. The
@@ -260,6 +293,10 @@ struct Continuation {
     caller: Activation,
     dest: Reg,
     mark: usize,
+    // The caller's own evidence is read before preparing the callee:
+    // a lexical block tail may retire part of that caller's environment
+    // even though its Move/LeaveBlock register suffix must still resume.
+    frame_free: bool,
 }
 
 struct BlockLease {
@@ -829,7 +866,8 @@ impl<'a> Machine<'a> {
         }
         let callable = self.image.code.register_callable(self.active.function, reg);
         if let Some(signature) = callable {
-            value = Eval::specialize_result(value, signature.clone());
+            let signature = eval.type_for_dispatch(signature, self.active.env);
+            value = Eval::specialize_result(value, signature.into_owned());
         }
         let whole = self.image.code.register_whole(self.active.function, reg);
         eval.finish_frame_scope(scope.mark, &value, |eval| {
@@ -874,13 +912,25 @@ impl<'a> Machine<'a> {
             .ok_or_else(|| invariant(span, "missing verified return owner or destination"))
     }
 
+    fn call_result_frame_free(&self, eval: &Eval<'_>, dest: Reg) -> bool {
+        self.image
+            .code
+            .register_callable(self.active.function, dest)
+            .is_none()
+            && self
+                .image
+                .code
+                .register_whole(self.active.function, dest)
+                .is_none_or(|ty| eval.frame_free_at(ty, self.active.env))
+    }
+
     fn enter_checked_call(
         &mut self,
         eval: &mut Eval<'_>,
         function: FunctionId,
         env: usize,
         at: Pc,
-        (mark, guarded): (usize, bool),
+        (mark, guarded, frame_free): (usize, bool, bool),
         span: Span,
     ) -> R<()> {
         let ReturnSite {
@@ -889,7 +939,10 @@ impl<'a> Machine<'a> {
             resume,
         } = self.return_site(at, function, span)?;
         debug_assert_eq!(caller, self.active.function);
-        self.exit_expression(eval, span)?;
+        let scope = self.exit_expression(eval, span)?;
+        let embedded_guard = (scope.builtin && self.image.code.islands())
+            .then(|| self.image.code.code[at.0 as usize].source.0 as u32 + 1)
+            .and_then(std::num::NonZeroU32::new);
         self.entering_mark = Some(mark);
         let scopes = self.scopes.len();
         // An action owner must remain live even for a syntactically terminal
@@ -904,15 +957,25 @@ impl<'a> Machine<'a> {
             self.relinquish_tail_blocks(span)?;
             eval.record(Event::VmTailTransfer);
             self.regs.truncate(self.active.base);
+            let embedded_guard = embedded_guard.or(self.active.embedded_guard);
             self.active = self.image.start(function, env, self.active.base, scopes);
             self.active.retained = retained;
+            self.active.embedded_guard = embedded_guard;
         } else {
             self.active.pc = resume;
             let mut next = self.image.start(function, env, self.regs.len(), scopes);
             next.retained = retained;
+            next.embedded_guard = embedded_guard;
             let caller = std::mem::replace(&mut self.active, next);
-            self.returns
-                .push_call(Continuation { caller, dest, mark }, span)?;
+            self.returns.push_call(
+                Continuation {
+                    caller,
+                    dest,
+                    mark: scope.mark,
+                    frame_free,
+                },
+                span,
+            )?;
         }
         Ok(())
     }
@@ -1019,6 +1082,8 @@ impl<'a> Machine<'a> {
                     self.put(dest, value, span)?;
                 }
                 Instruction::Construct(op) => self.construct(eval, instruction.source, op, span)?,
+                Instruction::Capture(op) => self.capture(eval, instruction.source, op, span)?,
+
                 Instruction::PrepareRootLocal { slot, span } => {
                     eval.prepare_slot(self.active.env, usize::from(slot), span)?;
                 }
@@ -1244,7 +1309,14 @@ impl<'a> Machine<'a> {
                                     "verified register call resolved to a different declaration",
                                 ));
                             }
-                            self.enter_checked_call(eval, function, env, at, (mark, false), span)?;
+                            self.enter_checked_call(
+                                eval,
+                                function,
+                                env,
+                                at,
+                                (mark, false, true),
+                                span,
+                            )?;
                             continue;
                         }
                     }
@@ -1307,11 +1379,16 @@ impl<'a> Machine<'a> {
                             let callable = scope.resolved.take().ok_or_else(|| {
                                 invariant(span, "missing verified resolved callable")
                             })?;
-                            if let Some(output) = self
-                                .image
-                                .code
-                                .register_callable(self.active.function, dest)
+                            if args.len()
+                                < usize::from(self.image.code.functions[function.0 as usize].arity)
                             {
+                                let output = self
+                                    .image
+                                    .code
+                                    .register_callable(self.active.function, dest)
+                                    .ok_or_else(|| {
+                                        invariant(span, "missing verified partial result signature")
+                                    })?;
                                 let node = eval.p.node(instruction.source);
                                 let callable = if let Some(sig) = &node.callee_type {
                                     eval.specialize_fun(callable, sig, self.active.env)
@@ -1335,6 +1412,7 @@ impl<'a> Machine<'a> {
                                 eval.record(Event::VmPartialCall);
                                 self.put(dest, value, span)?;
                             } else {
+                                let frame_free = self.call_result_frame_free(eval, dest);
                                 let pending = eval.prepare_apply(
                                     callable,
                                     args,
@@ -1366,10 +1444,25 @@ impl<'a> Machine<'a> {
                                     function,
                                     env,
                                     at,
-                                    (mark, guarded),
+                                    (mark, guarded, frame_free),
                                     span,
                                 )?;
                             }
+                        }
+                        Callee::CapturedIndirect { function, bound } => {
+                            scope.builtin = true;
+                            let CallArgs::Binary([callable, arg]) = args else {
+                                return Err(invariant(span, "invalid captured indirect operands"));
+                            };
+                            self.captured_call(
+                                eval,
+                                at,
+                                dest,
+                                (function, bound),
+                                (callable, arg),
+                                mark,
+                                span,
+                            )?;
                         }
                         Callee::Indirect => {
                             scope.builtin = true;
@@ -1429,7 +1522,7 @@ impl<'a> Machine<'a> {
                                         function,
                                         env,
                                         at,
-                                        (mark, false),
+                                        (mark, false, true),
                                         span,
                                     )?;
                                 }
@@ -1508,14 +1601,24 @@ impl<'a> Machine<'a> {
                             "verified return has live expression scopes",
                         ));
                     }
+                    let value = if let Some(source) = self.active.embedded_guard {
+                        let span = self.image.code.span(ExprId((source.get() - 1) as usize));
+                        wide::guard_embedded(value).map_err(|why| error(span, why))?
+                    } else {
+                        value
+                    };
                     match self.returns.pop() {
                         Return::Ordinary(resume) => {
                             if self.active_is_action() {
                                 return Err(invariant(span, "action attempted an ordinary return"));
                             }
-                            eval.frames.truncate(resume.mark);
                             self.regs.truncate(self.active.base);
                             self.active = resume.caller;
+                            // The callee's checked result was already specialized
+                            // in its live environment. The resumed block suffix
+                            // may not dereference the caller's retired lexical
+                            // frame while publishing the exact same typed value.
+                            eval.finish_frame_scope(resume.mark, &value, |_| resume.frame_free);
                             self.put(resume.dest, value, span)?;
                         }
                         Return::Force(resume) => {

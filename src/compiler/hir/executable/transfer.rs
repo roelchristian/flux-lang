@@ -36,7 +36,10 @@ impl ExecutableModule {
                 resume: Some(resume),
             } => {
                 let ordinary_target = match self.sites.get(site.0 as usize)?.callee {
-                    Callee::Direct(known) => known == callee,
+                    Callee::Direct(known)
+                    | Callee::CapturedIndirect {
+                        function: known, ..
+                    } => known == callee,
                     Callee::Indirect => true,
                     _ => false,
                 };

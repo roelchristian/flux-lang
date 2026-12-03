@@ -1,0 +1,13 @@
+packet ::
+    | parcel z
+mk(n:z):packet := parcel n
+outer(n:z):(packet,z) :=
+    ((=>
+        lhs := n
+        (=>
+            rhs := lhs
+            mk rhs
+        )
+    ), n)
+!^ =>
+    ! print outer 7z

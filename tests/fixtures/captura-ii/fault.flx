@@ -1,0 +1,9 @@
+ratio(base:q, scale:q, x:q):q := + (/ base x) (* scale x)
+make(base:q, scale:q): q -> q := @ (@ &ratio base) scale
+!^ =>
+    a := make 12q 2q
+    b := make 33q 4q
+    ! print "before"
+    ! print (@ a 3q)
+    ! print (@ b 0q, @ a 1q)
+    ! print "after"

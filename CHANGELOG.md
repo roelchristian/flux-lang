@@ -20,6 +20,11 @@ for later snapshots.
 
 ## Unreleased
 
+- **Transitus (0.99.04 Captura II):** Verify opt-in closure construction and
+  reification, lexical partial and indirect transfer, and callback-free
+  contextual injection under an admitted witness. Preserve escaping
+  environments, and keep the reference evaluator as the default.
+
 - **Transitus (0.99.03 Constructio II):** Schedule checked ordinary block
   bindings and first-order structural construction in opt-in VM islands.
   Preserve lexical and allocation behavior in the reference route and retain
