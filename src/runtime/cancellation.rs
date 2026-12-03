@@ -335,3 +335,7 @@ loop(n:n, acc:n):n := ? =>
         assert_eq!(poll(), Err(CANCELLED));
     }
 }
+
+#[cfg(test)]
+#[path = "cancellation/pondus_tests.rs"]
+mod pondus_tests;

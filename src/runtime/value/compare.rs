@@ -550,3 +550,7 @@ mod tests {
         while c.pop().is_some() {}
     }
 }
+
+#[cfg(test)]
+#[path = "compare/pondus_tests.rs"]
+mod pondus_tests;
