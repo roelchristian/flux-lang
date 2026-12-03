@@ -48,10 +48,10 @@ def workloads():
 a := :r (form [{n}n] (.. 1z {n}z))
 b := + (* a 3r) 2r""",
         f"&& (== (shape b) [{n}n]) (= (?! .: [] (+/ b)) {3 * total + 2 * n}r)",
-        "nucleus_array_calls",
+        None,
     )
-    # Deliberately leave the pre-operand fused region on the HIR schedule.
-    # The consumer's whole-value native route must still be in the VM.
+    # Keep both the pre-operand fused region and its trivial metadata
+    # consumer in HIR; the matrix probe separately proves real VM dispatch.
     yield check(
         "fused-comparison",
         f"""shape(a:array[b]):[n] := dim a
@@ -59,7 +59,7 @@ a := :r (form [{n}n] (.. 1z {n}z))
 b := <= (-: a) a""",
         f"&& (== (shape b) [{n}n]) "
         f"(&& (?! .: [1n] b) (&& (?! .: [{n // 2}n] b) (?! .: [{n}n] b)))",
-        "nucleus_array_calls",
+        None,
     )
 
     side = 64
@@ -267,9 +267,13 @@ def time_workload(arms, path, optimized, workload, args):
             if (counters.get("fused_output_cells", 0) >= 8000) != bool(optimized):
                 raise RuntimeError(f"{path.name}: {label} did not exercise expected fused path")
     if args.require_native:
-        if reference.get(workload.route, 0):
+        routes = ("nucleus_array_calls", "nucleus_stream_calls", "nucleus_relational_calls")
+        if any(reference.get(route, 0) for route in routes):
             raise RuntimeError(f"{path.name}: reference arm unexpectedly activated the VM")
-        if candidate.get(workload.route, 0) < 1:
+        if workload.route is None:
+            if any(candidate.get(route, 0) for route in routes):
+                raise RuntimeError(f"{path.name}: dedicated packed HIR fallback unexpectedly entered the VM")
+        elif candidate.get(workload.route, 0) < 1:
             raise RuntimeError(f"{path.name}: no execution of {workload.route}")
         if workload.name == "packed-contraction":
             # This source executes only one matrix product. Both independent

@@ -620,6 +620,19 @@ impl<'a> Lower<'a> {
         if descriptor.shape_contract.is_some() || self.decls.len() >= MAX_NODES {
             return;
         }
+        // Reject a direct unsupported builtin before interning the signature
+        // or allocating register scaffolding for a declined body.
+        if let ExprKind::Call(Target::Builtin(op), _) = self.source.node(body).kind {
+            if !scalar_kernel(op)
+                && super::super::NativeKernelSite::admit(
+                    ExecutionIr::from_prepared(self.source),
+                    body,
+                )
+                .is_none()
+            {
+                return;
+            }
+        }
         let Some((inputs, result, variables)) =
             island_signature(declared, formals.len(), |ty| self.whole_type(ty))
         else {

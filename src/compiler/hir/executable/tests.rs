@@ -588,6 +588,7 @@ mult(a:array[r], b:array[r]):array[r] := arr.mul a b
 limited(q:query[.{key:z, slot:z}]):#.{key:z, slot:z} := query.run (query.limit 3n q)
 prefix(input:stream[z]):[z] := stream.collect (stream.take 4000n input)
 staged(a:array[r]):array[b] := <= (-: a) a
+shape(a:array[r]):[n] := dim a
 !^ =>
     ! print 0z
 "#;
@@ -601,7 +602,7 @@ staged(a:array[r]):array[b] := <= (-: a) a
     assert_eq!(
         image.functions.len(),
         3,
-        "staged numerical arithmetic must not be dispatched after its operands"
+        "staged numerical arithmetic and trivial shape reads must retain the HIR route"
     );
 
     let sites: Vec<_> = image
