@@ -209,6 +209,30 @@ pub(super) fn admit(program: &HirProgram) -> R<Option<Images>> {
 }
 
 impl Image {
+    #[cfg(feature = "backend-audit")]
+    pub(super) fn trace_delegate(
+        &self,
+        expr: ExprId,
+        function: FunctionId,
+    ) -> super::audit_trace::Delegate {
+        let origin = match self.code.functions[function.0 as usize].origin {
+            Origin::Named { .. } => "named",
+            Origin::Scoped { .. } => "scoped",
+            Origin::Anonymous(_) => "anonymous",
+            Origin::MatchArm { .. } => "match_arm",
+            Origin::RecoveryArm { .. } => "recovery_arm",
+            Origin::Entry => "entry",
+            Origin::RootActionTail { .. } => "root_action_tail",
+            Origin::NestedActionBody { .. } => "nested_action_body",
+            Origin::ActionBody { .. } => "action_body",
+        };
+        super::audit_trace::Delegate {
+            expr_id: expr.0,
+            function: function.0,
+            origin,
+        }
+    }
+
     fn new(code: ExecutableModule, arena_len: usize) -> Self {
         let mut bodies = vec![None; arena_len];
         let mut actions = code.general_actions().then(|| vec![None; arena_len]);
@@ -421,6 +445,28 @@ impl<'a> ReturnStack<'a> {
 
     fn push_force(&mut self, resume: BlockReturn) {
         self.force.publish(self.ordinary.len(), resume);
+    }
+
+    #[cfg(feature = "backend-audit")]
+    fn trace_continuation(&self) -> &'static str {
+        let depth = self.ordinary.len();
+        let force_next = match &self.force {
+            ForceSlots::Disabled => false,
+            ForceSlots::Inline(slot) => slot.as_ref().is_some_and(|(at, _)| *at == depth),
+            ForceSlots::Tracked(slots) => slots
+                .last()
+                .is_some_and(|(at, value)| *at == depth && value.is_some()),
+        };
+        if force_next {
+            return "action_force";
+        }
+        match self.ordinary.last() {
+            Some(ReturnEntry::Ordinary(_)) => "ordinary_call",
+            Some(ReturnEntry::Seeded(_)) => "seeded_reduction",
+            Some(ReturnEntry::Context(_)) => "context_action",
+            Some(ReturnEntry::Demand(pending)) => pending.trace_family(),
+            None => "machine_root",
+        }
     }
 
     fn pop(&mut self) -> Return {
@@ -1134,6 +1180,10 @@ impl<'a> Machine<'a> {
         use super::call_args::CallArgs;
         #[cfg(feature = "backend-audit")]
         let _reference_scope = eval.reference_audit.map(|audit| audit.machine());
+        #[cfg(feature = "backend-audit")]
+        let trace = eval
+            .reference_audit
+            .and_then(super::audit::ReferenceAudit::trace);
         eval.record(Event::VmImageEntry);
         #[cfg(test)]
         let _construction_watch = constructio::watch::machine();
@@ -1144,6 +1194,37 @@ impl<'a> Machine<'a> {
         loop {
             let at = self.active.pc;
             let instruction = &self.image.code.code[at.0 as usize];
+            #[cfg(feature = "backend-audit")]
+            if let Some(trace) = trace {
+                let kind = match instruction.op {
+                    Instruction::Call { site, .. } => {
+                        match self.image.code.sites[site.0 as usize].callee {
+                            Callee::Native(native) => {
+                                crate::builtins::for_operation(native.operation)
+                                    .map_or("shared_kernel", |entry| entry.canonical)
+                            }
+                            Callee::Stream(_) => "stream_demand",
+                            Callee::Query(_) => "query_demand",
+                            Callee::Traversal(_) => "traversal_demand",
+                            Callee::Context(_) => "context",
+                            Callee::Seeded(_) => "seeded",
+                            _ => "call",
+                        }
+                    }
+                    Instruction::ForceBlock { .. } | Instruction::ForceHostLeaf { .. } => "force",
+                    Instruction::Action(_) => "action",
+                    Instruction::Return(_) => "return",
+                    Instruction::Finish(_) => "result_settlement",
+                    _ => "instruction",
+                };
+                trace.machine_location(super::audit_trace::MachineLocation {
+                    function: self.active.function.0,
+                    pc: at.0,
+                    expr_id: instruction.source.0,
+                    instruction: kind,
+                    continuation: self.returns.trace_continuation(),
+                });
+            }
             #[cfg(test)]
             if profiling {
                 let site =

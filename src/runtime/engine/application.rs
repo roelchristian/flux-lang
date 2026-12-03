@@ -263,6 +263,11 @@ impl Eval<'_> {
         mark: usize,
         frame_free: bool,
     ) -> R<V> {
+        #[cfg(feature = "backend-audit")]
+        let _phase = self
+            .reference_audit
+            .and_then(super::audit::ReferenceAudit::trace)
+            .and_then(|trace| trace.application(matches!(pending, Evaluation::ShapeReturn(..))));
         let (value, body_type) = match pending {
             Evaluation::Value(value) => (value, None),
             Evaluation::Next(body, scope) | Evaluation::Guarded(body, scope) => {

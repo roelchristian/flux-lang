@@ -295,6 +295,100 @@ def validate_audit_row(row, route, witness, strict):
     return events, backend
 
 
+
+def validate_reference_trace(row, *, require_complete=True):
+    """Validate an optional v1 attribution extension without changing schema 2."""
+    trace = row.get("reference_trace")
+    if type(trace) is not dict:
+        raise ValueError("missing reference trace evidence")
+    if type(trace.get("version")) is not int or trace["version"] != 1:
+        raise ValueError("unsupported reference trace version")
+
+    def uint(obj, name):
+        val = obj.get(name)
+        if type(val) is not int or val < 0:
+            raise ValueError(f"invalid reference trace {name}")
+        return val
+
+    def label(obj, name):
+        val = obj.get(name)
+        if not isinstance(val, str) or not val:
+            raise ValueError(f"missing reference trace {name}")
+        return val
+
+    limit, recorded, dropped = (uint(trace, name) for name in ("limit", "recorded", "dropped"))
+    total = uint(row, REFERENCE_BOUNDARY)
+    dispatches = uint(row, "hir_eval_entries")
+    refusals = uint(row, REFERENCE_REFUSALS)
+    mode = row.get(REFERENCE_MODE)
+    if mode not in ("strict", "observe") or refusals > total or (mode == "observe" and refusals):
+        raise ValueError("invalid reference trace audit mode/refusal counts")
+    entries = trace.get("entries")
+    allocation_failed = trace.get("allocation_failed")
+    complete = trace.get("complete")
+    if (not 1 <= limit <= 256 or type(entries) is not list or type(complete) is not bool
+            or type(allocation_failed) is not bool or len(entries) != recorded
+            or recorded + dropped != total
+            or recorded != (0 if allocation_failed else min(total, limit))
+            or complete != (not allocation_failed and dropped == 0)):
+        raise ValueError("reference trace totals do not reconcile with schema-2 counters")
+
+    phases = {"expression", "eager_initialization", "root_construction", "root_force",
+              "operand_preparation", "callback_execution", "result_settlement", "finalization"}
+    recorded_dispatches = recorded_refusals = 0
+    for number, entry in enumerate(entries, 1):
+        if type(entry) is not dict or uint(entry, "number") != number:
+            raise ValueError("reference trace order is not a contiguous execution prefix")
+        if "parent" not in entry:
+            raise ValueError("missing reference trace parent")
+        parent = entry["parent"]
+        if parent is not None and (type(parent) is not int or not 1 <= parent < number):
+            raise ValueError("reference trace parent does not precede its child")
+        for name in ("expr_id", "syntax_id"):
+            uint(entry, name)
+        if uint(entry, "start") > uint(entry, "end"):
+            raise ValueError("reversed reference trace span")
+        for name in ("family", "origin", "continuation"):
+            label(entry, name)
+        if not all(label(entry, name) in phases for name in ("stage", "phase")):
+            raise ValueError("unknown reference trace phase")
+        owner = entry.get("owner")
+        refused = entry.get("refused")
+        machine = entry.get("machine")
+        if (owner not in ("hir", "vm") or type(refused) is not bool
+                or refused != (mode == "strict" and owner == "vm")
+                or "machine" not in entry
+                or (type(machine) is not dict if owner == "vm" else machine is not None)):
+            raise ValueError("inconsistent reference trace owner, machine or refusal")
+        if machine is not None:
+            for key in ("function", "pc", "expr_id"):
+                uint(machine, key)
+            for key in ("instruction", "continuation"):
+                label(machine, key)
+        n = uint(entry, "hir_dispatches")
+        reason = entry.get("first_reference_reason")
+        if (n and reason not in ("reference_selected", "no_executable_image", "no_eligible_edge")
+                or not n and reason is not None):
+            raise ValueError("reference trace dispatch reason contradicts actual dispatch")
+        delegate = entry.get("delegate")
+        if delegate is not None:
+            if type(delegate) is not dict:
+                raise ValueError("invalid reference trace delegation")
+            for key in ("function", "expr_id"):
+                uint(delegate, key)
+            label(delegate, "origin")
+        if refused and (n or delegate is not None):
+            raise ValueError("strict reference trace refusal executed HIR or delegated")
+        recorded_dispatches += n
+        recorded_refusals += refused
+    if (recorded_refusals > refusals or recorded_dispatches > dispatches
+            or complete and (recorded_dispatches != dispatches or recorded_refusals != refusals)):
+        raise ValueError("reference trace events do not reconcile with schema-2 counters")
+    if require_complete and not complete:
+        why = "allocation failed" if allocation_failed else f"{dropped} entries omitted by limit"
+        raise ValueError(f"reference trace evidence incomplete: {why}")
+    return entries
+
 def audit_settings(settings, proof, *, strict):
     # Preview continues to request the legacy schema-2 record. Strict mode is
     # only active during the separately checked instrumented execution.
