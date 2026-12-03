@@ -20,6 +20,23 @@ for later snapshots.
 
 ## Unreleased
 
+- **Spectrum:** Add full and index-selected symmetric real eigensolvers in
+  `lin`, and `lin.eigsh_apply` for budgeted matrix-free approximations
+  with measured residuals, not certified eigenvalue indices. Cover the new
+  `lin.nonsymmetric` and `lin.badrange` alternatives in exhaustive
+  `linerr` patterns. No syntax or default execution backend changes.
+- **Mathematica II (0.100.01 Concordia Mathematicorum):** Add a registry-driven
+  [mathematical API census](docs/mathematica.md), a checked Flux composition
+  example, and a policy for comparing semantics, authored density and runtime
+  cost before moving mathematical code. No native behavior or syntax changes.
+- **Mathematica II (0.100.03 Diagonalis):** Share diagonal geometry across
+  array extraction, linear diagonal construction, identity and trace.
+  Construct eligible packed diagonal matrices directly, retaining typed
+  shape errors, exact/decimal fallbacks and scalar trace order.
+- **Mathematica II (0.100.07 Mathesis II):** Fuse verified ready real
+  transcendental arrays without materializing intermediate stages. Keep
+  reference diagnostic order on speculative failure, signed-zero behavior
+  and exact-wide rounding. See the [Gaussian gate](benchmarks/mathesis_ii/).
 - **Mathematica II (0.100.08 Polynomium II):** Evaluate scalar, sequence,
   or dense point batches by ordered Horner and preserve their shape.
   Use rank-one dense coefficients with the existing polynomial operations;

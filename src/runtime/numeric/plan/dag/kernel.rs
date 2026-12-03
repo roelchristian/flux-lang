@@ -5,7 +5,11 @@ use crate::{
     core::operation::Operation,
     hir::{CoreOp, ExprId, ExprKind, HirProgram, LiftMode, Literal, Target},
     hir_eval::{
-        numeric::{callback::ScalarUnary, TotalRealUnary},
+        numeric::{
+            callback::ScalarUnary,
+            real_lane::{CheckedBinary, CheckedUnary},
+            TotalRealUnary,
+        },
         Function, V,
     },
     resolve::SymbolId,
@@ -35,6 +39,7 @@ impl Lane {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Unary {
     Real(TotalRealUnary),
+    CheckedReal(CheckedUnary),
     ToReal,
     Not,
 }
@@ -42,6 +47,7 @@ pub(super) enum Unary {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Binary {
     Real(RealBinary),
+    CheckedReal(CheckedBinary),
     Compare(CoreOp),
     Bool(BoolBinary),
 }
@@ -202,6 +208,13 @@ pub(super) enum Source<L = Lane> {
 }
 
 impl<L> Source<L> {
+    pub(super) fn checked_real(&self) -> bool {
+        matches!(
+            self,
+            Self::Unary(Unary::CheckedReal(_), _) | Self::Binary(Binary::CheckedReal(_), _, _)
+        )
+    }
+
     pub(super) fn operands(self) -> [Option<ExprId>; 2] {
         match self {
             Self::Unary(_, x) | Self::Reduce(_, x) | Self::Map(_, x) => [Some(x), None],
@@ -246,6 +259,8 @@ pub(super) fn can_start(op: CoreOp) -> bool {
             | All
             | Any
     ) || TotalRealUnary::from_core(op).is_some()
+        || CheckedUnary::from_core(op).is_some()
+        || CheckedBinary::from_core(op).is_some()
 }
 
 pub(super) fn literal(literal: &Literal, domain: Domain) -> Option<Lane> {
@@ -263,7 +278,9 @@ pub(super) fn unary(op: CoreOp, output: Domain, input: Domain) -> Option<Unary> 
         (CoreOp::ToReal, Domain::Real, Domain::Real | Domain::Integer | Domain::Natural) => {
             Some(Unary::ToReal)
         }
-        (op, Domain::Real, Domain::Real) => Some(Unary::Real(TotalRealUnary::from_core(op)?)),
+        (op, Domain::Real, Domain::Real) => TotalRealUnary::from_core(op)
+            .map(Unary::Real)
+            .or_else(|| CheckedUnary::from_core(op).map(Unary::CheckedReal)),
         _ => None,
     }
 }
@@ -274,9 +291,9 @@ pub(super) fn binary(op: CoreOp, output: Domain, left: Domain, right: Domain) ->
         (op, Domain::Bool, Domain::Bool, Domain::Bool) => {
             Some(Binary::Bool(BoolBinary::checked(op)?))
         }
-        (op, Domain::Real, Domain::Real, Domain::Real) => {
-            Some(Binary::Real(RealBinary::checked(op)?))
-        }
+        (op, Domain::Real, Domain::Real, Domain::Real) => RealBinary::checked(op)
+            .map(Binary::Real)
+            .or_else(|| CheckedBinary::from_core(op).map(Binary::CheckedReal)),
         (op @ (Equal | NotEqual | Lt | Le | Gt | Ge), Domain::Bool, Domain::Real, Domain::Real) => {
             Some(Binary::Compare(op))
         }

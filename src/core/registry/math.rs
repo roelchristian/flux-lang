@@ -2,6 +2,10 @@
 use super::{Builtin, CoreOp};
 use crate::types::{NominalId, Prim, Row, Type};
 
+pub(crate) const MOMENTA_FIELDS: [&str; 9] = [
+    "count", "mean", "variance", "sd", "min", "max", "q1", "median", "q3",
+];
+
 /// Runtime family and checked scalar signature are co-located with registry identity and arity.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum MathFamily {
@@ -48,6 +52,7 @@ pub(crate) enum MathType {
     FrequencyT,
     QT,
     HistogramT,
+    SummaryT,
     SeqOptR,
     SeqOptT,
     Distribution,
@@ -121,6 +126,27 @@ impl MathType {
             FrequencyT => seq(Type::Tuple(vec![numeric.clone(), p(Prim::N)])),
             QT => quotient()?,
             HistogramT => seq(Type::Tuple(vec![quotient()?, quotient()?, p(Prim::N)])),
+            SummaryT => {
+                let field = optional(quotient()?);
+                Type::Record(Row {
+                    fields: MOMENTA_FIELDS
+                        .into_iter()
+                        .zip([
+                            p(Prim::N),
+                            field.clone(),
+                            field.clone(),
+                            optional(p(Prim::R)),
+                            field.clone(),
+                            field.clone(),
+                            field.clone(),
+                            field.clone(),
+                            field,
+                        ])
+                        .map(|(name, ty)| (name.to_owned(), ty))
+                        .collect(),
+                    tail: None,
+                })
+            }
             SeqOptR => seq(optional(p(Prim::R))),
             SeqOptT => seq(optional(numeric.clone())),
             DenseR => Type::dense_array(p(Prim::R)),
@@ -207,6 +233,7 @@ impl MathType {
                 | Self::OptQuotientT
                 | Self::OptSeqQuotientT
                 | Self::HistogramT
+                | Self::SummaryT
         )
     }
 
@@ -342,6 +369,7 @@ macro_rules! with_math_catalog {
             StatNormalize, "stat.normalize", Scalar, Statistical, [SeqT] -> OptSeqQuotientT;
             StatFreq, "stat.freq", Scalar, Statistical, [SeqEq] -> FrequencyT;
             StatMean, "stat.mean", Scalar, Statistical, [SeqT] -> OptQuotientT;
+            StatDescribe, "stat.describe", Scalar, Statistical, [SeqT] -> SummaryT;
             StatSd, "stat.sd", Scalar, Statistical, [SeqT] -> OptR;
             StatQuantile, "stat.quantile", Scalar, Statistical, [QT,SeqT] -> OptQuotientT;
             StatPercentile, "stat.percentile", Scalar, Statistical, [QT,SeqT] -> OptQuotientT;

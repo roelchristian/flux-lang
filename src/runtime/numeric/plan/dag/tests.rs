@@ -508,3 +508,6 @@ x := +/ (@: &-: a)
         );
     }
 }
+
+#[path = "mathesis_tests.rs"]
+mod mathesis_tests;

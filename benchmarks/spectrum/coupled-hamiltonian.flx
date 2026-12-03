@@ -1,0 +1,40 @@
+<< lin
+
+-- Row-major interior points on [-6, 6]^2, zero boundary values.
+-- The oracle replaces this one parameter to run the N = 28 workload.
+grid := 6n
+width := * grid grid
+spacing := / 12r (:r (+ grid 1n))
+strength := / 1r (* spacing spacing)
+
+point(i: n): r := + -6r (* spacing (:r (+ i 1n)))
+
+potential(i: n): r :=
+    x := point (// i grid)
+    y := point (% i grid)
+    + (/ (+ (* x x) (* y y)) 2r) (* 0.3r (* x y))
+
+element(i: n, j: n): r :=
+    a := :z i
+    b := :z j
+    distance := | (- a b)
+    same_row := = (// i grid) (// j grid)
+    ? (= i j)
+        (+ (* 2r strength) (potential i))
+        (? (|| (&& (= distance 1z) same_row) (= distance (:z grid)))
+            (* -0.5r strength)
+            0r)
+
+indices := .. 0n (- width 1n)
+hamiltonian := [| element i j ; i: indices, j: indices]
+
+missing:?.{values:array[r], vectors:array[r]} := ?0
+
+eig := ^= lin.eigh_range 1n 6n hamiltonian =>
+    _ : ?! missing
+
+!^ =>
+    ! print (dim .values eig)
+    ! print (,. .values eig)
+    ! print (dim .vectors eig)
+    ! print (,. .vectors eig)

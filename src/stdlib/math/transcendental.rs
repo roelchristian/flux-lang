@@ -1,15 +1,12 @@
 //! Binary64 kernels with explicit finite-result and domain contracts.
-use super::super::{finite, wide, CoreOp, NumericResult, Type, DIV_BY_ZERO, V};
-use crate::hir_eval::numeric::TotalRealUnary;
+use super::super::{finite, wide, CoreOp, NumericResult, Type, V};
+use crate::hir_eval::numeric::real_lane::{self, CheckedBinary};
 use num_bigint::BigInt;
 use num_integer::Integer;
 use num_rational::BigRational;
 use num_traits::{One, Signed};
+pub(super) use real_lane::{LN_DOMAIN, LOG_DOMAIN};
 use std::f64::consts::{E, PI, TAU};
-
-pub(super) const LN_DOMAIN: &str = "logarithm requires a positive argument";
-pub(super) const LOG_DOMAIN: &str =
-    "math.log requires a positive base other than 1 and a positive argument";
 
 fn root(degree: &V, x: f64) -> NumericResult<f64> {
     let n = wide::integral(degree)?;
@@ -38,57 +35,6 @@ fn root(degree: &V, x: f64) -> NumericResult<f64> {
     Ok(libm::pow(x.abs(), reciprocal).copysign(x))
 }
 
-fn unary(op: CoreOp, x: f64) -> NumericResult<f64> {
-    use CoreOp::*;
-    if let Some(op) = TotalRealUnary::from_core(op) {
-        return Ok(op.apply(x));
-    }
-    Ok(match op {
-        MathExp => libm::exp(x),
-        MathExpm1 => libm::expm1(x),
-        MathLn | MathLog10 if x <= 0.0 => return Err(LN_DOMAIN),
-        MathLn => libm::log(x),
-        MathLog10 => libm::log10(x),
-        MathLog1p if x <= -1.0 => return Err("math.log1p requires an argument greater than -1"),
-        MathLog1p => libm::log1p(x),
-        MathTan => libm::tan(x),
-        MathAsin | MathAcos if x.abs() > 1.0 => {
-            return Err("inverse sine and cosine require an argument in [-1, 1]");
-        }
-        MathAsin => libm::asin(x),
-        MathAcos => libm::acos(x),
-        MathSinh => libm::sinh(x),
-        MathCosh => libm::cosh(x),
-        MathAsinh => libm::asinh(x),
-        MathAcosh if x < 1.0 => return Err("math.acosh requires an argument at least 1"),
-        MathAcosh => libm::acosh(x),
-        MathAtanh if x.abs() >= 1.0 => return Err("math.atanh requires an argument in (-1, 1)"),
-        MathAtanh => libm::atanh(x),
-        MathRad => x * (PI / 180.0),
-        MathDeg => x * (180.0 / PI),
-        _ => return Err("unknown checked unary transcendental operation"),
-    })
-}
-
-fn binary(op: CoreOp, x: f64, y: f64) -> NumericResult<f64> {
-    use CoreOp::*;
-    Ok(match op {
-        MathLog if x <= 0.0 || x == 1.0 || y <= 0.0 => {
-            return Err(LOG_DOMAIN);
-        }
-        MathLog => libm::log(y) / libm::log(x),
-        MathPow if x == 0.0 && y < 0.0 => return Err(DIV_BY_ZERO),
-        MathPow if x < 0.0 && y.fract() != 0.0 => {
-            return Err("math.pow of a negative base needs an integral exponent");
-        }
-        MathPow => libm::pow(x, y),
-        MathHypot => libm::hypot(x, y),
-        MathAtan2 if x == 0.0 && y == 0.0 => return Err("math.atan2 is undefined at the origin"),
-        MathAtan2 => libm::atan2(x, y),
-        _ => return Err("unknown checked binary transcendental operation"),
-    })
-}
-
 pub(super) fn apply(op: CoreOp, args: &[V], _ty: &Type) -> NumericResult<V> {
     use CoreOp::*;
     let result = match (op, args) {
@@ -96,8 +42,13 @@ pub(super) fn apply(op: CoreOp, args: &[V], _ty: &Type) -> NumericResult<V> {
         (MathE, []) => E,
         (MathTau, []) => TAU,
         (MathRoot, [degree, V::Real(x)]) => root(degree, *x)?,
-        (op, [V::Real(x)]) => unary(op, *x)?,
-        (op, [V::Real(x), V::Real(y)]) => binary(op, *x, *y)?,
+        (op, [V::Real(x)]) => return real_lane::unary(op, *x).map(V::Real),
+        (op, [V::Real(x), V::Real(y)]) => {
+            return CheckedBinary::from_core(op)
+                .ok_or("unknown checked binary transcendental operation")?
+                .apply(*x, *y)
+                .map(V::Real);
+        }
         _ => return Err("invalid checked transcendental operands"),
     };
     finite(result)

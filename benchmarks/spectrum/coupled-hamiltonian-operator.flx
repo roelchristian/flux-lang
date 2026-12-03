@@ -1,0 +1,54 @@
+<< lin
+<< arr
+
+-- Same zero-boundary problem as the dense fixture, without storing H.
+-- Row-major interior points; all four absent boundary neighbors are zero.
+grid := 6n
+width := * grid grid
+spacing := / 12r (:r (+ grid 1n))
+strength := / 1r (* spacing spacing)
+indices := .. 1n width
+
+point(i: n): r := + -6r (* spacing (:r (+ i 1n)))
+
+row(i: n): n := // (- i 1n) grid
+column(i: n): n := % (- i 1n) grid
+
+center(i: n): r :=
+    x := point (row i)
+    y := point (column i)
+    + (* 2r strength) (+ (/ (+ (* x x) (* y y)) 2r) (* 0.3r (* x y)))
+
+diagonal := [| center i ; i: indices]
+up_indices := [? (= (row i) 0n) 1n (- i grid) ; i: indices]
+down_indices := [? (= (row i) (- grid 1n)) 1n (+ i grid) ; i: indices]
+left_indices := [? (= (column i) 0n) 1n (- i 1n) ; i: indices]
+right_indices := [? (= (column i) (- grid 1n)) 1n (+ i 1n) ; i: indices]
+up_mask := [| ? (= (row i) 0n) 0r 1r ; i: indices]
+down_mask := [| ? (= (row i) (- grid 1n)) 0r 1r ; i: indices]
+left_mask := [| ? (= (column i) 0n) 0r 1r ; i: indices]
+right_mask := [| ? (= (column i) (- grid 1n)) 0r 1r ; i: indices]
+
+hamiltonian(v: array[r]): array[r] :=
+    up := * up_mask (?! arr.gather 1n up_indices v)
+    down := * down_mask (?! arr.gather 1n down_indices v)
+    left := * left_mask (?! arr.gather 1n left_indices v)
+    right := * right_mask (?! arr.gather 1n right_indices v)
+    + (* diagonal v) (* (* -0.5r strength) (+ (+ up down) (+ left right)))
+
+options := .{
+    basis := ? (> width 112n) 112n width,
+    max_restarts := 32n,
+    tolerance := 1e-10r
+}
+missing:?.{values:array[r], vectors:array[r], residuals:array[r], iterations:n} := ?0
+ritz := ^= lin.eigsh_apply width 6n hamiltonian options =>
+    _ : ?! missing
+
+!^ =>
+    ! print dim .values ritz
+    ! print (,. .values ritz)
+    ! print dim .vectors ritz
+    ! print (,. .vectors ritz)
+    ! print (,. .residuals ritz)
+    ! print .iterations ritz

@@ -2,17 +2,20 @@
 //! an accumulation representation; a result is rounded only when emitted.
 use super::natural;
 use crate::hir_eval::{
-    as_seq, error, resources, wide, CoreOp, Domain, Eval, NumericResult, Prim, Span, Type, R, V,
+    array::Dense, as_seq, error, resources, wide, CoreOp, Domain, Eval, NumericResult, Prim, Span,
+    Type, R, V,
 };
 use num_bigint::BigInt;
 use num_rational::BigRational as Q;
 use num_traits::{One, Signed, ToPrimitive, Zero};
 use resources::MemoryReservation;
-use std::{ops::Deref, rc::Rc};
+use std::{borrow::Cow, ops::Deref, rc::Rc};
 
+mod dyadic;
 mod moments;
 mod order;
 mod series;
+mod summary;
 
 struct Call<'a, 'e> {
     eval: &'a mut Eval<'e>,
@@ -46,17 +49,68 @@ impl Call<'_, '_> {
         error(self.span, message)
     }
 
-    fn sequence<'a>(&self, value: &'a V) -> R<&'a [V]> {
-        self.number(as_seq(value))
+    fn series<'a>(&self, value: &'a V) -> R<Series<'a>> {
+        if let V::Dense(array) = value {
+            debug_assert_eq!(array.shape().len(), 1, "statistical rank preflight");
+            return Ok(array
+                .real_slice()
+                .map_or(Series::Dense(array), Series::Real));
+        }
+        self.number(as_seq(value)).map(Series::Sequence)
     }
 
-    fn paired<'a>(&self, first: &'a V, second: &'a V) -> R<(&'a [V], &'a [V])> {
-        let (a, b) = (self.sequence(first)?, self.sequence(second)?);
+    fn paired<'a>(&self, first: &'a V, second: &'a V) -> R<(Series<'a>, Series<'a>)> {
+        let (a, b) = (self.series(first)?, self.series(second)?);
         if a.len() != b.len() {
             Err(self.fail("statistical samples must have equal lengths"))
         } else {
             Ok((a, b))
         }
+    }
+}
+
+/// The statistical kernels retain their original traversal and arithmetic
+/// order. Sequence inputs borrow existing values; packed contiguous reals
+/// copy one scalar, and all other dense representations preserve logical
+/// offset/stride through the admitted array view.
+#[derive(Clone, Copy)]
+enum Series<'a> {
+    Sequence(&'a [V]),
+    Real(&'a [f64]),
+    Dense(&'a Dense),
+}
+
+impl<'a> Series<'a> {
+    fn len(self) -> usize {
+        match self {
+            Self::Sequence(xs) => xs.len(),
+            Self::Real(xs) => xs.len(),
+            Self::Dense(xs) => xs.len(),
+        }
+    }
+
+    fn is_empty(self) -> bool {
+        self.len() == 0
+    }
+
+    fn at(self, index: usize) -> Cow<'a, V> {
+        match self {
+            Self::Sequence(xs) => Cow::Borrowed(&xs[index]),
+            Self::Real(xs) => Cow::Owned(V::Real(xs[index])),
+            Self::Dense(xs) => Cow::Owned(xs.value(index)),
+        }
+    }
+
+    fn get(self, index: usize) -> Option<Cow<'a, V>> {
+        (index < self.len()).then(|| self.at(index))
+    }
+
+    fn first(self) -> Option<Cow<'a, V>> {
+        self.get(0)
+    }
+
+    fn iter(self) -> impl ExactSizeIterator<Item = Cow<'a, V>> {
+        (0..self.len()).map(move |index| self.at(index))
     }
 }
 
@@ -251,8 +305,12 @@ pub(in crate::hir_eval) fn apply(
         Arithmetic::Exact
     };
     match (op, args) {
+        (StatDescribe, [xs]) => {
+            let xs = call.series(xs)?;
+            summary::describe(xs, ar, &mut call)
+        }
         (StatMean | StatVar | StatVars | StatSd | StatSds | StatSkew | StatKurt, [xs]) => {
-            let xs = call.sequence(xs)?;
+            let xs = call.series(xs)?;
             call.work(
                 xs.len(),
                 if matches!(op, StatSkew | StatKurt) {
@@ -274,7 +332,7 @@ pub(in crate::hir_eval) fn apply(
             call.number(moments::weighted(op, weights, xs, ar))
         }
         (StatMedian | StatMad | StatIqr | StatRank, [xs]) => {
-            let xs = call.sequence(xs)?;
+            let xs = call.series(xs)?;
             order::describe(op, xs, ar, &mut call)
         }
         (StatQuantile | StatPercentile, [p, xs]) => {
@@ -283,7 +341,7 @@ pub(in crate::hir_eval) fn apply(
             } else {
                 percentile(ar, p)
             })?;
-            let xs = call.sequence(xs)?;
+            let xs = call.series(xs)?;
             order::quantile(&p, xs, ar, &mut call)
         }
         (StatWquantile, [p, weights, xs]) => {
@@ -296,7 +354,7 @@ pub(in crate::hir_eval) fn apply(
             order::spearman(xs, ys, ar, &mut call)
         }
         (StatMode | StatFreq, [xs]) => {
-            let xs = call.sequence(xs)?;
+            let xs = call.series(xs)?;
             order::frequency(op, xs, &mut call)
         }
         (StatHistogram, [bins, xs]) => {
@@ -304,20 +362,20 @@ pub(in crate::hir_eval) fn apply(
             if bins == 0 {
                 return Err(call.fail("statistical histogram bin count must be positive"));
             }
-            let xs = call.sequence(xs)?;
+            let xs = call.series(xs)?;
             order::histogram(bins, xs, ar, &mut call)
         }
         (StatCumsum | StatCummean | StatCumvar | StatCummin | StatCummax, [xs]) => {
-            let xs = call.sequence(xs)?;
+            let xs = call.series(xs)?;
             series::cumulative(op, xs, ar, &mut call)
         }
         (StatCenter | StatScale | StatStandardize | StatNormalize, [xs]) => {
-            let xs = call.sequence(xs)?;
+            let xs = call.series(xs)?;
             series::transform(op, xs, ar, &mut call)
         }
         (StatRollsum | StatRollmean | StatRollvar | StatRollmin | StatRollmax, [n, xs]) => {
             let n = call.number(window(n))?;
-            let xs = call.sequence(xs)?;
+            let xs = call.series(xs)?;
             series::rolling(op, n, xs, ar, &mut call)
         }
         (StatRollcor, [n, xs, ys]) => {
@@ -327,18 +385,18 @@ pub(in crate::hir_eval) fn apply(
         }
         (StatLag | StatLead | StatDiff, [n, xs]) => {
             let n = call.number(offset(n))?;
-            let xs = call.sequence(xs)?;
+            let xs = call.series(xs)?;
             series::lagged(op, n, xs, ar, &mut call)
         }
         (StatAutocov | StatAutocor, [n, xs]) => {
             let n = call.number(offset(n))?;
-            let xs = call.sequence(xs)?;
+            let xs = call.series(xs)?;
             call.work(xs.len(), 3)?;
             call.number(series::autocorrelation(op, n, xs, ar))
         }
         (StatEwma, [alpha, xs]) => {
             let alpha = call.number(probability(ar, alpha))?;
-            let xs = call.sequence(xs)?;
+            let xs = call.series(xs)?;
             series::ewma(&alpha, xs, ar, &mut call)
         }
         _ => Err(crate::hir_eval::invariant(
@@ -378,29 +436,28 @@ mod tests {
         let wide = ar.check(Q::from_integer(BigInt::from(1u8) << 200)).unwrap();
         let xs = [-1isize, 0, 1].map(|n| ar.value(&wide + Q::from_integer(n.into())).unwrap());
         let ys = numbers(&[3, 1, -1]);
+        let singleton = Series::Sequence(&xs[..1]);
+        let (xs, ys) = (Series::Sequence(&xs), Series::Sequence(&ys));
         assert_eq!(
-            repr(&moments::describe(StatMean, &xs, ar).unwrap()),
+            repr(&moments::describe(StatMean, xs, ar).unwrap()),
             format!("?1 {wide}")
         );
+        assert_eq!(repr(&moments::describe(StatVar, xs, ar).unwrap()), "?1 2/3");
+        assert_eq!(repr(&moments::describe(StatVars, xs, ar).unwrap()), "?1 1");
         assert_eq!(
-            repr(&moments::describe(StatVar, &xs, ar).unwrap()),
-            "?1 2/3"
-        );
-        assert_eq!(repr(&moments::describe(StatVars, &xs, ar).unwrap()), "?1 1");
-        assert_eq!(
-            repr(&moments::bivariate(StatCov, &xs, &ys, ar).unwrap()),
+            repr(&moments::bivariate(StatCov, xs, ys, ar).unwrap()),
             "?1 -4/3"
         );
         assert_eq!(
-            repr(&moments::bivariate(StatCovs, &xs, &ys, ar).unwrap()),
+            repr(&moments::bivariate(StatCovs, xs, ys, ar).unwrap()),
             "?1 -2"
         );
         assert_eq!(
-            real_optional(moments::bivariate(StatCor, &xs, &ys, ar).unwrap()),
+            real_optional(moments::bivariate(StatCor, xs, ys, ar).unwrap()),
             Some(-1.0)
         );
         assert_eq!(
-            repr(&moments::describe(StatVars, &xs[..1], ar).unwrap()),
+            repr(&moments::describe(StatVars, singleton, ar).unwrap()),
             "?0"
         );
     }
@@ -410,23 +467,25 @@ mod tests {
         use CoreOp::*;
         let ar = Arithmetic::Real;
         let alternating = [f64::MAX, -f64::MAX, 1e-300].map(V::Real);
-        let got = real_optional(moments::describe(StatMean, &alternating, ar).unwrap());
+        let got =
+            real_optional(moments::describe(StatMean, Series::Sequence(&alternating), ar).unwrap());
         assert_eq!(got, Some(1e-300 / 3.0));
         let huge = [f64::MAX, -f64::MAX].map(V::Real);
         let tiny = [-1e-300, 1e-300].map(V::Real);
+        let (huge, tiny) = (Series::Sequence(&huge), Series::Sequence(&tiny));
         assert_eq!(
-            real_optional(moments::describe(StatSd, &huge, ar).unwrap()),
+            real_optional(moments::describe(StatSd, huge, ar).unwrap()),
             Some(f64::MAX)
         );
         assert_eq!(
-            real_optional(moments::describe(StatSd, &tiny, ar).unwrap()),
+            real_optional(moments::describe(StatSd, tiny, ar).unwrap()),
             Some(1e-300)
         );
         assert_eq!(
-            real_optional(moments::bivariate(StatCor, &huge, &tiny, ar).unwrap()),
+            real_optional(moments::bivariate(StatCor, huge, tiny, ar).unwrap()),
             Some(-1.0)
         );
-        assert!(moments::describe(StatVar, &huge, ar).is_err());
+        assert!(moments::describe(StatVar, huge, ar).is_err());
     }
 
     #[test]
@@ -437,29 +496,33 @@ mod tests {
         let zero = numbers(&[0, 0, 0, 0]);
         let negative = numbers(&[0, 0, 1, -1]);
         let weights = numbers(&[0, 0, 1, 3]);
+        let xs = Series::Sequence(&xs);
+        let zero = Series::Sequence(&zero);
+        let negative = Series::Sequence(&negative);
+        let weights = Series::Sequence(&weights);
         assert_eq!(
-            repr(&moments::weighted(StatWmean, &zero, &xs, ar).unwrap()),
+            repr(&moments::weighted(StatWmean, zero, xs, ar).unwrap()),
             "?0"
         );
-        assert!(moments::weighted(StatWmean, &negative, &xs, ar).is_err());
+        assert!(moments::weighted(StatWmean, negative, xs, ar).is_err());
         assert_eq!(
-            repr(&moments::weighted(StatWmean, &weights, &xs, ar).unwrap()),
+            repr(&moments::weighted(StatWmean, weights, xs, ar).unwrap()),
             "?1 29/4"
         );
         assert_eq!(
-            repr(&moments::weighted(StatWvar, &weights, &xs, ar).unwrap()),
+            repr(&moments::weighted(StatWvar, weights, xs, ar).unwrap()),
             "?1 27/16"
         );
         assert_eq!(
-            repr(&series::autocorrelation(StatAutocov, 1, &xs, ar).unwrap()),
+            repr(&series::autocorrelation(StatAutocov, 1, xs, ar).unwrap()),
             "?1 2"
         );
         assert_eq!(
-            repr(&series::autocorrelation(StatAutocor, 1, &xs, ar).unwrap()),
+            repr(&series::autocorrelation(StatAutocor, 1, xs, ar).unwrap()),
             "?1 0.26666666666666666"
         );
         assert_eq!(
-            repr(&series::autocorrelation(StatAutocor, 0, &zero, ar).unwrap()),
+            repr(&series::autocorrelation(StatAutocor, 0, zero, ar).unwrap()),
             "?0"
         );
     }

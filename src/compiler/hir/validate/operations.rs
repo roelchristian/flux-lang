@@ -150,34 +150,14 @@ pub(super) fn algebra_signature(
     {
         return Err(bad());
     }
-    if signature
-        .inputs
-        .iter()
-        .zip(inputs)
-        .any(|(&param, &actual)| param.instantiate(numeric) != *actual)
+    if signature.inputs.len() != inputs.len()
+        || signature
+            .inputs
+            .iter()
+            .zip(inputs)
+            .any(|(&param, &actual)| !param.admits(numeric, actual))
+        || !signature.admits_output(numeric, output)
     {
-        return Err(bad());
-    }
-    let expected = signature.output(numeric).ok_or_else(bad)?;
-    match (&expected, output) {
-        // The runtime returns factors in a fixed field order, but may be
-        // referenced through a closed structural annotation with reordered fields.
-        (Type::Result(value, e), Type::Result(actual, a)) if e == a => {
-            if let (Type::Record(expected), Type::Record(actual)) = (&**value, &**actual) {
-                if expected.tail == actual.tail
-                    && expected.fields.len() == actual.fields.len()
-                    && expected
-                        .fields
-                        .iter()
-                        .all(|field| actual.fields.contains(field))
-                {
-                    return Ok(());
-                }
-            }
-        }
-        _ => {}
-    }
-    if expected != *output {
         return Err(bad());
     }
     Ok(())

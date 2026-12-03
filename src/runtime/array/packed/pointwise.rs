@@ -3,7 +3,10 @@ use super::{
     array, compact_exact, error, finite_real, real_binary, resources, Cells, CoreOp, Fast,
     LiftMode, NumericResult, Packed, Prim, Rc, Reader, Source, Span, Type, V,
 };
-use crate::hir_eval::numeric::TotalRealUnary;
+use crate::hir_eval::numeric::{
+    real_lane::{self, CheckedBinary, CheckedUnary},
+    TotalRealUnary,
+};
 
 fn shape(args: &[V], mode: LiftMode) -> NumericResult<Option<Rc<[usize]>>> {
     match (mode, args) {
@@ -118,6 +121,12 @@ pub(in crate::hir_eval) fn binary(
         (Add | Sub | Mul | Div, Type::Prim(Prim::R)) => pointwise(args, mode, span, |a, b| {
             real_binary(op, a, b.expect("checked arity"))
         }),
+        (MathLog | MathPow | MathHypot | MathAtan2, Type::Prim(Prim::R)) => {
+            let kernel = CheckedBinary::from_core(op)?;
+            pointwise(args, mode, span, |a, b| {
+                kernel.apply(a, b.expect("checked arity")).map(Some)
+            })
+        }
         (Add | Sub | Mul, Type::Prim(Prim::Z)) if compact_exact() => {
             pointwise::<i64, i64>(args, mode, span, |a, b| {
                 let b = b.expect("checked arity");
@@ -180,13 +189,25 @@ pub(in crate::hir_eval) fn unary(
                 .or_else(|| pointwise(args, mode, span, |a: i64, _| Ok(Some(a as f64))))
                 .or_else(|| pointwise(args, mode, span, |a: u64, _| Ok(Some(a as f64))))
         }
-        (MathExp, Type::Prim(Prim::R)) => pointwise(args, mode, span, |a: f64, _| {
-            finite_real(libm::exp(a)).map(Some)
-        }),
-        (op @ (Negate | Abs | MathSin | MathCos | MathAtan | MathTanh), Type::Prim(Prim::R)) => {
-            let kernel = TotalRealUnary::from_core(op)?;
-            pointwise(args, mode, span, |a: f64, _| {
-                finite_real(kernel.apply(a)).map(Some)
+        (op, Type::Prim(Prim::R)) => {
+            if let Some(kernel) = TotalRealUnary::from_core(op) {
+                pointwise(args, mode, span, |a: f64, _| {
+                    finite_real(kernel.apply(a)).map(Some)
+                })
+            } else {
+                let kernel = CheckedUnary::from_core(op)?;
+                pointwise(args, mode, span, |a: f64, _| kernel.apply(a).map(Some))
+            }
+        }
+        (MathFloor | MathCeil | MathTrunc | MathRound, Type::Prim(Prim::Z)) if compact_exact() => {
+            const UPPER: f64 = (1_u64 << 63) as f64;
+            pointwise::<f64, i64>(args, mode, span, |a, _| {
+                let Some(value) = real_lane::round(op, a) else {
+                    return Ok(None);
+                };
+                // Float-to-int saturates outside i64. Re-run through the
+                // generic exact conversion for every out-of-range result.
+                Ok((-UPPER..UPPER).contains(&value).then_some(value as i64))
             })
         }
         (Negate | Abs, Type::Prim(Prim::Z)) if compact_exact() => {

@@ -46,6 +46,7 @@ mod exceptio_tests;
 mod native_demand;
 mod query_demand;
 mod seeded;
+mod spectral_demand;
 mod stream_demand;
 mod traversal_demand;
 
@@ -1470,6 +1471,10 @@ impl<'a> Machine<'a> {
                             scope.builtin = true;
                             self.traverse_operation(eval, at, site, args, dest, span)?;
                         }
+                        Callee::Spectral(site) => {
+                            scope.builtin = true;
+                            self.spectral_operation(eval, at, site, args, dest, span)?;
+                        }
                         Callee::Native(native) => {
                             scope.builtin = true;
                             // Both origin and register window were independently
@@ -1482,6 +1487,7 @@ impl<'a> Machine<'a> {
                                 })?;
                             eval.record(match native.family {
                                 KernelFamily::Dense => Event::NucleusArrayCall,
+                                KernelFamily::Spectrum => Event::VmNativeSpectrumCall,
                                 KernelFamily::Query => Event::NucleusRelationalCall,
                                 KernelFamily::Stream => Event::NucleusStreamCall,
                                 KernelFamily::ClosedOptional => Event::VmClosedOptional,
