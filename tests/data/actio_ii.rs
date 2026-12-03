@@ -265,8 +265,7 @@ fn independent_hir_admission_rejects_a_suspended_body_reading_a_foreign_capture(
     assert_ne!(foreign, local);
     forged.arena[owned.0].kind = ExprKind::Load(foreign);
     let error = ExecutionIr::admit(&forged)
-        .err()
-        .expect("independent HIR admission rejects cross-scope capture");
+        .expect_err("independent HIR admission rejects cross-scope capture");
     assert!(
         error.message.contains("outside its lexical owner"),
         "{error:?}"
