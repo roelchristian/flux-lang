@@ -1,0 +1,6 @@
+<< "./scalar.flx" : scalar
+
+answer := scalar.apply_offset 40z
+
+!^ =>
+    ! print answer
