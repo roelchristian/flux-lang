@@ -1,0 +1,214 @@
+# One-off correctness experiment only; do not merge this workflow to main.
+name: Fabrica BOLT 19 one-off correctness
+
+on:
+  push:
+    branches: [codex/experiment-fabrica-bolt-19]
+    paths: [.github/workflows/fabrica-bolt-experiment.yml]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: fabrica-bolt-one-off
+  cancel-in-progress: true
+
+jobs:
+  rewrite:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    steps:
+      # actions/checkout v4.2.2
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Pin source, Ubuntu tools and independent golden splits
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = 81cb8673befbc0965fa3de3eaf94569ff3d108a7
+          test "$(git diff --name-only HEAD^ HEAD)" = .github/workflows/fabrica-bolt-experiment.yml
+          test "$(uname -sm)" = "Linux x86_64"
+          work="$RUNNER_TEMP/fabrica-bolt-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          mkdir -m 700 "$work"
+          mkdir "$work/evidence" "$work/profiles"
+          printf 'BOLT_WORK=%s\n' "$work" >> "$GITHUB_ENV"
+          printf 'BOLT correctness only. No timing, release certification or default changes.\n' >> "$GITHUB_STEP_SUMMARY"
+          git rev-parse HEAD HEAD^ | tee "$work/evidence/revisions.txt"
+          sha256sum Cargo.lock | tee "$work/evidence/lock.sha256"
+
+          sudo apt-get update
+          version=$(apt-cache policy bolt-19 | awk '/Candidate:/ {print $2}')
+          [[ "$version" =~ ^1:19\. ]]
+          sudo apt-get install -y --no-install-recommends "bolt-19=$version" "libbolt-19-dev=$version"
+          test "$(dpkg-query -W -f='${Version}' bolt-19)" = "$version"
+          test "$(dpkg-query -W -f='${Version}' libbolt-19-dev)" = "$version"
+          bolt=$(readlink -e /usr/lib/llvm-19/bin/llvm-bolt)
+          merge=$(readlink -e /usr/lib/llvm-19/bin/merge-fdata)
+          runtime="$(dirname "$(dirname "$bolt")")/lib/libbolt_rt_instr.a"
+          test -x "$bolt"
+          test -x "$merge"
+          test -s "$runtime"
+          printf 'BOLT=%s\nMERGE_FDATA=%s\n' "$bolt" "$merge" >> "$GITHUB_ENV"
+          dpkg-query -W bolt-19 libbolt-19-dev | tee "$work/evidence/debs.txt"
+          sha256sum "$bolt" "$merge" "$runtime" | tee "$work/evidence/tools.sha256"
+          "$bolt" --version | tee "$work/evidence/bolt-version.txt"
+          "$bolt" --help-hidden > "$work/bolt-help.txt"
+          grep -F -- '--instrumentation-binpath' "$work/bolt-help.txt"
+          grep -F -- '--instrumentation-file-append-pid' "$work/bolt-help.txt"
+
+          # Authored workload split and stdout digests from Fabrica 0.94.02,
+          # 6bc27ec864798b4a092e348a8b026fa254caf371, not from our candidates.
+          cat > "$work/evidence/corpus.json" <<'JSON'
+          {
+            "schema": 1,
+            "training": [
+              {"id":"functions","family":"scalar","path":"examples/basics/functions.flx","repetitions":4,"stdout_sha256":"cce95f1ae5a413740b2f1ef6603db3c808c9bd0ec0adb51d4dde430e0a0d06f5"},
+              {"id":"model","family":"tensor","path":"benchmarks/oeconomia/composite-model/canonical.flx","repetitions":4,"stdout_sha256":"3c143a406d44228c6c5acbd91661300ad23f3f6013a5e4714411127c48088b55"},
+              {"id":"ring","family":"exact","path":"examples/modules/algebra/ring-demo.flx","repetitions":4,"stdout_sha256":"09738bcf930db25546c0d91467d3bb50d229db8a0f4e69ac2d82c1dffeb4e099"},
+              {"id":"reconciliation","family":"relational","path":"benchmarks/oeconomia/composite-reconciliation/canonical.flx","repetitions":3,"stdout_sha256":"961c03d188a0d7181ff4051616c87ec98ca9f3baef5e29fa46c9a090deaaf0d7"},
+              {"id":"geometry","family":"modules","path":"examples/modules/geometry/demo.flx","repetitions":3,"stdout_sha256":"d5eb2207aa2a14ac8c8331a84df2c862dfa67e14b4b8fe54152c5794bc30db78"},
+              {"id":"stream","family":"stream","path":"benchmarks/oeconomia/composite-stream/canonical.flx","repetitions":2,"stdout_sha256":"2b989e4af0bd9fd0fe5bf974837d7e191900e5bbf620b31085d4461c3e7830a5"},
+              {"id":"settlement","family":"effects","path":"benchmarks/oeconomia/composite-effect/canonical.flx","repetitions":2,"stdout_sha256":"acd57d678aa4c16c822420da970e687e15a025f48e18d23f8ce25b25554e1680"}
+            ],
+            "tuning": [
+              {"id":"pipeline","family":"scalar","path":"examples/basics/pipeline.flx","repetitions":1,"stdout_sha256":"b9604986e5a1355fbcb7c7d264a368406a413dfd68440e8d97d951da79a62d99"},
+              {"id":"checked-batch","family":"tensor","path":"examples/modules/algebra/checked-batch-demo.flx","repetitions":1,"stdout_sha256":"bdb16bc6bd930e87f2890922b2baf248567496d75b5cd1072c272d75caafd793"}
+            ],
+            "held_out": [
+              {"id":"astronomy","family":"scientific-csv","path":"examples/applications/astronomy/main.flx","repetitions":1,"stdout_sha256":"42435bc10504b23dbd91f2b32caa841354026c7af8ed0c2dc67f45ed62c7c474"},
+              {"id":"concordance","family":"text-analytics","path":"examples/applications/concordance/main.flx","repetitions":1,"stdout_sha256":"333585de347295a1b5dbea7073eb4a7d338e66408533b59cf34c01600f79944f"},
+              {"id":"demand-control","family":"stream-demand","path":"benchmarks/oeconomia/composite-demand-control/canonical.flx","repetitions":1,"stdout_sha256":"0c7bc1c6a45194ed2638c37810b0e68c83964cb1f0a3224c8ca054bebb035f36"}
+            ]
+          }
+          JSON
+          cat > "$work/check.py" <<'PY'
+          import hashlib
+          import json
+          from pathlib import Path
+          import subprocess
+          import sys
+
+          work = Path(sys.argv[1])
+          mode = sys.argv[2]
+          if mode not in {"train", "check"}:
+              raise SystemExit(f"unexpected experiment stage: {mode}")
+          corpus = json.loads((work / "evidence" / "corpus.json").read_bytes())
+          roles = ("training", "tuning", "held_out")
+          all_cases = [case for role in roles for case in corpus[role]]
+          paths = [Path(case["path"]).resolve(strict=True) for case in all_cases]
+          digests = [hashlib.sha256(path.read_bytes()).hexdigest() for path in paths]
+          if len(set(paths)) != len(all_cases) or len(set(digests)) != len(all_cases):
+              raise SystemExit("workload roles overlap in entry path or source bytes")
+
+          profiles = work / "profiles"
+          def run(binary, role, case):
+              before = set(profiles.iterdir())
+              with subprocess.Popen([work / binary, case["path"]], stdin=subprocess.DEVNULL,
+                                    stdout=subprocess.PIPE, stderr=subprocess.PIPE) as process:
+                  try:
+                      stdout, stderr = process.communicate(timeout=30)
+                  except subprocess.TimeoutExpired:
+                      process.kill()
+                      process.communicate()
+                      raise
+              label = f"{binary} {role}/{case['id']}"
+              digest = hashlib.sha256(stdout).hexdigest()
+              if process.returncode != 0 or stderr or digest != case["stdout_sha256"]:
+                  raise SystemExit(f"{label}: exit={process.returncode} stdout_sha256={digest} stderr={stderr[:2000]!r}")
+              after = set(profiles.iterdir())
+              profile = profiles / f"flux.{process.pid}.fdata"
+              if role == "training":
+                  if after - before != {profile} or before - after or not profile.is_file() or not profile.stat().st_size:
+                      raise SystemExit(f"{label}: missing, reused, empty or unexpected PID profile")
+              elif after != before:
+                  raise SystemExit(f"{label}: untrained run unexpectedly touched profile inventory")
+              print(f"{label} exit=0 stdout_sha256={digest}", flush=True)
+
+          if mode == "train":
+              if any(profiles.iterdir()):
+                  raise SystemExit("training profiles must be fresh")
+              for case in corpus["training"]:
+                  for _ in range(case["repetitions"]):
+                      run("flux.instrumented", "training", case)
+          else:
+              for role in ("tuning", "held_out"):
+                  for case in corpus[role]:
+                      for binary in ("flux.original", "flux.rewritten"):
+                          run(binary, role, case)
+          PY
+
+      - name: Build one relocatable locked Rust 1.85 release and inspect exact bytes
+        run: |
+          set -euo pipefail
+          rustup toolchain install 1.85.0 --profile minimal
+          rustc +1.85.0 -vV | tee "$BOLT_WORK/evidence/rustc.txt"
+          grep -Fx 'release: 1.85.0' "$BOLT_WORK/evidence/rustc.txt"
+          cargo +1.85.0 -V | tee "$BOLT_WORK/evidence/cargo.txt"
+          unset RUSTFLAGS CARGO_ENCODED_RUSTFLAGS
+          CARGO_INCREMENTAL=0 CARGO_BUILD_JOBS=2 CARGO_TARGET_DIR="$BOLT_WORK/target" \
+            cargo +1.85.0 rustc --locked --release --bin flux -- -C link-arg=-Wl,--emit-relocs
+          install -m 0555 "$BOLT_WORK/target/release/flux" "$BOLT_WORK/flux.original"
+          sha256sum "$BOLT_WORK/flux.original" | tee "$BOLT_WORK/evidence/original.sha256"
+          digest=$(cut -d ' ' -f1 "$BOLT_WORK/evidence/original.sha256")
+          python3 -B tools/fabrica_layout.py --binary "$BOLT_WORK/flux.original" \
+            --expect-sha256 "$digest" --require-structural --output "$BOLT_WORK/evidence/preflight.json"
+          readelf -lW "$BOLT_WORK/flux.original" > "$BOLT_WORK/evidence/program-headers.txt"
+          grep -E '^ +INTERP ' "$BOLT_WORK/evidence/program-headers.txt"
+
+      - name: Instrument and generate fresh separate PID profiles
+        run: |
+          set -euo pipefail
+          # LLVM 19.1.1 Instrumentation.cpp defines the optional map_files
+          # fallback; the runtime appends .PID.fdata to the chosen prefix.
+          "$BOLT" "$BOLT_WORK/flux.original" -instrument -o "$BOLT_WORK/flux.instrumented" \
+            --instrumentation-binpath="$BOLT_WORK/flux.instrumented" \
+            --instrumentation-file="$BOLT_WORK/profiles/flux" --instrumentation-file-append-pid \
+            2>&1 | tee "$BOLT_WORK/evidence/instrument.log"
+          test -x "$BOLT_WORK/flux.instrumented"
+          test "$(sha256sum "$BOLT_WORK/flux.instrumented" | cut -d ' ' -f1)" != \
+            "$(cut -d ' ' -f1 "$BOLT_WORK/evidence/original.sha256")"
+          sha256sum "$BOLT_WORK/flux.instrumented" | tee "$BOLT_WORK/evidence/instrumented.sha256"
+          python3 -B "$BOLT_WORK/check.py" "$BOLT_WORK" train 2>&1 | tee "$BOLT_WORK/evidence/training.log"
+          shopt -s failglob
+          profiles=("$BOLT_WORK"/profiles/flux.*.fdata)
+          sha256sum "${profiles[@]}" > "$BOLT_WORK/evidence/pid-profiles.sha256"
+          if ! "$MERGE_FDATA" "${profiles[@]}" > "$BOLT_WORK/merged.fdata" 2> "$BOLT_WORK/evidence/merge.log"; then
+            cat "$BOLT_WORK/evidence/merge.log" >&2
+            exit 1
+          fi
+          cat "$BOLT_WORK/evidence/merge.log"
+          test -s "$BOLT_WORK/merged.fdata"
+          awk '$NF ~ /^[1-9][0-9]*$/ && NF >= 3 { has_count=1 } END { exit !has_count }' "$BOLT_WORK/merged.fdata"
+          sha256sum "$BOLT_WORK/merged.fdata" | tee "$BOLT_WORK/evidence/merged.sha256"
+
+      - name: Rewrite original and compare baseline and rewritten held-out goldens
+        run: |
+          set -euo pipefail
+          sha256sum -c "$BOLT_WORK/evidence/original.sha256" "$BOLT_WORK/evidence/merged.sha256"
+          "$BOLT" "$BOLT_WORK/flux.original" -data="$BOLT_WORK/merged.fdata" \
+            -reorder-blocks=ext-tsp -reorder-functions=hfsort -o "$BOLT_WORK/flux.rewritten" \
+            2>&1 | tee "$BOLT_WORK/evidence/rewrite.log"
+          test -x "$BOLT_WORK/flux.rewritten"
+          digest=$(sha256sum "$BOLT_WORK/flux.rewritten" | cut -d ' ' -f1)
+          test "$digest" != "$(cut -d ' ' -f1 "$BOLT_WORK/evidence/original.sha256")"
+          test "$digest" != "$(cut -d ' ' -f1 "$BOLT_WORK/evidence/instrumented.sha256")"
+          sha256sum "$BOLT_WORK/flux.rewritten" | tee "$BOLT_WORK/evidence/rewritten.sha256"
+          readelf -hSW "$BOLT_WORK/flux.rewritten" > "$BOLT_WORK/evidence/rewritten-elf.txt"
+          python3 -B "$BOLT_WORK/check.py" "$BOLT_WORK" check 2>&1 | tee "$BOLT_WORK/evidence/held-out.log"
+          sha256sum -c "$BOLT_WORK/evidence/pid-profiles.sha256" "$BOLT_WORK/evidence/original.sha256" \
+            "$BOLT_WORK/evidence/merged.sha256" "$BOLT_WORK/evidence/rewritten.sha256"
+          printf '%s\n' 'Instrumented training and rewritten held-out correctness passed.' \
+            'Not a throughput result or release certification.' | tee "$BOLT_WORK/evidence/result.txt" >> "$GITHUB_STEP_SUMMARY"
+
+      # actions/upload-artifact v4.6.2; only logs and hashes, no executable or profile bytes.
+      - if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: fabrica-bolt-correctness-evidence
+          path: ${{ runner.temp }}/fabrica-bolt-${{ github.run_id }}-${{ github.run_attempt }}/evidence
+          if-no-files-found: ignore
+          retention-days: 5
