@@ -10,6 +10,11 @@ use std::{
 };
 mod application;
 mod array_builder;
+#[cfg(feature = "backend-audit")]
+mod audit;
+#[cfg(feature = "backend-audit")]
+#[doc(hidden)]
+pub use audit::with_backend_audit_route;
 pub(in crate::hir_eval) mod call_args;
 mod captures;
 pub(in crate::hir_eval) use captures::LexicalEnv;
@@ -92,6 +97,7 @@ pub(in crate::hir_eval) struct Eval<'a> {
     resource_watermarks: Option<ResourceWatermarks>,
     execution_metrics: Option<&'a measure::Counters>,
     executable: Option<&'a scalar_vm::Images>,
+    vm_requested: bool,
 }
 
 impl Eval<'_> {

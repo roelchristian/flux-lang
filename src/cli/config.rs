@@ -20,7 +20,10 @@ fn frame_limit() -> Result<FrameLimit, String> {
     FrameLimit::new(max).map_err(|e| e.to_string())
 }
 
-pub(super) fn execution_scope<T>(run: impl FnOnce() -> T) -> Result<T, String> {
+pub(super) fn execution_scope<T>(
+    _route: &'static str,
+    run: impl FnOnce() -> T,
+) -> Result<T, String> {
     fn bytes(name: &str) -> Result<Option<u64>, String> {
         setting(name)?
             .map(|value| {
@@ -36,6 +39,8 @@ pub(super) fn execution_scope<T>(run: impl FnOnce() -> T) -> Result<T, String> {
         max_output_bytes: bytes("FLUX_MAX_OUTPUT_BYTES")?,
     };
     let registrum = std::env::var_os("FLUX_REGISTRUM").is_some_and(|value| value == "1");
+    #[cfg(feature = "backend-audit")]
+    let run = || flux_lang::hir_eval::with_backend_audit_route(_route, run);
     Ok(frame_limit.during(|| io.during(|| flux_lang::hir_eval::with_registrum(registrum, run))))
 }
 

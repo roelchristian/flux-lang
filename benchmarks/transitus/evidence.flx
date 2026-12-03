@@ -1,0 +1,5 @@
+map(f: ~a -> ~b, x: ~m[~a]): ~m[~b] | functor ~m := @: f x
+inc(x:z):z := + x 1z
+!^ =>
+    ! print (map &inc (?1 41z))
+    ! print (map &inc [1z 2z 3z])

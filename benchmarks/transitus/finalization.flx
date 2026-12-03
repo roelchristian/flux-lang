@@ -1,0 +1,26 @@
+<< "../../examples/modules/effects/finalization.flx" : fin
+
+work(ok: b): !(z ^ s) := ! =>
+    mark := ! print "work"
+    ? ok (^1 19z) (^0 "primary")
+
+cleanup(ok: b): !(() ^ z) := ! =>
+    mark := ! print "cleanup"
+    ? ok (^1 ()) (^0 11z)
+
+unforced : !(z ^ s) := ! =>
+    mark := ! print "never"
+    ^1 0z
+
+one := fin.ensure (work 1b) (cleanup 1b)
+two := fin.ensure (work 0b) (cleanup 1b)
+three := fin.ensure (work 1b) (cleanup 0b)
+four := fin.ensure (work 0b) (cleanup 0b)
+
+!^ =>
+    ! print "suspended"
+    ! print (! one)
+    ! print (! two)
+    ! print (! three)
+    ! print (! four)
+    ! print (! four)

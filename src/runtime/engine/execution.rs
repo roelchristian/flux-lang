@@ -145,7 +145,12 @@ impl Eval<'_> {
     }
 
     fn eval_kind(&mut self, id: ExprId, env: usize, mark: &mut usize) -> R<Evaluation> {
-        self.record(Event::HirDispatch);
+        if let Some(counters) = self.execution_metrics {
+            counters.record(Event::HirDispatch);
+            if self.vm_requested {
+                counters.record(Event::HirFallbackDispatch);
+            }
+        }
         let p = self.p;
         let n = p.node(id);
         let s = n.span;

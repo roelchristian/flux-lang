@@ -53,8 +53,8 @@ pub(super) fn cli() -> Result<u8, String> {
         return Err(format!("usage: {USAGE}"));
     }
     let (mode, path) = match cli_args {
-        [] => return execution_scope(repl)?,
-        [command] if command == "repl" => return execution_scope(repl)?,
+        [] => return execution_scope("repl", repl)?,
+        [command] if command == "repl" => return execution_scope("repl", repl)?,
         [flag] if flag == "--help" || flag == "-h" => {
             println!("Flux Draft {LANGUAGE_DRAFT} {LANGUAGE_RELEASE}\n\nUsage: {USAGE}\n\nRun without arguments or use repl for the interactive interpreter.\nExecution, checking and formatting accept canonical source. See docs/migration.md for historical source.\ncheck FILE validates without evaluation.\nfmt FILE writes formatted source to stdout; --check verifies it.\ndoc [NAME] lists native documentation or explains a name (quote symbols).\ninterface FILE lists exports; hir FILE displays checked HIR.\nphases FILE reports compiler and evaluation timings on stderr.\nprofile FILE reports execution resource use on stderr.\nrun-hir FILE explicitly requests checked HIR execution.");
             return Ok(0);
@@ -198,7 +198,7 @@ pub(super) fn cli() -> Result<u8, String> {
                 )
             } else {
                 let options = runtime_options()?;
-                execution_scope(|| {
+                execution_scope("phases", || {
                     if execution_measured {
                         let (_, execution, counters) = plan
                             .run_with_host_execution_metrics(
@@ -274,7 +274,7 @@ eval_ns\t{}",
             let plan = loaded.prepare(SemanticMode::Script).map_err(diagnostic)?;
             let options = runtime_options()?;
             if mode == "profile" {
-                let (output, metrics) = execution_scope(|| {
+                let (output, metrics) = execution_scope("profile", || {
                     plan.run_with_host_resource_metrics(
                         &mut flux_lang::FsInput,
                         &mut io::stdin().lock(),
@@ -287,7 +287,7 @@ eval_ns\t{}",
                 show_profile(&metrics);
                 return Ok(output.status);
             }
-            let output = execution_scope(|| {
+            let output = execution_scope("cli", || {
                 plan.run_with_host_options(
                     &mut flux_lang::FsInput,
                     &mut io::stdin().lock(),

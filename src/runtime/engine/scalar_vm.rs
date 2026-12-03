@@ -87,8 +87,12 @@ impl Images {
     }
 }
 
+pub(super) fn enabled() -> bool {
+    ENABLED.get()
+}
+
 pub(super) fn admit(program: &HirProgram) -> R<Option<Images>> {
-    if !ENABLED.get() {
+    if !enabled() {
         return Ok(None);
     }
     let ir = ExecutionIr::from_prepared(program);
@@ -544,6 +548,7 @@ impl<'a> Machine<'a> {
         mut on_root_return: Option<&mut RootReturn<'a, 'h, '_>>,
     ) -> R<V> {
         use super::call_args::CallArgs;
+        eval.record(Event::VmImageEntry);
         loop {
             let instruction = &self.image.code.code[self.active.pc.0 as usize];
             self.active.pc.0 += 1;
