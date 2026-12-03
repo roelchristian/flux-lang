@@ -360,7 +360,10 @@ application checkpoints still occur in order, before and after the second
 cell is obtained when a native operation supplies it. A callable that runs
 its first stage to compute its second stage keeps ordinary curried dispatch.
 Logical work and cancellation charges do not depend on whether the transient
-prefix needed heap storage.
+prefix needed heap storage. Ordinary native dispatch stays separate from
+inline packet marshalling, and saturated scalar callback preparation returns
+to a thin continuation before reentering the evaluator. These boundaries
+preserve native stack headroom without changing the bridge safety limit.
 
 ## Array shape refinements
 
