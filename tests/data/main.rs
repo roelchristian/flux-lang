@@ -24,6 +24,7 @@ mod exceptio_control;
 mod exteriora;
 mod linear_algebra;
 mod mathematical_library;
+mod matrix_power;
 mod mensura_qualifiers;
 mod monad_laws;
 mod monas_ii;

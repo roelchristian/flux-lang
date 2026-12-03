@@ -274,19 +274,66 @@ pub(super) fn along_axis(
     Dense::pack_values_reserved(shape, result, lease, span)
 }
 
+/// Accumulate each checked product before advancing either operand.  The
+/// arithmetic and admission callbacks deliberately stay at the call site:
+/// a mathematical product does not make typed failures or fuel equivalent.
+fn ordered_products<C, L, R, T, E>(
+    cell: (C, T),
+    pairs: impl Iterator<Item = (L, R)>,
+    multiply: &mut impl FnMut(&C, L, R) -> Result<T, E>,
+    add: &mut impl FnMut(T, T) -> Result<T, E>,
+) -> Result<T, E> {
+    let (state, mut sum) = cell;
+    for (left, right) in pairs {
+        sum = add(sum, multiply(&state, left, right)?)?;
+    }
+    Ok(sum)
+}
+
+/// Append a checked matrix product to a caller-admitted workspace.  Each
+/// output cell visits its inner dimension in ascending order and publishes
+/// only after all its products and additions succeed.  The caller provides
+/// allocation, word/element evidence and the original metering boundary.
+pub(in crate::hir_eval) fn ordered_matrix_product<C, L, R, T, E>(
+    [rows, inner, cols]: [usize; 3],
+    output: &mut Vec<T>,
+    mut cell: impl FnMut() -> Result<(C, T), E>,
+    operands: impl Fn(usize, usize) -> (L, R),
+    mut multiply: impl FnMut(&C, L, R) -> Result<T, E>,
+    mut add: impl FnMut(T, T) -> Result<T, E>,
+) -> Result<(), E> {
+    debug_assert!(output.is_empty() && rows * cols <= output.capacity());
+    for i in 0..rows {
+        for j in 0..cols {
+            output.push(ordered_products(
+                cell()?,
+                (0..inner).map(|k| operands(i * inner + k, k * cols + j)),
+                &mut multiply,
+                &mut add,
+            )?);
+        }
+    }
+    Ok(())
+}
+
+type ContractionCheckpoint = crate::hir_eval::cancellation::Periodic;
+
+fn numeric_multiply(checkpoint: &ContractionCheckpoint, x: V, y: V, ty: &Type) -> NumericResult<V> {
+    checkpoint.step()?;
+    scalar_binary(CoreOp::Mul, x, y, ty)
+}
+
 pub(super) fn contracted(
     a: impl Iterator<Item = V>,
     b: impl Iterator<Item = V>,
     ty: &Type,
 ) -> NumericResult<V> {
-    let mut sum = numeric_identity(ty, false)?;
-    let checkpoint = crate::hir_eval::cancellation::Periodic::new();
-    for (x, y) in a.zip(b) {
-        checkpoint.step()?;
-        let product = scalar_binary(CoreOp::Mul, x, y, ty)?;
-        sum = scalar_binary(CoreOp::Add, sum, product, ty)?;
-    }
-    Ok(sum)
+    ordered_products(
+        (ContractionCheckpoint::new(), numeric_identity(ty, false)?),
+        a.zip(b),
+        &mut |checkpoint, x, y| numeric_multiply(checkpoint, x, y, ty),
+        &mut |sum, product| scalar_binary(CoreOp::Add, sum, product, ty),
+    )
 }
 
 fn charge_contraction(eval: &mut Eval<'_>, work: Option<usize>, span: Span) -> R<()> {
@@ -337,13 +384,15 @@ pub(super) fn matmul(
     }
     let lease = resources::reserve_for::<V>(len).map_err(|message| error(span, message))?;
     let mut cells = Vec::with_capacity(len);
-    for i in 0..*m {
-        for j in 0..*n {
-            let left_row = (0..*k).map(|p| left.value(i * k + p));
-            let right_column = (0..*k).map(|p| right.value(p * n + j));
-            cells.push(contracted(left_row, right_column, ty).map_err(|e| error(span, e))?);
-        }
-    }
+    ordered_matrix_product(
+        [*m, *k, *n],
+        &mut cells,
+        || Ok((ContractionCheckpoint::new(), numeric_identity(ty, false)?)),
+        |i, j| (left.value(i), right.value(j)),
+        |checkpoint, x, y| numeric_multiply(checkpoint, x, y, ty),
+        |sum, product| scalar_binary(CoreOp::Add, sum, product, ty),
+    )
+    .map_err(|message| error(span, message))?;
     Dense::pack_values_reserved(shape, cells, lease, span)
 }
 
