@@ -66,9 +66,7 @@ fn source_and_image_reject_an_identically_named_sibling_binder() {
 
     let mut raw = ir.program().clone();
     raw.arena[at.0].kind = ExprKind::Load(right);
-    let raw_err = ExecutionIr::admit(&raw)
-        .err()
-        .expect("a sibling binder cannot dominate this read");
+    let raw_err = ExecutionIr::admit(&raw).expect_err("a sibling binder cannot dominate this read");
     assert_eq!(raw_err.structured().unwrap().primary, span);
     assert!(
         raw_err.message.contains("outside its lexical owner"),
