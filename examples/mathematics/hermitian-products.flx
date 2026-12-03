@@ -1,0 +1,21 @@
+<< cx
+
+--- Compare the native Hermitian product with an explicit Flux fold.
+
+times_conjugate(pair: (cx, cx)): cx := * (cx.conj (.1 pair)) (.2 pair)
+u := [cx.make 1r 1r cx.make 2r -1r]
+v := [cx.make 3r -1r cx.make -1r 2r]
+reference := /: + (cx.make 0r 0r) (@: times_conjugate (*. u v))
+
+a := form [2n 2n] [cx.make 1r 1r cx.make 2r 0r cx.make 0r 1r cx.make 3r -1r]
+expected := form [2n 2n] [cx.make 3r 0r cx.make 1r -5r cx.make 1r 5r cx.make 14r 0r]
+
+answer := ^ =>
+    value := ^? cx.dot (form [2n] u) (form [2n] v)
+    ah := ^? cx.adjoint a
+    gram := ^? cx.mul ah a
+    original := ^? cx.adjoint ah
+    (value, = value reference, == gram expected, == original a)
+
+!^ =>
+    ! print answer

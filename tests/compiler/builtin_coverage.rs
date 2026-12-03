@@ -681,6 +681,46 @@ const ALGEBRA: &[Case] = &[
         "lin.lstsq 1e-12r (form [3 2] [1r 0r 0r 1r 0r 0r]) (form [3] [2r 3r 4r])",
         "ok array [2] [2 3]",
     ),
+    (
+        "lin.eigvalsh",
+        "lin.eigvalsh (form [2 2] [1r 0r 0r 2r])",
+        "ok array [2] [1 2]",
+    ),
+    (
+        "lin.eigh",
+        "lin.eigh (form [2 2] [1r 0r 0r 2r])",
+        "ok {values := array [2] [1 2]; vectors := array [2 2] [1 0 0 1]}",
+    ),
+    (
+        "lin.eigvalsh_range",
+        "lin.eigvalsh_range 2n 2n (form [2 2] [1r 0r 0r 2r])",
+        "ok array [1] [2]",
+    ),
+    (
+        "lin.eigh_range",
+        "lin.eigh_range 2n 2n (form [2 2] [1r 0r 0r 2r])",
+        "ok {values := array [1] [2]; vectors := array [2 1] [0 1]}",
+    ),
+    (
+        "lin.eigsh_apply",
+        "lin.eigsh_apply 1n 1n &. .{ basis := 1n, max_restarts := 0n, tolerance := 1e-12r }",
+        "ok {values := array [1] [1]; vectors := array [1 1] [1]; residuals := array [1] [0]; iterations := 2}",
+    ),
+    (
+        "lin.lu_solver",
+        "(^ =>\n    solve := ^? lin.lu_solver matrix_id\n    ,. (^? @ solve (form [2n] [2r 3r]))\n)",
+        "ok [2 3]",
+    ),
+    (
+        "lin.qr_solver",
+        "(^ =>\n    solve := ^? lin.qr_solver 1e-12r matrix_id\n    ,. (^? @ solve (form [2n] [2r 3r]))\n)",
+        "ok [2 3]",
+    ),
+    (
+        "lin.cholesky_solver",
+        "(^ =>\n    solve := ^? lin.cholesky_solver matrix_id\n    ,. (^? @ solve (form [2n] [2r 3r]))\n)",
+        "ok [2 3]",
+    ),
     ("cx.make", "cx.make 3r 4r", "cx(3, 4)"),
     ("cx.re", "cx.re a", "3"),
     ("cx.im", "cx.im a", "4"),
@@ -692,6 +732,21 @@ const ALGEBRA: &[Case] = &[
     ("cx.polar", "cx.polar 2r 0r", "cx(2, 0)"),
     ("cx.exp", "cx.exp (cx.make 0r 0r)", "cx(1, 0)"),
     ("cx.ln", "cx.ln (cx.make 1r 0r)", "cx(0, 0)"),
+    (
+        "cx.dot",
+        "cx.dot (form [1n] [a]) (form [1n] [b])",
+        "ok cx(-2, 11)",
+    ),
+    (
+        "cx.mul",
+        "cx.mul (form [1n 2n] [a b]) (form [2n 1n] [a b])",
+        "ok array [1 1] [cx(-4, 20)]",
+    ),
+    (
+        "cx.adjoint",
+        "cx.adjoint (form [1n 2n] [b (cx.make 1r 0r)])",
+        "ok array [2 1] [cx(-2, -1) cx(1, -0)]",
+    ),
 ];
 
 const STATISTICA: &[Case] = &[
@@ -716,6 +771,11 @@ const STATISTICA: &[Case] = &[
     ("stat.normalize", "stat.normalize xs", "?1 [0 1/2 1]"),
     ("stat.freq", "stat.freq [1z 1z 2z]", "[(1, 2) (2, 1)]"),
     ("stat.mean", "stat.mean xs", "?1 2"),
+    (
+        "stat.describe",
+        "stat.describe [0q 2q]",
+        "{count := 2; mean := ?1 1; variance := ?1 1; sd := ?1 1; min := ?1 0; max := ?1 2; q1 := ?1 1/2; median := ?1 1; q3 := ?1 3/2}",
+    ),
     ("stat.sd", "stat.sd [0q 2q]", "?1 1"),
     ("stat.quantile", "stat.quantile (/ 1q 4q) xs", "?1 3/2"),
     ("stat.percentile", "stat.percentile 25q xs", "?1 3/2"),
@@ -1431,6 +1491,7 @@ matrix:array[r] := :r natural
 matrix_id:array[r] := :r (lin.eye 2n)
 qr:array[r]->.{r:array[r],q:array[r]}^linerr := &lin.qr
 a:cx := cx.make 3r 4r
+b:cx := cx.make -2r 1r
 conj:cx->cx := (& =>
     cx.conj
 )

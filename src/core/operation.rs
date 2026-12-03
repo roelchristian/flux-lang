@@ -258,6 +258,14 @@ pub enum CoreOp {
     LinQr,
     LinCholesky,
     LinLstsq,
+    LinEigvalsh,
+    LinEigh,
+    LinEigvalshRange,
+    LinEighRange,
+    LinEigshApply,
+    LinLuSolver,
+    LinQrSolver,
+    LinCholeskySolver,
     CxMake,
     CxRe,
     CxIm,
@@ -290,6 +298,7 @@ pub enum CoreOp {
     StatNormalize,
     StatFreq,
     StatMean,
+    StatDescribe,
     StatSd,
     StatQuantile,
     StatPercentile,
@@ -534,6 +543,9 @@ pub enum CoreOp {
     ActOptLift,
     ActOptFromInner,
     ActOptRecover,
+    CxDot,
+    CxMatMul,
+    CxAdjoint,
 }
 
 #[derive(Clone, Copy)]

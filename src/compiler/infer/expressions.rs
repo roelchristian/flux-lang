@@ -562,9 +562,24 @@ impl Engine<'_> {
                                 && scheme.constraints.iter().any(|c| {
                                     c.ty == *result && c.class.entails(crate::types::Class::Num)
                                 }));
-                        result_scalar
-                            && (collection_input
-                                || args.iter().all(|arg| self.scalar_operand(env, arg)))
+                        if result_scalar {
+                            return collection_input
+                                || args.iter().all(|arg| self.scalar_operand(env, arg));
+                        }
+                        // In a generic identity-like signature, a result
+                        // variable shared with a scalar argument also proves
+                        // scalar shape, without guessing unbound generics.
+                        if !matches!(result, Type::Var(_)) {
+                            return false;
+                        }
+                        let mut signature = &scheme.ty;
+                        args.iter().any(|arg| {
+                            let Type::Fun(input, tail) = signature else {
+                                return false;
+                            };
+                            signature = tail;
+                            input.as_ref() == result && self.scalar_operand(env, arg)
+                        })
                     })
                 }
             }
@@ -574,6 +589,7 @@ impl Engine<'_> {
                     .all(|(_, body)| self.scalar_operand(env, body))
                     && self.scalar_operand(env, otherwise)
             }
+            Expr::Match(_, arms) => arms.iter().all(|arm| self.scalar_operand(env, &arm.body)),
             Expr::Block(_, Some(tail)) => self.scalar_operand(env, tail),
             _ => false,
         }

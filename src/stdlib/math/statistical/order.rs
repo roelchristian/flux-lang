@@ -4,11 +4,11 @@ use crate::hir_eval::resources::SharedValues;
 use crate::hir_eval::{key_with_budget, Key, KEY_WORK_LIMIT};
 use std::collections::HashMap;
 
-fn ordered(xs: &[V], ar: Arithmetic, call: &mut Call<'_, '_>) -> R<KeyBuffer<(Q, usize)>> {
+fn ordered(xs: Series<'_>, ar: Arithmetic, call: &mut Call<'_, '_>) -> R<KeyBuffer<(Q, usize)>> {
     call.sorting(xs.len())?;
     let mut sorted = KeyBuffer::new(call, xs.len())?;
     for (i, x) in xs.iter().enumerate() {
-        let x = call.number(ar.read(x))?;
+        let x = call.number(ar.read(&x))?;
         sorted.push(call, ratio_bytes(&x), (x, i))?;
     }
     // Explicit source-index ordering keeps ties stable without scratch space.
@@ -32,11 +32,29 @@ fn interpolate(p: &Q, len: usize, at: impl Fn(usize) -> Q, ar: Arithmetic) -> Nu
     ar.add(&lo, &ar.mul(&weight, &interval)?)
 }
 
+/// Derive all selected quantiles and extrema from one stable workspace.
+pub(super) fn five_number(xs: Series<'_>, ar: Arithmetic, call: &mut Call<'_, '_>) -> R<[V; 5]> {
+    let sorted = ordered(xs, ar, call)?;
+    let point = |a, b| {
+        call.number(
+            interpolate(&fraction(a, b), sorted.len(), |i| sorted[i].0.clone(), ar)
+                .and_then(|n| ar.value(n).map(some)),
+        )
+    };
+    Ok([
+        point(0, 1)?,
+        point(1, 1)?,
+        point(1, 4)?,
+        point(1, 2)?,
+        point(3, 4)?,
+    ])
+}
+
 fn fraction(n: usize, d: usize) -> Q {
     Q::new(BigInt::from(n), BigInt::from(d))
 }
 
-pub(super) fn quantile(p: &Q, xs: &[V], ar: Arithmetic, call: &mut Call<'_, '_>) -> R<V> {
+pub(super) fn quantile(p: &Q, xs: Series<'_>, ar: Arithmetic, call: &mut Call<'_, '_>) -> R<V> {
     if xs.is_empty() {
         return Ok(opt(None));
     }
@@ -71,7 +89,12 @@ fn ranks(
     Ok((result, lease))
 }
 
-pub(super) fn describe(op: CoreOp, xs: &[V], ar: Arithmetic, call: &mut Call<'_, '_>) -> R<V> {
+pub(super) fn describe(
+    op: CoreOp,
+    xs: Series<'_>,
+    ar: Arithmetic,
+    call: &mut Call<'_, '_>,
+) -> R<V> {
     use CoreOp::*;
     if xs.is_empty() {
         return Ok(if op == StatRank {
@@ -96,9 +119,9 @@ pub(super) fn describe(op: CoreOp, xs: &[V], ar: Arithmetic, call: &mut Call<'_,
             // be wider and need their own checked reservations.
             drop(sorted);
             let mut distances = KeyBuffer::new(call, xs.len())?;
-            for x in xs {
+            for x in xs.iter() {
                 let delta = call
-                    .number(ar.read(x).and_then(|x| ar.sub(&x, &median)))?
+                    .number(ar.read(&x).and_then(|x| ar.sub(&x, &median)))?
                     .abs();
                 distances.push(call, ratio_bytes(&delta), delta)?;
             }
@@ -115,11 +138,16 @@ pub(super) fn describe(op: CoreOp, xs: &[V], ar: Arithmetic, call: &mut Call<'_,
     Ok(some(call.number(ar.value(result))?))
 }
 
-pub(super) fn spearman(xs: &[V], ys: &[V], ar: Arithmetic, call: &mut Call<'_, '_>) -> R<V> {
+pub(super) fn spearman(
+    xs: Series<'_>,
+    ys: Series<'_>,
+    ar: Arithmetic,
+    call: &mut Call<'_, '_>,
+) -> R<V> {
     if xs.len() < 2 {
         return Ok(opt(None));
     }
-    let rank = |call: &mut Call<'_, '_>, xs: &[V]| {
+    let rank = |call: &mut Call<'_, '_>, xs: Series<'_>| {
         let sorted = ordered(xs, ar, call)?;
         ranks(&sorted, Arithmetic::Real, call)
     };
@@ -128,27 +156,27 @@ pub(super) fn spearman(xs: &[V], ys: &[V], ar: Arithmetic, call: &mut Call<'_, '
     call.work(xs.len(), 4)?;
     call.number(moments::bivariate(
         CoreOp::StatCor,
-        &xr,
-        &yr,
+        Series::Sequence(&xr),
+        Series::Sequence(&yr),
         Arithmetic::Real,
     ))
 }
 
 pub(super) fn weighted_quantile(
     p: &Q,
-    weights: &[V],
-    xs: &[V],
+    weights: Series<'_>,
+    xs: Series<'_>,
     ar: Arithmetic,
     call: &mut Call<'_, '_>,
 ) -> R<V> {
     call.sorting(xs.len())?;
     let mut sorted = KeyBuffer::new(call, xs.len())?;
     let mut total = Q::zero();
-    for (i, (x, w)) in xs.iter().zip(weights).enumerate() {
-        let w = call.number(moments::nonnegative(ar, w))?;
+    for (i, (x, w)) in xs.iter().zip(weights.iter()).enumerate() {
+        let w = call.number(moments::nonnegative(ar, &w))?;
         if !w.is_zero() {
             total = call.number(ar.add(&total, &w))?;
-            let x = call.number(ar.read(x))?;
+            let x = call.number(ar.read(&x))?;
             sorted.push(
                 call,
                 ratio_bytes(&x).saturating_add(ratio_bytes(&w)),
@@ -173,7 +201,7 @@ pub(super) fn weighted_quantile(
     Err(call.fail("invalid statistical cumulative weight"))
 }
 
-pub(super) fn frequency(op: CoreOp, xs: &[V], call: &mut Call<'_, '_>) -> R<V> {
+pub(super) fn frequency(op: CoreOp, xs: Series<'_>, call: &mut Call<'_, '_>) -> R<V> {
     call.work(xs.len(), 2)?;
     // Text keys hash immutable bytes; their allocation leases are not key data.
     #[allow(clippy::mutable_key_type)]
@@ -187,7 +215,7 @@ pub(super) fn frequency(op: CoreOp, xs: &[V], call: &mut Call<'_, '_>) -> R<V> {
     let mut budget = KEY_WORK_LIMIT;
     for (i, x) in xs.iter().enumerate() {
         let before = budget;
-        let key = key_with_budget(x, &mut budget, 0).ok_or_else(|| {
+        let key = key_with_budget(&x, &mut budget, 0).ok_or_else(|| {
             call.fail("statistics key exceeds supported hash complexity or resource limit")
         })?;
         if let Some(slot) = slots.get(&key) {
@@ -206,7 +234,7 @@ pub(super) fn frequency(op: CoreOp, xs: &[V], call: &mut Call<'_, '_>) -> R<V> {
                 counts
                     .iter()
                     .filter(|(_, n)| *n == greatest)
-                    .map(|&(i, _)| xs[i].clone()),
+                    .map(|&(i, _)| xs.at(i).into_owned()),
             );
         }
         CoreOp::StatFreq => {
@@ -214,7 +242,7 @@ pub(super) fn frequency(op: CoreOp, xs: &[V], call: &mut Call<'_, '_>) -> R<V> {
                 out.push(V::Tuple(SharedValues::try_collect(
                     2,
                     call.span,
-                    [Ok(xs[i].clone()), Ok(natural(n))],
+                    [Ok(xs.at(i).into_owned()), Ok(natural(n))],
                 )?));
             }
         }
@@ -223,11 +251,11 @@ pub(super) fn frequency(op: CoreOp, xs: &[V], call: &mut Call<'_, '_>) -> R<V> {
     Ok(values(out, output_lease))
 }
 
-pub(super) fn bounds(xs: &[V], ar: Arithmetic) -> NumericResult<(Q, Q)> {
-    let mut lo = ar.read(&xs[0])?;
+pub(super) fn bounds(xs: Series<'_>, ar: Arithmetic) -> NumericResult<(Q, Q)> {
+    let mut lo = ar.read(&xs.at(0))?;
     let mut hi = lo.clone();
-    for x in &xs[1..] {
-        let x = ar.read(x)?;
+    for x in xs.iter().skip(1) {
+        let x = ar.read(&x)?;
         if x < lo {
             lo = x;
         } else if x > hi {
@@ -237,7 +265,12 @@ pub(super) fn bounds(xs: &[V], ar: Arithmetic) -> NumericResult<(Q, Q)> {
     Ok((lo, hi))
 }
 
-pub(super) fn histogram(bins: usize, xs: &[V], ar: Arithmetic, call: &mut Call<'_, '_>) -> R<V> {
+pub(super) fn histogram(
+    bins: usize,
+    xs: Series<'_>,
+    ar: Arithmetic,
+    call: &mut Call<'_, '_>,
+) -> R<V> {
     if bins > resources::limits().max_elements {
         return Err(call.fail("statistical histogram exceeds collection element limit"));
     }
@@ -254,9 +287,9 @@ pub(super) fn histogram(bins: usize, xs: &[V], ar: Arithmetic, call: &mut Call<'
     if range.is_zero() {
         counts[bins - 1] = xs.len();
     } else {
-        for x in xs {
+        for x in xs.iter() {
             let index = call.number(
-                ar.read(x)
+                ar.read(&x)
                     .and_then(|x| ar.sub(&x, &lo))
                     .and_then(|delta| ar.div(&delta, &range))
                     .and_then(|position| ar.mul(&position, &k)),

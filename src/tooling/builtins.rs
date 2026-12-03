@@ -189,6 +189,16 @@ fn signatures(info: &Builtin, out: &mut String) {
             )
             .unwrap();
         }
+        if info.polynomial() {
+            out.push_str(
+                "Coefficients: strict sequences or rank-one dense arrays in ascending degree.\n",
+            );
+            if info.op == Some(CoreOp::PolyEval) {
+                out.push_str("Points: scalar, sequence or dense array; evaluation preserves the point carrier and dense shape.\n");
+            } else if info.op != Some(CoreOp::PolyDegree) {
+                out.push_str("Coefficient outputs preserve the input carrier; two operands must use the same carrier.\n");
+            }
+        }
         if sig.inputs.iter().any(|p| info.statistical_series(*p)) {
             out.push_str("Samples: sequences or rank-one dense arrays in logical order.\n");
         }

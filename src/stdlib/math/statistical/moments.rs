@@ -2,28 +2,28 @@
 //! the final conversion. Shifted moments also support streaming windows.
 use super::*;
 
-pub(super) fn mean(xs: &[V], ar: Arithmetic) -> NumericResult<Q> {
+pub(super) fn mean(xs: Series<'_>, ar: Arithmetic) -> NumericResult<Q> {
     // Divide the centered sum before adding the origin. This handles means
     // whose ordinary intermediate sum would overflow its exact budget.
-    let origin = ar.read(&xs[0])?;
+    let origin = ar.read(&xs.at(0))?;
     let mut sum = Q::zero();
-    for value in &xs[1..] {
-        let dx = ar.sub(&ar.read(value)?, &origin)?;
+    for value in xs.iter().skip(1) {
+        let dx = ar.sub(&ar.read(&value)?, &origin)?;
         sum = ar.add(&sum, &dx)?;
     }
     ar.add(&origin, &ar.div(&sum, &q(xs.len()))?)
 }
 
-pub(super) fn deviations(xs: &[V], center: &Q, ar: Arithmetic) -> NumericResult<Q> {
+pub(super) fn deviations(xs: Series<'_>, center: &Q, ar: Arithmetic) -> NumericResult<Q> {
     let mut squares = Q::zero();
-    for value in xs {
-        let dx = ar.sub(&ar.read(value)?, center)?;
+    for value in xs.iter() {
+        let dx = ar.sub(&ar.read(&value)?, center)?;
         squares = ar.add(&squares, &ar.square(&dx)?)?;
     }
     Ok(squares)
 }
 
-pub(super) fn describe(op: CoreOp, xs: &[V], ar: Arithmetic) -> NumericResult<V> {
+pub(super) fn describe(op: CoreOp, xs: Series<'_>, ar: Arithmetic) -> NumericResult<V> {
     use CoreOp::*;
     let correction = usize::from(matches!(op, StatVars | StatSds));
     if xs.len() <= correction {
@@ -35,8 +35,8 @@ pub(super) fn describe(op: CoreOp, xs: &[V], ar: Arithmetic) -> NumericResult<V>
     }
     let mut squares = Q::zero();
     let mut higher = Q::zero();
-    for x in xs {
-        let dx = ar.sub(&ar.read(x)?, &center)?;
+    for x in xs.iter() {
+        let dx = ar.sub(&ar.read(&x)?, &center)?;
         let square = ar.square(&dx)?;
         squares = ar.add(&squares, &square)?;
         match op {
@@ -83,7 +83,12 @@ pub(super) fn correlate(
     Ok(some(signed_sqrt(&ratio, cross.is_negative())?))
 }
 
-pub(super) fn bivariate(op: CoreOp, xs: &[V], ys: &[V], ar: Arithmetic) -> NumericResult<V> {
+pub(super) fn bivariate(
+    op: CoreOp,
+    xs: Series<'_>,
+    ys: Series<'_>,
+    ar: Arithmetic,
+) -> NumericResult<V> {
     use CoreOp::*;
     let correction = usize::from(op == StatCovs);
     if xs.len() <= correction || (op == StatCor && xs.len() < 2) {
@@ -94,9 +99,9 @@ pub(super) fn bivariate(op: CoreOp, xs: &[V], ys: &[V], ar: Arithmetic) -> Numer
     let mut cross = Q::zero();
     let mut square_x = Q::zero();
     let mut square_y = Q::zero();
-    for (x, y) in xs.iter().zip(ys) {
-        let x = ar.sub(&ar.read(x)?, &center_x)?;
-        let y = ar.sub(&ar.read(y)?, &center_y)?;
+    for (x, y) in xs.iter().zip(ys.iter()) {
+        let x = ar.sub(&ar.read(&x)?, &center_x)?;
+        let y = ar.sub(&ar.read(&y)?, &center_y)?;
         cross = ar.add(&cross, &ar.mul(&x, &y)?)?;
         if op == StatCor {
             square_x = ar.add(&square_x, &ar.square(&x)?)?;
@@ -119,16 +124,21 @@ pub(super) fn nonnegative(ar: Arithmetic, weight: &V) -> NumericResult<Q> {
     }
 }
 
-pub(super) fn weighted(op: CoreOp, weights: &[V], xs: &[V], ar: Arithmetic) -> NumericResult<V> {
+pub(super) fn weighted(
+    op: CoreOp,
+    weights: Series<'_>,
+    xs: Series<'_>,
+    ar: Arithmetic,
+) -> NumericResult<V> {
     let mut total = Q::zero();
     let mut sum = Q::zero();
     let mut origin = None;
-    for (x, w) in xs.iter().zip(weights) {
-        let w = nonnegative(ar, w)?;
+    for (x, w) in xs.iter().zip(weights.iter()) {
+        let w = nonnegative(ar, &w)?;
         if w.is_zero() {
             continue;
         }
-        let x = ar.read(x)?;
+        let x = ar.read(&x)?;
         let base = origin.get_or_insert_with(|| x.clone());
         total = ar.add(&total, &w)?;
         sum = ar.add(&sum, &ar.mul(&w, &ar.sub(&x, base)?)?)?;
@@ -141,10 +151,10 @@ pub(super) fn weighted(op: CoreOp, weights: &[V], xs: &[V], ar: Arithmetic) -> N
         return Ok(some(ar.value(center)?));
     }
     let mut squares = Q::zero();
-    for (x, w) in xs.iter().zip(weights) {
-        let w = ar.read(w)?;
+    for (x, w) in xs.iter().zip(weights.iter()) {
+        let w = ar.read(&w)?;
         if !w.is_zero() {
-            let dx = ar.sub(&ar.read(x)?, &center)?;
+            let dx = ar.sub(&ar.read(&x)?, &center)?;
             squares = ar.add(&squares, &ar.mul(&w, &ar.square(&dx)?)?)?;
         }
     }

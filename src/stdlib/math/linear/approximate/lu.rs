@@ -16,8 +16,9 @@ fn eliminate(
     n: usize,
     tol: f64,
     mut perm: Option<&mut [usize]>,
+    mut checkpoint: impl FnMut() -> Result<()>,
 ) -> Result<(usize, bool)> {
-    let scale = max_abs(a);
+    let scale = max_abs(a, &mut checkpoint)?;
     let (mut rank, mut odd) = (0, false);
     for col in 0..n {
         if rank == m {
@@ -25,6 +26,7 @@ fn eliminate(
         }
         let mut pivot = rank;
         for row in rank + 1..m {
+            checkpoint()?;
             if a[row * n + col].abs() > a[pivot * n + col].abs() {
                 pivot = row;
             }
@@ -37,6 +39,7 @@ fn eliminate(
         }
         if pivot != rank {
             for j in 0..n {
+                checkpoint()?;
                 a.swap(rank * n + j, pivot * n + j);
             }
             if let Some(rows) = perm.as_deref_mut() {
@@ -49,6 +52,7 @@ fn eliminate(
             let factor = a[i * n + col] / pivot;
             a[i * n + col] = factor;
             for j in col + 1..n {
+                checkpoint()?;
                 let diagonal = a[rank * n + j];
                 let cell = &mut a[i * n + j];
                 // For the determinant's zero-only classification, avoid
@@ -66,7 +70,7 @@ fn eliminate(
     Ok((rank, odd))
 }
 
-struct LowerUpper {
+pub(super) struct LowerUpper {
     factors: Buffer,
     permutation: Vec<usize>,
     _permutation_lease: MemoryReservation,
@@ -76,12 +80,29 @@ struct LowerUpper {
 
 impl LowerUpper {
     fn factor(a: &Matrix<'_>, n: usize, tol: f64, ctx: &Ctx<'_, '_>) -> Result<Self> {
-        let mut factors = Buffer::matrix(ctx, a)?;
+        Self::factor_buffer(Buffer::matrix(ctx, a)?, n, tol, ctx, || Ok(()))
+    }
+
+    fn factor_buffer(
+        mut factors: Buffer,
+        n: usize,
+        tol: f64,
+        ctx: &Ctx<'_, '_>,
+        mut checkpoint: impl FnMut() -> Result<()>,
+    ) -> Result<Self> {
         let (mut permutation, lease) = ctx.zeros(n, 0usize)?;
         for (i, row) in permutation.iter_mut().enumerate() {
+            checkpoint()?;
             *row = i;
         }
-        let (rank, odd_swaps) = eliminate(&mut factors.cells, n, n, tol, Some(&mut permutation))?;
+        let (rank, odd_swaps) = eliminate(
+            &mut factors.cells,
+            n,
+            n,
+            tol,
+            Some(&mut permutation),
+            checkpoint,
+        )?;
         Ok(Self {
             factors,
             permutation,
@@ -89,6 +110,30 @@ impl LowerUpper {
             odd_swaps,
             rank,
         })
+    }
+
+    pub(super) fn retained(value: &V, ctx: &mut Ctx<'_, '_>) -> Result<Self> {
+        let a = Matrix::read(value, ctx)?;
+        let n = a.square()?;
+        ctx.iterations(n)?;
+        charge(ctx, &[&[n, n], &[n, n, n]])?;
+        let mut checkpoint = super::checkpoint(ctx);
+        let data = Buffer::matrix_checked(ctx, &a, &mut checkpoint)?;
+        let fact = Self::factor_buffer(data, n, relative_epsilon(n, n), ctx, checkpoint)?;
+        fact.nonsingular()?;
+        Ok(fact)
+    }
+
+    pub(super) fn solve(&self, b: &V, ctx: &mut Ctx<'_, '_>) -> Result<V> {
+        let n = self.permutation.len();
+        let rhs = Rhs::read(b, n, ctx)?;
+        let cols = rhs.cols;
+        let (shape, rank) = rhs.out_shape(n);
+        let cells = ctx.volume(&shape[..rank])?;
+        ctx.iterations(n)?;
+        charge(ctx, &[&[n, n, cols, 2], &[n, cols]])?;
+        substitute(self, Some(&rhs), cols, cells, ctx, super::checkpoint(ctx))?
+            .output(&shape[..rank], ctx)
     }
 
     fn nonsingular(&self) -> Result<()> {
@@ -163,6 +208,7 @@ pub(super) fn rank(value: &V, ctx: &mut Ctx<'_, '_>) -> Result<usize> {
         a.cols,
         relative_epsilon(a.rows, a.cols),
         None,
+        || Ok(()),
     )?;
     Ok(rank)
 }
@@ -213,9 +259,24 @@ pub(super) fn solve(value: &V, rhs: Option<&V>, ctx: &mut Ctx<'_, '_>) -> Result
     charge(ctx, &[&[n, n], &[n, n, n], &[n, n, cols, 2], &[n, cols]])?;
     let fact = LowerUpper::factor(&a, n, relative_epsilon(n, n), ctx)?;
     fact.nonsingular()?;
+    let out = substitute(&fact, rhs.as_ref(), cols, cells, ctx, || Ok(()))?;
+    drop(fact);
+    out.output(&shape[..rank], ctx)
+}
+
+fn substitute(
+    fact: &LowerUpper,
+    rhs: Option<&Rhs<'_>>,
+    cols: usize,
+    cells: usize,
+    ctx: &Ctx<'_, '_>,
+    mut checkpoint: impl FnMut() -> Result<()>,
+) -> Result<Buffer> {
+    let n = fact.permutation.len();
     let mut out = Buffer::zeroed(ctx, cells)?;
     for (i, &row) in fact.permutation.iter().enumerate() {
         for j in 0..cols {
+            checkpoint()?;
             out.cells[i * cols + j] = if let Some(rhs) = &rhs {
                 super::real(rhs.get(row, j), ctx)?
             } else if row == j {
@@ -228,8 +289,10 @@ pub(super) fn solve(value: &V, rhs: Option<&V>, ctx: &mut Ctx<'_, '_>) -> Result
     let a = &fact.factors.cells;
     for i in 0..n {
         for j in 0..cols {
+            checkpoint()?;
             let mut x = out.cells[i * cols + j];
             for k in 0..i {
+                checkpoint()?;
                 x = bounded((-a[i * n + k]).mul_add(out.cells[k * cols + j], x))?;
             }
             out.cells[i * cols + j] = x;
@@ -237,15 +300,16 @@ pub(super) fn solve(value: &V, rhs: Option<&V>, ctx: &mut Ctx<'_, '_>) -> Result
     }
     for i in (0..n).rev() {
         for j in 0..cols {
+            checkpoint()?;
             let mut x = out.cells[i * cols + j];
             for k in i + 1..n {
+                checkpoint()?;
                 x = bounded((-a[i * n + k]).mul_add(out.cells[k * cols + j], x))?;
             }
             out.cells[i * cols + j] = bounded(x / a[i * n + i])?;
         }
     }
-    drop(fact);
-    out.output(&shape[..rank], ctx)
+    Ok(out)
 }
 
 #[cfg(test)]

@@ -8,27 +8,20 @@ use crate::{
 use num_integer::Integer;
 use num_traits::{ToPrimitive, Zero};
 
-pub(in crate::hir_eval) const NONFINITE_REAL: &str = "nonfinite real result";
-pub(in crate::hir_eval) const NEGATIVE_SQRT: &str = "square root of a negative number";
+use crate::hir_eval::numeric::real_lane::{self, CheckedUnary};
+pub(in crate::hir_eval) use real_lane::{NEGATIVE_SQRT, NONFINITE_REAL};
 
 pub(in crate::hir_eval) fn sqrt(value: &V) -> NumericResult<V> {
     if matches!(value, V::Wide(_)) {
         return finite(wide::sqrt(&wide::ratio(value)?)?);
     }
-    let x = crate::hir_eval::real_of(value)?;
-    if x < 0.0 {
-        Err(NEGATIVE_SQRT)
-    } else {
-        finite(x.sqrt())
-    }
+    CheckedUnary::Sqrt
+        .apply(crate::hir_eval::real_of(value)?)
+        .map(V::Real)
 }
 
 pub(in crate::hir_eval) fn finite(v: f64) -> NumericResult<V> {
-    if v.is_finite() {
-        Ok(V::Real(v))
-    } else {
-        Err(NONFINITE_REAL)
-    }
+    real_lane::finite(v).map(V::Real)
 }
 
 pub(in crate::hir_eval) fn scalar_binary(op: CoreOp, a: V, b: V, ty: &Type) -> NumericResult<V> {
@@ -115,6 +108,9 @@ pub(in crate::hir_eval) fn numeric_identity(ty: &Type, product: bool) -> Numeric
     let identity = i128::from(product);
     if *ty == Type::Prim(Prim::R) {
         return Ok(V::Real(identity as f64));
+    }
+    if *ty == Type::Prim(Prim::Cx) {
+        return Ok(V::Complex([identity as f64, 0.0]));
     }
     let d = domain(ty).ok_or("reduction has no checked numeric domain")?;
     if d == Domain::Decimal {

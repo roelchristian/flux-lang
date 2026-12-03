@@ -35,11 +35,9 @@ fn statistics_call(
     eval: &mut Eval<'_>,
     span: Span,
 ) -> R<V> {
-    // The common statistical kernels are representation-independent. Keep
-    // one ownership boundary for boxed logical cells while using them.
-    if !inputs.iter().any(|ty| ty.array_element().is_some()) {
-        return statistical::apply(op, args, inputs, output, eval, span);
-    }
+    // Admit every authored rank before any work on an earlier operand.
+    // Logical work and polls remain where the former boxed staging pass
+    // charged them, even though the kernels now read dense cells directly.
     for (arg, operand) in args.iter().zip(inputs) {
         if operand.array_element().is_some() {
             let V::Dense(array) = arg else {
@@ -56,20 +54,15 @@ fn statistics_call(
             }
         }
     }
-    let mut adapted = args.to_vec();
-    let mut types = inputs.to_vec();
-    for (arg, ty) in adapted.iter_mut().zip(&mut types) {
-        if let Some(elem) = ty.array_element().cloned() {
+    for (arg, operand) in args.iter().zip(inputs) {
+        if operand.array_element().is_some() {
             let V::Dense(array) = arg else {
                 unreachable!("checked above")
             };
-            let len = array.len();
-            eval.charge_work(len, span)?;
-            *arg = V::Sequence(SharedValues::try_collect(len, span, array.iter().map(Ok))?);
-            *ty = Type::Seq(Box::new(elem));
+            eval.charge_work(array.len(), span)?;
         }
     }
-    statistical::apply(op, &adapted, &types, output, eval, span)
+    statistical::apply(op, args, inputs, output, eval, span)
 }
 
 pub(super) fn success(value: V) -> V {

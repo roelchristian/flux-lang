@@ -18,7 +18,7 @@ pub use crate::core::semantics::{CallbackBehavior, ExecutionContract, FailureBeh
 use crate::types::Type;
 pub(crate) use algebra::AlgebraInput;
 pub use exports::module_items;
-pub(crate) use math::{MathFamily, MathShape, MathType};
+pub(crate) use math::{MathFamily, MathShape, MathType, MOMENTA_FIELDS};
 pub(crate) use syntax::WINDOW_MAP;
 pub(crate) use syntax::{
     combinator, historical_function_spellings, historical_modifier_at,
@@ -108,6 +108,9 @@ impl Builtin {
         &self,
         inputs: &[&'a Type],
     ) -> Result<(MathShape, Vec<&'a Type>), &'static str> {
+        if self.polynomial() {
+            return self.polynomial_operands(inputs);
+        }
         if self.distribution_grid() {
             let [distribution, points] = inputs else {
                 return Err("distribution evaluation requires a distribution and observation");

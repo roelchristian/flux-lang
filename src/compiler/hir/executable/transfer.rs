@@ -71,6 +71,7 @@ impl ExecutableModule {
                 ..
             }) => (origin, 1),
             Callee::Traversal(site) => (site.origin, 2),
+            Callee::Spectral(site) => (site.origin, SpectralSite::WIDTH),
             _ => return None,
         };
         let owner = self.functions.get(caller.0 as usize)?;
