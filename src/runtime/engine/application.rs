@@ -329,7 +329,12 @@ impl Eval<'_> {
         if slots.is_some() {
             self.record(Event::ReusedLexicalSlots);
         }
-        let scope = self.frame_with_slots(0, layout, span, slots.unwrap_or_default())?;
+        let scope = self.frame_with_slots(
+            LexicalEnv::Linked(0),
+            layout,
+            span,
+            slots.unwrap_or_default(),
+        )?;
         for (index, cell) in window.iter_mut().enumerate() {
             self.put_slot(scope, index, cell.take().ok_or_else(invalid)?, span)?;
         }

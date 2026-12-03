@@ -27,3 +27,21 @@ owned arguments; partials still own a tracked backing. In particular,
 `partial_backings` records retained prefix allocation, not saturation.
 The same checked source order and logical work must hold in both runs.
 This is a structural result, not a throughput claim.
+
+Standalone Linux x86-64 development build, Rust 1.85, matching result and
+counters with both numerical optimization policies:
+
+| Metric | Reference | VM |
+| --- | ---: | ---: |
+| Logical work | 83 | 83 |
+| Call preparations | 8 | 8 |
+| Direct argument-buffer sites executed | 16 | 15 |
+| Wide register transfers | 0 | 1 |
+| Indirect calls | 0 | 5 |
+| Partial backings | 2 | 2 |
+| Tail transfers | 0 | 2 |
+| Tracked peak bytes | 1,520 | 2,600 |
+
+The VM reserves tracked scratch for registers and continuations. This
+fixture demonstrates the removal of one transient direct buffer, not lower
+total memory. It does not measure allocator operations, RSS or throughput.
