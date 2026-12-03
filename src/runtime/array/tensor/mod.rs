@@ -14,6 +14,8 @@ pub(super) fn handles(op: CoreOp) -> bool {
     matches!(
         op,
         ArrayRankPair
+            | ArrayRankMany
+            | ArrayCartesianMany
             | ArrayStack
             | ArrayReduceAxes
             | ArrayFoldAxes
@@ -69,6 +71,25 @@ pub(super) fn apply(
             eval,
             span,
         ),
+        (ArrayRankMany, [ranks, f, V::Tuple(inputs)], [_, callback_ty, Type::Tuple(types)]) => {
+            rank::rank_many(
+                ranks,
+                (f, callback_ty),
+                (inputs, types),
+                element(output, span)?,
+                eval,
+                span,
+            )
+        }
+        (ArrayCartesianMany, [f, V::Tuple(inputs)], [callback_ty, Type::Tuple(types)]) => {
+            rank::cartesian_many(
+                (f, callback_ty),
+                (inputs, types.len()),
+                element(output, span)?,
+                eval,
+                span,
+            )
+        }
         (ArrayStack, [shape, cells], [_, _]) => rank::stack(shape, dense(cells, span)?, eval, span),
         (ArrayReduceAxes, [axes, f, a], [_, _, t]) => {
             reduce::reduce(axes, f, dense(a, span)?, element(t, span)?, eval, span)

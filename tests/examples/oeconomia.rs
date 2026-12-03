@@ -4,6 +4,8 @@ use crate::support;
 #[path = "oeconomia_composite.rs"]
 mod composite;
 
+#[path = "oeconomia_applicatio.rs"]
+mod applicatio;
 #[path = "oeconomia_projection.rs"]
 mod projection;
 

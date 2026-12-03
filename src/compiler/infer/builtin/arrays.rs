@@ -1,5 +1,5 @@
 //! Checked signatures and bidirectional elaboration of the array primitives.
-use super::super::{f, o, p, s, Engine, Env, R};
+use super::super::{f, function, o, p, s, Engine, Env, R};
 use crate::types::{Class, Prim, Type};
 use crate::{core::derivatio::PAIR_MAP, parser::Expr};
 
@@ -126,6 +126,34 @@ impl Engine<'_> {
         want: Option<&Type>,
         effect: bool,
     ) -> R<Type> {
+        use crate::core::applicatio::{CARTESIAN_MAP, RANK_MAP};
+        if matches!(op, RANK_MAP | CARTESIAN_MAP) {
+            let ranked = op == RANK_MAP;
+            let callback_index = usize::from(ranked);
+            let rank_type = if ranked {
+                let ranks = s(p(Prim::N));
+                self.expr(env, &args[0], Some(&ranks), effect)?
+            } else {
+                p(Prim::N)
+            };
+            let input = self.expr(env, &args[callback_index + 1], None, effect)?;
+            if rank_type == Type::Never || input == Type::Never {
+                self.expr(env, &args[callback_index], None, effect)?;
+                return Ok(Type::Never);
+            }
+            let cells = self.dense_many_parameters(&input, ranked)?;
+            let result = want
+                .and_then(Type::array_element)
+                .cloned()
+                .unwrap_or_else(|| self.cx.fresh());
+            let callback = function(cells.into_iter(), result.clone());
+            let actual = self.expr(env, &args[callback_index], Some(&callback), effect)?;
+            return Ok(if actual == Type::Never {
+                Type::Never
+            } else {
+                Type::dense_array(result)
+            });
+        }
         if op == "form" {
             let shape = self.expr(env, &args[0], Some(&s(p(Prim::N))), effect)?;
             let target = want.map(|w| self.resolve(w)).transpose()?;
@@ -229,11 +257,53 @@ impl Engine<'_> {
         Ok(if bottom { Type::Never } else { output })
     }
 
+    fn dense_many_parameters(&mut self, input: &Type, ranked: bool) -> R<Vec<Type>> {
+        let Type::Tuple(items) = self.resolve(input)? else {
+            return Err(self.err("expected dense array operands"));
+        };
+        if !(if ranked { 3 } else { 2 }..=crate::core::applicatio::MAX_ALIGNED_WIDTH)
+            .contains(&items.len())
+        {
+            return Err(self.err("invalid number of array operands"));
+        }
+        items
+            .into_iter()
+            .map(|item| {
+                let resolved = self.resolve(&item)?;
+                let element = resolved
+                    .array_element()
+                    .cloned()
+                    .unwrap_or_else(|| self.cx.fresh());
+                let cell = Type::dense_array(element.clone());
+                self.unify(&item, &cell)?;
+                Ok(if ranked { cell } else { element })
+            })
+            .collect()
+    }
+
     pub(super) fn array_types(&mut self, op: &str, args: &[Type], want: Option<&Type>) -> R<Type> {
+        use crate::core::applicatio::{CARTESIAN_MAP, RANK_MAP};
         match op {
             "form" => {
                 self.unify(&args[0], &s(p(Prim::N)))?;
                 return self.form_type(&args[1]);
+            }
+            RANK_MAP | CARTESIAN_MAP => {
+                let ranked = op == RANK_MAP;
+                if ranked {
+                    self.unify(&args[0], &s(p(Prim::N)))?;
+                }
+                let callback_index = usize::from(ranked);
+                let cells = self.dense_many_parameters(&args[callback_index + 1], ranked)?;
+                let result = want
+                    .and_then(Type::array_element)
+                    .cloned()
+                    .unwrap_or_else(|| self.cx.fresh());
+                self.unify(
+                    &args[callback_index],
+                    &function(cells.into_iter(), result.clone()),
+                )?;
+                return Ok(Type::dense_array(result));
             }
             op if contraction_axes(op).is_some() => return self.contraction_type(op, args, want),
             _ => {}

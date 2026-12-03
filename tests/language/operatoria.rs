@@ -140,7 +140,7 @@ pairing/1 : [z] -> [z] -> [(z,z)] => @ *: .
 identity(x: z): z := x
 choose(f: z -> z, x: z): z -> z := f
 !^ =>
-    ! print (op 0b, count [8z], @ (pairing [1z]) [2z], @ /: &choose &identity [0z] 9z)
+    ! print (op 0b, count [8z], @ (pairing [1z]) [2z], @ (/: &choose &identity [0z]) 9z)
 "#;
     let output = "(1b, 1, [(1, 2)], 9)\n";
     modes(source, output);

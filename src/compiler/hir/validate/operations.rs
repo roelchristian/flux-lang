@@ -271,6 +271,8 @@ fn is_tensor_operation(op: CoreOp) -> bool {
         op,
         ArrayRankMap
             | ArrayRankPair
+            | ArrayRankMany
+            | ArrayCartesianMany
             | ArrayStack
             | ArrayReduceAxes
             | ArrayFoldAxes
@@ -304,6 +306,38 @@ fn tensor_signature(op: CoreOp, inputs: &[&Type], output: &Type) -> Option<bool>
                 && same_array(left_cell, left.array_element()?)
                 && same_array(right_cell, right.array_element()?)
                 && same_array(output, result)
+        }
+        (ArrayRankMany, [ranks, callback, inputs]) => {
+            let Type::Tuple(inputs) = inputs else {
+                return Some(false);
+            };
+            if !(3..=crate::core::applicatio::MAX_ALIGNED_WIDTH).contains(&inputs.len()) {
+                return Some(false);
+            }
+            let mut result = *callback;
+            let mut valid = axes(ranks);
+            for array in inputs {
+                let (cell, rest) = fun_type(result)?;
+                valid &= same_array(cell, array.array_element()?);
+                result = rest;
+            }
+            valid && same_array(output, result)
+        }
+        (ArrayCartesianMany, [callback, inputs]) => {
+            let Type::Tuple(inputs) = inputs else {
+                return Some(false);
+            };
+            if !(2..=crate::core::applicatio::MAX_ALIGNED_WIDTH).contains(&inputs.len()) {
+                return Some(false);
+            }
+            let mut result = *callback;
+            let mut valid = true;
+            for array in inputs {
+                let (cell, rest) = fun_type(result)?;
+                valid &= relational_same(cell, array.array_element()?);
+                result = rest;
+            }
+            valid && same_array(output, result)
         }
         (ArrayStack, [shape, array]) => {
             axes(shape) && same_array(output, array.array_element()?.array_element()?)

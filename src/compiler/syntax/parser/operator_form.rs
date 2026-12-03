@@ -27,6 +27,7 @@ pub(super) struct OperandLayout {
     first: usize,
     end: usize,
     roles: Option<&'static Builtin>,
+    wide_callback: Option<usize>,
 }
 
 impl OperandLayout {
@@ -35,6 +36,9 @@ impl OperandLayout {
     }
 
     pub(super) fn callback(self, operand: usize) -> Option<usize> {
+        if let Some(width) = self.wide_callback {
+            return (operand == 1).then_some(width);
+        }
         self.roles
             .and_then(|builtin| builtin.tacit_operands().callback_arity(operand))
     }
@@ -68,8 +72,11 @@ impl OperatorForm {
             Self::Derivative(form) => data(form.source_arity()),
             Self::Axis(form, _) => OperandLayout {
                 first: 1,
-                end: form.builtin.arity,
+                end: form
+                    .wide_rank()
+                    .map_or(form.builtin.arity, |width| width + 2),
                 roles: Some(form.builtin),
+                wide_callback: form.wide_rank(),
             },
             Self::Key(form, _) => data(form.width()),
         }
@@ -102,7 +109,9 @@ pub(crate) fn attached_operator_edge(tokens: &[Token], i: usize, canonical: bool
     };
     let (first, second) = (left.text.as_str(), right.text.as_str());
     if second == "["
-        && (super::axes::qualifier_head(first) || super::keys::key_qualifier_head(first))
+        && (super::axes::qualifier_head(first)
+            || super::keys::key_qualifier_head(first)
+            || (canonical && first == "@~"))
     {
         return true;
     }
@@ -114,6 +123,7 @@ pub(crate) fn attached_operator_edge(tokens: &[Token], i: usize, canonical: bool
                 && i >= 2
                 && super::derivations::derivation_pair(&tokens[i - 2].text, first)
                 && tokens[i - 2].end == left.start)
+            || super::derivations::application_edge(tokens, i)
             || super::contractions::contraction_edge(tokens, i))
 }
 

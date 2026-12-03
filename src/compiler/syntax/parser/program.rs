@@ -30,6 +30,7 @@ pub(crate) enum MigrationProfile {
     PreBrevitas { comprehensions: bool },
     PreMorphology,
     PreConcordiaIV,
+    PreApplicatio,
     Current,
 }
 
@@ -50,13 +51,20 @@ impl MigrationProfile {
     }
 
     pub(super) fn block_comments(self) -> bool {
-        matches!(self, Self::Current)
+        matches!(self, Self::Current | Self::PreApplicatio)
     }
 
     pub(crate) fn lex(self, source: &str) -> PResult<Vec<crate::lexer::Token>> {
         let (tokens, signa) = match self {
             Self::Concordia => return crate::lexer::lex_historical(source),
             Self::Current => return SyntaxPolicy::Canonical.lex_for_profile(source),
+            Self::PreApplicatio => {
+                return super::canonical_tokens(
+                    crate::lexer::lex_pre_applicatio(source)?,
+                    true,
+                    true,
+                )
+            }
             Self::PreConcordiaIV => {
                 return super::canonical_tokens(crate::lexer::lex_pre_comments(source)?, true, true)
             }
@@ -545,6 +553,7 @@ impl Parser {
             !trace.scopes.is_empty()
                 || !trace.tacit_residuals.is_empty()
                 || !trace.key_separations.is_empty()
+                || !trace.application_callees.is_empty()
         });
         Ok(p)
     }

@@ -1,6 +1,6 @@
 # Flux language reference
 
-**Draft 0.87 Concordia IV**
+**Draft 0.88 Applicatio**
 
 Normative language and library rules, with reference implementation limits
 identified separately. See [examples](../examples/README.md),
@@ -263,7 +263,7 @@ an example stands for a binding with the required checked type.
 
 | Step | Earlier or expanded form | Compact canonical form | Boundary |
 | --- | --- | --- | --- |
-| B.01 [Abstractio II](#ordinary-callback-positions-and-counted-application) | `@: &sq xs`, `@: &(* _ 2z) xs`, `@@ f (x, y)` | `@: sq xs`, `@: (* _ 2z) xs`, `@@2 f x y` | Shorthand is lexical and restricted to registered positions. Plain `@` and `@@` still take ordinary callee expressions. |
+| B.01 [Abstractio II](#ordinary-callback-positions-and-counted-application) | `@: &sq xs`, `@: &(* _ 2z) xs`, `@@ f (x, y)` | `@: sq xs`, `@: (* _ 2z) xs`, `@@2 f x y` | Shorthand is lexical and restricted to registered positions, including the callee of `@`, `@@`, and `@@N`. |
 | B.02 [Compositio II](#expressions-and-evaluation) | `\| =>` with explicit `$`; nested `@>>` calls | `\|> =>`, `\|>> =>` | Unary stage scopes; the monadic form binds the checked context without executing an Action. |
 | B.03 [Forma III](#dense-arrays-and-indexed-sequences) | `#* [2n 2n] [1z 2z 3z 4z]`; `array[z \| 2 2]` | `[\|[1z 2z] [3z 4z]]`; `[\|z \| 2 2]` | Rectangular rows only. Use `#*` for computed and rank-zero shapes. |
 | B.04 [Axes](#attached-axis-and-rank-qualifiers) | `arr.fold 1n &+ 0z a`; `arr.rankmap 1n &f a` | `/:[1] + 0z a`; `@:[1] f a` | Axis and rank entries are static literals; cell ranks are not inferred from a callback. |
@@ -497,6 +497,50 @@ x coordinate. See [projection](../examples/tacit/projection.flx),
 [branching](../examples/tacit/forks.flx) and
 [generalized forks](../examples/tacit/generalised-forks.flx).
 
+### Applicatio: application modes and attachments
+
+An attached unsuffixed count fixes the number of operands at parsing time.
+The checked type selects the operation's admitted domain, not its arity.
+
+| Form | Operands | Contract |
+| --- | --- | --- |
+| `@`, `@@`, `@@N` | Callable plus one value, a tuple, or N values | Direct application |
+| `@:N` | Callable and N sequences or N dense arrays | Equal-length sequence pairing or trailing-axis dense broadcast |
+| `@::N` | Callable and N contexts | Existing applicative sequencing, Cartesian for sequences |
+| `@*:N` | Callable and N dense arrays | Scalar Cartesian map, concatenating input shapes |
+| `@:[r s …]` | Callable and one dense array per rank | Broadcast only the leading frames; trailing cells remain boxed arrays |
+| `@.N`, `@>.N` | N callables | Ordinary or contextual composition |
+| `@,N`, `@&N` | N callables | Shared-input fan-out or componentwise tuple transformation |
+| `@*N` | An N-argument combiner and N branches | Evaluate branches on the shared input and combine results |
+| `@~[i j …]` | Callable | Apply it to the invocation arguments in the specified one-based order |
+
+The narrowest width bound is 63 data operands for forms that also carry
+a callback slot; direct counted application supports 64. A permutation
+must use every index exactly once. Counted constructors evaluate callable
+operands in written order; chains invoke the rightmost callable first,
+whereas tuple products and fork branches evaluate left to right. Contextual
+composition does not force an action.
+
+Aligned sequence inputs must have the same length, and dense shapes must
+broadcast, before any element callback runs. Dense Cartesian mapping
+visits the logical contents of the rightmost array fastest. Both produce
+results in logical order, including when an operand is a view. Admission and
+the ordinary work, memory, depth, and cancellation contracts still apply.
+Rank zero in a qualifier supplies boxed rank-zero cells instead of scalar
+mapping. Named operations remain available for computed configurations.
+
+`F@:` derives aligned mapping from a lexically known callable's width.
+`F@>` and `F@>/` derive unary bind and traversal, and `F@[r …]` attaches
+cell ranks. The first rank immediately follows the opener in a derivative,
+as in `F@[1 0 2]`. `F@` retains its previous unary map and N-ary applicative
+semantics. These are selected derivatives, not permission to stack arbitrary
+modifiers. A registered intrinsic reducer can be rank-lifted, for example
+`+/@[1] matrix`.
+
+The [0.87 migration](migration.md#convert-to-the-current-draft) preserves old computed
+callee grouping. Existing named constructors with distinct capture timing
+are not silently translated to deferred tacit computations.
+
 ### Ordinary callback positions and counted application
 
 In canonical syntax, a lexically resolved callable or projection in a
@@ -538,11 +582,12 @@ without written tuple punctuation. The unsuffixed integer must be
 attached to `@@` and fixes the operand count before checking.
 `@@2 F X Y` has the same evaluation order as `@@ F (X, Y)`: the
 function and arguments are evaluated left to right before invocation.
-Unary `@` and tuple spreading `@@` retain their ordinary callee
-expression grammar, so an ungrouped prefix call that computes a
-callee still works. Use explicit `&` to reify a named callable for
-those two forms. The new counted form admits callback shorthand
-in its callee position.
+The callee positions of `@`, `@@`, and `@@N` all admit callback
+shorthand. A bare callable of positive arity or a bare selector denotes
+its function; a shadowing value is still an ordinary binding. Group a
+computed callee, as in `@ (builder 3z) x`. Explicit references such as
+`@ &increment x` remain valid. To translate old ungrouped computed callees
+use [checked migration](migration.md) from draft 0.87.
 
 ### Contextual operators
 
@@ -605,7 +650,7 @@ inputs. See [multiple inputs](../examples/tacit/nary.flx) and
 return a unary function; reference them with `&@.`, `&@,`, `&@&`.
 Construction evaluates operands once left to right without invoking
 them. Invocation follows the [same combinator order](#composition-and-products).
-Use `@ .field ROW X` to call a selected function and `@ &.field ROW`
+Use `@ (.field ROW) X` to call a selected function and `@ .field ROW`
 to call the selector itself. See [combinators](../examples/tacit/combinators.flx).
 
 ### Operatoria: function modifiers
@@ -1822,11 +1867,12 @@ the qualified `arr` functions.
 | `@[][AXES] WIDTHS F A` | Dense window application, `arr.@[]`. |
 | `@:[RANK] F A` | Unary trailing-cell mapping, `arr.rankmap`. |
 | `@:[LEFT RIGHT] F A B` | Binary trailing-cell mapping, `arr.rank2`. |
+| `@:[R1 R2 R3 …] F A B C …` | Apply a checked callback to one trailing cell per array; broadcast the leading frames. |
 
 In particular, `@:[0]` passes rank-zero arrays rather than scalar elements.
 The rank forms retain the existing frame-shape checking and do not stack
-array-valued callback results. One or two rank entries are supported,
-fixing the number of array operands before inference. The attached forms do not require imports.
+array-valued callback results. One to 63 rank entries fix the number of
+array operands before inference. The attached forms do not require imports.
 
 ### Reduction, scan and contraction
 

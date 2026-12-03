@@ -7,6 +7,7 @@ use super::{
 use crate::hir_eval::resources::SharedValues;
 
 mod algebra;
+pub(super) mod aligned;
 pub(super) mod builder;
 pub(super) mod packed;
 pub(super) mod sequence;

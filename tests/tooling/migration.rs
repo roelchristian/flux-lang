@@ -193,7 +193,11 @@ fn lexis_separates_historical_punctuation_without_editing_trivia() {
     assert!(new_source.contains("@ &plus 3z -- keep @&plus and @.x here"));
     assert!(new_source.contains(r#""@&plus @.x""#));
     let candidate = directory.write("intermediate.flx", &new_source);
-    let canonical = migrate_path(candidate, MigrationTarget::Ordo).unwrap();
+    // The intermediate Ordo conversion still uses its original callee
+    // grammar; finish the 0.87-to-Applicatio callee grouping for execution.
+    let canonical = migrate_path(candidate, MigrationTarget::Ordo)
+        .unwrap()
+        .replace("@ .x r 7z", "@ (.x r) 7z");
     let formatted = flux_lang::format_source(&canonical).unwrap();
     assert_eq!(flux_lang::format_source(&formatted).unwrap(), formatted);
     for source in [&canonical, &formatted] {

@@ -10,7 +10,9 @@ use super::{
 };
 use crate::{
     hir::Span,
-    hir_eval::{error, projection, resources, value::BoundArgs, wide, Action, Function, R, V},
+    hir_eval::{
+        error, invariant, projection, resources, value::BoundArgs, wide, Action, Function, R, V,
+    },
     types::Type,
 };
 use std::rc::Rc;
@@ -99,6 +101,30 @@ impl Eval<'_> {
             let residual = Type::Fun(Box::new(b.1.clone()), Box::new(out.clone()));
             let partial = eval.apply_unary(f.clone(), a.0, a.1.clone(), residual, span)?;
             eval.apply_unary(partial, b.0, b.1.clone(), out.clone(), span)
+        })
+    }
+
+    /// Apply checked curried stages for one aligned, rank or Cartesian cell.
+    /// The caller determines whether cell extraction must finish before any
+    /// callback stage (for example, when creating tracked rank-cell views).
+    pub(in crate::hir_eval) fn apply_curried_cells(
+        &mut self,
+        (callback, mut signature): (&V, &Type),
+        cells: impl IntoIterator<Item = R<V>>,
+        output: &Type,
+        span: Span,
+    ) -> R<V> {
+        self.checked_frame_scope(output, |eval| {
+            let mut current = callback.clone();
+            for value in cells {
+                let Type::Fun(input, rest) = signature else {
+                    return Err(invariant(span, "missing checked cell callback argument"));
+                };
+                current =
+                    eval.apply_unary(current, value?, (**input).clone(), (**rest).clone(), span)?;
+                signature = rest;
+            }
+            Ok(current)
         })
     }
 

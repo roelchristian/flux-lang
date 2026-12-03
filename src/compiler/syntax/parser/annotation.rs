@@ -113,15 +113,19 @@ impl TypeAnnotation {
     }
 
     pub(super) fn pair_of_holes(span: Range<usize>) -> Self {
+        Self::tuple_of_holes(2, span)
+    }
+
+    pub(super) fn tuple_of_holes(width: usize, span: Range<usize>) -> Self {
         let hole = Self {
             kind: TypeAnnotationKind::Hole,
             span: span.clone(),
             source: "_".into(),
         };
         Self {
-            kind: TypeAnnotationKind::Tuple(vec![hole.clone(), hole]),
+            kind: TypeAnnotationKind::Tuple(vec![hole; width]),
             span,
-            source: "(_,_)".into(),
+            source: format!("({})", vec!["_"; width].join(",")),
         }
     }
 

@@ -30,7 +30,7 @@ product_first := @ &@& &inc
 from_pair := @ pair_first &twice
 from_product := @ product_first &str.trim
 !^ =>
-    ! print (@ ordinary 3z,@ compose_result 4z,@ @ curried 3z 5z)
+    ! print (@ ordinary 3z,@ compose_result 4z,@ (@ curried 3z) 5z)
     ! print (@ same 7z,@ same "flux")
     ! print (@ pair 4z,@ tacitpair 4z,@ from_pair 4z)
     ! print (@ product (4z,"  star  "),@ tacitproduct (4z,"  star  "),@ from_product (4z,"  star  "))
@@ -107,7 +107,7 @@ slot := (&twice,&inc)
 keep := @, &. &.
 parallel := @& &inc &twice
 !^ =>
-    ! print (@ &inc 4z, @ .fn container 6z, @ .1 slot 5z)
+    ! print (@ &inc 4z, @ (.fn container) 6z, @ (.1 slot) 5z)
     ! print (@ keep 4z,@ parallel (2z,4z))
 "#;
     const STDOUT: &str = "(5, 7, 10)\n((4, 4), (3, 8))\n";
@@ -125,7 +125,7 @@ parallel := @& &inc &twice
         tokens("@&f @&. @(& =>\n    .\n) @&,. @& &f &g @, f g @,. @.field @.1"),
         [
             "@&", "f", "@&", ".", "@", "(", "&", "=>", ".", ")", "@&", ",.", "@&", "&", "f", "&",
-            "g", "@,", "f", "g", "@,", ".", "@.", "field", "@.", "1",
+            "g", "@,", "f", "g", "@,", ".", "@.", "field", "@.1",
         ]
     );
     assert_eq!(tokens(&formatted), tokens(SOURCE));
@@ -147,4 +147,31 @@ b := @ unshared "text"
 "#,
         &["cannot unify"],
     );
+}
+
+#[test]
+fn aligned_application_counts_are_lexical_in_source_tacit_and_formatting() {
+    const SOURCE: &str = r#"
+plus(x:z,y:z):z := + x y
+sum_pairs => @:2 plus _ _
+next(zs:[z]):[z] := @:2 + zs [1z 1z]
+!^ =>
+    ! print (@:2 plus [2z 3z] [10z 20z])
+    ! print (sum_pairs [2z 3z] [10z 20z])
+    ! print (next [6z 7z])
+"#;
+    const STDOUT: &str = "[12 23]\n[12 23]\n[7 8]\n";
+    let formatted = flux_lang::format_source(SOURCE).unwrap();
+    assert!(formatted.contains("@:2 plus"));
+    assert_eq!(flux_lang::format_source(&formatted).unwrap(), formatted);
+    Fixture::new(SOURCE).accepts("", STDOUT);
+    Fixture::new(&formatted).accepts("", STDOUT);
+
+    for spelling in ["@:1", "@:64", "@:2n", "@:99999999999999999999999"] {
+        rejects(
+            &format!("bad := {spelling} + [1z] [2z]"),
+            &["unsuffixed arity from 2 to 63", "after `@:`"],
+        );
+    }
+    rejects("bad := @:2 + [1z]", &["missing operand 3 of 3", "@:2"]);
 }

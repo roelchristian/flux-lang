@@ -3,7 +3,7 @@
 Flux is an executable mathematical notation: a statically typed, tacit-first,
 array-oriented functional language for checked mathematical and analytical
 workflows. Its strict prefix notation writes `+ 2 3` for addition.
-**Draft 0.87 Concordia IV** uses the same checked interpreter for scripts and
+**Draft 0.88 Applicatio** uses the same checked interpreter for scripts and
 the REPL.
 
 Flux’s focus is exact analysis over finite structured data, from checked input

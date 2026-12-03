@@ -8,8 +8,10 @@ use crate::core::operation::{ContextForm, ContextKind, TraversalShape};
 
 pub(super) fn uses_contextual_signature(op: CoreOp) -> bool {
     use CoreOp::*;
-    matches!(op, ComposedWrap | ComposedUnwrap | SequencePairMap)
-        || op.context_signature().is_some()
+    matches!(
+        op,
+        ComposedWrap | ComposedUnwrap | SequencePairMap | AlignedMap
+    ) || op.context_signature().is_some()
         || op.optional_utility()
         || op.sequence_window_map()
         || matches!(op, Map | ResOk | ResultFailure | Iterate | Fold | Execute)
@@ -155,6 +157,26 @@ pub(super) fn contextual_signature(
                 [callback, source @ Type::Seq(_)],
                 Type::Seq(out),
             ) => unary(callback, source, out),
+            (AlignedMap, [callback, Type::Tuple(sources)], out) => {
+                let part: fn(&Type) -> Option<&Type> = if matches!(out, Type::Seq(_)) {
+                    |ty| match ty {
+                        Type::Seq(item) => Some(item),
+                        _ => None,
+                    }
+                } else {
+                    Type::array_element
+                };
+                if !(2..=crate::core::applicatio::MAX_ALIGNED_WIDTH).contains(&sources.len()) {
+                    false
+                } else {
+                    let rest = sources.iter().try_fold(*callback, |fun, source| {
+                        let (formal, rest) = fun_type(fun)?;
+                        relational_same(formal, part(source)?).then_some(rest)
+                    });
+                    rest.zip(part(out))
+                        .is_some_and(|(result, out)| relational_same(result, out))
+                }
+            }
             (SequencePairMap, [callback, Type::Seq(left), Type::Seq(right)], Type::Seq(out)) => {
                 fun_type(callback)
                     .is_some_and(|(a, next)| relational_same(a, left) && unary(next, right, out))

@@ -119,8 +119,10 @@ impl Parser {
         Ok((arity, count.start..count.end))
     }
     pub(super) fn unary_callback_marker(&self, name: usize) -> PResult<()> {
-        if !matches!(self.grammar, super::MigrationProfile::Current)
-            || !matches!(self.at(name + 3), ":" | ":#")
+        if !matches!(
+            self.grammar,
+            super::MigrationProfile::Current | super::MigrationProfile::PreApplicatio
+        ) || !matches!(self.at(name + 3), ":" | ":#")
             || self.declared_arity(name)?.0 != 1
         {
             return Err(Error::new(

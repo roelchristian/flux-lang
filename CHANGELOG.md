@@ -7,6 +7,7 @@ for later snapshots.
 
 | Drafts | Changes |
 | --- | --- |
+| [0.88](#draft-088-applicatio) | Counted, aligned, ranked, and derived application |
 | [0.87](#draft-087-concordia-iv) | Checked sorting and uniform attached operators |
 | [0.86](#draft-086-canonica) | Canonical-only execution and explicit source migration |
 | [0.85–0.78](#draft-085-oeconomia) | Symbolic derivation, contraction, structures, and syntax measurements |
@@ -15,6 +16,16 @@ for later snapshots.
 | [After 0.63–0.56](#after-draft-063) | Algebraic witnesses, effects, and constructor polymorphism |
 | [0.53–0.40](#draft-053-monas-ii) | Contextual operators, text, neighborhoods, and syntax migration |
 | [0.39 and earlier](#draft-039) | Runtime, arrays, streams, and foundational drafts |
+
+## Draft 0.88 Applicatio
+
+- Use the same lexical callee convention in `@`, `@@`, and `@@N`.
+  Group computed callees; the checked 0.87 migration inserts required grouping.
+- Separate aligned mapping (`@:N`), applicative lifting (`@::N`), and dense
+  Cartesian mapping (`@*:N`). Counted combinators, rank qualifiers,
+  argument permutations, and attached derivatives extend the same family.
+- Compare aligned application with explicit tuple pairing in the
+  [Oeconomia control](benchmarks/oeconomia/applicatio/README.md).
 
 ## Draft 0.87 Concordia IV
 

@@ -103,7 +103,7 @@ fn compact_ordinary_application_keeps_existing_selectors_and_guards() {
 inc(x:z):z := + x 1
 dec(x:z):z := - x 1
 box := .{ fn := &inc }
-a := @ .fn box 4z
+a := @ (.fn box) 4z
 b := @(? =>
     1b : &inc
     _ : &dec

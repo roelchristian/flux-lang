@@ -72,6 +72,11 @@ impl Engine<'_> {
             return self.stream_types(op, xs, want);
         }
         Ok(match n {
+            crate::core::applicatio::ALIGNED_MAP => {
+                let (callback, result) = self.aligned_signature(&xs[1], want)?;
+                self.unify(&xs[0], &callback)?;
+                result
+            }
             "iter.repeat" => {
                 self.unify(&xs[0], &p(N))?;
                 self.unify(&xs[1], &f(xs[2].clone(), xs[2].clone()))?;
@@ -93,7 +98,10 @@ impl Engine<'_> {
             op if op == "form"
                 || matches!(
                     op,
-                    "\0contractio.contract" | crate::core::derivatio::PAIR_MAP
+                    "\0contractio.contract"
+                        | crate::core::derivatio::PAIR_MAP
+                        | crate::core::applicatio::RANK_MAP
+                        | crate::core::applicatio::CARTESIAN_MAP
                 )
                 || (op.starts_with("arr.") && arity.is_some())
                 || spec

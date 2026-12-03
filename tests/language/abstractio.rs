@@ -38,7 +38,7 @@ context := &(@>> next)
 traverse := &(@>/ next)
 callback := &sq
 aliased := &(option.map callback)
-compat := @ @@ &@>[] (3n, &+/) [1z 2z 3z 4z]
+compat := @ (@@ &@>[] (3n, &+/)) [1z 2z 3z 4z]
 
 !^ =>
     ! print (@ map [2z -3z 4z], @ predicate [-4z 5z 0z 8z], @ window [1z 2z 3z 4z])

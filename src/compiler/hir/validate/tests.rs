@@ -1476,3 +1476,29 @@ fn paired_sequence_map_independently_checks_mapper_and_source_types() {
         assert!(validate(&forged).is_err(), "accepted forged node {id}");
     }
 }
+
+#[test]
+fn aligned_application_independently_rejects_forged_operand_and_result_evidence() {
+    let source = "pair(a:z,b:s):s := b\nx := @:2 pair [1z] [\"one\"]";
+    let parsed = crate::parser::parse(source).unwrap();
+    let names = crate::resolve::resolve(&parsed).unwrap();
+    let types = crate::infer::infer(&parsed, &names).unwrap();
+    let ir = lower(&parsed, &types, &names).unwrap();
+    validate(&ir).unwrap();
+    let (map, [callback, source]): (_, [crate::hir::ExprId; 2]) = ir
+        .arena
+        .iter()
+        .enumerate()
+        .find_map(|(i, node)| match &node.kind {
+            ExprKind::Call(Target::Builtin(CoreOp::AlignedMap), args) => {
+                Some((i, args.as_slice().try_into().unwrap()))
+            }
+            _ => None,
+        })
+        .expect("aligned map lowers to one checked operation");
+    for id in [map, callback.0, source.0] {
+        let mut forged = ir.clone();
+        forged.arena[id].ty = Type::Prim(Prim::B);
+        assert!(validate(&forged).is_err(), "accepted forged node {id}");
+    }
+}

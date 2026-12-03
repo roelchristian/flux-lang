@@ -22,6 +22,7 @@ mod expressions;
 pub(crate) mod keys;
 mod lookahead;
 mod operator_form;
+pub(crate) use derivations::applicatio_migration_derivative_edge;
 pub(crate) use operator_form::attached_operator_edge;
 mod origins;
 mod patterns;
@@ -220,7 +221,7 @@ pub fn needs_continuation_with_syntax(source: &str, syntax: SyntaxPolicy) -> boo
 
 // Lowered binders cannot collide with a bare identifier, module link or
 // pipeline binding. Every synthetic lambda owns its own resolver scope.
-const DIRECT_ARITY_LIMIT: usize = 64;
+const DIRECT_ARITY_LIMIT: usize = crate::core::applicatio::MAX_DIRECT_WIDTH;
 // One slot in the generated application bundle is occupied by the callback.
 const APPLICATIVE_LIFT_LIMIT: usize = DIRECT_ARITY_LIMIT - 1;
 
@@ -234,15 +235,30 @@ pub(crate) fn is_applicative_lift_bundle(expr: &Expr) -> bool {
         .is_some_and(|param| param.starts_with(APPLICATIVE_LIFT_BINDING_PREFIX)))
 }
 
-fn applicative_lift_width(op: &str) -> Option<usize> {
-    let count = op.strip_prefix("@::")?;
-    if !count.bytes().all(|digit| digit.is_ascii_digit()) {
-        return None;
-    }
-    count
-        .parse::<usize>()
-        .ok()
-        .filter(|n| (2..=APPLICATIVE_LIFT_LIMIT).contains(n))
+fn lower_counted_tuple(
+    form: crate::core::applicatio::ApplicationForm,
+    operands: &mut Vec<Expr>,
+    origins: &mut Vec<Origin>,
+) -> Expr {
+    lower_counted_tuple_at(form, operands, None, origins)
+}
+
+fn lower_counted_tuple_at(
+    form: crate::core::applicatio::ApplicationForm,
+    operands: &mut Vec<Expr>,
+    tuple_span: Option<std::ops::Range<usize>>,
+    origins: &mut Vec<Origin>,
+) -> Expr {
+    let arguments = operands.split_off(1);
+    operands.push(originated(Expr::Tuple(arguments), tuple_span, origins));
+    use crate::core::applicatio::{ApplicationForm, ALIGNED_MAP, CARTESIAN_MAP};
+    let name = match form {
+        ApplicationForm::Direct => "@@",
+        ApplicationForm::Aligned => ALIGNED_MAP,
+        ApplicationForm::Cartesian => CARTESIAN_MAP,
+        _ => unreachable!("only tuple-backed application forms lower here"),
+    };
+    Expr::Call(name.into(), std::mem::take(operands))
 }
 
 // Bind authored operands exactly once, in function-first source order,
@@ -291,7 +307,9 @@ impl Parser {
     fn uses_current_morphology(&self) -> bool {
         matches!(
             self.grammar,
-            MigrationProfile::Current | MigrationProfile::PreConcordiaIV
+            MigrationProfile::Current
+                | MigrationProfile::PreConcordiaIV
+                | MigrationProfile::PreApplicatio
         )
     }
 
@@ -452,10 +470,17 @@ impl Parser {
         binding: Option<Binding>,
     ) -> impl Fn(usize) -> Option<usize> + use<> {
         let operation = self.tacit_operation(head);
+        let direct_application =
+            matches!(self.grammar, MigrationProfile::Current) && matches!(head, "@" | "@@");
         move |index| {
-            binding
-                .and_then(|b| b.callback_arity(index))
-                .or_else(|| operation?.ordinary_callback_arity(index))
+            binding.and_then(|b| b.callback_arity(index)).or_else(|| {
+                let builtin = operation?;
+                if direct_application {
+                    builtin.tacit_operands().callback_arity(index)
+                } else {
+                    builtin.ordinary_callback_arity(index)
+                }
+            })
         }
     }
 

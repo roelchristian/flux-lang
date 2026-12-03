@@ -21,6 +21,7 @@ pub(super) enum WitnessedOp {
     Dense(CoreOp),
     Indexed(CoreOp),
     SequencePairMap,
+    AlignedMap,
     Join(CoreOp),
     Relation(CoreOp),
     Combinator(CoreOp),
@@ -42,6 +43,8 @@ pub(super) fn witnessed_op(op: CoreOp) -> Option<WitnessedOp> {
         WitnessedOp::Dense(op)
     } else if array_sequences::handles(op) {
         WitnessedOp::Indexed(op)
+    } else if op == CoreOp::AlignedMap {
+        WitnessedOp::AlignedMap
     } else if op == CoreOp::SequencePairMap {
         WitnessedOp::SequencePairMap
     } else if joins::handles(op) {
@@ -142,6 +145,7 @@ impl Eval<'_> {
                     array_sequences::apply(core, args, inputs, output, self, span)
                 }
             }
+            WitnessedOp::AlignedMap => array::aligned::apply(args, inputs, output, self, span),
             WitnessedOp::SequencePairMap => {
                 self.tick(span)?;
                 let [mapper, left, right]: [V; 3] = args
@@ -413,9 +417,9 @@ impl Eval<'_> {
             IoRead | IoWrite | IoExists | IoPrint | CheckedDiv => {
                 return Err(invariant(span, "checked operation has no implementation"))
             }
-            SequencePairMap | Concat | Distinct | Lookup | Zip | Cartesian | Take | Drop
-            | Slice | Reverse | Flatten | Transpose | Variance | Percentile | Min | Max | All
-            | Any | Fold | Scan => {
+            AlignedMap | SequencePairMap | Concat | Distinct | Lookup | Zip | Cartesian | Take
+            | Drop | Slice | Reverse | Flatten | Transpose | Variance | Percentile | Min | Max
+            | All | Any | Fold | Scan => {
                 return Err(invariant(
                     span,
                     "checked collection operation has no implementation",
@@ -544,6 +548,8 @@ impl Eval<'_> {
             | ArrayMatMul
             | ArrayDiag
             | ArrayRankPair
+            | ArrayRankMany
+            | ArrayCartesianMany
             | ArrayStack
             | ArrayReduceAxes
             | ArrayFoldAxes
