@@ -28,6 +28,7 @@ mod execution;
 mod frames;
 mod host;
 mod host_leaf;
+mod initium;
 mod kernel_call;
 mod measure;
 #[doc(hidden)]
@@ -98,8 +99,11 @@ pub(in crate::hir_eval) struct Eval<'a> {
     pub(in crate::hir_eval) numerical_metrics: Option<NumericalMetrics>,
     resource_watermarks: Option<ResourceWatermarks>,
     execution_metrics: Option<&'a measure::Counters>,
+    #[cfg(feature = "backend-audit")]
+    reference_audit: Option<&'a audit::ReferenceAudit>,
     executable: Option<&'a scalar_vm::Images>,
     vm_requested: bool,
+    vm_startup_active: bool,
 }
 
 impl Eval<'_> {

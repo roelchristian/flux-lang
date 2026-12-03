@@ -23,6 +23,7 @@ pub(crate) use transfer::ReturnSite;
 pub(crate) use host_leaf::HostLeafSite;
 pub(crate) use query_site::{QuerySite, QUERY_DEMAND_PLAN_LIMIT};
 pub(crate) use shape_call::ShapeSite;
+pub(crate) use startup::{ExecutableStartup, StartupStep};
 mod verify;
 
 #[cfg(test)]
@@ -850,6 +851,14 @@ fn reference_entry(node: &super::ExprNode) -> bool {
         )
 }
 
+/// Extra full-image root cohort: source scripts and inspection both use a
+/// suspended wrapper, even when the authored computation yields a value.
+/// Reuse the verified ClosedAction owner/force semantics for a single
+/// integral expression, never treat the bare value as a host action.
+fn scalar_value_root(steps: &[super::Step], result: &Type) -> bool {
+    steps.is_empty() && matches!(result, Type::Prim(Prim::N | Prim::Z))
+}
+
 /// These kernels do not force actions, read the host or invoke callbacks.
 /// The catalogue's purity bit alone would not establish the last property.
 fn scalar_kernel(op: CoreOp) -> bool {
@@ -888,6 +897,13 @@ fn diagnose(span: Span, message: &str) -> Error {
 }
 
 impl ExecutableModule {
+    pub(crate) fn claim_startup<'hir>(
+        &self,
+        ir: ExecutionIr<'hir>,
+    ) -> Result<Option<ExecutableStartup<'hir, '_>>, Error> {
+        ExecutableStartup::claim(ir, self)
+    }
+
     pub(crate) fn closed_root_action(&self) -> Option<(ExprId, FunctionId)> {
         match self.entry {
             Some(Entry::ClosedAction { scope, tail }) => Some((scope, tail)),

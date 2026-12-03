@@ -5,8 +5,10 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 import unittest
+from unittest.mock import patch
 
-from transitus_routes import Probe, audit_summary, metric_rows, observed, probes
+from transitus import REFERENCE_BOUNDARY, REFERENCE_ENV, REFERENCE_MODE, REFERENCE_REFUSALS
+from transitus_routes import Probe, audit_summary, metric_rows, observed, probes, run_probe
 
 
 def audit_row(route="cli", *, legacy=0, vm=4):
@@ -20,12 +22,12 @@ def audit_row(route="cli", *, legacy=0, vm=4):
 
 
 class RouteEvidenceTests(unittest.TestCase):
-    def audit(self, text, route="cli"):
+    def audit(self, text, route="cli", *, strict=False):
         with TemporaryDirectory() as directory:
             path = Path(directory) / "record.jsonl"
             if text is not None:
                 path.write_text(text, encoding="utf-8")
-            return audit_summary(path, Probe(route, "fixture", (), route))
+            return audit_summary(path, Probe(route, "fixture", (), route), strict=strict)
 
     def test_missing_partial_and_duplicate_keys(self):
         row = json.dumps(audit_row())
@@ -51,6 +53,51 @@ class RouteEvidenceTests(unittest.TestCase):
         self.assertFalse(summary["sampled_vm_only"])
         self.assertEqual(summary["backends"], {"vm": 1, "mixed": 1})
         self.assertEqual(summary["counts"]["hir_fallback_entries"], 3)
+
+    def test_available_reference_boundary_blocks_sampled_vm_only(self):
+        row = {**audit_row(), REFERENCE_BOUNDARY: 1}
+        summary = self.audit(json.dumps(row) + "\n")
+        self.assertFalse(summary["sampled_vm_only"])
+
+    def test_sampled_strict_gate_requires_every_true_boundary_attestation(self):
+        valid = {**audit_row("repl"), REFERENCE_BOUNDARY: 0,
+                 REFERENCE_MODE: "strict", REFERENCE_REFUSALS: 0}
+        for unproved in (
+            audit_row("repl"),
+            {**valid, REFERENCE_MODE: "observe"},
+            {**valid, REFERENCE_BOUNDARY: 1},
+            {**valid, REFERENCE_REFUSALS: 1},
+            {**valid, REFERENCE_REFUSALS: True},
+        ):
+            with self.subTest(unproved=unproved):
+                summary = self.audit("".join(json.dumps(row) + "\n" for row in (valid, unproved)),
+                                     "repl", strict=True)
+                self.assertFalse(summary["sampled_vm_only"])
+                self.assertTrue(summary["strict_evidence_errors"][0].startswith("execution 2:"))
+        summary = self.audit((json.dumps(valid) + "\n") * 2, "repl", strict=True)
+        self.assertTrue(summary["sampled_vm_only"])
+        self.assertEqual(summary["strict_evidence_errors"], [])
+
+    def test_sampled_flag_enables_reference_audit_but_not_timing_or_backend_selection(self):
+        calls = []
+
+        def fake_execute(binary, probe, settings):
+            calls.append(settings)
+            if sidecar := settings.get("FLUX_BACKEND_AUDIT"):
+                row = audit_row()
+                if settings.get(REFERENCE_ENV) == "strict":
+                    row.update({REFERENCE_BOUNDARY: 0,
+                                REFERENCE_MODE: "strict", REFERENCE_REFUSALS: 0})
+                Path(sidecar).write_text(json.dumps(row) + "\n")
+            return ("ignore", {}, {"wall_ns": 1})
+
+        with TemporaryDirectory() as directory, \
+                patch("transitus_routes.execute", side_effect=fake_execute):
+            summary = run_probe(Probe("ordinary", "fixture", (), "cli"), ("ref", "cand"), 0,
+                                False, 2, Path(directory) / "strict.jsonl", strict=True)
+        self.assertTrue(summary["audit"]["sampled_vm_only"])
+        self.assertEqual([calls.index(env) for env in calls if REFERENCE_ENV in env], [2])
+        self.assertFalse(any("FLUX_REGISTRUM" in env for env in calls))
 
     def test_metric_duplicates_and_missing_keys(self):
         with self.assertRaises(ValueError):

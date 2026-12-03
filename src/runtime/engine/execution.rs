@@ -50,11 +50,27 @@ enum MatchBinding<'a> {
 
 impl Eval<'_> {
     pub(in crate::hir_eval) fn eval(&mut self, mut id: ExprId, mut env: usize) -> R<V> {
+        #[cfg(feature = "backend-audit")]
+        if self
+            .reference_audit
+            .is_some_and(|audit| audit.enter_reference())
+        {
+            return Err(invariant(
+                self.p.node(id).span,
+                "strict backend audit refused reference evaluator re-entry within an admitted VM region",
+            ));
+        }
         #[cfg(test)]
         if super::scalar_vm::test_reference_entry_forbidden() {
             return Err(invariant(
                 self.p.node(id).span,
                 "strict VM region entered HIR evaluation",
+            ));
+        }
+        if self.vm_startup_active {
+            return Err(invariant(
+                self.p.node(id).span,
+                "reference evaluator entered during VM startup",
             ));
         }
         let p = self.p;

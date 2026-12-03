@@ -97,6 +97,20 @@ pub(super) struct Images {
 }
 
 impl Images {
+    pub(super) fn startup<'hir>(
+        &self,
+        ir: ExecutionIr<'hir>,
+    ) -> R<Option<(&Image, crate::hir::executable::ExecutableStartup<'hir, '_>)>> {
+        let Some(image) = self.scalar[0].as_ref() else {
+            return Ok(None);
+        };
+        Ok(image
+            .code
+            .claim_startup(ir)
+            .map_err(Control::Fatal)?
+            .map(|startup| (image, startup)))
+    }
+
     pub(super) fn closed_root_action(&self, entry: ExprId) -> Option<(&Image, FunctionId)> {
         [0, 2].into_iter().find_map(|index| {
             let image = self.scalar[index].as_ref()?;
@@ -1117,6 +1131,8 @@ impl<'a> Machine<'a> {
         mut on_root_return: Option<&mut RootReturn<'a, 'h, '_>>,
     ) -> R<V> {
         use super::call_args::CallArgs;
+        #[cfg(feature = "backend-audit")]
+        let _reference_scope = eval.reference_audit.map(|audit| audit.machine());
         eval.record(Event::VmImageEntry);
         #[cfg(test)]
         let _construction_watch = constructio::watch::machine();

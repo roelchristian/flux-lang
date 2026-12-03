@@ -89,9 +89,32 @@ the audit and runner reject it, even if all observed output agrees.
 The runner checks that the audit does not change values, output, fault or
 exit, requires positive route/feature attribution, and rejects nonzero
 fallback, unadmitted evidence or unsupported execution on any row.
-For multiple executions in one process the runner requires witnessed
-records independently (exactly two evaluated REPL inputs and five
-embedding executions). Exactly one taken path does not certify all variants.
+It requires bounded, complete UTF-8 JSONL, rejects duplicate keys, and
+checks the scalar path against actual VM instructions. The audit is a
+runtime observation from the supplied artifact, not independent build
+provenance.
+
+For the audited qualification execution only, the runner requests
+`FLUX_BACKEND_AUDIT_REFERENCE=strict`. Each row must explicitly report
+`reference_audit: "strict"` and zero for both `reference_eval_entries`
+and `reference_reentries_refused`. Existing `hir_eval_entries` counts
+HIR node dispatch, not entry into `Eval::eval`: the first decision inside
+that method might enter a VM island without dispatching a HIR node.
+The optional witness measures true entry before that decision. While an
+admitted VM is active it refuses reference re-entry; elsewhere it records
+it without enrolling or selecting a backend. An absent zero is not
+evidence. Calibration still accepts the unchanged legacy schema-2 rows
+without this opt-in. See [PROBATIO-REFERENCE.md](PROBATIO-REFERENCE.md).
+
+For multiple executions in one process the runner binds witness requirements
+to ordered observations: exactly two evaluated REPL inputs and five
+embedding executions (source, prepared without force, prepared denied,
+admitted replay and cancelled execution of a prepared program). Evidence from one row
+does not count for another. A required zero operation count must be present
+rather than inferred from a missing field. Separate `check` and REPL
+`:type` invocations must produce no sidecar at all. These tests do not
+claim coverage of unexercised HIR variants or prove correctness of the
+underlying instrumentation.
 
 ### Current implementation of the witness
 

@@ -206,10 +206,8 @@ impl<'a> Verify<'a> {
                     && reference_entry(source.node(body)) => {}
             (Some(root), Some(Entry::ClosedAction { scope, tail })) => {
                 let root_index = result.owners.len();
-                if root != scope || tail.0 as usize != root_index || !result.globals.is_empty() {
-                    return Err(invalid(
-                        "closed action cannot claim a foreign root or global initializer",
-                    ));
+                if root != scope || tail.0 as usize != root_index {
+                    return Err(invalid("closed action cannot claim a foreign root"));
                 }
                 let root = source.node(root);
                 let (
@@ -227,9 +225,21 @@ impl<'a> Verify<'a> {
                     .functions
                     .get(root_index)
                     .ok_or_else(|| invalid("missing closed root tail"))?;
+                let closed = result.globals.is_empty()
+                    && matches!(expected.as_ref(), Type::Prim(Prim::N | Prim::Unit));
+                // Declaration ownership, scheme agreement and global order
+                // are verified above. A full root can only use startup's
+                // independently claimable scalar initializer cohort.
+                let value = scalar_value_root(steps, expected)
+                    && image.globals.iter().all(|id| {
+                        image
+                            .functions
+                            .get(id.0 as usize)
+                            .is_some_and(|def| matches!(def.result, Ty::Scalar(_)))
+                    });
                 if steps.len() > MAX_ROOT_LOCALS
                     || !steps.is_empty() && function.registers.len() > MAX_ROOT_LOCAL_REGISTERS
-                    || !matches!(expected.as_ref(), Type::Prim(Prim::N | Prim::Unit))
+                    || !closed && !value
                     || source.node(*body).ty != **expected
                     || function.origin != (Origin::RootActionTail { scope })
                     || function.arity != 0

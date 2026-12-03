@@ -791,9 +791,41 @@ fn closed_root_action_owns_a_verified_scalar_tail() {
 }
 
 #[test]
+fn integral_value_root_and_eager_startup_have_separate_checked_owners() {
+    let parsed = crate::parser::parse("base := 20z\n! =>\n    + base 22z\n").unwrap();
+    let ready = prepare(&parsed, Mode::Inspection).unwrap();
+    let ir = ready.execution_ir();
+    let scope = ir.program().entry.unwrap();
+    let image = ExecutableModule::admit(ir).unwrap().unwrap();
+    assert_eq!(image.globals, [FunctionId(0)]);
+    assert_eq!(image.closed_root_action(), Some((scope, FunctionId(1))));
+    assert_eq!(image.claim_startup(ir).unwrap().unwrap().steps().count(), 1);
+
+    let mut forged = lower::module(ir).unwrap();
+    forged.entry = Some(Entry::ClosedAction {
+        scope,
+        tail: FunctionId(0),
+    });
+    assert!(verify::module(ir, &forged).is_err());
+
+    let mut forged = lower::module(ir).unwrap();
+    forged.globals[0] = FunctionId(1);
+    assert!(verify::module(ir, &forged).is_err());
+
+    // Unsupported root code must not erase the earlier full scalar
+    // declaration/startup image or construct an unchecked root claim.
+    let parsed = crate::parser::parse("base := 20z\n! =>\n    # [base]\n").unwrap();
+    let ready = prepare(&parsed, Mode::Script).unwrap();
+    let ir = ready.execution_ir();
+    let prior = ExecutableModule::admit(ir).unwrap().unwrap();
+    assert_eq!(prior.entry, ir.program().entry.map(Entry::Reference));
+    assert!(prior.claim_startup(ir).unwrap().is_some());
+}
+
+#[test]
 fn closed_root_action_declines_other_action_or_binding_contracts() {
     for source in [
-        "value := 1n\n! =>\n    value\n",
+        "value := 1n\n! =>\n    local_value := value\n    local_value\n",
         "! =>\n    value := [1n]\n    # value\n",
         "!^ =>\n    ! print 1n\n",
         "!^ =>\n    1n\n",

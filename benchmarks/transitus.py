@@ -30,10 +30,26 @@ MAX_RATIO = 1.10
 COUNTS = ("image_entries", "vm_instructions", "hir_eval_entries", "hir_fallback_entries",
           "hir_root_action_entries", "unsupported_entries")
 FORBIDDEN = COUNTS[2:]
+# Schema 2 observes HIR dispatch; the qualification candidate must also
+# attest entry to the recursive evaluator, including VM islands reached
+# before a HIR node dispatch. A legacy audit cannot imply this count is zero.
+REFERENCE_BOUNDARY = "reference_eval_entries"
+REFERENCE_REFUSALS = "reference_reentries_refused"
+REFERENCE_MODE = "reference_audit"
+REFERENCE_ENV = "FLUX_BACKEND_AUDIT_REFERENCE"
+MAX_AUDIT_BYTES = 256 * 1024
+EXECUTION_COUNTS = {"cli": 1, "phases": 1, "profile": 1, "repl": 2, "embedding": 5}
 # This census sizes what must be independently reviewed; dynamic samples cannot
 # certify all admitted instruction/type/evidence classes. See TRANSITUS.md.
 CENSUS = {"hir_nodes", "types_and_evidence", "scalar_ops", "native_operations",
           "callbacks", "effects_and_control", "entry_points", "production_reachability"}
+
+
+@dataclass(frozen=True)
+class Witness:
+    name: str
+    positive: tuple[str, ...] = ()
+    exact: tuple[tuple[str, int], ...] = ()
 
 
 @dataclass(frozen=True)
@@ -45,8 +61,9 @@ class Case:
     stdin: bytes = b""
     env: dict = field(default_factory=dict)
     paths: tuple = ("scalar",)
-    route: str = "cli"
+    route: str | None = "cli"
     status: int = 0
+    witnesses: tuple[Witness, ...] = ()
 
 
 def script(name, stdout, *, case=None, errors=(), stdin=b"", env=None, paths=("scalar",)):
@@ -120,10 +137,35 @@ def corpus_cases():
         folder = BENCH / "oeconomia" / f"composite-{kind}"
         yield Case(kind, (str(folder / "canonical.flx"),), (folder / "expected.stdout").read_bytes(),
                    paths=paths)
+    session = (CORPUS / "session.txt").read_bytes()
     yield Case("repl-session", ("repl",), b"z\n42 : z\n3 : z\n",
                diagnostics=(b"<repl>:1:15:", b"`;` is reserved"),
-               stdin=(CORPUS / "session.txt").read_bytes(), paths=("direct_call",),
-               route="repl")
+               stdin=session, route="repl", paths=(),
+               witnesses=(
+                   Witness("first expression after :type", ("direct_call",)),
+                   Witness("second expression after rejected declaration", ("direct_call",)),
+               ))
+    yield Case("check-does-not-execute", ("check", str(CORPUS / "controller.flx")),
+               b"", paths=(), route=None)
+    yield Case("repl-type-does-not-execute", ("repl",), b"z\n",
+               stdin=b"".join(session.splitlines(keepends=True)[:2]) + b":quit\n",
+               paths=(), route=None)
+
+
+def embedding_case():
+    # This order is the executable observation order in transitus/probe.rs.
+    # The final forged HIR admission is non-executing and must not add a row.
+    return Case(
+        "embedding", (),
+        b"embedding: source, prepared, admitted, authority, replay, cancel, malformed HIR\n",
+        route="embedding", paths=(), witnesses=(
+            Witness("source API", ("source_api", "host_force")),
+            Witness("prepared, unforced host suspension", ("prepared_api",), (("host_force", 0),)),
+            Witness("prepared, denied grant", ("prepared_api", "authority_guard")),
+            Witness("admitted HIR, ordered replay", ("admitted_api", "host_force", "authority_guard")),
+            Witness("prepared, cancellation", ("prepared_api", "host_force", "cancel")),
+        ),
+    )
 
 
 def process(binary, args, env, stdin=b""):
@@ -141,52 +183,132 @@ def golden(case, result):
         raise ValueError(f"{case.name} golden mismatch: {fingerprint(result)!r}")
 
 
-def read_audit(file, route, paths, *, strict=True):
-    if not file.is_file():
-        raise ValueError("candidate produced no independent backend audit")
-    rows = [json.loads(line) for line in file.read_text(encoding="utf-8").splitlines()]
-    expected = {"cli": 1, "phases": 1, "profile": 1, "repl": 2, "embedding": 5}[route]
-    if len(rows) != expected:
-        raise ValueError(f"expected {expected} execution records, got {len(rows)}")
+def unique_pairs(pairs):
+    result = {}
+    for name, value in pairs:
+        if name in result:
+            raise ValueError(f"duplicate backend audit key: {name}")
+        result[name] = value
+    return result
+
+
+def reject_constant(value):
+    raise ValueError(f"non-JSON audit value: {value}")
+
+
+def read_audit(file, route, paths, *, strict=True, witnesses=(), include_records=False):
+    if route is None:
+        if paths or witnesses:
+            raise ValueError("non-executing probe must not require runtime witnesses")
+        if file.exists() or file.is_symlink():
+            raise ValueError("non-executing probe produced a backend audit")
+        return {"executions": 0, "paths": {}, "counts": dict.fromkeys(COUNTS, 0), "backends": {}}
+    if file.is_symlink() or not file.is_file():
+        raise ValueError("candidate produced no regular independent backend audit")
+    with file.open("rb") as source:
+        raw = source.read(MAX_AUDIT_BYTES + 1)
+    if not raw.endswith(b"\n") or len(raw) > MAX_AUDIT_BYTES:
+        raise ValueError("empty, incomplete or oversized backend audit")
+    lines = raw[:-1].split(b"\n")
+    expected = EXECUTION_COUNTS[route]
+    if len(lines) != expected:
+        raise ValueError(f"expected {expected} execution records, got {len(lines)}")
+    if witnesses and len(witnesses) != expected:
+        raise ValueError(f"expected {expected} per-execution witness contracts for {route}")
+    if strict and ((expected > 1 and not witnesses) or (witnesses and paths)):
+        raise ValueError("strict audits require unambiguous per-execution, not pooled, witnesses")
     total = {}
     counts = dict.fromkeys(COUNTS, 0)
+    if strict:
+        counts[REFERENCE_BOUNDARY] = 0
     backends = {}
-    for row in rows:
-        if (not isinstance(row, dict) or type(row.get("schema")) is not int
-                or row["schema"] != 2 or row.get("route") != route):
-            raise ValueError(f"wrong audit schema or route: {row!r}")
-        if any(type(row.get(name)) is not int or row[name] < 0 for name in COUNTS):
-            raise ValueError("invalid audit counters")
-        if row["hir_fallback_entries"] > row["hir_eval_entries"]:
-            raise ValueError("fallback entered without a recorded HIR dispatch")
-        if row["vm_instructions"] and not row["image_entries"]:
-            raise ValueError("VM instruction recorded without an image entry")
-        if row["image_entries"] and row["unsupported_entries"]:
-            raise ValueError("image execution recorded after all lowering declined")
-        hir = row["hir_eval_entries"] or row["hir_root_action_entries"]
-        vm = row["vm_instructions"]
-        backend = ("mixed" if vm else "hir") if hir else ("vm" if vm else "none")
-        if row.get("backend") != backend:
-            raise ValueError(f"audit backend contradicts observed execution: {row!r}")
-        if strict and backend != "vm":
-            raise ValueError(f"execution is not VM-only: {row!r}")
-        if strict and any(row[name] for name in FORBIDDEN):
-            raise ValueError("legacy evaluator, fallback or unsupported execution observed")
-        events = row.get("paths")
-        if not isinstance(events, dict) or any(type(n) is not int or n < 0
-                                               for n in events.values()):
-            raise ValueError("invalid feature census")
+    records = []
+    contracts = []
+    for i, line in enumerate(lines):
+        witness = witnesses[i] if witnesses else Witness("execution", paths)
+        try:
+            row = json.loads(line.decode("utf-8"), object_pairs_hook=unique_pairs,
+                             parse_constant=reject_constant)
+            events, backend = validate_audit_row(row, route, witness, strict)
+        except ValueError as error:
+            raise ValueError(f"execution {i + 1} ({witness.name}): {error}") from error
         for key, count in events.items():
             total[key] = total.get(key, 0) + count
         for key in counts:
             counts[key] += row[key]
         backends[backend] = backends.get(backend, 0) + 1
-    if strict and (missing := set(paths).difference(k for k, n in total.items() if n > 0)):
-        raise ValueError(f"candidate did not exercise {sorted(missing)}")
-    return {"executions": len(rows), "paths": total, "counts": counts, "backends": backends}
+        if include_records or strict:
+            records.append(row)
+        if strict:
+            contracts.append({"scenario": witness.name, "positive": witness.positive,
+                              "exact": dict(witness.exact)})
+    result = {"executions": len(lines), "paths": total, "counts": counts, "backends": backends}
+    if include_records or strict:
+        result["records"] = records
+    if strict:
+        result["witness_contracts"] = contracts
+    return result
+
+
+def validate_audit_row(row, route, witness, strict):
+    if (type(row) is not dict or type(row.get("schema")) is not int
+            or row["schema"] != 2 or row.get("route") != route):
+        raise ValueError("wrong audit schema or route")
+    if any(type(row.get(name)) is not int or row[name] < 0 for name in COUNTS):
+        raise ValueError("invalid audit counters")
+    if row["hir_fallback_entries"] > row["hir_eval_entries"]:
+        raise ValueError("fallback entered without a recorded HIR dispatch")
+    if row["vm_instructions"] and not row["image_entries"]:
+        raise ValueError("VM instruction recorded without an image entry")
+    if row["image_entries"] and row["unsupported_entries"]:
+        raise ValueError("image execution recorded after all lowering declined")
+    hir = row["hir_eval_entries"] or row["hir_root_action_entries"]
+    vm = row["vm_instructions"]
+    backend = ("mixed" if vm else "hir") if hir else ("vm" if vm else "none")
+    if row.get("backend") != backend:
+        raise ValueError("audit backend contradicts observed execution")
+    if strict and (backend != "vm" or any(row[name] for name in FORBIDDEN)):
+        raise ValueError("execution is not VM-only: HIR dispatch, root driver, fallback or decline")
+    boundary = row.get(REFERENCE_BOUNDARY)
+    if (strict or REFERENCE_BOUNDARY in row) and (type(boundary) is not int or boundary < 0):
+        raise ValueError(f"missing or invalid {REFERENCE_BOUNDARY} boundary count")
+    if strict:
+        if row.get(REFERENCE_MODE) != "strict":
+            raise ValueError("missing strict reference audit attestation")
+        refusals = row.get(REFERENCE_REFUSALS)
+        if type(refusals) is not int or refusals < 0 or refusals > boundary:
+            raise ValueError(f"missing or invalid {REFERENCE_REFUSALS} boundary count")
+        if boundary:
+            raise ValueError("execution entered the reference evaluator before node dispatch")
+    events = row.get("paths")
+    if (type(events) is not dict or any(type(n) is not int or n < 0 for n in events.values())
+            or events.get("scalar") != vm):
+        raise ValueError("missing or inconsistent scalar dispatch witness, or invalid feature census")
+    if strict:
+        for name in witness.positive:
+            if events.get(name, 0) == 0:
+                raise ValueError(f"missing positive {name} witness")
+        for name, count in witness.exact:
+            # An absent zero is unmeasured, not proof that the operation did not run.
+            if events.get(name) != count:
+                raise ValueError(f"expected exactly {count} {name} witnesses")
+    return events, backend
+
+
+def audit_settings(settings, proof, *, strict):
+    # Preview continues to request the legacy schema-2 record. Strict mode is
+    # only active during the separately checked instrumented execution.
+    env = {**settings, "FLUX_BACKEND_AUDIT": str(proof)}
+    if strict:
+        env[REFERENCE_ENV] = "strict"
+    else:
+        env.pop(REFERENCE_ENV, None)
+    return env
 
 
 def compare(case, reference, candidate, optimize, *, baseline, switches, proof=None, strict=True):
+    if proof is not None and (proof.exists() or proof.is_symlink()):
+        raise ValueError(f"{case.name} refusing stale backend audit")
     settings = {**case.env, "FLUX_OPTIMIZE": str(optimize), "NO_COLOR": "1"}
     ref_env = process_env({**settings, **baseline})
     cand_env = process_env({**settings, **switches})
@@ -199,10 +321,10 @@ def compare(case, reference, candidate, optimize, *, baseline, switches, proof=N
                          f"{fingerprint(cand)!r}")
     if proof is None:
         return None
-    audited = process(candidate, case.args, {**cand_env, "FLUX_BACKEND_AUDIT": str(proof)}, case.stdin)
+    audited = process(candidate, case.args, audit_settings(cand_env, proof, strict=strict), case.stdin)
     if fingerprint(audited) != fingerprint(cand):
         raise ValueError(f"{case.name} audit changed the observation")
-    return read_audit(proof, case.route, case.paths, strict=strict)
+    return read_audit(proof, case.route, case.paths, strict=strict, witnesses=case.witnesses)
 
 
 def measure(binary, path, env, *, vm=False):
@@ -250,13 +372,15 @@ def perf_report(reference, candidate, root, runs, switches, baseline, *, strict)
         if strict:
             expected = PACKED[name]
             proof = root / f"{name}.jsonl"
-            audited = process(candidate, (path,), {**envs[1], "FLUX_BACKEND_AUDIT": str(proof)})
+            phase_proof = root / f"{name}-phases.jsonl"
+            if any(file.exists() or file.is_symlink() for file in (proof, phase_proof)):
+                raise ValueError(f"{name} refusing stale packed backend audit")
+            audited = process(candidate, (path,), audit_settings(envs[1], proof, strict=True))
             if fingerprint(audited) != (0, b"", b""):
                 raise ValueError(f"{name} audit affected its numerical assertion")
             read_audit(proof, "cli", expected)
-            proof = root / f"{name}-phases.jsonl"
-            measure(candidate, path, {**envs[1], "FLUX_BACKEND_AUDIT": str(proof)}, vm=True)
-            read_audit(proof, "phases", expected)
+            measure(candidate, path, audit_settings(envs[1], phase_proof, strict=True), vm=True)
+            read_audit(phase_proof, "phases", expected)
         a, b = paired_samples(
             [lambda: measure(reference, path, envs[0]),
              lambda: measure(candidate, path, envs[1], vm=strict)],
@@ -402,9 +526,9 @@ def main():
                 profile_audit = None
                 if args.cutover or args.audit_preview:
                     proof = work / f"profile-{optimize}.jsonl"
-                    audited = resource_profile(candidate, process_env({
-                        **settings, **switches, "FLUX_BACKEND_AUDIT": str(proof),
-                    }))
+                    audited = resource_profile(candidate, audit_settings(
+                        process_env({**settings, **switches}), proof, strict=args.cutover,
+                    ))
                     if audited != expected_profile:
                         raise ValueError("audit changed the logical profile")
                     profile_audit = read_audit(
@@ -423,10 +547,7 @@ def main():
             ]
             if args.reference_probe:
                 modes.append((
-                    Case("embedding", (),
-                         b"embedding: source, prepared, admitted, authority, replay, cancel, malformed HIR\n",
-                         route="embedding", paths=("source_api", "prepared_api", "admitted_api",
-                                                    "host_force", "authority_guard", "cancel")),
+                    embedding_case(),
                     args.reference_probe.resolve(), args.candidate_probe.resolve(), {},
                 ))
             for case, old, new, env in modes:

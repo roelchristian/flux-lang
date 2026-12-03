@@ -17,6 +17,7 @@ pub fn flux() -> Command {
     command.env_remove("FLUX_HISTORICAL_SYNTAX");
     command.env_remove("FLUX_EXECUTION_METRICS");
     command.env_remove("FLUX_BACKEND_AUDIT");
+    command.env_remove("FLUX_BACKEND_AUDIT_REFERENCE");
     command.env_remove("FLUX_REGISTRUM");
     command
 }
