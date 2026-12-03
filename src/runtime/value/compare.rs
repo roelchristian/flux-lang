@@ -322,7 +322,9 @@ fn borrowed_record_key_equal(
 
 fn atomic_equal(a: &V, b: &V) -> Option<bool> {
     Some(match (a, b) {
-        (V::Exact(a), V::Exact(b)) => a.n == b.n && a.d == b.d,
+        (V::Exact(a), V::Exact(b)) => {
+            a.numerator() == b.numerator() && a.denominator() == b.denominator()
+        }
         (V::Exact(_) | V::Wide(_), V::Exact(_) | V::Wide(_)) => {
             order(a, b).is_ok_and(|v| v.is_eq())
         }
@@ -372,7 +374,7 @@ pub(in crate::hir_eval) fn key_with_budget(v: &V, budget: &mut usize, depth: usi
     }
     *budget = budget.checked_sub(std::mem::size_of::<Key>())?;
     Some(match v {
-        V::Exact(x) => Key::Num(x.n, x.d),
+        V::Exact(x) => Key::Num(x.numerator(), x.denominator()),
         V::Wide(_) => {
             let q = wide::ratio(v).ok()?;
             let bytes = (q.numer().bits() + q.denom().bits()).div_ceil(8);

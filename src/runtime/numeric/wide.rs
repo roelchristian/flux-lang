@@ -28,7 +28,7 @@ pub(in crate::hir_eval) fn guard_inline(value: Exact) -> NumericResult<Exact> {
     let limit = max_bits();
     if limit < 128 {
         let bits = |n: i128| u64::from(u128::BITS - n.unsigned_abs().leading_zeros());
-        if bits(value.n).max(bits(value.d)) > limit {
+        if bits(value.numerator()).max(bits(value.denominator())) > limit {
             return Err(RESOURCE);
         }
     }
@@ -65,7 +65,9 @@ pub(in crate::hir_eval) fn guard_embedded(value: V) -> NumericResult<V> {
     while let Some(next) = pending.pop() {
         match next {
             Next::Value(item) => match item {
-                V::Exact(n) if bits(n.n).max(bits(n.d)) > limit => return Err(RESOURCE),
+                V::Exact(n) if bits(n.numerator()).max(bits(n.denominator())) > limit => {
+                    return Err(RESOURCE)
+                }
                 V::Sequence(xs) | V::Tuple(xs) => pending.push(Next::Items(xs, 0)),
                 V::Table(table) => pending.push(Next::Table(table, 0)),
                 V::Dense(xs) => pending.push(Next::Dense(xs, 0)),
@@ -210,7 +212,9 @@ pub(in crate::hir_eval) fn parse_int(s: &str) -> NumericResult<BigInt> {
 }
 pub(in crate::hir_eval) fn ratio(v: &V) -> NumericResult<BigRational> {
     Ok(match v {
-        V::Exact(x) => BigRational::new_raw(BigInt::from(x.n), BigInt::from(x.d)),
+        V::Exact(x) => {
+            BigRational::new_raw(BigInt::from(x.numerator()), BigInt::from(x.denominator()))
+        }
         V::Wide(x) => match x.repr() {
             Wide::Exact { ratio, .. } => ratio.clone(),
             Wide::Decimal(x) => x.exact()?,
@@ -240,7 +244,7 @@ pub(in crate::hir_eval) fn ratio_value(ratio: BigRational, domain: Domain) -> Nu
         _ => {}
     }
     if let (Some(n), Some(d)) = (ratio.numer().to_i128(), ratio.denom().to_i128()) {
-        Ok(V::Exact(Exact { n, d, domain }))
+        Ok(V::Exact(Exact::from_reduced(n, d, domain)))
     } else {
         TrackedWide::admit(Wide::Exact { ratio, domain })
     }
@@ -258,11 +262,11 @@ pub(in crate::hir_eval) fn integral(v: &V) -> NumericResult<BigInt> {
 /// Cap a repetition count at the host's index width without cloning wide values.
 pub(in crate::hir_eval) fn iteration_count(value: &V) -> NumericResult<usize> {
     match value {
-        V::Exact(Exact {
-            n,
-            d: 1,
-            domain: Domain::Natural,
-        }) if *n >= 0 => Ok(usize::try_from(*n).unwrap_or(usize::MAX)),
+        V::Exact(n)
+            if n.domain == Domain::Natural && n.denominator() == 1 && n.numerator() >= 0 =>
+        {
+            Ok(usize::try_from(n.numerator()).unwrap_or(usize::MAX))
+        }
         V::Wide(w) => match w.repr() {
             Wide::Exact {
                 ratio,
@@ -303,7 +307,7 @@ impl<'a> Input<'a> {
     fn bits(&self) -> (u128, u128) {
         let bits = |n: i128| u128::from(u128::BITS - n.unsigned_abs().leading_zeros());
         match self {
-            Self::Inline(n) => (bits(n.n), bits(n.d)),
+            Self::Inline(n) => (bits(n.numerator()), bits(n.denominator())),
             Self::Rational(n) => (u128::from(n.numer().bits()), u128::from(n.denom().bits())),
             Self::Decimal(n) => (u128::from(n.storage_bits()), weighted::ten_bits(n.scale())),
         }
@@ -315,7 +319,9 @@ impl<'a> Input<'a> {
 
     fn signed_unit(&self) -> Option<i8> {
         match self {
-            Self::Inline(n) if n.n.unsigned_abs() == n.d as u128 => Some(n.n.signum() as i8),
+            Self::Inline(n) if n.numerator().unsigned_abs() == n.denominator() as u128 => {
+                Some(n.numerator().signum() as i8)
+            }
             Self::Rational(n) if n.numer().magnitude() == n.denom().magnitude() => {
                 Some(if n.is_negative() { -1 } else { 1 })
             }
@@ -327,7 +333,7 @@ impl<'a> Input<'a> {
     // Leave the old normalized-rational check for any mixed internal callers.
     fn integral(&self) -> Option<bool> {
         match self {
-            Self::Inline(n) => Some(n.d == 1),
+            Self::Inline(n) => Some(n.denominator() == 1),
             Self::Rational(n) => Some(n.is_integer()),
             Self::Decimal(_) => None,
         }
@@ -337,15 +343,17 @@ impl<'a> Input<'a> {
         // Only typed n results use this guard; their operands are
         // integral and nonnegative before either path executes.
         match (self, rhs) {
-            (Self::Inline(a), Self::Inline(b)) if a.d == 1 && b.d == 1 => Some(a.n.cmp(&b.n)),
+            (Self::Inline(a), Self::Inline(b)) if a.denominator() == 1 && b.denominator() == 1 => {
+                Some(a.numerator().cmp(&b.numerator()))
+            }
             (Self::Rational(a), Self::Rational(b)) if a.is_integer() && b.is_integer() => {
                 Some(a.numer().cmp(b.numer()))
             }
-            (Self::Inline(a), Self::Rational(b)) if a.d == 1 && b.is_integer() => {
-                Some(BigInt::from(a.n).cmp(b.numer()))
+            (Self::Inline(a), Self::Rational(b)) if a.denominator() == 1 && b.is_integer() => {
+                Some(BigInt::from(a.numerator()).cmp(b.numer()))
             }
-            (Self::Rational(a), Self::Inline(b)) if a.is_integer() && b.d == 1 => {
-                Some(a.numer().cmp(&BigInt::from(b.n)))
+            (Self::Rational(a), Self::Inline(b)) if a.is_integer() && b.denominator() == 1 => {
+                Some(a.numer().cmp(&BigInt::from(b.numerator())))
             }
             _ => None,
         }

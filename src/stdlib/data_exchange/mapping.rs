@@ -487,7 +487,7 @@ fn check_integer(magnitude: u64) -> Result<()> {
 
 fn integer(value: &V, expect: Domain) -> Result<i128> {
     match value {
-        V::Exact(v) if v.domain == expect && v.d == 1 => Ok(v.n),
+        V::Exact(v) if v.domain == expect && v.denominator() == 1 => Ok(v.numerator()),
         V::Wide(v) => match v.repr() {
             Wide::Exact { ratio, domain } if *domain == expect && ratio.is_integer() => {
                 ratio.numer().to_i128().ok_or_else(|| {

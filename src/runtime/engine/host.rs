@@ -554,7 +554,7 @@ fn finish(program: &HirProgram, mut value: V) -> Result<Output, Error> {
             .ok()
             .and_then(|n| n.to_u8())
             .ok_or_else(|| error(span, "entry exit status must be from 0 to 255").into_error())?,
-        V::Exact(n) if n.d == 1 => u8::try_from(n.n)
+        V::Exact(n) if n.denominator() == 1 => u8::try_from(n.numerator())
             .map_err(|_| error(span, "entry exit status must be from 0 to 255").into_error())?,
         _ => {
             return Err(

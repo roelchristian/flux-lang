@@ -17,7 +17,7 @@ enum Alternative {
 
 fn alternative(value: &V, span: Span) -> Result<Alternative> {
     match value {
-        V::Exact(x) if x.d == 1 => match x.n {
+        V::Exact(x) if x.denominator() == 1 => match x.numerator() {
             -1 => Ok(Alternative::Lower),
             0 => Ok(Alternative::TwoSided),
             1 => Ok(Alternative::Upper),
