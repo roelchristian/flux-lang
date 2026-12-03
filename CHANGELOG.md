@@ -20,6 +20,9 @@ for later snapshots.
 
 ## Unreleased
 
+- **0.90.01:** Lift direct complex and named scalar calls over
+  sequences or dense arrays, preserving strict alignment and broadcasting.
+
 - **Expurgatio:** Remove the obsolete canonical-mode flag, Rust syntax
   selectors and no-op preparation policy. Successful preparation exposes
   checked HIR directly.

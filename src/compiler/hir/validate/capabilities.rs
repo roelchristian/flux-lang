@@ -5,7 +5,7 @@ use crate::hir::{program::NominalLayout, Definition, ExprKind, ExprNode, Step, T
 use crate::resolve::SymbolId;
 use crate::types::{
     nominal_context_requirements, Capabilities, CapabilityMember, Class, Constraint,
-    ConstructorHead, ConstructorHeadRef, NominalId, Prim, Row, Type,
+    ConstructorHead, ConstructorHeadRef, NominalId, Prim, Row, Scheme, Type,
 };
 const QUERY_TYPE_ID: usize = usize::MAX - 128;
 const STREAM_TYPE_ID: usize = usize::MAX - 130;
@@ -249,6 +249,10 @@ impl<'a> CheckedCapabilities<'a> {
             .flatten()
     }
 
+    pub(super) fn declared_scheme(&self, id: SymbolId) -> Option<&Scheme> {
+        self.definitions().get(&id).map(|def| &def.scheme)
+    }
+
     pub(super) fn visit(&self, i: usize, node: &ExprNode) -> Result<(), Error> {
         self.current.set(i);
         let (id, actual) = match &node.kind {
@@ -259,6 +263,10 @@ impl<'a> CheckedCapabilities<'a> {
         let Some(def) = self.definitions().get(id) else {
             return Ok(());
         };
+        let scalar_lift = matches!(
+            &node.evidence,
+            Some(crate::core::operation::Operation::ScalarLift)
+        );
         let mut classes = def
             .scheme
             .constraints
@@ -266,10 +274,11 @@ impl<'a> CheckedCapabilities<'a> {
             .filter(|c| {
                 matches!(c.class, Class::Eq | Class::Hash | Class::Exact)
                     || c.class.contextual().is_some()
+                    || (scalar_lift && c.class == Class::Num)
             })
             .peekable();
         let has_constructor = def.scheme.ty.contains_abstract_constructor();
-        if classes.peek().is_none() && !has_constructor {
+        if classes.peek().is_none() && !has_constructor && !scalar_lift {
             return Ok(());
         }
         let bad = || {

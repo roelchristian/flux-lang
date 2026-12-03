@@ -50,7 +50,7 @@ impl AlgebraSignature {
         !matches!(self.output, AlgebraOutput::Eye) && !self.complex()
     }
 
-    fn complex(self) -> bool {
+    pub(crate) fn complex(self) -> bool {
         matches!(
             self.output,
             AlgebraOutput::Complex | AlgebraOutput::ComplexComponent

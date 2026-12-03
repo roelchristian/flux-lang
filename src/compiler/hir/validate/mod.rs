@@ -210,6 +210,107 @@ fn check_arity(expected: usize, received: usize, span: Span) -> Result<(), Error
     Ok(())
 }
 
+/// Independently check the unlifted callable and its one-level pointwise
+/// application. A forged witness cannot change the callee's signature or
+/// reinterpret an action, an aggregate or a residual function as a scalar.
+fn scalar_lift_signature(
+    p: &HirProgram,
+    capabilities: &capabilities::CheckedCapabilities<'_>,
+    target: &Target,
+    args: &[ExprId],
+    node: &super::ExprNode,
+) -> Result<(), Error> {
+    let bad = || invalid(node.span, "invalid HIR scalar lifting signature");
+    let sig = node.callee_type.as_ref().ok_or_else(bad)?;
+    let check_scalar = |ty: &Type| match ty {
+        Type::Prim(_) => Ok(()),
+        Type::Var(_) => capabilities.require(crate::types::Class::Num, ty, node.span),
+        _ => Err(bad()),
+    };
+    let mut result = sig;
+    let mut inputs = Vec::with_capacity(args.len());
+    let mut sequence = false;
+    let mut dense = false;
+    let mut bottom = false;
+    for arg in args {
+        let Type::Fun(formal, tail) = result else {
+            return Err(bad());
+        };
+        check_scalar(formal)?;
+        let scalar = match &p.node(*arg).ty {
+            Type::Never => {
+                bottom = true;
+                formal.as_ref()
+            }
+            Type::Seq(item) => {
+                sequence = true;
+                item.as_ref()
+            }
+            ty if ty.array_element().is_some() => {
+                dense = true;
+                ty.array_element().expect("known dense input")
+            }
+            ty => ty,
+        };
+        if scalar != formal.as_ref() {
+            return Err(bad());
+        }
+        result = tail;
+        inputs.push(formal.as_ref());
+    }
+    if sequence == dense {
+        return Err(bad());
+    }
+    check_scalar(result)?;
+    match target {
+        Target::Symbol(id) => {
+            // The declared scheme must itself describe scalars. A forged
+            // call may not disguise an unconstrained polymorphic callable
+            // as scalar merely by picking a primitive instance.
+            let scheme = capabilities.declared_scheme(*id).ok_or_else(bad)?;
+            let declared_scalar = |ty: &Type| {
+                matches!(ty, Type::Prim(_))
+                    || (matches!(ty, Type::Var(_))
+                        && scheme
+                            .constraints
+                            .iter()
+                            .any(|c| c.ty == *ty && c.class.entails(crate::types::Class::Num)))
+            };
+            let mut rest = &scheme.ty;
+            for _ in args {
+                let Type::Fun(input, tail) = rest else {
+                    return Err(bad());
+                };
+                if !declared_scalar(input) {
+                    return Err(bad());
+                }
+                rest = tail;
+            }
+            if !declared_scalar(rest) {
+                return Err(bad());
+            }
+        }
+        Target::Builtin(op) => {
+            let spec = builtins::for_operation(*op).ok_or_else(bad)?;
+            if !spec.algebra_signature().is_some_and(|sig| sig.complex()) {
+                return Err(bad());
+            }
+            algebra_signature(spec, &inputs, result, node.span)?;
+        }
+        _ => return Err(bad()),
+    }
+    let output = match &node.ty {
+        Type::Never if bottom => return Ok(()),
+        Type::Seq(item) if sequence && !bottom => Some(item.as_ref()),
+        ty if dense && !bottom => ty.array_element(),
+        _ => None,
+    };
+    if output != Some(result) {
+        return Err(bad());
+    }
+    Ok(())
+}
+
 fn target(
     p: &HirProgram,
     target: &Target,
@@ -581,6 +682,11 @@ pub fn validate(p: &HirProgram) -> Result<(), Error> {
                 ));
             }
         }
+        if matches!(&node.evidence, Some(Operation::ScalarLift))
+            && !matches!(&node.kind, ExprKind::Call(..))
+        {
+            return Err(invalid(at, "scalar lifting requires a direct call"));
+        }
         match &node.kind {
             ExprKind::Literal(_) => {}
             ExprKind::Load(id) => references.push((*id, at, SymbolUse::Load)),
@@ -740,6 +846,10 @@ pub fn validate(p: &HirProgram) -> Result<(), Error> {
                 target(p, t, Some(ids.len()), at, &mut references)?;
                 for &id in ids {
                     child(id)?;
+                }
+                if matches!(&node.evidence, Some(Operation::ScalarLift)) {
+                    scalar_lift_signature(p, &capabilities, t, ids, node)?;
+                    continue;
                 }
                 if let Target::Constructor(id) = t {
                     kinds::variant(p, *id, Some(ids), &node.ty, at)?;

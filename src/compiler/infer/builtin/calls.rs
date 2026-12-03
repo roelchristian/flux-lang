@@ -490,6 +490,26 @@ impl Engine<'_> {
             op if op.starts_with("query.") && spec.is_some() => {
                 self.query_call(env, op, args, want, effect)?
             }
+            _ if spec
+                .and_then(|b| b.algebra_signature())
+                .is_some_and(|sig| sig.complex())
+                && self.lifting_result_possible(want)? =>
+            {
+                let sig = spec.unwrap().algebra_signature().unwrap();
+                let unit = p(Unit);
+                let formals: Vec<_> = sig
+                    .inputs
+                    .iter()
+                    .map(|param| param.instantiate(&unit))
+                    .collect();
+                self.scalar_application(
+                    env,
+                    call,
+                    args,
+                    (&formals, sig.output(&unit).expect("complex scalar result")),
+                    effect,
+                )?
+            }
             _ if spec.is_some_and(|b| b.algebra_signature().is_some()) => {
                 self.algebra_call(env, spec.unwrap(), args, want, effect)?
             }
@@ -1156,19 +1176,21 @@ impl Engine<'_> {
                 }
             }
         };
-        self.result.operations.insert(
-            self.syntax_id(call),
-            if matches!(n, "+" | "-" | "*" | "/" | "//" | "%" | "**" | "-:" | "|")
-                && !(n == "+" && result == p(S))
-            {
-                Operation::Numeric {
-                    operator: n.to_owned(),
-                    result: result.clone(),
+        self.result
+            .operations
+            .entry(self.syntax_id(call))
+            .or_insert_with(|| {
+                if matches!(n, "+" | "-" | "*" | "/" | "//" | "%" | "**" | "-:" | "|")
+                    && !(n == "+" && result == p(S))
+                {
+                    Operation::Numeric {
+                        operator: n.to_owned(),
+                        result: result.clone(),
+                    }
+                } else {
+                    Operation::Builtin(n.to_owned())
                 }
-            } else {
-                Operation::Builtin(n.to_owned())
-            },
-        );
+            });
         Ok(result)
     }
 }

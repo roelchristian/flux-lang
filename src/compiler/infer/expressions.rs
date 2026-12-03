@@ -1,7 +1,7 @@
 //! Expression inference in its checked lexical and effect context.
 use super::declarations::visit_references;
 use super::effects::immediate_raise;
-use super::{a, f, function, mono, p, result, s, Engine, Env, R};
+use super::{a, f, function, mono, p, result, s, Engine, Env, Operation, R};
 use crate::parser::{Expr, Stmt};
 use crate::resolve::SymbolKind;
 use crate::types::{NominalId, Prim, Row, Type};
@@ -449,7 +449,16 @@ impl Engine<'_> {
                     self.result
                         .callees
                         .insert(self.syntax_id(e), callee.clone());
-                    self.apply(env, callee, args, want, effects)?
+                    let signature = if self.lifting_result_possible(want)? {
+                        self.scalar_signature(&self.resolve(&callee)?, args.len())
+                    } else {
+                        None
+                    };
+                    if let Some((inputs, output)) = signature {
+                        self.scalar_application(env, e, args, (&inputs, output), effects)?
+                    } else {
+                        self.apply(env, callee, args, want, effects)?
+                    }
                 } else {
                     self.builtin_call(env, e, n, args, want, effects)?
                 }
@@ -473,6 +482,175 @@ impl Engine<'_> {
         }
         self.result.expressions.insert(self.syntax_id(e), t.clone());
         Ok(t)
+    }
+
+    pub(super) fn lifting_result_possible(&self, want: Option<&Type>) -> R<bool> {
+        let Some(want) = want else {
+            return Ok(true);
+        };
+        let want = self.resolve(want)?;
+        Ok(matches!(&want, Type::Var(_) | Type::Seq(_)) || want.array_element().is_some())
+    }
+
+    fn scalar_signature(&self, ty: &Type, arity: usize) -> Option<(Vec<Type>, Type)> {
+        let is_scalar = |ty: &Type| match ty {
+            Type::Prim(_) => true,
+            Type::Var(_) => self.cx.has_numeric_obligation(ty),
+            _ => false,
+        };
+        if arity == 0 {
+            return None;
+        }
+        let mut inputs = Vec::with_capacity(arity);
+        let mut rest = ty;
+        for _ in 0..arity {
+            let Type::Fun(input, tail) = rest else {
+                return None;
+            };
+            if !is_scalar(input) {
+                return None;
+            }
+            inputs.push((**input).clone());
+            rest = tail;
+        }
+        is_scalar(rest).then(|| (inputs, rest.clone()))
+    }
+
+    // Preserve the original contextual operand types where the lexical
+    // expression already proves a scalar result. This matters for calls
+    // such as cx.make (/ 1 2) 0r: the real context selects real division.
+    // The parser already bounds expression nesting; this proof never
+    // changes the AST, inference state, or authored evaluation order.
+    fn scalar_operand(&self, env: &Env, operand: &Expr) -> bool {
+        let binding = || self.resolver.reference(operand).and_then(|id| env.get(&id));
+        match operand {
+            Expr::Int(_)
+            | Expr::Num(_)
+            | Expr::Str(_)
+            | Expr::Bool(_)
+            | Expr::Char(_)
+            | Expr::Unit => true,
+            Expr::Name(_) => binding()
+                .and_then(|scheme| self.resolve_hint(&scheme.ty))
+                .is_some_and(|ty| matches!(ty, Type::Prim(_))),
+            Expr::Call(name, args) => {
+                if self
+                    .resolver
+                    .reference(operand)
+                    .is_some_and(|id| self.resolver.symbol(id).kind == SymbolKind::External)
+                {
+                    let preserves_scalar_shape =
+                        crate::builtins::lookup(name).is_some_and(|spec| {
+                            spec.shape == crate::builtins::Shape::Elementwise
+                                || spec.algebra_signature().is_some_and(|sig| sig.complex())
+                        });
+                    preserves_scalar_shape && args.iter().all(|arg| self.scalar_operand(env, arg))
+                } else {
+                    binding().is_some_and(|scheme| {
+                        let mut result = &scheme.ty;
+                        let mut collection_input = false;
+                        for _ in args {
+                            let Type::Fun(input, tail) = result else {
+                                return false;
+                            };
+                            collection_input |= matches!(input.as_ref(), Type::Seq(_))
+                                || input.array_element().is_some();
+                            result = tail;
+                        }
+                        let result_scalar = matches!(result, Type::Prim(_))
+                            || (matches!(result, Type::Var(_))
+                                && scheme.constraints.iter().any(|c| {
+                                    c.ty == *result && c.class.entails(crate::types::Class::Num)
+                                }));
+                        result_scalar
+                            && (collection_input
+                                || args.iter().all(|arg| self.scalar_operand(env, arg)))
+                    })
+                }
+            }
+            Expr::Cases(branches, otherwise) => {
+                branches
+                    .iter()
+                    .all(|(_, body)| self.scalar_operand(env, body))
+                    && self.scalar_operand(env, otherwise)
+            }
+            Expr::Block(_, Some(tail)) => self.scalar_operand(env, tail),
+            _ => false,
+        }
+    }
+
+    /// Check one saturated direct application. Numeric qualifications, as
+    /// well as primitive types, are proof of a scalar slot. Other generics
+    /// and collection consumers retain ordinary application semantics.
+    pub(super) fn scalar_application(
+        &mut self,
+        env: &Env,
+        call: &Expr,
+        args: &[Expr],
+        (formals, output): (&[Type], Type),
+        effects: bool,
+    ) -> R<Type> {
+        let mut sequence = false;
+        let mut dense = false;
+        let mut bottom = false;
+        for (operand, formal) in args.iter().zip(formals) {
+            // Give literals their scalar or one-container context, including
+            // empty inputs. Discover the kind of computed operands by checking
+            // that occurrence once, without speculatively rechecking it.
+            let hint = match operand {
+                Expr::Array(_) => Some(s(formal.clone())),
+                Expr::Call(name, _)
+                    if crate::builtins::lookup(name).and_then(|b| b.op)
+                        == Some(crate::hir::CoreOp::ArrayForm)
+                        && self.resolver.reference(operand).is_some_and(|id| {
+                            self.resolver.symbol(id).kind == SymbolKind::External
+                        }) =>
+                {
+                    Some(Type::dense_array(formal.clone()))
+                }
+                _ if self.scalar_operand(env, operand) => Some(formal.clone()),
+                _ => None,
+            };
+            let actual = self.expr(env, operand, hint.as_ref(), effects)?;
+            let actual = self.resolve(&actual)?;
+            let item = match &actual {
+                Type::Never => {
+                    bottom = true;
+                    continue;
+                }
+                Type::Seq(item) => {
+                    sequence = true;
+                    item.as_ref()
+                }
+                ty if ty.array_element().is_some() => {
+                    dense = true;
+                    ty.array_element().expect("known dense input")
+                }
+                ty => ty,
+            };
+            self.unify(formal, item)?;
+        }
+        if sequence && dense {
+            return Err(self.err("scalar lifting cannot mix sequences and dense arrays"));
+        }
+        if sequence || dense {
+            self.result
+                .operations
+                .insert(self.syntax_id(call), Operation::ScalarLift);
+            self.result.callees.insert(
+                self.syntax_id(call),
+                function(formals.iter().cloned(), output.clone()),
+            );
+        }
+        Ok(if bottom {
+            Type::Never
+        } else if dense {
+            Type::dense_array(output)
+        } else if sequence {
+            s(output)
+        } else {
+            output
+        })
     }
 
     fn apply(

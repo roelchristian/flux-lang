@@ -878,5 +878,10 @@ impl CoreOp {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Operation {
     Builtin(String),
-    Numeric { operator: String, result: Type },
+    /// Checked pointwise application of a saturated scalar callable.
+    ScalarLift,
+    Numeric {
+        operator: String,
+        result: Type,
+    },
 }

@@ -860,6 +860,37 @@ impl Pass<'_> {
                     }
                 }
                 let facts = args.iter().map(|a| self.expr(a)).collect::<R<Vec<_>>>()?;
+                if matches!(
+                    self.types.operation_of(e),
+                    Some(crate::core::operation::Operation::ScalarLift)
+                ) {
+                    let mut frame = Some(Vec::new());
+                    for (arg, fact) in args.iter().zip(&facts) {
+                        if self
+                            .types
+                            .type_of(arg)
+                            .and_then(Type::array_element)
+                            .is_some()
+                        {
+                            frame = frame
+                                .as_ref()
+                                .zip(fact.array())
+                                .and_then(|(a, b)| broadcast(a, b));
+                        }
+                    }
+                    return Ok(
+                        if self
+                            .types
+                            .type_of(e)
+                            .and_then(Type::array_element)
+                            .is_some()
+                        {
+                            frame.map_or(Fact::Unknown, Fact::Array)
+                        } else {
+                            Fact::Unknown
+                        },
+                    );
+                }
                 if let Some(op) = self.builtin(e) {
                     if op == CoreOp::ArrayGet && self.types.type_of(e) != Some(&Type::Never) {
                         let proved = match facts.as_slice() {

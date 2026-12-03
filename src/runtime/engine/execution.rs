@@ -222,6 +222,36 @@ impl Eval<'_> {
                 .map(|id| eval.type_at(&p.node(*id).ty, env))
                 .collect::<Vec<_>>()
         };
+        if matches!(
+            &n.evidence,
+            Some(crate::core::operation::Operation::ScalarLift)
+        ) {
+            let output = self.type_at(&n.ty, env);
+            let sources = arg_types(self);
+            let callable = if let Target::Symbol(_) = target {
+                let signature = n
+                    .callee_type
+                    .as_ref()
+                    .ok_or_else(|| invariant(s, "missing checked scalar callable signature"))?;
+                Some(self.specialize_fun(f.expect("callee loaded"), signature, env))
+            } else {
+                None
+            };
+            return crate::hir_eval::array::aligned::scalar(
+                (&args, &sources),
+                &output,
+                self,
+                s,
+                |eval, cells, item| match (target, &callable) {
+                    (Target::Symbol(_), Some(f)) => {
+                        eval.apply_checked(f.clone(), cells, None, Some(item.clone()), s)
+                    }
+                    (Target::Builtin(op), _) => eval.core(*op, cells, item, None, None, s),
+                    _ => Err(invariant(s, "invalid checked scalar lift target")),
+                },
+            )
+            .map(Evaluation::Value);
+        }
         Ok(Evaluation::Value(match target {
             Target::Builtin(CoreOp::Apply | CoreOp::ApplyTuple) => {
                 let [f, arg]: [V; 2] = args

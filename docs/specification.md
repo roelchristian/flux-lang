@@ -790,7 +790,27 @@ referenceable. `@ F X` supplies one argument even if X is a tuple;
 `@@ F ARGS` evaluates F and one tuple (not unit), then supplies its
 fields in order. Undersaturation returns a residual function without
 running the body. `@: F XS` maps explicitly over a supported collection
-or context; user-defined functions do not lift implicitly.
+or context.
+
+A saturated direct call to a named function with scalar parameter and
+result types accepts one collection layer. Primitive types and variables
+qualified by `num` or `exact` are scalar for this purpose. For example,
+`inc(x: z): z := + x 1` supports both `inc 2` and `inc [2 3]`;
+`sq => * . .` likewise accepts a numeric sequence or array. A signature
+that takes a collection, has unconstrained type variables, returns an
+action or requires further arguments retains ordinary application
+semantics; its type is not rewritten. First-class function
+values retain their checked signatures: use explicit `@:` or `@:N` for
+mapping a function value.
+
+In a lifted call, evaluate all operands once, in written order. At least one
+operand is a sequence or a dense array. Sequences align at equal lengths;
+dense arrays follow [trailing-axis broadcasting](#elementwise-operations-and-broadcasting).
+A scalar operand is reused across the result. Mixing sequences and dense
+arrays or nesting collection operands is not admitted. Shape checks happen
+before invoking the scalar body. A valid empty result never calls it; dense
+rank zero is one cell, not a scalar. Lifted evaluation is strict in index
+order (row-major for arrays) and does not add an effect execution boundary.
 
 ### Declared arity without named parameters
 
@@ -2797,13 +2817,16 @@ and [least-squares fitting](../examples/mathematics/least-squares.flx).
 
 #### Complex arithmetic
 
-`cx` is distinct from real `r` and character `c`. Only explicit
-`cx.make REAL IMAGINARY` (two reals) constructs it from components;
+`cx` is distinct from real `r` and character `c`. Use
+`cx.make REAL IMAGINARY` to construct it from two real components;
 there is no literal suffix or implicit promotion. `cx.re Z`, `cx.im Z`,
 `cx.abs Z` and `cx.arg Z` return the real part, imaginary part,
 magnitude and principal argument (radians) as `r`, respectively. Argument
 uses `atan2(im,re)` including signed zeros at the origin. `cx.conj Z`
-returns `cx`. These functions are scalar; use `@:` over collections.
+returns `cx`. These functions use the same one-level direct scalar lifting
+as named scalar functions. For example, `cx.make [3r 5r] 4r` pairs each
+real component with the same imaginary component, and `cx.abs POINTS`
+preserves the collection shape. Their first-class references remain scalar.
 
 `+`, `-`, `*`, `/` take two complex operands and return `cx`, with
 ordinary one-level lifting over sequences or arrays. Addition and

@@ -1634,3 +1634,31 @@ fn counted_products_and_dictionary_entry_stages_recheck_shapes() {
         assert!(validate(&forged).is_err(), "{operation:?}");
     }
 }
+
+#[test]
+fn scalar_lifting_independently_checks_the_callee_and_all_lifted_equations() {
+    let program =
+        checked_hir("<< cx\nadd(a:z,b:z):z := + a b\nx := add [1z] 2z\ny := cx.make 1r [2r]\n");
+    validate(&program).unwrap();
+    let targets: Vec<_> = program
+        .arena
+        .iter()
+        .enumerate()
+        .filter_map(|(index, node)| match (&node.evidence, &node.kind) {
+            (Some(Operation::ScalarLift), ExprKind::Call(_, args)) => Some((index, args[0])),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(targets.len(), 2);
+    for (index, argument) in targets {
+        let mut forged = program.clone();
+        forged.arena[index].callee_type = Some(Type::Prim(Prim::Z));
+        assert!(validate(&forged).is_err());
+        let mut forged = program.clone();
+        forged.arena[index].ty = Type::dense_array(Type::Prim(Prim::Z));
+        assert!(validate(&forged).is_err());
+        let mut forged = program.clone();
+        forged.arena[argument.0].ty = Type::Seq(Box::new(Type::Prim(Prim::B)));
+        assert!(validate(&forged).is_err());
+    }
+}
