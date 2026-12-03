@@ -1,0 +1,12 @@
+combine(base:z, multiplier:z, x:z):z := + base (* multiplier x)
+make(base:z, multiplier:z): (z -> z, z -> z) := =>
+    first := @ (@ &combine base) multiplier
+    second := \x -> - base (* multiplier x)
+    (first, second)
+!^ =>
+    pair_a := make 11z 3z
+    pair_b := make 17z 2z
+    direct := .1 pair_a
+    alternate := .2 pair_b
+    ! print (@ direct 4z, @ (.1 pair_b) 4z, @ alternate 4z, @ (.2 pair_a) 4z)
+    ! print (@ direct 1z, @ alternate 1z)

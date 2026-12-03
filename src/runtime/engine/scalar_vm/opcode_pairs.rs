@@ -90,6 +90,7 @@ impl Site {
             | Instruction::StoreRootLocal { .. }
             | Instruction::ReadRootLocal { .. } => (O::RootLocal, None),
             Instruction::Construct(_)
+            | Instruction::Capture(_)
             | Instruction::BeginTuple { .. }
             | Instruction::PushTuple { .. }
             | Instruction::FinishTuple { .. }

@@ -29,6 +29,8 @@ policy	closed-slot	mixed	The verified root prefix orders each admitted local pre
 policy	closed-structure	mixed	A verified closed tuple/projection path may run in opt-in images; its tracked allocation and checked structural access use shared runtime operations. Other aggregate and view behavior is not inferred.	src/runtime/engine/scalar_vm.rs	Instruction::BeginTuple
 policy	constructio	mixed	The admitted first-order VM island schedules ordinary block binding and aggregate evaluation. Existing lexical storage, structural value constructors, exact guards and resource policy still apply. Unsupported types and action forms remain on their respective routes.	src/runtime/engine/scalar_vm/constructio.rs	pub(super) fn construct(
 policy	constructio-step	vm-owned	Only the verified structural instruction's scheduling of the authored lexical or aggregate phase in an admitted VM island.	src/runtime/engine/scalar_vm/constructio.rs	Construct::Complete
+policy	captura-step	vm-owned	Only owned closure construction/reification and verified callback-free lexical constructor injection in admitted islands. Shared capture and native value rules still apply.	src/runtime/engine/scalar_vm/captura.rs	pub(super) fn capture(
+policy	captura-flow	mixed	Verified closed lexical body and partial-prefix ownership can transfer in the VM without HIR re-entry; unknown callable values and unsupported witnesses are not claimed.	src/runtime/engine/scalar_vm/captura.rs	pub(super) fn captured_call(
 policy	closed-recovery	mixed	Only a bounded root wildcard scalar Result branch and its owner/selected body are verified here. General typed propagation, structured pattern selection and fatal handling keep their checked paths.	src/runtime/engine/scalar_vm.rs	Instruction::RecoverScalarResult
 policy	guarded-host-leaf	mixed	Only the independently verified handle and force at an authored zero-argument sys.pid leaf; the current authority, checked result and cancellation remain with the shared adapter. No generic or earlier host execution.	src/runtime/engine/host_leaf.rs	fn force(
 policy	scratch-storage	native-owned	Inline or tracked slot storage used by eligible machines. The representation itself does not widen admission or confer ownership over a caller's logical or host semantics.	src/runtime/engine/scalar_vm.rs	enum Scratch<'a, T>
@@ -40,7 +42,8 @@ hir.ExprKind	constructio	Dictionary Record Sequence
 hir.ExprKind	closed-structure	Tuple
 hir.ExprKind	constructio	Block
 hir.ExprKind	closed-recovery	Recover
-hir.ExprKind	select	Closure Fallible Match
+hir.ExprKind	select	Fallible Match
+hir.ExprKind	captura-step	Closure
 hir.ExprKind	vm-calls	Call
 
 hir.Target	ref	Contextual NominalContext OrderedContext
@@ -177,6 +180,7 @@ image.Origin	select	Anonymous Entry MatchArm Named RecoveryArm Scoped
 image.Callee	native-site	Native
 image.Callee	scalar-payload	Scalar
 image.Callee	vm-calls	Direct Indirect
+image.Callee	captura-flow	CapturedIndirect
 
 image.Binding	read-frame	Capture Formal Global Lexical
 
@@ -187,6 +191,8 @@ image.Instruction	closed-action-edge	SuspendBlock ForceBlock
 image.Instruction	closed-slot	PrepareRootLocal ReadRootLocal StoreRootLocal
 image.Instruction	closed-structure	BeginTuple PushTuple FinishTuple Project
 image.Instruction	constructio-step	Construct
+image.Instruction	captura-step	Capture
+image.Capture	captura-step	Make Reify Pure
 image.Construct	constructio-step	OpenBlock InstallCallable PrepareBinding PublishBinding Discard TailBlock LeaveBlock EmptyBlock Begin Push Complete Variant Text
 image.Aggregate	constructio-step	Sequence Record Dictionary
 image.Part	constructio-step	Key Value

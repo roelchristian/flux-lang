@@ -1,0 +1,13 @@
+make(x: ~m[z]): (z -> ~m[z]) | functor ~m :=
+    \n -> @: (\item -> + item n) x
+seed : z^s := ^1 30z
+rejected : z^s := ^0 "missing"
+absent : ?z := ?0
+!^ =>
+    optional := make (?1 10z)
+    sequence := make [3z 6z]
+    good := make seed
+    bad := make rejected
+    none := make absent
+    ! print (@ optional 2z, @ sequence 4z, @ good 5z, @ bad 100z, @ none 123z)
+    ! print (@ sequence 1z, @ optional 7z)

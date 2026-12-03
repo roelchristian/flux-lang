@@ -33,6 +33,8 @@ struct Verify<'a> {
     owners: Vec<Owner<'a>>,
     globals: HashMap<SymbolId, GlobalSlot>,
     callables: HashMap<SymbolId, FunctionId>,
+    captura: captura::CapturaBindings,
+    bodies: HashMap<ExprId, FunctionId>,
     callable_types: HashMap<&'a Type, Ty>,
     whole_types: HashMap<&'a Type, Ty>,
     pc: usize,
@@ -101,6 +103,8 @@ impl<'a> Verify<'a> {
             owners: Vec::new(),
             globals: HashMap::new(),
             callables: HashMap::new(),
+            captura: captura::CapturaBindings::new(source, image.islands),
+            bodies: HashMap::new(),
             callable_types,
             whole_types,
             pc: 0,
@@ -306,7 +310,11 @@ impl<'a> Verify<'a> {
                     let def = origin
                         .definition(self.source)
                         .ok_or_else(|| invalid("invalid lexical callable owner"))?;
-                    if !def.scheme.constraints.is_empty()
+                    if def
+                        .scheme
+                        .constraints
+                        .iter()
+                        .any(|witness| witness.class != crate::types::Class::Applicative)
                         || !def.scheme.row_lacks.is_empty()
                         || self.source.shape_contracts(def.symbol).is_some()
                         || self
@@ -340,9 +348,11 @@ impl<'a> Verify<'a> {
                     "island formal, result or compact evidence mismatch",
                 ));
             }
+            let function_id = FunctionId(index as u32);
             if let Some(symbol) = symbol {
-                self.callables.insert(symbol, FunctionId(index as u32));
+                self.callables.insert(symbol, function_id);
             }
+            self.bodies.insert(body, function_id);
             self.owners.push(Owner {
                 origin: function.origin,
                 body,
@@ -664,6 +674,42 @@ impl<'a> Verify<'a> {
                 }
                 self.expect(id, frame, Instruction::Read { dest, binding })?;
             }
+            ExprKind::Closure { body, formals } if self.image.islands => {
+                let descriptor = self
+                    .source
+                    .callable_descriptor(*body)
+                    .ok_or_else(|| invalid("missing independently admitted closure descriptor"))?;
+                if descriptor.body != *body
+                    || descriptor.formals.as_ref() != formals
+                    || descriptor.declared != node.ty
+                {
+                    return Err(invalid("wrong closure body, formals or type"));
+                }
+                self.expect(
+                    id,
+                    frame,
+                    Instruction::Capture(Capture::Make { dest, body: *body }),
+                )?;
+            }
+            ExprKind::Reference(Target::Symbol(symbol)) if self.image.islands => {
+                if !matches!(node.ty, Type::Fun(..))
+                    || self
+                        .source
+                        .lexical_slots()
+                        .and_then(|slots| slots.binding(*symbol))
+                        .is_none()
+                {
+                    return Err(invalid("invalid named capture owner"));
+                }
+                self.expect(
+                    id,
+                    frame,
+                    Instruction::Capture(Capture::Reify {
+                        dest,
+                        symbol: *symbol,
+                    }),
+                )?;
+            }
             ExprKind::Reference(Target::Symbol(symbol)) if !self.image.islands => {
                 let function = *self
                     .callables
@@ -860,6 +906,31 @@ impl<'a> Verify<'a> {
                 }
                 return Ok(dest);
             }
+            ExprKind::Call(Target::Contextual(CoreOp::ContextPure, head), args)
+                if self.image.islands =>
+            {
+                let [child] = args.as_slice() else {
+                    return Err(invalid("invalid contextual injection arity"));
+                };
+                if node.lift_mode.is_some()
+                    || !matches!(&node.ty, Type::ApplyCtor(id, item)
+                        if *id == *head && **item == self.source.node(*child).ty)
+                {
+                    return Err(invalid(
+                        "contextual injection does not own this constructor or payload",
+                    ));
+                }
+                let operand = self.expression(*child, frame, depth + 1, None)?;
+                self.expect(
+                    id,
+                    frame,
+                    Instruction::Capture(Capture::Pure {
+                        dest,
+                        operand,
+                        head: *head,
+                    }),
+                )?;
+            }
             ExprKind::Call(target, args) => {
                 let site = CallId(self.site as u32);
                 let call = self
@@ -912,9 +983,8 @@ impl<'a> Verify<'a> {
                         if args.is_empty()
                             || args.len() > usize::from(function.arity)
                             || self.image.islands
-                                && (args.len() != usize::from(function.arity)
-                                    || !function.variables.is_empty()
-                                    || !matches!(function.result, Ty::Scalar(_)))
+                                && (!function.variables.is_empty()
+                                    || self.image.capture_heads(actual).next().is_some())
                         {
                             return Err(invalid("direct call signature mismatch"));
                         }
@@ -934,8 +1004,10 @@ impl<'a> Verify<'a> {
                             let Type::Fun(input, next) = signature else {
                                 return Err(invalid("direct call operand type mismatch"));
                             };
+                            let register_type = scalar(input)
+                                .or_else(|| self.whole_types.get(input.as_ref()).copied());
                             if self.source.node(*arg).ty != **input
-                                || scalar(input) != Some(*formal)
+                                || register_type != Some(*formal)
                             {
                                 return Err(invalid("direct call operand type mismatch"));
                             }
@@ -945,8 +1017,43 @@ impl<'a> Verify<'a> {
                             return Err(invalid("direct call result type mismatch"));
                         }
                         self.expect(id, frame, Instruction::Resolve(site))?;
-                        args.len() == usize::from(function.arity)
-                            && matches!(function.result, Ty::Scalar(_))
+                        let saturated = args.len() == usize::from(function.arity);
+                        if saturated && function.result != ty {
+                            return Err(invalid("direct call return register type mismatch"));
+                        }
+                        saturated
+                    }
+                    (
+                        Target::Builtin(CoreOp::Apply),
+                        Callee::CapturedIndirect { function, bound },
+                    ) if self.image.islands => {
+                        let [callee, operand] = args.as_slice() else {
+                            return Err(invalid("invalid captured call arity"));
+                        };
+                        let Type::Fun(input, output) = &self.source.node(*callee).ty else {
+                            return Err(invalid("missing captured callable type"));
+                        };
+                        let flow = self.captura.flow(self.source, *callee).ok_or_else(|| {
+                            invalid("indirect callable has no closed source owner")
+                        })?;
+                        let target = self
+                            .image
+                            .functions
+                            .get(function.0 as usize)
+                            .ok_or_else(|| invalid("missing captured call body"))?;
+                        let saturated = flow.bound + 1 == flow.arity;
+                        if self.bodies.get(&flow.body) != Some(&function)
+                            || flow.bound != bound
+                            || flow.arity != target.arity
+                            || !target.variables.is_empty()
+                            || self.image.capture_heads(function).next().is_some()
+                            || **input != self.source.node(*operand).ty
+                            || **output != node.ty
+                            || saturated && target.result != ty
+                        {
+                            return Err(invalid("invalid captured body, prefix or result"));
+                        }
+                        saturated
                     }
                     (Target::Builtin(CoreOp::Apply), Callee::Indirect) if !self.image.islands => {
                         let [callee, arg] = args.as_slice() else {

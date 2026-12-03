@@ -40,6 +40,11 @@ Examples in the tracked implementation:
   record, sequence, dictionary and nominal construction into VM islands.
   Shared native builders preserve preflight, key/value interleaving and
   resource accounting; general suspended or fallible blocks are unchanged.
+  Captura II schedules checked callable construction and reification,
+  retains escaping frames according to the shared policy, and follows
+  admitted lexical partial/call ownership. Callback-free contextual
+  injection requires a recognized lexical constructor at ingress; opaque
+  native callback paths and general dynamic call targets are not claimed.
   The one `sys.pid` leaf uses the shared host adapter and current grant.
   These are not claims of general actions, patterns, shapes or host effects.
 * The scalar Add payload remains native: Callee::Scalar calls eval.core.
