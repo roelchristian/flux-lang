@@ -2886,9 +2886,9 @@ Hamiltonian has 784 unknowns: even selecting six eigenvalues from its
 dense 784 × 784 matrix requires explicitly raised element and work limits
 (the default limits are 100,000 elements and 1,000,000 work units).
 The spectrum of the discretized matrix is distinct from the continuum
-model's spectrum. The [coupled Hamiltonian fixture](../benchmarks/spectrum/coupled-hamiltonian.flx)
-uses a smaller grid by default; the [Spectrum oracle](../benchmarks/spectrum_oracle.py)
-has a `--full` run with larger limits.
+model's spectrum. The [Spectrum oracle](../benchmarks/spectrum_oracle.py) runs
+a smaller coupled Hamiltonian by default; its `--full` mode uses the
+28 × 28 grid with larger limits.
 
 **Matrix-free approximation.** `lin.eigsh_apply N K F OPTS` applies the
 pure callable F, typed `array[r] -> array[r]`, to real vectors of
