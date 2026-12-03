@@ -53,18 +53,16 @@ impl PipelineDelimiter {
 
 impl Parser {
     pub(super) fn compact_pipeline_at(&self, start: usize) -> bool {
-        self.uses_current_morphology()
-            && self
-                .toks
-                .get(start)
-                .zip(self.toks.get(start + 1))
-                .is_some_and(|(left, right)| {
-                    left.end == right.start && compact_pipeline_edge(left, right)
+        self.toks
+            .get(start)
+            .zip(self.toks.get(start + 1))
+            .is_some_and(|(left, right)| {
+                left.end == right.start && compact_pipeline_edge(left, right)
                         // Bare | already applies absolute value. Only a
                         // semicolon at this group's own depth distinguishes
                         // a pipeline from the existing grouped operand.
                         && (left.text != "|" || self.find(start + 2, &[";"], &[")"]).is_some())
-                })
+            })
     }
 
     pub(super) fn explicit_pipeline(&mut self, opener: &Token, effect: bool) -> PResult<Expr> {

@@ -222,10 +222,7 @@ impl Analyzer<'_> {
             "[" | "#[" | "#{" | "[|" => {
                 let closing = if word == "#{" { "}" } else { "]" };
                 if let Some(close) = self.group(start, end) {
-                    let stage = (word != "#{"
-                        || self.parser.surface_syntax() == super::super::SyntaxPolicy::Canonical)
-                        .then(|| self.parser.find(self.at, &[";"], &[closing]))
-                        .flatten();
+                    let stage = self.parser.find(self.at, &[";"], &[closing]);
                     if let Some(stage) = stage {
                         self.at = stage + 1;
                         if let Some(source) = self.parser.named_generator_source_at(self.at) {
@@ -494,8 +491,7 @@ impl Analyzer<'_> {
         let word = self.parser.at(start);
         self.at += 1;
         match word {
-            "!" if self.parser.uses_current_morphology()
-                && self.text() == "^"
+            "!" if self.text() == "^"
                 && self.parser.toks[start].end == self.parser.toks[self.at].start =>
             {
                 self.at += 1;
@@ -622,10 +618,7 @@ impl Analyzer<'_> {
     ) -> ScanResult<()> {
         for i in operands {
             let before = self.at;
-            if self.at < end
-                && self.parser.surface_syntax() == super::super::SyntaxPolicy::Canonical
-                && callback(i)
-            {
+            if self.at < end && callback(i) {
                 if let Some(close) = self
                     .parser
                     .projection_bundle_end(self.at)
@@ -756,9 +749,6 @@ impl Parser {
     }
 
     pub(super) fn infer_anonymous_arity(&self) -> PResult<usize> {
-        if !self.infers_tacit_inputs() {
-            return Ok(1);
-        }
         let Some(end) = self.end_of_group(self.pos - 1) else {
             return Ok(1); // The parser reports the unclosed delimiter.
         };

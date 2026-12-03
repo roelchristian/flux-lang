@@ -748,13 +748,7 @@ pub fn lookup(name: &str) -> Option<&'static Builtin> {
             crate::core::applicatio::ALIGNED_MAP => for_operation(CoreOp::AlignedMap),
             crate::core::comprehensio::STREAM_FLATMAP => for_operation(CoreOp::StreamFlatMap),
             crate::core::comprehensio::STREAM_LEAF => for_operation(CoreOp::StreamFrom),
-            _ => {
-                #[cfg(test)]
-                if let Some(replacement) = concordia_replacement(name) {
-                    return lookup(replacement);
-                }
-                None
-            }
+            _ => None,
         })
 }
 
@@ -793,7 +787,6 @@ pub fn prelude_arity(name: &str) -> Option<usize> {
         .filter(|b| {
             (b.prelude && b.canonical == name)
                 || PRELUDE_ALIASES.contains(&name)
-                || (cfg!(test) && concordia_replacement(name).is_some())
                 || TENSOR_SYMBOLS.contains(&name)
         })
         .map(|b| b.arity)
@@ -892,7 +885,7 @@ mod tests {
         assert_eq!(runtime_arity(":q"), Some(1));
     }
     #[test]
-    fn sequence_operators_canonicalize_only_the_listed_transition_spellings() {
+    fn sequence_operators_keep_canonical_arities_and_historical_replacements() {
         for (alias, primary, arity) in [
             ("take", "[:", 2),
             ("drop", ":]", 2),
@@ -901,10 +894,11 @@ mod tests {
             ("tr", "|:", 1),
         ] {
             let spec = lookup(primary).unwrap();
-            assert_eq!(canonical(alias), primary);
-            assert_eq!(lookup(alias), Some(spec));
+            assert_eq!(concordia_replacement(alias), Some(primary));
+            assert_eq!(canonical(alias), alias);
+            assert!(lookup(alias).is_none());
             assert_eq!(for_operation(spec.op.unwrap()), Some(spec));
-            assert_eq!(prelude_arity(alias), Some(arity));
+            assert!(prelude_arity(alias).is_none());
             assert_eq!(prelude_arity(primary), Some(arity));
         }
         assert_eq!(canonical("rev"), "rev");
@@ -994,16 +988,22 @@ mod tests {
     }
 
     #[test]
-    fn powers_zip_and_square_root_keep_one_identity_per_operation() {
+    fn retired_spellings_are_diagnostic_metadata_only() {
         for (old, primary, op, arity) in [
             ("^", "**", CoreOp::Pow, 2),
             ("&:", "*.", CoreOp::Zip, 2),
             ("^/", "math.sqrt", CoreOp::Sqrt, 1),
         ] {
-            assert_eq!(canonical(old), primary);
-            assert_eq!(lookup(old), for_operation(op));
-            assert_eq!(prelude_arity(old), Some(arity));
+            assert_eq!(concordia_replacement(old), Some(primary));
+            assert_eq!(canonical(old), old);
+            assert_eq!(lookup(primary), for_operation(op));
             assert_eq!(runtime_arity(primary), Some(arity));
+        }
+        for &(old, replacement) in RETIRED_SPELLINGS {
+            assert!(lookup(old).is_none(), "{old}");
+            assert!(prelude_arity(old).is_none(), "{old}");
+            assert!(runtime_arity(old).is_none(), "{old}");
+            assert!(lookup(replacement).is_some(), "{replacement}");
         }
         assert_eq!(prelude_arity("math.sqrt"), None);
         assert_eq!(lookup("sqrt"), None);
@@ -1032,7 +1032,7 @@ mod tests {
             assert_eq!(domain("/").result("/", value), Ok(Q));
         }
         assert_eq!(domain("/").result("/", R), Ok(R));
-        assert_eq!(domain("^"), BinaryDomain::Power);
+        assert_eq!(domain("**"), BinaryDomain::Power);
     }
 
     #[test]

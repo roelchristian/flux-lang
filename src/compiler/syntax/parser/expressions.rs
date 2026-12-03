@@ -3,7 +3,6 @@ use super::operator_form::{OperatorForm, OperatorPosition};
 
 use super::{
     combinators, structural, tacit, Binding, Expr, FormattingApplication, Origin, PResult, Parser,
-    SyntaxPolicy,
 };
 use crate::{
     core::applicatio::ApplicationForm,
@@ -255,15 +254,7 @@ impl Parser {
                 self.computational_opener(&t, "=>")?;
                 self.block(false)
             }
-            ".{" => {
-                let historical_dot =
-                    (!self.uses_current_morphology() && t.start == t.end).then_some(t.start);
-                if self.uses_current_morphology() {
-                    self.expanded_structural_record(effect, t.start)
-                } else {
-                    self.record_fields(effect, historical_dot).map(Expr::Record)
-                }
-            }
+            ".{" => self.expanded_structural_record(effect, t.start),
             "{." => Err(Error::new(
                 t.start,
                 "write `.{` to start an anonymous record",
@@ -287,7 +278,7 @@ impl Parser {
                     "a computed capture cannot access tacit arguments",
                 ))
             }
-            "_" if self.capture_depth > 0 && self.infers_tacit_inputs() => Err(Error::new(
+            "_" if self.capture_depth > 0 => Err(Error::new(
                 t.start,
                 "a computed capture cannot access tacit arguments",
             )
@@ -313,11 +304,10 @@ impl Parser {
                 self.computational_opener(&t, "!^ =>")?;
                 self.combined_action(t.start)
             }
-            "!" if self.uses_current_morphology()
-                && self
-                    .toks
-                    .get(self.pos)
-                    .is_some_and(|next| next.text == "^" && t.end == next.start) =>
+            "!" if self
+                .toks
+                .get(self.pos)
+                .is_some_and(|next| next.text == "^" && t.end == next.start) =>
             {
                 if !effect {
                     return Err(Error::new(
@@ -386,10 +376,8 @@ impl Parser {
                     Ok(Expr::Cases(vec![(c, v)], Box::new(default)))
                 }
             }
-            "!<" | "!>" if self.surface_syntax() == super::SyntaxPolicy::Canonical => {
-                self.call(t.text, 1, effect, t.start..t.end)
-            }
-            "<@" | "@>" | "!>" => Err(Error::new(
+            "!<" | "!>" => self.call(t.text, 1, effect, t.start..t.end),
+            "<@" | "@>" => Err(Error::new(
                 t.start,
                 "retired I/O operator; use a qualified module action",
             )),
@@ -439,9 +427,7 @@ impl Parser {
                 Ok(Expr::Call(t.text, vec![key, summary, input]))
             }
             ".=" | ".@" => self.structural_update(&t, effect),
-            ".={" | ".@{" if self.surface_syntax() == SyntaxPolicy::Canonical => {
-                self.structural_update_bundle(&t, effect)
-            }
+            ".={" | ".@{" => self.structural_update_bundle(&t, effect),
             p if structural::path(p) => {
                 structural::check_path(p, t.start..t.end)?;
                 let additional = structural::segments(p) - 1;
@@ -511,17 +497,6 @@ impl Parser {
                 }
                 if let Some((reference, _)) = self.attached_operator_reference(self.pos - 1)? {
                     return Ok(reference);
-                }
-                if !self.uses_current_morphology()
-                    && n.text == ".{"
-                    && n.start == n.end
-                    && t.end == n.start
-                {
-                    return Err(Error::new(
-                        t.start,
-                        "if `&.` was an identity reference before a separate pure scope, write `(&.) =>`",
-                    )
-                    .with_excerpt(n.start + 1));
                 }
                 if structural::path(&n.text) {
                     structural::check_path(&n.text, n.start..n.end)?;
@@ -597,25 +572,14 @@ impl Parser {
 
     fn record(&mut self, name: String, effect: bool) -> PResult<Expr> {
         self.expect("{")?;
-        self.record_fields(effect, None)
+        self.record_fields(effect)
             .map(|f| Expr::NamedRecord(name, f))
     }
-    fn record_fields(
-        &mut self,
-        effect: bool,
-        historical_dot: Option<usize>,
-    ) -> PResult<Vec<(String, Expr)>> {
+    fn record_fields(&mut self, effect: bool) -> PResult<Vec<(String, Expr)>> {
         let mut fields = Vec::new();
         let mut seen = HashSet::new();
         while !self.eat("}") {
-            if let Some(dot) = historical_dot.filter(|_| self.at(self.pos + 1) != ":=") {
-                return Err(Error::new(
-                    dot,
-                    "`. =>` opens a structural record; if `.` was an identity operand, write `(.) =>` to keep the following pure scope separate",
-                )
-                .with_excerpt(dot + 1));
-            }
-            fields.push(self.record_entry(effect, historical_dot, &mut seen)?);
+            fields.push(self.record_entry(effect, &mut seen)?);
             self.data_separator()?;
         }
         Ok(fields)
@@ -623,17 +587,13 @@ impl Parser {
     fn record_entry(
         &mut self,
         effect: bool,
-        historical_dot: Option<usize>,
         seen: &mut HashSet<String>,
     ) -> PResult<(String, Expr)> {
         let n = self.ident()?;
         if !seen.insert(n.clone()) {
             return self.err(format!("duplicate record field `{n}`"));
         }
-        let value = if historical_dot.is_none()
-            && self.surface_syntax() == super::SyntaxPolicy::Canonical
-            && matches!(self.peek(), "," | "}" | super::ITEM_BOUNDARY)
-        {
+        let value = if matches!(self.peek(), "," | "}" | super::ITEM_BOUNDARY) {
             let token = &self.toks[self.pos - 1];
             if !matches!(
                 self.expression_binding(token)?,
@@ -689,7 +649,7 @@ impl Parser {
                 let operand = self.expr(effect)?;
                 left = Some(self.append_record_chunk(left, operand, span));
             } else {
-                local.push(self.record_entry(effect, None, &mut seen)?);
+                local.push(self.record_entry(effect, &mut seen)?);
             }
             self.data_separator()?;
         }
@@ -778,53 +738,51 @@ impl Parser {
     /// input syntax; any other parenthesized expression is an ordinary
     /// expression computing a function value.
     pub(super) fn callback_operand(&mut self, effect: bool) -> PResult<Expr> {
-        if self.surface_syntax() == SyntaxPolicy::Canonical {
-            if let Some(close) = self.projection_bundle_end(self.pos) {
-                let dot = self.pos;
-                let span = self.toks[dot].start..self.toks[close].end;
-                let bundle = self.projection_bundle_reference(dot, close)?;
-                return Ok(super::originated(bundle, Some(span), &mut self.origins));
+        if let Some(close) = self.projection_bundle_end(self.pos) {
+            let dot = self.pos;
+            let span = self.toks[dot].start..self.toks[close].end;
+            let bundle = self.projection_bundle_reference(dot, close)?;
+            return Ok(super::originated(bundle, Some(span), &mut self.origins));
+        }
+        if self.peek() == ".{" {
+            let start = self.offset();
+            let expression = self.standalone_tacit_operand()?;
+            let end = self.toks[self.pos - 1].end;
+            return Ok(super::originated(
+                expression,
+                Some(start..end),
+                &mut self.origins,
+            ));
+        }
+        if self.peek() == "(" && self.section_here() {
+            let start = self.offset();
+            let expression = self.implicit_callback_section()?;
+            self.origins.push(Origin::new(
+                &expression,
+                Some(start..self.toks[self.pos - 1].end),
+            ));
+            return Ok(expression);
+        }
+        if let Some((reference, span)) = self.attached_operator_reference(self.pos)? {
+            return Ok(super::originated(reference, Some(span), &mut self.origins));
+        }
+        if let Some(t) = self.toks.get(self.pos) {
+            if structural::path(&t.text) {
+                let t = self.next()?;
+                let span = t.start..t.end;
+                structural::check_path(&t.text, span.clone())?;
+                let expr = structural::reference(&t.text, span.clone(), &mut self.origins);
+                return Ok(super::originated(expr, Some(span), &mut self.origins));
             }
-            if self.peek() == ".{" {
-                let start = self.offset();
-                let expression = self.standalone_tacit_operand()?;
-                let end = self.toks[self.pos - 1].end;
+            if matches!(self.expression_binding(t)?, Some(Binding::Callable(n, _) | Binding::Constructor(n)) if n > 0)
+            {
+                let t = self.next()?;
+                let expr = Expr::Ref(self.canonical(&t.text));
                 return Ok(super::originated(
-                    expression,
-                    Some(start..end),
+                    expr,
+                    Some(t.start..t.end),
                     &mut self.origins,
                 ));
-            }
-            if self.peek() == "(" && self.section_here() {
-                let start = self.offset();
-                let expression = self.implicit_callback_section()?;
-                self.origins.push(Origin::new(
-                    &expression,
-                    Some(start..self.toks[self.pos - 1].end),
-                ));
-                return Ok(expression);
-            }
-            if let Some((reference, span)) = self.attached_operator_reference(self.pos)? {
-                return Ok(super::originated(reference, Some(span), &mut self.origins));
-            }
-            if let Some(t) = self.toks.get(self.pos) {
-                if structural::path(&t.text) {
-                    let t = self.next()?;
-                    let span = t.start..t.end;
-                    structural::check_path(&t.text, span.clone())?;
-                    let expr = structural::reference(&t.text, span.clone(), &mut self.origins);
-                    return Ok(super::originated(expr, Some(span), &mut self.origins));
-                }
-                if matches!(self.expression_binding(t)?, Some(Binding::Callable(n, _) | Binding::Constructor(n)) if n > 0)
-                {
-                    let t = self.next()?;
-                    let expr = Expr::Ref(self.canonical(&t.text));
-                    return Ok(super::originated(
-                        expr,
-                        Some(t.start..t.end),
-                        &mut self.origins,
-                    ));
-                }
             }
         }
         self.expr(effect)

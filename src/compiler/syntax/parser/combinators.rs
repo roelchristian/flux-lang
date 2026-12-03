@@ -1,5 +1,5 @@
 //! Hygienic lowering of ordinary function combinators.
-use super::{originated, Expr, Origin, PResult, Parser, SyntaxPolicy, TypeAnnotation};
+use super::{originated, Expr, Origin, PResult, Parser, TypeAnnotation};
 use crate::Error;
 use std::ops::Range;
 
@@ -291,7 +291,7 @@ impl Parser {
     /// Inspect only a contiguous qualifier. A separated bracket remains a
     /// normal operand of the existing binary flip constructor.
     pub(super) fn permutation_at(&self, start: usize) -> PResult<Option<(Vec<usize>, usize)>> {
-        if self.surface_syntax() != SyntaxPolicy::Canonical || self.at(start) != "@~" {
+        if self.at(start) != "@~" {
             return Ok(None);
         }
         let Some(open) = self

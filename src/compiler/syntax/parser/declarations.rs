@@ -334,14 +334,12 @@ impl Parser {
             let mut qualifiers = Vec::new();
             // An empty qualifier list is reserved for the explicit canonical
             // inference marker; an authored explicit list is never empty.
-            if self.surface_syntax() == super::SyntaxPolicy::Canonical && self.eat("_") {
+            if self.eat("_") {
                 self.constraints.insert(start, qualifiers);
             } else {
                 loop {
                     let class = self.ident()?;
-                    if class == "broadcast"
-                        && self.surface_syntax() == super::SyntaxPolicy::Canonical
-                    {
+                    if class == "broadcast" {
                         let mut names = [String::new(), String::new(), String::new()];
                         for name in &mut names {
                             *name = adjacent_type_variable(&self.toks, self.pos, self.eof)?.text;

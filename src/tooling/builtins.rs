@@ -653,6 +653,7 @@ mod tests {
             .contains("exact numeric operands"));
         let old_sqrt = builtin_documentation(Some("^/")).unwrap();
         assert!(old_sqrt.contains("use `math.sqrt` after importing `math`"));
+        assert!(crate::builtins::lookup("^/").is_none());
         for name in ["math.sqrt", "^/"] {
             assert!(!builtin_documentation(Some(name))
                 .unwrap()

@@ -2,7 +2,7 @@
 
 use super::{
     originated, Binding, Expr, MatchCase, MatchPattern, Origin, PResult, Parser, Stmt,
-    SyntaxPolicy, TypeAnnotation,
+    TypeAnnotation,
 };
 use crate::{lexer::is_ident, Error};
 use std::{collections::HashMap, ops::Range};
@@ -134,8 +134,7 @@ impl Parser {
         head: &crate::lexer::Token,
         open: usize,
     ) -> bool {
-        self.surface_syntax() == SyntaxPolicy::Canonical
-            && matches!(head.text.as_str(), "stream" | "context")
+        matches!(head.text.as_str(), "stream" | "context")
             && self
                 .toks
                 .get(open)
@@ -547,8 +546,7 @@ impl Parser {
     pub(super) fn dictionary_comprehension_here(&self) -> bool {
         // Older dictionary entries used semicolons, which are ambiguous with
         // named generators after a key:value projection. Preserve them here.
-        self.surface_syntax() == super::SyntaxPolicy::Canonical
-            && self.comprehension_separator("}").is_some()
+        self.comprehension_separator("}").is_some()
     }
 
     fn dictionary_generator_input(
@@ -557,8 +555,7 @@ impl Parser {
         input: Piece,
         deferred: bool,
     ) -> Piece {
-        if !self.uses_current_morphology()
-            || deferred
+        if deferred
             || !matches!(generator, Generator::Pattern(super::MatchPattern {
             kind: super::MatchPatternKind::Tuple(items), ..
         }) if items.len() == 2)

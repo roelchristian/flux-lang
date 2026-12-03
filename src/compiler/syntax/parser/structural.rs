@@ -249,9 +249,7 @@ impl Parser {
     }
 
     pub(super) fn projection_bundle_end(&self, dot: usize) -> Option<usize> {
-        self.uses_current_morphology()
-            .then(|| projection_bundle_close(&self.toks, dot))
-            .flatten()
+        projection_bundle_close(&self.toks, dot)
     }
 }
 
@@ -455,7 +453,7 @@ impl Parser {
     }
 
     pub(super) fn bundle_entry_operator(&mut self, spelling: &str) -> PResult<&'static str> {
-        if self.uses_current_morphology() && spelling == ".={" && self.eat("=>") {
+        if spelling == ".={" && self.eat("=>") {
             Ok(".@")
         } else {
             self.expect(":=")?;

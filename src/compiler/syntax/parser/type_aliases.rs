@@ -35,7 +35,7 @@ pub(super) fn alias_key(linked: &str) -> String {
 
 impl Parser {
     pub(super) fn alias_head_at(&self, start: usize) -> Option<usize> {
-        if !self.uses_current_morphology() || !is_ident(self.at(start)) {
+        if !is_ident(self.at(start)) {
             return None;
         }
         match self.at(start + 1) {

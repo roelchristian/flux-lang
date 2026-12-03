@@ -3,7 +3,7 @@
 use super::ast::ContextDecl;
 use super::{
     Binding, Expr, ImportDecl, ImportedModule, MemberKind, ModuleMember, PResult, Parser, Program,
-    Stmt, SyntaxPolicy,
+    Stmt,
 };
 use crate::core::operation::ContextMethod;
 use crate::{
@@ -20,8 +20,6 @@ pub(crate) struct ModuleSyntax(Parser);
 impl ModuleSyntax {
     pub(crate) fn empty() -> Self {
         Self(Parser {
-            #[cfg(test)]
-            syntax: SyntaxPolicy::Canonical,
             toks: Vec::new(),
             group_ends: Vec::new(),
             pos: 0,
@@ -53,34 +51,17 @@ impl ModuleSyntax {
         Ok(syntax)
     }
 
-    #[cfg(test)]
-    pub(super) fn historical(source: &str, base: usize) -> PResult<Self> {
-        let mut module = Self::empty();
-        module.0.syntax = SyntaxPolicy::Historical;
-        module.append(source, base)?;
-        Ok(module)
-    }
-
     /// Each submitted source part closes its layout at its own EOF. A later
     /// REPL fragment cannot accidentally extend an earlier offside region.
     pub(crate) fn append(&mut self, source: &str, base: usize) -> PResult<()> {
         let eof = Self::source_end(source.len(), base)?;
-        let tokens = Self::normalize(source, self.0.surface_syntax())
-            .map_err(|error| error.offset_by(base))?;
+        let tokens = Self::normalize_canonical(source).map_err(|error| error.offset_by(base))?;
         self.append_rebased(tokens, base, eof);
         Ok(())
     }
 
     pub(crate) fn normalize_canonical(source: &str) -> PResult<Vec<crate::lexer::Token>> {
-        Self::normalize(source, SyntaxPolicy::Canonical)
-    }
-
-    pub(crate) fn normalize(
-        source: &str,
-        syntax: SyntaxPolicy,
-    ) -> PResult<Vec<crate::lexer::Token>> {
-        let tokens = syntax.lex_for_profile(source)?;
-        layout::translate_with_syntax(source, tokens, syntax)
+        layout::translate(source, super::lex_canonical_source(source)?)
     }
 
     /// Normalized tokens are relative to an independent fragment. Global
@@ -142,18 +123,6 @@ pub fn parse_module(
 
 /// Like `parse`, collecting original call ranges for source formatting.
 pub fn parse_with_layout(source: &str) -> PResult<Program> {
-    parse_for_format_with_profile(source, SyntaxPolicy::Canonical)
-}
-
-pub(crate) fn parse_for_format_with_profile(
-    source: &str,
-    syntax: SyntaxPolicy,
-) -> PResult<Program> {
-    #[cfg(test)]
-    if syntax == SyntaxPolicy::Historical {
-        return ModuleSyntax::historical(source, 0)?.parse(None, &[], true);
-    }
-    let _ = syntax;
     ModuleSyntax::new(source, 0)?.parse(None, &[], true)
 }
 

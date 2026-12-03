@@ -1,6 +1,6 @@
 //! Canonical annotation AST, token normalisation and type grammar.
 
-use super::{is_qualified_ident, PResult, SyntaxPolicy};
+use super::{is_qualified_ident, PResult};
 pub use crate::core::shape::DimOp;
 use crate::lexer::{is_ident, Token};
 use crate::Error;
@@ -157,10 +157,7 @@ impl std::fmt::Display for TypeAnnotation {
 /// Standalone type syntax for static library metadata. Program annotations
 /// consume their original tokens directly and retain program-relative spans.
 pub fn parse_type_annotation(source: &str) -> PResult<TypeAnnotation> {
-    annotation_tokens(
-        &SyntaxPolicy::Canonical.lex_for_profile(source)?,
-        source.len(),
-    )
+    annotation_tokens(&super::lex_canonical_source(source)?, source.len())
 }
 
 /// Shared recognition for annotations, row tails, sum headers and

@@ -16,14 +16,8 @@ use std::{mem, ops::Range};
 impl Parser {
     pub(super) fn interpolated_string(&mut self, token: &Token) -> PResult<Expr> {
         let mut parts = Vec::new();
-        let template = scan(
-            &token.text,
-            0,
-            Kind::Interpolation,
-            self.uses_current_morphology(),
-            |part| parts.push(part),
-        )
-        .map_err(|err| err.offset_by(token.start))?;
+        let template = scan(&token.text, 0, Kind::Interpolation, |part| parts.push(part))
+            .map_err(|err| err.offset_by(token.start))?;
         let mut segments = Vec::with_capacity(parts.len());
         for part in parts {
             let (segment, span) = match part {
@@ -69,10 +63,8 @@ impl Parser {
     }
 
     fn interpolated_expression(&mut self, source: &str, base: usize) -> PResult<Expr> {
-        let mut tokens = self
-            .surface_syntax()
-            .lex_for_profile(source)
-            .and_then(|tokens| layout::translate_with_syntax(source, tokens, self.surface_syntax()))
+        let mut tokens = super::lex_canonical_source(source)
+            .and_then(|tokens| layout::translate(source, tokens))
             .map_err(|err| err.offset_by(base))?;
         if tokens.is_empty() {
             return Err(
@@ -227,14 +219,8 @@ impl FormatParameters {
 impl Parser {
     pub(super) fn formatting_function(&mut self, token: &Token) -> PResult<Expr> {
         let mut parts = Vec::new();
-        let template = scan(
-            &token.text,
-            0,
-            Kind::Formatting,
-            self.uses_current_morphology(),
-            |part| parts.push(part),
-        )
-        .map_err(|err| err.offset_by(token.start))?;
+        let template = scan(&token.text, 0, Kind::Formatting, |part| parts.push(part))
+            .map_err(|err| err.offset_by(token.start))?;
         let mut parameters = FormatParameters::default();
         let mut segments = Vec::with_capacity(parts.len());
         for part in parts {
@@ -316,10 +302,8 @@ impl Parser {
         let annotation = annotation
             .map(|annotation| {
                 let offset = annotation_start;
-                let mut tokens = self
-                    .surface_syntax()
-                    .lex_for_profile(annotation)
-                    .map_err(|err| err.offset_by(offset))?;
+                let mut tokens =
+                    super::lex_canonical_source(annotation).map_err(|err| err.offset_by(offset))?;
                 for token in &mut tokens {
                     token.start += offset;
                     token.end += offset;
