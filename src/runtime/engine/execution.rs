@@ -187,13 +187,14 @@ impl Eval<'_> {
                         }
                     }
                 }
+                if matches!(
+                    &n.evidence,
+                    Some(crate::core::operation::Operation::ScalarLift)
+                ) {
+                    return self.eval_scalar_lift(id, env, target, ids);
+                }
                 if let Target::Builtin(op) = target {
-                    if !matches!(op, CoreOp::Apply | CoreOp::ApplyTuple)
-                        && !matches!(
-                            &n.evidence,
-                            Some(crate::core::operation::Operation::ScalarLift)
-                        )
-                    {
+                    if !matches!(op, CoreOp::Apply | CoreOp::ApplyTuple) {
                         return self.eval_native_call(id, env, *op, ids);
                     }
                 }
@@ -247,6 +248,59 @@ impl Eval<'_> {
             )?
         };
         Ok(Evaluation::Value(value))
+    }
+
+    /// A scalar lift also reenters through a native scheduler. Build the
+    /// outer collection sources once, in this thin dispatch path, and keep
+    /// only the small per-cell operands inline.
+    #[inline(never)]
+    fn eval_scalar_lift(
+        &mut self,
+        id: ExprId,
+        env: usize,
+        target: &Target,
+        ids: &[ExprId],
+    ) -> R<Evaluation> {
+        let n = self.p.node(id);
+        let s = n.span;
+        let f = match target {
+            Target::Symbol(sid) => Some(self.load(env, *sid, s)?),
+            Target::Builtin(_) => None,
+            _ => return Err(invariant(s, "invalid checked scalar lift target")),
+        };
+        if !ids.is_empty() {
+            self.record(Event::DirectValueBuffer);
+        }
+        let args = self.eval_owned_operands(ids, env)?;
+        let output = self.type_at(&n.ty, env);
+        let sources = ids
+            .iter()
+            .map(|id| self.type_at(&self.p.node(*id).ty, env))
+            .collect::<Vec<_>>();
+        let callable = if let Target::Symbol(_) = target {
+            let signature = n
+                .callee_type
+                .as_ref()
+                .ok_or_else(|| invariant(s, "missing checked scalar callable signature"))?;
+            Some(self.specialize_fun(f.expect("callee loaded"), signature, env))
+        } else {
+            None
+        };
+        crate::hir_eval::array::aligned::scalar(
+            (&args, &sources),
+            &output,
+            self,
+            s,
+            callable.is_none(),
+            |eval, cells, item| match (target, &callable) {
+                (Target::Symbol(_), Some(f)) => {
+                    eval.apply_args(f.clone(), cells, None, Some(item.clone()), s)
+                }
+                (Target::Builtin(op), _) => eval.core(*op, cells.into_vec(), item, None, None, s),
+                _ => Err(invariant(s, "invalid checked scalar lift target")),
+            },
+        )
+        .map(Evaluation::Value)
     }
 
     #[inline(never)]
@@ -311,39 +365,6 @@ impl Eval<'_> {
         let arg_types = |eval: &Self| {
             CallArgs::from_exact(ids.iter().map(|id| eval.type_at(&p.node(*id).ty, env)))
         };
-        if matches!(
-            &n.evidence,
-            Some(crate::core::operation::Operation::ScalarLift)
-        ) {
-            let output = self.type_at(&n.ty, env);
-            let sources = arg_types(self);
-            let callable = if let Target::Symbol(_) = target {
-                let signature = n
-                    .callee_type
-                    .as_ref()
-                    .ok_or_else(|| invariant(s, "missing checked scalar callable signature"))?;
-                Some(self.specialize_fun(f.expect("callee loaded"), signature, env))
-            } else {
-                None
-            };
-            return crate::hir_eval::array::aligned::scalar(
-                (&args, &sources),
-                &output,
-                self,
-                s,
-                callable.is_none(),
-                |eval, cells, item| match (target, &callable) {
-                    (Target::Symbol(_), Some(f)) => {
-                        eval.apply_args(f.clone(), cells, None, Some(item.clone()), s)
-                    }
-                    (Target::Builtin(op), _) => {
-                        eval.core(*op, cells.into_vec(), item, None, None, s)
-                    }
-                    _ => Err(invariant(s, "invalid checked scalar lift target")),
-                },
-            )
-            .map(Evaluation::Value);
-        }
         Ok(Evaluation::Value(match target {
             Target::Builtin(CoreOp::Apply | CoreOp::ApplyTuple) => {
                 let [f, arg] = match args {
