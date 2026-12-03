@@ -636,3 +636,116 @@ run(x:n):n := + (@ (make (as_result 1n)) x) (@ (make [1n]) x)
         assert!(output.is_empty());
     }
 }
+
+#[test]
+fn vocatio_formals_imported_shape_guards_preserve_exact_argument_and_return_failures() {
+    let positive =
+        include_str!("../../../../tests/fixtures/transitus/vocatio-formals/shaped-import.flx");
+    let input_fault =
+        include_str!("../../../../tests/fixtures/transitus/vocatio-formals/shaped-input-fault.flx");
+    let output_fault = include_str!(
+        "../../../../tests/fixtures/transitus/vocatio-formals/shaped-result-fault.flx"
+    );
+    let donor_fault =
+        include_str!("../../../../tests/fixtures/transitus/vocatio-formals/shaped-donor-fault.flx");
+    let nontail_fault = include_str!(
+        "../../../../tests/fixtures/transitus/vocatio-formals/shaped-nontail-fault.flx"
+    );
+    for (source, failure) in [
+        (positive, None),
+        (
+            input_fault,
+            Some("array argument 1 axis 2 dimension mismatch: expected 2, got 3"),
+        ),
+        (
+            output_fault,
+            Some("array result frame axis 1 dimension mismatch: expected 2, got 3"),
+        ),
+        (
+            donor_fault,
+            Some("array result frame axis 1 dimension mismatch: expected 2, got 3"),
+        ),
+        (
+            nontail_fault,
+            Some("array result frame axis 1 dimension mismatch: expected 2, got 3"),
+        ),
+    ] {
+        let syntax = parse(source).unwrap();
+        let prepared = semantic::prepare(&syntax, semantic::Mode::Script).unwrap();
+        for optimize in [false, true] {
+            let run = |backend: crate::ExecutionBackend| {
+                let mut output = Vec::new();
+                let result = backend.during(|| {
+                    prepared.run_with_host_execution_metrics(
+                        &mut FsInput,
+                        &mut std::io::empty(),
+                        &[],
+                        &mut output,
+                        RuntimeOptions {
+                            optimize,
+                            ..RuntimeOptions::default()
+                        },
+                        true,
+                    )
+                });
+                (result, output)
+            };
+            let (reference, expected) = run(crate::ExecutionBackend::Hir);
+            let (actual, output) = run(crate::ExecutionBackend::Vm);
+            assert_eq!(output, expected);
+            if let Some(failure) = failure {
+                let actual = actual.unwrap_err();
+                assert_eq!(actual, reference.unwrap_err());
+                assert!(actual.message.contains(failure), "{actual:?}");
+            } else {
+                let (reference, _, work) = reference.unwrap();
+                let (actual, metrics, actual_work) = actual.unwrap();
+                assert_eq!(output, b"array [2 2] [1 3 2 4]\n");
+                assert_eq!(actual.status, reference.status);
+                assert_eq!(actual_work.unwrap().work_units, work.unwrap().work_units);
+                assert_eq!(metrics.vm_shape_calls, 2);
+                assert_eq!(metrics.vm_shape_returns, 2);
+                assert_eq!(metrics.hir_root_action_entries, 0);
+                assert_eq!(metrics.hir_dispatches, 0);
+            }
+        }
+    }
+}
+
+#[test]
+fn vocatio_formals_imported_shape_guards_reject_uncontracted_sibling_before_startup() {
+    let source = include_str!(
+        "../../../../tests/fixtures/transitus/vocatio-formals/shaped-uncontracted.flx"
+    );
+    let syntax = parse(source).unwrap();
+    let prepared = semantic::prepare(&syntax, semantic::Mode::Script).unwrap();
+    for optimize in [false, true] {
+        let run = |backend: crate::ExecutionBackend| {
+            let mut output = Vec::new();
+            let result = backend.during(|| {
+                prepared.run_with_host_execution_metrics(
+                    &mut FsInput,
+                    &mut std::io::empty(),
+                    &[],
+                    &mut output,
+                    RuntimeOptions {
+                        optimize,
+                        ..RuntimeOptions::default()
+                    },
+                    true,
+                )
+            });
+            (result, output)
+        };
+        let (hir, output) = run(crate::ExecutionBackend::Hir);
+        assert!(hir.is_ok(), "{hir:?}");
+        assert_eq!(output, b"before\narray [2 2] [1 3 2 4]\n");
+        let (vm, output) = run(crate::ExecutionBackend::Vm);
+        assert!(output.is_empty());
+        let error = vm.unwrap_err();
+        assert!(
+            error.message.contains("cannot own this program entry"),
+            "{error:?}"
+        );
+    }
+}

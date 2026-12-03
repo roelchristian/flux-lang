@@ -22,6 +22,15 @@ producer proof, rechecks exact operand reads, and consumes every supplying
 site through the authored call and Finish. Authority to execute a body still
 comes from the action image's independent owner and return verification.
 
+A separate shaped import cohort admits a unary `array[z]` callback in a
+closed array recipient only when that exact installed named donor has an
+authored output shape contract. Equal erased function types cannot replace
+this contract. Calls still use the original checked argument and pending
+result guards, including tail transfers. The regression isolates both the
+nested and the direct imported return guard, and verifies the latter before
+a failing outer view. It does not extend other array adapters or lookup
+or admit unknown, local, or uncontracted shaped donors.
+
 Opaque returned, projected or reified recipient routes do not extend the
 certificate. Inherited constructor evidence is not admitted by this formal
 lane. Startup may publish a valid anonymous callable without granting formal

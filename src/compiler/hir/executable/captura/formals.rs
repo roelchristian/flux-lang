@@ -46,6 +46,7 @@ struct Candidate<'a> {
     def: &'a Definition,
     formal: Formal,
     input: &'a Type,
+    shaped: bool,
     flows: Flows,
     suppliers: Vec<(ExprId, Supplier)>,
     used: bool,
@@ -93,7 +94,7 @@ impl FormalBindings {
                     group: u32::try_from(group).ok()?,
                     slot: u32::try_from(slot).ok()?,
                 };
-                let Some(c) = candidate(source, origin, def) else {
+                let Some(c) = candidate(source, origin, def, imported.is_some()) else {
                     continue;
                 };
                 if candidates.len() >= MAX_RECIPIENTS
@@ -242,10 +243,15 @@ fn ordinary(lift: Option<LiftMode>) -> bool {
     lift.is_none_or(|mode| mode == LiftMode::Scalar)
 }
 
+pub(in super::super) fn exact_z_array(ty: &Type) -> bool {
+    matches!(ty.array_element(), Some(Type::Prim(crate::types::Prim::Z)))
+}
+
 fn candidate<'a>(
     source: &HirProgram,
     origin: Origin,
     def: &'a Definition,
+    allow_shaped_import: bool,
 ) -> Option<Candidate<'a>> {
     let descriptor = source.callable_descriptor(def.body)?;
     if !(1..=MAX_FORMALS).contains(&def.formals.len())
@@ -265,38 +271,55 @@ fn candidate<'a>(
 
     let mut ty = &def.scheme.ty;
     let mut formal = None;
+    let mut array_operands = 0;
     for (i, &symbol) in def.formals.iter().enumerate() {
         let Type::Fun(input, rest) = ty else {
             return None;
         };
-        match input.as_ref() {
-            Type::Fun(a, b) if scalar(a).is_some() && scalar(b).is_some() => {
-                if formal.is_some() {
-                    return None;
-                }
-                formal = Some((
-                    Formal {
-                        origin,
-                        body: def.body,
-                        symbol,
-                        ordinal: u8::try_from(i).ok()?,
-                    },
-                    input.as_ref(),
-                ));
+        let ty_in = input.as_ref();
+        let scalar_callback = matches!(ty_in, Type::Fun(a, b)
+            if scalar(a).is_some() && scalar(b).is_some());
+        let shaped = allow_shaped_import
+            && matches!(ty_in, Type::Fun(a, b)
+            if exact_z_array(a) && exact_z_array(b));
+        if scalar_callback || shaped {
+            if formal.is_some() {
+                return None;
             }
-            other if scalar(other).is_some() => {}
-            _ => return None,
+            formal = Some((
+                Formal {
+                    origin,
+                    body: def.body,
+                    symbol,
+                    ordinal: u8::try_from(i).ok()?,
+                },
+                ty_in,
+                shaped,
+            ));
+        } else if allow_shaped_import && exact_z_array(ty_in) {
+            array_operands += 1;
+        } else if scalar(ty_in).is_none() {
+            return None;
         }
         ty = rest;
     }
-    if scalar(ty).is_none() || ty != &source.node(def.body).ty {
+    let (formal, input, shaped) = formal?;
+    let closed_shape_recipient = def.formals.len() == 2 && array_operands == 1 && exact_z_array(ty);
+    let closed_scalar_recipient = array_operands == 0 && scalar(ty).is_some();
+    if ty != &source.node(def.body).ty
+        || !(if shaped {
+            closed_shape_recipient
+        } else {
+            closed_scalar_recipient
+        })
+    {
         return None;
     }
-    let (formal, input) = formal?;
     Some(Candidate {
         def,
         formal,
         input,
+        shaped,
         flows: Flows::default(),
         suppliers: Vec::new(),
         used: false,
@@ -337,7 +360,7 @@ fn note_supplier(
     }
     let actual = *args.get(usize::from(c.formal.ordinal))?;
     let flows = if let Some(imports) = imported {
-        [Some(imports.flow(source, actual)?), None]
+        [Some(imports.flow(source, actual, c.shaped)?), None]
     } else {
         captura.application_flows(source, actual)?
     };
@@ -349,7 +372,13 @@ fn note_supplier(
             || desc.formals.len() != usize::from(flow.arity)
             || flow.bound.checked_add(1)? != flow.arity
             || desc.open_rows
-            || desc.shape_contract.is_some()
+            || (if c.shaped {
+                desc.shape_contract
+                    .as_ref()
+                    .is_none_or(|contract| contract.output.is_none())
+            } else {
+                desc.shape_contract.is_some()
+            })
             || !matches!(desc.evidence, EvidencePlan::Closed)
         {
             return None;

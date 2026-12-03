@@ -4,7 +4,7 @@ use super::super::{
     diagnose, scalar, Error, ExecutionIr, ExprId, ExprKind, HirProgram, LayoutId, Span,
     StartupImport, StartupStep, Target, VerifiedStartup,
 };
-use super::CallableFlow;
+use super::{formals::exact_z_array, CallableFlow};
 use crate::{
     hir::{DirectSlot, EvidencePlan, LexicalSlots},
     resolve::SymbolId,
@@ -74,6 +74,7 @@ impl ImportedDonors {
         &self,
         source: &HirProgram,
         actual: ExprId,
+        shaped: bool,
     ) -> Option<CallableFlow> {
         let slots = source.lexical_slots()?;
         if !Rc::ptr_eq(&self.slots, &slots) {
@@ -83,7 +84,11 @@ impl ImportedDonors {
         let Type::Fun(input, output) = signature else {
             return None;
         };
-        if scalar(input).is_none() || scalar(output).is_none() {
+        if !(if shaped {
+            exact_z_array(input) && exact_z_array(output)
+        } else {
+            scalar(input).is_some() && scalar(output).is_some()
+        }) {
             return None;
         }
         let mut current = actual;
@@ -111,6 +116,14 @@ impl ImportedDonors {
                 ExprKind::Reference(Target::Symbol(symbol)) => {
                     let callable = self.bindings.get(symbol)?;
                     let descriptor = source.callable_descriptor(callable.body)?;
+                    let checked_shape = if shaped {
+                        source.shape_contracts(*symbol).is_some_and(|contract| {
+                            contract.output.is_some()
+                                && descriptor.shape_contract.as_ref() == Some(contract)
+                        })
+                    } else {
+                        descriptor.shape_contract.is_none()
+                    };
                     return (!callable.initializer
                         && callable.slot < binding.slot
                         && slots.read(binding.body) == Some(DirectSlot::Root(callable.slot))
@@ -118,7 +131,7 @@ impl ImportedDonors {
                         && &descriptor.declared == signature
                         && descriptor.formals.len() == 1
                         && !descriptor.open_rows
-                        && descriptor.shape_contract.is_none()
+                        && checked_shape
                         && matches!(descriptor.evidence, EvidencePlan::Closed))
                     .then_some(CallableFlow {
                         body: callable.body,
