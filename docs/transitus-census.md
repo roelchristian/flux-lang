@@ -52,7 +52,10 @@ Examples in the tracked implementation:
   Captured action values, repeated forces, and ordinary calls can retain several
   ordered return owners without recursive HIR re-entry.
   The one `sys.pid` leaf uses the shared host adapter and current grant.
-  These are not claims of general actions, patterns, shapes or host effects.
+  Mensura V adds a limited direct named shape-call descriptor. Its verified
+  continuations own nested return checks within eligible islands, not outer
+  HIR preparation, indirect shaped applications, or general shape execution.
+  These are not claims of general actions, patterns or host effects.
 * The scalar Add payload remains native: Callee::Scalar calls eval.core.
   The bounded native site admits fourteen additional operation identities
   across dense, query, stream and closed Optional families, subject to
@@ -68,6 +71,13 @@ Examples in the tracked implementation:
   native reference-cursor transitions, not VM-owned action execution. See
   [Nucleus](../benchmarks/NUCLEUS.md) and the
   [audited route regressions](../tests/tooling/backend_audit.rs).
+* Initium can claim the entire startup schedule for an opt-in full scalar
+  image with at least one initializer and only scalar initializer returns.
+  The machine owns initializer entry and return; the verified schedule owns
+  publication to root lexical slots. Callable shells still use shared native
+  frame installation. A reference-evaluation attempt during claimed startup
+  fails immediately. This does not claim the final program entry or broader
+  startup (see [Initium](../benchmarks/initium/README.md)).
 * Program preparation is not execution. Running a file, running an admitted
   HIR program, viewing a REPL value and profiling a prepared program all pass
   through existing host orchestration; the census does not label them as

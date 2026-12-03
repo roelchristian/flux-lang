@@ -6,12 +6,15 @@ mod host_leaf;
 
 use action::{action_force_type, PlainAction};
 mod lower;
+mod shape_call;
 mod startup;
 mod transfer;
 
 pub(crate) use transfer::ReturnSite;
 
 pub(crate) use host_leaf::HostLeafSite;
+pub(crate) use shape_call::ShapeSite;
+pub(crate) use startup::{ExecutableStartup, StartupStep};
 mod verify;
 
 #[cfg(test)]
@@ -183,8 +186,19 @@ pub(crate) enum Callee {
     Scalar(CoreOp),
     Native(super::NativeKernelSite),
     Direct(FunctionId),
+    Shaped(ShapeSite),
     Indirect,
     CapturedIndirect { function: FunctionId, bound: u16 },
+}
+
+impl Callee {
+    pub(crate) fn direct_function(self) -> Option<FunctionId> {
+        match self {
+            Self::Direct(function) => Some(function),
+            Self::Shaped(site) => Some(site.target),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -372,7 +386,7 @@ pub(crate) enum Instruction {
     Call {
         dest: Reg,
         site: CallId,
-        /// Only a saturated Flux call with a frame-free scalar result can
+        /// Only a saturated Flux call with an independently supported result can
         /// replace its Finish with the checked result. None keeps Finish.
         resume: Option<Pc>,
     },
@@ -841,6 +855,13 @@ fn diagnose(span: Span, message: &str) -> Error {
 }
 
 impl ExecutableModule {
+    pub(crate) fn claim_startup<'hir>(
+        &self,
+        ir: ExecutionIr<'hir>,
+    ) -> Result<Option<ExecutableStartup<'hir, '_>>, Error> {
+        ExecutableStartup::claim(ir, self)
+    }
+
     pub(crate) fn closed_root_action(&self) -> Option<(ExprId, FunctionId)> {
         match self.entry {
             Some(Entry::ClosedAction { scope, tail }) => Some((scope, tail)),

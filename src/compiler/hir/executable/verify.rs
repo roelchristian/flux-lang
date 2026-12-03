@@ -333,6 +333,7 @@ impl<'a> Verify<'a> {
                         .any(|witness| witness.class != crate::types::Class::Applicative)
                         || !def.scheme.row_lacks.is_empty()
                         || self.source.shape_contracts(def.symbol).is_some()
+                            && shape_call::shaped_declaration(self.source, origin).is_none()
                         || self
                             .source
                             .action_effect_contracts()
@@ -1080,10 +1081,29 @@ impl<'a> Verify<'a> {
                     {
                         false
                     }
-                    (Target::Symbol(symbol), Callee::Direct(actual))
-                        if self.callables.get(symbol) == Some(&actual) =>
-                    {
+                    (
+                        Target::Symbol(symbol),
+                        Callee::Direct(actual) | Callee::Shaped(ShapeSite { target: actual, .. }),
+                    ) if self.callables.get(symbol) == Some(&actual) => {
                         let function = &self.image.functions[actual.0 as usize];
+                        let owner = self.owners[actual.0 as usize].origin;
+                        let decl = owner
+                            .definition(self.source)
+                            .ok_or_else(|| invalid("direct call owner is not a declaration"))?;
+                        match call.callee {
+                            Callee::Shaped(site) => {
+                                if !self.image.islands
+                                    || ShapeSite::admit(self.source, id, owner, actual)
+                                        != Some(site)
+                                {
+                                    return Err(invalid("invalid shaped call descriptor"));
+                                }
+                            }
+                            _ if self.source.shape_contracts(decl.symbol).is_some() => {
+                                return Err(invalid("shaped call requires its checked descriptor"));
+                            }
+                            _ => {}
+                        }
                         if args.is_empty()
                             || args.len() > usize::from(function.arity)
                             || self.image.islands
@@ -1092,10 +1112,6 @@ impl<'a> Verify<'a> {
                         {
                             return Err(invalid("direct call signature mismatch"));
                         }
-                        let decl = self.owners[actual.0 as usize]
-                            .origin
-                            .definition(self.source)
-                            .ok_or_else(|| invalid("direct call owner is not a declaration"))?;
                         let mut signature = &decl.scheme.ty;
                         if node
                             .callee_type
@@ -1151,6 +1167,9 @@ impl<'a> Verify<'a> {
                             || flow.arity != target.arity
                             || !target.variables.is_empty()
                             || self.image.capture_heads(function).next().is_some()
+                            || target.origin.definition(self.source).is_some_and(|def| {
+                                self.source.shape_contracts(def.symbol).is_some()
+                            })
                             || **input != self.source.node(*operand).ty
                             || **output != node.ty
                             || saturated && target.result != ty

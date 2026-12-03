@@ -40,6 +40,9 @@ impl ExecutableModule {
                     | Callee::CapturedIndirect {
                         function: known, ..
                     } => known == callee,
+                    Callee::Shaped(site) => {
+                        site.target == callee && site.origin == instruction.source
+                    }
                     Callee::Indirect => true,
                     _ => false,
                 };
