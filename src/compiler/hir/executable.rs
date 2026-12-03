@@ -4,6 +4,7 @@ mod action;
 mod captura;
 mod host_leaf;
 
+pub(crate) use action::ContextSite;
 use action::{action_force_type, PlainAction};
 mod lower;
 mod seeded_graph;
@@ -205,6 +206,7 @@ pub(crate) enum Callee {
     Scalar(CoreOp),
     Native(super::NativeKernelSite),
     Seeded(SeededPlan),
+    Context(ContextSite),
     Direct(FunctionId),
     Shaped(ShapeSite),
     Indirect,

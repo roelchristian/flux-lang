@@ -189,3 +189,49 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+#[test]
+fn rejects_context_spelling_origin_and_same_signature_callback_substitution() {
+    let source = include_str!("../../../../../benchmarks/transitus/actio-iii/mapped-bind.flx");
+    let parsed = crate::parser::parse(source).unwrap();
+    let prepared = crate::semantic::prepare(&parsed, crate::semantic::Mode::Script).unwrap();
+    let ir = prepared.execution_ir();
+    let image = lower::actions(ir).expect("checked contextual fixture");
+    super::module(ir, &image).unwrap();
+    let sites = image
+        .sites
+        .iter()
+        .enumerate()
+        .filter_map(|(index, call)| match call.callee {
+            Callee::Context(site) if site.op == CoreOp::ActionMap => Some((index, site)),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    let [(index, site), (_, other)] = sites.as_slice() else {
+        panic!("expected two map sites")
+    };
+    assert_ne!(site.callback, other.callback);
+    for malformed in [
+        ContextSite {
+            callback: other.callback,
+            ..*site
+        },
+        ContextSite {
+            origin: other.origin,
+            ..*site
+        },
+        ContextSite {
+            op: CoreOp::ActionBind,
+            ..*site
+        },
+        ContextSite {
+            callback: None,
+            ..*site
+        },
+    ] {
+        let mut forged = lower::actions(ir).unwrap();
+        forged.sites[*index].callee = Callee::Context(malformed);
+        assert!(super::module(ir, &forged).is_err());
+    }
+}

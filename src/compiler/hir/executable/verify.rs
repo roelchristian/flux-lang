@@ -20,11 +20,20 @@ mod exceptio;
 
 pub(super) fn module(ir: ExecutionIr<'_>, image: &ExecutableModule) -> Result<(), Error> {
     Verify::new(ir.program(), image)?.verify()?;
+    if image.general_actions() {
+        let bindings = super::captura::CapturaBindings::new(ir.program(), true);
+        super::action::action_force_ownership(ir.program(), image, &bindings).map_err(|span| {
+            diagnose(
+                span,
+                "force has no closed action producer in its contextual image",
+            )
+        })?;
+    }
     if image.islands
         && image
             .sites
             .iter()
-            .any(|site| matches!(site.callee, Callee::Seeded(_)))
+            .any(|site| matches!(site.callee, Callee::Seeded(_) | Callee::Context(_)))
     {
         let mut graph = seeded_graph::SeededGraph::new(image.functions.len());
         for (owner, function) in image.functions.iter().enumerate() {
@@ -38,7 +47,7 @@ pub(super) fn module(ir: ExecutionIr<'_>, image: &ExecutableModule) -> Result<()
         if image.general_actions() && graph.unsafe_dynamic_action_image() {
             return Err(diagnose(
                 Span::default(),
-                "seeded action image can reach a deferred native callback",
+                "owned action image can reach a deferred native callback",
             ));
         }
         let bad = graph.unsafe_seeded_owners().next();
@@ -1142,6 +1151,20 @@ impl<'a> Verify<'a> {
                         }
                         // Finish belongs to the kernel expression: a native
                         // callback has its own return lease and cannot skip it.
+                        false
+                    }
+                    (Target::Builtin(op), Callee::Context(actual))
+                        if self.image.general_actions()
+                            && ContextSite::supports(*op)
+                            && ContextSite::admit(self.source, id, &self.captura, |body| {
+                                let function = *self.bodies.get(&body)?;
+                                let code = self.image.functions.get(function.0 as usize)?;
+                                (code.arity == 1
+                                    && code.variables.is_empty()
+                                    && self.image.capture_heads(function).next().is_none())
+                                .then_some(function)
+                            }) == Some(actual) =>
+                    {
                         false
                     }
                     (Target::Builtin(_), Callee::Native(actual))

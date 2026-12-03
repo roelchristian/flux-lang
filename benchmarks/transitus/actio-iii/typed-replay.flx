@@ -1,0 +1,18 @@
+<< act
+<< sys
+
+tag(x:n):n^n := ^ =>
+    ? (= x 0n) (^: 6n) x
+
+report(got:n^n):!n := ! =>
+    pid := ! sys.pid
+    status := ^= got =>
+        _ : 19n
+    + status (- pid pid)
+
+! =>
+    base := act.pure 0n
+    plan := act.bind &report (act.map &tag base)
+    first := ! plan
+    second := ! plan
+    + first second

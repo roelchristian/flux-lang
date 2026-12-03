@@ -831,6 +831,21 @@ impl<'a> Lower<'a> {
                             element: target(element)?,
                         })
                     }
+                    Target::Builtin(op)
+                        if self.image.general_actions() && ContextSite::supports(*op) =>
+                    {
+                        Callee::Context(ContextSite::admit(
+                            self.source,
+                            id,
+                            &self.captura,
+                            |body| {
+                                let function = *self.bodies.get(&body)?;
+                                let decl = self.decls.get(function.0 as usize)?;
+                                (decl.formals.len() == 1 && decl.variables.is_empty())
+                                    .then_some(function)
+                            },
+                        )?)
+                    }
                     Target::Builtin(_) if self.image.islands => {
                         Callee::Native(super::super::NativeKernelSite::admit(
                             ExecutionIr::from_prepared(self.source),
@@ -1185,6 +1200,7 @@ impl<'a> Lower<'a> {
         // or allocating register scaffolding for a declined body.
         if let ExprKind::Call(Target::Builtin(op), _) = self.source.node(body).kind {
             if op != CoreOp::Apply
+                && !(self.image.general_actions() && ContextSite::supports(op))
                 && !scalar_kernel(op)
                 && super::super::SeededSite::admit(ExecutionIr::from_prepared(self.source), body)
                     .is_none()

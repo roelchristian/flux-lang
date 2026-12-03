@@ -1,0 +1,9 @@
+<< io
+
+read_second(ignored: s): !<s ^ ioerr> := !< (io.read "second")
+first : !<s ^ ioerr> := !< (io.read "first")
+plan := @>> &read_second first
+
+!^ =>
+    captured := ! (!> plan)
+    ! print captured

@@ -3,7 +3,7 @@
 use super::{application::may_carry_recursive_value, succeeded, Eval};
 use crate::{
     core::operation::{ContextForm, ContextKind, TraversalShape},
-    hir::{CoreOp, Span},
+    hir::{executable::ContextSite, CoreOp, Span},
     hir_eval::{error, invariant, resources, traversal, value::ActionFlavor, Action, R, V},
     types::Type,
 };
@@ -117,6 +117,7 @@ struct Node {
     op: Operation,
     signature: Option<Type>, // concrete checked callback, specialized at construction
     span: Span,
+    vm_owner: Option<ContextSite>,
     _storage: resources::MemoryReservation,
     next_drop: Option<Box<Node>>,
 }
@@ -372,26 +373,11 @@ impl Eval<'_> {
                 op,
                 signature: signature.cloned(),
                 span: at,
+                vm_owner: None,
                 _storage: storage,
                 next_drop: None,
             })))))),
         )
-    }
-
-    // Both traversal forms prepare a child only after registering the
-    // matching continuation and any collection allocation preflight.
-    fn prepare_traversal_child(
-        &mut self,
-        plan: &Node,
-        function: Option<V>,
-        value: V,
-        policy: ContinuationPolicy,
-    ) -> R<Cursor> {
-        let action = match function {
-            Some(callback) => self.invoke_context(plan, callback, value)?,
-            None => value,
-        };
-        Ok(Cursor::Force(policy.force_operand(action, plan.span)?))
     }
 
     fn invoke_context(&mut self, plan: &Node, f: V, arg: V) -> R<V> {
@@ -420,56 +406,226 @@ impl Eval<'_> {
     }
 
     fn interpret_suspension(&mut self, action: Rc<Action>, at: Span) -> R<V> {
-        let mut stack = Stack(resources::TrackedVec::new());
-        let mut cursor = Cursor::Force(V::Action(action));
+        let mut cursor = ContextCursor::new(action, at, false);
         loop {
-            match advance_action(self, cursor, &mut stack, at)? {
-                ActionStep::Done(value) => return Ok(value),
-                ActionStep::Leaf(action) => {
-                    let pending = LeafReturn { stack, at };
-                    // An implicit plan edge, not another authored Execute.
-                    let value = self.execute(action, pending.at)?;
-                    (stack, cursor) = pending.accept(value);
-                }
-            }
+            let (demand, pending) = match cursor.step(self)? {
+                ContextStep::Done(value) => return Ok(value),
+                ContextStep::Request(demand, pending) => (demand, pending),
+            };
+            let result = match demand {
+                // An implicit plan edge, not another authored Execute.
+                Demand::Force(action) => self.execute(action, pending.at),
+                Demand::Invoke {
+                    plan,
+                    function,
+                    argument,
+                } => self.invoke_context(node(&plan), function, argument),
+            };
+            cursor = pending.accept(result)?;
         }
+    }
+}
+
+/// Only VM-owned construction may stamp a plan. The shared constructor
+/// always returns a fresh node for the admitted forms.
+pub(super) fn own_context(value: &mut V, owner: ContextSite, span: Span) -> R<()> {
+    let V::Action(action) = value else {
+        return Err(invariant(
+            span,
+            "verified context did not construct an action",
+        ));
+    };
+    let Some(Action::Context(suspension)) = Rc::get_mut(action) else {
+        return Err(invariant(span, "verified context action is not fresh"));
+    };
+    let plan = suspension
+        .0
+        .as_deref_mut()
+        .ok_or_else(|| invariant(span, "verified context action is empty"))?;
+    if plan.span != span || plan.vm_owner.replace(owner).is_some() {
+        return Err(invariant(
+            span,
+            "verified context lost its construction origin",
+        ));
+    }
+    Ok(())
+}
+
+pub(super) fn checked_callback(plan: &Action, at: Span) -> R<(ContextSite, &Type)> {
+    let plan = node(plan);
+    let site = plan
+        .vm_owner
+        .ok_or_else(|| invariant(at, "context callback has no VM owner"))?;
+    Ok((
+        site,
+        plan.signature
+            .as_ref()
+            .ok_or_else(|| invariant(at, "context callback signature is absent"))?,
+    ))
+}
+
+pub(super) struct ContextCursor {
+    stack: Stack,
+    next: Cursor,
+    at: Span,
+    vm_only: bool,
+}
+
+pub(super) enum ContextStep {
+    Done(V),
+    Request(Demand, PendingReturn),
+}
+
+impl ContextCursor {
+    pub(super) fn new(action: Rc<Action>, at: Span, vm_only: bool) -> Self {
+        Self {
+            stack: Stack(resources::TrackedVec::new()),
+            next: Cursor::Force(V::Action(action)),
+            at,
+            vm_only,
+        }
+    }
+
+    pub(super) fn step(mut self, eval: &mut Eval<'_>) -> R<ContextStep> {
+        Ok(
+            match advance_action(eval, self.next, &mut self.stack, self.at, self.vm_only)? {
+                ActionStep::Done(value) => ContextStep::Done(value),
+                ActionStep::Request(request) => {
+                    let (demand, pending) = request.park(self.stack, self.at, self.vm_only);
+                    ContextStep::Request(demand, pending)
+                }
+            },
+        )
     }
 }
 
 enum ActionStep {
     Done(V),
-    Leaf(V),
+    Request(ActionRequest),
 }
 
-/// The pending non-context force owns the existing tracked stack. A fatal
-/// force drops it; a successful force transfers it back into the cursor.
-struct LeafReturn {
-    stack: Stack,
-    at: Span,
+/// A native cursor requests execution work; it does not invoke Flux or
+/// enter a host adapter. Keep the authored operation and signature owner
+/// alive until the callback request has finished.
+pub(super) enum Demand {
+    Force(V),
+    Invoke {
+        plan: Rc<Action>,
+        function: V,
+        argument: V,
+    },
 }
 
-impl LeafReturn {
-    fn accept(self, value: V) -> (Stack, Cursor) {
-        (self.stack, Cursor::Return(value))
+enum AfterReturn {
+    Plain,
+    Wrap(ContinuationPolicy),
+    Force(ContinuationPolicy),
+}
+
+#[must_use]
+struct ActionRequest {
+    demand: Demand,
+    after: AfterReturn,
+}
+
+impl ActionRequest {
+    fn invoke(plan: Rc<Action>, function: V, argument: V, after: AfterReturn) -> Cursor {
+        Cursor::Request(Self {
+            demand: Demand::Invoke {
+                plan,
+                function,
+                argument,
+            },
+            after,
+        })
+    }
+
+    fn park(self, stack: Stack, at: Span, vm_only: bool) -> (Demand, PendingReturn) {
+        let resume_at = match &self.demand {
+            Demand::Force(_) => at,
+            Demand::Invoke { plan, .. } => node(plan).span,
+        };
+        (
+            self.demand,
+            PendingReturn {
+                stack,
+                at,
+                resume_at,
+                after: self.after,
+                vm_only,
+            },
+        )
     }
 }
 
+/// Exactly one consumer owns the tracked continuation stack and receives
+/// the result. A fatal child drops the stack; it never reenters the cursor.
+#[must_use]
+pub(super) struct PendingReturn {
+    stack: Stack,
+    pub(super) at: Span,
+    pub(super) resume_at: Span,
+    after: AfterReturn,
+    vm_only: bool,
+}
+
+impl PendingReturn {
+    pub(super) fn accept(self, result: R<V>) -> R<ContextCursor> {
+        let value = result?;
+        let next = match self.after {
+            AfterReturn::Plain => Cursor::Return(value),
+            AfterReturn::Wrap(policy) => Cursor::Return(policy.wrap(value)),
+            AfterReturn::Force(policy) => {
+                Cursor::Force(policy.force_operand(value, self.resume_at)?)
+            }
+        };
+        Ok(ContextCursor {
+            stack: self.stack,
+            next,
+            at: self.at,
+            vm_only: self.vm_only,
+        })
+    }
+}
+
+fn traversal_child(
+    plan: Rc<Action>,
+    function: Option<V>,
+    value: V,
+    policy: ContinuationPolicy,
+) -> R<Cursor> {
+    Ok(match function {
+        Some(function) => ActionRequest::invoke(plan, function, value, AfterReturn::Force(policy)),
+        None => Cursor::Force(policy.force_operand(value, node(&plan).span)?),
+    })
+}
+
 // Keep the state in the driver across ordinary plan turns. Only the value
-// crosses this seam; ownership of the stack moves at actual force sites.
+// crosses each return; the stack moves only at actual execution requests.
 #[inline(always)]
 fn advance_action(
     eval: &mut Eval<'_>,
     mut cursor: Cursor,
     stack: &mut Stack,
     at: Span,
+    vm_only: bool,
 ) -> R<ActionStep> {
     loop {
+        // The demand was created inside the preceding metered transition.
+        // Returning it to the driver is not a new poll or logical turn.
+        if let Cursor::Request(request) = cursor {
+            return Ok(ActionStep::Request(request));
+        }
         // Each logical force/continuation is fueled. This is also a
         // Fundamenta cancellation checkpoint, before any later effect.
         eval.tick(at)?;
         cursor = match cursor {
             Cursor::Force(V::Action(a)) if matches!(a.as_ref(), Action::Context(_)) => {
-                match &node(&a).op {
+                let plan = node(&a);
+                if vm_only && plan.vm_owner.is_none() {
+                    return Err(invariant(at, "context plan has no verified VM origin"));
+                }
+                match &plan.op {
                     Operation::Pure(value) => Cursor::Return(value.clone()),
                     Operation::Inject(value, policy) => Cursor::Return(policy.wrap(value.clone())),
                     Operation::Join(source)
@@ -506,12 +662,7 @@ fn advance_action(
                                 eval,
                                 at,
                             )?;
-                            eval.prepare_traversal_child(
-                                node(&a),
-                                function.clone(),
-                                value.clone(),
-                                *policy,
-                            )?
+                            traversal_child(a.clone(), function.clone(), value.clone(), *policy)?
                         }
                     },
                     Operation::Gather { values, shape, .. } => {
@@ -542,7 +693,10 @@ fn advance_action(
             // Return the ordinary action before dispatch. The driver
             // restores this exact continuation only after force succeeds.
             Cursor::Force(action) => {
-                return Ok(ActionStep::Leaf(action));
+                return Ok(ActionStep::Request(ActionRequest {
+                    demand: Demand::Force(action),
+                    after: AfterReturn::Plain,
+                }));
             }
             Cursor::Return(value) => match stack.pop() {
                 None => return Ok(ActionStep::Done(value)),
@@ -566,8 +720,12 @@ fn advance_action(
                                         ))
                                     }
                                 };
-                                let next = eval.invoke_context(plan, function.clone(), payload)?;
-                                Cursor::Force(policy.force_operand(next, plan.span)?)
+                                ActionRequest::invoke(
+                                    a.clone(),
+                                    function.clone(),
+                                    payload,
+                                    AfterReturn::Force(*policy),
+                                )
                             }
                         },
                         Operation::Map {
@@ -578,12 +736,12 @@ fn advance_action(
                         } => match policy.peel(value, plan.span)? {
                             Err(stop) => Cursor::Return(stop),
                             Ok(payload) => {
-                                let value = eval.invoke_context(plan, function.clone(), payload)?;
-                                if *flatten {
-                                    Cursor::Force(policy.force_operand(value, plan.span)?)
+                                let after = if *flatten {
+                                    AfterReturn::Force(*policy)
                                 } else {
-                                    Cursor::Return(policy.wrap(value))
-                                }
+                                    AfterReturn::Wrap(*policy)
+                                };
+                                ActionRequest::invoke(a.clone(), function.clone(), payload, after)
                             }
                         },
                         Operation::Ap { source, policy, .. } => {
@@ -607,7 +765,7 @@ fn advance_action(
                     match policy.peel(value, plan.span)? {
                         Err(stop) => Cursor::Return(stop),
                         Ok(payload) => {
-                            Cursor::Return(policy.wrap(eval.invoke_context(plan, f, payload)?))
+                            ActionRequest::invoke(a.clone(), f, payload, AfterReturn::Wrap(policy))
                         }
                     }
                 }
@@ -634,6 +792,7 @@ fn advance_action(
                     }
                 },
             },
+            Cursor::Request(_) => unreachable!("unmetered demand returned above"),
         };
     }
 }
@@ -641,6 +800,7 @@ fn advance_action(
 enum Cursor {
     Force(V),
     Return(V),
+    Request(ActionRequest),
 }
 struct Gather {
     plan: Rc<Action>,
@@ -708,7 +868,7 @@ impl Gather {
         let a = self.plan.clone();
         let policy = *policy;
         stack.push(Pending::Gather(self), eval, at)?;
-        eval.prepare_traversal_child(node(&a), f, x, policy)
+        traversal_child(a, f, x, policy)
     }
 }
 

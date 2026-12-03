@@ -130,6 +130,26 @@ impl Machine<'_> {
                 "execution is only permitted inside an effect block",
             ));
         }
+        if closed_target.is_none() {
+            match hold.as_ref() {
+                Action::Context(_) => return self.start_context_force(eval, at, hold, span),
+                Action::IoRead(_) | Action::IoPrint(_) => {
+                    let site = self
+                        .image
+                        .code
+                        .context_force_site(self.active.function, at)
+                        .filter(|site| self.active.pc == site.resume)
+                        .ok_or_else(|| invariant(span, "host leaf lost its checked destination"))?;
+                    self.scopes
+                        .last_mut()
+                        .ok_or_else(|| invariant(span, "missing checked host force scope"))?
+                        .builtin = true;
+                    let value = eval.execute_context_leaf(&hold, span)?;
+                    return self.put(site.dest, value, span);
+                }
+                _ => {}
+            }
+        }
         let Action::Block { expr, env: parent } = hold.as_ref() else {
             return Err(invariant(span, "verified force lost its authored block"));
         };

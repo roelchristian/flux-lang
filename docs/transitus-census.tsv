@@ -22,6 +22,9 @@ policy	shape-return	mixed	A verified closed named call owns its input-check sche
 policy	fold	mixed	Strict-sequence fold can still use the reference caller or a hybrid callback route. Independently admitted same-machine seeded sites have a separate policy.	src/runtime/engine/scalar_vm.rs	fn can_resume_fold(
 policy	seeded	mixed	Only admitted strict sequence Fold and Scan expressions in a verified VM caller with statically owned callback stages. Shared native prefix storage and application/shape checks retain their own custody. Source, callback types, output, and both return stages are verified.	src/runtime/engine/scalar_vm/seeded.rs	fn start_seeded(
 policy	seeded-edge	vm-owned	A verified seed/scan callback return uses the same order as ordinary and force returns and resumes only its own suspended stage. No reference callback execution is allowed on this edge.	src/runtime/engine/scalar_vm.rs	Return::Seeded(resume)
+policy	actio-context	mixed	Only independently verified lexical producers and closed unary callbacks over contextual pure/map/bind in a complete action image. Closed Optional absence and guarded read/console leaves support that cohort, not general ordinary images.	src/compiler/hir/executable/action.rs	impl ContextSite {
+policy	actio-context-edge	vm-owned	A parked native cursor owns one callback or block return on Reditus' existing ordered stack; only its exact caller and authored destination may resume it.	src/runtime/engine/scalar_vm/context_action.rs	fn return_context(
+policy	actio-context-leaf	mixed	The admitted whole contextual image owns sequencing; the exact callback-free file-read and console leaves receive current authority, effects and cancellation from the existing native adapter.	src/runtime/engine/execution.rs	fn execute_context_leaf(
 policy	effect-cursor	native-owned	Iterative forcing protocol only; callback invocation, host effects and nested HIR expression evaluation retain their respective owners.	src/runtime/engine/contexts.rs	fn interpret_suspension(
 policy	stream-protocol	native-owned	Native stream plan, cursor or pull transition only. Deferred callbacks use the existing checked application machinery.	src/stdlib/streams.rs	fn pull(
 policy	query-plan	native-owned	Native materialization of an already constructed plan, not the upstream table or any internally invoked callback.	src/runtime/relational/query/mod.rs	fn evaluate_stage(
@@ -67,12 +70,14 @@ hir.ValuePatternKind	ref	Bind Bool Constructor Optional Record Sequence Tuple Un
 hir.Literal	constructio	String
 hir.Literal	scalar-value	Bool Char Integer Numeric Unit
 
-operation.CoreOp	core-gap	Absent ActOptApply ActOptBind ActOptCollect ActOptFromInner ActOptLift ActOptMap ActOptPure
+operation.CoreOp	actio-context	Absent ActionBind ActionBindOptional ActionBindResult ActionMap ActionMapOptional ActionMapResult ActionPure
+operation.CoreOp	actio-context-leaf	IoPrint IoRead
+operation.CoreOp	core-gap	ActOptApply ActOptBind ActOptCollect ActOptFromInner ActOptLift ActOptMap ActOptPure
 operation.CoreOp	core-gap	ActOptRecover ActOptTraverse ActOptUnwrap ActOptWrap ActResApply ActResBind ActResCollect
 operation.CoreOp	core-gap	ActResFromInner ActResLift ActResMap ActResPure ActResRecover ActResTraverse ActResUnwrap ActResWrap
-operation.CoreOp	core-gap	ActionAp ActionApOptional ActionApResult ActionBind ActionBindOptional ActionBindResult
-operation.CoreOp	core-gap	ActionCollect ActionCollectOptional ActionCollectResult ActionJoin ActionLift2 ActionMap
-operation.CoreOp	core-gap	ActionMapOptional ActionMapResult ActionPure ActionTraverse ActionTraverseOptional
+operation.CoreOp	core-gap	ActionAp ActionApOptional ActionApResult
+operation.CoreOp	core-gap	ActionCollect ActionCollectOptional ActionCollectResult ActionJoin ActionLift2
+operation.CoreOp	core-gap	ActionTraverse ActionTraverseOptional
 operation.CoreOp	core-gap	ActionTraverseResult Aggregate AlignedMap All AntiJoin Any ApplyTuple ArrayAt
 operation.CoreOp	core-gap	ArrayBindVector ArrayCartesianMany ArrayContract ArrayConvolve ArrayDerivedContract ArrayDiag
 operation.CoreOp	core-gap	ArrayFold ArrayFoldAxes ArrayForm ArrayGather ArrayGet ArrayGrade ArrayInclusiveScanAxis ArrayMap
@@ -90,7 +95,7 @@ operation.CoreOp	core-gap	Extend Fill Filter Flatten FsBase FsJoin FsList FsMkdi
 operation.CoreOp	core-gap	GroupCount GroupCov GroupDistinctCount GroupFirst GroupLast GroupMax GroupMean GroupMedian GroupMin
 operation.CoreOp	core-gap	GroupProduct GroupQuantile GroupSd GroupSum GroupVariance GroupedReduce InclusiveScan
 operation.CoreOp	core-gap	InferBootstrap InferChisq InferCorr InferMeanci InferMeanciWith InferPaired InferTtest InferWelch
-operation.CoreOp	core-gap	InnerJoin IoExists IoPrint IoRead IoWrite Iterate JsonDecode JsonEncode LeftJoin LinCholesky LinDet
+operation.CoreOp	core-gap	InnerJoin IoExists IoWrite Iterate JsonDecode JsonEncode LeftJoin LinCholesky LinDet
 operation.CoreOp	core-gap	LinDiag LinEye LinFrob LinInv LinLstsq LinLu LinNorm LinPow LinQr LinRank LinSolve LinTrace Lookup
 operation.CoreOp	core-gap	Map MaterializeSequence MathAcos MathAcosh MathAsin MathAsinh MathAtan MathAtan2 MathAtanh MathBeta
 operation.CoreOp	core-gap	MathCeil MathChoose MathCos MathCosh MathDeg MathDivisors MathE MathErf MathErfc MathExp MathExpm1
@@ -149,7 +154,9 @@ value.Function	ref	Constructor Identity OrderedCarrier Projection
 value.Function	vm-calls	Core User
 
 value.Action	closed-action-form	Block
-value.Action	action	Context CsvRead CsvWrite DataFold DataRead DataWrite IoExists IoPrint IoRead IoWrite Library
+value.Action	actio-context	Context
+value.Action	actio-context-leaf	IoPrint IoRead
+value.Action	action	CsvRead CsvWrite DataFold DataRead DataWrite IoExists IoWrite Library
 
 value.ActionFlavor	action	Optional Result
 
@@ -163,8 +170,12 @@ effects.Operation	effect-cursor	Ap Gather Inject Join Lift Map Pure Recover Trav
 
 effects.ContinuationPolicy	effect-cursor	Optional Ordinary Result
 
-effects.ActionStep	effect-cursor	Done Leaf
-effects.Cursor	effect-cursor	Force Return
+effects.ActionStep	effect-cursor	Done Request
+effects.ContextStep	effect-cursor	Done Request
+context_vm.Child	actio-context-edge	Block Callback
+effects.Demand	effect-cursor	Force Invoke
+effects.AfterReturn	effect-cursor	Plain Wrap Force
+effects.Cursor	effect-cursor	Force Return Request
 
 effects.Pending	effect-cursor	Argument Callback Gather RebuildTraversal
 
@@ -186,6 +197,7 @@ image.Origin	select	Anonymous Entry MatchArm Named RecoveryArm Scoped
 
 image.Callee	native-site	Native
 image.Callee	seeded	Seeded
+image.Callee	actio-context	Context
 seeded.SeededMode	seeded	Fold Scan
 image.Callee	scalar-payload	Scalar
 image.Callee	vm-calls	Direct Indirect
@@ -279,5 +291,7 @@ vm.Return	vm-loop	Ordinary Root
 vm.Return	seeded-edge	Seeded
 vm.ReturnEntry	vm-loop	Ordinary
 vm.ReturnEntry	seeded-edge	Seeded
+vm.Return	actio-context-edge	Context
+vm.ReturnEntry	actio-context-edge	Context
 vm.Return	closed-action-edge	Force
 boundary.executable-transfer	vm-calls	return-site

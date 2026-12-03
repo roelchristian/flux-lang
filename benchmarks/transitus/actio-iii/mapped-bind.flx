@@ -1,0 +1,16 @@
+<< act
+<< sys
+
+add(x:n):n := + x 1n
+alternate(x:n):n := + x 2n
+next(x:n):!n := ! =>
+    + x 20n
+
+! =>
+    leaf := ! =>
+        pid := ! sys.pid
+        + 20n (- pid pid)
+    dormant := act.map &alternate (act.pure 0n)
+    mapped := act.map &add leaf
+    bound := act.bind &next mapped
+    ! bound

@@ -96,7 +96,14 @@ pub(in super::super) fn actions(ir: ExecutionIr<'_>) -> Option<ExecutableModule>
         }
         lower.image.functions.push(function);
     }
-    if graph.unsafe_dynamic_action_image() {
+    if graph.unsafe_dynamic_action_image()
+        || super::super::action::action_force_ownership(source, &lower.image, &lower.captura)
+            .is_err()
+        || lower.image.sites.iter().any(|site| {
+            matches!(site.callee, Callee::Context(ContextSite { callback: Some(target), .. })
+                if lower.image.capture_heads(target).next().is_some())
+        })
+    {
         return None;
     }
     Some(lower.image)
