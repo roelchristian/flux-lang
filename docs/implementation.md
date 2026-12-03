@@ -299,6 +299,37 @@ counts and can be combined with the numerical report in the same run.
 See the [Machina VII baseline](../benchmarks/MACHINA_VII.md) for counter
 boundaries and an output-free, reproducible workload suite.
 
+### Executable IR inspection (Machina VII)
+
+`FLUX_EXECUTABLE_IR=1 flux plan FILE` adds a developer-only admission
+summary. It neither selects a backend nor executes any expression. Ordinary
+planning, checking, interpretation, and the public typed-HIR admission
+interface are unchanged. No executable image is serialized.
+
+The independently admitted HIR is the input to a private register image
+with typed slots, direct call descriptors, original literal spellings and
+source provenance. At this stage the linked root declarations must all be
+monomorphic primitive scalar code: literals and lexical reads, explicitly
+vetted strict scalar kernels, saturated named calls and ordered guards.
+The scalar graph may be recursive: lowering never traverses a callee from
+its call site. An authored suspended entry can coexist with this cohort,
+but stays opaque and reference-only (the summary's `entry` field says
+`reference`). There is no pruning of mixed root declarations.
+Shape/effect contracts, action-valued declarations, closures, higher
+order/indirect calls, contextual evidence, aggregates, and graphs beyond
+the private bounds decline without altering HIR admission.
+
+A separate verifier consumes the image against admitted HIR. It checks
+function ownership and startup order, call arity and operand order, closed
+types, scalar lifting and evidence, table bounds and original source spans.
+The checked instruction forms prove register initialization: each operand
+comes from its verified child result and each branch writes the common
+result before joining. No branch can target an unrelated region. The
+explicit expression boundaries, resolve-before-operand instructions and
+selected-arm tail transfers preserve the information needed for later
+resource/depth charging, guard behavior, and cancellation. Numeric tokens
+are not parsed or admitted against a runtime budget during this step.
+
 ## Callable descriptors
 
 Independent HIR admission derives one immutable descriptor for each named
