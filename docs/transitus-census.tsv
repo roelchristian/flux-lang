@@ -46,10 +46,10 @@ operation.CoreOp	core-gap	ActResFromInner ActResLift ActResMap ActResPure ActRes
 operation.CoreOp	core-gap	ActionAp ActionApOptional ActionApResult ActionBind ActionBindOptional ActionBindResult
 operation.CoreOp	core-gap	ActionCollect ActionCollectOptional ActionCollectResult ActionJoin ActionLift2 ActionMap
 operation.CoreOp	core-gap	ActionMapOptional ActionMapResult ActionPure ActionTraverse ActionTraverseOptional
-operation.CoreOp	core-gap	ActionTraverseResult Aggregate AlignedMap All AntiJoin Any ApplyTuple ArrayAt ArrayAxes
+operation.CoreOp	core-gap	ActionTraverseResult Aggregate AlignedMap All AntiJoin Any ApplyTuple ArrayAt
 operation.CoreOp	core-gap	ArrayBindVector ArrayCartesianMany ArrayContract ArrayConvolve ArrayDerivedContract ArrayDiag
 operation.CoreOp	core-gap	ArrayFold ArrayFoldAxes ArrayForm ArrayGather ArrayGet ArrayGrade ArrayInclusiveScanAxis ArrayMap
-operation.CoreOp	core-gap	ArrayOuter ArrayPermute ArrayRankMany ArrayRankMap ArrayRankPair ArrayRavel ArrayReduce
+operation.CoreOp	core-gap	ArrayOuter ArrayPermute ArrayRankMany ArrayRankMap ArrayRankPair ArrayReduce
 operation.CoreOp	core-gap	ArrayReduceAxes ArrayReshape ArrayScan ArrayScanAxis ArrayScatter ArraySection ArraySelect
 operation.CoreOp	core-gap	ArrayShape ArrayStack ArraySumAxes ArraySumAxis ArrayWindow ArrayWindowMap ArrayWindows ArrayZip
 operation.CoreOp	core-gap	ArrowFold ArrowFoldUntil ArrowRead ArrowWrite AsofJoin Cartesian CheckedDiv CheckedExp CheckedLn
@@ -96,7 +96,7 @@ operation.CoreOp	core-gap	TableSchemaInfo TableSelect TableUnion TableUnpivot Ta
 operation.CoreOp	core-gap	ToRational ToReal Transpose Unwrap Variance WindowCumsum WindowDenseRank WindowLag WindowLead
 operation.CoreOp	core-gap	WindowRank WindowRollMean WindowRownum Zip
 operation.CoreOp	fold	Fold
-operation.CoreOp	native-site	ArrayDot ArrayMatMul QueryFrom QueryLimit QueryMaterialize StreamCollect StreamRange StreamRepeat
+operation.CoreOp	native-site	ArrayAxes ArrayDot ArrayMatMul ArrayRavel QueryFrom QueryLimit QueryMaterialize StreamCollect StreamRange StreamRepeat
 operation.CoreOp	native-site	StreamTake
 operation.CoreOp	scalar-payload	Abs Add And Div Equal EqualWhole Ge Gt Le Lt Mul Negate Not NotEqual Or Pow Quotient Remainder Sqrt
 operation.CoreOp	scalar-payload	Sub

@@ -23,6 +23,7 @@ class CensusTests(unittest.TestCase):
             ("operation.CoreOp", "Fold", "mixed"), ("operation.CoreOp", "Add", "native-owned"),
             ("image.Entry", "Scalar", "mixed"), ("image.Binding", "Formal", "mixed"), ("image.Instruction", "Constant", "mixed"),
             ("operation.CoreOp", "ArrayDot", "native-owned"), ("image.Instruction", "Jump", "vm-owned"),
+            ("operation.CoreOp", "ArrayAxes", "native-owned"), ("operation.CoreOp", "ArrayRavel", "native-owned"),
             ("value.Action", "IoRead", "unsupported"), ("api.host", "run_admitted_in_host", "mixed"),
             ("repl.Expression", "Schema", "unsupported"), ("boundary.runtime", "force-entry", "unsupported"),
         ):

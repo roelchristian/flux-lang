@@ -91,7 +91,11 @@ impl NativeKernelSite {
         let call = ir.kernel_call(origin)?;
         let operation = call.operation();
         let family = match operation {
-            CoreOp::ArrayMatMul | CoreOp::ArrayDot => KernelFamily::Dense,
+            // Axes constructs a view over existing backing; ravel traverses
+            // it in logical order. Neither starts a pre-operand numeric plan.
+            CoreOp::ArrayMatMul | CoreOp::ArrayDot | CoreOp::ArrayAxes | CoreOp::ArrayRavel => {
+                KernelFamily::Dense
+            }
             CoreOp::QueryFrom | CoreOp::QueryLimit | CoreOp::QueryMaterialize => {
                 KernelFamily::Query
             }

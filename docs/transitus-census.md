@@ -26,16 +26,19 @@ is needed.
 | Mixed | Different parts or admitted domains have different owners. The domain field names the split. |
 | Unsupported | No independent VM owner is established for the entire stated construct. Existing Flux execution is not thereby rejected. Non-executing APIs have their own `noexec` policy rather than counting as cutover blockers. |
 
-Examples at source baseline `80b2439539091f4a196324a43df870fb51d79dff`:
+Examples in the tracked implementation:
 
 * Cases within admitted bodies can branch in the register loop. By contrast,
   match/recovery selection and binding are reference work; their chosen arms
   may run as verified islands. See the selected-arm and fold regressions in
   [Continuatio](../tests/data/continuatio.rs).
 * The scalar Add payload remains native: Callee::Scalar calls eval.core.
-  The bounded native site admits nine additional operation identities across
+  The bounded native site admits eleven additional operation identities across
   dense, query and stream families, subject to signature and register
-  constraints. Other signatures remain on their original path. Fold only
+  constraints. Constructio adds dense view permutation and logical-order
+  materialisation; their array layout and checks remain native, and nominal
+  element types still take HIR. Other signatures remain on their original
+  path. Fold only
   qualifies for the callback/return protocol at an admitted strict-sequence
   site with an eligible user reducer. See [Nucleus](../benchmarks/NUCLEUS.md)
   and [the scalar machine regressions](../tests/tooling/cli.rs).

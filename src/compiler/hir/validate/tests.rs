@@ -1751,6 +1751,64 @@ fn complex_power_hir_checks_exponent_for_calls_and_references() {
 }
 
 #[test]
+fn dense_axis_permutation_cannot_relabel_its_element_type() {
+    for (source, reference) in [
+        ("<< arr\nx := arr.axes [1n] (form [2n] [4z 8z])\n", false),
+        (
+            "<< arr\nx : [n] -> array[z] -> array[z] := &arr.axes\n",
+            true,
+        ),
+    ] {
+        let mut forged = checked_hir(source);
+        validate(&forged).unwrap();
+        let (i, view) = forged
+            .arena
+            .iter_mut()
+            .enumerate()
+            .find(|(_, node)| {
+                matches!(
+                    node.kind,
+                    ExprKind::Call(Target::Builtin(CoreOp::ArrayAxes), _)
+                        | ExprKind::Reference(Target::Builtin(CoreOp::ArrayAxes))
+                )
+            })
+            .unwrap();
+        let wrong = Type::dense_array(Type::Prim(Prim::Q));
+        let output = if reference {
+            let Type::Fun(order, rest) = &view.ty else {
+                panic!("axis permutation reference")
+            };
+            let Type::Fun(input, _) = rest.as_ref() else {
+                panic!("axis permutation input")
+            };
+            Type::Fun(
+                order.clone(),
+                Box::new(Type::Fun(input.clone(), Box::new(wrong))),
+            )
+        } else {
+            wrong
+        };
+        let span = view.span;
+        view.ty = output.clone();
+        // Keep the declaration internally consistent with the forged result;
+        // a signature check unrelated to the view must not be the rejection.
+        let declaration = forged
+            .groups
+            .iter_mut()
+            .flatten()
+            .find(|d| d.body == ExprId(i))
+            .unwrap();
+        declaration.scheme.ty = output;
+        let error = validate(&forged).unwrap_err();
+        assert_eq!(error.structured().unwrap().primary, span);
+        assert!(
+            error.message.contains("HIR dense-array operation"),
+            "{error:?}"
+        );
+    }
+}
+
+#[test]
 fn dense_binding_independent_admission_checks_width_and_payload() {
     let valid = checked_hir("[|a b] := [|4z 8z]\n!^ =>\n    ! print (a, b)\n");
     validate(&valid).unwrap();

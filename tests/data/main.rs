@@ -8,6 +8,7 @@ mod arrays;
 mod brevitas_relatio;
 mod cancellation;
 mod comprehensio_equivalence;
+mod constructio;
 mod contextus_actions;
 mod contextus_values;
 mod continuatio;
