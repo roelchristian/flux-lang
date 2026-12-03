@@ -369,3 +369,6 @@ mod tests {
 
 #[cfg(test)]
 mod ordering_gate;
+
+#[cfg(test)]
+mod admission_gate;
