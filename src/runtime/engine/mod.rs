@@ -27,7 +27,7 @@ mod shape;
 
 pub(super) use contexts::Suspension;
 pub(super) use control::{error, invariant, succeeded, Control, Failure, R};
-use evidence::Instances;
+use evidence::FrameEvidence;
 pub(super) use evidence::{fun_arg, inner_type, type_heap_bytes};
 pub use host::{
     run, run_admitted_in_host, run_in_host, run_in_host_cancellation, run_with_host,
@@ -53,8 +53,7 @@ pub(in crate::hir_eval) const NATIVE_LEAF_DEPTH_CEILING: u16 = 8;
 struct Frame {
     parent: Option<usize>,
     ready: resources::TrackedMap<SymbolId, V>,
-    type_scope: Option<usize>,
-    instances: Option<Box<Instances>>,
+    evidence: FrameEvidence,
 }
 
 struct ResourceWatermarks {

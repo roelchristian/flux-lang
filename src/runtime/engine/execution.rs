@@ -42,7 +42,7 @@ impl Eval<'_> {
         // An anonymous body that only reads globals (or its own locals) can
         // use root directly. Keep the lexical frame when it supplies applied
         // type/row evidence. This does not resolve or copy any binding.
-        if env != 0 && self.frames[env].type_scope.is_none() && self.p.root_only_capture(id) {
+        if env != 0 && self.type_scope(env).is_none() && self.p.root_only_capture(id) {
             0
         } else {
             env
@@ -316,12 +316,12 @@ impl Eval<'_> {
                         s,
                     )?
                 } else {
-                    let layout =
-                        if dynamic_schema_operation(*op) && self.frames[env].type_scope.is_some() {
-                            self.p.instance_schema(&ty)
-                        } else {
-                            None
-                        };
+                    let layout = if dynamic_schema_operation(*op) && self.type_scope(env).is_some()
+                    {
+                        self.p.instance_schema(&ty)
+                    } else {
+                        None
+                    };
                     self.core(
                         *op,
                         args,
@@ -392,6 +392,14 @@ impl Eval<'_> {
             Target::Symbol(_) => {
                 let mut f = f.expect("callee loaded");
                 if let Some(sig) = n.callee_type.as_ref() {
+                    if matches!(&f, V::Fun(f)
+                        if f.bound.is_none() && matches!(&f.code,
+                            Function::User { descriptor, .. }
+                            if descriptor.formals.len() == args.len()
+                                && matches!(descriptor.evidence, crate::hir::EvidencePlan::Closed)))
+                    {
+                        return self.prepare_apply(f, args, None, None, s, Some(mark));
+                    }
                     f = self.specialize_fun(f, sig, env);
                     if !matches!(&f, V::Fun(f) if matches!(&f.code, Function::User { descriptor, .. } if descriptor.open_rows))
                     {

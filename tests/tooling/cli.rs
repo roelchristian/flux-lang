@@ -292,6 +292,74 @@ partial := @ add 3z
 }
 
 #[test]
+fn testimonium_uses_compact_scalar_witnesses_without_reinterpreting_rows() {
+    let file = script(
+        r#"
+inc(x:z):z := + x 1z
+identity(x) := x
+forward(f:~a -> ~a, xs:[~a]):[~a] := @: f xs
+name(x:.{ key:s, | ~row }):s := .key x
+!^ =>
+    ! print (inc 5z, forward &identity [2z 3z 4z], forward &identity [1r 2r], name .{ note := 1b, key := "row" })
+"#,
+    );
+    for optimize in ["0", "1"] {
+        let output = flux()
+            .env("FLUX_OPTIMIZE", optimize)
+            .env("FLUX_EXECUTION_METRICS", "1")
+            .arg("phases")
+            .arg(file.join("test.flx"))
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{}", text(&output.stderr));
+        assert_eq!(text(&output.stdout), "(6, [2 3 4], [1 2], row)\n");
+        let metric = |key: &str| -> usize {
+            text(&output.stderr)
+                .lines()
+                .find_map(|line| {
+                    let (name, value) = line.split_once('\t')?;
+                    (name == key).then(|| value.parse().unwrap())
+                })
+                .unwrap()
+        };
+        assert_eq!(metric("closed_instance_calls"), 1);
+        assert_eq!(metric("compact_instance_frames"), 5);
+        assert_eq!(metric("structural_instance_frames"), 3);
+        assert_eq!(metric("instance_frames"), 8);
+    }
+}
+
+#[test]
+fn testimonium_dispatches_compact_builtin_constructor_heads() {
+    let file = script(
+        r#"
+inject(x: ~a): ~m[~a] | applicative ~m := @1 x
+maybe: ?z := inject 3z
+items: [z] := inject 5z
+deferred: !z := inject 7z
+!^ =>
+    ! print (maybe, items, ! deferred)
+"#,
+    );
+    for optimize in ["0", "1"] {
+        let output = flux()
+            .env("FLUX_OPTIMIZE", optimize)
+            .env("FLUX_EXECUTION_METRICS", "1")
+            .arg("phases")
+            .arg(file.join("test.flx"))
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{}", text(&output.stderr));
+        assert_eq!(text(&output.stdout), "(?1 3, [5], 7)\n");
+        let observed = text(&output.stderr);
+        assert!(observed.lines().any(|s| s == "compact_instance_frames\t3"));
+        assert!(observed
+            .lines()
+            .any(|s| s == "structural_instance_calls\t0"));
+    }
+}
+
+#[test]
 fn profile_reports_resources_without_replaying_io_or_masking_exit_status() {
     use std::collections::BTreeMap;
 

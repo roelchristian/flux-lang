@@ -25,6 +25,8 @@ for later snapshots.
 - **0.90.02:** Add explicit `:cx` conversion for numeric scalars,
   sequences, and dense arrays, without implicit complex promotion.
 
+- **Memoria II (0.92.03):** Skip closed callable instance fitting and encode
+  primitive and simple contextual witnesses in activation-local evidence IDs.
 - **Machina VII (0.91.01):** Add opt-in HIR execution counters and a verified
   [baseline suite](benchmarks/MACHINA_VII.md) without changing the backend.
 - **Expurgatio:** Remove the obsolete canonical-mode flag, Rust syntax
