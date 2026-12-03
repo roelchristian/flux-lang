@@ -8,6 +8,8 @@ use crate::hir_eval::{
 };
 use crate::resolve::SymbolId;
 
+mod bulk;
+
 pub(in crate::hir_eval) fn apply(
     op: CoreOp,
     args: &[V],
@@ -33,11 +35,9 @@ fn statistics_call(
     eval: &mut Eval<'_>,
     span: Span,
 ) -> R<V> {
-    // The common statistical kernels are representation-independent. Keep
-    // one ownership boundary for boxed logical cells while using them.
-    if !inputs.iter().any(|ty| ty.array_element().is_some()) {
-        return statistical::apply(op, args, inputs, output, eval, span);
-    }
+    // Admit every authored rank before any work on an earlier operand.
+    // Logical work and polls remain where the former boxed staging pass
+    // charged them, even though the kernels now read dense cells directly.
     for (arg, operand) in args.iter().zip(inputs) {
         if operand.array_element().is_some() {
             let V::Dense(array) = arg else {
@@ -54,20 +54,15 @@ fn statistics_call(
             }
         }
     }
-    let mut adapted = args.to_vec();
-    let mut types = inputs.to_vec();
-    for (arg, ty) in adapted.iter_mut().zip(&mut types) {
-        if let Some(elem) = ty.array_element().cloned() {
+    for (arg, operand) in args.iter().zip(inputs) {
+        if operand.array_element().is_some() {
             let V::Dense(array) = arg else {
                 unreachable!("checked above")
             };
-            let len = array.len();
-            eval.charge_work(len, span)?;
-            *arg = V::Sequence(SharedValues::try_collect(len, span, array.iter().map(Ok))?);
-            *ty = Type::Seq(Box::new(elem));
+            eval.charge_work(array.len(), span)?;
         }
     }
-    statistical::apply(op, &adapted, &types, output, eval, span)
+    statistical::apply(op, args, inputs, output, eval, span)
 }
 
 pub(super) fn success(value: V) -> V {
@@ -143,6 +138,7 @@ fn probability_failure(cause: probability::ProbabilityError, eval: &Eval<'_>, sp
     use probability::ProbabilityError::*;
     let (tag, message) = match cause {
         WorkLimit => return Err(error(span, "prototype execution limit exhausted")),
+        Cancelled => return Err(error(span, "execution cancelled")),
         IterationLimit => return Err(error(span, "runtime numeric iteration limit exceeded")),
         BadParams => ("badparams", "invalid distribution parameters"),
         BadProbability => ("badparams", "probability must be in [0,1]"),
@@ -267,6 +263,9 @@ fn distribution_call(op: CoreOp, args: &[V], eval: &mut Eval<'_>, span: Span) ->
         };
     }
     let dist = distribution(&args[0], span)?;
+    if let Some(points @ (V::Sequence(_) | V::Dense(_))) = args.get(1) {
+        return bulk::evaluate(op, dist, points, eval, span);
+    }
     let mut work = probability::Work::new(&eval.fuel, resources::limits().max_numeric_iterations);
     let value = match op {
         CoreOp::DistPdf => dist.pdf(real(&args[1], span)?),
@@ -328,6 +327,10 @@ fn random_call(op: CoreOp, args: &[V], eval: &mut Eval<'_>, span: Span) -> R<V> 
     if op == CoreOp::RngReal {
         let (next, x) = start.real();
         return pair(V::Real(x), next, span);
+    }
+    if op == CoreOp::RngSamples {
+        let distribution = distribution(&args[1], span)?;
+        return bulk::sample(start, distribution, &args[2], eval, span);
     }
     if op == CoreOp::RngSample {
         let distribution = distribution(&args[1], span)?;

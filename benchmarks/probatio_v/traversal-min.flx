@@ -1,0 +1,8 @@
+pick(x:n):?n := ? (= x 9n) ?0 (?1 (// 32n x))
+check(x:n):n^n := ^ =>
+    ? (= x 9n) (^: 44n) (// 32n x)
+optional(xs:[n]):?[n] := @>/ pick xs
+result(xs:[n]):[n]^n := @>/ check xs
+!^ =>
+    ! print (optional [16n 9n 0n])
+    ! print (result [16n 9n 0n])

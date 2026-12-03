@@ -832,6 +832,12 @@ fn unary(eval: &mut Eval<'_>, callback: &V, signature: &Type, value: V, span: Sp
     let Type::Fun(input, output) = signature else {
         return Err(invariant(span, "stream callback lacks a checked signature"));
     };
+    #[cfg(feature = "backend-audit")]
+    let _phase = eval.trace_phase(
+        crate::hir_eval::engine::ReferencePhase::CallbackExecution,
+        "stream.unary",
+        "stream_cursor",
+    );
     eval.apply_unary(
         callback.clone(),
         value,

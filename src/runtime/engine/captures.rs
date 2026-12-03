@@ -193,6 +193,10 @@ pub(super) fn releases_owned_capture(value: &V, mark: usize) -> bool {
                 let safe = match &fun.code {
                     Function::User { env, .. } => env_safe(env, found),
                     Function::OrderedCarrier(_) => false,
+                    Function::LinearSolver(_) => {
+                        *found = true;
+                        true
+                    }
                     _ => true,
                 };
                 safe && fun.bound.as_ref().is_none_or(|bound| {

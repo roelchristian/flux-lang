@@ -1,0 +1,8 @@
+<< stat
+
+-- Pass the same immutable dense storage twice. The result is the
+-- population variance of 1..4000, (4000^2 - 1) / 12.
+samples := form [4000n] (.. 1z 4000z)
+
+!^ =>
+    ! print stat.cov samples samples

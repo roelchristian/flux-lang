@@ -1,0 +1,23 @@
+<< arr
+<< dist
+<< rng
+<< stream
+
+--- Strict distribution grids and reproducible lazy draws share explicit state.
+
+step(s: rngstate): ?(r, rngstate) := ?1 (rng.real s)
+
+summary := ^ =>
+    coin := ^? dist.bernoulli 0.25r
+    grid := ^? dist.cdf coin (form [2n 2n] [-1r 0r 0.5r 1r])
+    start := ^? rng.seed 2026n
+    samples := ^? rng.samples start coin [2n 3n]
+    draws := stream.unfold start &step
+    short := stream.collect (stream.take 2n draws)
+    full := stream.collect (stream.take 5n draws)
+    resampled := ^? rng.indices start 4n 3n 1b
+    values := ?! (arr.gather 1n .1 resampled (form [4n] [2r 4r 6r 8r]))
+    (dim grid, ,. grid, dim .1 samples, == short ([: 2n full), dim values)
+
+!^ =>
+    ! print summary

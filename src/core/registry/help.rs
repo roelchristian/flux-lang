@@ -405,6 +405,10 @@ impl Builtin {
                 "Solve A x = B. A must be square and B must be a vector or a matrix of right-hand-side columns, with the same leading dimension as A. The output keeps B's rank. Exact input returns rationals; real input returns binary64. Shape errors, singularity and nonfinite real results are linerr values. Host resource failures remain fatal.",
                 Some("<< \"lin\"\n\nout := lin.solve (form [2 2] [2z 1z 1z 2z]) (form [2] [1z 0z])"),
             ),
+            LinLuSolver | LinQrSolver | LinCholeskySolver => (
+                "Factor a checked real matrix once and return a reusable unary solver. Apply the solver with @ to a vector or a matrix of right-hand-side columns. Each solve preserves the RHS rank and keeps domain errors in linerr; resource failures remain fatal. The QR factory takes a relative rank tolerance before the matrix.",
+                None,
+            ),
             MathSin => (
                 "Sine of a finite binary64 angle in radians. Exact operands require explicit :r conversion; ordinary literals can acquire r from context.",
                 Some("<< \"math\"\n\nout := math.sin 0r"),

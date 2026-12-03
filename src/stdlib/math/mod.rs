@@ -1,6 +1,6 @@
 //! Mathesis kernels reached through checked HIR operations and the ordinary lift plan.
 use super::{
-    as_seq, error, exact_i128, inner_type, invariant, lift, lift_one, numeric_identity, resources,
+    error, exact_i128, inner_type, invariant, lift, lift_one, numeric_identity, resources,
     scalar_binary, wide, BigRational, CoreOp, Domain, Eval, Integer, LiftMode, NumericResult, Prim,
     Rc, Span, ToPrimitive, Type, Wide, Zero, COLLECTION_LIMIT, R, V,
 };
@@ -75,7 +75,7 @@ pub(super) fn apply(
         | MathPrime | MathFactor | MathDivisors | MathFib => number_theory::apply,
         MathGamma | MathLgamma | MathErf | MathErfc | MathBeta => special::apply,
         PolyEval | PolyAdd | PolySub | PolyMul | PolyDeriv | PolyInteg | PolyDegree => {
-            polynomial::apply
+            return polynomial::apply(op, args, ty, span)
         }
         NumBisect | NumNewton | NumIntegrate | NumInterp | NumDiff => {
             return numerical::apply(op, args, eval, span)

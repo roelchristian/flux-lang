@@ -1085,6 +1085,36 @@ rank:[n]->(array[n]->array[z]->s)->array[n]->array[z]->array[s] := &arr.rank2
 }
 
 #[test]
+fn forged_statistical_summary_cannot_change_a_field_domain() {
+    let mut ir = checked_hir("<< stat\nsummary := stat.describe [1q 2q]\n");
+    validate(&ir).unwrap();
+    let summary = ir
+        .arena
+        .iter_mut()
+        .find(|node| {
+            matches!(
+                node.kind,
+                ExprKind::Call(Target::Builtin(CoreOp::StatDescribe), _)
+            )
+        })
+        .unwrap();
+    let Type::Record(row) = &mut summary.ty else {
+        panic!("stat.describe must return the checked record");
+    };
+    let (_, field) = row
+        .fields
+        .iter_mut()
+        .find(|(name, _)| name == "variance")
+        .unwrap();
+    *field = Type::Optional(Box::new(Type::Prim(Prim::R)));
+    let diagnostic = validate(&ir).unwrap_err();
+    assert!(
+        diagnostic.message.contains("HIR stat.describe signature"),
+        "{diagnostic}"
+    );
+}
+
+#[test]
 fn forged_algebra_result_and_reference_domains_are_rejected() {
     let ir = checked_hir(
         r#"<<"lin"

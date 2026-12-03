@@ -1,0 +1,12 @@
+<< stat
+
+rows := #: .{
+    desk := ["B" "A" "B" "A"],
+    exposure := [1q 2q 5q 6q]
+}
+
+grouped := =:/ .desk (stat.describe .exposure) rows
+summary := .summary grouped
+
+!^ =>
+    ! print (.key grouped, @: .mean summary, @: .variance summary, @: .median summary)

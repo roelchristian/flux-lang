@@ -1,6 +1,10 @@
 //! Developer-only execution witness. Sidecar output is neither a Flux effect
 //! nor part of its authority, resources, diagnostics or backend selection.
-use super::measure::{Counters, ExecutionMetrics};
+use super::{
+    audit_trace as trace,
+    measure::{Counters, ExecutionMetrics},
+};
+use crate::hir::{ExprId, ExprNode};
 use serde_json::{json, Value};
 use std::{cell::Cell, fs::OpenOptions, io::Write, path::PathBuf};
 
@@ -53,15 +57,17 @@ pub(super) struct ReferenceAudit {
     machine: Cell<bool>,
     entries: Cell<usize>,
     refused: Cell<usize>,
+    trace: Option<trace::Trace>,
 }
 
 impl ReferenceAudit {
-    fn new(mode: ReferenceMode) -> Self {
+    fn new(mode: ReferenceMode, trace_limit: Option<usize>) -> Self {
         Self {
             mode,
             machine: Cell::new(false),
             entries: Cell::new(0),
             refused: Cell::new(0),
+            trace: trace_limit.map(trace::Trace::new),
         }
     }
 
@@ -69,30 +75,46 @@ impl ReferenceAudit {
         MachineScope {
             audit: self,
             previous: self.machine.replace(true),
+            _trace: self.trace().map(trace::Trace::enter_machine),
         }
+    }
+
+    pub(super) fn trace(&self) -> Option<&trace::Trace> {
+        self.trace.as_ref()
     }
 
     /// Count the actual recursive method invocation, even if that method
     /// would next select an image rather than dispatching a HIR node.
-    pub(super) fn enter_reference(&self) -> bool {
-        self.entries.set(self.entries.get().saturating_add(1));
+    pub(super) fn enter_reference<'p>(
+        &self,
+        location: impl FnOnce() -> (ExprId, &'p ExprNode),
+    ) -> (bool, Option<trace::EntryScope<'_>>) {
+        let number = self.entries.get().saturating_add(1);
+        self.entries.set(number);
         let forbidden = self.mode == ReferenceMode::Strict && self.machine.get();
         if forbidden {
             self.refused.set(self.refused.get().saturating_add(1));
         }
-        forbidden
+        let traced = self
+            .trace()
+            .map(|trace| trace.entry(number, self.machine.get(), forbidden, location));
+        (forbidden, traced)
     }
 
     fn extend(&self, record: &mut Value) {
         record["reference_audit"] = json!(self.mode.name());
         record["reference_eval_entries"] = json!(self.entries.get());
         record["reference_reentries_refused"] = json!(self.refused.get());
+        if let Some(trace) = self.trace() {
+            trace.extend(record, self.entries.get());
+        }
     }
 }
 
 pub(super) struct MachineScope<'a> {
     audit: &'a ReferenceAudit,
     previous: bool,
+    _trace: Option<trace::MachineTraceScope<'a>>,
 }
 
 impl Drop for MachineScope<'_> {
@@ -105,6 +127,7 @@ pub(super) struct Request {
     route: &'static str,
     path: PathBuf,
     reference: Option<ReferenceMode>,
+    trace_limit: Option<usize>,
 }
 
 impl Request {
@@ -113,15 +136,24 @@ impl Request {
         else {
             return Ok(None);
         };
+        let reference = ReferenceMode::current()?;
+        let trace_limit = trace::requested_limit()?;
+        if trace_limit.is_some() && reference.is_none() {
+            return Err(
+                "reference tracing requires FLUX_BACKEND_AUDIT_REFERENCE=observe or strict",
+            );
+        }
         Ok(Some(Self {
             route: ROUTE.get(),
             path: path.into(),
-            reference: ReferenceMode::current()?,
+            reference,
+            trace_limit,
         }))
     }
 
     pub(super) fn reference(&self) -> Option<ReferenceAudit> {
-        self.reference.map(ReferenceAudit::new)
+        self.reference
+            .map(|mode| ReferenceAudit::new(mode, self.trace_limit))
     }
 
     pub(super) fn observe<'a>(
@@ -325,9 +357,13 @@ mod tests {
         assert_eq!(row["hir_eval_entries"], 0);
         assert!(row.get("reference_eval_entries").is_none());
 
-        let reference = ReferenceAudit::new(ReferenceMode::Observe);
+        let reference = ReferenceAudit::new(ReferenceMode::Observe, None);
         let _machine = reference.machine();
-        assert!(!reference.enter_reference());
+        assert!(
+            !reference
+                .enter_reference(|| unreachable!("trace is disabled"))
+                .0
+        );
         reference.extend(&mut row);
         // A legacy node-dispatch-only witness misses this entry. The
         // additive field lets strict verification reject the observation.
@@ -339,19 +375,39 @@ mod tests {
 
     #[test]
     fn strict_scope_nests_but_does_not_follow_an_independent_evaluator() {
-        let caller = ReferenceAudit::new(ReferenceMode::Strict);
-        let nested_execution = ReferenceAudit::new(ReferenceMode::Strict);
-        assert!(!caller.enter_reference());
+        let caller = ReferenceAudit::new(ReferenceMode::Strict, None);
+        let nested_execution = ReferenceAudit::new(ReferenceMode::Strict, None);
+        assert!(
+            !caller
+                .enter_reference(|| unreachable!("trace is disabled"))
+                .0
+        );
         {
             let _outer = caller.machine();
             {
                 let _inner = caller.machine();
-                assert!(caller.enter_reference());
+                assert!(
+                    caller
+                        .enter_reference(|| unreachable!("trace is disabled"))
+                        .0
+                );
             }
-            assert!(caller.enter_reference());
-            assert!(!nested_execution.enter_reference());
+            assert!(
+                caller
+                    .enter_reference(|| unreachable!("trace is disabled"))
+                    .0
+            );
+            assert!(
+                !nested_execution
+                    .enter_reference(|| unreachable!("trace is disabled"))
+                    .0
+            );
         }
-        assert!(!caller.enter_reference());
+        assert!(
+            !caller
+                .enter_reference(|| unreachable!("trace is disabled"))
+                .0
+        );
         assert_eq!(caller.entries.get(), 4);
         assert_eq!(caller.refused.get(), 2);
         assert_eq!(nested_execution.entries.get(), 1);

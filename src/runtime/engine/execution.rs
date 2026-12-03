@@ -51,10 +51,12 @@ enum MatchBinding<'a> {
 impl Eval<'_> {
     pub(in crate::hir_eval) fn eval(&mut self, mut id: ExprId, mut env: usize) -> R<V> {
         #[cfg(feature = "backend-audit")]
-        if self
+        let (refused, _trace_entry) = self
             .reference_audit
-            .is_some_and(|audit| audit.enter_reference())
-        {
+            .map(|audit| audit.enter_reference(|| (id, self.p.node(id))))
+            .unwrap_or((false, None));
+        #[cfg(feature = "backend-audit")]
+        if refused {
             return Err(invariant(
                 self.p.node(id).span,
                 "strict backend audit refused reference evaluator re-entry within an admitted VM region",
@@ -110,6 +112,13 @@ impl Eval<'_> {
                 .executable
                 .and_then(|images| images.eligible_edge(self, id, env, edge))
             {
+                #[cfg(feature = "backend-audit")]
+                if let Some(trace) = self
+                    .reference_audit
+                    .and_then(super::audit::ReferenceAudit::trace)
+                {
+                    trace.delegate(image.trace_delegate(id, function));
+                }
                 super::scalar_vm::run(self, image, function, env, (mark, retained))
                     .map(Evaluation::Value)
             } else {
@@ -158,11 +167,23 @@ impl Eval<'_> {
                         v = wide::guard_embedded(v).map_err(|m| error(span, m))?;
                     }
                     while let Some(mut guard) = shape_returns.pop() {
+                        #[cfg(feature = "backend-audit")]
+                        let _phase = self.trace_phase(
+                            super::ReferencePhase::ResultSettlement,
+                            "expression.shape_return",
+                            "shape_return",
+                        );
                         self.check_shape_return(&mut guard, &v)?;
                     }
                     if let Some(instance) = outer_instance {
                         v = Self::specialize_result(v, instance);
                     }
+                    #[cfg(feature = "backend-audit")]
+                    let _phase = self.trace_phase(
+                        super::ReferencePhase::Finalization,
+                        "expression.release_frames",
+                        "expression_return",
+                    );
                     self.finish_frame_scope(entry_mark, &v, |eval| {
                         eval.frame_free_at(&p.node(entry.0).ty, entry.1)
                     });
@@ -173,6 +194,19 @@ impl Eval<'_> {
     }
 
     fn eval_kind(&mut self, id: ExprId, env: usize, mark: &mut usize) -> R<Evaluation> {
+        #[cfg(feature = "backend-audit")]
+        if let Some(trace) = self
+            .reference_audit
+            .and_then(super::audit::ReferenceAudit::trace)
+        {
+            trace.dispatch(if !self.backend.requests_vm() {
+                "reference_selected"
+            } else if self.executable.is_none() {
+                "no_executable_image"
+            } else {
+                "no_eligible_edge"
+            });
+        }
         if let Some(counters) = self.execution_metrics {
             counters.record(Event::HirDispatch);
             if self.backend.requests_vm() {
@@ -328,6 +362,12 @@ impl Eval<'_> {
 
     #[inline(never)]
     fn eval_owned_operands(&mut self, ids: &[ExprId], env: usize) -> R<Vec<V>> {
+        #[cfg(feature = "backend-audit")]
+        let _phase = self.trace_phase(
+            super::ReferencePhase::OperandPreparation,
+            "expression.owned_operands",
+            "application",
+        );
         let mut values = Vec::with_capacity(ids.len());
         for &operand in ids {
             values.push(self.eval(operand, env)?);
@@ -354,19 +394,28 @@ impl Eval<'_> {
             | Target::Projection(_)
             | Target::Constructor(_) => None,
         };
-        let args = if ids.len() <= 2
-            && matches!(
-                target,
-                Target::Symbol(_)
-                    | Target::NominalContext(..)
-                    | Target::Builtin(CoreOp::Apply | CoreOp::ApplyTuple)
-            ) {
-            CallArgs::try_from_exact(ids.iter().map(|&operand| self.eval(operand, env)))?
-        } else {
-            if !ids.is_empty() {
-                self.record(Event::DirectValueBuffer);
+        let args = {
+            #[cfg(feature = "backend-audit")]
+            let _phase = self.trace_phase(
+                super::ReferencePhase::OperandPreparation,
+                "expression.call_operands",
+                "application",
+            );
+            if ids.len() <= 2
+                && matches!(
+                    target,
+                    Target::Symbol(_)
+                        | Target::NominalContext(..)
+                        | Target::Builtin(CoreOp::Apply | CoreOp::ApplyTuple)
+                )
+            {
+                CallArgs::try_from_exact(ids.iter().map(|&operand| self.eval(operand, env)))?
+            } else {
+                if !ids.is_empty() {
+                    self.record(Event::DirectValueBuffer);
+                }
+                CallArgs::Owned(self.eval_owned_operands(ids, env)?)
             }
-            CallArgs::Owned(self.eval_owned_operands(ids, env)?)
         };
         self.dispatch_call(id, env, f, args, mark)
     }
@@ -707,23 +756,42 @@ impl Eval<'_> {
                 Err(other) => return Err(other),
             },
             ExprKind::Raise { boundary, payload } => {
-                let v = self.eval(*payload, env)?;
+                let v = {
+                    #[cfg(feature = "backend-audit")]
+                    let _phase = self.trace_phase(
+                        super::ReferencePhase::ResultSettlement,
+                        "expression.raise_payload",
+                        "raise",
+                    );
+                    self.eval(*payload, env)?
+                };
                 return Err(Control::Raise {
                     boundary: *boundary,
                     failure: Failure::new(Rc::new(v), s, None),
                 });
             }
-            ExprKind::Propagate { boundary, result } => match self.eval(*result, env)? {
-                V::Outcome(Ok(v)) => v.as_ref().clone(),
-                V::Outcome(Err(mut f)) => {
-                    Rc::make_mut(&mut f).propagations.push(s);
-                    return Err(Control::Raise {
-                        boundary: *boundary,
-                        failure: f,
-                    });
+            ExprKind::Propagate { boundary, result } => {
+                let result = {
+                    #[cfg(feature = "backend-audit")]
+                    let _phase = self.trace_phase(
+                        super::ReferencePhase::ResultSettlement,
+                        "expression.propagate_operand",
+                        "propagation",
+                    );
+                    self.eval(*result, env)?
+                };
+                match result {
+                    V::Outcome(Ok(v)) => v.as_ref().clone(),
+                    V::Outcome(Err(mut f)) => {
+                        Rc::make_mut(&mut f).propagations.push(s);
+                        return Err(Control::Raise {
+                            boundary: *boundary,
+                            failure: f,
+                        });
+                    }
+                    _ => return Err(invariant(s, "checked propagation operand was not Result")),
                 }
-                _ => return Err(invariant(s, "checked propagation operand was not Result")),
-            },
+            }
             ExprKind::Match { value, arms } => {
                 let value = self.eval(*value, env)?;
                 for (index, arm) in arms.iter().enumerate() {
@@ -745,34 +813,45 @@ impl Eval<'_> {
                 }
                 return Err(invariant(s, "checked match did not cover the scrutinee"));
             }
-            ExprKind::Recover { result, arms } => match self.eval(*result, env)? {
-                V::Outcome(Ok(v)) => v.as_ref().clone(),
-                V::Outcome(Err(f)) => {
-                    for (index, arm) in arms.iter().enumerate() {
-                        let Some(local) = self.select_recovery(arm, &f, env, s)? else {
-                            continue;
-                        };
-                        if self.executable.is_some() {
-                            if let Ok(index) = u32::try_from(index) {
-                                return Ok(Evaluation::SelectedArm {
-                                    body: arm.body,
-                                    env: local,
-                                    origin: Origin::RecoveryArm {
-                                        scope: id,
-                                        arm: index,
-                                    },
-                                });
+            ExprKind::Recover { result, arms } => {
+                let result = {
+                    #[cfg(feature = "backend-audit")]
+                    let _phase = self.trace_phase(
+                        super::ReferencePhase::ResultSettlement,
+                        "expression.recover_operand",
+                        "recovery",
+                    );
+                    self.eval(*result, env)?
+                };
+                match result {
+                    V::Outcome(Ok(v)) => v.as_ref().clone(),
+                    V::Outcome(Err(f)) => {
+                        for (index, arm) in arms.iter().enumerate() {
+                            let Some(local) = self.select_recovery(arm, &f, env, s)? else {
+                                continue;
+                            };
+                            if self.executable.is_some() {
+                                if let Ok(index) = u32::try_from(index) {
+                                    return Ok(Evaluation::SelectedArm {
+                                        body: arm.body,
+                                        env: local,
+                                        origin: Origin::RecoveryArm {
+                                            scope: id,
+                                            arm: index,
+                                        },
+                                    });
+                                }
                             }
+                            return Ok(Evaluation::Next(arm.body, local));
                         }
-                        return Ok(Evaluation::Next(arm.body, local));
+                        return Err(invariant(
+                            s,
+                            "checked recovery did not cover the failure variant",
+                        ));
                     }
-                    return Err(invariant(
-                        s,
-                        "checked recovery did not cover the failure variant",
-                    ));
+                    _ => return Err(invariant(s, "checked recovery operand was not Result")),
                 }
-                _ => return Err(invariant(s, "checked recovery operand was not Result")),
-            },
+            }
             ExprKind::Block {
                 suspended: true, ..
             } => V::Action(Rc::new(Action::Block {
@@ -968,6 +1047,12 @@ impl Eval<'_> {
         let (value, body_type) = match self.prepare_block(expr, steps, tail, parent, span)? {
             Evaluation::Value(value) => (value, None),
             Evaluation::Next(body, scope) | Evaluation::Guarded(body, scope) => {
+                #[cfg(feature = "backend-audit")]
+                let _phase = self.trace_phase(
+                    super::ReferencePhase::Expression,
+                    "block.tail",
+                    "block_return",
+                );
                 (self.eval(body, scope)?, Some((body, scope)))
             }
             Evaluation::ShapeReturn(..) | Evaluation::SelectedArm { .. } => {
@@ -1000,6 +1085,12 @@ impl Eval<'_> {
             match step {
                 Step::Define(d) if d.formals.is_empty() => {
                     self.prepare_binding(env, d.symbol, d.span)?;
+                    #[cfg(feature = "backend-audit")]
+                    let _phase = self.trace_phase(
+                        super::ReferencePhase::Expression,
+                        "block.binding",
+                        "block_step",
+                    );
                     let v = self.eval(d.body, env)?;
                     self.put(env, d.symbol, v, d.span)?;
                 }
@@ -1008,6 +1099,12 @@ impl Eval<'_> {
                     if let Some(symbol) = binding {
                         self.prepare_binding(env, *symbol, at)?;
                     }
+                    #[cfg(feature = "backend-audit")]
+                    let _phase = self.trace_phase(
+                        super::ReferencePhase::Expression,
+                        "block.step",
+                        "block_step",
+                    );
                     let v = self.eval(*body, env)?;
                     if let Some(symbol) = binding {
                         self.put(env, *symbol, v, at)?;

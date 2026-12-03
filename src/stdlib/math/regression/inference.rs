@@ -65,6 +65,7 @@ fn work(eval: &mut Eval<'_>, len: usize, factor: usize, span: Span) -> Result<()
 fn probability(result: std::result::Result<f64, ProbabilityError>, span: Span) -> Result<f64> {
     result.map_err(|err| match err {
         ProbabilityError::WorkLimit => error(span, "prototype execution limit exhausted").into(),
+        ProbabilityError::Cancelled => error(span, "execution cancelled").into(),
         ProbabilityError::IterationLimit => {
             error(span, "runtime numeric iteration limit exceeded").into()
         }
