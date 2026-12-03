@@ -1,0 +1,19 @@
+<< stream
+
+add(x:n):n := + x 1n
+other(x:n):n := + x 10n
+combine(a:n,x:n):n := + a x
+drain(items:stream[n]):[n] := stream.collect items
+
+score(start:n):n :=
+    saved := stream.map &add (stream.range start 2n)
+    alias := saved
+    later := stream.map &add (stream.range (+ start 1n) 2n)
+    a := drain alias
+    b := drain later
+    + (/: combine 0n a) (/: combine 0n b)
+
+!^ =>
+    ! print "before"
+    ! print (score 1n)
+    ! print "after"

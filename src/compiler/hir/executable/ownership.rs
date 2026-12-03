@@ -153,7 +153,9 @@ impl CallClaim {
                 second: qualify(plan.element.function),
             },
             Callee::Context(site) => DeferredConstruction(site.callback.map(qualify)),
-            Callee::Stream(site) if site.operation == CoreOp::StreamCollect => VerifiedDemand(None),
+            Callee::Stream(site) if site.operation == CoreOp::StreamCollect => {
+                VerifiedDemand(site.callback.map(qualify))
+            }
             Callee::Stream(site) => DeferredConstruction(site.callback.map(qualify)),
             Callee::Query(site) if site.operation == CoreOp::QueryMaterialize => {
                 VerifiedDemand(None)
@@ -980,6 +982,46 @@ last := step 5n
             proof.calls[idx] = call;
             proof.verify(ir, Region::Full, full).unwrap();
         });
+    }
+
+    #[test]
+    fn region_ownership_requires_stored_stream_consumer_to_callback_edge() {
+        let source = include_str!("../../../../benchmarks/fluxus_b08/local-alias.flx");
+        let syntax = crate::parser::parse(source).unwrap();
+        let checked = prepare(&syntax, Mode::Script).unwrap();
+        let ir = checked.execution_ir();
+        let action = ExecutableModule::admit_strict_formal_actions(ir)
+            .unwrap()
+            .unwrap();
+        let mut proof = RegionOwnership::collect(ir, Region::Action, &action).unwrap();
+        proof.verify(ir, Region::Action, &action).unwrap();
+        let (index, site, call) = proof
+            .calls
+            .iter()
+            .enumerate()
+            .find_map(|(index, call)| match call.descriptor {
+                Callee::Stream(site) if site.stored => Some((index, site, *call)),
+                _ => None,
+            })
+            .unwrap();
+        let target = OwnedFunction {
+            region: Region::Action,
+            function: site.callback.unwrap(),
+        };
+        assert_eq!(call.target, CallOwnership::VerifiedDemand(Some(target)));
+        assert_eq!(call.returns, ReturnEdge::Retained);
+        for incorrect in [
+            CallOwnership::VerifiedDemand(None),
+            CallOwnership::VerifiedDemand(Some(OwnedFunction {
+                region: Region::Island,
+                ..target
+            })),
+        ] {
+            proof.calls[index].target = incorrect;
+            assert!(proof.verify(ir, Region::Action, &action).is_err());
+        }
+        proof.calls[index] = call;
+        proof.verify(ir, Region::Action, &action).unwrap();
     }
 
     #[test]

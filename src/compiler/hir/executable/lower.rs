@@ -38,6 +38,8 @@ struct Lower<'a> {
     whole_types: HashMap<&'a Type, Ty>,
     active_owner: Option<(Origin, ExprId, Vec<u32>)>,
     captura: captura::CapturaBindings,
+    local_stream_aliases: bool,
+    stream_formals: stream_site::formals::FormalSuppliers,
     formal_bindings: captura::FormalBindings,
     call_evidence: call_evidence::CallEvidence,
     bodies: HashMap<ExprId, FunctionId>,
@@ -150,6 +152,8 @@ impl<'a> Lower<'a> {
             whole_types: HashMap::new(),
             active_owner: None,
             captura: captura::CapturaBindings::new(source, islands),
+            local_stream_aliases: false,
+            stream_formals: Default::default(),
             formal_bindings: captura::FormalBindings::default(),
             call_evidence: Default::default(),
             bodies: HashMap::new(),
@@ -972,8 +976,14 @@ impl<'a> Lower<'a> {
                             (decl.formals.len() == 1 && decl.variables.is_empty())
                                 .then_some(function)
                         };
-                        if let Some(site) = StreamSite::admit(self.source, id, &self.captura, owner)
-                        {
+                        if let Some(site) = StreamSite::admit(
+                            self.source,
+                            id,
+                            &self.captura,
+                            owner,
+                            self.local_stream_aliases,
+                            &self.stream_formals,
+                        ) {
                             Callee::Stream(site)
                         } else if let Some(site) =
                             QuerySite::admit(self.source, id, &self.captura, owner)

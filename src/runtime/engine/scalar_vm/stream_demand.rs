@@ -63,8 +63,17 @@ impl Machine<'_> {
         // The ordinary native invocation charges the terminal before opening
         // a cursor. The whole immutable plan is checked before the first pull.
         eval.tick(span)?;
-        let reader = CollectCursor::open(&plan, eval, span, |f, ty, at| {
-            self.native_callback(f, ty, at).map(drop)
+        let mut expected = site.stored.then_some(site.callback);
+        let reader = CollectCursor::open(&plan, eval, span, |callback| {
+            if let Some((f, ty, at)) = callback {
+                let owner = self.native_callback(f, ty, at)?;
+                if site.stored && expected.take() != Some(Some(owner)) {
+                    return Err(invariant(at, "stored stream reaches a foreign callback"));
+                }
+            } else if matches!(expected, Some(Some(_))) {
+                return Err(invariant(span, "stored stream lost its verified callback"));
+            }
+            Ok(())
         })?;
         eval.record(Event::VmOwnedStreamCollect);
         let step = stream_step(reader.step(eval)?)?;

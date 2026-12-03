@@ -226,3 +226,380 @@ fn owned_sources_captured_mapper_and_nested_native_returns_retain_lifo_order() {
         }
     }
 }
+
+const LOCAL: &str = include_str!("../../../../../benchmarks/fluxus_b08/local-alias.flx");
+const LOCAL_NESTED: &str = include_str!("../../../../../benchmarks/fluxus_b08/local-nested.flx");
+
+#[test]
+fn strict_local_streams_replay_and_resume_nested_collects_without_reference_entries() {
+    use crate::ExecutionBackend;
+    for (source, status, publications, callbacks) in [(LOCAL, 7, 2, 3), (LOCAL_NESTED, 5, 3, 4)] {
+        let syntax = parser::parse(source).unwrap();
+        let prepared = prepare(&syntax, Mode::Script).unwrap();
+        for optimize in [false, true] {
+            let run = |backend: ExecutionBackend| {
+                backend.during(|| {
+                    watch::during(|| {
+                        prepared
+                            .run_with_host_execution_metrics(
+                                &mut FsInput,
+                                &mut std::io::empty(),
+                                &[],
+                                &mut Vec::new(),
+                                RuntimeOptions {
+                                    optimize,
+                                    ..RuntimeOptions::default()
+                                },
+                                true,
+                            )
+                            .unwrap()
+                    })
+                })
+            };
+            let (reference, _, work) = run(ExecutionBackend::Hir);
+            let (machine, metrics, vm_work) = run(ExecutionBackend::Vm);
+            assert_eq!(reference.status, status);
+            assert_eq!(machine.status, reference.status);
+            assert_eq!(work.unwrap().work_units, vm_work.unwrap().work_units);
+            assert_eq!(metrics.hir_dispatches, 0);
+            assert_eq!(metrics.hir_root_action_entries, 0);
+            assert_eq!(metrics.hir_fallback_dispatches, 0);
+            assert_eq!(metrics.vm_owned_stream_collects, publications);
+            assert_eq!(metrics.vm_stream_publications, publications);
+            assert_eq!(metrics.vm_stream_callback_entries, callbacks);
+            assert_eq!(metrics.vm_stream_callback_returns, callbacks);
+            let (preview, preview_metrics, _) = run(ExecutionBackend::Preview);
+            assert_eq!(preview.status, reference.status);
+            assert_eq!(preview_metrics.vm_owned_stream_collects, 0);
+        }
+    }
+}
+
+#[test]
+fn strict_local_streams_refuse_a_second_callback_before_any_effect() {
+    use crate::ExecutionBackend;
+    let single = LOCAL.replace(
+        "! =>\n    score 1n",
+        "!^ =>\n    ! print \"before\"\n    ! print (score 1n)\n    ! print \"after\"",
+    );
+    let two = single.replace(
+        "stream.map &add (stream.range start 2n)",
+        "stream.map &add (stream.map &other (stream.range start 2n))",
+    );
+    assert_ne!(single, LOCAL);
+    assert_ne!(two, single);
+    for (source, expected, admitted) in [
+        (single, b"before\n7\nafter\n".as_slice(), true),
+        (two, b"before\n37\nafter\n".as_slice(), false),
+    ] {
+        let syntax = parser::parse(&source).unwrap();
+        let prepared = prepare(&syntax, Mode::Script).unwrap();
+        for optimize in [false, true] {
+            let run = |backend: ExecutionBackend| {
+                backend.during(|| {
+                    watch::during(|| {
+                        let mut output = Vec::new();
+                        let result = prepared
+                            .run_with_host_options(
+                                &mut FsInput,
+                                &mut std::io::empty(),
+                                &[],
+                                &mut output,
+                                RuntimeOptions {
+                                    optimize,
+                                    ..RuntimeOptions::default()
+                                },
+                            )
+                            .map(|value| value.status);
+                        (result, output)
+                    })
+                })
+            };
+            let (reference, output) = run(ExecutionBackend::Hir);
+            assert_eq!(reference, Ok(0));
+            assert_eq!(output, expected);
+            let (result, output) = run(ExecutionBackend::Vm);
+            if admitted {
+                assert_eq!(result, Ok(0));
+                assert_eq!(output, expected);
+            } else {
+                assert_eq!(
+                    result.unwrap_err().message,
+                    "R0001: VM backend cannot own this program entry"
+                );
+                assert!(output.is_empty(), "{output:?}");
+            }
+        }
+    }
+}
+
+#[test]
+fn strict_local_stream_preserves_work_cancellation_and_first_demanded_failure() {
+    use crate::{CancellationToken, ExecutionBackend};
+    let source = LOCAL.replace("+ x 1n", "// 12n (- 2n x)");
+    let syntax = parser::parse(&source).unwrap();
+    let prepared = prepare(&syntax, Mode::Script).unwrap();
+    for optimize in [false, true] {
+        let options = RuntimeOptions {
+            optimize,
+            ..RuntimeOptions::default()
+        };
+        let run = |backend: ExecutionBackend, work, poll| {
+            let mut options = options;
+            options.resources.max_work = work;
+            backend.during(|| {
+                watch::during(|| {
+                    let mut stdout = Vec::new();
+                    let result = match poll {
+                        Some(count) => {
+                            let token = CancellationToken::new();
+                            during_poll_countdown(count, || {
+                                prepared.run_with_host_cancellation(
+                                    &mut FsInput,
+                                    &mut std::io::empty(),
+                                    &[],
+                                    &mut stdout,
+                                    options,
+                                    &token,
+                                )
+                            })
+                        }
+                        // A cancellation token disables optimization.
+                        // Use the ordinary host path for work-limit parity.
+                        None => prepared.run_with_host_options(
+                            &mut FsInput,
+                            &mut std::io::empty(),
+                            &[],
+                            &mut stdout,
+                            options,
+                        ),
+                    }
+                    .map(|output| output.status);
+                    (result, stdout)
+                })
+            })
+        };
+        let max = options.resources.max_work;
+        let reference = run(ExecutionBackend::Hir, max, None);
+        assert_eq!(run(ExecutionBackend::Vm, max, None), reference);
+        let fault = reference.0.as_ref().unwrap_err();
+        assert_eq!(fault.start, source.find("// 12n").unwrap());
+        assert!(fault.message.contains("division by zero"));
+        for work in 1..=100 {
+            assert_eq!(
+                run(ExecutionBackend::Vm, work, None),
+                run(ExecutionBackend::Hir, work, None),
+                "optimize={optimize}, work={work}",
+            );
+        }
+        let mut settled = false;
+        for count in 0..256 {
+            let expected = run(ExecutionBackend::Hir, max, Some(count));
+            assert_eq!(
+                run(ExecutionBackend::Vm, max, Some(count)),
+                expected,
+                "optimize={optimize}, poll={count}",
+            );
+            if expected == reference {
+                settled = true;
+                break;
+            }
+        }
+        assert!(settled);
+    }
+}
+
+const FORMAL: &str = include_str!("../../../../../benchmarks/fluxus_b08/local-formal.flx");
+
+fn formal_second_supplier_fault() -> String {
+    // The first range is [1, 2] and succeeds. The next is [2, 3] and
+    // fails only after the second supplier has returned its first callback.
+    let source = FORMAL.replace("+ x 1n", "// 12n (- 3n x)");
+    assert_ne!(source, FORMAL);
+    source
+}
+
+#[test]
+fn strict_stream_formal_owns_all_suppliers_or_refuses_before_the_root() {
+    use crate::ExecutionBackend;
+    let disagree = FORMAL.replace("later := stream.map &add", "later := stream.map &other");
+    assert_ne!(FORMAL, disagree);
+    for (source, stdout, owned) in [
+        (FORMAL, b"before\n12\nafter\n".as_slice(), true),
+        (disagree.as_str(), b"before\n30\nafter\n".as_slice(), false),
+    ] {
+        let syntax = parser::parse(source).unwrap();
+        let prepared = prepare(&syntax, Mode::Script).unwrap();
+        for optimize in [false, true] {
+            let run = |backend: ExecutionBackend| {
+                backend.during(|| {
+                    watch::during(|| {
+                        let mut output = Vec::new();
+                        let result = prepared.run_with_host_execution_metrics(
+                            &mut FsInput,
+                            &mut std::io::empty(),
+                            &[],
+                            &mut output,
+                            RuntimeOptions {
+                                optimize,
+                                ..RuntimeOptions::default()
+                            },
+                            true,
+                        );
+                        (result, output)
+                    })
+                })
+            };
+            let (reference, output) = run(ExecutionBackend::Hir);
+            let (result, _, reference_work) = reference.unwrap();
+            assert_eq!(result.status, 0);
+            assert_eq!(output, stdout);
+            let (machine, output) = run(ExecutionBackend::Vm);
+            if owned {
+                let (result, metrics, work) = machine.unwrap();
+                assert_eq!(result.status, 0);
+                assert_eq!(output, stdout);
+                assert_eq!(work.unwrap().work_units, reference_work.unwrap().work_units);
+                assert_eq!(metrics.hir_dispatches, 0);
+                assert_eq!(metrics.hir_fallback_dispatches, 0);
+                assert_eq!(metrics.hir_root_action_entries, 0);
+                assert_eq!(metrics.vm_owned_stream_collects, 2);
+                assert_eq!(metrics.vm_stream_publications, 2);
+                assert_eq!(metrics.vm_stream_callback_entries, 4);
+                assert_eq!(metrics.vm_stream_callback_returns, 4);
+            } else {
+                assert_eq!(
+                    machine.unwrap_err().message,
+                    "R0001: VM backend cannot own this program entry"
+                );
+                assert!(output.is_empty(), "{output:?}");
+            }
+        }
+    }
+}
+
+#[test]
+fn strict_stream_formal_matches_token_free_work_and_second_supplier_fault() {
+    use crate::ExecutionBackend;
+    let source = formal_second_supplier_fault();
+    let syntax = parser::parse(&source).unwrap();
+    let prepared = prepare(&syntax, Mode::Script).unwrap();
+    for optimize in [false, true] {
+        let options = RuntimeOptions {
+            optimize,
+            ..RuntimeOptions::default()
+        };
+        let run = |backend: ExecutionBackend, max_work| {
+            let mut options = options;
+            options.resources.max_work = max_work;
+            backend.during(|| {
+                watch::during(|| {
+                    let mut output = Vec::new();
+                    let result = prepared
+                        .run_with_host_options(
+                            &mut FsInput,
+                            &mut std::io::empty(),
+                            &[],
+                            &mut output,
+                            options,
+                        )
+                        .map(|value| value.status);
+                    (result, output)
+                })
+            })
+        };
+        let limit = options.resources.max_work;
+        let terminal = run(ExecutionBackend::Hir, limit);
+        let fault = terminal.0.as_ref().unwrap_err();
+        assert_eq!(fault.start, source.find("// 12n").unwrap());
+        assert!(fault.message.contains("division by zero"));
+        assert_eq!(terminal.1, b"before\n");
+        assert_eq!(run(ExecutionBackend::Vm, limit), terminal);
+
+        let mut settled = false;
+        for max_work in 1..=256 {
+            let expected = run(ExecutionBackend::Hir, max_work);
+            assert_eq!(
+                run(ExecutionBackend::Vm, max_work),
+                expected,
+                "optimize={optimize}, work={max_work}",
+            );
+            if max_work == 1 {
+                assert!(expected.0.is_err() && expected.1.is_empty());
+            }
+            if expected == terminal {
+                settled = true;
+                break;
+            }
+        }
+        assert!(settled, "never reached the authored fault");
+    }
+}
+
+#[test]
+fn strict_stream_formal_controls_cancellation_before_and_after_root_output() {
+    use crate::{CancellationToken, ExecutionBackend};
+    let failing = formal_second_supplier_fault();
+    for (source, final_output) in [
+        (FORMAL, b"before\n12\nafter\n".as_slice()),
+        (failing.as_str(), b"before\n".as_slice()),
+    ] {
+        let syntax = parser::parse(source).unwrap();
+        let prepared = prepare(&syntax, Mode::Script).unwrap();
+        let run = |backend: ExecutionBackend, poll| {
+            backend.during(|| {
+                watch::during(|| {
+                    let mut output = Vec::new();
+                    let token = CancellationToken::new();
+                    let mut execute = || {
+                        prepared.run_with_host_cancellation(
+                            &mut FsInput,
+                            &mut std::io::empty(),
+                            &[],
+                            &mut output,
+                            RuntimeOptions::default(),
+                            &token,
+                        )
+                    };
+                    // Tokens intentionally select the controlled (generic)
+                    // route. Optimization is tested separately without one.
+                    let result = match poll {
+                        Some(count) => during_poll_countdown(count, execute),
+                        None => execute(),
+                    }
+                    .map(|value| value.status);
+                    (result, output)
+                })
+            })
+        };
+        let terminal = run(ExecutionBackend::Hir, None);
+        assert_eq!(terminal.1, final_output);
+        assert_eq!(run(ExecutionBackend::Vm, None), terminal);
+
+        let mut settled = false;
+        let mut cancelled_after_before = false;
+        for count in 0..512 {
+            let expected = run(ExecutionBackend::Hir, Some(count));
+            assert_eq!(
+                run(ExecutionBackend::Vm, Some(count)),
+                expected,
+                "poll={count}",
+            );
+            if expected == terminal {
+                settled = true;
+                break;
+            }
+            assert!(expected
+                .0
+                .unwrap_err()
+                .message
+                .contains("execution cancelled"));
+            assert!(final_output.starts_with(&expected.1));
+            if count == 0 {
+                assert!(expected.1.is_empty());
+            }
+            cancelled_after_before |= expected.1 == b"before\n";
+        }
+        assert!(settled && cancelled_after_before);
+    }
+}

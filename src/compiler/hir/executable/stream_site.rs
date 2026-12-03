@@ -1,12 +1,26 @@
-//! Closed, source-owned stream plan cohort. A stored stream value alone is
-//! not proof that its deferred callbacks belong to this executable image.
+//! Closed, source-owned stream plans, including exact immutable local reads.
+//! A stream type alone does not prove ownership of its deferred callbacks.
 use super::*;
+
+pub(super) mod formals;
+
+const LOCAL_ALIAS_LIMIT: usize = 32;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct StreamSite {
     pub(crate) origin: ExprId,
     pub(crate) operation: CoreOp,
     pub(crate) callback: Option<FunctionId>,
+    /// A terminal with independently verified immutable producer ownership,
+    /// reached through a local read or its sealed direct formal suppliers.
+    /// For this cohort, callback is the sole deferred target, not a callee.
+    pub(crate) stored: bool,
+}
+
+struct PlanProof<T> {
+    stored: bool,
+    callbacks: usize,
+    callback: Option<T>,
 }
 
 impl StreamSite {
@@ -22,14 +36,14 @@ impl StreamSite {
         )
     }
 
-    fn callback(
+    fn callback<T>(
         source: &HirProgram,
         op: CoreOp,
         args: &[ExprId],
         element: &Type,
         bindings: &super::captura::CapturaBindings,
-        owner: &impl Fn(ExprId) -> Option<FunctionId>,
-    ) -> Option<FunctionId> {
+        owner: &impl Fn(ExprId) -> Option<T>,
+    ) -> Option<T> {
         let [callback, child] = args else {
             return None;
         };
@@ -59,34 +73,62 @@ impl StreamSite {
         owner(flow.body)
     }
 
-    fn owned_plan(
+    fn owned_plan<T>(
         source: &HirProgram,
         mut node: ExprId,
         bindings: &super::captura::CapturaBindings,
-        owner: &impl Fn(ExprId) -> Option<FunctionId>,
-    ) -> Option<()> {
-        for _ in 0..MAX_DEPTH {
+        owner: &impl Fn(ExprId) -> Option<T>,
+        local_aliases: bool,
+    ) -> Option<PlanProof<T>> {
+        let ir = ExecutionIr::from_prepared(source);
+        let mut proof = PlanProof {
+            stored: false,
+            callbacks: 0,
+            callback: None,
+        };
+        let mut stages = MAX_DEPTH;
+        let mut aliases = LOCAL_ALIAS_LIMIT;
+        loop {
             let authored = source.arena.get(node.0)?;
             let element = authored.ty.stream_element()?;
             scalar(element)?;
-            let call = ExecutionIr::from_prepared(source).kernel_call(node)?;
+            if let (true, ExprKind::Load(symbol)) = (local_aliases, &authored.kind) {
+                aliases = aliases.checked_sub(1)?;
+                let slots = source.lexical_slots()?;
+                let bound = slots.binding(*symbol)?;
+                if bound.layout == LayoutId::ROOT
+                    || slots.read(node) != Some(crate::hir::DirectSlot::Current(bound.index))
+                {
+                    return None;
+                }
+                let value = bindings.immutable_value(*symbol)?;
+                if source.arena.get(value.0)?.ty != authored.ty {
+                    return None;
+                }
+                // This certifies only a successful authored load. Its
+                // original instruction still checks initialization.
+                proof.stored = true;
+                if proof.callbacks > 1 {
+                    return None;
+                }
+                node = value;
+                continue;
+            }
+            stages = stages.checked_sub(1)?;
+            let call = ir.kernel_call(node)?;
             if call.lift().is_some() {
                 return None;
             }
             let args = call.operands();
             match (call.operation(), args) {
                 (CoreOp::StreamRange | CoreOp::StreamRepeat, _) => {
-                    return super::super::NativeKernelSite::admit(
-                        ExecutionIr::from_prepared(source),
-                        node,
-                    )
-                    .map(drop);
+                    return super::super::NativeKernelSite::admit(ir, node).map(|_| proof);
                 }
                 (CoreOp::StreamFrom, [values])
                     if matches!(&source.node(*values).ty, Type::Seq(item)
                         if item.as_ref() == element) =>
                 {
-                    return Some(())
+                    return Some(proof)
                 }
                 (CoreOp::StreamTake | CoreOp::StreamDrop, [count, child])
                     if source.node(*count).ty == Type::Prim(Prim::N)
@@ -98,13 +140,17 @@ impl StreamSite {
                     op @ (CoreOp::StreamMap | CoreOp::StreamFilter | CoreOp::StreamTakeWhile),
                     [_, child],
                 ) => {
-                    Self::callback(source, op, args, element, bindings, owner)?;
+                    let target = Self::callback(source, op, args, element, bindings, owner)?;
+                    proof.callbacks += 1;
+                    if proof.stored && proof.callbacks > 1 {
+                        return None;
+                    }
+                    proof.callback = Some(target);
                     node = *child;
                 }
                 _ => return None,
             }
         }
-        None
     }
 
     pub(super) fn admit(
@@ -112,11 +158,14 @@ impl StreamSite {
         id: ExprId,
         bindings: &super::captura::CapturaBindings,
         owner: impl Fn(ExprId) -> Option<FunctionId>,
+        local_aliases: bool,
+        formals: &formals::FormalSuppliers,
     ) -> Option<Self> {
         let call = ExecutionIr::from_prepared(source).kernel_call(id)?;
         if call.lift().is_some() || !Self::can_stage(call.operation()) {
             return None;
         }
+        let mut stored = false;
         let callback = match (call.operation(), call.operands()) {
             (CoreOp::StreamCollect, [plan]) => {
                 let Type::Seq(result) = call.result() else {
@@ -125,11 +174,26 @@ impl StreamSite {
                 if source.node(*plan).ty.stream_element()? != result.as_ref() {
                     return None;
                 }
-                Self::owned_plan(source, *plan, bindings, &owner)?;
-                None
+                if let Some(proof) =
+                    Self::owned_plan(source, *plan, bindings, &owner, local_aliases)
+                {
+                    stored = proof.stored;
+                    proof.callback.filter(|_| stored)
+                } else {
+                    if !local_aliases {
+                        return None;
+                    }
+                    let callback = formals.callback_at(id)?;
+                    stored = true;
+                    if let Some(body) = callback {
+                        Some(owner(body)?)
+                    } else {
+                        None
+                    }
+                }
             }
             (CoreOp::StreamFrom | CoreOp::StreamDrop, _) => {
-                Self::owned_plan(source, id, bindings, &owner)?;
+                Self::owned_plan(source, id, bindings, &owner, false)?;
                 None
             }
             (op, args) => {
@@ -142,6 +206,7 @@ impl StreamSite {
             origin: id,
             operation: call.operation(),
             callback,
+            stored,
         })
     }
 }
@@ -149,6 +214,149 @@ impl StreamSite {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const LOCAL: &str = include_str!("../../../../benchmarks/fluxus_b08/local-alias.flx");
+
+    #[test]
+    fn strict_local_stream_terminals_cannot_be_downgraded_or_relabelled() {
+        let syntax = crate::parser::parse(LOCAL).unwrap();
+        let checked = crate::semantic::prepare(&syntax, crate::semantic::Mode::Script).unwrap();
+        let ir = checked.execution_ir();
+        let mut image = lower::actions_with_imports(ir, Vec::new()).unwrap();
+        verify::module_with_local_streams(ir, &image).unwrap();
+        assert!(verify::module(ir, &image).is_err());
+        let mut terminals =
+            image
+                .sites
+                .iter()
+                .enumerate()
+                .filter_map(|(index, call)| match call.callee {
+                    Callee::Stream(site) if site.stored => Some((index, site)),
+                    _ => None,
+                });
+        let (index, terminal) = terminals.next().unwrap();
+        let (_, second) = terminals.next().unwrap();
+        assert!(terminals.next().is_none());
+        assert_eq!(terminal.operation, CoreOp::StreamCollect);
+        assert!(terminal.callback.is_some());
+        assert_eq!(terminal.callback, second.callback);
+        assert_ne!(terminal.origin, second.origin);
+
+        // Find the other function by its authored body, not by allocator or
+        // definition ordering. It has exactly the same signature as 'add'.
+        let other_body = LOCAL.find("+ x 10n").unwrap();
+        let other = image
+            .functions
+            .iter()
+            .position(|code| {
+                code.origin
+                    .definition(ir.program())
+                    .is_some_and(|def| ir.program().node(def.body).span.start == other_body)
+            })
+            .map(|id| FunctionId(id as u32))
+            .unwrap();
+        for forged in [
+            Callee::Stream(second),
+            Callee::Stream(StreamSite {
+                callback: None,
+                ..terminal
+            }),
+            Callee::Stream(StreamSite {
+                callback: Some(other),
+                ..terminal
+            }),
+            Callee::Native(
+                super::super::super::NativeKernelSite::admit(ir, terminal.origin).unwrap(),
+            ),
+        ] {
+            assert_ne!(forged, Callee::Stream(terminal));
+            image.sites[index].callee = forged;
+            assert!(verify::module_with_local_streams(ir, &image).is_err());
+        }
+        image.sites[index].callee = Callee::Stream(terminal);
+        verify::module_with_local_streams(ir, &image).unwrap();
+    }
+
+    fn terminal_sites(code: &str) -> Vec<StreamSite> {
+        let syntax = crate::parser::parse(code).unwrap();
+        let checked = crate::semantic::prepare(&syntax, crate::semantic::Mode::Script).unwrap();
+        let ir = checked.execution_ir();
+        let source = ir.program();
+        let bindings = captura::CapturaBindings::new(source, true);
+        (0..source.arena.len())
+            .map(ExprId)
+            .filter(|&id| {
+                ir.kernel_call(id)
+                    .is_some_and(|site| site.operation() == CoreOp::StreamCollect)
+            })
+            .filter_map(|id| {
+                StreamSite::admit(
+                    source,
+                    id,
+                    &bindings,
+                    |_| Some(FunctionId(0)),
+                    true,
+                    &formals::FormalSuppliers::default(),
+                )
+            })
+            .collect()
+    }
+
+    #[test]
+    fn local_stream_ownership_refuses_other_frames_formals_and_two_deferred_callbacks() {
+        let body = "    saved := stream.map &add (stream.range start 2n)\n    alias := saved";
+        assert!(LOCAL.contains(body));
+        let two_callbacks = LOCAL.replace(
+            body,
+            "    saved := stream.map &add (stream.map &other (stream.range start 2n))\n    alias := saved",
+        );
+        let returned = LOCAL.replace(
+            body,
+            "    saved := factory start\n    alias := saved",
+        ).replace(
+            "score(start:n):n :=",
+            "factory(start:n):stream[n] := stream.map &add (stream.range start 2n)\nscore(start:n):n :=",
+        );
+        for program in [
+            two_callbacks.as_str(),
+            returned.as_str(),
+            "<< stream\nread(items:stream[n]):[n] := stream.collect items\n",
+            "<< stream\nsource := stream.range 1n 2n\nresult := stream.collect source\n",
+            "<< stream\nparent(start:n):[n] :=\n    saved := stream.repeat start\n    read(k:n):[n] := stream.collect (stream.take k saved)\n    read 1n\n",
+        ] {
+            assert!(terminal_sites(program).is_empty(), "{program}");
+        }
+        let no_callback = LOCAL.replace(
+            "stream.map &add (stream.range start 2n)",
+            "stream.range start 2n",
+        );
+        let sites = terminal_sites(&no_callback);
+        assert_eq!(sites.len(), 2);
+        assert!(sites
+            .iter()
+            .all(|site| site.stored && site.callback.is_none()));
+    }
+
+    #[test]
+    fn local_alias_budget_is_independent_of_stream_stage_budget() {
+        fn fixture(count: usize) -> String {
+            use std::fmt::Write;
+            let mut source =
+                String::from("<< stream\nread(start:n):[n] :=\n    s0 := stream.range start 2n");
+            for i in 1..count {
+                write!(source, "\n    s{i} := s{}", i - 1).unwrap();
+            }
+            writeln!(
+                source,
+                "\n    stream.collect (stream.take 1n s{})",
+                count - 1
+            )
+            .unwrap();
+            source
+        }
+        assert_eq!(terminal_sites(&fixture(LOCAL_ALIAS_LIMIT)).len(), 1);
+        assert!(terminal_sites(&fixture(LOCAL_ALIAS_LIMIT + 1)).is_empty());
+    }
 
     #[test]
     fn even_a_callback_free_collect_cannot_be_downgraded_to_a_legacy_terminal() {

@@ -84,6 +84,12 @@ impl CapturaBindings {
         }
     }
 
+    /// The checked value initializer, not the body of a declared callable,
+    /// bound formal, or pattern. Callers must separately prove lexical access.
+    pub(super) fn immutable_value(&self, symbol: SymbolId) -> Option<ExprId> {
+        self.values.get(&symbol).copied()
+    }
+
     /// Exact action producers for the first whole-image contextual cohort.
     /// Never infer an executable owner from the type of a formal, projected
     /// value, captured result, native leaf or arbitrary callable result.

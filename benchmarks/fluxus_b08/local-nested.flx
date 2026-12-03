@@ -1,0 +1,15 @@
+<< stream
+
+add(x:n):n := + x 1n
+combine(a:n,x:n):n := + a x
+
+single(x:n):n :=
+    inner := stream.map &add (stream.repeat x)
+    /: combine 0n (stream.collect (stream.take 1n inner))
+
+score(start:n):n :=
+    outer := stream.map &single (stream.range start 2n)
+    /: combine 0n (stream.collect outer)
+
+! =>
+    score 1n

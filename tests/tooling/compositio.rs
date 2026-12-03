@@ -348,10 +348,13 @@ fn opaque_stored_stream_is_not_mislabeled_as_owned_demand() {
 fn even_a_verified_startup_cannot_grant_an_opaque_terminal() {
     const OPAQUE_AFTER_STARTUP: &str = r#"<< stream
 seed := 4n
-! =>
-    plan := stream.range 1n seed
-    pending := stream.collect plan
-    0n
+advance(x:n):n := + x 1n
+twice(x:n):n := * x 2n
+!^ =>
+    ! print "before"
+    initial := stream.map &advance (stream.range 1n seed)
+    plan := stream.map &twice initial
+    ! print (stream.collect plan)
 "#;
     let dir = TempDir::with_script(
         "compositio-opaque-after-startup",
@@ -361,6 +364,7 @@ seed := 4n
     for generic in [true, false] {
         let hir = cli(&dir, "hir", generic, &[]);
         assert!(hir.status.success(), "{hir:?}");
+        assert_eq!(hir.stdout, b"before\n[4 6 8 10]\n");
         let vm = cli(&dir, "vm", generic, &[]);
         assert!(!vm.status.success(), "{vm:?}");
         assert!(vm.stdout.is_empty());

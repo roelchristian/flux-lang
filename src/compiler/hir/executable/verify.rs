@@ -27,14 +27,21 @@ pub(super) fn module_with_startup(
     image: &ExecutableModule,
     startup: Option<&VerifiedStartup>,
 ) -> Result<(), Error> {
-    module_with_policy(ir, image, startup, false)
+    module_with_policy(ir, image, startup, false, startup.is_some())
+}
+
+pub(super) fn module_with_local_streams(
+    ir: ExecutionIr<'_>,
+    image: &ExecutableModule,
+) -> Result<(), Error> {
+    module_with_policy(ir, image, None, false, true)
 }
 
 pub(super) fn module_with_formals(
     ir: ExecutionIr<'_>,
     image: &ExecutableModule,
 ) -> Result<(), Error> {
-    module_with_policy(ir, image, None, true)
+    module_with_policy(ir, image, None, true, true)
 }
 
 pub(super) fn module_with_imported_formals(
@@ -42,7 +49,7 @@ pub(super) fn module_with_imported_formals(
     image: &ExecutableModule,
     startup: &VerifiedStartup,
 ) -> Result<(), Error> {
-    module_with_policy(ir, image, Some(startup), true)
+    module_with_policy(ir, image, Some(startup), true, true)
 }
 
 fn module_with_policy(
@@ -50,9 +57,15 @@ fn module_with_policy(
     image: &ExecutableModule,
     startup: Option<&VerifiedStartup>,
     admit_formals: bool,
+    local_stream_aliases: bool,
 ) -> Result<(), Error> {
     image.verify_action_imports(ir, startup)?;
     let mut verifier = Verify::new(ir.program(), image)?;
+    verifier.local_stream_aliases = local_stream_aliases && image.general_actions();
+    if verifier.local_stream_aliases && image.action_imports.is_empty() {
+        verifier.stream_formals =
+            stream_site::formals::FormalSuppliers::derive(ir.program(), &verifier.captura);
+    }
     if admit_formals {
         if !image.general_actions() || image.action_imports.is_empty() != startup.is_none() {
             return Err(diagnose(Span::default(), "invalid callable-formal image"));
@@ -141,6 +154,8 @@ struct Verify<'a> {
     globals: HashMap<SymbolId, GlobalSlot>,
     callables: HashMap<SymbolId, FunctionId>,
     captura: captura::CapturaBindings,
+    local_stream_aliases: bool,
+    stream_formals: stream_site::formals::FormalSuppliers,
     formal_bindings: captura::FormalBindings,
     call_evidence: call_evidence::CallEvidence,
     bodies: HashMap<ExprId, FunctionId>,
@@ -166,14 +181,21 @@ struct Frame<'a> {
 
 impl<'a> Verify<'a> {
     fn checked_stream_site(&self, id: ExprId) -> Option<StreamSite> {
-        StreamSite::admit(self.source, id, &self.captura, |body| {
-            let function = *self.bodies.get(&body)?;
-            let code = self.image.functions.get(function.0 as usize)?;
-            (code.arity == 1
-                && code.variables.is_empty()
-                && self.image.capture_heads(function).next().is_none())
-            .then_some(function)
-        })
+        StreamSite::admit(
+            self.source,
+            id,
+            &self.captura,
+            |body| {
+                let function = *self.bodies.get(&body)?;
+                let code = self.image.functions.get(function.0 as usize)?;
+                (code.arity == 1
+                    && code.variables.is_empty()
+                    && self.image.capture_heads(function).next().is_none())
+                .then_some(function)
+            },
+            self.local_stream_aliases,
+            &self.stream_formals,
+        )
     }
 
     fn new(source: &'a HirProgram, image: &'a ExecutableModule) -> Result<Self, Error> {
@@ -232,6 +254,8 @@ impl<'a> Verify<'a> {
             globals: HashMap::new(),
             callables: HashMap::new(),
             captura: captura::CapturaBindings::new(source, image.islands),
+            local_stream_aliases: false,
+            stream_formals: Default::default(),
             formal_bindings: captura::FormalBindings::default(),
             call_evidence: if image.general_actions() {
                 call_evidence::CallEvidence::admit(source, !image.action_imports.is_empty())
@@ -739,6 +763,12 @@ impl<'a> Verify<'a> {
             return Err(diagnose(
                 Span::default(),
                 "unverified callable-formal supplier",
+            ));
+        }
+        if !self.stream_formals.verified() {
+            return Err(diagnose(
+                Span::default(),
+                "unverified stream-formal supplier",
             ));
         }
         if self.pc != self.image.code.len()
@@ -1287,7 +1317,8 @@ impl<'a> Verify<'a> {
                 }
                 frame.next_register += args.len();
                 self.site += 1;
-                let returns_to_frame = match (target, call.callee) {
+                let callee = call.callee;
+                let returns_to_frame = match (target, callee) {
                     (Target::Builtin(op), Callee::Scalar(actual))
                         if *op == actual
                             && scalar_kernel(*op)
@@ -1657,6 +1688,16 @@ impl<'a> Verify<'a> {
                     return Err(invalid(
                         "callable-formal supplier differs from its checked source site",
                     ));
+                }
+                if !self.stream_formals.verify_supply(
+                    self.source,
+                    id,
+                    target,
+                    args,
+                    callee,
+                    |body| self.bodies.get(&body).copied(),
+                ) {
+                    return Err(invalid("invalid stream-formal supplier transfer"));
                 }
                 return Ok(dest);
             }

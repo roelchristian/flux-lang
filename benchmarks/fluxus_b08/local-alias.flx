@@ -1,0 +1,15 @@
+<< stream
+
+add(x:n):n := + x 1n
+other(x:n):n := + x 10n
+combine(a:n,x:n):n := + a x
+
+score(start:n):n :=
+    saved := stream.map &add (stream.range start 2n)
+    alias := saved
+    a := stream.collect (stream.take 1n alias)
+    b := stream.collect saved
+    + (/: combine 0n a) (/: combine 0n b)
+
+! =>
+    score 1n

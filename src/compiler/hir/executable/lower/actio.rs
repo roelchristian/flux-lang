@@ -2,7 +2,7 @@ use super::*;
 
 /// Lexical plain-action roots without cross-image startup dependencies.
 pub(in super::super) fn actions(ir: ExecutionIr<'_>) -> Option<ExecutableModule> {
-    actions_with_imports(ir, Vec::new())
+    actions_with_claims(ir, Vec::new(), false, None, false)
 }
 
 /// The composed root shares already published values, not initializer code.
@@ -10,12 +10,12 @@ pub(in super::super) fn actions_with_imports(
     ir: ExecutionIr<'_>,
     imports: Vec<StartupImport>,
 ) -> Option<ExecutableModule> {
-    actions_with_claims(ir, imports, false, None)
+    actions_with_claims(ir, imports, false, None, true)
 }
 
 /// Explicit VM only; this lane cannot borrow an eager initializer image.
 pub(in super::super) fn actions_with_formals(ir: ExecutionIr<'_>) -> Option<ExecutableModule> {
-    actions_with_claims(ir, Vec::new(), true, None)
+    actions_with_claims(ir, Vec::new(), true, None, true)
 }
 
 pub(in super::super) fn actions_with_imported_formals(
@@ -23,7 +23,7 @@ pub(in super::super) fn actions_with_imported_formals(
     imports: Vec<StartupImport>,
     donors: &captura::ImportedDonors,
 ) -> Option<ExecutableModule> {
-    actions_with_claims(ir, imports, true, Some(donors))
+    actions_with_claims(ir, imports, true, Some(donors), true)
 }
 
 fn actions_with_claims(
@@ -31,6 +31,7 @@ fn actions_with_claims(
     imports: Vec<StartupImport>,
     admit_formals: bool,
     donors: Option<&captura::ImportedDonors>,
+    local_stream_aliases: bool,
 ) -> Option<ExecutableModule> {
     let source = ir.program();
     let scope = source.entry?;
@@ -44,6 +45,11 @@ fn actions_with_claims(
         return None;
     }
     let mut lower = Lower::new(source, true);
+    lower.local_stream_aliases = local_stream_aliases;
+    if local_stream_aliases && imports.is_empty() {
+        lower.stream_formals =
+            stream_site::formals::FormalSuppliers::derive(source, &lower.captura);
+    }
     if admit_formals {
         lower.formal_bindings = captura::FormalBindings::derive(source, &lower.captura, donors)?;
     }
@@ -142,8 +148,12 @@ fn actions_with_claims(
         || super::super::action::action_force_ownership(source, &lower.image, &lower.captura)
             .is_err()
         || lower.image.sites.iter().any(|site| {
-            matches!(site.callee, Callee::Context(ContextSite { callback: Some(target), .. })
-                if lower.image.capture_heads(target).next().is_some())
+            matches!(
+                site.callee,
+                Callee::Context(ContextSite { callback: Some(target), .. })
+                    | Callee::Stream(StreamSite { stored: true, callback: Some(target), .. })
+                    if lower.image.capture_heads(target).next().is_some()
+            )
         })
     {
         return None;

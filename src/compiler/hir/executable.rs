@@ -1082,7 +1082,10 @@ impl ExecutableModule {
     }
 
     pub(crate) fn admit_strict_formal_actions(ir: ExecutionIr<'_>) -> Result<Option<Self>, Error> {
-        if let Some(image) = Self::admit_actions(ir)? {
+        // Explicit VM is the only route that can certify an immutable
+        // local stream terminal. Preview continues using admit_actions.
+        if let Some(image) = lower::actions_with_imports(ir, Vec::new()) {
+            verify::module_with_local_streams(ir, &image)?;
             return Ok(Some(image));
         }
         let image = lower::actions_with_formals(ir);
