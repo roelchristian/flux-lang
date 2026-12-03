@@ -196,6 +196,9 @@ fn evaluate_observed(
         native_stack_anchor: &native_stack_anchor,
         p: program,
         frames: super::frames::FrameArena::new(),
+        lexical_slots: program
+            .lexical_slots()
+            .ok_or_else(|| super::invariant(entry_span, "checked lexical slot plan is absent"))?,
         input,
         capabilities: capabilities.unwrap_or(HostCapabilities::ALL),
         stdin,

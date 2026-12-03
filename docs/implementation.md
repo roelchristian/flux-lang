@@ -330,6 +330,32 @@ selected-arm tail transfers preserve the information needed for later
 resource/depth charging, guard behavior, and cancellation. Numeric tokens
 are not parsed or admitted against a runtime budget during this step.
 
+### Indexed lexical frames (Memoria II Locus)
+
+Independent typed-HIR admission assigns ordered slot layouts to the root,
+callable formals, block declarations, pipeline inputs, and selected match
+and recovery arms. Raw HIR cannot supply an address or carry an old plan
+through readmission. Local reads in the current activation and root reads
+at an authored HIR site go directly to an index. Captures and site-less
+native probes use the admitted symbol table and lexical parent links:
+these paths can still traverse frames, but no lexical frame owns a hash
+table. This does not change the VM's private register instruction format.
+
+Value backing is charged lazily at the original binding preparation or
+insertion sites; allocating space does not mark a binding ready. A
+proven scalar tail transfer may carry the exact same-layout slot backing
+into its replacement activation after clearing all former values. This
+reuse does not retain captures or bypass structural evidence allocations.
+The original frame cap, expression/work charges, evaluation and
+initializer order are unchanged. Measured bytes describe the new physical
+layout, not an unchanged allocation model or process heap footprint.
+
+`FLUX_EXECUTION_METRICS=1 flux phases FILE` reports direct
+`lexical_slot_reads`, fallback `lexical_symbol_lookups`, parent-path
+`lexical_frame_probes`, and `reused_lexical_slot_buffers`. A frame probe
+is now a check on the fallback path, not a per-binding hash probe. See the
+[matched Locus measurements](../benchmarks/LOCUS.md).
+
 ## Callable descriptors
 
 Independent HIR admission derives one immutable descriptor for each named

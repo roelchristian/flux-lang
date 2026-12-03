@@ -410,7 +410,9 @@ impl Eval<'_> {
                 if !types.is_empty() && !types.is_owned() {
                     self.record(Event::InlineUserTypes);
                 }
+                let layout = self.entry_layout(body, span)?;
                 let mut guarded = false;
+                let mut slots = None;
                 if let Some(mark) = frame_mark {
                     if env >= *mark {
                         // A local callee may refer to younger siblings via an
@@ -420,10 +422,19 @@ impl Eval<'_> {
                         *mark = self.frames.len();
                         guarded = true;
                     }
-                    self.frames.reclaim_scalar_tail(*mark, env, &types);
+                    // Dropping the old storage must precede allocation of
+                    // a fresh structural evidence frame. A reused backing
+                    // must not create earlier memory exhaustion there.
+                    let reusable = instances.is_none().then_some(layout);
+                    slots = self
+                        .frames
+                        .reclaim_scalar_tail(*mark, env, &types, reusable);
+                    if slots.is_some() {
+                        self.record(Event::ReusedLexicalSlots);
+                    }
                     guarded |= types.iter().any(may_carry_recursive_value);
                 }
-                let scope = self.frame(env, span)?;
+                let scope = self.frame_with_slots(env, layout, span, slots.unwrap_or_default())?;
                 if let Some(instances) = instances {
                     self.record(Event::InstanceFrame);
                     self.record(Event::StructuralInstanceFrame);
@@ -435,8 +446,8 @@ impl Eval<'_> {
                     self.frames[scope].evidence =
                         FrameEvidence::Compact(Rc::clone(&descriptor), evidence);
                 }
-                for (s, v) in descriptor.formals.iter().zip(values) {
-                    self.put(scope, *s, v, span)?;
+                for (index, value) in values.into_iter().enumerate() {
+                    self.put_slot(scope, index, value, span)?;
                 }
                 Ok(if let Some(guard) = shape_return {
                     Evaluation::ShapeReturn(body, scope, guard)

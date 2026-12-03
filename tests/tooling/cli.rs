@@ -274,7 +274,7 @@ partial := @ add 3z
     for key in [
         "hir_dispatches",
         "lexical_lookups",
-        "lexical_frame_probes",
+        "lexical_slot_reads",
         "lexical_value_clones",
         "type_queries",
         "call_preparations",
@@ -738,5 +738,71 @@ fn applicatio_keeps_recursive_native_callback_headroom() {
                 text(&bounded.stderr)
             );
         }
+    }
+}
+
+#[test]
+fn locus_direct_scalar_recursion_uses_slots_without_symbol_or_parent_search() {
+    let file = script(
+        r#"
+offset := 7z
+loop(n:n, acc:z):z := ? =>
+    = n 0n : + acc offset
+    _ : loop (- n 1n) (+ acc 1z)
+!^ =>
+    ! print loop 1000n 0z
+"#,
+    );
+    for optimize in ["0", "1"] {
+        let output = flux()
+            .env("FLUX_OPTIMIZE", optimize)
+            .env("FLUX_MAX_FRAMES", "8")
+            .env("FLUX_EXECUTION_METRICS", "1")
+            .arg("phases")
+            .arg(file.join("test.flx"))
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{}", text(&output.stderr));
+        assert_eq!(output.stdout, b"1007\n");
+        let metric = |key: &str| -> usize {
+            text(&output.stderr)
+                .lines()
+                .find_map(|line| {
+                    let (name, value) = line.split_once('\t')?;
+                    (name == key).then(|| value.parse().unwrap())
+                })
+                .unwrap()
+        };
+        assert_eq!(metric("lexical_lookups"), metric("lexical_slot_reads"));
+        assert!(metric("lexical_slot_reads") > 4000);
+        assert_eq!(metric("lexical_symbol_lookups"), 0);
+        assert_eq!(metric("lexical_frame_probes"), 0);
+        assert_eq!(metric("reused_lexical_slot_buffers"), 1000);
+    }
+}
+
+#[test]
+fn locus_preserves_captured_shadowed_locals_and_match_stages() {
+    let file = script(
+        r#"
+offset := 7z
+produce(x:z):z -> z :=
+    saved := + x offset
+    local(x:z):z := + saved x
+    &local
+!^ =>
+    f := produce 5z
+    picked := ?= [4z 6z] =>
+        [] : 0z
+        [head | _] : | =>
+            head
+            + $ 2z
+    ! print (@ f 3z, picked)
+"#,
+    );
+    for args in [&[][..], &["run-hir"][..]] {
+        let output = invoke(&file, args);
+        assert!(output.status.success(), "{}", text(&output.stderr));
+        assert_eq!(output.stdout, b"(15, 6)\n");
     }
 }

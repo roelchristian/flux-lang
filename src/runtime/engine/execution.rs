@@ -264,7 +264,7 @@ impl Eval<'_> {
         let n = self.p.node(id);
         let s = n.span;
         let f = match target {
-            Target::Symbol(sid) => Some(self.load(env, *sid, s)?),
+            Target::Symbol(sid) => Some(self.load_at(env, id, *sid, s)?),
             Target::Builtin(_) => None,
             _ => return Err(invariant(s, "invalid checked scalar lift target")),
         };
@@ -323,7 +323,7 @@ impl Eval<'_> {
     ) -> R<Evaluation> {
         let s = self.p.node(id).span;
         let f = match target {
-            Target::Symbol(sid) => Some(self.load(env, *sid, s)?),
+            Target::Symbol(sid) => Some(self.load_at(env, id, *sid, s)?),
             Target::Builtin(_)
             | Target::Contextual(..)
             | Target::OrderedContext(..)
@@ -560,8 +560,8 @@ impl Eval<'_> {
                 Literal::Char(c) => V::Char(*c),
                 Literal::Unit => V::Unit,
             },
-            ExprKind::Load(sid) => self.load(env, *sid, s)?,
-            ExprKind::Reference(Target::Symbol(sid)) => self.load(env, *sid, s)?,
+            ExprKind::Load(sid) => self.load_at(env, id, *sid, s)?,
+            ExprKind::Reference(Target::Symbol(sid)) => self.load_at(env, id, *sid, s)?,
             ExprKind::Reference(Target::Constructor(id)) => {
                 let arity = p
                     .constructors
@@ -654,7 +654,7 @@ impl Eval<'_> {
                 let mut value = V::Unit;
                 for (i, stage) in stages.iter().enumerate() {
                     let scope = if let Some(input) = stage.input {
-                        let scope = self.frame(env, s)?;
+                        let scope = self.frame(env, self.entry_layout(stage.expr, s)?, s)?;
                         self.put(scope, input, value, s)?;
                         scope
                     } else {
@@ -671,7 +671,7 @@ impl Eval<'_> {
                 boundary,
                 steps,
                 tail,
-            } => match self.block(steps, *tail, env, s) {
+            } => match self.block(id, steps, *tail, env, s) {
                 Ok(v) => succeeded(v),
                 Err(Control::Raise {
                     boundary: target,
@@ -701,7 +701,7 @@ impl Eval<'_> {
                 let value = self.eval(*value, env)?;
                 for arm in arms {
                     if let Some(bindings) = self.match_value(&arm.pattern, &value)? {
-                        let local = self.frame(env, s)?;
+                        let local = self.frame(env, self.entry_layout(arm.body, s)?, s)?;
                         // Only the selected arm may allocate bound sequence suffixes.
                         for binding in bindings {
                             let (id, value) = match binding {
@@ -745,7 +745,7 @@ impl Eval<'_> {
                                     .collect()
                             }
                         };
-                        let local = self.frame(env, s)?;
+                        let local = self.frame(env, self.entry_layout(arm.body, s)?, s)?;
                         for (id, v) in bindings {
                             self.put(local, id, v, arm.span)?;
                         }
@@ -765,7 +765,7 @@ impl Eval<'_> {
                 env: self.captured_env(id, env),
             })),
             ExprKind::Block { steps, tail, .. } => {
-                return self.prepare_block(steps, *tail, env, s);
+                return self.prepare_block(id, steps, *tail, env, s);
             }
         }))
     }
@@ -867,15 +867,16 @@ impl Eval<'_> {
         });
         resources::SharedValues::try_collect(tail.len(), span, inputs).map(V::Sequence)
     }
-    pub(in crate::hir_eval) fn block(
+    fn block(
         &mut self,
+        expr: ExprId,
         steps: &[Step],
         tail: Option<ExprId>,
         parent: usize,
         span: Span,
     ) -> R<V> {
         let mark = self.frames.len();
-        let (value, body_type) = match self.prepare_block(steps, tail, parent, span)? {
+        let (value, body_type) = match self.prepare_block(expr, steps, tail, parent, span)? {
             Evaluation::Value(value) => (value, None),
             Evaluation::Next(body, scope) | Evaluation::Guarded(body, scope) => {
                 (self.eval(body, scope)?, Some((body, scope)))
@@ -892,12 +893,13 @@ impl Eval<'_> {
 
     fn prepare_block(
         &mut self,
+        expr: ExprId,
         steps: &[Step],
         tail: Option<ExprId>,
         parent: usize,
         span: Span,
     ) -> R<Evaluation> {
-        let env = self.frame(parent, span)?;
+        let env = self.frame(parent, self.block_layout(expr, span)?, span)?;
         for step in steps {
             if let Step::Define(d) = step {
                 if !d.formals.is_empty() {
@@ -975,7 +977,7 @@ impl Eval<'_> {
                     ));
                 }
                 self.effects += 1;
-                let result = self.block(steps, *tail, *env, p.node(*expr).span);
+                let result = self.block(*expr, steps, *tail, *env, p.node(*expr).span);
                 self.effects -= 1;
                 result
             }
