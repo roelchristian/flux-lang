@@ -59,7 +59,7 @@ impl ExecutableModule {
         at: Pc,
         terminal: Callee,
     ) -> Option<ReturnSite> {
-        let origin = match terminal {
+        let (origin, width) = match terminal {
             Callee::Stream(StreamSite {
                 operation: CoreOp::StreamCollect,
                 origin,
@@ -69,7 +69,8 @@ impl ExecutableModule {
                 operation: CoreOp::QueryMaterialize,
                 origin,
                 ..
-            }) => origin,
+            }) => (origin, 1),
+            Callee::Traversal(site) => (site.origin, 2),
             _ => return None,
         };
         let owner = self.functions.get(caller.0 as usize)?;
@@ -89,7 +90,7 @@ impl ExecutableModule {
         let descriptor = self.sites.get(site.0 as usize)?;
         let finish = self.code.get(resume.0 as usize)?;
         (descriptor.callee == terminal
-            && descriptor.operands.len() == 1
+            && descriptor.operands.len() == width
             && origin == located.source
             && finish.source == located.source
             && finish.op == Instruction::Finish(dest))

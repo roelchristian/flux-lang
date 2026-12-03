@@ -2,7 +2,7 @@
 //! token owns its cursor; this envelope owns the ordinary callable lease and
 //! the exact authored terminal destination on the shared ordered return stack.
 use super::super::call_args::CallArgs;
-use super::*;
+use super::{traversal_demand::TraversalPending, *};
 use crate::hir_eval::{
     relational::query::demand::Pending as PendingQuery, resources, streams::PendingCollect,
 };
@@ -11,6 +11,7 @@ use crate::hir_eval::{
 pub(super) enum NativeFamily {
     Stream,
     Query,
+    Traversal,
 }
 
 impl NativeFamily {
@@ -18,18 +19,21 @@ impl NativeFamily {
         match self {
             Self::Stream => Event::VmStreamCallbackEnter,
             Self::Query => Event::VmQueryCallbackEnter,
+            Self::Traversal => Event::VmTraversalCallbackEnter,
         }
     }
     fn returned(self) -> Event {
         match self {
             Self::Stream => Event::VmStreamCallbackReturn,
             Self::Query => Event::VmQueryCallbackReturn,
+            Self::Traversal => Event::VmTraversalCallbackReturn,
         }
     }
     fn publication(self) -> Event {
         match self {
             Self::Stream => Event::VmStreamPublication,
             Self::Query => Event::VmQueryPublication,
+            Self::Traversal => Event::VmTraversalPublication,
         }
     }
 }
@@ -39,6 +43,7 @@ impl NativeFamily {
 pub(super) enum NativePending {
     Stream(PendingCollect),
     Query(PendingQuery),
+    Traversal(TraversalPending),
 }
 
 impl NativePending {
@@ -48,6 +53,7 @@ impl NativePending {
                 super::stream_demand::stream_step(pending.accept(eval, value)?)
             }
             Self::Query(pending) => super::query_demand::query_step(pending.accept(eval, value)?),
+            Self::Traversal(pending) => pending.accept(eval, value),
         }
     }
 }

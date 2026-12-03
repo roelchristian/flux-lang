@@ -860,6 +860,10 @@ impl<'a> Lower<'a> {
                             QuerySite::admit(self.source, id, &self.captura, owner)
                         {
                             Callee::Query(site)
+                        } else if let Some(site) =
+                            TraversalSite::admit(self.source, id, &self.captura, owner)
+                        {
+                            Callee::Traversal(site)
                         } else {
                             Callee::Native(super::super::NativeKernelSite::admit(
                                 ExecutionIr::from_prepared(self.source),
@@ -1218,6 +1222,7 @@ impl<'a> Lower<'a> {
                 || scalar_kernel(op)
                 || StreamSite::can_stage(op)
                 || QuerySite::can_stage(op)
+                || TraversalSite::supports(op)
                 || (self.image.general_actions() && ContextSite::supports(op));
             if !special
                 && super::super::SeededSite::admit(ExecutionIr::from_prepared(self.source), body)

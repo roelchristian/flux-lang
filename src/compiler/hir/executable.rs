@@ -14,6 +14,8 @@ mod startup;
 mod stream_site;
 pub(crate) use stream_site::StreamSite;
 mod transfer;
+mod traversal_site;
+pub(crate) use traversal_site::TraversalSite;
 
 pub(crate) use transfer::ReturnSite;
 
@@ -212,6 +214,7 @@ pub(crate) enum Callee {
     Context(ContextSite),
     Stream(StreamSite),
     Query(QuerySite),
+    Traversal(TraversalSite),
     Direct(FunctionId),
     Shaped(ShapeSite),
     Indirect,

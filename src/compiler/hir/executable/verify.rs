@@ -33,7 +33,11 @@ pub(super) fn module(ir: ExecutionIr<'_>, image: &ExecutableModule) -> Result<()
         && image.sites.iter().any(|site| {
             matches!(
                 site.callee,
-                Callee::Seeded(_) | Callee::Context(_) | Callee::Stream(_) | Callee::Query(_)
+                Callee::Seeded(_)
+                    | Callee::Context(_)
+                    | Callee::Stream(_)
+                    | Callee::Query(_)
+                    | Callee::Traversal(_)
             )
         })
     {
@@ -1198,6 +1202,20 @@ impl<'a> Verify<'a> {
                     }
                     (Target::Builtin(_), Callee::Query(actual))
                         if self.image.islands && self.query_site(id) == Some(actual) =>
+                    {
+                        false
+                    }
+                    (Target::Builtin(op), Callee::Traversal(actual))
+                        if self.image.islands
+                            && TraversalSite::supports(*op)
+                            && TraversalSite::admit(self.source, id, &self.captura, |body| {
+                                let function = *self.bodies.get(&body)?;
+                                let code = self.image.functions.get(function.0 as usize)?;
+                                (code.arity == 1
+                                    && code.variables.is_empty()
+                                    && self.image.capture_heads(function).next().is_none())
+                                .then_some(function)
+                            }) == Some(actual) =>
                     {
                         false
                     }

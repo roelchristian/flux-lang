@@ -141,8 +141,23 @@ failing variant preserves the authored inner failure ahead of the
 query's zero-row limit; tests compare exact work faults, cancellation
 polls, and ordered output.
 
+## Strict Optional and Result sequence traversal
+
+The same return owner handles concrete Optional and Result `@>/` over
+strict primitive sequences with known unbound unary callbacks. The
+ordinary combinator tick precedes demand. Each leaf is charged before
+its callback. A successful value admits one more output slot; absence
+or a typed error discards the prefix and does not demand a suffix. Fatal
+faults and cancellation remain failures, not Optional or Result values.
+
+The `owned-contextual.flx` fixture covers empty, complete, and early-stop
+runs for both carriers. An independent verifier rejects mismatched
+callbacks, carrier operations, source origins, and publication slots.
+The ownership claim excludes abstract evidence, opaque callables,
+dense/nominal sources, and all action traversal.
+
 This is not full Traversatio V or cutover evidence. General deferred
-queries, contextual traversals, and the other stream and native callback
+queries, general contextual traversals, and other stream/native callback
 owners remain outside the claim. HIR stays the production default.
 
 ## Reproduce the semantic baseline

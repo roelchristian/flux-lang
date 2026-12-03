@@ -110,7 +110,9 @@ impl NativeKernelSite {
             | CoreOp::StreamRepeat
             | CoreOp::StreamTake
             | CoreOp::StreamCollect => KernelFamily::Stream,
-            CoreOp::Present | CoreOp::Has | CoreOp::Unwrap => KernelFamily::ClosedOptional,
+            CoreOp::Present | CoreOp::Absent | CoreOp::Has | CoreOp::Unwrap => {
+                KernelFamily::ClosedOptional
+            }
             // A lone dense shape read does not amortize VM entry. Numerical
             // regions retain their independent pre-operand HIR schedule.
             _ => return None,
@@ -122,13 +124,15 @@ impl NativeKernelSite {
             return None;
         }
         if family == KernelFamily::ClosedOptional {
-            let [input] = call.operands() else {
-                return None;
-            };
             let output = &call.source.ty;
-            if call.result() != output
-                || !closed_optional_signature(operation, &ir.program().node(*input).ty, output)
-            {
+            let signature_valid = match (operation, call.operands()) {
+                (CoreOp::Absent, []) => optional_scalar(output).is_some(),
+                (_, [input]) => {
+                    closed_optional_signature(operation, &ir.program().node(*input).ty, output)
+                }
+                _ => false,
+            };
+            if call.result() != output || !signature_valid {
                 return None;
             }
         } else if !native_register_type(call.result())

@@ -6,7 +6,7 @@ policy	ref	unsupported	No enrolled VM owner for this operation/representation as
 policy	core-gap	unsupported	No independently admitted general VM call descriptor for this CoreOp. Existing HIR/native semantics and incidental callback islands do not count.	src/compiler/hir/executable/lower.rs	_ => return None,
 policy	scalar-payload	native-owned	On admitted closed scalar calls only: the VM schedules evaluated operands; the scalar implementation and numerical guards remain native. Not a claim about other signatures.	src/runtime/engine/scalar_vm.rs	eval.core(op, args.into_vec()
 policy	native-site	native-owned	A verified whole-value native call site can be entered by an eligible VM island; the native kernel owns the operation, not startup, callbacks or the entire program.	src/compiler/hir/kernel_call.rs	impl NativeKernelSite {
-policy	closed-optional	native-owned	Only injection, presence and unwrap for one Optional layer over an admitted scalar. No abstract dictionaries, nested payloads, actions or callbacks.	src/compiler/hir/kernel_call.rs	fn closed_optional_signature(
+policy	closed-optional	native-owned	Only injection, absence, presence and unwrap for one Optional layer over an admitted scalar. No abstract dictionaries, nested payloads, actions or callbacks.	src/compiler/hir/kernel_call.rs	fn closed_optional_signature(
 policy	optional-value	mixed	The existing Optional value may cross opt-in VM registers with a single scalar payload; other carriers and nested, opaque or effectful payloads retain their existing owners.	src/compiler/hir/kernel_call.rs	fn optional_scalar(
 policy	entry	mixed	Execution reaches the shared host entry. The host installs globals and orders their initializers; the checked HIR driver handles non-closed roots. Opt-in images may execute eligible bodies and the separately admitted closed-root route.	src/runtime/engine/host.rs	eval.execute(v, program.node(id).span)
 policy	select	mixed	Reference construction, shell, arm selection, frame or continuation orchestration remains outside the VM; an admitted body or selected edge may enter it.	src/runtime/engine/scalar_vm.rs	fn eligible_edge(
@@ -22,9 +22,10 @@ policy	fold	mixed	Strict-sequence fold can still use the reference caller or a h
 policy	seeded	mixed	Only admitted strict sequence Fold and Scan expressions in a verified VM caller with statically owned callback stages. Shared native prefix storage and application/shape checks retain their own custody. Source, callback types, output, and both return stages are verified.	src/runtime/engine/scalar_vm/seeded.rs	fn start_seeded(
 policy	native-demand-edge	vm-owned	A checked unary native callback occupies one ordered VM return entry and resumes its own cursor stage before publication.	src/runtime/engine/scalar_vm/native_demand.rs	fn return_demand(
 policy	query-owned	mixed	An exact inline Source/Limit/Reshape plan may own staged whole-table demand on one VM. Other plans and callbacks keep reference materialization.	src/runtime/engine/scalar_vm/query_demand.rs	fn query_operation(
+policy	traversal-owned	mixed	Closed Optional and Result traversal over strict primitive sequences owns its exact source-identified unary callback and publication; abstract, opaque, dense, nominal and action traversal retain reference ownership.	src/runtime/engine/scalar_vm/traversal_demand.rs	fn traverse_operation(
 policy	stream-owned	mixed	Only source-proved linear stream collect owns its reader, scalar callback stages, and publication on one VM. Stored/dependent or otherwise unproved plans retain guarded reference materialization.	src/runtime/engine/scalar_vm/stream_demand.rs	fn stream_operation(
 policy	seeded-edge	vm-owned	A verified seed/scan callback return uses the same order as ordinary and force returns and resumes only its own suspended stage. No reference callback execution is allowed on this edge.	src/runtime/engine/scalar_vm.rs	Return::Seeded(resume)
-policy	actio-context	mixed	Only independently verified lexical producers and closed unary callbacks over contextual pure/map/bind in a complete action image. Closed Optional absence and guarded read/console leaves support that cohort, not general ordinary images.	src/compiler/hir/executable/action.rs	impl ContextSite {
+policy	actio-context	mixed	Only independently verified lexical producers and closed unary callbacks over contextual pure/map/bind in a complete action image. Guarded read/console leaves support that cohort, not general ordinary images.	src/compiler/hir/executable/action.rs	impl ContextSite {
 policy	actio-context-edge	vm-owned	A parked native cursor owns one callback or block return on Reditus' existing ordered stack; only its exact caller and authored destination may resume it.	src/runtime/engine/scalar_vm/context_action.rs	fn return_context(
 policy	actio-context-leaf	mixed	The admitted whole contextual image owns sequencing; the exact callback-free file-read and console leaves receive current authority, effects and cancellation from the existing native adapter.	src/runtime/engine/execution.rs	fn execute_context_leaf(
 policy	effect-cursor	native-owned	Iterative forcing protocol only; callback invocation, host effects and nested HIR expression evaluation retain their respective owners.	src/runtime/engine/contexts.rs	fn interpret_suspension(
@@ -72,7 +73,7 @@ hir.ValuePatternKind	ref	Bind Bool Constructor Optional Record Sequence Tuple Un
 hir.Literal	constructio	String
 hir.Literal	scalar-value	Bool Char Integer Numeric Unit
 
-operation.CoreOp	actio-context	Absent ActionBind ActionBindOptional ActionBindResult ActionMap ActionMapOptional ActionMapResult ActionPure
+operation.CoreOp	actio-context	ActionBind ActionBindOptional ActionBindResult ActionMap ActionMapOptional ActionMapResult ActionPure
 operation.CoreOp	actio-context-leaf	IoPrint IoRead
 operation.CoreOp	core-gap	ActOptApply ActOptBind ActOptCollect ActOptFromInner ActOptLift ActOptMap ActOptPure
 operation.CoreOp	core-gap	ActOptRecover ActOptTraverse ActOptUnwrap ActOptWrap ActResApply ActResBind ActResCollect
@@ -105,14 +106,14 @@ operation.CoreOp	core-gap	MathFact MathFactor MathFib MathFloor MathFrac MathGam
 operation.CoreOp	core-gap	MathLgamma MathLn MathLog MathLog10 MathLog1p MathModPow MathPerm MathPi MathPow MathPrime MathRad
 operation.CoreOp	core-gap	MathRecip MathRoot MathRound MathSign MathSin MathSinh MathTan MathTanh MathTau MathTrunc Max Mean
 operation.CoreOp	core-gap	Median Min NumBisect NumDiff NumIntegrate NumInterp NumNewton OptAp OptBind OptCollect OptFilter
-operation.CoreOp	core-gap	OptFold OptGuard OptJoin OptLift2 OptMap OptOrElse OptResult OptTraverse OptZip ParquetRead
+operation.CoreOp	core-gap	OptFold OptGuard OptJoin OptLift2 OptMap OptOrElse OptResult OptZip ParquetRead
 operation.CoreOp	core-gap	ParquetWrite Percentile PolyAdd PolyDegree PolyDeriv PolyEval PolyInteg PolyMul PolySub
 operation.CoreOp	core-gap	PrefixWindowMap PresentOnly Product Quantize QueryAggregate QueryAnti QueryDistinct
 operation.CoreOp	core-gap	QueryExplain QueryFilter QueryJoin QueryLeft QueryProfile QuerySelect QuerySemi
 operation.CoreOp	core-gap	QuerySort QuerySortAsc QuerySortDesc QueryWindow Range ReadLine RecDrop RecGet RecMerge RecOver
 operation.CoreOp	core-gap	RecOverSome RecPath RecPreview RecSet RecThen Reduce RegMultiple RegOls RegOlsWith RegSimple RegWls
 operation.CoreOp	core-gap	RenderFormat RenderScalar ResAp ResBimap ResBind ResCollect ResJoin ResLift2 ResMap ResMapErr ResOk
-operation.CoreOp	core-gap	ResOptional ResPartition ResTraverse ResultFailure ResultSuccess Reverse RightJoin RngBootstrap
+operation.CoreOp	core-gap	ResOptional ResPartition ResultFailure ResultSuccess Reverse RightJoin RngBootstrap
 operation.CoreOp	core-gap	RngDerive RngIndices RngPerm RngPick RngReal RngSample RngSeed RngShuffle RngUint Rows RxFind
 operation.CoreOp	core-gap	SemiJoin SeqAp SeqBind SeqCollect SeqJoin SeqLift2 SeqTraverse SequenceBlockMap
 operation.CoreOp	core-gap	SequenceCartesianProduct SequencePairMap SequencePure SequenceWindowMap SequenceZipProduct Slice
@@ -134,7 +135,8 @@ operation.CoreOp	seeded	Fold Scan
 operation.CoreOp	native-site	ArrayAxes ArrayDot ArrayMatMul ArrayRavel QueryFrom QueryLimit QueryMaterialize StreamCollect StreamRange StreamRepeat
 operation.CoreOp	native-site	StreamTake
 operation.CoreOp	query-owned	QueryReshape
-operation.CoreOp	closed-optional	Has Present Unwrap
+operation.CoreOp	closed-optional	Absent Has Present Unwrap
+operation.CoreOp	traversal-owned	OptTraverse ResTraverse
 operation.CoreOp	scalar-payload	Abs Add And Div Equal EqualWhole Ge Gt Le Lt Mul Negate Not NotEqual Or Pow Quotient Remainder Sqrt
 operation.CoreOp	scalar-payload	Sub
 operation.CoreOp	vm-calls	Apply
@@ -203,6 +205,7 @@ image.Callee	seeded	Seeded
 image.Callee	actio-context	Context
 image.Callee	stream-owned	Stream
 image.Callee	query-owned	Query
+image.Callee	traversal-owned	Traversal
 seeded.SeededMode	seeded	Fold Scan
 image.Callee	scalar-payload	Scalar
 image.Callee	vm-calls	Direct Indirect

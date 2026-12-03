@@ -45,6 +45,10 @@ impl SeededGraph {
                     edge(target);
                 }
             }
+            Callee::Traversal(site) => {
+                self.seeded[owner] = true;
+                edge(site.callback);
+            }
             Callee::CapturedIndirect { function, .. } => edge(function),
             Callee::Native(site)
                 if matches!(

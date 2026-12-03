@@ -79,8 +79,13 @@ Examples in the tracked implementation:
   yields owned blocks and callbacks back to the machine; exact guarded
   file-read and console leaves go through the original force-time adapters,
   once. The reference driver still executes unowned plans, including opaque
-  action carriers, arbitrary native operations and generic finalization. See
-  [Nucleus](../benchmarks/NUCLEUS.md) and the
+  action carriers, arbitrary native operations and generic finalization.
+  Traversatio V owns verified inline linear stream plans, whole-table
+  query reshapes, and strict Optional/Result traversal over admitted
+  primitive sequences. The same ordered return stack consumes one native
+  demand token at a time; opaque, abstract, and action traversals are not
+  included. Closed scalar Optional absence now fits ordinary VM islands.
+  See [Traversatio V](../benchmarks/TRAVERSATIO-V.md), [Nucleus](../benchmarks/NUCLEUS.md) and the
   [audited route regressions](../tests/tooling/backend_audit.rs).
 * Program preparation is not execution. Running a file, running an admitted
   HIR program, viewing a REPL value and profiling a prepared program all pass

@@ -47,6 +47,7 @@ mod native_demand;
 mod query_demand;
 mod seeded;
 mod stream_demand;
+mod traversal_demand;
 
 #[cfg(test)]
 pub(super) fn test_reference_entry_forbidden() -> bool {
@@ -1415,6 +1416,10 @@ impl<'a> Machine<'a> {
                         Callee::Query(site) => {
                             scope.builtin = true;
                             self.query_operation(eval, at, site, args, dest, span)?;
+                        }
+                        Callee::Traversal(site) => {
+                            scope.builtin = true;
+                            self.traverse_operation(eval, at, site, args, dest, span)?;
                         }
                         Callee::Native(native) => {
                             scope.builtin = true;
