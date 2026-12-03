@@ -28,6 +28,7 @@ mod execution;
 mod frames;
 mod host;
 mod host_leaf;
+mod initium;
 mod kernel_call;
 mod measure;
 #[doc(hidden)]
@@ -100,6 +101,7 @@ pub(in crate::hir_eval) struct Eval<'a> {
     execution_metrics: Option<&'a measure::Counters>,
     executable: Option<&'a scalar_vm::Images>,
     vm_requested: bool,
+    vm_startup_active: bool,
 }
 
 impl Eval<'_> {

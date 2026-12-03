@@ -82,6 +82,13 @@ Examples in the tracked implementation:
   action carriers, arbitrary native operations and generic finalization. See
   [Nucleus](../benchmarks/NUCLEUS.md) and the
   [audited route regressions](../tests/tooling/backend_audit.rs).
+* Initium can claim the entire startup schedule for an opt-in full scalar
+  image with at least one initializer and only scalar initializer returns.
+  The machine owns initializer entry and return; the verified schedule owns
+  publication to root lexical slots. Callable shells still use shared native
+  frame installation. A reference-evaluation attempt during claimed startup
+  fails immediately. This does not claim the final program entry or broader
+  startup (see [Initium](../benchmarks/initium/README.md)).
 * Program preparation is not execution. Running a file, running an admitted
   HIR program, viewing a REPL value and profiling a prepared program all pass
   through existing host orchestration; the census does not label them as

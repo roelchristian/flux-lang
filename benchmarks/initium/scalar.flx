@@ -1,0 +1,4 @@
+>> (apply_offset)
+
+offset := 2z
+apply_offset(input:z):z := + input offset
