@@ -461,6 +461,33 @@ impl<'a> Lower<'a> {
                 }
                 self.emit(id, Instruction::SuspendBlock { dest, function })?;
             }
+            ExprKind::Call(Target::Builtin(CoreOp::Execute), _)
+                if self.root_locals_frame && HostLeafSite::admit(self.source, id).is_some() =>
+            {
+                let site = HostLeafSite::admit(self.source, id)?;
+                let bound = if nested_action {
+                    MAX_SUSPENDED_BODY_DEPTH
+                } else {
+                    MAX_ROOT_LOCAL_DEPTH
+                };
+                if depth + 1 >= bound {
+                    return None;
+                }
+                let Ty::Scalar(result) = ty else {
+                    return None;
+                };
+                let action = Reg(u16::try_from(registers.len()).ok()?);
+                registers.push(Ty::Suspended(result));
+                // Honor the constructor's authored evaluation and guard
+                // separately from the outer force and its cancellation polls.
+                self.emit(site.operand, Instruction::Enter)?;
+                self.emit(
+                    site.operand,
+                    Instruction::ConstructHostLeaf { dest: action, site },
+                )?;
+                self.emit(site.operand, Instruction::Finish(action))?;
+                self.emit(id, Instruction::ForceHostLeaf { dest, action, site })?;
+            }
             ExprKind::Call(Target::Builtin(CoreOp::Execute), args)
                 if self.root_locals_frame && nested_action =>
             {
@@ -480,6 +507,28 @@ impl<'a> Lower<'a> {
                 }
                 let action = self.expr(*source, locals, registers, depth + 1, None)?;
                 self.emit(id, Instruction::ForceBlock { dest, action })?;
+            }
+            ExprKind::Tuple(items) if self.image.islands => {
+                let Type::Tuple(types) = &node.ty else {
+                    return None;
+                };
+                if !structural_type(&node.ty) || items.len() != types.len() {
+                    return None;
+                }
+                self.emit(
+                    id,
+                    Instruction::BeginTuple {
+                        width: items.len() as u8,
+                    },
+                )?;
+                for (&child, expected) in items.iter().zip(types) {
+                    if &self.source.node(child).ty != expected {
+                        return None;
+                    }
+                    let child = self.expr(child, locals, registers, depth + 1, None)?;
+                    self.emit(id, Instruction::PushTuple { child })?;
+                }
+                self.emit(id, Instruction::FinishTuple { dest })?;
             }
             ExprKind::Call(Target::Projection(field), args) if self.image.islands => {
                 let &[child] = args.as_slice() else {

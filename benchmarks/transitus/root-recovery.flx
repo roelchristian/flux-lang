@@ -1,4 +1,4 @@
 ! =>
-    wrapped:n^n := ^0 5n
+    wrapped: n ^ n := ^0 5n
     ^= wrapped =>
         _ : + 40n 2n

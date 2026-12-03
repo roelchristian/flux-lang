@@ -1,6 +1,9 @@
 //! Private, typed register image derived from independently admitted HIR.
 //! Registrum optionally executes the verified scalar image.
+mod host_leaf;
 mod lower;
+
+pub(crate) use host_leaf::HostLeafSite;
 mod verify;
 
 #[cfg(test)]
@@ -187,6 +190,16 @@ pub(crate) enum Instruction {
         source: Reg,
         span: Span,
     },
+    /// A checked payload allocation spanning all the authored children.
+    BeginTuple {
+        width: u8,
+    },
+    PushTuple {
+        child: Reg,
+    },
+    FinishTuple {
+        dest: Reg,
+    },
     /// Project one independently checked step through closed tuple/record data.
     Project {
         dest: Reg,
@@ -204,6 +217,15 @@ pub(crate) enum Instruction {
     ForceBlock {
         dest: Reg,
         action: Reg,
+    },
+    ConstructHostLeaf {
+        dest: Reg,
+        site: HostLeafSite,
+    },
+    ForceHostLeaf {
+        dest: Reg,
+        action: Reg,
+        site: HostLeafSite,
     },
     Reference {
         dest: Reg,

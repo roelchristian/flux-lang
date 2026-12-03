@@ -109,6 +109,8 @@ fn record(route: &str, metrics: ExecutionMetrics, image_declined: bool) -> Value
             "nested_action_constructed": metrics.vm_nested_action_constructed,
             "nested_action_entered": metrics.vm_nested_action_entered,
             "nested_action_returned": metrics.vm_nested_action_returned,
+            "host_leaf_entered": metrics.vm_host_leaf_entered,
+            "host_leaf_returned": metrics.vm_host_leaf_returned,
             "direct_call": metrics.vm_direct_calls,
             "indirect_call": metrics.vm_indirect_calls,
             "partial_call": metrics.vm_partial_calls,

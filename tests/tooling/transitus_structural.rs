@@ -80,3 +80,75 @@ fn vm_structural_projections_preserve_first_fault_and_work_checkpoints() {
         }
     }
 }
+
+const TUPLE: &str = include_str!("../fixtures/transitus/tuple.flx");
+
+#[test]
+fn closed_tuple_construction_and_projection_run_in_iterative_vm() {
+    let script = script(TUPLE);
+    let path = script.join("test.flx");
+    for optimize in ["0", "1"] {
+        let measure = |vm| {
+            flux()
+                .env("FLUX_REGISTRUM", vm)
+                .env("FLUX_OPTIMIZE", optimize)
+                .env("FLUX_MAX_ELEMENTS", "1")
+                .env("FLUX_EXECUTION_METRICS", "1")
+                .env("FLUX_MACHINA_METRICS", "1")
+                .arg("phases")
+                .arg(&path)
+                .output()
+                .unwrap()
+        };
+        let hir = measure("0");
+        let vm = measure("1");
+        for result in [&hir, &vm] {
+            assert!(result.status.success(), "{}", text(&result.stderr));
+            assert_eq!(result.stdout, b"((6, 15), 4)\n21\n");
+        }
+        assert_eq!(count(&hir, "vm_tuple_constructions"), 0);
+        assert_eq!(count(&vm, "vm_tuple_constructions"), 4);
+        assert_eq!(count(&vm, "vm_structural_projections"), 2);
+        assert_eq!(count(&vm, "vm_direct_calls"), 2);
+        assert_eq!(count(&hir, "work_units"), count(&vm, "work_units"));
+    }
+}
+
+#[test]
+fn tuple_construction_preserves_child_failure_and_work_order() {
+    let code = r#"
+bad(x:z):(q,z) := (/ x 0z, * 8z 8z)
+!^ =>
+    ! print "before"
+    ! print (bad 3z)
+"#;
+    let script = script(code);
+    let path = script.join("test.flx");
+    for frontend in [&[][..], &["run-hir"][..]] {
+        for optimize in ["0", "1"] {
+            for work in [4, 7, 12, 16, 20, 25, 35, 100_000] {
+                let invoke = |vm| {
+                    flux()
+                        .env("FLUX_REGISTRUM", vm)
+                        .env("FLUX_OPTIMIZE", optimize)
+                        .env("FLUX_MAX_EXACT_BITS", "6")
+                        .env("FLUX_MAX_WORK", work.to_string())
+                        .args(frontend)
+                        .arg(&path)
+                        .output()
+                        .unwrap()
+                };
+                let reference = invoke("0");
+                let vm = invoke("1");
+                assert_eq!(reference.status, vm.status);
+                assert_eq!(reference.stdout, vm.stdout);
+                assert_eq!(reference.stderr, vm.stderr);
+                assert!(!vm.status.success());
+                if work == 100_000 {
+                    assert_eq!(vm.stdout, b"before\n");
+                    assert!(text(&vm.stderr).contains("division by zero"));
+                }
+            }
+        }
+    }
+}

@@ -17,7 +17,11 @@ use crate::{
         },
         Definition, ExecutionIr, ExprId, ExprKind, HirProgram, KernelFamily, Span, Target,
     },
-    hir_eval::{as_bool, resources::TrackedVec, wide, Action, Function, V},
+    hir_eval::{
+        as_bool,
+        resources::{TrackedVec, ValueBuilder},
+        wide, Action, Function, V,
+    },
     resolve::SymbolId,
     types::Type,
 };
@@ -322,11 +326,17 @@ impl<T> Scratch<'_, T> {
     }
 }
 
+struct PendingTuple {
+    depth: usize,
+    values: ValueBuilder<V>,
+}
+
 struct Machine<'a> {
     image: &'a Image,
     regs: Scratch<'a, Option<V>>,
     scopes: Scratch<'a, Expression>,
     continuations: TrackedVec<Continuation>,
+    tuples: TrackedVec<PendingTuple>,
     // Only the bounded root borrows a continuation slot. Ordinary
     // VM and native callback paths never allocate an action stack here.
     block_return: Option<&'a mut Option<BlockReturn>>,
@@ -426,6 +436,7 @@ fn run_inline_root(
             len: 0,
         },
         continuations: TrackedVec::new(),
+        tuples: TrackedVec::new(),
         block_return: Some(&mut block_return),
         active: image.start(function, env, 0, 0),
         entering_mark: Some(entry_mark),
@@ -452,6 +463,7 @@ pub(super) fn run(
         regs: Scratch::Tracked(TrackedVec::new()),
         scopes: Scratch::Tracked(TrackedVec::new()),
         continuations: TrackedVec::new(),
+        tuples: TrackedVec::new(),
         block_return: None,
         active: image.start(function, env, 0, 0),
         entering_mark: Some(entry_mark),
@@ -488,6 +500,7 @@ pub(super) fn run_fold<'a>(
         regs: Scratch::Tracked(TrackedVec::new()),
         scopes: Scratch::Tracked(TrackedVec::new()),
         continuations: TrackedVec::new(),
+        tuples: TrackedVec::new(),
         block_return: None,
         active: entry.image.start(entry.function, entry.env, 0, 0),
         entering_mark: Some(entry.body_mark),
@@ -852,6 +865,42 @@ impl<'a> Machine<'a> {
                     eval.put_slot(self.active.env, usize::from(slot), value, span)?;
                     eval.record(Event::VmRootLocalBind);
                 }
+                Instruction::BeginTuple { width } => {
+                    let values = ValueBuilder::try_slots(usize::from(width))
+                        .map_err(|reason| error(span, reason))?;
+                    self.tuples
+                        .try_push(PendingTuple {
+                            depth: self.scopes.len(),
+                            values,
+                        })
+                        .map_err(|reason| error(span, reason))?;
+                }
+                Instruction::PushTuple { child } => {
+                    let value = self.take(child, span)?;
+                    let tuple = self
+                        .tuples
+                        .last_mut()
+                        .filter(|tuple| tuple.depth == self.scopes.len())
+                        .ok_or_else(|| {
+                            invariant(span, "verified tuple operand lacks its pending buffer")
+                        })?;
+                    tuple.values.push(Ok(value), |reason| error(span, reason))?;
+                }
+                Instruction::FinishTuple { dest } => {
+                    let tuple = self
+                        .tuples
+                        .pop()
+                        .filter(|tuple| tuple.depth == self.scopes.len())
+                        .ok_or_else(|| {
+                            invariant(span, "verified tuple lacks its pending buffer")
+                        })?;
+                    let value = tuple
+                        .values
+                        .finish()
+                        .map_err(|reason| error(span, reason))?;
+                    self.put(dest, V::Tuple(value), span)?;
+                    eval.record(Event::VmTupleConstructions);
+                }
                 Instruction::Project {
                     dest,
                     operand,
@@ -945,6 +994,23 @@ impl<'a> Machine<'a> {
                         lease,
                         _action: hold,
                     });
+                }
+                Instruction::ConstructHostLeaf { dest, site } => {
+                    self.scopes
+                        .last_mut()
+                        .ok_or_else(|| invariant(span, "missing verified host construction scope"))?
+                        .builtin = true;
+                    let action = super::host_leaf::construct(eval, site, span)?;
+                    self.put(dest, action, span)?;
+                }
+                Instruction::ForceHostLeaf { dest, action, site } => {
+                    let value = self.take(action, span)?;
+                    self.scopes
+                        .last_mut()
+                        .ok_or_else(|| invariant(span, "missing verified host force scope"))?
+                        .builtin = true;
+                    let value = super::host_leaf::force(eval, site, value, span)?;
+                    self.put(dest, value, span)?;
                 }
                 Instruction::Reference { dest, function } => {
                     let decl = self

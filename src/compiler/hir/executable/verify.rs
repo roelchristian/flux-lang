@@ -676,6 +676,37 @@ impl<'a> Verify<'a> {
                     },
                 )?;
             }
+            ExprKind::Call(Target::Builtin(CoreOp::Execute), _)
+                if frame.root_locals_frame && HostLeafSite::admit(self.source, id).is_some() =>
+            {
+                let site = HostLeafSite::admit(self.source, id)
+                    .ok_or_else(|| invalid("unsupported host leaf contract"))?;
+                let bound = if nested.is_some() {
+                    MAX_SUSPENDED_BODY_DEPTH
+                } else {
+                    MAX_ROOT_LOCAL_DEPTH
+                };
+                if depth + 1 >= bound {
+                    return Err(invalid("host operand exceeds executable depth proof"));
+                }
+                let Ty::Scalar(result) = ty else {
+                    return Err(invalid("host leaf has a non-scalar result"));
+                };
+                let action = Reg(u16::try_from(frame.next_register)
+                    .map_err(|_| invalid("host action register overflow"))?);
+                if frame.info.registers.get(frame.next_register) != Some(&Ty::Suspended(result)) {
+                    return Err(invalid("invalid typed host action register"));
+                }
+                frame.next_register += 1;
+                self.expect(site.operand, frame, Instruction::Enter)?;
+                self.expect(
+                    site.operand,
+                    frame,
+                    Instruction::ConstructHostLeaf { dest: action, site },
+                )?;
+                self.expect(site.operand, frame, Instruction::Finish(action))?;
+                self.expect(id, frame, Instruction::ForceHostLeaf { dest, action, site })?;
+            }
             ExprKind::Call(Target::Builtin(CoreOp::Execute), args)
                 if frame.root_locals_frame && nested.is_some() =>
             {
@@ -698,6 +729,31 @@ impl<'a> Verify<'a> {
                 }
                 let action = self.expression(*source, frame, depth + 1, None)?;
                 self.expect(id, frame, Instruction::ForceBlock { dest, action })?;
+            }
+            ExprKind::Tuple(items) if self.image.islands => {
+                let Type::Tuple(types) = &node.ty else {
+                    return Err(invalid("tuple result lacks a closed tuple type"));
+                };
+                if !structural_type(&node.ty) || items.len() != types.len() {
+                    return Err(invalid(
+                        "tuple operands do not match the closed result type",
+                    ));
+                }
+                self.expect(
+                    id,
+                    frame,
+                    Instruction::BeginTuple {
+                        width: items.len() as u8,
+                    },
+                )?;
+                for (&child, expected) in items.iter().zip(types) {
+                    if &self.source.node(child).ty != expected {
+                        return Err(invalid("tuple operand type mismatch"));
+                    }
+                    let child = self.expression(child, frame, depth + 1, None)?;
+                    self.expect(id, frame, Instruction::PushTuple { child })?;
+                }
+                self.expect(id, frame, Instruction::FinishTuple { dest })?;
             }
             ExprKind::Call(Target::Projection(field), args) if self.image.islands => {
                 let &[child] = args.as_slice() else {

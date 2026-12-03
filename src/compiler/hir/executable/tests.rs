@@ -1050,3 +1050,58 @@ fn direct_scalar_recovery_verifies_owner_registers_and_success_edge() {
         assert!(verify::module(ir, &image).is_err());
     });
 }
+
+#[test]
+fn transitus_tuple_rejects_forged_preflight_child_end_and_provenance() {
+    let input = include_str!("../../../../tests/fixtures/transitus/tuple.flx");
+    let parsed = crate::parser::parse(input).unwrap();
+    let checked = prepare(&parsed, Mode::Script).unwrap();
+    let ir = checked.execution_ir();
+    let mut image = lower::islands(ir).expect("tuple body islands");
+    verify::module(ir, &image).unwrap();
+
+    let begin = image
+        .code
+        .iter()
+        .position(|located| matches!(located.op, Instruction::BeginTuple { .. }))
+        .unwrap();
+    assert_eq!(image.code[begin - 1].op, Instruction::Enter);
+    assert_eq!(image.code[begin + 1].op, Instruction::Enter);
+    assert_ne!(image.code[begin + 1].source, image.code[begin].source);
+    let saved = image.code[begin].clone();
+    image.code[begin].op = Instruction::BeginTuple { width: 0 };
+    assert!(verify::module(ir, &image).is_err());
+    image.code[begin] = saved;
+
+    let pushes: Vec<_> = image
+        .code
+        .iter()
+        .enumerate()
+        .filter_map(|(i, located)| {
+            if let Instruction::PushTuple { child } = located.op {
+                Some((i, child))
+            } else {
+                None
+            }
+        })
+        .collect();
+    let (i, original) = pushes[0];
+    assert_ne!(original, pushes[1].1);
+    image.code[i].op = Instruction::PushTuple { child: pushes[1].1 };
+    assert!(verify::module(ir, &image).is_err());
+    image.code[i].op = Instruction::PushTuple { child: original };
+
+    let end = image
+        .code
+        .iter()
+        .position(|located| matches!(located.op, Instruction::FinishTuple { .. }))
+        .unwrap();
+    let original = image.code[end].clone();
+    image.code[end].op = Instruction::FinishTuple {
+        dest: Reg(u16::MAX),
+    };
+    assert!(verify::module(ir, &image).is_err());
+    image.code[end] = original;
+    image.code[end].source = ExprId(usize::MAX);
+    assert!(verify::module(ir, &image).is_err());
+}

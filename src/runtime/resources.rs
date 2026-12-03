@@ -12,7 +12,7 @@ use std::{
 mod map;
 mod shared;
 pub(super) use map::TrackedMap;
-pub(super) use shared::SharedValues;
+pub(super) use shared::{SharedValues, ValueBuilder};
 
 pub(crate) const RANK_CEILING: usize = crate::core::shape::MAX_RANK;
 const DEPTH_CEILING: u16 = 128;

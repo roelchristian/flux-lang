@@ -47,6 +47,18 @@ thread_local! {
     static CANCEL_IN_POLLS: Cell<Option<usize>> = const { Cell::new(None) };
 }
 
+#[cfg(test)]
+pub(super) fn with_host_leaf_poll_cutoff<T>(cutoff: usize, run: impl FnOnce() -> T) -> T {
+    struct Restore(Option<usize>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            CANCEL_IN_POLLS.set(self.0);
+        }
+    }
+    let _restore = Restore(CANCEL_IN_POLLS.replace(Some(cutoff)));
+    run()
+}
+
 pub(super) struct Scope(Option<CancellationToken>);
 
 impl Scope {
@@ -525,6 +537,50 @@ loop(n:n, acc:n):n := ? =>
             polls[0] > polls[1],
             "a successful Result must not poll the handler"
         );
+    }
+
+    #[test]
+    fn pending_vm_tuple_children_observe_the_reference_cancellation_order() {
+        use crate::{
+            semantic::{prepare, Mode},
+            FsInput, RuntimeOptions,
+        };
+        let source = include_str!("../../tests/fixtures/transitus/tuple.flx");
+        let parsed = crate::parser::parse(source).unwrap();
+        let prepared = prepare(&parsed, Mode::Script).unwrap();
+        let execute = |enabled, cutoff| {
+            crate::hir_eval::with_registrum(enabled, || {
+                CANCEL_IN_POLLS.set(Some(cutoff));
+                let token = CancellationToken::new();
+                let mut output = Vec::new();
+                let result = prepared.run_with_host_cancellation(
+                    &mut FsInput,
+                    &mut std::io::empty(),
+                    &[],
+                    &mut output,
+                    RuntimeOptions::default(),
+                    &token,
+                );
+                CANCEL_IN_POLLS.set(None);
+                (
+                    result.map(|result| result.status),
+                    output,
+                    token.is_cancelled(),
+                )
+            })
+        };
+        let mut reached_success = false;
+        for cutoff in 0..96 {
+            let reference = execute(false, cutoff);
+            assert_eq!(reference, execute(true, cutoff), "tuple poll {cutoff}");
+            if reference.0.is_ok() {
+                assert_eq!(reference.1, b"((6, 15), 4)\n21\n");
+                reached_success = true;
+                break;
+            }
+            assert!(reference.2);
+        }
+        assert!(reached_success, "all cutoffs were cancelled");
     }
 
     #[test]
