@@ -24,6 +24,13 @@ pub(super) fn input_attempt(span: Span) {
     }
 }
 
+pub(super) fn observing_shape_attempts<T>(run: impl FnOnce() -> T) -> (T, [Option<usize>; 2]) {
+    LAST_INPUT.set(None);
+    LAST_RETURN.set(None);
+    let result = run();
+    (result, [LAST_INPUT.take(), LAST_RETURN.take()])
+}
+
 const SOURCE: &str = include_str!("../../../../tests/fixtures/transitus/mensura.flx");
 
 #[test]

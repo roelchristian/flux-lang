@@ -1,0 +1,16 @@
+step(acc: z): z -> z :=
+    carry := ? (= acc 712z) (// 7z 0z) (* acc 10z)
+    \ digit -> ? (= digit 0z) (// 9z digit) (+ carry digit)
+
+callback(gate: z): z -> z -> z :=
+    admitted := // 10z gate
+    &step
+
+seed(gate: z): z := // 7z gate
+items(gate: z): [z] := [(// 1z gate) 3z 2z]
+
+!^ =>
+    ! print "before"
+    result := \: (callback 1z) (seed 1z) (items 1z)
+    ! print result
+    ! print "after"

@@ -1,0 +1,10 @@
+add(a:z,x:z):z := + a x
+strict_add(a:z,x:z):z := + a (// (* x x) x)
+step(a:z):z -> z :=
+    carry := /: add a [1z 2z]
+    \x -> + carry (/: strict_add 0z [x])
+scan(a:z,xs:[z]):[z] := \: step a xs
+fold(a:z,xs:[z]):z := /: step a xs
+!^ =>
+    ! print (scan 7z [1z 3z 2z])
+    ! print (fold 7z [1z 3z 2z])

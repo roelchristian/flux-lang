@@ -42,6 +42,7 @@ mod constructio_tests;
 mod exceptio;
 #[cfg(test)]
 mod exceptio_tests;
+mod seeded;
 
 #[cfg(test)]
 pub(super) fn test_reference_entry_forbidden() -> bool {
@@ -347,17 +348,23 @@ struct BlockReturn {
 
 enum Return {
     Ordinary(Continuation),
+    Seeded(Box<seeded::SeededReturn>),
     Force(BlockReturn),
     Root,
 }
 
 /// One logical LIFO return stack. Ordinary calls retain their existing
-/// tracked storage; the currently admitted single force lease uses the
-/// action driver's inline slot. Its recorded stack height puts it *below*
-/// calls made by the forced body, not in a higher-priority return route.
+/// tracked storage with seeded native requests. Force storage is separately
+/// reserved, but is indexed by that same stack height, not given priority.
+/// Pending result checks use the combined depth of all live return owners.
 struct ReturnStack<'a> {
-    ordinary: TrackedVec<Continuation>,
+    ordinary: TrackedVec<ReturnEntry>,
     force: ForceSlots<'a>,
+}
+
+enum ReturnEntry {
+    Ordinary(Continuation),
+    Seeded(Box<seeded::SeededReturn>),
 }
 
 impl<'a> ReturnStack<'a> {
@@ -370,8 +377,18 @@ impl<'a> ReturnStack<'a> {
 
     fn push_call(&mut self, resume: Continuation, span: Span) -> R<()> {
         self.ordinary
-            .try_push(resume)
+            .try_push(ReturnEntry::Ordinary(resume))
             .map_err(|why| error(span, why))
+    }
+
+    fn push_seeded(&mut self, resume: Box<seeded::SeededReturn>, span: Span) -> R<()> {
+        self.ordinary
+            .try_push(ReturnEntry::Seeded(resume))
+            .map_err(|why| error(span, why))
+    }
+
+    fn depth(&self) -> usize {
+        self.ordinary.len() + self.force.live_len()
     }
 
     fn prepare_force(&mut self, span: Span) -> R<()> {
@@ -386,7 +403,11 @@ impl<'a> ReturnStack<'a> {
         if let Some(resume) = self.force.pop_at(self.ordinary.len()) {
             return Return::Force(resume);
         }
-        self.ordinary.pop().map_or(Return::Root, Return::Ordinary)
+        match self.ordinary.pop() {
+            Some(ReturnEntry::Ordinary(resume)) => Return::Ordinary(resume),
+            Some(ReturnEntry::Seeded(resume)) => Return::Seeded(resume),
+            None => Return::Root,
+        }
     }
 }
 
@@ -975,6 +996,13 @@ impl<'a> Machine<'a> {
                 .is_none_or(|ty| eval.frame_free_at(ty, self.active.env))
     }
 
+    fn hold_shape_return(&mut self, depth: usize, guard: Box<ReturnShape>) -> R<()> {
+        let span = guard.span;
+        self.shapes
+            .try_push(PendingShape { depth, guard })
+            .map_err(|why| error(span, why))
+    }
+
     fn enter_checked_call(
         &mut self,
         eval: &mut Eval<'_>,
@@ -1012,11 +1040,8 @@ impl<'a> Machine<'a> {
             });
         }
         if let Some(guard) = shape {
-            let depth = self.returns.ordinary.len() + usize::from(!tail);
-            let at = guard.span;
-            self.shapes
-                .try_push(PendingShape { depth, guard })
-                .map_err(|why| error(at, why))?;
+            let depth = self.returns.depth() + usize::from(!tail);
+            self.hold_shape_return(depth, guard)?;
         }
         if tail {
             self.relinquish_tail_blocks(span)?;
@@ -1367,6 +1392,10 @@ impl<'a> Machine<'a> {
                                 eval.core(op, args.into_vec(), &result, None, call.lift, span)?;
                             self.put(dest, value, span)?;
                         }
+                        Callee::Seeded(plan) => {
+                            scope.builtin = true;
+                            self.start_seeded(eval, at, plan, args, span)?;
+                        }
                         Callee::Native(native) => {
                             scope.builtin = true;
                             // Both origin and register window were independently
@@ -1657,11 +1686,10 @@ impl<'a> Machine<'a> {
                     } else {
                         value
                     };
-                    // A terminal transfer reuses the same return depth.
-                    // A nonterminal transfer holds its parent's guards below
-                    // this depth. Force uses another owner class; the checked
-                    // shape cohort cannot attach a guard to a force.
-                    let depth = self.returns.ordinary.len();
+                    // A terminal transfer reuses its owner's logical depth.
+                    // A nested ordinary, seeded or action owner keeps the
+                    // caller's shape checks below its own return depth.
+                    let depth = self.returns.depth();
                     while self.shapes.last().is_some_and(|shape| shape.depth == depth) {
                         let mut pending = self.shapes.pop().expect("live shape continuation");
                         #[cfg(test)]
@@ -1683,6 +1711,7 @@ impl<'a> Machine<'a> {
                             eval.finish_frame_scope(resume.mark, &value, |_| resume.frame_free);
                             self.put(resume.dest, value, span)?;
                         }
+                        Return::Seeded(resume) => self.return_seeded(eval, resume, value, span)?,
                         Return::Force(resume) => {
                             if self.active.function != resume.target.function {
                                 return Err(invariant(

@@ -66,8 +66,12 @@ Examples in the tracked implementation:
   injection, presence and unwrap; it does not enroll actions or callbacks.
   Other signatures remain on their original path. Fold only qualifies for
   the callback/return protocol at an admitted strict-sequence
-  site with an eligible user reducer. The shared seeded scan prefix remains a
-  reference-callback route. Actio's yielded ordinary leaf and final result are
+  site with an eligible user reducer. Continuatio II additionally admits
+  strict sequence fold and scan sites whose operands and both callable stages
+  can be verified inside one machine. The reference/native fallback remains
+  for other shapes, open type evidence, unproven callbacks and any seeded
+  owner that can reach deferred stream or query demand through its
+  call graph. Actio's yielded ordinary leaf and final result are
   native reference-cursor transitions, not VM-owned action execution. See
   [Nucleus](../benchmarks/NUCLEUS.md) and the
   [audited route regressions](../tests/tooling/backend_audit.rs).

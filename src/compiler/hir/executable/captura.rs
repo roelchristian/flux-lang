@@ -93,3 +93,72 @@ impl CapturaBindings {
         }
     }
 }
+
+impl CapturaBindings {
+    /// Follow the exact reducer value after its factory and after the first
+    /// unary application. A closure of the right type but unknown body is
+    /// not enough to claim a fully VM-owned continuation.
+    pub(super) fn seeded_flows(
+        &self,
+        source: &HirProgram,
+        operand: ExprId,
+    ) -> Option<[CallableFlow; 2]> {
+        let prefix = self.follow_seeded(source, operand, 32)?;
+        let element = self.apply_seeded_flow(source, prefix, 1, 32)?;
+        (element.bound.checked_add(1)? == element.arity).then_some([prefix, element])
+    }
+
+    fn apply_seeded_flow(
+        &self,
+        source: &HirProgram,
+        mut flow: CallableFlow,
+        count: u16,
+        fuel: u8,
+    ) -> Option<CallableFlow> {
+        flow.bound = flow.bound.checked_add(count)?;
+        match flow.bound.cmp(&flow.arity) {
+            std::cmp::Ordering::Less => Some(flow),
+            std::cmp::Ordering::Equal => self.follow_seeded(source, flow.body, fuel),
+            std::cmp::Ordering::Greater => None,
+        }
+    }
+
+    fn follow_seeded(&self, source: &HirProgram, id: ExprId, fuel: u8) -> Option<CallableFlow> {
+        let fuel = fuel.checked_sub(1)?;
+        let owner = |body| {
+            let descriptor = source.callable_descriptor(body)?;
+            if descriptor.open_rows {
+                return None;
+            }
+            Some(CallableFlow {
+                body,
+                bound: 0,
+                arity: u16::try_from(descriptor.formals.len()).ok()?,
+            })
+        };
+        match &source.node(id).kind {
+            ExprKind::Closure { body, .. } => owner(*body),
+            ExprKind::Reference(Target::Symbol(symbol)) => owner(*self.definitions.get(symbol)?),
+            ExprKind::Load(symbol) => self.follow_seeded(source, *self.values.get(symbol)?, fuel),
+            ExprKind::Block {
+                suspended: false,
+                tail: Some(body),
+                ..
+            } => self.follow_seeded(source, *body, fuel),
+            ExprKind::Call(Target::Symbol(symbol), args) => self.apply_seeded_flow(
+                source,
+                owner(*self.definitions.get(symbol)?)?,
+                u16::try_from(args.len()).ok()?,
+                fuel,
+            ),
+            ExprKind::Call(Target::Builtin(CoreOp::Apply), args) => {
+                let &[callee, _] = args.as_slice() else {
+                    return None;
+                };
+                let flow = self.follow_seeded(source, callee, fuel)?;
+                self.apply_seeded_flow(source, flow, 1, fuel)
+            }
+            _ => None,
+        }
+    }
+}

@@ -168,3 +168,134 @@ fn exceptio_failure_is_settled_before_the_action_result_reaches_its_caller() {
         assert_eq!(vm.vm_recover_success, 1);
     }
 }
+
+#[test]
+fn nested_action_and_seeded_returns_share_control_scope_ownership() {
+    let source = include_str!(
+        "../../../../benchmarks/transitus/ordered-return-join/actio-seeded-control.flx"
+    );
+    let parsed = parse(source).unwrap();
+    let checked = semantic::prepare(&parsed, semantic::Mode::Script).unwrap();
+    for optimize in [false, true] {
+        let run = |vm| {
+            let mut output = Vec::new();
+            let result = watch::during(|| {
+                with_registrum(vm, || {
+                    checked.run_with_host_execution_metrics(
+                        &mut FsInput,
+                        &mut std::io::empty(),
+                        &[],
+                        &mut output,
+                        RuntimeOptions {
+                            optimize,
+                            ..Default::default()
+                        },
+                        true,
+                    )
+                })
+            })
+            .unwrap();
+            assert!(output.is_empty());
+            result
+        };
+        let (old, _, old_work) = run(false);
+        let (new, metrics, new_work) = run(true);
+        assert_eq!((old.status, new.status), (42, 42));
+        assert_eq!(old_work.unwrap().work_units, new_work.unwrap().work_units);
+        assert_eq!(metrics.hir_dispatches, 0);
+        assert_eq!(metrics.hir_root_action_entries, 0);
+        assert_eq!(metrics.vm_nested_action_returned, 2);
+        assert_eq!(metrics.vm_seeded_sites, 1);
+        assert_eq!(metrics.vm_boundary_caught, 1);
+        assert_eq!(metrics.vm_recover_dispatched, 1);
+    }
+}
+
+#[test]
+fn return_depth_counts_only_published_force_and_ordinary_entries() {
+    use super::{
+        actio::ForceSlots, Activation, BlockLease, BlockReturn, Continuation, Return, ReturnStack,
+    };
+    use crate::{
+        hir::{
+            executable::{ActionBlock, FunctionId, Pc, Reg},
+            ExprId, Span,
+        },
+        hir_eval::{resources::TrackedVec, Action},
+    };
+    use std::rc::Rc;
+
+    fn activation(id: u32) -> Activation {
+        Activation {
+            function: FunctionId(id),
+            pc: Pc(0),
+            env: 0,
+            base: 0,
+            scopes_base: 0,
+            fresh: false,
+            retained: 0,
+            embedded_guard: None,
+        }
+    }
+    fn force(id: u32) -> BlockReturn {
+        BlockReturn {
+            caller: activation(id),
+            dest: Reg(0),
+            target: ActionBlock {
+                scope: ExprId(0),
+                function: FunctionId(id),
+            },
+            lease: BlockLease {
+                mark: 0,
+                force_span: Span::default(),
+                frame_free: true,
+            },
+            _action: Rc::new(Action::Library(crate::hir::CoreOp::SysPid, Vec::new())),
+        }
+    }
+    let mut forces = TrackedVec::new();
+    let mut returns = ReturnStack {
+        ordinary: TrackedVec::new(),
+        force: ForceSlots::Tracked(&mut forces),
+    };
+    assert_eq!(returns.depth(), 0);
+    returns
+        .prepare_force(Span::default())
+        .map_err(crate::hir_eval::engine::control::Control::into_error)
+        .unwrap();
+    assert_eq!(returns.depth(), 0);
+    returns.push_force(force(1));
+    assert_eq!(returns.depth(), 1);
+    returns
+        .prepare_force(Span::default())
+        .map_err(crate::hir_eval::engine::control::Control::into_error)
+        .unwrap();
+    assert_eq!(returns.depth(), 1);
+    returns.push_force(force(2));
+    assert_eq!(returns.depth(), 2);
+    returns
+        .push_call(
+            Continuation {
+                caller: activation(3),
+                dest: Reg(0),
+                mark: 0,
+                frame_free: true,
+            },
+            Span::default(),
+        )
+        .map_err(crate::hir_eval::engine::control::Control::into_error)
+        .unwrap();
+    assert_eq!(returns.depth(), 3);
+    assert!(
+        matches!(returns.pop(), Return::Ordinary(owner) if owner.caller.function == FunctionId(3))
+    );
+    assert_eq!(returns.depth(), 2);
+    assert!(
+        matches!(returns.pop(), Return::Force(owner) if owner.target.function == FunctionId(2))
+    );
+    assert_eq!(returns.depth(), 1);
+    assert!(
+        matches!(returns.pop(), Return::Force(owner) if owner.target.function == FunctionId(1))
+    );
+    assert_eq!(returns.depth(), 0);
+}

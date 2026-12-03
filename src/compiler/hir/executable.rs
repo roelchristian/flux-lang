@@ -6,6 +6,7 @@ mod host_leaf;
 
 use action::{action_force_type, PlainAction};
 mod lower;
+mod seeded_graph;
 mod shape_call;
 mod startup;
 mod transfer;
@@ -27,6 +28,8 @@ mod exceptio_tests;
 mod impulsus;
 #[cfg(test)]
 mod leaf_pair;
+#[cfg(test)]
+mod seeded_tests;
 #[cfg(test)]
 mod tests;
 
@@ -181,10 +184,27 @@ enum Entry {
     Reference(ExprId),
 }
 
+/// A strict reducer has two separately admitted unary application edges.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct SeededTarget {
+    pub(crate) function: FunctionId,
+    pub(crate) bound: u16,
+    pub(crate) shaped: bool,
+    pub(crate) returns_shape: bool,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct SeededPlan {
+    pub(crate) mode: super::SeededMode,
+    pub(crate) prefix: SeededTarget,
+    pub(crate) element: SeededTarget,
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Callee {
     Scalar(CoreOp),
     Native(super::NativeKernelSite),
+    Seeded(SeededPlan),
     Direct(FunctionId),
     Shaped(ShapeSite),
     Indirect,
