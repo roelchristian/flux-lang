@@ -210,6 +210,10 @@
     "stdout": "([192 128], 24576, [8 16], 128)\n(?1 -4113, ?1 -6040, -649792)\n?1 9223372036854775808\n"
   },
   {
+    "entry": "examples/mathematics/diagonal-geometry.flx",
+    "stdout": "ok (([1.20 6.00], 1b), ([1.20 0 0 6.00], 7.20), ([1 1], 2))\n"
+  },
+  {
     "entry": "examples/mathematics/euclid.flx",
     "stdout": "(21, 23562)\n"
   },

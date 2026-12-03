@@ -29,6 +29,10 @@ for later snapshots.
   [mathematical API census](docs/mathematica.md), a checked Flux composition
   example, and a policy for comparing semantics, authored density and runtime
   cost before moving mathematical code. No native behavior or syntax changes.
+- **Mathematica II (0.100.03 Diagonalis):** Share diagonal geometry across
+  array extraction, linear diagonal construction, identity and trace.
+  Construct eligible packed diagonal matrices directly, retaining typed
+  shape errors, exact/decimal fallbacks and scalar trace order.
 
 - **Transitus (0.99.08 Continuatio II):** Schedule admitted strict sequence
   fold and scan operands and both curried callback stages on one opt-in VM.
