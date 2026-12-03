@@ -36,6 +36,10 @@ Examples in the tracked implementation:
   reusable suspension and bounded wildcard scalar-result recovery. Reditus lets an admitted closed root or its forced plain block call
   scalar functions without leaving the machine or prematurely resuming the
   action's caller. Closed tuple construction and projection are limited structural cohorts.
+  Constructio II moves ordinary block scheduling and admitted first-order
+  record, sequence, dictionary and nominal construction into VM islands.
+  Shared native builders preserve preflight, key/value interleaving and
+  resource accounting; general suspended or fallible blocks are unchanged.
   The one `sys.pid` leaf uses the shared host adapter and current grant.
   These are not claims of general actions, patterns, shapes or host effects.
 * The scalar Add payload remains native: Callee::Scalar calls eval.core.

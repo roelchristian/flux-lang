@@ -89,7 +89,8 @@ impl Site {
             Instruction::PrepareRootLocal { .. }
             | Instruction::StoreRootLocal { .. }
             | Instruction::ReadRootLocal { .. } => (O::RootLocal, None),
-            Instruction::BeginTuple { .. }
+            Instruction::Construct(_)
+            | Instruction::BeginTuple { .. }
             | Instruction::PushTuple { .. }
             | Instruction::FinishTuple { .. }
             | Instruction::Project { .. } => (O::Structural, None),

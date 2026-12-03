@@ -27,6 +27,15 @@ use crate::{
 };
 use std::{cell::Cell, rc::Rc};
 
+mod constructio;
+#[cfg(test)]
+mod constructio_tests;
+
+#[cfg(test)]
+pub(super) fn construction_reference_reentry() -> bool {
+    constructio::watch::forbidden()
+}
+
 #[cfg(test)]
 mod leaf_trial;
 #[cfg(test)]
@@ -424,6 +433,7 @@ struct Machine<'a> {
     scopes: Scratch<'a, Expression>,
     returns: ReturnStack<'a>,
     tuples: TrackedVec<PendingTuple>,
+    construction: Option<Box<constructio::Construction>>,
     active: Activation,
     // An authored arm or tail callable inherits its eval-entry reclamation
     // mark but replaces its logical depth slot instead of nesting it.
@@ -529,6 +539,7 @@ fn run_inline_root(
         },
         returns: ReturnStack::new(Some(&mut block_return)),
         tuples: TrackedVec::new(),
+        construction: None,
         active: image.start(function, env, 0, 0),
         entering_mark: Some(entry_mark),
     };
@@ -567,6 +578,7 @@ fn run_tracked(
         scopes: Scratch::Tracked(TrackedVec::new()),
         returns: ReturnStack::new(block_return),
         tuples: TrackedVec::new(),
+        construction: None,
         active: image.start(function, env, 0, 0),
         entering_mark: Some(entry_mark),
     };
@@ -604,6 +616,7 @@ pub(super) fn run_fold<'a>(
         scopes: Scratch::Tracked(TrackedVec::new()),
         returns: ReturnStack::new(None),
         tuples: TrackedVec::new(),
+        construction: None,
         active: entry.image.start(entry.function, entry.env, 0, 0),
         entering_mark: Some(entry.body_mark),
     };
@@ -888,6 +901,7 @@ impl<'a> Machine<'a> {
             return Err(error(span, "tail call may retain a recursively nested value or environment beyond the configured depth limit"));
         }
         if tail {
+            self.relinquish_tail_blocks(span)?;
             eval.record(Event::VmTailTransfer);
             self.regs.truncate(self.active.base);
             self.active = self.image.start(function, env, self.active.base, scopes);
@@ -910,6 +924,8 @@ impl<'a> Machine<'a> {
     ) -> R<V> {
         use super::call_args::CallArgs;
         eval.record(Event::VmImageEntry);
+        #[cfg(test)]
+        let _construction_watch = constructio::watch::machine();
         #[cfg(test)]
         let (profiling, mut previous) = (opcode_pairs::active(), None);
         #[cfg(test)]
@@ -1002,6 +1018,7 @@ impl<'a> Machine<'a> {
                     };
                     self.put(dest, value, span)?;
                 }
+                Instruction::Construct(op) => self.construct(eval, instruction.source, op, span)?,
                 Instruction::PrepareRootLocal { slot, span } => {
                     eval.prepare_slot(self.active.env, usize::from(slot), span)?;
                 }
@@ -1483,7 +1500,9 @@ impl<'a> Machine<'a> {
                 Instruction::Finish(reg) => self.end_value(eval, reg, span)?,
                 Instruction::Return(reg) => {
                     let value = self.take(reg, span)?;
-                    if self.scopes.len() != self.active.scopes_base {
+                    if self.scopes.len() != self.active.scopes_base
+                        || !self.construction_is_settled()
+                    {
                         return Err(invariant(
                             span,
                             "verified return has live expression scopes",

@@ -1,0 +1,365 @@
+use super::super::dictionary::DictionaryBuilder;
+use super::*;
+use crate::{
+    hir::{
+        executable::{Aggregate, Construct, Part},
+        Step,
+    },
+    hir_eval::{resources, value::record::RecordBuilder},
+};
+
+/// Keep the pre-existing scalar machine compact. Ordinary VM code neither
+/// allocates this state nor touches the aggregate buffers.
+pub(super) struct Construction {
+    blocks: TrackedVec<BlockLease>,
+    aggregates: TrackedVec<PendingAggregate>,
+    _memory: resources::MemoryReservation,
+}
+
+struct BlockLease {
+    activation: usize,
+    owner: ExprId,
+    parent_env: usize,
+}
+
+enum Buffer {
+    Sequence(ValueBuilder<V>),
+    Record(RecordBuilder),
+    Dictionary(DictionaryBuilder),
+}
+
+/// The register base is unique among live activation windows. Include the
+/// authored owner, ordinal and phase rather than keying by depth alone.
+struct PendingAggregate {
+    activation: usize,
+    owner: ExprId,
+    count: u16,
+    next: u16,
+    need_key: bool,
+    buffer: Buffer,
+}
+
+impl Machine<'_> {
+    fn construction(&mut self, span: Span) -> R<&mut Construction> {
+        if self.construction.is_none() {
+            let memory =
+                resources::reserve_for::<Construction>(1).map_err(|why| error(span, why))?;
+            self.construction = Some(Box::new(Construction {
+                blocks: TrackedVec::new(),
+                aggregates: TrackedVec::new(),
+                _memory: memory,
+            }));
+        }
+        Ok(self
+            .construction
+            .as_deref_mut()
+            .expect("allocated construction state"))
+    }
+
+    fn current_block(&mut self, owner: ExprId, span: Span) -> R<&mut BlockLease> {
+        let activation = self.active.base;
+        self.construction
+            .as_deref_mut()
+            .and_then(|state| state.blocks.last_mut())
+            .filter(|b| b.activation == activation && b.owner == owner)
+            .ok_or_else(|| invariant(span, "verified block lacks the active lexical lease"))
+    }
+
+    pub(super) fn relinquish_tail_blocks(&mut self, span: Span) -> R<()> {
+        let Some(state) = &mut self.construction else {
+            return Ok(());
+        };
+        if state
+            .aggregates
+            .last()
+            .is_some_and(|agg| agg.activation == self.active.base)
+        {
+            return Err(invariant(
+                span,
+                "tail transfer would abandon a pending aggregate",
+            ));
+        }
+        // The new activation inherits the evaluation mark and the existing
+        // frame-retention rules. Only dead register-machine leases go away.
+        while state
+            .blocks
+            .last()
+            .is_some_and(|block| block.activation == self.active.base)
+        {
+            state.blocks.pop();
+        }
+        Ok(())
+    }
+
+    pub(super) fn construction_is_settled(&self) -> bool {
+        self.construction.as_deref().is_none_or(|state| {
+            state
+                .blocks
+                .last()
+                .is_none_or(|b| b.activation != self.active.base)
+                && state
+                    .aggregates
+                    .last()
+                    .is_none_or(|a| a.activation != self.active.base)
+        })
+    }
+
+    #[inline(never)]
+    pub(super) fn construct(
+        &mut self,
+        eval: &mut Eval<'_>,
+        owner: ExprId,
+        op: Construct,
+        span: Span,
+    ) -> R<()> {
+        match op {
+            Construct::OpenBlock(layout) => {
+                if eval.block_layout(owner, span)? != layout {
+                    return Err(invariant(span, "verified block layout differs"));
+                }
+                let parent_env = self.active.env;
+                let activation = self.active.base;
+                let env = eval.block_frame(owner, super::LexicalEnv::Linked(parent_env), span)?;
+                self.construction(span)?
+                    .blocks
+                    .try_push(BlockLease {
+                        activation,
+                        owner,
+                        parent_env,
+                    })
+                    .map_err(|why| error(span, why))?;
+                self.active.env = env;
+                eval.record(Event::VmOrdinaryBlock);
+            }
+            Construct::InstallCallable { step, slot } => {
+                self.current_block(owner, span)?;
+                let ExprKind::Block { steps, .. } = &eval.p.node(owner).kind else {
+                    return Err(invariant(span, "verified shell lacks an ordinary block"));
+                };
+                let Some(Step::Define(def)) = steps.get(usize::from(step)) else {
+                    return Err(invariant(
+                        span,
+                        "verified shell lacks an authored declaration",
+                    ));
+                };
+                if eval.binding_index(self.active.env, def.symbol, def.span)? != usize::from(slot) {
+                    return Err(invariant(def.span, "verified shell binding slot differs"));
+                }
+                eval.define_fun(def, self.active.env)?;
+            }
+            Construct::PrepareBinding { slot, span: at } => {
+                self.current_block(owner, span)?;
+                eval.prepare_slot(self.active.env, usize::from(slot), at)?;
+            }
+            Construct::PublishBinding {
+                slot,
+                operand,
+                span: at,
+            } => {
+                self.current_block(owner, span)?;
+                let value = self.take(operand, at)?;
+                eval.put_slot(self.active.env, usize::from(slot), value, at)?;
+                eval.record(Event::VmOrdinaryBinding);
+            }
+            Construct::Discard(source) => {
+                self.current_block(owner, span)?;
+                drop(self.take(source, span)?);
+            }
+            Construct::TailBlock => {
+                self.current_block(owner, span)?;
+                self.entering_mark = Some(self.exit_expression(eval, span)?.mark);
+            }
+            Construct::LeaveBlock => {
+                let parent = self.current_block(owner, span)?.parent_env;
+                self.construction
+                    .as_deref_mut()
+                    .expect("checked block state")
+                    .blocks
+                    .pop();
+                self.active.env = parent;
+            }
+            Construct::EmptyBlock(dest) => {
+                self.current_block(owner, span)?;
+                self.put(dest, V::Unit, span)?;
+            }
+            Construct::Begin { kind, width } => {
+                let count = usize::from(width);
+                let buffer = match kind {
+                    Aggregate::Sequence => {
+                        if count > resources::limits().max_elements {
+                            return Err(error(span, "sequence exceeds the collection limit"));
+                        }
+                        Buffer::Sequence(
+                            ValueBuilder::try_slots(count).map_err(|why| error(span, why))?,
+                        )
+                    }
+                    Aggregate::Record => {
+                        let ExprKind::Record(fields) = &eval.p.node(owner).kind else {
+                            return Err(invariant(span, "verified record lacks authored labels"));
+                        };
+                        Buffer::Record(RecordBuilder::begin(
+                            count,
+                            fields.iter().map(|(label, _)| label.as_ref()),
+                            |why| error(span, why),
+                        )?)
+                    }
+                    Aggregate::Dictionary => {
+                        Buffer::Dictionary(DictionaryBuilder::begin(count, span)?)
+                    }
+                };
+                let activation = self.active.base;
+                self.construction(span)?
+                    .aggregates
+                    .try_push(PendingAggregate {
+                        activation,
+                        owner,
+                        count: width,
+                        next: 0,
+                        need_key: kind == Aggregate::Dictionary,
+                        buffer,
+                    })
+                    .map_err(|why| error(span, why))?;
+            }
+            Construct::Push {
+                index,
+                part,
+                operand,
+            } => {
+                let value = self.take(operand, span)?;
+                let activation = self.active.base;
+                let pending = self
+                    .construction
+                    .as_deref_mut()
+                    .and_then(|state| state.aggregates.last_mut())
+                    .filter(|p| {
+                        p.activation == activation
+                            && p.owner == owner
+                            && p.next == index
+                            && p.next < p.count
+                    })
+                    .ok_or_else(|| {
+                        invariant(
+                            span,
+                            "verified aggregate has a foreign stage owner or index",
+                        )
+                    })?;
+                if pending.need_key != (part == Part::Key) {
+                    return Err(invariant(
+                        span,
+                        "verified aggregate key/value phase differs",
+                    ));
+                }
+                match (&mut pending.buffer, part) {
+                    (Buffer::Sequence(builder), Part::Value) => {
+                        builder.push(Ok(value), |why| error(span, why))?;
+                    }
+                    (Buffer::Record(builder), Part::Value) => {
+                        builder.push(Ok(value), |why| error(span, why))?;
+                    }
+                    (Buffer::Dictionary(builder), Part::Key) => {
+                        let ExprKind::Dictionary(pairs) = &eval.p.node(owner).kind else {
+                            return Err(invariant(span, "verified dictionary lacks authored keys"));
+                        };
+                        let at = eval.p.node(pairs[usize::from(index)].0).span;
+                        builder.accept_key(eval, value, at)?;
+                        pending.need_key = false;
+                    }
+                    (Buffer::Dictionary(builder), Part::Value) => {
+                        builder.accept_value(value)?;
+                        pending.need_key = true;
+                    }
+                    _ => return Err(invariant(span, "verified aggregate kind differs")),
+                }
+                if part == Part::Value {
+                    pending.next += 1;
+                }
+            }
+            Construct::Complete(dest) => {
+                let activation = self.active.base;
+                let pending = self
+                    .construction
+                    .as_deref_mut()
+                    .and_then(|state| state.aggregates.pop())
+                    .filter(|p| p.activation == activation && p.owner == owner && p.next == p.count)
+                    .ok_or_else(|| {
+                        invariant(
+                            span,
+                            "verified aggregate result has incomplete or foreign stages",
+                        )
+                    })?;
+                let (value, event) = match pending.buffer {
+                    Buffer::Sequence(builder) => (
+                        V::Sequence(builder.finish().map_err(|why| error(span, why))?),
+                        Event::VmSequenceConstruction,
+                    ),
+                    Buffer::Record(builder) => (
+                        V::Record(builder.finish(|why| error(span, why))?),
+                        Event::VmRecordConstruction,
+                    ),
+                    Buffer::Dictionary(builder) => {
+                        (builder.finish()?, Event::VmDictionaryConstruction)
+                    }
+                };
+                self.put(dest, value, span)?;
+                eval.record(event);
+            }
+            Construct::Variant {
+                dest,
+                constructor,
+                fields,
+            } => {
+                // Unlike builders, a nominal value allocates only after all
+                // its payload expressions were checked in authored order.
+                let mut payload = Vec::with_capacity(fields.len());
+                for reg in fields.iter() {
+                    payload.push(self.take(reg, span)?);
+                }
+                let value = eval.make_variant(constructor, payload, span)?;
+                self.put(dest, value, span)?;
+                eval.record(Event::VmVariantConstruction);
+            }
+            Construct::Text(dest) => {
+                let node = eval.p.node(owner);
+                let ExprKind::Literal(literal) = &node.kind else {
+                    return Err(invariant(span, "verified text lacks authored bytes"));
+                };
+                let value = eval.eval_literal(literal, &node.ty, self.active.env, span)?;
+                self.put(dest, value, span)?;
+            }
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+pub(super) mod watch {
+    use std::cell::Cell;
+
+    thread_local! {
+        static WATCH: Cell<bool> = const { Cell::new(false) };
+        static MACHINE: Cell<bool> = const { Cell::new(false) };
+    }
+
+    pub(in crate::hir_eval::engine::scalar_vm) struct Scope(
+        &'static std::thread::LocalKey<Cell<bool>>,
+        bool,
+    );
+    impl Drop for Scope {
+        fn drop(&mut self) {
+            self.0.set(self.1);
+        }
+    }
+
+    pub(in crate::hir_eval::engine::scalar_vm) fn machine() -> Scope {
+        Scope(&MACHINE, MACHINE.replace(true))
+    }
+
+    pub(in crate::hir_eval::engine::scalar_vm) fn during<T>(run: impl FnOnce() -> T) -> T {
+        let _scope = Scope(&WATCH, WATCH.replace(true));
+        run()
+    }
+
+    pub(in crate::hir_eval::engine::scalar_vm) fn forbidden() -> bool {
+        WATCH.get() && MACHINE.get()
+    }
+}

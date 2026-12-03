@@ -3,7 +3,7 @@
 use super::V;
 use crate::hir::Span;
 use crate::hir_eval::{error, resources, R};
-use resources::{MemoryReservation, SharedValues};
+use resources::{MemoryReservation, SharedValues, ValueBuilder};
 use std::{
     cell::RefCell,
     hash::{DefaultHasher, Hash, Hasher},
@@ -68,6 +68,44 @@ enum Storage {
     Named(SharedValues<(Box<str>, V)>),
 }
 
+/// A record under ordered construction. Both backing leases are live before
+/// the first field runs; only a complete record can transfer them to a value.
+pub(in crate::hir_eval) struct RecordBuilder {
+    cells: ValueBuilder<V>,
+    layout: Rc<Labels>,
+}
+
+impl RecordBuilder {
+    pub(in crate::hir_eval) fn begin<'a, E>(
+        n: usize,
+        labels: impl Iterator<Item = &'a str> + Clone,
+        failure: impl Fn(&'static str) -> E,
+    ) -> Result<Self, E> {
+        let layout = intern(n, labels, &failure)?;
+        let cells = ValueBuilder::try_slots(n).map_err(failure)?;
+        Ok(Self { cells, layout })
+    }
+
+    pub(in crate::hir_eval) fn push<E>(
+        &mut self,
+        input: Result<V, E>,
+        failure: impl FnOnce(&'static str) -> E,
+    ) -> Result<(), E> {
+        self.cells.push(input, failure)
+    }
+
+    pub(in crate::hir_eval) fn finish<E>(
+        self,
+        failure: impl FnOnce(&'static str) -> E,
+    ) -> Result<Record, E> {
+        let cells = self.cells.finish().map_err(failure)?;
+        Ok(Record(Storage::Packed {
+            labels: self.layout,
+            cells,
+        }))
+    }
+}
+
 impl Record {
     /// Both layouts and slots are admitted before any field initializer.
     pub(in crate::hir_eval) fn pack<'a, E>(
@@ -76,12 +114,11 @@ impl Record {
         inputs: impl IntoIterator<Item = Result<V, E>>,
         failure: impl Fn(&'static str) -> E,
     ) -> Result<Self, E> {
-        let layout = intern(n, labels, &failure)?;
-        let cells = SharedValues::try_build(n, inputs, failure)?;
-        Ok(Self(Storage::Packed {
-            labels: layout,
-            cells,
-        }))
+        let mut builder = RecordBuilder::begin(n, labels, &failure)?;
+        for input in inputs {
+            builder.push(input, &failure)?;
+        }
+        builder.finish(failure)
     }
 
     pub(in crate::hir_eval) fn pack_at<'a>(
@@ -277,6 +314,33 @@ mod tests {
         }
         let after = pack(["field"]);
         assert!(Rc::ptr_eq(labels(&outer), labels(&after)));
+    }
+
+    #[test]
+    fn staged_record_never_publishes_a_partial_layout() {
+        let _ledger = enter_measured(RuntimeOptions::default(), true).unwrap();
+        let _scope = RecordLayoutScope::enter();
+        let start = available_memory();
+        let mut builder = RecordBuilder::begin(2, ["second", "first"].into_iter(), |why| why)
+            .unwrap_or_else(|why| panic!("{why}"));
+        builder.push(Ok(V::Bool(false)), |why| why).unwrap();
+        assert_eq!(
+            builder.finish(|why| why).err(),
+            Some("checked value count differs from allocation")
+        );
+        assert_eq!(available_memory(), start);
+
+        let mut builder = RecordBuilder::begin(2, ["second", "first"].into_iter(), |why| why)
+            .unwrap_or_else(|why| panic!("{why}"));
+        builder.push(Ok(V::Bool(false)), |why| why).unwrap();
+        builder.push(Ok(V::Bool(true)), |why| why).unwrap();
+        let row = builder
+            .finish(|why| why)
+            .unwrap_or_else(|why| panic!("{why}"));
+        assert!(matches!(row.get(0), Some(("second", V::Bool(false)))));
+        assert!(matches!(row.get(1), Some(("first", V::Bool(true)))));
+        drop(row);
+        assert_eq!(available_memory(), start);
     }
 
     #[test]

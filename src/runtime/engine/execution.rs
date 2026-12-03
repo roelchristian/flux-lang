@@ -56,6 +56,13 @@ impl Eval<'_> {
                 "reference evaluator entered during VM startup",
             ));
         }
+        #[cfg(test)]
+        if super::scalar_vm::construction_reference_reentry() {
+            return Err(invariant(
+                self.p.node(id).span,
+                "strict construction entered HIR evaluation",
+            ));
+        }
         let p = self.p;
         let entry = (id, env);
         let entry_mark = self.frames.len();
