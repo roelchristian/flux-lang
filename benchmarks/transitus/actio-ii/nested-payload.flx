@@ -1,0 +1,12 @@
+inner(x:n):!n := ! =>
+    observed := ! print "inner"
+    x
+
+outer(x:n):!(!n) := ! =>
+    observed := ! print "outer"
+    inner x
+
+! =>
+    later := ! (outer 21n)
+    marked := ! print "between"
+    ! later

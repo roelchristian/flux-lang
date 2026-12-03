@@ -95,7 +95,8 @@ impl Site {
             | Instruction::PushTuple { .. }
             | Instruction::FinishTuple { .. }
             | Instruction::Project { .. } => (O::Structural, None),
-            Instruction::SuspendBlock { .. }
+            Instruction::Action(_)
+            | Instruction::SuspendBlock { .. }
             | Instruction::ForceBlock { .. }
             | Instruction::ConstructHostLeaf { .. }
             | Instruction::ForceHostLeaf { .. } => (O::Action, None),

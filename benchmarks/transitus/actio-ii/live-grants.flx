@@ -1,0 +1,11 @@
+<< io
+
+fetch(path:s):!(s^ioerr) := ! =>
+    ! (io.read path)
+
+pending := fetch "injected.txt"
+
+!^ =>
+    value := ^? ! pending
+    printed := ^? ! print value
+    ()

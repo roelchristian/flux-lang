@@ -93,6 +93,7 @@ impl Word8 {
             | Instruction::StoreRootLocal { .. }
             | Instruction::Construct(_)
             | Instruction::Capture(_)
+            | Instruction::Action(_)
             | Instruction::BeginTuple { .. }
             | Instruction::PushTuple { .. }
             | Instruction::FinishTuple { .. }

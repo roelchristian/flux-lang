@@ -1,0 +1,12 @@
+make(x:n):!n := ! =>
+    observed := ! print x
+    + x 1n
+
+fatal(x:n):!n := ! =>
+    // x 0n
+
+unused := make 20n
+also_unused := fatal 7n
+
+! =>
+    0n

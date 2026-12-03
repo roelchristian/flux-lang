@@ -1,0 +1,10 @@
+inner(x:n):!n := ! =>
+    x
+
+outer(x:n):!(!n) := ! =>
+    captured := + x 1n
+    inner captured
+
+! =>
+    later := ! (outer 20n)
+    ! later

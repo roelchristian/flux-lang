@@ -1,7 +1,10 @@
 //! Private, typed register image derived from independently admitted HIR.
 //! Registrum optionally executes the verified scalar image.
+mod action;
 mod captura;
 mod host_leaf;
+
+use action::{action_force_type, PlainAction};
 mod lower;
 mod startup;
 mod transfer;
@@ -39,6 +42,9 @@ use crate::{
 const MAX_NODES: usize = 65_536;
 const MAX_CODE: usize = MAX_NODES * 8;
 const MAX_DEPTH: usize = 96;
+// The broader plain-action emitter declines very deep authored trees before
+// forming an executable image. This is not the dynamic action depth limit.
+const MAX_ACTION_IMAGE_DEPTH: usize = 48;
 const MAX_LITERAL_BYTES: usize = 4 * 1024 * 1024;
 const MAX_CALLABLE_TYPES: usize = 4_096;
 const MAX_WHOLE_TYPES: usize = 1_024;
@@ -110,6 +116,9 @@ pub(crate) enum Origin {
     NestedActionBody {
         scope: ExprId,
     },
+    ActionBody {
+        scope: ExprId,
+    },
 }
 
 impl Origin {
@@ -141,7 +150,9 @@ impl Origin {
 
     fn capture_site(self, body: ExprId) -> Option<CaptureSite> {
         match self {
-            Self::Anonymous(expr) => Some(CaptureSite::Expression(expr)),
+            Self::Anonymous(expr) | Self::ActionBody { scope: expr } => {
+                Some(CaptureSite::Expression(expr))
+            }
             Self::Scoped { .. } => Some(CaptureSite::CallableBody(body)),
             _ => None,
         }
@@ -278,6 +289,15 @@ pub(crate) enum ControlEdge {
     },
 }
 
+/// Whole plain-action transfer; the running value carries its authored owner,
+/// never an executable address. Body marks the verified fresh block layout.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum ActionInstruction {
+    Body(LayoutId),
+    Suspend { dest: Reg, function: FunctionId },
+    Force { dest: Reg, action: Reg },
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) enum Instruction {
     /// Begin an authored expression; the future machine charges it here.
@@ -295,6 +315,7 @@ pub(crate) enum Instruction {
     Construct(Construct),
     Capture(Capture),
     Control(ControlEdge),
+    Action(ActionInstruction),
     PrepareRootLocal {
         slot: u16,
         span: Span,
@@ -535,40 +556,43 @@ fn lexical_binding(source: &HirProgram, owner: Origin, body: ExprId, symbol: Sym
 /// Callable payloads retain their closed checked types, not body ownership.
 /// Bound the type tree, not the size of values.
 /// A nominal type is an identity, not a recursive walk of its schema.
-fn structural_value_type(ty: &Type) -> bool {
-    fn visit(ty: &Type, depth: usize, nodes: &mut usize) -> bool {
+fn structural_value_type(ty: &Type, actions: bool) -> bool {
+    fn visit(ty: &Type, depth: usize, nodes: &mut usize, actions: bool) -> bool {
         if depth > 12 || *nodes == 0 {
             return false;
         }
         *nodes -= 1;
         match ty {
-            Type::Tuple(items) | Type::Applied(_, items) if items.len() <= 32 => {
-                items.iter().all(|item| visit(item, depth + 1, nodes))
-            }
+            Type::Tuple(items) | Type::Applied(_, items) if items.len() <= 32 => items
+                .iter()
+                .all(|item| visit(item, depth + 1, nodes, actions)),
             Type::Record(row) if row.tail.is_none() && row.fields.len() <= 32 => row
                 .fields
                 .iter()
-                .all(|(label, item)| label.len() <= 128 && visit(item, depth + 1, nodes)),
+                .all(|(label, item)| label.len() <= 128 && visit(item, depth + 1, nodes, actions)),
             Type::Seq(item) | Type::Optional(item) | Type::ApplyCtor(_, item) => {
-                visit(item, depth + 1, nodes)
+                visit(item, depth + 1, nodes, actions)
             }
-            Type::Result(ok, err) => visit(ok, depth + 1, nodes) && visit(err, depth + 1, nodes),
+            Type::Result(ok, err) => {
+                visit(ok, depth + 1, nodes, actions) && visit(err, depth + 1, nodes, actions)
+            }
             Type::Dict(key, value) | Type::Fun(key, value) => {
-                visit(key, depth + 1, nodes) && visit(value, depth + 1, nodes)
+                visit(key, depth + 1, nodes, actions) && visit(value, depth + 1, nodes, actions)
             }
+            Type::Action(item) if actions => visit(item, depth + 1, nodes, actions),
             Type::Prim(_) | Type::Nominal(_) => true,
             _ => false,
         }
     }
-    visit(ty, 0, &mut 256)
+    visit(ty, 0, &mut 256, actions)
 }
 
 fn structural_type(ty: &Type) -> bool {
-    matches!(ty, Type::Tuple(_) | Type::Record(_)) && structural_value_type(ty)
+    matches!(ty, Type::Tuple(_) | Type::Record(_)) && structural_value_type(ty, false)
 }
 
-fn vm_whole_type(ty: &Type) -> bool {
-    super::kernel_call::native_whole_type(ty) || structural_value_type(ty)
+fn vm_whole_type(ty: &Type, actions: bool) -> bool {
+    super::kernel_call::native_whole_type(ty) || structural_value_type(ty, actions)
 }
 
 fn block_slot(source: &HirProgram, layout: LayoutId, symbol: SymbolId) -> Option<u16> {
@@ -727,26 +751,11 @@ fn suspension_type(ty: &Type) -> Option<Ty> {
 // Admit only a plain authored scalar suspension with no lexical
 // dependency on its creator's activation.
 fn nested_action_body(source: &HirProgram, scope: ExprId) -> Option<(ExprId, Ty)> {
-    let node = source.arena.get(scope.0)?;
-    let ExprKind::Block {
-        suspended: true,
-        steps,
-        tail: Some(body),
-    } = &node.kind
-    else {
-        return None;
-    };
-    let Ty::Suspended(result) = suspension_type(&node.ty)? else {
-        return None;
-    };
-    let ty = Ty::Scalar(result);
-    if !steps.is_empty()
-        || !source.root_only_capture(scope)
-        || scalar(&source.node(*body).ty) != Some(ty)
-    {
+    let action = PlainAction::admit(source, scope)?;
+    if !action.steps.is_empty() || !source.root_only_capture(action.scope) {
         return None;
     }
-    Some((*body, ty))
+    Some((action.tail?, scalar(action.payload)?))
 }
 
 /// The HIR admission boundary owns the checked slot layout.
@@ -841,7 +850,9 @@ impl ExecutableModule {
 
     pub(crate) fn action_block(&self, function: FunctionId) -> Option<ActionBlock> {
         let scope = match self.functions.get(function.0 as usize)?.origin {
-            Origin::RootActionTail { scope } | Origin::NestedActionBody { scope } => scope,
+            Origin::RootActionTail { scope }
+            | Origin::NestedActionBody { scope }
+            | Origin::ActionBody { scope } => scope,
             _ => return None,
         };
         Some(ActionBlock { scope, function })
@@ -876,6 +887,10 @@ impl ExecutableModule {
         self.closed_root_action()
             .is_some_and(|(_, tail)| tail == FunctionId(0))
             && self.has_root_locals()
+    }
+
+    pub(crate) fn general_actions(&self) -> bool {
+        self.islands && self.closed_root_action().is_some()
     }
 
     pub(crate) fn islands(&self) -> bool {
@@ -939,6 +954,14 @@ impl ExecutableModule {
             unreachable!("verified scalar constant")
         };
         (&constant.literal, self.types[usize::from(id)])
+    }
+
+    pub(crate) fn admit_actions(ir: ExecutionIr<'_>) -> Result<Option<Self>, Error> {
+        let image = lower::actions(ir);
+        if let Some(image) = &image {
+            verify::module(ir, image)?;
+        }
+        Ok(image)
     }
 
     pub(crate) fn admit_islands(ir: ExecutionIr<'_>) -> Result<Option<Self>, Error> {

@@ -59,6 +59,23 @@ fn positive_mixed(row: &serde_json::Value, route: &str) {
 }
 
 #[cfg(feature = "backend-audit")]
+fn positive_vm(row: &serde_json::Value, route: &str) {
+    assert_eq!(row["schema"], 2);
+    assert_eq!(row["route"], route);
+    assert_eq!(row["backend"], "vm");
+    assert_eq!(row["image_entries"], 1);
+    assert!(row["vm_instructions"].as_u64().unwrap() > 0);
+    for field in [
+        "hir_eval_entries",
+        "hir_root_action_entries",
+        "hir_fallback_entries",
+        "unsupported_entries",
+    ] {
+        assert_eq!(row[field], 0, "{field}: {row}");
+    }
+}
+
+#[cfg(feature = "backend-audit")]
 #[test]
 fn cli_routes_witness_actual_execution_and_preserve_output() {
     let dir = TempDir::with_script("backend-audit-cli", "script.flx", SCALAR);
@@ -151,8 +168,9 @@ fn repl_tags_only_evaluated_inputs() {
     let rows = read(&file);
     assert_eq!(rows.len(), 2, "{rows:?}");
     for row in rows {
-        positive_mixed(&row, "repl");
-        assert_eq!(row["hir_root_action_entries"], 1);
+        positive_vm(&row, "repl");
+        assert_eq!(row["paths"]["root_action_forced"], 1);
+        assert_eq!(row["paths"]["direct_call"], 1);
     }
 }
 
@@ -743,30 +761,50 @@ fn closed_root_locals_do_not_lease_unreached_suffix_registers() {
 
 #[cfg(feature = "backend-audit")]
 #[test]
-fn closed_root_locals_decline_deep_initializers_in_the_normal_cli() {
-    // The CLI process has the frontend stack used by actual scripts.
-    // No test-thread stack adjustment or VM fuel/depth change is needed.
-    let mut tail = "0n".to_owned();
-    for _ in 0..16 {
-        tail = format!("+ 1n ({tail})");
-    }
-    let source = format!("! =>\n    value := {tail}\n    value\n");
-    let dir = TempDir::with_script("root-locals-over-depth", "root.flx", &source);
-    for optimize in ["0", "1"] {
-        let trace = dir.join(format!("over-{optimize}.jsonl"));
-        let output = flux()
-            .arg(dir.join("root.flx"))
-            .env("FLUX_REGISTRUM", "1")
-            .env("FLUX_OPTIMIZE", optimize)
-            .env("FLUX_BACKEND_AUDIT", &trace)
-            .output()
-            .unwrap();
-        assert_eq!(output.status.code(), Some(16), "{output:?}");
-        let rows = read(&trace);
-        assert_eq!(rows.len(), 1);
-        assert_eq!(rows[0]["backend"], "hir");
-        assert_eq!(rows[0]["hir_root_action_entries"], 1);
-        assert_eq!(rows[0]["paths"]["root_local_binds"], 0);
+fn roots_claim_admitted_authored_depth_and_decline_over_the_image_bound() {
+    // Distinguish the old inline bound, the widened image bound, and the
+    // frontend's native-stack limit. Both sources parse in the normal CLI.
+    for (depth, admitted) in [(16, true), (49, false)] {
+        let mut tail = "0n".to_owned();
+        for _ in 0..depth {
+            tail = format!("+ 1n ({tail})");
+        }
+        let source = format!("! =>\n    value := {tail}\n    value\n");
+        let dir = TempDir::with_script("root-action-image-depth", "root.flx", &source);
+        for optimize in ["0", "1"] {
+            let trace = dir.join(format!("depth-{depth}-{optimize}.jsonl"));
+            let run = |vm| {
+                let mut command = flux();
+                command
+                    .arg(dir.join("root.flx"))
+                    .env("FLUX_REGISTRUM", vm)
+                    .env("FLUX_OPTIMIZE", optimize);
+                if vm == "1" {
+                    command.env("FLUX_BACKEND_AUDIT", &trace);
+                }
+                command.output().unwrap()
+            };
+            let reference = run("0");
+            let result = run("1");
+            assert_eq!(result.status.code(), Some(depth), "{result:?}");
+            assert_eq!(
+                (result.status, result.stdout, result.stderr),
+                (reference.status, reference.stdout, reference.stderr)
+            );
+            let rows = read(&trace);
+            assert_eq!(rows.len(), 1);
+            let row = &rows[0];
+            if admitted {
+                positive_vm(row, "cli");
+                assert_eq!(row["paths"]["root_action_forced"], 1);
+            } else {
+                assert_eq!(row["backend"], "hir");
+                assert_eq!(row["image_entries"], 0);
+                assert_eq!(row["hir_root_action_entries"], 1);
+                assert_eq!(row["unsupported_entries"], 1);
+            }
+            assert_eq!(row["paths"]["root_local_binds"], 0);
+        }
     }
 }
 
@@ -816,8 +854,8 @@ fn closed_root_local_tail_runs_only_the_selected_arm_inside_vm() {
             }
         }
     }
-    // General control must decline before root execution, not replay a
-    // partly evaluated branch or leak a merely planned VM route.
+    // This nested control is outside the old inline cohort. The wider
+    // image must directly take only the selected branch, without fallback.
     fs::write(&root, ROOT_BRANCH_NESTED).unwrap();
     let trace = dir.join("nested.jsonl");
     let output = flux()
@@ -831,9 +869,9 @@ fn closed_root_local_tail_runs_only_the_selected_arm_inside_vm() {
     let rows = read(&trace);
     assert_eq!(rows.len(), 1);
     let row = &rows[0];
-    assert_eq!(row["backend"], "hir");
-    assert_eq!(row["hir_root_action_entries"], 1);
-    assert_eq!(row["image_entries"], 0);
+    positive_vm(row, "cli");
+    assert_eq!(row["paths"]["root_action_constructed"], 1);
+    assert_eq!(row["paths"]["root_action_forced"], 1);
     assert_eq!(row["paths"]["root_local_binds"], 0);
 }
 
@@ -961,28 +999,31 @@ fn ordinary_suspension_is_inert_then_returns_through_fresh_vm_forces() {
         }
     }
 
-    for (case, (source, status, stdout)) in [
+    for (case, (source, status, stdout, forces)) in [
         (
             "! =>\n    base := 20n\n    step := ! =>\n        + base 1n\n    ! step\n",
             21,
             &b""[..],
+            Some(1),
         ),
         (
             "! =>\n    step := ! =>\n        shown := ! print 7n\n        21n\n    ! step\n",
             21,
             &b"7\n"[..],
+            None,
         ),
         (
             "! =>\n    one := ! =>\n        21n\n    two := ! =>\n        21n\n    + (! one) (! two)\n",
             42,
             &b""[..],
+            Some(2),
         ),
     ]
     .into_iter()
     .enumerate()
     {
         fs::write(&path, source).unwrap();
-        let trace = dir.join(format!("fallback-{case}.jsonl"));
+        let trace = dir.join(format!("extended-{case}.jsonl"));
         let output = flux()
             .arg(&path)
             .env("FLUX_REGISTRUM", "1")
@@ -994,10 +1035,20 @@ fn ordinary_suspension_is_inert_then_returns_through_fresh_vm_forces() {
         assert!(output.stderr.is_empty());
         let rows = read(&trace);
         assert_eq!(rows.len(), 1);
-        assert_eq!(rows[0]["backend"], "hir");
-        assert_eq!(rows[0]["hir_root_action_entries"], 1);
-        assert_eq!(rows[0]["paths"]["nested_action_constructed"], 0);
-        assert_eq!(rows[0]["paths"]["nested_action_returned"], 0);
+        let row = &rows[0];
+        if let Some(forces) = forces {
+            positive_vm(row, "cli");
+            assert_eq!(row["paths"]["nested_action_constructed"], forces);
+            assert_eq!(row["paths"]["nested_action_entered"], forces);
+            assert_eq!(row["paths"]["nested_action_returned"], forces);
+        } else {
+            assert_eq!(row["backend"], "hir");
+            assert_eq!(row["hir_root_action_entries"], 1);
+            assert_eq!(row["image_entries"], 0);
+            assert_eq!(row["unsupported_entries"], 1);
+            assert_eq!(row["paths"]["nested_action_constructed"], 0);
+            assert_eq!(row["paths"]["nested_action_returned"], 0);
+        }
     }
 }
 

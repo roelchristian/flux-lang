@@ -1,0 +1,139 @@
+use super::*;
+
+/// A fully claimed image for lexical plain-action roots. The first
+/// general cohort has installed callable shells but no eager initializers
+/// or abstract evidence. Every action producer in the graph must lower.
+pub(in super::super) fn actions(ir: ExecutionIr<'_>) -> Option<ExecutableModule> {
+    let source = ir.program();
+    let scope = source.entry?;
+    PlainAction::admit(source, scope)?;
+    if source.arena.len() > MAX_NODES
+        || source.groups.len() > MAX_NODES
+        || source
+            .early_callables()
+            .is_some_and(|plan| !plan.positions.is_empty())
+    {
+        return None;
+    }
+    let mut lower = Lower::new(source, true);
+    // Set the root mode before interning any action-bearing checked types.
+    let root = FunctionId(0);
+    lower.image.entry = Some(Entry::ClosedAction { scope, tail: root });
+    lower.add_action_owner(scope)?;
+    for (group, defs) in source.groups.iter().enumerate() {
+        for (slot, def) in defs.iter().enumerate() {
+            let before = lower.decls.len();
+            lower.add_definition(
+                Origin::Named {
+                    group: group as u32,
+                    slot: slot as u32,
+                },
+                def,
+            );
+            if lower.decls.len() != before + 1
+                || !def.scheme.vars.is_empty()
+                || !def.scheme.constraints.is_empty()
+            {
+                return None;
+            }
+        }
+    }
+    for (index, node) in source.arena.iter().enumerate() {
+        let id = ExprId(index);
+        match &node.kind {
+            ExprKind::Closure { formals, body } => {
+                let before = lower.decls.len();
+                lower.add_island(Origin::Anonymous(id), *body, None, formals, &node.ty);
+                if lower.decls.len() != before + 1 {
+                    return None;
+                }
+            }
+            ExprKind::Block { steps, .. } | ExprKind::Fallible { steps, .. } => {
+                if matches!(
+                    node.kind,
+                    ExprKind::Block {
+                        suspended: true,
+                        ..
+                    }
+                ) && id != scope
+                {
+                    lower.add_action_owner(id)?;
+                }
+                for (step, item) in steps.iter().enumerate() {
+                    if let Step::Define(def) = item {
+                        if def.formals.is_empty() {
+                            continue;
+                        }
+                        let before = lower.decls.len();
+                        lower.add_definition(
+                            Origin::Scoped {
+                                scope: id,
+                                step: step as u32,
+                            },
+                            def,
+                        );
+                        if lower.decls.len() != before + 1
+                            || !def.scheme.vars.is_empty()
+                            || !def.scheme.constraints.is_empty()
+                        {
+                            return None;
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    for index in 0..lower.decls.len() {
+        let function = lower.emit_body(index)?;
+        if !function.variables.is_empty() {
+            return None;
+        }
+        lower.image.functions.push(function);
+    }
+    Some(lower.image)
+}
+
+impl Lower<'_> {
+    fn add_action_owner(&mut self, scope: ExprId) -> Option<()> {
+        let action = PlainAction::admit(self.source, scope)?;
+        let result = scalar(action.payload).or_else(|| self.whole_type(action.payload))?;
+        if self.decls.len() == MAX_NODES {
+            return None;
+        }
+        let function = FunctionId(self.decls.len() as u32);
+        self.actions.insert(scope, function);
+        self.decls.push(Decl {
+            origin: Origin::ActionBody { scope },
+            body: scope,
+            formals: Vec::new(),
+            inputs: Vec::new(),
+            result,
+            variables: Vec::new(),
+        });
+        Some(())
+    }
+
+    pub(super) fn emit_action_body(
+        &mut self,
+        owner: ExprId,
+        result: Ty,
+        registers: &mut Vec<Ty>,
+    ) -> Option<Reg> {
+        let action = PlainAction::admit(self.source, owner)?;
+        self.emit(
+            owner,
+            Instruction::Action(ActionInstruction::Body(action.layout)),
+        )?;
+        let locals = HashMap::new();
+        self.emit_steps(owner, action.steps, action.layout, &locals, registers, 0)?;
+        if let Some(tail) = action.tail {
+            self.expr(tail, &locals, registers, 0, None)
+        } else {
+            let dest = Reg(u16::try_from(registers.len()).ok()?);
+            registers.push(result);
+            self.emit(owner, Instruction::Construct(Construct::EmptyBlock(dest)))?;
+            Some(dest)
+        }
+    }
+}

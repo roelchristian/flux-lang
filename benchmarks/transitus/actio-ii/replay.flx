@@ -1,0 +1,12 @@
+make(x:n):!n := ! =>
+    observed := ! print x
+    + x 1n
+
+saved := make 20n
+other := make 40n
+
+! =>
+    first := ! saved
+    second := ! other
+    third := ! saved
+    ? (= (+ first (+ second third)) 83n) 0n 1n

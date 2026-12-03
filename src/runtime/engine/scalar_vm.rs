@@ -12,8 +12,8 @@ use super::{
 use crate::{
     hir::{
         executable::{
-            ActionBlock, Binding, Callee, Capture, ExecutableModule, FunctionId, Instruction,
-            Origin, Pc, Reg, ReturnSite,
+            ActionBlock, ActionInstruction, Binding, Callee, Capture, ExecutableModule, FunctionId,
+            Instruction, Origin, Pc, Reg, ReturnSite,
         },
         Definition, ExecutionIr, ExprId, ExprKind, HirProgram, KernelFamily, Span, Target,
     },
@@ -26,6 +26,11 @@ use crate::{
     types::Type,
 };
 use std::{cell::Cell, rc::Rc};
+
+mod actio;
+#[cfg(test)]
+mod actio_tests;
+use actio::ForceSlots;
 
 mod captura;
 #[cfg(test)]
@@ -70,20 +75,23 @@ pub fn with_registrum<T>(enabled: bool, run: impl FnOnce() -> T) -> T {
 pub(super) struct Image {
     code: ExecutableModule,
     bodies: Vec<Option<FunctionId>>,
+    actions: Option<Vec<Option<FunctionId>>>,
     /// Only functions with a callback-free lexical site are stored here.
     contextual_captures: std::collections::HashMap<FunctionId, Box<[u32]>>,
 }
 
 pub(super) struct Images {
-    scalar: [Option<Image>; 2],
+    scalar: [Option<Image>; 3],
     folds: Box<[FoldSite]>,
 }
 
 impl Images {
     pub(super) fn closed_root_action(&self, entry: ExprId) -> Option<(&Image, FunctionId)> {
-        let image = self.scalar[0].as_ref()?;
-        let (scope, tail) = image.code.closed_root_action()?;
-        (scope == entry).then_some((image, tail))
+        [0, 2].into_iter().find_map(|index| {
+            let image = self.scalar[index].as_ref()?;
+            let (scope, function) = image.code.closed_root_action()?;
+            (scope == entry).then_some((image, function))
+        })
     }
 
     pub(super) fn eligible(
@@ -107,7 +115,9 @@ impl Images {
             let origin = image.code.functions[function.0 as usize].origin;
             if matches!(
                 origin,
-                Origin::RootActionTail { .. } | Origin::NestedActionBody { .. }
+                Origin::RootActionTail { .. }
+                    | Origin::NestedActionBody { .. }
+                    | Origin::ActionBody { .. }
             ) || matches!(origin, Origin::MatchArm { .. } | Origin::RecoveryArm { .. })
                 && selected_arm != Some(origin)
             {
@@ -152,10 +162,19 @@ pub(super) fn admit(program: &HirProgram) -> R<Option<Images>> {
     } else {
         None
     };
-    if root.is_none() && islands.is_none() {
+    let actions = if root
+        .as_ref()
+        .is_some_and(|image| image.closed_root_action().is_some())
+    {
+        None
+    } else {
+        ExecutableModule::admit_actions(ir).map_err(Control::Fatal)?
+    };
+    if root.is_none() && islands.is_none() && actions.is_none() {
         return Ok(None);
     }
-    let scalar = [root, islands].map(|code| code.map(|code| Image::new(code, program.arena.len())));
+    let scalar =
+        [root, islands, actions].map(|code| code.map(|code| Image::new(code, program.arena.len())));
     let folds = (0..program.arena.len())
         .filter_map(|index| FoldSite::admit(ir, ExprId(index)))
         .filter(|site| site.verify(ir))
@@ -166,11 +185,16 @@ pub(super) fn admit(program: &HirProgram) -> R<Option<Images>> {
 impl Image {
     fn new(code: ExecutableModule, arena_len: usize) -> Self {
         let mut bodies = vec![None; arena_len];
+        let mut actions = code.general_actions().then(|| vec![None; arena_len]);
         let mut contextual_captures = std::collections::HashMap::new();
         for (index, function) in code.functions.iter().enumerate() {
             let body = code.code[function.start.0 as usize].source;
             let id = FunctionId(index as u32);
-            bodies[body.0] = Some(id);
+            if let Origin::ActionBody { scope } = function.origin {
+                actions.as_mut().expect("verified action image")[scope.0] = Some(id);
+            } else {
+                bodies[body.0] = Some(id);
+            }
             let mut heads = code.capture_heads(id).collect::<Vec<_>>();
             if !heads.is_empty() {
                 heads.sort_unstable();
@@ -181,6 +205,7 @@ impl Image {
         Self {
             code,
             bodies,
+            actions,
             contextual_captures,
         }
     }
@@ -291,6 +316,7 @@ struct Continuation {
 struct BlockLease {
     mark: usize,
     force_span: Span,
+    frame_free: bool,
 }
 
 struct BlockReturn {
@@ -314,14 +340,14 @@ enum Return {
 /// calls made by the forced body, not in a higher-priority return route.
 struct ReturnStack<'a> {
     ordinary: TrackedVec<Continuation>,
-    force: Option<&'a mut Option<(usize, BlockReturn)>>,
+    force: ForceSlots<'a>,
 }
 
 impl<'a> ReturnStack<'a> {
     fn new(force: Option<&'a mut Option<(usize, BlockReturn)>>) -> Self {
         Self {
             ordinary: TrackedVec::new(),
-            force,
+            force: force.map_or(ForceSlots::Disabled, ForceSlots::Inline),
         }
     }
 
@@ -331,34 +357,17 @@ impl<'a> ReturnStack<'a> {
             .map_err(|why| error(span, why))
     }
 
-    fn check_force_slot(&self, span: Span) -> R<()> {
-        if self.force.as_deref().is_some_and(Option::is_none) {
-            Ok(())
-        } else {
-            Err(invariant(
-                span,
-                "action continuation exceeds verified extent",
-            ))
-        }
+    fn prepare_force(&mut self, span: Span) -> R<()> {
+        self.force.prepare(self.ordinary.len(), span)
     }
 
     fn push_force(&mut self, resume: BlockReturn) {
-        let slot = self
-            .force
-            .as_deref_mut()
-            .expect("verified action return slot");
-        debug_assert!(slot.is_none());
-        *slot = Some((self.ordinary.len(), resume));
+        self.force.publish(self.ordinary.len(), resume);
     }
 
     fn pop(&mut self) -> Return {
-        if let Some(slot) = self.force.as_deref_mut() {
-            if slot
-                .as_ref()
-                .is_some_and(|(depth, _)| *depth == self.ordinary.len())
-            {
-                return Return::Force(slot.take().expect("live force continuation").1);
-            }
+        if let Some(resume) = self.force.pop_at(self.ordinary.len()) {
+            return Return::Force(resume);
         }
         self.ordinary.pop().map_or(Return::Root, Return::Ordinary)
     }
@@ -484,7 +493,18 @@ fn enter_block(
     let mark = eval.frames.len();
     let span = eval.p.node(block.scope).span;
     match eval.block_frame(block.scope, parent, span) {
-        Ok(env) => Ok((env, BlockLease { mark, force_span })),
+        Ok(env) => {
+            let frame_free = matches!(&eval.p.node(block.scope).ty, Type::Action(item)
+                if eval.frame_free_at(item, env));
+            Ok((
+                env,
+                BlockLease {
+                    mark,
+                    force_span,
+                    frame_free,
+                },
+            ))
+        }
         Err(error) => {
             eval.effects -= 1;
             Err(error)
@@ -494,9 +514,9 @@ fn enter_block(
 
 fn finish_block(eval: &mut Eval<'_>, lease: BlockLease, result: R<V>) -> R<V> {
     if let Ok(value) = &result {
-        // Admission restricts both ordinary block results to frame-free
-        // scalars. Fatal/cancel exits retain the reference failure path.
-        eval.finish_frame_scope(lease.mark, value, |_| true);
+        // An action-valued payload may own lexical state from this activation.
+        // Fatal/cancel exits retain the reference failure path.
+        eval.finish_frame_scope(lease.mark, value, |_| lease.frame_free);
     }
     eval.effects -= 1;
     let value = result?;
@@ -518,6 +538,16 @@ pub(super) fn run_closed_root_action(
     let entry_mark = eval.frames.len();
     let result = if image.code.inline_root_locals() {
         run_inline_root(eval, image, block.function, env, entry_mark)
+    } else if image.code.general_actions() {
+        let mut forces = TrackedVec::new();
+        run_tracked(
+            eval,
+            image,
+            block.function,
+            env,
+            (entry_mark, 0),
+            ForceSlots::Tracked(&mut forces),
+        )
     } else {
         let mut block_return = None;
         run_tracked(
@@ -526,7 +556,7 @@ pub(super) fn run_closed_root_action(
             block.function,
             env,
             (entry_mark, 0),
-            Some(&mut block_return),
+            ForceSlots::Inline(&mut block_return),
         )
     };
     finish_block(eval, lease, result)
@@ -584,7 +614,7 @@ pub(super) fn run(
     env: usize,
     entry: (usize, u16),
 ) -> R<V> {
-    run_tracked(eval, image, function, env, entry, None)
+    run_tracked(eval, image, function, env, entry, ForceSlots::Disabled)
 }
 
 fn run_tracked(
@@ -593,7 +623,7 @@ fn run_tracked(
     function: FunctionId,
     env: usize,
     entry: (usize, u16),
-    block_return: Option<&mut Option<(usize, BlockReturn)>>,
+    block_return: ForceSlots<'_>,
 ) -> R<V> {
     let (entry_mark, retained) = entry;
     let depth = eval.depth;
@@ -602,7 +632,10 @@ fn run_tracked(
         image,
         regs: Scratch::Tracked(TrackedVec::new()),
         scopes: Scratch::Tracked(TrackedVec::new()),
-        returns: ReturnStack::new(block_return),
+        returns: ReturnStack {
+            ordinary: TrackedVec::new(),
+            force: block_return,
+        },
         tuples: TrackedVec::new(),
         construction: None,
         active: image.start(function, env, 0, 0),
@@ -884,13 +917,16 @@ impl<'a> Machine<'a> {
     }
 
     fn lazy_registers(&self) -> bool {
-        self.image.code.has_root_locals() && self.active_is_action()
+        self.active_is_action()
+            && (self.image.code.has_root_locals() || self.image.code.general_actions())
     }
 
     fn active_is_action(&self) -> bool {
         matches!(
             self.image.code.functions[self.active.function.0 as usize].origin,
-            Origin::RootActionTail { .. } | Origin::NestedActionBody { .. }
+            Origin::RootActionTail { .. }
+                | Origin::NestedActionBody { .. }
+                | Origin::ActionBody { .. }
         )
     }
 
@@ -1168,55 +1204,9 @@ impl<'a> Machine<'a> {
                 Instruction::ForceBlock {
                     action, function, ..
                 } => {
-                    let V::Action(hold) = self.take(action, span)? else {
-                        return Err(invariant(span, "verified force operand is not an action"));
-                    };
-                    // The checked core also charges after evaluating the
-                    // operand and before making its force pre-check.
-                    eval.tick(span)?;
-                    if eval.effects == 0 {
-                        return Err(error(
-                            span,
-                            "execution is only permitted inside an effect block",
-                        ));
-                    }
-                    let Action::Block { expr, env: parent } = hold.as_ref() else {
-                        return Err(invariant(span, "verified force lost its authored block"));
-                    };
-                    let block = self
-                        .image
-                        .code
-                        .nested_action(*expr)
-                        .filter(|body| body.function == function)
-                        .ok_or_else(|| invariant(span, "missing verified nested action body"))?;
-                    let ReturnSite {
-                        caller,
-                        dest,
-                        resume,
-                    } = self.return_site(at, function, span)?;
-                    debug_assert_eq!(caller, self.active.function);
-                    self.returns.check_force_slot(span)?;
-                    self.scopes
-                        .last_mut()
-                        .ok_or_else(|| invariant(span, "missing verified force scope"))?
-                        .builtin = true;
-                    let (env, lease) = enter_block(eval, block, parent.clone(), span, false)?;
-                    let next =
-                        self.image
-                            .start(block.function, env, self.regs.len(), self.scopes.len());
-                    self.active.pc = resume;
-                    let caller = std::mem::replace(&mut self.active, next);
-                    // The explicit force still owns its caller scope. Only
-                    // the new body's inner evaluation begins after the frame.
-                    self.entering_mark = Some(eval.frames.len());
-                    self.returns.push_force(BlockReturn {
-                        caller,
-                        dest,
-                        target: block,
-                        lease,
-                        _action: hold,
-                    });
+                    self.force_action(eval, at, action, Some(function), span)?;
                 }
+                Instruction::Action(op) => self.actio(eval, at, instruction.source, op, span)?,
                 Instruction::ConstructHostLeaf { dest, site } => {
                     self.scopes
                         .last_mut()

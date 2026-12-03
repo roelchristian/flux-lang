@@ -1,0 +1,11 @@
+twice(x:n):n := + x x
+
+make(x:n):!n := ! =>
+    twice x
+
+use(action:!n, extra:n):!n := ! =>
+    forced := ! action
+    + forced extra
+
+! =>
+    + 1n (! (use (make 7n) 2n))

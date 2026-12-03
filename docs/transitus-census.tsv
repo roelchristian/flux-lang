@@ -33,6 +33,8 @@ policy	captura-step	vm-owned	Only owned closure construction/reification and ver
 policy	captura-flow	mixed	Verified closed lexical body and partial-prefix ownership can transfer in the VM without HIR re-entry; unknown callable values and unsupported witnesses are not claimed.	src/runtime/engine/scalar_vm/captura.rs	pub(super) fn captured_call(
 policy	exceptio	mixed	Admitted first-order islands own match and Result recovery scheduling and same-activation lexical failure transfers. Checked native pattern, frame and Result helpers remain shared. Unadmitted controls and effects retain their existing route.	src/runtime/engine/scalar_vm/exceptio.rs	pub(super) fn control_edge(
 policy	exceptio-edge	vm-owned	Only the source-bound arm, Result and lexical boundary edges within an independently verified and selected image.	src/runtime/engine/scalar_vm/exceptio.rs	ControlEdge::Open
+policy	actio-plain	vm-owned	Only source-bound plain blocks in a completely claimed action image. Captured action construction, ordinary nested force and return run in the VM; general host/contextual forcing and eager startup are not claimed.	src/runtime/engine/scalar_vm/actio.rs	fn force_action(
+policy	actio-storage	native-owned	Reditus orders tracked force leases by ordinary continuation depth; the legacy fixed inline slot is retained. Storage policy does not establish wider admission.	src/runtime/engine/scalar_vm/actio.rs	enum ForceSlots
 policy	closed-recovery	mixed	Only a bounded root wildcard scalar Result branch and its owner/selected body are verified here. General typed propagation, structured pattern selection and fatal handling keep their checked paths.	src/runtime/engine/scalar_vm.rs	Instruction::RecoverScalarResult
 policy	guarded-host-leaf	mixed	Only the independently verified handle and force at an authored zero-argument sys.pid leaf; the current authority, checked result and cancellation remain with the shared adapter. No generic or earlier host execution.	src/runtime/engine/host_leaf.rs	fn force(
 policy	scratch-storage	native-owned	Inline or tracked slot storage used by eligible machines. The representation itself does not widen admission or confer ownership over a caller's logical or host semantics.	src/runtime/engine/scalar_vm.rs	enum Scratch<'a, T>
@@ -193,6 +195,10 @@ image.Instruction	closed-slot	PrepareRootLocal ReadRootLocal StoreRootLocal
 image.Instruction	closed-structure	BeginTuple PushTuple FinishTuple Project
 image.Instruction	constructio-step	Construct
 image.Instruction	captura-step	Capture
+image.Instruction	actio-plain	Action
+image.ActionInstruction	actio-plain	Body Suspend Force
+image.Origin	actio-plain	ActionBody
+actio.ForceSlots	actio-storage	Disabled Inline Tracked
 image.Capture	captura-step	Make Reify Pure
 image.Instruction	exceptio-edge	Control
 image.ControlEdge	exceptio-edge	Arm UnwrapSuccess Exhausted Open Success Raise Propagate
