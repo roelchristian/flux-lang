@@ -20,6 +20,11 @@ for later snapshots.
 
 ## Unreleased
 
+- **Mathematica II (0.100.07 Mathesis II):** Fuse verified ready real
+  transcendental arrays without materializing intermediate stages. Keep
+  reference diagnostic order on speculative failure, signed-zero behavior
+  and exact-wide rounding. See the [Gaussian gate](benchmarks/mathesis_ii/).
+
 - **Transitus (0.99.08 Continuatio II):** Schedule admitted strict sequence
   fold and scan operands and both curried callback stages on one opt-in VM.
   Settle shaped returns before accepting elements; retain HIR by default.

@@ -1,0 +1,7 @@
+<< "math"
+grid := : r (form [8192n] (.. -4096 4095))
+x := / grid 1024r
+omega := math.tau
+signal := * (math.exp (-: (* x x))) (math.cos (* omega x))
+!^ =>
+    ! print (+/ (,. signal))
