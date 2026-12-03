@@ -1,0 +1,6 @@
+seed := 5z
+add(x:z):z := + x seed
+!^ =>
+    s := add 4z
+    f := \x -> + x s
+    ! print @ f 3z

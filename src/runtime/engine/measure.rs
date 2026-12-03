@@ -16,8 +16,13 @@ macro_rules! counters {
 
         const WIDTH: usize = [$(stringify!($variant)),+].len();
 
-        #[derive(Default)]
         pub(super) struct Counters([Cell<usize>; WIDTH]);
+
+        impl Default for Counters {
+            fn default() -> Self {
+                Self([const { Cell::new(0) }; WIDTH])
+            }
+        }
 
         impl Counters {
             #[inline]
@@ -51,6 +56,10 @@ macro_rules! counters {
 counters! {
     hir_dispatches: HirDispatch,
     scalar_vm_instructions: ScalarVmInstruction,
+    vm_owned_capture_reads: VmOwnedCaptureRead,
+    vm_linked_capture_reads: VmLinkedCaptureRead,
+    vm_compact_body_entries: VmCompactBodyEntry,
+    vm_evidence_declines: VmEvidenceDecline,
     vm_direct_calls: VmDirectCall,
     vm_indirect_calls: VmIndirectCall,
     vm_register_calls: VmRegisterCall,

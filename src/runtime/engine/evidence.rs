@@ -40,7 +40,7 @@ impl FrameEvidence {
         }
     }
 
-    fn compact_type(&self, variable: u32) -> Option<Prim> {
+    pub(super) fn compact_type(&self, variable: u32) -> Option<Prim> {
         let Self::Compact(descriptor, evidence) = self else {
             return None;
         };

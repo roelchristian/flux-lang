@@ -5,7 +5,7 @@ use super::{
 };
 use crate::{
     hir::{
-        executable::{Binding, Callee, ExecutableModule, FunctionId, Instruction, Origin, Pc, Reg},
+        executable::{Binding, Callee, ExecutableModule, FunctionId, Instruction, Pc, Reg},
         Definition, ExecutionIr, ExprId, HirProgram, Span,
     },
     hir_eval::{as_bool, resources::TrackedVec, wide, Function, V},
@@ -37,26 +37,85 @@ pub(super) struct Image {
     bodies: Vec<Option<FunctionId>>,
 }
 
-pub(super) fn admit(program: &HirProgram) -> R<Option<Image>> {
+pub(super) struct Images([Option<Image>; 2]);
+
+impl Images {
+    pub(super) fn eligible(
+        &self,
+        eval: &Eval<'_>,
+        body: ExprId,
+        env: usize,
+    ) -> Option<(&Image, FunctionId)> {
+        self.0.iter().flatten().find_map(|image| {
+            let function = image.body(body)?;
+            image
+                .eligible(eval, function, env)
+                .then_some((image, function))
+        })
+    }
+}
+
+pub(super) fn admit(program: &HirProgram) -> R<Option<Images>> {
     if !ENABLED.get() {
         return Ok(None);
     }
-    let Some(code) =
-        ExecutableModule::admit(ExecutionIr::from_prepared(program)).map_err(Control::Fatal)?
-    else {
-        return Ok(None);
+    let ir = ExecutionIr::from_prepared(program);
+    let root = ExecutableModule::admit(ir).map_err(Control::Fatal)?;
+    let scoped = program.arena.iter().any(|node| match &node.kind {
+        crate::hir::ExprKind::Closure { .. } => true,
+        crate::hir::ExprKind::Block { steps, .. }
+        | crate::hir::ExprKind::Fallible { steps, .. } => steps
+            .iter()
+            .any(|step| matches!(step, crate::hir::Step::Define(def) if !def.formals.is_empty())),
+        _ => false,
+    });
+    let islands = if root.is_none() || scoped {
+        ExecutableModule::admit_islands(ir).map_err(Control::Fatal)?
+    } else {
+        None
     };
-    let mut bodies = vec![None; program.arena.len()];
-    for (index, function) in code.functions.iter().enumerate() {
-        let body = code.code[function.start.0 as usize].source;
-        bodies[body.0] = Some(FunctionId(index as u32));
+    if root.is_none() && islands.is_none() {
+        return Ok(None);
     }
-    Ok(Some(Image { code, bodies }))
+    Ok(Some(Images([root, islands].map(|code| {
+        code.map(|code| Image::new(code, program.arena.len()))
+    }))))
 }
 
 impl Image {
-    pub(super) fn body(&self, body: ExprId) -> Option<FunctionId> {
+    fn new(code: ExecutableModule, arena_len: usize) -> Self {
+        let mut bodies = vec![None; arena_len];
+        for (index, function) in code.functions.iter().enumerate() {
+            let body = code.code[function.start.0 as usize].source;
+            bodies[body.0] = Some(FunctionId(index as u32));
+        }
+        Self { code, bodies }
+    }
+
+    fn body(&self, body: ExprId) -> Option<FunctionId> {
         self.bodies.get(body.0).copied().flatten()
+    }
+
+    pub(super) fn eligible(&self, eval: &Eval<'_>, function: FunctionId, env: usize) -> bool {
+        use super::evidence::FrameEvidence;
+        let info = &self.code.functions[function.0 as usize];
+        if info.variables.is_empty() {
+            return true;
+        }
+        let evidence = &eval.frames[env].evidence;
+        let body = self.code.code[info.start.0 as usize].source;
+        let eligible = matches!(evidence, FrameEvidence::Compact(descriptor, _) if descriptor.body == body)
+            && info.variables.iter().all(|&variable| {
+                evidence
+                    .compact_type(variable)
+                    .is_some_and(ExecutableModule::supports_primitive)
+            });
+        eval.record(if eligible {
+            Event::VmCompactBodyEntry
+        } else {
+            Event::VmEvidenceDecline
+        });
+        eligible
     }
 
     fn declaration<'a>(
@@ -64,10 +123,9 @@ impl Image {
         program: &'a HirProgram,
         function: FunctionId,
     ) -> Option<&'a Definition> {
-        match self.code.functions[function.0 as usize].origin {
-            Origin::Named { group, slot } => Some(&program.groups[group as usize][slot as usize]),
-            Origin::Entry => None,
-        }
+        self.code.functions[function.0 as usize]
+            .origin
+            .definition(program)
     }
 
     fn start(
@@ -84,6 +142,7 @@ impl Image {
             base,
             scopes_base,
             fresh: true,
+            retained: 0,
         }
     }
 }
@@ -97,6 +156,7 @@ struct Activation {
     base: usize,
     scopes_base: usize,
     fresh: bool,
+    retained: u16,
 }
 
 struct Continuation {
@@ -127,8 +187,9 @@ pub(super) fn run(
     image: &Image,
     function: FunctionId,
     env: usize,
-    entry_mark: usize,
+    entry: (usize, u16),
 ) -> R<V> {
+    let (entry_mark, retained) = entry;
     let depth = eval.depth;
     let mut vm = Machine {
         image,
@@ -138,6 +199,7 @@ pub(super) fn run(
         active: image.start(function, env, 0, 0),
         entering_mark: Some(entry_mark),
     };
+    vm.active.retained = retained;
     let result = vm.execute(eval);
     // The reference stack would have unwound each with_expression scope on
     // failure. Reset only this bridge's contribution, including on cancel.
@@ -198,12 +260,14 @@ impl Machine<'_> {
 
     fn binding(&self, program: &HirProgram, binding: Binding, span: Span) -> R<(usize, SymbolId)> {
         match binding {
-            Binding::Formal(id) => self
-                .image
-                .declaration(program, self.active.function)
-                .and_then(|decl| decl.formals.get(usize::from(id.0)))
+            Binding::Formal(id) => self.image.code.functions[self.active.function.0 as usize]
+                .origin
+                .formals(program)
+                .and_then(|formals| formals.get(usize::from(id.0)))
                 .map(|symbol| (self.active.env, *symbol))
                 .ok_or_else(|| invariant(span, "invalid verified scalar formal")),
+            Binding::Lexical(symbol) => Ok((self.active.env, symbol)),
+            Binding::Capture { .. } => Err(invariant(span, "capture requires checked index")),
             Binding::Global(id) => self
                 .image
                 .declaration(program, self.image.code.globals[id.0 as usize])
@@ -225,18 +289,37 @@ impl Machine<'_> {
         mark: usize,
         span: Span,
     ) -> R<()> {
+        self.enter_checked_call(eval, function, env, dest, (mark, false), span)
+    }
+
+    fn enter_checked_call(
+        &mut self,
+        eval: &mut Eval<'_>,
+        function: FunctionId,
+        env: usize,
+        dest: Reg,
+        (mark, guarded): (usize, bool),
+        span: Span,
+    ) -> R<()> {
         self.consume_scope(eval, span)?;
         self.entering_mark = Some(mark);
         let scopes = self.scopes.len();
-        if scopes == self.active.scopes_base {
+        let tail = scopes == self.active.scopes_base;
+        let retained = u16::from(guarded) + if tail { self.active.retained } else { 0 };
+        if guarded && retained >= eval.max_depth {
+            return Err(error(span, "tail call may retain a recursively nested value or environment beyond the configured depth limit"));
+        }
+        if tail {
             eval.record(Event::VmTailTransfer);
             self.regs.truncate(self.active.base);
             self.active = self.image.start(function, env, self.active.base, scopes);
+            self.active.retained = retained;
         } else {
             // Finish belongs to the replaced call expression. Its actual
             // value guard is inherited by the callee's authored expression.
             self.active.pc.0 += 1;
-            let next = self.image.start(function, env, self.regs.len(), scopes);
+            let mut next = self.image.start(function, env, self.regs.len(), scopes);
+            next.retained = retained;
             let caller = std::mem::replace(&mut self.active, next);
             self.continuations
                 .try_push(Continuation { caller, dest, mark })
@@ -281,12 +364,13 @@ impl Machine<'_> {
                     self.put(dest, value, span)?;
                 }
                 Instruction::Read { dest, binding } => {
-                    let (env, symbol) = self.binding(eval.p, binding, span)?;
-                    self.put(
-                        dest,
-                        eval.load_at(env, instruction.source, symbol, span)?,
-                        span,
-                    )?;
+                    let value = if let Binding::Capture { slot, symbol } = binding {
+                        eval.vm_capture(self.active.env, instruction.source, slot, symbol, span)?
+                    } else {
+                        let (env, symbol) = self.binding(eval.p, binding, span)?;
+                        eval.load_at(env, instruction.source, symbol, span)?
+                    };
+                    self.put(dest, value, span)?;
                 }
                 Instruction::Reference { dest, function } => {
                     let decl = self
@@ -316,7 +400,8 @@ impl Machine<'_> {
                 Instruction::Call { dest, site } => {
                     let call = &self.image.code.sites[site.0 as usize];
                     if let Callee::Direct(function) = call.callee {
-                        if call.operands.len() > 2
+                        if !self.image.code.islands()
+                            && call.operands.len() > 2
                             && self
                                 .image
                                 .code
@@ -417,19 +502,25 @@ impl Machine<'_> {
                                 eval.record(Event::VmPartialCall);
                                 self.put(dest, value, span)?;
                             } else {
-                                let Evaluation::Next(body, env) = eval.prepare_apply(
+                                let pending = eval.prepare_apply(
                                     callable,
                                     args,
                                     None,
                                     None,
                                     span,
                                     Some(&mut mark),
-                                )?
-                                else {
-                                    return Err(invariant(
-                                        span,
-                                        "verified direct call left its execution cohort",
-                                    ));
+                                )?;
+                                let (body, env, guarded) = match pending {
+                                    Evaluation::Next(body, env) => (body, env, false),
+                                    Evaluation::Guarded(body, env) if self.image.code.islands() => {
+                                        (body, env, true)
+                                    }
+                                    _ => {
+                                        return Err(invariant(
+                                            span,
+                                            "verified direct call left its execution cohort",
+                                        ))
+                                    }
                                 };
                                 if self.image.body(body) != Some(function) {
                                     return Err(invariant(
@@ -437,7 +528,14 @@ impl Machine<'_> {
                                         "verified direct call resolved to a different declaration",
                                     ));
                                 }
-                                self.enter_call(eval, function, env, dest, mark, span)?;
+                                self.enter_checked_call(
+                                    eval,
+                                    function,
+                                    env,
+                                    dest,
+                                    (mark, guarded),
+                                    span,
+                                )?;
                             }
                         }
                         Callee::Indirect => {
