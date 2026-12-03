@@ -457,9 +457,9 @@ impl Eval<'_> {
             | DistChisq | DistF | DistBernoulli | DistBinomial | DistPoisson | DistGeometric
             | DistPdf | DistCdf | DistSf | DistQuantile | DistMean | DistVar | RngSeed
             | RngDerive | RngUint | RngReal | RngPerm | RngIndices | RngBootstrap | RngSample
-            | RngShuffle | RngPick | RegOls | RegOlsWith | RegWls | RegSimple | RegMultiple
-            | InferMeanci | InferMeanciWith | InferTtest | InferWelch | InferPaired
-            | InferChisq | InferCorr | InferBootstrap => {
+            | RngSamples | RngShuffle | RngPick | RegOls | RegOlsWith | RegWls | RegSimple
+            | RegMultiple | InferMeanci | InferMeanciWith | InferTtest | InferWelch
+            | InferPaired | InferChisq | InferCorr | InferBootstrap => {
                 return Err(invariant(
                     span,
                     "checked statistical operation requires operand evidence",

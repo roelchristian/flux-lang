@@ -521,7 +521,7 @@ impl Engine<'_> {
     // such as cx.make (/ 1 2) 0r: the real context selects real division.
     // The parser already bounds expression nesting; this proof never
     // changes the AST, inference state, or authored evaluation order.
-    fn scalar_operand(&self, env: &Env, operand: &Expr) -> bool {
+    pub(super) fn scalar_operand(&self, env: &Env, operand: &Expr) -> bool {
         let binding = || self.resolver.reference(operand).and_then(|id| env.get(&id));
         match operand {
             Expr::Int(_)

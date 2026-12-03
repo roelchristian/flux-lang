@@ -60,6 +60,7 @@ pub(crate) enum MathType {
     RngSeqResult,
     RngBootstrapResult,
     RngRealResult,
+    RngDenseRealResult,
     DenseR,
     RegressionResult,
     InferInterval,
@@ -132,6 +133,7 @@ impl MathType {
             RngUintResult => checked(pairing(p(Prim::N))),
             RngReal => pairing(p(Prim::R)),
             RngRealResult => checked(pairing(p(Prim::R))),
+            RngDenseRealResult => checked(pairing(Type::dense_array(p(Prim::R)))),
             RngSeqResult => checked(pairing(seq(p(Prim::N)))),
             RngBootstrapResult => checked(pairing(seq(seq(p(Prim::N))))),
             InferInterval => checked(Type::Tuple(vec![p(Prim::R), p(Prim::R)])),
@@ -191,6 +193,7 @@ impl MathType {
                 | Self::RngSeqResult
                 | Self::RngBootstrapResult
                 | Self::RngRealResult
+                | Self::RngDenseRealResult
                 | Self::RegressionResult
                 | Self::InferInterval
                 | Self::InferTest
@@ -392,6 +395,7 @@ macro_rules! with_math_catalog {
             RngIndices, "rng.indices", Scalar, Random, [Rng,N,N,B] -> RngSeqResult;
             RngBootstrap, "rng.bootstrap", Scalar, Random, [Rng,N,N,N] -> RngBootstrapResult;
             RngSample, "rng.sample", Scalar, Random, [Rng,Distribution] -> RngRealResult;
+            RngSamples, "rng.samples", Collection, Random, [Rng,Distribution,SeqN] -> RngDenseRealResult;
             RngShuffle, "rng.shuffle", Scalar, Random, [Rng,SeqAny] -> RngGenericResult;
             RngPick, "rng.pick", Scalar, Random, [Rng,N,B,SeqAny] -> RngGenericResult;
             RegOls, "reg.ols", Scalar, Regression, [DenseR,DenseR,R] -> RegressionResult;
@@ -427,6 +431,26 @@ macro_rules! math_metadata {
 }
 
 impl Builtin {
+    pub(crate) fn distribution_grid(&self) -> bool {
+        matches!(
+            self.op,
+            Some(CoreOp::DistPdf | CoreOp::DistCdf | CoreOp::DistSf | CoreOp::DistQuantile)
+        )
+    }
+
+    /// One checked outcome around the whole grid, not a grid of outcomes.
+    pub(crate) fn distribution_output(&self, shape: MathShape) -> Option<Type> {
+        if !self.distribution_grid() {
+            return None;
+        }
+        let Type::Result(value, error) =
+            MathType::StatRealResult.instantiate(&Type::Prim(Prim::R))?
+        else {
+            return None;
+        };
+        Some(Type::Result(Box::new(shape.wrap(*value)), error))
+    }
+
     /// Statistica accepts a homogeneous sequence or rank-one dense series.
     /// Rank is dynamic; the adapter checks it before reading any cells.
     pub(crate) fn statistical_series(&self, param: MathType) -> bool {

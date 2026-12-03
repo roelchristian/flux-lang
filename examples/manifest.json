@@ -410,6 +410,10 @@
     "stdout": "(?1 2, ?1 13/2, ?1 11, ?1 31/2, ?1 20)\n"
   },
   {
+    "entry": "examples/statistics/probability-grids.flx",
+    "stdout": "ok ([2 2], [0 0.75 0.75 1], [2 3], 1b, [3])\n"
+  },
+  {
     "entry": "examples/statistics/regression.flx",
     "stdout": "ok (1b, 1b, 2, 2, 1b)\nrank deficient\n"
   },

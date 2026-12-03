@@ -73,13 +73,13 @@ pub(super) fn mathesis_signature(
             return Err(bad());
         }
     }
-    if signature
-        .output
-        .instantiate(numeric)
-        .map(|ty| shape.wrap(ty))
-        .as_ref()
-        != Some(output)
-    {
+    let expected = spec.distribution_output(shape).or_else(|| {
+        signature
+            .output
+            .instantiate(numeric)
+            .map(|ty| shape.wrap(ty))
+    });
+    if expected.as_ref() != Some(output) {
         return Err(bad());
     }
     Ok(())
@@ -856,5 +856,43 @@ pub(super) fn structured_signature(
         Ok(())
     } else {
         Err(fail())
+    }
+}
+
+#[cfg(test)]
+mod distribution_grid_tests {
+    use super::*;
+    use builtins::MathType;
+
+    #[test]
+    fn independently_admit_outer_grid_result_and_reject_domain_or_carrier_substitution() {
+        let span = Span::default();
+        let real = Type::Prim(Prim::R);
+        let dist = MathType::Distribution.instantiate(&real).unwrap();
+        let dense = Type::dense_array(real.clone());
+        let seq = Type::Seq(Box::new(real.clone()));
+        for op in [
+            CoreOp::DistPdf,
+            CoreOp::DistCdf,
+            CoreOp::DistSf,
+            CoreOp::DistQuantile,
+        ] {
+            let spec = builtins::for_operation(op).unwrap();
+            for points in [&real, &seq, &dense] {
+                let expected = spec
+                    .distribution_output(builtins::MathShape::of(points))
+                    .unwrap();
+                mathesis_signature(spec, &[&dist, points], &expected, span).unwrap();
+                assert!(mathesis_signature(spec, &[&dist, points], points, span).is_err());
+            }
+            let result = spec
+                .distribution_output(builtins::MathShape::Sequence)
+                .unwrap();
+            let nested = Type::Seq(Box::new(seq.clone()));
+            let exact = Type::Seq(Box::new(Type::Prim(Prim::Z)));
+            assert!(mathesis_signature(spec, &[&dist, &nested], &result, span).is_err());
+            assert!(mathesis_signature(spec, &[&dist, &exact], &result, span).is_err());
+            assert!(mathesis_signature(spec, &[&dist, &dense], &result, span).is_err());
+        }
     }
 }

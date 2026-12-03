@@ -26,6 +26,16 @@ impl Engine<'_> {
                     .instantiate(&numeric)
                     .expect("fixed mathematical input type")
             };
+            if spec.distribution_grid() && param == MathType::R {
+                types.push(self.distribution_observation(
+                    env,
+                    arg,
+                    &scalar,
+                    wanted.as_ref(),
+                    effect,
+                )?);
+                continue;
+            }
             let expected = if spec.statistical_series(param) && !matches!(arg, Expr::Array(_)) {
                 None
             } else if spec.shape != Shape::Elementwise || matches!(arg, Expr::Int(_) | Expr::Num(_))
@@ -49,6 +59,77 @@ impl Engine<'_> {
         self.mathesis_types(spec, &types, want)
     }
 
+    fn distribution_observation(
+        &mut self,
+        env: &Env,
+        point: &Expr,
+        real: &Type,
+        wanted: Option<&Type>,
+        effect: bool,
+    ) -> R<Type> {
+        if matches!(point, Expr::Array(_)) {
+            return self.expr(env, point, Some(&s(real.clone())), effect);
+        }
+        let expected_shape = match wanted {
+            Some(Type::Result(value, _)) => MathShape::of(value),
+            _ => MathShape::Scalar,
+        };
+        let symbol = self.resolver.reference(point);
+        let declared = symbol.and_then(|id| env.get(&id));
+        let named_collection = matches!(point, Expr::Name(_))
+            && declared
+                .map(|scheme| self.resolve(&scheme.ty))
+                .transpose()?
+                .is_some_and(|ty| MathShape::of(&ty) != MathShape::Scalar);
+        let dense_form = matches!(point, Expr::Call(name, _)
+            if symbol.is_some_and(|id| self.resolver.symbol(id).kind == crate::resolve::SymbolKind::External)
+                && crate::builtins::lookup(name).and_then(|spec| spec.op)
+                    == Some(crate::hir::CoreOp::ArrayForm));
+        if expected_shape != MathShape::Scalar || named_collection || dense_form {
+            return self.expr(env, point, None, effect);
+        }
+        if matches!(point, Expr::Name(_))
+            || matches!(wanted, Some(Type::Result(value, _)) if value.as_ref() == real)
+            || self.scalar_operand(env, point)
+        {
+            return self.expr(env, point, Some(real), effect);
+        }
+
+        // Keep the old scalar context. Only independently checked real
+        // collections may recover. Bound the cumulative cost of speculative
+        // snapshots; ordinary contextual scalar checking never needs a probe.
+        let cost = 64usize
+            .saturating_add(self.result.expressions.len())
+            .saturating_add(self.result.bindings.len())
+            .saturating_add(self.result.operations.len());
+        let Some(remaining) = self.observation_probes.get().checked_sub(cost) else {
+            return self.expr(env, point, Some(real), effect);
+        };
+        self.observation_probes.set(remaining);
+        let mut alternative = self.clone();
+        let first = match self.expr(env, point, Some(real), effect) {
+            Ok(ty) => return Ok(ty),
+            Err(error) => error,
+        };
+        // Complexity admission is sticky across the two states.
+        if self.cx.complexity_error().is_some() {
+            return Err(first);
+        }
+        if let Ok(ty) = alternative.expr(env, point, None, effect) {
+            let actual = alternative.resolve(&ty)?;
+            let shape = MathShape::of(&actual);
+            if shape != MathShape::Scalar
+                && shape
+                    .inner(&actual)
+                    .is_some_and(|item| alternative.unify(item, real).is_ok())
+            {
+                *self = alternative;
+                return Ok(ty);
+            }
+        }
+        Err(first)
+    }
+
     pub(super) fn mathesis_types(
         &mut self,
         spec: &Builtin,
@@ -60,6 +141,16 @@ impl Engine<'_> {
             .iter()
             .map(|ty| self.resolve(ty))
             .collect::<R<Vec<_>>>()?;
+        if spec.distribution_grid() && matches!(operands.get(1), Some(Type::Var(_))) {
+            if let Some(Type::Result(points, _)) = want.map(|ty| self.resolve(ty)).transpose()? {
+                let shape = MathShape::of(&points);
+                if shape != MathShape::Scalar {
+                    let source = shape.wrap(p(Prim::R));
+                    self.unify(&operands[1], &source)?;
+                    operands[1] = source;
+                }
+            }
+        }
         if spec.shape == Shape::Elementwise && matches!(operands.as_slice(), [Type::Var(_)]) {
             // A unary elementwise result proves its operand shape. The
             // registry still checks the scalar domain; the output doesn't
@@ -140,6 +231,9 @@ impl Engine<'_> {
                 self.err(format!("{} needs a known numeric domain", spec.canonical))
             })?;
             self.unify(actual, &expected)?;
+        }
+        if let Some(output) = spec.distribution_output(shape) {
+            return Ok(output);
         }
         let output = signature
             .output
