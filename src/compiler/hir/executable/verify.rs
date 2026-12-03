@@ -41,7 +41,8 @@ struct Frame<'a> {
     info: &'a Function,
     next_register: usize,
     root_locals: HashMap<SymbolId, (u16, Ty)>,
-    straight_root: bool,
+    root_locals_frame: bool,
+    checking_root_tail: bool,
 }
 
 impl<'a> Verify<'a> {
@@ -410,13 +411,14 @@ impl<'a> Verify<'a> {
                 info,
                 next_register: owner.formals.len(),
                 root_locals: HashMap::new(),
-                straight_root: false,
+                root_locals_frame: false,
+                checking_root_tail: false,
             };
             if let Origin::RootActionTail { scope } = owner.origin {
                 let ExprKind::Block { steps, .. } = &self.source.node(scope).kind else {
                     return Err(invalid("missing checked root block"));
                 };
-                frame.straight_root = !steps.is_empty();
+                frame.root_locals_frame = !steps.is_empty();
                 for step in steps {
                     let (definition, slot) = root_local_definition(self.source, scope, step)
                         .ok_or_else(|| invalid("unsupported definition in closed root"))?;
@@ -446,6 +448,7 @@ impl<'a> Verify<'a> {
                         return Err(invalid("duplicate root binding"));
                     }
                 }
+                frame.checking_root_tail = true;
             }
             let result = self.expression(owner.body, &mut frame, 0, None)?;
             self.expect(owner.body, &frame, Instruction::Return(result))?;
@@ -497,7 +500,7 @@ impl<'a> Verify<'a> {
     ) -> Result<Reg, Error> {
         let node = self.source.node(id);
         let invalid = |message| diagnose(node.span, message);
-        if depth >= MAX_DEPTH || frame.straight_root && depth >= MAX_ROOT_LOCAL_DEPTH {
+        if depth >= MAX_DEPTH || frame.root_locals_frame && depth >= MAX_ROOT_LOCAL_DEPTH {
             return Err(invalid("expression nesting exceeds executable limit"));
         }
         let Some(ty) = self.frame_type(&node.ty, frame) else {
@@ -537,7 +540,7 @@ impl<'a> Verify<'a> {
                 self.constant += 1;
                 self.expect(id, frame, Instruction::Constant { dest, value })?;
             }
-            ExprKind::Load(symbol) if frame.straight_root => {
+            ExprKind::Load(symbol) if frame.root_locals_frame => {
                 let (slot, expected) = *frame
                     .root_locals
                     .get(symbol)
@@ -697,9 +700,14 @@ impl<'a> Verify<'a> {
                 branches,
                 otherwise,
             } => {
-                if frame.straight_root {
+                if frame.root_locals_frame
+                    && (!frame.checking_root_tail
+                        || id != frame.owner.body
+                        || depth != 0
+                        || branches.len() != 1)
+                {
                     return Err(invalid(
-                        "control is outside the straight root slot contract",
+                        "root slots support only one conditional at the authored tail",
                     ));
                 }
                 let mut joins = Vec::with_capacity(branches.len());

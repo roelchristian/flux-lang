@@ -362,6 +362,71 @@ loop(n:n, acc:n):n := ? =>
     }
 
     #[test]
+    fn closed_root_local_tail_cancellation_follows_only_the_selected_arm() {
+        use crate::{
+            semantic::{prepare, Mode},
+            FsInput, RuntimeOptions,
+        };
+        let false_arm = "! =>\n    base := 42n\n    ? (= base 41n) (// 1n 0n) base\n";
+        for source in [
+            include_str!("../../benchmarks/transitus/root-branch.flx"),
+            false_arm,
+        ] {
+            let parsed = crate::parser::parse(source).unwrap();
+            let prepared = prepare(&parsed, Mode::Script).unwrap();
+            for optimize in [false, true] {
+                let run = |enable, cutoff| {
+                    crate::hir_eval::with_registrum(enable, || {
+                        CANCEL_IN_POLLS.set(Some(cutoff));
+                        let token = CancellationToken::new();
+                        let mut output = Vec::new();
+                        let result = prepared.run_with_host_cancellation(
+                            &mut FsInput,
+                            &mut std::io::empty(),
+                            &[],
+                            &mut output,
+                            RuntimeOptions {
+                                optimize,
+                                ..RuntimeOptions::default()
+                            },
+                            &token,
+                        );
+                        CANCEL_IN_POLLS.set(None);
+                        (
+                            result.map(|value| value.status),
+                            output,
+                            token.is_cancelled(),
+                        )
+                    })
+                };
+                let mut completed = false;
+                for cutoff in 0..32 {
+                    let reference = run(false, cutoff);
+                    assert_eq!(
+                        reference,
+                        run(true, cutoff),
+                        "poll {cutoff}, optimize={optimize}"
+                    );
+                    assert!(reference.1.is_empty());
+                    match reference.0 {
+                        Ok(status) => {
+                            assert_eq!(status, 42);
+                            assert!(cutoff >= 9);
+                            completed = true;
+                            break;
+                        }
+                        Err(error) => {
+                            assert_eq!(error.message, "R0001: execution cancelled");
+                            assert!(reference.2);
+                        }
+                    }
+                }
+                assert!(completed, "the selected arm never completed");
+            }
+        }
+    }
+
+    #[test]
     fn ordinary_and_controlled_nested_scopes_restore_the_outer_signal() {
         let outer = CancellationToken::new();
         let inner = CancellationToken::new();

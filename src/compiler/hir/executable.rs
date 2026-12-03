@@ -480,7 +480,7 @@ impl ExecutableModule {
         }
     }
 
-    pub(crate) fn has_straight_root_locals(&self) -> bool {
+    pub(crate) fn has_root_locals(&self) -> bool {
         matches!(self.entry, Some(Entry::ClosedAction { .. }))
             && self.code.first().is_some_and(|instruction| {
                 matches!(instruction.op, Instruction::PrepareRootLocal { .. })

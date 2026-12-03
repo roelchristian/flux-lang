@@ -21,7 +21,8 @@ struct Lower<'a> {
     symbols: HashMap<SymbolId, FunctionId>,
     globals: HashMap<SymbolId, GlobalSlot>,
     root_locals: HashMap<SymbolId, u16>,
-    straight_root: bool,
+    root_locals_frame: bool,
+    root_tail: Option<ExprId>,
     decls: Vec<Decl>,
     literal_bytes: usize,
     callable_types: HashMap<&'a Type, Ty>,
@@ -76,7 +77,8 @@ impl<'a> Lower<'a> {
             symbols: HashMap::new(),
             globals: HashMap::new(),
             root_locals: HashMap::new(),
-            straight_root: false,
+            root_locals_frame: false,
+            root_tail: None,
             decls: Vec::new(),
             literal_bytes: 0,
             callable_types: HashMap::new(),
@@ -107,12 +109,13 @@ impl<'a> Lower<'a> {
             .then(|| (origin, body, variables.clone()));
         let start = self.pc();
         self.root_locals.clear();
-        self.straight_root = false;
+        self.root_locals_frame = false;
+        self.root_tail = None;
         if let Origin::RootActionTail { scope } = origin {
             let ExprKind::Block { steps, .. } = &self.source.node(scope).kind else {
                 return None;
             };
-            self.straight_root = !steps.is_empty();
+            self.root_locals_frame = !steps.is_empty();
             for step in steps {
                 let (definition, slot) = root_local_definition(self.source, scope, step)?;
                 let span = definition.span;
@@ -133,10 +136,11 @@ impl<'a> Lower<'a> {
                     return None;
                 }
             }
+            self.root_tail = Some(body);
         }
         let last = self.expr(body, &locals, &mut registers, 0, None)?;
         if registers[usize::from(last.0)] != result
-            || self.straight_root && registers.len() > MAX_ROOT_LOCAL_REGISTERS
+            || self.root_locals_frame && registers.len() > MAX_ROOT_LOCAL_REGISTERS
         {
             return None;
         }
@@ -336,7 +340,7 @@ impl<'a> Lower<'a> {
         depth: usize,
         assigned: Option<Reg>,
     ) -> Option<Reg> {
-        if depth >= MAX_DEPTH || self.straight_root && depth >= MAX_ROOT_LOCAL_DEPTH {
+        if depth >= MAX_DEPTH || self.root_locals_frame && depth >= MAX_ROOT_LOCAL_DEPTH {
             return None;
         }
         let node = self.source.node(id);
@@ -367,7 +371,7 @@ impl<'a> Lower<'a> {
                 });
                 self.emit(id, Instruction::Constant { dest, value })?;
             }
-            ExprKind::Load(symbol) if self.straight_root => {
+            ExprKind::Load(symbol) if self.root_locals_frame => {
                 let slot = *self.root_locals.get(symbol)?;
                 if !root_local_read(self.source, id, slot) {
                     return None;
@@ -488,9 +492,12 @@ impl<'a> Lower<'a> {
                 branches,
                 otherwise,
             } => {
-                // Reserve only reached destinations; don't admit control
-                // that can jump past holes for an unselected alternative.
-                if self.straight_root {
+                // The bounded inline scratch can skip unselected register
+                // gaps without a tracked allocation. Only the authored tail,
+                // reached after every local store, gets one two-way choice.
+                if self.root_locals_frame
+                    && (depth != 0 || self.root_tail != Some(id) || branches.len() != 1)
+                {
                     return None;
                 }
                 let mut joins = Vec::with_capacity(branches.len());

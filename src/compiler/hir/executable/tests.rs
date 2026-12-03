@@ -735,7 +735,7 @@ fn closed_root_locals_verify_storage_order_visibility_and_provenance() {
     let source = "! =>\n    base := 20n\n    next := + base 2n\n    + base next\n";
     with_image(source, |ir, image| {
         assert!(image.closed_root_action().is_some());
-        assert!(image.has_straight_root_locals());
+        assert!(image.has_root_locals());
         let positions = |predicate: fn(&Instruction) -> bool| {
             image
                 .code
@@ -845,4 +845,49 @@ fn closed_root_locals_decline_forward_uses_and_unsupported_blocks() {
             assert!(verify::module(admitted, &image).is_err());
         }
     });
+}
+
+#[test]
+fn closed_root_local_tail_checks_both_edges_and_join_register() {
+    let source = include_str!("../../../../benchmarks/transitus/root-branch.flx");
+    with_image(source, |ir, image| {
+        assert!(image.has_root_locals());
+        assert!(image.closed_root_action().is_some());
+        let mut mutations = Vec::new();
+        for (index, item) in image.code.iter().enumerate() {
+            let replacement = match item.op {
+                Instruction::BranchFalse { cond, .. } => Instruction::BranchFalse {
+                    cond,
+                    next: Pc((index + 1) as u32), // true arm
+                },
+                Instruction::Jump(_) => Instruction::Jump(Pc((index + 1) as u32)), // false arm
+                Instruction::Move { dest, .. } => Instruction::Move { dest, source: dest },
+                _ => continue,
+            };
+            mutations.push((index, item.source, replacement));
+        }
+        assert_eq!(mutations.len(), 4); // one false edge, one join, two writes
+        for (index, source, replacement) in mutations {
+            let mut forged = lower::module(ir).unwrap();
+            forged.code[index].op = replacement;
+            let error = verify::module(ir, &forged).unwrap_err();
+            let diagnostic = error.structured().unwrap();
+            assert_eq!(diagnostic.category, crate::diagnostic::Category::InvalidHir);
+            assert_eq!(diagnostic.primary, ir.program().node(source).span);
+        }
+    });
+}
+
+#[test]
+fn closed_root_local_tail_declines_nested_and_multi_predicate_control() {
+    for tail in [
+        "? (= base 1n) (? (= base 2n) 3n 4n) base",
+        "? =>\n        = base 0n : 0n\n        = base 1n : 1n\n        _ : base",
+        "+ 1n (? (= base 0n) 0n base)",
+    ] {
+        let source = format!("! =>\n    base := 42n\n    {tail}\n");
+        let parsed = crate::parser::parse(&source).unwrap();
+        let prepared = prepare(&parsed, Mode::Script).unwrap();
+        assert!(lower::module(prepared.execution_ir()).is_none(), "{source}");
+    }
 }

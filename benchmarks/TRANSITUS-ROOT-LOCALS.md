@@ -2,8 +2,10 @@
 
 This opt-in Transitus checkpoint extends root suspensions in programs without top-level
 declarations to at most sixteen straight scalar value bindings and a natural/unit
-tail. It does not admit local functions, general evaluation steps,
-captures, opaque actions, or conditional bodies in this binding cohort.
+tail. The tail can contain one top-level scalar conditional with one
+Boolean predicate and two arms. Conditional initializers, nested or
+multi-predicate control, local functions, captures, opaque actions,
+and general evaluation steps remain outside this binding cohort.
 Unsupported entry plans decline before execution.
 
 Each verified declaration prepares its lexical slot at the original
@@ -25,6 +27,27 @@ Use `benchmarks/transitus/root-locals.flx` for an ordinary status-42
 script. Its opt-in audit must show two real local stores, a constructed
 and forced root, and zero HIR, fallback or legacy-root entries. Default
 execution is unchanged and the full Transitus gate is not weakened.
+
+For a root with local stores, only the authored tail can use the
+existing scalar conditional instructions. The verifier independently
+checks the predicate, the exact forward false and join edges, each
+arm's source and result type, and both writes to the same result
+register. It sees both arms, but the runtime leaves the conditional
+expression scope before entering only the selected arm. The unchosen
+arm cannot charge logical work, poll, read a slot, materialize a
+numeric literal, or produce a diagnostic. Skipped register positions
+are empty cells in the same bounded inline scratch, not a new lease.
+Both arms and every initializer must fit the existing 64-register
+and 16-scope proof, even if one arm never runs on a particular input.
+
+`benchmarks/transitus/root-branch.flx` exits 42 despite a fatal
+division in its unselected arm. Its ordinary and checked opt-in CLI
+runs each observed 23 executed instructions, one real local store,
+one root construction and force, and no HIR or fallback. Reversing
+the condition and branch order exercised the false edge with 22
+instructions. Independently selected division and exact numeric
+faults retained their authored spans. These are bounded debug
+observations; the default and full cutover gate remain unchanged.
 
 The inline bound is a limit on the admitted image, not a replacement
 for the caller's depth, frame, exact-number or work policy. A root outside

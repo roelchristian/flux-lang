@@ -339,7 +339,7 @@ pub(super) fn run_closed_root_action(
         let block_mark = eval.frames.len();
         let env = eval.block_frame(scope, suspension.parent, span)?;
         let entry_mark = eval.frames.len();
-        let value = if suspension.image.code.has_straight_root_locals() {
+        let value = if suspension.image.code.has_root_locals() {
             run_inline_root(eval, suspension.image, suspension.tail, env, entry_mark)?
         } else {
             run(
@@ -614,9 +614,11 @@ impl<'a> Machine<'a> {
 
     fn put(&mut self, reg: Reg, value: V, span: Span) -> R<()> {
         let index = self.index(reg, span)?;
-        if self.image.code.has_straight_root_locals() {
+        if self.image.code.has_root_locals() {
             // Do not lease registers of unvisited later initializers
-            // or the tail before an earlier authored failure can occur.
+            // or the tail before an earlier authored failure can occur. A
+            // taken branch can skip register indices; any gaps filled here
+            // are empty cells in the bounded inline array, not allocations.
             while self.regs.len() <= index {
                 self.regs.try_push(None).map_err(|why| error(span, why))?;
             }
@@ -753,7 +755,7 @@ impl<'a> Machine<'a> {
                         .map_err(|why| error(span, why))?;
                     if self.active.fresh {
                         let desc = &self.image.code.functions[self.active.function.0 as usize];
-                        if !self.image.code.has_straight_root_locals() {
+                        if !self.image.code.has_root_locals() {
                             for _ in usize::from(desc.arity)..desc.register_count() {
                                 self.regs.try_push(None).map_err(|why| error(span, why))?;
                             }

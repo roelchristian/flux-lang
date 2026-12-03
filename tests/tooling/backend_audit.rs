@@ -769,3 +769,143 @@ fn closed_root_locals_decline_deep_initializers_in_the_normal_cli() {
         assert_eq!(rows[0]["paths"]["root_local_binds"], 0);
     }
 }
+
+const ROOT_BRANCH: &str = include_str!("../../benchmarks/transitus/root-branch.flx");
+const ROOT_BRANCH_FALSE: &str = "! =>\n    base := 42n\n    ? (= base 41n) (// 1n 0n) base\n";
+
+const ROOT_BRANCH_NESTED: &str =
+    "! =>\n    base := 42n\n    ? (= base 42n) (? 0b (// 1n 0n) base) 0n\n";
+
+#[cfg(feature = "backend-audit")]
+#[test]
+fn closed_root_local_tail_runs_only_the_selected_arm_inside_vm() {
+    let dir = TempDir::new("root-branch-audit");
+    let root = dir.join("root.flx");
+    for (case, source) in [ROOT_BRANCH, ROOT_BRANCH_FALSE].into_iter().enumerate() {
+        fs::write(&root, source).unwrap();
+        for optimize in ["0", "1"] {
+            let trace = dir.join(format!("route-{case}-{optimize}.jsonl"));
+            let output = flux()
+                .arg(&root)
+                .env("FLUX_OPTIMIZE", optimize)
+                .env("FLUX_REGISTRUM", "1")
+                .env("FLUX_BACKEND_AUDIT", &trace)
+                .output()
+                .unwrap();
+            assert_eq!(output.status.code(), Some(42), "{output:?}");
+            assert!(output.stdout.is_empty() && output.stderr.is_empty());
+            let rows = read(&trace);
+            assert_eq!(rows.len(), 1);
+            assert_eq!(rows[0]["backend"], "vm");
+            assert_eq!(rows[0]["image_entries"], 1);
+            assert!(rows[0]["vm_instructions"].as_u64().unwrap() > 0);
+            for field in [
+                "hir_eval_entries",
+                "hir_fallback_entries",
+                "hir_root_action_entries",
+                "unsupported_entries",
+            ] {
+                assert_eq!(rows[0][field], 0, "{field}");
+            }
+            for path in [
+                "root_action_constructed",
+                "root_action_forced",
+                "root_local_binds",
+            ] {
+                assert_eq!(rows[0]["paths"][path], 1, "{path}");
+            }
+        }
+    }
+    // General control must decline before root execution, not replay a
+    // partly evaluated branch or leak a merely planned VM route.
+    fs::write(&root, ROOT_BRANCH_NESTED).unwrap();
+    let trace = dir.join("nested.jsonl");
+    let output = flux()
+        .arg(&root)
+        .env("FLUX_REGISTRUM", "1")
+        .env("FLUX_BACKEND_AUDIT", &trace)
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(42), "{output:?}");
+    assert!(output.stdout.is_empty() && output.stderr.is_empty());
+    let rows = read(&trace);
+    assert_eq!(rows.len(), 1);
+    let row = &rows[0];
+    assert_eq!(row["backend"], "hir");
+    assert_eq!(row["hir_root_action_entries"], 1);
+    assert_eq!(row["image_entries"], 0);
+    assert_eq!(row["paths"]["root_local_binds"], 0);
+}
+
+#[test]
+fn closed_root_local_tail_preserves_chosen_failure_and_budget_order() {
+    let dir = TempDir::new("root-branch-parity");
+    let root = dir.join("root.flx");
+    let mut dead = "// 1n 0n".to_owned();
+    for _ in 0..12 {
+        dead = format!("+ 1n ({dead})");
+    }
+    let large_skipped_true = format!("! =>\n    base := 42n\n    ? (= base 41n) ({dead}) base\n");
+    let div = "! =>\n    base := 42n\n    ? (= base 42n) (// 1n 0n) (* (* 8n 8n) 0n)\n";
+    let exact = "! =>\n    base := 42n\n    ? (= base 41n) (// 1n 0n) (* (* 8n 8n) 0n)\n";
+    for optimize in ["0", "1"] {
+        let compare = |source: &str, limit: &str, amount: usize| {
+            std::fs::write(&root, source).unwrap();
+            let run = |vm| {
+                flux()
+                    .arg(&root)
+                    .env("FLUX_OPTIMIZE", optimize)
+                    .env("FLUX_REGISTRUM", vm)
+                    .env(limit, amount.to_string())
+                    .output()
+                    .unwrap()
+            };
+            let reference = run("0");
+            let candidate = run("1");
+            assert_eq!(
+                (reference.status, &reference.stdout, &reference.stderr),
+                (candidate.status, &candidate.stdout, &candidate.stderr),
+                "{source}\noptimize={optimize}, {limit}={amount}"
+            );
+            reference
+        };
+        for source in [
+            ROOT_BRANCH,
+            ROOT_BRANCH_FALSE,
+            &large_skipped_true,
+            ROOT_BRANCH_NESTED,
+        ] {
+            for amount in 1..=12 {
+                compare(source, "FLUX_MAX_WORK", amount);
+            }
+            for amount in 1..=5 {
+                compare(source, "FLUX_MAX_DEPTH", amount);
+            }
+            for amount in [1, 2, 3] {
+                compare(source, "FLUX_MAX_FRAMES", amount);
+            }
+            assert_eq!(
+                compare(source, "FLUX_MAX_EXACT_BITS", 6).status.code(),
+                Some(42)
+            );
+        }
+        for amount in [1, 127, 128, 129, 255, 256, 512, 1024] {
+            let simple = compare(ROOT_BRANCH_FALSE, "FLUX_MAX_MEMORY", amount);
+            let skipped = compare(&large_skipped_true, "FLUX_MAX_MEMORY", amount);
+            assert_eq!(
+                (simple.status, simple.stdout, simple.stderr),
+                (skipped.status, skipped.stdout, skipped.stderr),
+                "unchosen true-arm scratch must not affect memory at {amount} bytes"
+            );
+        }
+        for (source, message, at) in [
+            (div, "division by zero", ":3:20:"),
+            (exact, "exact numeric resource bit limit", ":3:34:"),
+        ] {
+            let output = compare(source, "FLUX_MAX_EXACT_BITS", 6);
+            assert_eq!(output.status.code(), Some(1));
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            assert!(stderr.contains(message) && stderr.contains(at), "{stderr}");
+        }
+    }
+}
