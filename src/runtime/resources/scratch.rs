@@ -366,3 +366,6 @@ mod tests {
         assert_eq!(scope.tracked_live_bytes(), 0);
     }
 }
+
+#[cfg(test)]
+mod ordering_gate;
