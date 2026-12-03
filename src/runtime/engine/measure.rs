@@ -51,6 +51,11 @@ macro_rules! counters {
 counters! {
     hir_dispatches: HirDispatch,
     scalar_vm_instructions: ScalarVmInstruction,
+    vm_direct_calls: VmDirectCall,
+    vm_indirect_calls: VmIndirectCall,
+    vm_register_calls: VmRegisterCall,
+    vm_partial_calls: VmPartialCall,
+    vm_tail_transfers: VmTailTransfer,
     lexical_lookups: LexicalLookup,
     lexical_frame_probes: LexicalProbe,
     lexical_slot_reads: LexicalSlotRead,

@@ -290,6 +290,57 @@ impl Eval<'_> {
         Ok(())
     }
 
+    /// A verified contiguous register window already owns each operand.
+    /// Only unbound, root-owned declarations with closed primitive formals
+    /// and no shape guard may take this branch. Call charging, frame reuse,
+    /// and slot admission remain the same as in the inline application ABI.
+    pub(super) fn prepare_register_call(
+        &mut self,
+        callable: V,
+        window: &mut [Option<V>],
+        span: Span,
+        mark: usize,
+    ) -> R<(crate::hir::ExprId, usize)> {
+        self.begin_application(span, true)?;
+        let invalid = || invariant(span, "verified register call left its execution cohort");
+        let V::Fun(f) = callable else {
+            return Err(invalid());
+        };
+        let Function::User {
+            descriptor,
+            env: LexicalEnv::Linked(0),
+        } = &f.code
+        else {
+            return Err(invalid());
+        };
+        if f.bound.is_some()
+            || descriptor.formals.len() != window.len()
+            || descriptor.shape_contract.is_some()
+            || !matches!(descriptor.evidence, EvidencePlan::Closed)
+        {
+            return Err(invalid());
+        }
+        self.record(Event::ClosedInstanceCall);
+        let body = descriptor.body;
+        let layout = self.entry_layout(body, span)?;
+        // The independent executable verifier established primitive input
+        // types for the entire window. There is no instance or shape state.
+        let slots = self.frames.reclaim_scalar_tail(mark, 0, &[], Some(layout));
+        if slots.is_some() {
+            self.record(Event::ReusedLexicalSlots);
+        }
+        let scope = self.frame_with_slots(
+            LexicalEnv::Linked(0),
+            layout,
+            span,
+            slots.unwrap_or_default(),
+        )?;
+        for (index, cell) in window.iter_mut().enumerate() {
+            self.put_slot(scope, index, cell.take().ok_or_else(invalid)?, span)?;
+        }
+        Ok((body, scope))
+    }
+
     /// Evaluate operands before reaching this point. Native callbacks and
     /// partial applications complete immediately. Only a saturated user call
     /// yields a jump to its admitted body instead of recursively invoking it.

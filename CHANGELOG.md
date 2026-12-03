@@ -20,6 +20,11 @@ for later snapshots.
 
 ## Unreleased
 
+- **Machina VII (0.91.04):** Verify contiguous application windows, closed
+  first-order indirect calls and partial application in the experimental VM.
+  Saturated wide scalar calls transfer register values without an argument
+  vector. Shape-bearing calls keep the reference admission and return checks.
+
 - **Machina VII (0.91.03):** Execute the verified closed scalar register image
   with iterative continuations behind the developer-only Registrum switch.
 

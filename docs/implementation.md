@@ -387,6 +387,26 @@ register/continuation leases raise tracked peak memory in some workloads; the
 prototype does not claim lower RSS or superior throughput. A failed lease
 after execution begins is fatal, not a reason to attempt the expression twice.
 
+Vocatio III adds verified contiguous operand windows, first-order callable
+references, partial application, and ordinary indirect `@` to this cohort.
+A callable can come from an admitted root declaration, an initialized
+callable-valued root binding, a case arm, or a checked partial application.
+The verifier checks reference ownership, exact closed signatures, and
+the full ordered source expressions in each register window. Named direct
+calls still resolve the callable before evaluating operands. Indirect
+calls evaluate the callable expression first and use the same checked
+application ABI as the reference. A partial constructs its retained prefix
+without invoking the body. The register path for a saturated root call of
+more than two primitive arguments transfers operands straight into its
+checked lexical slots, without a transient argument or type vector.
+
+This is deliberately not general closure execution. Callable inputs,
+anonymous closures, shape-bearing signatures and tuple-spreading forms
+remain outside the image. Their reference calls retain their existing
+shape admission, pending return guards and execution boundaries. A
+prebound prefix still has its existing tracked allocation contract.
+See the [Vocatio counter fixture](../benchmarks/VOCATIO.md).
+
 With `FLUX_EXECUTION_METRICS=1 flux phases FILE`, the
 `scalar_vm_instructions` row is zero in reference or declined runs and counts
 actual instruction dispatches in the experiment. This is not a work-unit
