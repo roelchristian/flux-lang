@@ -223,7 +223,7 @@ impl Cursor {
                 _ => return Ok(None),
             },
             (V::Record(x), V::Record(y)) => {
-                let (name, v) = &x[i];
+                let (name, v) = x.get(i).expect("checked record index");
                 let Some(w) = record_field(y, i, name, meter)? else {
                     return Ok(None);
                 };
@@ -276,7 +276,7 @@ fn find_key_with<'a>(
 }
 
 fn record_field<'a>(
-    fields: &'a [(Box<str>, V)],
+    fields: &'a super::Record,
     index: usize,
     name: &str,
     meter: Option<&CompareMeter>,
@@ -285,11 +285,11 @@ fn record_field<'a>(
         debit(meter, 1 + equality_bytes(label, name))?;
         Ok(label == name)
     };
-    let (field, value) = &fields[index];
+    let (field, value) = fields.get(index).expect("checked record index");
     if same(field)? {
         return Ok(Some(value));
     }
-    for (field, value) in fields {
+    for (field, value) in fields.iter() {
         if same(field)? {
             return Ok(Some(value));
         }
@@ -322,7 +322,9 @@ fn borrowed_record_key_equal(
 
 fn atomic_equal(a: &V, b: &V) -> Option<bool> {
     Some(match (a, b) {
-        (V::Exact(a), V::Exact(b)) => a.n == b.n && a.d == b.d,
+        (V::Exact(a), V::Exact(b)) => {
+            a.numerator() == b.numerator() && a.denominator() == b.denominator()
+        }
         (V::Exact(_) | V::Wide(_), V::Exact(_) | V::Wide(_)) => {
             order(a, b).is_ok_and(|v| v.is_eq())
         }
@@ -372,7 +374,7 @@ pub(in crate::hir_eval) fn key_with_budget(v: &V, budget: &mut usize, depth: usi
     }
     *budget = budget.checked_sub(std::mem::size_of::<Key>())?;
     Some(match v {
-        V::Exact(x) => Key::Num(x.n, x.d),
+        V::Exact(x) => Key::Num(x.numerator(), x.denominator()),
         V::Wide(_) => {
             let q = wide::ratio(v).ok()?;
             let bytes = (q.numer().bits() + q.denom().bits()).div_ceil(8);
@@ -405,7 +407,10 @@ pub(in crate::hir_eval) fn key_with_budget(v: &V, budget: &mut usize, depth: usi
             entries.try_reserve_exact(fields.len()).ok()?;
             for (name, value) in fields.iter() {
                 *budget = budget.checked_sub(name.len())?;
-                entries.push((name.clone(), key_with_budget(value, budget, depth + 1)?));
+                entries.push((
+                    Box::<str>::from(name),
+                    key_with_budget(value, budget, depth + 1)?,
+                ));
             }
             entries.sort_unstable_by(|a, b| a.0.cmp(&b.0));
             Key::Record(entries.into_boxed_slice())

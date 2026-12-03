@@ -69,3 +69,34 @@ logical/depth/frame/exact, 38 live-route profile, 510 active-memory,
 696 same-layout suffix and 248 legacy/native stack comparisons. The
 measured legacy action recursion boundary stayed unchanged in debug
 across both execution and optimization modes.
+
+## Reusable ordinary suspensions
+
+The same opt-in root now admits one stored, plain, step-free
+suspension whose scalar body is independent of its creator's activation.
+The action value keeps the original authored block and lexical owner;
+constructing it creates no child frame and does not run its body.
+The separately verified descriptor identifies the block body once.
+Only explicit checked force of a ready action slot can enter that
+body. Repeated force creates a fresh block scope rather than memoizing
+a result.
+
+The ordinary root and explicit nested force use the same block-frame
+admission, ownership and force polls. Explicit force preserves its
+caller's live expression scope, charges the force after its operand,
+and resumes the caller only after the child result, scope cleanup
+and post-force poll. The two live blocks fit the existing inline
+scratch: at most 64 registers in total and eight nested expression
+scopes per block. This admission bound does not replace the caller's
+work, exact-number, depth, frame or memory limits. Capturing blocks,
+typed scopes and context actions, multiple nested declarations,
+and native host effects still decline before execution.
+
+The ordinary and checked CLI runs of `benchmarks/transitus/ordinary-suspension.flx`
+exit 42 with one constructed action and two actual body entries and
+returns. The audit must show no HIR dispatch or fallback. The retained
+frame limit of three suffices for sequential re-forcing; a smaller
+limit identifies the authored nested block before running its body.
+A separate unforced division-by-zero body stays inert and reports one
+construction and no body entry. These are debug parity observations,
+not release performance or a cutover receipt.

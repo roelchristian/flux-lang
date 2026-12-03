@@ -226,7 +226,7 @@ fn fields(
         let name = by_name.keys().min().expect("unexpected field");
         return Err(shape(format!("unexpected JSON field {name:?}")));
     }
-    Ok(V::Record(out))
+    Ok(V::named_record(out))
 }
 
 fn read(

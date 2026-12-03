@@ -21,15 +21,56 @@ pub(in crate::hir_eval) enum Domain {
     Rational,
     Decimal,
 }
+// Storage only: retain both 128-bit components without requiring i128's
+// 16-byte alignment in every general value slot. All arithmetic still uses
+// native i128/u128. Convert by value: no unaligned references, boxing, or
+// architecture-dependent byte reinterpretation.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+struct Limbs([u64; 2]);
+impl Limbs {
+    #[inline]
+    const fn from_i128(value: i128) -> Self {
+        let bits = value as u128;
+        Self([bits as u64, (bits >> 64) as u64])
+    }
+
+    #[inline]
+    const fn into_i128(self) -> i128 {
+        ((self.0[0] as u128) | ((self.0[1] as u128) << 64)) as i128
+    }
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(in crate::hir_eval) struct Exact {
-    pub(in crate::hir_eval) n: i128,
-    pub(in crate::hir_eval) d: i128,
+    numer: Limbs,
+    denom: Limbs,
     pub(in crate::hir_eval) domain: Domain,
 }
 impl Exact {
+    /// Construct a fraction whose normalization and range were already
+    /// established by the producing arithmetic.
+    #[inline]
+    pub(in crate::hir_eval) const fn from_reduced(n: i128, d: i128, domain: Domain) -> Self {
+        debug_assert!(d > 0);
+        Self {
+            numer: Limbs::from_i128(n),
+            denom: Limbs::from_i128(d),
+            domain,
+        }
+    }
+
+    #[inline]
+    pub(in crate::hir_eval) const fn numerator(&self) -> i128 {
+        self.numer.into_i128()
+    }
+
+    #[inline]
+    pub(in crate::hir_eval) const fn denominator(&self) -> i128 {
+        self.denom.into_i128()
+    }
+
     pub(in crate::hir_eval) fn integer(n: i128, domain: Domain) -> Self {
-        Self { n, d: 1, domain }
+        Self::from_reduced(n, 1, domain)
     }
     pub(in crate::hir_eval) fn new(n: i128, d: i128, domain: Domain) -> NumericResult<Self> {
         if d == 0 {
@@ -52,22 +93,22 @@ impl Exact {
         } else {
             (n, d)
         };
-        Ok(Self { n, d, domain })
+        Ok(Self::from_reduced(n, d, domain))
     }
     pub(in crate::hir_eval) fn integral(self) -> NumericResult<i128> {
-        if self.d == 1 {
-            Ok(self.n)
+        if self.denominator() == 1 {
+            Ok(self.numerator())
         } else {
             Err("expected an integral value")
         }
     }
     /// Round the exact quotient once, to nearest binary64, ties to even.
     fn real(self) -> f64 {
-        if self.n == 0 {
+        if self.numerator() == 0 {
             return 0.0;
         }
-        let n = self.n.unsigned_abs();
-        let d = self.d as u128;
+        let n = self.numerator().unsigned_abs();
+        let d = self.denominator() as u128;
         let mut exponent = d.leading_zeros() as i32 - n.leading_zeros() as i32;
         if if exponent >= 0 {
             n < (d << exponent)
@@ -101,7 +142,7 @@ impl Exact {
                 exponent += 1;
             }
         }
-        let sign = u64::from(self.n < 0) << 63;
+        let sign = u64::from(self.numerator() < 0) << 63;
         let exponent = ((exponent + 1023) as u64) << 52;
         f64::from_bits(sign | exponent | (significand & ((1u64 << 52) - 1)))
     }
@@ -151,10 +192,10 @@ impl Exact {
         Self::new(signed, denominator, Domain::Rational)
     }
     pub(in crate::hir_eval) fn as_domain(self, domain: Domain) -> NumericResult<Exact> {
-        if domain == Domain::Natural && (self.n < 0 || self.d != 1) {
+        if domain == Domain::Natural && (self.numerator() < 0 || self.denominator() != 1) {
             return Err("cannot represent value as n");
         }
-        if domain == Domain::Integer && self.d != 1 {
+        if domain == Domain::Integer && self.denominator() != 1 {
             return Err("cannot represent value as z");
         }
         Ok(Self { domain, ..self })
@@ -165,9 +206,9 @@ impl Exact {
         let mul = |a: i128, b: i128| a.checked_mul(b).ok_or(OVERFLOW);
         match op {
             Add | Sub => {
-                let g = gcd(self.d as u128, b.d as u128) as i128;
-                let a = mul(self.n, b.d / g)?;
-                let c = mul(b.n, self.d / g)?;
+                let g = gcd(self.denominator() as u128, b.denominator() as u128) as i128;
+                let a = mul(self.numerator(), b.denominator() / g)?;
+                let c = mul(b.numerator(), self.denominator() / g)?;
                 let n = if op == Add {
                     a.checked_add(c)
                 } else {
@@ -177,29 +218,40 @@ impl Exact {
                 if domain == Natural && n < 0 {
                     return Err("natural subtraction underflow");
                 }
-                Self::new(n, mul(self.d / g, b.d)?, domain)
+                Self::new(n, mul(self.denominator() / g, b.denominator())?, domain)
             }
             Mul => {
-                let g = gcd(self.n.unsigned_abs(), b.d as u128) as i128;
-                let h = gcd(b.n.unsigned_abs(), self.d as u128) as i128;
-                Self::new(mul(self.n / g, b.n / h)?, mul(self.d / h, b.d / g)?, domain)
+                let g = gcd(self.numerator().unsigned_abs(), b.denominator() as u128) as i128;
+                let h = gcd(b.numerator().unsigned_abs(), self.denominator() as u128) as i128;
+                Self::new(
+                    mul(self.numerator() / g, b.numerator() / h)?,
+                    mul(self.denominator() / h, b.denominator() / g)?,
+                    domain,
+                )
             }
             Div => {
-                if b.n == 0 {
+                if b.numerator() == 0 {
                     return Err(DIV_BY_ZERO);
                 }
-                if self.n == 0 {
+                if self.numerator() == 0 {
                     return Ok(Self::integer(0, Rational));
                 }
-                let g = gcd(self.n.unsigned_abs(), b.n.unsigned_abs());
+                let g = gcd(
+                    self.numerator().unsigned_abs(),
+                    b.numerator().unsigned_abs(),
+                );
                 let (a, c) = if g == 1u128 << 127 {
                     (1, 1)
                 } else {
                     let g = g as i128;
-                    (self.n / g, b.n / g)
+                    (self.numerator() / g, b.numerator() / g)
                 };
-                let h = gcd(self.d as u128, b.d as u128) as i128;
-                Self::new(mul(a, b.d / h)?, mul(self.d / h, c)?, Rational)
+                let h = gcd(self.denominator() as u128, b.denominator() as u128) as i128;
+                Self::new(
+                    mul(a, b.denominator() / h)?,
+                    mul(self.denominator() / h, c)?,
+                    Rational,
+                )
             }
             Quotient | Remainder => {
                 let a = self.integral()?;
@@ -256,15 +308,15 @@ impl Exact {
                 reverse = !reverse;
             }
         }
-        match (self.n < 0, b.n < 0) {
+        match (self.numerator() < 0, b.numerator() < 0) {
             (true, false) => Ordering::Less,
             (false, true) => Ordering::Greater,
             (negative, _) => {
                 let c = positive(
-                    self.n.unsigned_abs(),
-                    self.d as u128,
-                    b.n.unsigned_abs(),
-                    b.d as u128,
+                    self.numerator().unsigned_abs(),
+                    self.denominator() as u128,
+                    b.numerator().unsigned_abs(),
+                    b.denominator() as u128,
                 );
                 if negative {
                     c.reverse()
@@ -433,17 +485,12 @@ pub(in crate::hir_eval) fn exact_unary(op: CoreOp, v: &V, d: Domain) -> NumericR
     }
     if let V::Exact(n) = v {
         let num = if op == CoreOp::Abs {
-            n.n.checked_abs()
+            n.numerator().checked_abs()
         } else {
-            n.n.checked_neg()
+            n.numerator().checked_neg()
         };
         if let Some(i) = num {
-            return wide::guard_inline(Exact {
-                n: i,
-                d: n.d,
-                domain: d,
-            })
-            .map(V::Exact);
+            return wide::guard_inline(Exact::from_reduced(i, n.denominator(), d)).map(V::Exact);
         }
     }
     let _scratch = wide::unary_scratch(v)?;

@@ -192,7 +192,9 @@ fn compact_key(value: V, kind: Prim) -> Option<u128> {
     // Transform compact keys into monotone unsigned integers. This keeps the
     // common lexicographic comparator allocation-free and infallible.
     match (value, kind) {
-        (V::Exact(n), Prim::Z | Prim::N) if n.d == 1 => Some((n.n as u128) ^ (1 << 127)),
+        (V::Exact(n), Prim::Z | Prim::N) if n.denominator() == 1 => {
+            Some((n.numerator() as u128) ^ (1 << 127))
+        }
         (V::Real(radix), Prim::R) if radix.is_finite() => {
             // Flux considers both signs of zero equal, including stability
             // when +/- zero appear in different rows of a descending sort.

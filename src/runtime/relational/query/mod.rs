@@ -568,7 +568,7 @@ pub(in crate::hir_eval) fn apply(
                 return Err(invariant(span, "query profile materialized no table"));
             };
             let count = |count: usize| exact_i128(count as i128, Domain::Natural);
-            Ok(V::Record(SharedValues::from([
+            Ok(V::named_record(SharedValues::from([
                 (
                     "plan".into(),
                     V::String(

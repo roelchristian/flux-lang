@@ -170,6 +170,41 @@ impl<'a> Verify<'a> {
                     body: *body,
                     formals: &[],
                 });
+                // Derive the nested owner from the admitted source, not
+                // from the emitter's function ordering or operand encoding.
+                for step in steps {
+                    let (definition, _) = root_local_definition(source, scope, step)
+                        .ok_or_else(|| invalid("unsupported definition in closed root"))?;
+                    let Some((body, ty)) = nested_action_body(source, definition.body) else {
+                        continue;
+                    };
+                    if result.owners.len() != 1 {
+                        return Err(invalid("a root can own only one nested suspension"));
+                    }
+                    let nested = image
+                        .functions
+                        .get(1)
+                        .ok_or_else(|| invalid("missing nested action body"))?;
+                    let origin = Origin::NestedActionBody {
+                        scope: definition.body,
+                    };
+                    if nested.origin != origin
+                        || nested.arity != 0
+                        || !nested.variables.is_empty()
+                        || nested.result != ty
+                        || nested.register_count()
+                            > MAX_ROOT_LOCAL_REGISTERS - function.register_count()
+                    {
+                        return Err(invalid(
+                            "nested action body owner, signature or scratch bound mismatch",
+                        ));
+                    }
+                    result.owners.push(Owner {
+                        origin,
+                        body,
+                        formals: &[],
+                    });
+                }
             }
             (Some(body), Some(Entry::Scalar(entry))) if entry.0 as usize == result.owners.len() => {
                 let function = image
@@ -309,12 +344,24 @@ impl<'a> Verify<'a> {
         Ok(())
     }
 
+    fn nested_owner(&self) -> Option<Owner<'_>> {
+        self.owners
+            .get(1)
+            .copied()
+            .filter(|owner| matches!(owner.origin, Origin::NestedActionBody { .. }))
+    }
+
     fn frame_type(&self, ty: &Type, frame: &Frame<'_>) -> Option<Ty> {
         if self.image.islands {
             return scalar(ty).or_else(|| match ty {
                 Type::Var(id) if frame.info.variables.contains(id) => Some(Ty::Variable(*id)),
                 _ => self.whole_types.get(ty).copied(),
             });
+        }
+        if frame.root_locals_frame && self.nested_owner().is_some() {
+            if let Some(ty) = suspension_type(ty) {
+                return Some(ty);
+            }
         }
         self.ty(ty)
     }
@@ -438,7 +485,8 @@ impl<'a> Verify<'a> {
                             span,
                         },
                     )?;
-                    let ty = scalar(&definition.scheme.ty)
+                    let ty = self
+                        .frame_type(&definition.scheme.ty, &frame)
                         .ok_or_else(|| invalid("invalid root binding type"))?;
                     if frame
                         .root_locals
@@ -500,7 +548,11 @@ impl<'a> Verify<'a> {
     ) -> Result<Reg, Error> {
         let node = self.source.node(id);
         let invalid = |message| diagnose(node.span, message);
-        if depth >= MAX_DEPTH || frame.root_locals_frame && depth >= MAX_ROOT_LOCAL_DEPTH {
+        let nested = self.nested_owner().map(|owner| owner.origin);
+        if depth >= MAX_DEPTH
+            || frame.root_locals_frame && depth >= MAX_ROOT_LOCAL_DEPTH
+            || nested.is_some() && depth >= MAX_SUSPENDED_BODY_DEPTH
+        {
             return Err(invalid("expression nesting exceeds executable limit"));
         }
         let Some(ty) = self.frame_type(&node.ty, frame) else {
@@ -593,6 +645,49 @@ impl<'a> Verify<'a> {
                     return Err(invalid("reference type mismatch"));
                 }
                 self.expect(id, frame, Instruction::Reference { dest, function })?;
+            }
+            ExprKind::Block {
+                suspended: true, ..
+            } if frame.root_locals_frame && depth == 0 => {
+                if nested != Some(Origin::NestedActionBody { scope: id })
+                    || frame.checking_root_tail
+                    || suspension_type(&node.ty) != Some(ty)
+                {
+                    return Err(invalid(
+                        "suspension does not name the checked local action owner",
+                    ));
+                }
+                self.expect(
+                    id,
+                    frame,
+                    Instruction::SuspendBlock {
+                        dest,
+                        function: FunctionId(1),
+                    },
+                )?;
+            }
+            ExprKind::Call(Target::Builtin(CoreOp::Execute), args)
+                if frame.root_locals_frame && nested.is_some() =>
+            {
+                let [source] = args.as_slice() else {
+                    return Err(invalid("block force requires exactly one operand"));
+                };
+                let Ty::Scalar(result) = ty else {
+                    return Err(invalid("block force requires a scalar result"));
+                };
+                let operand = self.source.node(*source);
+                if self.image.functions[1].result != ty
+                    || suspension_type(&operand.ty) != Some(Ty::Suspended(result))
+                    || !matches!(operand.kind, ExprKind::Load(_))
+                    || node.lift_mode.is_some()
+                    || !matches!(&node.evidence, Some(Operation::Builtin(name)) if name == "!")
+                {
+                    return Err(invalid(
+                        "force does not read the checked action with its exact result type",
+                    ));
+                }
+                let action = self.expression(*source, frame, depth + 1, None)?;
+                self.expect(id, frame, Instruction::ForceBlock { dest, action })?;
             }
             ExprKind::Call(target, args) => {
                 let site = CallId(self.site as u32);

@@ -909,3 +909,148 @@ fn closed_root_local_tail_preserves_chosen_failure_and_budget_order() {
         }
     }
 }
+
+const ORDINARY_SUSPENSION: &str =
+    include_str!("../../benchmarks/transitus/ordinary-suspension.flx");
+const UNUSED_SUSPENSION: &str = "! =>\n    step := ! =>\n        // 1n 0n\n    42n\n";
+const FAILING_SUSPENSION: &str = "! =>\n    step := ! =>\n        // 1n 0n\n    ! step\n";
+
+#[cfg(feature = "backend-audit")]
+#[test]
+fn ordinary_suspension_is_inert_then_returns_through_fresh_vm_forces() {
+    let dir = TempDir::new("ordinary-suspension-audit");
+    let path = dir.join("root.flx");
+    for (case, (source, status, frames, entries, returns)) in [
+        (ORDINARY_SUSPENSION, 42, "3", 2, 2),
+        (UNUSED_SUSPENSION, 42, "2", 0, 0),
+        (FAILING_SUSPENSION, 1, "2", 0, 0),
+        (FAILING_SUSPENSION, 1, "3", 1, 0),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        fs::write(&path, source).unwrap();
+        for opt in ["0", "1"] {
+            let trace = dir.join(format!("force-{case}-{opt}.jsonl"));
+            let output = flux()
+                .arg(&path)
+                .env("FLUX_REGISTRUM", "1")
+                .env("FLUX_OPTIMIZE", opt)
+                .env("FLUX_MAX_FRAMES", frames)
+                .env("FLUX_BACKEND_AUDIT", &trace)
+                .output()
+                .unwrap();
+            assert_eq!(output.status.code(), Some(status), "{source}\n{output:?}");
+            assert!(output.stdout.is_empty());
+            let rows = read(&trace);
+            assert_eq!(rows.len(), 1);
+            let row = &rows[0];
+            assert_eq!(row["backend"], "vm");
+            assert_eq!(row["image_entries"], 1);
+            for field in [
+                "hir_eval_entries",
+                "hir_fallback_entries",
+                "hir_root_action_entries",
+                "unsupported_entries",
+            ] {
+                assert_eq!(row[field], 0, "{field}");
+            }
+            assert_eq!(row["paths"]["nested_action_constructed"], 1);
+            assert_eq!(row["paths"]["nested_action_entered"], entries);
+            assert_eq!(row["paths"]["nested_action_returned"], returns);
+        }
+    }
+
+    for (case, (source, status, stdout)) in [
+        (
+            "! =>\n    base := 20n\n    step := ! =>\n        + base 1n\n    ! step\n",
+            21,
+            &b""[..],
+        ),
+        (
+            "! =>\n    step := ! =>\n        shown := ! print 7n\n        21n\n    ! step\n",
+            21,
+            &b"7\n"[..],
+        ),
+        (
+            "! =>\n    one := ! =>\n        21n\n    two := ! =>\n        21n\n    + (! one) (! two)\n",
+            42,
+            &b""[..],
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        fs::write(&path, source).unwrap();
+        let trace = dir.join(format!("fallback-{case}.jsonl"));
+        let output = flux()
+            .arg(&path)
+            .env("FLUX_REGISTRUM", "1")
+            .env("FLUX_BACKEND_AUDIT", &trace)
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(status), "{source}\n{output:?}");
+        assert_eq!(output.stdout, stdout);
+        assert!(output.stderr.is_empty());
+        let rows = read(&trace);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0]["backend"], "hir");
+        assert_eq!(rows[0]["hir_root_action_entries"], 1);
+        assert_eq!(rows[0]["paths"]["nested_action_constructed"], 0);
+        assert_eq!(rows[0]["paths"]["nested_action_returned"], 0);
+    }
+}
+
+#[test]
+fn ordinary_suspension_preserves_work_frame_and_authored_failure_order() {
+    let dir = TempDir::new("ordinary-suspension-parity");
+    let path = dir.join("root.flx");
+    for optimize in ["0", "1"] {
+        let compare = |source: &str, key: &str, limit: usize| {
+            std::fs::write(&path, source).unwrap();
+            let run = |vm| {
+                flux()
+                    .arg(&path)
+                    .env("FLUX_REGISTRUM", vm)
+                    .env("FLUX_OPTIMIZE", optimize)
+                    .env(key, limit.to_string())
+                    .output()
+                    .unwrap()
+            };
+            let old = run("0");
+            let new = run("1");
+            assert_eq!(
+                (old.status, &old.stdout, &old.stderr),
+                (new.status, &new.stdout, &new.stderr),
+                "{source}\n{optimize} {key}={limit}"
+            );
+            old
+        };
+        for work in 1..=21 {
+            let output = compare(ORDINARY_SUSPENSION, "FLUX_MAX_WORK", work);
+            assert_eq!(output.status.code(), Some(if work < 20 { 1 } else { 42 }));
+        }
+        for depth in 1..=5 {
+            compare(ORDINARY_SUSPENSION, "FLUX_MAX_DEPTH", depth);
+        }
+        for memory in [1, 127, 128, 255, 256, 384, 512, 1024] {
+            compare(ORDINARY_SUSPENSION, "FLUX_MAX_MEMORY", memory);
+            compare(UNUSED_SUSPENSION, "FLUX_MAX_MEMORY", memory);
+        }
+        assert_eq!(
+            compare(UNUSED_SUSPENSION, "FLUX_MAX_FRAMES", 2)
+                .status
+                .code(),
+            Some(42)
+        );
+        for (frames, text, span) in [
+            (2, "frame limit", ":2:13:"),
+            (3, "division by zero", ":3:9:"),
+        ] {
+            let error = compare(FAILING_SUSPENSION, "FLUX_MAX_FRAMES", frames);
+            assert_eq!(error.status.code(), Some(1));
+            let stderr = String::from_utf8_lossy(&error.stderr);
+            assert!(stderr.contains(text) && stderr.contains(span), "{stderr}");
+        }
+    }
+}

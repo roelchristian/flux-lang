@@ -1,0 +1,6 @@
+! =>
+    step := ! =>
+        + 20n 1n
+    a := ! step
+    b := ! step
+    + a b

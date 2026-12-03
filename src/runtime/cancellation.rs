@@ -427,6 +427,55 @@ loop(n:n, acc:n):n := ? =>
     }
 
     #[test]
+    fn ordinary_suspension_cancellation_matches_the_second_force_and_return() {
+        use crate::{
+            semantic::{prepare, Mode},
+            FsInput, RuntimeOptions,
+        };
+        let source = include_str!("../../benchmarks/transitus/ordinary-suspension.flx");
+        let parsed = crate::parser::parse(source).unwrap();
+        let prepared = prepare(&parsed, Mode::Script).unwrap();
+        let execute = |enabled, cutoff| {
+            crate::hir_eval::with_registrum(enabled, || {
+                CANCEL_IN_POLLS.set(Some(cutoff));
+                let token = CancellationToken::new();
+                let mut output = Vec::new();
+                let result = prepared.run_with_host_cancellation(
+                    &mut FsInput,
+                    &mut std::io::empty(),
+                    &[],
+                    &mut output,
+                    RuntimeOptions::default(),
+                    &token,
+                );
+                CANCEL_IN_POLLS.set(None);
+                (
+                    result.map(|result| result.status),
+                    output,
+                    token.is_cancelled(),
+                )
+            })
+        };
+        for cutoff in 0..64 {
+            let reference = execute(false, cutoff);
+            assert_eq!(reference, execute(true, cutoff), "force poll {cutoff}");
+            assert!(reference.1.is_empty());
+            match reference.0 {
+                Ok(status) => {
+                    assert_eq!(status, 42);
+                    assert!(cutoff >= 24, "must reach both forces and returns");
+                    return;
+                }
+                Err(error) => {
+                    assert_eq!(error.message, "R0001: execution cancelled");
+                    assert!(reference.2);
+                }
+            }
+        }
+        panic!("the re-forced suspension never completed");
+    }
+
+    #[test]
     fn ordinary_and_controlled_nested_scopes_restore_the_outer_signal() {
         let outer = CancellationToken::new();
         let inner = CancellationToken::new();

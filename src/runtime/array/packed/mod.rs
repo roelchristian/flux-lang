@@ -76,8 +76,9 @@ packed!(
     int_slice,
     pack_int_reserved,
     |v: &V| match v {
-        V::Exact(n) if n.d == 1 && matches!(n.domain, Domain::Integer | Domain::Natural) =>
-            i64::try_from(n.n).ok(),
+        V::Exact(n)
+            if n.denominator() == 1 && matches!(n.domain, Domain::Integer | Domain::Natural) =>
+            i64::try_from(n.numerator()).ok(),
         _ => None,
     },
     |x| exact_i128(i128::from(x), Domain::Integer)
@@ -88,7 +89,8 @@ packed!(
     nat_slice,
     pack_nat_reserved,
     |v: &V| match v {
-        V::Exact(n) if n.d == 1 && n.domain == Domain::Natural => u64::try_from(n.n).ok(),
+        V::Exact(n) if n.denominator() == 1 && n.domain == Domain::Natural =>
+            u64::try_from(n.numerator()).ok(),
         _ => None,
     },
     |x| exact_i128(i128::from(x), Domain::Natural)

@@ -153,3 +153,22 @@ empty:#.{a:z,b:z} := #[]
     )
     .accepts("{a := 1; b := 2}\n#[{label := site; a := 1; b := 2}]\n[(label, s) (a, z) (b, z)]\n");
 }
+
+#[test]
+fn closed_and_open_projections_preserve_reordered_records() {
+    program(
+        r#"
+closed(row:.{first:z, second:z}):z := .first row
+selector:.{first:z,second:z} -> z := &.second
+open(row) := .first row
+normal := .{ first := 1z, second := 2z }
+reversed := .{ second := 4z, first := 3z }
+!^ =>
+    ! print (closed normal, closed reversed, @ selector normal, @ selector reversed)
+    ! print (open reversed, reversed)
+    ! print (== normal .{ second := 2z, first := 1z })
+    ! print (rec.merge .{ prefix := 7z } reversed)
+"#,
+    )
+    .accepts("(1, 3, 2, 4)\n(3, {second := 4; first := 3})\n1b\n{prefix := 7; second := 4; first := 3}\n");
+}

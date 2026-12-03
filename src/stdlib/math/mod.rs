@@ -24,14 +24,12 @@ fn natural(n: usize) -> V {
 /// Construct a checked math result record, reserving field-label and slot
 /// bytes before allocating either. Keep the caller's field order and span.
 fn record<const N: usize>(fields: [(&'static str, V); N], span: Span) -> R<V> {
-    let lengths = fields.each_ref().map(|(name, _)| name.len());
-    Ok(V::Record(resources::SharedValues::try_named(
+    let labels = fields.each_ref().map(|(name, _)| *name);
+    Ok(V::Record(crate::hir_eval::value::Record::pack_at(
         N,
-        lengths.into_iter(),
+        labels.into_iter(),
         span,
-        fields
-            .into_iter()
-            .map(|(name, value)| Ok((name.into(), value))),
+        fields.into_iter().map(|(_, value)| Ok(value)),
     )?))
 }
 

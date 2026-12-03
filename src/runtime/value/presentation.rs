@@ -331,8 +331,10 @@ impl Presenter {
         }
         let child = depth + 1;
         match value {
-            V::Exact(n) if n.d == 1 => self.output.atom(&n.n.to_string()),
-            V::Exact(n) => self.output.atom(&format!("{}/{}", n.n, n.d)),
+            V::Exact(n) if n.denominator() == 1 => self.output.atom(&n.numerator().to_string()),
+            V::Exact(n) => self
+                .output
+                .atom(&format!("{}/{}", n.numerator(), n.denominator())),
             V::Wide(n) => self.wide(n.repr()),
             V::Real(n) => self.number(*n),
             V::Complex([re, im]) => {
@@ -353,9 +355,10 @@ impl Presenter {
                 self.collection(xs.len(), ("[", " ", "]"), |p, i| p.value(&xs[i], child))
             }
             V::Record(fields) => self.collection(fields.len(), (".{ ", "; ", " }"), |p, i| {
-                p.escaped(&fields[i].0, None)?;
+                let (name, value) = fields.get(i).expect("checked record index");
+                p.escaped(name, None)?;
                 p.output.write_str(" := ")?;
-                p.value(&fields[i].1, child)
+                p.value(value, child)
             }),
             V::Dict(entries) => self.collection(entries.len(), ("#{ ", "; ", " }"), |p, i| {
                 p.value(&entries[i].0, child)?;
@@ -596,7 +599,7 @@ mod tests {
             .iter()
             .enumerate()
             .map(|(i, name)| {
-                V::Record(SharedValues::from([
+                V::named_record(SharedValues::from([
                     (
                         "label".into(),
                         V::String(crate::hir_eval::value::Text::copy(name).unwrap()),
@@ -713,7 +716,7 @@ mod tests {
     fn table_cells_are_atomic_when_the_total_byte_budget_is_exhausted() {
         let schema = Rc::new(TableSchema::Named(vec![("x".into(), Type::Prim(Prim::Z))]));
         let rows =
-            [123456789, 4].map(|n| V::Record(SharedValues::from([("x".into(), integer(n))])));
+            [123456789, 4].map(|n| V::named_record(SharedValues::from([("x".into(), integer(n))])));
         let table = Table::from_checked_rows(rows.into(), schema);
         let prefix = "table (2 rows, 1 columns)\nx\n";
         let preview = present(
@@ -733,7 +736,7 @@ mod tests {
             ("y".into(), Type::Prim(Prim::Z)),
         ]));
         let rows = [("é", 1), ("中", 2)].map(|(name, n)| {
-            V::Record(SharedValues::from([
+            V::named_record(SharedValues::from([
                 (
                     "x".into(),
                     V::String(crate::hir_eval::value::Text::copy(name).unwrap()),

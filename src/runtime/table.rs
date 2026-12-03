@@ -125,7 +125,7 @@ fn fits_storage_order(row: &V, schema: &TableSchema) -> bool {
         (V::Tuple(row), TableSchema::Positional(slots)) => row.len() == slots.len(),
         (V::Record(row), TableSchema::Named(fields)) => row
             .iter()
-            .map(|(name, _)| name.as_ref())
+            .map(|(name, _)| name)
             .eq(fields.iter().map(|(name, _)| name.as_str())),
         _ => false,
     }
@@ -177,7 +177,7 @@ impl Table {
         if resources::optimized() && rows.iter().all(|row| fits_storage_order(row, &schema)) {
             let columns = Self::from_checked_cells(schema.clone(), rows.len(), |row, slot| {
                 Ok::<_, std::convert::Infallible>(match &rows[row] {
-                    V::Record(fields) => fields[slot].1.clone(),
+                    V::Record(fields) => fields.get(slot).expect("checked record index").1.clone(),
                     V::Tuple(fields) => fields[slot].clone(),
                     _ => unreachable!("checked table storage order"),
                 })
@@ -354,7 +354,7 @@ impl Table {
         if function.bound.is_some() {
             return None;
         }
-        let Function::Projection(field) = &function.code else {
+        let Function::Projection(field, _) = &function.code else {
             return None;
         };
         self.slot(field)
@@ -369,7 +369,7 @@ impl Table {
                     let key = &names.get(slot)?.0;
                     fields
                         .iter()
-                        .find(|(name, _)| name.as_ref() == key)
+                        .find(|(name, _)| *name == key)
                         .map(|(_, v)| v.clone())
                 }
                 (V::Tuple(values), TableSchema::Positional(_)) => values.get(slot).cloned(),
@@ -422,7 +422,7 @@ impl Table {
                         .zip(&columns.values)
                         .map(|((name, _), col)| Ok((name.as_str().into(), col.value(row)))),
                 )
-                .map(|values| Some(V::Record(values))),
+                .map(|values| Some(V::named_record(values))),
                 TableSchema::Positional(_) => SharedValues::try_collect(
                     columns.values.len(),
                     span,
@@ -578,7 +578,7 @@ mod tests {
     #[test]
     fn ordered_column_input_and_steps_share_the_same_backing() {
         let _scope = resources::enter(RuntimeOptions::default()).unwrap();
-        let originals = V::Record(SharedValues::from([
+        let originals = V::named_record(SharedValues::from([
             column("name", &[11, 12, 13, 14]),
             column("cost", &[21, 22, 23, 24]),
         ]));
@@ -645,7 +645,7 @@ mod tests {
     #[test]
     fn from_rows_preserves_height_without_columns_and_row_order_fallback() {
         let _scope = resources::enter(RuntimeOptions::default()).unwrap();
-        let empty = V::Record(SharedValues::from([]));
+        let empty = V::named_record(SharedValues::from([]));
         let zero_width = Table::from_checked_rows(
             [empty.clone(), empty].into(),
             Rc::new(TableSchema::Named(vec![])),
@@ -663,7 +663,7 @@ mod tests {
             "[{} {}]"
         );
 
-        let row = V::Record(SharedValues::from([
+        let row = V::named_record(SharedValues::from([
             ("b".into(), exact_i128(2, Domain::Integer)),
             ("a".into(), exact_i128(1, Domain::Integer)),
         ]));
@@ -759,7 +759,7 @@ mod resource_tests {
                             span,
                             [Ok(("long_label".into(), scalar(row)))],
                         )
-                        .map(V::Record)
+                        .map(V::named_record)
                     }),
                 )
                 .ok()

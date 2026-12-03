@@ -891,3 +891,47 @@ fn closed_root_local_tail_declines_nested_and_multi_predicate_control() {
         assert!(lower::module(prepared.execution_ir()).is_none(), "{source}");
     }
 }
+
+#[test]
+fn ordinary_suspension_verifies_owned_body_and_force_operand() {
+    let text = include_str!("../../../../benchmarks/transitus/ordinary-suspension.flx");
+    with_image(text, |ir, image| {
+        let (outer_scope, root) = image.closed_root_action().unwrap();
+        let body = image.action_block(FunctionId(1)).unwrap();
+        assert_ne!(body.scope, outer_scope);
+        assert_eq!(image.nested_action(body.scope), Some(body));
+        assert_ne!(body.function, root);
+        assert!(image.nested_action(outer_scope).is_none());
+        let mut constructs = 0;
+        let mut force_sites = 0;
+        for (pc, located) in image.code.iter().enumerate() {
+            let op = match located.op {
+                Instruction::SuspendBlock { dest, .. } => {
+                    constructs += 1;
+                    Instruction::SuspendBlock {
+                        dest,
+                        function: root,
+                    }
+                }
+                Instruction::ForceBlock { dest, .. } => {
+                    force_sites += 1;
+                    Instruction::ForceBlock { dest, action: dest }
+                }
+                _ => continue,
+            };
+            let mut forged = lower::module(ir).unwrap();
+            forged.code[pc].op = op;
+            let failed = verify::module(ir, &forged).unwrap_err();
+            let diagnostic = failed.structured().unwrap();
+            assert_eq!(diagnostic.primary, ir.program().node(located.source).span);
+        }
+        assert_eq!((constructs, force_sites), (1, 2));
+        let mut forged = lower::module(ir).unwrap();
+        forged.functions[1].origin = Origin::NestedActionBody { scope: outer_scope };
+        assert!(verify::module(ir, &forged).is_err());
+        let mut forged = lower::module(ir).unwrap();
+        let result = forged.functions[1].result;
+        forged.functions[1].registers = vec![result; MAX_ROOT_LOCAL_REGISTERS].into_boxed_slice();
+        assert!(verify::module(ir, &forged).is_err());
+    });
+}

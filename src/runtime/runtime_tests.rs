@@ -490,7 +490,7 @@ sqrt:z->r := &math.sqrt
 #[test]
 fn exact_small_values_stay_inline_and_wide_results_demote() {
     #[cfg(target_pointer_width = "64")]
-    assert!(std::mem::size_of::<V>() <= 48);
+    assert!(std::mem::size_of::<V>() <= 40);
     let big = exact_binary(
         CoreOp::Add,
         &exact_i128(i128::MAX, Domain::Integer),
@@ -506,7 +506,7 @@ fn exact_small_values_stay_inline_and_wide_results_demote() {
         Domain::Integer,
     )
     .unwrap();
-    assert!(matches!(small,V::Exact(n) if n.n==i128::MAX));
+    assert!(matches!(small,V::Exact(n) if n.numerator()==i128::MAX));
     let odd = wide::ratio_value(
         BigRational::from_integer((BigInt::from(1u8) << 160usize) + 1u8),
         Domain::Natural,
@@ -519,7 +519,35 @@ fn exact_small_values_stay_inline_and_wide_results_demote() {
         Domain::Integer,
     )
     .unwrap();
-    assert!(matches!(ans,V::Exact(n) if n.n == -1));
+    assert!(matches!(ans,V::Exact(n) if n.numerator() == -1));
+}
+
+#[test]
+fn compact_atoms_keep_both_full_width_limbs_and_do_not_need_a_lease() {
+    let _scope = resources::enter(resources::RuntimeOptions::default()).unwrap();
+    let free = resources::available_memory();
+    let nums = [
+        i128::MIN,
+        -(1i128 << 64) - 1,
+        -1,
+        0,
+        u64::MAX as i128,
+        (1i128 << 64) + 1,
+        i128::MAX,
+    ];
+    for n in nums {
+        let v = exact_i128(n, Domain::Integer);
+        assert!(matches!(v.clone(), V::Exact(x) if x.numerator() == n && x.denominator() == 1));
+        assert_eq!(repr(&v), n.to_string());
+    }
+    let n = i128::MIN;
+    let d = i128::MAX;
+    let low = Exact::new(n, d, Domain::Rational).unwrap();
+    let high = Exact::new(-1, 1, Domain::Rational).unwrap();
+    assert_eq!((low.numerator(), low.denominator()), (n, d));
+    assert_eq!(low.order(high), std::cmp::Ordering::Less);
+    assert_eq!(repr(&V::Exact(low)), format!("{n}/{d}"));
+    assert_eq!(resources::available_memory(), free);
 }
 
 #[test]

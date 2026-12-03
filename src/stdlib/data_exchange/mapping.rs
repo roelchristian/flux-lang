@@ -313,7 +313,7 @@ impl Mapping {
                     }),
                     Fault::resource,
                 )?;
-                V::Record(record)
+                V::named_record(record)
             }
             Self::Optional(_) => unreachable!(),
         })
@@ -451,7 +451,7 @@ impl Mapping {
                     let item = record
                         .map(|r| {
                             r.iter()
-                                .find(|(name, _)| name.as_ref() == child.name)
+                                .find(|(name, _)| *name == child.name)
                                 .map(|(_, item)| item)
                                 .ok_or_else(mismatch)
                         })
@@ -487,7 +487,7 @@ fn check_integer(magnitude: u64) -> Result<()> {
 
 fn integer(value: &V, expect: Domain) -> Result<i128> {
     match value {
-        V::Exact(v) if v.domain == expect && v.d == 1 => Ok(v.n),
+        V::Exact(v) if v.domain == expect && v.denominator() == 1 => Ok(v.numerator()),
         V::Wide(v) => match v.repr() {
             Wide::Exact { ratio, domain } if *domain == expect && ratio.is_integer() => {
                 ratio.numer().to_i128().ok_or_else(|| {

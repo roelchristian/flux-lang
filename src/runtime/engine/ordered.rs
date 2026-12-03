@@ -113,7 +113,7 @@ impl Eval<'_> {
                     return Err(invariant(at, "invalid checked ordered collect source"));
                 };
                 (
-                    function(Function::Projection("value".into())),
+                    function(Function::Projection("value".into(), None)),
                     wrapped,
                     payload(wrapped, owner, at)?,
                 )
@@ -129,9 +129,9 @@ impl Eval<'_> {
             .ok_or_else(|| invariant(at, "missing ordered carrier traversal kernel"))?;
         // Admit the result record before entering the kernel, as for
         // ordinary record construction, including its field-name allocation.
-        Ok(V::Record(resources::SharedValues::try_named(
+        Ok(V::Record(crate::hir_eval::value::Record::pack_at(
             1,
-            std::iter::once("value".len()),
+            std::iter::once("value"),
             at,
             std::iter::once_with(|| {
                 let value = self.witnessed_core(
@@ -148,7 +148,7 @@ impl Eval<'_> {
                     None,
                     at,
                 )?;
-                Ok(("value".into(), value))
+                Ok(value)
             }),
         )?))
     }

@@ -120,7 +120,7 @@ pub(in crate::hir_eval) fn apply(
             ("missing", nat(missing)),
             ("mean", mean),
         ];
-        rows.push(V::Record(SharedValues::try_named(
+        rows.push(V::named_record(SharedValues::try_named(
             entries.len(),
             entries.iter().map(|(label, _)| label.len()),
             span,

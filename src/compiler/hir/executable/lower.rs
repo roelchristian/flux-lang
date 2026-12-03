@@ -46,6 +46,17 @@ pub(super) fn module(ir: ExecutionIr<'_>) -> Option<ExecutableModule> {
         let function = lower.emit_body(i)?;
         lower.image.functions.push(function);
     }
+    if lower.declares_nested_action()
+        && lower
+            .image
+            .functions
+            .iter()
+            .map(Function::register_count)
+            .sum::<usize>()
+            > MAX_ROOT_LOCAL_REGISTERS
+    {
+        return None;
+    }
     Some(lower.image)
 }
 
@@ -85,6 +96,12 @@ impl<'a> Lower<'a> {
             whole_types: HashMap::new(),
             active_owner: None,
         }
+    }
+
+    fn declares_nested_action(&self) -> bool {
+        self.decls
+            .get(1)
+            .is_some_and(|decl| matches!(decl.origin, Origin::NestedActionBody { .. }))
     }
 
     fn emit_body(&mut self, index: usize) -> Option<Function> {
@@ -159,6 +176,11 @@ impl<'a> Lower<'a> {
     fn ty(&mut self, ty: &'a Type) -> Option<Ty> {
         if let Some(ty) = scalar(ty) {
             return Some(ty);
+        }
+        if self.root_locals_frame && self.declares_nested_action() {
+            if let Some(ty) = suspension_type(ty) {
+                return Some(ty);
+            }
         }
         if let Some((_, _, variables)) = &self.active_owner {
             if let Type::Var(id) = ty {
@@ -298,6 +320,24 @@ impl<'a> Lower<'a> {
                     result: scalar(result)?,
                     variables: Vec::new(),
                 });
+                // Assign the held block body once, independent of the
+                // number of times the stored action is explicitly forced.
+                for step in steps {
+                    let (def, _) = root_local_definition(self.source, body, step)?;
+                    if let Some((tail, result)) = nested_action_body(self.source, def.body) {
+                        if self.decls.len() != 1 {
+                            return None;
+                        }
+                        self.decls.push(Decl {
+                            origin: Origin::NestedActionBody { scope: def.body },
+                            body: tail,
+                            formals: Vec::new(),
+                            inputs: Vec::new(),
+                            result,
+                            variables: Vec::new(),
+                        });
+                    }
+                }
             } else if reference_entry(node) && !self.decls.is_empty() {
                 self.image.entry = Some(Entry::Reference(body));
             } else {
@@ -340,7 +380,11 @@ impl<'a> Lower<'a> {
         depth: usize,
         assigned: Option<Reg>,
     ) -> Option<Reg> {
-        if depth >= MAX_DEPTH || self.root_locals_frame && depth >= MAX_ROOT_LOCAL_DEPTH {
+        let nested_action = self.declares_nested_action();
+        if depth >= MAX_DEPTH
+            || self.root_locals_frame && depth >= MAX_ROOT_LOCAL_DEPTH
+            || nested_action && depth >= MAX_SUSPENDED_BODY_DEPTH
+        {
             return None;
         }
         let node = self.source.node(id);
@@ -394,6 +438,37 @@ impl<'a> Lower<'a> {
                     return None;
                 }
                 self.emit(id, Instruction::Reference { dest, function })?;
+            }
+            ExprKind::Block {
+                suspended: true, ..
+            } if self.root_locals_frame && nested_action && depth == 0 => {
+                let function = FunctionId(1);
+                if self.root_tail.is_some()
+                    || self.decls[1].origin != (Origin::NestedActionBody { scope: id })
+                {
+                    return None;
+                }
+                self.emit(id, Instruction::SuspendBlock { dest, function })?;
+            }
+            ExprKind::Call(Target::Builtin(CoreOp::Execute), args)
+                if self.root_locals_frame && nested_action =>
+            {
+                let [source] = args.as_slice() else {
+                    return None;
+                };
+                let Ty::Scalar(result) = ty else {
+                    return None;
+                };
+                if self.decls[1].result != ty
+                    || suspension_type(&self.source.node(*source).ty) != Some(Ty::Suspended(result))
+                    || !matches!(self.source.node(*source).kind, ExprKind::Load(_))
+                    || node.lift_mode.is_some()
+                    || !matches!(&node.evidence, Some(Operation::Builtin(name)) if name == "!")
+                {
+                    return None;
+                }
+                let action = self.expr(*source, locals, registers, depth + 1, None)?;
+                self.emit(id, Instruction::ForceBlock { dest, action })?;
             }
             ExprKind::Call(target, args) => {
                 if node.lift_mode.is_some_and(|mode| mode != LiftMode::Scalar) {

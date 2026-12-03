@@ -26,7 +26,7 @@ fn payload_bits(value: &V) -> u64 {
 
 fn is_zero(value: &V) -> bool {
     match value {
-        V::Exact(n) => n.n == 0,
+        V::Exact(n) => n.numerator() == 0,
         V::Real(r) => *r == 0.0,
         V::Wide(w) => match w.repr() {
             Wide::Exact { ratio, .. } => ratio.is_zero(),

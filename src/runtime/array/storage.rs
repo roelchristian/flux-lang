@@ -1,6 +1,6 @@
 //! Immutable dense buffers and checked row-major views.
 use super::{
-    error, exact_i128, invariant, resources, Domain, Exact, NumericResult, Rc, Span, MAX_RANK, R, V,
+    error, exact_i128, invariant, resources, Domain, NumericResult, Rc, Span, MAX_RANK, R, V,
 };
 use crate::hir_eval::resources::SharedValues;
 
@@ -182,29 +182,19 @@ impl Dense {
                     V::Real(x) => Some(*x),
                     _ => None,
                 }),
-                Some(V::Exact(Exact {
-                    domain: Domain::Integer,
-                    ..
-                })) => {
+                Some(V::Exact(n)) if n.domain == Domain::Integer => {
                     pack_if_homogeneous!(Int, i64, |v: &V| match v {
-                        V::Exact(Exact {
-                            n,
-                            d: 1,
-                            domain: Domain::Integer,
-                        }) => i64::try_from(*n).ok(),
+                        V::Exact(n) if n.domain == Domain::Integer && n.denominator() == 1 => {
+                            i64::try_from(n.numerator()).ok()
+                        }
                         _ => None,
                     })
                 }
-                Some(V::Exact(Exact {
-                    domain: Domain::Natural,
-                    ..
-                })) => {
+                Some(V::Exact(n)) if n.domain == Domain::Natural => {
                     pack_if_homogeneous!(Nat, u64, |v: &V| match v {
-                        V::Exact(Exact {
-                            n,
-                            d: 1,
-                            domain: Domain::Natural,
-                        }) => u64::try_from(*n).ok(),
+                        V::Exact(n) if n.domain == Domain::Natural && n.denominator() == 1 => {
+                            u64::try_from(n.numerator()).ok()
+                        }
                         _ => None,
                     })
                 }
@@ -395,11 +385,7 @@ mod storage_tests {
         dense
             .iter()
             .map(|v| match v {
-                V::Exact(Exact {
-                    n,
-                    d: 1,
-                    domain: Domain::Integer,
-                }) => n,
+                V::Exact(n) if n.domain == Domain::Integer && n.denominator() == 1 => n.numerator(),
                 _ => panic!("expected a preserved integer tag"),
             })
             .collect()

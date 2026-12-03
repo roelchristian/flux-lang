@@ -355,6 +355,7 @@ other_cumulative_bytes\t{}",
         ("lexical_evidence", layouts.lexical_evidence),
         ("action", layouts.action),
         ("record_field", layouts.record_field),
+        ("packed_record_field", layouts.packed_record_field),
         ("shared_values", layouts.shared_values),
         ("memory_reservation", layouts.memory_reservation),
     ] {

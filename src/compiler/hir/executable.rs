@@ -27,6 +27,8 @@ const MAX_WHOLE_TYPES: usize = 1_024;
 const MAX_ROOT_LOCALS: usize = 16;
 pub(crate) const MAX_ROOT_LOCAL_REGISTERS: usize = 64;
 pub(crate) const MAX_ROOT_LOCAL_DEPTH: usize = 16;
+// Both authored blocks keep their scopes live at an explicit force.
+const MAX_SUSPENDED_BODY_DEPTH: usize = MAX_ROOT_LOCAL_DEPTH / 2;
 const SCALARS: [Prim; 9] = [
     Prim::N,
     Prim::Z,
@@ -44,6 +46,7 @@ enum Ty {
     Scalar(u8),
     Callable(u16),
     Whole(u16),
+    Suspended(u8),
     Variable(u32),
 }
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -84,6 +87,9 @@ pub(crate) enum Origin {
     RootActionTail {
         scope: ExprId,
     },
+    NestedActionBody {
+        scope: ExprId,
+    },
 }
 
 impl Origin {
@@ -120,6 +126,13 @@ impl Origin {
             _ => None,
         }
     }
+}
+
+/// The exact authored suspension and its admitted body.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct ActionBlock {
+    pub(crate) scope: ExprId,
+    pub(crate) function: FunctionId,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -174,6 +187,14 @@ pub(crate) enum Instruction {
     ReadRootLocal {
         dest: Reg,
         slot: u16,
+    },
+    SuspendBlock {
+        dest: Reg,
+        function: FunctionId,
+    },
+    ForceBlock {
+        dest: Reg,
+        action: Reg,
     },
     Reference {
         dest: Reg,
@@ -392,6 +413,41 @@ fn callable_type(ty: &Type) -> bool {
     arity != 0 && scalar(result).is_some()
 }
 
+fn suspension_type(ty: &Type) -> Option<Ty> {
+    let Type::Action(result) = ty else {
+        return None;
+    };
+    let Ty::Scalar(index) = scalar(result)? else {
+        return None;
+    };
+    Some(Ty::Suspended(index))
+}
+
+// Admit only a plain authored scalar suspension with no lexical
+// dependency on its creator's activation.
+fn nested_action_body(source: &HirProgram, scope: ExprId) -> Option<(ExprId, Ty)> {
+    let node = source.arena.get(scope.0)?;
+    let ExprKind::Block {
+        suspended: true,
+        steps,
+        tail: Some(body),
+    } = &node.kind
+    else {
+        return None;
+    };
+    let Ty::Suspended(result) = suspension_type(&node.ty)? else {
+        return None;
+    };
+    let ty = Ty::Scalar(result);
+    if !steps.is_empty()
+        || !source.root_only_capture(scope)
+        || scalar(&source.node(*body).ty) != Some(ty)
+    {
+        return None;
+    }
+    Some((*body, ty))
+}
+
 /// The HIR admission boundary owns the checked slot layout.
 fn root_local_definition<'a>(
     source: &'a HirProgram,
@@ -403,7 +459,7 @@ fn root_local_definition<'a>(
         || !def.scheme.vars.is_empty()
         || !def.scheme.constraints.is_empty()
         || !def.scheme.row_lacks.is_empty()
-        || scalar(&def.scheme.ty).is_none()
+        || (scalar(&def.scheme.ty).is_none() && nested_action_body(source, def.body).is_none())
         || def.scheme.ty != source.node(def.body).ty
         || source.shape_contracts(def.symbol).is_some()
         || source.action_effect_contracts().contains_key(&def.symbol)
@@ -480,6 +536,21 @@ impl ExecutableModule {
         }
     }
 
+    pub(crate) fn action_block(&self, function: FunctionId) -> Option<ActionBlock> {
+        let scope = match self.functions.get(function.0 as usize)?.origin {
+            Origin::RootActionTail { scope } | Origin::NestedActionBody { scope } => scope,
+            _ => return None,
+        };
+        Some(ActionBlock { scope, function })
+    }
+
+    pub(crate) fn nested_action(&self, scope: ExprId) -> Option<ActionBlock> {
+        let block = self.action_block(FunctionId(1))?;
+        (block.scope == scope
+            && matches!(self.functions[1].origin, Origin::NestedActionBody { .. }))
+        .then_some(block)
+    }
+
     pub(crate) fn has_root_locals(&self) -> bool {
         matches!(self.entry, Some(Entry::ClosedAction { .. }))
             && self.code.first().is_some_and(|instruction| {
@@ -510,7 +581,7 @@ impl ExecutableModule {
     pub(crate) fn register_callable(&self, function: FunctionId, register: Reg) -> Option<&Type> {
         match self.functions[function.0 as usize].registers[usize::from(register.0)] {
             Ty::Callable(id) => self.callable_types.get(usize::from(id)),
-            Ty::Scalar(_) | Ty::Variable(_) | Ty::Whole(_) => None,
+            Ty::Scalar(_) | Ty::Variable(_) | Ty::Whole(_) | Ty::Suspended(_) => None,
         }
     }
 

@@ -1,16 +1,26 @@
 //! Checked value accessors, table layout and row/column conversion.
-use super::{Table, V};
+use super::{Record, Table, V};
 use crate::hir::{Span, TableSchema};
 use crate::hir_eval::resources::SharedValues;
 use crate::hir_eval::{error, invariant, resources, NumericResult, R};
 use std::rc::Rc;
 
 pub(in crate::hir_eval) fn projection(field: &str, v: V, span: Span) -> R<V> {
+    projection_at(field, None, v, span)
+}
+
+pub(in crate::hir_eval) fn projection_at(
+    field: &str,
+    slot: Option<usize>,
+    v: V,
+    span: Span,
+) -> R<V> {
     match v {
-        V::Record(fs) => fs
-            .iter()
-            .find(|(k, _)| k.as_ref() == field)
-            .map(|(_, v)| v.clone())
+        V::Record(fs) => slot
+            .and_then(|i| fs.get(i))
+            .and_then(|(name, v)| (name == field).then_some(v))
+            .or_else(|| fs.field(field))
+            .cloned()
             .ok_or_else(|| error(span, format!("record has no field .{field}"))),
         V::Tuple(xs) => field
             .parse::<usize>()
@@ -117,7 +127,7 @@ pub(in crate::hir_eval) fn layout(
         .cloned()
         .ok_or_else(|| error(span, "closed table schema missing from typed HIR"))
 }
-pub(in crate::hir_eval) fn named(v: &V, span: Span) -> R<&[(Box<str>, V)]> {
+pub(in crate::hir_eval) fn named(v: &V, span: Span) -> R<&Record> {
     if let V::Record(fields) = v {
         Ok(fields)
     } else {
@@ -127,7 +137,7 @@ pub(in crate::hir_eval) fn named(v: &V, span: Span) -> R<&[(Box<str>, V)]> {
 pub(in crate::hir_eval) fn column_rows(v: &V, span: Span) -> R<SharedValues<V>> {
     let fields = named(v, span)?;
     let mut height = None;
-    for (_, col) in fields {
+    for (_, col) in fields.iter() {
         let cells = as_seq(col).map_err(|m| error(span, m))?;
         if height.is_some_and(|n| n != cells.len()) {
             return Err(error(span, "record columns have unequal lengths"));
@@ -144,15 +154,15 @@ pub(in crate::hir_eval) fn column_rows(v: &V, span: Span) -> R<SharedValues<V>> 
         height,
         span,
         (0..height).map(|row| {
-            Ok(V::Record(SharedValues::try_named(
+            Ok(V::Record(Record::pack_at(
                 fields.len(),
-                fields.iter().map(|(k, _)| k.len()),
+                fields.iter().map(|(k, _)| k),
                 span,
-                fields.iter().map(|(k, c)| {
+                fields.iter().map(|(_, c)| {
                     let V::Sequence(items) = c else {
                         unreachable!("checked sequence column")
                     };
-                    Ok((k.clone(), items[row].clone()))
+                    Ok(items[row].clone())
                 }),
             )?))
         }),

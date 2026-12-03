@@ -99,6 +99,8 @@ pub struct HirProgram {
     pub(super) root_captures: RefCell<Option<Rc<[bool]>>>,
     pub(super) precise_captures: RefCell<Option<Rc<PreciseCaptures>>>,
     pub(super) early_callables: RefCell<Option<Rc<EarlyCallables>>>,
+    /// Candidate closed-record slots, rechecked against materialized labels.
+    pub(super) record_slots: RefCell<Option<Rc<[u32]>>>,
     /// One immutable cache shared by clones of the same admitted graph.
     pub(super) callable_descriptors: RefCell<Option<Rc<super::callable::CallableDescriptors>>>,
     pub(super) lexical_slots: RefCell<Option<Rc<super::lexical_slots::LexicalSlots>>>,
