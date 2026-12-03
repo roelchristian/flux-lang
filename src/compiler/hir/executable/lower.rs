@@ -9,7 +9,9 @@ use std::collections::HashMap;
 mod actio;
 mod constructio;
 mod exceptio;
-pub(super) use actio::{actions, actions_with_imports};
+pub(super) use actio::{
+    actions, actions_with_formals, actions_with_imported_formals, actions_with_imports,
+};
 
 struct Decl {
     origin: Origin,
@@ -36,6 +38,8 @@ struct Lower<'a> {
     whole_types: HashMap<&'a Type, Ty>,
     active_owner: Option<(Origin, ExprId, Vec<u32>)>,
     captura: captura::CapturaBindings,
+    formal_bindings: captura::FormalBindings,
+    call_evidence: call_evidence::CallEvidence,
     bodies: HashMap<ExprId, FunctionId>,
     actions: HashMap<ExprId, FunctionId>,
 }
@@ -146,6 +150,8 @@ impl<'a> Lower<'a> {
             whole_types: HashMap::new(),
             active_owner: None,
             captura: captura::CapturaBindings::new(source, islands),
+            formal_bindings: captura::FormalBindings::default(),
+            call_evidence: Default::default(),
             bodies: HashMap::new(),
             actions: HashMap::new(),
         }
@@ -779,7 +785,12 @@ impl<'a> Lower<'a> {
                 return Some(dest);
             }
             ExprKind::Call(Target::Contextual(CoreOp::ContextPure, head), args)
-                if self.image.islands && !self.image.general_actions() =>
+                if self.image.islands
+                    && (!self.image.general_actions()
+                        || self.active_owner.as_ref().is_some_and(|(origin, body, _)| {
+                            self.call_evidence.owner_head(self.source, *origin, *body)
+                                == Some(*head)
+                        })) =>
             {
                 let [child] = args.as_slice() else {
                     return None;
@@ -850,6 +861,21 @@ impl<'a> Lower<'a> {
                             id,
                         )?)
                     }
+                    Target::Builtin(CoreOp::ApplyTuple) if self.image.islands => {
+                        Callee::StagedTuple(TuplePlan::admit(
+                            self.source,
+                            id,
+                            &self.captura,
+                            |flow, output, saturated| {
+                                let function = *self.bodies.get(&flow.body)?;
+                                let decl = &self.decls[function.0 as usize];
+                                (decl.variables.is_empty()
+                                    && decl.formals.len() == usize::from(flow.arity)
+                                    && (!saturated || &self.source.node(flow.body).ty == output))
+                                    .then_some(function)
+                            },
+                        )?)
+                    }
                     Target::Builtin(CoreOp::Apply) if self.image.islands => {
                         let [callee, operand] = args.as_slice() else {
                             return None;
@@ -860,23 +886,40 @@ impl<'a> Lower<'a> {
                         if **input != self.source.node(*operand).ty || **output != node.ty {
                             return None;
                         }
-                        let flow = self.captura.flow(self.source, *callee)?;
-                        let function = *self.bodies.get(&flow.body)?;
-                        let decl = &self.decls[function.0 as usize];
-                        if !decl.variables.is_empty()
-                            || flow.arity as usize != decl.formals.len()
-                            || decl.origin.definition(self.source).is_some_and(|def| {
-                                self.source.shape_contracts(def.symbol).is_some()
+                        let ordinary = self.captura.application_flows(self.source, *callee);
+                        let uses_formal = ordinary.is_none();
+                        let [first, second] = ordinary.or_else(|| {
+                            let (origin, body, _) = self.active_owner.as_ref()?;
+                            self.formal_bindings
+                                .flows(self.source, (*origin, *body), id)
+                        })?;
+                        let target = |flow: captura::CallableFlow| {
+                            let function = *self.bodies.get(&flow.body)?;
+                            let decl = &self.decls[function.0 as usize];
+                            if !decl.variables.is_empty()
+                                || usize::from(flow.arity) != decl.formals.len()
+                                || uses_formal
+                                    && self
+                                        .call_evidence
+                                        .owner_head(self.source, decl.origin, flow.body)
+                                        .is_some()
+                                || (flow.bound + 1 == flow.arity && decl.result != ty)
+                            {
+                                return None;
+                            }
+                            Some(CapturedTarget {
+                                function,
+                                bound: flow.bound,
                             })
-                        {
-                            return None;
-                        }
-                        if flow.bound + 1 == flow.arity && decl.result != ty {
-                            return None;
-                        }
-                        Callee::CapturedIndirect {
-                            function,
-                            bound: flow.bound,
+                        };
+                        let first = target(first?)?;
+                        if let Some(second) = second {
+                            Callee::CapturedChoice([first, target(second)?])
+                        } else {
+                            Callee::CapturedIndirect {
+                                function: first.function,
+                                bound: first.bound,
+                            }
                         }
                     }
                     Target::Builtin(CoreOp::Fold | CoreOp::Scan) if self.image.islands => {
@@ -968,6 +1011,17 @@ impl<'a> Lower<'a> {
                         }
                         Callee::Indirect
                     }
+                    Target::Symbol(symbol) if self.call_evidence.has_named(*symbol) => {
+                        let target = *self.symbols.get(symbol)?;
+                        let decl = &self.decls[target.0 as usize];
+                        let (origin, body, _) = self.active_owner.as_ref()?;
+                        Callee::WithEvidence(self.call_evidence.site(
+                            self.source,
+                            id,
+                            (*origin, *body),
+                            (decl.origin, target),
+                        )?)
+                    }
                     Target::Symbol(symbol) => {
                         let target = *self.symbols.get(symbol)?;
                         let decl = &self.decls[target.0 as usize];
@@ -1029,6 +1083,10 @@ impl<'a> Lower<'a> {
                     Callee::CapturedIndirect { function, bound } => {
                         usize::from(bound) + 1 == self.decls[function.0 as usize].formals.len()
                     }
+                    Callee::CapturedChoice(targets) => targets.iter().any(|target| {
+                        usize::from(target.bound) + 1
+                            == self.decls[target.function.0 as usize].formals.len()
+                    }),
                     Callee::Direct(function)
                     | Callee::Shaped(ShapeSite {
                         target: function, ..
@@ -1036,6 +1094,8 @@ impl<'a> Lower<'a> {
                         let decl = &self.decls[function.0 as usize];
                         args.len() == decl.formals.len() && decl.result == ty
                     }
+                    Callee::StagedTuple(plan) => plan.final_target().is_some(),
+                    Callee::WithEvidence(site) => self.decls[site.function.0 as usize].result == ty,
                     Callee::Indirect => matches!(ty, Ty::Scalar(_)),
                     _ => false,
                 };
@@ -1345,7 +1405,7 @@ impl<'a> Lower<'a> {
         // Reject a direct unsupported builtin before interning the signature
         // or allocating register scaffolding for a declined body.
         if let ExprKind::Call(Target::Builtin(op), _) = self.source.node(body).kind {
-            let admitted = op == CoreOp::Apply
+            let admitted = matches!(op, CoreOp::Apply | CoreOp::ApplyTuple)
                 || self.image.general_actions() && ContextSite::supports(op)
                 || scalar_kernel(op)
                 || StreamSite::can_stage(op)

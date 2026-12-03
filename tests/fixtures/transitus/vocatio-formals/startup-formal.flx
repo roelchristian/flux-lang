@@ -1,0 +1,9 @@
+inc(x: z): z := + x 1z
+dec(x: z): z := - x 1z
+f := &inc
+g := f
+h := &dec
+recv(x: z, c: z -> z): z := @ c x
+!^ =>
+    ! print "before"
+    ! print (recv 7z f, recv 7z g, recv 7z h)

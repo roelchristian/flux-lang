@@ -46,8 +46,8 @@ impl Verify<'_> {
                 // list to an independently admitted startup schedule.
                 continue;
             }
-            if !def.scheme.vars.is_empty()
-                || !def.scheme.constraints.is_empty()
+            if (!def.scheme.vars.is_empty() || !def.scheme.constraints.is_empty())
+                && !self.call_evidence.has_named(def.symbol)
                 || !self.callables.contains_key(&def.symbol)
             {
                 return Err(invalid(

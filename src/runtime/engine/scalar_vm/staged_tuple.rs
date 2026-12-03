@@ -1,0 +1,278 @@
+//! Authored tuple application on the existing machine. Keep the fully
+//! evaluated operand bundle and the intermediate return lease together.
+use super::super::{call_args::CallArgs, evidence::result_type};
+use super::*;
+use crate::{hir::executable::TuplePlan, hir_eval::resources};
+
+#[derive(Clone, Copy)]
+struct Site {
+    owner: ReturnSite,
+    at: Pc,
+    plan: TuplePlan,
+    source: ExprId,
+    span: Span,
+}
+
+struct Bundle {
+    values: resources::SharedValues<V>,
+    next: usize,
+}
+
+struct Awaiting {
+    caller: Activation,
+    register_base: usize,
+    scope_base: usize,
+    mark: usize,
+    frame_free: bool,
+}
+
+pub(super) struct TupleReturn {
+    site: Site,
+    bundle: Option<Bundle>,
+    awaiting: Option<Awaiting>,
+    _lease: resources::MemoryReservation,
+}
+
+impl Machine<'_> {
+    #[inline(never)]
+    pub(super) fn start_tuple_application(
+        &mut self,
+        eval: &mut Eval<'_>,
+        at: Pc,
+        plan: TuplePlan,
+        args: CallArgs<V>,
+        span: Span,
+    ) -> R<()> {
+        let owner = self
+            .image
+            .code
+            .tuple_stage_site(self.active.function, at, plan)
+            .ok_or_else(|| invariant(span, "missing verified tuple return site"))?;
+        if owner.resume != self.active.pc {
+            return Err(invariant(
+                span,
+                "staged tuple entered at another caller's Finish",
+            ));
+        }
+        let CallArgs::Binary([callable, V::Tuple(values)]) = args else {
+            return Err(invariant(
+                span,
+                "staged application lacks its checked tuple",
+            ));
+        };
+        if values.len() != plan.width() {
+            return Err(invariant(span, "staged tuple width changed"));
+        }
+        let site = Site {
+            owner,
+            at,
+            plan,
+            source: self.image.code.code[at.0 as usize].source,
+            span,
+        };
+        self.advance_tuple_application(eval, site, Bundle { values, next: 0 }, callable, None)
+    }
+
+    #[inline(never)]
+    fn advance_tuple_application(
+        &mut self,
+        eval: &mut Eval<'_>,
+        site: Site,
+        mut bundle: Bundle,
+        mut callable: V,
+        packet: Option<Box<TupleReturn>>,
+    ) -> R<()> {
+        let span = site.span;
+        let source = eval.p.node(site.source);
+        let ExprKind::Call(Target::Builtin(crate::hir::CoreOp::ApplyTuple), operands) =
+            &source.kind
+        else {
+            return Err(invariant(span, "invalid checked tuple application origin"));
+        };
+        let &[function, tuple] = operands.as_slice() else {
+            return Err(invariant(
+                span,
+                "invalid checked tuple application operands",
+            ));
+        };
+        let Type::Tuple(types) = &eval.p.node(tuple).ty else {
+            return Err(invariant(span, "missing checked tuple operand types"));
+        };
+        let signature = &eval.p.node(function).ty;
+        loop {
+            let i = bundle.next;
+            let (target, saturated) = site
+                .plan
+                .stage(i)
+                .ok_or_else(|| invariant(span, "missing tuple application stage"))?;
+            let final_stage = i + 1 == site.plan.width();
+            let residual = result_type(signature, i);
+            let Type::Fun(input, output) = residual else {
+                return Err(invariant(span, "missing checked tuple residual signature"));
+            };
+            let V::Fun(f) = &callable else {
+                return Err(invariant(span, "tuple stage residual is not callable"));
+            };
+            let Function::User { descriptor, .. } = &f.code else {
+                return Err(invariant(span, "tuple stage has a foreign callable kind"));
+            };
+            let checked = eval.p.callable_descriptor(descriptor.body);
+            if self.image.body(descriptor.body) != Some(target.function)
+                || checked.is_none_or(|checked| !Rc::ptr_eq(&checked, descriptor))
+                || usize::from(target.bound) != f.bound.as_ref().map_or(0, |args| args.values.len())
+                || f.instance.as_ref().is_some_and(|ty| ty != residual)
+                || usize::from(target.bound) + 1 > descriptor.formals.len()
+                || saturated != (usize::from(target.bound) + 1 == descriptor.formals.len())
+                || types.get(i) != Some(input.as_ref())
+            {
+                return Err(invariant(
+                    span,
+                    "tuple stage owner, prefix or signature changed",
+                ));
+            }
+            let shaped = saturated && descriptor.shape_contract.is_some();
+            let returns_shape = shaped
+                && descriptor
+                    .shape_contract
+                    .as_ref()
+                    .is_some_and(|contract| contract.output.is_some());
+            let arg = bundle.values[i].clone();
+            bundle.next += 1;
+            let mut mark = if final_stage {
+                self.scopes
+                    .last_mut()
+                    .ok_or_else(|| invariant(span, "missing final tuple expression scope"))?
+                    .mark
+            } else {
+                eval.frames.len()
+            };
+            eval.record(Event::VmIndirectCall);
+            #[cfg(test)]
+            if shaped {
+                mensura::input_attempt(span);
+            }
+            let transfer = eval.prepare_apply(
+                callable,
+                CallArgs::unary(arg),
+                Some(CallArgs::unary(input.as_ref().clone())),
+                Some(output.as_ref().clone()),
+                span,
+                final_stage.then_some(&mut mark),
+            )?;
+            let (body, env, guarded, shape) = match transfer {
+                Evaluation::Value(value @ V::Fun(_)) if !saturated => {
+                    eval.record(Event::VmPartialCall);
+                    if final_stage {
+                        return self.put(site.owner.dest, value, span);
+                    }
+                    callable = value;
+                    continue;
+                }
+                Evaluation::Next(body, env) | Evaluation::Guarded(body, env)
+                    if saturated && !returns_shape =>
+                {
+                    let guarded = matches!(transfer, Evaluation::Guarded(..));
+                    (body, env, guarded, None)
+                }
+                Evaluation::ShapeReturn(body, env, guard) if returns_shape => {
+                    (body, env, false, Some(guard))
+                }
+                _ => return Err(invariant(span, "tuple application left its verified stage")),
+            };
+            if self.image.body(body) != Some(target.function) {
+                return Err(invariant(span, "tuple stage resolves to another body"));
+            }
+            if shaped {
+                eval.record(Event::VmShapeCall);
+            }
+            if final_stage {
+                let frame_free = self.call_result_frame_free(eval, site.owner.dest);
+                // The reference retains the fully evaluated tuple throughout
+                // intermediate stages, but has no later element on the final
+                // handoff. Release both tuple state and reusable scratch now.
+                drop(bundle);
+                drop(packet);
+                return self.enter_checked_call(
+                    eval,
+                    target.function,
+                    env,
+                    site.at,
+                    (mark, guarded, frame_free, shape),
+                    span,
+                );
+            }
+            let frame_free = eval.frame_free_at(output, self.active.env)
+                || eval.frame_free_at(&eval.p.node(body).ty, env);
+            let mut state = match packet {
+                Some(state) => state,
+                None => Box::new(TupleReturn {
+                    site,
+                    bundle: None,
+                    awaiting: None,
+                    _lease: resources::reserve_for::<TupleReturn>(1)
+                        .map_err(|why| error(span, why))?,
+                }),
+            };
+            let register_base = self.regs.len();
+            let scope_base = self.scopes.len();
+            let next = self
+                .image
+                .start(target.function, env, register_base, scope_base);
+            state.bundle = Some(bundle);
+            state.awaiting = Some(Awaiting {
+                caller: std::mem::replace(&mut self.active, next),
+                register_base,
+                scope_base,
+                mark,
+                frame_free,
+            });
+            self.entering_mark = Some(eval.frames.len());
+            self.returns.push_tuple_application(state, span)?;
+            if let Some(guard) = shape {
+                self.hold_shape_return(self.returns.depth(), guard)?;
+            }
+            return Ok(());
+        }
+    }
+
+    #[inline(never)]
+    pub(super) fn return_tuple_application(
+        &mut self,
+        eval: &mut Eval<'_>,
+        mut packet: Box<TupleReturn>,
+        value: V,
+    ) -> R<()> {
+        let site = packet.site;
+        let awaiting = packet
+            .awaiting
+            .take()
+            .filter(|lease| {
+                lease.caller.function == site.owner.caller
+                    && lease.caller.pc == site.owner.resume
+                    && lease.register_base == self.active.base
+                    && lease.scope_base == self.active.scopes_base
+                    && !self.active_is_action()
+            })
+            .ok_or_else(|| invariant(site.span, "tuple stage has a foreign return owner"))?;
+        let bundle = packet
+            .bundle
+            .take()
+            .ok_or_else(|| invariant(site.span, "tuple stage lost its operand bundle"))?;
+        if bundle.next == 0
+            || bundle.next >= site.plan.width()
+            || !site
+                .plan
+                .stage(bundle.next - 1)
+                .is_some_and(|(_, saturated)| saturated)
+        {
+            return Err(invariant(
+                site.span,
+                "tuple return has the wrong stage stamp",
+            ));
+        }
+        eval.finish_frame_scope(awaiting.mark, &value, |_| awaiting.frame_free);
+        self.regs.truncate(self.active.base);
+        self.active = awaiting.caller;
+        self.advance_tuple_application(eval, site, bundle, value, Some(packet))
+    }
+}

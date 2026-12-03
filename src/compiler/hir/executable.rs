@@ -1,7 +1,9 @@
 //! Private, typed register image derived from independently admitted HIR.
 //! Registrum optionally executes the verified scalar image.
 mod action;
+mod call_evidence;
 mod captura;
+pub(crate) use call_evidence::{CallWitness, EvidenceSite};
 mod host_leaf;
 
 pub(crate) use action::ContextSite;
@@ -19,6 +21,8 @@ mod startup;
 mod stream_site;
 pub(crate) use stream_site::StreamSite;
 mod transfer;
+mod tuple_call;
+pub(crate) use tuple_call::TuplePlan;
 mod traversal_site;
 pub(crate) use traversal_site::TraversalSite;
 
@@ -223,6 +227,12 @@ pub(crate) struct SeededPlan {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct CapturedTarget {
+    pub(crate) function: FunctionId,
+    pub(crate) bound: u16,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Callee {
     Scalar(CoreOp),
     Native(super::NativeKernelSite),
@@ -234,8 +244,11 @@ pub(crate) enum Callee {
     Spectral(SpectralSite),
     Direct(FunctionId),
     Shaped(ShapeSite),
+    WithEvidence(EvidenceSite),
     Indirect,
     CapturedIndirect { function: FunctionId, bound: u16 },
+    CapturedChoice([CapturedTarget; 2]),
+    StagedTuple(TuplePlan),
 }
 
 impl Callee {
@@ -243,6 +256,7 @@ impl Callee {
         match self {
             Self::Direct(function) => Some(function),
             Self::Shaped(site) => Some(site.target),
+            Self::WithEvidence(site) => Some(site.function),
             _ => None,
         }
     }
@@ -1067,6 +1081,17 @@ impl ExecutableModule {
         Ok(image)
     }
 
+    pub(crate) fn admit_strict_formal_actions(ir: ExecutionIr<'_>) -> Result<Option<Self>, Error> {
+        if let Some(image) = Self::admit_actions(ir)? {
+            return Ok(Some(image));
+        }
+        let image = lower::actions_with_formals(ir);
+        if let Some(image) = &image {
+            verify::module_with_formals(ir, image)?;
+        }
+        Ok(image)
+    }
+
     fn post_operand_site(
         &self,
         ir: ExecutionIr<'_>,
@@ -1085,10 +1110,23 @@ impl ExecutableModule {
         ir: ExecutionIr<'_>,
         startup: &VerifiedStartup,
     ) -> Result<Option<Self>, Error> {
+        let image = lower::actions_with_imports(ir, startup.action_imports(ir)?);
+        if let Some(image) = image {
+            verify::module_with_startup(ir, &image, Some(startup))?;
+            return Ok(Some(image));
+        }
+
+        // This facade is reached only by explicit VM. Never let a failed
+        // verified claim change Preview eligibility or run an eager producer
+        // through the reference evaluator.
         let imports = startup.action_imports(ir)?;
-        let image = lower::actions_with_imports(ir, imports);
+        if imports.is_empty() {
+            return Ok(None);
+        }
+        let donors = captura::ImportedDonors::checked(ir, startup, &imports)?;
+        let image = lower::actions_with_imported_formals(ir, imports, &donors);
         if let Some(image) = &image {
-            verify::module_with_startup(ir, image, Some(startup))?;
+            verify::module_with_imported_formals(ir, image, startup)?;
         }
         Ok(image)
     }

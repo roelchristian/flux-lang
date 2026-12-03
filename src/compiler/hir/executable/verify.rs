@@ -27,8 +27,49 @@ pub(super) fn module_with_startup(
     image: &ExecutableModule,
     startup: Option<&VerifiedStartup>,
 ) -> Result<(), Error> {
+    module_with_policy(ir, image, startup, false)
+}
+
+pub(super) fn module_with_formals(
+    ir: ExecutionIr<'_>,
+    image: &ExecutableModule,
+) -> Result<(), Error> {
+    module_with_policy(ir, image, None, true)
+}
+
+pub(super) fn module_with_imported_formals(
+    ir: ExecutionIr<'_>,
+    image: &ExecutableModule,
+    startup: &VerifiedStartup,
+) -> Result<(), Error> {
+    module_with_policy(ir, image, Some(startup), true)
+}
+
+fn module_with_policy(
+    ir: ExecutionIr<'_>,
+    image: &ExecutableModule,
+    startup: Option<&VerifiedStartup>,
+    admit_formals: bool,
+) -> Result<(), Error> {
     image.verify_action_imports(ir, startup)?;
-    Verify::new(ir.program(), image)?.verify()?;
+    let mut verifier = Verify::new(ir.program(), image)?;
+    if admit_formals {
+        if !image.general_actions() || image.action_imports.is_empty() != startup.is_none() {
+            return Err(diagnose(Span::default(), "invalid callable-formal image"));
+        }
+        let donors = startup
+            .map(|startup| captura::ImportedDonors::checked(ir, startup, &image.action_imports))
+            .transpose()?;
+        verifier.formal_bindings =
+            captura::FormalBindings::derive(ir.program(), &verifier.captura, donors.as_ref())
+                .ok_or_else(|| {
+                    diagnose(
+                        Span::default(),
+                        "missing independently proved callable formal",
+                    )
+                })?;
+    }
+    verifier.verify()?;
     if image.general_actions() {
         let bindings = super::captura::CapturaBindings::new(ir.program(), true);
         super::action::action_force_ownership(ir.program(), image, &bindings).map_err(|span| {
@@ -49,6 +90,10 @@ pub(super) fn module_with_startup(
                         | Callee::Query(_)
                         | Callee::Traversal(_)
                         | Callee::Spectral(_)
+                        | Callee::CapturedIndirect { .. }
+                        | Callee::CapturedChoice(_)
+                        | Callee::StagedTuple(_)
+                        | Callee::WithEvidence(_)
                 )
             }))
     {
@@ -96,6 +141,8 @@ struct Verify<'a> {
     globals: HashMap<SymbolId, GlobalSlot>,
     callables: HashMap<SymbolId, FunctionId>,
     captura: captura::CapturaBindings,
+    formal_bindings: captura::FormalBindings,
+    call_evidence: call_evidence::CallEvidence,
     bodies: HashMap<ExprId, FunctionId>,
     actions: HashMap<ExprId, FunctionId>,
     callable_types: HashMap<&'a Type, Ty>,
@@ -185,6 +232,13 @@ impl<'a> Verify<'a> {
             globals: HashMap::new(),
             callables: HashMap::new(),
             captura: captura::CapturaBindings::new(source, image.islands),
+            formal_bindings: captura::FormalBindings::default(),
+            call_evidence: if image.general_actions() {
+                call_evidence::CallEvidence::admit(source, !image.action_imports.is_empty())
+                    .ok_or_else(|| invalid("unproved lexical constructor evidence"))?
+            } else {
+                Default::default()
+            },
             bodies: HashMap::new(),
             actions: HashMap::new(),
             callable_types,
@@ -681,6 +735,12 @@ impl<'a> Verify<'a> {
                 return Err(invalid("unowned instruction or register in function"));
             }
         }
+        if !self.formal_bindings.suppliers_verified() {
+            return Err(diagnose(
+                Span::default(),
+                "unverified callable-formal supplier",
+            ));
+        }
         if self.pc != self.image.code.len()
             || self.constant != self.image.constants.len()
             || self.site != self.image.sites.len()
@@ -1131,7 +1191,13 @@ impl<'a> Verify<'a> {
                 return Ok(dest);
             }
             ExprKind::Call(Target::Contextual(CoreOp::ContextPure, head), args)
-                if self.image.islands && !self.image.general_actions() =>
+                if self.image.islands
+                    && (!self.image.general_actions()
+                        || self.call_evidence.owner_head(
+                            self.source,
+                            frame.owner.origin,
+                            frame.owner.body,
+                        ) == Some(*head)) =>
             {
                 let [child] = args.as_slice() else {
                     return Err(invalid("invalid contextual injection arity"));
@@ -1346,10 +1412,34 @@ impl<'a> Verify<'a> {
                     {
                         false
                     }
+                    (Target::Symbol(symbol), Callee::WithEvidence(transfer))
+                        if self.image.general_actions()
+                            && self.callables.get(symbol) == Some(&transfer.function) =>
+                    {
+                        let target = &self.image.functions[transfer.function.0 as usize];
+                        let proof = self.call_evidence.site(
+                            self.source,
+                            id,
+                            (frame.owner.origin, frame.owner.body),
+                            (target.origin, transfer.function),
+                        );
+                        if proof != Some(transfer)
+                            || args.len() != usize::from(target.arity)
+                            || target.result != ty
+                        {
+                            return Err(invalid(
+                                "invalid direct lexical evidence or return contract",
+                            ));
+                        }
+                        self.expect(id, frame, Instruction::Resolve(site))?;
+                        true
+                    }
                     (
                         Target::Symbol(symbol),
                         Callee::Direct(actual) | Callee::Shaped(ShapeSite { target: actual, .. }),
-                    ) if self.callables.get(symbol) == Some(&actual) => {
+                    ) if self.callables.get(symbol) == Some(&actual)
+                        && !self.call_evidence.has_named(*symbol) =>
+                    {
                         let function = &self.image.functions[actual.0 as usize];
                         let owner = self.owners[actual.0 as usize].origin;
                         let decl = owner
@@ -1408,9 +1498,35 @@ impl<'a> Verify<'a> {
                         }
                         saturated
                     }
+                    (Target::Builtin(CoreOp::ApplyTuple), Callee::StagedTuple(actual))
+                        if self.image.islands =>
+                    {
+                        let expected = TuplePlan::admit(
+                            self.source,
+                            id,
+                            &self.captura,
+                            |flow, output, saturated| {
+                                let function = *self.bodies.get(&flow.body)?;
+                                let decl = self.image.functions.get(function.0 as usize)?;
+                                (decl.variables.is_empty()
+                                    && self.image.capture_heads(function).next().is_none()
+                                    && decl.arity == flow.arity
+                                    && (!saturated || &self.source.node(flow.body).ty == output))
+                                    .then_some(function)
+                            },
+                        );
+                        if expected != Some(actual)
+                            || actual.final_target().is_some_and(|last| {
+                                self.image.functions[last.function.0 as usize].result != ty
+                            })
+                        {
+                            return Err(invalid("staged tuple targets, prefixes or result differ"));
+                        }
+                        actual.final_target().is_some()
+                    }
                     (
                         Target::Builtin(CoreOp::Apply),
-                        Callee::CapturedIndirect { function, bound },
+                        actual @ (Callee::CapturedIndirect { .. } | Callee::CapturedChoice(_)),
                     ) if self.image.islands => {
                         let [callee, operand] = args.as_slice() else {
                             return Err(invalid("invalid captured call arity"));
@@ -1418,28 +1534,85 @@ impl<'a> Verify<'a> {
                         let Type::Fun(input, output) = &self.source.node(*callee).ty else {
                             return Err(invalid("missing captured callable type"));
                         };
-                        let flow = self.captura.flow(self.source, *callee).ok_or_else(|| {
-                            invalid("indirect callable has no closed source owner")
-                        })?;
-                        let target = self
-                            .image
-                            .functions
-                            .get(function.0 as usize)
-                            .ok_or_else(|| invalid("missing captured call body"))?;
-                        let saturated = flow.bound + 1 == flow.arity;
-                        if self.bodies.get(&flow.body) != Some(&function)
-                            || flow.bound != bound
-                            || flow.arity != target.arity
-                            || !target.variables.is_empty()
-                            || self.image.capture_heads(function).next().is_some()
-                            || target.origin.definition(self.source).is_some_and(|def| {
-                                self.source.shape_contracts(def.symbol).is_some()
+                        if **input != self.source.node(*operand).ty || **output != node.ty {
+                            return Err(invalid("invalid captured operand or result type"));
+                        }
+                        let ordinary = self.captura.application_flows(self.source, *callee);
+                        let uses_formal = ordinary.is_none();
+                        let [Some(first), second] = ordinary
+                            .or_else(|| {
+                                self.formal_bindings.flows(
+                                    self.source,
+                                    (frame.owner.origin, frame.owner.body),
+                                    id,
+                                )
                             })
-                            || **input != self.source.node(*operand).ty
-                            || **output != node.ty
-                            || saturated && target.result != ty
-                        {
-                            return Err(invalid("invalid captured body, prefix or result"));
+                            .ok_or_else(|| {
+                                invalid("indirect callable has no closed source owner")
+                            })?
+                        else {
+                            return Err(invalid("indirect callable has no producer"));
+                        };
+                        let admit_target = |flow: captura::CallableFlow| {
+                            let descriptor = self
+                                .source
+                                .callable_descriptor(flow.body)
+                                .ok_or_else(|| invalid("missing checked callable descriptor"))?;
+                            let function = *self
+                                .bodies
+                                .get(&flow.body)
+                                .ok_or_else(|| invalid("missing captured call owner"))?;
+                            let target = self
+                                .image
+                                .functions
+                                .get(function.0 as usize)
+                                .ok_or_else(|| invalid("missing captured call body"))?;
+                            let saturated = flow.bound + 1 == flow.arity;
+                            let lexical_head = self.call_evidence.owner_head(
+                                self.source,
+                                target.origin,
+                                flow.body,
+                            );
+                            if flow.arity != target.arity
+                                || !target.variables.is_empty()
+                                || uses_formal && lexical_head.is_some()
+                                || self.image.capture_heads(function).next().is_some()
+                                    && lexical_head.is_none()
+                                || descriptor.shape_contract.is_some()
+                                    && shape_call::shaped_declaration(self.source, target.origin)
+                                        .is_none()
+                                || saturated && target.result != ty
+                            {
+                                return Err(invalid("invalid captured body, prefix or result"));
+                            }
+                            Ok((
+                                CapturedTarget {
+                                    function,
+                                    bound: flow.bound,
+                                },
+                                saturated,
+                            ))
+                        };
+                        let (first, returns_first) = admit_target(first)?;
+                        let (expected, saturated) = if let Some(second) = second {
+                            let (second, returns_second) = admit_target(second)?;
+                            (
+                                Callee::CapturedChoice([first, second]),
+                                returns_first || returns_second,
+                            )
+                        } else {
+                            (
+                                Callee::CapturedIndirect {
+                                    function: first.function,
+                                    bound: first.bound,
+                                },
+                                returns_first,
+                            )
+                        };
+                        if actual != expected {
+                            return Err(invalid(
+                                "captured call producer identities or prefixes do not match HIR",
+                            ));
                         }
                         saturated
                     }
@@ -1476,6 +1649,14 @@ impl<'a> Verify<'a> {
                 };
                 if emitted_call != &(Instruction::Call { dest, site, resume }) {
                     return Err(invalid("call continuation or destination mismatch"));
+                }
+                if !self
+                    .formal_bindings
+                    .verify_supply(self.source, id, target, args)
+                {
+                    return Err(invalid(
+                        "callable-formal supplier differs from its checked source site",
+                    ));
                 }
                 return Ok(dest);
             }

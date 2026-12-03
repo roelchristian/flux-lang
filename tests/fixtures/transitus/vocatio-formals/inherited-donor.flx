@@ -1,0 +1,6 @@
+via(anchor: ~m[n], instrument: ~m[n], x: n): n | applicative ~m := x
+make(anchor: ~m[n]): (n -> n) | applicative ~m := \ x -> via anchor anchor x
+recv(x: n, f: n -> n): n := + (@ f x) 1n
+!^ =>
+    ! print "before"
+    ! print (recv 5n (make (?1 1n)))

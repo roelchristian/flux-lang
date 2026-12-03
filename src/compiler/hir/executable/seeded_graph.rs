@@ -53,7 +53,28 @@ impl SeededGraph {
                 self.seeded[owner] = true;
                 edge(site.callback);
             }
-            Callee::CapturedIndirect { function, .. } => edge(function),
+            Callee::CapturedIndirect { function, .. } => {
+                self.seeded[owner] = true;
+                edge(function);
+            }
+            Callee::StagedTuple(plan) => {
+                self.seeded[owner] = true;
+                for i in 0..plan.width() {
+                    if let Some((target, _)) = plan.stage(i) {
+                        edge(target.function);
+                    }
+                }
+            }
+            Callee::WithEvidence(site) => {
+                self.seeded[owner] = true;
+                edge(site.function);
+            }
+            Callee::CapturedChoice(targets) => {
+                self.seeded[owner] = true;
+                for target in targets {
+                    edge(target.function);
+                }
+            }
             Callee::Native(site)
                 if matches!(
                     site.operation,

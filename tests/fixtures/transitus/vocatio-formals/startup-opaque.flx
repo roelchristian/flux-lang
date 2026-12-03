@@ -1,0 +1,5 @@
+f : z -> z := \ y -> + y 5z
+recv(x: z, c: z -> z): z := @ c x
+!^ =>
+    ! print "before"
+    ! print (recv 3z f)

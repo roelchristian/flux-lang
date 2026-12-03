@@ -10,6 +10,28 @@ pub(in super::super) fn actions_with_imports(
     ir: ExecutionIr<'_>,
     imports: Vec<StartupImport>,
 ) -> Option<ExecutableModule> {
+    actions_with_claims(ir, imports, false, None)
+}
+
+/// Explicit VM only; this lane cannot borrow an eager initializer image.
+pub(in super::super) fn actions_with_formals(ir: ExecutionIr<'_>) -> Option<ExecutableModule> {
+    actions_with_claims(ir, Vec::new(), true, None)
+}
+
+pub(in super::super) fn actions_with_imported_formals(
+    ir: ExecutionIr<'_>,
+    imports: Vec<StartupImport>,
+    donors: &captura::ImportedDonors,
+) -> Option<ExecutableModule> {
+    actions_with_claims(ir, imports, true, Some(donors))
+}
+
+fn actions_with_claims(
+    ir: ExecutionIr<'_>,
+    imports: Vec<StartupImport>,
+    admit_formals: bool,
+    donors: Option<&captura::ImportedDonors>,
+) -> Option<ExecutableModule> {
     let source = ir.program();
     let scope = source.entry?;
     PlainAction::admit(source, scope)?;
@@ -22,6 +44,10 @@ pub(in super::super) fn actions_with_imports(
         return None;
     }
     let mut lower = Lower::new(source, true);
+    if admit_formals {
+        lower.formal_bindings = captura::FormalBindings::derive(source, &lower.captura, donors)?;
+    }
+    lower.call_evidence = call_evidence::CallEvidence::admit(source, !imports.is_empty())?;
     lower.image.action_imports = imports;
     // Set the root mode before interning any action-bearing checked types.
     let root = FunctionId(0);
@@ -46,8 +72,8 @@ pub(in super::super) fn actions_with_imports(
                 def,
             );
             if lower.decls.len() != before + 1
-                || !def.scheme.vars.is_empty()
-                || !def.scheme.constraints.is_empty()
+                || (!def.scheme.vars.is_empty() || !def.scheme.constraints.is_empty())
+                    && !lower.call_evidence.has_named(def.symbol)
             {
                 return None;
             }

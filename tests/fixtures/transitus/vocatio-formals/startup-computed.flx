@@ -1,0 +1,6 @@
+make(seed: z): z -> z := \ x -> - seed x
+f := make 30z
+recv(x: z, c: z -> z): z := @ c x
+!^ =>
+    ! print "before"
+    ! print (recv 8z f)
