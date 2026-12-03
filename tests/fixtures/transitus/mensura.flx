@@ -1,0 +1,9 @@
+<< arr
+leaf(a: array[z | ~f...], p:[n]): array[z | ~f...] := arr.axes p a
+middle(a: array[z | ~f...], p:[n]): array[z | ~f...] := leaf a p
+outer(a: array[z | ~f...], p:[n]): array[z | ~f...] := middle a p
+flatten(a: array[z | ~f...], p:[n]): [z] := arr.ravel (leaf a p)
+matrix := form [2n 3n] [1z 2z 3z 4z 5z 6z]
+!^ =>
+    ! print (,. (outer matrix [1n 2n]))
+    ! print (flatten matrix [1n 2n])

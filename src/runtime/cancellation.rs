@@ -657,3 +657,7 @@ loop(n:n, acc:n):n := ? =>
 #[cfg(test)]
 #[path = "cancellation/pondus_tests.rs"]
 mod pondus_tests;
+
+#[cfg(test)]
+#[path = "cancellation/mensura_return_tests.rs"]
+mod mensura_return_tests;

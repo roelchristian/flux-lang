@@ -46,7 +46,10 @@ Examples in the tracked implementation:
   injection requires a recognized lexical constructor at ingress; opaque
   native callback paths and general dynamic call targets are not claimed.
   The one `sys.pid` leaf uses the shared host adapter and current grant.
-  These are not claims of general actions, patterns, shapes or host effects.
+  Mensura V adds a limited direct named shape-call descriptor. Its verified
+  continuations own nested return checks within eligible islands, not outer
+  HIR preparation, indirect shaped applications, or general shape execution.
+  These are not claims of general actions, patterns or host effects.
 * The scalar Add payload remains native: Callee::Scalar calls eval.core.
   The bounded native site admits fourteen additional operation identities
   across dense, query, stream and closed Optional families, subject to
