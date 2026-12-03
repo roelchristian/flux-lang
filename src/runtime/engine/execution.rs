@@ -57,10 +57,10 @@ impl Eval<'_> {
             ));
         }
         #[cfg(test)]
-        if super::scalar_vm::construction_reference_reentry() {
+        if super::scalar_vm::test_reference_entry_forbidden() {
             return Err(invariant(
                 self.p.node(id).span,
-                "strict construction entered HIR evaluation",
+                "strict VM region entered HIR evaluation",
             ));
         }
         let p = self.p;
