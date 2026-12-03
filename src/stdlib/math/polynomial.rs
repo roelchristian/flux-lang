@@ -1,10 +1,12 @@
-//! Dense polynomials in ascending power order. Arithmetic uses the checked
-//! scalar result domain; zero tails are never retained in polynomial outputs.
+//! Polynomials have logical ascending-degree coefficients, independent of
+//! sparse tails or dense view stride. Every kernel uses checked scalar
+//! operations in the original order; batched Horner never forms powers.
 use super::{
-    as_seq, exact_i128, numeric_identity, resources, scalar_binary, CoreOp, Domain, NumericResult,
-    Prim, Rc, Type, Wide, Zero, V,
+    error, exact_i128, numeric_identity, resources, scalar_binary, CoreOp, Domain, NumericResult,
+    Prim, Rc, Span, Type, Wide, Zero, R, V,
 };
 use crate::hir_eval::{
+    array::Dense,
     cancellation::Periodic,
     resources::{SharedValues, TrackedVec},
 };
@@ -36,24 +38,71 @@ fn is_zero(value: &V) -> bool {
     }
 }
 
-fn degree_len(coefficients: &[V]) -> NumericResult<usize> {
+#[derive(Clone, Copy)]
+enum Storage<'a> {
+    Sequence(&'a [V]),
+    Dense(&'a Dense),
+}
+
+#[derive(Clone, Copy)]
+struct Coefficients<'a> {
+    storage: Storage<'a>,
+    len: usize,
+}
+
+impl<'a> Coefficients<'a> {
+    fn sequence(values: &'a [V]) -> Self {
+        Self {
+            storage: Storage::Sequence(values),
+            len: values.len(),
+        }
+    }
+
+    fn read(value: &'a V) -> NumericResult<Self> {
+        let series = match value {
+            V::Sequence(values) => Self::sequence(values),
+            V::Dense(values) if values.shape().len() == 1 => Self {
+                storage: Storage::Dense(values),
+                len: values.len(),
+            },
+            V::Dense(_) => return Err("polynomial coefficients require a rank-one dense vector"),
+            _ => return Err("polynomial coefficients require a strict sequence or dense vector"),
+        };
+        if series.len > resources::limits().max_elements {
+            return Err(POLY_LIMIT);
+        }
+        Ok(series)
+    }
+
+    fn get(self, index: usize) -> V {
+        match self.storage {
+            Storage::Sequence(values) => values[index].clone(),
+            Storage::Dense(values) => values.value(index),
+        }
+    }
+
+    fn trim(self) -> NumericResult<Self> {
+        Ok(Self {
+            len: degree_len(self)?,
+            ..self
+        })
+    }
+
+    fn dense(self) -> bool {
+        matches!(self.storage, Storage::Dense(_))
+    }
+}
+
+fn degree_len(coefficients: Coefficients<'_>) -> NumericResult<usize> {
     let checkpoint = Periodic::new();
-    for (i, value) in coefficients.iter().enumerate().rev() {
+    for i in (0..coefficients.len).rev() {
         checkpoint.step()?;
         resources::charge_native_work(1)?;
-        if !is_zero(value) {
+        if !is_zero(&coefficients.get(i)) {
             return Ok(i + 1);
         }
     }
     Ok(0)
-}
-
-fn checked_coefficients(v: &V) -> NumericResult<&[V]> {
-    let coefficients = as_seq(v)?;
-    if coefficients.len() > resources::limits().max_elements {
-        return Err(POLY_LIMIT);
-    }
-    Ok(&coefficients[..degree_len(coefficients)?])
 }
 
 struct Work {
@@ -68,33 +117,34 @@ impl Work {
         }
     }
 
+    fn charge(&mut self, work: u64) -> NumericResult<()> {
+        self.checkpoint.step()?;
+        self.remaining = self.remaining.checked_sub(work).ok_or(POLY_LIMIT)?;
+        resources::charge_native_work(work as usize)
+    }
+
     fn scalar(&mut self, op: CoreOp, a: &V, b: &V, ty: &Type) -> NumericResult<V> {
         let words = |value| payload_bits(value).div_ceil(64).max(1);
         // Conservative cross-product charge for exact rational operations,
         // also bounding arbitrary-precision Horner and coefficient updates.
-        let charge = words(a).saturating_mul(words(b));
-        self.checkpoint.step()?;
-        self.remaining = self.remaining.checked_sub(charge).ok_or(POLY_LIMIT)?;
-        resources::charge_native_work(charge as usize)?;
+        self.charge(words(a).saturating_mul(words(b)))?;
         scalar_binary(op, a.clone(), b.clone(), ty)
     }
 }
 
 fn replace_charge(total: &mut u64, a: &V, b: &V) -> NumericResult<()> {
-    *total += payload_bits(b);
-    *total -= payload_bits(a);
-    if *total > MAX_OUTPUT_BITS {
-        Err(POLY_LIMIT)
-    } else {
-        Ok(())
-    }
+    *total = total
+        .checked_sub(payload_bits(a))
+        .and_then(|n| n.checked_add(payload_bits(b)))
+        .filter(|&n| n <= MAX_OUTPUT_BITS)
+        .ok_or(POLY_LIMIT)?;
+    Ok(())
 }
 
-fn collect_coefficients(
+fn collect(
     items: impl IntoIterator<Item = NumericResult<V>>,
     len: usize,
-    zero: &V,
-) -> NumericResult<V> {
+) -> NumericResult<TrackedVec<V>> {
     if len > resources::limits().max_elements {
         return Err(POLY_LIMIT);
     }
@@ -102,56 +152,134 @@ fn collect_coefficients(
     let mut total = 0;
     for value in items {
         let value = value?;
-        replace_charge(&mut total, zero, &value)?;
+        replace_charge(&mut total, &V::Unit, &value)?;
         output.try_push(value)?;
     }
-    normalize(output)
+    Ok(output)
 }
 
-fn normalize(mut coefficients: TrackedVec<V>) -> NumericResult<V> {
-    coefficients.truncate(degree_len(&coefficients)?);
-    Ok(if coefficients.is_empty() {
-        V::Sequence([].into())
+fn dense_result(shape: &[usize], output: TrackedVec<V>, span: Span) -> R<V> {
+    let (cells, reservation) = output.into_parts();
+    Dense::pack_values_reserved(shape.into(), cells, reservation, span)
+}
+
+fn coefficient_result(mut output: TrackedVec<V>, dense: bool, span: Span) -> R<V> {
+    let logical = degree_len(Coefficients::sequence(&output)).map_err(|msg| error(span, msg))?;
+    output.truncate(logical);
+    if logical == 0 && dense {
+        // Do not retain an allocation sized for the cancelled leading terms.
+        drop(output);
+        dense_result(&[0], TrackedVec::new(), span)
+    } else if dense {
+        dense_result(&[logical], output, span)
+    } else if logical == 0 {
+        Ok(V::Sequence([].into()))
     } else {
-        V::Sequence(SharedValues::from_tracked(coefficients))
-    })
+        Ok(V::Sequence(SharedValues::from_tracked(output)))
+    }
 }
 
-fn eval(coefficients: &[V], at: &V, ty: &Type) -> NumericResult<V> {
-    let Some((last, earlier)) = coefficients.split_last() else {
+fn horner(coefficients: Coefficients<'_>, at: &V, ty: &Type, work: &mut Work) -> NumericResult<V> {
+    let Some(degree) = coefficients.len.checked_sub(1) else {
         return numeric_identity(ty, false);
     };
-    let mut work = Work::new();
-    earlier.iter().rev().try_fold(last.clone(), |acc, coeff| {
+    let mut acc = coefficients.get(degree);
+    for i in (0..degree).rev() {
         let product = work.scalar(CoreOp::Mul, &acc, at, ty)?;
-        work.scalar(CoreOp::Add, &product, coeff, ty)
-    })
+        acc = work.scalar(CoreOp::Add, &product, &coefficients.get(i), ty)?;
+    }
+    Ok(acc)
 }
 
-fn combine(op: CoreOp, lhs: &[V], rhs: &[V], ty: &Type) -> NumericResult<V> {
-    let len = lhs.len().max(rhs.len());
+fn evaluate(coefficients: Coefficients<'_>, at: &V, ty: &Type, span: Span) -> R<V> {
+    let fault = |msg| error(span, msg);
+    let mut work = Work::new();
+    let evaluate_many = |points: &Storage<'_>, elem: &Type, work: &mut Work| {
+        let len = match &points {
+            Storage::Sequence(xs) => xs.len(),
+            Storage::Dense(xs) => xs.len(),
+        };
+        // Empty points still checked the coefficient rank above, but no
+        // authored Horner evaluation visits (or trims) any coefficients.
+        if len == 0 {
+            return Ok(TrackedVec::new());
+        }
+        let coefficients = coefficients.trim()?;
+        collect(
+            (0..len).map(|i| {
+                work.charge(1)?;
+                let point = match &points {
+                    Storage::Sequence(xs) => xs[i].clone(),
+                    Storage::Dense(xs) => xs.value(i),
+                };
+                horner(coefficients, &point, elem, work)
+            }),
+            len,
+        )
+    };
+    match at {
+        V::Sequence(points) => {
+            let Type::Seq(elem) = ty else {
+                return Err(fault(
+                    "checked polynomial point sequence lost its result carrier",
+                ));
+            };
+            let output =
+                evaluate_many(&Storage::Sequence(points), elem, &mut work).map_err(fault)?;
+            Ok(V::Sequence(SharedValues::from_tracked(output)))
+        }
+        V::Dense(points) => {
+            let elem = ty.array_element().ok_or_else(|| {
+                fault("checked dense polynomial points lost their result carrier")
+            })?;
+            let output = evaluate_many(&Storage::Dense(points), elem, &mut work).map_err(fault)?;
+            dense_result(points.shape(), output, span)
+        }
+        _ => horner(coefficients.trim().map_err(fault)?, at, ty, &mut work).map_err(fault),
+    }
+}
+
+fn combine(
+    op: CoreOp,
+    lhs: Coefficients<'_>,
+    rhs: Coefficients<'_>,
+    ty: &Type,
+) -> NumericResult<TrackedVec<V>> {
+    let len = lhs.len.max(rhs.len);
     let zero = numeric_identity(ty, false)?;
     let mut work = Work::new();
-    collect_coefficients(
+    collect(
         (0..len).map(|i| {
-            work.scalar(
-                op,
-                lhs.get(i).unwrap_or(&zero),
-                rhs.get(i).unwrap_or(&zero),
-                ty,
-            )
+            let left = if i < lhs.len {
+                lhs.get(i)
+            } else {
+                zero.clone()
+            };
+            let right = if i < rhs.len {
+                rhs.get(i)
+            } else {
+                zero.clone()
+            };
+            work.scalar(op, &left, &right, ty)
         }),
         len,
-        &zero,
     )
 }
 
-fn convolve(lhs: &[V], rhs: &[V], ty: &Type) -> NumericResult<V> {
-    if lhs.is_empty() || rhs.is_empty() {
-        return Ok(V::Sequence(SharedValues::from([])));
+/// Full, zero-extended Cauchy convolution. For both coefficient carriers the
+/// left index is outermost, all slots begin at the checked zero, and every
+/// pair completes multiply then add. Valid array windows have a different
+/// geometry and do not provide this arithmetic/order contract.
+fn convolve(
+    lhs: Coefficients<'_>,
+    rhs: Coefficients<'_>,
+    ty: &Type,
+) -> NumericResult<TrackedVec<V>> {
+    if lhs.len == 0 || rhs.len == 0 {
+        return Ok(TrackedVec::new());
     }
-    let len = lhs.len().checked_add(rhs.len() - 1).ok_or(POLY_LIMIT)?;
-    if len > resources::limits().max_elements || lhs.len().saturating_mul(rhs.len()) > MAX_PAIRS {
+    let len = lhs.len.checked_add(rhs.len - 1).ok_or(POLY_LIMIT)?;
+    if len > resources::limits().max_elements || lhs.len.saturating_mul(rhs.len) > MAX_PAIRS {
         return Err(POLY_LIMIT);
     }
     let mut work = Work::new();
@@ -163,20 +291,20 @@ fn convolve(lhs: &[V], rhs: &[V], ty: &Type) -> NumericResult<V> {
         output.try_push(initial.clone())?;
     }
     let mut total = 0;
-    for (i, a) in lhs.iter().enumerate() {
-        for (j, b) in rhs.iter().enumerate() {
-            let p = work.scalar(CoreOp::Mul, a, b, ty)?;
+    for i in 0..lhs.len {
+        let a = lhs.get(i);
+        for j in 0..rhs.len {
+            let p = work.scalar(CoreOp::Mul, &a, &rhs.get(j), ty)?;
             let dst = &mut output[i + j];
             let value = work.scalar(CoreOp::Add, dst, &p, ty)?;
             replace_charge(&mut total, dst, &value)?;
             *dst = value;
         }
     }
-    normalize(output)
+    Ok(output)
 }
 
-fn calculus(op: CoreOp, coefficients: &[V], ty: &Type) -> NumericResult<V> {
-    let zero = numeric_identity(ty, false)?;
+fn calculus(op: CoreOp, coefficients: Coefficients<'_>, ty: &Type) -> NumericResult<TrackedVec<V>> {
     let real = matches!(ty, Type::Prim(Prim::R));
     let index = |i: usize| {
         if real {
@@ -186,57 +314,66 @@ fn calculus(op: CoreOp, coefficients: &[V], ty: &Type) -> NumericResult<V> {
         }
     };
     let mut work = Work::new();
-    if op == CoreOp::PolyDeriv {
-        let len = coefficients.len().saturating_sub(1);
-        collect_coefficients(
-            coefficients
-                .iter()
-                .enumerate()
-                .skip(1)
-                .map(|(i, c)| work.scalar(CoreOp::Mul, c, &index(i), ty)),
-            len,
-            &zero,
-        )
-    } else if coefficients.is_empty() {
-        Ok(V::Sequence(SharedValues::from([])))
-    } else {
-        collect_coefficients(
-            std::iter::once(Ok(zero.clone())).chain(
-                coefficients
-                    .iter()
-                    .enumerate()
-                    .map(|(i, c)| work.scalar(CoreOp::Div, c, &index(i + 1), ty)),
+    match op {
+        CoreOp::PolyDeriv => collect(
+            (1..coefficients.len)
+                .map(|i| work.scalar(CoreOp::Mul, &coefficients.get(i), &index(i), ty)),
+            coefficients.len.saturating_sub(1),
+        ),
+        CoreOp::PolyInteg if coefficients.len == 0 => Ok(TrackedVec::new()),
+        CoreOp::PolyInteg => collect(
+            std::iter::once(numeric_identity(ty, false)).chain(
+                (0..coefficients.len)
+                    .map(|i| work.scalar(CoreOp::Div, &coefficients.get(i), &index(i + 1), ty)),
             ),
-            coefficients.len() + 1,
-            &zero,
-        )
+            coefficients.len.checked_add(1).ok_or(POLY_LIMIT)?,
+        ),
+        _ => Err("invalid checked polynomial calculus operator"),
     }
 }
 
-pub(super) fn apply(op: CoreOp, args: &[V], ty: &Type) -> NumericResult<V> {
+pub(super) fn apply(op: CoreOp, args: &[V], ty: &Type, span: Span) -> R<V> {
     use CoreOp::*;
+    let fault = |msg| error(span, msg);
+    let coefficients = |value| Coefficients::read(value)?.trim();
     match (op, args) {
-        (PolyEval, [poly, at]) => eval(checked_coefficients(poly)?, at, ty),
+        (PolyEval, [poly, at]) => evaluate(Coefficients::read(poly).map_err(fault)?, at, ty, span),
         (PolyDegree, [poly]) => {
-            let len = checked_coefficients(poly)?.len();
+            let len = coefficients(poly).map_err(fault)?.len;
             Ok(V::Optional(len.checked_sub(1).map(|degree| {
                 Rc::new(exact_i128(degree as i128, Domain::Natural))
             })))
         }
         (PolyAdd | PolySub | PolyMul | PolyDeriv | PolyInteg, [first, rest @ ..]) => {
-            let Type::Seq(elem) = ty else {
-                return Err("checked polynomial output is not a coefficient sequence");
-            };
-            let first = checked_coefficients(first)?;
-            match (op, rest) {
-                (PolyAdd, [second]) => combine(Add, first, checked_coefficients(second)?, elem),
-                (PolySub, [second]) => combine(Sub, first, checked_coefficients(second)?, elem),
-                (PolyMul, [second]) => convolve(first, checked_coefficients(second)?, elem),
-                (PolyDeriv | PolyInteg, []) => calculus(op, first, elem),
-                _ => Err("invalid checked polynomial operands"),
+            let first = coefficients(first).map_err(fault)?;
+            let elem = match (first.dense(), ty) {
+                (true, ty) => ty.array_element(),
+                (false, Type::Seq(elem)) => Some(elem.as_ref()),
+                _ => None,
             }
+            .ok_or_else(|| fault("checked polynomial output lost its coefficient carrier"))?;
+            let output = match (op, rest) {
+                (PolyAdd | PolySub | PolyMul, [second]) => {
+                    let second = coefficients(second).map_err(fault)?;
+                    if first.dense() != second.dense() {
+                        return Err(fault(
+                            "polynomial coefficient operands have different carriers",
+                        ));
+                    }
+                    match op {
+                        PolyAdd => combine(Add, first, second, elem),
+                        PolySub => combine(Sub, first, second, elem),
+                        PolyMul => convolve(first, second, elem),
+                        _ => unreachable!("checked binary polynomial operation"),
+                    }
+                }
+                (PolyDeriv | PolyInteg, []) => calculus(op, first, elem),
+                _ => return Err(fault("invalid checked polynomial operands")),
+            }
+            .map_err(fault)?;
+            coefficient_result(output, first.dense(), span)
         }
-        _ => Err("invalid checked polynomial operation"),
+        _ => Err(fault("invalid checked polynomial operation")),
     }
 }
 
@@ -280,8 +417,36 @@ mod tests {
         let mut options = resources::RuntimeOptions::default();
         options.resources.max_work = 8;
         let scope = resources::enter(options).unwrap();
-        assert_eq!(degree_len(&coefficients), Err(resources::WORK_LIMIT));
+        assert_eq!(
+            degree_len(Coefficients::sequence(&coefficients)),
+            Err(resources::WORK_LIMIT)
+        );
         assert_eq!(scope.work().remaining(), 0);
+    }
+
+    #[test]
+    fn polynomium_constant_batches_charge_and_poll_for_each_produced_value() {
+        use crate::hir_eval::cancellation::{CancellationToken, Scope, CANCELLED};
+        let cs = [exact_i128(7, Domain::Integer)];
+        let points = V::Sequence([exact_i128(0, Domain::Integer)].into());
+        let ty = Type::Seq(Box::new(Type::Prim(Prim::Z)));
+        let coefficients = Coefficients::sequence(&cs);
+        let mut options = resources::RuntimeOptions::default();
+        options.resources.max_work = 1; // the sole coefficient's tail scan
+        let scope = resources::enter(options).unwrap();
+        let err = evaluate(coefficients, &points, &ty, Span::default())
+            .err()
+            .expect("the point's publication requires work");
+        assert!(err.into_error().message.contains(resources::WORK_LIMIT));
+        assert_eq!(scope.work().remaining(), 0);
+
+        let token = CancellationToken::new();
+        let _cancel = Scope::enter(Some(&token));
+        token.cancel();
+        let err = evaluate(coefficients, &points, &ty, Span::default())
+            .err()
+            .expect("the polynomial batch observes cancellation");
+        assert!(err.into_error().message.contains(CANCELLED));
     }
 
     #[test]
@@ -291,7 +456,7 @@ mod tests {
         let _scope = Scope::enter(Some(&token));
         token.cancel();
         assert_eq!(
-            degree_len(&[exact_i128(0, Domain::Integer)]),
+            degree_len(Coefficients::sequence(&[exact_i128(0, Domain::Integer)])),
             Err(CANCELLED)
         );
     }

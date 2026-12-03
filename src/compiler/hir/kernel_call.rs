@@ -79,6 +79,7 @@ impl<'hir> KernelCallDescriptor<'hir> {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum KernelFamily {
     Dense,
+    Spectrum,
     Query,
     Stream,
     ClosedOptional,
@@ -106,6 +107,10 @@ impl NativeKernelSite {
             // These geometry views never evaluate another Flux expression
             // after their exact closed dense signature has been verified.
             CoreOp::Transpose | CoreOp::ArraySection => KernelFamily::Dense,
+            CoreOp::LinEigvalsh
+            | CoreOp::LinEigh
+            | CoreOp::LinEigvalshRange
+            | CoreOp::LinEighRange => KernelFamily::Spectrum,
             CoreOp::QueryFrom | CoreOp::QueryLimit | CoreOp::QueryMaterialize => {
                 KernelFamily::Query
             }
@@ -129,7 +134,11 @@ impl NativeKernelSite {
         {
             return None;
         }
-        if family == KernelFamily::ClosedOptional {
+        if family == KernelFamily::Spectrum {
+            if !closed_dense_spectrum(ir, &call, spec) {
+                return None;
+            }
+        } else if family == KernelFamily::ClosedOptional {
             let output = &call.source.ty;
             let signature_valid = match (operation, call.operands()) {
                 (CoreOp::Absent, []) => optional_scalar(output).is_some(),
@@ -157,6 +166,43 @@ impl NativeKernelSite {
             family,
         })
     }
+}
+
+/// The fixed linear-algebra witness also checks the typed result and nominal
+/// linerr identity, rather than widening all NativeKernelSite result types.
+fn closed_dense_spectrum(
+    ir: ExecutionIr<'_>,
+    call: &KernelCallDescriptor<'_>,
+    spec: &crate::builtins::Builtin,
+) -> bool {
+    use crate::builtins::{Availability, Effect};
+    use crate::core::semantics::CallbackBehavior;
+
+    let source = call.source;
+    let Some(signature) = spec.algebra_signature() else {
+        return false;
+    };
+    if !call.operation().dense_spectrum()
+        || spec.availability != Availability::Runtime
+        || call.result() != &source.ty
+        || source.table_schema.is_some()
+        || !matches!(&source.evidence, Some(Operation::Builtin(name))
+            if crate::builtins::lookup(name).and_then(|entry| entry.op) == Some(call.operation()))
+        || signature.inputs.len() != call.operands().len()
+    {
+        return false;
+    }
+    let unit = Type::Prim(Prim::Unit);
+    let input_matches = signature
+        .inputs
+        .iter()
+        .zip(call.operands())
+        .all(|(param, id)| param.admits(&unit, &ir.program().node(*id).ty));
+    let contract = spec.execution_contract(&[], &source.ty, None);
+    input_matches
+        && signature.admits_output(&unit, &source.ty)
+        && contract.effect == Effect::Pure
+        && contract.callbacks == CallbackBehavior::NoCallbacks
 }
 
 /// A dense section or axis reversal must preserve the checked element
@@ -416,6 +462,53 @@ present_text(x:?s):b := ?+ x
             },
         );
     }
+    #[test]
+    fn spectrum_native_owns_only_closed_callback_free_dense_calls() {
+        with_program(
+            r#"<< lin
+full(a:array[r]):array[r]^linerr := lin.eigvalsh a
+pairs(a:array[r]):.{vectors:array[r],values:array[r]}^linerr := lin.eigh a
+selected(a:array[r]):array[r]^linerr := lin.eigvalsh_range 1n 1n a
+selected_pairs(a:array[r]):.{values:array[r],vectors:array[r]}^linerr := lin.eigh_range 1n 1n a
+identity(x:array[r]):array[r] := x
+approximate(k:n) := lin.eigsh_apply 2n k identity .{basis:=2n,max_restarts:=0n,tolerance:=1e-9r}
+"#,
+            |ir| {
+                let program = ir.program();
+                let mut native = Vec::new();
+                let mut opaque = 0;
+                for i in 0..program.arena.len() {
+                    let at = ExprId(i);
+                    let Some(call) = ir.kernel_call(at) else {
+                        continue;
+                    };
+                    if call.operation().dense_spectrum() {
+                        assert_eq!(
+                            NativeKernelSite::admit(ir, at).unwrap().family,
+                            KernelFamily::Spectrum
+                        );
+                        native.push(i);
+                    } else if call.operation() == CoreOp::LinEigshApply {
+                        assert!(NativeKernelSite::admit(ir, at).is_none());
+                        opaque += 1;
+                    }
+                }
+                assert_eq!(native.len(), 4);
+                assert_eq!(opaque, 1);
+                let mut forged = program.clone();
+                let at = native[0];
+                let Type::Result(_, error) = &forged.arena[at].ty else {
+                    unreachable!()
+                };
+                forged.arena[at].ty = Type::Result(Box::new(Type::Prim(Prim::B)), error.clone());
+                assert!(
+                    ExecutionIr::admit(&forged).is_err(),
+                    "forged spectrum payload"
+                );
+            },
+        );
+    }
+
     #[test]
     fn closed_optional_signature_rejects_wrong_carrier_and_payload_types() {
         let z = Type::Prim(Prim::Z);

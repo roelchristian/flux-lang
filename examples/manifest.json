@@ -167,11 +167,11 @@
   },
   {
     "entry": "examples/library/text-literals.flx",
-    "stdout": "Flux text report\n  Unicode stays in the original normalization.\nscalars: 2\ngraphemes: 1\nNFC: \u00e9\nDate pattern: \\d{4}-\\d{2}-\\d{2}\n"
+    "stdout": "Flux text report\n  Unicode stays in the original normalization.\nscalars: 2\ngraphemes: 1\nNFC: é\nDate pattern: \\d{4}-\\d{2}-\\d{2}\n"
   },
   {
     "entry": "examples/library/text.flx",
-    "stdout": "(STRASSE, flux)\n(4, Stra\u00dfe|FlUx||end)\n"
+    "stdout": "(STRASSE, flux)\n(4, Straße|FlUx||end)\n"
   },
   {
     "entry": "examples/mathematics/approximation.flx",
@@ -194,6 +194,14 @@
     "stdout": "([3], [?1 -3 ?1 -3 ?1 -3])\n([3 3], [0 0 0 1 2 3 5 7 9])\n([2], [0 0], [?0 ?0])\n([2 1], [7 7])\n([0], [])\n([], 1, ?1 42)\n"
   },
   {
+    "entry": "examples/mathematics/checked-composition.flx",
+    "stdout": "(17, 17)\n([6 15], 1b)\n"
+  },
+  {
+    "entry": "examples/mathematics/batched/demo.flx",
+    "stdout": "([?1 2 ?1 5], [?1 5/2 ?1 7/2 ?1 9/2], [ok 8 ok 1])\nok array [2 2 2] [1/2 0 0 1/4 1 0 0 1]\nok array [2 2 1] [4 4 3 5]\nok ([2 3 2], [2 2 2], 1b)\n"
+  },
+  {
     "entry": "examples/mathematics/combinatorics.flx",
     "stdout": "(1, 120, 30414093201713378043612608166064768844377641568960512000000000000)\n(60, 1, 1, 120, 0)\n(120, 92826069736708789698985814872605121940117520)\n"
   },
@@ -204,6 +212,10 @@
   {
     "entry": "examples/mathematics/dense-views.flx",
     "stdout": "([192 128], 24576, [8 16], 128)\n(?1 -4113, ?1 -6040, -649792)\n?1 9223372036854775808\n"
+  },
+  {
+    "entry": "examples/mathematics/diagonal-geometry.flx",
+    "stdout": "ok (([1.20 6.00], 1b), ([1.20 0 0 6.00], 7.20), ([1 1], 2))\n"
   },
   {
     "entry": "examples/mathematics/euclid.flx",
@@ -267,7 +279,7 @@
   },
   {
     "entry": "examples/mathematics/polynomial-operations.flx",
-    "stdout": "(32, [0 -6 6], [0 1 -1 1])\n([1 0 -1], ?1 2, ?0)\n"
+    "stdout": "(32, [0 -6 6], [0 1 -1 1])\n([1 0 -1], ?1 2, ?0)\n([2 2], [5 4 9 32])\n"
   },
   {
     "entry": "examples/mathematics/primes.flx",

@@ -131,6 +131,12 @@ impl<'a> Program<'a> {
                             *dst = op.apply(x);
                         }
                     }
+                    Unary::CheckedReal(op) => {
+                        let (previous, current) = tile.reals.split_at_mut(id);
+                        for (dst, &x) in current[0][..n].iter_mut().zip(&previous[src][..n]) {
+                            *dst = op.apply(x).ok()?;
+                        }
+                    }
                     Unary::Not => {
                         let (previous, current) = tile.bools.split_at_mut(id);
                         for (dst, &x) in current[0][..n].iter_mut().zip(&previous[src][..n]) {
@@ -161,6 +167,13 @@ impl<'a> Program<'a> {
                         }
                         if !dst.iter().all(|x| x.is_finite()) {
                             return None;
+                        }
+                    }
+                    Binary::CheckedReal(op) => {
+                        let (previous, current) = tile.reals.split_at_mut(id);
+                        let (left, right) = (&previous[left][..n], &previous[right][..n]);
+                        for ((dst, &a), &b) in current[0][..n].iter_mut().zip(left).zip(right) {
+                            *dst = op.apply(a, b).ok()?;
                         }
                     }
                     Binary::Compare(op) => {

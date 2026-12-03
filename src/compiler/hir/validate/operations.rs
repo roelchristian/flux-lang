@@ -25,7 +25,7 @@ pub(super) fn mathesis_signature(
             (MathType::SeqT | MathType::SeqAny | MathType::SeqEq, Type::Seq(item)) => {
                 Some(item.as_ref())
             }
-            (&param, ty) if spec.statistical_series(param) => ty.array_element(),
+            (&param, ty) if spec.mathematical_series(param) => ty.array_element(),
             _ => None,
         })
         .unwrap_or(&Type::Prim(Prim::Unit));
@@ -47,7 +47,7 @@ pub(super) fn mathesis_signature(
         return Err(bad());
     }
     for (&actual, &param) in elements.iter().zip(signature.inputs) {
-        if spec.statistical_series(param) {
+        if spec.mathematical_series(param) {
             if let Some(item) = actual.array_element() {
                 if item != numeric {
                     return Err(bad());
@@ -73,13 +73,7 @@ pub(super) fn mathesis_signature(
             return Err(bad());
         }
     }
-    if signature
-        .output
-        .instantiate(numeric)
-        .map(|ty| shape.wrap(ty))
-        .as_ref()
-        != Some(output)
-    {
+    if spec.math_output(shape, numeric).as_ref() != Some(output) {
         return Err(bad());
     }
     Ok(())
@@ -156,34 +150,14 @@ pub(super) fn algebra_signature(
     {
         return Err(bad());
     }
-    if signature
-        .inputs
-        .iter()
-        .zip(inputs)
-        .any(|(&param, &actual)| param.instantiate(numeric) != *actual)
+    if signature.inputs.len() != inputs.len()
+        || signature
+            .inputs
+            .iter()
+            .zip(inputs)
+            .any(|(&param, &actual)| !param.admits(numeric, actual))
+        || !signature.admits_output(numeric, output)
     {
-        return Err(bad());
-    }
-    let expected = signature.output(numeric).ok_or_else(bad)?;
-    match (&expected, output) {
-        // The runtime returns factors in a fixed field order, but may be
-        // referenced through a closed structural annotation with reordered fields.
-        (Type::Result(value, e), Type::Result(actual, a)) if e == a => {
-            if let (Type::Record(expected), Type::Record(actual)) = (&**value, &**actual) {
-                if expected.tail == actual.tail
-                    && expected.fields.len() == actual.fields.len()
-                    && expected
-                        .fields
-                        .iter()
-                        .all(|field| actual.fields.contains(field))
-                {
-                    return Ok(());
-                }
-            }
-        }
-        _ => {}
-    }
-    if expected != *output {
         return Err(bad());
     }
     Ok(())
@@ -856,5 +830,38 @@ pub(super) fn structured_signature(
         Ok(())
     } else {
         Err(fail())
+    }
+}
+
+#[cfg(test)]
+mod polynomial_tests {
+    use super::*;
+
+    #[test]
+    fn polynomium_independent_hir_checks_point_and_coefficient_carriers() {
+        let span = Span::default();
+        let z = Type::Prim(Prim::Z);
+        let q = Type::Prim(Prim::Q);
+        let seq = Type::Seq(Box::new(z.clone()));
+        let dense = Type::dense_array(z.clone());
+        let eval = builtins::for_operation(CoreOp::PolyEval).unwrap();
+        for (point, output) in [(&z, &z), (&seq, &seq), (&dense, &dense)] {
+            mathesis_signature(eval, &[&dense, point], output, span).unwrap();
+        }
+        for (points, result) in [
+            (&dense, &seq),
+            (&seq, &z),
+            (&Type::Seq(Box::new(seq.clone())), &seq),
+            (&Type::dense_array(q.clone()), &dense),
+        ] {
+            assert!(mathesis_signature(eval, &[&dense, points], result, span).is_err());
+        }
+        let mul = builtins::for_operation(CoreOp::PolyMul).unwrap();
+        mathesis_signature(mul, &[&dense, &dense], &dense, span).unwrap();
+        assert!(mathesis_signature(mul, &[&dense, &seq], &dense, span).is_err());
+        assert!(mathesis_signature(mul, &[&dense, &dense], &seq, span).is_err());
+        let integ = builtins::for_operation(CoreOp::PolyInteg).unwrap();
+        mathesis_signature(integ, &[&dense], &Type::dense_array(q), span).unwrap();
+        assert!(mathesis_signature(integ, &[&dense], &dense, span).is_err());
     }
 }

@@ -8,27 +8,20 @@ use crate::{
 use num_integer::Integer;
 use num_traits::{ToPrimitive, Zero};
 
-pub(in crate::hir_eval) const NONFINITE_REAL: &str = "nonfinite real result";
-pub(in crate::hir_eval) const NEGATIVE_SQRT: &str = "square root of a negative number";
+use crate::hir_eval::numeric::real_lane::{self, CheckedUnary};
+pub(in crate::hir_eval) use real_lane::{NEGATIVE_SQRT, NONFINITE_REAL};
 
 pub(in crate::hir_eval) fn sqrt(value: &V) -> NumericResult<V> {
     if matches!(value, V::Wide(_)) {
         return finite(wide::sqrt(&wide::ratio(value)?)?);
     }
-    let x = crate::hir_eval::real_of(value)?;
-    if x < 0.0 {
-        Err(NEGATIVE_SQRT)
-    } else {
-        finite(x.sqrt())
-    }
+    CheckedUnary::Sqrt
+        .apply(crate::hir_eval::real_of(value)?)
+        .map(V::Real)
 }
 
 pub(in crate::hir_eval) fn finite(v: f64) -> NumericResult<V> {
-    if v.is_finite() {
-        Ok(V::Real(v))
-    } else {
-        Err(NONFINITE_REAL)
-    }
+    real_lane::finite(v).map(V::Real)
 }
 
 pub(in crate::hir_eval) fn scalar_binary(op: CoreOp, a: V, b: V, ty: &Type) -> NumericResult<V> {

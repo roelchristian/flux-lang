@@ -643,6 +643,36 @@ The `functional` group measures composed maps, ordered reductions with
 contiguous and strided inputs, polymorphic scalar callbacks, and a partial
 control deliberately kept on the non-fused map path.
 
+### Diagonal geometry
+
+`arr.diag`, `lin.diag`, `lin.eye` and `lin.trace` share the same
+logical diagonal positions. The public boundaries remain distinct:
+`arr.diag` returns a rank-two input's strided view and rejects other
+ranks with a diagnostic; the extracting arm of `lin.diag` retains only
+an owned diagonal and returns typed shape failures. In the constructing
+arm of `lin.diag`, a packed natural, integer or real vector can populate
+a packed matrix directly. Generic, wide and decimal values keep the
+representation-preserving path. Work is charged at the original
+boundary; physical memory admission can differ for the narrower buffer.
+`lin.trace` checks that its matrix is square, then adds the logical
+diagonal cells in order without building a diagonal array.
+
+See [diagonal extraction and reconstruction in Flux](../examples/mathematics/diagonal-geometry.flx).
+For an allocation comparison, use matched builds and run
+`FLUX_OPTIMIZE=1 flux profile benchmarks/diagonalis.flx` on both.
+Check the output and `work_units` before comparing `tracked_peak_bytes`
+and `tracked_cumulative_bytes`; repeat with `FLUX_OPTIMIZE=0` for the
+generic policy. These are tracked allocations, not process RSS.
+
+In matching Rust 1.85 Linux debug builds, the 128 × 128 real fixture
+retained the same result and 16,801 work units as the pre-Diagonalis
+baseline (`ed3623c6`). With optimization enabled, tracked peak fell
+from 656,664 to 132,376 bytes; cumulative reservations fell from 657,976
+to 133,688 bytes. The 524,288-byte difference is the replacement of
+16,384 generic value slots with packed reals on this build. The
+unoptimized profile was unchanged. These are allocation observations,
+not a speed claim.
+
 ### Ordered comprehension stages
 
 Sequence comprehensions use checked sequence map, filter and bind. They
@@ -747,6 +777,16 @@ optionally uses `--pyarrow` for independent interchange; Python alone suffices
 otherwise. These are correctness gates, not performance measurements.
 
 ### Statistica verification
+
+Momenta gives `stat.describe` one stable ratio-key workspace for its
+five ordered fields. Finite binary64 moments accumulate integer multiples of
+`2^-1074` (and squared units); bounded chunks merge by adding their
+counts, sums and squares. The final mean and centered population variance
+are exact ratios before existing binary64 emission. For exact input types,
+the operation uses guarded centered passes rather than mergeable raw sums,
+which could exceed the exact-number limit on otherwise admissible data.
+Standalone and sliding statistics retain their own established kernels.
+See the [paired and grouped fixtures](../benchmarks/momenta/README.md).
 
 Regression shares the checked QR implementation; inference reuses
 distribution kernels. See the
