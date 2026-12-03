@@ -107,6 +107,7 @@ impl Builtin {
             Some(PrefixWindowMap | SuffixWindowMap) => (&[(0, 1)], true),
             Some(ArrayRankMap | SequenceWindowMap | SequenceBlockMap) => (&[(1, 1)], true),
             Some(ArrayWindowMap) => (&[(2, 1)], true),
+            Some(LinEigshApply) => (&[(2, 1)], false),
             Some(StreamUnfold) => (&[(1, 1)], false),
             Some(ArrayZip | ArrayOuter) => (&[(0, 2)], false),
             Some(GroupedReduce) => (&[(0, 1), (1, 1)], true),

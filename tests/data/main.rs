@@ -43,6 +43,7 @@ mod runtime_io;
 mod script;
 mod shape_safe_access;
 mod specialised_arrays;
+mod spectrum;
 mod statistica;
 mod stdlib;
 mod structural_work;

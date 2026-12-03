@@ -191,6 +191,44 @@ t:array[r]->r := &lin.frob
         }
     }
     #[test]
+    fn spectrum_has_closed_real_inputs_options_and_result() {
+        let source = r#"<< lin
+a:array[r] := form [2n 2n] [2r 1r 1r 2r]
+values:array[r]^linerr := lin.eigvalsh a
+pairs:.{vectors:array[r],values:array[r]}^linerr := lin.eigh a
+selection:array[r]^linerr := lin.eigvalsh_range 1n 2n a
+selected:.{values:array[r],vectors:array[r]}^linerr := lin.eigh_range 2n 2n a
+arity:n->n->array[r]->array[r]^linerr := &lin.eigvalsh_range
+identity(x:array[r]):array[r] := x
+operator:.{iterations:n,residuals:array[r],vectors:array[r],values:array[r]}^linerr :=
+    lin.eigsh_apply 2n 1n identity .{tolerance:=1e-8r,basis:=2n,max_restarts:=0n}
+fault1:linerr := lin.nonsymmetric
+fault2:linerr := lin.badrange
+"#;
+        let program = crate::parser::parse(source).unwrap();
+        prepare(&program, Mode::Script).unwrap();
+
+        for source in [
+            "<< lin\na:array[z] := form [1n 1n] [2z]\nx := lin.eigvalsh a\n",
+            "<< lin\na:array[r] := form [1n 1n] [2r]\nx := lin.eigh_range 1z 1n a\n",
+            r#"<< lin
+action(x:array[r]):!array[r] := @1 x
+x := lin.eigsh_apply 2n 1n action .{basis:=2n,max_restarts:=0n,tolerance:=1e-8r}
+"#,
+            r#"<< lin
+identity(x:array[r]):array[r] := x
+x := lin.eigsh_apply 2n 1n identity .{basis:=2n,max_restarts:=0n}
+"#,
+        ] {
+            let program = crate::parser::parse(source).unwrap();
+            assert!(
+                prepare(&program, Mode::Script).is_err(),
+                "admitted {source}"
+            );
+        }
+    }
+
+    #[test]
     fn complex_requires_explicit_construction_and_has_only_equality() {
         let source = r#"<< "cx"
 left:cx := cx.make 3 4
