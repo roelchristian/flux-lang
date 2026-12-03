@@ -681,6 +681,21 @@ const ALGEBRA: &[Case] = &[
         "lin.lstsq 1e-12r (form [3 2] [1r 0r 0r 1r 0r 0r]) (form [3] [2r 3r 4r])",
         "ok array [2] [2 3]",
     ),
+    (
+        "lin.lu_solver",
+        "(^ =>\n    solve := ^? lin.lu_solver matrix_id\n    ,. (^? @ solve (form [2n] [2r 3r]))\n)",
+        "ok [2 3]",
+    ),
+    (
+        "lin.qr_solver",
+        "(^ =>\n    solve := ^? lin.qr_solver 1e-12r matrix_id\n    ,. (^? @ solve (form [2n] [2r 3r]))\n)",
+        "ok [2 3]",
+    ),
+    (
+        "lin.cholesky_solver",
+        "(^ =>\n    solve := ^? lin.cholesky_solver matrix_id\n    ,. (^? @ solve (form [2n] [2r 3r]))\n)",
+        "ok [2 3]",
+    ),
     ("cx.make", "cx.make 3r 4r", "cx(3, 4)"),
     ("cx.re", "cx.re a", "3"),
     ("cx.im", "cx.im a", "4"),
