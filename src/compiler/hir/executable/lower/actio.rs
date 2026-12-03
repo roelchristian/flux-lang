@@ -10,12 +10,19 @@ pub(in super::super) fn actions_with_imports(
     ir: ExecutionIr<'_>,
     imports: Vec<StartupImport>,
 ) -> Option<ExecutableModule> {
-    actions_with_claims(ir, imports, false, None)
+    actions_with_claims(ir, imports, false, None, false)
 }
 
 /// Explicit VM only; this lane cannot borrow an eager initializer image.
 pub(in super::super) fn actions_with_formals(ir: ExecutionIr<'_>) -> Option<ExecutableModule> {
-    actions_with_claims(ir, Vec::new(), true, None)
+    actions_with_claims(ir, Vec::new(), true, None, false)
+}
+
+/// Explicit VM only; the initial reducer cohort has no startup imports.
+pub(in super::super) fn actions_with_seeded_choices(
+    ir: ExecutionIr<'_>,
+) -> Option<ExecutableModule> {
+    actions_with_claims(ir, Vec::new(), false, None, true)
 }
 
 pub(in super::super) fn actions_with_imported_formals(
@@ -23,7 +30,7 @@ pub(in super::super) fn actions_with_imported_formals(
     imports: Vec<StartupImport>,
     donors: &captura::ImportedDonors,
 ) -> Option<ExecutableModule> {
-    actions_with_claims(ir, imports, true, Some(donors))
+    actions_with_claims(ir, imports, true, Some(donors), false)
 }
 
 fn actions_with_claims(
@@ -31,6 +38,7 @@ fn actions_with_claims(
     imports: Vec<StartupImport>,
     admit_formals: bool,
     donors: Option<&captura::ImportedDonors>,
+    admit_seeded_choices: bool,
 ) -> Option<ExecutableModule> {
     let source = ir.program();
     let scope = source.entry?;
@@ -44,6 +52,7 @@ fn actions_with_claims(
         return None;
     }
     let mut lower = Lower::new(source, true);
+    lower.admit_seeded_choices = admit_seeded_choices;
     if admit_formals {
         lower.formal_bindings = captura::FormalBindings::derive(source, &lower.captura, donors)?;
     }

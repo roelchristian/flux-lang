@@ -75,8 +75,14 @@ Examples in the tracked implementation:
   the callback/return protocol at an admitted strict-sequence
   site with an eligible user reducer. Continuatio II additionally admits
   strict sequence fold and scan sites whose operands and both callable stages
-  can be verified inside one machine. Other shapes, open evidence, unproven
-  callbacks and seeded owners reaching deferred demand keep their old paths.
+  can be verified inside one machine. In explicit VM mode, Traversatio VI
+  also admits a whole-action image (without startup imports) whose strict
+  scalar fold or scan selects between two independently verified reducer
+  producers. Each producer carries its own ordered prefix and residual body;
+  a matching signature or a sibling residual does not convey ownership.
+  See [the dynamic seeded witness](../benchmarks/traversatio_vi/README.md).
+  Other shapes, open evidence, unproven callbacks and seeded owners reaching
+  deferred demand keep their old paths.
   Whole-action images containing a seeded or contextual site decline when
   unproven deferred demand is present. Ordinary, seeded, contextual and
   forced owners share LIFO order; shape guards key on combined logical depth.

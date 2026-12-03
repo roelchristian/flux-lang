@@ -23,8 +23,10 @@ impl SeededGraph {
         match callee {
             Callee::Seeded(plan) => {
                 self.seeded[owner] = true;
-                edge(plan.prefix.function);
-                edge(plan.element.function);
+                for path in plan.paths() {
+                    edge(path.prefix.function);
+                    edge(path.element.function);
+                }
             }
             Callee::Context(site) => {
                 // Context stages have the same fully-owned demand obligation.

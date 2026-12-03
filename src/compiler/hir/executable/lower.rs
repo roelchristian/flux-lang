@@ -11,6 +11,7 @@ mod constructio;
 mod exceptio;
 pub(super) use actio::{
     actions, actions_with_formals, actions_with_imported_formals, actions_with_imports,
+    actions_with_seeded_choices,
 };
 
 struct Decl {
@@ -39,6 +40,7 @@ struct Lower<'a> {
     active_owner: Option<(Origin, ExprId, Vec<u32>)>,
     captura: captura::CapturaBindings,
     formal_bindings: captura::FormalBindings,
+    admit_seeded_choices: bool,
     call_evidence: call_evidence::CallEvidence,
     bodies: HashMap<ExprId, FunctionId>,
     actions: HashMap<ExprId, FunctionId>,
@@ -151,6 +153,7 @@ impl<'a> Lower<'a> {
             active_owner: None,
             captura: captura::CapturaBindings::new(source, islands),
             formal_bindings: captura::FormalBindings::default(),
+            admit_seeded_choices: false,
             call_evidence: Default::default(),
             bodies: HashMap::new(),
             actions: HashMap::new(),
@@ -927,8 +930,6 @@ impl<'a> Lower<'a> {
                             ExecutionIr::from_prepared(self.source),
                             id,
                         )?;
-                        let [prefix, element] =
-                            self.captura.seeded_flows(self.source, site.operands[0])?;
                         let target = |flow: super::captura::CallableFlow| {
                             let function = *self.bodies.get(&flow.body)?;
                             let decl = &self.decls[function.0 as usize];
@@ -944,11 +945,12 @@ impl<'a> Lower<'a> {
                                     .is_some_and(|shape| shape.output.is_some()),
                             })
                         };
-                        Callee::Seeded(SeededPlan {
-                            mode: site.mode,
-                            prefix: target(prefix)?,
-                            element: target(element)?,
-                        })
+                        Callee::Seeded(self.captura.seeded_plan(
+                            self.source,
+                            site,
+                            self.admit_seeded_choices,
+                            target,
+                        )?)
                     }
                     Target::Builtin(op)
                         if self.image.general_actions() && ContextSite::supports(*op) =>

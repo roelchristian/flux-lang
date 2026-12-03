@@ -27,14 +27,14 @@ pub(super) fn module_with_startup(
     image: &ExecutableModule,
     startup: Option<&VerifiedStartup>,
 ) -> Result<(), Error> {
-    module_with_policy(ir, image, startup, false)
+    module_with_policy(ir, image, startup, false, false)
 }
 
 pub(super) fn module_with_formals(
     ir: ExecutionIr<'_>,
     image: &ExecutableModule,
 ) -> Result<(), Error> {
-    module_with_policy(ir, image, None, true)
+    module_with_policy(ir, image, None, true, false)
 }
 
 pub(super) fn module_with_imported_formals(
@@ -42,7 +42,17 @@ pub(super) fn module_with_imported_formals(
     image: &ExecutableModule,
     startup: &VerifiedStartup,
 ) -> Result<(), Error> {
-    module_with_policy(ir, image, Some(startup), true)
+    module_with_policy(ir, image, Some(startup), true, false)
+}
+
+pub(super) fn module_with_seeded_choices(
+    ir: ExecutionIr<'_>,
+    image: &ExecutableModule,
+) -> Result<(), Error> {
+    if !image.general_actions() || !image.action_imports.is_empty() {
+        return Err(diagnose(Span::default(), "invalid reducer-choice image"));
+    }
+    module_with_policy(ir, image, None, false, true)
 }
 
 fn module_with_policy(
@@ -50,9 +60,11 @@ fn module_with_policy(
     image: &ExecutableModule,
     startup: Option<&VerifiedStartup>,
     admit_formals: bool,
+    admit_seeded_choices: bool,
 ) -> Result<(), Error> {
     image.verify_action_imports(ir, startup)?;
     let mut verifier = Verify::new(ir.program(), image)?;
+    verifier.admit_seeded_choices = admit_seeded_choices;
     if admit_formals {
         if !image.general_actions() || image.action_imports.is_empty() != startup.is_none() {
             return Err(diagnose(Span::default(), "invalid callable-formal image"));
@@ -142,6 +154,7 @@ struct Verify<'a> {
     callables: HashMap<SymbolId, FunctionId>,
     captura: captura::CapturaBindings,
     formal_bindings: captura::FormalBindings,
+    admit_seeded_choices: bool,
     call_evidence: call_evidence::CallEvidence,
     bodies: HashMap<ExprId, FunctionId>,
     actions: HashMap<ExprId, FunctionId>,
@@ -233,6 +246,7 @@ impl<'a> Verify<'a> {
             callables: HashMap::new(),
             captura: captura::CapturaBindings::new(source, image.islands),
             formal_bindings: captura::FormalBindings::default(),
+            admit_seeded_choices: false,
             call_evidence: if image.general_actions() {
                 call_evidence::CallEvidence::admit(source, !image.action_imports.is_empty())
                     .ok_or_else(|| invalid("unproved lexical constructor evidence"))?
@@ -1307,12 +1321,6 @@ impl<'a> Verify<'a> {
                         let site = super::super::SeededSite::admit(ir, id).ok_or_else(|| {
                             invalid("invalid seeded reduction source or signature")
                         })?;
-                        let [prefix, element] = self
-                            .captura
-                            .seeded_flows(self.source, site.operands[0])
-                            .ok_or_else(|| {
-                                invalid("reducer stages have no exact callable origins")
-                            })?;
                         let target = |flow: super::captura::CallableFlow| {
                             let function = *self.bodies.get(&flow.body)?;
                             let code = self.image.functions.get(function.0 as usize)?;
@@ -1329,9 +1337,12 @@ impl<'a> Verify<'a> {
                                     .is_some_and(|shape| shape.output.is_some()),
                             })
                         };
-                        if site.mode != plan.mode
-                            || target(prefix) != Some(plan.prefix)
-                            || target(element) != Some(plan.element)
+                        if self.captura.seeded_plan(
+                            self.source,
+                            site,
+                            self.admit_seeded_choices,
+                            target,
+                        ) != Some(plan)
                         {
                             return Err(invalid(
                                 "reducer mode, callback owner or prefix bind differs",

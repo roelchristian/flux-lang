@@ -220,10 +220,22 @@ pub(crate) struct SeededTarget {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) struct SeededPlan {
-    pub(crate) mode: super::SeededMode,
+pub(crate) struct SeededPath {
     pub(crate) prefix: SeededTarget,
     pub(crate) element: SeededTarget,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct SeededPlan {
+    pub(crate) mode: super::SeededMode,
+    pub(crate) first: SeededPath,
+    pub(crate) alternate: Option<SeededPath>,
+}
+
+impl SeededPlan {
+    pub(crate) fn paths(self) -> impl Iterator<Item = SeededPath> {
+        std::iter::once(self.first).chain(self.alternate)
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -1081,13 +1093,17 @@ impl ExecutableModule {
         Ok(image)
     }
 
-    pub(crate) fn admit_strict_formal_actions(ir: ExecutionIr<'_>) -> Result<Option<Self>, Error> {
+    pub(crate) fn admit_strict_actions(ir: ExecutionIr<'_>) -> Result<Option<Self>, Error> {
         if let Some(image) = Self::admit_actions(ir)? {
             return Ok(Some(image));
         }
-        let image = lower::actions_with_formals(ir);
+        if let Some(image) = lower::actions_with_formals(ir) {
+            verify::module_with_formals(ir, &image)?;
+            return Ok(Some(image));
+        }
+        let image = lower::actions_with_seeded_choices(ir);
         if let Some(image) = &image {
-            verify::module_with_formals(ir, image)?;
+            verify::module_with_seeded_choices(ir, image)?;
         }
         Ok(image)
     }

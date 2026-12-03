@@ -275,7 +275,7 @@ pub(super) fn admit(program: &HirProgram, backend: ExecutionBackend) -> R<Option
         // Preview's startup and root selection remain independent.
         ExecutableModule::admit_composed_actions(ir, startup).map_err(Control::Fatal)?
     } else if backend == ExecutionBackend::Vm {
-        ExecutableModule::admit_strict_formal_actions(ir).map_err(Control::Fatal)?
+        ExecutableModule::admit_strict_actions(ir).map_err(Control::Fatal)?
     } else {
         ExecutableModule::admit_actions(ir)
             .map_err(Control::Fatal)?

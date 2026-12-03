@@ -1,0 +1,26 @@
+advance(acc:z):z -> z :=
+    denominator := - acc 9z
+    carry := // denominator denominator
+    \item -> + acc (// (* item item) (* carry item))
+
+retreat(acc:z):z -> z :=
+    \item -> - acc (// (* item item) item)
+
+select_path(forward:b):z -> z -> z := ? forward &advance &retreat
+
+fold(forward:b, xs:[z]):z :=
+    callback := select_path forward
+    /: callback 1z xs
+
+scan(forward:b, xs:[z]):[z] :=
+    callback := select_path forward
+    \: callback 1z xs
+
+!^ =>
+    ! print "fold before"
+    ! print (fold 1b [3z 2z 1z])
+    ! print "scan before"
+    ! print (scan 0b [3z 2z 1z])
+    ! print (fold 1b [])
+    ! print (scan 1b [])
+    ! print "after"
