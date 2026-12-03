@@ -381,19 +381,25 @@ fn lexical_storage_growth_is_admitted_before_its_own_initializer_effect() {
     a := 1z
     b := 2z
     c := 3z
-    fourth := ^? (! print "not run")
-    ! print (+ a (+ b c))
+    d := 4z
+    fifth := ^? (! print "not run")
+    ! print (+ a (+ b (+ c d)))
 "#;
+    // The fifth occupied lexical index exceeds a four-slot backing.
+    // With Substantia's narrower value slots, 345 bytes admits the first
+    // four values but rejects the fifth slot at the binding span, before its
+    // initializer is evaluated. The former 375-byte cap instead admits the
+    // fifth slot and fails inside the initializer.
     equivalent_policies(
         source,
         &[
-            (Outcome::Ok("entered\nnot run\n6\n"), &[]),
+            (Outcome::Ok("entered\nnot run\n10\n"), &[]),
             (
                 Outcome::fault(
                     "entered\n",
-                    &["R0001", "tracked runtime memory limit", "test.flx:6:"],
+                    &["R0001", "tracked runtime memory limit", "test.flx:7:5:"],
                 ),
-                &[("FLUX_MAX_MEMORY", "750")],
+                &[("FLUX_MAX_MEMORY", "345")],
             ),
         ],
     );

@@ -1,16 +1,17 @@
 //! Checked application, partial application and environment specialization.
 use super::{
+    call_args::CallArgs,
     evidence::{
         callable_lift, dynamic_schema_operation, fit_instance, fun_arg, result_type,
-        type_heap_bytes,
+        type_heap_bytes, FrameEvidence,
     },
     execution::Evaluation,
     measure::Event,
     primitives::{operation_arity, witnessed_op},
-    Eval,
+    Eval, LexicalEnv,
 };
 use crate::{
-    hir::Span,
+    hir::{EvidencePlan, Span},
     hir_eval::{
         error, invariant, projection, resources, value::BoundArgs, wide, Action, Function, R, V,
     },
@@ -19,8 +20,8 @@ use crate::{
 use std::rc::Rc;
 
 impl Eval<'_> {
-    pub(in crate::hir_eval) fn apply(&mut self, f: V, args: Vec<V>, span: Span) -> R<V> {
-        self.apply_checked(f, args, None, None, span)
+    pub(in crate::hir_eval) fn apply_one(&mut self, f: V, arg: V, span: Span) -> R<V> {
+        self.apply_args(f, CallArgs::unary(arg), None, None, span)
     }
     pub(in crate::hir_eval) fn apply_unary(
         &mut self,
@@ -30,8 +31,14 @@ impl Eval<'_> {
         output: Type,
         span: Span,
     ) -> R<V> {
-        self.record(Event::UnaryValueBuffer);
-        self.apply_checked(f, vec![arg], Some(vec![input]), Some(output), span)
+        let args = if matches!(&f, V::Fun(f) if matches!(f.code, Function::Core(..))) {
+            // Primitive kernels still take owned buffers at this boundary.
+            self.record(Event::UnaryValueBuffer);
+            CallArgs::Owned(vec![arg])
+        } else {
+            CallArgs::unary(arg)
+        };
+        self.apply_args(f, args, Some(CallArgs::unary(input)), Some(output), span)
     }
 
     /// Release activations created by a completed synchronous scope if its
@@ -52,11 +59,29 @@ impl Eval<'_> {
         // environment. Do not extend this exception to partial applications,
         // opaque actions, or aggregates containing callables.
         let root_only = match value {
-            V::Fun(f) => f.bound.is_none() && matches!(f.code, Function::User { env: 0, .. }),
-            V::Action(action) => matches!(action.as_ref(), Action::Block { env: 0, .. }),
+            V::Fun(f) => {
+                f.bound.is_none()
+                    && matches!(
+                        f.code,
+                        Function::User {
+                            env: LexicalEnv::Linked(0),
+                            ..
+                        }
+                    )
+            }
+            V::Action(action) => matches!(
+                action.as_ref(),
+                Action::Block {
+                    env: LexicalEnv::Linked(0),
+                    ..
+                }
+            ),
             _ => false,
         };
         if root_only || checked_frame_free(self) {
+            self.frames.truncate(mark);
+        } else if resources::optimized() && super::captures::releases_owned_capture(value, mark) {
+            self.record(Event::OwnedCaptureReclaim);
             self.frames.truncate(mark);
         }
     }
@@ -65,7 +90,7 @@ impl Eval<'_> {
     /// in HIR. Never infer container contents from runtime value tags.
     pub(super) fn frame_free_at(&self, ty: &Type, env: usize) -> bool {
         frame_free_type(ty)
-            || (self.frames[env].type_scope.is_some() && frame_free_type(&self.type_at(ty, env)))
+            || (self.type_scope(env).is_some() && frame_free_type(&self.type_at(ty, env)))
     }
 
     /// Keep intermediate callback closures alive until the whole checked
@@ -99,11 +124,55 @@ impl Eval<'_> {
         out: &Type,
         span: Span,
     ) -> R<V> {
+        if scalar_dyadic_prefix(f, a.1, b.1, out) {
+            return self.apply_scalar_dyadic(f, a, || Ok(b.0), b.1, out, span);
+        }
         self.checked_frame_scope(out, |eval| {
             let residual = Type::Fun(Box::new(b.1.clone()), Box::new(out.clone()));
             let partial = eval.apply_unary(f.clone(), a.0, a.1.clone(), residual, span)?;
             eval.apply_unary(partial, b.0, b.1.clone(), out.clone(), span)
         })
+    }
+
+    /// No observable body runs when the first operand only binds a scalar
+    /// prefix. Preserve its call checkpoint before extracting the next cell;
+    /// a later extraction or call still cannot hide an earlier fuel fault.
+    fn apply_scalar_dyadic(
+        &mut self,
+        f: &V,
+        a: (V, &Type),
+        next: impl FnOnce() -> R<V>,
+        b: &Type,
+        out: &Type,
+        span: Span,
+    ) -> R<V> {
+        let mark = self.frames.len();
+        let pending = self.prepare_scalar_dyadic(f, a, next, b, out, span)?;
+        self.finish_application(pending, mark, true)
+    }
+
+    /// Consume the inline packet before entering a recursively reentered
+    /// evaluator. In debug builds our bridge must not carry these transient
+    /// operands through the entire nested application.
+    #[inline(never)]
+    fn prepare_scalar_dyadic(
+        &mut self,
+        f: &V,
+        a: (V, &Type),
+        next: impl FnOnce() -> R<V>,
+        b: &Type,
+        out: &Type,
+        span: Span,
+    ) -> R<Evaluation> {
+        self.elide_scalar_prefix(span)?;
+        self.prepare_apply(
+            f.clone(),
+            CallArgs::Binary([a.0, next()?]),
+            Some(CallArgs::Binary([a.1.clone(), b.clone()])),
+            Some(out.clone()),
+            span,
+            None,
+        )
     }
 
     /// Apply checked curried stages for one aligned, rank or Cartesian cell.
@@ -116,6 +185,23 @@ impl Eval<'_> {
         output: &Type,
         span: Span,
     ) -> R<V> {
+        let mut cells = cells.into_iter();
+        if cells.size_hint() == (2, Some(2)) {
+            if let Type::Fun(a, residual) = signature {
+                if let Type::Fun(b, result) = residual.as_ref() {
+                    if result.as_ref() == output && scalar_dyadic_prefix(callback, a, b, output) {
+                        return self.apply_scalar_dyadic(
+                            callback,
+                            (cells.next().expect("first cell")?, a),
+                            || cells.next().expect("second cell"),
+                            b,
+                            output,
+                            span,
+                        );
+                    }
+                }
+            }
+        }
         self.checked_frame_scope(output, |eval| {
             let mut current = callback.clone();
             for value in cells {
@@ -138,26 +224,59 @@ impl Eval<'_> {
         out_type: Option<Type>,
         span: Span,
     ) -> R<V> {
+        self.apply_args(
+            f,
+            CallArgs::Owned(args),
+            supplied_types.map(CallArgs::Owned),
+            out_type,
+            span,
+        )
+    }
+
+    pub(in crate::hir_eval) fn apply_args(
+        &mut self,
+        f: V,
+        args: CallArgs<V>,
+        supplied_types: Option<CallArgs<Type>>,
+        out_type: Option<Type>,
+        span: Span,
+    ) -> R<V> {
         // Preparing a saturated user call itself creates the frame, before
         // eval can establish the inner scope for its body.
         let mark = self.frames.len();
-        let checked_output = out_type.as_ref().or_else(|| match &f {
-            V::Fun(f) => f.instance.as_ref().map(|sig| result_type(sig, args.len())),
+        let frame_free = Self::application_frame_free(&f, args.len(), out_type.as_ref());
+        let pending = self.prepare_apply(f, args, supplied_types, out_type, span, None)?;
+        self.finish_application(pending, mark, frame_free)
+    }
+
+    pub(super) fn application_frame_free(f: &V, width: usize, output: Option<&Type>) -> bool {
+        let checked_output = output.or_else(|| match f {
+            V::Fun(f) => f.instance.as_ref().map(|sig| result_type(sig, width)),
             _ => None,
         });
-        let frame_free = checked_output.is_some_and(frame_free_type);
-        let (value, body_type) =
-            match self.prepare_apply(f, args, supplied_types, out_type, span, None)? {
-                Evaluation::Value(value) => (value, None),
-                Evaluation::Next(body, scope) | Evaluation::Guarded(body, scope) => {
-                    (self.eval(body, scope)?, Some((body, scope)))
-                }
-                Evaluation::ShapeReturn(body, scope, mut guard) => {
-                    let value = self.eval(body, scope)?;
-                    self.check_shape_return(&mut guard, &value)?;
-                    (value, Some((body, scope)))
-                }
-            };
+        checked_output.is_some_and(frame_free_type)
+    }
+
+    pub(super) fn finish_application(
+        &mut self,
+        pending: Evaluation,
+        mark: usize,
+        frame_free: bool,
+    ) -> R<V> {
+        let (value, body_type) = match pending {
+            Evaluation::Value(value) => (value, None),
+            Evaluation::Next(body, scope) | Evaluation::Guarded(body, scope) => {
+                (self.eval(body, scope)?, Some((body, scope)))
+            }
+            Evaluation::SelectedArm { .. } => {
+                unreachable!("application preparation does not select a pattern")
+            }
+            Evaluation::ShapeReturn(body, scope, mut guard) => {
+                let value = self.eval(body, scope)?;
+                self.check_shape_return(&mut guard, &value)?;
+                (value, Some((body, scope)))
+            }
+        };
         self.finish_frame_scope(mark, &value, |eval| {
             frame_free
                 || body_type
@@ -166,25 +285,87 @@ impl Eval<'_> {
         Ok(value)
     }
 
+    pub(super) fn elide_scalar_prefix(&mut self, span: Span) -> R<()> {
+        self.begin_application(span, false)?;
+        self.record(Event::ElidedScalarPrefix);
+        Ok(())
+    }
+
+    fn begin_application(&mut self, span: Span, has_tail_target: bool) -> R<()> {
+        self.tick(span)?;
+        self.record(Event::PrepareCall);
+        // Native operations may synchronously invoke arbitrary user code
+        // again. Do not retain an unbounded chain of native stack frames.
+        if !has_tail_target && (self.depth > 1 || self.effects > 1) {
+            self.check_native_bridge(span)?;
+        }
+        Ok(())
+    }
+
+    /// A verified contiguous register window already owns each operand.
+    /// Only unbound, root-owned declarations with closed primitive formals
+    /// and no shape guard may take this branch. Call charging, frame reuse,
+    /// and slot admission remain the same as in the inline application ABI.
+    pub(super) fn prepare_register_call(
+        &mut self,
+        callable: V,
+        window: &mut [Option<V>],
+        span: Span,
+        mark: usize,
+    ) -> R<(crate::hir::ExprId, usize)> {
+        self.begin_application(span, true)?;
+        let invalid = || invariant(span, "verified register call left its execution cohort");
+        let V::Fun(f) = callable else {
+            return Err(invalid());
+        };
+        let Function::User {
+            descriptor,
+            env: LexicalEnv::Linked(0),
+        } = &f.code
+        else {
+            return Err(invalid());
+        };
+        if f.bound.is_some()
+            || descriptor.formals.len() != window.len()
+            || descriptor.shape_contract.is_some()
+            || !matches!(descriptor.evidence, EvidencePlan::Closed)
+        {
+            return Err(invalid());
+        }
+        self.record(Event::ClosedInstanceCall);
+        let body = descriptor.body;
+        let layout = self.entry_layout(body, span)?;
+        // The independent executable verifier established primitive input
+        // types for the entire window. There is no instance or shape state.
+        let slots = self.frames.reclaim_scalar_tail(mark, 0, &[], Some(layout));
+        if slots.is_some() {
+            self.record(Event::ReusedLexicalSlots);
+        }
+        let scope = self.frame_with_slots(
+            LexicalEnv::Linked(0),
+            layout,
+            span,
+            slots.unwrap_or_default(),
+        )?;
+        for (index, cell) in window.iter_mut().enumerate() {
+            self.put_slot(scope, index, cell.take().ok_or_else(invalid)?, span)?;
+        }
+        Ok((body, scope))
+    }
+
     /// Evaluate operands before reaching this point. Native callbacks and
     /// partial applications complete immediately. Only a saturated user call
     /// yields a jump to its admitted body instead of recursively invoking it.
     pub(super) fn prepare_apply(
         &mut self,
         f: V,
-        args: Vec<V>,
-        supplied_types: Option<Vec<Type>>,
+        args: CallArgs<V>,
+        supplied_types: Option<CallArgs<Type>>,
         out_type: Option<Type>,
         span: Span,
         frame_mark: Option<&mut usize>,
     ) -> R<Evaluation> {
-        self.tick(span)?;
-        self.record(Event::PrepareCall);
-        // Native operations may synchronously invoke arbitrary user code
-        // again. Do not retain an unbounded chain of native stack frames.
-        if frame_mark.is_none() && (self.depth > 1 || self.effects > 1) {
-            self.check_native_bridge(span)?;
-        }
+        self.begin_application(span, frame_mark.is_some())?;
         let V::Fun(f) = f else {
             return Err(error(span, "expected a callable function value"));
         };
@@ -212,13 +393,24 @@ impl Eval<'_> {
             | Function::OrderedCarrier(_) => None,
         };
         let suggested = f.instance.as_ref();
-        let out = out_type.or_else(|| suggested.map(|sig| result_type(sig, args.len()).clone()));
+        let closed_user = matches!(
+            &f.code,
+            Function::User { descriptor, .. } if matches!(descriptor.evidence, EvidencePlan::Closed)
+        );
+        let out = if count == arity && closed_user {
+            // No output witness is consumed by a closed user body. Partial
+            // and native calls still carry the caller's checked output.
+            None
+        } else {
+            out_type.or_else(|| suggested.map(|sig| result_type(sig, args.len()).clone()))
+        };
         if args.is_empty() && count < arity {
             // Empty tuple application leaves the existing prefix shared.
             f.instance = out;
             return Ok(Evaluation::Value(V::Fun(Rc::new(f))));
         }
-        let mut types = supplied_types.unwrap_or_else(|| vec![Type::Var(u32::MAX); args.len()]);
+        let mut types = supplied_types
+            .unwrap_or_else(|| CallArgs::from_exact((0..args.len()).map(|_| Type::Var(u32::MAX))));
         let hint = |i: usize| {
             // A contextual formal expectation can be more informative than a
             // polymorphic call's supplied expression (e.g., a higher-order ref).
@@ -226,7 +418,7 @@ impl Eval<'_> {
                 .and_then(|sig| fun_arg(sig, i))
                 .or_else(|| signature.and_then(|sig| fun_arg(sig, prebound + i)))
         };
-        let (mut values, types, _scratch) = if count == arity && prebound == 0 {
+        let (values, types, _scratch) = if count == arity && prebound == 0 {
             // No persistent backing or duplicate buffer for ordinary calls.
             for (i, actual) in types.iter_mut().enumerate() {
                 if matches!(actual, Type::Var(_)) {
@@ -254,35 +446,57 @@ impl Eval<'_> {
             // The copy remains charged while the saturated dispatch owns its
             // argument storage; any other aliases still share the old lease.
             f.bound = None;
-            (bound.values, bound.types, Some(bound._memory))
+            (
+                CallArgs::Owned(bound.values),
+                CallArgs::Owned(bound.types),
+                Some(bound._memory),
+            )
         };
         match f.code {
             Function::User { descriptor, env } => {
                 let body = descriptor.body;
                 let declared = &descriptor.declared;
                 let shape_return = self.shape_call(&descriptor, &values, span)?;
-                let mut instances = None;
                 let admission = |reason| error(span, reason);
-                let payload_at = |owner: &crate::types::NominalId| {
-                    self.p.nominal_payload_positions.get(owner).copied()
+                let compact = match descriptor.evidence {
+                    EvidencePlan::Compact(plan) => plan.encode(&types, out.as_ref()),
+                    _ => None,
                 };
-                for (i, arg) in types.iter().enumerate() {
-                    if let Some(p) = fun_arg(declared, i) {
-                        fit_instance(p, arg, &mut instances, &payload_at).map_err(admission)?;
+                let mut instances = None;
+                if matches!(descriptor.evidence, EvidencePlan::Closed) {
+                    self.record(Event::ClosedInstanceCall);
+                } else if compact.is_none() {
+                    self.record(Event::StructuralInstanceCall);
+                    let payload_at = |owner: &crate::types::NominalId| {
+                        self.p.nominal_payload_positions.get(owner).copied()
+                    };
+                    for (i, arg) in types.iter().enumerate() {
+                        if let Some(p) = fun_arg(declared, i) {
+                            fit_instance(p, arg, &mut instances, &payload_at).map_err(admission)?;
+                        }
+                    }
+                    if let Some(out) = out.as_ref() {
+                        fit_instance(
+                            result_type(declared, arity),
+                            out,
+                            &mut instances,
+                            &payload_at,
+                        )
+                        .map_err(admission)?;
                     }
                 }
-                if let Some(out) = out.as_ref() {
-                    fit_instance(
-                        result_type(declared, arity),
-                        out,
-                        &mut instances,
-                        &payload_at,
-                    )
-                    .map_err(admission)?;
+                if !values.is_empty() && !values.is_owned() {
+                    self.record(Event::InlineUserValues);
                 }
+                if !types.is_empty() && !types.is_owned() {
+                    self.record(Event::InlineUserTypes);
+                }
+                let layout = self.entry_layout(body, span)?;
                 let mut guarded = false;
+                let mut slots = None;
                 if let Some(mark) = frame_mark {
-                    if env >= *mark {
+                    let linked = env.linked_frame().unwrap_or(0);
+                    if linked >= *mark {
                         // A local callee may refer to younger siblings via an
                         // initializer. Protect the *entire* live prefix, not
                         // just env+1. Mutual calls sharing this lexical parent
@@ -290,17 +504,32 @@ impl Eval<'_> {
                         *mark = self.frames.len();
                         guarded = true;
                     }
-                    self.frames.reclaim_scalar_tail(*mark, env, &types);
+                    // Dropping the old storage must precede allocation of
+                    // a fresh structural evidence frame. A reused backing
+                    // must not create earlier memory exhaustion there.
+                    let reusable = instances.is_none().then_some(layout);
+                    slots = self
+                        .frames
+                        .reclaim_scalar_tail(*mark, linked, &types, reusable);
+                    if slots.is_some() {
+                        self.record(Event::ReusedLexicalSlots);
+                    }
                     guarded |= types.iter().any(may_carry_recursive_value);
                 }
-                let scope = self.frame(env, span)?;
+                let scope = self.frame_with_slots(env, layout, span, slots.unwrap_or_default())?;
                 if let Some(instances) = instances {
                     self.record(Event::InstanceFrame);
-                    self.frames[scope].instances = Some(instances.into_frame().map_err(admission)?);
-                    self.frames[scope].type_scope = Some(scope);
+                    self.record(Event::StructuralInstanceFrame);
+                    self.frames[scope].evidence =
+                        FrameEvidence::Structural(instances.into_frame().map_err(admission)?);
+                } else if let Some(evidence) = compact.filter(|id| !id.is_empty()) {
+                    self.record(Event::InstanceFrame);
+                    self.record(Event::CompactInstanceFrame);
+                    self.frames[scope].evidence =
+                        FrameEvidence::Compact(Rc::clone(&descriptor), evidence);
                 }
-                for (s, v) in descriptor.formals.iter().zip(values) {
-                    self.put(scope, *s, v, span)?;
+                for (index, value) in values.into_iter().enumerate() {
+                    self.put_slot(scope, index, value, span)?;
                 }
                 Ok(if let Some(guard) = shape_return {
                     Evaluation::ShapeReturn(body, scope, guard)
@@ -311,6 +540,7 @@ impl Eval<'_> {
                 })
             }
             Function::Core(op, ty, schema) => {
+                let values = values.into_vec();
                 let out = out.as_ref().unwrap_or_else(|| result_type(&ty, arity));
                 let value = if let Some(owner) = self.ordered_effect_owner(op, out) {
                     self.ordered_context(op, owner, values, &types, out, span)?
@@ -329,11 +559,14 @@ impl Eval<'_> {
                     .map(Evaluation::Value)
                     .map_err(|m| error(span, m))
             }
-            Function::Constructor(id, _) => {
-                self.make_variant(id, values, span).map(Evaluation::Value)
-            }
+            Function::Constructor(id, _) => self
+                .make_variant(id, values.into_vec(), span)
+                .map(Evaluation::Value),
             Function::OrderedCarrier(carrier) => {
-                let arg = values.pop().expect("checked carrier callback arity");
+                let arg = values
+                    .into_iter()
+                    .next()
+                    .expect("checked carrier callback arity");
                 let wrapped = self.apply_unary(
                     carrier.callback.clone(),
                     arg,
@@ -344,12 +577,12 @@ impl Eval<'_> {
                 projection("value", wrapped, span).map(Evaluation::Value)
             }
             Function::Identity => Ok(Evaluation::Value(
-                values.pop().expect("checked identity arity"),
+                values.into_iter().next().expect("checked identity arity"),
             )),
             Function::Projection(field, slot) => crate::hir_eval::value::projection_at(
                 &field,
                 slot,
-                values.pop().expect("checked arity"),
+                values.into_iter().next().expect("checked arity"),
                 span,
             )
             .map(Evaluation::Value),
@@ -357,12 +590,35 @@ impl Eval<'_> {
     }
 }
 
+/// The descriptor and any lexical specialization must agree exactly with the
+/// same two primitive operands and result. A one-stage function returning
+/// a callable can execute arbitrary code before its residual is applied.
+pub(super) fn scalar_dyadic_prefix(f: &V, a: &Type, b: &Type, out: &Type) -> bool {
+    let V::Fun(f) = f else {
+        return false;
+    };
+    let Function::User { descriptor, .. } = &f.code else {
+        return false;
+    };
+    if f.bound.is_some()
+        || descriptor.formals.len() != 2
+        || descriptor.shape_contract.is_some()
+        || ![a, b, out].iter().all(|ty| matches!(ty, Type::Prim(_)))
+    {
+        return false;
+    }
+    let agrees = |ty: &Type| {
+        fun_arg(ty, 0) == Some(a) && fun_arg(ty, 1) == Some(b) && result_type(ty, 2) == out
+    };
+    agrees(&descriptor.declared) && f.instance.as_ref().is_none_or(agrees)
+}
+
 /// Pre-admit the retained prefix or a saturated copy of an existing prefix.
-/// The arguments produced by the caller already live in a temporary Vec;
-/// adopt it directly if no earlier arguments need to be prepended.
+/// Adopt owned inputs directly if no earlier arguments need to be prepended;
+/// small inline inputs acquire their persistent buffer only here.
 fn admit_args<'a>(
     prefix: Option<&'a BoundArgs>,
-    incoming: Vec<V>,
+    incoming: CallArgs<V>,
     types: impl ExactSizeIterator<Item = &'a Type> + Clone,
     retained: bool,
     span: Span,
@@ -405,7 +661,7 @@ fn admit_args<'a>(
         .map_err(|why| error(span, why))?;
     let memory = resources::reserve(bytes).map_err(|why| error(span, why))?;
     let values = if old_values.is_empty() {
-        incoming
+        incoming.into_vec()
     } else {
         let mut values = Vec::new();
         values
@@ -485,7 +741,7 @@ mod tests {
         let prefix = || {
             admit_args(
                 None,
-                vec![V::Unit],
+                CallArgs::unary(V::Unit),
                 [&ty].into_iter(),
                 true,
                 Span::default(),
@@ -532,7 +788,7 @@ mod tests {
         let ty = Type::Prim(Prim::Unit);
         let prefix = admit_args(
             None,
-            vec![V::Unit],
+            CallArgs::unary(V::Unit),
             [&ty].into_iter(),
             true,
             Span::default(),
@@ -542,7 +798,7 @@ mod tests {
         let remaining = resources::available_memory();
         let merged = admit_args(
             Some(&prefix),
-            vec![V::Unit],
+            CallArgs::unary(V::Unit),
             [&ty].into_iter(),
             false,
             Span::default(),

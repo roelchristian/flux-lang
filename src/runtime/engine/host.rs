@@ -90,7 +90,7 @@ impl RuntimeLayouts {
             callable_instance: layout::<value::Fun>(),
             bound_args: layout::<value::BoundArgs>(),
             type_descriptor: layout::<Type>(),
-            lexical_evidence: layout::<super::Instances>(),
+            lexical_evidence: layout::<super::evidence::Instances>(),
             action: layout::<value::Action>(),
             record_field: layout::<(Box<str>, V)>(),
             packed_record_field: layout::<V>(),
@@ -174,6 +174,9 @@ fn evaluate_observed(
         execution,
         cancellation: token,
     } = observed;
+    // Admit (or decline) the experimental scalar image before any runtime
+    // charge, initializer, or host interaction. No replay after selection.
+    let executable = super::scalar_vm::admit(program)?;
     // Install even for ordinary nested runs, so their execution is isolated
     // from a calling host's unrelated token.
     let _io = crate::hir_eval::io_budget::Scope::enter();
@@ -201,6 +204,9 @@ fn evaluate_observed(
         native_stack_anchor: &native_stack_anchor,
         p: program,
         frames: super::frames::FrameArena::new(),
+        lexical_slots: program
+            .lexical_slots()
+            .ok_or_else(|| super::invariant(entry_span, "checked lexical slot plan is absent"))?,
         input,
         capabilities: capabilities.unwrap_or(HostCapabilities::ALL),
         stdin,
@@ -212,6 +218,7 @@ fn evaluate_observed(
         effects: 0,
         suppress_dag: false,
         execution_metrics: execution,
+        executable: executable.as_ref(),
         controlled: token.is_some(),
         numerical_metrics: numerical.is_some().then(NumericalMetrics::default),
         resource_watermarks: resource.is_some().then_some(super::ResourceWatermarks {
@@ -898,7 +905,15 @@ b := lambda 4z
                 panic!("expected user callables");
             };
             assert!(Rc::ptr_eq(l, r));
-            assert_ne!(left_env, right_env);
+            match (left_env, right_env) {
+                (super::super::LexicalEnv::Linked(a), super::super::LexicalEnv::Linked(b)) => {
+                    assert_ne!(a, b)
+                }
+                (super::super::LexicalEnv::Owned(a), super::super::LexicalEnv::Owned(b)) => {
+                    assert!(!Rc::ptr_eq(a, b))
+                }
+                _ => panic!("different environment representations for one declaration"),
+            }
         }
         assert!(!Rc::ptr_eq(
             first.bound.as_ref().unwrap(),
@@ -930,12 +945,24 @@ b := lambda 4z
                 let V::Action(action) = value else {
                     panic!("expected a suspended block");
                 };
-                matches!(action.as_ref(), Action::Block { env: 0, .. })
+                matches!(
+                    action.as_ref(),
+                    Action::Block {
+                        env: super::super::LexicalEnv::Linked(0),
+                        ..
+                    }
+                )
             } else {
                 let V::Fun(f) = value else {
                     panic!("expected a user closure");
                 };
-                matches!(f.code, Function::User { env: 0, .. })
+                matches!(
+                    f.code,
+                    Function::User {
+                        env: super::super::LexicalEnv::Linked(0),
+                        ..
+                    }
+                )
             }
         };
 

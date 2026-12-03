@@ -10,6 +10,7 @@ mod cancellation;
 mod comprehensio_equivalence;
 mod contextus_actions;
 mod contextus_values;
+mod continuatio;
 mod custodia_pair;
 mod effectus;
 mod effectus_order;

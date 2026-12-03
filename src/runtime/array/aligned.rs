@@ -1,5 +1,6 @@
 //! Strict row-major aligned application over sequences or broadcast arrays.
 use super::{broadcast_shape, broadcast_strides, volume, Dense, MAX_RANK};
+use crate::hir_eval::engine::call_args::CallArgs;
 use crate::{
     hir::Span,
     hir_eval::{as_seq, error, invariant, resources, Eval, R, V},
@@ -53,16 +54,23 @@ pub(in crate::hir_eval) fn scalar(
     output: &Type,
     eval: &mut Eval<'_>,
     span: Span,
-    mut call: impl FnMut(&mut Eval<'_>, Vec<V>, &Type) -> R<V>,
+    owned_primitive_bundle: bool,
+    mut call: impl FnMut(&mut Eval<'_>, CallArgs<V>, &Type) -> R<V>,
 ) -> R<V> {
     eval.tick(span)?;
     let width = sources.0.len();
-    let _cells = resources::reserve_for::<V>(width).map_err(|why| error(span, why))?;
+    let needs_buffer = owned_primitive_bundle || width > 2;
+    let _cells = needs_buffer
+        .then(|| resources::reserve_for::<V>(width))
+        .transpose()
+        .map_err(|why| error(span, why))?;
     schedule(sources, output, true, eval, span, |eval, cell, item| {
-        (0..width)
-            .map(cell)
-            .collect::<R<Vec<_>>>()
-            .and_then(|cells| call(eval, cells, item))
+        let cells = if owned_primitive_bundle {
+            CallArgs::Owned((0..width).map(cell).collect::<R<Vec<_>>>()?)
+        } else {
+            CallArgs::try_from_exact((0..width).map(cell))?
+        };
+        call(eval, cells, item)
     })
 }
 

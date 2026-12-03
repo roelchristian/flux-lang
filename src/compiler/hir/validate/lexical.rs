@@ -4,10 +4,14 @@ use super::{
     Step, SymbolId, Target,
 };
 
+use crate::hir::lexical_slots::{LexicalSlots, SlotPlan};
+use std::rc::Rc;
+
 pub(super) fn validate_lexical_ownership(
     p: &HirProgram,
     capabilities: &super::capabilities::CheckedCapabilities<'_>,
-) -> Result<(), Error> {
+) -> Result<Rc<LexicalSlots>, Error> {
+    let mut slot_plan = SlotPlan::new(p.arena.len());
     let mut begins = Vec::with_capacity(p.arena.len());
     let mut owned = vec![false; p.arena.len()];
     let mut parents = vec![None; p.arena.len()];
@@ -80,6 +84,7 @@ pub(super) fn validate_lexical_ownership(
                 has_capture = true;
                 child(*body)?;
                 barriers[body.0] = true;
+                slot_plan.entry(*body, formals.iter().copied());
                 for &symbol in formals {
                     scope(symbol, *body);
                 }
@@ -88,6 +93,7 @@ pub(super) fn validate_lexical_ownership(
                 for stage in stages {
                     child(stage.expr)?;
                     if let Some(symbol) = stage.input {
+                        slot_plan.entry(stage.expr, [symbol]);
                         scope(symbol, stage.expr);
                     }
                 }
@@ -108,6 +114,9 @@ pub(super) fn validate_lexical_ownership(
                             child(d.body)?;
                             barriers[d.body.0] = suspended || !d.formals.is_empty();
                             slots.push(d.symbol);
+                            if !d.formals.is_empty() {
+                                slot_plan.entry(d.body, d.formals.iter().copied());
+                            }
                             for &formal in &d.formals {
                                 scope(formal, d.body);
                             }
@@ -123,6 +132,22 @@ pub(super) fn validate_lexical_ownership(
                     child(*id)?;
                     barriers[id.0] = suspended;
                 }
+                // Runtime installs the callable shells before executing
+                // any local initializer, then binds values in source order.
+                slot_plan.block(
+                    ExprId(i),
+                    steps
+                        .iter()
+                        .filter_map(|step| match step {
+                            Step::Define(d) if !d.formals.is_empty() => Some(d.symbol),
+                            _ => None,
+                        })
+                        .chain(steps.iter().filter_map(|step| match step {
+                            Step::Define(d) if d.formals.is_empty() => Some(d.symbol),
+                            Step::Evaluate { binding, .. } => *binding,
+                            _ => None,
+                        })),
+                );
                 for slot in slots {
                     local.insert(slot, (first.unwrap_or(i), i, i));
                 }
@@ -133,25 +158,30 @@ pub(super) fn validate_lexical_ownership(
                 child(*value)?;
                 for arm in arms {
                     child(arm.body)?;
+                    let mut slots = Vec::new();
                     pattern_binders(p, &arm.pattern, |id, _| {
+                        slots.push(id);
                         scope(id, arm.body);
                         Ok(())
                     })?;
+                    slot_plan.entry(arm.body, slots);
                 }
             }
             ExprKind::Recover { result, arms } => {
                 child(*result)?;
                 for arm in arms {
                     child(arm.body)?;
-                    match &arm.pattern {
-                        Pattern::Wildcard => {}
-                        Pattern::Bind(symbol) => scope(*symbol, arm.body),
+                    let slots = match &arm.pattern {
+                        Pattern::Wildcard => Vec::new(),
+                        Pattern::Bind(symbol) => vec![*symbol],
                         Pattern::Constructor { fields, .. } => {
-                            for &symbol in fields.iter().flatten() {
-                                scope(symbol, arm.body);
-                            }
+                            fields.iter().flatten().copied().collect()
                         }
+                    };
+                    for &symbol in &slots {
+                        scope(symbol, arm.body);
                     }
+                    slot_plan.entry(arm.body, slots);
                 }
             }
             ExprKind::Literal(_) | ExprKind::Reference(_) => {}
@@ -169,6 +199,9 @@ pub(super) fn validate_lexical_ownership(
     };
     for d in p.groups.iter().flatten() {
         root(d.body, d.span)?;
+        if !d.formals.is_empty() {
+            slot_plan.entry(d.body, d.formals.iter().copied());
+        }
         for &formal in &d.formals {
             // The binding site of a top-level callable's formals is its
             // application activation, outside every expression subtree.
@@ -183,9 +216,9 @@ pub(super) fn validate_lexical_ownership(
     }
     // Each introducer encloses the use, so the furthest introducer in the
     // postorder arena is sufficient for a subtree. Root bindings have no
-    // local introducer. No per-closure walk or free-variable set is needed.
+    // local introducer. This root-only test does not need free-variable sets.
     let mut last_introducer = has_capture.then(|| vec![0; p.arena.len()]);
-    for (symbol, i) in uses {
+    for &(symbol, i) in &uses {
         if let Some(&(first, last, introducer)) = local.get(&symbol) {
             if !(first..=last).contains(&i) {
                 return Err(invalid(
@@ -223,10 +256,29 @@ pub(super) fn validate_lexical_ownership(
     }
     super::nominal_functors::validate(capabilities)?;
     capabilities.check_scopes(&begins)?;
-    *p.early_callables.borrow_mut() =
-        super::nominal_dependencies::plan(p, &begins)?.map(std::rc::Rc::new);
+    let early = super::nominal_dependencies::plan(p, &begins)?.map(Rc::new);
+    slot_plan.root(
+        early
+            .iter()
+            .flat_map(|plan| plan.positions.iter())
+            .map(|&(group, index)| p.groups[group][index].symbol)
+            .chain(p.groups.iter().flat_map(|group| {
+                group
+                    .iter()
+                    .filter(|d| {
+                        !d.formals.is_empty()
+                            && !early
+                                .as_ref()
+                                .is_some_and(|plan| plan.symbols.contains(&d.symbol))
+                    })
+                    .chain(group.iter().filter(|d| d.formals.is_empty()))
+                    .map(|d| d.symbol)
+            })),
+    );
+    *p.early_callables.borrow_mut() = early;
+    super::captures::prepare(p, &begins, &uses, &local);
     if let Some(mut last_introducer) = last_introducer {
-        for (i, parent) in parents.into_iter().enumerate() {
+        for (i, parent) in parents.iter().copied().enumerate() {
             if let Some(parent) = parent {
                 last_introducer[parent] = last_introducer[parent].max(last_introducer[i]);
             }
@@ -247,5 +299,5 @@ pub(super) fn validate_lexical_ownership(
             *p.root_captures.borrow_mut() = Some(captures.into());
         }
     }
-    Ok(())
+    Ok(slot_plan.finish(p, &parents))
 }

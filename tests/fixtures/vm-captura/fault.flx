@@ -1,0 +1,7 @@
+make(x:z):z -> q := =>
+    f(y:z):q := + (/ x y) (* 8z 8z)
+    &f
+!^ =>
+    f := make 24z
+    ! print "before"
+    ! print @ f 0z

@@ -1,0 +1,9 @@
+pick(a:~a, b:~a, wanted:b):~a := ? =>
+    wanted : a
+    _ : b
+!^ =>
+    ! print pick 11z 13z 1b
+    ! print pick 3n 5n 0b
+    ! print pick 'a' 'b' 0b
+    ! print pick 1b 0b 1b
+    ! print pick [1z] [2z] 0b

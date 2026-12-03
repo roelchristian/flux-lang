@@ -330,6 +330,9 @@ pub(super) fn matmul(
         return Dense::pack(shape, [].into(), span);
     }
     if let Some(result) = packed::matmul(left, right, shape.clone(), ty, span) {
+        if result.is_ok() {
+            eval.record_packed_matrix_product();
+        }
         return result;
     }
     let lease = resources::reserve_for::<V>(len).map_err(|message| error(span, message))?;

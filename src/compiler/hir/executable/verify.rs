@@ -1,0 +1,669 @@
+//! Verify the compiler image by consuming instructions against admitted HIR,
+//! not by running the emitter a second time. Exact structural control flow
+//! also proves register initialization: every read consumes a verified
+//! formal, global, or completed child; an arm-local register cannot escape
+//! except through its case result move.
+use super::*;
+use crate::{
+    hir::{Definition, ExprKind, HirProgram, Target},
+    resolve::SymbolId,
+    types::Type,
+};
+use std::collections::HashMap;
+
+pub(super) fn module(ir: ExecutionIr<'_>, image: &ExecutableModule) -> Result<(), Error> {
+    Verify::new(ir.program(), image)?.verify()
+}
+
+#[derive(Clone, Copy)]
+struct Owner<'a> {
+    origin: Origin,
+    body: ExprId,
+    formals: &'a [SymbolId],
+}
+
+struct Verify<'a> {
+    source: &'a HirProgram,
+    image: &'a ExecutableModule,
+    owners: Vec<Owner<'a>>,
+    globals: HashMap<SymbolId, GlobalSlot>,
+    callables: HashMap<SymbolId, FunctionId>,
+    callable_types: HashMap<&'a Type, Ty>,
+    whole_types: HashMap<&'a Type, Ty>,
+    pc: usize,
+    constant: usize,
+    literal_bytes: usize,
+    site: usize,
+}
+
+struct Frame<'a> {
+    owner: Owner<'a>,
+    info: &'a Function,
+    next_register: usize,
+}
+
+impl<'a> Verify<'a> {
+    fn new(source: &'a HirProgram, image: &'a ExecutableModule) -> Result<Self, Error> {
+        let invalid = |message| diagnose(Span::default(), message);
+        if source.arena.len() > MAX_NODES
+            || source.groups.len() > MAX_NODES
+            || image.code.len() > MAX_CODE
+            || image.functions.len() > MAX_NODES + 1
+            || image.callable_types.len() > MAX_CALLABLE_TYPES
+            || image.whole_types.len() > MAX_WHOLE_TYPES
+            || !image.islands && !image.whole_types.is_empty()
+            || image.constants.len() > source.arena.len()
+            || image.sites.len() > source.arena.len()
+            || !image.islands
+                && source
+                    .early_callables()
+                    .is_some_and(|early| !early.positions.is_empty())
+        {
+            return Err(invalid("unsupported module dimensions or startup"));
+        }
+        if image.types != SCALARS
+            || image.sources.len() != source.arena.len()
+            || image
+                .sources
+                .iter()
+                .zip(&source.arena)
+                .any(|(m, h)| m.span != h.span || m.syntax != h.source_id)
+        {
+            return Err(invalid("type or provenance table mismatch"));
+        }
+
+        let mut callable_types = HashMap::new();
+        for (index, signature) in image.callable_types.iter().enumerate() {
+            let id =
+                Ty::Callable(u16::try_from(index).map_err(|_| invalid("too many callable types"))?);
+            if !callable_type(signature) || callable_types.insert(signature, id).is_some() {
+                return Err(invalid("unsupported or duplicate callable type"));
+            }
+        }
+        let mut whole_types = HashMap::new();
+        for (index, ty) in image.whole_types.iter().enumerate() {
+            if !super::super::kernel_call::native_whole_type(ty)
+                || whole_types.insert(ty, Ty::Whole(index as u16)).is_some()
+            {
+                return Err(invalid("unsupported or duplicate whole register type"));
+            }
+        }
+        let mut result = Self {
+            source,
+            image,
+            owners: Vec::new(),
+            globals: HashMap::new(),
+            callables: HashMap::new(),
+            callable_types,
+            whole_types,
+            pc: 0,
+            constant: 0,
+            literal_bytes: 0,
+            site: 0,
+        };
+        if image.islands {
+            result.verify_island_owners()?;
+            return Ok(result);
+        }
+        if source.groups.len() != image.groups.len() {
+            return Err(invalid("startup group count mismatch"));
+        }
+        for (group, (defs, range)) in source.groups.iter().zip(&image.groups).enumerate() {
+            if range.first.0 as usize != result.owners.len() {
+                return Err(invalid("misordered startup group"));
+            }
+            for (slot, def) in defs.iter().enumerate() {
+                result.verify_definition(def, group, slot)?;
+            }
+            if range.end.0 as usize != result.owners.len() {
+                return Err(invalid("invalid startup group extent"));
+            }
+        }
+        if result.globals.len() != image.globals.len() {
+            return Err(invalid("unowned global initializer"));
+        }
+
+        match (source.entry, image.entry) {
+            (None, None) => {}
+            (Some(body), Some(Entry::Reference(entry)))
+                if body == entry
+                    && !result.owners.is_empty()
+                    && reference_entry(source.node(body)) => {}
+            (Some(body), Some(Entry::Scalar(entry))) if entry.0 as usize == result.owners.len() => {
+                let function = image
+                    .functions
+                    .get(entry.0 as usize)
+                    .ok_or_else(|| invalid("missing entry function"))?;
+                if function.origin != Origin::Entry
+                    || function.arity != 0
+                    || Some(function.result) != scalar(&source.node(body).ty)
+                {
+                    return Err(invalid("entry function signature mismatch"));
+                }
+                result.owners.push(Owner {
+                    origin: Origin::Entry,
+                    body,
+                    formals: &[],
+                });
+            }
+            _ => return Err(invalid("entry function does not belong to the source")),
+        }
+        if result.owners.len() != image.functions.len() {
+            return Err(invalid("unowned executable function"));
+        }
+        Ok(result)
+    }
+
+    fn verify_island_owners(&mut self) -> Result<(), Error> {
+        let invalid = |message| diagnose(Span::default(), message);
+        if !self.image.groups.is_empty()
+            || !self.image.globals.is_empty()
+            || self.image.entry.is_some()
+            || !self.image.callable_types.is_empty()
+            || self.image.functions.is_empty()
+        {
+            return Err(invalid("invalid executable island table"));
+        }
+        let mut seen = std::collections::HashSet::new();
+        for (index, function) in self.image.functions.iter().enumerate() {
+            if let Origin::MatchArm { scope, arm } | Origin::RecoveryArm { scope, arm } =
+                function.origin
+            {
+                let node = self
+                    .source
+                    .arena
+                    .get(scope.0)
+                    .ok_or_else(|| invalid("invalid control arm scope owner"))?;
+                let position = arm as usize;
+                let body = match (function.origin, &node.kind) {
+                    (Origin::MatchArm { .. }, ExprKind::Match { arms, .. }) => {
+                        arms.get(position).map(|arm| arm.body)
+                    }
+                    (Origin::RecoveryArm { .. }, ExprKind::Recover { result, arms })
+                        if matches!(&self.source.node(*result).ty, Type::Result(success, _) if **success == node.ty) =>
+                    {
+                        arms.get(position).map(|arm| arm.body)
+                    }
+                    _ => None,
+                }
+                .ok_or_else(|| invalid("invalid control arm owner or typed recovery input"))?;
+                let body_type = &self.source.node(body).ty;
+                if body_type != &node.ty
+                    || scalar(body_type) != Some(function.result)
+                    || function.arity != 0
+                    || !function.variables.is_empty()
+                {
+                    return Err(invalid("invalid scalar control arm signature"));
+                }
+                if !seen.insert(body) {
+                    return Err(invalid("duplicate executable body owner"));
+                }
+                self.owners.push(Owner {
+                    origin: function.origin,
+                    body,
+                    formals: &[],
+                });
+                continue;
+            }
+            let (body, formals, declared, symbol) = match function.origin {
+                Origin::Anonymous(expr) => {
+                    let node = self
+                        .source
+                        .arena
+                        .get(expr.0)
+                        .ok_or_else(|| invalid("invalid anonymous owner"))?;
+                    let ExprKind::Closure { formals, body } = &node.kind else {
+                        return Err(invalid("anonymous executable owner is not a closure"));
+                    };
+                    (*body, formals.as_slice(), &node.ty, None)
+                }
+                origin => {
+                    let def = origin
+                        .definition(self.source)
+                        .ok_or_else(|| invalid("invalid lexical callable owner"))?;
+                    if !def.scheme.constraints.is_empty()
+                        || !def.scheme.row_lacks.is_empty()
+                        || self.source.shape_contracts(def.symbol).is_some()
+                        || self
+                            .source
+                            .action_effect_contracts()
+                            .contains_key(&def.symbol)
+                    {
+                        return Err(invalid("unsupported island callable contract"));
+                    }
+                    (
+                        def.body,
+                        def.formals.as_slice(),
+                        &def.scheme.ty,
+                        Some(def.symbol),
+                    )
+                }
+            };
+            if !seen.insert(body) {
+                return Err(invalid("duplicate executable body owner"));
+            }
+            let (inputs, result, variables) = island_signature(declared, formals.len(), |ty| {
+                self.whole_types.get(ty).copied()
+            })
+            .ok_or_else(|| invalid("unsupported island callable signature"))?;
+            if function.result != result
+                || usize::from(function.arity) != formals.len()
+                || !function.registers.starts_with(&inputs)
+                || *function.variables != variables
+            {
+                return Err(invalid(
+                    "island formal, result or compact evidence mismatch",
+                ));
+            }
+            if let Some(symbol) = symbol {
+                self.callables.insert(symbol, FunctionId(index as u32));
+            }
+            self.owners.push(Owner {
+                origin: function.origin,
+                body,
+                formals,
+            });
+        }
+        Ok(())
+    }
+
+    fn frame_type(&self, ty: &Type, frame: &Frame<'_>) -> Option<Ty> {
+        if self.image.islands {
+            return scalar(ty).or_else(|| match ty {
+                Type::Var(id) if frame.info.variables.contains(id) => Some(Ty::Variable(*id)),
+                _ => self.whole_types.get(ty).copied(),
+            });
+        }
+        self.ty(ty)
+    }
+
+    fn ty(&self, ty: &Type) -> Option<Ty> {
+        scalar(ty).or_else(|| self.callable_types.get(ty).copied())
+    }
+
+    fn verify_definition(
+        &mut self,
+        def: &'a Definition,
+        group: usize,
+        slot: usize,
+    ) -> Result<(), Error> {
+        let invalid = |message| diagnose(def.span, message);
+        if !def.scheme.vars.is_empty()
+            || !def.scheme.constraints.is_empty()
+            || !def.scheme.row_lacks.is_empty()
+            || self.source.shape_contracts(def.symbol).is_some()
+            || self
+                .source
+                .action_effect_contracts()
+                .contains_key(&def.symbol)
+        {
+            return Err(invalid("non-scalar declaration contract"));
+        }
+        let number = self.owners.len();
+        let function = self
+            .image
+            .functions
+            .get(number)
+            .ok_or_else(|| invalid("missing declaration function"))?;
+        let origin = Origin::Named {
+            group: group as u32,
+            slot: slot as u32,
+        };
+        if function.origin != origin || usize::from(function.arity) != def.formals.len() {
+            return Err(invalid(
+                "function does not match declaration ownership or arity",
+            ));
+        }
+        let mut signature = &def.scheme.ty;
+        for i in 0..def.formals.len() {
+            let Type::Fun(input, rest) = signature else {
+                return Err(invalid("invalid scalar declaration signature"));
+            };
+            if scalar(input).is_none_or(|p| function.registers.get(i) != Some(&p)) {
+                return Err(invalid("formal register type mismatch"));
+            }
+            signature = rest;
+        }
+        let result = if def.formals.is_empty() {
+            self.ty(signature)
+        } else {
+            scalar(signature)
+        };
+        if Some(function.result) != result {
+            return Err(invalid("function result type mismatch"));
+        }
+        let id = FunctionId(number as u32);
+        if def.formals.is_empty() {
+            let position = self.globals.len();
+            if self.image.globals.get(position) != Some(&id) {
+                return Err(invalid("incorrect global initializer owner"));
+            }
+            self.globals.insert(def.symbol, GlobalSlot(position as u32));
+        } else {
+            self.callables.insert(def.symbol, id);
+        }
+        self.owners.push(Owner {
+            origin,
+            body: def.body,
+            formals: &def.formals,
+        });
+        Ok(())
+    }
+
+    fn verify(mut self) -> Result<(), Error> {
+        for i in 0..self.owners.len() {
+            let owner = self.owners[i];
+            let info = &self.image.functions[i];
+            let invalid = |message| diagnose(self.source.node(owner.body).span, message);
+            let end = info.end.0 as usize;
+            if info.origin != owner.origin
+                || (!self.image.islands && !info.variables.is_empty())
+                || self.pc != info.start.0 as usize
+                || end <= self.pc
+                || end > self.image.code.len()
+            {
+                return Err(invalid("overlapping or invalid function instruction range"));
+            }
+            let mut frame = Frame {
+                owner,
+                info,
+                next_register: owner.formals.len(),
+            };
+            let result = self.expression(owner.body, &mut frame, 0, None)?;
+            self.expect(owner.body, &frame, Instruction::Return(result))?;
+            if self.pc != end || frame.next_register != info.registers.len() {
+                return Err(invalid("unowned instruction or register in function"));
+            }
+        }
+        if self.pc != self.image.code.len()
+            || self.constant != self.image.constants.len()
+            || self.site != self.image.sites.len()
+        {
+            return Err(diagnose(
+                Span::default(),
+                "unowned instruction, constant or call site",
+            ));
+        }
+        Ok(())
+    }
+
+    fn take(&mut self, id: ExprId, frame: &Frame<'_>) -> Result<&'a Instruction, Error> {
+        let invalid = |message| diagnose(self.source.node(id).span, message);
+        if self.pc >= frame.info.end.0 as usize {
+            return Err(invalid("instruction outside its function"));
+        }
+        let located = &self.image.code[self.pc];
+        if located.source != id {
+            return Err(invalid("instruction source/operand order mismatch"));
+        }
+        self.pc += 1;
+        Ok(&located.op)
+    }
+
+    fn expect(&mut self, id: ExprId, frame: &Frame<'_>, op: Instruction) -> Result<(), Error> {
+        if self.take(id, frame)? != &op {
+            return Err(diagnose(
+                self.source.node(id).span,
+                "unexpected or ill-typed instruction",
+            ));
+        }
+        Ok(())
+    }
+
+    fn expression(
+        &mut self,
+        id: ExprId,
+        frame: &mut Frame<'_>,
+        depth: usize,
+        assigned: Option<Reg>,
+    ) -> Result<Reg, Error> {
+        let node = self.source.node(id);
+        let invalid = |message| diagnose(node.span, message);
+        if depth >= MAX_DEPTH {
+            return Err(invalid("expression nesting exceeds executable limit"));
+        }
+        let Some(ty) = self.frame_type(&node.ty, frame) else {
+            return Err(invalid("unsupported value type"));
+        };
+        let dest = if let Some(reg) = assigned {
+            reg
+        } else {
+            let reg =
+                Reg(u16::try_from(frame.next_register).map_err(|_| invalid("register overflow"))?);
+            frame.next_register += 1;
+            reg
+        };
+        if frame.info.registers.get(usize::from(dest.0)) != Some(&ty) {
+            return Err(invalid("missing or incorrectly typed destination register"));
+        }
+        self.expect(id, frame, Instruction::Enter)?;
+
+        match &node.kind {
+            ExprKind::Literal(literal) => {
+                let value = ConstId(self.constant as u32);
+                let constant = self
+                    .image
+                    .constants
+                    .get(self.constant)
+                    .ok_or_else(|| invalid("missing constant"))?;
+                if constant.ty != ty || &constant.literal != literal {
+                    return Err(invalid("incorrect constant payload or type"));
+                }
+                self.literal_bytes += literal_bytes(ty, literal)
+                    .ok_or_else(|| invalid("incorrect constant representation"))?;
+                if self.literal_bytes > MAX_LITERAL_BYTES {
+                    return Err(invalid(
+                        "constant spelling storage exceeds executable limit",
+                    ));
+                }
+                self.constant += 1;
+                self.expect(id, frame, Instruction::Constant { dest, value })?;
+            }
+            ExprKind::Load(symbol) => {
+                let (binding, expected) = if let Some(i) =
+                    frame.owner.formals.iter().position(|s| s == symbol)
+                {
+                    (
+                        Binding::Formal(Reg(i as u16)),
+                        frame.info.registers.get(i).copied(),
+                    )
+                } else if self.image.islands {
+                    (
+                        lexical_binding(self.source, frame.owner.origin, frame.owner.body, *symbol),
+                        Some(ty),
+                    )
+                } else {
+                    let global = *self
+                        .globals
+                        .get(symbol)
+                        .ok_or_else(|| invalid("invalid lexical access"))?;
+                    let init = self.image.globals[global.0 as usize];
+                    (
+                        Binding::Global(global),
+                        Some(self.image.functions[init.0 as usize].result),
+                    )
+                };
+                if expected != Some(ty) {
+                    return Err(invalid("invalid lexical access type"));
+                }
+                self.expect(id, frame, Instruction::Read { dest, binding })?;
+            }
+            ExprKind::Reference(Target::Symbol(symbol)) if !self.image.islands => {
+                let function = *self
+                    .callables
+                    .get(symbol)
+                    .ok_or_else(|| invalid("invalid executable reference target"))?;
+                let owner = self.owners[function.0 as usize];
+                let Origin::Named { group, slot } = owner.origin else {
+                    return Err(invalid("reference owner is not a declaration"));
+                };
+                let decl = &self.source.groups[group as usize][slot as usize];
+                if decl.scheme.ty != node.ty {
+                    return Err(invalid("reference type mismatch"));
+                }
+                self.expect(id, frame, Instruction::Reference { dest, function })?;
+            }
+            ExprKind::Call(target, args) => {
+                let site = CallId(self.site as u32);
+                let call = self
+                    .image
+                    .sites
+                    .get(self.site)
+                    .ok_or_else(|| invalid("missing call descriptor"))?;
+                if call.lift != node.lift_mode
+                    || call.lift.is_some_and(|mode| mode != LiftMode::Scalar)
+                    || call.evidence != node.evidence
+                    || call.operands.len() != args.len()
+                {
+                    return Err(invalid("call arity, scalar lifting or evidence mismatch"));
+                }
+                let window = OperandWindow::new(frame.next_register, args.len())
+                    .ok_or_else(|| invalid("operand register window overflow"))?;
+                if window != call.operands {
+                    return Err(invalid(
+                        "call operand register window is not its ordered children",
+                    ));
+                }
+                frame.next_register += args.len();
+                self.site += 1;
+                match (target, call.callee) {
+                    (Target::Builtin(op), Callee::Scalar(actual))
+                        if *op == actual
+                            && scalar_kernel(*op)
+                            && scalar(&node.ty).is_some()
+                            && args
+                                .iter()
+                                .all(|arg| scalar(&self.source.node(*arg).ty).is_some())
+                            && crate::builtins::for_operation(*op)
+                                .is_some_and(|b| b.arity == args.len()) => {}
+                    (Target::Builtin(_), Callee::Native(actual))
+                        if self.image.islands
+                            && super::super::NativeKernelSite::admit(
+                                ExecutionIr::from_prepared(self.source),
+                                id,
+                            ) == Some(actual) => {}
+                    (Target::Symbol(symbol), Callee::Direct(actual))
+                        if self.callables.get(symbol) == Some(&actual) =>
+                    {
+                        let function = &self.image.functions[actual.0 as usize];
+                        if args.is_empty()
+                            || args.len() > usize::from(function.arity)
+                            || self.image.islands
+                                && (args.len() != usize::from(function.arity)
+                                    || !function.variables.is_empty()
+                                    || !matches!(function.result, Ty::Scalar(_)))
+                        {
+                            return Err(invalid("direct call signature mismatch"));
+                        }
+                        let decl = self.owners[actual.0 as usize]
+                            .origin
+                            .definition(self.source)
+                            .ok_or_else(|| invalid("direct call owner is not a declaration"))?;
+                        let mut signature = &decl.scheme.ty;
+                        if node
+                            .callee_type
+                            .as_ref()
+                            .is_some_and(|checked| checked != signature)
+                        {
+                            return Err(invalid("direct call specialization mismatch"));
+                        }
+                        for (arg, formal) in args.iter().zip(&function.registers[..args.len()]) {
+                            let Type::Fun(input, next) = signature else {
+                                return Err(invalid("direct call operand type mismatch"));
+                            };
+                            if self.source.node(*arg).ty != **input
+                                || scalar(input) != Some(*formal)
+                            {
+                                return Err(invalid("direct call operand type mismatch"));
+                            }
+                            signature = next;
+                        }
+                        if *signature != node.ty {
+                            return Err(invalid("direct call result type mismatch"));
+                        }
+                        self.expect(id, frame, Instruction::Resolve(site))?;
+                    }
+                    (Target::Builtin(CoreOp::Apply), Callee::Indirect) if !self.image.islands => {
+                        let [callee, arg] = args.as_slice() else {
+                            return Err(invalid("indirect call arity mismatch"));
+                        };
+                        let signature = &self.source.node(*callee).ty;
+                        let Type::Fun(input, output) = signature else {
+                            return Err(invalid("indirect call requires a typed function"));
+                        };
+                        if !callable_type(signature)
+                            || **input != self.source.node(*arg).ty
+                            || **output != node.ty
+                        {
+                            return Err(invalid("indirect call signature mismatch"));
+                        }
+                    }
+                    _ => return Err(invalid("invalid or unsupported call target")),
+                }
+                for (arg, register) in args.iter().zip(window.iter()) {
+                    self.expression(*arg, frame, depth + 1, Some(register))?;
+                }
+                self.expect(id, frame, Instruction::Call { dest, site })?;
+            }
+            ExprKind::Cases {
+                branches,
+                otherwise,
+            } => {
+                let mut joins = Vec::with_capacity(branches.len());
+                for (predicate, arm) in branches {
+                    if self.source.node(*predicate).ty != Type::Prim(Prim::B) {
+                        return Err(invalid("conditional predicate is not Boolean"));
+                    }
+                    let cond = self.expression(*predicate, frame, depth + 1, None)?;
+                    let &Instruction::BranchFalse { cond: actual, next } = self.take(id, frame)?
+                    else {
+                        return Err(invalid("missing conditional branch"));
+                    };
+                    if actual != cond {
+                        return Err(invalid("conditional does not read its predicate"));
+                    }
+                    self.arm(id, *arm, dest, ty, frame, depth)?;
+                    let &Instruction::Jump(join) = self.take(id, frame)? else {
+                        return Err(invalid("missing conditional join jump"));
+                    };
+                    joins.push(join);
+                    if next.0 as usize != self.pc {
+                        return Err(invalid("conditional has a misdirected false edge"));
+                    }
+                }
+                self.arm(id, *otherwise, dest, ty, frame, depth)?;
+                // The next instruction belongs to the caller of this
+                // expression (possibly the function return). In particular,
+                // no branch may jump into another function or arm.
+                let join = Pc(self.pc as u32);
+                if joins.iter().any(|&edge| edge != join) {
+                    return Err(invalid("conditional has a misdirected join edge"));
+                }
+                return Ok(dest);
+            }
+            _ => return Err(invalid("unsupported expression reached executable image")),
+        }
+        self.expect(id, frame, Instruction::Finish(dest))?;
+        Ok(dest)
+    }
+
+    fn arm(
+        &mut self,
+        id: ExprId,
+        arm: ExprId,
+        dest: Reg,
+        ty: Ty,
+        frame: &mut Frame<'_>,
+        depth: usize,
+    ) -> Result<(), Error> {
+        if self.frame_type(&self.source.node(arm).ty, frame) != Some(ty) {
+            return Err(diagnose(
+                self.source.node(id).span,
+                "conditional arm type mismatch",
+            ));
+        }
+        self.expect(id, frame, Instruction::TailArm)?;
+        let source = self.expression(arm, frame, depth + 1, None)?;
+        self.expect(id, frame, Instruction::Move { dest, source })
+    }
+}

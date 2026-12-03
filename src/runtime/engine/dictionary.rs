@@ -40,7 +40,7 @@ impl Eval<'_> {
             entries.len(),
             operands,
             span,
-            |eval, (callback, item), at| eval.apply(callback.clone(), vec![item.clone()], at),
+            |eval, (callback, item), at| eval.apply_one(callback.clone(), item.clone(), at),
         )
     }
 

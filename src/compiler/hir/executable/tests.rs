@@ -1,0 +1,661 @@
+use super::*;
+use crate::semantic::{prepare, Mode};
+
+const SCALAR: &str = "
+seed := 3n
+plus(a: n, b: n): n := + a b
+walk(x: n): n := ? =>
+    = x 0n : seed
+    = x 1n : plus x seed
+    _ : plus x (walk (- x 1n))
+answer := walk 5n
+";
+
+fn with_image(source: &str, run: impl FnOnce(ExecutionIr<'_>, ExecutableModule)) {
+    let parsed = crate::parser::parse(source).unwrap();
+    let prepared = prepare(&parsed, Mode::Script).unwrap();
+    let ir = prepared.execution_ir();
+    let first = lower::module(ir).expect("supported scalar source");
+    verify::module(ir, &first).unwrap();
+    run(ir, first);
+}
+
+#[test]
+fn deterministic_module_preserves_tail_arms_and_authored_call_order() {
+    with_image(SCALAR, |ir, image| {
+        assert_eq!(image, lower::module(ir).unwrap());
+        assert_eq!(image.functions.len(), 4);
+        assert_eq!(image.globals.len(), 2);
+        assert!(image.code.iter().any(|x| x.op == Instruction::TailArm));
+        assert!(image
+            .code
+            .iter()
+            .any(|x| matches!(x.op, Instruction::BranchFalse { .. })));
+        let (at, first) = image
+            .code
+            .iter()
+            .enumerate()
+            .find(|(_, x)| matches!(x.op, Instruction::Resolve(_)))
+            .unwrap();
+        assert!(matches!(image.code[at + 1].op, Instruction::Enter));
+        assert_ne!(image.code[at + 1].source, first.source);
+        let loaded = ir.program().node(image.code[at + 1].source);
+        assert!(matches!(loaded.kind, crate::hir::ExprKind::Load(_)));
+    });
+}
+
+#[test]
+fn rejects_forged_branch_targets_registers_and_function_ownership() {
+    with_image(SCALAR, |ir, mut image| {
+        let branch = image
+            .code
+            .iter_mut()
+            .find(|x| matches!(x.op, Instruction::BranchFalse { .. }))
+            .unwrap();
+        let Instruction::BranchFalse { cond: _, next } = &mut branch.op else {
+            unreachable!()
+        };
+        let target = *next;
+        *next = Pc(u32::MAX);
+        assert!(verify::module(ir, &image)
+            .unwrap_err()
+            .message
+            .contains("false edge"));
+        let Instruction::BranchFalse { next, .. } = &mut image
+            .code
+            .iter_mut()
+            .find(|x| matches!(x.op, Instruction::BranchFalse { .. }))
+            .unwrap()
+            .op
+        else {
+            unreachable!()
+        };
+        *next = target;
+        let site = image
+            .sites
+            .iter()
+            .position(|s| s.operands.len() == 2)
+            .unwrap();
+        image.sites[site].operands.first.0 ^= 1;
+        assert!(verify::module(ir, &image)
+            .unwrap_err()
+            .message
+            .contains("operand register"));
+        image.sites[site].operands.first.0 ^= 1;
+        image.functions[0].end = image.functions[1].end;
+        assert!(verify::module(ir, &image).is_err());
+    });
+}
+
+#[test]
+fn rejects_forged_provenance_callee_arity_literal_and_evidence() {
+    with_image(SCALAR, |ir, mut image| {
+        image.sources[0].span.end += 1;
+        assert!(verify::module(ir, &image)
+            .unwrap_err()
+            .message
+            .contains("provenance"));
+        image.sources[0].span.end -= 1;
+
+        let site = image
+            .sites
+            .iter()
+            .position(|x| matches!(x.callee, Callee::Direct(_)))
+            .unwrap();
+        let callee = image.sites[site].callee;
+        image.sites[site].callee = Callee::Direct(FunctionId(u32::MAX));
+        assert!(verify::module(ir, &image)
+            .unwrap_err()
+            .message
+            .contains("call target"));
+        image.sites[site].callee = callee;
+        let Callee::Direct(id) = callee else {
+            unreachable!()
+        };
+        image.functions[id.0 as usize].arity += 1;
+        assert!(verify::module(ir, &image)
+            .unwrap_err()
+            .message
+            .contains("arity"));
+        image.functions[id.0 as usize].arity -= 1;
+
+        let literal = image.constants[0].literal.clone();
+        image.constants[0].literal = Literal::Bool(false);
+        assert!(verify::module(ir, &image)
+            .unwrap_err()
+            .message
+            .contains("constant"));
+        image.constants[0].literal = literal;
+        let site = image
+            .sites
+            .iter_mut()
+            .find(|x| x.evidence.is_some())
+            .unwrap();
+        site.evidence = None;
+        assert!(verify::module(ir, &image)
+            .unwrap_err()
+            .message
+            .contains("evidence"));
+    });
+}
+
+#[test]
+fn declines_unsupported_declarations_and_action_only_modules() {
+    for source in [
+        "xs := [1n 2n]\n",
+        "poly(x) := x\n",
+        "id(x: n): n := x\nf := &(+ . 1n)\n",
+        "!^ =>\n    ! print 42n\n",
+    ] {
+        let parsed = crate::parser::parse(source).unwrap();
+        let prepared = prepare(&parsed, Mode::Script).unwrap();
+        assert_eq!(
+            describe(prepared.execution_ir()).unwrap(),
+            "executable_ir\tdeclined\n"
+        );
+    }
+}
+
+#[test]
+fn retains_unparsed_wide_atoms_in_unentered_arms() {
+    // The exact literal exceeds ordinary compact representation, and
+    // neither compiling nor verifying decides the execution's bit policy.
+    with_image(
+        "x := ? =>\n    1b : 7z\n    _ : 12345678901234567890123456789012345678901234567890z\n",
+        |_, image| {
+            assert!(image.constants.iter().any(|x| matches!(
+                &x.literal,
+                Literal::Numeric(token) if token.len() > 40
+            )));
+        },
+    );
+}
+
+#[test]
+fn admits_whole_mutually_recursive_scalar_groups() {
+    with_image(
+        "even(x: n): b := ? =>\n    = x 0n : 1b\n    _ : odd (- x 1n)\n\
+         odd(x: n): b := ? =>\n    = x 0n : 0b\n    _ : even (- x 1n)\n\
+         answer := even 7n\n",
+        |_, image| {
+            assert!(image.groups.iter().any(|g| g.end.0 - g.first.0 == 2));
+            assert_eq!(image.globals.len(), 1);
+            assert_eq!(
+                image
+                    .sites
+                    .iter()
+                    .filter(|site| matches!(site.callee, Callee::Direct(_)))
+                    .count(),
+                3
+            );
+        },
+    );
+}
+
+#[test]
+fn pure_typed_entry_has_its_own_range_and_no_global_slot() {
+    let parsed = crate::parser::parse("value := 7n\n").unwrap();
+    let prepared = prepare(&parsed, Mode::Script).unwrap();
+    let mut source = prepared.hir().clone();
+    source.entry = Some(source.groups.remove(0).remove(0).body);
+    let checked = ExecutionIr::admit(&source).unwrap();
+    let image = ExecutableModule::admit(checked).unwrap().unwrap();
+    assert_eq!(image.entry, Some(Entry::Scalar(FunctionId(0))));
+    assert!(image.globals.is_empty());
+    assert_eq!(image.functions[0].origin, Origin::Entry);
+}
+
+#[test]
+fn authored_suspended_entry_stays_opaque_but_scalar_callees_are_admitted() {
+    with_image(
+        "twice(x: n): n := + x x\n! =>\n    twice 7n\n",
+        |ir, mut image| {
+            assert_eq!(image.entry, ir.program().entry.map(Entry::Reference));
+            assert_eq!(image.functions.len(), 1);
+            assert!(!image
+                .code
+                .iter()
+                .any(|instruction| Some(instruction.source) == ir.program().entry));
+            assert!(describe(ir).unwrap().contains("entry\treference\n"));
+            image.entry = ir
+                .program()
+                .entry
+                .map(|_| Entry::Reference(ExprId(usize::MAX)));
+            assert!(verify::module(ir, &image)
+                .unwrap_err()
+                .message
+                .contains("entry"));
+        },
+    );
+}
+
+#[test]
+fn verifies_reference_ownership_and_indirect_operand_window() {
+    with_image(
+        "add(a:n, b:n):n := + a b\nf := &add\np := @ f 1n\nanswer := @ p (+ 2n 3n)\n",
+        |ir, mut image| {
+            let at = image
+                .code
+                .iter()
+                .position(|x| matches!(x.op, Instruction::Reference { .. }))
+                .unwrap();
+            let Instruction::Reference { dest, function } = image.code[at].op else {
+                unreachable!();
+            };
+            image.code[at].op = Instruction::Reference {
+                dest,
+                function: FunctionId(u32::MAX),
+            };
+            assert!(verify::module(ir, &image).is_err());
+            image.code[at].op = Instruction::Reference { dest, function };
+
+            let site = image
+                .sites
+                .iter_mut()
+                .find(|s| s.callee == Callee::Indirect)
+                .unwrap();
+            site.callee = Callee::Direct(function);
+            assert!(verify::module(ir, &image)
+                .unwrap_err()
+                .message
+                .contains("call target"));
+            let site = image
+                .sites
+                .iter_mut()
+                .find(|s| s.callee == Callee::Direct(function))
+                .unwrap();
+            site.callee = Callee::Indirect;
+
+            let signature = image.callable_types[0].clone();
+            image.callable_types[0] =
+                Type::Fun(Box::new(Type::Prim(Prim::Z)), Box::new(Type::Prim(Prim::N)));
+            assert!(verify::module(ir, &image).is_err());
+            image.callable_types[0] = signature;
+            verify::module(ir, &image).unwrap();
+        },
+    );
+}
+
+#[test]
+fn captura_verifies_source_owners_capture_indices_and_evidence_layouts() {
+    let source = r#"
+make(x:z):z -> z := =>
+    f(y:z):z := + x y
+    &f
+pick(a:~a, b:~a, wanted:b):~a := ? =>
+    wanted : a
+    _ : b
+!^ =>
+    ! print @ (make 1z) 2z
+    ! print pick 11z 13z 1b
+"#;
+    let program = crate::parser::parse(source).unwrap();
+    let prepared = prepare(&program, Mode::Script).unwrap();
+    let ir = prepared.execution_ir();
+    let mut image = lower::islands(ir).unwrap();
+    assert_eq!(image, lower::islands(ir).unwrap());
+    verify::module(ir, &image).unwrap();
+    let position = image
+        .code
+        .iter()
+        .position(|entry| {
+            matches!(
+                entry.op,
+                Instruction::Read {
+                    binding: Binding::Capture { .. },
+                    ..
+                }
+            )
+        })
+        .unwrap();
+    let original = image.code[position].op.clone();
+    let Instruction::Read {
+        binding: Binding::Capture { ref mut slot, .. },
+        ..
+    } = image.code[position].op
+    else {
+        unreachable!()
+    };
+    *slot = u8::MAX;
+    assert!(verify::module(ir, &image).is_err());
+    image.code[position].op = original;
+
+    let scoped = image
+        .functions
+        .iter()
+        .position(|body| matches!(body.origin, Origin::Scoped { .. }))
+        .unwrap();
+    let original = image.functions[scoped].origin;
+    image.functions[scoped].origin = Origin::Anonymous(ExprId(0));
+    assert!(verify::module(ir, &image).is_err());
+    image.functions[scoped].origin = original;
+
+    let generic = image
+        .functions
+        .iter_mut()
+        .find(|body| !body.variables.is_empty())
+        .unwrap();
+    generic.variables[0] ^= 1;
+    assert!(verify::module(ir, &image).is_err());
+}
+
+#[test]
+fn captura_declines_incomplete_dependencies_without_losing_unrelated_islands() {
+    let source = r#"
+bad(x:z):z := +/ [x]
+caller(x:z):z := bad x
+unrelated(x:z):z := + x 1z
+!^ =>
+    ! print (caller 3z, unrelated 4z)
+"#;
+    let program = crate::parser::parse(source).unwrap();
+    let prepared = prepare(&program, Mode::Script).unwrap();
+    let ir = prepared.execution_ir();
+    let image = lower::islands(ir).unwrap();
+    verify::module(ir, &image).unwrap();
+    assert_eq!(image.functions.len(), 1);
+    let expected = ir
+        .program()
+        .groups
+        .iter()
+        .flatten()
+        .find(|d| {
+            matches!(
+                ir.program().node(d.body).kind,
+                ExprKind::Call(crate::hir::Target::Builtin(CoreOp::Add), _)
+            )
+        })
+        .unwrap()
+        .body;
+    assert_eq!(
+        image.code[image.functions[0].start.0 as usize].source,
+        expected
+    );
+}
+
+#[test]
+fn continuatio_owns_scalar_match_bodies_but_not_scrutinees_or_unsupported_arms() {
+    let source = r#"
+choose(x:?z):z := ?= x =>
+    ?0 : 6z
+    ?1 value : + value 2z
+mixed(x:b):z := ?= x =>
+    0b : +/ [13z]
+    1b : 17z
+aggregate(x:b):?z := ?= x =>
+    0b : ?0
+    1b : ?1 19z
+"#;
+    let parsed = crate::parser::parse(source).unwrap();
+    let prepared = prepare(&parsed, Mode::Script).unwrap();
+    let ir = prepared.execution_ir();
+    let mut image = lower::islands(ir).unwrap();
+    assert_eq!(image, lower::islands(ir).unwrap());
+    verify::module(ir, &image).unwrap();
+    assert_eq!(image.functions.len(), 3);
+
+    for (i, node) in ir.program().arena.iter().enumerate() {
+        let ExprKind::Match { value, arms } = &node.kind else {
+            continue;
+        };
+        let scope = ExprId(i);
+        assert!(image
+            .code
+            .iter()
+            .all(|code| code.source != scope && code.source != *value));
+        for (arm, checked) in arms.iter().enumerate() {
+            let id = image.functions.iter().position(|body| {
+                body.origin
+                    == Origin::MatchArm {
+                        scope,
+                        arm: arm as u32,
+                    }
+            });
+            let node = ir.program().node(checked.body);
+            if scalar(&node.ty).is_none()
+                || matches!(&node.kind, ExprKind::Call(_, args) if args.iter().any(|arg| scalar(&ir.program().node(*arg).ty).is_none()))
+            {
+                assert!(id.is_none(), "unsupported arm acquired a VM owner");
+            } else {
+                let function = &image.functions[id.expect("scalar arm")];
+                assert_eq!(image.code[function.start.0 as usize].source, checked.body);
+                assert_eq!(function.arity, 0);
+                assert!(function.variables.is_empty());
+            }
+        }
+    }
+
+    let read = image
+        .code
+        .iter_mut()
+        .find(|code| {
+            matches!(
+                code.op,
+                Instruction::Read {
+                    binding: Binding::Lexical(_),
+                    ..
+                }
+            )
+        })
+        .expect("the selected arm loads its pattern binder from its lexical entry");
+    let Instruction::Read { binding, .. } = &mut read.op else {
+        unreachable!();
+    };
+    *binding = Binding::Formal(Reg(0));
+    assert!(verify::module(ir, &image).is_err());
+}
+
+#[test]
+fn continuatio_rejects_corrupted_match_arm_owner_and_signature() {
+    let source = "choose(x:b):z := ?= x =>\n    0b : 1z\n    1b : 2z\n";
+    let parsed = crate::parser::parse(source).unwrap();
+    let prepared = prepare(&parsed, Mode::Script).unwrap();
+    let ir = prepared.execution_ir();
+    let mut image = lower::islands(ir).unwrap();
+    verify::module(ir, &image).unwrap();
+    let [first, second] = image.functions.as_slice() else {
+        panic!("expected exactly two verified arm bodies");
+    };
+    let origin = first.origin;
+    let other = second.origin;
+    let Origin::MatchArm { scope, arm: 0 } = origin else {
+        panic!("expected first arm owner");
+    };
+    let body = image.code[first.start.0 as usize].source;
+
+    for forged in [
+        Origin::MatchArm {
+            scope,
+            arm: u32::MAX,
+        },
+        Origin::MatchArm {
+            scope: body,
+            arm: 0,
+        },
+        Origin::MatchArm {
+            scope: ExprId(usize::MAX),
+            arm: 0,
+        },
+        // Same checked type does not make two distinct arms interchangeable.
+        other,
+    ] {
+        image.functions[0].origin = forged;
+        assert!(verify::module(ir, &image).is_err(), "{forged:?}");
+    }
+    image.functions[0].origin = origin;
+    image.functions[0].arity = 1;
+    assert!(verify::module(ir, &image).is_err());
+    image.functions[0].arity = 0;
+    image.functions[0].variables = Box::new([0]);
+    assert!(verify::module(ir, &image).is_err());
+    image.functions[0].variables = Box::new([]);
+    let result = image.functions[0].result;
+    image.functions[0].result = scalar(&Type::Prim(Prim::B)).unwrap();
+    assert!(verify::module(ir, &image).is_err());
+    image.functions[0].result = result;
+    verify::module(ir, &image).unwrap();
+}
+
+#[test]
+fn continuatio_verifies_typed_recovery_owners_without_compiling_protected_computations() {
+    let source = r#"
+problem ::
+    | plain
+    | detail z
+    | other
+recover(value:z^problem):z := ^= value =>
+    plain : 7z
+    detail payload : + payload 1z
+    other : +/ [11z]
+"#;
+    let parsed = crate::parser::parse(source).unwrap();
+    let prepared = prepare(&parsed, Mode::Script).unwrap();
+    let ir = prepared.execution_ir();
+    let mut image = lower::islands(ir).unwrap();
+    assert_eq!(image, lower::islands(ir).unwrap());
+    verify::module(ir, &image).unwrap();
+
+    let (scope, protected, arms) = ir
+        .program()
+        .arena
+        .iter()
+        .enumerate()
+        .find_map(|(scope, node)| match &node.kind {
+            ExprKind::Recover { result, arms } => Some((ExprId(scope), *result, arms)),
+            _ => None,
+        })
+        .unwrap();
+    assert!(image
+        .code
+        .iter()
+        .all(|code| code.source != scope && code.source != protected));
+    assert_eq!(image.functions.len(), 2);
+    for (arm, function) in image.functions.iter().enumerate() {
+        assert_eq!(
+            function.origin,
+            Origin::RecoveryArm {
+                scope,
+                arm: arm as u32,
+            }
+        );
+        assert_eq!(image.code[function.start.0 as usize].source, arms[arm].body);
+        assert_eq!(function.arity, 0);
+        assert!(function.variables.is_empty());
+    }
+    assert!(image.code.iter().any(|code| matches!(
+        code.op,
+        Instruction::Read {
+            binding: Binding::Lexical(_),
+            ..
+        }
+    )));
+
+    let first = image.functions[0].origin;
+    for forged in [
+        Origin::MatchArm { scope, arm: 0 },
+        Origin::RecoveryArm {
+            scope: protected,
+            arm: 0,
+        },
+        Origin::RecoveryArm {
+            scope,
+            arm: u32::MAX,
+        },
+        image.functions[1].origin,
+    ] {
+        image.functions[0].origin = forged;
+        assert!(verify::module(ir, &image).is_err(), "{forged:?}");
+    }
+    image.functions[0].origin = first;
+    verify::module(ir, &image).unwrap();
+
+    // A scalar protected operand is not a typed failure contract, even if
+    // the selected handler's output would otherwise agree with the image.
+    let mut raw = ir.program().clone();
+    raw.arena[protected.0].ty = Type::Prim(Prim::Z);
+    assert!(verify::module(ExecutionIr::from_prepared(&raw), &image).is_err());
+}
+
+#[test]
+fn nucleus_authenticates_whole_registers_and_native_instruction_origins() {
+    use super::super::{KernelFamily, NativeKernelSite};
+
+    let source = r#"
+<< arr
+<< query
+<< stream
+mult(a:array[r], b:array[r]):array[r] := arr.mul a b
+limited(q:query[.{key:z, slot:z}]):#.{key:z, slot:z} := query.run (query.limit 3n q)
+prefix(input:stream[z]):[z] := stream.collect (stream.take 4000n input)
+staged(a:array[r]):array[b] := <= (-: a) a
+shape(a:array[r]):[n] := dim a
+!^ =>
+    ! print 0z
+"#;
+    let program = crate::parser::parse(source).unwrap();
+    let prepared = prepare(&program, Mode::Script).unwrap();
+    let ir = prepared.execution_ir();
+    assert!(lower::module(ir).is_none());
+    let mut image = lower::islands(ir).unwrap();
+    assert_eq!(image, lower::islands(ir).unwrap());
+    verify::module(ir, &image).unwrap();
+    assert_eq!(
+        image.functions.len(),
+        3,
+        "staged numerical arithmetic and trivial shape reads must retain the HIR route"
+    );
+
+    let sites: Vec<_> = image
+        .sites
+        .iter()
+        .filter_map(|site| match site.callee {
+            Callee::Native(native) => Some(native),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(sites.len(), 5);
+    for required in [
+        KernelFamily::Dense,
+        KernelFamily::Query,
+        KernelFamily::Stream,
+    ] {
+        assert!(sites.iter().any(|site| site.family == required));
+    }
+    let native_index = image
+        .sites
+        .iter()
+        .position(|site| matches!(site.callee, Callee::Native(_)))
+        .unwrap();
+    let original = image.sites[native_index].callee;
+    let Callee::Native(site) = original else {
+        unreachable!()
+    };
+    let forged = [
+        NativeKernelSite {
+            origin: ExprId(usize::MAX),
+            ..site
+        },
+        NativeKernelSite {
+            operation: CoreOp::IoRead,
+            ..site
+        },
+        NativeKernelSite {
+            family: KernelFamily::Stream,
+            ..site
+        },
+    ];
+    for claim in forged {
+        image.sites[native_index].callee = Callee::Native(claim);
+        assert!(verify::module(ir, &image).is_err());
+    }
+    image.sites[native_index].callee = original;
+
+    let Ty::Whole(id) = image.functions[0].registers[0] else {
+        panic!("matrix formal should have a whole-value register type");
+    };
+    let entry = &mut image.whole_types[usize::from(id)];
+    let original = std::mem::replace(entry, Type::Action(Box::new(Type::Prim(Prim::R))));
+    assert!(verify::module(ir, &image).is_err());
+    image.whole_types[usize::from(id)] = original;
+    verify::module(ir, &image).unwrap();
+}

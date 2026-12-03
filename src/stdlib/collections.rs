@@ -44,8 +44,8 @@ fn fold_scan(eval: &mut Eval<'_>, args: &[V], ty: &Type, scan: bool, span: Span)
         // its intermediate closure. Scope both stages together. For scan,
         // a frame-free sequence result also proves its accumulator is safe.
         acc = eval.checked_frame_scope(ty, |eval| {
-            let part = eval.apply(f.clone(), vec![acc], span)?;
-            eval.apply(part, vec![item.clone()], span)
+            let part = eval.apply_one(f.clone(), acc, span)?;
+            eval.apply_one(part, item.clone(), span)
         })?;
         if scan {
             prefix

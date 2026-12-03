@@ -758,7 +758,7 @@ impl Eval<'_> {
                 let xs = as_seq(&xs).map_err(fail)?;
                 numeric_reduce(op, xs.iter().cloned(), ty)
             }
-            Apply => return self.apply(a(), vec![a()], span),
+            Apply => return self.apply_one(a(), a(), span),
             ApplyTuple => {
                 let mut f = a();
                 let xs = a();
@@ -766,7 +766,7 @@ impl Eval<'_> {
                     return Err(error(span, "@@ expects a tuple bundle"));
                 };
                 for operand in xs.iter() {
-                    f = self.apply(f, vec![operand.clone()], span)?;
+                    f = self.apply_one(f, operand.clone(), span)?;
                 }
                 return Ok(f);
             }
@@ -777,7 +777,7 @@ impl Eval<'_> {
                         entries.len(),
                         span,
                         entries.iter().map(|(k, v)| {
-                            Ok((k.clone(), self.apply(f.clone(), vec![v.clone()], span)?))
+                            Ok((k.clone(), self.apply_one(f.clone(), v.clone(), span)?))
                         }),
                     )
                     .map(V::Dict);
@@ -787,7 +787,7 @@ impl Eval<'_> {
                     xs.len(),
                     span,
                     xs.iter_tracked(span)
-                        .map(|value| self.apply(f.clone(), vec![value?], span)),
+                        .map(|value| self.apply_one(f.clone(), value?, span)),
                 )
                 .map(V::Sequence);
             }
@@ -844,7 +844,7 @@ impl Eval<'_> {
                 } else {
                     for x in xs.iter_tracked(span) {
                         let x = x?;
-                        if as_bool(&self.apply(predicate.clone(), vec![x.clone()], span)?)
+                        if as_bool(&self.apply_one(predicate.clone(), x.clone(), span)?)
                             .map_err(fail)?
                         {
                             out.try_push(x).map_err(fail)?;
@@ -956,7 +956,7 @@ impl Eval<'_> {
                     resources::TrackedVec::try_with_capacity(values.len()).map_err(fail)?;
                 for v in values.iter_tracked(span) {
                     let v = v?;
-                    let key = self.apply(f.clone(), vec![v.clone()], span)?;
+                    let key = self.apply_one(f.clone(), v.clone(), span)?;
                     pairs.try_push((key, v)).map_err(fail)?;
                 }
                 let permutation =

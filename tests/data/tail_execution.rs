@@ -405,7 +405,12 @@ make(x:z):z -> z := \k -> + k {captured}
         assert!(root.value.ends_with(", 18)"), "{}", root.value);
         assert!(local.value.ends_with(", 2059)"), "{}", local.value);
         assert!(root.stats.frames <= 4, "{:?}", root.stats);
-        assert!(local.stats.frames >= 2048, "{:?}", local.stats);
+        if optimize {
+            // Ready scalar captures now own their backing, not the call frame.
+            assert!(local.stats.frames <= 4, "{:?}", local.stats);
+        } else {
+            assert!(local.stats.frames >= 2048, "{:?}", local.stats);
+        }
         assert_eq!(root.stats.work_used, local.stats.work_used);
         assert!(root.stats.tracked_peak_bytes.unwrap() < local.stats.tracked_peak_bytes.unwrap());
     }

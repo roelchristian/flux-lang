@@ -1,5 +1,10 @@
 //! Runtime values and operations on their structural representation.
-use super::{array, engine::Failure, wide::TrackedWide, Exact, Table};
+use super::{
+    array,
+    engine::{Failure, LexicalEnv},
+    wide::TrackedWide,
+    Exact, Table,
+};
 use crate::hir_eval::resources::{MemoryReservation, SharedValues};
 use crate::{
     hir::{CallableDescriptor, CoreOp, ExprId, TableSchema},
@@ -89,7 +94,7 @@ impl ActionFlavor {
 pub(in crate::hir_eval) enum Function {
     User {
         descriptor: Rc<CallableDescriptor>,
-        env: usize,
+        env: LexicalEnv,
     },
     Core(CoreOp, Type, Option<Rc<TableSchema>>),
     Constructor(SymbolId, usize),
@@ -140,7 +145,7 @@ pub(in crate::hir_eval) struct DataFold {
 }
 pub(in crate::hir_eval) enum Action {
     Context(super::engine::Suspension),
-    Block { expr: ExprId, env: usize },
+    Block { expr: ExprId, env: LexicalEnv },
     IoRead(Text),
     IoWrite(Text, Text),
     IoExists(Text),

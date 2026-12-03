@@ -1,0 +1,498 @@
+//! Private, typed register image derived from independently admitted HIR.
+//! Registrum optionally executes the verified scalar image.
+mod lower;
+mod verify;
+
+#[cfg(test)]
+mod tests;
+
+use super::{
+    CaptureSite, CoreOp, Definition, ExecutionIr, ExprId, ExprKind, HirProgram, LiftMode, Literal,
+    Span, Step,
+};
+use crate::{
+    core::operation::Operation,
+    parser::SyntaxId,
+    resolve::SymbolId,
+    types::{Prim, Type},
+    Error,
+};
+
+const MAX_NODES: usize = 65_536;
+const MAX_CODE: usize = MAX_NODES * 8;
+const MAX_DEPTH: usize = 96;
+const MAX_LITERAL_BYTES: usize = 4 * 1024 * 1024;
+const MAX_CALLABLE_TYPES: usize = 4_096;
+const MAX_WHOLE_TYPES: usize = 1_024;
+const SCALARS: [Prim; 9] = [
+    Prim::N,
+    Prim::Z,
+    Prim::Q,
+    Prim::D,
+    Prim::R,
+    Prim::B,
+    Prim::C,
+    Prim::Unit,
+    Prim::Cx,
+];
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Ty {
+    Scalar(u8),
+    Callable(u16),
+    Whole(u16),
+    Variable(u32),
+}
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct Reg(pub(crate) u16);
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct Pc(pub(crate) u32);
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct FunctionId(pub(crate) u32);
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct GlobalSlot(pub(crate) u32);
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct ConstId(pub(crate) u32);
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct CallId(pub(crate) u32);
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum Origin {
+    Named {
+        group: u32,
+        slot: u32,
+    },
+    Scoped {
+        scope: ExprId,
+        step: u32,
+    },
+    Anonymous(ExprId),
+    /// The body of one independently admitted arm, not its pattern or scrutinee.
+    MatchArm {
+        scope: ExprId,
+        arm: u32,
+    },
+    /// The handler body for one typed failure, never the protected computation.
+    RecoveryArm {
+        scope: ExprId,
+        arm: u32,
+    },
+    Entry,
+}
+
+impl Origin {
+    pub(crate) fn definition(self, source: &HirProgram) -> Option<&Definition> {
+        match self {
+            Self::Named { group, slot } => source.groups.get(group as usize)?.get(slot as usize),
+            Self::Scoped { scope, step } => match &source.arena.get(scope.0)?.kind {
+                ExprKind::Block { steps, .. } | ExprKind::Fallible { steps, .. } => {
+                    match steps.get(step as usize)? {
+                        Step::Define(def) if !def.formals.is_empty() => Some(def),
+                        _ => None,
+                    }
+                }
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
+    pub(crate) fn formals(self, source: &HirProgram) -> Option<&[SymbolId]> {
+        if let Self::Anonymous(expr) = self {
+            let ExprKind::Closure { formals, .. } = &source.arena.get(expr.0)?.kind else {
+                return None;
+            };
+            return Some(formals);
+        }
+        Some(&self.definition(source)?.formals)
+    }
+
+    fn capture_site(self, body: ExprId) -> Option<CaptureSite> {
+        match self {
+            Self::Anonymous(expr) => Some(CaptureSite::Expression(expr)),
+            Self::Scoped { .. } => Some(CaptureSite::CallableBody(body)),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Entry {
+    Scalar(FunctionId),
+    /// An authored suspended entry is left to the reference interpreter.
+    Reference(ExprId),
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum Callee {
+    Scalar(CoreOp),
+    Native(super::NativeKernelSite),
+    Direct(FunctionId),
+    Indirect,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum Binding {
+    Formal(Reg),
+    Global(GlobalSlot),
+    Lexical(SymbolId),
+    Capture { slot: u8, symbol: SymbolId },
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) enum Instruction {
+    /// Begin an authored expression; the future machine charges it here.
+    Enter,
+    Constant {
+        dest: Reg,
+        value: ConstId,
+    },
+    Read {
+        dest: Reg,
+        binding: Binding,
+    },
+    Reference {
+        dest: Reg,
+        function: FunctionId,
+    },
+    /// Read/check the callable shell before any authored operand.
+    Resolve(CallId),
+    Call {
+        dest: Reg,
+        site: CallId,
+    },
+    BranchFalse {
+        cond: Reg,
+        next: Pc,
+    },
+    /// The selected arm is a tail transition, not an extra evaluation frame.
+    TailArm,
+    /// Alias the already checked arm value; no additional authored work.
+    Move {
+        dest: Reg,
+        source: Reg,
+    },
+    Jump(Pc),
+    Finish(Reg),
+    Return(Reg),
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct Located {
+    pub(crate) source: ExprId,
+    pub(crate) op: Instruction,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+struct Source {
+    syntax: SyntaxId,
+    span: Span,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+struct Constant {
+    ty: Ty,
+    literal: Literal,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct CallSite {
+    pub(crate) callee: Callee,
+    pub(crate) operands: OperandWindow,
+    pub(crate) lift: Option<LiftMode>,
+    pub(crate) evidence: Option<Operation>,
+}
+
+/// Child destinations are consecutive, even when computing an operand
+/// itself requires non-consecutive scratch registers.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct OperandWindow {
+    first: Reg,
+    width: u16,
+}
+impl OperandWindow {
+    fn new(first: usize, width: usize) -> Option<Self> {
+        u16::try_from(first.checked_add(width)?.saturating_sub(1)).ok()?;
+        Some(Self {
+            first: Reg(u16::try_from(first).ok()?),
+            width: u16::try_from(width).ok()?,
+        })
+    }
+    pub(crate) fn len(self) -> usize {
+        usize::from(self.width)
+    }
+    pub(crate) fn iter(self) -> impl ExactSizeIterator<Item = Reg> {
+        (0..self.width).map(move |offset| Reg(self.first.0 + offset))
+    }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct Function {
+    pub(crate) origin: Origin,
+    pub(crate) start: Pc,
+    end: Pc,
+    pub(crate) arity: u16,
+    result: Ty,
+    registers: Box<[Ty]>,
+    pub(crate) variables: Box<[u32]>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+struct Group {
+    first: FunctionId,
+    end: FunctionId,
+}
+
+#[derive(Debug, Eq, PartialEq)]
+pub(crate) struct ExecutableModule {
+    pub(crate) code: Vec<Located>,
+    pub(crate) functions: Vec<Function>,
+    /// Install callable shells before each group's eager initializers.
+    groups: Vec<Group>,
+    islands: bool,
+    pub(crate) globals: Vec<FunctionId>,
+    entry: Option<Entry>,
+    constants: Vec<Constant>,
+    pub(crate) sites: Vec<CallSite>,
+    types: [Prim; SCALARS.len()],
+    callable_types: Vec<Type>,
+    whole_types: Vec<Type>,
+    sources: Vec<Source>,
+}
+
+impl Function {
+    pub(crate) fn register_count(&self) -> usize {
+        self.registers.len()
+    }
+}
+
+/// Shared type-domain check; the verifier still establishes ownership, scope,
+/// expression structure and every emitted slot independently.
+fn island_signature<'a>(
+    declared: &'a Type,
+    formals: usize,
+    mut whole: impl FnMut(&'a Type) -> Option<Ty>,
+) -> Option<(Vec<Ty>, Ty, Vec<u32>)> {
+    if formals == 0 || formals > 64 {
+        return None;
+    }
+    let mut ty = declared;
+    let mut input = Vec::with_capacity(formals);
+    let mut variables = Vec::new();
+    let mut slot = |ty: &'a Type| {
+        scalar(ty).or_else(|| whole(ty)).or_else(|| {
+            let &Type::Var(id) = ty else {
+                return None;
+            };
+            if !variables.contains(&id) {
+                variables.push(id);
+            }
+            Some(Ty::Variable(id))
+        })
+    };
+    for _ in 0..formals {
+        let Type::Fun(argument, tail) = ty else {
+            return None;
+        };
+        input.push(slot(argument)?);
+        ty = tail;
+    }
+    let result = slot(ty)?;
+    if !variables.is_empty()
+        && !matches!(
+            super::EvidencePlan::checked(declared, formals),
+            super::EvidencePlan::Compact(_)
+        )
+    {
+        return None;
+    }
+    variables.sort_unstable();
+    Some((input, result, variables))
+}
+
+fn lexical_binding(source: &HirProgram, owner: Origin, body: ExprId, symbol: SymbolId) -> Binding {
+    owner
+        .capture_site(body)
+        .and_then(|site| {
+            source.with_capture_plan(site, |symbols| symbols.binary_search(&symbol).ok())
+        })
+        .flatten()
+        .and_then(|slot| u8::try_from(slot).ok())
+        .map_or(Binding::Lexical(symbol), |slot| Binding::Capture {
+            slot,
+            symbol,
+        })
+}
+
+fn scalar(ty: &crate::types::Type) -> Option<Ty> {
+    let crate::types::Type::Prim(p) = ty else {
+        return None;
+    };
+    SCALARS
+        .iter()
+        .position(|x| x == p)
+        .map(|i| Ty::Scalar(i as u8))
+}
+
+/// Require the literal representation to agree with the checked scalar
+/// slot, without parsing a numeric atom or charging its execution policy.
+fn literal_bytes(ty: Ty, literal: &Literal) -> Option<usize> {
+    let Ty::Scalar(index) = ty else {
+        return None;
+    };
+    match (SCALARS.get(usize::from(index))?, literal) {
+        (Prim::N | Prim::Z | Prim::Q | Prim::D | Prim::R, Literal::Integer(_)) => Some(0),
+        (Prim::R, Literal::Numeric(text)) => Some(text.len()),
+        (Prim::N | Prim::Z | Prim::Q | Prim::D, Literal::Numeric(text)) if !text.ends_with('r') => {
+            Some(text.len())
+        }
+        (Prim::B, Literal::Bool(_)) | (Prim::C, Literal::Char(_)) | (Prim::Unit, Literal::Unit) => {
+            Some(0)
+        }
+        _ => None,
+    }
+}
+
+/// Only closed, first-order curried primitive signatures. Callable formals,
+/// array shape contracts, evidence and closures are not admitted here.
+fn callable_type(ty: &Type) -> bool {
+    let mut result = ty;
+    let mut arity = 0;
+    while let Type::Fun(input, output) = result {
+        arity += 1;
+        if arity > 64 || scalar(input).is_none() {
+            return false;
+        }
+        result = output;
+    }
+    arity != 0 && scalar(result).is_some()
+}
+
+fn reference_entry(node: &super::ExprNode) -> bool {
+    matches!(node.ty, crate::types::Type::Action(_))
+        && matches!(
+            node.kind,
+            super::ExprKind::Block {
+                suspended: true,
+                ..
+            }
+        )
+}
+
+/// These kernels do not force actions, read the host or invoke callbacks.
+/// The catalogue's purity bit alone would not establish the last property.
+fn scalar_kernel(op: CoreOp) -> bool {
+    use CoreOp::*;
+    matches!(
+        op,
+        Add | Sub
+            | Mul
+            | Div
+            | Quotient
+            | Remainder
+            | Pow
+            | Negate
+            | Abs
+            | Sqrt
+            | Lt
+            | Le
+            | Gt
+            | Ge
+            | Equal
+            | NotEqual
+            | EqualWhole
+            | Not
+            | And
+            | Or
+    )
+}
+
+fn diagnose(span: Span, message: &str) -> Error {
+    crate::diagnostic::Diagnostic::new(
+        crate::diagnostic::Category::InvalidHir,
+        span,
+        format!("invalid executable IR: {message}"),
+    )
+    .into_error()
+}
+
+impl ExecutableModule {
+    pub(crate) fn islands(&self) -> bool {
+        self.islands
+    }
+
+    pub(crate) fn supports_primitive(primitive: Prim) -> bool {
+        SCALARS.contains(&primitive)
+    }
+
+    pub(crate) fn span(&self, id: ExprId) -> Span {
+        self.sources[id.0].span
+    }
+
+    pub(crate) fn register_primitive(&self, function: FunctionId, register: Reg) -> Prim {
+        let id = self.functions[function.0 as usize].registers[usize::from(register.0)];
+        let Ty::Scalar(id) = id else {
+            unreachable!("verified scalar kernel destination");
+        };
+        self.types[usize::from(id)]
+    }
+
+    pub(crate) fn register_callable(&self, function: FunctionId, register: Reg) -> Option<&Type> {
+        match self.functions[function.0 as usize].registers[usize::from(register.0)] {
+            Ty::Callable(id) => self.callable_types.get(usize::from(id)),
+            Ty::Scalar(_) | Ty::Variable(_) | Ty::Whole(_) => None,
+        }
+    }
+
+    pub(crate) fn register_whole(&self, function: FunctionId, register: Reg) -> Option<&Type> {
+        let Ty::Whole(id) = self.functions[function.0 as usize].registers[usize::from(register.0)]
+        else {
+            return None;
+        };
+        self.whole_types.get(usize::from(id))
+    }
+
+    pub(crate) fn constant(&self, id: ConstId) -> (&Literal, Prim) {
+        let constant = &self.constants[id.0 as usize];
+        let Ty::Scalar(id) = constant.ty else {
+            unreachable!("verified scalar constant")
+        };
+        (&constant.literal, self.types[usize::from(id)])
+    }
+
+    pub(crate) fn admit_islands(ir: ExecutionIr<'_>) -> Result<Option<Self>, Error> {
+        let image = lower::islands(ir);
+        if let Some(image) = &image {
+            verify::module(ir, image)?;
+        }
+        Ok(image)
+    }
+
+    /// Compile below the HIR admission boundary. A clean decline is different
+    /// from a malformed compiler image.
+    pub(crate) fn admit(ir: ExecutionIr<'_>) -> Result<Option<Self>, Error> {
+        let image = lower::module(ir);
+        if let Some(image) = &image {
+            verify::module(ir, image)?;
+        }
+        Ok(image)
+    }
+}
+
+pub(crate) fn describe(ir: ExecutionIr<'_>) -> Result<String, Error> {
+    let Some(image) = ExecutableModule::admit(ir)? else {
+        return Ok("executable_ir\tdeclined\n".to_owned());
+    };
+    let entry = match image.entry {
+        Some(Entry::Scalar(_)) => "scalar",
+        Some(Entry::Reference(_)) => "reference",
+        None => "none",
+    };
+    Ok(format!(
+        "executable_ir\tvalidated\nfunctions\t{}\ninstructions\t{}\nconstants\t{}\ncall_sites\t{}\nentry\t{entry}\n",
+        image.functions.len(),
+        image.code.len(),
+        image.constants.len(),
+        image.sites.len()
+    ))
+}

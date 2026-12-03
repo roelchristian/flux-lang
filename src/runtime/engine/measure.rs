@@ -16,8 +16,13 @@ macro_rules! counters {
 
         const WIDTH: usize = [$(stringify!($variant)),+].len();
 
-        #[derive(Default)]
         pub(super) struct Counters([Cell<usize>; WIDTH]);
+
+        impl Default for Counters {
+            fn default() -> Self {
+                Self([const { Cell::new(0) }; WIDTH])
+            }
+        }
 
         impl Counters {
             #[inline]
@@ -50,16 +55,46 @@ macro_rules! counters {
 
 counters! {
     hir_dispatches: HirDispatch,
+    scalar_vm_instructions: ScalarVmInstruction,
+    vm_owned_capture_reads: VmOwnedCaptureRead,
+    vm_linked_capture_reads: VmLinkedCaptureRead,
+    vm_compact_body_entries: VmCompactBodyEntry,
+    vm_evidence_declines: VmEvidenceDecline,
+    vm_direct_calls: VmDirectCall,
+    vm_indirect_calls: VmIndirectCall,
+    vm_register_calls: VmRegisterCall,
+    vm_partial_calls: VmPartialCall,
+    vm_tail_transfers: VmTailTransfer,
+    vm_fold_callback_resumes: VmFoldCallbackResume,
+    vm_fold_callback_vm_returns: VmFoldCallbackVmReturn,
+    vm_match_selected: VmMatchSelected,
+    vm_recover_selected: VmRecoverSelected,
+    nucleus_array_calls: NucleusArrayCall,
+    nucleus_relational_calls: NucleusRelationalCall,
+    nucleus_stream_calls: NucleusStreamCall,
+    packed_matrix_products: PackedMatrixProduct,
     lexical_lookups: LexicalLookup,
     lexical_frame_probes: LexicalProbe,
+    lexical_slot_reads: LexicalSlotRead,
+    lexical_symbol_lookups: LexicalSymbolLookup,
+    reused_lexical_slot_buffers: ReusedLexicalSlots,
     lexical_value_clones: LexicalClone,
     type_queries: TypeQuery,
     type_evidence_hits: TypeEvidence,
     instance_frames: InstanceFrame,
+    compact_instance_frames: CompactInstanceFrame,
+    structural_instance_frames: StructuralInstanceFrame,
+    structural_instance_calls: StructuralInstanceCall,
+    closed_instance_calls: ClosedInstanceCall,
     call_preparations: PrepareCall,
     direct_value_buffers: DirectValueBuffer,
     checked_unary_value_buffers: UnaryValueBuffer,
     partial_backings: PartialBacking,
     shared_callable_copies: SharedCallableCopy,
     user_closure_builds: UserClosure,
+    owned_capture_environments: OwnedCapture,
+    owned_capture_reclaims: OwnedCaptureReclaim,
+    inline_user_value_bundles: InlineUserValues,
+    inline_user_type_bundles: InlineUserTypes,
+    elided_scalar_prefixes: ElidedScalarPrefix,
 }
