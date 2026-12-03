@@ -1,0 +1,9 @@
+<< lin
+vector := : r (form [128n] (.. 1n 128n))
+
+result := ^ =>
+    matrix := ^? lin.diag vector
+    (dim matrix, ^? lin.trace matrix)
+
+!^ =>
+    ! print result

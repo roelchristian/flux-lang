@@ -1,0 +1,21 @@
+<< arr
+<< lin
+
+--- Extract a logical diagonal from a transposed, offset matrix view.
+
+sample := [|[0d 1.20d 2.00d 3d] [4d 5.30d 6.00d 7d] [8d 9.40d 10.00d 11d]]
+view := |: (arr.sect [1n 2n] [3n 2n] sample)
+identity := lin.eye 2n
+
+result := ^ =>
+    diagonal := ^? lin.diag view
+    rebuilt := ^? lin.diag diagonal
+    trace := ^? lin.trace rebuilt
+    (
+        (,. diagonal, == diagonal (arr.diag view)),
+        (,. rebuilt, trace),
+        (,. (arr.diag identity), ^? lin.trace identity)
+    )
+
+!^ =>
+    ! print result

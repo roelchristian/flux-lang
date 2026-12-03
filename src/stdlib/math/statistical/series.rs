@@ -49,7 +49,12 @@ impl Shifted {
     }
 }
 
-pub(super) fn cumulative(op: CoreOp, xs: &[V], ar: Arithmetic, call: &mut Call<'_, '_>) -> R<V> {
+pub(super) fn cumulative(
+    op: CoreOp,
+    xs: Series<'_>,
+    ar: Arithmetic,
+    call: &mut Call<'_, '_>,
+) -> R<V> {
     use CoreOp::*;
     let Some(first) = xs.first() else {
         return Ok(empty_values());
@@ -58,18 +63,18 @@ pub(super) fn cumulative(op: CoreOp, xs: &[V], ar: Arithmetic, call: &mut Call<'
     let (mut out, output_lease) = call.vec(xs.len())?;
     if matches!(op, StatCummin | StatCummax) {
         let mut best = first;
-        for item in xs {
-            let order = call.number(compare(item, best))?;
+        for item in xs.iter() {
+            let order = call.number(compare(&item, &best))?;
             if (op == StatCummin && order.is_lt()) || (op == StatCummax && order.is_gt()) {
                 best = item;
             }
-            out.push(best.clone());
+            out.push(best.as_ref().clone());
         }
     } else {
-        let mut m = Shifted::new(call.number(ar.read(first))?);
+        let mut m = Shifted::new(call.number(ar.read(&first))?);
         let variance = op == StatCumvar;
         for (i, item) in xs.iter().enumerate() {
-            let delta = call.number(ar.read(item).and_then(|x| ar.sub(&x, &m.origin)))?;
+            let delta = call.number(ar.read(&item).and_then(|x| ar.sub(&x, &m.origin)))?;
             call.number(m.push(&delta, variance, ar))?;
             out.push(call.number(m.result(op, &q(i + 1), ar))?);
         }
@@ -77,7 +82,12 @@ pub(super) fn cumulative(op: CoreOp, xs: &[V], ar: Arithmetic, call: &mut Call<'
     Ok(values(out, output_lease))
 }
 
-pub(super) fn transform(op: CoreOp, xs: &[V], ar: Arithmetic, call: &mut Call<'_, '_>) -> R<V> {
+pub(super) fn transform(
+    op: CoreOp,
+    xs: Series<'_>,
+    ar: Arithmetic,
+    call: &mut Call<'_, '_>,
+) -> R<V> {
     use CoreOp::*;
     if xs.is_empty() {
         return Ok(if op == StatCenter {
@@ -106,8 +116,8 @@ pub(super) fn transform(op: CoreOp, xs: &[V], ar: Arithmetic, call: &mut Call<'_
         return Ok(opt(None));
     }
     let (mut out, output_lease) = call.vec(xs.len())?;
-    for x in xs {
-        let x = call.number(ar.read(x).and_then(|x| ar.sub(&x, &center)))?;
+    for x in xs.iter() {
+        let x = call.number(ar.read(&x).and_then(|x| ar.sub(&x, &center)))?;
         out.push(
             call.number(match op {
                 StatCenter => ar.value(x),
@@ -130,7 +140,7 @@ pub(super) fn transform(op: CoreOp, xs: &[V], ar: Arithmetic, call: &mut Call<'_
 fn rolling_extrema(
     op: CoreOp,
     window: usize,
-    xs: &[V],
+    xs: Series<'_>,
     out: &mut Vec<V>,
     call: &Call<'_, '_>,
 ) -> R<()> {
@@ -144,7 +154,7 @@ fn rolling_extrema(
             deque.pop_front();
         }
         while let Some(&slot) = deque.back() {
-            let order = call.number(compare(x, &xs[slot]))?;
+            let order = call.number(compare(&x, &xs.at(slot)))?;
             if (op == CoreOp::StatRollmin && order.is_lt())
                 || (op == CoreOp::StatRollmax && order.is_gt())
             {
@@ -155,7 +165,7 @@ fn rolling_extrema(
         }
         deque.push_back(i);
         if i + 1 >= window {
-            out.push(xs[deque[0]].clone());
+            out.push(xs.at(deque[0]).into_owned());
         }
     }
     Ok(())
@@ -164,7 +174,7 @@ fn rolling_extrema(
 pub(super) fn rolling(
     op: CoreOp,
     window: usize,
-    xs: &[V],
+    xs: Series<'_>,
     ar: Arithmetic,
     call: &mut Call<'_, '_>,
 ) -> R<V> {
@@ -183,14 +193,16 @@ pub(super) fn rolling(
     } else {
         let variance = op == StatRollvar;
         let n = q(window);
-        let mut m = Shifted::new(call.number(ar.read(&xs[0]))?);
+        let mut m = Shifted::new(call.number(ar.read(&xs.at(0)))?);
         for (i, x) in xs.iter().enumerate() {
             if i >= window {
-                let dx =
-                    call.number(ar.read(&xs[i - window]).and_then(|x| ar.sub(&x, &m.origin)))?;
+                let dx = call.number(
+                    ar.read(&xs.at(i - window))
+                        .and_then(|x| ar.sub(&x, &m.origin)),
+                )?;
                 call.number(m.pop(&dx, variance, ar))?;
             }
-            let dx = call.number(ar.read(x).and_then(|x| ar.sub(&x, &m.origin)))?;
+            let dx = call.number(ar.read(&x).and_then(|x| ar.sub(&x, &m.origin)))?;
             call.number(m.push(&dx, variance, ar))?;
             if i + 1 >= window {
                 out.push(call.number(m.result(op, &n, ar))?);
@@ -202,8 +214,8 @@ pub(super) fn rolling(
 
 pub(super) fn rolling_correlation(
     window: usize,
-    xs: &[V],
-    ys: &[V],
+    xs: Series<'_>,
+    ys: Series<'_>,
     ar: Arithmetic,
     call: &mut Call<'_, '_>,
 ) -> R<V> {
@@ -216,13 +228,13 @@ pub(super) fn rolling_correlation(
         out.resize(xs.len(), opt(None));
         return Ok(values(out, output_lease));
     }
-    let mut mx = Shifted::new(call.number(ar.read(&xs[0]))?);
-    let mut my = Shifted::new(call.number(ar.read(&ys[0]))?);
+    let mut mx = Shifted::new(call.number(ar.read(&xs.at(0)))?);
+    let mut my = Shifted::new(call.number(ar.read(&ys.at(0)))?);
     let mut cross = Q::zero();
     let n = q(window);
     for i in 0..xs.len() {
-        let delta = |values: &[V], origin: &Q, j| {
-            call.number(ar.read(&values[j]).and_then(|x| ar.sub(&x, origin)))
+        let delta = |values: Series<'_>, origin: &Q, j| {
+            call.number(ar.read(&values.at(j)).and_then(|x| ar.sub(&x, origin)))
         };
         if i >= window {
             let x = delta(xs, &mx.origin, i - window)?;
@@ -251,7 +263,7 @@ pub(super) fn rolling_correlation(
 pub(super) fn lagged(
     op: CoreOp,
     offset: usize,
-    xs: &[V],
+    xs: Series<'_>,
     ar: Arithmetic,
     call: &mut Call<'_, '_>,
 ) -> R<V> {
@@ -270,14 +282,16 @@ pub(super) fn lagged(
                 } else {
                     i.checked_add(offset)
                 };
-                let value = paired.and_then(|i| xs.get(i)).cloned();
+                let value = paired.and_then(|i| xs.get(i)).map(Cow::into_owned);
                 output.push(opt(value));
             }
         }
         StatDiff => {
-            for (current, lagged) in xs.iter().skip(offset).zip(xs) {
-                let delta =
-                    call.number(ar.read(current).and_then(|x| ar.sub(&x, &ar.read(lagged)?)))?;
+            for (current, lagged) in xs.iter().skip(offset).zip(xs.iter()) {
+                let delta = call.number(
+                    ar.read(&current)
+                        .and_then(|x| ar.sub(&x, &ar.read(&lagged)?)),
+                )?;
                 output.push(call.number(ar.value(delta))?);
             }
         }
@@ -289,7 +303,7 @@ pub(super) fn lagged(
 pub(super) fn autocorrelation(
     op: CoreOp,
     lag: usize,
-    xs: &[V],
+    xs: Series<'_>,
     ar: Arithmetic,
 ) -> NumericResult<V> {
     if lag >= xs.len() {
@@ -297,9 +311,9 @@ pub(super) fn autocorrelation(
     }
     let mean = moments::mean(xs, ar)?;
     let mut cross = Q::zero();
-    for (a, b) in xs.iter().skip(lag).zip(xs) {
-        let a = ar.sub(&ar.read(a)?, &mean)?;
-        let b = ar.sub(&ar.read(b)?, &mean)?;
+    for (a, b) in xs.iter().skip(lag).zip(xs.iter()) {
+        let a = ar.sub(&ar.read(&a)?, &mean)?;
+        let b = ar.sub(&ar.read(&b)?, &mean)?;
         cross = ar.add(&cross, &ar.mul(&a, &b)?)?;
     }
     if op == CoreOp::StatAutocov {
@@ -314,17 +328,17 @@ pub(super) fn autocorrelation(
     }
 }
 
-pub(super) fn ewma(alpha: &Q, xs: &[V], ar: Arithmetic, call: &mut Call<'_, '_>) -> R<V> {
+pub(super) fn ewma(alpha: &Q, xs: Series<'_>, ar: Arithmetic, call: &mut Call<'_, '_>) -> R<V> {
     let Some(first) = xs.first() else {
         return Ok(empty_values());
     };
     call.work(xs.len(), 4)?;
     let (mut output, output_lease) = call.vec(xs.len())?;
-    let mut state = call.number(ar.read(first))?;
+    let mut state = call.number(ar.read(&first))?;
     let rest = call.number(ar.sub(&Q::one(), alpha))?;
     output.push(call.number(ar.value(state.clone()))?);
-    for next in &xs[1..] {
-        let x = call.number(ar.read(next))?;
+    for next in xs.iter().skip(1) {
+        let x = call.number(ar.read(&next))?;
         // Convex evaluation, rather than the overflow-prone prev + a*(x-prev).
         state = call.number(
             ar.mul(&x, alpha)

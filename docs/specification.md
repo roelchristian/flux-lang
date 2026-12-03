@@ -2617,7 +2617,9 @@ See [geometry](../examples/modules/geometry/demo.flx) and
 
 These signatures list fixed operands in call order, not annotation
 syntax. See the [registry](../src/core/registry/mod.rs) for names and aliases,
-and [relational operations](#relational-operations) for `df`.
+and [relational operations](#relational-operations) for `df`. The
+[mathematical library maintenance guide](mathematica.md) explains how to
+audit exported names, checked kernels and Flux-authored alternatives.
 Use `stat` for statistics; see
 [compatibility contracts](#statistical-compatibility-operations) for
 older library operations that remain available. The `flux doc` index
@@ -2803,17 +2805,30 @@ Rank and dimensions are checked at execution, without broadcasting.
 | `lin.qr A` | `.{ q:array[r], r:array[r] }`. Thin Householder QR of a real m × n matrix. With k = min(m,n), Q is m × k with orthonormal columns and R is upper trapezoidal, k × n. The decomposition also accepts rank-deficient input. |
 | `lin.cholesky A` | `array[r]`. Lower triangular L for a symmetric positive-definite real square matrix, with A ≈ LLᵀ. |
 | `lin.lstsq TOL A B` | `array[r]`. Solve full-column-rank least squares via Householder QR. A is real m × n with m ≥ n; B is a real vector of length m or a matrix with m rows. The output has n entries or rows and keeps B's rank. TOL is real and strictly between zero and one. |
+| `lin.eigvalsh A` | `array[r]`. All eigenvalues of a symmetric real square matrix. |
+| `lin.eigh A` | `.{ values:array[r], vectors:array[r] }`. The same spectrum with an eigenvector in each corresponding column. |
+| `lin.eigvalsh_range LO HI A` | `array[r]`. Eigenvalues at positions LO through HI in ascending order, inclusive and one-based. |
+| `lin.eigh_range LO HI A` | `.{ values:array[r], vectors:array[r] }`. The selected eigenvalues and corresponding eigenvector columns. |
+| `lin.eigsh_apply N K F OPTS` | `.{ values:array[r], vectors:array[r], residuals:array[r], iterations:n }`. Approximate candidates from a symmetric linear map; see below. |
 
 Except for `lin.eye`, append `^linerr` to the success type.
 `badshape` covers ranks or dimensions; `singular` covers LU, solve or
 inverse; `nonposdef` covers symmetry or definiteness. `rankdef` and
-`badtol` cover least-squares rank and tolerance. `nonfinite` covers a
+`badtol` cover least-squares rank and invalid tolerances. `nonsymmetric`
+means a spectrum input is not symmetric; `badrange` means an invalid
+spectrum selection or invalid matrix-free counts. `nonfinite` covers a
 nonfinite intermediate or output, even when the mathematical answer
-fits binary64. `noconverge` is reserved for iterative methods.
-Host resource failures remain fatal. When both modules are imported,
-shared bare constructor names retain their `solvererr` meaning.
-Use `lin.singular` or `num.singular` (or import aliases) in expressions
-and patterns to identify the type.
+fits binary64. `noconverge` covers
+an iterative method that does not converge. Host resource failures and
+cancellation remain fatal. When both modules are imported, shared bare
+constructor names retain their `solvererr` meaning. Use `lin.singular`
+or `num.singular` (or import aliases) in expressions and patterns to
+identify the type.
+
+Spectrum adds the nullary `lin.nonsymmetric` and `lin.badrange` alternatives
+to `linerr` without removing or changing existing constructors. A match
+or recovery that listed every previous `linerr` alternative must handle
+the new alternatives too, either explicitly or with a catch-all.
 
 Integral determinants use Bareiss elimination. Rational and decimal
 determinants, and rank, solve and inverse on exact inputs, use exact
@@ -2835,7 +2850,87 @@ See [exact systems and rotations](../examples/mathematics/linear-systems.flx),
 [matrix factorizations](../examples/mathematics/matrix-factorizations.flx)
 and [least-squares fitting](../examples/mathematics/least-squares.flx).
 
-##### Batched mathematics with rank cells
+#### Symmetric real spectra
+
+The four dense operations take a finite real rank-two matrix A with
+shape `[m m]`. Nonsquare or wrong-rank inputs return `lin.badshape`.
+Symmetry means that each stored entry equals its reflected entry:
+the routines neither average the two triangles nor accept approximate
+symmetry. Indefinite, singular, zero and repeated-eigenvalue matrices are
+valid. Exact inputs are not silently promoted; apply `:r` explicitly
+if an approximate spectrum is intended.
+
+A range takes natural LO and HI before A and requires
+`1 <= LO <= HI <= m`. The matrix shape is checked before the range,
+and an invalid range fails with `lin.badrange` before the symmetry check
+and solve. These checks follow ordinary strict evaluation of the operands.
+A full result has values of shape `[m]` and, when requested, vectors of
+shape `[m m]`. For a selection of k positions the shapes are `[k]`
+and `[m k]`. The empty square has a full spectrum of shape `[0]` and
+eigenvectors of shape `[0 0]`; no range is valid.
+
+Eigenvalues are approximate, ascending and retain multiplicities.
+The eigenvector columns give a numerically orthonormal set; column j
+corresponds to value j. Signs are immaterial, and repeated eigenvalues
+do not determine a unique basis. Selecting only part of a repeated
+eigenspace does not return a basis for the whole eigenspace. Compare
+residuals and orthogonality rather than individual vectors, especially
+when comparing a full solve with a selected one.
+
+Dense input is reduced to tridiagonal form with orthogonal similarity
+transformations. The selected routines solve for the requested
+positions on the tridiagonal problem rather than computing a full
+eigendecomposition and slicing it. The dense reduction still takes
+cubic work and quadratic storage in the matrix order in the worst case. Host limits for
+dense elements, tracked memory, work and numerical iterations apply.
+For example, the 28 × 28 interior grid of a two-dimensional finite-difference
+Hamiltonian has 784 unknowns: even selecting six eigenvalues from its
+dense 784 × 784 matrix requires explicitly raised element and work limits
+(the default limits are 100,000 elements and 1,000,000 work units).
+The spectrum of the discretized matrix is distinct from the continuum
+model's spectrum. The [Spectrum oracle](../benchmarks/spectrum_oracle.py) runs
+a smaller coupled Hamiltonian by default; its `--full` mode uses the
+28 × 28 grid with larger limits.
+
+**Matrix-free approximation.** `lin.eigsh_apply N K F OPTS` applies the
+pure callable F, typed `array[r] -> array[r]`, to real vectors of
+length N. F must represent a symmetric linear map. The solver checks
+each returned vector's rank and length, not the map's global linearity
+or symmetry. The closed options record
+`.{ basis:n, max_restarts:n, tolerance:r }` requires:
+
+- `1 <= K <= N`, `min(2,N) <= basis <= min(256,N)`, and
+  `max_restarts <= 256`. Invalid counts return `lin.badrange`.
+  Zero restarts allows the first attempt for each pair.
+- A positive finite `tolerance`; an invalid tolerance returns
+  `lin.badtol`. Configuration is validated before F is called.
+
+Bounded restarted Lanczos with reorthogonalization looks for low
+candidate Ritz pairs without assembling the matrix. A successful result
+has K ascending eigenvalue estimates in `values` (shape `[K]`) and
+numerically orthonormal eigenvector columns in `vectors` (shape `[N K]`).
+The real `residuals` vector has shape `[K]`; entry j measures the absolute
+Euclidean norm of `F(v_j) - lambda_j * v_j`. A pair is accepted only
+when that residual divided by `max(1, abs(lambda_j))` is at most
+`tolerance`. The natural `iterations` counts applications of F,
+including those for residual verification. This test is not a backward-error bound
+scaled to the whole operator. Near-null modes of a strongly mixed-scale
+operator can therefore fail to converge. Use a suitably small tolerance
+when targeting a tiny spectrum.
+
+Residual acceptance does not certify that the returned estimates are
+the globally smallest K eigenvalues, exclude an unseen invariant
+subspace, or bound the error to a particular indexed eigenvalue. Use
+the dense range routines when indexed selection is required. An
+incorrectly shaped callback result returns `lin.badshape`; nonfinite
+solver arithmetic returns `lin.nonfinite`; failure to obtain K
+acceptable pairs within the configured attempts returns
+`lin.noconverge`. A fatal diagnostic from F, host quota exhaustion
+(including numerical iteration limits), and cancellation remain fatal,
+not recoverable `linerr` results. Avoiding the dense matrix does not
+exempt the basis, output, work or callback applications from host limits.
+
+#### Batched mathematics with rank cells
 
 `@:[2] lin.det A` preserves the frame of a batch of trailing matrices.
 Each cell result in that frame is a Result, for example
@@ -2965,6 +3060,29 @@ feed back into the accumulator. For `[1e16r 1r -1e16r]`, the last prefix is
 `stat.cumsum` returns `[6/5 7/2 9/2]` in `q` rather than the decimal
 prefixes `[1.20 3.50 4.50]`. Select the operation that implements the desired
 accumulation and rounding policy.
+
+#### Shared descriptive summary
+
+`stat.describe X` returns a record with fields `count`, `mean`,
+`variance`, `sd`, `min`, `max`, `q1`, `median` and `q3`, in
+that order. It accepts the same homogeneous numeric sequences and rank-one
+dense arrays as `stat.mean`. The count is natural; other fields are Optional.
+For exact inputs the numeric fields are rational except for `sd`, which is
+real. For real inputs all numeric fields are real. Its variance and standard
+deviation use the population convention. Quartiles and median use linear
+interpolation at `(count - 1) p` with `p = 1/4, 1/2, 3/4`.
+
+Empty input returns count zero and all other fields absent. A finite nonempty
+sample has no absent fields. If a field cannot be represented or a resource
+limit is exceeded, the operation fails rather than publishing a partial record.
+Exact-domain moments retain checked centered arithmetic. Real moments combine
+exact binary64 samples before rounding the emitted values. The ordered fields
+reuse one stable ordering of the sample; this does not change the existing
+standalone or sliding statistics.
+
+The record can also serve as a [grouped summary](#shared-key-joins-and-grouped-summaries):
+`=:/ .desk (stat.describe .exposure) ledger`, for example. Group order and
+callback behavior are those of ordinary grouped aggregation.
 
 #### Statistical compatibility operations
 

@@ -24,6 +24,8 @@ class CensusTests(unittest.TestCase):
             ("image.Entry", "Scalar", "mixed"), ("image.Binding", "Formal", "mixed"), ("image.Instruction", "Constant", "mixed"),
             ("operation.CoreOp", "ArrayDot", "native-owned"), ("image.Instruction", "Jump", "vm-owned"),
             ("operation.CoreOp", "ArrayAxes", "native-owned"), ("operation.CoreOp", "ArrayRavel", "native-owned"),
+            ("kernel.KernelFamily", "Spectrum", "native-owned"), ("operation.CoreOp", "LinEigh", "native-owned"),
+            ("operation.CoreOp", "LinEigshApply", "mixed"), ("image.Callee", "Spectral", "mixed"),
             ("kernel.KernelFamily", "ClosedOptional", "native-owned"), ("value.V", "Optional", "mixed"),
             ("operation.CoreOp", "Present", "native-owned"), ("operation.CoreOp", "Unwrap", "native-owned"),
             ("operation.CoreOp", "Has", "native-owned"), ("operation.CoreOp", "ActionPure", "mixed"),
