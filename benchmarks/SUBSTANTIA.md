@@ -12,7 +12,8 @@ and real/complex payloads including signed zero are unchanged.
 ## Reproduce the comparisons
 
 Build the Structura parent and the candidate with the same locked toolchain,
-then compare the two native executables:
+using different `CARGO_TARGET_DIR` locations for the two revisions, then
+compare the two native executables:
 
 ```sh
 cargo +1.85.0 build --locked --release --bin flux
@@ -56,3 +57,25 @@ The independent numerical oracle passed all 1,020 specimens on the debug
 candidate. Separate CLI comparisons across run modes, work cutoffs and
 exact-bit limits retained authored output, exit codes and diagnostics
 in all 48 pairs (physical-memory differences were tested separately).
+
+## Exact release-profile comparison
+
+On Linux x86-64 with Rust 1.85.0, the `7965c84` Structura parent and a
+fresh build of `251c00c` reproduced all tracked-byte and logical-work rows
+above, including the 165,000-byte threshold in both execution policies.
+The release candidate also passed all 1,020 independent numerical specimens
+and matched the parent in all 48 work/exact-bit cutoff comparisons. The
+two executable SHA-256 digests were distinct (`e2dc82f9…`, `d1b0d322…`).
+
+Medians below are execution only, from 21 paired and alternating samples.
+They are illustrative: spreads overlap even for the fastest-looking
+rational workload, and the other medians move in both directions. They do
+not establish a speedup or a regression in interpreter throughput.
+
+| Workload | Reference, ms (before → after) | Optimized, ms (before → after) |
+| --- | ---: | ---: |
+| Sequence integers | 0.765 → 0.758 | 0.575 → 0.679 |
+| Small rationals | 7.272 → 4.716 | 7.246 → 4.590 |
+| Full-width rationals | 9.281 → 9.158 | 9.472 → 9.057 |
+| Wide decimals | 0.925 → 1.051 | 0.426 → 0.402 |
+| Packed integer control | 1.096 → 1.056 | 0.169 → 0.173 |
