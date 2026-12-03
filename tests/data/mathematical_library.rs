@@ -37,6 +37,40 @@ fn runtime_failure(op: &str) {
 }
 
 #[test]
+fn polynomium_computed_scalar_points_keep_the_coefficient_context() {
+    outputs(
+        "<< poly",
+        r#"
+named := [1r 2r]
+dense := form [2n] [1r 2r]
+id(x) := x
+wrap(x) := [x]
+"#,
+        &[
+            "poly.eval [1r 2r] (-: 0)",
+            "poly.eval [1r 2r] (/ 1 2)",
+            "poly.eval named (/ 1 2)",
+            "poly.eval dense (/ 1 2)",
+            "poly.eval named (id (/ 1 2))",
+            "poly.eval named (? 1b (/ 1 2) 1)",
+            "poly.eval [1q 2q] (-: 1)",
+            "poly.eval [1.0d 2.0d] (-: 1)",
+            "poly.eval named (+ [1r 2r] 1r)",
+            "poly.eval named (id [2r 3r])",
+            "poly.eval dense (+ (form [1n 2n] [1r 2r]) 1r)",
+            "poly.eval named (wrap 2r)",
+            "poly.add [1r] (id [(/ 1 2)])",
+        ],
+    )
+    .accepts("1\n2\n2\n2\n2\n2\n-1\n-1.0\n[5 7]\n[5 7]\narray [1 2] [5 7]\n[5]\n[1.5]\n");
+
+    for point in ["(/ 1z 2z)", "(-: 1q)"] {
+        let source = format!("<< poly\nout := poly.eval [1r 2r] {point}\n");
+        script::rejects(&specimen(&source), &source, &["E0200"]);
+    }
+}
+
+#[test]
 fn exact_rounding_and_fraction_do_not_round_through_binary64() {
     outputs(
         r#"<< "math""#,
