@@ -11,15 +11,16 @@ use crate::{
 /// Keep the pre-existing scalar machine compact. Ordinary VM code neither
 /// allocates this state nor touches the aggregate buffers.
 pub(super) struct Construction {
-    blocks: TrackedVec<BlockLease>,
+    pub(super) blocks: TrackedVec<BlockLease>,
     aggregates: TrackedVec<PendingAggregate>,
     _memory: resources::MemoryReservation,
 }
 
-struct BlockLease {
-    activation: usize,
-    owner: ExprId,
-    parent_env: usize,
+pub(super) struct BlockLease {
+    pub(super) activation: usize,
+    pub(super) owner: ExprId,
+    pub(super) parent_env: usize,
+    pub(super) boundary: Option<Box<super::exceptio::BoundaryLease>>,
 }
 
 enum Buffer {
@@ -40,7 +41,7 @@ struct PendingAggregate {
 }
 
 impl Machine<'_> {
-    fn construction(&mut self, span: Span) -> R<&mut Construction> {
+    pub(super) fn construction(&mut self, span: Span) -> R<&mut Construction> {
         if self.construction.is_none() {
             let memory =
                 resources::reserve_for::<Construction>(1).map_err(|why| error(span, why))?;
@@ -56,13 +57,25 @@ impl Machine<'_> {
             .expect("allocated construction state"))
     }
 
-    fn current_block(&mut self, owner: ExprId, span: Span) -> R<&mut BlockLease> {
+    pub(super) fn current_block(&mut self, owner: ExprId, span: Span) -> R<&mut BlockLease> {
         let activation = self.active.base;
         self.construction
             .as_deref_mut()
             .and_then(|state| state.blocks.last_mut())
             .filter(|b| b.activation == activation && b.owner == owner)
             .ok_or_else(|| invariant(span, "verified block lacks the active lexical lease"))
+    }
+
+    pub(super) fn aggregate_height(&self) -> usize {
+        self.construction
+            .as_deref()
+            .map_or(0, |state| state.aggregates.len())
+    }
+
+    pub(super) fn unwind_aggregates(&mut self, height: usize) {
+        if let Some(state) = &mut self.construction {
+            state.aggregates.truncate(height);
+        }
     }
 
     pub(super) fn relinquish_tail_blocks(&mut self, span: Span) -> R<()> {
@@ -86,6 +99,16 @@ impl Machine<'_> {
             .last()
             .is_some_and(|block| block.activation == self.active.base)
         {
+            if state
+                .blocks
+                .last()
+                .is_some_and(|block| block.boundary.is_some())
+            {
+                return Err(invariant(
+                    span,
+                    "tail transfer would abandon a fallible boundary",
+                ));
+            }
             state.blocks.pop();
         }
         Ok(())
@@ -126,6 +149,7 @@ impl Machine<'_> {
                         activation,
                         owner,
                         parent_env,
+                        boundary: None,
                     })
                     .map_err(|why| error(span, why))?;
                 self.active.env = env;
@@ -133,8 +157,9 @@ impl Machine<'_> {
             }
             Construct::InstallCallable { step, slot } => {
                 self.current_block(owner, span)?;
-                let ExprKind::Block { steps, .. } = &eval.p.node(owner).kind else {
-                    return Err(invariant(span, "verified shell lacks an ordinary block"));
+                let steps = match &eval.p.node(owner).kind {
+                    ExprKind::Block { steps, .. } | ExprKind::Fallible { steps, .. } => steps,
+                    _ => return Err(invariant(span, "verified shell lacks a lexical block")),
                 };
                 let Some(Step::Define(def)) = steps.get(usize::from(step)) else {
                     return Err(invariant(

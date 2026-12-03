@@ -30,6 +30,9 @@ use std::{cell::Cell, rc::Rc};
 mod constructio;
 #[cfg(test)]
 mod constructio_tests;
+mod exceptio;
+#[cfg(test)]
+mod exceptio_tests;
 
 #[cfg(test)]
 pub(super) fn construction_reference_reentry() -> bool {
@@ -1428,6 +1431,9 @@ impl<'a> Machine<'a> {
                             }
                         }
                     }
+                }
+                Instruction::Control(edge) => {
+                    self.control_edge(eval, instruction.source, edge, span)?;
                 }
                 Instruction::WrapScalarResult { dest, payload } => {
                     let value = self.take(payload, span)?;

@@ -87,7 +87,8 @@ impl Word8 {
             Instruction::Return(reg) => (RETURN, 0, reg.0, 0),
             // This experiment deliberately does not encode structural,
             // root/action or recovery instructions yet.
-            Instruction::EnterRecoveryArm
+            Instruction::Control(_)
+            | Instruction::EnterRecoveryArm
             | Instruction::PrepareRootLocal { .. }
             | Instruction::StoreRootLocal { .. }
             | Instruction::Construct(_)
@@ -356,11 +357,16 @@ fn impulsus_layout_accounting_and_independent_roundtrip() {
         size_of::<Word16>()
     );
     println!("workload\tinstructions\tlocated_bytes\tcompact8_hot\tcompact8_provenance\tcompact8_extended\tcompact8_total\tcompact16_total\tcompact8_side_reads_per_scan\tcompact16_side_reads_per_scan");
+    let mixed_arms = MATCHING.replace("[] : 7z", "[] : +/ [7z]");
+    checked_image(MATCHING, true, |_, image| {
+        assert!(Code8::encode(&image.code).is_none());
+        assert!(Code16::encode(&image.code).is_none());
+    });
     for (name, source, islands) in [
         ("recursive_scalar", RECURSION, false),
         ("partial_and_indirect", VOCATIO, false),
         ("captured_local", CAPTURA, true),
-        ("match_arms", MATCHING, true),
+        ("mixed_reference_match_arms", mixed_arms.as_str(), true),
     ] {
         checked_image(source, islands, |ir, mut image| {
             let compact8 = Code8::encode(&image.code).unwrap();

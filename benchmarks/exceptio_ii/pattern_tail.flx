@@ -1,0 +1,7 @@
+choose(input: ([n], b), zero: n): n := ?= input =>
+    ([ignored | unused], 1b) : // 1n zero
+    ([head | rest], 0b) : + head (# rest)
+    _ : // 2n zero
+
+!^ =>
+    ! print choose ([5n 8n 13n 21n], 0b) 0n

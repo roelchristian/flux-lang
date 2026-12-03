@@ -13,6 +13,8 @@ mod verify;
 #[cfg(test)]
 mod constructio_tests;
 #[cfg(test)]
+mod exceptio_tests;
+#[cfg(test)]
 mod impulsus;
 #[cfg(test)]
 mod leaf_pair;
@@ -56,6 +58,7 @@ const SCALARS: [Prim; 9] = [
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Ty {
+    Never,
     Scalar(u8),
     Callable(u16),
     Whole(u16),
@@ -230,6 +233,39 @@ pub(crate) enum Construct {
     Text(Reg),
 }
 
+/// Source-bound edges reconstructed independently from the admitted HIR.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum ControlEdge {
+    Arm {
+        index: u16,
+        value: Reg,
+        next: Pc,
+    },
+    UnwrapSuccess {
+        value: Reg,
+        dest: Reg,
+        join: Pc,
+    },
+    Exhausted,
+    Open {
+        layout: LayoutId,
+        dest: Reg,
+        join: Pc,
+        floor: Reg,
+    },
+    Success {
+        value: Reg,
+        dest: Reg,
+    },
+    Raise {
+        payload: Reg,
+    },
+    Propagate {
+        value: Reg,
+        dest: Reg,
+    },
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) enum Instruction {
     /// Begin an authored expression; the future machine charges it here.
@@ -245,6 +281,7 @@ pub(crate) enum Instruction {
         binding: Binding,
     },
     Construct(Construct),
+    Control(ControlEdge),
     PrepareRootLocal {
         slot: u16,
         span: Span,
@@ -498,7 +535,7 @@ fn structural_value_type(ty: &Type) -> bool {
                 .iter()
                 .all(|(label, item)| label.len() <= 128 && visit(item, depth + 1, nodes)),
             Type::Seq(item) => visit(item, depth + 1, nodes),
-            Type::Dict(key, value) => {
+            Type::Dict(key, value) | Type::Result(key, value) => {
                 visit(key, depth + 1, nodes) && visit(value, depth + 1, nodes)
             }
             Type::Prim(_) | Type::Nominal(_) => true,
@@ -850,7 +887,8 @@ impl ExecutableModule {
             | Ty::Variable(_)
             | Ty::Whole(_)
             | Ty::Suspended(_)
-            | Ty::ScalarResult { .. } => None,
+            | Ty::ScalarResult { .. }
+            | Ty::Never => None,
         }
     }
 

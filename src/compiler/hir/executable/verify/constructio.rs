@@ -1,7 +1,12 @@
 use super::*;
 
 impl Verify<'_> {
-    fn construct(&mut self, owner: ExprId, frame: &Frame<'_>, op: Construct) -> Result<(), Error> {
+    pub(super) fn construct(
+        &mut self,
+        owner: ExprId,
+        frame: &Frame<'_>,
+        op: Construct,
+    ) -> Result<(), Error> {
         self.expect(owner, frame, Instruction::Construct(op))
     }
 
@@ -27,11 +32,43 @@ impl Verify<'_> {
             .lexical_slots()
             .and_then(|slots| slots.block(owner))
             .ok_or_else(|| invalid("ordinary block lacks admitted lexical layout"))?;
+        self.construct(owner, frame, Construct::OpenBlock(layout))?;
+        self.verify_steps(owner, steps, layout, frame, depth)?;
+        let replaced = match *tail {
+            Some(tail) => {
+                if self.source.node(tail).ty != node.ty {
+                    return Err(invalid("block tail type differs from block result"));
+                }
+                self.construct(owner, frame, Construct::TailBlock)?;
+                let source = self.expression(tail, frame, depth + 1, None)?;
+                self.expect(owner, frame, Instruction::Move { dest, source })?;
+                true
+            }
+            None => {
+                if node.ty != Type::Prim(Prim::Unit) {
+                    return Err(invalid("empty block result is not unit"));
+                }
+                self.construct(owner, frame, Construct::EmptyBlock(dest))?;
+                false
+            }
+        };
+        self.construct(owner, frame, Construct::LeaveBlock)?;
+        Ok(replaced)
+    }
+
+    pub(super) fn verify_steps(
+        &mut self,
+        owner: ExprId,
+        steps: &[Step],
+        layout: LayoutId,
+        frame: &mut Frame<'_>,
+        depth: usize,
+    ) -> Result<(), Error> {
+        let invalid = |message| diagnose(self.source.node(owner).span, message);
         let slot = |symbol| {
             block_slot(self.source, layout, symbol)
                 .ok_or_else(|| invalid("ordinary block binding has a foreign slot"))
         };
-        self.construct(owner, frame, Construct::OpenBlock(layout))?;
         for (index, step) in steps.iter().enumerate() {
             if let Step::Define(def) = step {
                 if !def.formals.is_empty() {
@@ -74,26 +111,7 @@ impl Verify<'_> {
                 self.construct(owner, frame, Construct::Discard(operand))?;
             }
         }
-        let replaced = match *tail {
-            Some(tail) => {
-                if self.source.node(tail).ty != node.ty {
-                    return Err(invalid("block tail type differs from block result"));
-                }
-                self.construct(owner, frame, Construct::TailBlock)?;
-                let source = self.expression(tail, frame, depth + 1, None)?;
-                self.expect(owner, frame, Instruction::Move { dest, source })?;
-                true
-            }
-            None => {
-                if node.ty != Type::Prim(Prim::Unit) {
-                    return Err(invalid("empty block result is not unit"));
-                }
-                self.construct(owner, frame, Construct::EmptyBlock(dest))?;
-                false
-            }
-        };
-        self.construct(owner, frame, Construct::LeaveBlock)?;
-        Ok(replaced)
+        Ok(())
     }
 
     pub(super) fn verify_aggregate(

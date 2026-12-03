@@ -1,7 +1,7 @@
 use super::*;
 
 impl Lower<'_> {
-    fn construct(&mut self, owner: ExprId, op: Construct) -> Option<()> {
+    pub(super) fn construct(&mut self, owner: ExprId, op: Construct) -> Option<()> {
         self.emit(owner, Instruction::Construct(op)).map(|_| ())
     }
 
@@ -24,6 +24,33 @@ impl Lower<'_> {
         };
         let layout = self.source.lexical_slots()?.block(owner)?;
         self.construct(owner, Construct::OpenBlock(layout))?;
+        self.emit_steps(owner, steps, layout, locals, registers, depth)?;
+        if let Some(tail) = *tail {
+            if self.source.node(tail).ty != node.ty {
+                return None;
+            }
+            self.construct(owner, Construct::TailBlock)?;
+            let source = self.expr(tail, locals, registers, depth + 1, None)?;
+            self.emit(owner, Instruction::Move { dest, source })?;
+        } else {
+            if node.ty != Type::Prim(Prim::Unit) {
+                return None;
+            }
+            self.construct(owner, Construct::EmptyBlock(dest))?;
+        }
+        self.construct(owner, Construct::LeaveBlock)?;
+        Some(tail.is_some())
+    }
+
+    pub(super) fn emit_steps(
+        &mut self,
+        owner: ExprId,
+        steps: &[Step],
+        layout: LayoutId,
+        locals: &HashMap<SymbolId, Reg>,
+        registers: &mut Vec<Ty>,
+        depth: usize,
+    ) -> Option<()> {
         // Callable shells exist before any authored initializer in this block.
         for (step, item) in steps.iter().enumerate() {
             if let Step::Define(def) = item {
@@ -68,21 +95,7 @@ impl Lower<'_> {
                 },
             )?;
         }
-        if let Some(tail) = *tail {
-            if self.source.node(tail).ty != node.ty {
-                return None;
-            }
-            self.construct(owner, Construct::TailBlock)?;
-            let source = self.expr(tail, locals, registers, depth + 1, None)?;
-            self.emit(owner, Instruction::Move { dest, source })?;
-        } else {
-            if node.ty != Type::Prim(Prim::Unit) {
-                return None;
-            }
-            self.construct(owner, Construct::EmptyBlock(dest))?;
-        }
-        self.construct(owner, Construct::LeaveBlock)?;
-        Some(tail.is_some())
+        Some(())
     }
 
     pub(super) fn emit_aggregate(

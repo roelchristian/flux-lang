@@ -20,6 +20,10 @@ for later snapshots.
 
 ## Unreleased
 
+- **Transitus (0.99.06 Exceptio II):** Schedule checked match and Result
+  recovery arms, fallible scopes and typed transfers inside eligible
+  first-order VM islands. Preserve reference guards, exact failure spans
+  and cancellation; leave general action execution and the default unchanged.
 - **Transitus (0.99.03 Constructio II):** Schedule checked ordinary block
   bindings and first-order structural construction in opt-in VM islands.
   Preserve lexical and allocation behavior in the reference route and retain
