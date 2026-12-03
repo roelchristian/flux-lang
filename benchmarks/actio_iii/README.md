@@ -119,3 +119,29 @@ owned Result bind fixture verifies that failure stops before opening a
 second reader. HIR remains the default; abstract instance dispatch,
 opaque action carriers, arbitrary native leaves, higher-order native
 traversal, and generic finalization remain reference routes.
+
+## Actio IV: explicit-backend host evidence
+
+Run the injected tests with `cargo test --locked --features backend-audit
+--test data actio_control`. Both optimization settings use the same
+prepared program with explicit `Hir` and independently admitted HIR
+embedding. Preview is checked separately; Preview parity is not strict
+execution evidence.
+
+| Fixture or cohort | Strict VM regression | Reference and host evidence |
+| --- | --- | --- |
+| `repeated-force.flx` | Explicit VM, zero reference dispatch/root entries, four leaves | Unused suspension stays inert; each force opens afresh, closes and releases before output, and uses that run's grants; exact work and byte charges compared on success |
+| `owned-result.flx`, closed Optional bind | Explicit VM, exact action/callback ownership counts | Typed failure or absence prevents later callback work; denied access never opens a reader |
+| `owned-cleanup.flx` | Explicit VM for success, typed outcomes and injected cancellation | Typed primary failure can still run authored cleanup; fatal cancellation during primary or cleanup releases each acquired native reader once without running subsequent Flux work |
+| `host-arguments.flx` | Exact inline `! sys.args` leaf with a verified `![s]` operand | Each run receives fresh injected Unicode arguments and checks its current grant at force; denial and cancellation cannot publish them or replay the force |
+| `host-clock-now.flx` | Exact inline `! clock.now` leaf with verified `!(z^ioerr)` | Only an injected clock runs in the test. A denied grant remains a typed outcome; exact-size failure and cancellation keep prior output but stop before the next print. |
+| `local-factory-force.flx` | Explicit VM only; source-bound force of a local, exact named factory result | Two invocations keep different captured paths; construction opens no input, repeated force reopens it, and cancellation never replays a read or skips native release. |
+| `guarded_context.flx`, `guarded_settle.flx` | Pending | Generic composed action bind, library finalization precedence, reader release order, and original diagnostic under cancellation; explicit HIR remains the reference |
+| Escaping or opaque action producers; additional native leaves and Arrow folds | Pending | Not qualified by these fixtures |
+
+For each successfully acquired input, the trace records `Open`, `Read`,
+`Drop`, then `Release`; a failed open records no release. The release is
+owned by `OpenedInput::scoped` and cannot execute a Flux cleanup action.
+The paired tests keep this native guarantee separate from the author's
+typed finalization logic. These are regression cases, not a qualification
+receipt for all supported actions.

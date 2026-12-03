@@ -1,0 +1,6 @@
+<< "clock"
+
+!^ =>
+    ! print "before"
+    now := ! clock.now
+    ! print now

@@ -217,11 +217,12 @@ impl Images {
 /// image and machine; this filter conveys no executable ownership.
 fn in_legacy_action_preview(image: &ExecutableModule) -> bool {
     // A known older contextual operation later in the same image cannot
-    // make the newer lexical constructor cohort part of Preview.
-    if image
-        .sites
-        .iter()
-        .any(|call| matches!(call.callee, Callee::WithEvidence(_)))
+    // make the newer lexical evidence or factory cohort part of Preview.
+    if image.has_factory_forces()
+        || image
+            .sites
+            .iter()
+            .any(|call| matches!(call.callee, Callee::WithEvidence(_)))
     {
         return false;
     }

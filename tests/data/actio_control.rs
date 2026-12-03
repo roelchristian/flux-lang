@@ -1,14 +1,14 @@
-//! T.09 evidence for the existing context cursor, using actual injected
-//! host operations. This module does not establish VM ownership.
+//! Paired host observations. Only the closed Actio III fixtures establish
+//! strict VM ownership; the generic Actio IV targets remain reference oracles.
 use flux_lang::{
     diagnostic::Category,
     hir::ExecutionIr,
-    hir_eval::{run_admitted_in_host, with_registrum},
+    hir_eval::run_admitted_in_host,
     modules::{self, LoadedProgram},
     parser,
     semantic::{prepare, Mode, Prepared},
-    CancellationToken, Error, HostCapabilities, HostCapability, HostEnvironment, OpenedInput,
-    RuntimeInput, RuntimeOptions,
+    CancellationToken, Error, ExecutionBackend as Backend, HostCapabilities, HostCapability,
+    HostEnvironment, OpenedInput, RuntimeInput, RuntimeOptions,
 };
 use std::{
     cell::RefCell,
@@ -22,6 +22,7 @@ enum Event {
     Open(String),
     Read(String),
     Drop(String),
+    Release(String),
     Write(Vec<u8>),
     Flush,
 }
@@ -29,8 +30,7 @@ enum Event {
 type Trace = Rc<RefCell<Vec<Event>>>;
 
 #[derive(Clone, Copy)]
-enum CleanupCut {
-    No,
+enum ReadCut {
     CancelAfterBytes,
     CancelAndFail,
 }
@@ -38,15 +38,12 @@ enum CleanupCut {
 #[derive(Clone, Copy)]
 struct Plan<'a> {
     missing: &'a [&'a str],
-    cleanup_cut: CleanupCut,
+    cut: Option<(&'a str, ReadCut)>,
 }
 
 impl<'a> Plan<'a> {
     fn ordinary(missing: &'a [&'a str]) -> Self {
-        Self {
-            missing,
-            cleanup_cut: CleanupCut::No,
-        }
+        Self { missing, cut: None }
     }
 }
 
@@ -62,22 +59,25 @@ impl RuntimeInput for Files<'_> {
         if self.plan.missing.contains(&path) {
             return Err(io::ErrorKind::NotFound.into());
         }
-        let cut = if path == "cleanup" {
-            self.plan.cleanup_cut
-        } else {
-            CleanupCut::No
-        };
-        Ok(OpenedInput {
-            reader: Box::new(Reader {
+        let cut = self
+            .plan
+            .cut
+            .filter(|(target, _)| *target == path)
+            .map(|(_, cut)| cut);
+        let release_trace = self.trace.clone();
+        let subject = path.to_owned();
+        Ok(OpenedInput::scoped(
+            Reader {
                 path: path.into(),
                 data: Cursor::new(path.as_bytes().to_vec()),
                 trace: self.trace.clone(),
                 first: true,
                 cut,
                 token: self.token.clone(),
-            }),
-            byte_len: Some(path.len() as u64),
-        })
+            },
+            Some(path.len() as u64),
+            move || release_trace.borrow_mut().push(Event::Release(subject)),
+        ))
     }
 }
 
@@ -86,7 +86,7 @@ struct Reader {
     data: Cursor<Vec<u8>>,
     trace: Trace,
     first: bool,
-    cut: CleanupCut,
+    cut: Option<ReadCut>,
     token: CancellationToken,
 }
 
@@ -96,14 +96,14 @@ impl Read for Reader {
             self.first = false;
             self.trace.borrow_mut().push(Event::Read(self.path.clone()));
             match self.cut {
-                CleanupCut::No => {}
-                CleanupCut::CancelAfterBytes => {
+                None => {}
+                Some(ReadCut::CancelAfterBytes) => {
                     let count = self.data.read(bytes)?;
                     assert!(count > 0);
                     self.token.cancel();
                     return Ok(count);
                 }
-                CleanupCut::CancelAndFail => {
+                Some(ReadCut::CancelAndFail) => {
                     self.token.cancel();
                     return Err(io::ErrorKind::NotFound.into());
                 }
@@ -148,12 +148,12 @@ fn observe(
     grants: HostCapabilities,
     plan: Plan<'_>,
     options: RuntimeOptions,
-    vm: bool,
+    backend: Backend,
     entry: Entry,
 ) -> Observation {
     let token = CancellationToken::new();
     let trace = Trace::default();
-    let controlled = !matches!(plan.cleanup_cut, CleanupCut::No);
+    let controlled = plan.cut.is_some();
     let host = HostEnvironment {
         files: &mut Files {
             trace: trace.clone(),
@@ -165,7 +165,7 @@ fn observe(
         stdout: &mut Console(trace.clone()),
         capabilities: grants,
     };
-    let result = with_registrum(vm, || match entry {
+    let result = backend.during(|| match entry {
         Entry::Prepared if controlled => prepared.run_in_host_cancellation(host, options, &token),
         Entry::Prepared => prepared.run_in_host(host, options),
         Entry::Admitted => run_admitted_in_host(
@@ -182,10 +182,11 @@ fn observe(
     }
 }
 
-fn paired(
+fn compare(
     prepared: &Prepared<'_>,
     grants: HostCapabilities,
     plan: Plan<'_>,
+    candidates: &[Backend],
     check: impl Fn(Observation),
 ) {
     for optimize in [false, true] {
@@ -193,17 +194,54 @@ fn paired(
             optimize,
             ..RuntimeOptions::default()
         };
-        let expected = observe(prepared, grants, plan, options, false, Entry::Prepared);
+        let expected = observe(
+            prepared,
+            grants,
+            plan,
+            options,
+            Backend::Hir,
+            Entry::Prepared,
+        );
         for entry in [Entry::Prepared, Entry::Admitted] {
-            for vm in [false, true] {
+            assert_eq!(
+                observe(prepared, grants, plan, options, Backend::Hir, entry),
+                expected
+            );
+            for &backend in candidates {
                 assert_eq!(
-                    observe(prepared, grants, plan, options, vm, entry),
-                    expected
+                    observe(prepared, grants, plan, options, backend, entry),
+                    expected,
+                    "{backend:?}, optimize={optimize}"
                 );
             }
         }
         check(expected);
     }
+}
+
+fn paired(
+    prepared: &Prepared<'_>,
+    grants: HostCapabilities,
+    plan: Plan<'_>,
+    check: impl Fn(Observation),
+) {
+    // Legacy mixed execution remains a regression oracle, never a strict witness.
+    compare(prepared, grants, plan, &[Backend::Preview], check);
+}
+
+fn paired_strict(
+    prepared: &Prepared<'_>,
+    grants: HostCapabilities,
+    plan: Plan<'_>,
+    check: impl Fn(Observation),
+) {
+    compare(
+        prepared,
+        grants,
+        plan,
+        &[Backend::Preview, Backend::Vm],
+        check,
+    );
 }
 
 fn loaded(name: &str) -> LoadedProgram {
@@ -214,7 +252,11 @@ fn loaded(name: &str) -> LoadedProgram {
 fn file_trace(path: &str, present: bool) -> Vec<Event> {
     let mut trace = vec![Event::Open(path.into())];
     if present {
-        trace.extend([Event::Read(path.into()), Event::Drop(path.into())]);
+        trace.extend([
+            Event::Read(path.into()),
+            Event::Drop(path.into()),
+            Event::Release(path.into()),
+        ]);
     }
     trace
 }
@@ -311,10 +353,10 @@ fn actio_control_context_preserves_typed_cleanup_precedence_and_close_order() {
 fn actio_control_cancelled_cleanup_drops_reader_and_never_settles_prior_failure() {
     let program = loaded("guarded_settle.flx");
     let prepared = program.prepare(Mode::Script).unwrap();
-    for cleanup_cut in [CleanupCut::CancelAfterBytes, CleanupCut::CancelAndFail] {
+    for cut in [ReadCut::CancelAfterBytes, ReadCut::CancelAndFail] {
         let plan = Plan {
             missing: &["primary"],
-            cleanup_cut,
+            cut: Some(("cleanup", cut)),
         };
         paired(&prepared, grants(), plan, |seen| {
             let mut expected = print_trace("start").to_vec();
@@ -342,31 +384,38 @@ fn actio_control_cancelled_cleanup_drops_reader_and_never_settles_prior_failure(
 }
 
 fn assert_owned(source: &Prepared<'_>, status: u8, expected_hosts: usize) {
-    let trace = Trace::default();
-    let (run, metrics, _) = with_registrum(true, || {
-        source.run_with_host_execution_metrics(
-            &mut Files {
-                trace: trace.clone(),
-                token: &CancellationToken::new(),
-                plan: Plan::ordinary(&[]),
-            },
-            &mut io::empty(),
-            &[],
-            &mut Console(trace.clone()),
-            RuntimeOptions::default(),
-            true,
-        )
-    })
-    .unwrap();
-    assert_eq!(run.status, status);
-    assert_eq!(metrics.hir_dispatches + metrics.hir_root_action_entries, 0);
-    assert_eq!(metrics.vm_image_entries, 1);
-    assert_eq!(metrics.vm_context_action_forced, 1);
-    assert_eq!(metrics.vm_context_callback_entered, 1);
-    assert_eq!(metrics.vm_context_callback_returned, 1);
-    assert_eq!(metrics.vm_context_action_returned, 1);
-    assert_eq!(metrics.vm_host_leaf_entered, expected_hosts);
-    assert_eq!(metrics.vm_host_leaf_returned, expected_hosts);
+    for optimize in [false, true] {
+        let trace = Trace::default();
+        let (run, metrics, _) = Backend::Vm
+            .during(|| {
+                source.run_with_host_execution_metrics(
+                    &mut Files {
+                        trace: trace.clone(),
+                        token: &CancellationToken::new(),
+                        plan: Plan::ordinary(&[]),
+                    },
+                    &mut io::empty(),
+                    &[],
+                    &mut Console(trace.clone()),
+                    RuntimeOptions {
+                        optimize,
+                        ..RuntimeOptions::default()
+                    },
+                    true,
+                )
+            })
+            .unwrap();
+        assert_eq!(run.status, status);
+        assert_eq!(metrics.hir_dispatches, 0);
+        assert_eq!(metrics.hir_root_action_entries, 0);
+        assert_eq!(metrics.vm_image_entries, 1);
+        assert_eq!(metrics.vm_context_action_forced, 1);
+        assert_eq!(metrics.vm_context_callback_entered, 1);
+        assert_eq!(metrics.vm_context_callback_returned, 1);
+        assert_eq!(metrics.vm_context_action_returned, 1);
+        assert_eq!(metrics.vm_host_leaf_entered, expected_hosts);
+        assert_eq!(metrics.vm_host_leaf_returned, expected_hosts);
+    }
 }
 
 #[test]
@@ -375,7 +424,7 @@ fn actio_control_owned_cleanup_closes_each_reader_and_does_not_resume_after_canc
     let prepared = program.prepare(Mode::Script).unwrap();
     assert_owned(&prepared, 19, 3);
     for (missing, text) in [(&[][..], "primary"), (&["primary"][..], "primary failure")] {
-        paired(&prepared, grants(), Plan::ordinary(missing), |seen| {
+        paired_strict(&prepared, grants(), Plan::ordinary(missing), |seen| {
             let mut trace = file_trace("primary", missing.is_empty());
             trace.extend(file_trace("cleanup", true));
             trace.extend(print_trace(text));
@@ -383,7 +432,7 @@ fn actio_control_owned_cleanup_closes_each_reader_and_does_not_resume_after_canc
             assert_eq!(seen.trace, trace);
         });
     }
-    paired(
+    paired_strict(
         &prepared,
         grants().without(HostCapability::ConsoleOutput),
         Plan::ordinary(&[]),
@@ -394,13 +443,13 @@ fn actio_control_owned_cleanup_closes_each_reader_and_does_not_resume_after_canc
             assert_eq!(seen.trace, trace);
         },
     );
-    for cleanup_cut in [CleanupCut::CancelAfterBytes, CleanupCut::CancelAndFail] {
-        paired(
+    for cut in [ReadCut::CancelAfterBytes, ReadCut::CancelAndFail] {
+        paired_strict(
             &prepared,
             grants(),
             Plan {
                 missing: &["primary"],
-                cleanup_cut,
+                cut: Some(("cleanup", cut)),
             },
             |seen| {
                 let mut trace = file_trace("primary", false);
@@ -425,7 +474,7 @@ fn actio_control_owned_result_bind_absorbs_failure_at_the_first_leaf() {
     let prepared = program.prepare(Mode::Script).unwrap();
     assert_owned(&prepared, 0, 3);
     for (missing, text) in [(&[][..], "second"), (&["first"][..], "first failed")] {
-        paired(&prepared, grants(), Plan::ordinary(missing), |seen| {
+        paired_strict(&prepared, grants(), Plan::ordinary(missing), |seen| {
             let mut trace = file_trace("first", missing.is_empty());
             if missing.is_empty() {
                 trace.extend(file_trace("second", true));
@@ -435,7 +484,7 @@ fn actio_control_owned_result_bind_absorbs_failure_at_the_first_leaf() {
             assert_eq!(seen.trace, trace);
         });
     }
-    paired(
+    paired_strict(
         &prepared,
         grants().without(HostCapability::FileRead),
         Plan::ordinary(&[]),
@@ -459,25 +508,237 @@ next(value:n):!(?n) := act.pure (?1 (+ value 1n))
 "#;
     let parsed = parser::parse(source).unwrap();
     let prepared = prepare(&parsed, Mode::Script).unwrap();
-    paired(&prepared, grants(), Plan::ordinary(&[]), |observation| {
+    paired_strict(&prepared, grants(), Plan::ordinary(&[]), |observation| {
         assert_eq!(observation.result, Ok(21));
         assert!(observation.trace.is_empty());
     });
-    let (result, metrics, _) = with_registrum(true, || {
-        prepared.run_with_host_execution_metrics(
-            &mut flux_lang::FsInput,
-            &mut io::empty(),
-            &[],
-            &mut Vec::new(),
-            RuntimeOptions::default(),
-            true,
-        )
-    })
-    .unwrap();
+    let (result, metrics, _) = Backend::Vm
+        .during(|| {
+            prepared.run_with_host_execution_metrics(
+                &mut flux_lang::FsInput,
+                &mut io::empty(),
+                &[],
+                &mut Vec::new(),
+                RuntimeOptions::default(),
+                true,
+            )
+        })
+        .unwrap();
     assert_eq!(result.status, 21);
     assert_eq!(metrics.hir_dispatches + metrics.hir_root_action_entries, 0);
     assert_eq!(metrics.vm_context_action_forced, 2);
     assert_eq!(metrics.vm_context_action_returned, 2);
     assert_eq!(metrics.vm_context_callback_entered, 1);
     assert_eq!(metrics.vm_context_callback_returned, 1);
+}
+
+#[test]
+fn actio_control_repeated_force_is_fresh_and_uses_each_execution_grant() {
+    let program = loaded("repeated-force.flx");
+    let prepared = program.prepare(Mode::Script).unwrap();
+    let mut expected = file_trace("primary", true);
+    expected.extend(print_trace("primary"));
+    expected.extend(file_trace("primary", true));
+    expected.extend(print_trace("primary"));
+
+    // Use the same prepared program after a denial. Construction neither
+    // opens the unused source nor carries authority from the prior run.
+    let success = |seen: Observation| {
+        assert_eq!(seen.result, Ok(0));
+        assert_eq!(seen.trace, expected);
+    };
+    paired_strict(&prepared, grants(), Plan::ordinary(&[]), success);
+    paired_strict(
+        &prepared,
+        grants().without(HostCapability::FileRead),
+        Plan::ordinary(&[]),
+        |seen| {
+            assert!(seen.trace.is_empty(), "{seen:?}");
+            assert!(seen.result.unwrap_err().message.contains("denied primary"));
+        },
+    );
+    paired_strict(&prepared, grants(), Plan::ordinary(&[]), success);
+
+    // These developer measurements are separate executions, not extra
+    // forcing within an observed invocation. For these unrestricted metric
+    // APIs, exact host grants are covered by the paired observations above.
+    for optimize in [false, true] {
+        let options = RuntimeOptions {
+            optimize,
+            ..RuntimeOptions::default()
+        };
+        let measure = |backend: Backend| {
+            let trace = Trace::default();
+            let (run, metrics) = backend
+                .during(|| {
+                    prepared.run_with_host_resource_metrics(
+                        &mut Files {
+                            trace: trace.clone(),
+                            token: &CancellationToken::new(),
+                            plan: Plan::ordinary(&[]),
+                        },
+                        &mut io::empty(),
+                        &[],
+                        &mut Console(trace.clone()),
+                        options,
+                    )
+                })
+                .unwrap();
+            assert_eq!(run.status, 0);
+            assert_eq!(*trace.borrow(), expected);
+            (
+                metrics.work_units,
+                metrics.input_bytes,
+                metrics.output_bytes,
+            )
+        };
+        let hir = measure(Backend::Hir);
+        assert_eq!(hir, measure(Backend::Vm));
+        assert_eq!((hir.1, hir.2), (14, 16));
+
+        let trace = Trace::default();
+        let (run, metrics, _) = Backend::Vm
+            .during(|| {
+                prepared.run_with_host_execution_metrics(
+                    &mut Files {
+                        trace: trace.clone(),
+                        token: &CancellationToken::new(),
+                        plan: Plan::ordinary(&[]),
+                    },
+                    &mut io::empty(),
+                    &[],
+                    &mut Console(trace.clone()),
+                    options,
+                    false,
+                )
+            })
+            .unwrap();
+        assert_eq!(run.status, 0);
+        assert_eq!(*trace.borrow(), expected);
+        assert_eq!(metrics.hir_dispatches, 0);
+        assert_eq!(metrics.hir_root_action_entries, 0);
+        assert_eq!(metrics.vm_root_action_constructed, 1);
+        assert_eq!(metrics.vm_root_action_forced, 1);
+        assert_eq!(metrics.vm_host_leaf_entered, 4);
+        assert_eq!(metrics.vm_host_leaf_returned, 4);
+    }
+}
+
+#[test]
+fn actio_control_fatal_primary_releases_the_reader_without_flux_cleanup() {
+    let program = loaded("owned-cleanup.flx");
+    let prepared = program.prepare(Mode::Script).unwrap();
+    for cut in [ReadCut::CancelAfterBytes, ReadCut::CancelAndFail] {
+        paired_strict(
+            &prepared,
+            grants(),
+            Plan {
+                missing: &[],
+                cut: Some(("primary", cut)),
+            },
+            |seen| {
+                let error = seen.result.unwrap_err();
+                assert_eq!(error.message, "R0001: execution cancelled");
+                // Native destruction is completed even though the pending
+                // continuation never invokes the authored cleanup action.
+                assert_eq!(seen.trace, file_trace("primary", true));
+            },
+        );
+    }
+}
+
+#[test]
+fn actio_control_local_factory_preserves_captures_and_forces_with_live_grants() {
+    let program = loaded("local-factory-force.flx");
+    let prepared = program.prepare(Mode::Script).unwrap();
+    let constructed = print_trace("constructed");
+    let mut first = constructed.to_vec();
+    first.extend(file_trace("primary", true));
+    first.extend(print_trace("primary"));
+    let mut success = first.clone();
+    success.extend(file_trace("cleanup", true));
+    success.extend(print_trace("cleanup"));
+    success.extend(file_trace("primary", true));
+    success.extend(print_trace("primary"));
+    paired_strict(&prepared, grants(), Plan::ordinary(&[]), |seen| {
+        assert_eq!(seen.result, Ok(0));
+        assert_eq!(seen.trace, success);
+    });
+    paired_strict(
+        &prepared,
+        grants().without(HostCapability::FileRead),
+        Plan::ordinary(&[]),
+        |seen| {
+            assert!(seen.result.unwrap_err().message.contains("denied primary"));
+            assert_eq!(seen.trace, constructed);
+        },
+    );
+    paired_strict(&prepared, grants(), Plan::ordinary(&["cleanup"]), |seen| {
+        assert!(seen.result.unwrap_err().message.contains("missing cleanup"));
+        let mut expected = first.clone();
+        expected.extend(file_trace("cleanup", false));
+        assert_eq!(seen.trace, expected);
+    });
+    for cut in [ReadCut::CancelAfterBytes, ReadCut::CancelAndFail] {
+        paired_strict(
+            &prepared,
+            grants(),
+            Plan {
+                missing: &[],
+                cut: Some(("cleanup", cut)),
+            },
+            |seen| {
+                assert_eq!(
+                    seen.result.unwrap_err().message,
+                    "R0001: execution cancelled"
+                );
+                let mut expected = first.clone();
+                expected.extend(file_trace("cleanup", true));
+                assert_eq!(seen.trace, expected);
+            },
+        );
+    }
+
+    for optimize in [false, true] {
+        let measure = |backend: Backend| {
+            let trace = Trace::default();
+            let (run, metrics, work) = backend
+                .during(|| {
+                    prepared.run_with_host_execution_metrics(
+                        &mut Files {
+                            trace: trace.clone(),
+                            token: &CancellationToken::new(),
+                            plan: Plan::ordinary(&[]),
+                        },
+                        &mut io::empty(),
+                        &[],
+                        &mut Console(trace.clone()),
+                        RuntimeOptions {
+                            optimize,
+                            ..RuntimeOptions::default()
+                        },
+                        true,
+                    )
+                })
+                .unwrap();
+            assert_eq!(run.status, 0);
+            assert_eq!(trace.take(), success);
+            (metrics, work.unwrap().work_units)
+        };
+        let (_, reference_work) = measure(Backend::Hir);
+        let (preview, preview_work) = measure(Backend::Preview);
+        let (vm, vm_work) = measure(Backend::Vm);
+        assert_eq!((preview_work, vm_work), (reference_work, reference_work));
+        // The inert contextual site means the old Preview selector would
+        // otherwise select a whole image. New factory proofs are explicit opt-in.
+        assert!(preview.hir_dispatches > 0);
+        assert_eq!(preview.hir_root_action_entries, 1);
+        assert_eq!(vm.hir_dispatches, 0);
+        assert_eq!(vm.hir_root_action_entries, 0);
+        assert_eq!(vm.vm_nested_action_constructed, 3);
+        assert_eq!(vm.vm_nested_action_entered, 3);
+        assert_eq!(vm.vm_nested_action_returned, 3);
+        assert_eq!(vm.vm_host_leaf_entered, 7);
+        assert_eq!(vm.vm_host_leaf_returned, 7);
+    }
 }

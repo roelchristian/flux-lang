@@ -70,14 +70,22 @@ fn module_with_policy(
                 })?;
     }
     verifier.verify()?;
-    if image.general_actions() {
+    let expected_factory_forces = if image.general_actions() {
         let bindings = super::captura::CapturaBindings::new(ir.program(), true);
         super::action::action_force_ownership(ir.program(), image, &bindings).map_err(|span| {
             diagnose(
                 span,
                 "force has no closed action producer in its verified image",
             )
-        })?;
+        })?
+    } else {
+        Vec::new()
+    };
+    if image.factory_forces != expected_factory_forces {
+        return Err(diagnose(
+            Span::default(),
+            "local factory force ownership differs from admitted source",
+        ));
     }
     if image.islands
         && (!image.action_imports.is_empty()
@@ -1002,12 +1010,17 @@ impl<'a> Verify<'a> {
                 if depth + 1 >= bound {
                     return Err(invalid("host operand exceeds executable depth proof"));
                 }
-                let Ty::Scalar(result) = ty else {
-                    return Err(invalid("host leaf has a non-scalar result"));
-                };
+                let operand_type = &self.source.node(site.operand).ty;
+                let action_type = match ty {
+                    Ty::Whole(_) if self.image.general_actions() => {
+                        self.frame_type(operand_type, frame)
+                    }
+                    _ => suspension_type(operand_type),
+                }
+                .ok_or_else(|| invalid("host leaf has an unsupported action type"))?;
                 let action = Reg(u16::try_from(frame.next_register)
                     .map_err(|_| invalid("host action register overflow"))?);
-                if frame.info.registers.get(frame.next_register) != Some(&Ty::Suspended(result)) {
+                if frame.info.registers.get(frame.next_register) != Some(&action_type) {
                     return Err(invalid("invalid typed host action register"));
                 }
                 frame.next_register += 1;
