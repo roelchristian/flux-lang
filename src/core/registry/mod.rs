@@ -108,6 +108,9 @@ impl Builtin {
         &self,
         inputs: &[&'a Type],
     ) -> Result<(MathShape, Vec<&'a Type>), &'static str> {
+        if self.polynomial() {
+            return self.polynomial_operands(inputs);
+        }
         if self.shape != Shape::Elementwise {
             return Ok((MathShape::Scalar, inputs.to_vec()));
         }

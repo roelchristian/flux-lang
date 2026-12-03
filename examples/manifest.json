@@ -263,7 +263,7 @@
   },
   {
     "entry": "examples/mathematics/polynomial-operations.flx",
-    "stdout": "(32, [0 -6 6], [0 1 -1 1])\n([1 0 -1], ?1 2, ?0)\n"
+    "stdout": "(32, [0 -6 6], [0 1 -1 1])\n([1 0 -1], ?1 2, ?0)\n([2 2], [5 4 9 32])\n"
   },
   {
     "entry": "examples/mathematics/primes.flx",

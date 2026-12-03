@@ -26,8 +26,14 @@ impl Engine<'_> {
                     .instantiate(&numeric)
                     .expect("fixed mathematical input type")
             };
-            let expected = if spec.statistical_series(param) && !matches!(arg, Expr::Array(_)) {
+            let expected = if spec.mathematical_series(param) && !matches!(arg, Expr::Array(_)) {
                 None
+            } else if spec.op == Some(crate::hir::CoreOp::PolyEval) && param == MathType::T {
+                match arg {
+                    Expr::Array(_) => Some(s(scalar)),
+                    Expr::Int(_) | Expr::Num(_) => Some(scalar),
+                    _ => None,
+                }
             } else if spec.shape != Shape::Elementwise || matches!(arg, Expr::Int(_) | Expr::Num(_))
             {
                 Some(scalar)
@@ -60,6 +66,40 @@ impl Engine<'_> {
             .iter()
             .map(|ty| self.resolve(ty))
             .collect::<R<Vec<_>>>()?;
+        if spec.polynomial() {
+            use crate::hir::CoreOp;
+            let want_shape = want
+                .map(|ty| self.resolve(ty))
+                .transpose()?
+                .as_ref()
+                .map(MathShape::of);
+            if spec.op == Some(CoreOp::PolyEval) {
+                if matches!(operands.get(1), Some(Type::Var(_))) {
+                    if let Some(shape @ (MathShape::Sequence | MathShape::Dense)) = want_shape {
+                        let points = shape.wrap(self.cx.fresh());
+                        self.unify(&operands[1], &points)?;
+                        operands[1] = points;
+                    }
+                }
+            } else if spec.op != Some(CoreOp::PolyDegree) {
+                // An explicit coefficient operand fixes the carrier of an
+                // unresolved peer; otherwise use the output hint or the
+                // historical strict-sequence default.
+                let shape = operands
+                    .iter()
+                    .map(MathShape::of)
+                    .find(|shape| *shape != MathShape::Scalar)
+                    .or(want_shape.filter(|shape| *shape != MathShape::Scalar))
+                    .unwrap_or(MathShape::Sequence);
+                for ty in &mut operands {
+                    if matches!(ty, Type::Var(_)) {
+                        let matched = shape.wrap(self.cx.fresh());
+                        self.unify(ty, &matched)?;
+                        *ty = matched;
+                    }
+                }
+            }
+        }
         if spec.shape == Shape::Elementwise && matches!(operands.as_slice(), [Type::Var(_)]) {
             // A unary elementwise result proves its operand shape. The
             // registry still checks the scalar domain; the output doesn't
@@ -86,7 +126,7 @@ impl Engine<'_> {
             if param == MathType::QT {
                 continue;
             }
-            if spec.statistical_series(param) {
+            if spec.mathematical_series(param) {
                 if let Some(item) = actual.array_element() {
                     self.unify(item, &numeric)?;
                     continue;
@@ -121,12 +161,7 @@ impl Engine<'_> {
             // unresolved operands need explicit input precision, save the
             // established default for ordinary unsuffixed integer literals.
             let wanted = want.map(|ty| self.resolve(ty)).transpose()?;
-            if signature
-                .output
-                .instantiate(&p(Prim::R))
-                .map(|t| shape.wrap(t))
-                == wanted
-                && wanted.is_some()
+            if spec.math_output(shape, &p(Prim::R)) == wanted && wanted.is_some()
                 || probability.is_some_and(|ty| *ty == p(Prim::R))
             {
                 self.unify(&numeric, &p(Prim::R))?;
@@ -141,11 +176,8 @@ impl Engine<'_> {
             })?;
             self.unify(actual, &expected)?;
         }
-        let output = signature
-            .output
-            .instantiate(&domain)
-            .ok_or_else(|| self.err(format!("{} needs a known numeric domain", spec.canonical)))?;
-        Ok(shape.wrap(output))
+        spec.math_output(shape, &domain)
+            .ok_or_else(|| self.err(format!("{} needs a known numeric domain", spec.canonical)))
     }
 }
 

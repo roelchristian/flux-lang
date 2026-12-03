@@ -345,3 +345,116 @@ fits := ^ =>
         script::rejects(&specimen(&source), &source, &["E0200"]);
     }
 }
+#[test]
+fn polynomium_horner_preserves_point_carriers_and_dense_view_order() {
+    use super::specialised_arrays::{equivalent, Outcome};
+    equivalent(
+        r#"
+<< poly
+cs := form [4n] [1z 2z 3z 0z]
+seq_cs := [1z 2z 3z]
+eval_seq:array[z]->[z]->[z] := &poly.eval
+eval_dense:[z]->array[z]->array[z] := &poly.eval
+grid := |: (form [2n 3n] [0z 1z 2z 3z 4z 5z])
+z:[z] := []
+rank0 := form [] [2z]
+rank3 := form [2n 1n 2n] [2z 3z 4z 5z]
+!^ =>
+    ! print (poly.eval cs 2z, @@ eval_seq (cs, [0z 1z 2z]))
+    ! print (dim grid, ,. (@@ eval_dense (seq_cs, grid)))
+    ! print (dim (poly.eval cs rank0), ,. (poly.eval cs rank0))
+    ! print (dim (poly.eval cs rank3), ,. (poly.eval cs rank3))
+    ! print (poly.eval cs z, dim (poly.eval cs (form [2n 0n] z)))
+    ! print (poly.eval (form [0n] z) [1z 2z])
+"#,
+        Outcome::Ok(concat!(
+            "(17, [1 6 17])\n",
+            "([3 2], [1 34 6 57 17 86])\n",
+            "([], [17])\n",
+            "([2 1 2], [17 34 57 86])\n",
+            "([], [2 0])\n",
+            "[0 0]\n"
+        )),
+        &[],
+    );
+}
+
+#[test]
+fn polynomium_dense_coefficients_share_the_exact_full_convolution_and_calculus() {
+    use super::specialised_arrays::{equivalent, Outcome};
+    equivalent(
+        r#"
+<< poly
+<< arr
+a := arr.sect [2n] [4n] (form [6n] [88z 1z 2z 3z 0z 77z])
+b := form [2n] [1z -1z]
+add:array[z]->array[z]->array[z] := &poly.add
+integral:array[z]->array[q] := &poly.integ
+mul := poly.mul a b
+dec := form [2n] [1.20d 2.0d]
+zero := poly.sub a a
+left := form [3n] [1r 1r 1r]
+right := form [3n] [1e16r -1e16r 1r]
+ordered := poly.mul left right
+!^ =>
+    ! print (dim mul, ,. mul, poly.mul [1z 2z 3z] [1z -1z])
+    ! print (,. (@@ add (a, b)), ,. (poly.sub a b))
+    ! print (,. (poly.deriv a), ,. (@ integral a), poly.degree a)
+    ! print (dim zero, ,. zero, poly.degree zero, dim (poly.mul a zero))
+    ! print (,. (poly.eval dec (form [1n] [3d])), ,. (poly.mul dec (form [1n] [3d])))
+    ! print (dim ordered, .: [3n] ordered, .: [5n] ordered)
+"#,
+        Outcome::Ok(concat!(
+            "([4], [1 1 1 -3], [1 1 1 -3])\n",
+            "([2 1 3], [0 3 3])\n",
+            "([2 6], [0 1 1 1], ?1 2)\n",
+            "([0], [], ?0, [0])\n",
+            "([7.20], [3.60 6.0])\n",
+            "([5], ?1 0, ?1 1)\n"
+        )),
+        &[],
+    );
+}
+
+#[test]
+fn polynomium_horner_preserves_widening_nonfused_arithmetic_and_the_first_fault() {
+    use super::specialised_arrays::{equivalent, Outcome};
+    equivalent(
+        r#"
+<< poly
+a := form [2n] [1n 1n]
+x := 18446744073709551616n
+rounded := [-1r 0.9999999925494194r]
+p := 1.0000000074505806r
+!^ =>
+    ! print (poly.eval a [x 1n], ,. (poly.eval a (form [2n] [x 1n])))
+    ! print (poly.eval rounded p, poly.eval rounded [p])
+"#,
+        Outcome::Ok(concat!(
+            "([18446744073709551617 2], [18446744073709551617 2])\n",
+            "(0, [0])\n"
+        )),
+        &[],
+    );
+    equivalent(
+        r#"
+<< poly
+!^ =>
+    ! print "before batch"
+    ! print (poly.eval [0z 0z 1z] [2z 8z 0z])
+    ! print "after batch"
+"#,
+        Outcome::fault("before batch\n", &["R0001", "exact", "poly.eval"]),
+        &[("FLUX_MAX_EXACT_BITS", "6")],
+    );
+    equivalent(
+        r#"
+<< poly
+z:[z] := []
+!^ =>
+    ! print (poly.eval (form [1n 1n] [1z]) z)
+"#,
+        Outcome::fault("", &["rank-one dense vector", "poly.eval"]),
+        &[],
+    );
+}

@@ -434,6 +434,78 @@ impl Builtin {
             && self.statistica_family() == Some(MathFamily::Statistical)
     }
 
+    pub(crate) fn polynomial(&self) -> bool {
+        self.math_signature()
+            .is_some_and(|signature| signature.family == MathFamily::Polynomial)
+    }
+
+    pub(crate) fn mathematical_series(&self, param: MathType) -> bool {
+        self.statistical_series(param) || (param == MathType::SeqT && self.polynomial())
+    }
+
+    /// The polynomial coefficient carrier is not a lift axis. Only the
+    /// point argument of poly.eval determines its result carrier.
+    pub(super) fn polynomial_operands<'a>(
+        &self,
+        inputs: &[&'a Type],
+    ) -> Result<(MathShape, Vec<&'a Type>), &'static str> {
+        let signature = self
+            .math_signature()
+            .ok_or("missing polynomial signature")?;
+        let coefficient = |ty| match MathShape::of(ty) {
+            MathShape::Scalar if !matches!(ty, Type::Var(_)) => {
+                Err("polynomial coefficients require a strict sequence or dense vector")
+            }
+            MathShape::Scalar => Ok(MathShape::Sequence),
+            shape => Ok(shape),
+        };
+        for (&actual, param) in inputs.iter().zip(signature.inputs) {
+            if *param == MathType::SeqT {
+                coefficient(actual)?;
+            }
+        }
+        match (self.op, inputs) {
+            (Some(CoreOp::PolyEval), [coefficients, points]) => {
+                let carrier = MathShape::of(points);
+                let point = carrier
+                    .inner(points)
+                    .ok_or("invalid polynomial point carrier")?;
+                if MathShape::of(point) != MathShape::Scalar {
+                    return Err("polynomial point collections must have scalar elements");
+                }
+                Ok((carrier, vec![*coefficients, point]))
+            }
+            (Some(CoreOp::PolyDegree), [_]) => Ok((MathShape::Scalar, inputs.to_vec())),
+            (Some(CoreOp::PolyDeriv | CoreOp::PolyInteg), [coefficients]) => {
+                Ok((coefficient(coefficients)?, inputs.to_vec()))
+            }
+            (Some(CoreOp::PolyAdd | CoreOp::PolySub | CoreOp::PolyMul), [left, right]) => {
+                let shape = coefficient(left)?;
+                if shape != coefficient(right)? {
+                    return Err(
+                        "polynomial coefficient operands cannot mix sequences and dense vectors",
+                    );
+                }
+                Ok((shape, inputs.to_vec()))
+            }
+            _ => Err("invalid polynomial operand width"),
+        }
+    }
+
+    /// Interpret unchanged scalar/sequence Mathesis signatures against the
+    /// checked output carrier. In particular, don't nest a dense array around
+    /// the historical sequence result template of a coefficient operation.
+    pub(crate) fn math_output(&self, shape: MathShape, numeric: &Type) -> Option<Type> {
+        let output = self.math_signature()?.output.instantiate(numeric)?;
+        if self.polynomial() && self.op != Some(CoreOp::PolyEval) {
+            return match (shape, output) {
+                (MathShape::Dense, Type::Seq(item)) => Some(Type::dense_array(*item)),
+                (_, ty) => Some(ty),
+            };
+        }
+        Some(shape.wrap(output))
+    }
+
     pub(crate) fn statistica_family(&self) -> Option<MathFamily> {
         let family = self.math_signature()?.family;
         matches!(
