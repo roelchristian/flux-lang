@@ -388,11 +388,11 @@ fn finish(results: Tracked<(V, V)>, schema: Rc<TableSchema>, span: Span) -> R<V>
         n,
         span,
         results.items.into_iter().map(|(key, value)| {
-            SharedValues::try_named(
+            crate::hir_eval::value::Record::pack_at(
                 2,
-                ["key".len(), "value".len()].into_iter(),
+                ["key", "value"].into_iter(),
                 span,
-                [Ok(("key".into(), key)), Ok(("value".into(), value))],
+                [Ok(key), Ok(value)],
             )
             .map(V::Record)
         }),

@@ -313,7 +313,7 @@ impl Mapping {
                     }),
                     Fault::resource,
                 )?;
-                V::Record(record)
+                V::named_record(record)
             }
             Self::Optional(_) => unreachable!(),
         })
@@ -451,7 +451,7 @@ impl Mapping {
                     let item = record
                         .map(|r| {
                             r.iter()
-                                .find(|(name, _)| name.as_ref() == child.name)
+                                .find(|(name, _)| *name == child.name)
                                 .map(|(_, item)| item)
                                 .ok_or_else(mismatch)
                         })

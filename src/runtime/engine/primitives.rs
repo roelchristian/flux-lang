@@ -920,7 +920,7 @@ impl Eval<'_> {
                         let row = row?;
                         let old = named(&row, span)?;
                         let new = named(new, span)?;
-                        for (k, _) in new {
+                        for (k, _) in new.iter() {
                             if old.iter().any(|(field, _)| field == k) {
                                 return Err(error(
                                     span,
@@ -928,15 +928,15 @@ impl Eval<'_> {
                                 ));
                             }
                         }
-                        let fields = old.iter().chain(new);
+                        let fields = old.iter().chain(new.iter());
                         let n = old.len().checked_add(new.len()).ok_or_else(|| {
                             error(span, "record allocation exceeds addressable size")
                         })?;
-                        Ok(V::Record(resources::SharedValues::try_named(
+                        Ok(V::Record(crate::hir_eval::value::Record::pack_at(
                             n,
-                            fields.clone().map(|(k, _)| k.len()),
+                            fields.clone().map(|(k, _)| k),
                             span,
-                            fields.cloned().map(Ok),
+                            fields.map(|(_, v)| Ok(v.clone())),
                         )?))
                     }),
                 )?;

@@ -123,7 +123,7 @@ fn portable_round_trip_preserves_order_nested_nulls_and_reals() {
         let V::Record(fields) = reading.as_ref() else {
             panic!("missing reading record")
         };
-        let V::Real(zero) = fields[1].1 else {
+        let V::Real(zero) = *fields.get(1).unwrap().1 else {
             panic!("missing real")
         };
         assert_eq!(zero.to_bits(), (-0.0f64).to_bits());

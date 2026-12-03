@@ -59,7 +59,7 @@ impl Options {
         let field = |name| {
             fields
                 .iter()
-                .find(|(key, _)| key.as_ref() == name)
+                .find(|(key, _)| *key == name)
                 .map(|(_, value)| value)
                 .ok_or_else(|| invariant(span, format!("checked solver options lack {name}")))
         };
