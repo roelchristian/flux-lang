@@ -8,6 +8,7 @@ mod transfer;
 pub(crate) use transfer::ReturnSite;
 
 pub(crate) use host_leaf::HostLeafSite;
+pub(crate) use startup::{ExecutableStartup, StartupStep};
 mod verify;
 
 #[cfg(test)]
@@ -777,6 +778,13 @@ fn diagnose(span: Span, message: &str) -> Error {
 }
 
 impl ExecutableModule {
+    pub(crate) fn claim_startup<'hir>(
+        &self,
+        ir: ExecutionIr<'hir>,
+    ) -> Result<Option<ExecutableStartup<'hir, '_>>, Error> {
+        ExecutableStartup::claim(ir, self)
+    }
+
     pub(crate) fn closed_root_action(&self) -> Option<(ExprId, FunctionId)> {
         match self.entry {
             Some(Entry::ClosedAction { scope, tail }) => Some((scope, tail)),

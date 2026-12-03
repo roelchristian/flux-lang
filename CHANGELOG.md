@@ -25,6 +25,11 @@ for later snapshots.
   Preserve lexical and allocation behavior in the reference route and retain
   HIR as the default.
 
+- **Transitus (0.99.01, Initium):** Execute the independently checked startup
+  schedule with the opt-in VM for full scalar initializer cohorts. Preserve
+  callable installation, logical work, cancellation, failure and slot order;
+  unsupported programs keep reference startup and HIR remains the default.
+
 - **Machina VII (0.91.07):** Dispatch selected dense, deferred-query and stream
   operations from verified VM islands over checked whole-value registers.
   Share native invocation and preserve the pre-operand numerical and
