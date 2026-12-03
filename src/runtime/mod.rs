@@ -49,7 +49,9 @@ use wide::Wide;
 mod effects;
 pub use crate::csv::{FsInput, OpenedInput, RuntimeInput};
 pub use io_budget::{IoLimits, IoMetrics};
-pub use resources::{FrameLimit, ResourceMemoryBreakdown, ResourcePolicy, RuntimeOptions};
+pub use resources::{
+    FrameLimit, ResourceAllocationEvents, ResourceMemoryBreakdown, ResourcePolicy, RuntimeOptions,
+};
 pub use value::presentation::PresentationOptions;
 
 // The existing runtime primitives use this facade; their policy and value
@@ -72,7 +74,7 @@ pub use engine::{
     run_with_host_cancellation, run_with_host_options, run_with_host_resource_metrics, run_with_io,
     run_with_options, run_with_output, view_entry, view_with_host, view_with_host_options,
     view_with_io, view_with_options, view_with_output, EvaluationStats, NumericalMetrics,
-    PresentedOutput, ResourceMetrics,
+    PresentedOutput, ResourceMetrics, RuntimeLayouts,
 };
 pub(crate) use engine::{
     run_execution_measured_prevalidated, run_measured_prevalidated, run_options_prevalidated,

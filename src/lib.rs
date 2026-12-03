@@ -37,8 +37,8 @@ pub use csv::{FsInput, OpenedInput, RuntimeInput};
 pub use diagnostic::error::Error;
 pub use hir_eval::{
     CancellationToken, EvaluationStats, FrameLimit, IoLimits, IoMetrics, NumericalMetrics,
-    PresentationOptions, PresentedOutput, ResourceMemoryBreakdown, ResourceMetrics, ResourcePolicy,
-    RuntimeOptions,
+    PresentationOptions, PresentedOutput, ResourceAllocationEvents, ResourceMemoryBreakdown,
+    ResourceMetrics, ResourcePolicy, RuntimeLayouts, RuntimeOptions,
 };
 pub use host_capabilities::{HostCapabilities, HostCapability, HostEnvironment};
 pub use tooling::{

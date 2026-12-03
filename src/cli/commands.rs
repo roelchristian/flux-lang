@@ -330,4 +330,31 @@ other_cumulative_bytes\t{}",
         metrics.memory_breakdown.wide_exact_bytes,
         metrics.memory_breakdown.other_bytes,
     );
+    let events = &metrics.allocation_events;
+    for (name, count) in [
+        ("reservation_acquires", events.reservation_acquires),
+        ("reservation_releases", events.reservation_releases),
+        ("reservation_released_bytes", events.released_bytes),
+        ("reservation_splits", events.reservation_splits),
+        ("reservation_absorbs", events.reservation_absorbs),
+        ("tracked_shared_aliases", events.tracked_shared_aliases),
+    ] {
+        eprintln!("{name}\t{count}");
+    }
+    let layouts = &metrics.runtime_layouts;
+    for (name, (size, align)) in [
+        ("value", layouts.value),
+        ("frame", layouts.frame),
+        ("function", layouts.function),
+        ("callable_instance", layouts.callable_instance),
+        ("bound_args", layouts.bound_args),
+        ("type_descriptor", layouts.type_descriptor),
+        ("lexical_evidence", layouts.lexical_evidence),
+        ("action", layouts.action),
+        ("record_field", layouts.record_field),
+        ("shared_values", layouts.shared_values),
+        ("memory_reservation", layouts.memory_reservation),
+    ] {
+        eprintln!("layout_{name}_bytes\t{size}\nlayout_{name}_align\t{align}");
+    }
 }

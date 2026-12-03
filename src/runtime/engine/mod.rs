@@ -34,7 +34,7 @@ pub use host::{
     run_with_host_cancellation, run_with_host_options, run_with_host_resource_metrics, run_with_io,
     run_with_options, run_with_output, view_entry, view_with_host, view_with_host_options,
     view_with_io, view_with_options, view_with_output, EvaluationStats, NumericalMetrics,
-    PresentedOutput, ResourceMetrics,
+    PresentedOutput, ResourceMetrics, RuntimeLayouts,
 };
 pub(crate) use host::{
     run_execution_measured_prevalidated, run_measured_prevalidated, run_options_prevalidated,

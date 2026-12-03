@@ -283,6 +283,12 @@ status. On success, stderr reports work, tracked live/peak/cumulative bytes,
 retained and peak frames, peak expression depth, and admitted I/O bytes.
 Hosts can use `run_with_host_resource_metrics`. Classified memory categories
 report cumulative reservations at those sites, not category peaks.
+The report also includes size and alignment of selected Rust representations,
+positive-byte reservation admissions and releases, lease ownership transfers,
+and reference increments on tracked shared value buffers. These observations
+are scoped to profiled execution and do not count general-purpose allocations
+or all reference operations. See the [Memoria II baseline](../benchmarks/memoria/README.md)
+for paired workloads and precise measurement boundaries.
 
 `flux phases FILE` keeps its tab-separated timing protocol.
 `FLUX_MACHINA_METRICS=1 flux phases FILE` adds DAG candidate, fused and

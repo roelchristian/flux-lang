@@ -56,6 +56,46 @@ pub struct NumericalMetrics {
     pub fused_output_cells: usize,
 }
 
+/// Target-specific inline layout measurements; exclude heap contents,
+/// allocator headers, bookkeeping, and padding in enclosing structures.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+#[non_exhaustive]
+pub struct RuntimeLayouts {
+    pub value: (usize, usize),
+    pub frame: (usize, usize),
+    pub function: (usize, usize),
+    pub callable_instance: (usize, usize),
+    pub bound_args: (usize, usize),
+    pub type_descriptor: (usize, usize),
+    pub lexical_evidence: (usize, usize),
+    pub action: (usize, usize),
+    pub record_field: (usize, usize),
+    pub shared_values: (usize, usize),
+    pub memory_reservation: (usize, usize),
+}
+
+impl RuntimeLayouts {
+    fn measure() -> Self {
+        use crate::{hir_eval::value, types::Type};
+        const fn layout<T>() -> (usize, usize) {
+            (size_of::<T>(), align_of::<T>())
+        }
+        Self {
+            value: layout::<V>(),
+            frame: layout::<super::Frame>(),
+            function: layout::<value::Function>(),
+            callable_instance: layout::<value::Fun>(),
+            bound_args: layout::<value::BoundArgs>(),
+            type_descriptor: layout::<Type>(),
+            lexical_evidence: layout::<super::Instances>(),
+            action: layout::<value::Action>(),
+            record_field: layout::<(Box<str>, V)>(),
+            shared_values: layout::<resources::SharedValues<V>>(),
+            memory_reservation: layout::<resources::MemoryReservation>(),
+        }
+    }
+}
+
 /// Resource measurements from one successful execution. The byte counters
 /// describe instrumented reservations and admitted I/O, not process RSS.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -75,6 +115,8 @@ pub struct ResourceMetrics {
     pub input_bytes: u64,
     pub output_bytes: u64,
     pub memory_breakdown: resources::ResourceMemoryBreakdown,
+    pub allocation_events: resources::ResourceAllocationEvents,
+    pub runtime_layouts: RuntimeLayouts,
 }
 
 #[derive(Default)]
@@ -225,6 +267,8 @@ fn evaluate_observed(
             peak_frames: watermarks.peak_frames,
             peak_expression_depth: watermarks.peak_expression_depth,
             memory_breakdown: scope.reservation_breakdown(),
+            allocation_events: scope.allocation_events(),
+            runtime_layouts: RuntimeLayouts::measure(),
             input_bytes: io.input_bytes,
             output_bytes: io.output_bytes,
         };

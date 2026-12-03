@@ -220,6 +220,23 @@ pub struct ResourceMemoryBreakdown {
     pub other_bytes: usize,
 }
 
+/// Events observed at checked allocation and shared backing boundaries.
+/// These are not process allocator or global reference-count totals.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+#[non_exhaustive]
+pub struct ResourceAllocationEvents {
+    /// Positive-byte admissions by the reservation ledger; not allocations.
+    pub reservation_acquires: usize,
+    /// Positive-byte lease drops before the completion snapshot.
+    pub reservation_releases: usize,
+    pub released_bytes: usize,
+    /// Positive-byte ownership transfers; not new admissions.
+    pub reservation_splits: usize,
+    pub reservation_absorbs: usize,
+    /// Rc increments for clones and suffixes of already-tracked SharedValues.
+    pub tracked_shared_aliases: usize,
+}
+
 #[derive(Clone, Copy)]
 pub(super) enum ReservationClass {
     Other,
@@ -233,13 +250,25 @@ struct Ledger {
     used: Cell<usize>,
     measured: Option<Cell<(usize, usize)>>,
     categories: Option<Cell<ResourceMemoryBreakdown>>,
+    allocation_events: Option<Box<Cell<ResourceAllocationEvents>>>,
     cap: usize,
+}
+
+impl Ledger {
+    fn record_allocation_event(&self, update: impl FnOnce(&mut ResourceAllocationEvents)) {
+        if let Some(events) = &self.allocation_events {
+            let mut next = events.get();
+            update(&mut next);
+            events.set(next);
+        }
+    }
 }
 
 thread_local! {
     static OPTIONS: Cell<RuntimeOptions> = const { Cell::new(RuntimeOptions::DEFAULT) };
     static REQUESTED_FRAME_LIMIT: Cell<Option<FrameLimit>> = const { Cell::new(None) };
     static ACTIVE_FRAME_LIMIT: Cell<FrameLimit> = const { Cell::new(FrameLimit::DEFAULT) };
+    static PROFILE_ALLOCATIONS: Cell<bool> = const { Cell::new(false) };
     static LEDGER: RefCell<Option<Rc<Ledger>>> = const { RefCell::new(None) };
 }
 
@@ -274,6 +303,7 @@ pub(super) struct Scope {
     requested_frame_limit: Option<FrameLimit>,
     previous_frame_limit: FrameLimit,
     previous_ledger: Option<Rc<Ledger>>,
+    previous_profile_allocations: bool,
 }
 
 impl Scope {
@@ -287,6 +317,13 @@ impl Scope {
 
     pub(super) fn tracked_live_bytes(&self) -> usize {
         self.ledger.used.get()
+    }
+
+    pub(super) fn allocation_events(&self) -> ResourceAllocationEvents {
+        self.ledger
+            .allocation_events
+            .as_deref()
+            .map_or_else(Default::default, Cell::get)
     }
 
     pub(super) fn reservation_breakdown(&self) -> ResourceMemoryBreakdown {
@@ -320,6 +357,8 @@ fn enter_with_observation(
         used: Cell::new(0),
         measured: track_peak.then(|| Cell::new((0, 0))),
         categories: track_categories.then(|| Cell::new(ResourceMemoryBreakdown::default())),
+        allocation_events: track_categories
+            .then(|| Box::new(Cell::new(ResourceAllocationEvents::default()))),
         cap: options.resources.max_memory,
     });
     let requested_frame_limit = REQUESTED_FRAME_LIMIT.take();
@@ -328,6 +367,7 @@ fn enter_with_observation(
         requested_frame_limit,
         previous_frame_limit: ACTIVE_FRAME_LIMIT.replace(requested_frame_limit.unwrap_or_default()),
         previous_ledger: LEDGER.replace(Some(ledger.clone())),
+        previous_profile_allocations: PROFILE_ALLOCATIONS.replace(track_categories),
         ledger,
     })
 }
@@ -348,6 +388,7 @@ impl Drop for Scope {
         ACTIVE_FRAME_LIMIT.set(self.previous_frame_limit);
         REQUESTED_FRAME_LIMIT.set(self.requested_frame_limit);
         LEDGER.replace(self.previous_ledger.take());
+        PROFILE_ALLOCATIONS.set(self.previous_profile_allocations);
     }
 }
 
@@ -361,6 +402,12 @@ impl Drop for MemoryReservation {
     fn drop(&mut self) {
         if let Some((ledger, bytes)) = &self.reservation {
             ledger.used.set(ledger.used.get() - bytes);
+            if *bytes > 0 {
+                ledger.record_allocation_event(|events| {
+                    events.reservation_releases = events.reservation_releases.saturating_add(1);
+                    events.released_bytes = events.released_bytes.saturating_add(*bytes);
+                });
+            }
         }
     }
 }
@@ -550,6 +597,11 @@ impl MemoryReservation {
                 let (peak, total) = measured.get();
                 measured.set((peak.max(used), total.saturating_add(bytes)));
             }
+            if bytes > 0 {
+                ledger.record_allocation_event(|events| {
+                    events.reservation_acquires = events.reservation_acquires.saturating_add(1);
+                });
+            }
             if let Some(categories) = &ledger.categories {
                 let mut counts = categories.get();
                 let bucket = match class {
@@ -571,8 +623,23 @@ impl MemoryReservation {
         {
             debug_assert!(Rc::ptr_eq(a, &b));
             *bytes += extra;
+            if extra > 0 {
+                a.record_allocation_event(|events| {
+                    events.reservation_absorbs = events.reservation_absorbs.saturating_add(1);
+                });
+            }
         }
     }
+    fn record_shared_alias(&self) {
+        if let Some((ledger, bytes)) = &self.reservation {
+            if *bytes > 0 {
+                ledger.record_allocation_event(|events| {
+                    events.tracked_shared_aliases = events.tracked_shared_aliases.saturating_add(1);
+                });
+            }
+        }
+    }
+
     /// Transfer ownership of part of an already admitted allocation budget.
     /// The live and cumulative counters do not change during the transfer.
     pub(super) fn split_for<T>(&mut self, count: usize) -> super::NumericResult<Self> {
@@ -583,6 +650,11 @@ impl MemoryReservation {
             return Ok(Self { reservation: None });
         };
         *bytes = bytes.checked_sub(need).ok_or(TRACKED_MEMORY_LIMIT)?;
+        if need > 0 {
+            ledger.record_allocation_event(|events| {
+                events.reservation_splits = events.reservation_splits.saturating_add(1);
+            });
+        }
         Ok(Self {
             reservation: Some((Rc::clone(ledger), need)),
         })
@@ -660,6 +732,42 @@ mod tests {
         assert_eq!(tracked_peak_bytes(), Some(40));
         drop(first);
         assert_eq!(tracked_peak_bytes(), Some(40));
+    }
+
+    #[test]
+    fn profiling_counts_positive_lease_ownership_events_without_double_charging() {
+        let scope = enter_profiled(RuntimeOptions::default()).unwrap();
+        let zero = reserve(0).unwrap();
+        let mut initial = reserve(32).unwrap();
+        let split = initial.split_for::<u64>(1).unwrap();
+        initial.absorb(reserve(16).unwrap());
+        assert_eq!(scope.tracked_memory(), (48, 48));
+        // Leases remain owned by the admitting ledger when moved into or
+        // dropped in an unrelated execution.
+        {
+            let inner = enter_profiled(RuntimeOptions::default()).unwrap();
+            drop(split);
+            let tmp = reserve(16).unwrap();
+            assert_eq!(inner.allocation_events().reservation_acquires, 1);
+            drop(tmp);
+            assert_eq!(inner.allocation_events().released_bytes, 16);
+        }
+        assert_eq!(scope.tracked_live_bytes(), 40);
+        assert_eq!(
+            scope.allocation_events(),
+            ResourceAllocationEvents {
+                reservation_acquires: 2,
+                reservation_releases: 1,
+                released_bytes: 8,
+                reservation_splits: 1,
+                reservation_absorbs: 1,
+                tracked_shared_aliases: 0,
+            },
+        );
+        drop((zero, initial));
+        assert_eq!(scope.tracked_live_bytes(), 0);
+        assert_eq!(scope.allocation_events().reservation_releases, 2);
+        assert_eq!(scope.allocation_events().released_bytes, 48);
     }
 
     #[test]
