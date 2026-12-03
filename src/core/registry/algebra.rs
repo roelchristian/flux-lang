@@ -150,6 +150,11 @@ macro_rules! with_algebra_catalog {
             CxConj, "cx.conj", Scalar, [Complex] -> Complex;
             CxAbs, "cx.abs", Scalar, [Complex] -> ComplexComponent;
             CxArg, "cx.arg", Scalar, [Complex] -> ComplexComponent;
+            CxSqrt, "cx.sqrt", Scalar, [Complex] -> Complex;
+            CxRoot, "cx.root", Scalar, [Natural, Complex] -> Complex;
+            CxPolar, "cx.polar", Scalar, [Real, Real] -> Complex;
+            CxExp, "cx.exp", Scalar, [Complex] -> Complex;
+            CxLn, "cx.ln", Scalar, [Complex] -> Complex;
         }
     };
 }

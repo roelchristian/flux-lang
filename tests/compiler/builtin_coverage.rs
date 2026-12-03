@@ -687,6 +687,11 @@ const ALGEBRA: &[Case] = &[
     ("cx.conj", "@ conj a", "cx(3, -4)"),
     ("cx.abs", "cx.abs a", "5"),
     ("cx.arg", "cx.arg (cx.make 1r 0r)", "0"),
+    ("cx.sqrt", "cx.sqrt (cx.make 3r 4r)", "cx(2, 1)"),
+    ("cx.root", "cx.root 2n (cx.make 3r 4r)", "cx(2, 1)"),
+    ("cx.polar", "cx.polar 2r 0r", "cx(2, 0)"),
+    ("cx.exp", "cx.exp (cx.make 0r 0r)", "cx(1, 0)"),
+    ("cx.ln", "cx.ln (cx.make 1r 0r)", "cx(0, 0)"),
 ];
 
 const STATISTICA: &[Case] = &[

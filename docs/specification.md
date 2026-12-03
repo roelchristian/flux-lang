@@ -2846,6 +2846,26 @@ There is no ordering, hashing, satisfaction of real/exact `num`,
 or automatic CSV/JSON encoding. See
 [complex rotations](../examples/mathematics/complex.flx).
 
+The analytical operations use finite binary64 values and principal branches:
+
+| Form | Result |
+| --- | --- |
+| `cx.sqrt Z` | Principal square root with nonnegative real part. |
+| `cx.root N Z` | Principal root of positive natural degree N; degree one is identity and degree two is `cx.sqrt`. |
+| `cx.polar R THETA` | `R cos(THETA) + i R sin(THETA)` for real signed R and angle in radians. |
+| `cx.exp Z` | Complex exponential. |
+| `cx.ln Z` | Principal logarithm, with imaginary part `cx.arg Z`. |
+| `** Z N` | Complex base to a natural power, including identity at exponent zero. |
+
+On the negative real axis, the input imaginary zero's sign selects the
+upper or lower side of the cut for roots and logarithm. Logarithm of zero,
+zero root degree and nonfinite results are fatal diagnostics. Component
+calculations are approximate. Complex powers use checked repeated squaring,
+rounding each complex product before the next; resource limits apply and
+unrepresentable intermediate products fail. As with other arithmetic,
+`**` supports ordinary one-level lifting with a complex base and a natural
+exponent. Neither these operations nor power introduce implicit promotion.
+
 ### Statistics, probability and inference (Statistica)
 
 Import `stat`, `dist`, `rng`, `reg` or `infer` for the operations below.

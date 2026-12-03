@@ -1075,9 +1075,8 @@ impl Eval<'_> {
                 let scale = exact_index(&a()).map_err(fail)?;
                 decimal::quantize(&a(), scale)
             }
-            CxMake | CxRe | CxIm | CxConj | CxAbs | CxArg => {
-                crate::hir_eval::numeric::complex::apply(op, args.as_slice())
-            }
+            CxMake | CxRe | CxIm | CxConj | CxAbs | CxArg | CxSqrt | CxRoot | CxPolar | CxExp
+            | CxLn => crate::hir_eval::numeric::complex::apply(op, args.as_slice()),
             MathFloor | MathCeil | MathTrunc | MathRound | MathSign | MathFrac | MathRecip
             | MathExp | MathExpm1 | MathLn | MathLog10 | MathLog1p | MathSin | MathCos
             | MathTan | MathAsin | MathAcos | MathAtan | MathSinh | MathCosh | MathTanh

@@ -825,7 +825,7 @@ pub fn validate(p: &HirProgram) -> Result<(), Error> {
                         } else if algebra {
                             algebra_signature(spec, &inputs, output, at)?;
                         } else if complex {
-                            complex_arithmetic_signature([inputs[0], inputs[1]], output, at)?;
+                            complex_arithmetic_signature(*op, [inputs[0], inputs[1]], output, at)?;
                         } else if text_monoid {
                             text_monoid_signature(*op, &inputs, output, at)?;
                         } else if contextual {
@@ -1038,7 +1038,7 @@ pub fn validate(p: &HirProgram) -> Result<(), Error> {
                             return Err(invalid(at, "invalid HIR binary arithmetic arity"));
                         };
                         let inputs = [&p.node(*left).ty, &p.node(*right).ty];
-                        complex_arithmetic_signature(inputs, &node.ty, at)?;
+                        complex_arithmetic_signature(*op, inputs, &node.ty, at)?;
                         if *op == CoreOp::Add {
                             text_monoid_signature(*op, &inputs, &node.ty, at)?;
                         }

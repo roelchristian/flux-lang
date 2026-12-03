@@ -1706,3 +1706,43 @@ fn complex_conversion_rejects_forged_domains_and_result_shapes() {
         .message
         .contains("does not satisfy num"));
 }
+
+#[test]
+fn complex_power_hir_checks_exponent_for_calls_and_references() {
+    let source = "<< cx\nz := cx.make 1r 1r\ndirect := ** z 2n\nref : cx -> n -> cx := &**\n";
+    let checked = checked_hir(source);
+    validate(&checked).unwrap();
+
+    let mut direct = checked.clone();
+    let exponent = direct
+        .arena
+        .iter()
+        .find_map(|node| match &node.kind {
+            ExprKind::Call(Target::Builtin(CoreOp::Pow), args) => Some(args[1]),
+            _ => None,
+        })
+        .unwrap();
+    direct.arena[exponent.0].ty = Type::Prim(Prim::Z);
+    assert!(validate(&direct)
+        .unwrap_err()
+        .message
+        .contains("complex base and natural exponent"));
+
+    let mut reference = checked;
+    let node = reference
+        .arena
+        .iter_mut()
+        .find(|node| matches!(node.kind, ExprKind::Reference(Target::Builtin(CoreOp::Pow))))
+        .unwrap();
+    node.ty = Type::Fun(
+        Box::new(Type::Prim(Prim::Cx)),
+        Box::new(Type::Fun(
+            Box::new(Type::Prim(Prim::R)),
+            Box::new(Type::Prim(Prim::Cx)),
+        )),
+    );
+    assert!(validate(&reference)
+        .unwrap_err()
+        .message
+        .contains("complex base and natural exponent"));
+}

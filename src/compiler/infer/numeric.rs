@@ -215,6 +215,11 @@ impl Engine<'_> {
         }
         if rule == BinaryDomain::Power {
             self.unify(&tb, &p(N))?;
+            let complex = p(Cx);
+            if ta == complex || out.as_ref() == Some(&complex) {
+                self.unify(&ta, &complex)?;
+                return Ok(complex);
+            }
             self.req(Class::Num, &ta)?;
             return Ok(ta);
         }

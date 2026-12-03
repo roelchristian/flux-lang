@@ -224,10 +224,14 @@ pub(super) fn text_monoid_signature(
 }
 
 pub(super) fn is_complex_arithmetic(op: CoreOp) -> bool {
-    matches!(op, CoreOp::Add | CoreOp::Sub | CoreOp::Mul | CoreOp::Div)
+    matches!(
+        op,
+        CoreOp::Add | CoreOp::Sub | CoreOp::Mul | CoreOp::Div | CoreOp::Pow
+    )
 }
 
 pub(super) fn complex_arithmetic_signature(
+    op: CoreOp,
     input: [&Type; 2],
     output: &Type,
     span: Span,
@@ -243,13 +247,19 @@ pub(super) fn complex_arithmetic_signature(
     if *output == Type::Never && parts.contains(&&Type::Never) {
         return Ok(());
     }
-    let bad = || {
-        invalid(
-            span,
+    let (rhs, diagnostic) = if op == CoreOp::Pow {
+        (
+            Type::Prim(Prim::N),
+            "HIR complex power requires a complex base and natural exponent",
+        )
+    } else {
+        (
+            cx.clone(),
             "HIR complex arithmetic requires homogeneous complex operands",
         )
     };
-    if parts != [&cx, &cx] {
+    let bad = || invalid(span, diagnostic);
+    if parts != [&cx, &rhs] {
         return Err(bad());
     }
     let shape = match LiftMode::for_operands(input[0], Some(input[1])).map_err(|_| bad())? {

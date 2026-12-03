@@ -34,6 +34,9 @@ pub(in crate::hir_eval) fn finite(v: f64) -> NumericResult<V> {
 pub(in crate::hir_eval) fn scalar_binary(op: CoreOp, a: V, b: V, ty: &Type) -> NumericResult<V> {
     use CoreOp::*;
     Ok(match op {
+        Pow if *ty == Type::Prim(Prim::Cx) => {
+            return crate::hir_eval::numeric::complex::power(a, &b);
+        }
         Add | Sub | Mul | Div if *ty == Type::Prim(Prim::Cx) => {
             return crate::hir_eval::numeric::complex::binary(op, a, b);
         }
