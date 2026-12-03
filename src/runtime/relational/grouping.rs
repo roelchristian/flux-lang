@@ -362,7 +362,7 @@ pub(in crate::hir_eval) fn apply(
             let row = if keyed {
                 let summary =
                     eval.apply(f.clone(), vec![items.wrap(source_layout.clone())], span)?;
-                V::Record(SharedValues::try_collect(
+                V::named_record(SharedValues::try_collect(
                     2,
                     span,
                     [Ok(("key".into(), key)), Ok(("summary".into(), summary))],
@@ -409,7 +409,7 @@ mod tests {
         let _scope = resources::enter(RuntimeOptions::default()).unwrap();
         let s = Span::default();
         let some = |real| V::Optional(Some(Rc::new(V::Real(real))));
-        let record = V::Record(SharedValues::from([
+        let record = V::named_record(SharedValues::from([
             (
                 "key".into(),
                 V::Sequence(SharedValues::from([
@@ -440,7 +440,7 @@ mod tests {
         ) else {
             panic!("selected column table")
         };
-        let key = function(crate::hir_eval::Function::Projection("key".into()));
+        let key = function(crate::hir_eval::Function::Projection("key".into(), None));
         let before = resources::available_memory();
         let groups = column_groups(&key, &gathered, s).unwrap();
         let representatives: Vec<_> = groups.items.iter().map(|(rep, _)| repr(rep)).collect();

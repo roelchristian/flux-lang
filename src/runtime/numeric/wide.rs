@@ -58,7 +58,7 @@ pub(in crate::hir_eval) fn guard_embedded(value: V) -> NumericResult<V> {
         Items(SharedValues<V>, usize),
         Table(Rc<crate::hir_eval::Table>, usize),
         Dense(Rc<Dense>, usize),
-        Record(SharedValues<(Box<str>, V)>, usize),
+        Record(crate::hir_eval::value::Record, usize),
         Dict(SharedValues<(V, V)>, usize),
     }
     let mut pending = vec![Next::Value(value.clone())];
@@ -95,7 +95,7 @@ pub(in crate::hir_eval) fn guard_embedded(value: V) -> NumericResult<V> {
                 pending.push(Next::Value(value));
             }
             Next::Record(fs, i) if i < fs.len() => {
-                let value = fs[i].1.clone();
+                let value = fs.get(i).expect("checked record index").1.clone();
                 pending.push(Next::Record(fs, i + 1));
                 pending.push(Next::Value(value));
             }

@@ -195,7 +195,7 @@ impl Eval<'_> {
         let arity = match &f.code {
             Function::User { descriptor, .. } => descriptor.formals.len(),
             Function::Core(op, ..) => operation_arity(*op, span)?,
-            Function::Projection(_) | Function::Identity | Function::OrderedCarrier(_) => 1,
+            Function::Projection(..) | Function::Identity | Function::OrderedCarrier(_) => 1,
             Function::Constructor(_, arity) => *arity,
         };
         let prebound = f.bound.as_ref().map_or(0, |bound| bound.values.len());
@@ -206,7 +206,7 @@ impl Eval<'_> {
         let signature = match &f.code {
             Function::User { descriptor, .. } => Some(&descriptor.declared),
             Function::Core(_, declared, _) => Some(declared),
-            Function::Projection(_)
+            Function::Projection(..)
             | Function::Constructor(..)
             | Function::Identity
             | Function::OrderedCarrier(_) => None,
@@ -346,10 +346,13 @@ impl Eval<'_> {
             Function::Identity => Ok(Evaluation::Value(
                 values.pop().expect("checked identity arity"),
             )),
-            Function::Projection(field) => {
-                projection(&field, values.pop().expect("checked arity"), span)
-                    .map(Evaluation::Value)
-            }
+            Function::Projection(field, slot) => crate::hir_eval::value::projection_at(
+                &field,
+                slot,
+                values.pop().expect("checked arity"),
+                span,
+            )
+            .map(Evaluation::Value),
         }
     }
 }

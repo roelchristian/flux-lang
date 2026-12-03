@@ -91,6 +91,7 @@ pub struct HirProgram {
     pub(super) root_captures: RefCell<Option<Rc<[bool]>>>,
     pub(super) early_callables: RefCell<Option<Rc<EarlyCallables>>>,
     /// One immutable cache shared by clones of the same admitted graph.
+    pub(super) record_slots: RefCell<Option<Rc<[u32]>>>,
     pub(super) callable_descriptors: RefCell<Option<Rc<super::callable::CallableDescriptors>>>,
 }
 

@@ -271,7 +271,7 @@ fn csv_decode_typed(
                     .map(|(slot, (name, _))| Ok((name.as_str().into(), decode(i, slot)?))),
                 CsvFailure::Resource,
             )
-            .map(V::Record)
+            .map(V::named_record)
         }),
         CsvFailure::Resource,
     ) {
@@ -357,7 +357,7 @@ fn csv_cells(path: Option<&str>, value: &V) -> Result<(Vec<Vec<String>>, usize),
             let projected;
             let cell = if let Some(row) = &row {
                 row.iter()
-                    .find(|(key, _)| key.as_ref() == name)
+                    .find(|(key, _)| *key == name)
                     .map(|(_, v)| v)
                     .ok_or_else(missing)?
             } else {

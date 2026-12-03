@@ -11,8 +11,7 @@ use crate::{
     hir::{CoreOp, ExprId, ExprKind, Literal, Pattern, Span, Step, Target},
     hir_eval::{
         as_bool, decimal, domain, effects, error, finite, function, invariant, native,
-        numerical_plan, parse_exact, projection, resources, wide, Action, Domain, Exact, Function,
-        R, V,
+        numerical_plan, parse_exact, resources, wide, Action, Domain, Exact, Function, R, V,
     },
     resolve::SymbolId,
     types::{Prim, Type},
@@ -387,7 +386,7 @@ impl Eval<'_> {
                 let [v]: [V; 1] = args
                     .try_into()
                     .map_err(|_| error(s, "invalid projection operand count"))?;
-                projection(field, v, s)?
+                crate::hir_eval::value::projection_at(field, self.p.record_slot(id), v, s)?
             }
             Target::Symbol(_) => {
                 let mut f = f.expect("callee loaded");
@@ -460,7 +459,7 @@ impl Eval<'_> {
                 }
             }
             ExprKind::Reference(Target::Projection(field)) => {
-                function(Function::Projection(field.clone()))
+                function(Function::Projection(field.clone(), p.record_slot(id)))
             }
             ExprKind::Reference(Target::Builtin(op)) => function(Function::Core(
                 *op,
@@ -512,13 +511,11 @@ impl Eval<'_> {
                 }
             }
             ExprKind::Dictionary(entries) => self.dictionary(entries, env, s)?,
-            ExprKind::Record(fields) => V::Record(resources::SharedValues::try_named(
+            ExprKind::Record(fields) => V::Record(crate::hir_eval::value::Record::pack_at(
                 fields.len(),
-                fields.iter().map(|(name, _)| name.len()),
+                fields.iter().map(|(name, _)| name.as_ref()),
                 s,
-                fields
-                    .iter()
-                    .map(|(k, v)| Ok((k.clone(), self.eval(*v, env)?))),
+                fields.iter().map(|(_, value)| self.eval(*value, env)),
             )?),
             ExprKind::Cases {
                 branches,
@@ -704,7 +701,8 @@ impl Eval<'_> {
                 }
                 (P::Record(parts), V::Record(values)) => {
                     for (name, part) in parts.iter().rev() {
-                        let Some((_, value)) = values.iter().find(|(key, _)| key == name) else {
+                        let Some((_, value)) = values.iter().find(|(key, _)| *key == name.as_ref())
+                        else {
                             return Ok(None);
                         };
                         stack.push(Work::Pattern(part, value));

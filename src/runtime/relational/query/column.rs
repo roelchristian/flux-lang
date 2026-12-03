@@ -255,7 +255,7 @@ fn predicate(eval: &Eval<'_>, callback: &V, schema: &TableSchema) -> Option<Scal
         return None;
     }
     let plan = match &fun.code {
-        Function::Projection(field) => {
+        Function::Projection(field, _) => {
             let (slot, ty) = field_slot(schema, field)?;
             if *ty != Type::Prim(Prim::B) {
                 return None;
@@ -307,7 +307,7 @@ fn scan(eval: &Eval<'_>, callback: &V, table: &Table, context: Scan<'_>) -> Opti
     let V::Fun(function) = callback else {
         return None;
     };
-    let items = if matches!(&function.code, Function::Projection(_)) {
+    let items = if matches!(&function.code, Function::Projection(..)) {
         1
     } else {
         NODE_LIMIT

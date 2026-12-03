@@ -10,6 +10,8 @@ use std::rc::Rc;
 mod cells;
 mod collections;
 mod compare;
+mod record;
+pub(in crate::hir_eval) use record::{Record, RecordLayoutScope};
 mod text;
 pub(in crate::hir_eval) use text::Text;
 pub(super) mod depth;
@@ -17,8 +19,8 @@ pub(super) mod display;
 pub(super) mod presentation;
 pub(super) use cells::{check_write_cell, read_cell, read_memory_cell, write_cell};
 pub(super) use collections::{
-    as_bool, as_seq, collection, column_rows, layout, named, projection, wrap, wrap_shared,
-    Collection,
+    as_bool, as_seq, collection, column_rows, layout, named, projection, projection_at, wrap,
+    wrap_shared, Collection,
 };
 pub(super) use compare::{
     canonical_key_work, equal, equal_metered, find_key, key_metered, key_with_budget, order,
@@ -38,7 +40,7 @@ pub(in crate::hir_eval) enum V {
     Tuple(SharedValues<V>),
     Sequence(SharedValues<V>),
     Dense(Rc<array::Dense>),
-    Record(SharedValues<(Box<str>, V)>),
+    Record(Record),
     Table(Rc<Table>),
     Query(Rc<super::relational::query::Query>),
     Stream(Rc<super::streams::Plan>),
@@ -53,6 +55,11 @@ pub(in crate::hir_eval) enum V {
     /// Same immutable plan storage as an ordinary suspension but cannot be
     /// forced by `!` until explicitly unwrapped.
     ComposedAction(ActionFlavor, Rc<Action>),
+}
+impl V {
+    pub(in crate::hir_eval) fn named_record(fields: SharedValues<(Box<str>, V)>) -> Self {
+        Self::Record(fields.into())
+    }
 }
 /// Keep sums off the hot path for ordinary sequence element layouts.
 pub(in crate::hir_eval) struct VariantValue {
@@ -86,7 +93,7 @@ pub(in crate::hir_eval) enum Function {
     },
     Core(CoreOp, Type, Option<Rc<TableSchema>>),
     Constructor(SymbolId, usize),
-    Projection(Box<str>),
+    Projection(Box<str>, Option<usize>),
     /// Internal checked identity for deriving collect from source traversal.
     Identity,
     /// Invoke the original checked callback and project its sealed carrier.

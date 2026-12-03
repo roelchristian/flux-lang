@@ -69,7 +69,10 @@ pub struct RuntimeLayouts {
     pub type_descriptor: (usize, usize),
     pub lexical_evidence: (usize, usize),
     pub action: (usize, usize),
+    /// Label-and-value slot used by the native named-record fallback.
     pub record_field: (usize, usize),
+    /// Value slot in a record with a separate shared layout.
+    pub packed_record_field: (usize, usize),
     pub shared_values: (usize, usize),
     pub memory_reservation: (usize, usize),
 }
@@ -90,6 +93,7 @@ impl RuntimeLayouts {
             lexical_evidence: layout::<super::Instances>(),
             action: layout::<value::Action>(),
             record_field: layout::<(Box<str>, V)>(),
+            packed_record_field: layout::<V>(),
             shared_values: layout::<resources::SharedValues<V>>(),
             memory_reservation: layout::<resources::MemoryReservation>(),
         }
@@ -173,6 +177,7 @@ fn evaluate_observed(
     // Install even for ordinary nested runs, so their execution is isolated
     // from a calling host's unrelated token.
     let _io = crate::hir_eval::io_budget::Scope::enter();
+    let _record_layouts = crate::hir_eval::value::RecordLayoutScope::enter();
     let _cancellation = cancellation::Scope::enter(token);
     if token.is_some() {
         // Until the speculative kernels support in-flight checkpoints and a

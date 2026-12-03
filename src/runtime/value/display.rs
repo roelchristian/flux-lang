@@ -187,7 +187,7 @@ pub(in crate::hir_eval) fn format_text(value: V, source: &str, span: Span) -> R<
     .map_err(|why| error(span, why))
 }
 
-type Fields = SharedValues<(Box<str>, V)>;
+type Fields = super::Record;
 
 struct Printer {
     bytes: TrackedVec<u8>,
@@ -356,7 +356,7 @@ impl Printer {
                 let mut same = true;
                 for ((label, _), (name, _)) in fields.iter().zip(columns) {
                     self.poll.step().map_err(|why| error(self.span, why))?;
-                    if label.as_ref() != name {
+                    if label != name {
                         same = false;
                         break;
                     }
@@ -389,7 +389,7 @@ impl Printer {
             self.visit()?;
             resources::charge_native_work(resources::byte_work(name.len().min(key.len())))
                 .map_err(|why| error(self.span, why))?;
-            if name.as_ref() == key {
+            if name == key {
                 return Ok(Some(value));
             }
         }
@@ -480,7 +480,7 @@ impl Cursor {
                 let Some((label, value)) = fields.get(i) else {
                     return Ok(None);
                 };
-                (Some(value.clone()), "; ", Some(label.as_ref()))
+                (Some(value.clone()), "; ", Some(label))
             }
             Self::Dict(entries) => {
                 let Some((key, value)) = entries.get(i / 2) else {
@@ -619,7 +619,7 @@ fn repr_table_row(row: &V, schema: &TableSchema) -> String {
     if let (V::Record(fields), TableSchema::Named(columns)) = (row, schema) {
         if fields
             .iter()
-            .map(|(n, _)| n.as_ref())
+            .map(|(n, _)| n)
             .ne(columns.iter().map(|(n, _)| n.as_str()))
         {
             let ordered = columns
@@ -627,7 +627,7 @@ fn repr_table_row(row: &V, schema: &TableSchema) -> String {
                 .map(|(name, _)| {
                     fields
                         .iter()
-                        .find(|(key, _)| key.as_ref() == name)
+                        .find(|(key, _)| *key == name)
                         .map(|(_, value)| format!("{name} := {}", repr(value)))
                 })
                 .collect::<Option<Vec<_>>>();
@@ -669,7 +669,7 @@ fn table_view(table: &Table) -> String {
                 .iter()
                 .map(|key| {
                     fs.iter()
-                        .find(|(k, _)| k.as_ref() == key)
+                        .find(|(k, _)| *k == key)
                         .map(|(_, v)| safe(repr(v)))
                         .unwrap_or_else(|| "-".into())
                 })

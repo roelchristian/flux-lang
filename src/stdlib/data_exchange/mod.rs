@@ -411,7 +411,7 @@ fn decode_with_budget<E: Into<Fault>>(
                 }),
                 Fault::resource,
             )
-            .map(V::Record)
+            .map(V::named_record)
         }),
         Fault::resource,
     )?;

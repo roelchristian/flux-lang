@@ -600,7 +600,7 @@ fn pivot(
     out.grow(groups.len(), eval, span)?;
     for (key, cells) in groups {
         let cells = SharedValues::try_collect(cells.len(), span, cells.into_iter().map(Ok))?;
-        out.values.push(V::Record(SharedValues::try_named(
+        out.values.push(V::named_record(SharedValues::try_named(
             2,
             ["key".len(), "cells".len()].into_iter(),
             span,

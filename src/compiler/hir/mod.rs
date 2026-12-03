@@ -4,6 +4,7 @@ mod effect_requirements;
 mod lower;
 mod node;
 mod program;
+mod record_layout;
 mod validate;
 
 pub use crate::core::{

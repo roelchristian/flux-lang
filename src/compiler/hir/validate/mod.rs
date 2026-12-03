@@ -542,6 +542,7 @@ fn sequence_pattern_types(
 /// Validate the arena and witnesses before executing external or newly lowered
 /// HIR. This checks structural integrity, not source typing or effect inference.
 pub fn validate(p: &HirProgram) -> Result<(), Error> {
+    *p.record_slots.borrow_mut() = None;
     // Public raw HIR may have been edited since its last successful check.
     *p.callable_descriptors.borrow_mut() = None;
     ordered_effects::catalogue(p)?;
@@ -1351,6 +1352,7 @@ pub fn validate(p: &HirProgram) -> Result<(), Error> {
     validate_lexical_ownership(p, &capabilities)?;
     super::effect_requirements::validate_contracts(p)?;
     p.record_callable_descriptors(capabilities.definitions().values().copied());
+    p.derive_record_slots();
     Ok(())
 }
 

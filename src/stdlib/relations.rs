@@ -49,7 +49,7 @@ fn fingerprint(
             fields.len().hash(hash);
             // Record equality ignores field order.
             let mut fields = fields.iter().collect::<Vec<_>>();
-            fields.sort_unstable_by(|a, b| a.0.cmp(&b.0));
+            fields.sort_unstable_by(|a, b| a.0.cmp(b.0));
             for (name, value) in fields {
                 name.hash(hash);
                 if !fingerprint(value, hash, remaining, depth + 1, span)? {
@@ -147,7 +147,7 @@ fn fits(row: &V, schema: &TableSchema) -> bool {
             fields.len() == names.len()
                 && names
                     .iter()
-                    .all(|(column, _)| fields.iter().any(|(name, _)| &**name == column))
+                    .all(|(column, _)| fields.iter().any(|(name, _)| name == column))
         }
         (V::Tuple(fields), TableSchema::Positional(columns)) => fields.len() == columns.len(),
         _ => false,
@@ -334,8 +334,9 @@ mod tests {
         let V::Record(fields) = &dedup[0] else {
             panic!("expected record");
         };
-        assert_eq!(&*fields[0].0, "amount");
-        assert_eq!(repr(&fields[0].1), "3.0");
+        let (name, value) = fields.get(0).unwrap();
+        assert_eq!(name, "amount");
+        assert_eq!(repr(value), "3.0");
     }
 
     #[test]

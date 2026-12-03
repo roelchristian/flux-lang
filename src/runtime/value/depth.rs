@@ -4,7 +4,7 @@
 //! build a deep sum even when every individual expression is shallow. Reject
 //! the next constructor before it owns an unsafe chain. Cache admitted sum
 //! depth on the immutable node; extending an ordinary linked sum is O(1).
-use super::{super::Table, array, SharedValues, V};
+use super::{super::Table, array, Record, SharedValues, V};
 use crate::hir_eval::R;
 use std::rc::Rc;
 
@@ -13,7 +13,7 @@ pub(in crate::hir_eval) const NOMINAL_DEPTH_LIMIT: u16 = 256;
 enum Children {
     Values(SharedValues<V>),
     Dense(Rc<array::Dense>),
-    Record(SharedValues<(Box<str>, V)>),
+    Record(Record),
     Table(Rc<Table>),
     Dict(SharedValues<(V, V)>),
 }
