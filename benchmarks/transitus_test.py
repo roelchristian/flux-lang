@@ -2,10 +2,16 @@
 
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from types import SimpleNamespace
 import json
+import subprocess
 import unittest
+from unittest.mock import patch
 
-from transitus import read_audit
+from transitus import (
+    MAX_AUDIT_BYTES, REFERENCE_BOUNDARY, REFERENCE_ENV, REFERENCE_MODE, REFERENCE_REFUSALS,
+    Case, Witness, compare, embedding_case, perf_report, read_audit,
+)
 
 
 def valid():
@@ -13,22 +19,30 @@ def valid():
         "schema": 2, "route": "cli", "backend": "vm", "image_entries": 1, "vm_instructions": 10,
         "hir_eval_entries": 0, "hir_fallback_entries": 0, "hir_root_action_entries": 0,
         "unsupported_entries": 0,
-        "paths": {"scalar": 1, "native_kernel": 2},
+        REFERENCE_BOUNDARY: 0, REFERENCE_MODE: "strict", REFERENCE_REFUSALS: 0,
+        "paths": {"scalar": 10, "native_kernel": 2},
     }
 
 
 class GateTests(unittest.TestCase):
-    def check(self, rows, *, route="cli", required=("scalar",), strict=True):
+    def check(self, rows, *, route="cli", required=("scalar",), strict=True, witnesses=()):
+        raw = None if rows is None else b"".join(
+            json.dumps(row).encode("ascii") + b"\n" for row in rows
+        )
+        return self.audit(raw, route=route, required=required, strict=strict, witnesses=witnesses)
+
+    def audit(self, raw, *, route="cli", required=("scalar",), strict=True, witnesses=()):
         with TemporaryDirectory() as directory:
             path = Path(directory) / "audit.jsonl"
-            if rows is not None:
-                path.write_text("".join(json.dumps(row) + "\n" for row in rows), encoding="ascii")
-            return read_audit(path, route, required, strict=strict)
+            if raw is not None:
+                path.write_bytes(raw)
+            return read_audit(path, route, required, strict=strict, witnesses=witnesses)
 
     def test_positive_attribution(self):
         row = self.check([valid()])
         self.assertEqual(row["executions"], 1)
-        self.assertEqual(row["paths"], {"scalar": 1, "native_kernel": 2})
+        self.assertEqual(row["paths"], {"scalar": 10, "native_kernel": 2})
+        self.assertEqual(row["counts"][REFERENCE_BOUNDARY], 0)
         self.assertEqual(row["backends"], {"vm": 1})
 
     def test_missing_attribution_and_unexercised_paths(self):
@@ -39,7 +53,7 @@ class GateTests(unittest.TestCase):
             self.check([valid()], required=("native_callback",))
 
     def test_positive_vm_counts_do_not_excuse_evaluator_or_fallback(self):
-        for name in ("hir_eval_entries", "hir_fallback_entries", "unsupported_entries"):
+        for name in ("hir_eval_entries", "hir_fallback_entries", "unsupported_entries", REFERENCE_BOUNDARY):
             with self.subTest(name=name), self.assertRaises(ValueError):
                 self.check([{**valid(), name: 1}])
 
@@ -53,11 +67,161 @@ class GateTests(unittest.TestCase):
     def test_every_execution_must_have_a_vm_image(self):
         good = {**valid(), "route": "repl"}
         bad = {**good, "vm_instructions": 0}
+        contracts = Witness("first input", ("scalar",)), Witness("second input", ("scalar",))
+        kwargs = dict(route="repl", required=(), witnesses=contracts)
+        with self.assertRaisesRegex(ValueError, "per-execution"):
+            self.check([good, good], route="repl")
+        self.assertEqual(self.check([good, good], **kwargs)["executions"], 2)
         for rows in ([good], [good, good, good], [good, bad],
                      [good, {**good, "hir_fallback_entries": 1}]):
             with self.subTest(rows=rows), self.assertRaises(ValueError):
-                self.check(rows, route="repl")
-        self.assertEqual(self.check([good, good], route="repl")["executions"], 2)
+                self.check(rows, **kwargs)
+
+    def test_repl_witnesses_cannot_be_borrowed_from_another_input(self):
+        contract = Witness("first input", ("direct_call",)), Witness("second input", ("direct_call",))
+        a = {**valid(), "route": "repl", "paths": {"scalar": 10, "direct_call": 2}}
+        b = {**valid(), "route": "repl"}
+        with self.assertRaisesRegex(ValueError, "execution 2 .*direct_call"):
+            self.check([a, b], route="repl", required=(), witnesses=contract)
+
+    def test_embedding_witnesses_bind_to_each_host_scenario(self):
+        case = embedding_case()
+        kwargs = dict(route=case.route, required=case.paths, witnesses=case.witnesses)
+        rows = [
+            {**valid(), "route": case.route, "paths": {
+                "scalar": 10, **dict.fromkeys(witness.positive, 1), **dict(witness.exact),
+            }}
+            for witness in case.witnesses
+        ]
+        observed = self.check(rows, **kwargs)
+        self.assertEqual(observed["executions"], 5)
+        self.assertEqual(observed["records"], rows)
+        self.assertEqual(observed["witness_contracts"][1]["exact"], {"host_force": 0})
+        for index, key, value, detail in (
+            (0, "source_api", 0, "source API"),
+            (1, "host_force", None, "unforced host suspension"),
+            (1, "host_force", 1, "unforced host suspension"),
+            (2, "authority_guard", 0, "denied grant"),
+            (3, "admitted_api", 0, "ordered replay"),
+            (4, "cancel", 0, "cancellation"),
+        ):
+            bad = [{**row, "paths": dict(row["paths"])} for row in rows]
+            if value is None:
+                del bad[index]["paths"][key]
+            else:
+                bad[index]["paths"][key] = value
+            with self.subTest(index=index, key=key, value=value), self.assertRaisesRegex(ValueError, detail):
+                self.check(bad, **kwargs)
+        swapped = rows[:2] + [rows[3], rows[2]] + rows[4:]
+        with self.assertRaisesRegex(ValueError, "denied grant"):
+            self.check(swapped, **kwargs)
+
+    def test_nonexecuting_probes_must_have_no_sidecar_at_all(self):
+        self.assertEqual(self.audit(None, route=None, required=())["executions"], 0)
+        for data in (b"", json.dumps(valid()).encode("ascii") + b"\n"):
+            with self.assertRaisesRegex(ValueError, "non-executing"):
+                self.audit(data, route=None, required=())
+
+    def test_boundary_entry_without_hir_dispatch_is_not_vm_only(self):
+        legacy = valid()
+        for field in (REFERENCE_BOUNDARY, REFERENCE_MODE, REFERENCE_REFUSALS):
+            del legacy[field]
+        self.assertEqual(self.check([legacy], strict=False)["backends"], {"vm": 1})
+        with self.assertRaisesRegex(ValueError, REFERENCE_BOUNDARY):
+            self.check([legacy])
+        for value in (True, -1, 1, "0"):
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                self.check([{**valid(), REFERENCE_BOUNDARY: value}])
+
+    def test_strict_requires_active_mode_and_a_measured_zero_refusal(self):
+        for name, values in ((REFERENCE_MODE, (None, "observe", False)),
+                             (REFERENCE_REFUSALS, (None, "0", True, -1, 1))):
+            for value in values:
+                row = valid()
+                if value is None:
+                    del row[name]
+                else:
+                    row[name] = value
+                with self.subTest(name=name, value=value), self.assertRaises(ValueError):
+                    self.check([row])
+
+    def test_only_strict_audited_child_enables_reference_refusal(self):
+        for strict in (False, True):
+            with self.subTest(strict=strict), TemporaryDirectory() as directory:
+                proof = Path(directory) / "audit.jsonl"
+                observations = []
+
+                def fake_process(binary, args, env, stdin):
+                    observations.append(env)
+                    if "FLUX_BACKEND_AUDIT" in env:
+                        record = valid()
+                        if not strict:
+                            for name in (REFERENCE_MODE, REFERENCE_REFUSALS, REFERENCE_BOUNDARY):
+                                del record[name]
+                        proof.write_text(json.dumps(record) + "\n")
+                    return subprocess.CompletedProcess([], 0, b"", b"")
+
+                with patch.dict("os.environ", {REFERENCE_ENV: "strict"}), \
+                        patch("transitus.process", side_effect=fake_process):
+                    compare(Case("closed", (), b""), "ref", "cand", 0, baseline={}, switches={},
+                            proof=proof, strict=strict)
+                self.assertEqual([env.get(REFERENCE_ENV) for env in observations],
+                                 [None, None, "strict" if strict else None])
+
+    def test_packed_cli_and_phase_audits_are_strict_but_samples_are_not_instrumented(self):
+        events = []
+
+        def capture(route, binary, env):
+            sidecar = env.get("FLUX_BACKEND_AUDIT")
+            events.append((route, binary, env.get(REFERENCE_ENV), bool(sidecar)))
+            if sidecar:
+                record = {**valid(), "route": route}
+                if env.get(REFERENCE_ENV) != "strict":
+                    del record[REFERENCE_BOUNDARY]
+                Path(sidecar).write_text(json.dumps(record) + "\n")
+
+        def fake_process(binary, args, env):
+            capture("cli", binary, env)
+            return subprocess.CompletedProcess([], 0, b"", b"")
+
+        def fake_measure(binary, path, env, *, vm=False):
+            capture("phases", binary, env)
+            return {"eval_ns": 1, "peak_rss_kib": 1}
+
+        workload = SimpleNamespace(name="packed-check", source="test")
+        with TemporaryDirectory() as directory, \
+                patch("transitus.workloads", return_value=[workload]), \
+                patch("transitus.PACKED", {"packed-check": ("native_kernel",)}), \
+                patch("transitus.process", side_effect=fake_process), \
+                patch("transitus.measure", side_effect=fake_measure):
+            report = perf_report("ref", "cand", Path(directory), 2, {}, {}, strict=True)
+            self.assertTrue(report[0]["threshold_met"])
+        self.assertEqual([event for event in events if event[3]], [
+            ("cli", "cand", "strict", True), ("phases", "cand", "strict", True),
+        ])
+        self.assertTrue(any(route == "phases" and not sidecar for route, _, _, sidecar in events))
+        for _, _, mode, sidecar in events:
+            if not sidecar:
+                self.assertIsNone(mode)
+
+    def test_rejects_ambiguous_incomplete_or_oversized_jsonl(self):
+        raw = json.dumps(valid()).encode("ascii")
+        for malformed in (
+            raw, raw + b"\n\n",
+            raw.replace(b'"backend": "vm"', b'"backend": "mixed", "backend": "vm"') + b"\n",
+            raw.replace(b'"scalar": 10', b'"scalar": 0, "scalar": 10') + b"\n",
+            raw[:-1] + b', "extra": NaN}\n',
+            raw[:-1] + b', "extra": "\xff"}\n',
+            b" " * MAX_AUDIT_BYTES + raw + b"\n",
+        ):
+            with self.subTest(prefix=malformed[:50]), self.assertRaises(ValueError):
+                self.audit(malformed)
+
+    def test_scalar_path_cannot_contradict_instruction_count(self):
+        for paths in ({}, {"scalar": 1, "native_kernel": 2}, {"scalar": True}):
+            for strict in (False, True):
+                with self.assertRaisesRegex(ValueError, "scalar dispatch"):
+                    self.check([{**valid(), "paths": paths}], strict=strict)
 
     def test_preview_reports_valid_mixed_observations_without_proof(self):
         row = {**valid(), "backend": "mixed", "hir_eval_entries": 2, "hir_fallback_entries": 1}
@@ -68,6 +232,15 @@ class GateTests(unittest.TestCase):
             self.check([row])
         with self.assertRaises(ValueError):
             self.check([{**row, "backend": "vm"}], strict=False)
+
+    def test_reused_audit_is_refused_before_running_children(self):
+        case = Case("will-not-run", (), b"")
+        with TemporaryDirectory() as directory, patch("transitus.process") as child:
+            proof = Path(directory) / "audit.jsonl"
+            proof.write_bytes(b"stale")
+            with self.assertRaisesRegex(ValueError, "stale backend audit"):
+                compare(case, "unused", "unused", 0, baseline={}, switches={}, proof=proof)
+            child.assert_not_called()
 
     def test_false_or_stale_attribution_is_rejected(self):
         for values in ({"route": "profile"}, {"schema": True}, {"image_entries": False},

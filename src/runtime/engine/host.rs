@@ -183,7 +183,14 @@ fn evaluate_observed(
     };
     let vm_requested = super::scalar_vm::enabled();
     #[cfg(feature = "backend-audit")]
-    let request = super::audit::Request::current();
+    let request = super::audit::Request::current().map_err(|why| {
+        let span = program
+            .entry
+            .map_or_else(Span::default, |id| program.node(id).span);
+        error(span, why)
+    })?;
+    #[cfg(feature = "backend-audit")]
+    let reference_audit = request.as_ref().and_then(super::audit::Request::reference);
     #[cfg(feature = "backend-audit")]
     let audit_counters = (request.is_some() && execution.is_none()).then(Counters::default);
     #[cfg(feature = "backend-audit")]
@@ -193,6 +200,7 @@ fn evaluate_observed(
         request.observe(
             execution.expect("audit counters when requested"),
             vm_requested && executable.is_none(),
+            reference_audit.as_ref(),
         )
     });
     // Install even for ordinary nested runs, so their execution is isolated
@@ -236,6 +244,8 @@ fn evaluate_observed(
         effects: 0,
         suppress_dag: false,
         execution_metrics: execution,
+        #[cfg(feature = "backend-audit")]
+        reference_audit: reference_audit.as_ref(),
         executable: executable.as_ref(),
         vm_requested,
         vm_startup_active: false,

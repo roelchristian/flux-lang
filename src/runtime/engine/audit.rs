@@ -21,28 +21,120 @@ pub fn with_backend_audit_route<T>(route: &'static str, run: impl FnOnce() -> T)
     run()
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum ReferenceMode {
+    Observe,
+    Strict,
+}
+
+impl ReferenceMode {
+    fn current() -> Result<Option<Self>, &'static str> {
+        match std::env::var_os("FLUX_BACKEND_AUDIT_REFERENCE").as_deref() {
+            None => Ok(None),
+            Some(mode) if mode == "observe" => Ok(Some(Self::Observe)),
+            Some(mode) if mode == "strict" => Ok(Some(Self::Strict)),
+            _ => Err("FLUX_BACKEND_AUDIT_REFERENCE must be observe or strict"),
+        }
+    }
+
+    const fn name(self) -> &'static str {
+        match self {
+            Self::Observe => "observe",
+            Self::Strict => "strict",
+        }
+    }
+}
+
+// Scope evidence to one evaluator, not one thread. A native host can start
+// an independent embedding while its caller's register machine is active;
+// that execution must not inherit the caller's already-enrolled region.
+pub(super) struct ReferenceAudit {
+    mode: ReferenceMode,
+    machine: Cell<bool>,
+    entries: Cell<usize>,
+    refused: Cell<usize>,
+}
+
+impl ReferenceAudit {
+    fn new(mode: ReferenceMode) -> Self {
+        Self {
+            mode,
+            machine: Cell::new(false),
+            entries: Cell::new(0),
+            refused: Cell::new(0),
+        }
+    }
+
+    pub(super) fn machine(&self) -> MachineScope<'_> {
+        MachineScope {
+            audit: self,
+            previous: self.machine.replace(true),
+        }
+    }
+
+    /// Count the actual recursive method invocation, even if that method
+    /// would next select an image rather than dispatching a HIR node.
+    pub(super) fn enter_reference(&self) -> bool {
+        self.entries.set(self.entries.get().saturating_add(1));
+        let forbidden = self.mode == ReferenceMode::Strict && self.machine.get();
+        if forbidden {
+            self.refused.set(self.refused.get().saturating_add(1));
+        }
+        forbidden
+    }
+
+    fn extend(&self, record: &mut Value) {
+        record["reference_audit"] = json!(self.mode.name());
+        record["reference_eval_entries"] = json!(self.entries.get());
+        record["reference_reentries_refused"] = json!(self.refused.get());
+    }
+}
+
+pub(super) struct MachineScope<'a> {
+    audit: &'a ReferenceAudit,
+    previous: bool,
+}
+
+impl Drop for MachineScope<'_> {
+    fn drop(&mut self) {
+        self.audit.machine.set(self.previous);
+    }
+}
+
 pub(super) struct Request {
     route: &'static str,
     path: PathBuf,
+    reference: Option<ReferenceMode>,
 }
 
 impl Request {
-    pub(super) fn current() -> Option<Self> {
-        let path = std::env::var_os("FLUX_BACKEND_AUDIT")?;
-        if path.is_empty() {
-            return None;
-        }
-        Some(Self {
+    pub(super) fn current() -> Result<Option<Self>, &'static str> {
+        let Some(path) = std::env::var_os("FLUX_BACKEND_AUDIT").filter(|path| !path.is_empty())
+        else {
+            return Ok(None);
+        };
+        Ok(Some(Self {
             route: ROUTE.get(),
             path: path.into(),
-        })
+            reference: ReferenceMode::current()?,
+        }))
     }
 
-    pub(super) fn observe(self, counters: &Counters, image_declined: bool) -> Observation<'_> {
+    pub(super) fn reference(&self) -> Option<ReferenceAudit> {
+        self.reference.map(ReferenceAudit::new)
+    }
+
+    pub(super) fn observe<'a>(
+        self,
+        counters: &'a Counters,
+        image_declined: bool,
+        reference: Option<&'a ReferenceAudit>,
+    ) -> Observation<'a> {
         Observation {
             request: self,
             counters,
             image_declined,
+            reference,
         }
     }
 }
@@ -51,6 +143,7 @@ pub(super) struct Observation<'a> {
     request: Request,
     counters: &'a Counters,
     image_declined: bool,
+    reference: Option<&'a ReferenceAudit>,
 }
 
 impl Drop for Observation<'_> {
@@ -59,12 +152,66 @@ impl Drop for Observation<'_> {
         if std::thread::panicking() {
             return;
         }
-        let mut row = record(
-            self.request.route,
-            self.counters.snapshot(),
-            self.image_declined,
-        )
-        .to_string();
+        let metrics = self.counters.snapshot();
+        let mut witness = record(self.request.route, metrics, self.image_declined);
+        if let Some(reference) = self.reference {
+            reference.extend(&mut witness);
+            // These are actual transitions on the composed owner stack.
+            // Keep the historic schema-2 preview inventory unchanged.
+            for (path, count) in [
+                ("context_forced", metrics.vm_context_action_forced),
+                ("context_returned", metrics.vm_context_action_returned),
+                (
+                    "context_callback_entered",
+                    metrics.vm_context_callback_entered,
+                ),
+                (
+                    "context_callback_returned",
+                    metrics.vm_context_callback_returned,
+                ),
+                ("context_child_entered", metrics.vm_context_child_entered),
+                ("context_child_returned", metrics.vm_context_child_returned),
+                ("query_owned", metrics.vm_owned_query_materialize),
+                ("query_callback_entered", metrics.vm_query_callback_entries),
+                ("query_callback_returned", metrics.vm_query_callback_returns),
+                ("query_published", metrics.vm_query_publications),
+                ("stream_owned", metrics.vm_owned_stream_collects),
+                (
+                    "stream_callback_entered",
+                    metrics.vm_stream_callback_entries,
+                ),
+                (
+                    "stream_callback_returned",
+                    metrics.vm_stream_callback_returns,
+                ),
+                ("stream_published", metrics.vm_stream_publications),
+                (
+                    "sequence_traversal_owned",
+                    metrics.vm_owned_sequence_traversals,
+                ),
+                (
+                    "traversal_callback_entered",
+                    metrics.vm_traversal_callback_entries,
+                ),
+                (
+                    "traversal_callback_returned",
+                    metrics.vm_traversal_callback_returns,
+                ),
+                ("traversal_published", metrics.vm_traversal_publications),
+                ("seeded_fold_published", metrics.vm_seeded_fold_publications),
+                ("ready_packed_committed", metrics.vm_ready_packed_commits),
+                ("ready_packed_replayed", metrics.vm_ready_packed_replays),
+            ] {
+                witness["paths"][path] = json!(count);
+            }
+            witness["startup"] = json!({
+                "callables_installed": metrics.vm_startup_callable_installs,
+                "initializers_entered": metrics.vm_startup_initializer_entries,
+                "initializers_returned": metrics.vm_startup_initializer_returns,
+                "initializers_published": metrics.vm_startup_initializer_publications,
+            });
+        }
+        let mut row = witness.to_string();
         row.push('\n');
         if let Ok(mut sidecar) = OpenOptions::new()
             .create(true)
@@ -164,6 +311,51 @@ mod tests {
         assert_eq!(mixed["hir_eval_entries"], 1);
         assert_eq!(mixed["hir_fallback_entries"], 1);
         assert!(mixed["paths"].get("native_kernel").is_none());
+    }
+
+    #[test]
+    fn actual_reference_entry_is_independent_of_node_dispatch() {
+        use super::super::measure::Event;
+
+        let counters = Counters::default();
+        counters.record(Event::VmImageEntry);
+        counters.record(Event::ScalarVmInstruction);
+        let mut row = record("embedding", counters.snapshot(), false);
+        assert_eq!(row["backend"], "vm");
+        assert_eq!(row["hir_eval_entries"], 0);
+        assert!(row.get("reference_eval_entries").is_none());
+
+        let reference = ReferenceAudit::new(ReferenceMode::Observe);
+        let _machine = reference.machine();
+        assert!(!reference.enter_reference());
+        reference.extend(&mut row);
+        // A legacy node-dispatch-only witness misses this entry. The
+        // additive field lets strict verification reject the observation.
+        assert_eq!(row["backend"], "vm");
+        assert_eq!(row["hir_eval_entries"], 0);
+        assert_eq!(row["reference_eval_entries"], 1);
+        assert_eq!(row["reference_reentries_refused"], 0);
+    }
+
+    #[test]
+    fn strict_scope_nests_but_does_not_follow_an_independent_evaluator() {
+        let caller = ReferenceAudit::new(ReferenceMode::Strict);
+        let nested_execution = ReferenceAudit::new(ReferenceMode::Strict);
+        assert!(!caller.enter_reference());
+        {
+            let _outer = caller.machine();
+            {
+                let _inner = caller.machine();
+                assert!(caller.enter_reference());
+            }
+            assert!(caller.enter_reference());
+            assert!(!nested_execution.enter_reference());
+        }
+        assert!(!caller.enter_reference());
+        assert_eq!(caller.entries.get(), 4);
+        assert_eq!(caller.refused.get(), 2);
+        assert_eq!(nested_execution.entries.get(), 1);
+        assert_eq!(nested_execution.refused.get(), 0);
     }
 
     #[test]

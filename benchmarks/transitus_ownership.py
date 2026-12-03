@@ -10,8 +10,8 @@ import subprocess
 from tempfile import TemporaryDirectory
 
 from common import process_env, sha256
-from transitus import COUNTS, PHASES
-from transitus_routes import RESOURCES, metric_rows, unique_pairs
+from transitus import COUNTS, PHASES, reject_constant, unique_pairs
+from transitus_routes import RESOURCES, metric_rows
 
 BENCH = Path(__file__).resolve().parent
 MAX_AUDIT_BYTES = 16 * 1024
@@ -88,10 +88,6 @@ CASES = (
     Case("type-does-not-evaluate", None, ("repl",), 0, b"z\n",
          stdin=REPL_DECL + b":quit\n"),
 )
-
-
-def reject_constant(value):
-    raise ValueError(f"non-JSON audit value: {value}")
 
 
 def read_witness(audit, route):

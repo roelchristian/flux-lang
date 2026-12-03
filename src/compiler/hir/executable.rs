@@ -851,6 +851,14 @@ fn reference_entry(node: &super::ExprNode) -> bool {
         )
 }
 
+/// Extra full-image root cohort: source scripts and inspection both use a
+/// suspended wrapper, even when the authored computation yields a value.
+/// Reuse the verified ClosedAction owner/force semantics for a single
+/// integral expression, never treat the bare value as a host action.
+fn scalar_value_root(steps: &[super::Step], result: &Type) -> bool {
+    steps.is_empty() && matches!(result, Type::Prim(Prim::N | Prim::Z))
+}
+
 /// These kernels do not force actions, read the host or invoke callbacks.
 /// The catalogue's purity bit alone would not establish the last property.
 fn scalar_kernel(op: CoreOp) -> bool {

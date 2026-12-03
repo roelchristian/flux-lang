@@ -50,6 +50,19 @@ pub(super) fn module(ir: ExecutionIr<'_>) -> Option<ExecutableModule> {
     {
         return None;
     }
+    // A new root claim is all-or-nothing at lowering. Decline it before
+    // work and keep the exact earlier partial-image selection if its
+    // startup, tail or callable dependencies cannot all lower.
+    if source.entry.is_some_and(|id| {
+        let node = source.node(id);
+        matches!((&node.ty, &node.kind), (Type::Action(result),
+            ExprKind::Block { suspended: true, steps, tail: Some(_) })
+            if scalar_value_root(steps, result))
+    }) {
+        if let Some(image) = module_image(source, RootMode::ScalarValue) {
+            return Some(image);
+        }
+    }
     let mixed = !source.groups.is_empty()
         && source
             .groups
@@ -59,18 +72,28 @@ pub(super) fn module(ir: ExecutionIr<'_>) -> Option<ExecutableModule> {
         && source
             .entry
             .is_some_and(|id| reference_entry(source.node(id)));
-    (mixed.then(|| module_image(source, true)).flatten()).or_else(|| module_image(source, false))
+    (mixed
+        .then(|| module_image(source, RootMode::CallableShells))
+        .flatten())
+    .or_else(|| module_image(source, RootMode::RootOnly))
 }
 
-fn module_image(source: &HirProgram, mixed: bool) -> Option<ExecutableModule> {
+#[derive(Clone, Copy)]
+enum RootMode {
+    RootOnly,
+    CallableShells,
+    ScalarValue,
+}
+
+fn module_image(source: &HirProgram, mode: RootMode) -> Option<ExecutableModule> {
     let mut lower = Lower::new(source, false);
-    lower.declare_all(mixed)?;
+    lower.declare_all(mode)?;
     for i in 0..lower.decls.len() {
         let function = lower.emit_body(i)?;
         lower.image.functions.push(function);
     }
     if lower.declares_nested_action()
-        && !mixed
+        && !matches!(mode, RootMode::CallableShells)
         && lower
             .image
             .functions
@@ -268,7 +291,7 @@ impl<'a> Lower<'a> {
         Some(id)
     }
 
-    fn declare_all(&mut self, mixed: bool) -> Option<()> {
+    fn declare_all(&mut self, mode: RootMode) -> Option<()> {
         for (group, defs) in self.source.groups.iter().enumerate() {
             let start = self.decls.len();
             for (slot, def) in defs.iter().enumerate() {
@@ -341,21 +364,43 @@ impl<'a> Lower<'a> {
                     variables: Vec::new(),
                 });
             } else if let (
-                true,
                 Type::Action(result),
                 ExprKind::Block {
                     suspended: true,
                     steps,
                     tail: Some(tail),
                 },
-            ) = (self.source.groups.is_empty() || mixed, &node.ty, &node.kind)
+            ) = (&node.ty, &node.kind)
             {
-                // The mixed cohort adds independently verified ordinary
-                // scalar callable shells, never eager global initializers.
-                if steps.len() > MAX_ROOT_LOCALS
-                    || !matches!(result.as_ref(), Type::Prim(Prim::N | Prim::Unit))
-                    || self.source.node(*tail).ty != **result
-                {
+                // The older cohort owns no eager global initializers. The
+                // value root may also claim one complete scalar startup;
+                // callable/aggregate initializers never enter the new lane.
+                let claim = match mode {
+                    RootMode::ScalarValue => {
+                        scalar_value_root(steps, result)
+                            && self
+                                .image
+                                .globals
+                                .iter()
+                                .all(|id| matches!(self.decls[id.0 as usize].result, Ty::Scalar(_)))
+                    }
+                    RootMode::RootOnly | RootMode::CallableShells => {
+                        (self.source.groups.is_empty() || matches!(mode, RootMode::CallableShells))
+                            && matches!(result.as_ref(), Type::Prim(Prim::N | Prim::Unit))
+                    }
+                };
+                if !claim {
+                    if matches!(mode, RootMode::ScalarValue) {
+                        return None;
+                    }
+
+                    if reference_entry(node) && !self.decls.is_empty() {
+                        self.image.entry = Some(Entry::Reference(body));
+                        return Some(());
+                    }
+                    return None;
+                }
+                if steps.len() > MAX_ROOT_LOCALS || self.source.node(*tail).ty != **result {
                     return None;
                 }
                 let root = self.decls.len();

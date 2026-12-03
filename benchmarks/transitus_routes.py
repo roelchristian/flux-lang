@@ -15,10 +15,12 @@ from tempfile import TemporaryDirectory
 from time import perf_counter_ns
 
 from common import paired_samples, process_env, sha256
-from transitus import CORPUS, COUNTS, FORBIDDEN, PHASES, read_audit
+from transitus import (
+    CORPUS, COUNTS, FORBIDDEN, PHASES, REFERENCE_BOUNDARY, Witness, audit_settings,
+    read_audit, validate_audit_row,
+)
 
 RESOURCES = ("work_units", "input_bytes", "output_bytes")
-MAX_AUDIT_BYTES = 256 * 1024
 STRUCTURE = b"[2 2]\n[19 22 43 50]\n"
 EMBEDDING = b"embedding: source, prepared, admitted, authority, replay, cancel, malformed HIR\n"
 
@@ -104,34 +106,32 @@ def execute(binary, probe, settings):
     return stable, metrics, measured
 
 
-def unique_pairs(pairs):
-    result = {}
-    for name, value in pairs:
-        if name in result:
-            raise ValueError(f"duplicate backend audit key: {name}")
-        result[name] = value
-    return result
-
-
-def audit_summary(path, probe):
-    if not path.is_file() or path.stat().st_size > MAX_AUDIT_BYTES:
-        raise ValueError("missing or oversized backend audit")
-    # Don't let the JSON decoder silently replace an earlier counter or
-    # attribute. read_audit independently checks shape, cardinality,
-    # primitive types and backend consistency against the live counts.
-    raw = path.read_text(encoding="utf-8")
-    if not raw.endswith("\n"):
-        raise ValueError("incomplete backend audit")
-    rows = [json.loads(line, object_pairs_hook=unique_pairs) for line in raw.splitlines()]
-    summary = read_audit(path, probe.audit_route, (), strict=False)
-    summary["records"] = rows
-    summary["sampled_vm_only"] = all(
-        row["backend"] == "vm" and not any(row[k] for k in FORBIDDEN) for row in rows
-    )
+def audit_summary(path, probe, *, strict=False):
+    summary = read_audit(path, probe.audit_route, (), strict=False, include_records=True)
+    rows = summary["records"]
+    if strict:
+        # Apply the common strict check to each row independently. A
+        # sample fails when a marker/counter is missing, even when its
+        # legacy dispatch counters describe an apparently VM-only run.
+        errors = []
+        witness = Witness("sampled ingress")
+        for number, row in enumerate(rows, start=1):
+            try:
+                validate_audit_row(row, probe.audit_route, witness, strict=True)
+            except ValueError as error:
+                errors.append(f"execution {number}: {error}")
+        summary["strict_evidence_errors"] = errors
+        summary["sampled_vm_only"] = not errors
+    else:
+        # Preview is a calibration readout, not whole-ingress evidence.
+        summary["sampled_vm_only"] = all(
+            row["backend"] == "vm" and not row.get(REFERENCE_BOUNDARY, 0)
+            and not any(row[k] for k in FORBIDDEN) for row in rows
+        )
     return summary
 
 
-def run_probe(probe, binaries, optimize, preview, repeats, sidecar):
+def run_probe(probe, binaries, optimize, preview, repeats, sidecar, *, strict=False):
     env = process_env({"NO_COLOR": "1", "FLUX_OPTIMIZE": str(optimize)})
     cand_env = dict(env)
     if preview and probe.route != "embedding":
@@ -141,12 +141,12 @@ def run_probe(probe, binaries, optimize, preview, repeats, sidecar):
                  for binary, options in zip(binaries, settings))
     if ref[0] != cand[0]:
         raise ValueError(f"reference/candidate observed states disagree: {ref[0]!r} vs {cand[0]!r}")
-    if sidecar.exists():
+    if sidecar.exists() or sidecar.is_symlink():
         raise ValueError("refusing a stale backend audit")
-    audited = execute(binaries[1], probe, {**cand_env, "FLUX_BACKEND_AUDIT": str(sidecar)})
+    audited = execute(binaries[1], probe, audit_settings(cand_env, sidecar, strict=strict))
     if audited[0] != cand[0]:
         raise ValueError("backend instrumentation changed the observed outcome")
-    proof = audit_summary(sidecar, probe)
+    proof = audit_summary(sidecar, probe, strict=strict)
 
     def checked(binary, options):
         state, _, measurement = execute(binary, probe, options)
@@ -205,6 +205,7 @@ def main():
             for arg in probe.args if isinstance(arg, Path)
         } | {"repl_stdin": hash_bytes(next(p.stdin for p in selected if p.route == "repl")).hexdigest()},
         "candidate_selection": "cli-registrum-opt-in" if args.registrum_preview else "default",
+        "audit_policy": "strict-reference" if args.require_vm_only else "preview",
         "paired_runs": args.runs, "binary_sha256": {
             label: sha256(binary) for label, binary in zip(
                 ("reference", "candidate", "reference_embedding", "candidate_embedding"),
@@ -222,7 +223,8 @@ def main():
                     report["observations"].append(
                         run_probe(probe, embedding if probe.route == "embedding" else binaries,
                                   optimize, args.registrum_preview, args.runs,
-                                  Path(directory) / f"{index}-{optimize}.jsonl")
+                                  Path(directory) / f"{index}-{optimize}.jsonl",
+                                  strict=args.require_vm_only)
                     )
                 except (ValueError, OSError, subprocess.SubprocessError) as error:
                     report["errors"].append(f"{probe.route}/{probe.name}/opt={optimize}: {error}")

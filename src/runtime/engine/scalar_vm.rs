@@ -1131,6 +1131,8 @@ impl<'a> Machine<'a> {
         mut on_root_return: Option<&mut RootReturn<'a, 'h, '_>>,
     ) -> R<V> {
         use super::call_args::CallArgs;
+        #[cfg(feature = "backend-audit")]
+        let _reference_scope = eval.reference_audit.map(|audit| audit.machine());
         eval.record(Event::VmImageEntry);
         #[cfg(test)]
         let _construction_watch = constructio::watch::machine();
