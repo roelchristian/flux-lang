@@ -1,0 +1,6 @@
+<< "arr"
+input := .. 1z 1024z
+key(x:z):z := x
+!^ =>
+    idx := arr.grade &key input
+    ! print (# idx, .: 1n idx, .: 1024n idx)

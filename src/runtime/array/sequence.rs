@@ -262,21 +262,27 @@ fn grade(selector: &V, input: &V, types: &[Type], eval: &mut Eval<'_>, span: Spa
             "arr.grade is missing its checked selector type",
         ));
     };
-    let input = seq(input, span)?;
-    let mut keys = TrackedVec::try_with_capacity(input.len()).map_err(|why| error(span, why))?;
-    for value in input {
-        let key = eval.apply_unary(
-            selector.clone(),
-            value.clone(),
-            (**item).clone(),
-            (**key).clone(),
-            span,
-        )?;
-        keys.try_push(key).map_err(|why| error(span, why))?;
-    }
-    let permutation = ordering::permutation(&keys, |key| key, false, eval, span)?;
+    // End the lifetime of the key payloads and their staging lease after
+    // the permutation's final cancellation checkpoint but before result
+    // admission. The one-based result needs only the owned permutation.
+    let permutation = {
+        let input = seq(input, span)?;
+        let mut keys =
+            TrackedVec::try_with_capacity(input.len()).map_err(|why| error(span, why))?;
+        for value in input {
+            let key = eval.apply_unary(
+                selector.clone(),
+                value.clone(),
+                (**item).clone(),
+                (**key).clone(),
+                span,
+            )?;
+            keys.try_push(key).map_err(|why| error(span, why))?;
+        }
+        ordering::permutation(&keys, |key| key, false, eval, span)
+    }?;
     SharedValues::try_collect(
-        keys.len(),
+        permutation.len(),
         span,
         permutation
             .iter()
