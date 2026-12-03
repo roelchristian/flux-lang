@@ -570,3 +570,202 @@ fn closed_root_force_does_not_hide_frame_admission_or_replay_declined_effects() 
         }
     }
 }
+
+const ROOT_LOCALS: &str = "! =>\n    base := 20n\n    next := + base 2n\n    + base next\n";
+
+#[cfg(feature = "backend-audit")]
+#[test]
+fn closed_root_locals_publish_two_vm_slots_in_source_order() {
+    let dir = TempDir::with_script("root-locals-audit", "root.flx", ROOT_LOCALS);
+    for optimize in ["0", "1"] {
+        let audit = dir.join(format!("root-{optimize}.jsonl"));
+        let run = |vm| {
+            let mut command = flux();
+            command
+                .arg(dir.join("root.flx"))
+                .env("FLUX_OPTIMIZE", optimize)
+                .env("FLUX_REGISTRUM", vm);
+            if vm == "1" {
+                command.env("FLUX_BACKEND_AUDIT", &audit);
+            }
+            command.output().unwrap()
+        };
+        let reference = run("0");
+        let candidate = run("1");
+        assert_eq!(reference.status.code(), Some(42), "{reference:?}");
+        assert_eq!(reference.status, candidate.status, "{candidate:?}");
+        assert_eq!(reference.stdout, candidate.stdout);
+        assert_eq!(reference.stderr, candidate.stderr);
+        let rows = read(&audit);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0]["backend"], "vm");
+        assert!(rows[0]["vm_instructions"].as_u64().unwrap() > 0);
+        for counter in [
+            "hir_eval_entries",
+            "hir_fallback_entries",
+            "hir_root_action_entries",
+        ] {
+            assert_eq!(rows[0][counter], 0, "{counter}");
+        }
+        assert_eq!(rows[0]["paths"]["root_action_constructed"], 1);
+        assert_eq!(rows[0]["paths"]["root_action_forced"], 1);
+        assert_eq!(rows[0]["paths"]["root_local_binds"], 2);
+    }
+}
+
+#[test]
+fn closed_root_locals_preserve_work_and_first_initializer_failure() {
+    fn run(
+        root: &std::path::Path,
+        opt: &str,
+        vm: &str,
+        limits: &[(&str, &str)],
+    ) -> std::process::Output {
+        flux()
+            .arg(root)
+            .env("FLUX_REGISTRUM", vm)
+            .env("FLUX_OPTIMIZE", opt)
+            .envs(limits.iter().copied())
+            .output()
+            .unwrap()
+    }
+    let before = "! =>\n    a := // 1n 0n\n    b := * (* 8n 8n) 0n\n    + a b\n";
+    let after = "! =>\n    a := 1n\n    b := * (* 8n 8n) 0n\n    c := // 1n 0n\n    + a b\n";
+    let dir = TempDir::new("closed-root-local-parity");
+    let root = dir.join("root.flx");
+    for optimize in ["0", "1"] {
+        let compare = |limits: &[(&str, &str)]| {
+            let reference = run(&root, optimize, "0", limits);
+            let candidate = run(&root, optimize, "1", limits);
+            assert_eq!(reference.status, candidate.status, "{candidate:?}");
+            assert_eq!(reference.stdout, candidate.stdout, "{candidate:?}");
+            assert_eq!(reference.stderr, candidate.stderr, "{candidate:?}");
+            reference
+        };
+        std::fs::write(&root, ROOT_LOCALS).unwrap();
+        for max in 1..=11 {
+            let budget = max.to_string();
+            let result = compare(&[("FLUX_MAX_WORK", &budget)]);
+            if max < 10 {
+                assert_eq!(result.status.code(), Some(1), "{result:?}");
+                assert!(
+                    String::from_utf8_lossy(&result.stderr).contains("execution limit exhausted")
+                );
+            } else {
+                assert_eq!(result.status.code(), Some(42), "{result:?}");
+            }
+        }
+        compare(&[("FLUX_MAX_FRAMES", "1"), ("FLUX_MAX_WORK", "1")]);
+        compare(&[("FLUX_MAX_DEPTH", "1")]);
+        for (source, diagnostic, span) in [
+            (before, "division by zero", ":2:10:"),
+            (after, "exact numeric resource bit limit", ":3:12:"),
+        ] {
+            std::fs::write(&root, source).unwrap();
+            let failure = compare(&[("FLUX_MAX_EXACT_BITS", "6")]);
+            let stderr = String::from_utf8_lossy(&failure.stderr);
+            assert!(
+                stderr.contains(span) && stderr.contains(diagnostic),
+                "{stderr}"
+            );
+        }
+    }
+}
+
+#[cfg(feature = "backend-audit")]
+#[test]
+fn closed_root_locals_do_not_lease_unreached_suffix_registers() {
+    let dir = TempDir::new("closed-root-local-scratch-prefix");
+    let path = dir.join("root.flx");
+    let mut large = "0n".to_owned();
+    for _ in 0..14 {
+        large = format!("+ 1n ({large})");
+    }
+    let program = |later| format!("! =>\n    a := // 1n 0n\n    b := {later}\n    + a b\n");
+    let small_program = program("0n");
+    let big_program = program(&large);
+    for optimized in ["0", "1"] {
+        let mut saw_first_fault = false;
+        for maximum in [
+            128, 192, 256, 384, 512, 768, 1_024, 1_536, 2_048, 4_096, 8_192, 16_384,
+        ] {
+            let budget = maximum.to_string();
+            let run = |source: &str, vm, trace: Option<&Path>| {
+                fs::write(&path, source).unwrap();
+                let mut command = flux();
+                command
+                    .arg(&path)
+                    .env("FLUX_OPTIMIZE", optimized)
+                    .env("FLUX_REGISTRUM", vm)
+                    .env("FLUX_MAX_MEMORY", &budget);
+                if let Some(trace) = trace {
+                    command.env("FLUX_BACKEND_AUDIT", trace);
+                }
+                command.output().unwrap()
+            };
+            let sidecar = dir.join(format!("root-{optimized}-{maximum}.jsonl"));
+            let reference = run(&small_program, "0", None);
+            let short = run(&small_program, "1", None);
+            let long = run(&big_program, "1", Some(&sidecar));
+            assert_eq!(
+                (short.status, &short.stdout, &short.stderr),
+                (reference.status, &reference.stdout, &reference.stderr),
+                "optimize={optimized}, memory={maximum}"
+            );
+            assert_eq!(
+                short.status, long.status,
+                "optimize={optimized}, memory={maximum}"
+            );
+            assert_eq!(
+                short.stdout, long.stdout,
+                "optimize={optimized}, memory={maximum}"
+            );
+            assert_eq!(
+                short.stderr, long.stderr,
+                "optimize={optimized}, memory={maximum}"
+            );
+            assert_eq!(long.status.code(), Some(1));
+            if String::from_utf8_lossy(&long.stderr).contains("division by zero") {
+                let rows = read(&sidecar);
+                assert_eq!(rows.len(), 1);
+                assert_eq!(rows[0]["backend"], "vm");
+                assert_eq!(rows[0]["paths"]["root_local_binds"], 0);
+                assert_eq!(rows[0]["hir_root_action_entries"], 0);
+                saw_first_fault = true;
+            }
+        }
+        assert!(
+            saw_first_fault,
+            "the root never reached the first initializer"
+        );
+    }
+}
+
+#[cfg(feature = "backend-audit")]
+#[test]
+fn closed_root_locals_decline_deep_initializers_in_the_normal_cli() {
+    // The CLI process has the frontend stack used by actual scripts.
+    // No test-thread stack adjustment or VM fuel/depth change is needed.
+    let mut tail = "0n".to_owned();
+    for _ in 0..16 {
+        tail = format!("+ 1n ({tail})");
+    }
+    let source = format!("! =>\n    value := {tail}\n    value\n");
+    let dir = TempDir::with_script("root-locals-over-depth", "root.flx", &source);
+    for optimize in ["0", "1"] {
+        let trace = dir.join(format!("over-{optimize}.jsonl"));
+        let output = flux()
+            .arg(dir.join("root.flx"))
+            .env("FLUX_REGISTRUM", "1")
+            .env("FLUX_OPTIMIZE", optimize)
+            .env("FLUX_BACKEND_AUDIT", &trace)
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(16), "{output:?}");
+        let rows = read(&trace);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0]["backend"], "hir");
+        assert_eq!(rows[0]["hir_root_action_entries"], 1);
+        assert_eq!(rows[0]["paths"]["root_local_binds"], 0);
+    }
+}

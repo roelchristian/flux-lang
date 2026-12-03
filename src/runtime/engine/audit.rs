@@ -105,6 +105,7 @@ fn record(route: &str, metrics: ExecutionMetrics, image_declined: bool) -> Value
             "scalar": metrics.scalar_vm_instructions,
             "root_action_constructed": metrics.vm_root_action_constructed,
             "root_action_forced": metrics.vm_root_action_forced,
+            "root_local_binds": metrics.vm_root_local_binds,
             "direct_call": metrics.vm_direct_calls,
             "indirect_call": metrics.vm_indirect_calls,
             "partial_call": metrics.vm_partial_calls,

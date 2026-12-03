@@ -40,6 +40,8 @@ struct Frame<'a> {
     owner: Owner<'a>,
     info: &'a Function,
     next_register: usize,
+    root_locals: HashMap<SymbolId, (u16, Ty)>,
+    straight_root: bool,
 }
 
 impl<'a> Verify<'a> {
@@ -149,7 +151,8 @@ impl<'a> Verify<'a> {
                     .functions
                     .first()
                     .ok_or_else(|| invalid("missing closed root tail"))?;
-                if !steps.is_empty()
+                if steps.len() > MAX_ROOT_LOCALS
+                    || !steps.is_empty() && function.registers.len() > MAX_ROOT_LOCAL_REGISTERS
                     || !matches!(expected.as_ref(), Type::Prim(Prim::N | Prim::Unit))
                     || source.node(*body).ty != **expected
                     || function.origin != (Origin::RootActionTail { scope })
@@ -159,9 +162,8 @@ impl<'a> Verify<'a> {
                 {
                     return Err(invalid("closed root tail owner or signature mismatch"));
                 }
-                // The ordinary verifier then consumes exact body instructions
-                // against this owner. Neither formal nor global reads are
-                // available, and lexical captures are only legal in islands.
+                // The instruction walk separately verifies authored
+                // definition order, slot readiness and the tail body.
                 result.owners.push(Owner {
                     origin: function.origin,
                     body: *body,
@@ -407,7 +409,44 @@ impl<'a> Verify<'a> {
                 owner,
                 info,
                 next_register: owner.formals.len(),
+                root_locals: HashMap::new(),
+                straight_root: false,
             };
+            if let Origin::RootActionTail { scope } = owner.origin {
+                let ExprKind::Block { steps, .. } = &self.source.node(scope).kind else {
+                    return Err(invalid("missing checked root block"));
+                };
+                frame.straight_root = !steps.is_empty();
+                for step in steps {
+                    let (definition, slot) = root_local_definition(self.source, scope, step)
+                        .ok_or_else(|| invalid("unsupported definition in closed root"))?;
+                    let span = definition.span;
+                    self.expect(
+                        definition.body,
+                        &frame,
+                        Instruction::PrepareRootLocal { slot, span },
+                    )?;
+                    let value = self.expression(definition.body, &mut frame, 0, None)?;
+                    self.expect(
+                        definition.body,
+                        &frame,
+                        Instruction::StoreRootLocal {
+                            slot,
+                            source: value,
+                            span,
+                        },
+                    )?;
+                    let ty = scalar(&definition.scheme.ty)
+                        .ok_or_else(|| invalid("invalid root binding type"))?;
+                    if frame
+                        .root_locals
+                        .insert(definition.symbol, (slot, ty))
+                        .is_some()
+                    {
+                        return Err(invalid("duplicate root binding"));
+                    }
+                }
+            }
             let result = self.expression(owner.body, &mut frame, 0, None)?;
             self.expect(owner.body, &frame, Instruction::Return(result))?;
             if self.pc != end || frame.next_register != info.registers.len() {
@@ -458,7 +497,7 @@ impl<'a> Verify<'a> {
     ) -> Result<Reg, Error> {
         let node = self.source.node(id);
         let invalid = |message| diagnose(node.span, message);
-        if depth >= MAX_DEPTH {
+        if depth >= MAX_DEPTH || frame.straight_root && depth >= MAX_ROOT_LOCAL_DEPTH {
             return Err(invalid("expression nesting exceeds executable limit"));
         }
         let Some(ty) = self.frame_type(&node.ty, frame) else {
@@ -497,6 +536,16 @@ impl<'a> Verify<'a> {
                 }
                 self.constant += 1;
                 self.expect(id, frame, Instruction::Constant { dest, value })?;
+            }
+            ExprKind::Load(symbol) if frame.straight_root => {
+                let (slot, expected) = *frame
+                    .root_locals
+                    .get(symbol)
+                    .ok_or_else(|| invalid("read of an uninitialized or captured root local"))?;
+                if expected != ty || !root_local_read(self.source, id, slot) {
+                    return Err(invalid("invalid root local slot or type"));
+                }
+                self.expect(id, frame, Instruction::ReadRootLocal { dest, slot })?;
             }
             ExprKind::Load(symbol) => {
                 let (binding, expected) = if let Some(i) =
@@ -648,6 +697,11 @@ impl<'a> Verify<'a> {
                 branches,
                 otherwise,
             } => {
+                if frame.straight_root {
+                    return Err(invalid(
+                        "control is outside the straight root slot contract",
+                    ));
+                }
                 let mut joins = Vec::with_capacity(branches.len());
                 for (predicate, arm) in branches {
                     if self.source.node(*predicate).ty != Type::Prim(Prim::B) {

@@ -60,6 +60,7 @@ counters! {
     vm_image_entries: VmImageEntry,
     vm_root_action_constructed: VmRootActionConstructed,
     vm_root_action_forced: VmRootActionForced,
+    vm_root_local_binds: VmRootLocalBind,
     scalar_vm_instructions: ScalarVmInstruction,
     vm_owned_capture_reads: VmOwnedCaptureRead,
     vm_linked_capture_reads: VmLinkedCaptureRead,

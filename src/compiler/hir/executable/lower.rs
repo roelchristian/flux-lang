@@ -20,6 +20,8 @@ struct Lower<'a> {
     image: ExecutableModule,
     symbols: HashMap<SymbolId, FunctionId>,
     globals: HashMap<SymbolId, GlobalSlot>,
+    root_locals: HashMap<SymbolId, u16>,
+    straight_root: bool,
     decls: Vec<Decl>,
     literal_bytes: usize,
     callable_types: HashMap<&'a Type, Ty>,
@@ -73,6 +75,8 @@ impl<'a> Lower<'a> {
             },
             symbols: HashMap::new(),
             globals: HashMap::new(),
+            root_locals: HashMap::new(),
+            straight_root: false,
             decls: Vec::new(),
             literal_bytes: 0,
             callable_types: HashMap::new(),
@@ -102,8 +106,38 @@ impl<'a> Lower<'a> {
             .islands
             .then(|| (origin, body, variables.clone()));
         let start = self.pc();
+        self.root_locals.clear();
+        self.straight_root = false;
+        if let Origin::RootActionTail { scope } = origin {
+            let ExprKind::Block { steps, .. } = &self.source.node(scope).kind else {
+                return None;
+            };
+            self.straight_root = !steps.is_empty();
+            for step in steps {
+                let (definition, slot) = root_local_definition(self.source, scope, step)?;
+                let span = definition.span;
+                self.emit(
+                    definition.body,
+                    Instruction::PrepareRootLocal { slot, span },
+                )?;
+                let value = self.expr(definition.body, &locals, &mut registers, 0, None)?;
+                self.emit(
+                    definition.body,
+                    Instruction::StoreRootLocal {
+                        slot,
+                        source: value,
+                        span,
+                    },
+                )?;
+                if self.root_locals.insert(definition.symbol, slot).is_some() {
+                    return None;
+                }
+            }
+        }
         let last = self.expr(body, &locals, &mut registers, 0, None)?;
-        if registers[usize::from(last.0)] != result {
+        if registers[usize::from(last.0)] != result
+            || self.straight_root && registers.len() > MAX_ROOT_LOCAL_REGISTERS
+        {
             return None;
         }
         self.emit(body, Instruction::Return(last))?;
@@ -240,9 +274,9 @@ impl<'a> Lower<'a> {
                 },
             ) = (self.source.groups.is_empty(), &node.ty, &node.kind)
             {
-                // No globals and no local/formal bindings; the ordinary
-                // module emitter cannot lower a load in this closed tail.
-                if !steps.is_empty()
+                // No globals or formals. Only the separately checked,
+                // ordered scalar binding prefix can introduce root slots.
+                if steps.len() > MAX_ROOT_LOCALS
                     || !matches!(result.as_ref(), Type::Prim(Prim::N | Prim::Unit))
                     || self.source.node(*tail).ty != **result
                 {
@@ -302,7 +336,7 @@ impl<'a> Lower<'a> {
         depth: usize,
         assigned: Option<Reg>,
     ) -> Option<Reg> {
-        if depth >= MAX_DEPTH {
+        if depth >= MAX_DEPTH || self.straight_root && depth >= MAX_ROOT_LOCAL_DEPTH {
             return None;
         }
         let node = self.source.node(id);
@@ -332,6 +366,13 @@ impl<'a> Lower<'a> {
                     literal: literal.clone(),
                 });
                 self.emit(id, Instruction::Constant { dest, value })?;
+            }
+            ExprKind::Load(symbol) if self.straight_root => {
+                let slot = *self.root_locals.get(symbol)?;
+                if !root_local_read(self.source, id, slot) {
+                    return None;
+                }
+                self.emit(id, Instruction::ReadRootLocal { dest, slot })?;
             }
             ExprKind::Load(symbol) => {
                 let binding = if let Some(reg) = locals.get(symbol) {
@@ -447,6 +488,11 @@ impl<'a> Lower<'a> {
                 branches,
                 otherwise,
             } => {
+                // Reserve only reached destinations; don't admit control
+                // that can jump past holes for an unselected alternative.
+                if self.straight_root {
+                    return None;
+                }
                 let mut joins = Vec::with_capacity(branches.len());
                 for (predicate, arm) in branches {
                     let cond = self.expr(*predicate, locals, registers, depth + 1, None)?;

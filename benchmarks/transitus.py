@@ -57,6 +57,8 @@ def script(name, stdout, *, case=None, errors=(), stdin=b"", env=None, paths=("s
 def corpus_cases():
     yield Case("closed-root", (str(CORPUS / "closed-root.flx"),), b"", status=42,
                paths=("root_action_constructed", "root_action_forced", "scalar"))
+    yield Case("root-locals", (str(CORPUS / "root-locals.flx"),), b"", status=42,
+               paths=("root_action_constructed", "root_action_forced", "root_local_binds", "scalar"))
     yield script("controller", b"(270, 28)\n2.300\n9223372036854775808\n",
                  paths=("scalar", "direct_call", "tail_transfer"))
     yield script("controller", b"", case="fuel", env={"FLUX_MAX_WORK": "24"},

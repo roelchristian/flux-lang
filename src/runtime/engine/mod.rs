@@ -188,6 +188,11 @@ impl Eval<'_> {
 
     fn prepare_binding(&mut self, env: usize, symbol: SymbolId, span: Span) -> R<()> {
         let index = self.binding_index(env, symbol, span)?;
+        self.prepare_slot(env, index, span)
+    }
+
+    #[inline(always)]
+    fn prepare_slot(&mut self, env: usize, index: usize, span: Span) -> R<()> {
         let frame = &mut self.frames[env];
         frame
             .ready
@@ -265,6 +270,12 @@ impl Eval<'_> {
             None => self.lookup_binding(env, symbol),
         };
         self.loaded(value, span)
+    }
+
+    fn load_current_slot(&self, env: usize, index: usize, span: Span) -> R<V> {
+        self.record(measure::Event::LexicalLookup);
+        self.record(measure::Event::LexicalSlotRead);
+        self.loaded(self.frames[env].ready.get(index), span)
     }
 
     fn load(&self, env: usize, symbol: SymbolId, span: Span) -> R<V> {

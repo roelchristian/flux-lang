@@ -24,6 +24,9 @@ const MAX_DEPTH: usize = 96;
 const MAX_LITERAL_BYTES: usize = 4 * 1024 * 1024;
 const MAX_CALLABLE_TYPES: usize = 4_096;
 const MAX_WHOLE_TYPES: usize = 1_024;
+const MAX_ROOT_LOCALS: usize = 16;
+pub(crate) const MAX_ROOT_LOCAL_REGISTERS: usize = 64;
+pub(crate) const MAX_ROOT_LOCAL_DEPTH: usize = 16;
 const SCALARS: [Prim; 9] = [
     Prim::N,
     Prim::Z,
@@ -158,6 +161,19 @@ pub(crate) enum Instruction {
     Read {
         dest: Reg,
         binding: Binding,
+    },
+    PrepareRootLocal {
+        slot: u16,
+        span: Span,
+    },
+    StoreRootLocal {
+        slot: u16,
+        source: Reg,
+        span: Span,
+    },
+    ReadRootLocal {
+        dest: Reg,
+        slot: u16,
     },
     Reference {
         dest: Reg,
@@ -376,6 +392,38 @@ fn callable_type(ty: &Type) -> bool {
     arity != 0 && scalar(result).is_some()
 }
 
+/// The HIR admission boundary owns the checked slot layout.
+fn root_local_definition<'a>(
+    source: &'a HirProgram,
+    scope: ExprId,
+    step: &'a Step,
+) -> Option<(&'a Definition, u16)> {
+    let Step::Define(def) = step else { return None };
+    if !def.formals.is_empty()
+        || !def.scheme.vars.is_empty()
+        || !def.scheme.constraints.is_empty()
+        || !def.scheme.row_lacks.is_empty()
+        || scalar(&def.scheme.ty).is_none()
+        || def.scheme.ty != source.node(def.body).ty
+        || source.shape_contracts(def.symbol).is_some()
+        || source.action_effect_contracts().contains_key(&def.symbol)
+    {
+        return None;
+    }
+    let slots = source.lexical_slots()?;
+    let slot = slots.binding(def.symbol)?;
+    if slots.block(scope) != Some(slot.layout) {
+        return None;
+    }
+    Some((def, u16::try_from(slot.index).ok()?))
+}
+
+fn root_local_read(source: &HirProgram, id: ExprId, slot: u16) -> bool {
+    source
+        .lexical_slots()
+        .is_some_and(|slots| slots.read(id) == Some(super::DirectSlot::Current(usize::from(slot))))
+}
+
 fn reference_entry(node: &super::ExprNode) -> bool {
     matches!(node.ty, crate::types::Type::Action(_))
         && matches!(
@@ -430,6 +478,13 @@ impl ExecutableModule {
             Some(Entry::ClosedAction { scope, tail }) => Some((scope, tail)),
             _ => None,
         }
+    }
+
+    pub(crate) fn has_straight_root_locals(&self) -> bool {
+        matches!(self.entry, Some(Entry::ClosedAction { .. }))
+            && self.code.first().is_some_and(|instruction| {
+                matches!(instruction.op, Instruction::PrepareRootLocal { .. })
+            })
     }
 
     pub(crate) fn islands(&self) -> bool {

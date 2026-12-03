@@ -219,10 +219,88 @@ struct Expression {
     builtin: bool,
 }
 
+/// The strictly bounded scalar root borrows inline scratch. Every other
+/// machine keeps the same tracked allocation and growth protocol.
+enum Scratch<'a, T> {
+    Tracked(TrackedVec<T>),
+    Inline {
+        slots: &'a mut [Option<T>],
+        len: usize,
+    },
+}
+
+impl<T> Scratch<'_, T> {
+    fn len(&self) -> usize {
+        match self {
+            Self::Tracked(values) => values.len(),
+            Self::Inline { len, .. } => *len,
+        }
+    }
+
+    fn get_mut(&mut self, index: usize) -> Option<&mut T> {
+        match self {
+            Self::Tracked(values) => values.get_mut(index),
+            Self::Inline { slots, len } if index < *len => slots[index].as_mut(),
+            Self::Inline { .. } => None,
+        }
+    }
+
+    fn tracked_window_mut(&mut self, range: std::ops::Range<usize>) -> Option<&mut [T]> {
+        match self {
+            Self::Tracked(values) => values.get_mut(range),
+            // Verified straight inline roots cannot perform a user call.
+            Self::Inline { .. } => None,
+        }
+    }
+
+    fn last_mut(&mut self) -> Option<&mut T> {
+        let index = self.len().checked_sub(1)?;
+        self.get_mut(index)
+    }
+
+    fn try_push(&mut self, value: T) -> Result<(), &'static str> {
+        match self {
+            Self::Tracked(values) => values.try_push(value),
+            Self::Inline { slots, len } => {
+                let slot = slots
+                    .get_mut(*len)
+                    .ok_or("invalid verified inline scratch extent")?;
+                *slot = Some(value);
+                *len += 1;
+                Ok(())
+            }
+        }
+    }
+
+    fn pop(&mut self) -> Option<T> {
+        match self {
+            Self::Tracked(values) => values.pop(),
+            Self::Inline { slots, len } => {
+                *len = len.checked_sub(1)?;
+                slots[*len].take()
+            }
+        }
+    }
+
+    fn truncate(&mut self, to: usize) {
+        match self {
+            Self::Tracked(values) => values.truncate(to),
+            Self::Inline { slots, len } => {
+                if to < *len {
+                    for slot in &mut slots[to..*len] {
+                        *slot = None;
+                    }
+                    *len = to;
+                }
+            }
+        }
+    }
+}
+
 struct Machine<'a> {
     image: &'a Image,
-    regs: TrackedVec<Option<V>>,
-    scopes: TrackedVec<Expression>,
+    regs: Scratch<'a, Option<V>>,
+    scopes: Scratch<'a, Expression>,
     continuations: TrackedVec<Continuation>,
     active: Activation,
     // An authored arm or tail callable inherits its eval-entry reclamation
@@ -261,13 +339,17 @@ pub(super) fn run_closed_root_action(
         let block_mark = eval.frames.len();
         let env = eval.block_frame(scope, suspension.parent, span)?;
         let entry_mark = eval.frames.len();
-        let value = run(
-            eval,
-            suspension.image,
-            suspension.tail,
-            env,
-            (entry_mark, 0),
-        )?;
+        let value = if suspension.image.code.has_straight_root_locals() {
+            run_inline_root(eval, suspension.image, suspension.tail, env, entry_mark)?
+        } else {
+            run(
+                eval,
+                suspension.image,
+                suspension.tail,
+                env,
+                (entry_mark, 0),
+            )?
+        };
         // The independently checked tail can only return a natural
         // scalar or unit; neither can retain its lexical lease.
         eval.finish_frame_scope(block_mark, &value, |_| true);
@@ -277,6 +359,44 @@ pub(super) fn run_closed_root_action(
     let value = result?;
     crate::hir_eval::cancellation::checkpoint(span)?;
     Ok(value)
+}
+
+/// Keep the bounded inline carriers off the normal action/VM stack. The
+/// admitted body cannot transfer to another function or grow a continuation.
+#[inline(never)]
+fn run_inline_root(
+    eval: &mut Eval<'_>,
+    image: &Image,
+    function: FunctionId,
+    env: usize,
+    entry_mark: usize,
+) -> R<V> {
+    use crate::hir::executable::{MAX_ROOT_LOCAL_DEPTH, MAX_ROOT_LOCAL_REGISTERS};
+    const _: () = assert!(
+        size_of::<[Option<Option<V>>; MAX_ROOT_LOCAL_REGISTERS]>()
+            + size_of::<[Option<Expression>; MAX_ROOT_LOCAL_DEPTH]>()
+            <= 8 * 1024
+    );
+    let mut registers = std::array::from_fn::<_, MAX_ROOT_LOCAL_REGISTERS, _>(|_| None);
+    let mut scopes = std::array::from_fn::<_, MAX_ROOT_LOCAL_DEPTH, _>(|_| None);
+    let depth = eval.depth;
+    let mut vm = Machine {
+        image,
+        regs: Scratch::Inline {
+            slots: &mut registers,
+            len: 0,
+        },
+        scopes: Scratch::Inline {
+            slots: &mut scopes,
+            len: 0,
+        },
+        continuations: TrackedVec::new(),
+        active: image.start(function, env, 0, 0),
+        entering_mark: Some(entry_mark),
+    };
+    let result = vm.execute(eval, None);
+    eval.depth = depth;
+    result
 }
 
 pub(super) fn run(
@@ -290,8 +410,8 @@ pub(super) fn run(
     let depth = eval.depth;
     let mut vm = Machine {
         image,
-        regs: TrackedVec::new(),
-        scopes: TrackedVec::new(),
+        regs: Scratch::Tracked(TrackedVec::new()),
+        scopes: Scratch::Tracked(TrackedVec::new()),
         continuations: TrackedVec::new(),
         active: image.start(function, env, 0, 0),
         entering_mark: Some(entry_mark),
@@ -325,8 +445,8 @@ pub(super) fn run_fold<'a>(
     };
     let mut vm = Machine {
         image: entry.image,
-        regs: TrackedVec::new(),
-        scopes: TrackedVec::new(),
+        regs: Scratch::Tracked(TrackedVec::new()),
+        scopes: Scratch::Tracked(TrackedVec::new()),
         continuations: TrackedVec::new(),
         active: entry.image.start(entry.function, entry.env, 0, 0),
         entering_mark: Some(entry.body_mark),
@@ -494,6 +614,13 @@ impl<'a> Machine<'a> {
 
     fn put(&mut self, reg: Reg, value: V, span: Span) -> R<()> {
         let index = self.index(reg, span)?;
+        if self.image.code.has_straight_root_locals() {
+            // Do not lease registers of unvisited later initializers
+            // or the tail before an earlier authored failure can occur.
+            while self.regs.len() <= index {
+                self.regs.try_push(None).map_err(|why| error(span, why))?;
+            }
+        }
         let cell = self
             .regs
             .get_mut(index)
@@ -626,8 +753,10 @@ impl<'a> Machine<'a> {
                         .map_err(|why| error(span, why))?;
                     if self.active.fresh {
                         let desc = &self.image.code.functions[self.active.function.0 as usize];
-                        for _ in usize::from(desc.arity)..desc.register_count() {
-                            self.regs.try_push(None).map_err(|why| error(span, why))?;
+                        if !self.image.code.has_straight_root_locals() {
+                            for _ in usize::from(desc.arity)..desc.register_count() {
+                                self.regs.try_push(None).map_err(|why| error(span, why))?;
+                            }
                         }
                         self.active.fresh = false;
                         match desc.origin {
@@ -650,6 +779,18 @@ impl<'a> Machine<'a> {
                         let (env, symbol) = self.binding(eval.p, binding, span)?;
                         eval.load_at(env, instruction.source, symbol, span)?
                     };
+                    self.put(dest, value, span)?;
+                }
+                Instruction::PrepareRootLocal { slot, span } => {
+                    eval.prepare_slot(self.active.env, usize::from(slot), span)?;
+                }
+                Instruction::StoreRootLocal { slot, source, span } => {
+                    let value = self.take(source, span)?;
+                    eval.put_slot(self.active.env, usize::from(slot), value, span)?;
+                    eval.record(Event::VmRootLocalBind);
+                }
+                Instruction::ReadRootLocal { dest, slot } => {
+                    let value = eval.load_current_slot(self.active.env, usize::from(slot), span)?;
                     self.put(dest, value, span)?;
                 }
                 Instruction::Reference { dest, function } => {
@@ -702,7 +843,7 @@ impl<'a> Machine<'a> {
                             )?;
                             let window = self
                                 .regs
-                                .get_mut(first..first + call.operands.len())
+                                .tracked_window_mut(first..first + call.operands.len())
                                 .ok_or_else(|| {
                                     invariant(span, "invalid verified call register window")
                                 })?;

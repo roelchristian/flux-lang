@@ -716,7 +716,7 @@ fn closed_root_action_owns_a_verified_scalar_tail() {
 fn closed_root_action_declines_other_action_or_binding_contracts() {
     for source in [
         "value := 1n\n! =>\n    value\n",
-        "! =>\n    value := 1n\n    value\n",
+        "! =>\n    value := [1n]\n    # value\n",
         "!^ =>\n    ! print 1n\n",
         "!^ =>\n    1n\n",
     ] {
@@ -728,4 +728,121 @@ fn closed_root_action_declines_other_action_or_binding_contracts() {
             "{source}"
         );
     }
+}
+
+#[test]
+fn closed_root_locals_verify_storage_order_visibility_and_provenance() {
+    let source = "! =>\n    base := 20n\n    next := + base 2n\n    + base next\n";
+    with_image(source, |ir, image| {
+        assert!(image.closed_root_action().is_some());
+        assert!(image.has_straight_root_locals());
+        let positions = |predicate: fn(&Instruction) -> bool| {
+            image
+                .code
+                .iter()
+                .enumerate()
+                .filter_map(|(index, item)| predicate(&item.op).then_some(index))
+                .collect::<Vec<_>>()
+        };
+        let prepare = positions(|op| matches!(op, Instruction::PrepareRootLocal { .. }));
+        let store = positions(|op| matches!(op, Instruction::StoreRootLocal { .. }));
+        let read = positions(|op| matches!(op, Instruction::ReadRootLocal { .. }));
+        assert_eq!((prepare.len(), store.len(), read.len()), (2, 2, 3));
+        assert!(prepare[0] < store[0] && store[0] < prepare[1]);
+        assert!(prepare[1] < read[0] && read[0] < store[1] && store[1] < read[1]);
+
+        for (at, replacement) in [
+            (
+                prepare[0],
+                Instruction::PrepareRootLocal {
+                    slot: 1,
+                    span: Span::at(9),
+                },
+            ),
+            (
+                prepare[0],
+                Instruction::PrepareRootLocal {
+                    slot: 0,
+                    span: Span::at(0),
+                },
+            ),
+            (
+                store[0],
+                Instruction::StoreRootLocal {
+                    slot: 1,
+                    source: Reg(0),
+                    span: Span::at(9),
+                },
+            ),
+            (
+                store[0],
+                Instruction::StoreRootLocal {
+                    slot: 0,
+                    source: Reg(1),
+                    span: Span::at(9),
+                },
+            ),
+            (
+                read[0],
+                Instruction::ReadRootLocal {
+                    dest: Reg(3),
+                    slot: 1,
+                },
+            ),
+        ] {
+            let mut forged = lower::module(ir).unwrap();
+            forged.code[at].op = replacement;
+            assert!(verify::module(ir, &forged).is_err(), "instruction {at}");
+        }
+        let mut forged = lower::module(ir).unwrap();
+        let result = forged.functions[0].result;
+        forged.functions[0].registers =
+            vec![result; MAX_ROOT_LOCAL_REGISTERS + 1].into_boxed_slice();
+        assert!(verify::module(ir, &forged).is_err());
+        let mut forged = lower::module(ir).unwrap();
+        forged.code.swap(store[0], prepare[1]);
+        assert!(verify::module(ir, &forged).is_err());
+    });
+}
+
+#[test]
+fn closed_root_locals_decline_forward_uses_and_unsupported_blocks() {
+    let mut too_many = "! =>\n".to_owned();
+    for i in 0..=MAX_ROOT_LOCALS {
+        too_many.push_str(&format!("    slot{i} := 1n\n"));
+    }
+    too_many.push_str("    slot0\n");
+    for source in [
+        too_many.as_str(),
+        "! =>\n    value := [1n]\n    # value\n",
+        "! =>\n    inc(x:n):n := + x 1n\n    inc 1n\n",
+        "! =>\n    value := ? 1b 1n 0n\n    value\n",
+    ] {
+        let parsed = crate::parser::parse(source).unwrap();
+        let prepared = prepare(&parsed, Mode::Script).unwrap();
+        assert!(lower::module(prepared.execution_ir()).is_none(), "{source}");
+    }
+    // A wide sequence of shallow definitions exceeds the register
+    // proof without depending on the test thread's frontend stack.
+    let mut register_heavy = "! =>\n".to_owned();
+    for i in 0..MAX_ROOT_LOCALS {
+        register_heavy.push_str(&format!("    slot{i} := + (+ 1n 2n) 3n\n"));
+    }
+    register_heavy.push_str("    slot0\n");
+    let parsed = crate::parser::parse(&register_heavy).unwrap();
+    assert!(lower::module(prepare(&parsed, Mode::Script).unwrap().execution_ir()).is_none());
+
+    let source = "! =>\n    first := 1n\n    second := first\n    second\n";
+    with_image(source, |ir, image| {
+        let mut source = ir.program().clone();
+        let root = source.entry.unwrap();
+        let ExprKind::Block { steps, .. } = &mut source.arena[root.0].kind else {
+            unreachable!()
+        };
+        steps.swap(0, 1);
+        if let Ok(admitted) = ExecutionIr::admit(&source) {
+            assert!(lower::module(admitted).is_none());
+            assert!(verify::module(admitted, &image).is_err());
+        }
+    });
 }
