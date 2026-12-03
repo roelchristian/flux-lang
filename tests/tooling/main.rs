@@ -12,6 +12,7 @@ mod derivatio;
 mod elevatio;
 mod instrumenta;
 mod layout;
+mod mathematica;
 mod operation_catalogue;
 mod repl;
 

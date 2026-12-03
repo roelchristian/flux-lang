@@ -38,6 +38,7 @@ pub(super) fn module(ir: ExecutionIr<'_>, image: &ExecutableModule) -> Result<()
                     | Callee::Stream(_)
                     | Callee::Query(_)
                     | Callee::Traversal(_)
+                    | Callee::Spectral(_)
             )
         })
     {
@@ -1226,6 +1227,20 @@ impl<'a> Verify<'a> {
                         if self.image.islands
                             && TraversalSite::supports(*op)
                             && TraversalSite::admit(self.source, id, &self.captura, |body| {
+                                let function = *self.bodies.get(&body)?;
+                                let code = self.image.functions.get(function.0 as usize)?;
+                                (code.arity == 1
+                                    && code.variables.is_empty()
+                                    && self.image.capture_heads(function).next().is_none())
+                                .then_some(function)
+                            }) == Some(actual) =>
+                    {
+                        false
+                    }
+                    (Target::Builtin(op), Callee::Spectral(actual))
+                        if self.image.islands
+                            && SpectralSite::supports(*op)
+                            && SpectralSite::admit(self.source, id, &self.captura, |body| {
                                 let function = *self.bodies.get(&body)?;
                                 let code = self.image.functions.get(function.0 as usize)?;
                                 (code.arity == 1

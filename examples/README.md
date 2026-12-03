@@ -89,7 +89,12 @@ arithmetic, separate frames and one declared broadcast relation. Move on to
 [empty and ordered cases](modules/algebra/contraction-edges.flx),
 [numerical plans](mathematics/numerical-plans.flx),
 [exact linear systems](mathematics/linear-systems.flx) and
-[real least-squares fitting](mathematics/least-squares.flx). [Bratu](mathematics/bratu.flx)
+[real least-squares fitting](mathematics/least-squares.flx).
+[Batched mathematics](mathematics/batched/demo.flx) uses trailing rank cells
+for means and determinants, then explicitly traverses and stacks the
+matrix results of inverse, solve and QR.
+
+[Bratu](mathematics/bratu.flx)
 checks Chebyshev differentiation against a cubic, then finds and verifies both
 solution branches with a bounded Newton iteration. [Hamiltonian](mathematics/hamiltonian.flx)
 compares a dense contraction with matrix-free stencil application and

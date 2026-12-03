@@ -912,6 +912,10 @@ impl<'a> Lower<'a> {
                             TraversalSite::admit(self.source, id, &self.captura, owner)
                         {
                             Callee::Traversal(site)
+                        } else if let Some(site) =
+                            SpectralSite::admit(self.source, id, &self.captura, owner)
+                        {
+                            Callee::Spectral(site)
                         } else {
                             Callee::Native(
                                 super::super::NativeKernelSite::admit(
@@ -1275,6 +1279,7 @@ impl<'a> Lower<'a> {
                 || StreamSite::can_stage(op)
                 || QuerySite::can_stage(op)
                 || TraversalSite::supports(op)
+                || SpectralSite::supports(op)
                 || ready_packed::body(self.source, origin, body)
                 || super::super::SeededSite::admit(ExecutionIr::from_prepared(self.source), body)
                     .is_some()

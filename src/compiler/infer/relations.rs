@@ -10,6 +10,7 @@ use std::{
 
 type Id = usize;
 
+#[derive(Clone)]
 struct Relation {
     op: &'static str,
     operands: Vec<Type>,
@@ -18,7 +19,7 @@ struct Relation {
     vars: BTreeSet<u32>,
 }
 
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub(super) struct Relations {
     next: Id,
     pending: BTreeMap<Id, Relation>,
@@ -30,6 +31,7 @@ pub(super) struct Relations {
 
 // Most metavariables belong to just one overload. Keep that first subscriber
 // inline without a tree allocation, and retain ascending order for shared ones.
+#[derive(Clone)]
 struct Watchers {
     first: Id,
     rest: BTreeSet<Id>,

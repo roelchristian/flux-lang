@@ -39,12 +39,15 @@ pub(super) fn resolve_impl(p: &Program, retain_shape: bool) -> Result<Resolution
         .map(|(id, _, span)| (id, span))
         .collect();
     for &owner in standard_errors::OWNERS {
-        if owner != "ioerr"
-            && !p
-                .imports
+        let visible = owner == "ioerr"
+            || p.imports
                 .iter()
-                .any(|m| standard_owners(m).contains(&owner))
-        {
+                .any(|m| standard_owners(m).contains(&owner));
+        // Complex array algebra can return linerr without the lin module
+        // being imported. Install its runtime constructors, but don't
+        // shadow another namespace's existing bare error alternatives.
+        let used_by_complex = owner == "linerr" && p.imports.iter().any(|m| m == "cx");
+        if !visible && !used_by_complex {
             continue;
         }
         let owner_id =
@@ -53,6 +56,9 @@ pub(super) fn resolve_impl(p: &Program, retain_shape: bool) -> Result<Resolution
             let id = r.fresh(v.name, SymbolKind::Constructor(v.payload.len()), 0);
             r.out.owners.insert(id, owner_id);
             r.out.standard.push((owner, v.name, id));
+            if !visible {
+                continue;
+            }
             // Preserve the earlier native binding when new families share
             // a variant name. Both remain available by their module qualifier.
             r.standard_visible.entry(v.name.to_owned()).or_insert(id);

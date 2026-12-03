@@ -11,6 +11,8 @@ mod query_site;
 mod ready_packed;
 mod seeded_graph;
 mod shape_call;
+mod spectral_site;
+pub(crate) use spectral_site::SpectralSite;
 mod startup;
 mod stream_site;
 pub(crate) use stream_site::StreamSite;
@@ -217,6 +219,7 @@ pub(crate) enum Callee {
     Stream(StreamSite),
     Query(QuerySite),
     Traversal(TraversalSite),
+    Spectral(SpectralSite),
     Direct(FunctionId),
     Shaped(ShapeSite),
     Indirect,

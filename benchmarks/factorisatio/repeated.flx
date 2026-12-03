@@ -1,0 +1,58 @@
+<< lin
+
+missing:?(array[r] -> array[r]^linerr) := ?0
+no_array:?array[r] := ?0
+
+a := |: (form [3n 3n] [0r 1r 2r 2r 1r 0r 1r 0r 1r])
+b := form [3n] [7r 3r 5r]
+rhs_columns := |: (form [2n 3n] [7r 3r 5r 10r 3r 0r])
+
+-- Returning a factory result does not retain the source binding frame.
+pivoted(m: array[r]): (array[r] -> array[r]^linerr)^linerr :=
+    lin.lu_solver m
+
+lu := ^= pivoted a =>
+    _ : ?! missing
+lv := ^= @ lu b =>
+    _ : ?! no_array
+lm := ^= @ lu rhs_columns =>
+    _ : ?! no_array
+legacy_lm := ^= lin.solve a rhs_columns =>
+    _ : ?! no_array
+
+design := form [4n 2n] [1r 1r 1r -1r 1r 1r 1r -1r]
+y := form [4n] [5r -1r 5r -1r]
+obs_columns := |: (form [2n 4n] [5r -1r 5r -1r 6r -1r 4r -5r])
+qr := ^= lin.qr_solver 1e-12r design =>
+    _ : ?! missing
+qv := ^= @ qr y =>
+    _ : ?! no_array
+qm := ^= @ qr obs_columns =>
+    _ : ?! no_array
+legacy_qm := ^= lin.lstsq 1e-12r design obs_columns =>
+    _ : ?! no_array
+
+spd := form [2n 2n] [4r 2r 2r 5r]
+z := form [2n] [8r 12r]
+spd_columns := |: (form [2n 2n] [8r 12r -2r 11r])
+chol := ^= lin.cholesky_solver spd =>
+    _ : ?! missing
+cv := ^= @ chol z =>
+    _ : ?! no_array
+cm := ^= @ chol spd_columns =>
+    _ : ?! no_array
+
+!^ =>
+    ! print (,. lv)
+    ! print (,. lm)
+    ! print (dim lm, == lm legacy_lm)
+    ! print (,. qv)
+    ! print (,. qm)
+    ! print (dim qm, == qm legacy_qm)
+    ! print (,. cv)
+    ! print (,. cm)
+    ! print dim cm
+    ! print (@ chol (form [1n] [0r]))
+    again := ^= @ chol z =>
+        _ : ?! no_array
+    ! print (== again cv)

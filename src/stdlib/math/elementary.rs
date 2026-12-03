@@ -38,13 +38,8 @@ fn real(op: CoreOp, x: f64) -> NumericResult<V> {
         MathRecip if x == 0.0 => Err(DIV_BY_ZERO),
         MathRecip => finite(x.recip()),
         _ => {
-            let r = match op {
-                MathFloor => x.floor(),
-                MathCeil => x.ceil(),
-                MathTrunc => x.trunc(),
-                MathRound => x.round_ties_even(),
-                _ => return Err("unknown checked elementary operation"),
-            };
+            let r = crate::hir_eval::numeric::real_lane::round(op, x)
+                .ok_or("unknown checked elementary operation")?;
             integer(wide::from_real(r)?.to_integer())
         }
     }
