@@ -35,7 +35,8 @@ pub(super) fn execution_scope<T>(run: impl FnOnce() -> T) -> Result<T, String> {
         max_input_bytes: bytes("FLUX_MAX_INPUT_BYTES")?,
         max_output_bytes: bytes("FLUX_MAX_OUTPUT_BYTES")?,
     };
-    Ok(frame_limit.during(|| io.during(run)))
+    let registrum = std::env::var_os("FLUX_REGISTRUM").is_some_and(|value| value == "1");
+    Ok(frame_limit.during(|| io.during(|| flux_lang::hir_eval::with_registrum(registrum, run))))
 }
 
 pub(super) fn runtime_options() -> Result<RuntimeOptions, String> {

@@ -20,6 +20,9 @@ for later snapshots.
 
 ## Unreleased
 
+- **Machina VII (0.91.03):** Execute the verified closed scalar register image
+  with iterative continuations behind the developer-only Registrum switch.
+
 - **0.90.01:** Lift direct complex and named scalar calls over
   sequences or dense arrays, preserving strict alignment and broadcasting.
 - **0.90.02:** Add explicit `:cx` conversion for numeric scalars,

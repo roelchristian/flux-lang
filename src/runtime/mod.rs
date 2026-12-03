@@ -64,8 +64,6 @@ use arithmetic::{
     real_of, scalar_binary, stats, subtract_work, to_exact, Domain, Exact, NumericResult,
     DIV_BY_ZERO, OVERFLOW,
 };
-#[doc(hidden)]
-pub use engine::ExecutionMetrics;
 use engine::{
     error, fun_arg, inner_type, invariant, operation_arity, succeeded, Control, Eval, Failure, R,
 };
@@ -83,6 +81,8 @@ pub(crate) use engine::{
     view_presented_with_host_options_prevalidated, view_timed_with_host_options_prevalidated,
     view_with_host_options_prevalidated,
 };
+#[doc(hidden)]
+pub use engine::{with_registrum, ExecutionMetrics};
 use value::{
     as_bool, as_seq, canonical_key_work, check_write_cell, collection, column_rows, equal,
     equal_metered, find_key, function, key_metered, key_with_budget, layout, named, order,

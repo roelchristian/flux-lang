@@ -77,7 +77,15 @@ impl Eval<'_> {
             if matches!(n.kind, ExprKind::Call(Target::Builtin(_), _)) {
                 embedded_guard = Some(n.span);
             }
-            match self.with_expression(n.span, |eval| eval.eval_kind(id, env, &mut mark))? {
+            let evaluated = if let Some((image, function)) = self
+                .executable
+                .and_then(|image| image.body(id).map(|f| (image, f)))
+            {
+                super::scalar_vm::run(self, image, function, env, mark).map(Evaluation::Value)
+            } else {
+                self.with_expression(n.span, |eval| eval.eval_kind(id, env, &mut mark))
+            };
+            match evaluated? {
                 Evaluation::Guarded(body, scope) => {
                     retained += 1;
                     if retained >= self.max_depth {
@@ -521,45 +529,49 @@ impl Eval<'_> {
         }))
     }
 
+    pub(super) fn eval_literal(&self, v: &Literal, checked: &Type, env: usize, s: Span) -> R<V> {
+        let convert = |message| error(s, message);
+        Ok(match v {
+            Literal::Integer(i) => {
+                let ty = self.type_at(checked, env);
+                if ty == Type::Prim(Prim::R) {
+                    finite(*i as f64).map_err(convert)?
+                } else {
+                    let d = domain(&ty)
+                        .ok_or_else(|| error(s, "integer literal has no checked numeric domain"))?;
+                    if d == Domain::Decimal {
+                        decimal::decimal_literal(&i.to_string()).map_err(convert)?
+                    } else {
+                        V::Exact(Exact::integer(*i, d).as_domain(d).map_err(convert)?)
+                    }
+                }
+            }
+            Literal::Numeric(text) => {
+                let ty = self.type_at(checked, env);
+                if text.ends_with('r') || ty == Type::Prim(Prim::R) {
+                    let raw = text.strip_suffix('r').unwrap_or(text);
+                    finite(raw.parse().map_err(|_| error(s, "invalid real literal"))?)
+                        .map_err(convert)?
+                } else {
+                    parse_exact(text, &ty).map_err(convert)?
+                }
+            }
+            Literal::Bool(b) => V::Bool(*b),
+            Literal::String(text) => crate::hir_eval::value::Text::copy(text)
+                .map(V::String)
+                .map_err(|why| error(s, why))?,
+            Literal::Char(c) => V::Char(*c),
+            Literal::Unit => V::Unit,
+        })
+    }
+
     fn eval_noncall(&mut self, id: ExprId, env: usize) -> R<Evaluation> {
         let p = self.p;
         let n = p.node(id);
         let s = n.span;
         let convert = |message| error(s, message);
         Ok(Evaluation::Value(match &n.kind {
-            ExprKind::Literal(v) => match v {
-                Literal::Integer(i) => {
-                    let ty = self.type_at(&n.ty, env);
-                    if ty == Type::Prim(Prim::R) {
-                        finite(*i as f64).map_err(convert)?
-                    } else {
-                        let d = domain(&ty).ok_or_else(|| {
-                            error(s, "integer literal has no checked numeric domain")
-                        })?;
-                        if d == Domain::Decimal {
-                            decimal::decimal_literal(&i.to_string()).map_err(convert)?
-                        } else {
-                            V::Exact(Exact::integer(*i, d).as_domain(d).map_err(convert)?)
-                        }
-                    }
-                }
-                Literal::Numeric(text) => {
-                    let ty = self.type_at(&n.ty, env);
-                    if text.ends_with('r') || ty == Type::Prim(Prim::R) {
-                        let raw = text.strip_suffix('r').unwrap_or(text);
-                        finite(raw.parse().map_err(|_| error(s, "invalid real literal"))?)
-                            .map_err(convert)?
-                    } else {
-                        parse_exact(text, &ty).map_err(convert)?
-                    }
-                }
-                Literal::Bool(b) => V::Bool(*b),
-                Literal::String(text) => crate::hir_eval::value::Text::copy(text)
-                    .map(V::String)
-                    .map_err(|why| error(s, why))?,
-                Literal::Char(c) => V::Char(*c),
-                Literal::Unit => V::Unit,
-            },
+            ExprKind::Literal(v) => self.eval_literal(v, &n.ty, env, s)?,
             ExprKind::Load(sid) => self.load_at(env, id, *sid, s)?,
             ExprKind::Reference(Target::Symbol(sid)) => self.load_at(env, id, *sid, s)?,
             ExprKind::Reference(Target::Constructor(id)) => {

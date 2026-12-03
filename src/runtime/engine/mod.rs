@@ -24,7 +24,10 @@ pub use measure::ExecutionMetrics;
 mod ordered;
 mod primitives;
 mod projected_sort;
+mod scalar_vm;
 mod shape;
+#[doc(hidden)]
+pub use scalar_vm::with_registrum;
 
 pub(super) use contexts::Suspension;
 pub(super) use control::{error, invariant, succeeded, Control, Failure, R};
@@ -84,6 +87,7 @@ pub(in crate::hir_eval) struct Eval<'a> {
     pub(in crate::hir_eval) numerical_metrics: Option<NumericalMetrics>,
     resource_watermarks: Option<ResourceWatermarks>,
     execution_metrics: Option<&'a measure::Counters>,
+    executable: Option<&'a scalar_vm::Image>,
 }
 
 impl Eval<'_> {
@@ -127,7 +131,7 @@ impl Eval<'_> {
             && self.native_stack_used() <= 64 * 1024
     }
 
-    fn with_expression<T>(&mut self, span: Span, run: impl FnOnce(&mut Self) -> R<T>) -> R<T> {
+    fn enter_expression(&mut self, span: Span) -> R<()> {
         self.tick(span)?;
         if self.depth >= self.max_depth {
             return Err(error(
@@ -142,6 +146,11 @@ impl Eval<'_> {
         if let Some(watermarks) = &mut self.resource_watermarks {
             watermarks.peak_expression_depth = watermarks.peak_expression_depth.max(self.depth);
         }
+        Ok(())
+    }
+
+    fn with_expression<T>(&mut self, span: Span, run: impl FnOnce(&mut Self) -> R<T>) -> R<T> {
+        self.enter_expression(span)?;
         let result = run(self);
         self.depth -= 1;
         result
