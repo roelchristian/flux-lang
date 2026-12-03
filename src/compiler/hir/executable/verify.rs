@@ -3,6 +3,9 @@
 //! also proves register initialization: every read consumes a verified
 //! formal, global, or completed child; an arm-local register cannot escape
 //! except through its case result move.
+#[cfg(test)]
+mod tests;
+
 use super::*;
 use crate::{
     hir::{Definition, ExprKind, HirProgram, Target},
@@ -370,6 +373,9 @@ impl<'a> Verify<'a> {
                 next_register: owner.formals.len(),
             };
             let result = self.expression(owner.body, &mut frame, 0, None)?;
+            if info.registers.get(usize::from(result.0)) != Some(&info.result) {
+                return Err(invalid("function return register type mismatch"));
+            }
             self.expect(owner.body, &frame, Instruction::Return(result))?;
             if self.pc != end || frame.next_register != info.registers.len() {
                 return Err(invalid("unowned instruction or register in function"));
