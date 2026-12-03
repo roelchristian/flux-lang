@@ -1,0 +1,49 @@
+<< arr
+<< math
+
+--- A 2×2 interior grid for a coupled harmonic oscillator. The spacing is
+--- one, so -Δ/2 contributes 2 on the diagonal and -0.5 per neighbour.
+
+grid := 2n
+indices := .. 0n (- (* grid grid) 1n)
+row(i: n): z := : z (// i grid)
+col(i: n): z := : z (% i grid)
+
+potential(i: n): r :=
+    x := - (: r (row i)) 0.5r
+    y := - (: r (col i)) 0.5r
+    + (/ (+ (* x x) (* y y)) 2r) (* 0.3r (* x y))
+
+element(i: n, j: n): r :=
+    distance := + (| (- (row i) (row j))) (| (- (col i) (col j)))
+    ? =>
+        = i j : + 2r (potential i)
+        = distance 1z : -0.5r
+        _ : 0r
+
+matrix := [|element i j ; i: indices, j: indices]
+
+--- Each corner of this grid has just two neighbours. The gather lists
+--- encode the same stencil without materialising the matrix.
+
+horizontal := [2n 1n 4n 3n]
+vertical := [3n 4n 1n 2n]
+diagonal := [|+ 2r (potential i) ; i: indices]
+
+apply(v: array[r]): array[r] :=
+    adjacent := + (?! arr.gather 1n horizontal v) (?! arr.gather 1n vertical v)
+    - (* diagonal v) (* 0.5r adjacent)
+
+close(a: array[r], b: array[r]): b :=
+    < (?! >/ (,. (| (- a b)))) 1e-12r
+
+seed := [|1r -2r 3r 4r]
+
+-- Even parity reduces this grid to a 2×2 block with off-diagonal -1.
+
+energy := - 2.25r (math.sqrt (+ 1r (* 0.075r 0.075r)))
+ratio := - 2.325r energy
+eigenvector := [|1r ratio ratio 1r]
+
+!^ =>
+    ! print (close (+/*[2 1] matrix seed) (apply seed), close (apply eigenvector) (* energy eigenvector))

@@ -1,0 +1,22 @@
+<< math
+<< rng
+<< stream
+
+--- Count samples in one quadrant of a unit circle without materializing
+--- random samples. The only state is the explicit generator and count.
+
+sample(acc: (rngstate, n), unused: n): (rngstate, n) :=
+    (current, hits) := acc
+    (x, next) := rng.real current
+    (y, after) := rng.real next
+    inside := <= (+ (* x x) (* y y)) 1r
+    (after, + hits (? inside 1n 0n))
+
+estimate(draws: n): (n, b) ^ staterr := ^ =>
+    seed := ^? rng.seed 2026n
+    (_, hits) := stream.foldwith sample (seed, 0n) (stream.range 0n draws)
+    pi := / (* 4r (: r hits)) (: r draws)
+    (hits, < (| (- pi math.pi)) 0.15r)
+
+!^ =>
+    ! print (estimate 4096n)

@@ -11,6 +11,7 @@ pub(crate) enum AlgebraInput {
     DenseReal,
     RealOperator,
     EigshOptions,
+    DenseComplex,
 }
 
 impl AlgebraInput {
@@ -27,6 +28,7 @@ impl AlgebraInput {
                 ("max_restarts", Type::Prim(Prim::N)),
                 ("tolerance", Type::Prim(Prim::R)),
             ]),
+            Self::DenseComplex => Type::dense_array(Type::Prim(Prim::Cx)),
         }
     }
 
@@ -78,8 +80,11 @@ enum AlgebraOutput {
     RitzPairs,
     Lu,
     Qr,
+    Solver,
     Complex,
     ComplexComponent,
+    ComplexInner,
+    ComplexMatrix,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -139,10 +144,18 @@ impl AlgebraSignature {
         use AlgebraOutput::*;
         let p = Type::Prim;
         let array = Type::dense_array;
+        let failure = || {
+            Type::Nominal(NominalId {
+                name: "linerr".to_owned(),
+                id: crate::standard_errors::owner_id("linerr").expect("standard linear error"),
+            })
+        };
         let value = match self.output {
             Eye => return Some(array(p(Prim::Z))),
             Complex => return Some(p(Prim::Cx)),
             ComplexComponent => return Some(p(Prim::R)),
+            ComplexInner => p(Prim::Cx),
+            ComplexMatrix => array(p(Prim::Cx)),
             Same => numeric.clone(),
             SameArray => array(numeric.clone()),
             Real => p(Prim::R),
@@ -172,14 +185,12 @@ impl AlgebraSignature {
                 ("u", real_array()),
             ]),
             Qr => record([("q", real_array()), ("r", real_array())]),
+            Solver => Type::Fun(
+                Box::new(real_array()),
+                Box::new(Type::Result(Box::new(real_array()), Box::new(failure()))),
+            ),
         };
-        Some(Type::Result(
-            Box::new(value),
-            Box::new(Type::Nominal(NominalId {
-                name: "linerr".to_owned(),
-                id: crate::standard_errors::owner_id("linerr").expect("standard linear error"),
-            })),
-        ))
+        Some(Type::Result(Box::new(value), Box::new(failure())))
     }
 }
 
@@ -206,6 +217,9 @@ macro_rules! with_algebra_catalog {
             LinEigvalshRange, "lin.eigvalsh_range", Collection, [Natural, Natural, DenseReal] -> RealArray;
             LinEighRange, "lin.eigh_range", Collection, [Natural, Natural, DenseReal] -> Eigh;
             LinEigshApply, "lin.eigsh_apply", Collection, [Natural, Natural, RealOperator, EigshOptions] -> RitzPairs;
+            LinLuSolver, "lin.lu_solver", Collection, [DenseReal] -> Solver;
+            LinQrSolver, "lin.qr_solver", Collection, [Real, DenseReal] -> Solver;
+            LinCholeskySolver, "lin.cholesky_solver", Collection, [DenseReal] -> Solver;
             CxMake, "cx.make", Scalar, [Real, Real] -> Complex;
             CxRe, "cx.re", Scalar, [Complex] -> ComplexComponent;
             CxIm, "cx.im", Scalar, [Complex] -> ComplexComponent;
@@ -217,6 +231,9 @@ macro_rules! with_algebra_catalog {
             CxPolar, "cx.polar", Scalar, [Real, Real] -> Complex;
             CxExp, "cx.exp", Scalar, [Complex] -> Complex;
             CxLn, "cx.ln", Scalar, [Complex] -> Complex;
+            CxDot, "cx.dot", Reduction, [DenseComplex, DenseComplex] -> ComplexInner;
+            CxMatMul, "cx.mul", Collection, [DenseComplex, DenseComplex] -> ComplexMatrix;
+            CxAdjoint, "cx.adjoint", Collection, [DenseComplex] -> ComplexMatrix;
         }
     };
 }

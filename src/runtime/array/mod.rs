@@ -9,11 +9,14 @@ use crate::hir_eval::resources::SharedValues;
 mod algebra;
 pub(super) mod aligned;
 pub(super) mod builder;
+mod diagonal;
+pub(in crate::hir_eval) use diagonal::Diagonal;
 pub(super) mod packed;
 pub(super) mod sequence;
 mod storage;
 mod tensor;
 
+pub(in crate::hir_eval) use algebra::ordered_matrix_product;
 use algebra::{axis, last_axis, LaneOp};
 pub(super) use storage::{checked_volume, Dense};
 use storage::{volume, Storage};
@@ -146,6 +149,14 @@ fn broadcast_indices<'a>(
         }
         (x, y)
     })
+}
+
+/// Complex contractions reuse the checked ordered product/add loop.
+pub(in crate::hir_eval) fn contract_complex(
+    left: impl Iterator<Item = V>,
+    right: impl Iterator<Item = V>,
+) -> NumericResult<V> {
+    algebra::contracted(left, right, &Type::Prim(crate::types::Prim::Cx))
 }
 
 fn expect_dense(arg: &V) -> NumericResult<&Dense> {
@@ -545,7 +556,7 @@ pub(super) fn apply(
             eval,
             span,
         ),
-        (ArrayDiag, [a], [_]) => algebra::diag(dense(a, span)?, span),
+        (ArrayDiag, [a], [_]) => diagonal::view(dense(a, span)?, span),
         _ => Err(invariant(span, "invalid checked array operands")),
     }
 }

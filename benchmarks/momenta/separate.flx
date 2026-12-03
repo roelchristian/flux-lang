@@ -1,0 +1,6 @@
+<< stat
+
+sample := form [500n] (.. 1z 500z)
+
+!^ =>
+    ! print (# sample, stat.mean sample, stat.var sample, stat.sd sample, stat.quantile 0q sample, stat.quantile 1q sample, stat.quantile 0.25q sample, stat.median sample, stat.quantile 0.75q sample)

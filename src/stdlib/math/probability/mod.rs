@@ -4,7 +4,7 @@ mod discrete;
 mod dyadic;
 mod special;
 
-use crate::hir_eval::resources::WorkBudget;
+use crate::hir_eval::{cancellation::Periodic, resources::WorkBudget};
 use special::Tails;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -17,12 +17,14 @@ pub(crate) enum ProbabilityError {
     Undefined,
     WorkLimit,
     IterationLimit,
+    Cancelled,
 }
 
 /// Logical operation fuel and the independent cap on algorithm iterations.
 pub(crate) struct Work<'a> {
     remaining: &'a WorkBudget,
     iterations: usize,
+    checkpoint: Option<Periodic>,
 }
 
 impl<'a> Work<'a> {
@@ -30,10 +32,22 @@ impl<'a> Work<'a> {
         Self {
             remaining,
             iterations,
+            checkpoint: None,
+        }
+    }
+
+    pub(in crate::hir_eval) fn polled(remaining: &'a WorkBudget, iterations: usize) -> Self {
+        Self {
+            remaining,
+            iterations,
+            checkpoint: Some(Periodic::new()),
         }
     }
 
     fn charge(&mut self, units: usize) -> Result<(), ProbabilityError> {
+        if let Some(checkpoint) = &self.checkpoint {
+            checkpoint.step().map_err(|_| ProbabilityError::Cancelled)?;
+        }
         self.remaining
             .charge(units)
             .map_err(|_| ProbabilityError::WorkLimit)

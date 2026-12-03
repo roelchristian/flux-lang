@@ -301,35 +301,43 @@ fn evaluate_observed(
             peak_expression_depth: 0,
         }),
     };
-    if let Some((image, startup)) = startup {
-        super::initium::execute(&mut eval, image, &startup)?;
-    } else {
-        // Type-directed contextual calls are not in the authored SCC graph.
-        // Install the independently admitted callable shells without evaluating
-        // any of their bodies, then keep the lexical initializer order intact.
-        let early = program.early_callables();
-        if let Some(plan) = &early {
-            for &(group, slot) in &plan.positions {
-                let def = &program.groups[group][slot];
-                cancellation::checkpoint(def.span)?;
-                eval.define_fun(def, 0)?;
-            }
-        }
-        for group in &program.groups {
-            for d in group {
-                if !d.formals.is_empty()
-                    && !early
-                        .as_ref()
-                        .is_some_and(|plan| plan.symbols.contains(&d.symbol))
-                {
-                    eval.define_fun(d, 0)?;
+    {
+        #[cfg(feature = "backend-audit")]
+        let _stage = eval.trace_stage(
+            super::ReferencePhase::EagerInitialization,
+            "host.startup",
+            "initializer",
+        );
+        if let Some((image, startup)) = startup {
+            super::initium::execute(&mut eval, image, &startup)?;
+        } else {
+            // Type-directed contextual calls are not in the authored SCC graph.
+            // Install the independently admitted callable shells without evaluating
+            // any of their bodies, then keep the lexical initializer order intact.
+            let early = program.early_callables();
+            if let Some(plan) = &early {
+                for &(group, slot) in &plan.positions {
+                    let def = &program.groups[group][slot];
+                    cancellation::checkpoint(def.span)?;
+                    eval.define_fun(def, 0)?;
                 }
             }
-            for d in group {
-                if d.formals.is_empty() {
-                    eval.prepare_binding(0, d.symbol, d.span)?;
-                    let v = eval.eval(d.body, 0)?;
-                    eval.put(0, d.symbol, v, d.span)?;
+            for group in &program.groups {
+                for d in group {
+                    if !d.formals.is_empty()
+                        && !early
+                            .as_ref()
+                            .is_some_and(|plan| plan.symbols.contains(&d.symbol))
+                    {
+                        eval.define_fun(d, 0)?;
+                    }
+                }
+                for d in group {
+                    if d.formals.is_empty() {
+                        eval.prepare_binding(0, d.symbol, d.span)?;
+                        let v = eval.eval(d.body, 0)?;
+                        eval.put(0, d.symbol, v, d.span)?;
+                    }
                 }
             }
         }
@@ -340,7 +348,15 @@ fn evaluate_observed(
             source,
             image,
             function,
-        } => super::scalar_vm::run_closed_root_action(&mut eval, image, function, source)?,
+        } => {
+            #[cfg(feature = "backend-audit")]
+            let _stage = eval.trace_stage(
+                super::ReferencePhase::RootForce,
+                "host.verified_root",
+                "root_action",
+            );
+            super::scalar_vm::run_closed_root_action(&mut eval, image, function, source)?
+        }
         RootExecution::NonAction {
             source,
             image,
@@ -353,11 +369,31 @@ fn evaluate_observed(
             eval.reject_non_action_entry(value, program.node(source).span)?
         }
         RootExecution::Reference(id) => {
-            let v = eval.eval(id, 0)?;
+            let v = {
+                #[cfg(feature = "backend-audit")]
+                let _stage = eval.trace_stage(
+                    super::ReferencePhase::RootConstruction,
+                    "host.root_value",
+                    "root_expression",
+                );
+                eval.eval(id, 0)?
+            };
+            #[cfg(feature = "backend-audit")]
+            let _stage = eval.trace_stage(
+                super::ReferencePhase::RootForce,
+                "host.reference_force",
+                "root_action",
+            );
             eval.record(super::measure::Event::HirRootActionEntry);
             eval.execute(v, program.node(id).span)?
         }
     };
+    #[cfg(feature = "backend-audit")]
+    let _stage = eval.trace_stage(
+        super::ReferencePhase::Finalization,
+        "host.completion",
+        "root_return",
+    );
     cancellation::checkpoint(entry_span)?;
     if let (Some(report), Some(mut counters)) = (numerical, eval.numerical_metrics) {
         counters.work_units = options.resources.max_work - eval.fuel.remaining();

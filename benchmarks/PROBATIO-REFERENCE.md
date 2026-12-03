@@ -6,6 +6,9 @@ together with `FLUX_BACKEND_AUDIT=PATH`. An absent reference option leaves
 every legacy sidecar field unchanged. The option without a sidecar has no
 effect; an invalid explicit mode with a sidecar fails before execution.
 
+For bounded per-entry attribution of those counters and the four reproduced
+blockers, see [Probatio V](PROBATIO-V.md).
+
 - `reference_eval_entries` counts calls to the recursive `Eval::eval`
   boundary even when the next step would select a VM image rather than
   dispatch any HIR node. It is distinct from `hir_eval_entries`, the

@@ -11,6 +11,7 @@ pub(super) enum Storage {
     Int(Vec<i64>),
     Nat(Vec<u64>),
     Real(Vec<f64>),
+    Complex(Vec<[f64; 2]>),
 }
 
 impl Storage {
@@ -22,6 +23,7 @@ impl Storage {
             Self::Int(x) => x.len(),
             Self::Nat(x) => x.len(),
             Self::Real(x) => x.len(),
+            Self::Complex(x) => x.len(),
         }
     }
 
@@ -33,6 +35,7 @@ impl Storage {
             Self::Int(x) => exact_i128(i128::from(x[index]), Domain::Integer),
             Self::Nat(x) => exact_i128(i128::from(x[index]), Domain::Natural),
             Self::Real(x) => V::Real(x[index]),
+            Self::Complex(x) => V::Complex(x[index]),
         }
     }
 }
@@ -85,6 +88,13 @@ macro_rules! compact_access {
 
 impl Dense {
     compact_access!(real_slice, real_view, pack_real_reserved, Real, f64);
+    compact_access!(
+        complex_slice,
+        complex_view,
+        pack_complex_reserved,
+        Complex,
+        [f64; 2]
+    );
     compact_access!(int_slice, int_view, pack_int_reserved, Int, i64);
     compact_access!(nat_slice, nat_view, pack_nat_reserved, Nat, u64);
     compact_access!(bool_slice, bool_view, pack_bool_reserved, Bool, bool);
@@ -182,6 +192,20 @@ impl Dense {
                     V::Real(x) => Some(*x),
                     _ => None,
                 }),
+                Some(V::Complex(_)) if cells.iter().all(|cell| matches!(cell, V::Complex(_))) => {
+                    // The already admitted sequence can remain a shared
+                    // dense backing if this optional copy does not fit.
+                    if let Ok(lease) = resources::reserve_for::<[f64; 2]>(len) {
+                        let mut pairs = Vec::new();
+                        if pairs.try_reserve_exact(len).is_ok() {
+                            pairs.extend(cells.iter().map(|cell| match cell {
+                                V::Complex(pair) => *pair,
+                                _ => unreachable!("homogeneous complex input"),
+                            }));
+                            return Self::owned(shape, Storage::Complex(pairs), lease);
+                        }
+                    }
+                }
                 Some(V::Exact(n)) if n.domain == Domain::Integer => {
                     pack_if_homogeneous!(Int, i64, |v: &V| match v {
                         V::Exact(n) if n.domain == Domain::Integer && n.denominator() == 1 => {
@@ -306,6 +330,7 @@ impl Dense {
         }
         match &self.buffer.data {
             Storage::Real(cells) => copy_packed!(Real, cells, f64),
+            Storage::Complex(cells) => copy_packed!(Complex, cells, [f64; 2]),
             Storage::Int(cells) => copy_packed!(Int, cells, i64),
             Storage::Nat(cells) => copy_packed!(Nat, cells, u64),
             Storage::Bool(cells) => copy_packed!(Bool, cells, bool),

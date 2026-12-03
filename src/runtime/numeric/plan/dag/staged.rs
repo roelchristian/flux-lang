@@ -86,7 +86,15 @@ impl Stage {
             return None;
         }
         let step = match operands.as_slice() {
-            [_] => Step::Unary(kernel::unary(*op, domain, domain)?),
+            [_] => {
+                let op = kernel::unary(*op, domain, domain)?;
+                // This plan runs a committed input once; do not speculate
+                // past a numeric failure in an earlier whole-array stage.
+                if matches!(op, Unary::CheckedReal(_)) {
+                    return None;
+                }
+                Step::Unary(op)
+            }
             [_, literal] => {
                 let node = p.arena.get(literal.0)?;
                 let ExprKind::Literal(value) = &node.kind else {

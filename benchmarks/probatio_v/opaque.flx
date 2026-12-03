@@ -1,0 +1,8 @@
+<< stream
+drain(xs: stream[z]): [z] := stream.collect xs
+addone(x:z):z := + x 1z
+src := stream.map &addone (stream.from [1z 2z])
+!^ =>
+    ! print "before"
+    ! print (drain src)
+    ! print "after"

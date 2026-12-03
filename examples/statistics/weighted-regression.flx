@@ -1,0 +1,18 @@
+<< reg
+
+--- Fit y = 1 + 2x. The outlier at x = 2 has zero weight and does not
+--- contribute to the fit or the residual degrees of freedom.
+
+design := [|[1r 0r] [1r 1r] [1r 2r] [1r 3r]]
+response := [|1r 3r 5000r 7r]
+weights := [|1r 2r 0r 3r]
+
+near/2 : r -> r -> b => < (| (- $1 $2)) 1e-10r
+
+weighted := ^ =>
+    .{ coef, rank, df, rss } := ^? reg.wls design response weights 1e-12r
+    (near (?! .: [1n] coef) 1r, near (?! .: [2n] coef) 2r, rank, df, near rss 0r)
+
+!^ =>
+    ! print weighted
+    ! print (reg.wls design response [|0r 0r 0r 0r] 1e-12r)

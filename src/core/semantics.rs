@@ -106,7 +106,24 @@ fn callback_free(op: CoreOp) -> bool {
             | MathAtan
             | MathTanh
             | MathExp
+            | MathExpm1
             | MathLn
+            | MathLog10
+            | MathLog1p
+            | MathTan
+            | MathAsin
+            | MathAcos
+            | MathSinh
+            | MathCosh
+            | MathAsinh
+            | MathAcosh
+            | MathAtanh
+            | MathRad
+            | MathDeg
+            | MathLog
+            | MathPow
+            | MathHypot
+            | MathAtan2
             | Sqrt
             | CheckedDiv
             | CheckedSqrt
