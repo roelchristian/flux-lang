@@ -38,7 +38,7 @@ pub(super) fn check(p: &Program, names: &Resolution, inferred: &mut InferResult)
     let checked_access = inferred
         .operations
         .values()
-        .any(|op| matches!(op, super::Operation::Builtin(name) if name == "arr.get"));
+        .any(|op| matches!(op, super::Operation::Builtin(name) if matches!(name.as_str(), "arr.get" | crate::core::shape::BIND_VECTOR)));
     if !inferred.has_shape_annotations && p.frame_broadcasts.is_empty() && !checked_access {
         return Ok(());
     }
@@ -860,6 +860,37 @@ impl Pass<'_> {
                     }
                 }
                 let facts = args.iter().map(|a| self.expr(a)).collect::<R<Vec<_>>>()?;
+                if matches!(
+                    self.types.operation_of(e),
+                    Some(crate::core::operation::Operation::ScalarLift)
+                ) {
+                    let mut frame = Some(Vec::new());
+                    for (arg, fact) in args.iter().zip(&facts) {
+                        if self
+                            .types
+                            .type_of(arg)
+                            .and_then(Type::array_element)
+                            .is_some()
+                        {
+                            frame = frame
+                                .as_ref()
+                                .zip(fact.array())
+                                .and_then(|(a, b)| broadcast(a, b));
+                        }
+                    }
+                    return Ok(
+                        if self
+                            .types
+                            .type_of(e)
+                            .and_then(Type::array_element)
+                            .is_some()
+                        {
+                            frame.map_or(Fact::Unknown, Fact::Array)
+                        } else {
+                            Fact::Unknown
+                        },
+                    );
+                }
                 if let Some(op) = self.builtin(e) {
                     if op == CoreOp::ArrayGet && self.types.type_of(e) != Some(&Type::Never) {
                         let proved = match facts.as_slice() {
@@ -875,6 +906,21 @@ impl Pass<'_> {
                             return Err(error(
                                 self.span(e),
                                 "arr.get requires statically in-bounds coordinates and a known shape",
+                            ));
+                        }
+                    }
+                    if op == CoreOp::ArrayBindVector && self.types.type_of(e) != Some(&Type::Never)
+                    {
+                        let proved = match facts.as_slice() {
+                            [Fact::Natural(width), Fact::Array(shape)] => {
+                                matches!(shape.as_slice(), [Extent::Exact(n)] if n == width)
+                            }
+                            _ => false,
+                        };
+                        if !proved {
+                            return Err(error(
+                                self.span(e),
+                                "dense binding requires a statically known rank-one extent that matches the pattern",
                             ));
                         }
                     }

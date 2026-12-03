@@ -210,6 +210,109 @@ fn check_arity(expected: usize, received: usize, span: Span) -> Result<(), Error
     Ok(())
 }
 
+fn declared_scalar_signature(scheme: &crate::types::Scheme, arity: usize) -> bool {
+    let scalar = |ty: &Type| {
+        matches!(ty, Type::Prim(_))
+            || (matches!(ty, Type::Var(_))
+                && scheme
+                    .constraints
+                    .iter()
+                    .any(|c| c.ty == *ty && c.class.entails(crate::types::Class::Num)))
+    };
+    let mut rest = &scheme.ty;
+    for _ in 0..arity {
+        let Type::Fun(input, tail) = rest else {
+            return false;
+        };
+        if !scalar(input) {
+            return false;
+        }
+        rest = tail;
+    }
+    scalar(rest)
+}
+
+/// Independently check the unlifted callable and its one-level pointwise
+/// application. A forged witness cannot change the callee's signature or
+/// reinterpret an action, an aggregate or a residual function as a scalar.
+fn scalar_lift_signature(
+    p: &HirProgram,
+    capabilities: &capabilities::CheckedCapabilities<'_>,
+    target: &Target,
+    args: &[ExprId],
+    node: &super::ExprNode,
+) -> Result<(), Error> {
+    let bad = || invalid(node.span, "invalid HIR scalar lifting signature");
+    let sig = node.callee_type.as_ref().ok_or_else(bad)?;
+    let check_scalar = |ty: &Type| match ty {
+        Type::Prim(_) => Ok(()),
+        Type::Var(_) => capabilities.require(crate::types::Class::Num, ty, node.span),
+        _ => Err(bad()),
+    };
+    let mut result = sig;
+    let mut inputs = Vec::with_capacity(args.len());
+    let mut sequence = false;
+    let mut dense = false;
+    let mut bottom = false;
+    for arg in args {
+        let Type::Fun(formal, tail) = result else {
+            return Err(bad());
+        };
+        check_scalar(formal)?;
+        let scalar = match &p.node(*arg).ty {
+            Type::Never => {
+                bottom = true;
+                formal.as_ref()
+            }
+            Type::Seq(item) => {
+                sequence = true;
+                item.as_ref()
+            }
+            ty if ty.array_element().is_some() => {
+                dense = true;
+                ty.array_element().expect("known dense input")
+            }
+            ty => ty,
+        };
+        if scalar != formal.as_ref() {
+            return Err(bad());
+        }
+        result = tail;
+        inputs.push(formal.as_ref());
+    }
+    if sequence == dense {
+        return Err(bad());
+    }
+    check_scalar(result)?;
+    match target {
+        // An unconstrained declaration is not made scalar by forging a
+        // primitive instance. Check the declaration separately from the
+        // checked instance verified by capabilities::visit.
+        Target::Symbol(id)
+            if capabilities
+                .declared_scheme(*id)
+                .is_some_and(|scheme| declared_scalar_signature(scheme, args.len())) => {}
+        Target::Builtin(op) => {
+            let spec = builtins::for_operation(*op).ok_or_else(bad)?;
+            if !spec.algebra_signature().is_some_and(|sig| sig.complex()) {
+                return Err(bad());
+            }
+            algebra_signature(spec, &inputs, result, node.span)?;
+        }
+        _ => return Err(bad()),
+    }
+    let output = match &node.ty {
+        Type::Never if bottom => return Ok(()),
+        Type::Seq(item) if sequence && !bottom => Some(item.as_ref()),
+        ty if dense && !bottom => ty.array_element(),
+        _ => None,
+    };
+    if output != Some(result) {
+        return Err(bad());
+    }
+    Ok(())
+}
+
 fn target(
     p: &HirProgram,
     target: &Target,
@@ -581,6 +684,11 @@ pub fn validate(p: &HirProgram) -> Result<(), Error> {
                 ));
             }
         }
+        if matches!(&node.evidence, Some(Operation::ScalarLift))
+            && !matches!(&node.kind, ExprKind::Call(..))
+        {
+            return Err(invalid(at, "scalar lifting requires a direct call"));
+        }
         match &node.kind {
             ExprKind::Literal(_) => {}
             ExprKind::Load(id) => references.push((*id, at, SymbolUse::Load)),
@@ -641,10 +749,14 @@ pub fn validate(p: &HirProgram) -> Result<(), Error> {
                     )?;
                 }
                 if let Target::Builtin(op) = t {
-                    if *op == CoreOp::ArrayGet {
+                    if matches!(op, CoreOp::ArrayGet | CoreOp::ArrayBindVector) {
                         return Err(invalid(
                             at,
-                            "arr.get requires a direct call; use a shaped wrapper for first-class access",
+                            if *op == CoreOp::ArrayGet {
+                                "arr.get requires a direct call; use a shaped wrapper for first-class access"
+                            } else {
+                                "dense binding requires a direct call"
+                            },
                         ));
                     }
                     let spec = builtins::for_operation(*op).expect("validated target");
@@ -653,6 +765,12 @@ pub fn validate(p: &HirProgram) -> Result<(), Error> {
                     }
                     let mathesis = spec.math_signature().is_some();
                     let algebra = spec.algebra_signature().is_some();
+                    if *op == CoreOp::ToComplex {
+                        let Type::Fun(input, output) = &node.ty else {
+                            return Err(invalid(at, "incomplete HIR :cx callable type"));
+                        };
+                        operations::complex_conversion_signature(&capabilities, input, output, at)?;
+                    }
                     let complex = is_complex_arithmetic(*op)
                         && node
                             .ty
@@ -713,7 +831,7 @@ pub fn validate(p: &HirProgram) -> Result<(), Error> {
                         } else if algebra {
                             algebra_signature(spec, &inputs, output, at)?;
                         } else if complex {
-                            complex_arithmetic_signature([inputs[0], inputs[1]], output, at)?;
+                            complex_arithmetic_signature(*op, [inputs[0], inputs[1]], output, at)?;
                         } else if text_monoid {
                             text_monoid_signature(*op, &inputs, output, at)?;
                         } else if contextual {
@@ -740,6 +858,23 @@ pub fn validate(p: &HirProgram) -> Result<(), Error> {
                 target(p, t, Some(ids.len()), at, &mut references)?;
                 for &id in ids {
                     child(id)?;
+                }
+                if matches!(&node.evidence, Some(Operation::ScalarLift)) {
+                    scalar_lift_signature(p, &capabilities, t, ids, node)?;
+                    continue;
+                }
+                if let Target::Symbol(id) = t {
+                    // Removing the lift witness must not make a collection
+                    // argument admissible to a checked scalar-only callee.
+                    if ids.iter().any(|arg| {
+                        let ty = &p.node(*arg).ty;
+                        matches!(ty, Type::Seq(_)) || ty.array_element().is_some()
+                    }) && capabilities
+                        .declared_scheme(*id)
+                        .is_some_and(|scheme| declared_scalar_signature(scheme, ids.len()))
+                    {
+                        return Err(invalid(at, "missing HIR scalar lifting witness"));
+                    }
                 }
                 if let Target::Constructor(id) = t {
                     kinds::variant(p, *id, Some(ids), &node.ty, at)?;
@@ -909,17 +1044,60 @@ pub fn validate(p: &HirProgram) -> Result<(), Error> {
                     }
                     let mathesis = spec.math_signature().is_some();
                     let algebra = spec.algebra_signature().is_some();
+                    if *op == CoreOp::ToComplex {
+                        operations::complex_conversion_signature(
+                            &capabilities,
+                            &p.node(ids[0]).ty,
+                            &node.ty,
+                            at,
+                        )?;
+                    }
                     if is_complex_arithmetic(*op) {
                         let [left, right] = ids.as_slice() else {
                             return Err(invalid(at, "invalid HIR binary arithmetic arity"));
                         };
                         let inputs = [&p.node(*left).ty, &p.node(*right).ty];
-                        complex_arithmetic_signature(inputs, &node.ty, at)?;
+                        complex_arithmetic_signature(*op, inputs, &node.ty, at)?;
                         if *op == CoreOp::Add {
                             text_monoid_signature(*op, &inputs, &node.ty, at)?;
                         }
                     } else if let (CoreOp::Sum, [input]) = (op, ids.as_slice()) {
                         text_monoid_signature(*op, &[&p.node(*input).ty], &node.ty, at)?;
+                    }
+                    if *op == CoreOp::ArrayBindVector {
+                        let [width, source] = ids.as_slice() else {
+                            return Err(invalid(at, "invalid HIR dense binding arity"));
+                        };
+                        let width = p.node(*width);
+                        let source = &p.node(*source).ty;
+                        let count = match &width.kind {
+                            ExprKind::Literal(crate::hir::Literal::Numeric(raw)) => {
+                                raw.strip_suffix('n').and_then(|n| n.parse::<usize>().ok())
+                            }
+                            _ => None,
+                        };
+                        let good = width.ty == Type::Prim(Prim::N)
+                            && count.is_some_and(|n| {
+                                crate::core::shape::VECTOR_BIND_WIDTH.contains(&n)
+                            })
+                            && match (&node.ty, source) {
+                                (Type::Never, Type::Never) => true,
+                                (Type::Tuple(fields), input) => {
+                                    Some(fields.len()) == count
+                                        && input.array_element().is_some_and(|item| {
+                                            fields
+                                                .iter()
+                                                .all(|cell| operations::relational_same(cell, item))
+                                        })
+                                }
+                                _ => false,
+                            };
+                        if !good {
+                            return Err(invalid(
+                                at,
+                                "HIR dense binding disagrees with its checked signature",
+                            ));
+                        }
                     }
                     let structured = op.deferred_query()
                         || op.structured_io()

@@ -89,3 +89,58 @@ fn tacit_arity_reads_generator_source_but_not_its_wildcards() {
     let source = "inc_first => [+ x 1z ; (x, _): $2]\n!^ =>\n    ! print inc_first () [(2z, 0z)]\n";
     Fixture::canonical(source).accepts("run-hir", "[3]\n");
 }
+
+#[test]
+fn dense_vector_bindings_preserve_division_shape_and_evaluate_once() {
+    let source = r#"
+[|b c d] := / [|6q 8q 10q] 2q
+compute := !^ =>
+    ! print "once"
+    14q
+!^ =>
+    [|p _] := / [|(^? ! compute) 8q] 2q
+    [|only] := [|11z]
+    ! print (b, c, d, p, only)
+"#;
+    let fixture = Fixture::canonical(source);
+    for mode in ["", "run-hir"] {
+        fixture.accepts(mode, "once\n(3, 4, 5, 7, 11)\n");
+    }
+    let formatted = flux_lang::format_source(source).unwrap();
+    assert_eq!(flux_lang::format_source(&formatted).unwrap(), formatted);
+    Fixture::canonical(&formatted).accepts("run-hir", "once\n(3, 4, 5, 7, 11)\n");
+}
+
+#[test]
+fn shaped_callable_parameters_and_module_exports_admit_dense_vector_bindings() {
+    let fixture =
+        Fixture::canonical("<< \"values.flx\" : values\n!^ =>\n    ! print values.split [|2z 3z]\n    ! print (values.a, values.b)\n");
+    fixture.write(
+        "values.flx",
+        "split(xs: [|z | 2]): (z, z) := =>\n    [|x y] := xs\n    (x, y)\n[|left right] := [|5z 7z]\na : z := left\nb : z := right\n>> split a b\n",
+    );
+    fixture.accepts("run-hir", "(2, 3)\n(5, 7)\n");
+}
+
+#[test]
+fn unproved_rank_or_width_is_rejected_without_a_runtime_match() {
+    for (source, expected) in [
+        ("[|a b] := [|1z 2z 3z]", "statically known rank-one extent"),
+        ("[|a b] := [|[1z 2z]]", "statically known rank-one extent"),
+        ("[|a b] := #*[] [1z]", "statically known rank-one extent"),
+        ("[|a b] := [1z 2z]", "cannot unify"),
+        ("[|a a] := [|1z 2z]", "duplicate destructuring binder"),
+        ("[|] := #*[0] []", "at least one binding"),
+        (
+            "split(xs: [|z]): (z, z) := =>\n    [|x y] := xs\n    (x, y)",
+            "statically known rank-one extent",
+        ),
+    ] {
+        let result = Fixture::canonical(source).cli("check", "");
+        let error = String::from_utf8_lossy(&result.stderr);
+        assert!(
+            !result.status.success() && error.contains(expected),
+            "{source}: {error}"
+        );
+    }
+}

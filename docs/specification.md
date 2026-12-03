@@ -155,7 +155,8 @@ See [types](#types-and-inference) for annotations and qualifiers.
 
 ```text
 declaration     = value | destructuring | named | tacit | nominal | callable-value ;
-destructuring   = ( tuple-pattern | record-pattern ) ":=" expression ;
+destructuring   = ( tuple-pattern | record-pattern | dense-vector-pattern ) ":=" expression ;
+dense-vector-pattern = "[|" binding-pattern { binding-pattern } "]" ;
 value           = name [ ":" TYPE ] ":=" expression ;
 named           = name "(" parameters ")" [ ":" TYPE ] [ qualifiers ] ":=" expression ;
 tacit           = name [ "/" arity ] [ ":" TYPE ] [ qualifiers ] "=>" tacit-body ;
@@ -200,8 +201,23 @@ rejected. Root bindings are values; expose them through separately typed
 exports when a module signature is required. Block bindings enter scope
 after their right-hand side; callable values still use explicit application.
 
+A declaration may instead bind a dense vector whose exact rank-one extent is
+proved by shape checking. Each pattern slot consumes one element in order:
+
+```flux
+[|b_norm c_norm d_norm] := / [|6q 8q 10q] 2q
+```
+
+The right-hand side still evaluates once. Bindings use the array's element
+type, and wildcard slots count toward the required extent. Rank zero, higher
+ranks, unknown extents, sequences, and mismatched widths are not admitted;
+this syntax does not introduce optional or failing structural matching.
+Shape-refined parameters and shape-preserving operations can establish the
+proof without explicit indexing. Dense-vector patterns are declaration heads,
+not nested array patterns or comprehension generators.
+
 Named sequence, table, dictionary, stream and contextual generators accept
-the same patterns before `:`, for example
+the tuple and record patterns before `:`, for example
 `[+ x y ; (x, y): [(1z, 2z) (3z, 4z)]]`. Pattern bindings are in scope in
 subsequent qualifiers and the projection, but not in their own source.
 The existing generator callback checks the shape and binds each reached
@@ -790,7 +806,27 @@ referenceable. `@ F X` supplies one argument even if X is a tuple;
 `@@ F ARGS` evaluates F and one tuple (not unit), then supplies its
 fields in order. Undersaturation returns a residual function without
 running the body. `@: F XS` maps explicitly over a supported collection
-or context; user-defined functions do not lift implicitly.
+or context.
+
+A saturated direct call to a named function with scalar parameter and
+result types accepts one collection layer. Primitive types and variables
+qualified by `num` or `exact` are scalar for this purpose. For example,
+`inc(x: z): z := + x 1` supports both `inc 2` and `inc [2 3]`;
+`sq => * . .` likewise accepts a numeric sequence or array. A signature
+that takes a collection, has unconstrained type variables, returns an
+action or requires further arguments retains ordinary application
+semantics; its type is not rewritten. First-class function
+values retain their checked signatures: use explicit `@:` or `@:N` for
+mapping a function value.
+
+In a lifted call, evaluate all operands once, in written order. At least one
+operand is a sequence or a dense array. Sequences align at equal lengths;
+dense arrays follow [trailing-axis broadcasting](#elementwise-operations-and-broadcasting).
+A scalar operand is reused across the result. Mixing sequences and dense
+arrays or nesting collection operands is not admitted. Shape checks happen
+before invoking the scalar body. A valid empty result never calls it; dense
+rank zero is one cell, not a scalar. Lifted evaluation is strict in index
+order (row-major for arrays) and does not add an effect execution boundary.
 
 ### Declared arity without named parameters
 
@@ -1166,7 +1202,11 @@ machine-width bounded. Decimal preserves written scale (`1.20d`: coefficient
 - On a real, `:q` recovers the stored binary64 fraction, including
   subnormals; `:d` converts that fraction rather than its shortest printed
   decimal. `:r` rounds exact values directly to binary64 nearest with
-  ties to even; overflow is diagnosed, not infinity.
+  ties to even; overflow is diagnosed, not infinity. `:cx` converts the
+  same real and exact domains explicitly to complex, using the same
+  rounding and overflow rules for the real component and a positive
+  zero imaginary component. A complex input keeps both components
+  unchanged, including the sign of any zero.
 
 Numeric equality and hash keys ignore decimal scale and the sign of real
 zero. Pointwise operations on sequences preserve shape, broadcasting a
@@ -2028,7 +2068,7 @@ scattered array.
 
 Array lifting includes `+`, `-`, `*`, `/`, `//`, `%`, `**`, `-:`, absolute
 value, `math.sqrt`, ordinary comparisons (`=`, `/=`, `<`, `<=`, `>`, `>=`),
-Boolean `~`, `&&`, `||` and conversions `:n`, `:z`, `:d`, `:q`, `:r`.
+Boolean `~`, `&&`, `||` and conversions `:n`, `:z`, `:d`, `:q`, `:r`, `:cx`.
 Unary operations preserve shape; comparisons yield `array[b]`.
 Each element uses scalar domain, promotion, scale and approximation rules.
 Lifted `*` is elementwise.
@@ -2797,13 +2837,20 @@ and [least-squares fitting](../examples/mathematics/least-squares.flx).
 
 #### Complex arithmetic
 
-`cx` is distinct from real `r` and character `c`. Only explicit
-`cx.make REAL IMAGINARY` (two reals) constructs it from components;
-there is no literal suffix or implicit promotion. `cx.re Z`, `cx.im Z`,
+`cx` is distinct from real `r` and character `c`.
+`cx.make REAL IMAGINARY` supplies both components. `:cx X` supplies
+a numeric real component and positive zero imaginary component, or
+leaves existing complex values unchanged. It accepts scalars, sequences,
+and dense arrays, preserving length, rank, and every axis; it does not
+recurse into nested collections. For example, `:cx [1z 2z]` gives
+`[cx(1, 0) cx(2, 0)]`. There is no literal suffix or implicit promotion. `cx.re Z`, `cx.im Z`,
 `cx.abs Z` and `cx.arg Z` return the real part, imaginary part,
 magnitude and principal argument (radians) as `r`, respectively. Argument
 uses `atan2(im,re)` including signed zeros at the origin. `cx.conj Z`
-returns `cx`. These functions are scalar; use `@:` over collections.
+returns `cx`. These functions use the same one-level direct scalar lifting
+as named scalar functions. For example, `cx.make [3r 5r] 4r` pairs each
+real component with the same imaginary component, and `cx.abs POINTS`
+preserves the collection shape. Their first-class references remain scalar.
 
 `+`, `-`, `*`, `/` take two complex operands and return `cx`, with
 ordinary one-level lifting over sequences or arrays. Addition and
@@ -2814,6 +2861,26 @@ Division by complex zero and nonfinite outcomes are fatal. Equality
 There is no ordering, hashing, satisfaction of real/exact `num`,
 or automatic CSV/JSON encoding. See
 [complex rotations](../examples/mathematics/complex.flx).
+
+The analytical operations use finite binary64 values and principal branches:
+
+| Form | Result |
+| --- | --- |
+| `cx.sqrt Z` | Principal square root with nonnegative real part. |
+| `cx.root N Z` | Principal root of positive natural degree N; degree one is identity and degree two is `cx.sqrt`. |
+| `cx.polar R THETA` | `R cos(THETA) + i R sin(THETA)` for real signed R and angle in radians. |
+| `cx.exp Z` | Complex exponential. |
+| `cx.ln Z` | Principal logarithm, with imaginary part `cx.arg Z`. |
+| `** Z N` | Complex base to a natural power, including identity at exponent zero. |
+
+On the negative real axis, the input imaginary zero's sign selects the
+upper or lower side of the cut for roots and logarithm. Logarithm of zero,
+zero root degree and nonfinite results are fatal diagnostics. Component
+calculations are approximate. Complex powers use checked repeated squaring,
+rounding each complex product before the next; resource limits apply and
+unrepresentable intermediate products fail. As with other arithmetic,
+`**` supports ordinary one-level lifting with a complex base and a natural
+exponent. Neither these operations nor power introduce implicit promotion.
 
 ### Statistics, probability and inference (Statistica)
 

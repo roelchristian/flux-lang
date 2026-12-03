@@ -1634,3 +1634,176 @@ fn counted_products_and_dictionary_entry_stages_recheck_shapes() {
         assert!(validate(&forged).is_err(), "{operation:?}");
     }
 }
+
+#[test]
+fn scalar_lifting_independently_checks_the_callee_and_all_lifted_equations() {
+    let program =
+        checked_hir("<< cx\nadd(a:z,b:z):z := + a b\nx := add [1z] 2z\ny := cx.make 1r [2r]\n");
+    validate(&program).unwrap();
+    let targets: Vec<_> = program
+        .arena
+        .iter()
+        .enumerate()
+        .filter_map(|(index, node)| match (&node.evidence, &node.kind) {
+            (Some(Operation::ScalarLift), ExprKind::Call(_, args)) => Some((index, args[0])),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(targets.len(), 2);
+    for (index, argument) in targets {
+        let mut forged = program.clone();
+        forged.arena[index].evidence = None;
+        assert!(validate(&forged).is_err());
+        let mut forged = program.clone();
+        forged.arena[index].callee_type = Some(Type::Prim(Prim::Z));
+        assert!(validate(&forged).is_err());
+        let mut forged = program.clone();
+        forged.arena[index].ty = Type::dense_array(Type::Prim(Prim::Z));
+        assert!(validate(&forged).is_err());
+        let mut forged = program.clone();
+        forged.arena[argument.0].ty = Type::Seq(Box::new(Type::Prim(Prim::B)));
+        assert!(validate(&forged).is_err());
+    }
+}
+
+#[test]
+fn complex_conversion_rejects_forged_domains_and_result_shapes() {
+    let ir = checked_hir("bad_input := 1b\nconverted := :cx [1z 2z]\n");
+    validate(&ir).unwrap();
+    let call = ir
+        .arena
+        .iter()
+        .position(|node| {
+            matches!(
+                node.kind,
+                ExprKind::Call(Target::Builtin(CoreOp::ToComplex), _)
+            )
+        })
+        .unwrap();
+    for output in [
+        Type::Seq(Box::new(Type::Prim(Prim::R))),
+        Type::Prim(Prim::Cx),
+        Type::Never,
+    ] {
+        let mut malformed = ir.clone();
+        malformed.arena[call].ty = output;
+        assert!(validate(&malformed)
+            .unwrap_err()
+            .message
+            .contains("HIR :cx conversion"));
+    }
+    let mut malformed = ir.clone();
+    let ExprKind::Call(_, args) = &ir.arena[call].kind else {
+        unreachable!();
+    };
+    let ExprKind::Sequence(items) = &ir.arena[args[0].0].kind else {
+        unreachable!();
+    };
+    for item in items {
+        malformed.arena[item.0].kind = ExprKind::Literal(crate::hir::Literal::Bool(true));
+        malformed.arena[item.0].ty = Type::Prim(Prim::B);
+    }
+    malformed.arena[args[0].0].ty = Type::Seq(Box::new(Type::Prim(Prim::B)));
+    assert!(validate(&malformed)
+        .unwrap_err()
+        .message
+        .contains("does not satisfy num"));
+}
+
+#[test]
+fn complex_power_hir_checks_exponent_for_calls_and_references() {
+    let source = "<< cx\nz := cx.make 1r 1r\ndirect := ** z 2n\nref : cx -> n -> cx := &**\n";
+    let checked = checked_hir(source);
+    validate(&checked).unwrap();
+
+    let mut direct = checked.clone();
+    let exponent = direct
+        .arena
+        .iter()
+        .find_map(|node| match &node.kind {
+            ExprKind::Call(Target::Builtin(CoreOp::Pow), args) => Some(args[1]),
+            _ => None,
+        })
+        .unwrap();
+    direct.arena[exponent.0].ty = Type::Prim(Prim::Z);
+    assert!(validate(&direct)
+        .unwrap_err()
+        .message
+        .contains("complex base and natural exponent"));
+
+    let mut reference = checked;
+    let node = reference
+        .arena
+        .iter_mut()
+        .find(|node| matches!(node.kind, ExprKind::Reference(Target::Builtin(CoreOp::Pow))))
+        .unwrap();
+    node.ty = Type::Fun(
+        Box::new(Type::Prim(Prim::Cx)),
+        Box::new(Type::Fun(
+            Box::new(Type::Prim(Prim::R)),
+            Box::new(Type::Prim(Prim::Cx)),
+        )),
+    );
+    assert!(validate(&reference)
+        .unwrap_err()
+        .message
+        .contains("complex base and natural exponent"));
+}
+
+#[test]
+fn dense_binding_independent_admission_checks_width_and_payload() {
+    let valid = checked_hir("[|a b] := [|4z 8z]\n!^ =>\n    ! print (a, b)\n");
+    validate(&valid).unwrap();
+    let binding = valid
+        .arena
+        .iter()
+        .position(|node| {
+            matches!(
+                node.kind,
+                ExprKind::Call(Target::Builtin(CoreOp::ArrayBindVector), _)
+            )
+        })
+        .unwrap();
+    let mut forged = valid.clone();
+    forged.arena[binding].ty = Type::Tuple(vec![Type::Prim(Prim::R); 2]);
+    assert!(validate(&forged)
+        .unwrap_err()
+        .message
+        .contains("HIR dense binding"));
+    let mut forged = valid.clone();
+    let ExprKind::Call(_, args) = &forged.arena[binding].kind else {
+        unreachable!()
+    };
+    let width = args[0];
+    forged.arena[width.0].kind = ExprKind::Literal(crate::hir::Literal::Numeric("3n".into()));
+    assert!(validate(&forged)
+        .unwrap_err()
+        .message
+        .contains("HIR dense binding"));
+}
+
+#[test]
+fn dense_binding_defensively_rejects_a_forged_runtime_extent() {
+    let mut forged =
+        checked_hir("<< arr\n[|a b] := arr.sect [1n] [2n] [|4z 8z]\n!^ =>\n    ! print (a, b)\n");
+    let section = forged
+        .arena
+        .iter()
+        .find_map(|node| match &node.kind {
+            ExprKind::Call(Target::Builtin(CoreOp::ArraySection), args) => Some(args[1]),
+            _ => None,
+        })
+        .unwrap();
+    let ExprKind::Sequence(counts) = &forged.node(section).kind else {
+        unreachable!()
+    };
+    let extent = counts[0];
+    forged.arena[extent.0].kind = ExprKind::Literal(crate::hir::Literal::Numeric("1n".into()));
+    validate(&forged).unwrap();
+    let mut output = Vec::new();
+    let error = crate::hir_eval::run_with_output(&forged, &mut output).unwrap_err();
+    assert!(error
+        .message
+        .contains("dense binding shape proof disagrees"));
+    assert!(output.is_empty());
+}

@@ -1,6 +1,11 @@
 //! Compact admitted input and result refinements. Shape slots are local to one saturated call.
 use std::sync::Arc;
 
+/// Private lowering target for rank-one, fixed-width array bindings.
+pub(crate) const BIND_VECTOR: &str = "\0shape.bind-vector";
+/// At least one cell and no more than the Vinculum pattern budget minus its root.
+pub(crate) const VECTOR_BIND_WIDTH: std::ops::RangeInclusive<usize> = 1..=255;
+
 pub(crate) const MAX_RANK: usize = 16;
 pub(crate) const MAX_FRAMES: usize = 8;
 pub(crate) const MAX_VARIABLES: usize = 64;

@@ -106,6 +106,7 @@ pub enum CoreOp {
     ToRational,
     ToDecimal,
     ToReal,
+    ToComplex,
     OptMap,
     OptBind,
     OptResult,
@@ -160,6 +161,7 @@ pub enum CoreOp {
     MaterializeSequence,
     ArrayAt,
     ArrayGet,
+    ArrayBindVector,
     ArrayMap,
     ArrayZip,
     ArrayOuter,
@@ -262,6 +264,11 @@ pub enum CoreOp {
     CxConj,
     CxAbs,
     CxArg,
+    CxSqrt,
+    CxRoot,
+    CxPolar,
+    CxExp,
+    CxLn,
     StatMedian,
     StatVar,
     StatVars,
@@ -878,5 +885,10 @@ impl CoreOp {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Operation {
     Builtin(String),
-    Numeric { operator: String, result: Type },
+    /// Checked pointwise application of a saturated scalar callable.
+    ScalarLift,
+    Numeric {
+        operator: String,
+        result: Type,
+    },
 }

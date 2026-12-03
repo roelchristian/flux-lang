@@ -32,6 +32,10 @@ impl Builtin {
                 "Compatible exact operands join without implicit conversion to r. Two real operands or two explicit cx operands are also supported. Ordinary division by zero is a fatal diagnostic.",
                 None,
             ),
+            ToComplex => (
+                "Explicitly convert an exact or real value to cx, using binary64 rounding and positive zero for the imaginary component. Existing complex values are unchanged. Sequences and dense arrays keep their shape.",
+                Some("roots := :cx [1q 2q]"),
+            ),
             Sqrt => (
                 "Square root of a nonnegative numeric value, returning r. It lifts once over sequences and dense arrays, preserving shape and using the same scalar kernel for each element.",
                 Some("<< \"math\"\n\nroots := math.sqrt [1q 4q 9q]"),

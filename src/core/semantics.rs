@@ -100,6 +100,7 @@ fn callback_free(op: CoreOp) -> bool {
             | ToRational
             | ToDecimal
             | ToReal
+            | ToComplex
             | MathSin
             | MathCos
             | MathAtan

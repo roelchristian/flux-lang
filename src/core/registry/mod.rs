@@ -238,6 +238,13 @@ pub static REGISTRY: &[Builtin] = with_math_catalog!(math_registry(
     internal!(ArrayRavel, "arr.ravel", 1, Household, Collection),
     internal!(ArrayAt, "arr.at", 2, Household, Collection),
     internal!(ArrayGet, "arr.get", 2, Lookup, Collection),
+    internal!(
+        ArrayBindVector,
+        crate::core::shape::BIND_VECTOR,
+        2,
+        Lookup,
+        Collection
+    ),
     internal!(ArrayMap, "arr.map", 2, Household, Collection),
     internal!(ArrayZip, "arr.zip", 3, Household, Collection),
     internal!(ArrayOuter, "arr.outer", 3, Household, Collection),
@@ -438,6 +445,7 @@ pub static REGISTRY: &[Builtin] = with_math_catalog!(math_registry(
     internal!(ToRational, ":q", 1, Conversion, Elementwise),
     internal!(ToDecimal, ":d", 1, Conversion, Elementwise),
     internal!(ToReal, ":r", 1, Conversion, Elementwise),
+    internal!(ToComplex, ":cx", 1, Conversion, Elementwise),
     action!(IoPrint, "io.print", 1, Dependent, aliases: &["io.println", "print"]),
     action!(IoRead, "io.read", 1, Dependent),
     action!(IoWrite, "io.write", 2, Dependent),

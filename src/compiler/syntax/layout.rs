@@ -223,7 +223,7 @@ fn item<'a>(mut tokens: impl Iterator<Item = Lexeme<'a>> + Clone) -> Item {
             Item::Execute
         };
     }
-    let pattern = matches!(first.text, "(" | ".{");
+    let pattern = matches!(first.text, "(" | ".{" | "[|");
     if !pattern && !is_ident(first.text) {
         return Item::Value;
     }
@@ -646,6 +646,14 @@ fn clear_root_tail<'a>(tokens: impl DoubleEndedIterator<Item = Lexeme<'a>> + Clo
     has_body && debt == 0 && delimiters.is_empty()
 }
 
+fn legacy_conversion_target(target: &Token) -> bool {
+    matches!(target.text.as_str(), "n" | "z" | "q" | "d" | "r")
+}
+
+fn conversion_colon(colon: &Token, target: &Token) -> bool {
+    legacy_conversion_target(target) || (target.text == "cx" && colon.end == target.start)
+}
+
 // A clausal body begins with what can lexically be a match pattern,
 // then a top-level colon. Do not treat a postfix scalar cast as a clause.
 fn clause_colon(tokens: &[Token], matched: &[usize], row: &Line) -> Option<usize> {
@@ -664,7 +672,10 @@ fn clause_colon(tokens: &[Token], matched: &[usize], row: &Line) -> Option<usize
             let conversion = tokens
                 .get(index + 1)
                 .filter(|_| index + 1 < row.end)
-                .is_some_and(|token| matches!(token.text.as_str(), "n" | "z" | "q" | "d" | "r"));
+                .is_some_and(legacy_conversion_target);
+            // A shorthand case like `?0 :cx` can already refer to a
+            // value called cx. Keep the preexisting clause-head rule;
+            // the body can begin with a cast after its own separator.
             return (index > row.first && !conversion).then_some(index);
         }
         if matches!(tokens[index].text.as_str(), "=>" | ":=" | "|" | ";") {
@@ -1080,9 +1091,9 @@ fn process<'a>(source: &str, tokens: &'a [Token]) -> Result<(Translated<'a>, boo
                 } else if matches!(tok.text.as_str(), "?=" | "^=" | ";" | ":" | ":=" | "::") {
                     let pending = at_margin(&mut frames, &mut explicit, &mut root_case);
                     let conversion = tok.text == ":"
-                        && tokens.get(line.first + i + 1).is_some_and(|next| {
-                            matches!(next.text.as_str(), "n" | "z" | "q" | "d" | "r")
-                        });
+                        && tokens
+                            .get(line.first + i + 1)
+                            .is_some_and(|next| conversion_colon(tok, next));
                     if !conversion {
                         *pending = matches!(tok.text.as_str(), "?=" | "^=").then_some(tok.start);
                     }

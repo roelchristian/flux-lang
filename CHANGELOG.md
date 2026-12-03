@@ -20,6 +20,11 @@ for later snapshots.
 
 ## Unreleased
 
+- **0.90.01:** Lift direct complex and named scalar calls over
+  sequences or dense arrays, preserving strict alignment and broadcasting.
+- **0.90.02:** Add explicit `:cx` conversion for numeric scalars,
+  sequences, and dense arrays, without implicit complex promotion.
+
 - **Expurgatio:** Remove the obsolete canonical-mode flag, Rust syntax
   selectors and no-op preparation policy. Successful preparation exposes
   checked HIR directly.

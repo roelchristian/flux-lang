@@ -56,7 +56,7 @@ fn style(text: &str) -> Option<Style> {
             .is_some_and(|tail| tail.as_bytes().first().is_some_and(u8::is_ascii_digit))
     {
         Some(Style::Number)
-    } else if matches!(text, "n" | "z" | "q" | "d" | "r" | "b" | "c" | "s") {
+    } else if matches!(text, "n" | "z" | "q" | "d" | "r" | "b" | "c" | "s" | "cx") {
         Some(Style::Type)
     } else if text.starts_with('.')
         && text

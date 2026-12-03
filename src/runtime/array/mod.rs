@@ -309,6 +309,7 @@ pub(super) fn handles(op: CoreOp) -> bool {
             | ArrayRavel
             | ArrayAt
             | ArrayGet
+            | ArrayBindVector
             | ArrayMap
             | ArrayZip
             | ArrayOuter
@@ -363,6 +364,30 @@ pub(super) fn apply(
         (ArrayAt | Lookup, [coords, xs], [_, _]) => {
             coordinate_value(coords, dense(xs, span)?, span)
                 .map(|item| V::Optional(item.map(Rc::new)))
+        }
+        (ArrayBindVector, [_, xs], [_, _]) => {
+            let array = dense(xs, span)?;
+            let Type::Tuple(cells) = output else {
+                return Err(invariant(
+                    span,
+                    "dense binding requires a checked tuple result",
+                ));
+            };
+            if array.shape() != [cells.len()] {
+                return Err(invariant(
+                    span,
+                    "dense binding shape proof disagrees with runtime input",
+                ));
+            }
+            let values = SharedValues::try_collect(
+                cells.len(),
+                span,
+                array.iter().map(|item| {
+                    eval.tick(span)?;
+                    Ok(item)
+                }),
+            )?;
+            Ok(V::Tuple(values))
         }
         (ArrayGet, [coords, xs], [_, _]) => coordinate_value(coords, dense(xs, span)?, span)?
             .ok_or_else(|| {

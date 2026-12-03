@@ -117,3 +117,92 @@ in_solver(err: solvererr): b := ?= err =>
         &[],
     );
 }
+
+#[test]
+fn complex_analysis_preserves_branch_cuts_and_scales_extreme_components() {
+    equivalent(
+        r#"
+<< cx
+upper := cx.make -4r 0r
+lower := cx.conj upper
+huge := cx.make 1.7e308r 1.7e308r
+tiny := cx.make 5e-324r 0r
+edge := cx.exp (cx.make 710r 0.7853981633974483r)
+upper_log := cx.ln upper
+lower_log := cx.ln lower
+near_unit := cx.ln (cx.make 1r 1e-9r)
+under := cx.exp (cx.make -744.95r 0.7853981633974483r)
+large_n := ** 2n 1024n
+!^ =>
+    ! print (cx.sqrt upper, cx.sqrt lower, cx.root 2n lower)
+    ! print (cx.im upper_log, cx.im lower_log)
+    ! print (> cx.re (cx.sqrt huge) 1e154r, > cx.re (cx.sqrt tiny) 0r, > cx.re (cx.ln huge) 709r)
+    ! print (> cx.re edge 1e308r, > cx.im edge 1e308r, > cx.re near_unit 0r)
+    ! print (> cx.im (cx.root large_n upper) 0r, < cx.im (cx.root large_n lower) 0r, under)
+"#,
+        Outcome::Ok(
+            "(cx(0, 2), cx(0, -2), cx(0, -2))\n(3.141592653589793, -3.141592653589793)\n(1b, 1b, 1b)\n(1b, 1b, 1b)\n(1b, 1b, cx(0, 0))\n",
+        ),
+        &[],
+    );
+}
+
+#[test]
+fn complex_natural_powers_lift_and_remain_first_class() {
+    equivalent(
+        r#"
+<< cx
+i := cx.make 0r 1r
+z := cx.make 1r 1r
+zero := cx.make 0r 0r
+pow : cx -> n -> cx := &**
+square := @ pow z
+degrees := [|2n 3n]
+very_wide := + (** 2n 256n) 3n
+!^ =>
+    ! print (@ square 2n, ** zero 0n, ** i very_wide)
+    ! print (** [i i] [2n 3n])
+    ! print ,. (** i degrees)
+    ! print (< (cx.abs (- (cx.root 3n (cx.polar 8r 0r)) (cx.make 2r 0r))) 1e-14r, @ &cx.exp zero)
+"#,
+        Outcome::Ok(
+            "(cx(0, 2), cx(1, 0), cx(0, -1))\n[cx(-1, 0) cx(0, -1)]\n[cx(-1, 0) cx(0, -1)]\n(1b, cx(1, 0))\n",
+        ),
+        &[],
+    );
+}
+
+#[test]
+fn complex_analysis_failures_and_power_iteration_limits_are_fatal() {
+    for (expression, message, env) in [
+        (
+            "cx.root 0n z",
+            "complex root degree must be positive",
+            &[][..],
+        ),
+        (
+            "cx.ln (cx.make 0r 0r)",
+            "complex logarithm of zero",
+            &[][..],
+        ),
+        (
+            "cx.exp (cx.make 1000r 0r)",
+            "nonfinite complex result",
+            &[][..],
+        ),
+        (
+            "** z 19n",
+            "runtime numeric iteration limit exceeded",
+            &[("FLUX_MAX_NUMERIC_ITERATIONS", "3")][..],
+        ),
+    ] {
+        equivalent(
+            &format!("<< cx\nz := cx.make 1r 1r\n!^ =>\n    ! print \"before\"\n    ! print {expression}\n"),
+            Outcome::Fault {
+                stdout: "before\n",
+                diagnostic: &["R0001", message],
+            },
+            env,
+        );
+    }
+}

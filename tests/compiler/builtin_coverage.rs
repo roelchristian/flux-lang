@@ -46,6 +46,7 @@ const ARITHMETIC: &[Case] = &[
     (":d", ":d 1z", "1"),
     ("math.quantize", "math.quantize 2n (/ 1z 3z)", "0.33"),
     (":r", ":r 0.5q", "0.5"),
+    (":cx", ":cx 0.5q", "cx(0.5, 0)"),
 ];
 
 const LOGIC: &[Case] = &[
@@ -686,6 +687,11 @@ const ALGEBRA: &[Case] = &[
     ("cx.conj", "@ conj a", "cx(3, -4)"),
     ("cx.abs", "cx.abs a", "5"),
     ("cx.arg", "cx.arg (cx.make 1r 0r)", "0"),
+    ("cx.sqrt", "cx.sqrt (cx.make 3r 4r)", "cx(2, 1)"),
+    ("cx.root", "cx.root 2n (cx.make 3r 4r)", "cx(2, 1)"),
+    ("cx.polar", "cx.polar 2r 0r", "cx(2, 0)"),
+    ("cx.exp", "cx.exp (cx.make 0r 0r)", "cx(1, 0)"),
+    ("cx.ln", "cx.ln (cx.make 1r 0r)", "cx(0, 0)"),
 ];
 
 const STATISTICA: &[Case] = &[
@@ -1254,6 +1260,7 @@ fn every_runtime_registry_entry_has_a_strict_fixture() {
         "\0comprehensio.cartesian-product",
         "\0comprehensio.entries",
         "\0derivatio.sum-axes",
+        "\0shape.bind-vector",
     ])
     // Internal checked dispatch for =.[.id] in language/clavis.rs (table and sequence).
     .chain(["df.distinctby", "\0derivatio.sum-axes"])
