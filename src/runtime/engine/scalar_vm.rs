@@ -20,6 +20,9 @@ use crate::{
 };
 use std::cell::Cell;
 
+#[cfg(test)]
+mod opcode_pairs;
+
 thread_local! {
     static ENABLED: Cell<bool> = const { Cell::new(false) };
 }
@@ -544,8 +547,16 @@ impl<'a> Machine<'a> {
         mut on_root_return: Option<&mut RootReturn<'a, 'h, '_>>,
     ) -> R<V> {
         use super::call_args::CallArgs;
+        #[cfg(test)]
+        let (profiling, mut previous) = (opcode_pairs::active(), None);
         loop {
             let instruction = &self.image.code.code[self.active.pc.0 as usize];
+            #[cfg(test)]
+            if profiling {
+                let site =
+                    opcode_pairs::Site::new(self.active.function, self.active.pc, instruction);
+                opcode_pairs::observe(previous.replace(site), site);
+            }
             self.active.pc.0 += 1;
             let span = self.image.code.span(instruction.source);
             eval.record(Event::ScalarVmInstruction);
