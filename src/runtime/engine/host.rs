@@ -6,7 +6,7 @@ use super::{
 };
 use crate::{
     eval::Output,
-    hir::{HirProgram, Span},
+    hir::{ExecutionIr, HirProgram, Span},
     hir_eval::{
         cancellation, error, inspect, invariant, resources, value::presentation::present, wide,
         CancellationToken, FsInput, PresentationOptions, RuntimeInput, RuntimeOptions, R, V,
@@ -177,6 +177,10 @@ fn evaluate_observed(
     // Admit (or decline) the experimental scalar image before any runtime
     // charge, initializer, or host interaction. No replay after selection.
     let executable = super::scalar_vm::admit(program)?;
+    let startup = match &executable {
+        Some(images) => images.startup(ExecutionIr::from_prepared(program))?,
+        None => None,
+    };
     let vm_requested = super::scalar_vm::enabled();
     #[cfg(feature = "backend-audit")]
     let request = super::audit::Request::current();
@@ -234,6 +238,7 @@ fn evaluate_observed(
         execution_metrics: execution,
         executable: executable.as_ref(),
         vm_requested,
+        vm_startup_active: false,
         controlled: token.is_some(),
         numerical_metrics: numerical.is_some().then(NumericalMetrics::default),
         resource_watermarks: resource.is_some().then_some(super::ResourceWatermarks {
@@ -241,32 +246,36 @@ fn evaluate_observed(
             peak_expression_depth: 0,
         }),
     };
-    // Type-directed contextual calls are not in the authored SCC graph.
-    // Install the independently admitted callable shells without evaluating
-    // any of their bodies, then keep the lexical initializer order intact.
-    let early = program.early_callables();
-    if let Some(plan) = &early {
-        for &(group, slot) in &plan.positions {
-            let def = &program.groups[group][slot];
-            cancellation::checkpoint(def.span)?;
-            eval.define_fun(def, 0)?;
-        }
-    }
-    for group in &program.groups {
-        for d in group {
-            if !d.formals.is_empty()
-                && !early
-                    .as_ref()
-                    .is_some_and(|plan| plan.symbols.contains(&d.symbol))
-            {
-                eval.define_fun(d, 0)?;
+    if let Some((image, startup)) = startup {
+        super::initium::execute(&mut eval, image, &startup)?;
+    } else {
+        // Type-directed contextual calls are not in the authored SCC graph.
+        // Install the independently admitted callable shells without evaluating
+        // any of their bodies, then keep the lexical initializer order intact.
+        let early = program.early_callables();
+        if let Some(plan) = &early {
+            for &(group, slot) in &plan.positions {
+                let def = &program.groups[group][slot];
+                cancellation::checkpoint(def.span)?;
+                eval.define_fun(def, 0)?;
             }
         }
-        for d in group {
-            if d.formals.is_empty() {
-                eval.prepare_binding(0, d.symbol, d.span)?;
-                let v = eval.eval(d.body, 0)?;
-                eval.put(0, d.symbol, v, d.span)?;
+        for group in &program.groups {
+            for d in group {
+                if !d.formals.is_empty()
+                    && !early
+                        .as_ref()
+                        .is_some_and(|plan| plan.symbols.contains(&d.symbol))
+                {
+                    eval.define_fun(d, 0)?;
+                }
+            }
+            for d in group {
+                if d.formals.is_empty() {
+                    eval.prepare_binding(0, d.symbol, d.span)?;
+                    let v = eval.eval(d.body, 0)?;
+                    eval.put(0, d.symbol, v, d.span)?;
+                }
             }
         }
     }

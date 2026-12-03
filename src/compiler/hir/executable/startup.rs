@@ -1,8 +1,10 @@
-//! Root binding and entry metadata, independent of body-image coverage.
-//! Describing a schedule does not reserve runtime slots, call a function,
-//! evaluate a global, force the entry action or grant host authority.
-use super::{diagnose, Error, ExecutionIr, ExprId, Span, MAX_NODES};
-use crate::hir::LayoutId;
+//! Root binding schedule, independently checked against admitted lexical slots.
+//! Describing or claiming a schedule does not reserve runtime slots, call a
+//! function, evaluate a global, force the entry action or grant host authority.
+use super::{
+    diagnose, Error, ExecutableModule, ExecutionIr, ExprId, FunctionId, Origin, Span, Ty, MAX_NODES,
+};
+use crate::hir::{Definition, HirProgram, LayoutId};
 use std::fmt::Write;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -118,6 +120,114 @@ impl Startup {
     }
 }
 
+/// A schedule paired with the full, already verified scalar image, never with
+/// per-body islands. Only this type can issue steps to the startup driver.
+pub(crate) struct ExecutableStartup<'hir, 'image> {
+    schedule: Startup,
+    program: &'hir HirProgram,
+    initializers: &'image [FunctionId],
+}
+
+pub(crate) enum StartupStep<'hir> {
+    Callable {
+        slot: usize,
+        def: &'hir Definition,
+        early: bool,
+    },
+    Initializer {
+        slot: usize,
+        def: &'hir Definition,
+        function: FunctionId,
+    },
+}
+
+impl<'hir, 'image> ExecutableStartup<'hir, 'image> {
+    pub(super) fn claim(
+        ir: ExecutionIr<'hir>,
+        image: &'image ExecutableModule,
+    ) -> Result<Option<Self>, Error> {
+        // Empty or islands-only images make no startup claim.
+        if image.islands || image.globals.is_empty() {
+            return Ok(None);
+        }
+        let Some(schedule) = Startup::lower(ir) else {
+            return Ok(None);
+        };
+        schedule.verify(ir)?;
+        let program = ir.program();
+        let mut initializers = image.globals.iter();
+        let mut all_scalar = true;
+        for binding in &schedule.bindings {
+            if binding.install != Install::Initializer {
+                continue;
+            }
+            let def = &program.groups[binding.group as usize][binding.position as usize];
+            let Some(function) = initializers
+                .next()
+                .and_then(|id| image.functions.get(id.0 as usize))
+            else {
+                return Err(diagnose(def.span, "missing startup initializer function"));
+            };
+            if function.origin
+                != (Origin::Named {
+                    group: binding.group,
+                    slot: binding.position,
+                })
+                || function.arity != 0
+                || !function.variables.is_empty()
+                || !image
+                    .code
+                    .get(function.start.0 as usize)
+                    .is_some_and(|first| first.source == def.body)
+            {
+                return Err(diagnose(
+                    def.span,
+                    "incorrect startup initializer ownership",
+                ));
+            }
+            // Narrow initial cohort: a returned scalar cannot retain a lexical
+            // activation or require the reference outer callable specialisation.
+            all_scalar &= matches!(function.result, Ty::Scalar(_));
+        }
+        if initializers.next().is_some() {
+            return Err(diagnose(
+                Span::default(),
+                "unclaimed startup initializer function",
+            ));
+        }
+        Ok(all_scalar.then_some(Self {
+            schedule,
+            program,
+            initializers: &image.globals,
+        }))
+    }
+
+    pub(crate) fn steps(&self) -> impl Iterator<Item = StartupStep<'hir>> + '_ {
+        let mut initializers = self.initializers.iter().copied();
+        self.schedule
+            .bindings
+            .iter()
+            .enumerate()
+            .map(move |(slot, binding)| {
+                let def = &self.program.groups[binding.group as usize][binding.position as usize];
+                match binding.install {
+                    Install::Initializer => StartupStep::Initializer {
+                        slot,
+                        def,
+                        function: initializers
+                            .next()
+                            .expect("independently checked initializer schedule"),
+                    },
+                    Install::EarlyCallable | Install::GroupCallable => StartupStep::Callable {
+                        slot,
+                        def,
+                        early: binding.install == Install::EarlyCallable,
+                    },
+                }
+            })
+    }
+}
+
 pub(super) fn describe(ir: ExecutionIr<'_>, report: &mut String) -> Result<(), Error> {
     let Some(plan) = Startup::lower(ir) else {
         report.push_str("startup_schedule\tdeclined\n");
@@ -145,6 +255,30 @@ pub(super) fn describe(ir: ExecutionIr<'_>, report: &mut String) -> Result<(), E
 mod tests {
     use super::*;
     use crate::semantic::{prepare, Mode};
+
+    #[test]
+    fn claimed_startup_rejects_mismatched_or_missing_image_initializers() {
+        let source = crate::parser::parse("first := 3z\nsecond := + first 4z\n").unwrap();
+        let prepared = prepare(&source, Mode::Script).unwrap();
+        let ir = prepared.execution_ir();
+        let mut image = ExecutableModule::admit(ir).unwrap().unwrap();
+        assert!(image.claim_startup(ir).unwrap().is_some());
+
+        let original = image.globals.clone();
+        image.globals.swap(0, 1);
+        assert!(image.claim_startup(ir).is_err());
+        image.globals = original.clone();
+        image.globals.pop();
+        assert!(image.claim_startup(ir).is_err());
+        image.globals = original.clone();
+        image.globals.push(original[0]);
+        assert!(image.claim_startup(ir).is_err());
+        image.globals = original;
+        let first = image.globals[0].0 as usize;
+        let second = image.globals[1].0 as usize;
+        image.functions[first].start = image.functions[second].start;
+        assert!(image.claim_startup(ir).is_err());
+    }
 
     #[test]
     fn schedule_is_checked_against_imported_slots_and_reference_outcome() {
