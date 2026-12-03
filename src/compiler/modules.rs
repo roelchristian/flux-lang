@@ -4,7 +4,7 @@ use crate::{
     diagnostic::{Category, Diagnostic, Related, Span},
     lexer::Token,
     parser::{ImportedModule, ModuleMember, ModuleSyntax, Program, Stmt},
-    semantic::ModuleInput,
+    semantic::{self, Mode, ModuleInput, Prepared, Timings},
     Error,
 };
 use std::{
@@ -42,7 +42,7 @@ pub enum ImportTarget {
 }
 
 /// Parsing alone does not execute or typecheck initializers. Use
-/// `semantic::prepare_modules` to check this graph and produce one typed HIR.
+/// [LoadedProgram::prepare] to check this graph and produce one typed HIR.
 #[derive(Debug)]
 pub struct LoadedProgram {
     pub program: Program,
@@ -60,6 +60,16 @@ impl LoadedProgram {
     pub fn diagnostic(&self, error: &Error) -> String {
         self.sources.diagnostic(error)
     }
+    /// Check this graph and independently admit its typed HIR, without running it.
+    pub fn prepare(&self, mode: Mode) -> Result<Prepared<'_>, Error> {
+        semantic::prepare_modules(&self.program, mode, &self.module_inputs)
+    }
+
+    /// Like [Self::prepare], recording the existing compiler phase timings.
+    pub fn prepare_timed(&self, mode: Mode, timings: &mut Timings) -> Result<Prepared<'_>, Error> {
+        semantic::prepare_modules_timed(&self.program, mode, &self.module_inputs, timings)
+    }
+
     /// Import edges in module dependency order, then in authored order.
     pub fn imports(&self) -> &[LoadedImport] {
         &self.imports

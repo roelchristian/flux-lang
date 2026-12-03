@@ -1,13 +1,13 @@
 //! Committed declarations and static metadata are separate from expression execution.
-use super::{super::action_effect_suffix, settings::Settings};
+use super::{
+    super::{action_effect_suffix, member_label},
+    settings::Settings,
+};
 use flux_lang::{
     check::Inspection,
     lexer,
     modules::{self, ImportTarget, LoadedImport, LoadedProgram, SourceMap},
-    parser::MemberKind,
-    semantic::{
-        inspect_session, prepare_modules_timed, InspectionBinding, Mode, SessionInspection, Timings,
-    },
+    semantic::{inspect_session, InspectionBinding, Mode, SessionInspection, Timings},
     Error, RuntimeInput, RuntimeOptions,
 };
 use std::{
@@ -341,13 +341,9 @@ impl Session {
         let load_time = started.elapsed();
         let diag = |error| self.diagnostic(&loaded, &error, Some(&snippet));
         let mut timings = Timings::default();
-        let prepared = prepare_modules_timed(
-            &loaded.program,
-            Mode::Inspection,
-            &loaded.module_inputs,
-            &mut timings,
-        )
-        .map_err(diag)?;
+        let prepared = loaded
+            .prepare_timed(Mode::Inspection, &mut timings)
+            .map_err(diag)?;
         let inspection = prepared
             .inspection()
             .ok_or("missing expression to inspect")?;
@@ -475,13 +471,7 @@ impl Session {
             self.accept(&loaded, origin, source, Some(&snippet))
         } else {
             let diag = |error| self.diagnostic(&loaded, &error, Some(&snippet));
-            let prepared = prepare_modules_timed(
-                &loaded.program,
-                Mode::Script,
-                &loaded.module_inputs,
-                &mut Timings::default(),
-            )
-            .map_err(diag)?;
+            let prepared = loaded.prepare(Mode::Script).map_err(diag)?;
             // Anonymous actions are executed, never adopted as definitions.
             prepared
                 .run_with_host_options(host.input, host.stdin, &[], host.output, self.options)
@@ -671,13 +661,7 @@ fn show_binding_with_effects(
     action_effects: Option<&[String]>,
     action_effect_parameters: &[(usize, String)],
 ) -> Result<(), String> {
-    let kind = match binding.kind {
-        MemberKind::Callable(n) => format!("callable/{n}"),
-        MemberKind::Constructor(n) => format!("constructor/{n}"),
-        MemberKind::Value => "value".into(),
-        MemberKind::Record => "record".into(),
-        MemberKind::Sum => "sum".into(),
-    };
+    let kind = member_label(&binding.kind);
     let name = visible(&binding.name);
     match &binding.signature {
         Some(signature) => {

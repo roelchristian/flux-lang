@@ -390,3 +390,47 @@ fn effect_row_inspection_distinguishes_declarations_and_applications() {
         ["!z [action effects: {}]", "!z [action effects: {}]"]
     );
 }
+
+#[test]
+fn loaded_graph_preparation_preserves_module_bindings_and_authored_diagnostics() {
+    use flux_lang::{
+        modules,
+        semantic::{Mode, Timings},
+    };
+
+    let dir = TempDir::with_script(
+        "instrumenta-graph",
+        "root.flx",
+        "<< \"./dep.flx\" : dep\n!^ =>\n    ! print dep.answer\n",
+    );
+    dir.write("dep.flx", "answer : z := 42z\n>> (answer)\n");
+    let root = dir.join("root.flx");
+    let loaded = modules::load(&root).unwrap();
+    let plain = loaded.prepare(Mode::Script).unwrap().run().unwrap();
+    let timed = loaded
+        .prepare_timed(Mode::Script, &mut Timings::default())
+        .unwrap()
+        .run()
+        .unwrap();
+    let embedded = flux_lang::run_path(&root).unwrap();
+    assert_eq!(plain.stdout, "42\n");
+    assert_eq!((timed.stdout, timed.status), (plain.stdout, plain.status));
+    assert_eq!(embedded.stdout, "42\n");
+    assert_eq!(embedded.status, 0);
+
+    dir.write("dep.flx", "answer : z := \"wrong\"\n>> (answer)\n");
+    let embedded_error = flux_lang::check_path(&root).unwrap_err().diagnostic();
+    let cli = flux()
+        .args(["check"])
+        .arg(root)
+        .env("NO_COLOR", "1")
+        .output()
+        .unwrap();
+    assert!(!cli.status.success() && cli.stdout.is_empty(), "{cli:?}");
+    let diagnostic = String::from_utf8(cli.stderr).unwrap();
+    assert_eq!(diagnostic.trim_end(), embedded_error.trim_end());
+    assert!(
+        diagnostic.contains("dep.flx:1:") && !diagnostic.contains('\u{1b}'),
+        "{diagnostic}"
+    );
+}
