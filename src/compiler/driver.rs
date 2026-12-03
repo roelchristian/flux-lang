@@ -195,6 +195,12 @@ impl Prepared<'_> {
         hir_eval::describe_numerical_plan(&self.hir)
     }
 
+    /// Internal developer inspection; never selects an execution backend.
+    #[doc(hidden)]
+    pub fn executable_ir_summary(&self) -> Result<String, Error> {
+        hir::describe_executable(self.execution_ir())
+    }
+
     /// Run exactly once with optional checked numerical planning metrics.
     pub fn run_with_host_numerical_metrics(
         &self,

@@ -2,6 +2,7 @@
 mod callable;
 mod callable_evidence;
 mod effect_requirements;
+pub(crate) mod executable;
 mod lower;
 mod node;
 mod program;
@@ -15,6 +16,7 @@ pub use crate::diagnostic::Span;
 pub(crate) use callable::CallableDescriptor;
 pub(crate) use callable_evidence::{EvidenceId, EvidencePlan};
 pub(crate) use effect_requirements::{EffectContract, EffectContractKind};
+pub(crate) use executable::describe as describe_executable;
 pub(crate) use lower::lower_live;
 pub use lower::{lower, Boundary, BoundaryKind};
 pub use node::{

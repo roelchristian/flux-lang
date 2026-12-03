@@ -656,6 +656,54 @@ first(a:[|z | 2]):z := arr.get [1n] a
 }
 
 #[test]
+fn executable_ir_plan_is_opt_in_and_does_not_evaluate_initializers() {
+    let file = script("f(x: q): q := * x 2q\nboom := f (/ 1q 0q)\n");
+    let run = |inspect| {
+        flux()
+            .env("FLUX_EXECUTABLE_IR", inspect)
+            .arg("plan")
+            .arg(file.join("test.flx"))
+            .output()
+            .unwrap()
+    };
+    let off = run("0");
+    let on = run("1");
+    assert!(off.status.success(), "{}", text(&off.stderr));
+    assert!(on.status.success(), "{}", text(&on.stderr));
+    assert!(!text(&off.stdout).contains("executable_ir"));
+    assert!(text(&on.stdout).starts_with(text(&off.stdout)));
+    assert!(text(&on.stdout).contains("executable_ir\tvalidated\n"));
+    assert!(text(&on.stdout).contains("functions\t2\n"));
+
+    // An authored action entry stays opaque even with a compiled scalar
+    // declaration cohort. The existing interpreter still runs the action.
+    let entry = script("twice(x: n): n := + x x\n! =>\n    twice 7n\n");
+    let inspect_entry = flux()
+        .env("FLUX_EXECUTABLE_IR", "1")
+        .arg("plan")
+        .arg(entry.join("test.flx"))
+        .output()
+        .unwrap();
+    assert!(
+        inspect_entry.status.success(),
+        "{}",
+        text(&inspect_entry.stderr)
+    );
+    assert!(text(&inspect_entry.stdout).contains("entry\treference\n"));
+    assert_eq!(invoke(&entry, &[]).status.code(), Some(14));
+
+    let unsupported = script("xs := [1z 2z]\n");
+    let inspected = flux()
+        .env("FLUX_EXECUTABLE_IR", "1")
+        .arg("plan")
+        .arg(unsupported.join("test.flx"))
+        .output()
+        .unwrap();
+    assert!(inspected.status.success(), "{}", text(&inspected.stderr));
+    assert!(text(&inspected.stdout).contains("executable_ir\tdeclined\n"));
+}
+
+#[test]
 fn applicatio_keeps_recursive_native_callback_headroom() {
     for (call, count, at) in [("@:2 walk", 9, ":3:23:"), ("walk", 11, ":3:22:")] {
         let file = script(&format!(

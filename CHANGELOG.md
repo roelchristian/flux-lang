@@ -43,6 +43,9 @@ for later snapshots.
 - Consolidate loaded-graph preparation across embedding, CLI and REPL.
   Ordinary inference, independent HIR admission, and runtime fixtures now
   use canonical source. Older private syntax comparisons remain test-only.
+- **Machina VII (0.91.02):** Derive and verify a private executable
+  register image for closed scalar HIR. Developer inspection can report
+  admission; ordinary execution still uses the reference evaluator.
 
 ## Draft 0.89 Economia II
 
