@@ -33,18 +33,19 @@ policy	constructio	mixed	The admitted first-order VM island schedules ordinary b
 policy	constructio-step	vm-owned	Only the verified structural instruction's scheduling of the authored lexical or aggregate phase in an admitted VM island.	src/runtime/engine/scalar_vm/constructio.rs	Construct::Complete
 policy	captura-step	vm-owned	Only owned closure construction/reification and verified callback-free lexical constructor injection in admitted islands. Shared capture and native value rules still apply.	src/runtime/engine/scalar_vm/captura.rs	pub(super) fn capture(
 policy	captura-flow	mixed	Verified closed lexical body and partial-prefix ownership can transfer in the VM without HIR re-entry; unknown callable values and unsupported witnesses are not claimed.	src/runtime/engine/scalar_vm/captura.rs	pub(super) fn captured_call(
+policy	exceptio	mixed	Admitted first-order islands own match and Result recovery scheduling and same-activation lexical failure transfers. Checked native pattern, frame and Result helpers remain shared. Unadmitted controls and effects retain their existing route.	src/runtime/engine/scalar_vm/exceptio.rs	pub(super) fn control_edge(
+policy	exceptio-edge	vm-owned	Only the source-bound arm, Result and lexical boundary edges within an independently verified and selected image.	src/runtime/engine/scalar_vm/exceptio.rs	ControlEdge::Open
 policy	closed-recovery	mixed	Only a bounded root wildcard scalar Result branch and its owner/selected body are verified here. General typed propagation, structured pattern selection and fatal handling keep their checked paths.	src/runtime/engine/scalar_vm.rs	Instruction::RecoverScalarResult
 policy	guarded-host-leaf	mixed	Only the independently verified handle and force at an authored zero-argument sys.pid leaf; the current authority, checked result and cancellation remain with the shared adapter. No generic or earlier host execution.	src/runtime/engine/host_leaf.rs	fn force(
 policy	scratch-storage	native-owned	Inline or tracked slot storage used by eligible machines. The representation itself does not widen admission or confer ownership over a caller's logical or host semantics.	src/runtime/engine/scalar_vm.rs	enum Scratch<'a, T>
 policy	shared-evidence	mixed	Source-bound evidence used by both evaluators within admitted operand/type restrictions; a descriptor alone cannot execute an operation.	src/compiler/hir/kernel_call.rs	struct KernelCallDescriptor
 
 hir.ExprKind	leaf	Cases Literal Load Reference
-hir.ExprKind	ref	Pipeline Propagate Raise
+hir.ExprKind	ref	Pipeline
 hir.ExprKind	constructio	Dictionary Record Sequence
 hir.ExprKind	closed-structure	Tuple
 hir.ExprKind	constructio	Block
-hir.ExprKind	closed-recovery	Recover
-hir.ExprKind	select	Fallible Match
+hir.ExprKind	exceptio	Fallible Match Recover Raise Propagate
 hir.ExprKind	captura-step	Closure
 hir.ExprKind	vm-calls	Call
 
@@ -133,7 +134,7 @@ value.V	action	ComposedAction
 value.V	closed-action-form	Action
 value.V	ref	Lens
 value.V	constructio	Dict Record Sequence String Variant
-value.V	closed-recovery	Outcome
+value.V	exceptio	Outcome
 value.V	closed-structure	Tuple
 value.V	optional-value	Optional
 value.V	scalar-value	Bool Char Complex Exact Real Unit Wide
@@ -196,6 +197,8 @@ image.Instruction	closed-structure	BeginTuple PushTuple FinishTuple Project
 image.Instruction	constructio-step	Construct
 image.Instruction	captura-step	Capture
 image.Capture	captura-step	Make Reify Pure
+image.Instruction	exceptio-edge	Control
+image.ControlEdge	exceptio-edge	Arm UnwrapSuccess Exhausted Open Success Raise Propagate
 image.Construct	constructio-step	OpenBlock InstallCallable PrepareBinding PublishBinding Discard TailBlock LeaveBlock EmptyBlock Begin Push Complete Variant Text
 image.Aggregate	constructio-step	Sequence Record Dictionary
 image.Part	constructio-step	Key Value

@@ -430,7 +430,7 @@ unrelated(x:z):z := + x 1z
 }
 
 #[test]
-fn continuatio_owns_scalar_match_bodies_but_not_scrutinees_or_unsupported_arms() {
+fn mixed_match_islands_keep_unsupported_scrutinees_on_reference_path() {
     let source = r#"
 choose(x:?z):z := ?= x =>
     ?0 : 6z
@@ -448,17 +448,28 @@ aggregate(x:b):?z := ?= x =>
     let mut image = lower::islands(ir).unwrap();
     assert_eq!(image, lower::islands(ir).unwrap());
     verify::module(ir, &image).unwrap();
-    assert_eq!(image.functions.len(), 3);
+    assert_eq!(image.functions.len(), 4);
 
     for (i, node) in ir.program().arena.iter().enumerate() {
         let ExprKind::Match { value, arms } = &node.kind else {
             continue;
         };
         let scope = ExprId(i);
-        assert!(image
-            .code
-            .iter()
-            .all(|code| code.source != scope && code.source != *value));
+        let inline_owned = image.code.iter().any(|code| {
+            code.source == scope && matches!(code.op, Instruction::Control(ControlEdge::Arm { .. }))
+        });
+        // The optional scalar `choose` is wholly admitted; the mixed
+        // aggregate and unadmitted arm still have no VM scrutinee.
+        assert_eq!(
+            inline_owned,
+            matches!(ir.program().node(*value).ty, Type::Optional(_))
+        );
+        if !inline_owned {
+            assert!(image
+                .code
+                .iter()
+                .all(|code| code.source != scope && code.source != *value));
+        }
         for (arm, checked) in arms.iter().enumerate() {
             let id = image.functions.iter().position(|body| {
                 body.origin
@@ -503,15 +514,26 @@ aggregate(x:b):?z := ?= x =>
 
 #[test]
 fn continuatio_rejects_corrupted_match_arm_owner_and_signature() {
-    let source = "choose(x:b):z := ?= x =>\n    0b : 1z\n    1b : 2z\n";
+    let source = "choose(x:b):z := ?= (= (+/ [7z]) 7z) =>\n    0b : 1z\n    1b : 2z\n";
     let parsed = crate::parser::parse(source).unwrap();
     let prepared = prepare(&parsed, Mode::Script).unwrap();
     let ir = prepared.execution_ir();
     let mut image = lower::islands(ir).unwrap();
     verify::module(ir, &image).unwrap();
-    let [first, second] = image.functions.as_slice() else {
+    assert!(image
+        .code
+        .iter()
+        .all(|i| !matches!(i.op, Instruction::Control(_))));
+    let arms = image
+        .functions
+        .iter()
+        .enumerate()
+        .filter(|(_, body)| matches!(body.origin, Origin::MatchArm { .. }))
+        .collect::<Vec<_>>();
+    let [(position, first), (_, second)] = arms.as_slice() else {
         panic!("expected exactly two verified arm bodies");
     };
+    let position = *position;
     let origin = first.origin;
     let other = second.origin;
     let Origin::MatchArm { scope, arm: 0 } = origin else {
@@ -535,20 +557,20 @@ fn continuatio_rejects_corrupted_match_arm_owner_and_signature() {
         // Same checked type does not make two distinct arms interchangeable.
         other,
     ] {
-        image.functions[0].origin = forged;
+        image.functions[position].origin = forged;
         assert!(verify::module(ir, &image).is_err(), "{forged:?}");
     }
-    image.functions[0].origin = origin;
-    image.functions[0].arity = 1;
+    image.functions[position].origin = origin;
+    image.functions[position].arity = 1;
     assert!(verify::module(ir, &image).is_err());
-    image.functions[0].arity = 0;
-    image.functions[0].variables = Box::new([0]);
+    image.functions[position].arity = 0;
+    image.functions[position].variables = Box::new([0]);
     assert!(verify::module(ir, &image).is_err());
-    image.functions[0].variables = Box::new([]);
-    let result = image.functions[0].result;
-    image.functions[0].result = scalar(&Type::Prim(Prim::B)).unwrap();
+    image.functions[position].variables = Box::new([]);
+    let result = image.functions[position].result;
+    image.functions[position].result = scalar(&Type::Prim(Prim::B)).unwrap();
     assert!(verify::module(ir, &image).is_err());
-    image.functions[0].result = result;
+    image.functions[position].result = result;
     verify::module(ir, &image).unwrap();
 }
 

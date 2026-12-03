@@ -1,0 +1,19 @@
+issue ::
+    | stopped z
+    | other
+
+calculate(input: z): z :=
+    saved: z ^ issue := ^ =>
+        inner: z ^ issue := ^ =>
+            ? (= input 0z)
+                (^: stopped 9z)
+                (? (= input -1z) (^: stopped (// 2z (+ input 1z))) (+ input 2z))
+        ^? inner
+    ^= saved =>
+        stopped payload : ?= (payload, [1z 2z]) =>
+            (amount, [head | _]) : + amount head
+            _ : 20z
+        other : // 1z input
+
+!^ =>
+    ! print (calculate 0z, calculate 40z)

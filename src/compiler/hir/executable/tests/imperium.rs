@@ -80,11 +80,24 @@ fn nested_guards_reject_in_bounds_sibling_edges_and_uninitialised_values() {
     let prepared = prepare(&parsed, Mode::Script).unwrap();
     let ir = prepared.execution_ir();
     let mut image = ExecutableModule::admit_islands(ir).unwrap().unwrap();
-    let [(outer, outer_next), (inner, inner_next)]: [(usize, Pc); 2] = image
-        .code
+    // Captura and Exceptio can also emit these source occurrences within
+    // the enclosing callable. Forge the original selected-arm owner only.
+    let function = image
+        .functions
         .iter()
-        .enumerate()
-        .filter_map(|(pc, i)| match i.op {
+        .find(|function| {
+            matches!(function.origin, Origin::MatchArm { arm: 0, .. })
+                && image.code[function.start.0 as usize..function.end.0 as usize]
+                    .iter()
+                    .filter(|at| matches!(at.op, Instruction::BranchFalse { .. }))
+                    .count()
+                    == 2
+        })
+        .expect("selected owner containing the authored nested guards");
+    let range = function.start.0 as usize..function.end.0 as usize;
+    let [(outer, outer_next), (inner, inner_next)]: [(usize, Pc); 2] = range
+        .clone()
+        .filter_map(|pc| match image.code[pc].op {
             Instruction::BranchFalse { next, .. } => Some((pc, next)),
             _ => None,
         })
@@ -106,12 +119,11 @@ fn nested_guards_reject_in_bounds_sibling_edges_and_uninitialised_values() {
     assert!(err.message.contains("misdirected false edge"), "{err:?}");
     image.code[inner].op = saved;
 
-    let [(yes, yes_reg), (no, no_reg)]: [(usize, Reg); 2] = image
-        .code
-        .iter()
-        .enumerate()
-        .filter_map(|(pc, i)| match i.op {
-            Instruction::Move { source, .. } if i.source == owner => Some((pc, source)),
+    let [(yes, yes_reg), (no, no_reg)]: [(usize, Reg); 2] = range
+        .filter_map(|pc| match image.code[pc].op {
+            Instruction::Move { source, .. } if image.code[pc].source == owner => {
+                Some((pc, source))
+            }
             _ => None,
         })
         .collect::<Vec<_>>()

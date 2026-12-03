@@ -1,0 +1,26 @@
+problem ::
+    | missing z
+    | replaced z
+
+original(input: z): z ^ problem := ^ =>
+    ^: missing input
+
+incoming(input: z): z ^ problem := ^ =>
+    ^? original input
+
+rewrite(input: z, zero: z): z ^ problem := ^ =>
+    saved: z ^ problem := ^ =>
+        ^? incoming input
+    ^= saved =>
+        missing amount : ^: replaced (+ amount 1z)
+        replaced _ : // 1z zero
+
+outbound(input: z): z ^ problem := ^ =>
+    ^? rewrite input 0z
+
+! =>
+    started := ! print "before"
+    ^ =>
+        escaped := ^? outbound 6z
+        printed := ! print escaped
+        ()

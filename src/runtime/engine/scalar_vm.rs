@@ -34,6 +34,9 @@ mod captura_tests;
 mod constructio;
 #[cfg(test)]
 mod constructio_tests;
+mod exceptio;
+#[cfg(test)]
+mod exceptio_tests;
 
 #[cfg(test)]
 pub(super) fn test_reference_entry_forbidden() -> bool {
@@ -1589,6 +1592,9 @@ impl<'a> Machine<'a> {
                             }
                         }
                     }
+                }
+                Instruction::Control(edge) => {
+                    self.control_edge(eval, instruction.source, edge, span)?;
                 }
                 Instruction::WrapScalarResult { dest, payload } => {
                     let value = self.take(payload, span)?;

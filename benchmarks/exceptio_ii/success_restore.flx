@@ -1,0 +1,11 @@
+problem ::
+    | bad z
+
+success(input: z): z ^ problem := ^ =>
+    + input 2z
+
+restore(input: z, zero: z): z := ^= (success input) =>
+    bad _ : // input zero
+
+!^ =>
+    ! print restore 40z 0z
