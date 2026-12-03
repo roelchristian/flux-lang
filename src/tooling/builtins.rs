@@ -169,6 +169,19 @@ fn signatures(info: &Builtin, out: &mut String) {
                 ));
             }
         }
+        if info.distribution_grid() {
+            let real = Type::Prim(Prim::R);
+            let distribution = sig.inputs[0]
+                .instantiate(&real)
+                .expect("distribution input");
+            for shape in [builtins::MathShape::Sequence, builtins::MathShape::Dense] {
+                push(function(
+                    [distribution.clone(), shape.wrap(real.clone())].into_iter(),
+                    info.distribution_output(shape)
+                        .expect("distribution grid output"),
+                ));
+            }
+        }
         if sig.inputs.iter().any(|p| p.numeric_parameter()) {
             writeln!(
                 out,

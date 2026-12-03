@@ -118,7 +118,7 @@ operation.CoreOp	core-gap	QuerySort QuerySortAsc QuerySortDesc QueryWindow Range
 operation.CoreOp	core-gap	RecOverSome RecPath RecPreview RecSet RecThen Reduce RegMultiple RegOls RegOlsWith RegSimple RegWls
 operation.CoreOp	core-gap	RenderFormat RenderScalar ResAp ResBimap ResBind ResCollect ResJoin ResLift2 ResMap ResMapErr ResOk
 operation.CoreOp	core-gap	ResOptional ResPartition ResultFailure ResultSuccess Reverse RightJoin RngBootstrap
-operation.CoreOp	core-gap	RngDerive RngIndices RngPerm RngPick RngReal RngSample RngSeed RngShuffle RngUint Rows RxFind
+operation.CoreOp	core-gap	RngDerive RngIndices RngPerm RngPick RngReal RngSample RngSamples RngSeed RngShuffle RngUint Rows RxFind
 operation.CoreOp	core-gap	SemiJoin SeqAp SeqBind SeqCollect SeqJoin SeqLift2 SeqTraverse SequenceBlockMap
 operation.CoreOp	core-gap	SequenceCartesianProduct SequencePairMap SequencePure SequenceWindowMap SequenceZipProduct Slice
 operation.CoreOp	core-gap	SortAsc SortDesc StatAutocor StatAutocov StatCenter StatCor StatCov StatCovs StatCummax StatCummean

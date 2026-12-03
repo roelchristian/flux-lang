@@ -3202,6 +3202,17 @@ Quantile searches and iterative tails charge both logical work and the host
 numerical iteration limit. Host exhaustion is a diagnostic, not a statistical
 result.
 
+The point argument to `dist.pdf`, `dist.cdf`, `dist.sf` and
+`dist.quantile` can also be a strict real sequence or dense real array.
+A batch decodes one sealed distribution, visits points in logical row-major
+order, and preserves the input carrier and shape, including rank zero and
+empty axes. It returns a single `[r]^staterr` or `array[r]^staterr`:
+the first failing point stops the batch and no partial result is returned.
+An empty batch has no failing point. Each calculation receives the same
+numerical iteration limit as its scalar counterpart; the batch pays work
+for the visits in addition to the calculations. There is no exact-number
+coercion or implicit stream materialization.
+
 `rng.seed SEED` creates `rngstate^staterr` from a 64-bit natural.
 Version 1 uses fixed-step SplitMix64. It is reproducible with explicit
 state, and unsuitable for cryptography. `rng.derive R LABEL` uses a
@@ -3217,8 +3228,17 @@ the pair directly rather than as a result.
 | `rng.shuffle R X`, `rng.pick R K REPLACE X` | Shuffled sequence, or K sampled input values |
 | `rng.bootstrap R N K B` | B with-replacement index samples of size K from 1 through N |
 | `rng.sample R D` | Distribution draw via its quantile at a uniform probability strictly between zero and one |
+| `rng.samples R D SHAPE` | A dense real array from successive draws, with natural dimensions in SHAPE |
 
-See [distributions and streams](../examples/statistics/distributions-and-streams.flx).
+For `rng.samples`, admit shape and result storage before drawing. Draws
+and successor state match repeated `rng.sample` calls in row-major order
+using the existing version-1 stream. A zero-volume shape returns the exact
+starting state; a rank-zero shape draws once. Failure publishes neither
+a partial array nor a successor. The original state remains reusable.
+No batch draws consult time, I/O or global randomness.
+
+See [distributions and streams](../examples/statistics/distributions-and-streams.flx)
+and [strict grids, lazy replay and resampling](../examples/statistics/probability-grids.flx).
 
 #### Regression and inference
 

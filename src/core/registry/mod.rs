@@ -111,6 +111,19 @@ impl Builtin {
         if self.polynomial() {
             return self.polynomial_operands(inputs);
         }
+        if self.distribution_grid() {
+            let [distribution, points] = inputs else {
+                return Err("distribution evaluation requires a distribution and observation");
+            };
+            let shape = MathShape::of(points);
+            let point = shape
+                .inner(points)
+                .ok_or("invalid distribution observation grid")?;
+            if MathShape::of(point) != MathShape::Scalar {
+                return Err("distribution observation grids must have scalar elements");
+            }
+            return Ok((shape, vec![*distribution, point]));
+        }
         if self.shape != Shape::Elementwise {
             return Ok((MathShape::Scalar, inputs.to_vec()));
         }

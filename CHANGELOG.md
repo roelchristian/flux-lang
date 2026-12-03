@@ -48,6 +48,9 @@ for later snapshots.
   products, matrix composition and adjoints. Eligible dense backings
   preserve the two binary64 components directly without changing
   scalar arithmetic, branch cuts, ordering rules or host limits.
+- **Mathematica II (0.100.11 Probabilitas II):** Evaluate checked distributions
+  over strict real sequences and dense grids. Produce packed `rng.samples`
+  with the same explicit successor as repeated version-1 draws.
 
 - **Transitus (0.99.08 Continuatio II):** Schedule admitted strict sequence
   fold and scan operands and both curried callback stages on one opt-in VM.

@@ -349,6 +349,7 @@ pub enum CoreOp {
     RngIndices,
     RngBootstrap,
     RngSample,
+    RngSamples,
     RngShuffle,
     RngPick,
     RegOls,

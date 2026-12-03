@@ -903,6 +903,11 @@ const STATISTICA: &[Case] = &[
         "ok 1",
     ),
     (
+        "rng.samples",
+        "(^ =>\n    ,. .1 (^? rng.samples seed0 (^? dist.bernoulli 1r) [1n 2n])\n)",
+        "ok [1 1]",
+    ),
+    (
         "rng.shuffle",
         "(^ =>\n    # .1 (^? rng.shuffle seed0 [\"a\" \"b\"])\n)",
         "ok 2",
