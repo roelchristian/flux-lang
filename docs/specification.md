@@ -2853,8 +2853,8 @@ cell shape. Traversing an already computed array of Results cannot
 undo later callbacks that rank mapping already evaluated. A declared
 cell shape determines the stacked output even on an empty frame.
 
-The [batched Flux module](../examples/mathematics/batched/batch.flx)
-implements this composition for inverse, matrix-RHS solve and thin QR.
+The [batched Flux demo](../examples/mathematics/batched/demo.flx) exercises a
+companion module that implements inverse, matrix-RHS solve and thin QR.
 Its solve requires identical frames rather than broadcasting them.
 The primitive operations always keep their original rank contracts;
 these source wrappers do not add a native batched overload.
