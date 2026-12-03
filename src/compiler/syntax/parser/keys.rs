@@ -1,48 +1,39 @@
 //! Attached selector keys are grammar, not computed configuration operands.
 use super::{originated, structural, Expr, Origin, PResult, Parser, SyntaxPolicy};
+use crate::core::morphology::{key_form, KeyForm};
 use std::ops::Range;
 
-pub(crate) fn key_qualifier_head(spelling: &str) -> bool {
-    matches!(spelling, ">:" | "<:" | "=:" | "=." | "*=" | "*?")
-}
-
 pub(super) struct KeyQualifier {
-    pub(super) head: String,
+    pub(super) head: &'static str,
+    form: KeyForm,
     pub(super) span: Range<usize>,
     fields: Vec<(String, Range<usize>)>,
 }
 
 impl KeyQualifier {
     pub(super) fn sort(&self) -> bool {
-        matches!(self.head.as_str(), ">:" | "<:")
+        self.form.sort
     }
 
     pub(super) fn selector_keys(&self) -> impl DoubleEndedIterator<Item = KeyQualifier> + '_ {
         self.fields.iter().map(|(field, span)| Self {
-            head: self.head.clone(),
+            head: self.head,
+            form: self.form,
             span: span.clone(),
             fields: vec![(field.clone(), span.clone())],
         })
     }
 
     pub(super) fn join(&self) -> bool {
-        matches!(self.head.as_str(), "*=" | "*?")
+        self.form.width == 2
     }
 
     pub(super) fn width(&self) -> usize {
-        if self.join() {
-            2
-        } else {
-            1
-        }
+        self.form.width
     }
 
     pub(super) fn builtin(&self) -> &str {
-        if self.head == "=." {
-            "df.distinctby"
-        } else {
-            &self.head
-        }
+        self.form.target
     }
 
     // Caller owns the key's root origin.
@@ -112,9 +103,12 @@ impl Parser {
 
     fn key_qualifier(&self, start: usize) -> PResult<Option<(KeyQualifier, usize)>> {
         let head = self.at(start);
-        if self.surface_syntax() != SyntaxPolicy::Canonical || !key_qualifier_head(head) {
+        if self.surface_syntax() != SyntaxPolicy::Canonical {
             return Ok(None);
         }
+        let Some(form) = key_form(head) else {
+            return Ok(None);
+        };
         let Some(open) = self
             .toks
             .get(start + 1)
@@ -164,7 +158,8 @@ impl Parser {
         }
         Ok(Some((
             KeyQualifier {
-                head: head.to_owned(),
+                head: form.spelling,
+                form,
                 span: open.start..self.toks[close].end,
                 fields,
             },

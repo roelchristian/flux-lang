@@ -19,13 +19,12 @@ use crate::types::Type;
 pub(crate) use algebra::AlgebraInput;
 pub use exports::module_items;
 pub(crate) use math::{MathFamily, MathShape, MathType};
+pub(crate) use syntax::WINDOW_MAP;
 pub(crate) use syntax::{
     combinator, historical_function_spellings, historical_modifier_at,
     historical_modifier_replacement, signa_modifier_at, structural_syntax, Combinator,
-    COMPOSITIO_SYMBOLS,
 };
 pub use syntax::{syntax_form, syntax_status, SyntaxForm, SyntaxStatus, FUNCTION_SYNTAX};
-pub(crate) use syntax::{VICINIA_SYMBOLS, WINDOW_MAP};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Availability {

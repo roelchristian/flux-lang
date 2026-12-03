@@ -16,6 +16,14 @@ raw and translated streams when changing offside whitespace.
 See the [tacit rules](specification.md#tacit-function-algebra) for arity,
 scope and order.
 
+Static operator morphology is shared in `core/morphology.rs`: the lexer
+selects complete compounds before shorter prefixes, the parser reads
+registered axis and key qualifiers, and the formatter preserves the same
+attachments. The axis entries also supply the lowered call names for native
+help. Policy-sensitive boundaries such as an open `@[` and historical reader
+profiles remain explicit. Callable-dependent derivation and its lexical
+arity evidence are resolved in the parser, not in this static catalogue.
+
 Tacit bodies lower hygienically, and `!^ =>` lowers to checked action and
 fallible nodes. Stable syntax IDs connect occurrences to types and operations;
 reuse also checks declaration and pattern offsets. An iterative SCC pass

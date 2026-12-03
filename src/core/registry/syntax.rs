@@ -10,12 +10,8 @@ pub enum SyntaxStatus {
     Unimplemented,
 }
 
-/// New contextual compounds leave historical lexical boundaries untouched.
-pub(crate) const COMPOSITIO_SYMBOLS: &[&str] = &["@>.", "@//"];
-
 pub(crate) const WINDOW_MAP: &str = "@[]";
 const WINDOW_MODIFIER: &str = "@>[]";
-pub(crate) const VICINIA_SYMBOLS: &[&str] = &[WINDOW_MODIFIER, WINDOW_MAP];
 
 /// Stable lowering identity, independent of the spelling used in source.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

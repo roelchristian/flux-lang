@@ -198,68 +198,8 @@ fn pre_signa_symbol_at(bytes: &[u8]) -> Option<&'static str> {
 fn canonical_symbol_at<const NEIGHBORHOODS: bool, const BLOCK_COMMENTS: bool>(
     bytes: &[u8],
 ) -> Option<&'static str> {
-    if bytes.starts_with(b"@") && matches!(bytes.get(1), Some(b'~' | b'*' | b'#')) {
-        if let Some(modifier) = crate::builtins::signa_modifier_at(bytes) {
-            return Some(modifier);
-        }
-    }
-    if matches!(bytes, [b'@', b'[' | b'>', ..]) {
-        if let Some(operator) = crate::builtins::VICINIA_SYMBOLS
-            .iter()
-            .copied()
-            .find(|op| bytes.starts_with(op.as_bytes()))
-        {
-            return Some(operator);
-        }
-    }
-    if NEIGHBORHOODS {
-        if let Some(operator) = neighborhood_symbol_at::<BLOCK_COMMENTS>(bytes) {
-            return Some(operator);
-        }
-    }
-    if matches!(bytes, [b'@', b'>' | b'/', ..]) {
-        if let Some(operator) = crate::builtins::COMPOSITIO_SYMBOLS
-            .iter()
-            .copied()
-            .find(|op| bytes.starts_with(op.as_bytes()))
-        {
-            return Some(operator);
-        }
-    }
-    tensor_symbol_at(bytes).or_else(|| pre_signa_symbol_at(bytes))
-}
-
-fn neighborhood_symbol_at<const BLOCK_COMMENTS: bool>(bytes: &[u8]) -> Option<&'static str> {
-    match bytes {
-        [b'@', b']', b'[', ..] => Some("@]["),
-        [b'@', b']', ..] => Some("@]"),
-        // @[] has already won longest match. Admit the shorter @[ only
-        // at an operand boundary, preserving old @[1z] and the checked
-        // tacit application @[: 1n (apply the take callback to 1n).
-        [b'@', b'[', rest @ ..]
-            if rest
-                .first()
-                .is_none_or(|b| b.is_ascii_whitespace() || matches!(b, b')' | b'}' | b','))
-                || rest.starts_with(b"--")
-                || BLOCK_COMMENTS && rest.starts_with(b"{-") =>
-        {
-            Some("@[")
-        }
-        _ => None,
-    }
-}
-
-fn tensor_symbol_at(bytes: &[u8]) -> Option<&'static str> {
-    // Admit new compounds only under canonical policy: a historical
-    // `#.field` means cardinality applied to a projection, for example.
-    // The attached structural table type `#.{ ... }` is not a compound.
-    if bytes.starts_with(b"#.{") || !matches!(bytes, [b'#', ..] | [b'*', b'/', ..]) {
-        return None;
-    }
-    crate::builtins::TENSOR_SYMBOLS
-        .iter()
-        .copied()
-        .find(|op| bytes.starts_with(op.as_bytes()))
+    crate::core::morphology::compound_at(bytes, NEIGHBORHOODS, BLOCK_COMMENTS)
+        .or_else(|| pre_signa_symbol_at(bytes))
 }
 
 // The compatibility scanner recognizes older compact boundaries for migration.
