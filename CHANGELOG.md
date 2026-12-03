@@ -20,6 +20,12 @@ for later snapshots.
 
 ## Unreleased
 
+- **Spectrum:** Add full and index-selected symmetric real eigensolvers in
+  `lin`, and `lin.eigsh_apply` for budgeted matrix-free approximations
+  with measured residuals, not certified eigenvalue indices. Cover the new
+  `lin.nonsymmetric` and `lin.badrange` alternatives in exhaustive
+  `linerr` patterns. No syntax or default execution backend changes.
+
 - **Transitus (0.99.08 Continuatio II):** Schedule admitted strict sequence
   fold and scan operands and both curried callback stages on one opt-in VM.
   Settle shaped returns before accepting elements; retain HIR by default.
