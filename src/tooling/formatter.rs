@@ -173,7 +173,7 @@ fn spacing(source: &str, tokens: &[Token], stages: &[bool], i: usize) -> usize {
     if matches!(second, ";" | "," | ")" | "]") || matches!(first, "(" | "[" | "#[" | "[|") {
         return usize::from(!adjacent && !original_gap(source, tokens, i).trim().is_empty());
     }
-    if matches!(second, ":" | ":#") && adjacent {
+    if adjacent && (matches!(second, ":" | ":#") || (first == ":" && second == "cx")) {
         return 0;
     }
     if Delimiter::opening(first) == Some(Delimiter::Brace) && second == "}" {
@@ -716,6 +716,14 @@ pub(crate) fn format(
 #[cfg(test)]
 mod callable_tests {
     use super::*;
+
+    #[test]
+    fn explicit_complex_cast_formats_with_its_attachment_intact() {
+        let source = "value:cx:=:cx 4z\n";
+        let formatted = crate::format_source(source).unwrap();
+        assert!(formatted.contains(":cx 4z"), "{formatted:?}");
+        assert_eq!(crate::format_source(&formatted).unwrap(), formatted);
+    }
 
     #[test]
     fn nested_block_comments_preserve_interior_bytes_and_inline_anchors() {

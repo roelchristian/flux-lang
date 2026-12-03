@@ -1090,6 +1090,7 @@ impl Eval<'_> {
             | CheckedSqrt | CheckedLn | CheckedLog | CheckedExp => {
                 return math::apply(op, args.as_slice(), ty, mode, self, span)
             }
+            ToComplex => lift_one(a(), mode, &crate::hir_eval::numeric::complex::promote),
             ToNatural | ToInteger | ToRational | ToDecimal | ToReal => lift_one(a(), mode, &|v| {
                 if op == ToReal {
                     return finite(real_of(&v)?);

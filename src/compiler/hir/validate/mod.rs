@@ -759,6 +759,12 @@ pub fn validate(p: &HirProgram) -> Result<(), Error> {
                     }
                     let mathesis = spec.math_signature().is_some();
                     let algebra = spec.algebra_signature().is_some();
+                    if *op == CoreOp::ToComplex {
+                        let Type::Fun(input, output) = &node.ty else {
+                            return Err(invalid(at, "incomplete HIR :cx callable type"));
+                        };
+                        operations::complex_conversion_signature(&capabilities, input, output, at)?;
+                    }
                     let complex = is_complex_arithmetic(*op)
                         && node
                             .ty
@@ -1019,6 +1025,14 @@ pub fn validate(p: &HirProgram) -> Result<(), Error> {
                     }
                     let mathesis = spec.math_signature().is_some();
                     let algebra = spec.algebra_signature().is_some();
+                    if *op == CoreOp::ToComplex {
+                        operations::complex_conversion_signature(
+                            &capabilities,
+                            &p.node(ids[0]).ty,
+                            &node.ty,
+                            at,
+                        )?;
+                    }
                     if is_complex_arithmetic(*op) {
                         let [left, right] = ids.as_slice() else {
                             return Err(invalid(at, "invalid HIR binary arithmetic arity"));

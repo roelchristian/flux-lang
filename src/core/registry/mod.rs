@@ -438,6 +438,7 @@ pub static REGISTRY: &[Builtin] = with_math_catalog!(math_registry(
     internal!(ToRational, ":q", 1, Conversion, Elementwise),
     internal!(ToDecimal, ":d", 1, Conversion, Elementwise),
     internal!(ToReal, ":r", 1, Conversion, Elementwise),
+    internal!(ToComplex, ":cx", 1, Conversion, Elementwise),
     action!(IoPrint, "io.print", 1, Dependent, aliases: &["io.println", "print"]),
     action!(IoRead, "io.read", 1, Dependent),
     action!(IoWrite, "io.write", 2, Dependent),

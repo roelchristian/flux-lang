@@ -408,6 +408,23 @@ impl Engine<'_> {
                     (_, t) => t,
                 }
             }
+            ":cx" => {
+                // The generic dense-elementwise path has already removed
+                // the dense outer layer. Sequences unwrap exactly once.
+                let source = self.resolve(&xs[0])?;
+                let (item, sequence) = match source {
+                    Type::Seq(item) => (*item, true),
+                    item => (item, false),
+                };
+                if item != p(Cx) {
+                    self.req(Class::Num, &item)?;
+                }
+                if sequence {
+                    s(p(Cx))
+                } else {
+                    p(Cx)
+                }
+            }
             ":n" | ":z" | ":q" | ":d" | ":r" => {
                 self.req(Class::Num, &xs[0])?;
                 p(match n {

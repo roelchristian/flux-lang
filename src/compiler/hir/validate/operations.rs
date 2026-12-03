@@ -85,6 +85,39 @@ pub(super) fn mathesis_signature(
     Ok(())
 }
 
+/// Independently verify both the converted element and the outer container.
+pub(super) fn complex_conversion_signature(
+    capabilities: &super::capabilities::CheckedCapabilities<'_>,
+    input: &Type,
+    output: &Type,
+    at: Span,
+) -> Result<(), Error> {
+    let bad = || invalid(at, "HIR :cx conversion disagrees with checked result type");
+    if *input == Type::Never || *output == Type::Never {
+        return if input == output { Ok(()) } else { Err(bad()) };
+    }
+    let complex = Type::Prim(Prim::Cx);
+    let item = match input {
+        Type::Seq(item) if matches!(output, Type::Seq(out) if **out == complex) => item,
+        input if input.array_element().is_some() && output.array_element() == Some(&complex) => {
+            input.array_element().expect("dense input")
+        }
+        input
+            if input.array_element().is_none()
+                && !matches!(input, Type::Seq(_))
+                && output == &complex =>
+        {
+            input
+        }
+        _ => return Err(bad()),
+    };
+    if item == &complex {
+        Ok(())
+    } else {
+        capabilities.require(crate::types::Class::Num, item, at)
+    }
+}
+
 pub(super) fn algebra_signature(
     spec: &builtins::Builtin,
     inputs: &[&Type],

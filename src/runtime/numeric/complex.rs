@@ -22,6 +22,17 @@ fn checked(re: f64, im: f64) -> NumericResult<V> {
     }
 }
 
+/// Explicit promotion shares the checked binary64 conversion used by :r.
+pub(in crate::hir_eval) fn promote(value: V) -> NumericResult<V> {
+    if matches!(value, V::Complex(_)) {
+        return Ok(value);
+    }
+    let V::Real(re) = finite(crate::hir_eval::real_of(&value)?)? else {
+        unreachable!("finite returns a checked real")
+    };
+    Ok(V::Complex([re, 0.0]))
+}
+
 pub(in crate::hir_eval) fn binary(op: CoreOp, a: V, b: V) -> NumericResult<V> {
     let [ar, ai] = pair(a)?;
     let [br, bi] = pair(b)?;

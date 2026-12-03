@@ -106,6 +106,7 @@ pub enum CoreOp {
     ToRational,
     ToDecimal,
     ToReal,
+    ToComplex,
     OptMap,
     OptBind,
     OptResult,

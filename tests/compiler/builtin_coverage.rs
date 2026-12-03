@@ -46,6 +46,7 @@ const ARITHMETIC: &[Case] = &[
     (":d", ":d 1z", "1"),
     ("math.quantize", "math.quantize 2n (/ 1z 3z)", "0.33"),
     (":r", ":r 0.5q", "0.5"),
+    (":cx", ":cx 0.5q", "cx(0.5, 0)"),
 ];
 
 const LOGIC: &[Case] = &[

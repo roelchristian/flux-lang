@@ -1662,3 +1662,47 @@ fn scalar_lifting_independently_checks_the_callee_and_all_lifted_equations() {
         assert!(validate(&forged).is_err());
     }
 }
+
+#[test]
+fn complex_conversion_rejects_forged_domains_and_result_shapes() {
+    let ir = checked_hir("bad_input := 1b\nconverted := :cx [1z 2z]\n");
+    validate(&ir).unwrap();
+    let call = ir
+        .arena
+        .iter()
+        .position(|node| {
+            matches!(
+                node.kind,
+                ExprKind::Call(Target::Builtin(CoreOp::ToComplex), _)
+            )
+        })
+        .unwrap();
+    for output in [
+        Type::Seq(Box::new(Type::Prim(Prim::R))),
+        Type::Prim(Prim::Cx),
+        Type::Never,
+    ] {
+        let mut malformed = ir.clone();
+        malformed.arena[call].ty = output;
+        assert!(validate(&malformed)
+            .unwrap_err()
+            .message
+            .contains("HIR :cx conversion"));
+    }
+    let mut malformed = ir.clone();
+    let ExprKind::Call(_, args) = &ir.arena[call].kind else {
+        unreachable!();
+    };
+    let ExprKind::Sequence(items) = &ir.arena[args[0].0].kind else {
+        unreachable!();
+    };
+    for item in items {
+        malformed.arena[item.0].kind = ExprKind::Literal(crate::hir::Literal::Bool(true));
+        malformed.arena[item.0].ty = Type::Prim(Prim::B);
+    }
+    malformed.arena[args[0].0].ty = Type::Seq(Box::new(Type::Prim(Prim::B)));
+    assert!(validate(&malformed)
+        .unwrap_err()
+        .message
+        .contains("does not satisfy num"));
+}

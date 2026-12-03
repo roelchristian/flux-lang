@@ -539,10 +539,10 @@ impl Parser {
             }
             ":" => {
                 let s = self.next()?;
-                if !matches!(s.text.as_str(), "n" | "z" | "q" | "d" | "r") {
+                if !matches!(s.text.as_str(), "n" | "z" | "q" | "d" | "r" | "cx") {
                     return Err(Error::new(
                         s.start,
-                        "expected numeric conversion target n, z, q, d, or r",
+                        "expected numeric conversion target n, z, q, d, r, or cx",
                     ));
                 }
                 self.call(format!(":{}", s.text), 1, effect, t.start..s.end)

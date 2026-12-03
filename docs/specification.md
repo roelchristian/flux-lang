@@ -1186,7 +1186,11 @@ machine-width bounded. Decimal preserves written scale (`1.20d`: coefficient
 - On a real, `:q` recovers the stored binary64 fraction, including
   subnormals; `:d` converts that fraction rather than its shortest printed
   decimal. `:r` rounds exact values directly to binary64 nearest with
-  ties to even; overflow is diagnosed, not infinity.
+  ties to even; overflow is diagnosed, not infinity. `:cx` converts the
+  same real and exact domains explicitly to complex, using the same
+  rounding and overflow rules for the real component and a positive
+  zero imaginary component. A complex input keeps both components
+  unchanged, including the sign of any zero.
 
 Numeric equality and hash keys ignore decimal scale and the sign of real
 zero. Pointwise operations on sequences preserve shape, broadcasting a
@@ -2048,7 +2052,7 @@ scattered array.
 
 Array lifting includes `+`, `-`, `*`, `/`, `//`, `%`, `**`, `-:`, absolute
 value, `math.sqrt`, ordinary comparisons (`=`, `/=`, `<`, `<=`, `>`, `>=`),
-Boolean `~`, `&&`, `||` and conversions `:n`, `:z`, `:d`, `:q`, `:r`.
+Boolean `~`, `&&`, `||` and conversions `:n`, `:z`, `:d`, `:q`, `:r`, `:cx`.
 Unary operations preserve shape; comparisons yield `array[b]`.
 Each element uses scalar domain, promotion, scale and approximation rules.
 Lifted `*` is elementwise.
@@ -2817,9 +2821,13 @@ and [least-squares fitting](../examples/mathematics/least-squares.flx).
 
 #### Complex arithmetic
 
-`cx` is distinct from real `r` and character `c`. Use
-`cx.make REAL IMAGINARY` to construct it from two real components;
-there is no literal suffix or implicit promotion. `cx.re Z`, `cx.im Z`,
+`cx` is distinct from real `r` and character `c`.
+`cx.make REAL IMAGINARY` supplies both components. `:cx X` supplies
+a numeric real component and positive zero imaginary component, or
+leaves existing complex values unchanged. It accepts scalars, sequences,
+and dense arrays, preserving length, rank, and every axis; it does not
+recurse into nested collections. For example, `:cx [1z 2z]` gives
+`[cx(1, 0) cx(2, 0)]`. There is no literal suffix or implicit promotion. `cx.re Z`, `cx.im Z`,
 `cx.abs Z` and `cx.arg Z` return the real part, imaginary part,
 magnitude and principal argument (radians) as `r`, respectively. Argument
 uses `atan2(im,re)` including signed zeros at the origin. `cx.conj Z`
