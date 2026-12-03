@@ -116,6 +116,9 @@ pub(in crate::hir_eval) fn numeric_identity(ty: &Type, product: bool) -> Numeric
     if *ty == Type::Prim(Prim::R) {
         return Ok(V::Real(identity as f64));
     }
+    if *ty == Type::Prim(Prim::Cx) {
+        return Ok(V::Complex([identity as f64, 0.0]));
+    }
     let d = domain(ty).ok_or("reduction has no checked numeric domain")?;
     if d == Domain::Decimal {
         decimal::decimal_literal(if product { "1" } else { "0" })

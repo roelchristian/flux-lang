@@ -692,6 +692,21 @@ const ALGEBRA: &[Case] = &[
     ("cx.polar", "cx.polar 2r 0r", "cx(2, 0)"),
     ("cx.exp", "cx.exp (cx.make 0r 0r)", "cx(1, 0)"),
     ("cx.ln", "cx.ln (cx.make 1r 0r)", "cx(0, 0)"),
+    (
+        "cx.dot",
+        "cx.dot (form [1n] [a]) (form [1n] [b])",
+        "ok cx(-2, 11)",
+    ),
+    (
+        "cx.mul",
+        "cx.mul (form [1n 2n] [a b]) (form [2n 1n] [a b])",
+        "ok array [1 1] [cx(-4, 20)]",
+    ),
+    (
+        "cx.adjoint",
+        "cx.adjoint (form [1n 2n] [b (cx.make 1r 0r)])",
+        "ok array [2 1] [cx(-2, -1) cx(1, -0)]",
+    ),
 ];
 
 const STATISTICA: &[Case] = &[
@@ -1426,6 +1441,7 @@ matrix:array[r] := :r natural
 matrix_id:array[r] := :r (lin.eye 2n)
 qr:array[r]->.{r:array[r],q:array[r]}^linerr := &lin.qr
 a:cx := cx.make 3r 4r
+b:cx := cx.make -2r 1r
 conj:cx->cx := (& =>
     cx.conj
 )

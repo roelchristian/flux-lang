@@ -20,6 +20,11 @@ for later snapshots.
 
 ## Unreleased
 
+- **Mathematica II (0.100.10 Complexa II):** Add checked complex inner
+  products, matrix composition and adjoints. Eligible dense backings
+  preserve the two binary64 components directly without changing
+  scalar arithmetic, branch cuts, ordering rules or host limits.
+
 - **Transitus (0.99.08 Continuatio II):** Schedule admitted strict sequence
   fold and scan operands and both curried callback stages on one opt-in VM.
   Settle shaped returns before accepting elements; retain HIR by default.

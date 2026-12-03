@@ -533,6 +533,9 @@ pub enum CoreOp {
     ActOptLift,
     ActOptFromInner,
     ActOptRecover,
+    CxDot,
+    CxMatMul,
+    CxAdjoint,
 }
 
 #[derive(Clone, Copy)]

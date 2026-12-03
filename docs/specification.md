@@ -2852,6 +2852,27 @@ as named scalar functions. For example, `cx.make [3r 5r] 4r` pairs each
 real component with the same imaginary component, and `cx.abs POINTS`
 preserves the collection shape. Their first-class references remain scalar.
 
+The following matrix and vector operations are not scalar lifts. Their
+operands must be dense `array[cx]`, with no implicit real promotion or
+broadcasting. They each return a result with error type `linerr`.
+
+| Form | Success type and contract |
+| --- | --- |
+| `cx.dot A B` | `cx`. Hermitian inner product of equally long rank-one vectors: conjugate the left element before each product. |
+| `cx.mul A B` | `array[cx]`. Ordinary rank-two matrix product, without conjugating either input. Output shape is the left row count followed by the right column count. |
+| `cx.adjoint A` | `array[cx]`. Transpose a rank-two array and conjugate each cell, including flipping the imaginary zero's sign. |
+
+Contractions multiply then add, in ascending order of the shared axis,
+starting each sum at `cx.make 0r 0r`. Each multiplication and addition
+retains the ordinary scalar rounding and finite-result checks; no
+reassociation or fused multiply-add is used. Empty sums give the same
+additive identity. The operations return `lin.badshape` for incompatible
+ranks or dimensions; a nonfinite contraction intermediate returns
+`lin.nonfinite`. Host resource failures and cancellation remain fatal.
+Import `lin` to name qualified error constructors in patterns. See
+[Hermitian products](../examples/mathematics/hermitian-products.flx).
+
+
 `+`, `-`, `*`, `/` take two complex operands and return `cx`, with
 ordinary one-level lifting over sequences or arrays. Addition and
 subtraction round as binary64. Multiplication and division round

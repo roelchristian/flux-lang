@@ -184,6 +184,24 @@ not charge the host output budget or grant I/O privileges to a template.
 Formatting accounts for text copies, padding and wide-number conversion before
 allocating, and reuses immutable string storage when no adjustment is needed.
 
+### Complex buffers and contractions
+
+Homogeneous complex sequences may back a dense array with packed binary64
+pairs. If the optional packing copy cannot be admitted, `form` retains
+the shared cells instead. Both paths keep logical views and component bits,
+including signed zeros. The checked complex matrix operations allocate
+packed results directly when optimized, and ordinary values in reference
+execution. They use the same ordered contraction and complex scalar
+rounding as other checked operations; scalar lifting is unchanged.
+
+On one Linux x86-64 Rust 1.85 debug build, running
+`flux profile benchmarks/complexa_ii.flx` with `FLUX_OPTIMIZE=0` and `1`
+gave identical output and 32,813 logical work units. Tracked peak changed
+from 1,311,200 to 524,768 bytes; cumulative reservations changed from
+1,311,632 to 525,200 bytes. This is an allocation fixture: a 128 × 128
+empty-inner product followed by an adjoint. It is not a contraction
+throughput or process RSS measurement.
+
 ## Runtime policy
 
 Hosts pass `RuntimeOptions { resources, optimize }` with a

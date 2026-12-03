@@ -8,6 +8,7 @@ use resources::MemoryReservation;
 
 mod approximate;
 pub(in crate::hir_eval) use approximate::{regression_fit, RegQrError};
+mod complex_arrays;
 mod exact;
 
 enum Fault {
@@ -302,6 +303,7 @@ pub(in crate::hir_eval) fn apply(
             &mut ctx,
         ),
         LinLstsq => approximate::apply(op, args, &mut ctx),
+        CxDot | CxMatMul | CxAdjoint => complex_arrays::apply(op, args, &mut ctx),
         LinDet | LinRank | LinSolve | LinInv | LinPow | LinNorm | LinFrob | LinLu | LinQr
         | LinCholesky => {
             if element == Some(&Type::Prim(Prim::R)) {
