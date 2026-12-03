@@ -20,6 +20,12 @@ for later snapshots.
 
 ## Unreleased
 
+- **Transitus B (0.101.05 Radix):** Verify ordinary guarded action roots
+  without relying on an unrelated contextual operation. Root construction,
+  forcing, fallible scopes and ordered traversal can stay on one VM.
+  Inspection still returns suspended values without forcing them a second
+  time. HIR remains the default.
+
 - **Transitus (0.101.03 Unitas):** Verify one program-level map of startup,
   entry, callable and native continuation ownership across existing images.
   Keep legacy bridges explicit, without changing lowering coverage or the

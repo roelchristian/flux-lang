@@ -15,7 +15,12 @@ const UNOWNED_STARTUP: &str = r#"collection := [1z 2z]
     ! print "before"
     ! print (# collection)
 "#;
-const UNOWNED_ROOT: &str = include_str!("../../benchmarks/traversatio_v/owned-contextual.flx");
+const UNOWNED_ROOT: &str = r#"<< io
+!^ =>
+    ! print "before"
+    exists := ^? ! io.exists "missing.flx"
+    ! print exists
+"#;
 const GUARDED: &str = include_str!("../../benchmarks/transitus/actio-ii/guarded-pid.flx");
 
 fn stderr(output: &Output) -> &str {
@@ -121,7 +126,7 @@ fn strict_vm_refuses_before_effects_without_an_audit_sidecar() {
         ),
         (
             UNOWNED_ROOT,
-            b"?1 []\n".as_slice(),
+            b"before\n".as_slice(),
             "VM backend cannot own this program entry",
         ),
     ] {

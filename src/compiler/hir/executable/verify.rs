@@ -25,7 +25,7 @@ pub(super) fn module(ir: ExecutionIr<'_>, image: &ExecutableModule) -> Result<()
         super::action::action_force_ownership(ir.program(), image, &bindings).map_err(|span| {
             diagnose(
                 span,
-                "force has no closed action producer in its contextual image",
+                "force has no closed action producer in its verified image",
             )
         })?;
     }

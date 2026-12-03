@@ -14,6 +14,7 @@ mod elevatio;
 mod instrumenta;
 mod layout;
 mod operation_catalogue;
+mod radix;
 mod repl;
 
 mod puncta;

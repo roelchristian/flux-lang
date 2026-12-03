@@ -181,20 +181,19 @@ pub(super) fn action_force_ownership(
     image: &ExecutableModule,
     bindings: &super::captura::CapturaBindings,
 ) -> Result<(), Span> {
-    let (mut contextual, mut leaf) = (false, None);
-    for site in &image.sites {
-        if let Callee::Context(site) = site.callee {
-            if ContextSite::leaf(site.op) || site.op == CoreOp::Absent {
-                leaf = Some(site.origin);
-            } else {
-                contextual = true;
-            }
-        }
-    }
-    if !contextual {
-        // Actio III owns guarded leaves as part of a checked contextual
-        // region, not as a general expansion of the previous root cohort.
-        return leaf.map_or(Ok(()), |origin| Err(source.node(origin).span));
+    // A guarded host leaf is a genuine action producer in its own right.
+    // Do not require an unrelated contextual site merely to permit one.
+    // Images with native/contextual action producers must prove what each
+    // actual Force can consume. Construction alone, including an unforced
+    // REPL result, is inert. Keep the exact-force check even if closed
+    // Optional absence is the only contextual instruction: it isn't an
+    // action producer and cannot admit previously unsupported dynamic force.
+    let guarded = image
+        .sites
+        .iter()
+        .any(|call| matches!(call.callee, Callee::Context(_)));
+    if !guarded {
+        return Ok(());
     }
     for instruction in &image.code {
         if matches!(

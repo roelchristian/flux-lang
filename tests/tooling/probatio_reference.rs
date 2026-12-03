@@ -221,7 +221,14 @@ fn guarded_context_cleanup_qualifies_but_composed_native_region_is_not_full_ingr
                 .env_remove(MODE)
                 .output()
                 .unwrap();
-            let strict = command
+            let mut selected = flux();
+            if file == "traversal.flx" {
+                selected.args(["--backend", "vm"]);
+            }
+            let strict = selected
+                .current_dir(dir.path())
+                .arg(file)
+                .env("FLUX_OPTIMIZE", optimize.to_string())
                 .env("FLUX_REGISTRUM", "1")
                 .env(SIDECAR, &path)
                 .env(MODE, "strict")
@@ -237,10 +244,10 @@ fn guarded_context_cleanup_qualifies_but_composed_native_region_is_not_full_ingr
             assert_eq!(hit["reference_reentries_refused"], 0);
             let paths = &hit["paths"];
             if file == "traversal.flx" {
-                assert_eq!(hit["image_entries"], 6);
-                assert_eq!(hit["backend"], "mixed");
-                assert!(hit["reference_eval_entries"].as_u64().unwrap() > 0);
-                assert_eq!(hit["hir_root_action_entries"], 1);
+                assert_eq!(hit["image_entries"], 1);
+                assert_eq!(hit["backend"], "vm");
+                assert_eq!(hit["reference_eval_entries"], 0);
+                assert_eq!(hit["hir_root_action_entries"], 0);
                 assert_eq!(paths["sequence_traversal_owned"], 6);
                 assert_eq!(paths["traversal_callback_entered"], 8);
                 assert_eq!(paths["traversal_callback_returned"], 8);
