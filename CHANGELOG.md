@@ -33,6 +33,10 @@ for later snapshots.
   array extraction, linear diagonal construction, identity and trace.
   Construct eligible packed diagonal matrices directly, retaining typed
   shape errors, exact/decimal fallbacks and scalar trace order.
+- **Mathematica II (0.100.07 Mathesis II):** Fuse verified ready real
+  transcendental arrays without materializing intermediate stages. Keep
+  reference diagnostic order on speculative failure, signed-zero behavior
+  and exact-wide rounding. See the [Gaussian gate](benchmarks/mathesis_ii/).
 
 - **Transitus (0.99.08 Continuatio II):** Schedule admitted strict sequence
   fold and scan operands and both curried callback stages on one opt-in VM.

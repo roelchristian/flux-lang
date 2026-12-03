@@ -98,7 +98,9 @@ impl Tape {
         };
         let mut kernels = 0;
         let mut fork = matches!(root.source, Source::Reduce(..));
+        let mut checked_real = false;
         for stage in &self.stages {
+            checked_real |= stage.source.checked_real();
             match stage.source {
                 Source::Binary(..) => {
                     kernels += 1;
@@ -116,7 +118,7 @@ impl Tape {
                 Source::Map(..) => return false,
             }
         }
-        root.dense && kernels >= 2 && fork
+        root.dense && kernels >= 2 && (fork || checked_real)
     }
 
     fn verify(&self, p: &HirProgram, root: ExprId) -> Option<()> {
