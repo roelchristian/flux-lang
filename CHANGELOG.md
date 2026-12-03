@@ -41,6 +41,9 @@ for later snapshots.
   or dense point batches by ordered Horner and preserve their shape.
   Use rank-one dense coefficients with the existing polynomial operations;
   multiplication remains full Cauchy convolution, not valid-window convolution.
+- **Mathematica II (0.100.09 Factorisatio):** Prepare tracked, reusable real
+  LU, QR and Cholesky solvers once; apply them to vector or columnwise matrix
+  right-hand sides. Existing one-shot operations remain available.
 
 - **Transitus (0.99.08 Continuatio II):** Schedule admitted strict sequence
   fold and scan operands and both curried callback stages on one opt-in VM.

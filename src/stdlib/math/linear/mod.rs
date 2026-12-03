@@ -7,7 +7,7 @@ use array::{Dense, Diagonal};
 use resources::MemoryReservation;
 
 mod approximate;
-pub(in crate::hir_eval) use approximate::{regression_fit, RegQrError};
+pub(in crate::hir_eval) use approximate::{regression_fit, LinearSolver, RegQrError};
 mod exact;
 mod operator;
 pub(in crate::hir_eval) use operator::{start_operator, OperatorPending, OperatorStep};
@@ -350,6 +350,7 @@ pub(in crate::hir_eval) fn apply(
             dense_spectrum(op, args, &mut ctx)
         }
         LinEigshApply => operator::apply(args, &mut ctx),
+        LinLuSolver | LinQrSolver | LinCholeskySolver => approximate::retained(op, args, &mut ctx),
         LinDet | LinRank | LinSolve | LinInv | LinPow | LinNorm | LinFrob | LinLu | LinQr
         | LinCholesky => {
             if element == Some(&Type::Prim(Prim::R)) {
@@ -366,7 +367,6 @@ pub(in crate::hir_eval) fn apply(
 /// The asynchronous operator driver and the eager linear invocation share
 /// exactly the same success, typed failure, and fatal-control boundary.
 fn package(outcome: Result<V>, ctx: &Ctx<'_, '_>) -> R<V> {
-    let span = ctx.span;
     let fault = match outcome {
         Ok(value) => return Ok(succeeded(value)),
         Err(fault) => fault,
@@ -383,6 +383,6 @@ fn package(outcome: Result<V>, ctx: &Ctx<'_, '_>) -> R<V> {
         Fault::BadTolerance(detail) => ("badtol", detail),
         Fault::Nonfinite(detail) => ("nonfinite", detail),
     };
-    let value = effects::variant(ctx.eval.p, "linerr", tag, vec![], span)?;
-    Ok(effects::failure(value, span, Some(detail.to_owned())))
+    let value = effects::variant(ctx.eval.p, "linerr", tag, vec![], ctx.span)?;
+    Ok(effects::failure(value, ctx.span, Some(detail.to_owned())))
 }

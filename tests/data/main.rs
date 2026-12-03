@@ -23,6 +23,7 @@ mod effectus_wrappers;
 mod exceptio;
 mod exceptio_control;
 mod exteriora;
+mod factorisatio;
 mod linear_algebra;
 mod mathematical_library;
 mod matrix_power;

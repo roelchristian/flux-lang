@@ -706,6 +706,21 @@ const ALGEBRA: &[Case] = &[
         "lin.eigsh_apply 1n 1n &. .{ basis := 1n, max_restarts := 0n, tolerance := 1e-12r }",
         "ok {values := array [1] [1]; vectors := array [1 1] [1]; residuals := array [1] [0]; iterations := 2}",
     ),
+    (
+        "lin.lu_solver",
+        "(^ =>\n    solve := ^? lin.lu_solver matrix_id\n    ,. (^? @ solve (form [2n] [2r 3r]))\n)",
+        "ok [2 3]",
+    ),
+    (
+        "lin.qr_solver",
+        "(^ =>\n    solve := ^? lin.qr_solver 1e-12r matrix_id\n    ,. (^? @ solve (form [2n] [2r 3r]))\n)",
+        "ok [2 3]",
+    ),
+    (
+        "lin.cholesky_solver",
+        "(^ =>\n    solve := ^? lin.cholesky_solver matrix_id\n    ,. (^? @ solve (form [2n] [2r 3r]))\n)",
+        "ok [2 3]",
+    ),
     ("cx.make", "cx.make 3r 4r", "cx(3, 4)"),
     ("cx.re", "cx.re a", "3"),
     ("cx.im", "cx.im a", "4"),

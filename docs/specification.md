@@ -2964,6 +2964,39 @@ Its solve requires identical frames rather than broadcasting them.
 The primitive operations always keep their original rank contracts;
 these source wrappers do not add a native batched overload.
 
+#### Reusable real linear solvers
+
+For several right-hand sides with the same real matrix, construct a solver
+once and apply that ordinary unary function, e.g. `@ solver rhs`. The type of
+each factory result is `(array[r] -> array[r]^linerr)^linerr`. The inner result
+belongs to that particular solve, not to the original factorization.
+
+| Factory | Construction check and retained factor |
+| --- | --- |
+| `lin.lu_solver A` | Square nonsingular real matrix; checked partial-pivot LU and its permutation. The solve uses `lin.solve`'s real triangular substitution. |
+| `lin.qr_solver TOL A` | Real m × n matrix with m ≥ n and full column rank at 0 < TOL < 1; packed Householder reflectors and R. Subsequent solves minimize the residual in the same sense as `lin.lstsq`, without forming Q. |
+| `lin.cholesky_solver A` | Symmetric positive-definite real square matrix; checked lower Cholesky factor. Subsequent solves use L and its transpose. |
+
+Input arrays can be views. A right-hand side is a vector of the input row
+count or a rank-two matrix with that many rows and one right-hand side per
+column. Output has one entry or row per column of the original matrix and
+retains the rank and number of right-hand sides. Empty shapes are permitted
+under the same shape rules; higher-rank batch inputs are not folded into
+right-hand sides. Exact input requires an explicit conversion to real.
+
+Only checked construction creates the immutable factors. The callable does
+not take a public LU/QR record, triangular matrix, or unverified factor
+certificate. A same-typed Flux callable remains ordinary code and cannot
+enter this private implementation. Aliases share factor storage; each
+invocation reserves independent scratch and pays for its own substitutions.
+Typed `linerr` values represent numerical/domain failures; cancellation
+and resource exhaustion remain fatal at the factory or application that
+encounters them. The existing one-shot solvers and inspectable
+`lin.lu`, `lin.qr`, and `lin.cholesky` operations are unchanged.
+
+Run the [Factorisatio benchmark](../benchmarks/factorisatio.py) for a checked
+comparison of repeated LU, QR, and Cholesky solves.
+
 #### Complex arithmetic
 
 `cx` is distinct from real `r` and character `c`.
