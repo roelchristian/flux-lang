@@ -168,10 +168,6 @@ The pinned tree also preserves the old lexer/profile and migration tests,
 including its intermediate conversions, unsupported drafts, and checked
 equivalence gates. From that checkout use `cargo test --locked --test tooling`
 for conversion tests and `cargo test --locked --lib` for reader unit tests.
-Ordinary compiler, HIR and runtime fixtures use current syntax. A small
-set of older comparison fixtures remains private to syntax unit tests;
-production builds do not compile the historical reader.
-
 
 The old `table` native namespace is retired; its former 15 exports had
 the same registered operation and arity as the corresponding `df`
