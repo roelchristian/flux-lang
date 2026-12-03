@@ -9,6 +9,8 @@ pub(crate) enum AlgebraInput {
     Complex,
     DenseNumber,
     DenseReal,
+    RealOperator,
+    EigshOptions,
 }
 
 impl AlgebraInput {
@@ -18,9 +20,48 @@ impl AlgebraInput {
             Self::Real => Type::Prim(Prim::R),
             Self::Complex => Type::Prim(Prim::Cx),
             Self::DenseNumber => Type::dense_array(numeric.clone()),
-            Self::DenseReal => Type::dense_array(Type::Prim(Prim::R)),
+            Self::DenseReal => real_array(),
+            Self::RealOperator => Type::Fun(Box::new(real_array()), Box::new(real_array())),
+            Self::EigshOptions => record([
+                ("basis", Type::Prim(Prim::N)),
+                ("max_restarts", Type::Prim(Prim::N)),
+                ("tolerance", Type::Prim(Prim::R)),
+            ]),
         }
     }
+
+    pub(crate) fn admits(self, numeric: &Type, actual: &Type) -> bool {
+        let expected = self.instantiate(numeric);
+        match (&expected, actual) {
+            (Type::Record(expected), Type::Record(actual)) if self == Self::EigshOptions => {
+                same_fields(expected, actual)
+            }
+            _ => expected == *actual,
+        }
+    }
+}
+
+fn real_array() -> Type {
+    Type::dense_array(Type::Prim(Prim::R))
+}
+
+fn record(fields: impl IntoIterator<Item = (&'static str, Type)>) -> Type {
+    Type::Record(Row {
+        fields: fields
+            .into_iter()
+            .map(|(name, ty)| (name.to_owned(), ty))
+            .collect(),
+        tail: None,
+    })
+}
+
+fn same_fields(expected: &Row, actual: &Row) -> bool {
+    expected.tail == actual.tail
+        && expected.fields.len() == actual.fields.len()
+        && expected
+            .fields
+            .iter()
+            .all(|field| actual.fields.contains(field))
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -33,6 +74,8 @@ enum AlgebraOutput {
     Determinant,
     QuotientArray,
     RealArray,
+    Eigh,
+    RitzPairs,
     Lu,
     Qr,
     Complex,
@@ -75,20 +118,27 @@ impl AlgebraSignature {
         }
     }
 
+    /// Runtime factor records keep canonical field order. Equivalent
+    /// checked record annotations may present the same fields differently.
+    pub(crate) fn admits_output(self, numeric: &Type, actual: &Type) -> bool {
+        let Some(expected) = self.output(numeric) else {
+            return false;
+        };
+        match (&expected, actual) {
+            (Type::Result(value, error), Type::Result(actual, other)) if error == other => {
+                match (value.as_ref(), actual.as_ref()) {
+                    (Type::Record(expected), Type::Record(actual)) => same_fields(expected, actual),
+                    _ => value == actual,
+                }
+            }
+            _ => expected == *actual,
+        }
+    }
+
     pub(crate) fn output(self, numeric: &Type) -> Option<Type> {
         use AlgebraOutput::*;
         let p = Type::Prim;
         let array = Type::dense_array;
-        let real_array = || array(p(Prim::R));
-        let record = |fields: Vec<(&str, Type)>| {
-            Type::Record(Row {
-                fields: fields
-                    .into_iter()
-                    .map(|(name, t)| (name.to_owned(), t))
-                    .collect(),
-                tail: None,
-            })
-        };
         let value = match self.output {
             Eye => return Some(array(p(Prim::Z))),
             Complex => return Some(p(Prim::Cx)),
@@ -109,12 +159,19 @@ impl AlgebraSignature {
                 _ => return None,
             })),
             RealArray => real_array(),
-            Lu => record(vec![
+            Eigh => record([("values", real_array()), ("vectors", real_array())]),
+            RitzPairs => record([
+                ("values", real_array()),
+                ("vectors", real_array()),
+                ("residuals", real_array()),
+                ("iterations", p(Prim::N)),
+            ]),
+            Lu => record([
                 ("p", Type::Seq(Box::new(p(Prim::N)))),
                 ("l", real_array()),
                 ("u", real_array()),
             ]),
-            Qr => record(vec![("q", real_array()), ("r", real_array())]),
+            Qr => record([("q", real_array()), ("r", real_array())]),
         };
         Some(Type::Result(
             Box::new(value),
@@ -144,6 +201,11 @@ macro_rules! with_algebra_catalog {
             LinQr, "lin.qr", Collection, [DenseReal] -> Qr;
             LinCholesky, "lin.cholesky", Collection, [DenseReal] -> RealArray;
             LinLstsq, "lin.lstsq", Collection, [Real, DenseReal, DenseReal] -> RealArray;
+            LinEigvalsh, "lin.eigvalsh", Collection, [DenseReal] -> RealArray;
+            LinEigh, "lin.eigh", Collection, [DenseReal] -> Eigh;
+            LinEigvalshRange, "lin.eigvalsh_range", Collection, [Natural, Natural, DenseReal] -> RealArray;
+            LinEighRange, "lin.eigh_range", Collection, [Natural, Natural, DenseReal] -> Eigh;
+            LinEigshApply, "lin.eigsh_apply", Collection, [Natural, Natural, RealOperator, EigshOptions] -> RitzPairs;
             CxMake, "cx.make", Scalar, [Real, Real] -> Complex;
             CxRe, "cx.re", Scalar, [Complex] -> ComplexComponent;
             CxIm, "cx.im", Scalar, [Complex] -> ComplexComponent;
@@ -175,6 +237,13 @@ macro_rules! algebra_metadata {
 impl CoreOp {
     fn algebra_signature(self) -> Option<AlgebraSignature> {
         with_algebra_catalog!(algebra_metadata(self))
+    }
+
+    pub(crate) const fn dense_spectrum(self) -> bool {
+        matches!(
+            self,
+            Self::LinEigvalsh | Self::LinEigh | Self::LinEigvalshRange | Self::LinEighRange
+        )
     }
 
     pub(crate) fn is_linear_algebra(self) -> bool {

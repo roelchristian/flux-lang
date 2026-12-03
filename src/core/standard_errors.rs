@@ -51,6 +51,7 @@ const SOLVER: &[StandardVariant] = variants_for!("solvererr";
 const LIN: &[StandardVariant] = variants_for!("linerr";
     "badshape" => [], "singular" => [], "nonposdef" => [], "rankdef" => [],
     "badtol" => [], "nonfinite" => [], "noconverge" => [],
+    "nonsymmetric" => [], "badrange" => [],
 );
 
 const STAT: &[StandardVariant] = variants_for!("staterr";
