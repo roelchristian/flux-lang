@@ -19,7 +19,7 @@ ENUMS = {
     "effects": ("src/runtime/engine/contexts.rs", "Operation ContinuationPolicy Cursor Pending ActionStep"),
     "control": ("src/runtime/engine/control.rs", "Control"),
     "eval": ("src/runtime/engine/execution.rs", "Evaluation"),
-    "vm": ("src/runtime/engine/scalar_vm.rs", "FoldDispatch Scratch"),
+    "vm": ("src/runtime/engine/scalar_vm.rs", "FoldDispatch Return Scratch"),
     "image": ("src/compiler/hir/executable.rs", "Entry Origin Callee Binding Instruction"),
     "kernel": ("src/compiler/hir/kernel_call.rs", "KernelFamily"),
     "stream": ("src/stdlib/streams.rs", "Kind Step State Pull"),
@@ -191,9 +191,12 @@ def inventory(root):
                    "force-closed-entry": "scalar_vm::run_closed_root_action("}),
         "machine": ("src/runtime/engine/scalar_vm.rs", {"activation": "struct Activation {",
                     "return-frame": "struct Continuation {",
+                    "return-order": "struct ReturnStack<",
                     "checked-call-handoff": "fn enter_checked_call(",
                     "block-return": "struct BlockReturn {",
                     "fold-callback-return": "fn finish_fold_callback("}),
+        "executable-transfer": ("src/compiler/hir/executable/transfer.rs", {
+                    "return-site": "fn return_site("}),
     }
     for group, (path, markers) in anchors.items():
         text = (root / path).read_text()

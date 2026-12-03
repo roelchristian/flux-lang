@@ -1198,3 +1198,61 @@ fn suspensions_resume_before_typed_wrapping_and_never_recover_fatal_force() {
         }
     }
 }
+
+#[cfg(feature = "backend-audit")]
+#[test]
+fn reditus_witnesses_vm_calls_while_the_block_lease_is_pending() {
+    let source = include_str!("../../benchmarks/transitus/reditus.flx");
+    let fatal = source
+        .replace("inc(x:n):n := + x 1n", "inc(x:n):n := // x (- x 4n)")
+        .replace("early := plus3 2n", "early := 3n");
+    let dir = TempDir::new("reditus-call-force-audit");
+    let file = dir.join("mixed.flx");
+    for (failed, source, status, returns, calls) in
+        [(false, source, 25, 2, 3), (true, fatal.as_str(), 1, 0, 1)]
+    {
+        fs::write(&file, source).unwrap();
+        for optimize in ["0", "1"] {
+            let sidecar = dir.join(format!("reditus-{failed}-{optimize}.jsonl"));
+            let run = |vm| {
+                let mut command = flux();
+                command
+                    .arg(&file)
+                    .env("FLUX_OPTIMIZE", optimize)
+                    .env("FLUX_REGISTRUM", vm);
+                if vm == "1" {
+                    command.env("FLUX_BACKEND_AUDIT", &sidecar);
+                }
+                command.output().unwrap()
+            };
+            let reference = run("0");
+            let vm = run("1");
+            assert_eq!(vm.status.code(), Some(status), "{vm:?}");
+            assert_eq!(vm.status, reference.status);
+            assert_eq!(vm.stdout, reference.stdout);
+            assert_eq!(vm.stderr, reference.stderr);
+            assert_eq!(vm.stderr.is_empty(), !failed);
+            let rows = read(&sidecar);
+            assert_eq!(rows.len(), 1);
+            let row = &rows[0];
+            assert_eq!(row["schema"], 2);
+            assert_eq!(row["backend"], "vm");
+            assert_eq!(row["image_entries"], 1);
+            for key in [
+                "hir_eval_entries",
+                "hir_root_action_entries",
+                "hir_fallback_entries",
+                "unsupported_entries",
+            ] {
+                assert_eq!(row[key], 0, "{key}: {row}");
+            }
+            assert_eq!(
+                row["paths"]["nested_action_entered"],
+                if failed { 1 } else { 2 }
+            );
+            assert_eq!(row["paths"]["nested_action_returned"], returns);
+            assert_eq!(row["paths"]["direct_call"], calls);
+            assert_eq!(row["paths"]["indirect_call"], calls);
+        }
+    }
+}

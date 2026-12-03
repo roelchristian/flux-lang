@@ -135,8 +135,11 @@ impl<'a> Verify<'a> {
                     && !result.owners.is_empty()
                     && reference_entry(source.node(body)) => {}
             (Some(root), Some(Entry::ClosedAction { scope, tail })) => {
-                if root != scope || tail != FunctionId(0) || !source.groups.is_empty() {
-                    return Err(invalid("closed action does not own the only root entry"));
+                let root_index = result.owners.len();
+                if root != scope || tail.0 as usize != root_index || !result.globals.is_empty() {
+                    return Err(invalid(
+                        "closed action cannot claim a foreign root or global initializer",
+                    ));
                 }
                 let root = source.node(root);
                 let (
@@ -152,7 +155,7 @@ impl<'a> Verify<'a> {
                 };
                 let function = image
                     .functions
-                    .first()
+                    .get(root_index)
                     .ok_or_else(|| invalid("missing closed root tail"))?;
                 if steps.len() > MAX_ROOT_LOCALS
                     || !steps.is_empty() && function.registers.len() > MAX_ROOT_LOCAL_REGISTERS
@@ -180,12 +183,12 @@ impl<'a> Verify<'a> {
                     let Some((body, ty)) = nested_action_body(source, definition.body) else {
                         continue;
                     };
-                    if result.owners.len() != 1 {
+                    if result.owners.len() != root_index + 1 {
                         return Err(invalid("a root can own only one nested suspension"));
                     }
                     let nested = image
                         .functions
-                        .get(1)
+                        .get(root_index + 1)
                         .ok_or_else(|| invalid("missing nested action body"))?;
                     let origin = Origin::NestedActionBody {
                         scope: definition.body,
@@ -194,8 +197,9 @@ impl<'a> Verify<'a> {
                         || nested.arity != 0
                         || !nested.variables.is_empty()
                         || nested.result != ty
-                        || nested.register_count()
-                            > MAX_ROOT_LOCAL_REGISTERS - function.register_count()
+                        || root_index == 0
+                            && nested.register_count()
+                                > MAX_ROOT_LOCAL_REGISTERS - function.register_count()
                     {
                         return Err(invalid(
                             "nested action body owner, signature or scratch bound mismatch",
@@ -346,11 +350,12 @@ impl<'a> Verify<'a> {
         Ok(())
     }
 
-    fn nested_owner(&self) -> Option<Owner<'_>> {
-        self.owners
-            .get(1)
-            .copied()
-            .filter(|owner| matches!(owner.origin, Origin::NestedActionBody { .. }))
+    fn nested_owner(&self) -> Option<(FunctionId, Origin)> {
+        let (_, tail) = self.image.closed_root_action()?;
+        let index = tail.0.checked_add(1)? as usize;
+        let origin = self.owners.get(index)?.origin;
+        matches!(origin, Origin::NestedActionBody { .. })
+            .then_some((FunctionId(index as u32), origin))
     }
 
     fn frame_type(&self, ty: &Type, frame: &Frame<'_>) -> Option<Ty> {
@@ -559,7 +564,7 @@ impl<'a> Verify<'a> {
     ) -> Result<Reg, Error> {
         let node = self.source.node(id);
         let invalid = |message| diagnose(node.span, message);
-        let nested = self.nested_owner().map(|owner| owner.origin);
+        let nested = self.nested_owner();
         if depth >= MAX_DEPTH
             || frame.root_locals_frame && depth >= MAX_ROOT_LOCAL_DEPTH
             || nested.is_some() && depth >= MAX_SUSPENDED_BODY_DEPTH
@@ -665,7 +670,7 @@ impl<'a> Verify<'a> {
             ExprKind::Block {
                 suspended: true, ..
             } if frame.root_locals_frame && depth == 0 => {
-                if nested != Some(Origin::NestedActionBody { scope: id })
+                if nested.map(|(_, origin)| origin) != Some(Origin::NestedActionBody { scope: id })
                     || frame.checking_root_tail
                     || suspension_type(&node.ty) != Some(ty)
                 {
@@ -678,7 +683,7 @@ impl<'a> Verify<'a> {
                     frame,
                     Instruction::SuspendBlock {
                         dest,
-                        function: FunctionId(1),
+                        function: nested.expect("checked nested owner").0,
                     },
                 )?;
             }
@@ -723,7 +728,8 @@ impl<'a> Verify<'a> {
                     return Err(invalid("block force requires a scalar result"));
                 };
                 let operand = self.source.node(*source);
-                if self.image.functions[1].result != ty
+                let (function, _) = nested.expect("checked nested owner");
+                if self.image.functions[function.0 as usize].result != ty
                     || suspension_type(&operand.ty) != Some(Ty::Suspended(result))
                     || !matches!(operand.kind, ExprKind::Load(_))
                     || node.lift_mode.is_some()
@@ -734,7 +740,15 @@ impl<'a> Verify<'a> {
                     ));
                 }
                 let action = self.expression(*source, frame, depth + 1, None)?;
-                self.expect(id, frame, Instruction::ForceBlock { dest, action })?;
+                self.expect(
+                    id,
+                    frame,
+                    Instruction::ForceBlock {
+                        dest,
+                        action,
+                        function,
+                    },
+                )?;
             }
             ExprKind::Tuple(items) if self.image.islands => {
                 let Type::Tuple(types) = &node.ty else {
@@ -842,11 +856,6 @@ impl<'a> Verify<'a> {
                 }
                 frame.next_register += args.len();
                 self.site += 1;
-                if matches!(self.image.entry, Some(Entry::ClosedAction { .. }))
-                    && matches!(call.callee, Callee::Direct(_) | Callee::Indirect)
-                {
-                    return Err(invalid("ordinary call cannot share a closed action owner"));
-                }
                 let returns_to_frame = match (target, call.callee) {
                     (Target::Builtin(op), Callee::Scalar(actual))
                         if *op == actual

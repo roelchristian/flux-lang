@@ -59,6 +59,12 @@ CASES = (
         "transitus/ordinary-suspension.flx",
     ),
     Case(
+        "reditus-call-force", "cli", (), 25, b"", "vm",
+        ROOT + (("nested_action_entered", 2), ("nested_action_returned", 2),
+                ("direct_call", 3), ("indirect_call", 3)),
+        "transitus/reditus.flx",
+    ),
+    Case(
         "mixed-strict-fold", "cli", (), 0, b"(123456, 77)\n", "mixed",
         (("strict_fold_stage_resumes", 12), ("strict_fold_vm_returns", 6)), FOLD,
     ),

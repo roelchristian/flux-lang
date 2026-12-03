@@ -1,0 +1,10 @@
+inc(x:n):n := + x 1n
+plus3(x:n):n := + 2n (@ &inc x)
+
+! =>
+    early := plus3 2n
+    later := ! =>
+        + 3n (plus3 4n)
+    first := ! later
+    second := ! later
+    + early (+ first second)
