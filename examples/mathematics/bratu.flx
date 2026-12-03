@@ -1,0 +1,60 @@
+<< arr
+<< lin
+<< math
+
+--- Chebyshev differentiation on [0, 1], including both endpoints.
+
+weight(k: n, degree: n): r :=
+    sign := ? (= (% k 2n) 0n) 1r -1r
+    ? (|| (= k 0n) (= k degree)) (* 2r sign) sign
+
+chebyshev(degree: n): (array[r], array[r]) ^ linerr := ^ =>
+    ids := .. 0n degree
+    count := + degree 1n
+    angle := / math.pi (: r degree)
+    t := [|math.cos (* angle (: r k)) ; k: ids]
+    c := [|weight k degree ; k: ids]
+    delta := + (arr.outer - t t) (: r (lin.eye count))
+    raw := / (arr.outer / c c) delta
+    rowsum := ^? lin.diag (+/ raw)
+    (/ (+ 1r t) 2r, * 2r (- raw rowsum))
+
+norm_inf(v: array[r]): r := ?! >/ (,. (| v))
+
+--- Newton steps solve a checked dense linear system; the typed failure
+--- remains visible even though all inner array transformations are pure.
+
+newton(matrix: array[r], lambda: r, u: array[r], k: n): (array[r], n) ^ linerr := ^ =>
+    e := * lambda (math.exp u)
+    residual := + (+/*[2 1] matrix u) e
+    diagonal := ^? lin.diag e
+    step := ^? lin.solve (+ matrix diagonal) (-: residual)
+    next := + u step
+    ? =>
+        < (norm_inf step) 1e-11r : (next, k)
+        = k 24n : ^: lin.noconverge
+        _ : ^? newton matrix lambda next (+ k 1n)
+
+solve(matrix: array[r], x: array[r], lambda: r, amplitude: r, peak: r): (b, b, b) ^ linerr := ^ =>
+    guess := * (* 4r amplitude) (* x (- 1r x))
+    (u, steps) := ^? newton matrix lambda guess 1n
+    residual := norm_inf (+ (+/*[2 1] matrix u) (* lambda (math.exp u)))
+    (< (| (- (?! >/ (,. u)) peak)) 1e-7r, < residual 1e-9r, <= steps 24n)
+
+report := ^ =>
+    degree := 16n
+    (x, derivative) := ^? chebyshev degree
+    square := * x x
+    cubic_slope := +/*[2 1] derivative (* x square)
+    second := */: derivative derivative
+    size := - degree 1n
+    matrix := arr.sect [2n 2n] [size size] second
+    interior := arr.sect [2n] [size] x
+    (
+        < (norm_inf (- cubic_slope (* 3r square))) 1e-10r,
+        ^? solve matrix interior 3r 0r 0.6401466960414636r,
+        ^? solve matrix interior 3r 2r 1.9752669711630653r
+    )
+
+!^ =>
+    ! print report

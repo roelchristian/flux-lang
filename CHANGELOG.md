@@ -20,6 +20,11 @@ for later snapshots.
 
 ## Unreleased
 
+- **Mathematica II (0.100.12 Brevitas Mathematica):** Use direct matrix-vector
+  contraction and strided transposes in the examples. Preserve ordered
+  semiring callbacks and typed validation, and add checked Bratu, weighted
+  regression, seeded Monte Carlo and compact Hamiltonian examples.
+
 - **Transitus (0.99.08 Continuatio II):** Schedule admitted strict sequence
   fold and scan operands and both curried callback stages on one opt-in VM.
   Settle shaped returns before accepting elements; retain HIR by default.

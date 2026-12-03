@@ -198,6 +198,10 @@
     "stdout": "(1, 120, 30414093201713378043612608166064768844377641568960512000000000000)\n(60, 1, 1, 120, 0)\n(120, 92826069736708789698985814872605121940117520)\n"
   },
   {
+    "entry": "examples/mathematics/bratu.flx",
+    "stdout": "ok (1b, (1b, 1b, 1b), (1b, 1b, 1b))\n"
+  },
+  {
     "entry": "examples/mathematics/complex.flx",
     "stdout": "(3, 4, 5, cx(3, -4))\narray [2] [cx(-4, 3) cx(-1, 0)]\n1b\n"
   },
@@ -216,6 +220,10 @@
   {
     "entry": "examples/mathematics/fibonacci.flx",
     "stdout": "(6765, 280571172992510140037611932413038677189525)\n"
+  },
+  {
+    "entry": "examples/mathematics/hamiltonian.flx",
+    "stdout": "(1b, 1b)\n"
   },
   {
     "entry": "examples/mathematics/integration.flx",
@@ -314,6 +322,10 @@
     "stdout": "ok ([2 2], [58 64 139 154])\nok ([3 3], [0b 0b 1b 0b 0b 0b 0b 0b 0b])\nok ([], [212])\nok 31\n"
   },
   {
+    "entry": "examples/modules/algebra/contraction-edges.flx",
+    "stdout": "ok seed|a*x|b*y\nok [a*x a*y b*x b*y]\nok array [2 3] [0 0 0 0 0 0]\nok array [0 2] []\nerr axis_count 1 2\nerr invalid_left [3] [1 2]\nerr invalid_right [3] [1 2]\nerr incompatible [1] [2]\nerr rank_left 2 1\nerr rank_right 2 1\n"
+  },
+  {
     "entry": "examples/modules/algebra/monoid-demo.flx",
     "stdout": "(9, 24)\n(0, 1, [0 2 5 9])\n(?1 leftright, ?0)\n{value := 2; log := first:second}\nvalid 2\ninvalid missing customer, negative quantity\n"
   },
@@ -406,12 +418,20 @@
     "stdout": "ok (0, 1, 3, 1b, 1b)\n"
   },
   {
+    "entry": "examples/statistics/monte-carlo.flx",
+    "stdout": "ok (3227, 1b)\n"
+  },
+  {
     "entry": "examples/statistics/percentiles.flx",
     "stdout": "(?1 2, ?1 13/2, ?1 11, ?1 31/2, ?1 20)\n"
   },
   {
     "entry": "examples/statistics/regression.flx",
     "stdout": "ok (1b, 1b, 2, 2, 1b)\nrank deficient\n"
+  },
+  {
+    "entry": "examples/statistics/weighted-regression.flx",
+    "stdout": "ok (1b, 1b, 2, 1, 1b)\nerr rankdef\n"
   },
   {
     "entry": "examples/tables/deferred-observations.flx",

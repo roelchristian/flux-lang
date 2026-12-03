@@ -37,22 +37,23 @@ arrange(shape: [n], picked: [n]): layout :=
     ordered := +: picked free_axes
     layout { order := @: (\ i -> position i ordered 1n) axes, free := project shape free_axes }
 
-plan(la: [n], ra: [n], ls: [n], rs: [n]): contract_plan ^ contracterr := ^ =>
-    ^? (? (= (# la) (# ra)) (^1 ()) (^0 (axis_count (# la) (# ra))))
-    ^? (? (valid_axes la ls) (^1 ()) (^0 (invalid_left la ls)))
-    ^? (? (valid_axes ra rs) (^1 ()) (^0 (invalid_right ra rs)))
-    linner := project ls la
-    rinner := project rs ra
-    ^? (? (== linner rinner) (^1 ()) (^0 (incompatible linner rinner)))
-    contract_plan { inner := linner, left := arrange ls la, right := arrange rs ra }
+plan(la: [n], ra: [n], ls: [n], rs: [n]): contract_plan ^ contracterr := ? =>
+    /= (# la) (# ra) : ^0 (axis_count (# la) (# ra))
+    ~ (valid_axes la ls) : ^0 (invalid_left la ls)
+    ~ (valid_axes ra rs) : ^0 (invalid_right ra rs)
+    _ : ^ =>
+        linner := project ls la
+        rinner := project rs ra
+        ^? (? (== linner rinner) (^1 ()) (^0 (incompatible linner rinner)))
+        contract_plan { inner := linner, left := arrange ls la, right := arrange rs ra }
 
 digit(acc: (n, [n]), size: n): (n, [n]) :=
-    offset := .1 acc
+    (offset, prefix) := acc
     coordinate := + 1n (% offset size)
-    (: n (// offset size), +: [coordinate] (.2 acc))
+    (: n (// offset size), +: [coordinate] prefix)
 
 coordinates(flat: n, sizes: [n]): [n] :=
-    .2 (/: &digit ((: n (- flat 1n)), []) (rev sizes))
+    .2 (/: digit ((: n (- flat 1n)), []) (rev sizes))
 
 grid(sizes: [n]): array[n] := #* sizes (.. 1n (*/ sizes))
 
@@ -65,10 +66,10 @@ cell(w: ring.semiring[~a], p: contract_plan, inner_ids: [n], a: array[~a], b: ar
     lcoords := coordinates i (.free l)
     rcoords := coordinates j (.free r)
     mul := .multiply w
-    term := \ k -> @@ mul (lookup a (.order l) k lcoords, lookup b (.order r) k rcoords)
+    term := \ k -> @@2 mul (lookup a (.order l) k lcoords) (lookup b (.order r) k rcoords)
     ? =>
         = (# (.inner p)) 0n : @ term []
-        _ : /: (\ acc -> \ idx -> @@ (.add w) (acc, @ term (coordinates idx (.inner p)))) (.zero w) inner_ids
+        _ : /: (\ acc -> \ idx -> @@2 (.add w) acc (@ term (coordinates idx (.inner p)))) (.zero w) inner_ids
 
 nonempty_outer(w: ring.semiring[~a], p: contract_plan, ls: [n], rs: [n], a: array[~a], b: array[~a]): array[~a] :=
     l := grid ls
@@ -83,9 +84,10 @@ contract(w: ring.semiring[~a], la: [n], ra: [n], a: array[~a], b: array[~a]): ar
     free := +: ls rs
     ? (||/ (@: &(= . 0n) free)) (#* free []) (nonempty_outer w p ls rs a b)
 
-check_ranks(want: n, ls: [n], rs: [n]): () ^ contracterr := ^ =>
-    ^? (? (= (# ls) want) (^1 ()) (^0 (rank_left want (# ls))))
-    ^? (? (= (# rs) want) (^1 ()) (^0 (rank_right want (# rs))))
+check_ranks(want: n, ls: [n], rs: [n]): () ^ contracterr := ? =>
+    /= (# ls) want : ^0 (rank_left want (# ls))
+    /= (# rs) want : ^0 (rank_right want (# rs))
+    _ : ^1 ()
 
 dot(w: ring.semiring[~a], a: array[~a], b: array[~a]): ~a ^ contracterr := ^ =>
     ^? check_ranks 1n (#. a) (#. b)
