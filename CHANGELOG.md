@@ -20,6 +20,12 @@ for later snapshots.
 
 ## Unreleased
 
+- **Transitus B (0.101.02 Electio):** Select reference HIR or verified VM
+  execution consistently through the CLI, REPL, and scoped Rust embedding.
+  VM selection refuses incomplete ownership without running or restarting on
+  HIR. The production default remains HIR; the mixed Registrum preview is
+  still available as a separate developer mode.
+
 - **Spectrum:** Add full and index-selected symmetric real eigensolvers in
   `lin`, and `lin.eigsh_apply` for budgeted matrix-free approximations
   with measured residuals, not certified eigenvalue indices. Cover the new

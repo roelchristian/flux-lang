@@ -35,6 +35,7 @@ policy	stream-protocol	native-owned	Native stream plan, cursor or pull transitio
 policy	query-plan	native-owned	Native materialization of an already constructed plan, not the upstream table or any internally invoked callback.	src/runtime/relational/query/mod.rs	fn evaluate_stage(
 policy	action	unsupported	No general VM force owner for this whole action value or plan. The bounded image-owner exceptions have separate rows; general force, current host authority, cleanup and errors keep the existing path.	src/runtime/engine/execution.rs	fn execute_action(
 policy	noexec	unsupported	Non-executing preparation, inspection, formatting, configuration, documentation or migration API: no runtime owner is applicable.	src/cli/commands.rs	const COMMANDS:
+policy	verified-scalar-entry	vm-owned	Explicit VM selection may evaluate an exact verified scalar entry in independently admitted HIR before the shared non-action entry diagnostic. This is not an admission claim for arbitrary root values.	src/runtime/engine/host.rs	scalar_vm::run(&mut eval, image, function, 0, (mark, 0))
 policy	closed-action-edge	vm-owned	Independent opt-in construction, force or return for a bounded scalar root or its one nested plain block. This cohort may call checked scalar functions on the same LIFO return stack; general or contextual actions and host effects retain their existing rules.	src/runtime/engine/scalar_vm.rs	fn run_closed_root_action(
 policy	closed-action-form	mixed	Only the independently admitted bounded plain block may use the closed VM root or nested edge. General action construction and force remain on the checked reference path.	src/compiler/hir/executable/lower.rs	self.image.entry = Some(Entry::ClosedAction
 policy	closed-slot	mixed	The verified root prefix orders each admitted local preparation/store/read; lexical storage, work and reclaim rules remain shared. This is not a general slot or initializer claim.	src/runtime/engine/scalar_vm.rs	Instruction::PrepareRootLocal
@@ -294,6 +295,7 @@ boundary.runtime	entry	evaluate-entry initialize
 boundary.runtime	startup-claim	verified-startup
 boundary.runtime	ref	force-entry install-callables
 boundary.runtime	closed-action-edge	force-closed-entry
+boundary.runtime	verified-scalar-entry	run-scalar-entry
 
 boundary.machine	fold	fold-callback-return
 boundary.machine	vm-loop	activation return-frame return-order

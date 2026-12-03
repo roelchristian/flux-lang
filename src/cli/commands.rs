@@ -1,5 +1,5 @@
 use super::{
-    config::{execution_scope, runtime_options},
+    config::{backend_selection, execution_scope, runtime_options},
     repl::repl,
 };
 use flux_lang::{
@@ -25,8 +25,19 @@ pub(super) fn cli() -> Result<u8, String> {
         "doc",
     ];
     const USAGE: &str =
-        "flux [FILE [-- ARGS...] | repl | check FILE | hir FILE | interface FILE | run-hir FILE [-- ARGS...] | phases FILE | profile FILE [-- ARGS...] | plan FILE | fmt [--check] FILE | doc [NAME] | --help | --version]";
+        "flux [--backend default|hir|vm] [FILE [-- ARGS...] | repl | check FILE | hir FILE | interface FILE | run-hir FILE [-- ARGS...] | phases FILE | profile FILE [-- ARGS...] | plan FILE | fmt [--check] FILE | doc [NAME] | --help | --version]";
     let args: Vec<_> = std::env::args_os().skip(1).collect();
+    let (backend, args) = match args.as_slice() {
+        [flag, value, tail @ ..] if flag == "--backend" => {
+            let value = value.to_str().ok_or("--backend requires valid UTF-8")?;
+            let backend = backend_selection(value).map_err(|why| format!("--backend: {why}"))?;
+            (Some(backend), tail)
+        }
+        [flag] if flag == "--backend" => {
+            return Err("--backend: expected default, hir, or vm".into())
+        }
+        args => (None, args),
+    };
     if args.first().is_some_and(|arg| arg == "--historical-syntax") {
         return Err(
             "historical execution was retired; see docs/migration.md for the archived converter"
@@ -53,10 +64,10 @@ pub(super) fn cli() -> Result<u8, String> {
         return Err(format!("usage: {USAGE}"));
     }
     let (mode, path) = match cli_args {
-        [] => return execution_scope("repl", repl)?,
-        [command] if command == "repl" => return execution_scope("repl", repl)?,
+        [] => return execution_scope(backend, "repl", repl)?,
+        [command] if command == "repl" => return execution_scope(backend, "repl", repl)?,
         [flag] if flag == "--help" || flag == "-h" => {
-            println!("Flux Draft {LANGUAGE_DRAFT} {LANGUAGE_RELEASE}\n\nUsage: {USAGE}\n\nRun without arguments or use repl for the interactive interpreter.\nExecution, checking and formatting accept canonical source. See docs/migration.md for historical source.\ncheck FILE validates without evaluation.\nfmt FILE writes formatted source to stdout; --check verifies it.\ndoc [NAME] lists native documentation or explains a name (quote symbols).\ninterface FILE lists exports; hir FILE displays checked HIR.\nphases FILE reports compiler and evaluation timings on stderr.\nprofile FILE reports execution resource use on stderr.\nrun-hir FILE explicitly requests checked HIR execution.");
+            println!("Flux Draft {LANGUAGE_DRAFT} {LANGUAGE_RELEASE}\n\nUsage: {USAGE}\n\nRun without arguments or use repl for the interactive interpreter.\nExecution, checking and formatting accept canonical source. See docs/migration.md for historical source.\ncheck FILE validates without evaluation.\nfmt FILE writes formatted source to stdout; --check verifies it.\ndoc [NAME] lists native documentation or explains a name (quote symbols).\ninterface FILE lists exports; hir FILE displays checked HIR.\nphases FILE reports compiler and evaluation timings on stderr.\nprofile FILE reports execution resource use on stderr.\nrun-hir FILE is the checked-input execution alias; it uses the selected backend.\n--backend hir uses the reference evaluator; --backend vm requires verified VM ownership (no fallback).\nFLUX_BACKEND selects the same policy when no flag is used; default currently uses HIR.");
             return Ok(0);
         }
         [flag] if flag == "--version" || flag == "-V" => {
@@ -198,7 +209,7 @@ pub(super) fn cli() -> Result<u8, String> {
                 )
             } else {
                 let options = runtime_options()?;
-                execution_scope("phases", || {
+                execution_scope(backend, "phases", || {
                     if execution_measured {
                         let (_, execution, counters) = plan
                             .run_with_host_execution_metrics(
@@ -274,7 +285,7 @@ eval_ns\t{}",
             let plan = loaded.prepare(SemanticMode::Script).map_err(diagnostic)?;
             let options = runtime_options()?;
             if mode == "profile" {
-                let (output, metrics) = execution_scope("profile", || {
+                let (output, metrics) = execution_scope(backend, "profile", || {
                     plan.run_with_host_resource_metrics(
                         &mut flux_lang::FsInput,
                         &mut io::stdin().lock(),
@@ -287,7 +298,7 @@ eval_ns\t{}",
                 show_profile(&metrics);
                 return Ok(output.status);
             }
-            let output = execution_scope("cli", || {
+            let output = execution_scope(backend, "cli", || {
                 plan.run_with_host_options(
                     &mut flux_lang::FsInput,
                     &mut io::stdin().lock(),

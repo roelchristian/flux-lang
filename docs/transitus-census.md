@@ -1,11 +1,13 @@
 # 0.98.01 Census: who executes an admitted Flux program?
 
 **The checked HIR evaluator remains the default.** Shared startup installs
-global bindings and orders their initializers. With `FLUX_REGISTRUM=1`, an
-independently admitted closed root can construct and force its action through
-the bounded register route; other roots keep the HIR driver. A VM instruction
-in a profile, or a native kernel reached from it, does not establish that the
-VM ran the enclosing program.
+global bindings and orders their initializers. `--backend vm` requires
+verified startup and root ownership, and refuses reference execution.
+`FLUX_REGISTRUM=1` still allows mixed Preview when no explicit policy is
+specified: a verified closed root can run through the register route,
+while other roots retain the HIR driver. A VM instruction in a profile, or
+a native kernel reached from it, does not establish that the VM ran the
+enclosing program.
 
 From the repository root (Python standard library only):
 

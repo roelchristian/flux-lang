@@ -9,7 +9,8 @@ use crate::{
     hir::{ExecutionIr, HirProgram, Span},
     hir_eval::{
         cancellation, error, inspect, invariant, resources, value::presentation::present, wide,
-        CancellationToken, FsInput, PresentationOptions, RuntimeInput, RuntimeOptions, R, V,
+        CancellationToken, ExecutionBackend, FsInput, PresentationOptions, RuntimeInput,
+        RuntimeOptions, R, V,
     },
     Error, HostCapabilities, HostEnvironment,
 };
@@ -174,21 +175,70 @@ fn evaluate_observed(
         execution,
         cancellation: token,
     } = observed;
-    // Admit (or decline) the experimental scalar image before any runtime
-    // charge, initializer, or host interaction. No replay after selection.
-    let executable = super::scalar_vm::admit(program)?;
+    // Capture the request once for this evaluator. Host callbacks may run
+    // independent executions under a different scoped request.
+    let backend = ExecutionBackend::selected();
+    let entry_span = program
+        .entry
+        .map_or_else(Span::default, |id| program.node(id).span);
+    if backend == ExecutionBackend::Vm {
+        // Preserve host configuration and up-front cancellation precedence
+        // even when VM admission would decline. This does not open a ledger
+        // or consume the existing authored execution checkpoint.
+        options.validate().map_err(Control::Fatal)?;
+        if token.is_some_and(CancellationToken::is_cancelled) {
+            return Err(error(entry_span, cancellation::CANCELLED));
+        }
+    }
+    let executable = if backend.requests_vm() {
+        super::scalar_vm::admit(program)?
+    } else {
+        None
+    };
     let startup = match &executable {
         Some(images) => images.startup(ExecutionIr::from_prepared(program))?,
         None => None,
     };
-    let vm_requested = super::scalar_vm::enabled();
-    #[cfg(feature = "backend-audit")]
-    let request = super::audit::Request::current().map_err(|why| {
-        let span = program
+    let closed_root = program.entry.and_then(|entry| {
+        executable
+            .as_ref()
+            .and_then(|images| images.closed_root_action(entry))
+    });
+    let (scalar_root, unsupported) = if backend == ExecutionBackend::Vm {
+        let scalar_root = program
             .entry
-            .map_or_else(Span::default, |id| program.node(id).span);
-        error(span, why)
-    })?;
+            .and_then(|entry| executable.as_ref()?.scalar_entry(entry));
+        // Independent admission validated HIR and every claimed image. An
+        // island does not prove ownership of startup or entry. Decline all
+        // unowned execution before doing any authored work or host I/O.
+        let mut unsupported = None;
+        if startup.is_none() {
+            let eager = program
+                .groups
+                .iter()
+                .flatten()
+                .find(|def| def.formals.is_empty());
+            unsupported = eager.map(|def| {
+                (
+                    def.span,
+                    "VM backend cannot own an eager initializer in this program",
+                )
+            });
+        }
+        if unsupported.is_none() && closed_root.is_none() && scalar_root.is_none() {
+            unsupported = program.entry.map(|entry| {
+                (
+                    program.node(entry).span,
+                    "VM backend cannot own this program entry",
+                )
+            });
+        }
+        (scalar_root, unsupported)
+    } else {
+        (None, None)
+    };
+    #[cfg(feature = "backend-audit")]
+    let request = super::audit::Request::current().map_err(|why| error(entry_span, why))?;
     #[cfg(feature = "backend-audit")]
     let reference_audit = request.as_ref().and_then(super::audit::Request::reference);
     #[cfg(feature = "backend-audit")]
@@ -199,10 +249,17 @@ fn evaluate_observed(
     let _audit = request.map(|request| {
         request.observe(
             execution.expect("audit counters when requested"),
-            vm_requested && executable.is_none(),
+            if backend == ExecutionBackend::Vm {
+                unsupported.is_some()
+            } else {
+                backend.requests_vm() && executable.is_none()
+            },
             reference_audit.as_ref(),
         )
     });
+    if let Some((span, reason)) = unsupported {
+        return Err(error(span, reason));
+    }
     // Install even for ordinary nested runs, so their execution is isolated
     // from a calling host's unrelated token.
     let _io = crate::hir_eval::io_budget::Scope::enter();
@@ -221,9 +278,6 @@ fn evaluate_observed(
         resources::enter(options)
     }
     .map_err(Control::Fatal)?;
-    let entry_span = program
-        .entry
-        .map_or_else(Span::default, |id| program.node(id).span);
     cancellation::checkpoint(entry_span)?;
     let native_stack_anchor = 0u8;
     let mut eval = Eval {
@@ -247,7 +301,7 @@ fn evaluate_observed(
         #[cfg(feature = "backend-audit")]
         reference_audit: reference_audit.as_ref(),
         executable: executable.as_ref(),
-        vm_requested,
+        backend,
         vm_startup_active: false,
         controlled: token.is_some(),
         numerical_metrics: numerical.is_some().then(NumericalMetrics::default),
@@ -290,11 +344,14 @@ fn evaluate_observed(
         }
     }
     let value = if let Some(id) = program.entry {
-        if let Some((image, tail)) = executable
-            .as_ref()
-            .and_then(|images| images.closed_root_action(id))
-        {
+        if let Some((image, tail)) = closed_root {
             super::scalar_vm::run_closed_root_action(&mut eval, image, tail, id)?
+        } else if let Some((image, function)) = scalar_root {
+            // Independently admitted raw HIR can have a scalar entry. Keep
+            // the normal entry-contract diagnostic without entering HIR.
+            let mark = eval.frames.len();
+            let value = super::scalar_vm::run(&mut eval, image, function, 0, (mark, 0))?;
+            eval.execute(value, program.node(id).span)?
         } else {
             let v = eval.eval(id, 0)?;
             // A scalar expression result can still reach this legacy driver.
@@ -438,7 +495,8 @@ pub fn run_in_host_cancellation(
     )
 }
 
-/// Reference execution for an admitted, immutable graph with explicit host grants.
+/// Execute an admitted, immutable graph with explicit host grants.
+/// Uses the scoped [ExecutionBackend] selection.
 pub fn run_admitted_in_host(
     program: crate::hir::ExecutionIr<'_>,
     host: HostEnvironment<'_>,

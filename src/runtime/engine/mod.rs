@@ -102,7 +102,7 @@ pub(in crate::hir_eval) struct Eval<'a> {
     #[cfg(feature = "backend-audit")]
     reference_audit: Option<&'a audit::ReferenceAudit>,
     executable: Option<&'a scalar_vm::Images>,
-    vm_requested: bool,
+    backend: super::ExecutionBackend,
     vm_startup_active: bool,
 }
 

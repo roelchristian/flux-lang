@@ -914,6 +914,16 @@ impl ExecutableModule {
         }
     }
 
+    pub(crate) fn scalar_entry(&self, body: ExprId) -> Option<FunctionId> {
+        let Some(Entry::Scalar(id)) = self.entry else {
+            return None;
+        };
+        let function = self.functions.get(id.0 as usize)?;
+        (function.origin == Origin::Entry
+            && self.code.get(function.start.0 as usize)?.source == body)
+            .then_some(id)
+    }
+
     pub(crate) fn action_block(&self, function: FunctionId) -> Option<ActionBlock> {
         let scope = match self.functions.get(function.0 as usize)?.origin {
             Origin::RootActionTail { scope }
