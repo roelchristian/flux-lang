@@ -154,6 +154,45 @@ impl<'a> Verify<'a> {
         }
         let mut seen = std::collections::HashSet::new();
         for (index, function) in self.image.functions.iter().enumerate() {
+            if let Origin::MatchArm { scope, arm } | Origin::RecoveryArm { scope, arm } =
+                function.origin
+            {
+                let node = self
+                    .source
+                    .arena
+                    .get(scope.0)
+                    .ok_or_else(|| invalid("invalid control arm scope owner"))?;
+                let position = arm as usize;
+                let body = match (function.origin, &node.kind) {
+                    (Origin::MatchArm { .. }, ExprKind::Match { arms, .. }) => {
+                        arms.get(position).map(|arm| arm.body)
+                    }
+                    (Origin::RecoveryArm { .. }, ExprKind::Recover { result, arms })
+                        if matches!(&self.source.node(*result).ty, Type::Result(success, _) if **success == node.ty) =>
+                    {
+                        arms.get(position).map(|arm| arm.body)
+                    }
+                    _ => None,
+                }
+                .ok_or_else(|| invalid("invalid control arm owner or typed recovery input"))?;
+                let body_type = &self.source.node(body).ty;
+                if body_type != &node.ty
+                    || scalar(body_type) != Some(function.result)
+                    || function.arity != 0
+                    || !function.variables.is_empty()
+                {
+                    return Err(invalid("invalid scalar control arm signature"));
+                }
+                if !seen.insert(body) {
+                    return Err(invalid("duplicate executable body owner"));
+                }
+                self.owners.push(Owner {
+                    origin: function.origin,
+                    body,
+                    formals: &[],
+                });
+                continue;
+            }
             let (body, formals, declared, symbol) = match function.origin {
                 Origin::Anonymous(expr) => {
                     let node = self

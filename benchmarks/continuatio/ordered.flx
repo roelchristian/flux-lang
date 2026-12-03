@@ -1,0 +1,17 @@
+<< io
+never: ?s := ?0
+
+pick(values: [b]): s := ?= values =>
+    [] : "empty"
+    [0b] : "exact"
+    [0b | tail] : ? (= (# tail) 1n) "false prefix" "other-length prefix"
+    [1b 1b | _] : "two true"
+    _ : "other"
+
+!^ =>
+    first := ?= (^? ! io.readln) =>
+        ?0 : ?! never
+        ?1 value : value
+    second := ^? ! io.readln
+    ! print (first, second)
+    ! print (pick [], pick [0b], pick [0b 1b], pick [1b 1b], pick [1b 0b])

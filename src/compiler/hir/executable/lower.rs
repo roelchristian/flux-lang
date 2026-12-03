@@ -418,8 +418,9 @@ impl<'a> Lower<'a> {
 }
 
 // The normal root image remains unchanged. If its deliberately strict cohort
-// declines, select a bounded set of source-owned callable bodies. A declined
-// factory does not prevent a scalar closure born inside it from running.
+// declines, select a bounded set of source-owned bodies. A declined factory
+// does not prevent a scalar closure born inside it from running; a match or
+// typed recovery can enter a compiled arm after the reference evaluator selects it.
 pub(super) fn islands(ir: ExecutionIr<'_>) -> Option<ExecutableModule> {
     use crate::hir::Step;
     let source = ir.program();
@@ -442,6 +443,23 @@ pub(super) fn islands(ir: ExecutionIr<'_>) -> Option<ExecutableModule> {
         let scope = ExprId(i);
         if let ExprKind::Closure { formals, body } = &node.kind {
             lower.add_island(Origin::Anonymous(scope), *body, None, formals, &node.ty);
+        }
+        match &node.kind {
+            ExprKind::Match { arms, .. } => {
+                for (arm, selected) in (0..).zip(arms) {
+                    lower.add_control_arm(Origin::MatchArm { scope, arm }, selected.body, &node.ty);
+                }
+            }
+            ExprKind::Recover { result, arms } if matches!(&source.node(*result).ty, Type::Result(success, _) if **success == node.ty) => {
+                for (arm, selected) in (0..).zip(arms) {
+                    lower.add_control_arm(
+                        Origin::RecoveryArm { scope, arm },
+                        selected.body,
+                        &node.ty,
+                    );
+                }
+            }
+            _ => {}
         }
         if let ExprKind::Block { steps, .. } | ExprKind::Fallible { steps, .. } = &node.kind {
             for (step, item) in steps.iter().enumerate() {
@@ -540,6 +558,25 @@ impl<'a> Lower<'a> {
                 &def.scheme.ty,
             );
         }
+    }
+
+    fn add_control_arm(&mut self, origin: Origin, body: ExprId, output: &Type) {
+        if self.decls.len() >= MAX_NODES || &self.source.node(body).ty != output {
+            return;
+        }
+        let Some(result) = scalar(output) else {
+            return;
+        };
+        // The arm's own admitted lexical entry contains the pattern bindings.
+        // It has no callable signature, arguments or substitution evidence.
+        self.decls.push(Decl {
+            origin,
+            body,
+            formals: Vec::new(),
+            inputs: Vec::new(),
+            result,
+            variables: Vec::new(),
+        });
     }
 
     fn add_island(

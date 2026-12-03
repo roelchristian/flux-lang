@@ -244,20 +244,32 @@ impl Eval<'_> {
         // Preparing a saturated user call itself creates the frame, before
         // eval can establish the inner scope for its body.
         let mark = self.frames.len();
-        let checked_output = out_type.as_ref().or_else(|| match &f {
-            V::Fun(f) => f.instance.as_ref().map(|sig| result_type(sig, args.len())),
-            _ => None,
-        });
-        let frame_free = checked_output.is_some_and(frame_free_type);
+        let frame_free = Self::application_frame_free(&f, args.len(), out_type.as_ref());
         let pending = self.prepare_apply(f, args, supplied_types, out_type, span, None)?;
         self.finish_application(pending, mark, frame_free)
     }
 
-    fn finish_application(&mut self, pending: Evaluation, mark: usize, frame_free: bool) -> R<V> {
+    pub(super) fn application_frame_free(f: &V, width: usize, output: Option<&Type>) -> bool {
+        let checked_output = output.or_else(|| match f {
+            V::Fun(f) => f.instance.as_ref().map(|sig| result_type(sig, width)),
+            _ => None,
+        });
+        checked_output.is_some_and(frame_free_type)
+    }
+
+    pub(super) fn finish_application(
+        &mut self,
+        pending: Evaluation,
+        mark: usize,
+        frame_free: bool,
+    ) -> R<V> {
         let (value, body_type) = match pending {
             Evaluation::Value(value) => (value, None),
             Evaluation::Next(body, scope) | Evaluation::Guarded(body, scope) => {
                 (self.eval(body, scope)?, Some((body, scope)))
+            }
+            Evaluation::SelectedArm { .. } => {
+                unreachable!("application preparation does not select a pattern")
             }
             Evaluation::ShapeReturn(body, scope, mut guard) => {
                 let value = self.eval(body, scope)?;

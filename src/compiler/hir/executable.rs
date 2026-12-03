@@ -56,9 +56,25 @@ pub(crate) struct CallId(pub(crate) u32);
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Origin {
-    Named { group: u32, slot: u32 },
-    Scoped { scope: ExprId, step: u32 },
+    Named {
+        group: u32,
+        slot: u32,
+    },
+    Scoped {
+        scope: ExprId,
+        step: u32,
+    },
     Anonymous(ExprId),
+    /// The body of one independently admitted arm, not its pattern or scrutinee.
+    MatchArm {
+        scope: ExprId,
+        arm: u32,
+    },
+    /// The handler body for one typed failure, never the protected computation.
+    RecoveryArm {
+        scope: ExprId,
+        arm: u32,
+    },
     Entry,
 }
 

@@ -14,6 +14,7 @@ pub(in crate::hir_eval) mod call_args;
 mod captures;
 pub(in crate::hir_eval) use captures::LexicalEnv;
 mod contexts;
+mod continuatio;
 mod control;
 mod dictionary;
 mod evidence;

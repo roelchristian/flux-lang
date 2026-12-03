@@ -451,6 +451,19 @@ Preparation carries one metadata copy per callable even if that callable is
 never constructed. Runtime instance matching, builtin reference metadata,
 and lexical frame reclamation are unchanged.
 
+
+Continuatio admits two additional opt-in execution paths. It binds an
+executable scalar arm to its exact HIR pattern or typed recovery edge: the reference
+matcher still evaluates the scrutinee once, probes arms in source order, and
+materialises bindings only for the selected arm. A strict, closed scalar
+sequence fold takes a checked native continuation whose two logical
+applications share one per-element frame scope. Actual scalar callback
+returns can resume the same VM, with the reference evaluator still handling
+unsupported bodies, compound accumulators, stream/dense/contextual folds,
+lexical failure dispatch, effect suspension/force, and finalization. No path retries
+an already started callback. See the [Continuatio verification
+matrix](../benchmarks/CONTINUATIO.md).
+
 ### Compact execution evidence (Testimonium, 0.92.03)
 
 Admission also classifies each callable's signature. At saturated closed

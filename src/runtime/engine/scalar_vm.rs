@@ -1,11 +1,17 @@
 //! Opt-in iterative execution of the independently verified scalar image.
 //! HIR still owns lexical frame leases, the shared call ABI and host actions.
 use super::{
-    control::Control, error, execution::Evaluation, invariant, measure::Event, Eval, LexicalEnv, R,
+    continuatio::{FoldSite, PendingFold, ReadyFold, Resumed, Step as FoldStep},
+    control::Control,
+    error,
+    execution::Evaluation,
+    invariant,
+    measure::Event,
+    Eval, LexicalEnv, R,
 };
 use crate::{
     hir::{
-        executable::{Binding, Callee, ExecutableModule, FunctionId, Instruction, Pc, Reg},
+        executable::{Binding, Callee, ExecutableModule, FunctionId, Instruction, Origin, Pc, Reg},
         Definition, ExecutionIr, ExprId, HirProgram, Span,
     },
     hir_eval::{as_bool, resources::TrackedVec, wide, Function, V},
@@ -37,7 +43,10 @@ pub(super) struct Image {
     bodies: Vec<Option<FunctionId>>,
 }
 
-pub(super) struct Images([Option<Image>; 2]);
+pub(super) struct Images {
+    scalar: [Option<Image>; 2],
+    folds: Box<[FoldSite]>,
+}
 
 impl Images {
     pub(super) fn eligible(
@@ -46,12 +55,35 @@ impl Images {
         body: ExprId,
         env: usize,
     ) -> Option<(&Image, FunctionId)> {
-        self.0.iter().flatten().find_map(|image| {
+        self.eligible_edge(eval, body, env, None)
+    }
+
+    pub(super) fn eligible_edge(
+        &self,
+        eval: &Eval<'_>,
+        body: ExprId,
+        env: usize,
+        selected_arm: Option<Origin>,
+    ) -> Option<(&Image, FunctionId)> {
+        self.scalar.iter().flatten().find_map(|image| {
             let function = image.body(body)?;
+            let origin = image.code.functions[function.0 as usize].origin;
+            if matches!(origin, Origin::MatchArm { .. } | Origin::RecoveryArm { .. })
+                && selected_arm != Some(origin)
+            {
+                return None;
+            }
             image
                 .eligible(eval, function, env)
                 .then_some((image, function))
         })
+    }
+
+    pub(super) fn fold_site(&self, origin: ExprId) -> Option<FoldSite> {
+        self.folds
+            .binary_search_by_key(&origin.0, |site| site.origin.0)
+            .ok()
+            .map(|index| self.folds[index])
     }
 }
 
@@ -62,7 +94,9 @@ pub(super) fn admit(program: &HirProgram) -> R<Option<Images>> {
     let ir = ExecutionIr::from_prepared(program);
     let root = ExecutableModule::admit(ir).map_err(Control::Fatal)?;
     let scoped = program.arena.iter().any(|node| match &node.kind {
-        crate::hir::ExprKind::Closure { .. } => true,
+        crate::hir::ExprKind::Closure { .. }
+        | crate::hir::ExprKind::Match { .. }
+        | crate::hir::ExprKind::Recover { .. } => true,
         crate::hir::ExprKind::Block { steps, .. }
         | crate::hir::ExprKind::Fallible { steps, .. } => steps
             .iter()
@@ -77,9 +111,12 @@ pub(super) fn admit(program: &HirProgram) -> R<Option<Images>> {
     if root.is_none() && islands.is_none() {
         return Ok(None);
     }
-    Ok(Some(Images([root, islands].map(|code| {
-        code.map(|code| Image::new(code, program.arena.len()))
-    }))))
+    let scalar = [root, islands].map(|code| code.map(|code| Image::new(code, program.arena.len())));
+    let folds = (0..program.arena.len())
+        .filter_map(|index| FoldSite::admit(ir, ExprId(index)))
+        .filter(|site| site.verify(ir))
+        .collect();
+    Ok(Some(Images { scalar, folds }))
 }
 
 impl Image {
@@ -200,14 +237,184 @@ pub(super) fn run(
         entering_mark: Some(entry_mark),
     };
     vm.active.retained = retained;
-    let result = vm.execute(eval);
+    let result = vm.execute(eval, None);
     // The reference stack would have unwound each with_expression scope on
     // failure. Reset only this bridge's contribution, including on cancel.
     eval.depth = depth;
     result
 }
 
-impl Machine<'_> {
+/// The strict fold's driver and verified scalar callback code share one
+/// iterative machine. A non-scalar prefix can use the ordinary application
+/// bridge once; supported scalar callbacks return directly to the fold driver
+/// without a Rust stack bridge for each iteration.
+pub(super) fn run_fold<'a>(
+    eval: &mut Eval<'_>,
+    images: &'a Images,
+    f: V,
+    seed: V,
+    source: V,
+    span: Span,
+) -> R<V> {
+    let depth = eval.depth;
+    let ready = ReadyFold::start(f, seed, source, span)?;
+    let step = ready.step(eval.frames.len());
+    let (entry, pending) = match advance_fold(eval, images, step)? {
+        FoldDispatch::Call(entry, pending) => (entry, pending),
+        FoldDispatch::Done(value) => return Ok(value),
+    };
+    let mut vm = Machine {
+        image: entry.image,
+        regs: TrackedVec::new(),
+        scopes: TrackedVec::new(),
+        continuations: TrackedVec::new(),
+        active: entry.image.start(entry.function, entry.env, 0, 0),
+        entering_mark: Some(entry.body_mark),
+    };
+    let mut pending = Some(pending);
+    let mut call_mark = entry.application_mark;
+    let mut callback_span = entry.span;
+    let mut receive = |vm: &mut Machine<'a>, eval: &mut Eval<'_>, value: V| {
+        let value = wide::guard_value(value).map_err(|why| error(callback_span, why))?;
+        eval.finish_frame_scope(call_mark, &value, |_| true);
+        eval.record(Event::VmFoldCallbackVmReturn);
+        let returned = pending
+            .take()
+            .ok_or_else(|| invariant(span, "missing native callback return token"))?;
+        let next = finish_fold_callback(eval, returned, value)?;
+        match advance_fold(eval, images, next)? {
+            FoldDispatch::Done(value) => Ok(Some(value)),
+            FoldDispatch::Call(entry, resume) => {
+                pending = Some(resume);
+                call_mark = entry.application_mark;
+                callback_span = entry.span;
+                vm.regs.truncate(0);
+                vm.image = entry.image;
+                vm.active = entry.image.start(entry.function, entry.env, 0, 0);
+                vm.entering_mark = Some(entry.body_mark);
+                Ok(None)
+            }
+        }
+    };
+    let result = vm.execute(eval, Some(&mut receive));
+    eval.depth = depth;
+    result
+}
+
+struct FoldEntry<'a> {
+    image: &'a Image,
+    function: FunctionId,
+    env: usize,
+    /// Preserve the frame prepared by the application while its body is
+    /// live, including during any ordinary tail transfer by that body.
+    body_mark: usize,
+    /// Clean up the application frame only after delivery of its result.
+    application_mark: usize,
+    span: Span,
+}
+
+enum FoldDispatch<'a> {
+    Done(V),
+    Call(FoldEntry<'a>, PendingFold),
+}
+
+/// Only an ordinary user callable can begin the native protocol. A known
+/// direct scalar callback or a code image with a checked candidate closure
+/// can make progress. Authority and contextual dispatch are never checked
+/// early or inferred from successful callback execution.
+pub(super) fn can_resume_fold(program: &HirProgram, value: &V, images: &Images) -> bool {
+    use crate::hir::ExprKind;
+    let V::Fun(f) = value else {
+        return false;
+    };
+    let Function::User { descriptor, .. } = &f.code else {
+        return false;
+    };
+    let has_executable_body = |body: ExprId| {
+        matches!(program.node(body).ty, Type::Prim(_))
+            && images
+                .scalar
+                .iter()
+                .flatten()
+                .any(|image| image.body(body).is_some())
+    };
+    if has_executable_body(descriptor.body) {
+        return true;
+    }
+    // Support the exact, statically known falling-through closure body, not
+    // an arbitrary computed or branched function result. The checked
+    // first stage still evaluates all its steps in the original order.
+    let body = match &program.node(descriptor.body).kind {
+        ExprKind::Block {
+            suspended: false,
+            tail: Some(tail),
+            ..
+        } => *tail,
+        _ => descriptor.body,
+    };
+    matches!(program.node(body).kind, ExprKind::Closure { body, .. } if has_executable_body(body))
+}
+
+fn finish_fold_callback(eval: &mut Eval<'_>, pending: PendingFold, value: V) -> R<FoldStep> {
+    eval.record(Event::VmFoldCallbackResume);
+    Ok(match pending.resume(Ok(value))? {
+        Resumed::Call(callback) => FoldStep::Call(callback),
+        Resumed::Element(completed) => completed
+            .finish(|mark, value| eval.finish_frame_scope(mark, value, |_| true))
+            .step(eval.frames.len()),
+    })
+}
+
+fn advance_fold<'a>(
+    eval: &mut Eval<'_>,
+    images: &'a Images,
+    mut step: FoldStep,
+) -> R<FoldDispatch<'a>> {
+    use super::call_args::CallArgs;
+    loop {
+        let call = match step {
+            FoldStep::Call(call) => call,
+            FoldStep::Done(value) => return Ok(FoldDispatch::Done(value)),
+        };
+        let mark = eval.frames.len();
+        let frame_free = Eval::application_frame_free(&call.callee, 1, None);
+        let prepared = eval.prepare_apply(
+            call.callee,
+            CallArgs::unary(call.argument),
+            None,
+            None,
+            call.span,
+            None,
+        )?;
+        if let Evaluation::Next(body, env) | Evaluation::Guarded(body, env) = prepared {
+            // Closed scalar output cannot retain a callback frame or require
+            // a deferred shape guard. Callable results and unchecked evidence
+            // keep the existing application and ownership boundary.
+            let node = eval.p.node(body);
+            if matches!(node.ty, Type::Prim(_)) {
+                if let Some((image, function)) = images.eligible(eval, body, env) {
+                    return Ok(FoldDispatch::Call(
+                        FoldEntry {
+                            image,
+                            function,
+                            env,
+                            body_mark: eval.frames.len(),
+                            application_mark: mark,
+                            span: node.span,
+                        },
+                        call.return_to,
+                    ));
+                }
+            }
+        }
+        let value = eval.finish_application(prepared, mark, frame_free)?;
+        step = finish_fold_callback(eval, call.return_to, value)?;
+    }
+}
+
+type RootReturn<'a, 'h, 'f> = dyn FnMut(&mut Machine<'a>, &mut Eval<'h>, V) -> R<Option<V>> + 'f;
+
+impl<'a> Machine<'a> {
     fn index(&self, reg: Reg, span: Span) -> R<usize> {
         let formals = self.image.code.functions[self.active.function.0 as usize].arity;
         let index = reg
@@ -328,7 +535,11 @@ impl Machine<'_> {
         Ok(())
     }
 
-    fn execute(&mut self, eval: &mut Eval<'_>) -> R<V> {
+    fn execute<'h>(
+        &mut self,
+        eval: &mut Eval<'h>,
+        mut on_root_return: Option<&mut RootReturn<'a, 'h, '_>>,
+    ) -> R<V> {
         use super::call_args::CallArgs;
         loop {
             let instruction = &self.image.code.code[self.active.pc.0 as usize];
@@ -355,6 +566,11 @@ impl Machine<'_> {
                             self.regs.try_push(None).map_err(|why| error(span, why))?;
                         }
                         self.active.fresh = false;
+                        match desc.origin {
+                            Origin::MatchArm { .. } => eval.record(Event::VmMatchSelected),
+                            Origin::RecoveryArm { .. } => eval.record(Event::VmRecoverSelected),
+                            _ => {}
+                        }
                     }
                 }
                 Instruction::Constant { dest, value } => {
@@ -620,6 +836,12 @@ impl Machine<'_> {
                 Instruction::Return(reg) => {
                     let value = self.take(reg, span)?;
                     let Some(resume) = self.continuations.pop() else {
+                        if let Some(handler) = &mut on_root_return {
+                            if let Some(result) = handler(self, eval, value)? {
+                                return Ok(result);
+                            }
+                            continue;
+                        }
                         return Ok(value);
                     };
                     eval.frames.truncate(resume.mark);
