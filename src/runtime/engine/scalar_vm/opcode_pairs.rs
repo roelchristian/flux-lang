@@ -107,14 +107,14 @@ impl Site {
     }
 }
 
-#[derive(Default)]
+#[derive(Debug, Default, Eq, PartialEq)]
 struct Pair {
     adjacent: usize,
     linear: usize,
     leaf_candidate: usize,
 }
 
-#[derive(Default)]
+#[derive(Debug, Default, Eq, PartialEq)]
 pub(super) struct Report {
     dispatches: usize,
     streams: usize,
@@ -180,7 +180,7 @@ pub(super) fn observe(previous: Option<Site>, site: Site) {
     });
 }
 
-fn survey<T>(run: impl FnOnce() -> T) -> (T, Report) {
+pub(super) fn survey<T>(run: impl FnOnce() -> T) -> (T, Report) {
     struct Restore(Option<Report>);
     impl Drop for Restore {
         fn drop(&mut self) {

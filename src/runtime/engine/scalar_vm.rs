@@ -21,6 +21,8 @@ use crate::{
 use std::cell::Cell;
 
 #[cfg(test)]
+mod leaf_trial;
+#[cfg(test)]
 mod opcode_pairs;
 
 thread_local! {
@@ -549,6 +551,8 @@ impl<'a> Machine<'a> {
         use super::call_args::CallArgs;
         #[cfg(test)]
         let (profiling, mut previous) = (opcode_pairs::active(), None);
+        #[cfg(test)]
+        let literal_finish_trial = leaf_trial::enabled();
         loop {
             let instruction = &self.image.code.code[self.active.pc.0 as usize];
             #[cfg(test)]
@@ -592,6 +596,32 @@ impl<'a> Machine<'a> {
                     let value =
                         eval.eval_literal(literal, &Type::Prim(primitive), self.active.env, span)?;
                     self.put(dest, value, span)?;
+                    #[cfg(test)]
+                    if literal_finish_trial {
+                        if let Some((end, reg)) = self
+                            .image
+                            .code
+                            .literal_finish(self.active.function, self.active.pc)
+                        {
+                            // Only the next dispatcher loop is omitted. Both
+                            // virtual instructions still report their original
+                            // attempted dispatch, at its original guard.
+                            if profiling {
+                                let site = opcode_pairs::Site::new(
+                                    self.active.function,
+                                    self.active.pc,
+                                    end,
+                                );
+                                opcode_pairs::observe(previous.replace(site), site);
+                            }
+                            self.active.pc.0 += 1;
+                            let end_span = self.image.code.span(end.source);
+                            eval.record(Event::ScalarVmInstruction);
+                            leaf_trial::attempt();
+                            self.end_value(eval, reg, end_span)?;
+                            leaf_trial::complete();
+                        }
+                    }
                 }
                 Instruction::Read { dest, binding } => {
                     let value = if let Binding::Capture { slot, symbol } = binding {

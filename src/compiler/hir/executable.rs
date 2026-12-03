@@ -4,6 +4,8 @@ mod lower;
 mod verify;
 
 #[cfg(test)]
+mod leaf_pair;
+#[cfg(test)]
 mod tests;
 
 use super::{

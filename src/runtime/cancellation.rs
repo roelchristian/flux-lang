@@ -47,6 +47,19 @@ thread_local! {
     static CANCEL_IN_POLLS: Cell<Option<usize>> = const { Cell::new(None) };
 }
 
+/// Deterministic test countdown using the existing real cancellation signal.
+#[cfg(test)]
+pub(super) fn during_poll_countdown<T>(cutoff: usize, run: impl FnOnce() -> T) -> T {
+    struct Restore(Option<usize>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            CANCEL_IN_POLLS.set(self.0);
+        }
+    }
+    let _restore = Restore(CANCEL_IN_POLLS.replace(Some(cutoff)));
+    run()
+}
+
 pub(super) struct Scope(Option<CancellationToken>);
 
 impl Scope {
