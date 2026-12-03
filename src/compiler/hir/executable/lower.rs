@@ -651,9 +651,15 @@ impl<'a> Lower<'a> {
                     Target::Symbol(symbol) => {
                         let target = *self.symbols.get(symbol)?;
                         let decl = &self.decls[target.0 as usize];
+                        let shape = self
+                            .image
+                            .islands
+                            .then(|| ShapeSite::admit(self.source, id, decl.origin, target))
+                            .flatten();
                         if args.len() > decl.formals.len()
                             || args.is_empty()
                             || self.image.islands
+                                && shape.is_none()
                                 && (args.len() != decl.formals.len()
                                     || !decl.variables.is_empty()
                                     || !matches!(decl.result, Ty::Scalar(_))
@@ -682,7 +688,7 @@ impl<'a> Lower<'a> {
                         if *result != node.ty {
                             return None;
                         }
-                        Callee::Direct(target)
+                        shape.map_or(Callee::Direct(target), Callee::Shaped)
                     }
                     _ => return None,
                 };
@@ -697,14 +703,15 @@ impl<'a> Lower<'a> {
                     lift: node.lift_mode,
                     evidence: node.evidence.clone(),
                 });
-                if matches!(callee, Callee::Direct(_)) {
+                if callee.direct_function().is_some() {
                     self.emit(id, Instruction::Resolve(site))?;
                 }
                 for (&arg, reg) in args.iter().zip(operands.iter()) {
                     self.expr(arg, locals, registers, depth + 1, Some(reg))?;
                 }
-                let resume = (matches!(ty, Ty::Scalar(_))
-                    && matches!(callee, Callee::Direct(_) | Callee::Indirect))
+                let resume = (matches!(callee, Callee::Shaped(_))
+                    || matches!(ty, Ty::Scalar(_))
+                        && matches!(callee, Callee::Direct(_) | Callee::Indirect))
                 .then(|| Pc(self.pc().0 + 2)); // after this Call and its Finish
                 self.emit(id, Instruction::Call { dest, site, resume })?;
             }
@@ -814,7 +821,7 @@ pub(super) fn islands(ir: ExecutionIr<'_>) -> Option<ExecutableModule> {
     for (i, reject) in rejected.iter_mut().enumerate() {
         if lower.emit_body(i).is_some() {
             for site in &lower.image.sites {
-                if let Callee::Direct(target) = site.callee {
+                if let Some(target) = site.callee.direct_function() {
                     reverse[target.0 as usize].push(i);
                 }
             }
@@ -920,7 +927,10 @@ impl<'a> Lower<'a> {
         let Some(descriptor) = self.source.callable_descriptor(body) else {
             return;
         };
-        if descriptor.shape_contract.is_some() || self.decls.len() >= MAX_NODES {
+        if descriptor.shape_contract.is_some()
+            && shape_call::shaped_declaration(self.source, origin).is_none()
+            || self.decls.len() >= MAX_NODES
+        {
             return;
         }
         // Reject a direct unsupported builtin before interning the signature

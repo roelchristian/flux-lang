@@ -17,6 +17,7 @@ policy	vm-loop	vm-owned	Only the verified opt-in instruction, activation or retu
 policy	read-frame	mixed	The image identifies the binding, but formal/global/lexical reads consult HIR lexical storage; captures use the checked capture frame. The destination VM register does not own name lookup.	src/runtime/engine/scalar_vm.rs	eval.load_at(env, instruction.source, symbol, span)?
 policy	literal-payload	mixed	The image supplies a checked literal descriptor; decoding, execution-time guards and value construction still use the reference literal implementation.	src/runtime/engine/scalar_vm.rs	eval.eval_literal(literal, &Type::Prim(primitive)
 policy	vm-calls	mixed	A verified ordinary call can resume above a live block return lease; the call still shares application, lexical storage and native operation machinery. General closures, shape returns and dynamic cross-image dispatch are not established here.	src/runtime/engine/scalar_vm.rs	eval.prepare_apply(
+policy	shape-return	mixed	A verified closed named call owns its input-check schedule and pending result return within the VM, using shared native shape guards. The outer entry and unsupported or indirect shaped calls are not enrolled.	src/runtime/engine/scalar_vm.rs	eval.check_shape_return(&mut pending.guard, &value)?
 policy	fold	mixed	Only admitted strict-sequence fold with an eligible user reducer. Native stage/return protocol may interleave with VM callback bodies; the shared scan prefix uses reference callbacks and this is not a VM scan claim.	src/runtime/engine/scalar_vm.rs	fn can_resume_fold(
 policy	effect-cursor	native-owned	Iterative forcing protocol only; callback invocation, host effects and nested HIR expression evaluation retain their respective owners.	src/runtime/engine/contexts.rs	fn interpret_suspension(
 policy	stream-protocol	native-owned	Native stream plan, cursor or pull transition only. Deferred callbacks use the existing checked application machinery.	src/stdlib/streams.rs	fn pull(
@@ -172,6 +173,7 @@ image.Origin	select	Anonymous Entry MatchArm Named RecoveryArm Scoped
 image.Callee	native-site	Native
 image.Callee	scalar-payload	Scalar
 image.Callee	vm-calls	Direct Indirect
+image.Callee	shape-return	Shaped
 
 image.Binding	read-frame	Capture Formal Global Lexical
 

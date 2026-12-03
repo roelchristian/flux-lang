@@ -50,6 +50,8 @@ enum MatchBinding<'a> {
 
 impl Eval<'_> {
     pub(in crate::hir_eval) fn eval(&mut self, mut id: ExprId, mut env: usize) -> R<V> {
+        #[cfg(test)]
+        super::scalar_vm::mensura::assert_no_reference_entry(self.p.node(id).span)?;
         let p = self.p;
         let entry = (id, env);
         let entry_mark = self.frames.len();

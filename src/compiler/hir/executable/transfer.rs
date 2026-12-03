@@ -37,6 +37,9 @@ impl ExecutableModule {
             } => {
                 let ordinary_target = match self.sites.get(site.0 as usize)?.callee {
                     Callee::Direct(known) => known == callee,
+                    Callee::Shaped(site) => {
+                        site.target == callee && site.origin == instruction.source
+                    }
                     Callee::Indirect => true,
                     _ => false,
                 };

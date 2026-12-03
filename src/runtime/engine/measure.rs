@@ -78,6 +78,8 @@ counters! {
     vm_register_calls: VmRegisterCall,
     vm_partial_calls: VmPartialCall,
     vm_tail_transfers: VmTailTransfer,
+    vm_shape_calls: VmShapeCall,
+    vm_shape_returns: VmShapeReturn,
     vm_fold_callback_resumes: VmFoldCallbackResume,
     vm_fold_callback_vm_returns: VmFoldCallbackVmReturn,
     vm_closed_optional_calls: VmClosedOptional,

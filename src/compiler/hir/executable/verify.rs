@@ -307,6 +307,7 @@ impl<'a> Verify<'a> {
                     if !def.scheme.constraints.is_empty()
                         || !def.scheme.row_lacks.is_empty()
                         || self.source.shape_contracts(def.symbol).is_some()
+                            && shape_call::shaped_declaration(self.source, origin).is_none()
                         || self
                             .source
                             .action_effect_contracts()
@@ -878,23 +879,40 @@ impl<'a> Verify<'a> {
                     {
                         false
                     }
-                    (Target::Symbol(symbol), Callee::Direct(actual))
-                        if self.callables.get(symbol) == Some(&actual) =>
-                    {
+                    (
+                        Target::Symbol(symbol),
+                        Callee::Direct(actual) | Callee::Shaped(ShapeSite { target: actual, .. }),
+                    ) if self.callables.get(symbol) == Some(&actual) => {
                         let function = &self.image.functions[actual.0 as usize];
+                        let owner = self.owners[actual.0 as usize].origin;
+                        let decl = owner
+                            .definition(self.source)
+                            .ok_or_else(|| invalid("direct call owner is not a declaration"))?;
+                        let shaped = match call.callee {
+                            Callee::Shaped(site) => {
+                                if !self.image.islands
+                                    || ShapeSite::admit(self.source, id, owner, actual)
+                                        != Some(site)
+                                {
+                                    return Err(invalid("invalid shaped call descriptor"));
+                                }
+                                true
+                            }
+                            _ if self.source.shape_contracts(decl.symbol).is_some() => {
+                                return Err(invalid("shaped call requires its checked descriptor"));
+                            }
+                            _ => false,
+                        };
                         if args.is_empty()
                             || args.len() > usize::from(function.arity)
                             || self.image.islands
+                                && !shaped
                                 && (args.len() != usize::from(function.arity)
                                     || !function.variables.is_empty()
                                     || !matches!(function.result, Ty::Scalar(_)))
                         {
                             return Err(invalid("direct call signature mismatch"));
                         }
-                        let decl = self.owners[actual.0 as usize]
-                            .origin
-                            .definition(self.source)
-                            .ok_or_else(|| invalid("direct call owner is not a declaration"))?;
                         let mut signature = &decl.scheme.ty;
                         if node
                             .callee_type
@@ -908,7 +926,11 @@ impl<'a> Verify<'a> {
                                 return Err(invalid("direct call operand type mismatch"));
                             };
                             if self.source.node(*arg).ty != **input
-                                || scalar(input) != Some(*formal)
+                                || (if shaped {
+                                    self.frame_type(input, frame)
+                                } else {
+                                    scalar(input)
+                                }) != Some(*formal)
                             {
                                 return Err(invalid("direct call operand type mismatch"));
                             }
@@ -918,8 +940,9 @@ impl<'a> Verify<'a> {
                             return Err(invalid("direct call result type mismatch"));
                         }
                         self.expect(id, frame, Instruction::Resolve(site))?;
-                        args.len() == usize::from(function.arity)
-                            && matches!(function.result, Ty::Scalar(_))
+                        shaped
+                            || args.len() == usize::from(function.arity)
+                                && matches!(function.result, Ty::Scalar(_))
                     }
                     (Target::Builtin(CoreOp::Apply), Callee::Indirect) if !self.image.islands => {
                         let [callee, arg] = args.as_slice() else {
