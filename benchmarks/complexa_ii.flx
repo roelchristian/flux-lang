@@ -1,0 +1,13 @@
+<< cx
+
+empty: [cx] := []
+left := form [128n 0n] empty
+right := form [0n 128n] empty
+
+answer := ^ =>
+    matrix := ^? cx.mul left right
+    adjoint := ^? cx.adjoint matrix
+    (dim adjoint, .: [1n 1n] adjoint)
+
+!^ =>
+    ! print answer

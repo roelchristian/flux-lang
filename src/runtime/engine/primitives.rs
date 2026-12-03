@@ -536,7 +536,7 @@ impl Eval<'_> {
             LinEye | LinDiag | LinTrace | LinNorm | LinFrob | LinDet | LinRank | LinSolve
             | LinInv | LinPow | LinLu | LinQr | LinCholesky | LinLstsq | LinEigvalsh | LinEigh
             | LinEigvalshRange | LinEighRange | LinEigshApply | LinLuSolver | LinQrSolver
-            | LinCholeskySolver => {
+            | LinCholeskySolver | CxDot | CxMatMul | CxAdjoint => {
                 return Err(invariant(
                     span,
                     "checked linear algebra requires operand evidence",

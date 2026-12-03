@@ -11,6 +11,7 @@ pub(crate) enum AlgebraInput {
     DenseReal,
     RealOperator,
     EigshOptions,
+    DenseComplex,
 }
 
 impl AlgebraInput {
@@ -27,6 +28,7 @@ impl AlgebraInput {
                 ("max_restarts", Type::Prim(Prim::N)),
                 ("tolerance", Type::Prim(Prim::R)),
             ]),
+            Self::DenseComplex => Type::dense_array(Type::Prim(Prim::Cx)),
         }
     }
 
@@ -81,6 +83,8 @@ enum AlgebraOutput {
     Solver,
     Complex,
     ComplexComponent,
+    ComplexInner,
+    ComplexMatrix,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -150,6 +154,8 @@ impl AlgebraSignature {
             Eye => return Some(array(p(Prim::Z))),
             Complex => return Some(p(Prim::Cx)),
             ComplexComponent => return Some(p(Prim::R)),
+            ComplexInner => p(Prim::Cx),
+            ComplexMatrix => array(p(Prim::Cx)),
             Same => numeric.clone(),
             SameArray => array(numeric.clone()),
             Real => p(Prim::R),
@@ -225,6 +231,9 @@ macro_rules! with_algebra_catalog {
             CxPolar, "cx.polar", Scalar, [Real, Real] -> Complex;
             CxExp, "cx.exp", Scalar, [Complex] -> Complex;
             CxLn, "cx.ln", Scalar, [Complex] -> Complex;
+            CxDot, "cx.dot", Reduction, [DenseComplex, DenseComplex] -> ComplexInner;
+            CxMatMul, "cx.mul", Collection, [DenseComplex, DenseComplex] -> ComplexMatrix;
+            CxAdjoint, "cx.adjoint", Collection, [DenseComplex] -> ComplexMatrix;
         }
     };
 }

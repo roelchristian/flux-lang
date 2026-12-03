@@ -8,6 +8,7 @@ use resources::MemoryReservation;
 
 mod approximate;
 pub(in crate::hir_eval) use approximate::{regression_fit, LinearSolver, RegQrError};
+mod complex_arrays;
 mod exact;
 mod operator;
 pub(in crate::hir_eval) use operator::{start_operator, OperatorPending, OperatorStep};
@@ -351,6 +352,7 @@ pub(in crate::hir_eval) fn apply(
         }
         LinEigshApply => operator::apply(args, &mut ctx),
         LinLuSolver | LinQrSolver | LinCholeskySolver => approximate::retained(op, args, &mut ctx),
+        CxDot | CxMatMul | CxAdjoint => complex_arrays::apply(op, args, &mut ctx),
         LinDet | LinRank | LinSolve | LinInv | LinPow | LinNorm | LinFrob | LinLu | LinQr
         | LinCholesky => {
             if element == Some(&Type::Prim(Prim::R)) {

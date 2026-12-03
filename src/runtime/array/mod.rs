@@ -151,6 +151,14 @@ fn broadcast_indices<'a>(
     })
 }
 
+/// Complex contractions reuse the checked ordered product/add loop.
+pub(in crate::hir_eval) fn contract_complex(
+    left: impl Iterator<Item = V>,
+    right: impl Iterator<Item = V>,
+) -> NumericResult<V> {
+    algebra::contracted(left, right, &Type::Prim(crate::types::Prim::Cx))
+}
+
 fn expect_dense(arg: &V) -> NumericResult<&Dense> {
     match arg {
         V::Dense(array) => Ok(array),

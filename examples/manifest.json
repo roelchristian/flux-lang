@@ -230,6 +230,10 @@
     "stdout": "(6765, 280571172992510140037611932413038677189525)\n"
   },
   {
+    "entry": "examples/mathematics/hermitian-products.flx",
+    "stdout": "ok (cx(-2, -1), 1b, 1b, 1b)\n"
+  },
+  {
     "entry": "examples/mathematics/integration.flx",
     "stdout": "(1b, 1b, 1b)\n"
   },
