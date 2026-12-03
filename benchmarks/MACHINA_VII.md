@@ -51,7 +51,7 @@ charges, process allocation counts, or attempts to count every Rust clone.
 | `direct_value_buffers` | Build a nonempty argument value vector at a direct HIR call. |
 | `checked_unary_value_buffers` | Build a one-value vector at the common checked unary application helper, used by many native callbacks. Other callback routes need not use it. |
 | `partial_backings` | Allocate persistent argument backing for a newly returned partial application. |
-| `shared_callable_copies` | Copy a shared callable descriptor at the application boundary instead of unwrapping a unique owner. |
+| `shared_callable_copies` | Copy a shared callable instance at the application boundary instead of unwrapping a unique owner; a Signatura user instance only clones the shared descriptor handle. |
 | `user_closure_builds` | Build a user callable for a named definition or anonymous closure. |
 
 Counts identify where to look, not which operation dominates wall time.

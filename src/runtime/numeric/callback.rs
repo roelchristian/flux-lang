@@ -75,21 +75,18 @@ impl CallbackBody {
         let V::Fun(f) = f else {
             return None;
         };
-        let Function::User {
-            formals,
-            body,
-            declared,
-            open_rows: false,
-            shape_contracts: None,
-            ..
-        } = &f.code
-        else {
+        let Function::User { descriptor, .. } = &f.code else {
             return None;
         };
-        if f.bound.is_some() || formals.len() != 1 {
+        let formals = &descriptor.formals;
+        if f.bound.is_some()
+            || formals.len() != 1
+            || descriptor.open_rows
+            || descriptor.shape_contract.is_some()
+        {
             return None;
         }
-        let Type::Fun(arg, ret) = declared else {
+        let Type::Fun(arg, ret) = &descriptor.declared else {
             return None;
         };
         // A rank-one same-domain variable can be specialized to the
@@ -98,7 +95,7 @@ impl CallbackBody {
         if arg != ret || (arg.as_ref() != item && !matches!(arg.as_ref(), Type::Var(_))) {
             return None;
         }
-        let mut id = *body;
+        let mut id = descriptor.body;
         let mut plan = Self {
             ops: [None; Self::LIMIT],
             count: 0,

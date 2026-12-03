@@ -1,4 +1,5 @@
 //! Typed, owned execution IR retaining stable source syntax IDs.
+mod callable;
 mod effect_requirements;
 mod lower;
 mod node;
@@ -10,6 +11,7 @@ pub use crate::core::{
     operation::{ContextMethod, CoreOp},
 };
 pub use crate::diagnostic::Span;
+pub(crate) use callable::CallableDescriptor;
 pub(crate) use effect_requirements::{EffectContract, EffectContractKind};
 pub(crate) use lower::lower_live;
 pub use lower::{lower, Boundary, BoundaryKind};

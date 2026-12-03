@@ -180,7 +180,7 @@ impl<'a> CheckedCapabilities<'a> {
         self.require(required, &Class::constructor_obligation(*head), at)
     }
 
-    fn definitions(&self) -> &HashMap<SymbolId, &'a Definition> {
+    pub(super) fn definitions(&self) -> &HashMap<SymbolId, &'a Definition> {
         self.declarations.get_or_init(|| {
             let mut defs: HashMap<_, _> = self
                 .program

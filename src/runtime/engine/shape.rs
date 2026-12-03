@@ -1,12 +1,11 @@
 //! Admission of checked array dimensions at saturated calls and their returns.
 use super::Eval;
 use crate::{
-    core::shape::{
-        Contract, DimOp, Dimension, FrameId, Refinement, MAX_FRAMES, MAX_RANK, MAX_VARIABLES,
-    },
-    hir::Span,
+    core::shape::{DimOp, Dimension, FrameId, Refinement, MAX_FRAMES, MAX_RANK, MAX_VARIABLES},
+    hir::{CallableDescriptor, Span},
     hir_eval::{array::broadcast_shape, error, invariant, resources, R, V},
 };
+use std::rc::Rc;
 
 struct Bindings {
     dimensions: [Option<u64>; MAX_VARIABLES],
@@ -88,7 +87,7 @@ impl Site {
 }
 
 pub(super) struct ReturnShape {
-    contract: Contract,
+    descriptor: Rc<CallableDescriptor>,
     bindings: Bindings,
     pub(super) span: Span,
     _memory: resources::MemoryReservation,
@@ -97,10 +96,13 @@ pub(super) struct ReturnShape {
 impl Eval<'_> {
     pub(super) fn shape_call(
         &mut self,
-        contract: Contract,
+        descriptor: &Rc<CallableDescriptor>,
         values: &[V],
         span: Span,
     ) -> R<Option<Box<ReturnShape>>> {
+        let Some(contract) = &descriptor.shape_contract else {
+            return Ok(None);
+        };
         let mut bindings = Bindings {
             dimensions: [None; MAX_VARIABLES],
             first_frame: None,
@@ -126,7 +128,7 @@ impl Eval<'_> {
         }
         let memory = resources::reserve_for::<ReturnShape>(1).map_err(|why| error(span, why))?;
         Ok(Some(Box::new(ReturnShape {
-            contract,
+            descriptor: descriptor.clone(),
             bindings,
             span,
             _memory: memory,
@@ -135,9 +137,10 @@ impl Eval<'_> {
 
     pub(super) fn check_shape_return(&mut self, guard: &mut ReturnShape, value: &V) -> R<()> {
         let shape = guard
-            .contract
-            .output
+            .descriptor
+            .shape_contract
             .as_ref()
+            .and_then(|contract| contract.output.as_ref())
             .expect("checked result guard");
         self.check_shape(shape, value, &mut guard.bindings, Site::Result, guard.span)
     }

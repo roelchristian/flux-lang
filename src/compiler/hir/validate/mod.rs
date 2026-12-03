@@ -542,8 +542,9 @@ fn sequence_pattern_types(
 /// Validate the arena and witnesses before executing external or newly lowered
 /// HIR. This checks structural integrity, not source typing or effect inference.
 pub fn validate(p: &HirProgram) -> Result<(), Error> {
-    ordered_effects::catalogue(p)?;
     // Public raw HIR may have been edited since its last successful check.
+    *p.callable_descriptors.borrow_mut() = None;
+    ordered_effects::catalogue(p)?;
     *p.root_captures.borrow_mut() = None;
     *p.early_callables.borrow_mut() = None;
     if let Some(entry) = p.entry {
@@ -1348,7 +1349,9 @@ pub fn validate(p: &HirProgram) -> Result<(), Error> {
         }
     }
     validate_lexical_ownership(p, &capabilities)?;
-    super::effect_requirements::validate_contracts(p)
+    super::effect_requirements::validate_contracts(p)?;
+    p.record_callable_descriptors(capabilities.definitions().values().copied());
+    Ok(())
 }
 
 /// Lowering owns a contiguous, post-order tree, not a shared expression DAG.

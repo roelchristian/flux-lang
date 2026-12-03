@@ -844,6 +844,66 @@ grow(x:z):z := + x huge
     }
 
     #[test]
+    fn repeated_closures_share_descriptors_but_not_captures_or_prefixes() {
+        use crate::hir_eval::Function;
+        use std::rc::Rc;
+
+        let source = r#"make(x:z):z -> z -> z :=
+    add(a:z,b:z):z := + x (+ a b)
+    &add
+lambda(x:z):z -> z := \y -> + x y
+first := @ (make 1z) 2z
+second := @ (make 10z) 20z
+a := lambda 3z
+b := lambda 4z
+! =>
+    (first, second, a, b, @ first 4z, @ second 4z, @ a 5z, @ b 5z)
+"#;
+        let program = parse(source).unwrap();
+        let prepared = prepare(&program, Mode::Inspection).unwrap();
+        let value = evaluate(
+            prepared.hir(),
+            &mut FsInput,
+            &mut std::io::empty(),
+            &[],
+            &mut Vec::new(),
+            RuntimeOptions::default(),
+        )
+        .map_err(Control::into_error)
+        .unwrap();
+        let V::Tuple(items) = value else {
+            panic!("expected a callable tuple");
+        };
+        let [V::Fun(first), V::Fun(second), V::Fun(a), V::Fun(b), p, q, r, s] = items.as_ref()
+        else {
+            panic!("expected four callables and four results");
+        };
+        for [left, right] in [[first, second], [a, b]] {
+            let (
+                Function::User {
+                    descriptor: l,
+                    env: left_env,
+                },
+                Function::User {
+                    descriptor: r,
+                    env: right_env,
+                },
+            ) = (&left.code, &right.code)
+            else {
+                panic!("expected user callables");
+            };
+            assert!(Rc::ptr_eq(l, r));
+            assert_ne!(left_env, right_env);
+        }
+        assert!(!Rc::ptr_eq(
+            first.bound.as_ref().unwrap(),
+            second.bound.as_ref().unwrap()
+        ));
+        assert!(a.bound.is_none() && b.bound.is_none());
+        assert_eq!([p, q, r, s].map(inspect), ["7", "34", "8", "9"]);
+    }
+
+    #[test]
     fn root_capture_checks_nested_uses_and_preserves_applied_evidence() {
         use crate::hir_eval::{Action, Function};
 
