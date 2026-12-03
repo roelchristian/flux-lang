@@ -44,6 +44,63 @@ impl ExecutableModule {
         .then_some((source, dest, resume))
     }
 
+    pub(crate) fn stream_return_site(
+        &self,
+        caller: FunctionId,
+        at: Pc,
+        stream: StreamSite,
+    ) -> Option<ReturnSite> {
+        self.demand_return_site(caller, at, Callee::Stream(stream))
+    }
+
+    pub(crate) fn demand_return_site(
+        &self,
+        caller: FunctionId,
+        at: Pc,
+        terminal: Callee,
+    ) -> Option<ReturnSite> {
+        let (origin, width) = match terminal {
+            Callee::Stream(StreamSite {
+                operation: CoreOp::StreamCollect,
+                origin,
+                ..
+            })
+            | Callee::Query(QuerySite {
+                operation: CoreOp::QueryMaterialize,
+                origin,
+                ..
+            }) => (origin, 1),
+            Callee::Traversal(site) => (site.origin, 2),
+            _ => return None,
+        };
+        let owner = self.functions.get(caller.0 as usize)?;
+        let resume = Pc(at.0.checked_add(1)?);
+        if at.0 < owner.start.0 || resume.0 >= owner.end.0 {
+            return None;
+        }
+        let located = self.code.get(at.0 as usize)?;
+        let Instruction::Call {
+            dest,
+            site,
+            resume: None,
+        } = located.op
+        else {
+            return None;
+        };
+        let descriptor = self.sites.get(site.0 as usize)?;
+        let finish = self.code.get(resume.0 as usize)?;
+        (descriptor.callee == terminal
+            && descriptor.operands.len() == width
+            && origin == located.source
+            && finish.source == located.source
+            && finish.op == Instruction::Finish(dest))
+        .then_some(ReturnSite {
+            caller,
+            dest,
+            resume,
+        })
+    }
+
     pub(crate) fn context_force_site(&self, caller: FunctionId, at: Pc) -> Option<ReturnSite> {
         let owner = self.functions.get(caller.0 as usize)?;
         let next = at.0.checked_add(1)?;

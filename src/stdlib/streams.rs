@@ -275,6 +275,110 @@ enum Pull {
     End,
 }
 
+enum PullStep {
+    Ready(Pull),
+    Callback(StageDemand),
+}
+
+#[derive(Default)]
+struct PullInput {
+    delivered: Option<Option<V>>,
+    item: Option<(V, usize)>,
+}
+
+struct StageDemand {
+    argument: V,
+    resume: StageReturn,
+}
+
+struct StageReturn {
+    owner: Rc<Plan>,
+    index: usize,
+    kept: Option<V>,
+    delivered: Option<Option<V>>,
+}
+
+impl StageReturn {
+    fn callback(&self) -> R<(&V, &Type)> {
+        let node = self.owner.node();
+        match &node.kind {
+            Kind::Then {
+                step:
+                    Step::Map {
+                        callback,
+                        signature,
+                    }
+                    | Step::Filter {
+                        callback,
+                        signature,
+                    }
+                    | Step::TakeWhile {
+                        callback,
+                        signature,
+                    },
+                ..
+            } => Ok((callback, signature)),
+            _ => Err(invariant(node.span, "invalid stream callback owner")),
+        }
+    }
+
+    fn accept(self, cursor: &mut Cursor, result: V) -> R<PullInput> {
+        let span = self.owner.node().span;
+        if cursor
+            .stages
+            .get(self.index)
+            .is_none_or(|stage| !Rc::ptr_eq(&stage.plan, &self.owner))
+        {
+            return Err(invariant(
+                span,
+                "stream callback returns to a foreign stage",
+            ));
+        }
+        let kind = &self.owner.node().kind;
+        let closes = matches!(
+            kind,
+            Kind::Then {
+                step: Step::TakeWhile { .. },
+                ..
+            }
+        );
+        let item = match (self.kept, result) {
+            (None, value)
+                if matches!(
+                    kind,
+                    Kind::Then {
+                        step: Step::Map { .. },
+                        ..
+                    }
+                ) =>
+            {
+                Some(value)
+            }
+            (Some(item), V::Bool(true)) => Some(item),
+            (Some(_), V::Bool(false)) => {
+                if closes {
+                    cursor.closed_before = Some(self.index + 1);
+                }
+                None
+            }
+            _ => {
+                return Err(invariant(
+                    span,
+                    if closes {
+                        "stream takewhile returned a non-Boolean"
+                    } else {
+                        "stream filter returned a non-Boolean"
+                    },
+                ))
+            }
+        };
+        Ok(PullInput {
+            delivered: self.delivered,
+            item: item.map(|value| (value, self.index + 1)),
+        })
+    }
+}
+
 struct Cursor {
     source: Rc<Plan>,
     stages: TrackedVec<Stage>,
@@ -439,17 +543,42 @@ impl Cursor {
         Ok(Some((scan.seed.clone(), index + 1)))
     }
 
-    fn pull(&mut self, eval: &mut Eval<'_>, mut delivered: Option<Option<V>>) -> R<Pull> {
+    fn pull(&mut self, eval: &mut Eval<'_>, delivered: Option<Option<V>>) -> R<Pull> {
+        let mut input = PullInput {
+            delivered,
+            item: None,
+        };
+        loop {
+            match self.drive(eval, input)? {
+                PullStep::Ready(ready) => return Ok(ready),
+                PullStep::Callback(StageDemand { argument, resume }) => {
+                    let (callback, signature) = resume.callback()?;
+                    let value = unary(
+                        eval,
+                        callback,
+                        signature,
+                        argument,
+                        resume.owner.node().span,
+                    )?;
+                    input = resume.accept(self, value)?;
+                }
+            }
+        }
+    }
+
+    fn drive(&mut self, eval: &mut Eval<'_>, mut input: PullInput) -> R<PullStep> {
         'pull: loop {
-            let (mut item, begin) = if let Some(seed) = self.scan_seed(eval)? {
+            let (mut item, begin) = if let Some(continued) = input.item.take() {
+                continued
+            } else if let Some(seed) = self.scan_seed(eval)? {
                 seed
             } else if self.closed_before.is_none() {
                 let next = if matches!(
                     &self.source.node().kind,
                     Kind::Merge(_) | Kind::FlatMap { .. }
                 ) {
-                    let Some(next) = delivered.take() else {
-                        return Ok(Pull::Source);
+                    let Some(next) = input.delivered.take() else {
+                        return Ok(PullStep::Ready(Pull::Source));
                     };
                     next
                 } else {
@@ -475,7 +604,7 @@ impl Cursor {
                             _ => None,
                         })
                 else {
-                    return Ok(Pull::End);
+                    return Ok(PullStep::Ready(Pull::End));
                 };
                 (freeze(values), start + index + 1)
             };
@@ -487,44 +616,27 @@ impl Cursor {
                 let span = node.span;
                 eval.tick(span)?;
                 match (step, &mut stage.state) {
-                    (
-                        Step::Map {
-                            callback,
-                            signature,
-                        },
-                        State::Pass,
-                    ) => {
-                        item = unary(eval, callback, signature, item, span)?;
+                    (Step::Map { .. }, State::Pass) => {
+                        return Ok(PullStep::Callback(StageDemand {
+                            argument: item,
+                            resume: StageReturn {
+                                owner: stage.plan.clone(),
+                                index: begin + offset,
+                                kept: None,
+                                delivered: input.delivered,
+                            },
+                        }));
                     }
-                    (
-                        predicate @ (Step::Filter {
-                            callback,
-                            signature,
-                        }
-                        | Step::TakeWhile {
-                            callback,
-                            signature,
-                        }),
-                        State::Pass,
-                    ) => {
-                        let closes = matches!(predicate, Step::TakeWhile { .. });
-                        match unary(eval, callback, signature, item.clone(), span)? {
-                            V::Bool(true) => {}
-                            V::Bool(false) => {
-                                if closes {
-                                    self.closed_before = Some(begin + offset + 1);
-                                }
-                                continue 'pull;
-                            }
-                            _ => {
-                                let message = if closes {
-                                    "stream takewhile returned a non-Boolean"
-                                } else {
-                                    "stream filter returned a non-Boolean"
-                                };
-                                return Err(invariant(span, message));
-                            }
-                        }
+                    (Step::Filter { .. } | Step::TakeWhile { .. }, State::Pass) => {
+                        return Ok(PullStep::Callback(StageDemand {
+                            argument: item.clone(),
+                            resume: StageReturn {
+                                owner: stage.plan.clone(),
+                                index: begin + offset,
+                                kept: Some(item),
+                                delivered: input.delivered,
+                            },
+                        }));
                     }
                     (Step::Take(_), State::Take(left)) => {
                         debug_assert!(*left > 0);
@@ -565,9 +677,134 @@ impl Cursor {
                     _ => unreachable!("checked stream cursor stage"),
                 }
             }
-            return Ok(Pull::Item(item));
+            return Ok(PullStep::Ready(Pull::Item(item)));
         }
     }
+}
+
+/// An owned strict collect over a preflighted linear stream. The only way
+/// to continue a yielded callback is to consume the exact cursor token.
+pub(in crate::hir_eval) struct CollectCursor {
+    reader: Cursor,
+    values: TrackedVec<V>,
+    span: Span,
+}
+
+pub(in crate::hir_eval) enum CollectStep {
+    Done(V),
+    Call {
+        argument: V,
+        pending: PendingCollect,
+    },
+}
+
+pub(in crate::hir_eval) struct PendingCollect {
+    cursor: CollectCursor,
+    resume: StageReturn,
+}
+
+impl CollectCursor {
+    /// Validate the entire immutable plan, including undemanded stages,
+    /// before creating a reader or consuming any input. The source image
+    /// proves this plan is owned; a mismatch is fatal, never a fallback.
+    pub(in crate::hir_eval) fn open(
+        plan: &Rc<Plan>,
+        eval: &mut Eval<'_>,
+        span: Span,
+        mut admit: impl FnMut(&V, &Type, Span) -> R<()>,
+    ) -> R<Self> {
+        let mut current = plan;
+        for _ in 0..=STAGES {
+            let node = current.node();
+            match &node.kind {
+                Kind::Sequence(_) | Kind::Range { .. } | Kind::Repeat(_) => {
+                    return Ok(Self {
+                        reader: Cursor::open(plan, eval, span)?,
+                        values: TrackedVec::new(),
+                        span,
+                    });
+                }
+                Kind::Then { from, step } => {
+                    match step {
+                        Step::Map {
+                            callback,
+                            signature,
+                        }
+                        | Step::Filter {
+                            callback,
+                            signature,
+                        }
+                        | Step::TakeWhile {
+                            callback,
+                            signature,
+                        } => admit(callback, signature, node.span)?,
+                        Step::Take(_) | Step::Drop(_) => {}
+                        _ => return Err(invariant(node.span, "non-owned stream stage")),
+                    }
+                    current = from;
+                }
+                _ => return Err(invariant(node.span, "non-owned stream source")),
+            }
+        }
+        Err(invariant(
+            span,
+            "owned stream exceeds its checked stage extent",
+        ))
+    }
+
+    pub(in crate::hir_eval) fn step(self, eval: &mut Eval<'_>) -> R<CollectStep> {
+        self.advance(eval, PullInput::default())
+    }
+
+    fn advance(mut self, eval: &mut Eval<'_>, mut input: PullInput) -> R<CollectStep> {
+        loop {
+            match self.reader.drive(eval, input)? {
+                PullStep::Ready(Pull::Item(item)) => {
+                    push_collect(&mut self.values, item, self.span)?;
+                    input = PullInput::default();
+                }
+                PullStep::Ready(Pull::End) => {
+                    return Ok(CollectStep::Done(V::Sequence(SharedValues::from_tracked(
+                        self.values,
+                    ))));
+                }
+                PullStep::Ready(Pull::Source) => {
+                    return Err(invariant(
+                        self.span,
+                        "owned stream requested a graph source",
+                    ))
+                }
+                PullStep::Callback(StageDemand { argument, resume }) => {
+                    return Ok(CollectStep::Call {
+                        argument,
+                        pending: PendingCollect {
+                            cursor: self,
+                            resume,
+                        },
+                    });
+                }
+            }
+        }
+    }
+}
+
+impl PendingCollect {
+    pub(in crate::hir_eval) fn callback(&self) -> R<(&V, &Type, Span)> {
+        let (callback, signature) = self.resume.callback()?;
+        Ok((callback, signature, self.resume.owner.node().span))
+    }
+
+    pub(in crate::hir_eval) fn accept(mut self, eval: &mut Eval<'_>, result: V) -> R<CollectStep> {
+        let input = self.resume.accept(&mut self.cursor.reader, result)?;
+        self.cursor.advance(eval, input)
+    }
+}
+
+fn push_collect(values: &mut TrackedVec<V>, item: V, span: Span) -> R<()> {
+    if values.len() == resources::limits().max_elements {
+        return Err(error(span, "stream collection element limit exceeded"));
+    }
+    values.try_push(item).map_err(|why| error(span, why))
 }
 
 impl ScanSpec {
@@ -787,10 +1024,7 @@ pub(super) fn apply(
             let mut cursor = Reader::open(plan, eval, span)?;
             let mut values = TrackedVec::new();
             while let Some(item) = cursor.next(eval)? {
-                if values.len() == resources::limits().max_elements {
-                    return Err(error(span, "stream collection element limit exceeded"));
-                }
-                values.try_push(item).map_err(|why| error(span, why))?;
+                push_collect(&mut values, item, span)?;
             }
             Ok(V::Sequence(SharedValues::from_tracked(values)))
         }

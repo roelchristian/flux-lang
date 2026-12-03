@@ -1,0 +1,16 @@
+<< query
+<< stream
+rows := #: .{id:=[1z 2z]}
+inc(x:n):n := + x 1n
+score(a:n,x:n):n := + (* a 10n) x
+run(input:#.{id:z}):#.{id:z} :=
+    checked(t:#.{id:z}):#.{id:z} :=
+        digits := stream.collect (stream.take 2n (stream.map &inc (stream.range 1n 5n)))
+        observed := /: score 0n digits
+        proof := // 1n (? (= observed 23n) 1n 0n)
+        t
+    query.run (query.limit 1n (query.reshape &checked (query.from input)))
+!^ =>
+    ! print "before"
+    ! print (:# run rows)
+    ! print "after"

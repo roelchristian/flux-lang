@@ -847,10 +847,29 @@ impl<'a> Lower<'a> {
                         )?)
                     }
                     Target::Builtin(_) if self.image.islands => {
-                        Callee::Native(super::super::NativeKernelSite::admit(
-                            ExecutionIr::from_prepared(self.source),
-                            id,
-                        )?)
+                        let owner = |body| {
+                            let function = *self.bodies.get(&body)?;
+                            let decl = self.decls.get(function.0 as usize)?;
+                            (decl.formals.len() == 1 && decl.variables.is_empty())
+                                .then_some(function)
+                        };
+                        if let Some(site) = StreamSite::admit(self.source, id, &self.captura, owner)
+                        {
+                            Callee::Stream(site)
+                        } else if let Some(site) =
+                            QuerySite::admit(self.source, id, &self.captura, owner)
+                        {
+                            Callee::Query(site)
+                        } else if let Some(site) =
+                            TraversalSite::admit(self.source, id, &self.captura, owner)
+                        {
+                            Callee::Traversal(site)
+                        } else {
+                            Callee::Native(super::super::NativeKernelSite::admit(
+                                ExecutionIr::from_prepared(self.source),
+                                id,
+                            )?)
+                        }
                     }
                     Target::Builtin(CoreOp::Apply) if !self.image.islands => {
                         let [callee, operand] = args.as_slice() else {
@@ -1199,9 +1218,13 @@ impl<'a> Lower<'a> {
         // Reject a direct unsupported builtin before interning the signature
         // or allocating register scaffolding for a declined body.
         if let ExprKind::Call(Target::Builtin(op), _) = self.source.node(body).kind {
-            if op != CoreOp::Apply
-                && !(self.image.general_actions() && ContextSite::supports(op))
-                && !scalar_kernel(op)
+            let special = op == CoreOp::Apply
+                || scalar_kernel(op)
+                || StreamSite::can_stage(op)
+                || QuerySite::can_stage(op)
+                || TraversalSite::supports(op)
+                || (self.image.general_actions() && ContextSite::supports(op));
+            if !special
                 && super::super::SeededSite::admit(ExecutionIr::from_prepared(self.source), body)
                     .is_none()
                 && super::super::NativeKernelSite::admit(

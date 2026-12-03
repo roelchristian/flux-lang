@@ -440,7 +440,7 @@ mixed(x:b):z := ?= x =>
     1b : 17z
 aggregate(x:b):?z := ?= x =>
     0b : ?0
-    1b : ?1 19z
+    1b : ?1 (+/ [19z])
 "#;
     let parsed = crate::parser::parse(source).unwrap();
     let prepared = prepare(&parsed, Mode::Script).unwrap();
@@ -458,8 +458,8 @@ aggregate(x:b):?z := ?= x =>
         let inline_owned = image.code.iter().any(|code| {
             code.source == scope && matches!(code.op, Instruction::Control(ControlEdge::Arm { .. }))
         });
-        // The optional scalar `choose` is wholly admitted; the mixed
-        // aggregate and unadmitted arm still have no VM scrutinee.
+        // Closed absence is admitted, but a reduction nested in the
+        // aggregate branch still prevents the whole-match claim.
         assert_eq!(
             inline_owned,
             matches!(ir.program().node(*value).ty, Type::Optional(_))

@@ -102,6 +102,17 @@ impl OutputBuffer {
         Ok(())
     }
 
+    fn accept_partial(&mut self, context: Partial, value: V, span: Span) -> R<Result<(), V>> {
+        match context.open(&value, span)? {
+            Ok(item) => {
+                self.reserve(1, false, span)?;
+                self.items.push(item.clone());
+                Ok(Ok(()))
+            }
+            Err(stopped) => Ok(Err(stopped)),
+        }
+    }
+
     fn finish(self) -> V {
         V::Sequence(self.finish_cells())
     }
@@ -111,14 +122,20 @@ impl OutputBuffer {
 }
 
 fn invoke(eval: &mut Eval<'_>, f: &V, value: &V, input: &Type, output: &Type, span: Span) -> R<V> {
+    invoke_owned(eval, f, value.clone(), input, output, span)
+}
+
+#[inline(always)]
+fn invoke_owned(
+    eval: &mut Eval<'_>,
+    f: &V,
+    value: V,
+    input: &Type,
+    output: &Type,
+    span: Span,
+) -> R<V> {
     eval.stream_frame_scope(output, |eval| {
-        eval.apply_unary(
-            f.clone(),
-            value.clone(),
-            input.clone(),
-            output.clone(),
-            span,
-        )
+        eval.apply_unary(f.clone(), value, input.clone(), output.clone(), span)
     })
 }
 
@@ -204,32 +221,93 @@ fn traverse_partial(
     for index in 0..len {
         eval.tick(span)?;
         let projected = project(eval, index)?;
-        match context.open(&projected, span)? {
-            Ok(item) => {
-                result.reserve(1, false, span)?;
-                result.items.push(item.clone());
-            }
-            Err(failed) => return Ok(failed),
+        if let Err(stopped) = result.accept_partial(context, projected, span)? {
+            return Ok(stopped);
         }
     }
     Ok(context.close(rebuild(result.finish_cells())?))
 }
 
-fn traverse(
+/// The owning driver receives one leaf only after its original poll and
+/// work charge. Pending is a one-shot token: accept can finish or request the
+/// next leaf, and a typed stop never reads or admits space for the suffix.
+pub(in crate::hir_eval) struct PartialSequence {
     context: Partial,
-    values: &[V],
-    mut project: impl FnMut(&mut Eval<'_>, &V) -> R<V>,
+    source: resources::SharedValues<V>,
+    index: usize,
+    output: OutputBuffer,
+    span: Span,
+}
+
+#[allow(clippy::large_enum_variant)]
+pub(in crate::hir_eval) enum PartialStep {
+    Done(V),
+    Call(V, PartialPending),
+}
+
+pub(in crate::hir_eval) struct PartialPending(PartialSequence);
+
+impl PartialSequence {
+    pub(in crate::hir_eval) fn open(
+        op: CoreOp,
+        source: resources::SharedValues<V>,
+        span: Span,
+    ) -> R<Self> {
+        let context = match op {
+            CoreOp::OptTraverse | CoreOp::OptCollect => Partial::Option,
+            CoreOp::ResTraverse => Partial::Result,
+            _ => return Err(invalid(span)),
+        };
+        Ok(Self {
+            context,
+            source,
+            index: 0,
+            output: OutputBuffer::default(),
+            span,
+        })
+    }
+
+    pub(in crate::hir_eval) fn step(self, eval: &mut Eval<'_>) -> R<PartialStep> {
+        if self.index == self.source.len() {
+            return Ok(PartialStep::Done(self.context.close(self.output.finish())));
+        }
+        eval.tick(self.span)?;
+        let argument = self.source[self.index].clone();
+        Ok(PartialStep::Call(argument, PartialPending(self)))
+    }
+}
+
+impl PartialPending {
+    pub(in crate::hir_eval) fn accept(self, eval: &mut Eval<'_>, value: V) -> R<PartialStep> {
+        let mut cursor = self.0;
+        if let Err(stopped) = cursor
+            .output
+            .accept_partial(cursor.context, value, cursor.span)?
+        {
+            return Ok(PartialStep::Done(stopped));
+        }
+        cursor.index += 1;
+        cursor.step(eval)
+    }
+}
+
+fn traverse(
+    op: CoreOp,
+    source: resources::SharedValues<V>,
+    mut project: impl FnMut(&mut Eval<'_>, V) -> R<V>,
     eval: &mut Eval<'_>,
     span: Span,
 ) -> R<V> {
-    traverse_partial(
-        context,
-        values.len(),
-        |eval, index| project(eval, &values[index]),
-        |items| Ok(V::Sequence(items)),
-        eval,
-        span,
-    )
+    let mut step = PartialSequence::open(op, source, span)?.step(eval)?;
+    loop {
+        match step {
+            PartialStep::Done(result) => return Ok(result),
+            PartialStep::Call(argument, pending) => {
+                let value = project(eval, argument)?;
+                step = pending.accept(eval, value)?;
+            }
+        }
+    }
 }
 
 struct Dimension {
@@ -604,27 +682,21 @@ pub(super) fn apply(
         (ResAp, [f, x], [_, Type::Result(input, _)], Type::Result(output, _)) => {
             apply_partial(Partial::Result, (f, x), (input, output), eval, span)
         }
-        (OptCollect, [xs], [Type::Seq(_)], Type::Optional(_)) => traverse(
-            Partial::Option,
-            seq(xs, span)?,
-            |_, x| Ok(x.clone()),
+        (OptCollect, [V::Sequence(xs)], [Type::Seq(_)], Type::Optional(_)) => {
+            traverse(op, xs.clone(), |_, x| Ok(x), eval, span)
+        }
+        (
+            OptTraverse | ResTraverse,
+            [f, V::Sequence(xs)],
+            [Type::Fun(_, mapped), Type::Seq(input)],
+            _,
+        ) => traverse(
+            op,
+            xs.clone(),
+            |eval, x| invoke_owned(eval, f, x, input, mapped, span),
             eval,
             span,
         ),
-        (OptTraverse | ResTraverse, [f, xs], [Type::Fun(_, mapped), Type::Seq(input)], _) => {
-            let context = if op == OptTraverse {
-                Partial::Option
-            } else {
-                Partial::Result
-            };
-            traverse(
-                context,
-                seq(xs, span)?,
-                |eval, x| invoke(eval, f, x, input, mapped, span),
-                eval,
-                span,
-            )
-        }
         (
             ResBimap,
             [f, g, V::Outcome(value)],

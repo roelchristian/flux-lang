@@ -159,6 +159,38 @@ struct ReturnTo {
     side: usize,
 }
 
+/// One checked FlatMap demand. The immutable owner keeps both the callback
+/// and its admitted signature alive; the outer item is moved, not replayed.
+/// This packet carries no graph continuation or authority to resume a row.
+struct GeneratorDemand {
+    owner: Rc<Plan>,
+    argument: V,
+}
+
+impl GeneratorDemand {
+    // Keep the existing synchronous bridge. A later native-return driver
+    // will need a separate, independently checked graph resume destination.
+    #[inline(always)]
+    fn run(self, eval: &mut Eval<'_>) -> R<Rc<Plan>> {
+        let node = self.owner.node();
+        let Kind::FlatMap {
+            callback,
+            signature,
+            ..
+        } = &node.kind
+        else {
+            return Err(invariant(node.span, "invalid stream generator owner"));
+        };
+        match unary(eval, callback, signature, self.argument, node.span)? {
+            V::Stream(plan) => Ok(plan),
+            _ => Err(invariant(
+                node.span,
+                "stream generator returned a non-stream",
+            )),
+        }
+    }
+}
+
 enum Signal {
     // None means the row has not asked upstream for input; Some(None)
     // delivers EOF and allows existing downstream buffers to flush.
@@ -253,6 +285,30 @@ impl Graph {
         }
     }
 
+    fn open_generator(
+        &mut self,
+        row: usize,
+        plan: Rc<Plan>,
+        eval: &mut Eval<'_>,
+        span: Span,
+    ) -> R<()> {
+        let prefix = self.row(row).child_prefix();
+        if prefix + usize::from(plan.node().shape.depth) > STAGES {
+            return Err(error(
+                span,
+                "stream plan stage limit exceeded by a dependent generator",
+            ));
+        }
+        let cursor = Cursor::open(&plan, eval, span)?;
+        let inner = self.push(Row::new(cursor, prefix), span)?;
+        self.row_mut(row)
+            .branch
+            .as_mut()
+            .expect("checked source cursor")
+            .children[1] = Child::Open(inner);
+        Ok(())
+    }
+
     fn next(&mut self, eval: &mut Eval<'_>) -> R<Option<V>> {
         let mut id = 0;
         let mut signal = Signal::Drive(None);
@@ -329,38 +385,15 @@ impl Graph {
                     let (source, span) = self.row(id).source();
                     let (policy, value) = match (source, parent.side, value) {
                         (Kind::Merge(merge), _, value) => (Some(merge.policy), value),
-                        (
-                            Kind::FlatMap {
-                                callback,
-                                signature,
-                                ..
-                            },
-                            0,
-                            Some(value),
-                        ) => {
+                        (Kind::FlatMap { .. }, 0, Some(value)) => {
                             // A pull never starts a later outer generator while
                             // the current inner cursor can still yield values.
-                            let plan = unary(eval, callback, signature, value, span)?;
-                            let V::Stream(plan) = plan else {
-                                return Err(invariant(
-                                    span,
-                                    "stream generator returned a non-stream",
-                                ));
+                            let demand = GeneratorDemand {
+                                owner: self.row(id).cursor.source.clone(),
+                                argument: value,
                             };
-                            let prefix = self.row(id).child_prefix();
-                            if prefix + usize::from(plan.node().shape.depth) > STAGES {
-                                return Err(error(
-                                    span,
-                                    "stream plan stage limit exceeded by a dependent generator",
-                                ));
-                            }
-                            let cursor = Cursor::open(&plan, eval, span)?;
-                            let inner = self.push(Row::new(cursor, prefix), span)?;
-                            self.row_mut(id)
-                                .branch
-                                .as_mut()
-                                .expect("checked source cursor")
-                                .children[1] = Child::Open(inner);
+                            let plan = demand.run(eval)?;
+                            self.open_generator(id, plan, eval, span)?;
                             signal = Signal::Source;
                             continue;
                         }

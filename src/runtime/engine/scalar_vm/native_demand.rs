@@ -1,0 +1,266 @@
+//! One-machine checked callbacks for consuming native demand. The pending
+//! token owns its cursor; this envelope owns the ordinary callable lease and
+//! the exact authored terminal destination on the shared ordered return stack.
+use super::super::call_args::CallArgs;
+use super::{traversal_demand::TraversalPending, *};
+use crate::hir_eval::{
+    relational::query::demand::Pending as PendingQuery, resources, streams::PendingCollect,
+};
+
+#[derive(Clone, Copy)]
+pub(super) enum NativeFamily {
+    Stream,
+    Query,
+    Traversal,
+}
+
+impl NativeFamily {
+    fn entered(self) -> Event {
+        match self {
+            Self::Stream => Event::VmStreamCallbackEnter,
+            Self::Query => Event::VmQueryCallbackEnter,
+            Self::Traversal => Event::VmTraversalCallbackEnter,
+        }
+    }
+    fn returned(self) -> Event {
+        match self {
+            Self::Stream => Event::VmStreamCallbackReturn,
+            Self::Query => Event::VmQueryCallbackReturn,
+            Self::Traversal => Event::VmTraversalCallbackReturn,
+        }
+    }
+    fn publication(self) -> Event {
+        match self {
+            Self::Stream => Event::VmStreamPublication,
+            Self::Query => Event::VmQueryPublication,
+            Self::Traversal => Event::VmTraversalPublication,
+        }
+    }
+}
+
+// Pending storage belongs to the already tracked return envelope.
+#[allow(clippy::large_enum_variant)]
+pub(super) enum NativePending {
+    Stream(PendingCollect),
+    Query(PendingQuery),
+    Traversal(TraversalPending),
+}
+
+impl NativePending {
+    fn accept(self, eval: &mut Eval<'_>, value: V) -> R<NativeStep> {
+        match self {
+            Self::Stream(pending) => {
+                super::stream_demand::stream_step(pending.accept(eval, value)?)
+            }
+            Self::Query(pending) => super::query_demand::query_step(pending.accept(eval, value)?),
+            Self::Traversal(pending) => pending.accept(eval, value),
+        }
+    }
+}
+
+// The temporary step must not allocate for every yielded element. Only
+// the reusable, tracked return envelope is boxed.
+#[allow(clippy::large_enum_variant)]
+pub(super) enum NativeStep {
+    Done(V),
+    Call(NativeRequest, NativePending),
+}
+
+pub(super) struct NativeRequest {
+    callback: V,
+    input: Type,
+    output: Type,
+    argument: V,
+    span: Span,
+}
+
+impl NativeRequest {
+    pub(super) fn checked(callback: &V, signature: &Type, argument: V, span: Span) -> R<Self> {
+        let Type::Fun(input, output) = signature else {
+            return Err(invariant(
+                span,
+                "native demand callback has no unary signature",
+            ));
+        };
+        Ok(Self {
+            callback: callback.clone(),
+            input: input.as_ref().clone(),
+            output: output.as_ref().clone(),
+            argument,
+            span,
+        })
+    }
+}
+
+pub(super) struct NativeReturn {
+    destination: ReturnSite,
+    family: NativeFamily,
+    site_span: Span,
+    awaiting: Option<(Activation, NativePending, CallbackLease)>,
+    _storage: resources::MemoryReservation,
+}
+
+struct CallbackLease {
+    register_base: usize,
+    scope_base: usize,
+    mark: usize,
+    frame_free: bool,
+}
+
+impl Machine<'_> {
+    pub(super) fn native_callback(&self, value: &V, signature: &Type, at: Span) -> R<FunctionId> {
+        self.checked_native_callback(value, |actual| actual == signature, at)
+    }
+
+    fn checked_native_callback(
+        &self,
+        value: &V,
+        compatible: impl Fn(&Type) -> bool,
+        at: Span,
+    ) -> R<FunctionId> {
+        let V::Fun(fun) = value else {
+            return Err(invariant(at, "native demand callback is not callable"));
+        };
+        let Function::User { descriptor, .. } = &fun.code else {
+            return Err(invariant(at, "native demand callback has a foreign kind"));
+        };
+        if fun.bound.is_some()
+            || descriptor.formals.len() != 1
+            || descriptor.shape_contract.is_some()
+            || !compatible(&descriptor.declared)
+            || fun
+                .instance
+                .as_ref()
+                .is_some_and(|actual| !compatible(actual))
+        {
+            return Err(invariant(at, "native demand callback signature changed"));
+        }
+        self.image
+            .body(descriptor.body)
+            .filter(|id| {
+                self.image.code.functions[id.0 as usize]
+                    .variables
+                    .is_empty()
+                    && !self.image.contextual_captures.contains_key(id)
+            })
+            .ok_or_else(|| invariant(at, "native demand callback has no verified executable body"))
+    }
+
+    pub(super) fn advance_native(
+        &mut self,
+        eval: &mut Eval<'_>,
+        destination: ReturnSite,
+        family: NativeFamily,
+        step: NativeStep,
+        reuse: Option<Box<NativeReturn>>,
+        site_span: Span,
+    ) -> R<()> {
+        match step {
+            NativeStep::Done(value) => {
+                self.put(destination.dest, value, site_span)?;
+                eval.record(family.publication());
+                Ok(())
+            }
+            NativeStep::Call(request, token) => {
+                let NativeRequest {
+                    callback,
+                    input,
+                    output,
+                    argument,
+                    span,
+                } = request;
+                let target = self.checked_native_callback(&callback, |actual| {
+                    matches!(actual, Type::Fun(from, to) if from.as_ref() == &input && to.as_ref() == &output)
+                }, span)?;
+                let mark = eval.frames.len();
+                let frame_free = Eval::application_frame_free(&callback, 1, Some(&output));
+                let pending = eval.prepare_apply(
+                    callback,
+                    CallArgs::unary(argument),
+                    Some(CallArgs::unary(input)),
+                    Some(output),
+                    span,
+                    None,
+                )?;
+                let (Evaluation::Next(body, env) | Evaluation::Guarded(body, env)) = pending else {
+                    return Err(invariant(span, "native demand callback left its phase"));
+                };
+                if self.image.body(body) != Some(target) {
+                    return Err(invariant(
+                        span,
+                        "native demand callback resolved to a different body",
+                    ));
+                }
+                // Capture frame-free evidence before the callback can tail-transfer
+                // and retire its original lexical evidence scope.
+                let frame_free = frame_free || eval.frame_free_at(&eval.p.node(body).ty, env);
+                let mut packet = match reuse {
+                    Some(packet) => packet,
+                    None => Box::new(NativeReturn {
+                        destination,
+                        family,
+                        site_span,
+                        awaiting: None,
+                        _storage: resources::reserve_for::<NativeReturn>(1)
+                            .map_err(|why| error(span, why))?,
+                    }),
+                };
+                let register_base = self.regs.len();
+                let scope_base = self.scopes.len();
+                let next = self.image.start(target, env, register_base, scope_base);
+                packet.awaiting = Some((
+                    std::mem::replace(&mut self.active, next),
+                    token,
+                    CallbackLease {
+                        mark,
+                        frame_free,
+                        register_base,
+                        scope_base,
+                    },
+                ));
+                self.entering_mark = Some(eval.frames.len());
+                self.returns.push_demand(packet, span)?;
+                eval.record(family.entered());
+                Ok(())
+            }
+        }
+    }
+
+    #[inline(never)]
+    pub(super) fn return_demand(
+        &mut self,
+        eval: &mut Eval<'_>,
+        mut packet: Box<NativeReturn>,
+        value: V,
+        span: Span,
+    ) -> R<()> {
+        let destination = packet.destination;
+        let (caller, token, lease) = packet
+            .awaiting
+            .take()
+            .filter(|(caller, _, lease)| {
+                caller.function == destination.caller
+                    && caller.pc == destination.resume
+                    && lease.register_base == self.active.base
+                    && lease.scope_base == self.active.scopes_base
+            })
+            .ok_or_else(|| invariant(span, "native demand callback returns to a foreign owner"))?;
+        if self.active_is_action() {
+            return Err(invariant(
+                span,
+                "action attempted to resume a native demand callback",
+            ));
+        }
+        eval.finish_frame_scope(lease.mark, &value, |_| lease.frame_free);
+        self.regs.truncate(self.active.base);
+        self.active = caller;
+        let family = packet.family;
+        eval.record(family.returned());
+        let step = token.accept(eval, value)?;
+        let site_span = packet.site_span;
+        self.advance_native(eval, destination, family, step, Some(packet), site_span)
+    }
+}
+
+#[cfg(test)]
+mod cross_tests;

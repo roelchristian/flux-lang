@@ -7,6 +7,7 @@ use crate::hir_eval::resources::{SharedValues, TrackedVec};
 
 #[path = "contexts.rs"]
 mod contexts;
+pub(in crate::hir_eval) use contexts::{PartialPending, PartialSequence, PartialStep};
 
 pub(super) fn handles(op: CoreOp) -> bool {
     use CoreOp::*;
