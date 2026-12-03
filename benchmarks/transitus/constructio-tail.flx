@@ -1,0 +1,20 @@
+parcel0 ::
+    | empty_parcel
+    | filled_parcel z
+
+pack(n:z):parcel0 := =>
+    local := n
+    empty_parcel
+
+forget(n:z):() := =>
+    discarded := n
+    ()
+
+walk(n:n):n := =>
+    local := n
+    ? =>
+        = local 0n : local
+        _ : walk (- local 1n)
+
+!^ =>
+    ! print (pack 9z, forget 7z, walk 12000n)

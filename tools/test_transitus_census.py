@@ -19,7 +19,7 @@ class CensusTests(unittest.TestCase):
         self.assertEqual(keys, sorted(set(keys)))
         rows = dict(zip(keys, items))
         for family, name, owner in (
-            ("hir.ExprKind", "Recover", "mixed"), ("hir.ExprKind", "Dictionary", "unsupported"),
+            ("hir.ExprKind", "Recover", "mixed"), ("hir.ExprKind", "Dictionary", "mixed"), ("image.Construct", "Push", "vm-owned"),
             ("operation.CoreOp", "Fold", "mixed"), ("operation.CoreOp", "Add", "native-owned"),
             ("image.Entry", "Scalar", "mixed"), ("image.Binding", "Formal", "mixed"), ("image.Instruction", "Constant", "mixed"),
             ("operation.CoreOp", "ArrayDot", "native-owned"), ("image.Instruction", "Jump", "vm-owned"),

@@ -1,0 +1,20 @@
+package[~t] ::
+    | held ~t
+    | vacant
+
+deliver(seed:z): .{parcel:package[z], buckets:{s:[z]}} := =>
+    next := increment 3z
+    increment(x:z):z := + x seed
+    .{ parcel := held next, buckets := #{"second" : [next (+ next 1z)], "first" : [seed]} }
+
+shift(n:z):z := + 2z n
+
+nested(n:z):z := =>
+    first := (=>
+        a := shift n
+        shift a
+    )
+    shift first
+
+!^ =>
+    ! print (deliver 7z, nested 10z)

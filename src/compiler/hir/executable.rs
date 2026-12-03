@@ -11,6 +11,8 @@ pub(crate) use host_leaf::HostLeafSite;
 mod verify;
 
 #[cfg(test)]
+mod constructio_tests;
+#[cfg(test)]
 mod impulsus;
 #[cfg(test)]
 mod leaf_pair;
@@ -18,8 +20,8 @@ mod leaf_pair;
 mod tests;
 
 use super::{
-    CaptureSite, CoreOp, Definition, ExecutionIr, ExprId, ExprKind, HirProgram, LiftMode, Literal,
-    Span, Step, Target,
+    CaptureSite, CoreOp, Definition, ExecutionIr, ExprId, ExprKind, HirProgram, LayoutId, LiftMode,
+    Literal, Span, Step, Target,
 };
 use crate::{
     core::operation::Operation,
@@ -175,6 +177,59 @@ pub(crate) enum Binding {
     Capture { slot: u8, symbol: SymbolId },
 }
 
+/// Staged structural construction. The located source owns each stage and
+/// determines the ordered labels/key origins independently of runtime values.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum Aggregate {
+    Sequence,
+    Record,
+    Dictionary,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum Part {
+    Value,
+    Key,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum Construct {
+    OpenBlock(LayoutId),
+    InstallCallable {
+        step: u16,
+        slot: u16,
+    },
+    PrepareBinding {
+        slot: u16,
+        span: Span,
+    },
+    PublishBinding {
+        slot: u16,
+        operand: Reg,
+        span: Span,
+    },
+    Discard(Reg),
+    TailBlock,
+    LeaveBlock,
+    EmptyBlock(Reg),
+    Begin {
+        kind: Aggregate,
+        width: u16,
+    },
+    Push {
+        index: u16,
+        part: Part,
+        operand: Reg,
+    },
+    Complete(Reg),
+    Variant {
+        dest: Reg,
+        constructor: SymbolId,
+        fields: OperandWindow,
+    },
+    Text(Reg),
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) enum Instruction {
     /// Begin an authored expression; the future machine charges it here.
@@ -189,6 +244,7 @@ pub(crate) enum Instruction {
         dest: Reg,
         binding: Binding,
     },
+    Construct(Construct),
     PrepareRootLocal {
         slot: u16,
         span: Span,
@@ -424,31 +480,60 @@ fn lexical_binding(source: &HirProgram, owner: Origin, body: ExprId, symbol: Sym
         })
 }
 
-/// Structural VM slots deliberately exclude open rows, nominal values,
-/// functions and effects. Bound the type tree as well as depth and width;
-/// the same immutable whole-type table stores these proofs.
-fn structural_type(ty: &Type) -> bool {
+/// First-order structural slots exclude open rows, callable/action values
+/// and constructor variables. Bound the type tree, not the size of values.
+/// A nominal type is an identity, not a recursive walk of its schema.
+fn structural_value_type(ty: &Type) -> bool {
     fn visit(ty: &Type, depth: usize, nodes: &mut usize) -> bool {
         if depth > 12 || *nodes == 0 {
             return false;
         }
         *nodes -= 1;
         match ty {
-            Type::Tuple(items) if items.len() <= 32 => {
+            Type::Tuple(items) | Type::Applied(_, items) if items.len() <= 32 => {
                 items.iter().all(|item| visit(item, depth + 1, nodes))
             }
             Type::Record(row) if row.tail.is_none() && row.fields.len() <= 32 => row
                 .fields
                 .iter()
                 .all(|(label, item)| label.len() <= 128 && visit(item, depth + 1, nodes)),
-            _ => scalar(ty).is_some(),
+            Type::Seq(item) => visit(item, depth + 1, nodes),
+            Type::Dict(key, value) => {
+                visit(key, depth + 1, nodes) && visit(value, depth + 1, nodes)
+            }
+            Type::Prim(_) | Type::Nominal(_) => true,
+            _ => false,
         }
     }
-    matches!(ty, Type::Tuple(_) | Type::Record(_)) && visit(ty, 0, &mut 256)
+    visit(ty, 0, &mut 256)
+}
+
+fn structural_type(ty: &Type) -> bool {
+    matches!(ty, Type::Tuple(_) | Type::Record(_)) && structural_value_type(ty)
 }
 
 fn vm_whole_type(ty: &Type) -> bool {
-    super::kernel_call::native_whole_type(ty) || structural_type(ty)
+    super::kernel_call::native_whole_type(ty) || structural_value_type(ty)
+}
+
+fn block_slot(source: &HirProgram, layout: LayoutId, symbol: SymbolId) -> Option<u16> {
+    let slot = source.lexical_slots()?.binding(symbol)?;
+    (slot.layout == layout)
+        .then(|| u16::try_from(slot.index).ok())
+        .flatten()
+}
+
+fn constructor_fields(source: &HirProgram, ctor: SymbolId, result: &Type) -> Option<Vec<Type>> {
+    let def = source.constructors.get(&ctor)?;
+    let (owner, actual) = result.nominal_parts()?;
+    if owner != &def.owner {
+        return None;
+    }
+    let formals = source
+        .constructor_parameters
+        .get(&ctor)
+        .map_or(&[][..], Vec::as_slice);
+    Type::instantiate_templates(&def.payload, formals, actual)
 }
 
 /// Use the admitted field identity, not the shape of a sampled value. A

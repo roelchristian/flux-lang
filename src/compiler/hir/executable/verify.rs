@@ -14,6 +14,8 @@ use crate::{
 };
 use std::collections::HashMap;
 
+mod constructio;
+
 pub(super) fn module(ir: ExecutionIr<'_>, image: &ExecutableModule) -> Result<(), Error> {
     Verify::new(ir.program(), image)?.verify()
 }
@@ -593,6 +595,16 @@ impl<'a> Verify<'a> {
         self.expect(id, frame, entry)?;
 
         match &node.kind {
+            ExprKind::Literal(Literal::String(text)) if self.image.islands => {
+                if node.ty != Type::Prim(Prim::S) {
+                    return Err(invalid("text literal type mismatch"));
+                }
+                self.literal_bytes += text.len();
+                if self.literal_bytes > MAX_LITERAL_BYTES {
+                    return Err(invalid("literal spelling storage exceeds executable limit"));
+                }
+                self.expect(id, frame, Instruction::Construct(Construct::Text(dest)))?;
+            }
             ExprKind::Literal(literal) => {
                 let value = ConstId(self.constant as u32);
                 let constant = self
@@ -749,6 +761,21 @@ impl<'a> Verify<'a> {
                         function,
                     },
                 )?;
+            }
+            ExprKind::Block {
+                suspended: false, ..
+            } if self.image.islands => {
+                if self.verify_block(id, dest, frame, depth)? {
+                    return Ok(dest);
+                }
+            }
+            ExprKind::Record(_) | ExprKind::Sequence(_) | ExprKind::Dictionary(_)
+                if self.image.islands =>
+            {
+                self.verify_aggregate(id, dest, frame, depth)?;
+            }
+            ExprKind::Call(Target::Constructor(_), _) if self.image.islands => {
+                self.verify_variant(id, dest, frame, depth)?;
             }
             ExprKind::Tuple(items) if self.image.islands => {
                 let Type::Tuple(types) = &node.ty else {

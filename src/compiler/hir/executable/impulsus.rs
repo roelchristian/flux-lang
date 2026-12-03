@@ -90,6 +90,7 @@ impl Word8 {
             Instruction::EnterRecoveryArm
             | Instruction::PrepareRootLocal { .. }
             | Instruction::StoreRootLocal { .. }
+            | Instruction::Construct(_)
             | Instruction::BeginTuple { .. }
             | Instruction::PushTuple { .. }
             | Instruction::FinishTuple { .. }

@@ -20,7 +20,7 @@ ENUMS = {
     "control": ("src/runtime/engine/control.rs", "Control"),
     "eval": ("src/runtime/engine/execution.rs", "Evaluation"),
     "vm": ("src/runtime/engine/scalar_vm.rs", "FoldDispatch Return Scratch"),
-    "image": ("src/compiler/hir/executable.rs", "Entry Origin Callee Binding Instruction"),
+    "image": ("src/compiler/hir/executable.rs", "Entry Origin Callee Binding Instruction Construct Aggregate Part"),
     "kernel": ("src/compiler/hir/kernel_call.rs", "KernelFamily"),
     "stream": ("src/stdlib/streams.rs", "Kind Step State Pull"),
     "query": ("src/runtime/relational/query/mod.rs", "Plan"),

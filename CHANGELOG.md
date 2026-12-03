@@ -20,6 +20,11 @@ for later snapshots.
 
 ## Unreleased
 
+- **Transitus (0.99.03 Constructio II):** Schedule checked ordinary block
+  bindings and first-order structural construction in opt-in VM islands.
+  Preserve lexical and allocation behavior in the reference route and retain
+  HIR as the default.
+
 - **Machina VII (0.91.07):** Dispatch selected dense, deferred-query and stream
   operations from verified VM islands over checked whole-value registers.
   Share native invocation and preserve the pre-operand numerical and

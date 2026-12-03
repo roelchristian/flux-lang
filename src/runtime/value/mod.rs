@@ -15,7 +15,8 @@ use std::rc::Rc;
 mod cells;
 mod collections;
 mod compare;
-mod record;
+// The executable driver also needs to store pending record builders.
+pub(in crate::hir_eval) mod record;
 pub(in crate::hir_eval) use record::{Record, RecordLayoutScope};
 mod text;
 pub(in crate::hir_eval) use text::Text;

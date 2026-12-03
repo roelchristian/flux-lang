@@ -6,6 +6,8 @@ use crate::{
 };
 use std::collections::HashMap;
 
+mod constructio;
+
 struct Decl {
     origin: Origin,
     body: ExprId,
@@ -435,6 +437,16 @@ impl<'a> Lower<'a> {
         };
         self.emit(id, entry)?;
         match &node.kind {
+            ExprKind::Literal(Literal::String(text)) if self.image.islands => {
+                if node.ty != Type::Prim(Prim::S) {
+                    return None;
+                }
+                self.literal_bytes += text.len();
+                if self.literal_bytes > MAX_LITERAL_BYTES {
+                    return None;
+                }
+                self.emit(id, Instruction::Construct(Construct::Text(dest)))?;
+            }
             ExprKind::Literal(literal) => {
                 // Keep the exact admitted token. Runtime policy still decides
                 // whether and when numeric admission succeeds.
@@ -539,6 +551,22 @@ impl<'a> Lower<'a> {
                         function,
                     },
                 )?;
+            }
+            ExprKind::Block {
+                suspended: false, ..
+            } if self.image.islands => {
+                if self.emit_block(id, dest, locals, registers, depth)? {
+                    // The authored tail replaces this expression scope.
+                    return Some(dest);
+                }
+            }
+            ExprKind::Record(_) | ExprKind::Sequence(_) | ExprKind::Dictionary(_)
+                if self.image.islands =>
+            {
+                self.emit_aggregate(id, dest, locals, registers, depth)?;
+            }
+            ExprKind::Call(Target::Constructor(_), _) if self.image.islands => {
+                self.emit_variant(id, dest, locals, registers, depth)?;
             }
             ExprKind::Tuple(items) if self.image.islands => {
                 let Type::Tuple(types) = &node.ty else {

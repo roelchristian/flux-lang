@@ -27,30 +27,34 @@ policy	closed-action-edge	vm-owned	Independent opt-in construction, force or ret
 policy	closed-action-form	mixed	Only the independently admitted bounded plain block may use the closed VM root or nested edge. General action construction and force remain on the checked reference path.	src/compiler/hir/executable/lower.rs	self.image.entry = Some(Entry::ClosedAction
 policy	closed-slot	mixed	The verified root prefix orders each admitted local preparation/store/read; lexical storage, work and reclaim rules remain shared. This is not a general slot or initializer claim.	src/runtime/engine/scalar_vm.rs	Instruction::PrepareRootLocal
 policy	closed-structure	mixed	A verified closed tuple/projection path may run in opt-in images; its tracked allocation and checked structural access use shared runtime operations. Other aggregate and view behavior is not inferred.	src/runtime/engine/scalar_vm.rs	Instruction::BeginTuple
+policy	constructio	mixed	The admitted first-order VM island schedules ordinary block binding and aggregate evaluation. Existing lexical storage, structural value constructors, exact guards and resource policy still apply. Unsupported types and action forms remain on their respective routes.	src/runtime/engine/scalar_vm/constructio.rs	pub(super) fn construct(
+policy	constructio-step	vm-owned	Only the verified structural instruction's scheduling of the authored lexical or aggregate phase in an admitted VM island.	src/runtime/engine/scalar_vm/constructio.rs	Construct::Complete
 policy	closed-recovery	mixed	Only a bounded root wildcard scalar Result branch and its owner/selected body are verified here. General typed propagation, structured pattern selection and fatal handling keep their checked paths.	src/runtime/engine/scalar_vm.rs	Instruction::RecoverScalarResult
 policy	guarded-host-leaf	mixed	Only the independently verified handle and force at an authored zero-argument sys.pid leaf; the current authority, checked result and cancellation remain with the shared adapter. No generic or earlier host execution.	src/runtime/engine/host_leaf.rs	fn force(
 policy	scratch-storage	native-owned	Inline or tracked slot storage used by eligible machines. The representation itself does not widen admission or confer ownership over a caller's logical or host semantics.	src/runtime/engine/scalar_vm.rs	enum Scratch<'a, T>
 policy	shared-evidence	mixed	Source-bound evidence used by both evaluators within admitted operand/type restrictions; a descriptor alone cannot execute an operation.	src/compiler/hir/kernel_call.rs	struct KernelCallDescriptor
 
 hir.ExprKind	leaf	Cases Literal Load Reference
-hir.ExprKind	ref	Dictionary Pipeline Propagate Raise Record Sequence
+hir.ExprKind	ref	Pipeline Propagate Raise
+hir.ExprKind	constructio	Dictionary Record Sequence
 hir.ExprKind	closed-structure	Tuple
-hir.ExprKind	closed-action-form	Block
+hir.ExprKind	constructio	Block
 hir.ExprKind	closed-recovery	Recover
 hir.ExprKind	select	Closure Fallible Match
 hir.ExprKind	vm-calls	Call
 
-hir.Target	ref	Constructor Contextual NominalContext OrderedContext
+hir.Target	ref	Contextual NominalContext OrderedContext
+hir.Target	constructio	Constructor
 hir.Target	closed-structure	Projection
 hir.Target	vm-calls	Builtin Symbol
 
-hir.Step	select	Define Evaluate
+hir.Step	constructio	Define Evaluate
 
 hir.Pattern	ref	Bind Constructor Wildcard
 
 hir.ValuePatternKind	ref	Bind Bool Constructor Optional Record Sequence Tuple Unit Wildcard
 
-hir.Literal	ref	String
+hir.Literal	constructio	String
 hir.Literal	scalar-value	Bool Char Integer Numeric Unit
 
 operation.CoreOp	core-gap	Absent ActOptApply ActOptBind ActOptCollect ActOptFromInner ActOptLift ActOptMap ActOptPure
@@ -122,13 +126,14 @@ operation.Operation	shared-evidence	Builtin Numeric
 
 value.V	action	ComposedAction
 value.V	closed-action-form	Action
-value.V	ref	Dict Lens String Variant
+value.V	ref	Lens
+value.V	constructio	Dict Record Sequence String Variant
 value.V	closed-recovery	Outcome
-value.V	closed-structure	Record Tuple
+value.V	closed-structure	Tuple
 value.V	optional-value	Optional
 value.V	scalar-value	Bool Char Complex Exact Real Unit Wide
 value.V	vm-calls	Fun
-value.V	whole-value	Dense Query Sequence Stream Table
+value.V	whole-value	Dense Query Stream Table
 
 value.Function	ref	Constructor Identity OrderedCarrier Projection
 value.Function	vm-calls	Core User
@@ -181,6 +186,10 @@ image.Instruction	literal-payload	Constant
 image.Instruction	closed-action-edge	SuspendBlock ForceBlock
 image.Instruction	closed-slot	PrepareRootLocal ReadRootLocal StoreRootLocal
 image.Instruction	closed-structure	BeginTuple PushTuple FinishTuple Project
+image.Instruction	constructio-step	Construct
+image.Construct	constructio-step	OpenBlock InstallCallable PrepareBinding PublishBinding Discard TailBlock LeaveBlock EmptyBlock Begin Push Complete Variant Text
+image.Aggregate	constructio-step	Sequence Record Dictionary
+image.Part	constructio-step	Key Value
 image.Instruction	closed-recovery	EnterRecoveryArm RecoverScalarResult WrapScalarResult
 image.Instruction	guarded-host-leaf	ConstructHostLeaf ForceHostLeaf
 image.Instruction	vm-loop	BranchFalse Enter Finish Jump Move Return TailArm

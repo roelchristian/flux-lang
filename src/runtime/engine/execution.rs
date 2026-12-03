@@ -50,6 +50,13 @@ enum MatchBinding<'a> {
 
 impl Eval<'_> {
     pub(in crate::hir_eval) fn eval(&mut self, mut id: ExprId, mut env: usize) -> R<V> {
+        #[cfg(test)]
+        if super::scalar_vm::construction_reference_reentry() {
+            return Err(invariant(
+                self.p.node(id).span,
+                "strict construction entered HIR evaluation",
+            ));
+        }
         let p = self.p;
         let entry = (id, env);
         let entry_mark = self.frames.len();
