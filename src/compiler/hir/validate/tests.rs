@@ -3,7 +3,7 @@ use super::*;
 use crate::hir::{lower, LiftMode};
 
 fn checked_hir(source: &str) -> HirProgram {
-    let program = crate::parser::parse_historical(source).unwrap();
+    let program = crate::parser::parse(source).unwrap();
     let names = crate::resolve::resolve(&program).unwrap();
     let types = crate::infer::infer(&program, &names).unwrap();
     lower(&program, &types, &names).unwrap()
@@ -12,8 +12,9 @@ fn checked_hir(source: &str) -> HirProgram {
 #[test]
 fn shape_safe_access_rejects_forged_scalar_output_types() {
     let ir = checked_hir(
-        r#"<< "arr";
-value := arr.get [1n] (form [2n] [4z 8z]);"#,
+        r#"<< "arr"
+value := arr.get [1n] (form [2n] [4z 8z])
+"#,
     );
     validate(&ir).unwrap();
     for output in [
@@ -43,8 +44,9 @@ value := arr.get [1n] (form [2n] [4z 8z]);"#,
 #[test]
 fn shape_safe_access_rejects_forged_primitive_references() {
     let mut forged = checked_hir(
-        r#"<< "arr";
-access : [n] -> array[z] -> ?z := &arr.at;"#,
+        r#"<< "arr"
+access : [n] -> array[z] -> ?z := &arr.at
+"#,
     );
     let reference = forged
         .arena
@@ -66,8 +68,8 @@ access : [n] -> array[z] -> ?z := &arr.at;"#,
 #[test]
 fn shape_safe_access_keeps_defensive_runtime_bounds_checks() {
     let mut forged = checked_hir(
-        r#"<< "arr";
-value := arr.get [1n] (form [2n] [4z 8z]);
+        r#"<< "arr"
+value := arr.get [1n] (form [2n] [4z 8z])
 !^ =>
     ! print value
 "#,
@@ -242,7 +244,7 @@ fn broadcast_frame_relations_reject_forged_source_and_result_ids() {
 
 #[test]
 fn dense_pointwise_plans_are_checked_before_execution() {
-    let ir = checked_hir("a := form [1n] [1z]; b := + a a; c := + a 1z; d := + 1z a; e := -: a;");
+    let ir = checked_hir("a := form [1n] [1z]\nb := + a a\nc := + a 1z\nd := + 1z a\ne := -: a\n");
     validate(&ir).unwrap();
     let modes = ir
         .groups
@@ -280,7 +282,7 @@ fn dense_pointwise_plans_are_checked_before_execution() {
 
 #[test]
 fn a_forged_array_callable_signature_is_not_admitted() {
-    let mut ir = checked_hir("f:[n]->[z]->array[z] := &form; g:array[z]->[n] := &dim;");
+    let mut ir = checked_hir("f:[n]->[z]->array[z] := &form\ng:array[z]->[n] := &dim\n");
     validate(&ir).unwrap();
     let node = ir
         .arena
@@ -301,10 +303,11 @@ fn a_forged_array_callable_signature_is_not_admitted() {
 #[test]
 fn symbolic_action_map_is_lowered_and_admitted_by_its_static_context() {
     let ir = checked_hir(
-        r#"<< "act";
-                inc(x:z):z := + x 1z;
-                mapped:!z := @: &inc (act.pure 2z);
-                mapper:(z->z)->!z->!z := &@:;"#,
+        r#"<< "act"
+inc(x:z):z := + x 1z
+mapped:!z := @: &inc (act.pure 2z)
+mapper:(z->z)->!z->!z := &@:
+"#,
     );
     validate(&ir).unwrap();
     for reference in [false, true] {
@@ -350,7 +353,7 @@ fn present_keeps_its_checked_optional_type_for_a_diverging_payload() {
 #[test]
 fn contextual_unit_lowers_to_concrete_checked_calls_and_references() {
     let ir = checked_hir(
-        "a:?z := @1 3z; b:z^s := @1 4z; c:!z := @1 5z; d:[z] := @1 6z; unit:z->[z] := &@1;",
+        "a:?z := @1 3z\nb:z^s := @1 4z\nc:!z := @1 5z\nd:[z] := @1 6z\nunit:z->[z] := &@1",
     );
     validate(&ir).unwrap();
     for expected in [
@@ -401,7 +404,7 @@ fn contextual_unit_lowers_to_concrete_checked_calls_and_references() {
 #[test]
 fn operatoria_admission_rejects_unresolved_aliases_and_wrong_endomorphisms() {
     let ir = checked_hir(
-        "step(x:z):z := + x 1z; modify := @>^ 3n &step; applied := @:: (?1 &step) (?1 7z);",
+        "step(x:z):z := + x 1z\nmodify := @** 3n &step\napplied := @:: (?1 &step) (?1 7z)",
     );
     validate(&ir).unwrap();
     let mut forged = ir.clone();
@@ -435,13 +438,15 @@ fn operatoria_admission_rejects_unresolved_aliases_and_wrong_endomorphisms() {
 #[test]
 fn forged_contextus_callback_payloads_and_error_arms_are_rejected() {
     let ir = checked_hir(
-        r#"<< "act"; << "res";
-                inc(x:z):z := + x 1z;
-                ready_fn:(z->z)^s := ^1 &inc;
-                ready_arg:z^s := ^1 4z;
-                applied:z^s := res.ap ready_fn ready_arg;
-                apply:((z->z)^s)->(z^s)->(z^s) := &res.ap;
-                bind:(z->!z)->!z->!z := &act.bind;"#,
+        r#"<< "act"
+<< "res"
+inc(x:z):z := + x 1z
+ready_fn:(z->z)^s := ^1 &inc
+ready_arg:z^s := ^1 4z
+applied:z^s := res.ap ready_fn ready_arg
+apply:((z->z)^s)->(z^s)->(z^s) := &res.ap
+bind:(z->!z)->!z->!z := &act.bind
+"#,
     );
     validate(&ir).unwrap();
     for (op, reference) in [
@@ -482,10 +487,11 @@ fn forged_contextus_callback_payloads_and_error_arms_are_rejected() {
 #[test]
 fn optional_choice_rejects_forged_callback_evidence() {
     let ir = checked_hir(
-        r#"<< "opt";
-                fallback(u:()):?z := ?1 9z;
-                result := opt.or_else &fallback (?1 7z);
-                reference:(()->?z)->?z->?z := &opt.or_else;"#,
+        r#"<< "opt"
+fallback(u:()):?z := ?1 9z
+result := opt.or_else &fallback (?1 7z)
+reference:(()->?z)->?z->?z := &opt.or_else
+"#,
     );
     validate(&ir).unwrap();
     for reference in [false, true] {
@@ -959,13 +965,14 @@ reference : (z -> z -> z) -> z -> ?z -> z := &/:
 #[test]
 fn forged_tensor_outputs_cannot_fool_direct_or_reference_admission() {
     let ir = checked_hir(
-        r#"<< "arr";
-                a:array[z] := form [1] [2z];
-                b:array[d] := form [1] [2.50d];
-                selected:?array[z] := arr.gather 1 [1] a;
-                gather:n->[n]->array[z]->?array[z] := &arr.gather;
-                contracted:array[d] := arr.contract [1] [1] a b;
-                contract:[n]->[n]->array[z]->array[d]->array[d] := &arr.contract;"#,
+        r#"<< "arr"
+a:array[z] := form [1] [2z]
+b:array[d] := form [1] [2.50d]
+selected:?array[z] := arr.gather 1 [1] a
+gather:n->[n]->array[z]->?array[z] := &arr.gather
+contracted:array[d] := arr.contract [1] [1] a b
+contract:[n]->[n]->array[z]->array[d]->array[d] := &arr.contract
+"#,
     );
     validate(&ir).unwrap();
     for (target, reference, forged_output) in [
@@ -1022,12 +1029,13 @@ fn forged_tensor_outputs_cannot_fool_direct_or_reference_admission() {
 #[test]
 fn tensor_admission_links_callback_inputs_to_array_element_types() {
     let ir = checked_hir(
-        r#"<< "arr";
-                an:array[n] := form [1] [1n];
-                az:array[z] := form [1] [2z];
-                convert(x:array[n], y:array[z]):s := "cell";
-                cells:array[s] := arr.rank2 [0 0] &convert an az;
-                rank:[n]->(array[n]->array[z]->s)->array[n]->array[z]->array[s] := &arr.rank2;"#,
+        r#"<< "arr"
+an:array[n] := form [1] [1n]
+az:array[z] := form [1] [2z]
+convert(x:array[n], y:array[z]):s := "cell"
+cells:array[s] := arr.rank2 [0 0] &convert an az
+rank:[n]->(array[n]->array[z]->s)->array[n]->array[z]->array[s] := &arr.rank2
+"#,
     );
     validate(&ir).unwrap();
     for reference in [false, true] {
@@ -1079,8 +1087,11 @@ fn tensor_admission_links_callback_inputs_to_array_element_types() {
 #[test]
 fn forged_algebra_result_and_reference_domains_are_rejected() {
     let ir = checked_hir(
-        r#"<<"lin"; m:array[n] := form [1 1] [2];
-                det:z^linerr := lin.det m; f:array[n]->z^linerr := &lin.det;"#,
+        r#"<<"lin"
+m:array[n] := form [1 1] [2]
+det:z^linerr := lin.det m
+f:array[n]->z^linerr := &lin.det
+"#,
     );
     validate(&ir).unwrap();
     for reference in [false, true] {
@@ -1112,8 +1123,11 @@ fn forged_algebra_result_and_reference_domains_are_rejected() {
 #[test]
 fn forged_string_arithmetic_witnesses_are_rejected() {
     let base = checked_hir(
-        r#"a := + "x" "y"; b := +/ ["z"];
-                add:s->s->s := &+; cat:[s]->s := &+/;"#,
+        r#"a := + "x" "y"
+b := +/ ["z"]
+add:s->s->s := &+
+cat:[s]->s := &+/
+"#,
     );
     validate(&base).unwrap();
     for op in [CoreOp::Add, CoreOp::Sum] {
@@ -1161,8 +1175,12 @@ fn forged_string_arithmetic_witnesses_are_rejected() {
 #[test]
 fn forged_complex_arithmetic_and_projections_are_rejected() {
     let base = checked_hir(
-        r#"<<"cx"; a := cx.make 1 2; b := + a a;
-                f:cx->cx->cx := &/; re:cx->r := &cx.re;"#,
+        r#"<<"cx"
+a := cx.make 1 2
+b := + a a
+f:cx->cx->cx := &/
+re:cx->r := &cx.re
+"#,
     );
     validate(&base).unwrap();
     for variant in [CoreOp::Add, CoreOp::Div, CoreOp::CxRe] {
@@ -1288,7 +1306,12 @@ b : s -> z -> (z -> #row -> (z,b)) -> !(z^dataerr) := &arrow.fold_until
 
 #[test]
 fn clock_operation_admission_rechecks_wall_and_monotonic_domains() {
-    let ir = checked_hir(r#"<< "clock"; wall := clock.now; tick := clock.monotonic;"#);
+    let ir = checked_hir(
+        r#"<< "clock"
+wall := clock.now
+tick := clock.monotonic
+"#,
+    );
     validate(&ir).unwrap();
     let mut forged = ir.clone();
     let wall = forged

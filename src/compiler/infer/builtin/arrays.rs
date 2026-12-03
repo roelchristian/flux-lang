@@ -426,7 +426,7 @@ mod tests {
     use crate::infer::{infer, InferResult};
 
     fn check(source: &str) -> R<InferResult> {
-        let program = crate::parser::parse_historical(source).unwrap();
+        let program = crate::parser::parse(source).unwrap();
         let names = crate::resolve::resolve(&program).unwrap();
         infer(&program, &names)
     }
@@ -434,82 +434,90 @@ mod tests {
     #[test]
     fn signatures_guide_shapes_and_polymorphic_callbacks() {
         check(
-            r#"
-            << "arr";
-            id(x) := x;
-            x:array[z] := arr.reshape [2] [1 2];
-            y:array[z] := arr.map &id x;
-            z0:array[s] := arr.map (\k -> (.label k)) (arr.reshape [1] [.{ label := "a"; }]);
-            dims:[n] := arr.shape y;
-            at:?z := arr.at [1] x;
-            scalar:array[z] := arr.reshape [] [1];
-            empty:array[s] := arr.reshape [0] [];
-            first:array[z] := arr.map &id scalar;
-        "#,
+            r#"<< "arr"
+id(x) := x
+x:array[z] := arr.reshape [2] [1 2]
+y:array[z] := arr.map &id x
+z0:array[s] := arr.map (\k -> (.label k)) (arr.reshape [1] [.{ label := "a" }])
+dims:[n] := arr.shape y
+at:?z := arr.at [1] x
+scalar:array[z] := arr.reshape [] [1]
+empty:array[s] := arr.reshape [0] []
+first:array[z] := arr.map &id scalar
+"#,
         )
         .unwrap();
     }
 
     #[test]
     fn grade_needs_ordering_and_arrays_are_not_sequences() {
-        let grade = check(r#"<< "arr"; bad := arr.grade (\x -> (\y -> x)) [1];"#).unwrap_err();
+        let grade = check(
+            r#"<< "arr"
+bad := arr.grade (\x -> (\y -> x)) [1]
+"#,
+        )
+        .unwrap_err();
         assert!(grade.message.contains("ord"), "{grade}");
-        let bad = check(r#"<< "arr"; bad := arr.ravel [1];"#).unwrap_err();
+        let bad = check(
+            r#"<< "arr"
+bad := arr.ravel [1]
+"#,
+        )
+        .unwrap_err();
         assert!(bad.message.contains("array"), "{bad}");
     }
 
     #[test]
     fn builtin_references_preserve_linked_element_types() {
         check(
-            r#"
-            << "arr";
-            reshape := &arr.reshape;
-            x:array[n] := @@ reshape ([2], [2n 3n]);
-            y:array[s] := @@ reshape ([1], ["a"]);
-            grade := &arr.grade;
-            order:[n] := @@ grade ((\x -> x), ["b" "a"]);
-        "#,
+            r#"<< "arr"
+reshape := &arr.reshape
+x:array[n] := @@ reshape ([2], [2n 3n])
+y:array[s] := @@ reshape ([1], ["a"])
+grade := &arr.grade
+order:[n] := @@ grade ((\x -> x), ["b" "a"])
+"#,
         )
         .unwrap();
     }
     #[test]
     fn dense_array_calculus_keeps_shape_separate_from_element_domains() {
         check(
-            r#"
-            << "arr";
-            add(a:q,b:q):q := + a b;
-            rat(x:d):q := :q x;
-            row:array[d] := form [2] [1.20d 2.35d];
-            other:array[n] := form [2] [2n 3n];
-            exact:array[d] := + row other;
-            lifted:array[r] := ^/ exact;
-            from_scalar:array[z] := ^ 2z other;
-            from_arrays:array[d] := ^ exact other;
-            converted:array[q] := :q row;
-            compared:array[b] := >= converted 0q;
-            whole:b := == exact converted;
-            negated:array[b] := ~ compared;
-            n0:n := # row;
-            dims:[n] := dim row;
-            copy:array[d] := form [1 2] row;
-            cell:?d := .: [1 2] copy;
-            values:[d] := ,. copy;
-            tr:array[d] := |: copy;
-            mapped:array[q] := @: &rat copy;
-            red:array[?q] := @/ &add mapped;
-            total:array[q] := +/ mapped;
-            folded:array[q] := /: &add 0 mapped;
-            scanned:array[q] := arr.scana 1 &add 0 mapped;
-            dot:d := arr.dot row other;
-            product:array[q] := arr.mul mapped (form [2 1] [2q 3q]);
-            diag:array[q] := arr.diag product;
-            reshape := &arr.reshape;
-            strings:array[s] := @@ reshape ([1], ["x"]);
-            ref_form:[n]->array[d]->array[d] := &form;
-            same:array[d] := @@ ref_form ([2],copy);
-            compare:array[d]->d->array[b] := &>;
-            mask:array[b] := @@ compare (same,1.20d);
-        "#,
+            r#"<< "arr"
+<< math
+add(a:q,b:q):q := + a b
+rat(x:d):q := :q x
+row:array[d] := form [2] [1.20d 2.35d]
+other:array[n] := form [2] [2n 3n]
+exact:array[d] := + row other
+lifted:array[r] := math.sqrt exact
+from_scalar:array[z] := ** 2z other
+from_arrays:array[d] := ** exact other
+converted:array[q] := :q row
+compared:array[b] := >= converted 0q
+whole:b := == exact converted
+negated:array[b] := ~ compared
+n0:n := # row
+dims:[n] := dim row
+copy:array[d] := form [1 2] row
+cell:?d := .: [1 2] copy
+values:[d] := ,. copy
+tr:array[d] := |: copy
+mapped:array[q] := @: &rat copy
+red:array[?q] := @/ &add mapped
+total:array[q] := +/ mapped
+folded:array[q] := /: &add 0 mapped
+scanned:array[q] := arr.scana 1 &add 0 mapped
+dot:d := arr.dot row other
+product:array[q] := arr.mul mapped (form [2 1] [2q 3q])
+diag:array[q] := arr.diag product
+reshape := &arr.reshape
+strings:array[s] := @@ reshape ([1], ["x"])
+ref_form:[n]->array[d]->array[d] := &form
+same:array[d] := @@ ref_form ([2],copy)
+compare:array[d]->d->array[b] := &>
+mask:array[b] := @@ compare (same,1.20d)
+"#,
         )
         .unwrap();
     }
@@ -517,24 +525,24 @@ mod tests {
     #[test]
     fn tensor_ops_share_direct_and_first_class_signatures() {
         check(
-            r#"
-            << "arr"; << "arr" : other;
-            left:array[n] := form [1] [1n];
-            right:array[d] := form [1] [2.50d];
-            callback(a:array[n], b:array[d]):s := "cell";
-            rank := &other.rank2;
-            first:array[s] := arr.rank2 [0 0] &callback left right;
-            second:array[s] := @@ rank ([0 0], &callback, left, right);
-            nested:array[array[n]] := other.rank 0 &. left;
-            stacked:array[n] := @@ &arr.stack ([], nested);
-            contracts:array[d] := arr.contract [1] [1] left right;
-            convolution:array[d] := @@ &arr.conv ([1], left, right);
-            reduce:array[?n] := arr.reds [1] &+ left;
-            fold:array[z] := @@ &arr.folds ([1], &+, 3z, (form [1] [3z]));
-            gather:?array[n] := arr.gather 1 [1 1] left;
-            scatter:?array[n] := @@ &arr.scatter (1, [1], left, left);
-            window:array[n] := arr.window [1] [1] left;
-            "#,
+            r#"<< "arr"
+<< "arr" : other
+left:array[n] := form [1] [1n]
+right:array[d] := form [1] [2.50d]
+callback(a:array[n], b:array[d]):s := "cell"
+rank := &other.rank2
+first:array[s] := arr.rank2 [0 0] &callback left right
+second:array[s] := @@ rank ([0 0], &callback, left, right)
+nested:array[array[n]] := other.rank 0 &. left
+stacked:array[n] := @@ &arr.stack ([], nested)
+contracts:array[d] := arr.contract [1] [1] left right
+convolution:array[d] := @@ &arr.conv ([1], left, right)
+reduce:array[?n] := arr.reds [1] &+ left
+fold:array[z] := @@ &arr.folds ([1], &+, 3z, (form [1] [3z]))
+gather:?array[n] := arr.gather 1 [1 1] left
+scatter:?array[n] := @@ &arr.scatter (1, [1], left, left)
+window:array[n] := arr.window [1] [1] left
+"#,
         )
         .unwrap();
     }
@@ -542,17 +550,21 @@ mod tests {
     #[test]
     fn tensor_signatures_reject_unlinked_callbacks_elements_and_domains() {
         let cases = [
-            "bad := arr.rank2 [0 0] (\\x -> 1z) (form [1] [2z]) (form [1] [1z]);",
-            "bad := arr.stack [1] (form [1] [2z]);",
-            "bad := arr.reds [1] (\\x -> (\\y -> 1r)) (form [1] [1z]);",
-            "bad := arr.folds [1] (\\x -> (\\y -> 1r)) 1z (form [1] [2z]);",
-            "bad := arr.gather 1 [1z] (form [1] [2z]);",
-            "bad := arr.scatter 1 [1] (form [1] [2z]) (form [1] [1n]);",
-            "bad := arr.contract [1] [1] (form [1] [2d]) (form [1] [2r]);",
-            "bad := arr.conv [1] (form [1] [[2d]]) (form [1] [3d]);",
+            "bad := arr.rank2 [0 0] (\\x -> 1z) (form [1] [2z]) (form [1] [1z])",
+            "bad := arr.stack [1] (form [1] [2z])",
+            "bad := arr.reds [1] (\\x -> (\\y -> 1r)) (form [1] [1z])",
+            "bad := arr.folds [1] (\\x -> (\\y -> 1r)) 1z (form [1] [2z])",
+            "bad := arr.gather 1 [1z] (form [1] [2z])",
+            "bad := arr.scatter 1 [1] (form [1] [2z]) (form [1] [1n])",
+            "bad := arr.contract [1] [1] (form [1] [2d]) (form [1] [2r])",
+            "bad := arr.conv [1] (form [1] [[2d]]) (form [1] [3d])",
         ];
         for source in cases {
-            let program = format!(r#"<<"arr"; {source}"#);
+            let program = format!(
+                r#"<<"arr"
+{source}
+"#
+            );
             assert!(check(&program).is_err(), "{program}");
         }
     }
@@ -560,23 +572,21 @@ mod tests {
     #[test]
     fn dense_array_type_errors_are_not_runtime_shape_choices() {
         for (source, diagnostic) in [
-            ("a := form [1] [1q]; bad := + a [2q];", "cannot mix"),
+            ("a := form [1] [1q]\nbad := + a [2q]", "cannot mix"),
             (
-                "a := form [1] [1q]; bad := + a 2r;",
+                "a := form [1] [1q]\nbad := + a 2r",
                 "does not implicitly mix",
             ),
-            ("bad := &form;", "needs an annotated"),
-            ("bad := .: 1n (form [1] [1q]);", "cannot unify"),
+            ("bad := &form", "needs an annotated"),
+            ("bad := .: 1n (form [1] [1q])", "cannot unify"),
+            ("bad := + (form [1] [[1q]]) 2q", "does not lift recursively"),
             (
-                "bad := + (form [1] [[1q]]) 2q;",
-                "does not lift recursively",
-            ),
-            (
-                r#"bad := == (form [1] [(\x -> x)]) (form [1] [(\x -> x)]);"#,
+                r#"bad := == (form [1] [(\x -> x)]) (form [1] [(\x -> x)])
+"#,
                 "does not satisfy eq",
             ),
             (
-                "key(x:~a):~a | hash ~a := x; bad := key (form [1] [1q]);",
+                "key(x:~a):~a | hash ~a := x\nbad := key (form [1] [1q])",
                 "does not satisfy hash",
             ),
         ] {

@@ -329,24 +329,33 @@ mod tests {
     fn primitive_callbacks_match_work_cutoffs_and_numeric_failure_spans() {
         let cases = [
             (
-                r#"a := form [2n 2n] [-0.0r -0.0r 1r 2r];
-!^{ ! print (,. (@/ &+ a), ,. (@: &-: a)); };"#,
+                r#"
+a := form [2n 2n] [-0.0r -0.0r 1r 2r]
+!^ =>
+    ! print (,. (@/ &+ a), ,. (@: &-: a))
+"#,
                 Ok("([?1 -0 ?1 3], [0 0 -1 -2])\n"),
             ),
             (
-                r#"a := form [3n] [1e308r 1e308r 0r];
-!^{ ! print ,. (@/ &+ a); };"#,
+                r#"
+a := form [3n] [1e308r 1e308r 0r]
+!^ =>
+    ! print ,. (@/ &+ a)
+"#,
                 Err("nonfinite"),
             ),
             (
-                r#"<< "math";
-a := form [3n] [0r 800r 1r];
-!^{ ! print ,. (@: &math.exp a); };"#,
+                r#"
+<< "math"
+a := form [3n] [0r 800r 1r]
+!^ =>
+    ! print ,. (@: &math.exp a)
+"#,
                 Err("nonfinite"),
             ),
         ];
         for (source, expected) in cases {
-            let program = crate::parser::parse_historical(source).unwrap();
+            let program = crate::parser::parse(source).unwrap();
             let checked = prepare(&program, Mode::Script).unwrap();
             let run = |optimize, max_work| {
                 checked

@@ -89,7 +89,7 @@ mod tests {
     fn check_renderer(source: &str) -> Result<(), InferError> {
         // Exercise the exact synthetic call shape independently of the
         // interpolation parser; '#' is a unary stand-in in these fixtures.
-        let mut program = crate::parser::parse_historical(source).unwrap();
+        let mut program = crate::parser::parse(source).unwrap();
         let Some(Stmt::Def { body, .. }) = program.defs.last_mut() else {
             panic!("missing renderer fixture body");
         };
@@ -108,17 +108,17 @@ mod tests {
 
     #[test]
     fn rendering_requires_concrete_context_and_disallows_effects() {
-        check_renderer("x := # (+ 1 2);").unwrap();
-        check_renderer("show(x:s):s := # x;").unwrap();
-        assert!(check_renderer("x := # (?1 3);")
+        check_renderer("x := # (+ 1 2)").unwrap();
+        check_renderer("show(x:s):s := # x").unwrap();
+        assert!(check_renderer("x := # (?1 3)")
             .unwrap_err()
             .message
             .contains("expects a scalar"));
-        assert!(check_renderer("show(x) := # x;")
+        assert!(check_renderer("show(x) := # x")
             .unwrap_err()
             .message
             .contains("no concrete scalar type"));
-        assert!(check_renderer("x := !{ # (! print \"no\") };")
+        assert!(check_renderer("x := ! =>\n    # (! print \"no\")")
             .unwrap_err()
             .message
             .contains("cannot execute an action in a pure context"));

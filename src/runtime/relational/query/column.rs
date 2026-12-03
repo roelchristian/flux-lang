@@ -409,13 +409,13 @@ mod tests {
 
     #[test]
     fn conditional_column_proof_records_exact_roots_and_declines_partial_primitives() {
-        let parsed = parser::parse_historical(
+        let parsed = parser::parse(
             r#"
-good(x:.{ok:b; value:r;}):b := ?{
-    .ok x : > (:r .value x) 0r;
-    _ : 0b;
-};
-bad(x:.{ok:b; value:r;}):b := > (/ 1r .value x) 0r;
+good(x:.{ok:b, value:r}):b := (? =>
+    .ok x : > (:r .value x) 0r
+    _ : 0b
+)
+bad(x:.{ok:b, value:r}):b := > (/ 1r .value x) 0r
 "#,
         )
         .unwrap();

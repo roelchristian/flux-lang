@@ -186,9 +186,9 @@ fn annotation_ast_preserves_caret_arrow_precedence() {
 #[test]
 fn declarations_store_canonical_types_with_source_offsets() {
     use TypeAnnotationKind::*;
-    let source = "row :: { x:q; }; err :: { | bad (q^err); }; f(x,y:~a,g:.[z]):z := 0;";
-    let source = source.replace(".[z]", ".{data:#[z q]; tag:?{s:z};}");
-    let p = parse_historical(&source).unwrap();
+    let source = "row ::\n    x:q\nerr ::\n    | bad (q^err)\nf(x,y:~a,g:.[z]):z := 0";
+    let source = source.replace(".[z]", ".{data:#[z q], tag:?{s:z}}");
+    let p = parse(&source).unwrap();
     let Stmt::Schema { fields, .. } = &p.defs[0] else {
         panic!()
     };
@@ -231,8 +231,8 @@ f(x:q^err^e):q := 0";
 }
 #[test]
 fn source_module_links_only_exports_and_rebases_origins() {
-    let library_src = ">> (f,row,err); f(x:q):q := + x private; private := 2; row :: { x:q; }; err :: { | bad n; | zero; };";
-    let lib = parse_module_historical(library_src, 200, Some("library"), &[]).unwrap();
+    let library_src = "f(x:q):q := + x private\nprivate := 2\nrow ::\n    x:q\nerr ::\n    | bad n\n    | zero\n>> (f,row,err)";
+    let lib = parse_module(library_src, 200, Some("library"), &[]).unwrap();
     let members = lib.module_members();
     assert_eq!(members.len(), 5);
     assert!(members.iter().all(|m| m.linked.as_bytes()[0] == 0));
@@ -241,17 +241,32 @@ fn source_module_links_only_exports_and_rebases_origins() {
         path: "./dep.flx".into(),
         members,
     }];
-    let source = r#"<< "./dep.flx" : d; private := 9; x:d.row := d.row { x := d.f 2q; }; rr:e^d.err := ^{ ^: d.bad 4n }; e :: { val:n; }; y := ^= rr { d.bad n : e { val := n; }; d.zero : e { val := 0n; }; };"#;
-    let mut root = parse_module_historical(source, 600, Some("root"), &imports).unwrap();
-    assert!(parse_module_historical(
-        r#"<< "./dep.flx" : d; x := d.private;"#,
+    let source = r#"<< "./dep.flx" : d
+private := 9
+x:d.row := d.row { x := d.f 2q }
+rr:e^d.err := (^ =>
+    ^: d.bad 4n
+)
+e ::
+    val:n
+y := ^= rr =>
+    d.bad n : e { val := n }
+    d.zero : e { val := 0n }
+"#;
+    let mut root = parse_module(source, 600, Some("root"), &imports).unwrap();
+    assert!(parse_module(
+        r#"<< "./dep.flx" : d
+x := d.private
+"#,
         0,
         Some("other"),
         &imports
     )
     .is_err());
-    assert!(parse_module_historical(
-        r#"<< "./dep.flx" : d; x := d.f 1 2;"#,
+    assert!(parse_module(
+        r#"<< "./dep.flx" : d
+x := d.f 1 2
+"#,
         0,
         Some("other"),
         &imports
@@ -291,13 +306,26 @@ fn source_module_links_only_exports_and_rebases_origins() {
 
 #[test]
 fn linked_nominal_scope_blocks_native_and_foreign_leakage() {
-    assert!(parse_module_historical("f(x:ioerr):ioerr := x;", 0, Some("m"), &[]).is_ok());
-    assert!(parse_module_historical("f(x:csverr):csverr := x;", 0, Some("m"), &[]).is_err());
-    assert!(
-        parse_module_historical(r#"<< "csv"; f(x:csverr):csverr := x;"#, 0, Some("m"), &[]).is_ok()
-    );
-    let p = parse_module_historical(
-        r#"row :: { x:q; }; a := { row :: { y:s; }; r:row := row {y:="ok";}; r };"#,
+    assert!(parse_module("f(x:ioerr):ioerr := x", 0, Some("m"), &[]).is_ok());
+    assert!(parse_module("f(x:csverr):csverr := x", 0, Some("m"), &[]).is_err());
+    assert!(parse_module(
+        r#"<< "csv"
+f(x:csverr):csverr := x
+"#,
+        0,
+        Some("m"),
+        &[]
+    )
+    .is_ok());
+    let p = parse_module(
+        r#"row ::
+    x:q
+a := =>
+    row ::
+        y:s
+    r:row := row { y:="ok" }
+    r
+"#,
         100,
         Some("m"),
         &[],
@@ -318,8 +346,8 @@ fn linked_nominal_scope_blocks_native_and_foreign_leakage() {
         panic!()
     };
     assert!(matches!(&t.kind,TypeAnnotationKind::Named(n) if n=="row"));
-    let smuggled = format!("x := 0; y := {}m:x;", char::from(0));
-    assert!(parse_module_historical(&smuggled, 0, Some("m"), &[]).is_err());
+    let smuggled = format!("x := 0\ny := {}m:x", char::from(0));
+    assert!(parse_module(&smuggled, 0, Some("m"), &[]).is_err());
 }
 
 #[test]
@@ -623,16 +651,17 @@ fn rejects_malformed_open_row_syntax() {
 #[test]
 fn type_links_rewrite_open_row_fields_without_rewriting_the_tail() {
     use TypeAnnotationKind::*;
-    let lib = parse_module_historical(">> (item); item :: { v:q; };", 0, Some("dep"), &[]).unwrap();
+    let lib = parse_module("item ::\n    v:q\n>> (item)", 0, Some("dep"), &[]).unwrap();
     let members = lib.module_members();
     let linked = members[0].linked.clone();
     let imports = [ImportedModule {
         path: "./dep.flx".into(),
         members,
     }];
-    let src =
-        r#"<< "./dep.flx" : d; keep(x:.{ value:d.item; | ~r }):.{ value:d.item; | ~r } := x;"#;
-    let program = parse_module_historical(src, 200, Some("main"), &imports).unwrap();
+    let src = r#"<< "./dep.flx" : d
+keep(x:.{ value:d.item, | ~r }):.{ value:d.item, | ~r } := x
+"#;
+    let program = parse_module(src, 200, Some("main"), &imports).unwrap();
     let Stmt::Def {
         result_type: Some(ty),
         ..
@@ -650,8 +679,8 @@ fn type_links_rewrite_open_row_fields_without_rewriting_the_tail() {
 
 #[test]
 fn built_in_array_type_needs_no_import_even_in_modules() {
-    let p = parse_module_historical(
-        ">> (keep); keep(a:array[~a]):array[~a] := a; array := 1z;",
+    let p = parse_module(
+        "keep(a:array[~a]):array[~a] := a\narray := 1z\n>> (keep)",
         0,
         Some("test"),
         &[],
@@ -668,12 +697,9 @@ fn built_in_array_type_needs_no_import_even_in_modules() {
         matches!(&ty.kind, TypeAnnotationKind::NamedApply(name, args)
             if name == "array" && args.len() == 1)
     );
-    assert!(parse_historical("array := 1z;").is_ok());
-    for bad in ["array :: { x:q; };", "array[~a] :: { | leaf ~a; };"] {
-        assert!(parse_historical(bad)
-            .unwrap_err()
-            .message
-            .contains("built-in type"));
+    assert!(parse("array := 1z").is_ok());
+    for bad in ["array ::\n    x:q", "array[~a] ::\n    | leaf ~a"] {
+        assert!(parse(bad).unwrap_err().message.contains("built-in type"));
     }
 }
 

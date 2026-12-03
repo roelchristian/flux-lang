@@ -155,37 +155,37 @@ mod tests {
     use crate::infer::{infer, InferResult};
 
     fn prepare(source: &str) -> R<InferResult> {
-        let parsed = crate::parser::parse_historical(source).unwrap();
+        let parsed = crate::parser::parse(source).unwrap();
         let resolved = crate::resolve::resolve(&parsed).unwrap();
         infer(&parsed, &resolved)
     }
 
     #[test]
     fn shared_mathesis_signatures_infer_at_direct_and_first_class_calls() {
-        let source = r#"
-            << "math" : m;
-            << "poly" : p;
-            << "num" : n0;
-            floor(x:~a):z | num ~a := m.floor x;
-            ff:[q]->[z] := &m.floor;
-            sine:array[r]->array[r] := &m.sin;
-            r0:r := m.sin 0;
-            r1:[r] := m.exp [0 1];
-            recip:q := m.recip 3;
-            pol:[d] := p.mul [1.20d] [2.30d];
-            integral:[q] := p.integ pol;
-            prin:[r] := p.integ r1;
-            arr:array[r] := @ sine (form [2] r1);
-            constants:(r,r,r) := (m.pi,m.e,m.tau);
-            gc:[n] := m.gcd [-24 0] 12;
-            gt:array[n] := m.gcd (form [2] [2z 4z]) 6;
-            f(x:r):r := - x 3r;
-            outcome:r^solvererr := n0.bisect &f 0 8 .{ max := 100; tol := 0.001r; };
-            rb:(r->r)->r->r->.{tol:r;max:n;}->r^solvererr := &n0.bisect;
-            recovered:r := ^= outcome { _ : 0r; };
-        "#;
+        let source = r#"<< "math" : m
+<< "poly" : p
+<< "num" : n0
+floor(x:~a):z | num ~a := m.floor x
+ff:[q]->[z] := &m.floor
+sine:array[r]->array[r] := &m.sin
+r0:r := m.sin 0
+r1:[r] := m.exp [0 1]
+recip:q := m.recip 3
+pol:[d] := p.mul [1.20d] [2.30d]
+integral:[q] := p.integ pol
+prin:[r] := p.integ r1
+arr:array[r] := @ sine (form [2] r1)
+constants:(r,r,r) := (m.pi,m.e,m.tau)
+gc:[n] := m.gcd [-24 0] 12
+gt:array[n] := m.gcd (form [2] [2z 4z]) 6
+f(x:r):r := - x 3r
+outcome:r^solvererr := n0.bisect &f 0 8 .{ max := 100, tol := 0.001r }
+rb:(r->r)->r->r->.{tol:r,max:n}->r^solvererr := &n0.bisect
+recovered:r := ^= outcome =>
+    _ : 0r
+"#;
         prepare(source).unwrap();
-        let program = crate::parser::parse_historical(source).unwrap();
+        let program = crate::parser::parse(source).unwrap();
         crate::semantic::prepare(&program, crate::semantic::Mode::Script).unwrap();
     }
 
@@ -198,22 +198,41 @@ sample := @ wave form [2n] [0r 0r]
 exact := @ round_seq [1.25d -2.75d]
 approx := @ round_seq [1.25r -2.75r]
 "#;
-        let parsed = crate::parser::parse_historical(source).unwrap();
+        let parsed = crate::parser::parse(source).unwrap();
         crate::semantic::prepare(&parsed, crate::semantic::Mode::Script).unwrap();
     }
 
     #[test]
     fn mathesis_static_types_reject_precision_shape_and_callback_mismatches() {
         for (source, diagnostic) in [
-            (r#"<< "math"; bad := math.sin 1q;"#, "cannot unify"),
             (
-                r#"<< "math"; bad := math.hypot (form [1] [1r]) [1r];"#,
+                r#"<< "math"
+bad := math.sin 1q
+"#,
+                "cannot unify",
+            ),
+            (
+                r#"<< "math"
+bad := math.hypot (form [1] [1r]) [1r]
+"#,
                 "cannot mix",
             ),
-            (r#"<< "math"; bad := math.exp [[1r]];"#, "cannot unify"),
-            (r#"<< "poly"; bad := poly.eval [1q] 1r;"#, "cannot unify"),
             (
-                r#"<< "num"; bad := num.diff (\x -> print x) 2r 0.01r;"#,
+                r#"<< "math"
+bad := math.exp [[1r]]
+"#,
+                "cannot unify",
+            ),
+            (
+                r#"<< "poly"
+bad := poly.eval [1q] 1r
+"#,
+                "cannot unify",
+            ),
+            (
+                r#"<< "num"
+bad := num.diff (\x -> print x) 2r 0.01r
+"#,
                 "cannot unify",
             ),
         ] {

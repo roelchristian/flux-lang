@@ -717,7 +717,8 @@ mod print_tests {
     fn print_writer_sees_complete_line_then_newline_and_typed_partial_error() {
         let source = r#"
 << "io"
-err :: { | sink s; };
+err ::
+    | sink s
 !^ =>
     ^= ! io.print "before" =>
         writeerr path : ^: sink path
@@ -726,7 +727,7 @@ err :: { | sink s; };
         writeerr path : ^: sink path
         e : ^: sink "unexpected"
 "#;
-        let program = parser::parse_historical(source).unwrap();
+        let program = parser::parse(source).unwrap();
         let prepared = prepare(&program, Mode::Script).unwrap();
         let mut output = PartlyClosed {
             calls: Vec::new(),
