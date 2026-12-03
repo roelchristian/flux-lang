@@ -1,0 +1,168 @@
+//! The action segment of Reditus' one logical ordered return stack.
+use super::*;
+
+pub(super) type PendingForce = (usize, Option<BlockReturn>);
+
+pub(super) enum ForceSlots<'a> {
+    Disabled,
+    Inline(&'a mut Option<(usize, BlockReturn)>),
+    Tracked(&'a mut TrackedVec<PendingForce>),
+}
+
+impl ForceSlots<'_> {
+    pub(super) fn prepare(&mut self, ordinary_depth: usize, span: Span) -> R<()> {
+        match self {
+            Self::Inline(slot) if slot.is_none() => Ok(()),
+            Self::Tracked(slots) => slots
+                .try_push((ordinary_depth, None))
+                .map_err(|why| error(span, why)),
+            _ => Err(invariant(
+                span,
+                "action continuation exceeds verified extent",
+            )),
+        }
+    }
+
+    pub(super) fn publish(&mut self, ordinary_depth: usize, resume: BlockReturn) {
+        match self {
+            Self::Inline(slot) => {
+                debug_assert!(slot.is_none());
+                **slot = Some((ordinary_depth, resume));
+            }
+            Self::Tracked(slots) => {
+                let (depth, slot) = slots.last_mut().expect("reserved force continuation");
+                debug_assert_eq!(*depth, ordinary_depth);
+                debug_assert!(slot.is_none());
+                *slot = Some(resume);
+            }
+            Self::Disabled => unreachable!("no force continuation was admitted"),
+        }
+    }
+
+    pub(super) fn pop_at(&mut self, ordinary_depth: usize) -> Option<BlockReturn> {
+        match self {
+            Self::Inline(slot)
+                if slot
+                    .as_ref()
+                    .is_some_and(|(depth, _)| *depth == ordinary_depth) =>
+            {
+                slot.take().map(|(_, value)| value)
+            }
+            Self::Tracked(slots)
+                if slots
+                    .last()
+                    .is_some_and(|(depth, slot)| *depth == ordinary_depth && slot.is_some()) =>
+            {
+                slots.pop().and_then(|(_, value)| value)
+            }
+            _ => None,
+        }
+    }
+}
+
+impl Machine<'_> {
+    pub(super) fn actio(
+        &mut self,
+        eval: &mut Eval<'_>,
+        at: Pc,
+        scope: ExprId,
+        op: ActionInstruction,
+        span: Span,
+    ) -> R<()> {
+        match op {
+            ActionInstruction::Body(layout) => {
+                if self.image.code.functions[self.active.function.0 as usize].origin
+                    != (Origin::ActionBody { scope })
+                    || eval.block_layout(scope, span)? != layout
+                {
+                    return Err(invariant(
+                        span,
+                        "plain-action activation does not own its block",
+                    ));
+                }
+                if self.active.scopes_base != 0 {
+                    eval.record(Event::VmNestedActionEntered);
+                }
+            }
+            ActionInstruction::Suspend { dest, function } => {
+                self.image.single_block(function, scope, span)?;
+                let env = eval.capture_environment(scope, self.active.env);
+                self.put(
+                    dest,
+                    V::Action(Rc::new(Action::Block { expr: scope, env })),
+                    span,
+                )?;
+                eval.record(Event::VmNestedActionConstructed);
+            }
+            ActionInstruction::Force { action, .. } => {
+                self.force_action(eval, at, action, None, span)?
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) fn force_action(
+        &mut self,
+        eval: &mut Eval<'_>,
+        at: Pc,
+        action: Reg,
+        closed_target: Option<FunctionId>,
+        span: Span,
+    ) -> R<()> {
+        let V::Action(hold) = self.take(action, span)? else {
+            return Err(invariant(span, "verified force operand is not an action"));
+        };
+        // Match the checked core Execute charge before the force pre-check.
+        eval.tick(span)?;
+        if eval.effects == 0 {
+            return Err(error(
+                span,
+                "execution is only permitted inside an effect block",
+            ));
+        }
+        let Action::Block { expr, env: parent } = hold.as_ref() else {
+            return Err(invariant(span, "verified force lost its authored block"));
+        };
+        let block = if let Some(function) = closed_target {
+            self.image
+                .code
+                .nested_action(*expr)
+                .filter(|body| body.function == function)
+        } else {
+            self.image
+                .actions
+                .as_ref()
+                .and_then(|owners| owners.get(expr.0).copied().flatten())
+                .and_then(|function| self.image.code.action_block(function))
+        }
+        .ok_or_else(|| invariant(span, "missing verified nested action body"))?;
+        let ReturnSite {
+            caller,
+            dest,
+            resume,
+        } = self.return_site(at, block.function, span)?;
+        debug_assert_eq!(caller, self.active.function);
+        self.returns.prepare_force(span)?;
+        self.scopes
+            .last_mut()
+            .ok_or_else(|| invariant(span, "missing verified force scope"))?
+            .builtin = true;
+        let (env, lease) = enter_block(eval, block, parent.clone(), span, false)?;
+        let next = self
+            .image
+            .start(block.function, env, self.regs.len(), self.scopes.len());
+        self.active.pc = resume;
+        let caller = std::mem::replace(&mut self.active, next);
+        // The explicit force still owns its caller scope. Only the body
+        // starts after entering the fresh frame.
+        self.entering_mark = Some(eval.frames.len());
+        self.returns.push_force(BlockReturn {
+            caller,
+            dest,
+            target: block,
+            lease,
+            _action: hold,
+        });
+        Ok(())
+    }
+}

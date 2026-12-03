@@ -78,6 +78,17 @@ impl Machine<'_> {
         }
     }
 
+    fn staged_block(&mut self, owner: ExprId, span: Span) -> R<()> {
+        if self.image.code.functions[self.active.function.0 as usize].origin
+            == (Origin::ActionBody { scope: owner })
+        {
+            // The force lease already admitted the fresh block frame.
+            Ok(())
+        } else {
+            self.current_block(owner, span).map(drop)
+        }
+    }
+
     pub(super) fn relinquish_tail_blocks(&mut self, span: Span) -> R<()> {
         let Some(state) = &mut self.construction else {
             return Ok(());
@@ -156,7 +167,7 @@ impl Machine<'_> {
                 eval.record(Event::VmOrdinaryBlock);
             }
             Construct::InstallCallable { step, slot } => {
-                self.current_block(owner, span)?;
+                self.staged_block(owner, span)?;
                 let steps = match &eval.p.node(owner).kind {
                     ExprKind::Block { steps, .. } | ExprKind::Fallible { steps, .. } => steps,
                     _ => return Err(invariant(span, "verified shell lacks a lexical block")),
@@ -173,7 +184,7 @@ impl Machine<'_> {
                 eval.define_fun(def, self.active.env)?;
             }
             Construct::PrepareBinding { slot, span: at } => {
-                self.current_block(owner, span)?;
+                self.staged_block(owner, span)?;
                 eval.prepare_slot(self.active.env, usize::from(slot), at)?;
             }
             Construct::PublishBinding {
@@ -181,13 +192,13 @@ impl Machine<'_> {
                 operand,
                 span: at,
             } => {
-                self.current_block(owner, span)?;
+                self.staged_block(owner, span)?;
                 let value = self.take(operand, at)?;
                 eval.put_slot(self.active.env, usize::from(slot), value, at)?;
                 eval.record(Event::VmOrdinaryBinding);
             }
             Construct::Discard(source) => {
-                self.current_block(owner, span)?;
+                self.staged_block(owner, span)?;
                 drop(self.take(source, span)?);
             }
             Construct::TailBlock => {
@@ -204,7 +215,7 @@ impl Machine<'_> {
                 self.active.env = parent;
             }
             Construct::EmptyBlock(dest) => {
-                self.current_block(owner, span)?;
+                self.staged_block(owner, span)?;
                 self.put(dest, V::Unit, span)?;
             }
             Construct::Begin { kind, width } => {

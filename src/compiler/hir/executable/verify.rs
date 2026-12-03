@@ -14,6 +14,7 @@ use crate::{
 };
 use std::collections::HashMap;
 
+mod actio;
 mod constructio;
 mod exceptio;
 
@@ -36,6 +37,7 @@ struct Verify<'a> {
     callables: HashMap<SymbolId, FunctionId>,
     captura: captura::CapturaBindings,
     bodies: HashMap<ExprId, FunctionId>,
+    actions: HashMap<ExprId, FunctionId>,
     callable_types: HashMap<&'a Type, Ty>,
     whole_types: HashMap<&'a Type, Ty>,
     pc: usize,
@@ -95,7 +97,9 @@ impl<'a> Verify<'a> {
         }
         let mut whole_types = HashMap::new();
         for (index, ty) in image.whole_types.iter().enumerate() {
-            if !vm_whole_type(ty) || whole_types.insert(ty, Ty::Whole(index as u16)).is_some() {
+            if !vm_whole_type(ty, image.general_actions())
+                || whole_types.insert(ty, Ty::Whole(index as u16)).is_some()
+            {
                 return Err(invalid("unsupported or duplicate whole register type"));
             }
         }
@@ -107,6 +111,7 @@ impl<'a> Verify<'a> {
             callables: HashMap::new(),
             captura: captura::CapturaBindings::new(source, image.islands),
             bodies: HashMap::new(),
+            actions: HashMap::new(),
             callable_types,
             whole_types,
             pc: 0,
@@ -249,7 +254,7 @@ impl<'a> Verify<'a> {
         let invalid = |message| diagnose(Span::default(), message);
         if !self.image.groups.is_empty()
             || !self.image.globals.is_empty()
-            || self.image.entry.is_some()
+            || self.image.entry.is_some() && !self.image.general_actions()
             || !self.image.callable_types.is_empty()
             || self.image.functions.is_empty()
         {
@@ -257,6 +262,15 @@ impl<'a> Verify<'a> {
         }
         let mut seen = std::collections::HashSet::new();
         for (index, function) in self.image.functions.iter().enumerate() {
+            if let Origin::ActionBody { scope } = function.origin {
+                self.verify_action_owner(scope, FunctionId(index as u32), function)?;
+                self.owners.push(Owner {
+                    origin: function.origin,
+                    body: scope,
+                    formals: &[],
+                });
+                continue;
+            }
             if let Origin::MatchArm { scope, arm } | Origin::RecoveryArm { scope, arm } =
                 function.origin
             {
@@ -361,6 +375,9 @@ impl<'a> Verify<'a> {
                 body,
                 formals,
             });
+        }
+        if self.image.general_actions() {
+            self.verify_action_coverage()?;
         }
         Ok(())
     }
@@ -528,7 +545,11 @@ impl<'a> Verify<'a> {
                 }
                 frame.checking_root_tail = true;
             }
-            let result = self.expression(owner.body, &mut frame, 0, None)?;
+            let result = if let Origin::ActionBody { scope } = owner.origin {
+                self.verify_action_body(scope, &mut frame)?
+            } else {
+                self.expression(owner.body, &mut frame, 0, None)?
+            };
             if info.registers.get(usize::from(result.0)) != Some(&info.result) {
                 return Err(invalid("function return register type mismatch"));
             }
@@ -583,6 +604,7 @@ impl<'a> Verify<'a> {
         let invalid = |message| diagnose(node.span, message);
         let nested = self.nested_owner();
         if depth >= MAX_DEPTH
+            || self.image.general_actions() && depth >= MAX_ACTION_IMAGE_DEPTH
             || frame.root_locals_frame && depth >= MAX_ROOT_LOCAL_DEPTH
             || nested.is_some() && depth >= MAX_SUSPENDED_BODY_DEPTH
         {
@@ -737,30 +759,27 @@ impl<'a> Verify<'a> {
             }
             ExprKind::Block {
                 suspended: true, ..
-            } if frame.root_locals_frame && depth == 0 => {
-                if nested.map(|(_, origin)| origin) != Some(Origin::NestedActionBody { scope: id })
-                    || frame.checking_root_tail
-                    || suspension_type(&node.ty) != Some(ty)
-                {
-                    return Err(invalid(
-                        "suspension does not name the checked local action owner",
-                    ));
-                }
+            } if self.image.general_actions() => {
+                let function = *self
+                    .actions
+                    .get(&id)
+                    .ok_or_else(|| invalid("suspension has no independently checked owner"))?;
                 self.expect(
                     id,
                     frame,
-                    Instruction::SuspendBlock {
-                        dest,
-                        function: nested.expect("checked nested owner").0,
-                    },
+                    Instruction::Action(ActionInstruction::Suspend { dest, function }),
                 )?;
             }
             ExprKind::Call(Target::Builtin(CoreOp::Execute), _)
-                if frame.root_locals_frame && HostLeafSite::admit(self.source, id).is_some() =>
+                if (frame.root_locals_frame
+                    || matches!(frame.owner.origin, Origin::ActionBody { .. }))
+                    && HostLeafSite::admit(self.source, id).is_some() =>
             {
                 let site = HostLeafSite::admit(self.source, id)
                     .ok_or_else(|| invalid("unsupported host leaf contract"))?;
-                let bound = if nested.is_some() {
+                let bound = if self.image.general_actions() {
+                    MAX_ACTION_IMAGE_DEPTH
+                } else if nested.is_some() {
                     MAX_SUSPENDED_BODY_DEPTH
                 } else {
                     MAX_ROOT_LOCAL_DEPTH
@@ -785,6 +804,46 @@ impl<'a> Verify<'a> {
                 )?;
                 self.expect(site.operand, frame, Instruction::Finish(action))?;
                 self.expect(id, frame, Instruction::ForceHostLeaf { dest, action, site })?;
+            }
+            ExprKind::Call(Target::Builtin(CoreOp::Execute), args)
+                if self.image.general_actions() =>
+            {
+                let [operand] = args.as_slice() else {
+                    return Err(invalid("force requires one operand"));
+                };
+                if !matches!(frame.owner.origin, Origin::ActionBody { .. })
+                    || !action_force_type(self.source, id, *operand)
+                {
+                    return Err(invalid(
+                        "force does not own its lexical effect scope or exact payload",
+                    ));
+                }
+                let action = self.expression(*operand, frame, depth + 1, None)?;
+                self.expect(
+                    id,
+                    frame,
+                    Instruction::Action(ActionInstruction::Force { dest, action }),
+                )?;
+            }
+            ExprKind::Block {
+                suspended: true, ..
+            } if frame.root_locals_frame && depth == 0 => {
+                if nested.map(|(_, origin)| origin) != Some(Origin::NestedActionBody { scope: id })
+                    || frame.checking_root_tail
+                    || suspension_type(&node.ty) != Some(ty)
+                {
+                    return Err(invalid(
+                        "suspension does not name the checked local action owner",
+                    ));
+                }
+                self.expect(
+                    id,
+                    frame,
+                    Instruction::SuspendBlock {
+                        dest,
+                        function: nested.expect("checked nested owner").0,
+                    },
+                )?;
             }
             ExprKind::Call(Target::Builtin(CoreOp::Execute), args)
                 if frame.root_locals_frame && nested.is_some() =>
@@ -917,7 +976,7 @@ impl<'a> Verify<'a> {
                 return Ok(dest);
             }
             ExprKind::Call(Target::Contextual(CoreOp::ContextPure, head), args)
-                if self.image.islands =>
+                if self.image.islands && !self.image.general_actions() =>
             {
                 let [child] = args.as_slice() else {
                     return Err(invalid("invalid contextual injection arity"));

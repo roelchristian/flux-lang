@@ -1,0 +1,8 @@
+<< sys
+
+observe(x:n):!n := ! =>
+    pid := ! sys.pid
+    + x (- pid pid)
+
+! =>
+    ! (observe 19n)

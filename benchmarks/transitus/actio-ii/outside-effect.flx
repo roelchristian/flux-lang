@@ -1,0 +1,10 @@
+factory(x:n):!n := ! =>
+    observed := ! print "must not start"
+    x
+
+use(action:!n):n := ! action
+
+attempt := use (factory 7n)
+
+! =>
+    attempt

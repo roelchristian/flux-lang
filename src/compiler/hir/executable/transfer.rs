@@ -62,6 +62,12 @@ impl ExecutableModule {
                 }
                 (dest, Pc(at.0.checked_add(1)?))
             }
+            Instruction::Action(ActionInstruction::Force { dest, .. })
+                if matches!(owner.origin, Origin::ActionBody { .. })
+                    && matches!(target.origin, Origin::ActionBody { .. }) =>
+            {
+                (dest, Pc(at.0.checked_add(1)?))
+            }
             _ => return None,
         };
         if resume.0 <= at.0

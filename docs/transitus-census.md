@@ -48,6 +48,9 @@ Examples in the tracked implementation:
   admitted lexical partial/call ownership. Callback-free contextual
   injection requires a recognized lexical constructor at ingress; opaque
   native callback paths and general dynamic call targets are not claimed.
+  Actio II admits a complete plain-action image for a checked lexical cohort.
+  Captured action values, repeated forces, and ordinary calls can retain several
+  ordered return owners without recursive HIR re-entry.
   The one `sys.pid` leaf uses the shared host adapter and current grant.
   Mensura V adds a limited direct named shape-call descriptor. Its verified
   continuations own nested return checks within eligible islands, not outer

@@ -20,6 +20,12 @@ for later snapshots.
 
 ## Unreleased
 
+- **Transitus (0.99.07 Actio II):** Run independently verified plain-action
+  suspension, captured action results and nested ordinary forces in one
+  opt-in machine. Keep current host grants, exact force/return order and
+  the HIR default. Context plans and unadmitted startup remain on their
+  earlier routes; this is not a production cutover.
+
 - **Transitus (0.99.06 Exceptio II):** Schedule checked match and Result
   recovery arms, fallible scopes and typed transfers inside eligible
   first-order VM islands. Preserve reference guards, exact failure spans

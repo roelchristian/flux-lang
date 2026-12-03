@@ -1,0 +1,11 @@
+tag(x:n):!(n^n) := ! =>
+    ^ =>
+        ? (= x 0n) (^: 6n) x
+
+manage(x:n):!n := ! =>
+    got := ! (tag x)
+    ^= got =>
+        _ : 19n
+
+! =>
+    + (! (manage 0n)) (! (manage 2n))

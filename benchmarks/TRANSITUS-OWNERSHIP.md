@@ -40,7 +40,7 @@ the individual witness.
 | Reusable ordinary suspension | HIR | VM | One nested action constructed, exactly two successful nested returns |
 | Strict staged fold | HIR | Mixed | Twelve real fold-stage resumes and six VM callback returns; the HIR driver still runs |
 | Unsupported sequence | HIR | HIR | Real fallback and complete image decline, not a VM result |
-| Evaluated REPL scalar body | HIR | Mixed | One actual evaluated input; the enclosing root is still HIR |
+| Evaluated REPL scalar body | HIR | VM | This eligible synthesized action root and its ordinary call share one image |
 | `check` and REPL `:type` | Non-executing | Non-executing | Exact output with no sidecar, not a VM ingress |
 
 Ordinary file execution and `run-hir` are distinct CLI invocations that share

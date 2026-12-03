@@ -6,8 +6,10 @@ use crate::{
 };
 use std::collections::HashMap;
 
+mod actio;
 mod constructio;
 mod exceptio;
+pub(super) use actio::actions;
 
 struct Decl {
     origin: Origin,
@@ -35,6 +37,7 @@ struct Lower<'a> {
     active_owner: Option<(Origin, ExprId, Vec<u32>)>,
     captura: captura::CapturaBindings,
     bodies: HashMap<ExprId, FunctionId>,
+    actions: HashMap<ExprId, FunctionId>,
 }
 
 pub(super) fn module(ir: ExecutionIr<'_>) -> Option<ExecutableModule> {
@@ -120,6 +123,7 @@ impl<'a> Lower<'a> {
             active_owner: None,
             captura: captura::CapturaBindings::new(source, islands),
             bodies: HashMap::new(),
+            actions: HashMap::new(),
         }
     }
 
@@ -189,7 +193,11 @@ impl<'a> Lower<'a> {
             }
             self.root_tail = Some(body);
         }
-        let last = self.expr(body, &locals, &mut registers, 0, None)?;
+        let last = if let Origin::ActionBody { scope } = origin {
+            self.emit_action_body(scope, result, &mut registers)?
+        } else {
+            self.expr(body, &locals, &mut registers, 0, None)?
+        };
         if registers[usize::from(last.0)] != result
             || self.root_locals_frame && registers.len() > MAX_ROOT_LOCAL_REGISTERS
         {
@@ -249,7 +257,9 @@ impl<'a> Lower<'a> {
         if let Some(id) = self.whole_types.get(ty) {
             return Some(*id);
         }
-        if self.image.whole_types.len() == MAX_WHOLE_TYPES || !vm_whole_type(ty) {
+        if self.image.whole_types.len() == MAX_WHOLE_TYPES
+            || !vm_whole_type(ty, self.image.general_actions())
+        {
             return None;
         }
         let id = Ty::Whole(self.image.whole_types.len() as u16);
@@ -423,6 +433,7 @@ impl<'a> Lower<'a> {
     ) -> Option<Reg> {
         let nested_action = self.declares_nested_action();
         if depth >= MAX_DEPTH
+            || self.image.general_actions() && depth >= MAX_ACTION_IMAGE_DEPTH
             || self.root_locals_frame && depth >= MAX_ROOT_LOCAL_DEPTH
             || nested_action && depth >= MAX_SUSPENDED_BODY_DEPTH
         {
@@ -517,21 +528,22 @@ impl<'a> Lower<'a> {
             }
             ExprKind::Block {
                 suspended: true, ..
-            } if self.root_locals_frame && nested_action && depth == 0 => {
-                let function = self.nested_action_id()?;
-                if self.root_tail.is_some()
-                    || self.decls[function.0 as usize].origin
-                        != (Origin::NestedActionBody { scope: id })
-                {
-                    return None;
-                }
-                self.emit(id, Instruction::SuspendBlock { dest, function })?;
+            } if self.image.general_actions() => {
+                let function = *self.actions.get(&id)?;
+                self.emit(
+                    id,
+                    Instruction::Action(ActionInstruction::Suspend { dest, function }),
+                )?;
             }
             ExprKind::Call(Target::Builtin(CoreOp::Execute), _)
-                if self.root_locals_frame && HostLeafSite::admit(self.source, id).is_some() =>
+                if (self.root_locals_frame
+                    || matches!(self.active_owner, Some((Origin::ActionBody { .. }, _, _))))
+                    && HostLeafSite::admit(self.source, id).is_some() =>
             {
                 let site = HostLeafSite::admit(self.source, id)?;
-                let bound = if nested_action {
+                let bound = if self.image.general_actions() {
+                    MAX_ACTION_IMAGE_DEPTH
+                } else if nested_action {
                     MAX_SUSPENDED_BODY_DEPTH
                 } else {
                     MAX_ROOT_LOCAL_DEPTH
@@ -553,6 +565,35 @@ impl<'a> Lower<'a> {
                 )?;
                 self.emit(site.operand, Instruction::Finish(action))?;
                 self.emit(id, Instruction::ForceHostLeaf { dest, action, site })?;
+            }
+            ExprKind::Call(Target::Builtin(CoreOp::Execute), args)
+                if self.image.general_actions() =>
+            {
+                let [operand] = args.as_slice() else {
+                    return None;
+                };
+                if !matches!(self.active_owner, Some((Origin::ActionBody { .. }, _, _)))
+                    || !action_force_type(self.source, id, *operand)
+                {
+                    return None;
+                }
+                let action = self.expr(*operand, locals, registers, depth + 1, None)?;
+                self.emit(
+                    id,
+                    Instruction::Action(ActionInstruction::Force { dest, action }),
+                )?;
+            }
+            ExprKind::Block {
+                suspended: true, ..
+            } if self.root_locals_frame && nested_action && depth == 0 => {
+                let function = self.nested_action_id()?;
+                if self.root_tail.is_some()
+                    || self.decls[function.0 as usize].origin
+                        != (Origin::NestedActionBody { scope: id })
+                {
+                    return None;
+                }
+                self.emit(id, Instruction::SuspendBlock { dest, function })?;
             }
             ExprKind::Call(Target::Builtin(CoreOp::Execute), args)
                 if self.root_locals_frame && nested_action =>
@@ -671,7 +712,7 @@ impl<'a> Lower<'a> {
                 return Some(dest);
             }
             ExprKind::Call(Target::Contextual(CoreOp::ContextPure, head), args)
-                if self.image.islands =>
+                if self.image.islands && !self.image.general_actions() =>
             {
                 let [child] = args.as_slice() else {
                     return None;

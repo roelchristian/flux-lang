@@ -1,0 +1,14 @@
+bad(x:n):n := // x 0n
+
+make(x:n):!n := ! =>
+    observed := ! print "entered"
+    bad x
+
+use(step:!n):!n := ! =>
+    value := ! step
+    + 1n value
+
+! =>
+    value := ! (use (make 7n))
+    observed := ! print "must not resume"
+    value

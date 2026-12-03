@@ -42,6 +42,7 @@ def probes(include_embedding):
         ("closed", CORPUS / "closed-root.flx", b"", 42),
         ("suspended", CORPUS / "ordinary-suspension.flx", b"", 42),
         ("structured", CORPUS / "structure.flx", STRUCTURE, 0),
+        ("actio", CORPUS / "actio-ii/mixed.flx", b"", 17),
     ):
         yield Probe("ordinary", name, (path,), "cli", stdout, status)
         yield Probe("checked", name, ("run-hir", path), "cli", stdout, status)
