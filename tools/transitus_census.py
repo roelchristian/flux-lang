@@ -189,6 +189,7 @@ def inventory(root):
                                            "named-repl": 'command == "repl" => return execution_scope("repl", repl)'}),
         "runtime": ("src/runtime/engine/host.rs", {"install-callables": "eval.define_fun(",
                    "initialize": "eval.eval(d.body, 0)", "evaluate-entry": "eval.eval(id, 0)",
+                   "verified-startup": "initium::execute(&mut eval, image, &startup)",
                    "force-entry": "eval.execute(v, program.node(id).span)",
                    "force-closed-entry": "scalar_vm::run_closed_root_action("}),
         "machine": ("src/runtime/engine/scalar_vm.rs", {"activation": "struct Activation {",
