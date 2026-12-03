@@ -726,6 +726,34 @@ impl<'a> Lower<'a> {
                             bound: flow.bound,
                         }
                     }
+                    Target::Builtin(CoreOp::Fold | CoreOp::Scan) if self.image.islands => {
+                        let site = super::super::SeededSite::admit(
+                            ExecutionIr::from_prepared(self.source),
+                            id,
+                        )?;
+                        let [prefix, element] =
+                            self.captura.seeded_flows(self.source, site.operands[0])?;
+                        let target = |flow: super::captura::CallableFlow| {
+                            let function = *self.bodies.get(&flow.body)?;
+                            let decl = &self.decls[function.0 as usize];
+                            let shape = &self.source.callable_descriptor(flow.body)?.shape_contract;
+                            (decl.variables.is_empty()
+                                && decl.formals.len() == usize::from(flow.arity))
+                            .then_some(SeededTarget {
+                                function,
+                                bound: flow.bound,
+                                shaped: shape.is_some(),
+                                returns_shape: shape
+                                    .as_ref()
+                                    .is_some_and(|shape| shape.output.is_some()),
+                            })
+                        };
+                        Callee::Seeded(SeededPlan {
+                            mode: site.mode,
+                            prefix: target(prefix)?,
+                            element: target(element)?,
+                        })
+                    }
                     Target::Builtin(_) if self.image.islands => {
                         Callee::Native(super::super::NativeKernelSite::admit(
                             ExecutionIr::from_prepared(self.source),
@@ -922,7 +950,7 @@ pub(super) fn islands(ir: ExecutionIr<'_>) -> Option<ExecutableModule> {
     // Attribute a lowering miss to its owner, then remove dependents by
     // reverse edges. This also rejects an incomplete recursive group without
     // retrying its bodies or walking the call graph recursively.
-    let mut reverse = vec![Vec::new(); lower.decls.len()];
+    let mut graph = seeded_graph::SeededGraph::new(lower.decls.len());
     let mut rejected = vec![false; lower.decls.len()];
     let mut queue = Vec::new();
     let mut scoped_pure = Vec::new();
@@ -937,13 +965,7 @@ pub(super) fn islands(ir: ExecutionIr<'_>) -> Option<ExecutableModule> {
                 scoped_pure.push(i);
             }
             for site in &lower.image.sites {
-                let target = match site.callee {
-                    Callee::CapturedIndirect { function, .. } => Some(function),
-                    callee => callee.direct_function(),
-                };
-                if let Some(target) = target {
-                    reverse[target.0 as usize].push(i);
-                }
+                graph.observe(i, site.callee);
             }
         } else {
             *reject = true;
@@ -954,18 +976,25 @@ pub(super) fn islands(ir: ExecutionIr<'_>) -> Option<ExecutableModule> {
         lower.image.sites.clear();
         lower.literal_bytes = 0;
     }
+    // A deferred demand might invoke a callback not owned by this image.
+    // Decline the whole seeded owner before any of its operands execute.
+    for owner in graph.unsafe_seeded_owners() {
+        if !std::mem::replace(&mut rejected[owner], true) {
+            queue.push(owner);
+        }
+    }
     // An island entered from HIR preflights the live constructor evidence.
     // An internal call has no such ingress claim yet, so only the contextual
     // body itself (not any potential machine caller) can use this lane.
     for target in scoped_pure {
-        for &caller in &reverse[target] {
+        for &caller in &graph.reverse[target] {
             if !std::mem::replace(&mut rejected[caller], true) {
                 queue.push(caller);
             }
         }
     }
     while let Some(bad) = queue.pop() {
-        for &caller in &reverse[bad] {
+        for &caller in &graph.reverse[bad] {
             if !std::mem::replace(&mut rejected[caller], true) {
                 queue.push(caller);
             }
@@ -1080,6 +1109,8 @@ impl<'a> Lower<'a> {
         if let ExprKind::Call(Target::Builtin(op), _) = self.source.node(body).kind {
             if op != CoreOp::Apply
                 && !scalar_kernel(op)
+                && super::super::SeededSite::admit(ExecutionIr::from_prepared(self.source), body)
+                    .is_none()
                 && super::super::NativeKernelSite::admit(
                     ExecutionIr::from_prepared(self.source),
                     body,

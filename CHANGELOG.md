@@ -20,6 +20,10 @@ for later snapshots.
 
 ## Unreleased
 
+- **Transitus (0.99.08 Continuatio II):** Schedule admitted strict sequence
+  fold and scan operands and both curried callback stages on one opt-in VM.
+  Settle shaped returns before accepting elements; retain HIR by default.
+
 - **Transitus (0.99.04 Captura II):** Verify opt-in closure construction and
   reification, lexical partial and indirect transfer, and callback-free
   contextual injection under an admitted witness. Preserve escaping

@@ -34,6 +34,7 @@ mod captura_tests;
 mod constructio;
 #[cfg(test)]
 mod constructio_tests;
+mod seeded;
 
 #[cfg(test)]
 pub(super) fn test_reference_entry_forbidden() -> bool {
@@ -304,6 +305,7 @@ struct BlockReturn {
 
 enum Return {
     Ordinary(Continuation),
+    Seeded(Box<seeded::SeededReturn>),
     Force(BlockReturn),
     Root,
 }
@@ -313,8 +315,13 @@ enum Return {
 /// action driver's inline slot. Its recorded stack height puts it *below*
 /// calls made by the forced body, not in a higher-priority return route.
 struct ReturnStack<'a> {
-    ordinary: TrackedVec<Continuation>,
+    ordinary: TrackedVec<ReturnEntry>,
     force: Option<&'a mut Option<(usize, BlockReturn)>>,
+}
+
+enum ReturnEntry {
+    Ordinary(Continuation),
+    Seeded(Box<seeded::SeededReturn>),
 }
 
 impl<'a> ReturnStack<'a> {
@@ -327,7 +334,13 @@ impl<'a> ReturnStack<'a> {
 
     fn push_call(&mut self, resume: Continuation, span: Span) -> R<()> {
         self.ordinary
-            .try_push(resume)
+            .try_push(ReturnEntry::Ordinary(resume))
+            .map_err(|why| error(span, why))
+    }
+
+    fn push_seeded(&mut self, resume: Box<seeded::SeededReturn>, span: Span) -> R<()> {
+        self.ordinary
+            .try_push(ReturnEntry::Seeded(resume))
             .map_err(|why| error(span, why))
     }
 
@@ -360,7 +373,11 @@ impl<'a> ReturnStack<'a> {
                 return Return::Force(slot.take().expect("live force continuation").1);
             }
         }
-        self.ordinary.pop().map_or(Return::Root, Return::Ordinary)
+        match self.ordinary.pop() {
+            Some(ReturnEntry::Ordinary(resume)) => Return::Ordinary(resume),
+            Some(ReturnEntry::Seeded(resume)) => Return::Seeded(resume),
+            None => Return::Root,
+        }
     }
 }
 
@@ -922,6 +939,13 @@ impl<'a> Machine<'a> {
                 .is_none_or(|ty| eval.frame_free_at(ty, self.active.env))
     }
 
+    fn hold_shape_return(&mut self, depth: usize, guard: Box<ReturnShape>) -> R<()> {
+        let span = guard.span;
+        self.shapes
+            .try_push(PendingShape { depth, guard })
+            .map_err(|why| error(span, why))
+    }
+
     fn enter_checked_call(
         &mut self,
         eval: &mut Eval<'_>,
@@ -960,10 +984,7 @@ impl<'a> Machine<'a> {
         }
         if let Some(guard) = shape {
             let depth = self.returns.ordinary.len() + usize::from(!tail);
-            let at = guard.span;
-            self.shapes
-                .try_push(PendingShape { depth, guard })
-                .map_err(|why| error(at, why))?;
+            self.hold_shape_return(depth, guard)?;
         }
         if tail {
             self.relinquish_tail_blocks(span)?;
@@ -1360,6 +1381,10 @@ impl<'a> Machine<'a> {
                                 eval.core(op, args.into_vec(), &result, None, call.lift, span)?;
                             self.put(dest, value, span)?;
                         }
+                        Callee::Seeded(plan) => {
+                            scope.builtin = true;
+                            self.start_seeded(eval, at, plan, args, span)?;
+                        }
                         Callee::Native(native) => {
                             scope.builtin = true;
                             // Both origin and register window were independently
@@ -1673,6 +1698,7 @@ impl<'a> Machine<'a> {
                             eval.finish_frame_scope(resume.mark, &value, |_| resume.frame_free);
                             self.put(resume.dest, value, span)?;
                         }
+                        Return::Seeded(resume) => self.return_seeded(eval, resume, value, span)?,
                         Return::Force(resume) => {
                             if self.active.function != resume.target.function {
                                 return Err(invariant(

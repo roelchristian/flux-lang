@@ -12,6 +12,38 @@ pub(crate) struct ReturnSite {
 }
 
 impl ExecutableModule {
+    pub(crate) fn seeded_return_site(
+        &self,
+        caller: FunctionId,
+        at: Pc,
+        plan: SeededPlan,
+        ir: ExecutionIr<'_>,
+    ) -> Option<(super::super::SeededSite, Reg, Pc)> {
+        let function = self.functions.get(caller.0 as usize)?;
+        if at.0 < function.start.0 || at.0.checked_add(1)? >= function.end.0 {
+            return None;
+        }
+        let located = self.code.get(at.0 as usize)?;
+        let Instruction::Call {
+            dest,
+            site,
+            resume: None,
+        } = located.op
+        else {
+            return None;
+        };
+        let verified = self.sites.get(site.0 as usize)?;
+        let source = super::super::SeededSite::admit(ir, located.source)?;
+        let resume = Pc(at.0 + 1);
+        let finish = self.code.get(resume.0 as usize)?;
+        (verified.callee == Callee::Seeded(plan)
+            && source.mode == plan.mode
+            && verified.operands.len() == source.operands.len()
+            && finish.source == source.origin
+            && finish.op == Instruction::Finish(dest))
+        .then_some((source, dest, resume))
+    }
+
     /// The caller's Finish is replaced by the body for a saturated call;
     /// for ForceBlock it remains live through the post-force checkpoint.
     /// The independent structural verifier proves both edges before this
