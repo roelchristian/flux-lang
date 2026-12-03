@@ -111,6 +111,11 @@ pub(crate) enum Origin {
         group: u32,
         slot: u32,
     },
+    /// A zero-arity eager value; not a callable target or reference island.
+    Initializer {
+        group: u32,
+        slot: u32,
+    },
     Scoped {
         scope: ExprId,
         step: u32,
@@ -142,6 +147,11 @@ impl Origin {
     pub(crate) fn definition(self, source: &HirProgram) -> Option<&Definition> {
         match self {
             Self::Named { group, slot } => source.groups.get(group as usize)?.get(slot as usize),
+            Self::Initializer { group, slot } => source
+                .groups
+                .get(group as usize)?
+                .get(slot as usize)
+                .filter(|def| def.formals.is_empty()),
             Self::Scoped { scope, step } => match &source.arena.get(scope.0)?.kind {
                 ExprKind::Block { steps, .. } | ExprKind::Fallible { steps, .. } => {
                     match steps.get(step as usize)? {
@@ -296,6 +306,8 @@ pub(crate) enum Construct {
         fields: OperandWindow,
     },
     Text(Reg),
+    /// Capture an action as data; no executable force target is implied.
+    SuspendInert(Reg),
 }
 
 /// An authored closure creation or named reification, with no HIR execution.
@@ -907,6 +919,15 @@ impl ExecutableModule {
         ir: ExecutionIr<'hir>,
     ) -> Result<Option<ExecutableStartup<'hir, '_>>, Error> {
         ExecutableStartup::claim(ir, self)
+    }
+
+    pub(crate) fn closed_scalar_startup(&self) -> bool {
+        !self.globals.is_empty()
+            && self.globals.iter().all(|id| {
+                self.functions
+                    .get(id.0 as usize)
+                    .is_some_and(|f| matches!(f.result, Ty::Scalar(_)))
+            })
     }
 
     pub(crate) fn closed_root_action(&self) -> Option<(ExprId, FunctionId)> {

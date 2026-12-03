@@ -953,7 +953,7 @@ fn registrum_counts_executed_instructions_and_keeps_exact_work_boundary() {
 
 #[test]
 fn registrum_declines_unsupported_cohorts_and_keeps_unselected_atoms_lazy() {
-    let unsupported = script("xs := [1z 2z]\n!^ =>\n    ! print xs\n");
+    let unsupported = script("xs := .. 1z 2z\n!^ =>\n    ! print xs\n");
     let output = flux()
         .env("FLUX_REGISTRUM", "1")
         .env("FLUX_EXECUTION_METRICS", "1")
