@@ -614,7 +614,9 @@ impl Eval<'_> {
                     "checked optional operation requires operand evidence",
                 ));
             }
-            OptMap
+            Present
+            | SequencePure
+            | OptMap
             | OptBind
             | OptResult
             | ResMap
@@ -1050,17 +1052,6 @@ impl Eval<'_> {
                     action => action,
                 };
                 return self.execute(action, span);
-            }
-            Present => Ok(V::Optional(Some(Rc::new(a())))),
-            SequencePure => {
-                if resources::limits().max_elements == 0 {
-                    return Err(error(span, "sequence exceeds the collection limit"));
-                }
-                return Ok(V::Sequence(resources::SharedValues::try_collect(
-                    1,
-                    span,
-                    [Ok(a())],
-                )?));
             }
             Absent => Ok(V::Optional(None)),
             Has => {

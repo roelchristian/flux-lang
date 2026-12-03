@@ -780,10 +780,7 @@ impl CoreOp {
         if self.optional_utility() {
             return true;
         }
-        match self.context_signature() {
-            Some(signature) => signature.shared_inference(),
-            None => false,
-        }
+        self.context_signature().is_some()
     }
 
     pub(crate) fn record_operation(self) -> bool {

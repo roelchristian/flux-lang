@@ -327,6 +327,27 @@ fn symbolic_action_map_is_lowered_and_admitted_by_its_static_context() {
 }
 
 #[test]
+fn present_keeps_its_checked_optional_type_for_a_diverging_payload() {
+    let source = r#"stopped : z^s := ^ =>
+    unused : ?z := ?1 (^: "stopped")
+    9z
+"#;
+    let program = crate::parser::parse(source).unwrap();
+    let names = crate::resolve::resolve(&program).unwrap();
+    let types = crate::infer::infer(&program, &names).unwrap();
+    let ir = lower(&program, &types, &names).unwrap();
+    validate(&ir).unwrap();
+    assert!(ir.arena.iter().any(|node| {
+        matches!(
+            &node.kind,
+            ExprKind::Call(Target::Builtin(CoreOp::Present), args)
+                if ir.node(args[0]).ty == Type::Never
+                    && node.ty == Type::Optional(Box::new(Type::Prim(Prim::Z)))
+        )
+    }));
+}
+
+#[test]
 fn contextual_unit_lowers_to_concrete_checked_calls_and_references() {
     let ir = checked_hir(
         "a:?z := @1 3z; b:z^s := @1 4z; c:!z := @1 5z; d:[z] := @1 6z; unit:z->[z] := &@1;",

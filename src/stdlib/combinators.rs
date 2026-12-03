@@ -13,18 +13,7 @@ pub(super) fn handles(op: CoreOp) -> bool {
     op.pure_context_combinator()
         || matches!(
             op,
-            OptMap
-                | OptBind
-                | OptResult
-                | ResMap
-                | ResBind
-                | ResMapErr
-                | ResCollect
-                | ResPartition
-                | ResOk
-                | ResOptional
-                | ResultSuccess
-                | ResultFailure
+            OptResult | ResMapErr | ResCollect | ResPartition | ResOk | ResOptional | ResultFailure
         )
 }
 
@@ -60,9 +49,7 @@ pub(super) fn apply(
         // container type normally agree. Prefer the container type when the
         // callback is still polymorphic (e.g. a passed builtin reference).
         let container_input = match (op, types.get(1)) {
-            (OptMap | OptBind, Some(Type::Optional(input)))
-            | (ResMap | ResBind, Some(Type::Result(input, _)))
-            | (ResMapErr, Some(Type::Result(_, input))) => Some(input.as_ref()),
+            (ResMapErr, Some(Type::Result(_, input))) => Some(input.as_ref()),
             _ => None,
         };
         let callback_input = types.first().and_then(|sig| fun_arg(sig, 0));
@@ -76,10 +63,7 @@ pub(super) fn apply(
             _ => None,
         });
         let result = match (op, output) {
-            (OptMap, Type::Optional(result))
-            | (ResMap, Type::Result(result, _))
-            | (ResMapErr, Type::Result(_, result)) => Some(result.as_ref()),
-            (OptBind, Type::Optional(_)) | (ResBind, Type::Result(..)) => Some(output),
+            (ResMapErr, Type::Result(_, result)) => Some(result.as_ref()),
             _ => None,
         };
         let result = result
@@ -95,34 +79,11 @@ pub(super) fn apply(
         )
     };
     Ok(match op {
-        OptMap | OptBind => {
-            let Some(value) = optional(operands.next().ok_or_else(wrong)?)? else {
-                return Ok(V::Optional(None));
-            };
-            let mapped = invoke(eval, first, &value)?;
-            if op == OptMap {
-                V::Optional(Some(Rc::new(mapped)))
-            } else {
-                V::Optional(optional(mapped)?)
-            }
-        }
         OptResult => match optional(operands.next().ok_or_else(wrong)?)? {
             Some(value) => V::Outcome(Ok(value)),
             None => V::Outcome(Err(Failure::new(Rc::new(first), span, None))),
         },
-        ResultSuccess => succeeded(first),
         ResultFailure => V::Outcome(Err(Failure::new(Rc::new(first), span, None))),
-        ResMap | ResBind => match outcome(operands.next().ok_or_else(wrong)?)? {
-            Ok(value) => {
-                let mapped = invoke(eval, first, &value)?;
-                if op == ResBind {
-                    V::Outcome(outcome(mapped)?)
-                } else {
-                    succeeded(mapped)
-                }
-            }
-            Err(failure) => V::Outcome(Err(failure)),
-        },
         ResMapErr => match outcome(operands.next().ok_or_else(wrong)?)? {
             Ok(value) => V::Outcome(Ok(value)),
             Err(mut failure) => {

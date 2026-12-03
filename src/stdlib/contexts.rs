@@ -1,6 +1,6 @@
 //! Pure Option, Result and sequence contexts. These operations are dispatched
 //! by the checked CoreOp, never by searching runtime operand tags for a match.
-use crate::core::operation::{ContextKind, TraversalShape};
+use crate::core::operation::{ContextForm, ContextKind, TraversalShape};
 use crate::hir_eval::{
     error, invariant, resources, succeeded, traversal, Control, CoreOp, Eval, Rc, Span, Type, R, V,
 };
@@ -469,6 +469,63 @@ fn traverse_dense(
     Ok(context.close(dense.rebuild(result.finish_cells(), span)?))
 }
 
+/// Preserve the direct contextual callback's checked instance and frame
+/// accounting, including fallback to a specialized function-reference type.
+fn map_or_bind_partial(
+    kind: ContextKind,
+    form: ContextForm,
+    (callback, source): (&V, &V),
+    types: &[Type],
+    output: &Type,
+    eval: &mut Eval<'_>,
+    span: Span,
+) -> R<V> {
+    let context = match kind {
+        ContextKind::Optional => Partial::Option,
+        ContextKind::Result => Partial::Result,
+        _ => return Err(invalid(span)),
+    };
+    let value = match context.open(source, span)? {
+        Ok(value) => value,
+        Err(stopped) => return Ok(stopped),
+    };
+    let (callback_input, callback_output) = match types.first() {
+        Some(Type::Fun(input, output)) => (Some(input.as_ref()), Some(output.as_ref())),
+        _ => (None, None),
+    };
+    let input = types
+        .get(1)
+        .and_then(|ty| kind.parts(ty))
+        .map(|(item, _)| item);
+    let result = kind.parts(output).map(|(item, _)| {
+        if form == ContextForm::Bind {
+            output
+        } else {
+            item
+        }
+    });
+    let concrete = |ty: &&Type| !matches!(ty, Type::Var(_));
+    let checked_input = input.filter(concrete).or(callback_input).or(input);
+    let checked_output = result.filter(concrete).or(callback_output).or(result);
+    let mapped = eval.apply_checked(
+        callback.clone(),
+        vec![value.clone()],
+        checked_input.map(|ty| vec![ty.clone()]),
+        checked_output.cloned(),
+        span,
+    )?;
+    if form == ContextForm::Map {
+        Ok(context.close(mapped))
+    } else if matches!(
+        (context, &mapped),
+        (Partial::Option, V::Optional(_)) | (Partial::Result, V::Outcome(_))
+    ) {
+        Ok(mapped)
+    } else {
+        Err(invalid(span))
+    }
+}
+
 pub(super) fn apply(
     op: CoreOp,
     values: &[V],
@@ -487,6 +544,42 @@ pub(super) fn apply(
     }
     if op.optional_utility() {
         return optional_utility(op, values, types, output, eval, span);
+    }
+    if let Some(signature) = op.context_signature() {
+        match (signature.kind, signature.form, values) {
+            (ContextKind::Optional, ContextForm::Pure, [value]) => {
+                return Ok(Partial::Option.close(value.clone()));
+            }
+            (ContextKind::Result, ContextForm::Pure, [value]) => {
+                return Ok(Partial::Result.close(value.clone()));
+            }
+            (ContextKind::Sequence, ContextForm::Pure, [value]) => {
+                if resources::limits().max_elements == 0 {
+                    return Err(error(span, "sequence exceeds the collection limit"));
+                }
+                return Ok(V::Sequence(resources::SharedValues::try_collect(
+                    1,
+                    span,
+                    [Ok(value.clone())],
+                )?));
+            }
+            (
+                kind @ (ContextKind::Optional | ContextKind::Result),
+                form @ (ContextForm::Map | ContextForm::Bind),
+                [callback, source],
+            ) => {
+                return map_or_bind_partial(
+                    kind,
+                    form,
+                    (callback, source),
+                    types,
+                    output,
+                    eval,
+                    span,
+                );
+            }
+            _ => {}
+        }
     }
     match (op, values, types, output) {
         (OptAp, [f, x], [_, Type::Optional(input)], Type::Optional(output)) => {

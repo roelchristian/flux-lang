@@ -559,8 +559,7 @@ impl Engine<'_> {
                 )?
             }
 
-            "^0" | "^1" | "opt.map" | "opt.bind" | "opt.result" | "res.map" | "res.bind"
-            | "res.maperr" | "res.partition" | "res.ok" | "res.optional" => {
+            "^0" | "opt.result" | "res.maperr" | "res.partition" | "res.ok" | "res.optional" => {
                 self.native_combinator(env, n, args, want, effect)?
             }
             "@" => {
@@ -624,7 +623,8 @@ impl Engine<'_> {
                     Type::Never
                 } else {
                     if matches!(source, Type::Var(_)) {
-                        // Keep the historical unannotated direct-map default.
+                        // A direct map with no container evidence defaults to a sequence.
+                        // Explicit evidence still selects generic mapping.
                         source = s(self.collection(&src)?);
                     }
                     let (callback, output) =
@@ -964,14 +964,6 @@ impl Engine<'_> {
             }
             "?0" => {
                 let x = self.cx.fresh();
-                o(x)
-            }
-            "?1" => {
-                let x = match want.map(|t| self.resolve(t)).transpose()? {
-                    Some(Type::Optional(x)) => *x,
-                    _ => self.cx.fresh(),
-                };
-                self.expr(env, &args[0], Some(&x), effect)?;
                 o(x)
             }
             "??" => {

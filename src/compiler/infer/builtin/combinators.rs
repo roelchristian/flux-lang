@@ -507,7 +507,13 @@ impl Engine<'_> {
         for &i in order {
             bottom |= self.expr(env, &args[i], Some(&input[i]), effect)? == Type::Never;
         }
-        Ok(if bottom { Type::Never } else { output })
+        // The concrete Optional constructor keeps its contextual wrapper type
+        // even when its eagerly evaluated payload cannot return.
+        Ok(if bottom && op != CoreOp::Present {
+            Type::Never
+        } else {
+            output
+        })
     }
 
     fn context_traversal_call(
@@ -812,13 +818,12 @@ impl Engine<'_> {
         }
     }
 
-    pub(super) fn result_constructor(&mut self, op: &str, want: Option<&Type>) -> (Type, Type) {
+    pub(super) fn result_failure_signature(&mut self, want: Option<&Type>) -> (Type, Type) {
         let (ok, err) = match want.and_then(|ty| self.resolve_hint(ty)) {
             Some(Type::Result(ok, err)) => (*ok, *err),
             _ => (self.cx.fresh(), self.cx.fresh()),
         };
-        let payload = if op == "^1" { ok.clone() } else { err.clone() };
-        (payload, result(ok, err))
+        (err.clone(), result(ok, err))
     }
 
     pub(super) fn native_combinator(
@@ -841,19 +846,9 @@ impl Engine<'_> {
         };
         let fresh_pair = |this: &mut Self| (this.cx.fresh(), this.cx.fresh());
         let (input, output, callback, which) = match op {
-            "^0" | "^1" => {
-                let (payload, wrapped) = self.result_constructor(op, want);
+            "^0" => {
+                let (payload, wrapped) = self.result_failure_signature(want);
                 (payload, wrapped, None, 0)
-            }
-            "opt.map" | "opt.bind" => {
-                let item = self.cx.fresh();
-                let value = optional_part.unwrap_or_else(|| self.cx.fresh());
-                let mapped = if op == "opt.bind" {
-                    o(value.clone())
-                } else {
-                    value.clone()
-                };
-                (o(item.clone()), o(value), Some(f(item, mapped)), 1)
             }
             "opt.result" => {
                 let (ok, err) = result_parts.unwrap_or_else(|| fresh_pair(self));
@@ -864,22 +859,6 @@ impl Engine<'_> {
                 } else {
                     result(ok, err)
                 });
-            }
-            "res.map" | "res.bind" => {
-                let (mapped, err) = result_parts.unwrap_or_else(|| fresh_pair(self));
-                let item = self.cx.fresh();
-                let output = result(mapped.clone(), err.clone());
-                let callback = if op == "res.bind" {
-                    output.clone()
-                } else {
-                    mapped
-                };
-                (
-                    result(item.clone(), err),
-                    output,
-                    Some(f(item, callback)),
-                    1,
-                )
             }
             "res.maperr" => {
                 let (item, mapped) = result_parts.unwrap_or_else(|| fresh_pair(self));
