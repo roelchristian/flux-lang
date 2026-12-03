@@ -10,9 +10,13 @@ use std::{
 };
 
 mod map;
+// Keep the ownership proof off production paths until Pondus supplies a
+// distinct policy for idle retained capacity.
+#[cfg(test)]
+mod scratch;
 mod shared;
 pub(super) use map::TrackedMap;
-pub(super) use shared::SharedValues;
+pub(super) use shared::{SharedValues, ValueBuilder};
 
 pub(crate) const RANK_CEILING: usize = crate::core::shape::MAX_RANK;
 const DEPTH_CEILING: u16 = 128;

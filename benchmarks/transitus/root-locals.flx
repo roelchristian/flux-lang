@@ -1,0 +1,4 @@
+! =>
+    base := 20n
+    next := + base 2n
+    + base next

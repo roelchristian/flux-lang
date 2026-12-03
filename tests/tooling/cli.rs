@@ -679,9 +679,11 @@ fn executable_ir_plan_is_opt_in_and_does_not_evaluate_initializers() {
     assert!(off.status.success(), "{}", text(&off.stderr));
     assert!(on.status.success(), "{}", text(&on.stderr));
     assert!(!text(&off.stdout).contains("executable_ir"));
+    assert!(!text(&off.stdout).contains("startup_schedule"));
     assert!(text(&on.stdout).starts_with(text(&off.stdout)));
     assert!(text(&on.stdout).contains("executable_ir\tvalidated\n"));
     assert!(text(&on.stdout).contains("functions\t2\n"));
+    assert!(text(&on.stdout).contains("startup_schedule\tvalidated\nstartup_early_callables\t0\nstartup_group_callables\t1\nstartup_initializers\t1\nstartup_entry\tunit\n"));
 
     // An authored action entry stays opaque even with a compiled scalar
     // declaration cohort. The existing interpreter still runs the action.
@@ -700,7 +702,7 @@ fn executable_ir_plan_is_opt_in_and_does_not_evaluate_initializers() {
     assert!(text(&inspect_entry.stdout).contains("entry\treference\n"));
     assert_eq!(invoke(&entry, &[]).status.code(), Some(14));
 
-    let unsupported = script("xs := [1z 2z]\n");
+    let unsupported = script("xs := [1z 2z]\n!^ =>\n    ! print \"entry-was-forced\"\n");
     let inspected = flux()
         .env("FLUX_EXECUTABLE_IR", "1")
         .arg("plan")
@@ -708,7 +710,13 @@ fn executable_ir_plan_is_opt_in_and_does_not_evaluate_initializers() {
         .output()
         .unwrap();
     assert!(inspected.status.success(), "{}", text(&inspected.stderr));
-    assert!(text(&inspected.stdout).contains("executable_ir\tdeclined\n"));
+    let report = text(&inspected.stdout);
+    assert!(report.contains("executable_ir\tdeclined\n"));
+    assert!(report.contains("startup_schedule\tvalidated\nstartup_early_callables\t0\nstartup_group_callables\t0\nstartup_initializers\t1\nstartup_entry\tevaluate_then_execute\n"));
+    assert!(!report.lines().any(|line| line == "entry-was-forced"));
+    let executed = invoke(&unsupported, &[]);
+    assert!(executed.status.success());
+    assert_eq!(text(&executed.stdout), "entry-was-forced\n");
 }
 
 #[test]

@@ -47,6 +47,19 @@ thread_local! {
     static CANCEL_IN_POLLS: Cell<Option<usize>> = const { Cell::new(None) };
 }
 
+/// Deterministic test countdown using the existing real cancellation signal.
+#[cfg(test)]
+pub(super) fn during_poll_countdown<T>(cutoff: usize, run: impl FnOnce() -> T) -> T {
+    struct Restore(Option<usize>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            CANCEL_IN_POLLS.set(self.0);
+        }
+    }
+    let _restore = Restore(CANCEL_IN_POLLS.replace(Some(cutoff)));
+    run()
+}
+
 pub(super) struct Scope(Option<CancellationToken>);
 
 impl Scope {
@@ -272,6 +285,54 @@ skipped := stream.drop 20000n scanned
     }
 
     #[test]
+    fn pondus_ordering_preserves_lift_and_permutation_cancellation_checkpoints() {
+        use crate::{
+            hir_eval::with_registrum,
+            parser::parse,
+            semantic::{prepare, Mode},
+            FsInput, RuntimeOptions,
+        };
+
+        let source = include_str!("../../benchmarks/pondus/order.flx");
+        let parsed = parse(source).unwrap();
+        let program = prepare(&parsed, Mode::Script).unwrap();
+        let run = |vm, cutoff| {
+            CANCEL_IN_POLLS.set(Some(cutoff));
+            let token = CancellationToken::new();
+            let mut output = Vec::new();
+            let result = with_registrum(vm, || {
+                program.run_with_host_cancellation(
+                    &mut FsInput,
+                    &mut std::io::empty(),
+                    &[],
+                    &mut output,
+                    RuntimeOptions::default(),
+                    &token,
+                )
+            });
+            CANCEL_IN_POLLS.set(None);
+            (output, result.err())
+        };
+        let mut lift = false;
+        let mut grade = false;
+        for cutoff in 0..256 {
+            let observed = run(false, cutoff);
+            assert_eq!(observed, run(true, cutoff), "poll cutoff {cutoff}");
+            let (output, failure) = observed;
+            let Some(failure) = failure else {
+                assert!(lift && grade);
+                assert_eq!(output, b"before\n[0b 1b 0b]\n[2 1 3]\n");
+                return;
+            };
+            assert_eq!(failure.message, format!("R0001: {CANCELLED}"));
+            lift |= source[failure.start..].starts_with("(< keys bravo)") && output == b"before\n";
+            grade |= source[failure.start..].starts_with("(arr.grade &. keys)")
+                && output == b"before\n[0b 1b 0b]\n";
+        }
+        panic!("controlled ordering specimen did not run to completion");
+    }
+
+    #[test]
     fn registrum_cancels_at_the_same_scalar_checkpoint_as_the_reference() {
         use crate::{
             parser::parse,
@@ -315,6 +376,263 @@ loop(n:n, acc:n):n := ? =>
     }
 
     #[test]
+    fn closed_root_suspension_cancellation_matches_every_controlled_poll() {
+        use crate::{
+            semantic::{prepare, Mode},
+            FsInput, RuntimeOptions,
+        };
+        let parsed = crate::parser::parse("! =>\n    + 20n 22n\n").unwrap();
+        let prepared = prepare(&parsed, Mode::Script).unwrap();
+        let execute = |enable, cutoff| {
+            crate::hir_eval::with_registrum(enable, || {
+                CANCEL_IN_POLLS.set(Some(cutoff));
+                let token = CancellationToken::new();
+                let mut output = Vec::new();
+                let result = prepared.run_with_host_cancellation(
+                    &mut FsInput,
+                    &mut std::io::empty(),
+                    &[],
+                    &mut output,
+                    RuntimeOptions::default(),
+                    &token,
+                );
+                CANCEL_IN_POLLS.set(None);
+                let observation = result.map(|result| result.status);
+                (output, observation, token.is_cancelled())
+            })
+        };
+        for cutoff in 0..32 {
+            let reference = execute(false, cutoff);
+            assert_eq!(reference, execute(true, cutoff), "root poll {cutoff}");
+            assert!(reference.0.is_empty());
+            if reference.1.is_ok() {
+                assert_eq!(reference.1.unwrap(), 42);
+                assert!(
+                    cutoff >= 7,
+                    "must reach construction, forcing and tail polls"
+                );
+                return;
+            }
+            assert_eq!(
+                reference.1.unwrap_err().message,
+                "R0001: execution cancelled"
+            );
+            assert!(reference.2);
+        }
+        panic!("closed root never completed");
+    }
+
+    #[test]
+    fn closed_root_local_tail_cancellation_follows_only_the_selected_arm() {
+        use crate::{
+            semantic::{prepare, Mode},
+            FsInput, RuntimeOptions,
+        };
+        let false_arm = "! =>\n    base := 42n\n    ? (= base 41n) (// 1n 0n) base\n";
+        for source in [
+            include_str!("../../benchmarks/transitus/root-branch.flx"),
+            false_arm,
+        ] {
+            let parsed = crate::parser::parse(source).unwrap();
+            let prepared = prepare(&parsed, Mode::Script).unwrap();
+            for optimize in [false, true] {
+                let run = |enable, cutoff| {
+                    crate::hir_eval::with_registrum(enable, || {
+                        CANCEL_IN_POLLS.set(Some(cutoff));
+                        let token = CancellationToken::new();
+                        let mut output = Vec::new();
+                        let result = prepared.run_with_host_cancellation(
+                            &mut FsInput,
+                            &mut std::io::empty(),
+                            &[],
+                            &mut output,
+                            RuntimeOptions {
+                                optimize,
+                                ..RuntimeOptions::default()
+                            },
+                            &token,
+                        );
+                        CANCEL_IN_POLLS.set(None);
+                        (
+                            result.map(|value| value.status),
+                            output,
+                            token.is_cancelled(),
+                        )
+                    })
+                };
+                let mut completed = false;
+                for cutoff in 0..32 {
+                    let reference = run(false, cutoff);
+                    assert_eq!(
+                        reference,
+                        run(true, cutoff),
+                        "poll {cutoff}, optimize={optimize}"
+                    );
+                    assert!(reference.1.is_empty());
+                    match reference.0 {
+                        Ok(status) => {
+                            assert_eq!(status, 42);
+                            assert!(cutoff >= 9);
+                            completed = true;
+                            break;
+                        }
+                        Err(error) => {
+                            assert_eq!(error.message, "R0001: execution cancelled");
+                            assert!(reference.2);
+                        }
+                    }
+                }
+                assert!(completed, "the selected arm never completed");
+            }
+        }
+    }
+
+    #[test]
+    fn ordinary_suspension_cancellation_matches_the_second_force_and_return() {
+        use crate::{
+            semantic::{prepare, Mode},
+            FsInput, RuntimeOptions,
+        };
+        let source = include_str!("../../benchmarks/transitus/ordinary-suspension.flx");
+        let parsed = crate::parser::parse(source).unwrap();
+        let prepared = prepare(&parsed, Mode::Script).unwrap();
+        let execute = |enabled, cutoff| {
+            crate::hir_eval::with_registrum(enabled, || {
+                CANCEL_IN_POLLS.set(Some(cutoff));
+                let token = CancellationToken::new();
+                let mut output = Vec::new();
+                let result = prepared.run_with_host_cancellation(
+                    &mut FsInput,
+                    &mut std::io::empty(),
+                    &[],
+                    &mut output,
+                    RuntimeOptions::default(),
+                    &token,
+                );
+                CANCEL_IN_POLLS.set(None);
+                (
+                    result.map(|result| result.status),
+                    output,
+                    token.is_cancelled(),
+                )
+            })
+        };
+        for cutoff in 0..64 {
+            let reference = execute(false, cutoff);
+            assert_eq!(reference, execute(true, cutoff), "force poll {cutoff}");
+            assert!(reference.1.is_empty());
+            match reference.0 {
+                Ok(status) => {
+                    assert_eq!(status, 42);
+                    assert!(cutoff >= 24, "must reach both forces and returns");
+                    return;
+                }
+                Err(error) => {
+                    assert_eq!(error.message, "R0001: execution cancelled");
+                    assert!(reference.2);
+                }
+            }
+        }
+        panic!("the re-forced suspension never completed");
+    }
+
+    #[test]
+    fn direct_scalar_recovery_polls_only_the_reached_handler() {
+        use crate::{
+            semantic::{prepare, Mode},
+            FsInput, RuntimeOptions,
+        };
+        let inputs = [
+            include_str!("../../benchmarks/transitus/root-recovery.flx"),
+            "! =>\n    wrapped:n^n := ^1 42n\n    ^= wrapped =>\n        _ : // 1n 0n\n",
+        ];
+        let mut polls = Vec::new();
+        for source in inputs {
+            let parsed = crate::parser::parse(source).unwrap();
+            let prepared = prepare(&parsed, Mode::Script).unwrap();
+            let execute = |enabled, cutoff| {
+                crate::hir_eval::with_registrum(enabled, || {
+                    CANCEL_IN_POLLS.set(Some(cutoff));
+                    let token = CancellationToken::new();
+                    let result = prepared.run_with_host_cancellation(
+                        &mut FsInput,
+                        &mut std::io::empty(),
+                        &[],
+                        &mut Vec::new(),
+                        RuntimeOptions::default(),
+                        &token,
+                    );
+                    CANCEL_IN_POLLS.set(None);
+                    (result.map(|output| output.status), token.is_cancelled())
+                })
+            };
+            let reached = (0..40)
+                .find(|cutoff| {
+                    let reference = execute(false, *cutoff);
+                    assert_eq!(reference, execute(true, *cutoff), "recovery poll {cutoff}");
+                    if let Err(error) = reference.0 {
+                        assert_eq!(error.message, "R0001: execution cancelled");
+                        assert!(reference.1);
+                        false
+                    } else {
+                        assert_eq!(reference.0.unwrap(), 42);
+                        true
+                    }
+                })
+                .expect("the recovery should complete under the bounded poll schedule");
+            polls.push(reached);
+        }
+        assert!(
+            polls[0] > polls[1],
+            "a successful Result must not poll the handler"
+        );
+    }
+
+    #[test]
+    fn pending_vm_tuple_children_observe_the_reference_cancellation_order() {
+        use crate::{
+            semantic::{prepare, Mode},
+            FsInput, RuntimeOptions,
+        };
+        let source = include_str!("../../tests/fixtures/transitus/tuple.flx");
+        let parsed = crate::parser::parse(source).unwrap();
+        let prepared = prepare(&parsed, Mode::Script).unwrap();
+        let execute = |enabled, cutoff| {
+            crate::hir_eval::with_registrum(enabled, || {
+                CANCEL_IN_POLLS.set(Some(cutoff));
+                let token = CancellationToken::new();
+                let mut output = Vec::new();
+                let result = prepared.run_with_host_cancellation(
+                    &mut FsInput,
+                    &mut std::io::empty(),
+                    &[],
+                    &mut output,
+                    RuntimeOptions::default(),
+                    &token,
+                );
+                CANCEL_IN_POLLS.set(None);
+                (
+                    result.map(|result| result.status),
+                    output,
+                    token.is_cancelled(),
+                )
+            })
+        };
+        let mut reached_success = false;
+        for cutoff in 0..96 {
+            let reference = execute(false, cutoff);
+            assert_eq!(reference, execute(true, cutoff), "tuple poll {cutoff}");
+            if reference.0.is_ok() {
+                assert_eq!(reference.1, b"((6, 15), 4)\n21\n");
+                reached_success = true;
+                break;
+            }
+            assert!(reference.2);
+        }
+        assert!(reached_success, "all cutoffs were cancelled");
+    }
+
+    #[test]
     fn ordinary_and_controlled_nested_scopes_restore_the_outer_signal() {
         let outer = CancellationToken::new();
         let inner = CancellationToken::new();
@@ -335,3 +653,7 @@ loop(n:n, acc:n):n := ? =>
         assert_eq!(poll(), Err(CANCELLED));
     }
 }
+
+#[cfg(test)]
+#[path = "cancellation/pondus_tests.rs"]
+mod pondus_tests;

@@ -26,7 +26,7 @@ pub(super) fn permutation<T>(
     if let Some(first) = entries.first().map(&key) {
         for entry in entries {
             poll()?;
-            order_metered(first, key(entry)).map_err(admission_error)?;
+            order_metered(first, key(entry), &eval.fuel).map_err(admission_error)?;
         }
     }
     let work =

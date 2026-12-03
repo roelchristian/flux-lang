@@ -177,6 +177,20 @@ fn evaluate_observed(
     // Admit (or decline) the experimental scalar image before any runtime
     // charge, initializer, or host interaction. No replay after selection.
     let executable = super::scalar_vm::admit(program)?;
+    let vm_requested = super::scalar_vm::enabled();
+    #[cfg(feature = "backend-audit")]
+    let request = super::audit::Request::current();
+    #[cfg(feature = "backend-audit")]
+    let audit_counters = (request.is_some() && execution.is_none()).then(Counters::default);
+    #[cfg(feature = "backend-audit")]
+    let execution = execution.or(audit_counters.as_ref());
+    #[cfg(feature = "backend-audit")]
+    let _audit = request.map(|request| {
+        request.observe(
+            execution.expect("audit counters when requested"),
+            vm_requested && executable.is_none(),
+        )
+    });
     // Install even for ordinary nested runs, so their execution is isolated
     // from a calling host's unrelated token.
     let _io = crate::hir_eval::io_budget::Scope::enter();
@@ -219,6 +233,7 @@ fn evaluate_observed(
         suppress_dag: false,
         execution_metrics: execution,
         executable: executable.as_ref(),
+        vm_requested,
         controlled: token.is_some(),
         numerical_metrics: numerical.is_some().then(NumericalMetrics::default),
         resource_watermarks: resource.is_some().then_some(super::ResourceWatermarks {
@@ -256,8 +271,17 @@ fn evaluate_observed(
         }
     }
     let value = if let Some(id) = program.entry {
-        let v = eval.eval(id, 0)?;
-        eval.execute(v, program.node(id).span)?
+        if let Some((image, tail)) = executable
+            .as_ref()
+            .and_then(|images| images.closed_root_action(id))
+        {
+            super::scalar_vm::run_closed_root_action(&mut eval, image, tail, id)?
+        } else {
+            let v = eval.eval(id, 0)?;
+            // A scalar expression result can still reach this legacy driver.
+            eval.record(super::measure::Event::HirRootActionEntry);
+            eval.execute(v, program.node(id).span)?
+        }
     } else {
         V::Unit
     };

@@ -1,0 +1,12 @@
+balance(row:.{wallet:.{debit:z,credit:z},rank:z}):z :=
+    - .debit (.wallet row) .credit (.wallet row)
+tuple_total(pair:((z,z),z)):z := + .2 (.1 pair) .2 pair
+wallet(row:.{wallet:.{debit:z,credit:z},rank:z}):.{debit:z,credit:z} :=
+    .wallet row
+check(row:.{wallet:.{debit:z,credit:z},rank:z}):q := ? =>
+    = .rank row 0z : / .debit (.wallet row) 0z
+    _ : / .debit (.wallet row) .credit (.wallet row)
+!^ =>
+    row := .{rank := 3z, wallet := .{credit := 5z, debit := 24z}}
+    ! print (balance row, tuple_total ((5z, 9z), 13z), .debit (wallet row))
+    ! print (check row)

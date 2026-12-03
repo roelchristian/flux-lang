@@ -20,6 +20,53 @@ enum Leases {
     NamesAndSlots { _lease: MemoryReservation },
     Adopted { _leases: Vec<MemoryReservation> },
 }
+/// An in-progress immutable value buffer, with the complete payload
+/// reserved before any child is evaluated. Finishing transfers that lease;
+/// dropping an incomplete builder releases it with its initialized prefix.
+pub(in crate::hir_eval) struct ValueBuilder<T> {
+    cells: Vec<T>,
+    leases: Leases,
+    width: usize,
+}
+
+impl<T> ValueBuilder<T> {
+    pub(in crate::hir_eval) fn try_slots(width: usize) -> NumericResult<Self> {
+        let lease = reserve_for::<T>(width)?;
+        Self::reserved(width, Leases::Slots { _lease: lease })
+    }
+
+    fn reserved(width: usize, leases: Leases) -> NumericResult<Self> {
+        let mut cells = Vec::new();
+        cells
+            .try_reserve_exact(width)
+            .map_err(|_| "runtime value allocation failed")?;
+        Ok(Self {
+            cells,
+            leases,
+            width,
+        })
+    }
+
+    pub(in crate::hir_eval) fn push<E>(
+        &mut self,
+        input: Result<T, E>,
+        error: impl FnOnce(&'static str) -> E,
+    ) -> Result<(), E> {
+        if self.cells.len() == self.width {
+            return Err(error("checked value count exceeded allocation"));
+        }
+        self.cells.push(input?);
+        Ok(())
+    }
+
+    pub(in crate::hir_eval) fn finish(self) -> NumericResult<SharedValues<T>> {
+        if self.cells.len() != self.width {
+            return Err("checked value count differs from allocation");
+        }
+        Ok(SharedValues::owned(self.cells, self.leases.into()))
+    }
+}
+
 impl<T> Clone for SharedValues<T> {
     fn clone(&self) -> Self {
         Self {
@@ -173,8 +220,8 @@ impl<T> SharedValues<T> {
         inputs: impl IntoIterator<Item = Result<T, E>>,
         error: impl Fn(&'static str) -> E,
     ) -> Result<Self, E> {
-        let lease = reserve_for::<T>(n).map_err(&error)?;
-        Self::try_build_with_slots(n, inputs, lease, error)
+        let builder = ValueBuilder::try_slots(n).map_err(&error)?;
+        Self::collect_started(builder, inputs, error)
     }
     pub(in crate::hir_eval) fn try_build_with_slots<E>(
         n: usize,
@@ -194,20 +241,19 @@ impl<T> SharedValues<T> {
         leases: Leases,
         error: impl Fn(&'static str) -> E,
     ) -> Result<Self, E> {
-        let mut cells = Vec::new();
-        cells
-            .try_reserve_exact(n)
-            .map_err(|_| error("runtime value allocation failed"))?;
+        let builder = ValueBuilder::reserved(n, leases).map_err(&error)?;
+        Self::collect_started(builder, inputs, error)
+    }
+
+    fn collect_started<E>(
+        mut builder: ValueBuilder<T>,
+        inputs: impl IntoIterator<Item = Result<T, E>>,
+        error: impl Fn(&'static str) -> E,
+    ) -> Result<Self, E> {
         for value in inputs {
-            if cells.len() == n {
-                return Err(error("checked value count exceeded allocation"));
-            }
-            cells.push(value?);
+            builder.push(value, &error)?;
         }
-        if cells.len() != n {
-            return Err(error("checked value count differs from allocation"));
-        }
-        Ok(Self::owned(cells, leases.into()))
+        builder.finish().map_err(error)
     }
     #[cfg(test)]
     pub(in crate::hir_eval) fn ptr_eq(a: &Self, b: &Self) -> bool {
@@ -362,6 +408,34 @@ mod tests {
         assert_eq!(result.err(), Some("element failure"));
         assert_eq!(available_memory(), 8);
         assert!(SharedValues::<u64>::try_build(usize::MAX, [], |why| why).is_err());
+    }
+
+    #[test]
+    fn resumable_nested_slots_share_and_release_the_same_preflight_lease() {
+        let _scope = scoped(24);
+        let mut outer = ValueBuilder::<u64>::try_slots(2).unwrap();
+        assert_eq!(available_memory(), 8);
+        assert!(ValueBuilder::<u64>::try_slots(2).is_err());
+        assert_eq!(available_memory(), 8);
+        {
+            let mut partial = ValueBuilder::<u64>::try_slots(1).unwrap();
+            assert_eq!(available_memory(), 0);
+            assert_eq!(
+                partial.push(Err("child failed"), |why| why),
+                Err("child failed")
+            );
+        }
+        assert_eq!(available_memory(), 8);
+        outer.push(Ok(10), |why| why).unwrap();
+        outer.push(Ok(20), |why| why).unwrap();
+        assert_eq!(available_memory(), 8);
+        let result = outer.finish().unwrap();
+        let alias = result.clone();
+        drop(result);
+        assert_eq!(available_memory(), 8);
+        assert_eq!(&*alias, &[10, 20]);
+        drop(alias);
+        assert_eq!(available_memory(), 24);
     }
 
     #[test]

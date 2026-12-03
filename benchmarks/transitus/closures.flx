@@ -1,0 +1,5 @@
+factory(bias:z):z -> z := \x -> + (* x x) bias
+forward(f:~a -> ~a, xs:[~a]):[~a] := @: f xs
+result := factory 7z
+!^ =>
+    ! print (forward result [1z 2z 3z])

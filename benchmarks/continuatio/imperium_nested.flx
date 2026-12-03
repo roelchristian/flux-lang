@@ -1,0 +1,12 @@
+-- The two payload bindings have the same spelling and type, not the same owner.
+pick(input:(b,?z), first:b, second:b):z := ?= input =>
+    (0b,?1 payload) : ? =>
+        first : ? =>
+            second : + payload 1z
+            _ : * (* 8z 8z) 0z
+        _ : + payload 2z
+    (1b,?1 payload) : - payload 1z
+    (_,?0) : 3z
+
+!^ =>
+    ! print (pick (0b,?1 9z) 1b 1b, pick (0b,?1 9z) 0b 0b, pick (1b,?1 9z) 1b 0b, pick (1b,?0) 0b 1b)

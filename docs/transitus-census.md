@@ -1,0 +1,96 @@
+# 0.98.01 Census: who executes an admitted Flux program?
+
+**The checked HIR evaluator remains the default.** Shared startup installs
+global bindings and orders their initializers. With `FLUX_REGISTRUM=1`, an
+independently admitted closed root can construct and force its action through
+the bounded register route; other roots keep the HIR driver. A VM instruction
+in a profile, or a native kernel reached from it, does not establish that the
+VM ran the enclosing program.
+
+From the repository root (Python standard library only):
+
+    python3 -B tools/transitus_census.py
+    python3 -B tools/transitus_census.py --json > census.json
+    python3 -B -m unittest discover -s tools -p test_transitus_census.py
+
+The JSON enumerates each reviewed name, its owner, the **scope of that
+claim** and an evidence pointer. The command fails rather than publishing an
+apparently complete report if a tracked identity changes without review.
+The existing Linux job runs both checks; no extra runner or backend switch
+is needed.
+
+## Read the categories at the stated boundary
+
+| Owner | What the row establishes |
+|---|---|
+| VM-owned | Only the named instruction/activation/return transition in an independently admitted and selected register image. |
+| Native-owned | Rust owns the listed calculation, plan or continuation. This does **not** make callbacks, host entry or the entire operation graph VM-owned. |
+| Mixed | Different parts or admitted domains have different owners. The domain field names the split. |
+| Unsupported | No independent VM owner is established for the entire stated construct. Existing Flux execution is not thereby rejected. Non-executing APIs have their own `noexec` policy rather than counting as cutover blockers. |
+
+Examples in the tracked implementation:
+
+* Cases within admitted bodies can branch in the register loop. General
+  match/recovery selection and binding are reference work; selected arms may
+  enter verified islands. Closed roots separately admit local binds, pure
+  reusable suspension and bounded wildcard scalar-result recovery. Closed
+  tuple construction and projection are limited structural cohorts.
+  The one `sys.pid` leaf uses the shared host adapter and current grant.
+  These are not claims of general actions, patterns, shapes or host effects.
+* The scalar Add payload remains native: Callee::Scalar calls eval.core.
+  The bounded native site admits fourteen additional operation identities
+  across dense, query, stream and closed Optional families, subject to
+  signature and register constraints. Constructio adds dense view permutation
+  and logical-order
+  materialisation; their array layout and checks remain native, and nominal
+  element types still take HIR. Testimonium admits only scalar Optional
+  injection, presence and unwrap; it does not enroll actions or callbacks.
+  Other signatures remain on their original path. Fold only qualifies for
+  the callback/return protocol at an admitted strict-sequence
+  site with an eligible user reducer. The shared seeded scan prefix remains a
+  reference-callback route. Actio's yielded ordinary leaf and final result are
+  native reference-cursor transitions, not VM-owned action execution. See
+  [Nucleus](../benchmarks/NUCLEUS.md) and the
+  [audited route regressions](../tests/tooling/backend_audit.rs).
+* Program preparation is not execution. Running a file, running an admitted
+  HIR program, viewing a REPL value and profiling a prepared program all pass
+  through existing host orchestration; the census does not label them as
+  VM-owned. Plain file execution and `run-hir` share the `cli` witness
+  and opt-in switch; invocation-level tests distinguish those commands.
+  The JSON distinguishes REPL inspection from evaluation.
+* No new backend or timing metrics are introduced here. Reuse [Machina VII
+  execution measurements](../benchmarks/MACHINA_VII.md), native-call
+  counters and independent differential workloads. A sampled counter only
+  witnesses the measured path. Rerun workload and cutover gates on the
+  integrated F.01–F.05 tree; this PR is neither that run nor a production
+  cutover receipt.
+
+## Scope and maintenance
+
+The [reviewed catalogue](transitus-census.tsv) pins **names**, not enum
+ordinals or source line numbers. It covers admitted HIR expressions, call
+targets, local steps, both pattern families, literal representations, each
+canonical CoreOp, checked operation evidence, runtime values, function
+and action variants, effect/stream/query continuation families, machine
+instructions and source origins, and core public execution interfaces.
+Ingress covers the file/REPL and enumerated CLI modes, source/path, prepared
+and admitted HIR APIs and the force/initialization boundaries. Aliases in
+the language registry are not additional operations.
+
+To add a construct in one of those domains, explicitly assign it to an
+ownership policy in the TSV. For a new, genuinely different route, add a
+policy with its admissible domain and an implementation anchor; add an
+independent test or differential witness before claiming more ownership.
+Moving or retiring source requires updating the matching declaration.
+Where a *new* representation introduces a new source type or external
+entry module, add that source to the checker as part of the same review.
+The bounded Rust item reader deliberately rejects unfamiliar syntax in
+tracked enum declarations instead of guessing.
+
+This is a **source coverage inventory**, not coverage of every possible
+program, every host capability or every internal Rust function. The
+eligibility identity checks verify the scalar and native allowlists and the
+native decline arm. A separate check pins disabled-by-default admission and the
+CLI opt-in selector. These checks do not prove arbitrary changes to guards, semantic
+parity, performance or reachability. The category totals count heterogeneous
+source constructs, not workloads or percent complete.

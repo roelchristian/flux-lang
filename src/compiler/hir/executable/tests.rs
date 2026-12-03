@@ -21,6 +21,62 @@ fn with_image(source: &str, run: impl FnOnce(ExecutionIr<'_>, ExecutableModule))
 }
 
 #[test]
+fn transitus_rejects_forged_projection_slot_operand_and_source() {
+    let input = include_str!("../../../../tests/fixtures/transitus/structural.flx");
+    let parsed = crate::parser::parse(input).unwrap();
+    let checked = prepare(&parsed, Mode::Script).unwrap();
+    let ir = checked.execution_ir();
+    let mut image = lower::islands(ir).expect("structural body islands");
+    verify::module(ir, &image).unwrap();
+    let site = image
+        .code
+        .iter()
+        .position(|located| matches!(located.op, Instruction::Project { .. }))
+        .unwrap();
+    let original = image.code[site].clone();
+    let Instruction::Project {
+        dest,
+        operand,
+        field_slot,
+    } = original.op
+    else {
+        unreachable!()
+    };
+    image.code[site].op = Instruction::Project {
+        dest,
+        operand,
+        field_slot: field_slot ^ 1,
+    };
+    assert!(verify::module(ir, &image).is_err());
+    image.code[site].op = Instruction::Project {
+        dest,
+        operand: dest,
+        field_slot,
+    };
+    assert!(verify::module(ir, &image).is_err());
+    image.code[site] = original;
+    image.code[site].source = ExprId(usize::MAX);
+    assert!(verify::module(ir, &image).is_err());
+}
+
+#[test]
+fn transitus_projection_slots_admit_only_bounded_closed_structures() {
+    use crate::types::Row;
+    let integer = Type::Prim(Prim::Z);
+    let open = Type::Record(Row {
+        fields: vec![("x".into(), integer.clone())],
+        tail: Some(1),
+    });
+    assert!(!structural_type(&open));
+    assert!(!structural_type(&Type::Tuple(vec![Type::Action(
+        Box::new(integer.clone())
+    )])));
+    assert!(!structural_type(&Type::Tuple(vec![integer.clone(); 33])));
+    let deep = (0..13).fold(integer, |item, _| Type::Tuple(vec![item]));
+    assert!(!structural_type(&deep));
+}
+
+#[test]
 fn deterministic_module_preserves_tail_arms_and_authored_call_order() {
     with_image(SCALAR, |ir, image| {
         assert_eq!(image, lower::module(ir).unwrap());
@@ -150,7 +206,7 @@ fn declines_unsupported_declarations_and_action_only_modules() {
         let parsed = crate::parser::parse(source).unwrap();
         let prepared = prepare(&parsed, Mode::Script).unwrap();
         assert_eq!(
-            describe(prepared.execution_ir()).unwrap(),
+            describe_body_image(prepared.execution_ir()).unwrap(),
             "executable_ir\tdeclined\n"
         );
     }
@@ -659,3 +715,556 @@ shape(a:array[r]):[n] := dim a
     image.whole_types[usize::from(id)] = original;
     verify::module(ir, &image).unwrap();
 }
+
+#[test]
+fn closed_root_action_owns_a_verified_scalar_tail() {
+    with_image("! =>\n    + 20n 22n\n", |ir, image| {
+        let scope = ir.program().entry.unwrap();
+        let ExprKind::Block {
+            tail: Some(body), ..
+        } = ir.program().node(scope).kind
+        else {
+            panic!("fixture must be an authored action");
+        };
+        assert_eq!(image.closed_root_action(), Some((scope, FunctionId(0))));
+        assert_eq!(image.functions[0].origin, Origin::RootActionTail { scope });
+        assert_eq!(image.code[0].source, body);
+        assert!(describe(ir).unwrap().contains("entry\tclosed_action\n"));
+
+        let mut wrong = lower::module(ir).unwrap();
+        wrong.entry = Some(Entry::ClosedAction {
+            scope: body,
+            tail: FunctionId(0),
+        });
+        assert!(verify::module(ir, &wrong).is_err());
+        wrong.entry = Some(Entry::ClosedAction {
+            scope,
+            tail: FunctionId(1),
+        });
+        assert!(verify::module(ir, &wrong).is_err());
+        let mut wrong = lower::module(ir).unwrap();
+        wrong.functions[0].origin = Origin::Entry;
+        assert!(verify::module(ir, &wrong).is_err());
+        let mut wrong = lower::module(ir).unwrap();
+        wrong.code[0].source = scope;
+        assert!(verify::module(ir, &wrong).is_err());
+        let mut wrong = lower::module(ir).unwrap();
+        wrong.functions[0].result = scalar(&Type::Prim(Prim::Unit)).unwrap();
+        assert!(verify::module(ir, &wrong).is_err());
+
+        let mut malformed = ir.program().clone();
+        let ExprKind::Block { suspended, .. } = &mut malformed.arena[scope.0].kind else {
+            unreachable!();
+        };
+        *suspended = false;
+        // Legacy raw HIR admission is deliberately unchanged. The new
+        // independent executable verifier must reject this stronger claim.
+        let raw = ExecutionIr::admit(&malformed).unwrap();
+        assert!(verify::module(raw, &image)
+            .unwrap_err()
+            .message
+            .contains("plain suspension"));
+        assert!(ExecutableModule::admit(raw).unwrap().is_none());
+    });
+}
+
+#[test]
+fn closed_root_action_declines_other_action_or_binding_contracts() {
+    for source in [
+        "value := 1n\n! =>\n    value\n",
+        "! =>\n    value := [1n]\n    # value\n",
+        "!^ =>\n    ! print 1n\n",
+        "!^ =>\n    1n\n",
+    ] {
+        let parsed = crate::parser::parse(source).unwrap();
+        let prepared = prepare(&parsed, Mode::Script).unwrap();
+        let image = lower::module(prepared.execution_ir());
+        assert!(
+            image.is_none_or(|image| image.closed_root_action().is_none()),
+            "{source}"
+        );
+    }
+}
+
+#[test]
+fn closed_root_locals_verify_storage_order_visibility_and_provenance() {
+    let source = "! =>\n    base := 20n\n    next := + base 2n\n    + base next\n";
+    with_image(source, |ir, image| {
+        assert!(image.closed_root_action().is_some());
+        assert!(image.has_root_locals());
+        let positions = |predicate: fn(&Instruction) -> bool| {
+            image
+                .code
+                .iter()
+                .enumerate()
+                .filter_map(|(index, item)| predicate(&item.op).then_some(index))
+                .collect::<Vec<_>>()
+        };
+        let prepare = positions(|op| matches!(op, Instruction::PrepareRootLocal { .. }));
+        let store = positions(|op| matches!(op, Instruction::StoreRootLocal { .. }));
+        let read = positions(|op| matches!(op, Instruction::ReadRootLocal { .. }));
+        assert_eq!((prepare.len(), store.len(), read.len()), (2, 2, 3));
+        assert!(prepare[0] < store[0] && store[0] < prepare[1]);
+        assert!(prepare[1] < read[0] && read[0] < store[1] && store[1] < read[1]);
+
+        for (at, replacement) in [
+            (
+                prepare[0],
+                Instruction::PrepareRootLocal {
+                    slot: 1,
+                    span: Span::at(9),
+                },
+            ),
+            (
+                prepare[0],
+                Instruction::PrepareRootLocal {
+                    slot: 0,
+                    span: Span::at(0),
+                },
+            ),
+            (
+                store[0],
+                Instruction::StoreRootLocal {
+                    slot: 1,
+                    source: Reg(0),
+                    span: Span::at(9),
+                },
+            ),
+            (
+                store[0],
+                Instruction::StoreRootLocal {
+                    slot: 0,
+                    source: Reg(1),
+                    span: Span::at(9),
+                },
+            ),
+            (
+                read[0],
+                Instruction::ReadRootLocal {
+                    dest: Reg(3),
+                    slot: 1,
+                },
+            ),
+        ] {
+            let mut forged = lower::module(ir).unwrap();
+            forged.code[at].op = replacement;
+            assert!(verify::module(ir, &forged).is_err(), "instruction {at}");
+        }
+        let mut forged = lower::module(ir).unwrap();
+        let result = forged.functions[0].result;
+        forged.functions[0].registers =
+            vec![result; MAX_ROOT_LOCAL_REGISTERS + 1].into_boxed_slice();
+        assert!(verify::module(ir, &forged).is_err());
+        let mut forged = lower::module(ir).unwrap();
+        forged.code.swap(store[0], prepare[1]);
+        assert!(verify::module(ir, &forged).is_err());
+    });
+}
+
+#[test]
+fn closed_root_locals_decline_forward_uses_and_unsupported_blocks() {
+    let mut too_many = "! =>\n".to_owned();
+    for i in 0..=MAX_ROOT_LOCALS {
+        too_many.push_str(&format!("    slot{i} := 1n\n"));
+    }
+    too_many.push_str("    slot0\n");
+    for source in [
+        too_many.as_str(),
+        "! =>\n    value := [1n]\n    # value\n",
+        "! =>\n    inc(x:n):n := + x 1n\n    inc 1n\n",
+        "! =>\n    value := ? 1b 1n 0n\n    value\n",
+    ] {
+        let parsed = crate::parser::parse(source).unwrap();
+        let prepared = prepare(&parsed, Mode::Script).unwrap();
+        assert!(lower::module(prepared.execution_ir()).is_none(), "{source}");
+    }
+    // A wide sequence of shallow definitions exceeds the register
+    // proof without depending on the test thread's frontend stack.
+    let mut register_heavy = "! =>\n".to_owned();
+    for i in 0..MAX_ROOT_LOCALS {
+        register_heavy.push_str(&format!("    slot{i} := + (+ 1n 2n) 3n\n"));
+    }
+    register_heavy.push_str("    slot0\n");
+    let parsed = crate::parser::parse(&register_heavy).unwrap();
+    assert!(lower::module(prepare(&parsed, Mode::Script).unwrap().execution_ir()).is_none());
+
+    let source = "! =>\n    first := 1n\n    second := first\n    second\n";
+    with_image(source, |ir, image| {
+        let mut source = ir.program().clone();
+        let root = source.entry.unwrap();
+        let ExprKind::Block { steps, .. } = &mut source.arena[root.0].kind else {
+            unreachable!()
+        };
+        steps.swap(0, 1);
+        if let Ok(admitted) = ExecutionIr::admit(&source) {
+            assert!(lower::module(admitted).is_none());
+            assert!(verify::module(admitted, &image).is_err());
+        }
+    });
+}
+
+#[test]
+fn closed_root_local_tail_checks_both_edges_and_join_register() {
+    let source = include_str!("../../../../benchmarks/transitus/root-branch.flx");
+    with_image(source, |ir, image| {
+        assert!(image.has_root_locals());
+        assert!(image.closed_root_action().is_some());
+        let mut mutations = Vec::new();
+        for (index, item) in image.code.iter().enumerate() {
+            let replacement = match item.op {
+                Instruction::BranchFalse { cond, .. } => Instruction::BranchFalse {
+                    cond,
+                    next: Pc((index + 1) as u32), // true arm
+                },
+                Instruction::Jump(_) => Instruction::Jump(Pc((index + 1) as u32)), // false arm
+                Instruction::Move { dest, .. } => Instruction::Move { dest, source: dest },
+                _ => continue,
+            };
+            mutations.push((index, item.source, replacement));
+        }
+        assert_eq!(mutations.len(), 4); // one false edge, one join, two writes
+        for (index, source, replacement) in mutations {
+            let mut forged = lower::module(ir).unwrap();
+            forged.code[index].op = replacement;
+            let error = verify::module(ir, &forged).unwrap_err();
+            let diagnostic = error.structured().unwrap();
+            assert_eq!(diagnostic.category, crate::diagnostic::Category::InvalidHir);
+            assert_eq!(diagnostic.primary, ir.program().node(source).span);
+        }
+    });
+}
+
+#[test]
+fn closed_root_local_tail_declines_nested_and_multi_predicate_control() {
+    for tail in [
+        "? (= base 1n) (? (= base 2n) 3n 4n) base",
+        "? =>\n        = base 0n : 0n\n        = base 1n : 1n\n        _ : base",
+        "+ 1n (? (= base 0n) 0n base)",
+    ] {
+        let source = format!("! =>\n    base := 42n\n    {tail}\n");
+        let parsed = crate::parser::parse(&source).unwrap();
+        let prepared = prepare(&parsed, Mode::Script).unwrap();
+        assert!(lower::module(prepared.execution_ir()).is_none(), "{source}");
+    }
+}
+
+#[test]
+fn ordinary_suspension_verifies_owned_body_and_force_operand() {
+    let text = include_str!("../../../../benchmarks/transitus/ordinary-suspension.flx");
+    with_image(text, |ir, image| {
+        let (outer_scope, root) = image.closed_root_action().unwrap();
+        let body = image.action_block(FunctionId(1)).unwrap();
+        assert_ne!(body.scope, outer_scope);
+        assert_eq!(image.nested_action(body.scope), Some(body));
+        assert_ne!(body.function, root);
+        assert!(image.nested_action(outer_scope).is_none());
+        let mut constructs = 0;
+        let mut force_sites = 0;
+        for (pc, located) in image.code.iter().enumerate() {
+            let op = match located.op {
+                Instruction::SuspendBlock { dest, .. } => {
+                    constructs += 1;
+                    Instruction::SuspendBlock {
+                        dest,
+                        function: root,
+                    }
+                }
+                Instruction::ForceBlock { dest, .. } => {
+                    force_sites += 1;
+                    Instruction::ForceBlock { dest, action: dest }
+                }
+                _ => continue,
+            };
+            let mut forged = lower::module(ir).unwrap();
+            forged.code[pc].op = op;
+            let failed = verify::module(ir, &forged).unwrap_err();
+            let diagnostic = failed.structured().unwrap();
+            assert_eq!(diagnostic.primary, ir.program().node(located.source).span);
+        }
+        assert_eq!((constructs, force_sites), (1, 2));
+        let mut forged = lower::module(ir).unwrap();
+        forged.functions[1].origin = Origin::NestedActionBody { scope: outer_scope };
+        assert!(verify::module(ir, &forged).is_err());
+        let mut forged = lower::module(ir).unwrap();
+        let result = forged.functions[1].result;
+        forged.functions[1].registers = vec![result; MAX_ROOT_LOCAL_REGISTERS].into_boxed_slice();
+        assert!(verify::module(ir, &forged).is_err());
+    });
+}
+
+#[test]
+fn direct_scalar_recovery_verifies_owner_registers_and_success_edge() {
+    let source = include_str!("../../../../benchmarks/transitus/root-recovery.flx");
+    with_image(source, |ir, mut image| {
+        let (index, original) = image
+            .code
+            .iter()
+            .enumerate()
+            .find_map(|(i, at)| {
+                matches!(at.op, Instruction::RecoverScalarResult { .. })
+                    .then_some((i, at.op.clone()))
+            })
+            .unwrap();
+        let Instruction::RecoverScalarResult {
+            dest,
+            result,
+            handler,
+            success,
+        } = original
+        else {
+            unreachable!("recovery opcode");
+        };
+        for invalid in [
+            Instruction::RecoverScalarResult {
+                dest,
+                result,
+                handler,
+                success: Pc(success.0 - 1),
+            },
+            Instruction::RecoverScalarResult {
+                dest,
+                result,
+                handler: image.code[index].source,
+                success,
+            },
+            Instruction::RecoverScalarResult {
+                dest,
+                result: dest,
+                handler,
+                success,
+            },
+        ] {
+            image.code[index].op = invalid;
+            assert!(verify::module(ir, &image).is_err());
+        }
+        image.code[index].op = original;
+        verify::module(ir, &image).unwrap();
+
+        // The enter marker is execution evidence, not a skippable annotation.
+        let arm = image
+            .code
+            .iter_mut()
+            .find(|at| at.source == handler && at.op == Instruction::EnterRecoveryArm)
+            .unwrap();
+        arm.op = Instruction::Enter;
+        assert!(verify::module(ir, &image).is_err());
+    });
+}
+
+#[test]
+fn transitus_tuple_rejects_forged_preflight_child_end_and_provenance() {
+    let input = include_str!("../../../../tests/fixtures/transitus/tuple.flx");
+    let parsed = crate::parser::parse(input).unwrap();
+    let checked = prepare(&parsed, Mode::Script).unwrap();
+    let ir = checked.execution_ir();
+    let mut image = lower::islands(ir).expect("tuple body islands");
+    verify::module(ir, &image).unwrap();
+
+    let begin = image
+        .code
+        .iter()
+        .position(|located| matches!(located.op, Instruction::BeginTuple { .. }))
+        .unwrap();
+    assert_eq!(image.code[begin - 1].op, Instruction::Enter);
+    assert_eq!(image.code[begin + 1].op, Instruction::Enter);
+    assert_ne!(image.code[begin + 1].source, image.code[begin].source);
+    let saved = image.code[begin].clone();
+    image.code[begin].op = Instruction::BeginTuple { width: 0 };
+    assert!(verify::module(ir, &image).is_err());
+    image.code[begin] = saved;
+
+    let pushes: Vec<_> = image
+        .code
+        .iter()
+        .enumerate()
+        .filter_map(|(i, located)| {
+            if let Instruction::PushTuple { child } = located.op {
+                Some((i, child))
+            } else {
+                None
+            }
+        })
+        .collect();
+    let (i, original) = pushes[0];
+    assert_ne!(original, pushes[1].1);
+    image.code[i].op = Instruction::PushTuple { child: pushes[1].1 };
+    assert!(verify::module(ir, &image).is_err());
+    image.code[i].op = Instruction::PushTuple { child: original };
+
+    let end = image
+        .code
+        .iter()
+        .position(|located| matches!(located.op, Instruction::FinishTuple { .. }))
+        .unwrap();
+    let original = image.code[end].clone();
+    image.code[end].op = Instruction::FinishTuple {
+        dest: Reg(u16::MAX),
+    };
+    assert!(verify::module(ir, &image).is_err());
+    image.code[end] = original;
+    image.code[end].source = ExprId(usize::MAX);
+    assert!(verify::module(ir, &image).is_err());
+}
+
+#[test]
+fn closed_optional_native_call_rejects_forged_context_evidence() {
+    const SOURCE: &str = "\
+injected(x : z) : ?z := @1 x
+explicit(x : z) : ?z := ?1 x
+present(x : ?z) : b := ?+ x
+extract(x : ?z) : z := ?! x
+";
+    let syntax = crate::parser::parse(SOURCE).unwrap();
+    let prepared = prepare(&syntax, Mode::Script).unwrap();
+    let ir = prepared.execution_ir();
+    let mut image = lower::islands(ir).unwrap();
+    verify::module(ir, &image).unwrap();
+    let present_sites: Vec<_> = image
+        .sites
+        .iter()
+        .enumerate()
+        .filter_map(|(index, site)| match site.callee {
+            Callee::Native(native) if native.operation == CoreOp::Present => {
+                assert_eq!(native.family, crate::hir::KernelFamily::ClosedOptional);
+                Some((index, native))
+            }
+            _ => None,
+        })
+        .collect();
+    let [(index, native), (_, other)] = present_sites.as_slice() else {
+        panic!("expected independent explicit and contextual injection sites");
+    };
+    for forged in [
+        crate::hir::NativeKernelSite {
+            family: crate::hir::KernelFamily::Dense,
+            ..*native
+        },
+        crate::hir::NativeKernelSite {
+            operation: CoreOp::ActionPure,
+            ..*native
+        },
+        crate::hir::NativeKernelSite {
+            operation: CoreOp::Unwrap,
+            ..*native
+        },
+        *other,
+    ] {
+        image.sites[*index].callee = Callee::Native(forged);
+        assert!(verify::module(ir, &image).is_err(), "{forged:?}");
+    }
+    image.sites[*index].callee = Callee::Native(*native);
+    let checked_evidence = image.sites[*index].evidence.clone();
+    image.sites[*index].evidence = Some(crate::core::operation::Operation::ScalarLift);
+    assert!(verify::module(ir, &image)
+        .unwrap_err()
+        .message
+        .contains("evidence"));
+    image.sites[*index].evidence = checked_evidence;
+    verify::module(ir, &image).unwrap();
+}
+
+#[test]
+fn rejects_forged_return_handoffs_without_reclassifying_partial_calls() {
+    let source = "\
+add(a:n,b:n):n := + a b
+partial := @ &add 40n
+answer := + (add 1n 2n) (@ partial 3n)
+";
+    with_image(source, |ir, mut image| {
+        let find_call = |want: fn(Callee) -> bool, transfers| {
+            image
+                .code
+                .iter()
+                .position(|instruction| match instruction.op {
+                    Instruction::Call { site, resume, .. } => {
+                        want(image.sites[site.0 as usize].callee) && resume.is_some() == transfers
+                    }
+                    _ => false,
+                })
+                .unwrap()
+        };
+        let immediate = find_call(|callee| matches!(callee, Callee::Indirect), false);
+        let direct = find_call(|callee| matches!(callee, Callee::Direct(_)), true);
+        let indirect = find_call(|callee| matches!(callee, Callee::Indirect), true);
+        for pc in [direct, indirect] {
+            let previous = image.code[pc].op.clone();
+            let Instruction::Call { dest, site, .. } = previous else {
+                unreachable!();
+            };
+            let other_call = if pc == direct { indirect } else { direct };
+            for resume in [
+                None,
+                Some(Pc(pc as u32 + 1)),
+                Some(Pc(other_call as u32 + 2)),
+                Some(image.functions[0].start),
+                Some(Pc(u32::MAX)),
+            ] {
+                image.code[pc].op = Instruction::Call { dest, site, resume };
+                let err = verify::module(ir, &image).unwrap_err();
+                assert!(err.message.contains("call continuation"), "{err:?}");
+            }
+            image.code[pc].op = Instruction::Call {
+                dest: Reg(dest.0 ^ 1),
+                site,
+                resume: Some(Pc(pc as u32 + 2)),
+            };
+            assert!(verify::module(ir, &image)
+                .unwrap_err()
+                .message
+                .contains("destination"));
+            image.code[pc].op = previous;
+        }
+        let Instruction::Call { resume, .. } = &mut image.code[immediate].op else {
+            unreachable!();
+        };
+        *resume = Some(Pc(immediate as u32 + 2));
+        assert!(verify::module(ir, &image)
+            .unwrap_err()
+            .message
+            .contains("call continuation"));
+    });
+}
+
+#[test]
+fn closed_action_cannot_claim_a_scalar_return_handoff() {
+    let source = include_str!("../../../../benchmarks/transitus/ordinary-suspension.flx");
+    with_image(source, |ir, mut image| {
+        assert!(image.closed_root_action().is_some());
+        assert!(image
+            .code
+            .iter()
+            .any(|at| matches!(at.op, Instruction::ForceBlock { .. })));
+        let (pc, call) = image
+            .code
+            .iter_mut()
+            .enumerate()
+            .find_map(|(pc, at)| {
+                matches!(at.op, Instruction::Call { .. }).then_some((pc, &mut at.op))
+            })
+            .unwrap();
+        let Instruction::Call { site, resume, .. } = call else {
+            unreachable!()
+        };
+        let site = *site;
+        assert!(resume.is_none());
+        *resume = Some(Pc(pc as u32 + 2));
+        assert!(verify::module(ir, &image)
+            .unwrap_err()
+            .message
+            .contains("call continuation"));
+
+        // Reject the cross-protocol call itself, not just the forged PC
+        // or the scalar descriptor's mismatched authored operand count.
+        let Instruction::Call { resume, .. } = &mut image.code[pc].op else {
+            unreachable!()
+        };
+        *resume = None;
+        image.sites[site.0 as usize].callee = Callee::Indirect;
+        assert!(verify::module(ir, &image)
+            .unwrap_err()
+            .message
+            .contains("ordinary call cannot share a closed action owner"));
+    });
+}
+
+mod imperium;

@@ -3,6 +3,7 @@ mod support;
 
 mod aesthetics;
 mod applicatio;
+mod backend_audit;
 mod canon;
 mod cli;
 mod constantia;
@@ -17,3 +18,5 @@ mod puncta;
 
 mod ordinatio;
 mod syntax_policy;
+
+mod transitus_structural;

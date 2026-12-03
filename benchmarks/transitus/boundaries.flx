@@ -1,0 +1,15 @@
+error ::
+    | bad z
+    | missing
+
+inner(x: z): z ^ error := ^ =>
+    ? (= x 0z) (^: (bad x)) (* 2z x)
+
+outer(x: z): z ^ error := ^ =>
+    handled := ^= (inner x) =>
+        bad _ : 19z
+        missing : ^: missing
+    + 1z handled
+
+!^ =>
+    ! print (outer 0z, outer 5z)

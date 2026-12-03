@@ -1,0 +1,6 @@
+add : z -> z -> z => + $1 $2
+:type add 20z 22z
+add 20z 22z
+rejected := 0z;
+add 1z 2z
+:quit

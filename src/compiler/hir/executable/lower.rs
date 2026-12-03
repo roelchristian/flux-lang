@@ -20,6 +20,10 @@ struct Lower<'a> {
     image: ExecutableModule,
     symbols: HashMap<SymbolId, FunctionId>,
     globals: HashMap<SymbolId, GlobalSlot>,
+    root_locals: HashMap<SymbolId, u16>,
+    root_locals_frame: bool,
+    root_tail: Option<ExprId>,
+    recovery_handler: Option<ExprId>,
     decls: Vec<Decl>,
     literal_bytes: usize,
     callable_types: HashMap<&'a Type, Ty>,
@@ -42,6 +46,17 @@ pub(super) fn module(ir: ExecutionIr<'_>) -> Option<ExecutableModule> {
     for i in 0..lower.decls.len() {
         let function = lower.emit_body(i)?;
         lower.image.functions.push(function);
+    }
+    if lower.declares_nested_action()
+        && lower
+            .image
+            .functions
+            .iter()
+            .map(Function::register_count)
+            .sum::<usize>()
+            > MAX_ROOT_LOCAL_REGISTERS
+    {
+        return None;
     }
     Some(lower.image)
 }
@@ -73,12 +88,22 @@ impl<'a> Lower<'a> {
             },
             symbols: HashMap::new(),
             globals: HashMap::new(),
+            root_locals: HashMap::new(),
+            root_locals_frame: false,
+            root_tail: None,
+            recovery_handler: None,
             decls: Vec::new(),
             literal_bytes: 0,
             callable_types: HashMap::new(),
             whole_types: HashMap::new(),
             active_owner: None,
         }
+    }
+
+    fn declares_nested_action(&self) -> bool {
+        self.decls
+            .get(1)
+            .is_some_and(|decl| matches!(decl.origin, Origin::NestedActionBody { .. }))
     }
 
     fn emit_body(&mut self, index: usize) -> Option<Function> {
@@ -102,8 +127,41 @@ impl<'a> Lower<'a> {
             .islands
             .then(|| (origin, body, variables.clone()));
         let start = self.pc();
+        self.root_locals.clear();
+        self.root_locals_frame = false;
+        self.root_tail = None;
+        self.recovery_handler = None;
+        if let Origin::RootActionTail { scope } = origin {
+            let ExprKind::Block { steps, .. } = &self.source.node(scope).kind else {
+                return None;
+            };
+            self.root_locals_frame = !steps.is_empty();
+            for step in steps {
+                let (definition, slot) = root_local_definition(self.source, scope, step)?;
+                let span = definition.span;
+                self.emit(
+                    definition.body,
+                    Instruction::PrepareRootLocal { slot, span },
+                )?;
+                let value = self.expr(definition.body, &locals, &mut registers, 0, None)?;
+                self.emit(
+                    definition.body,
+                    Instruction::StoreRootLocal {
+                        slot,
+                        source: value,
+                        span,
+                    },
+                )?;
+                if self.root_locals.insert(definition.symbol, slot).is_some() {
+                    return None;
+                }
+            }
+            self.root_tail = Some(body);
+        }
         let last = self.expr(body, &locals, &mut registers, 0, None)?;
-        if registers[usize::from(last.0)] != result {
+        if registers[usize::from(last.0)] != result
+            || self.root_locals_frame && registers.len() > MAX_ROOT_LOCAL_REGISTERS
+        {
             return None;
         }
         self.emit(body, Instruction::Return(last))?;
@@ -121,6 +179,16 @@ impl<'a> Lower<'a> {
     fn ty(&mut self, ty: &'a Type) -> Option<Ty> {
         if let Some(ty) = scalar(ty) {
             return Some(ty);
+        }
+        if self.root_locals_frame {
+            if let Some(ty) = scalar_result(ty) {
+                return Some(ty);
+            }
+        }
+        if self.root_locals_frame && self.declares_nested_action() {
+            if let Some(ty) = suspension_type(ty) {
+                return Some(ty);
+            }
         }
         if let Some((_, _, variables)) = &self.active_owner {
             if let Type::Var(id) = ty {
@@ -147,9 +215,7 @@ impl<'a> Lower<'a> {
         if let Some(id) = self.whole_types.get(ty) {
             return Some(*id);
         }
-        if self.image.whole_types.len() == MAX_WHOLE_TYPES
-            || !super::super::kernel_call::native_whole_type(ty)
-        {
+        if self.image.whole_types.len() == MAX_WHOLE_TYPES || !vm_whole_type(ty) {
             return None;
         }
         let id = Ty::Whole(self.image.whole_types.len() as u16);
@@ -230,6 +296,54 @@ impl<'a> Lower<'a> {
                     result,
                     variables: Vec::new(),
                 });
+            } else if let (
+                true,
+                Type::Action(result),
+                ExprKind::Block {
+                    suspended: true,
+                    steps,
+                    tail: Some(tail),
+                },
+            ) = (self.source.groups.is_empty(), &node.ty, &node.kind)
+            {
+                // No globals or formals. Only the separately checked,
+                // ordered scalar binding prefix can introduce root slots.
+                if steps.len() > MAX_ROOT_LOCALS
+                    || !matches!(result.as_ref(), Type::Prim(Prim::N | Prim::Unit))
+                    || self.source.node(*tail).ty != **result
+                {
+                    return None;
+                }
+                self.image.entry = Some(Entry::ClosedAction {
+                    scope: body,
+                    tail: FunctionId(0),
+                });
+                self.decls.push(Decl {
+                    origin: Origin::RootActionTail { scope: body },
+                    body: *tail,
+                    formals: Vec::new(),
+                    inputs: Vec::new(),
+                    result: scalar(result)?,
+                    variables: Vec::new(),
+                });
+                // Assign the held block body once, independent of the
+                // number of times the stored action is explicitly forced.
+                for step in steps {
+                    let (def, _) = root_local_definition(self.source, body, step)?;
+                    if let Some((tail, result)) = nested_action_body(self.source, def.body) {
+                        if self.decls.len() != 1 {
+                            return None;
+                        }
+                        self.decls.push(Decl {
+                            origin: Origin::NestedActionBody { scope: def.body },
+                            body: tail,
+                            formals: Vec::new(),
+                            inputs: Vec::new(),
+                            result,
+                            variables: Vec::new(),
+                        });
+                    }
+                }
             } else if reference_entry(node) && !self.decls.is_empty() {
                 self.image.entry = Some(Entry::Reference(body));
             } else {
@@ -272,7 +386,11 @@ impl<'a> Lower<'a> {
         depth: usize,
         assigned: Option<Reg>,
     ) -> Option<Reg> {
-        if depth >= MAX_DEPTH {
+        let nested_action = self.declares_nested_action();
+        if depth >= MAX_DEPTH
+            || self.root_locals_frame && depth >= MAX_ROOT_LOCAL_DEPTH
+            || nested_action && depth >= MAX_SUSPENDED_BODY_DEPTH
+        {
             return None;
         }
         let node = self.source.node(id);
@@ -287,7 +405,12 @@ impl<'a> Lower<'a> {
             registers.push(ty);
             reg
         };
-        self.emit(id, Instruction::Enter)?;
+        let entry = if self.recovery_handler == Some(id) {
+            Instruction::EnterRecoveryArm
+        } else {
+            Instruction::Enter
+        };
+        self.emit(id, entry)?;
         match &node.kind {
             ExprKind::Literal(literal) => {
                 // Keep the exact admitted token. Runtime policy still decides
@@ -302,6 +425,13 @@ impl<'a> Lower<'a> {
                     literal: literal.clone(),
                 });
                 self.emit(id, Instruction::Constant { dest, value })?;
+            }
+            ExprKind::Load(symbol) if self.root_locals_frame => {
+                let slot = *self.root_locals.get(symbol)?;
+                if !root_local_read(self.source, id, slot) {
+                    return None;
+                }
+                self.emit(id, Instruction::ReadRootLocal { dest, slot })?;
             }
             ExprKind::Load(symbol) => {
                 let binding = if let Some(reg) = locals.get(symbol) {
@@ -319,6 +449,136 @@ impl<'a> Lower<'a> {
                     return None;
                 }
                 self.emit(id, Instruction::Reference { dest, function })?;
+            }
+            ExprKind::Block {
+                suspended: true, ..
+            } if self.root_locals_frame && nested_action && depth == 0 => {
+                let function = FunctionId(1);
+                if self.root_tail.is_some()
+                    || self.decls[1].origin != (Origin::NestedActionBody { scope: id })
+                {
+                    return None;
+                }
+                self.emit(id, Instruction::SuspendBlock { dest, function })?;
+            }
+            ExprKind::Call(Target::Builtin(CoreOp::Execute), _)
+                if self.root_locals_frame && HostLeafSite::admit(self.source, id).is_some() =>
+            {
+                let site = HostLeafSite::admit(self.source, id)?;
+                let bound = if nested_action {
+                    MAX_SUSPENDED_BODY_DEPTH
+                } else {
+                    MAX_ROOT_LOCAL_DEPTH
+                };
+                if depth + 1 >= bound {
+                    return None;
+                }
+                let Ty::Scalar(result) = ty else {
+                    return None;
+                };
+                let action = Reg(u16::try_from(registers.len()).ok()?);
+                registers.push(Ty::Suspended(result));
+                // Honor the constructor's authored evaluation and guard
+                // separately from the outer force and its cancellation polls.
+                self.emit(site.operand, Instruction::Enter)?;
+                self.emit(
+                    site.operand,
+                    Instruction::ConstructHostLeaf { dest: action, site },
+                )?;
+                self.emit(site.operand, Instruction::Finish(action))?;
+                self.emit(id, Instruction::ForceHostLeaf { dest, action, site })?;
+            }
+            ExprKind::Call(Target::Builtin(CoreOp::Execute), args)
+                if self.root_locals_frame && nested_action =>
+            {
+                let [source] = args.as_slice() else {
+                    return None;
+                };
+                let Ty::Scalar(result) = ty else {
+                    return None;
+                };
+                if self.decls[1].result != ty
+                    || suspension_type(&self.source.node(*source).ty) != Some(Ty::Suspended(result))
+                    || !matches!(self.source.node(*source).kind, ExprKind::Load(_))
+                    || node.lift_mode.is_some()
+                    || !matches!(&node.evidence, Some(Operation::Builtin(name)) if name == "!")
+                {
+                    return None;
+                }
+                let action = self.expr(*source, locals, registers, depth + 1, None)?;
+                self.emit(id, Instruction::ForceBlock { dest, action })?;
+            }
+            ExprKind::Tuple(items) if self.image.islands => {
+                let Type::Tuple(types) = &node.ty else {
+                    return None;
+                };
+                if !structural_type(&node.ty) || items.len() != types.len() {
+                    return None;
+                }
+                self.emit(
+                    id,
+                    Instruction::BeginTuple {
+                        width: items.len() as u8,
+                    },
+                )?;
+                for (&child, expected) in items.iter().zip(types) {
+                    if &self.source.node(child).ty != expected {
+                        return None;
+                    }
+                    let child = self.expr(child, locals, registers, depth + 1, None)?;
+                    self.emit(id, Instruction::PushTuple { child })?;
+                }
+                self.emit(id, Instruction::FinishTuple { dest })?;
+            }
+            ExprKind::Call(Target::Projection(field), args) if self.image.islands => {
+                let &[child] = args.as_slice() else {
+                    return None;
+                };
+                let field_slot =
+                    structural_projection(&self.source.node(child).ty, field, &node.ty)?;
+                let operand = self.expr(child, locals, registers, depth + 1, None)?;
+                self.emit(
+                    id,
+                    Instruction::Project {
+                        dest,
+                        operand,
+                        field_slot,
+                    },
+                )?;
+            }
+            ExprKind::Call(Target::Builtin(CoreOp::ResultSuccess | CoreOp::ResultFailure), _)
+                if self.root_locals_frame =>
+            {
+                let payload = scalar_result_operand(self.source, id)?;
+                let payload = self.expr(payload, locals, registers, depth + 1, None)?;
+                self.emit(id, Instruction::WrapScalarResult { dest, payload })?;
+            }
+            ExprKind::Recover { result, arms }
+                if self.root_locals_frame && depth == 0 && self.root_tail == Some(id) =>
+            {
+                let handler = scalar_recovery_handler(self.source, id, *result, arms)?;
+                let result = self.expr(*result, locals, registers, depth + 1, None)?;
+                let branch = self.emit(
+                    id,
+                    Instruction::RecoverScalarResult {
+                        dest,
+                        result,
+                        handler,
+                        success: Pc(0),
+                    },
+                )?;
+                self.recovery_handler = Some(handler);
+                let source = self.expr(handler, locals, registers, depth + 1, None)?;
+                self.recovery_handler = None;
+                self.emit(id, Instruction::Move { dest, source })?;
+                let success = self.pc();
+                self.image.code[branch.0 as usize].op = Instruction::RecoverScalarResult {
+                    dest,
+                    result,
+                    handler,
+                    success,
+                };
+                return Some(dest);
             }
             ExprKind::Call(target, args) => {
                 if node.lift_mode.is_some_and(|mode| mode != LiftMode::Scalar) {
@@ -394,6 +654,11 @@ impl<'a> Lower<'a> {
                     }
                     _ => return None,
                 };
+                if matches!(self.image.entry, Some(Entry::ClosedAction { .. }))
+                    && matches!(callee, Callee::Direct(_) | Callee::Indirect)
+                {
+                    return None;
+                }
                 let operands = OperandWindow::new(registers.len(), args.len())?;
                 for arg in args {
                     registers.push(self.ty(&self.source.node(*arg).ty)?);
@@ -411,12 +676,23 @@ impl<'a> Lower<'a> {
                 for (&arg, reg) in args.iter().zip(operands.iter()) {
                     self.expr(arg, locals, registers, depth + 1, Some(reg))?;
                 }
-                self.emit(id, Instruction::Call { dest, site })?;
+                let resume = (matches!(ty, Ty::Scalar(_))
+                    && matches!(callee, Callee::Direct(_) | Callee::Indirect))
+                .then(|| Pc(self.pc().0 + 2)); // after this Call and its Finish
+                self.emit(id, Instruction::Call { dest, site, resume })?;
             }
             ExprKind::Cases {
                 branches,
                 otherwise,
             } => {
+                // The bounded inline scratch can skip unselected register
+                // gaps without a tracked allocation. Only the authored tail,
+                // reached after every local store, gets one two-way choice.
+                if self.root_locals_frame
+                    && (depth != 0 || self.root_tail != Some(id) || branches.len() != 1)
+                {
+                    return None;
+                }
                 let mut joins = Vec::with_capacity(branches.len());
                 for (predicate, arm) in branches {
                     let cond = self.expr(*predicate, locals, registers, depth + 1, None)?;

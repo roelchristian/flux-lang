@@ -3,6 +3,9 @@
 //! also proves register initialization: every read consumes a verified
 //! formal, global, or completed child; an arm-local register cannot escape
 //! except through its case result move.
+#[cfg(test)]
+mod tests;
+
 use super::*;
 use crate::{
     hir::{Definition, ExprKind, HirProgram, Target},
@@ -40,6 +43,10 @@ struct Frame<'a> {
     owner: Owner<'a>,
     info: &'a Function,
     next_register: usize,
+    root_locals: HashMap<SymbolId, (u16, Ty)>,
+    root_locals_frame: bool,
+    checking_root_tail: bool,
+    recovery_handler: Option<ExprId>,
 }
 
 impl<'a> Verify<'a> {
@@ -82,9 +89,7 @@ impl<'a> Verify<'a> {
         }
         let mut whole_types = HashMap::new();
         for (index, ty) in image.whole_types.iter().enumerate() {
-            if !super::super::kernel_call::native_whole_type(ty)
-                || whole_types.insert(ty, Ty::Whole(index as u16)).is_some()
-            {
+            if !vm_whole_type(ty) || whole_types.insert(ty, Ty::Whole(index as u16)).is_some() {
                 return Err(invalid("unsupported or duplicate whole register type"));
             }
         }
@@ -129,6 +134,80 @@ impl<'a> Verify<'a> {
                 if body == entry
                     && !result.owners.is_empty()
                     && reference_entry(source.node(body)) => {}
+            (Some(root), Some(Entry::ClosedAction { scope, tail })) => {
+                if root != scope || tail != FunctionId(0) || !source.groups.is_empty() {
+                    return Err(invalid("closed action does not own the only root entry"));
+                }
+                let root = source.node(root);
+                let (
+                    Type::Action(expected),
+                    ExprKind::Block {
+                        suspended: true,
+                        steps,
+                        tail: Some(body),
+                    },
+                ) = (&root.ty, &root.kind)
+                else {
+                    return Err(invalid("closed root does not name a plain suspension"));
+                };
+                let function = image
+                    .functions
+                    .first()
+                    .ok_or_else(|| invalid("missing closed root tail"))?;
+                if steps.len() > MAX_ROOT_LOCALS
+                    || !steps.is_empty() && function.registers.len() > MAX_ROOT_LOCAL_REGISTERS
+                    || !matches!(expected.as_ref(), Type::Prim(Prim::N | Prim::Unit))
+                    || source.node(*body).ty != **expected
+                    || function.origin != (Origin::RootActionTail { scope })
+                    || function.arity != 0
+                    || !function.variables.is_empty()
+                    || Some(function.result) != scalar(expected)
+                {
+                    return Err(invalid("closed root tail owner or signature mismatch"));
+                }
+                // The instruction walk separately verifies authored
+                // definition order, slot readiness and the tail body.
+                result.owners.push(Owner {
+                    origin: function.origin,
+                    body: *body,
+                    formals: &[],
+                });
+                // Derive the nested owner from the admitted source, not
+                // from the emitter's function ordering or operand encoding.
+                for step in steps {
+                    let (definition, _) = root_local_definition(source, scope, step)
+                        .ok_or_else(|| invalid("unsupported definition in closed root"))?;
+                    let Some((body, ty)) = nested_action_body(source, definition.body) else {
+                        continue;
+                    };
+                    if result.owners.len() != 1 {
+                        return Err(invalid("a root can own only one nested suspension"));
+                    }
+                    let nested = image
+                        .functions
+                        .get(1)
+                        .ok_or_else(|| invalid("missing nested action body"))?;
+                    let origin = Origin::NestedActionBody {
+                        scope: definition.body,
+                    };
+                    if nested.origin != origin
+                        || nested.arity != 0
+                        || !nested.variables.is_empty()
+                        || nested.result != ty
+                        || nested.register_count()
+                            > MAX_ROOT_LOCAL_REGISTERS - function.register_count()
+                    {
+                        return Err(invalid(
+                            "nested action body owner, signature or scratch bound mismatch",
+                        ));
+                    }
+                    result.owners.push(Owner {
+                        origin,
+                        body,
+                        formals: &[],
+                    });
+                }
+            }
             (Some(body), Some(Entry::Scalar(entry))) if entry.0 as usize == result.owners.len() => {
                 let function = image
                     .functions
@@ -267,12 +346,29 @@ impl<'a> Verify<'a> {
         Ok(())
     }
 
+    fn nested_owner(&self) -> Option<Owner<'_>> {
+        self.owners
+            .get(1)
+            .copied()
+            .filter(|owner| matches!(owner.origin, Origin::NestedActionBody { .. }))
+    }
+
     fn frame_type(&self, ty: &Type, frame: &Frame<'_>) -> Option<Ty> {
         if self.image.islands {
             return scalar(ty).or_else(|| match ty {
                 Type::Var(id) if frame.info.variables.contains(id) => Some(Ty::Variable(*id)),
                 _ => self.whole_types.get(ty).copied(),
             });
+        }
+        if frame.root_locals_frame {
+            if let Some(ty) = scalar_result(ty) {
+                return Some(ty);
+            }
+        }
+        if frame.root_locals_frame && self.nested_owner().is_some() {
+            if let Some(ty) = suspension_type(ty) {
+                return Some(ty);
+            }
         }
         self.ty(ty)
     }
@@ -368,8 +464,52 @@ impl<'a> Verify<'a> {
                 owner,
                 info,
                 next_register: owner.formals.len(),
+                root_locals: HashMap::new(),
+                root_locals_frame: false,
+                checking_root_tail: false,
+                recovery_handler: None,
             };
+            if let Origin::RootActionTail { scope } = owner.origin {
+                let ExprKind::Block { steps, .. } = &self.source.node(scope).kind else {
+                    return Err(invalid("missing checked root block"));
+                };
+                frame.root_locals_frame = !steps.is_empty();
+                for step in steps {
+                    let (definition, slot) = root_local_definition(self.source, scope, step)
+                        .ok_or_else(|| invalid("unsupported definition in closed root"))?;
+                    let span = definition.span;
+                    self.expect(
+                        definition.body,
+                        &frame,
+                        Instruction::PrepareRootLocal { slot, span },
+                    )?;
+                    let value = self.expression(definition.body, &mut frame, 0, None)?;
+                    self.expect(
+                        definition.body,
+                        &frame,
+                        Instruction::StoreRootLocal {
+                            slot,
+                            source: value,
+                            span,
+                        },
+                    )?;
+                    let ty = self
+                        .frame_type(&definition.scheme.ty, &frame)
+                        .ok_or_else(|| invalid("invalid root binding type"))?;
+                    if frame
+                        .root_locals
+                        .insert(definition.symbol, (slot, ty))
+                        .is_some()
+                    {
+                        return Err(invalid("duplicate root binding"));
+                    }
+                }
+                frame.checking_root_tail = true;
+            }
             let result = self.expression(owner.body, &mut frame, 0, None)?;
+            if info.registers.get(usize::from(result.0)) != Some(&info.result) {
+                return Err(invalid("function return register type mismatch"));
+            }
             self.expect(owner.body, &frame, Instruction::Return(result))?;
             if self.pc != end || frame.next_register != info.registers.len() {
                 return Err(invalid("unowned instruction or register in function"));
@@ -419,7 +559,11 @@ impl<'a> Verify<'a> {
     ) -> Result<Reg, Error> {
         let node = self.source.node(id);
         let invalid = |message| diagnose(node.span, message);
-        if depth >= MAX_DEPTH {
+        let nested = self.nested_owner().map(|owner| owner.origin);
+        if depth >= MAX_DEPTH
+            || frame.root_locals_frame && depth >= MAX_ROOT_LOCAL_DEPTH
+            || nested.is_some() && depth >= MAX_SUSPENDED_BODY_DEPTH
+        {
             return Err(invalid("expression nesting exceeds executable limit"));
         }
         let Some(ty) = self.frame_type(&node.ty, frame) else {
@@ -436,7 +580,12 @@ impl<'a> Verify<'a> {
         if frame.info.registers.get(usize::from(dest.0)) != Some(&ty) {
             return Err(invalid("missing or incorrectly typed destination register"));
         }
-        self.expect(id, frame, Instruction::Enter)?;
+        let entry = if frame.recovery_handler == Some(id) {
+            Instruction::EnterRecoveryArm
+        } else {
+            Instruction::Enter
+        };
+        self.expect(id, frame, entry)?;
 
         match &node.kind {
             ExprKind::Literal(literal) => {
@@ -458,6 +607,16 @@ impl<'a> Verify<'a> {
                 }
                 self.constant += 1;
                 self.expect(id, frame, Instruction::Constant { dest, value })?;
+            }
+            ExprKind::Load(symbol) if frame.root_locals_frame => {
+                let (slot, expected) = *frame
+                    .root_locals
+                    .get(symbol)
+                    .ok_or_else(|| invalid("read of an uninitialized or captured root local"))?;
+                if expected != ty || !root_local_read(self.source, id, slot) {
+                    return Err(invalid("invalid root local slot or type"));
+                }
+                self.expect(id, frame, Instruction::ReadRootLocal { dest, slot })?;
             }
             ExprKind::Load(symbol) => {
                 let (binding, expected) = if let Some(i) =
@@ -503,6 +662,163 @@ impl<'a> Verify<'a> {
                 }
                 self.expect(id, frame, Instruction::Reference { dest, function })?;
             }
+            ExprKind::Block {
+                suspended: true, ..
+            } if frame.root_locals_frame && depth == 0 => {
+                if nested != Some(Origin::NestedActionBody { scope: id })
+                    || frame.checking_root_tail
+                    || suspension_type(&node.ty) != Some(ty)
+                {
+                    return Err(invalid(
+                        "suspension does not name the checked local action owner",
+                    ));
+                }
+                self.expect(
+                    id,
+                    frame,
+                    Instruction::SuspendBlock {
+                        dest,
+                        function: FunctionId(1),
+                    },
+                )?;
+            }
+            ExprKind::Call(Target::Builtin(CoreOp::Execute), _)
+                if frame.root_locals_frame && HostLeafSite::admit(self.source, id).is_some() =>
+            {
+                let site = HostLeafSite::admit(self.source, id)
+                    .ok_or_else(|| invalid("unsupported host leaf contract"))?;
+                let bound = if nested.is_some() {
+                    MAX_SUSPENDED_BODY_DEPTH
+                } else {
+                    MAX_ROOT_LOCAL_DEPTH
+                };
+                if depth + 1 >= bound {
+                    return Err(invalid("host operand exceeds executable depth proof"));
+                }
+                let Ty::Scalar(result) = ty else {
+                    return Err(invalid("host leaf has a non-scalar result"));
+                };
+                let action = Reg(u16::try_from(frame.next_register)
+                    .map_err(|_| invalid("host action register overflow"))?);
+                if frame.info.registers.get(frame.next_register) != Some(&Ty::Suspended(result)) {
+                    return Err(invalid("invalid typed host action register"));
+                }
+                frame.next_register += 1;
+                self.expect(site.operand, frame, Instruction::Enter)?;
+                self.expect(
+                    site.operand,
+                    frame,
+                    Instruction::ConstructHostLeaf { dest: action, site },
+                )?;
+                self.expect(site.operand, frame, Instruction::Finish(action))?;
+                self.expect(id, frame, Instruction::ForceHostLeaf { dest, action, site })?;
+            }
+            ExprKind::Call(Target::Builtin(CoreOp::Execute), args)
+                if frame.root_locals_frame && nested.is_some() =>
+            {
+                let [source] = args.as_slice() else {
+                    return Err(invalid("block force requires exactly one operand"));
+                };
+                let Ty::Scalar(result) = ty else {
+                    return Err(invalid("block force requires a scalar result"));
+                };
+                let operand = self.source.node(*source);
+                if self.image.functions[1].result != ty
+                    || suspension_type(&operand.ty) != Some(Ty::Suspended(result))
+                    || !matches!(operand.kind, ExprKind::Load(_))
+                    || node.lift_mode.is_some()
+                    || !matches!(&node.evidence, Some(Operation::Builtin(name)) if name == "!")
+                {
+                    return Err(invalid(
+                        "force does not read the checked action with its exact result type",
+                    ));
+                }
+                let action = self.expression(*source, frame, depth + 1, None)?;
+                self.expect(id, frame, Instruction::ForceBlock { dest, action })?;
+            }
+            ExprKind::Tuple(items) if self.image.islands => {
+                let Type::Tuple(types) = &node.ty else {
+                    return Err(invalid("tuple result lacks a closed tuple type"));
+                };
+                if !structural_type(&node.ty) || items.len() != types.len() {
+                    return Err(invalid(
+                        "tuple operands do not match the closed result type",
+                    ));
+                }
+                self.expect(
+                    id,
+                    frame,
+                    Instruction::BeginTuple {
+                        width: items.len() as u8,
+                    },
+                )?;
+                for (&child, expected) in items.iter().zip(types) {
+                    if &self.source.node(child).ty != expected {
+                        return Err(invalid("tuple operand type mismatch"));
+                    }
+                    let child = self.expression(child, frame, depth + 1, None)?;
+                    self.expect(id, frame, Instruction::PushTuple { child })?;
+                }
+                self.expect(id, frame, Instruction::FinishTuple { dest })?;
+            }
+            ExprKind::Call(Target::Projection(field), args) if self.image.islands => {
+                let &[child] = args.as_slice() else {
+                    return Err(invalid("invalid structural projection arity"));
+                };
+                let field_slot =
+                    structural_projection(&self.source.node(child).ty, field, &node.ty)
+                        .ok_or_else(|| invalid("invalid structural projection field or result"))?;
+                let operand = self.expression(child, frame, depth + 1, None)?;
+                self.expect(
+                    id,
+                    frame,
+                    Instruction::Project {
+                        dest,
+                        operand,
+                        field_slot,
+                    },
+                )?;
+            }
+            ExprKind::Call(Target::Builtin(CoreOp::ResultSuccess | CoreOp::ResultFailure), _)
+                if frame.root_locals_frame =>
+            {
+                let payload = scalar_result_operand(self.source, id)
+                    .ok_or_else(|| invalid("invalid closed scalar Result constructor"))?;
+                let payload = self.expression(payload, frame, depth + 1, None)?;
+                self.expect(id, frame, Instruction::WrapScalarResult { dest, payload })?;
+            }
+            ExprKind::Recover { result, arms }
+                if frame.root_locals_frame && depth == 0 && frame.checking_root_tail =>
+            {
+                let handler = scalar_recovery_handler(self.source, id, *result, arms)
+                    .ok_or_else(|| invalid("invalid closed wildcard recovery"))?;
+                let result = self.expression(*result, frame, depth + 1, None)?;
+                let Instruction::RecoverScalarResult {
+                    dest: actual_dest,
+                    result: actual_result,
+                    handler: actual_handler,
+                    success,
+                } = *self.take(id, frame)?
+                else {
+                    return Err(invalid("missing verified recovery branch"));
+                };
+                if (actual_dest, actual_result, actual_handler) != (dest, result, handler) {
+                    return Err(invalid(
+                        "recovery operand, result or handler owner mismatch",
+                    ));
+                }
+                frame.recovery_handler = Some(handler);
+                let source = self.expression(handler, frame, depth + 1, None)?;
+                frame.recovery_handler = None;
+                if frame.info.registers[usize::from(source.0)] != ty {
+                    return Err(invalid("recovery handler result register type mismatch"));
+                }
+                self.expect(id, frame, Instruction::Move { dest, source })?;
+                if success.0 as usize != self.pc {
+                    return Err(invalid("success cannot enter the recovery handler"));
+                }
+                return Ok(dest);
+            }
             ExprKind::Call(target, args) => {
                 let site = CallId(self.site as u32);
                 let call = self
@@ -526,7 +842,12 @@ impl<'a> Verify<'a> {
                 }
                 frame.next_register += args.len();
                 self.site += 1;
-                match (target, call.callee) {
+                if matches!(self.image.entry, Some(Entry::ClosedAction { .. }))
+                    && matches!(call.callee, Callee::Direct(_) | Callee::Indirect)
+                {
+                    return Err(invalid("ordinary call cannot share a closed action owner"));
+                }
+                let returns_to_frame = match (target, call.callee) {
                     (Target::Builtin(op), Callee::Scalar(actual))
                         if *op == actual
                             && scalar_kernel(*op)
@@ -535,13 +856,19 @@ impl<'a> Verify<'a> {
                                 .iter()
                                 .all(|arg| scalar(&self.source.node(*arg).ty).is_some())
                             && crate::builtins::for_operation(*op)
-                                .is_some_and(|b| b.arity == args.len()) => {}
+                                .is_some_and(|b| b.arity == args.len()) =>
+                    {
+                        false
+                    }
                     (Target::Builtin(_), Callee::Native(actual))
                         if self.image.islands
                             && super::super::NativeKernelSite::admit(
                                 ExecutionIr::from_prepared(self.source),
                                 id,
-                            ) == Some(actual) => {}
+                            ) == Some(actual) =>
+                    {
+                        false
+                    }
                     (Target::Symbol(symbol), Callee::Direct(actual))
                         if self.callables.get(symbol) == Some(&actual) =>
                     {
@@ -582,6 +909,8 @@ impl<'a> Verify<'a> {
                             return Err(invalid("direct call result type mismatch"));
                         }
                         self.expect(id, frame, Instruction::Resolve(site))?;
+                        args.len() == usize::from(function.arity)
+                            && matches!(function.result, Ty::Scalar(_))
                     }
                     (Target::Builtin(CoreOp::Apply), Callee::Indirect) if !self.image.islands => {
                         let [callee, arg] = args.as_slice() else {
@@ -597,18 +926,42 @@ impl<'a> Verify<'a> {
                         {
                             return Err(invalid("indirect call signature mismatch"));
                         }
+                        scalar(output).is_some()
                     }
                     _ => return Err(invalid("invalid or unsupported call target")),
-                }
+                };
                 for (arg, register) in args.iter().zip(window.iter()) {
                     self.expression(*arg, frame, depth + 1, Some(register))?;
                 }
-                self.expect(id, frame, Instruction::Call { dest, site })?;
+                let emitted_call = self.take(id, frame)?;
+                self.expect(id, frame, Instruction::Finish(dest))?;
+                let resume = if returns_to_frame {
+                    if self.pc >= frame.info.end.0 as usize {
+                        return Err(invalid("call continuation leaves its owner"));
+                    }
+                    Some(Pc(self.pc as u32))
+                } else {
+                    None
+                };
+                if emitted_call != &(Instruction::Call { dest, site, resume }) {
+                    return Err(invalid("call continuation or destination mismatch"));
+                }
+                return Ok(dest);
             }
             ExprKind::Cases {
                 branches,
                 otherwise,
             } => {
+                if frame.root_locals_frame
+                    && (!frame.checking_root_tail
+                        || id != frame.owner.body
+                        || depth != 0
+                        || branches.len() != 1)
+                {
+                    return Err(invalid(
+                        "root slots support only one conditional at the authored tail",
+                    ));
+                }
                 let mut joins = Vec::with_capacity(branches.len());
                 for (predicate, arm) in branches {
                     if self.source.node(*predicate).ty != Type::Prim(Prim::B) {

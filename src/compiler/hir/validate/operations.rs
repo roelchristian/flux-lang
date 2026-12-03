@@ -579,7 +579,13 @@ pub(super) fn dense_signature(
         (ArrayForm, [shape, items]) => {
             dimensions(shape) && (matches!(items, Type::Seq(_)) || array(items)) && array(output)
         }
-        (ArrayAxes, [order, input]) => dimensions(order) && array(input) && array(output),
+        (ArrayAxes, [order, input]) => {
+            dimensions(order)
+                && input
+                    .array_element()
+                    .zip(output.array_element())
+                    .is_some_and(|(before, after)| relational_same(before, after))
+        }
         (ArraySection, [starts, counts, input]) => {
             dimensions(starts) && dimensions(counts) && array(input) && array(output)
         }

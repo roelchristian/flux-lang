@@ -1,0 +1,3 @@
+! =>
+    base := 42n
+    ? (= base 42n) base (// 1n 0n)

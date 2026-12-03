@@ -46,3 +46,54 @@ For new forms, prefer a shared lexical or semantic descriptor and
 measure the integration spread. Keep the independently validating
 boundary separate even when producer and consumer share a contract:
 eliminating that check is not a simplification.
+
+### Testimonium: closed Optional call evidence
+
+Opt-in executable bodies can now carry a single Optional layer over an
+admitted scalar and invoke the shared native boundary for injection
+(`?1` or `@1` resolved to Optional), presence (`?+`) and unwrap (`?!`).
+Admission binds each call to its authored origin, the exact Optional
+payload and result equation, the resolved operation, and its verified
+operand window. A Boolean or different scalar cannot substitute for the
+required Optional carrier or its payload.
+
+These three strict operations run through the existing native kernels with
+their original resource charges and diagnostics. Neither abstract or nominal
+witness selection, lazy defaulting, callbacks, nor any action construction
+or execution is enrolled. The default backend is unchanged.
+
+### Vocatio: checked scalar return handoffs
+
+An opt-in executable image records the owner-local instruction and result
+register where a verified scalar Flux call can resume its caller. Independent
+admission checks the callee's saturation and result type, the operand
+register window and return destination, and the exact edge past that call's
+verified `Finish`. A tail transfer still replaces its current activation;
+a non-tail transfer records the verified handoff. Partial, native and
+builtin calls keep their existing `Finish`.
+
+This does not widen executable eligibility or replace general callable
+preparation. Whole or shape-bearing results, general dynamic closures and
+callbacks without an admitted scalar transfer still use the existing
+checked paths.
+
+Closed root/nested action images still own a distinct block-return lease.
+Those images cannot claim an ordinary scalar call handoff. A root requiring
+general callable application keeps its existing checked fallback rather than
+mixing return protocols.
+### Principium (0.98.02): root schedule inspection
+
+With `FLUX_EXECUTABLE_IR=1`, `flux plan SCRIPT` reports a separate
+`startup_schedule` result. A validated schedule identifies early contextual
+callable shells (including their pre-install polls), callable shells in each
+dependency group, eager value initializers, and the terminal entry. Imported
+definitions retain their resolved identities. The schedule is checked against
+independently derived lexical root slots and the exact HIR entry; it can be
+valid even when the scalar body image declines. Inspection never evaluates an
+initializer, forces an action, or reserves runtime resources.
+
+This is inspection metadata, **not a VM startup cutover**. The current
+startup driver still creates the root activation, admits slots before
+initializer evaluation, and handles the ordinary entry/exit protocol. The
+existing Registrum opt-in can separately execute a verified closed-root
+action or eligible bodies; it does not consume this inspection schedule.

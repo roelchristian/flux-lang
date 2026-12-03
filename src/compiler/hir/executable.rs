@@ -1,14 +1,22 @@
 //! Private, typed register image derived from independently admitted HIR.
 //! Registrum optionally executes the verified scalar image.
+mod host_leaf;
 mod lower;
+mod startup;
+
+pub(crate) use host_leaf::HostLeafSite;
 mod verify;
 
+#[cfg(test)]
+mod impulsus;
+#[cfg(test)]
+mod leaf_pair;
 #[cfg(test)]
 mod tests;
 
 use super::{
     CaptureSite, CoreOp, Definition, ExecutionIr, ExprId, ExprKind, HirProgram, LiftMode, Literal,
-    Span, Step,
+    Span, Step, Target,
 };
 use crate::{
     core::operation::Operation,
@@ -24,6 +32,11 @@ const MAX_DEPTH: usize = 96;
 const MAX_LITERAL_BYTES: usize = 4 * 1024 * 1024;
 const MAX_CALLABLE_TYPES: usize = 4_096;
 const MAX_WHOLE_TYPES: usize = 1_024;
+const MAX_ROOT_LOCALS: usize = 16;
+pub(crate) const MAX_ROOT_LOCAL_REGISTERS: usize = 64;
+pub(crate) const MAX_ROOT_LOCAL_DEPTH: usize = 16;
+// Both authored blocks keep their scopes live at an explicit force.
+const MAX_SUSPENDED_BODY_DEPTH: usize = MAX_ROOT_LOCAL_DEPTH / 2;
 const SCALARS: [Prim; 9] = [
     Prim::N,
     Prim::Z,
@@ -41,6 +54,8 @@ enum Ty {
     Scalar(u8),
     Callable(u16),
     Whole(u16),
+    Suspended(u8),
+    ScalarResult { success: u8, failure: u8 },
     Variable(u32),
 }
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -78,6 +93,12 @@ pub(crate) enum Origin {
         arm: u32,
     },
     Entry,
+    RootActionTail {
+        scope: ExprId,
+    },
+    NestedActionBody {
+        scope: ExprId,
+    },
 }
 
 impl Origin {
@@ -116,10 +137,22 @@ impl Origin {
     }
 }
 
+/// The exact authored suspension and its admitted body.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct ActionBlock {
+    pub(crate) scope: ExprId,
+    pub(crate) function: FunctionId,
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Entry {
     Scalar(FunctionId),
-    /// An authored suspended entry is left to the reference interpreter.
+    /// A checked closed suspension and its separately callable scalar tail.
+    ClosedAction {
+        scope: ExprId,
+        tail: FunctionId,
+    },
+    /// Other authored suspended entries keep the reference route.
     Reference(ExprId),
 }
 
@@ -143,6 +176,8 @@ pub(crate) enum Binding {
 pub(crate) enum Instruction {
     /// Begin an authored expression; the future machine charges it here.
     Enter,
+    /// Start the selected wildcard recovery body, after allocating its frame.
+    EnterRecoveryArm,
     Constant {
         dest: Reg,
         value: ConstId,
@@ -150,6 +185,52 @@ pub(crate) enum Instruction {
     Read {
         dest: Reg,
         binding: Binding,
+    },
+    PrepareRootLocal {
+        slot: u16,
+        span: Span,
+    },
+    StoreRootLocal {
+        slot: u16,
+        source: Reg,
+        span: Span,
+    },
+    /// A checked payload allocation spanning all the authored children.
+    BeginTuple {
+        width: u8,
+    },
+    PushTuple {
+        child: Reg,
+    },
+    FinishTuple {
+        dest: Reg,
+    },
+    /// Project one independently checked step through closed tuple/record data.
+    Project {
+        dest: Reg,
+        operand: Reg,
+        field_slot: u8,
+    },
+    ReadRootLocal {
+        dest: Reg,
+        slot: u16,
+    },
+    SuspendBlock {
+        dest: Reg,
+        function: FunctionId,
+    },
+    ForceBlock {
+        dest: Reg,
+        action: Reg,
+    },
+    ConstructHostLeaf {
+        dest: Reg,
+        site: HostLeafSite,
+    },
+    ForceHostLeaf {
+        dest: Reg,
+        action: Reg,
+        site: HostLeafSite,
     },
     Reference {
         dest: Reg,
@@ -160,6 +241,21 @@ pub(crate) enum Instruction {
     Call {
         dest: Reg,
         site: CallId,
+        /// Only a saturated Flux call with a frame-free scalar result can
+        /// replace its Finish with the checked result. None keeps Finish.
+        resume: Option<Pc>,
+    },
+    /// Apply the admitted, pure Result constructor after its scalar operand.
+    WrapScalarResult {
+        dest: Reg,
+        payload: Reg,
+    },
+    /// At a root tail, return success directly or enter the exact fallback.
+    RecoverScalarResult {
+        dest: Reg,
+        result: Reg,
+        handler: ExprId,
+        success: Pc,
     },
     BranchFalse {
         cond: Reg,
@@ -324,6 +420,58 @@ fn lexical_binding(source: &HirProgram, owner: Origin, body: ExprId, symbol: Sym
         })
 }
 
+/// Structural VM slots deliberately exclude open rows, nominal values,
+/// functions and effects. Bound the type tree as well as depth and width;
+/// the same immutable whole-type table stores these proofs.
+fn structural_type(ty: &Type) -> bool {
+    fn visit(ty: &Type, depth: usize, nodes: &mut usize) -> bool {
+        if depth > 12 || *nodes == 0 {
+            return false;
+        }
+        *nodes -= 1;
+        match ty {
+            Type::Tuple(items) if items.len() <= 32 => {
+                items.iter().all(|item| visit(item, depth + 1, nodes))
+            }
+            Type::Record(row) if row.tail.is_none() && row.fields.len() <= 32 => row
+                .fields
+                .iter()
+                .all(|(label, item)| label.len() <= 128 && visit(item, depth + 1, nodes)),
+            _ => scalar(ty).is_some(),
+        }
+    }
+    matches!(ty, Type::Tuple(_) | Type::Record(_)) && visit(ty, 0, &mut 256)
+}
+
+fn vm_whole_type(ty: &Type) -> bool {
+    super::kernel_call::native_whole_type(ty) || structural_type(ty)
+}
+
+/// Use the admitted field identity, not the shape of a sampled value. A
+/// record's declaration-derived index is only a hint for the shared runtime
+/// accessor: old clients can supply the same closed row in another order.
+fn structural_projection(input: &Type, field: &str, result: &Type) -> Option<u8> {
+    if !structural_type(input) {
+        return None;
+    }
+    let (slot, item) = match input {
+        Type::Tuple(items) => {
+            let slot = field.parse::<usize>().ok()?.checked_sub(1)?;
+            (slot, items.get(slot)?)
+        }
+        Type::Record(row) => {
+            let (slot, (_, item)) = row
+                .fields
+                .iter()
+                .enumerate()
+                .find(|(_, (name, _))| name == field)?;
+            (slot, item)
+        }
+        _ => unreachable!("structural input kind"),
+    };
+    (item == result).then_some(slot as u8)
+}
+
 fn scalar(ty: &crate::types::Type) -> Option<Ty> {
     let crate::types::Type::Prim(p) = ty else {
         return None;
@@ -366,6 +514,129 @@ fn callable_type(ty: &Type) -> bool {
         result = output;
     }
     arity != 0 && scalar(result).is_some()
+}
+
+fn scalar_result(ty: &Type) -> Option<Ty> {
+    let Type::Result(ok, err) = ty else {
+        return None;
+    };
+    let (Ty::Scalar(success), Ty::Scalar(failure)) = (scalar(ok)?, scalar(err)?) else {
+        return None;
+    };
+    Some(Ty::ScalarResult { success, failure })
+}
+
+/// Both the emitter and verifier check the exact immutable source contract.
+/// Runtime invokes the original constructor kernel, not a weaker VM-specific
+/// Result representation or a new kind of lexical exception.
+fn scalar_result_operand(source: &HirProgram, id: ExprId) -> Option<ExprId> {
+    let node = source.node(id);
+    let Ty::ScalarResult { success, failure } = scalar_result(&node.ty)? else {
+        return None;
+    };
+    let ExprKind::Call(Target::Builtin(op), args) = &node.kind else {
+        return None;
+    };
+    let [payload] = args.as_slice() else {
+        return None;
+    };
+    let (name, expected) = match op {
+        CoreOp::ResultSuccess => ("^1", success),
+        CoreOp::ResultFailure => ("^0", failure),
+        _ => return None,
+    };
+    (node.lift_mode.is_none()
+        && matches!(&node.evidence, Some(Operation::Builtin(actual)) if actual == name)
+        && scalar(&source.node(*payload).ty) == Some(Ty::Scalar(expected)))
+    .then_some(*payload)
+}
+
+fn scalar_recovery_handler(
+    source: &HirProgram,
+    id: ExprId,
+    result: ExprId,
+    arms: &[super::RecoveryArm],
+) -> Option<ExprId> {
+    let [arm] = arms else { return None };
+    let result = source.node(result);
+    let Ty::ScalarResult { success, .. } = scalar_result(&result.ty)? else {
+        return None;
+    };
+    let dest = &source.node(id).ty;
+    (matches!(result.kind, ExprKind::Load(_))
+        && matches!(arm.pattern, super::Pattern::Wildcard)
+        && scalar(dest) == Some(Ty::Scalar(success))
+        && source.node(arm.body).ty == *dest)
+        .then_some(arm.body)
+}
+
+fn suspension_type(ty: &Type) -> Option<Ty> {
+    let Type::Action(result) = ty else {
+        return None;
+    };
+    let Ty::Scalar(index) = scalar(result)? else {
+        return None;
+    };
+    Some(Ty::Suspended(index))
+}
+
+// Admit only a plain authored scalar suspension with no lexical
+// dependency on its creator's activation.
+fn nested_action_body(source: &HirProgram, scope: ExprId) -> Option<(ExprId, Ty)> {
+    let node = source.arena.get(scope.0)?;
+    let ExprKind::Block {
+        suspended: true,
+        steps,
+        tail: Some(body),
+    } = &node.kind
+    else {
+        return None;
+    };
+    let Ty::Suspended(result) = suspension_type(&node.ty)? else {
+        return None;
+    };
+    let ty = Ty::Scalar(result);
+    if !steps.is_empty()
+        || !source.root_only_capture(scope)
+        || scalar(&source.node(*body).ty) != Some(ty)
+    {
+        return None;
+    }
+    Some((*body, ty))
+}
+
+/// The HIR admission boundary owns the checked slot layout.
+fn root_local_definition<'a>(
+    source: &'a HirProgram,
+    scope: ExprId,
+    step: &'a Step,
+) -> Option<(&'a Definition, u16)> {
+    let Step::Define(def) = step else { return None };
+    if !def.formals.is_empty()
+        || !def.scheme.vars.is_empty()
+        || !def.scheme.constraints.is_empty()
+        || !def.scheme.row_lacks.is_empty()
+        || (scalar(&def.scheme.ty).is_none()
+            && nested_action_body(source, def.body).is_none()
+            && scalar_result_operand(source, def.body).is_none())
+        || def.scheme.ty != source.node(def.body).ty
+        || source.shape_contracts(def.symbol).is_some()
+        || source.action_effect_contracts().contains_key(&def.symbol)
+    {
+        return None;
+    }
+    let slots = source.lexical_slots()?;
+    let slot = slots.binding(def.symbol)?;
+    if slots.block(scope) != Some(slot.layout) {
+        return None;
+    }
+    Some((def, u16::try_from(slot.index).ok()?))
+}
+
+fn root_local_read(source: &HirProgram, id: ExprId, slot: u16) -> bool {
+    source
+        .lexical_slots()
+        .is_some_and(|slots| slots.read(id) == Some(super::DirectSlot::Current(usize::from(slot))))
 }
 
 fn reference_entry(node: &super::ExprNode) -> bool {
@@ -417,6 +688,35 @@ fn diagnose(span: Span, message: &str) -> Error {
 }
 
 impl ExecutableModule {
+    pub(crate) fn closed_root_action(&self) -> Option<(ExprId, FunctionId)> {
+        match self.entry {
+            Some(Entry::ClosedAction { scope, tail }) => Some((scope, tail)),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn action_block(&self, function: FunctionId) -> Option<ActionBlock> {
+        let scope = match self.functions.get(function.0 as usize)?.origin {
+            Origin::RootActionTail { scope } | Origin::NestedActionBody { scope } => scope,
+            _ => return None,
+        };
+        Some(ActionBlock { scope, function })
+    }
+
+    pub(crate) fn nested_action(&self, scope: ExprId) -> Option<ActionBlock> {
+        let block = self.action_block(FunctionId(1))?;
+        (block.scope == scope
+            && matches!(self.functions[1].origin, Origin::NestedActionBody { .. }))
+        .then_some(block)
+    }
+
+    pub(crate) fn has_root_locals(&self) -> bool {
+        matches!(self.entry, Some(Entry::ClosedAction { .. }))
+            && self.code.first().is_some_and(|instruction| {
+                matches!(instruction.op, Instruction::PrepareRootLocal { .. })
+            })
+    }
+
     pub(crate) fn islands(&self) -> bool {
         self.islands
     }
@@ -440,7 +740,11 @@ impl ExecutableModule {
     pub(crate) fn register_callable(&self, function: FunctionId, register: Reg) -> Option<&Type> {
         match self.functions[function.0 as usize].registers[usize::from(register.0)] {
             Ty::Callable(id) => self.callable_types.get(usize::from(id)),
-            Ty::Scalar(_) | Ty::Variable(_) | Ty::Whole(_) => None,
+            Ty::Scalar(_)
+            | Ty::Variable(_)
+            | Ty::Whole(_)
+            | Ty::Suspended(_)
+            | Ty::ScalarResult { .. } => None,
         }
     }
 
@@ -480,11 +784,18 @@ impl ExecutableModule {
 }
 
 pub(crate) fn describe(ir: ExecutionIr<'_>) -> Result<String, Error> {
+    let mut report = describe_body_image(ir)?;
+    startup::describe(ir, &mut report)?;
+    Ok(report)
+}
+
+fn describe_body_image(ir: ExecutionIr<'_>) -> Result<String, Error> {
     let Some(image) = ExecutableModule::admit(ir)? else {
         return Ok("executable_ir\tdeclined\n".to_owned());
     };
     let entry = match image.entry {
         Some(Entry::Scalar(_)) => "scalar",
+        Some(Entry::ClosedAction { .. }) => "closed_action",
         Some(Entry::Reference(_)) => "reference",
         None => "none",
     };
