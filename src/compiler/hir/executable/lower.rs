@@ -7,6 +7,7 @@ use crate::{
 use std::collections::HashMap;
 
 mod constructio;
+mod exceptio;
 
 struct Decl {
     origin: Origin,
@@ -26,6 +27,7 @@ struct Lower<'a> {
     root_locals_frame: bool,
     root_tail: Option<ExprId>,
     recovery_handler: Option<ExprId>,
+    boundaries: Vec<ExprId>,
     decls: Vec<Decl>,
     literal_bytes: usize,
     callable_types: HashMap<&'a Type, Ty>,
@@ -110,6 +112,7 @@ impl<'a> Lower<'a> {
             root_locals_frame: false,
             root_tail: None,
             recovery_handler: None,
+            boundaries: Vec::new(),
             decls: Vec::new(),
             literal_bytes: 0,
             callable_types: HashMap::new(),
@@ -205,6 +208,9 @@ impl<'a> Lower<'a> {
         })
     }
     fn ty(&mut self, ty: &'a Type) -> Option<Ty> {
+        if self.image.islands && matches!(ty, Type::Never) {
+            return Some(Ty::Never);
+        }
         if let Some(ty) = scalar(ty) {
             return Some(ty);
         }
@@ -424,6 +430,9 @@ impl<'a> Lower<'a> {
         }
         let node = self.source.node(id);
         let ty = self.ty(&node.ty)?;
+        if ty == Ty::Never && !matches!(node.kind, ExprKind::Raise { .. }) {
+            return None;
+        }
         let dest = if let Some(reg) = assigned {
             if registers.get(usize::from(reg.0)) != Some(&ty) {
                 return None;
@@ -681,6 +690,33 @@ impl<'a> Lower<'a> {
                         operand,
                         head: *head,
                     }),
+                )?;
+            }
+            ExprKind::Match { .. } | ExprKind::Recover { .. } if self.image.islands => {
+                self.emit_arms(id, dest, locals, registers, depth)?;
+                return Some(dest);
+            }
+            ExprKind::Fallible { .. } if self.image.islands => {
+                self.emit_fallible(id, dest, locals, registers, depth)?;
+            }
+            ExprKind::Raise { boundary, payload } if self.image.islands => {
+                if self.control_failure(*boundary)? != &self.source.node(*payload).ty {
+                    return None;
+                }
+                let payload = self.expr(*payload, locals, registers, depth + 1, None)?;
+                self.emit(id, Instruction::Control(ControlEdge::Raise { payload }))?;
+            }
+            ExprKind::Propagate { boundary, result } if self.image.islands => {
+                let Type::Result(ok, failure) = &self.source.node(*result).ty else {
+                    return None;
+                };
+                if **ok != node.ty || self.control_failure(*boundary)? != failure.as_ref() {
+                    return None;
+                }
+                let value = self.expr(*result, locals, registers, depth + 1, None)?;
+                self.emit(
+                    id,
+                    Instruction::Control(ControlEdge::Propagate { value, dest }),
                 )?;
             }
             ExprKind::Call(target, args) => {

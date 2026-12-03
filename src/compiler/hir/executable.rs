@@ -16,6 +16,8 @@ mod captura_tests;
 #[cfg(test)]
 mod constructio_tests;
 #[cfg(test)]
+mod exceptio_tests;
+#[cfg(test)]
 mod impulsus;
 #[cfg(test)]
 mod leaf_pair;
@@ -59,6 +61,7 @@ const SCALARS: [Prim; 9] = [
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Ty {
+    Never,
     Scalar(u8),
     Callable(u16),
     Whole(u16),
@@ -242,6 +245,39 @@ pub(crate) enum Capture {
     Pure { dest: Reg, operand: Reg, head: u32 },
 }
 
+/// Source-bound edges reconstructed independently from the admitted HIR.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum ControlEdge {
+    Arm {
+        index: u16,
+        value: Reg,
+        next: Pc,
+    },
+    UnwrapSuccess {
+        value: Reg,
+        dest: Reg,
+        join: Pc,
+    },
+    Exhausted,
+    Open {
+        layout: LayoutId,
+        dest: Reg,
+        join: Pc,
+        floor: Reg,
+    },
+    Success {
+        value: Reg,
+        dest: Reg,
+    },
+    Raise {
+        payload: Reg,
+    },
+    Propagate {
+        value: Reg,
+        dest: Reg,
+    },
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) enum Instruction {
     /// Begin an authored expression; the future machine charges it here.
@@ -258,6 +294,7 @@ pub(crate) enum Instruction {
     },
     Construct(Construct),
     Capture(Capture),
+    Control(ControlEdge),
     PrepareRootLocal {
         slot: u16,
         span: Span,
@@ -880,7 +917,11 @@ impl ExecutableModule {
                 .whole_types
                 .get(usize::from(id))
                 .filter(|ty| matches!(ty, Type::Fun(..))),
-            Ty::Scalar(_) | Ty::Variable(_) | Ty::Suspended(_) | Ty::ScalarResult { .. } => None,
+            Ty::Scalar(_)
+            | Ty::Variable(_)
+            | Ty::Suspended(_)
+            | Ty::ScalarResult { .. }
+            | Ty::Never => None,
         }
     }
 

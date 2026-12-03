@@ -99,7 +99,8 @@ impl Site {
             | Instruction::ForceBlock { .. }
             | Instruction::ConstructHostLeaf { .. }
             | Instruction::ForceHostLeaf { .. } => (O::Action, None),
-            Instruction::EnterRecoveryArm
+            Instruction::Control(_)
+            | Instruction::EnterRecoveryArm
             | Instruction::WrapScalarResult { .. }
             | Instruction::RecoverScalarResult { .. } => (O::Recovery, None),
         };

@@ -30,16 +30,19 @@ is needed.
 
 Examples in the tracked implementation:
 
-* Cases within admitted bodies can branch in the register loop. General
-  match/recovery selection and binding are reference work; selected arms may
-  enter verified islands. Closed roots separately admit local binds, pure
+* Cases within admitted bodies can branch in the register loop. Exceptio II
+  also schedules ordered match and Result recovery arms and same-activation
+  lexical failure transfers in admitted first-order function islands.
+  Native pattern and lexical frame primitives are shared; the reference
+  still handles unadmitted operands, control shapes and effects, and can
+  enter standalone selected-arm images. Closed roots separately admit local binds, pure
   reusable suspension and bounded wildcard scalar-result recovery. Reditus lets an admitted closed root or its forced plain block call
   scalar functions without leaving the machine or prematurely resuming the
   action's caller. Closed tuple construction and projection are limited structural cohorts.
   Constructio II moves ordinary block scheduling and admitted first-order
   record, sequence, dictionary and nominal construction into VM islands.
   Shared native builders preserve preflight, key/value interleaving and
-  resource accounting; general suspended or fallible blocks are unchanged.
+  resource accounting; general suspended blocks remain separate.
   Captura II schedules checked callable construction and reification,
   retains escaping frames according to the shared policy, and follows
   admitted lexical partial/call ownership. Callback-free contextual

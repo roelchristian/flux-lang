@@ -1,0 +1,14 @@
+issue ::
+    | stopped z
+
+exposed(input: z): z ^ issue := ^ =>
+    nested: z ^ issue := ^ =>
+        partial := .{value := (1z, (? (= input 0z) (^: stopped 7z) input))}
+        .2 (.value partial)
+    ^? nested
+
+! =>
+    earlier := ! print (exposed 1z)
+    ^ =>
+        escaped := ^? exposed 0z
+        ()

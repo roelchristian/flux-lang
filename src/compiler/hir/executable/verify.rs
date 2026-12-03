@@ -15,6 +15,7 @@ use crate::{
 use std::collections::HashMap;
 
 mod constructio;
+mod exceptio;
 
 pub(super) fn module(ir: ExecutionIr<'_>, image: &ExecutableModule) -> Result<(), Error> {
     Verify::new(ir.program(), image)?.verify()
@@ -51,6 +52,7 @@ struct Frame<'a> {
     root_locals_frame: bool,
     checking_root_tail: bool,
     recovery_handler: Option<ExprId>,
+    boundaries: Vec<ExprId>,
 }
 
 impl<'a> Verify<'a> {
@@ -373,6 +375,7 @@ impl<'a> Verify<'a> {
     fn frame_type(&self, ty: &Type, frame: &Frame<'_>) -> Option<Ty> {
         if self.image.islands {
             return scalar(ty).or_else(|| match ty {
+                Type::Never => Some(Ty::Never),
                 Type::Var(id) if frame.info.variables.contains(id) => Some(Ty::Variable(*id)),
                 _ => self.whole_types.get(ty).copied(),
             });
@@ -485,6 +488,7 @@ impl<'a> Verify<'a> {
                 root_locals_frame: false,
                 checking_root_tail: false,
                 recovery_handler: None,
+                boundaries: Vec::new(),
             };
             if let Origin::RootActionTail { scope } = owner.origin {
                 let ExprKind::Block { steps, .. } = &self.source.node(scope).kind else {
@@ -586,6 +590,11 @@ impl<'a> Verify<'a> {
         let Some(ty) = self.frame_type(&node.ty, frame) else {
             return Err(invalid("unsupported value type"));
         };
+        if ty == Ty::Never && !matches!(node.kind, ExprKind::Raise { .. }) {
+            return Err(invalid(
+                "only an independently checked raise can use a non-returning slot",
+            ));
+        }
         let dest = if let Some(reg) = assigned {
             reg
         } else {
@@ -931,6 +940,42 @@ impl<'a> Verify<'a> {
                     }),
                 )?;
             }
+            ExprKind::Match { .. } | ExprKind::Recover { .. } if self.image.islands => {
+                self.verify_arms(id, dest, frame, depth)?;
+                return Ok(dest);
+            }
+            ExprKind::Fallible { .. } if self.image.islands => {
+                self.verify_fallible(id, dest, frame, depth)?;
+            }
+            ExprKind::Raise { boundary, payload } if self.image.islands => {
+                if self.control_failure(frame, *boundary, node.span)?
+                    != &self.source.node(*payload).ty
+                {
+                    return Err(invalid("raised payload differs from lexical error type"));
+                }
+                let payload = self.expression(*payload, frame, depth + 1, None)?;
+                self.expect(
+                    id,
+                    frame,
+                    Instruction::Control(ControlEdge::Raise { payload }),
+                )?;
+            }
+            ExprKind::Propagate { boundary, result } if self.image.islands => {
+                let Type::Result(ok, failure) = &self.source.node(*result).ty else {
+                    return Err(invalid("propagation operand is not Result"));
+                };
+                if **ok != node.ty
+                    || self.control_failure(frame, *boundary, node.span)? != failure.as_ref()
+                {
+                    return Err(invalid("propagation payload differs from lexical Result"));
+                }
+                let value = self.expression(*result, frame, depth + 1, None)?;
+                self.expect(
+                    id,
+                    frame,
+                    Instruction::Control(ControlEdge::Propagate { value, dest }),
+                )?;
+            }
             ExprKind::Call(target, args) => {
                 let site = CallId(self.site as u32);
                 let call = self
@@ -1152,7 +1197,8 @@ impl<'a> Verify<'a> {
         frame: &mut Frame<'_>,
         depth: usize,
     ) -> Result<(), Error> {
-        if self.frame_type(&self.source.node(arm).ty, frame) != Some(ty) {
+        let actual = self.frame_type(&self.source.node(arm).ty, frame);
+        if actual != Some(ty) && actual != Some(Ty::Never) {
             return Err(diagnose(
                 self.source.node(id).span,
                 "conditional arm type mismatch",

@@ -18,6 +18,7 @@ mod effectus;
 mod effectus_order;
 mod effectus_wrappers;
 mod exceptio;
+mod exceptio_control;
 mod exteriora;
 mod linear_algebra;
 mod mathematical_library;

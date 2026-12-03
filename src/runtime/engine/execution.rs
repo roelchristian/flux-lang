@@ -11,8 +11,8 @@ use super::{
 use super::{evidence::ContextualMethod, measure::Event};
 use crate::{
     hir::{
-        executable::Origin, CoreOp, ExecutionIr, ExprId, ExprKind, Literal, Pattern, Span, Step,
-        Target,
+        executable::Origin, CoreOp, ExecutionIr, ExprId, ExprKind, Literal, MatchArm, Pattern,
+        RecoveryArm, Span, Step, Target,
     },
     hir_eval::{
         as_bool, decimal, domain, effects, error, finite, function, invariant, native,
@@ -705,18 +705,7 @@ impl Eval<'_> {
             ExprKind::Match { value, arms } => {
                 let value = self.eval(*value, env)?;
                 for (index, arm) in arms.iter().enumerate() {
-                    if let Some(bindings) = self.match_value(&arm.pattern, &value)? {
-                        let local = self.frame(env, self.entry_layout(arm.body, s)?, s)?;
-                        // Only the selected arm may allocate bound sequence suffixes.
-                        for binding in bindings {
-                            let (id, value) = match binding {
-                                MatchBinding::Value(id, value) => (id, value.clone()),
-                                MatchBinding::Tail(id, span, values, skip) => {
-                                    (id, self.bind_match_tail(values, skip, span)?)
-                                }
-                            };
-                            self.put(local, id, value, arm.pattern.span)?;
-                        }
+                    if let Some(local) = self.select_match(arm, &value, env, s)? {
                         if self.executable.is_some() {
                             if let Ok(index) = u32::try_from(index) {
                                 return Ok(Evaluation::SelectedArm {
@@ -738,34 +727,9 @@ impl Eval<'_> {
                 V::Outcome(Ok(v)) => v.as_ref().clone(),
                 V::Outcome(Err(f)) => {
                     for (index, arm) in arms.iter().enumerate() {
-                        let bindings = match &arm.pattern {
-                            Pattern::Wildcard => Vec::new(),
-                            Pattern::Bind(id) => vec![(*id, f.payload.as_ref().clone())],
-                            Pattern::Constructor { id, fields } => {
-                                let V::Variant(variant) = f.payload.as_ref() else {
-                                    continue;
-                                };
-                                let payload = &variant.fields;
-                                if variant.constructor != *id {
-                                    continue;
-                                }
-                                if fields.len() != payload.len() {
-                                    return Err(invariant(
-                                        arm.span,
-                                        "checked recovery pattern arity differs",
-                                    ));
-                                }
-                                fields
-                                    .iter()
-                                    .zip(payload.iter())
-                                    .filter_map(|(id, v)| id.map(|i| (i, v.clone())))
-                                    .collect()
-                            }
+                        let Some(local) = self.select_recovery(arm, &f, env, s)? else {
+                            continue;
                         };
-                        let local = self.frame(env, self.entry_layout(arm.body, s)?, s)?;
-                        for (id, v) in bindings {
-                            self.put(local, id, v, arm.span)?;
-                        }
                         if self.executable.is_some() {
                             if let Ok(index) = u32::try_from(index) {
                                 return Ok(Evaluation::SelectedArm {
@@ -798,6 +762,68 @@ impl Eval<'_> {
             }
         }))
     }
+    /// Select and install exactly one authored match arm. The scheduler
+    /// owns choosing whether to request the next arm and executing its body.
+    pub(super) fn select_match(
+        &mut self,
+        arm: &MatchArm,
+        value: &V,
+        env: usize,
+        span: Span,
+    ) -> R<Option<usize>> {
+        let Some(bindings) = self.match_value(&arm.pattern, value)? else {
+            return Ok(None);
+        };
+        let local = self.frame(env, self.entry_layout(arm.body, span)?, span)?;
+        for binding in bindings {
+            let (id, value) = match binding {
+                MatchBinding::Value(id, value) => (id, value.clone()),
+                MatchBinding::Tail(id, span, values, skip) => {
+                    (id, self.bind_match_tail(values, skip, span)?)
+                }
+            };
+            self.put(local, id, value, arm.pattern.span)?;
+        }
+        Ok(Some(local))
+    }
+
+    pub(super) fn select_recovery(
+        &mut self,
+        arm: &RecoveryArm,
+        failure: &Failure,
+        env: usize,
+        span: Span,
+    ) -> R<Option<usize>> {
+        let bindings = match &arm.pattern {
+            Pattern::Wildcard => Vec::new(),
+            Pattern::Bind(id) => vec![(*id, failure.payload.as_ref().clone())],
+            Pattern::Constructor { id, fields } => {
+                let V::Variant(variant) = failure.payload.as_ref() else {
+                    return Ok(None);
+                };
+                if variant.constructor != *id {
+                    return Ok(None);
+                }
+                if fields.len() != variant.fields.len() {
+                    return Err(invariant(
+                        arm.span,
+                        "checked recovery pattern arity differs",
+                    ));
+                }
+                fields
+                    .iter()
+                    .zip(variant.fields.iter())
+                    .filter_map(|(id, value)| id.map(|id| (id, value.clone())))
+                    .collect()
+            }
+        };
+        let local = self.frame(env, self.entry_layout(arm.body, span)?, span)?;
+        for (id, value) in bindings {
+            self.put(local, id, value, arm.span)?;
+        }
+        Ok(Some(local))
+    }
+
     fn match_value<'v>(
         &mut self,
         pattern: &crate::hir::ValuePattern,

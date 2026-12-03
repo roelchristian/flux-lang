@@ -20,6 +20,11 @@ for later snapshots.
 
 ## Unreleased
 
+- **Transitus (0.99.06 Exceptio II):** Schedule checked match and Result
+  recovery arms, fallible scopes and typed transfers inside eligible
+  first-order VM islands. Preserve reference guards, exact failure spans
+  and cancellation; leave general action execution and the default unchanged.
+
 - **Transitus (0.99.04 Captura II):** Verify opt-in closure construction and
   reification, lexical partial and indirect transfer, and callback-free
   contextual injection under an admitted witness. Preserve escaping

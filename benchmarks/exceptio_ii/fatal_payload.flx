@@ -1,0 +1,16 @@
+problem ::
+    | bad z
+
+origin(divisor: z): z ^ problem := ^ =>
+    ^: bad (// 9z divisor)
+
+through_boundary(divisor: z): z ^ problem := ^ =>
+    ^? origin divisor
+
+handle(divisor: z): z := ^= (through_boundary divisor) =>
+    bad payload : + payload 1z
+
+!^ =>
+    ! print "before"
+    ! print handle 0z
+    ! print "after"
