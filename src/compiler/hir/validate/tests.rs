@@ -1652,6 +1652,9 @@ fn scalar_lifting_independently_checks_the_callee_and_all_lifted_equations() {
     assert_eq!(targets.len(), 2);
     for (index, argument) in targets {
         let mut forged = program.clone();
+        forged.arena[index].evidence = None;
+        assert!(validate(&forged).is_err());
+        let mut forged = program.clone();
         forged.arena[index].callee_type = Some(Type::Prim(Prim::Z));
         assert!(validate(&forged).is_err());
         let mut forged = program.clone();
