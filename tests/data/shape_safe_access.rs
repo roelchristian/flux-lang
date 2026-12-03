@@ -175,3 +175,18 @@ fn mensura_retains_the_frozen_calculation_and_handled_rejections() {
         &[],
     );
 }
+
+#[test]
+fn proved_access_and_dynamic_access_share_one_based_coordinates_not_admission() {
+    equivalent(
+        r#"<< arr
+a := [|10z 20z]
+empty: [|z | 2 0] := [|[] []]
+!^ =>
+    ! print (arr.get [1n] a, .: [1n] a, arr.get [2n] a, .: [2n] a)
+    ! print (.: [0n] a, .: [3n] a, .: [] a, .: [1n 1n] empty)
+"#,
+        Outcome::Ok("(10, ?1 10, 20, ?1 20)\n(?0, ?0, ?0, ?0)\n"),
+        &[],
+    );
+}

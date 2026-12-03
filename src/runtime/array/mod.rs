@@ -55,25 +55,29 @@ fn element(ty: &Type, span: Span) -> R<&Type> {
         .ok_or_else(|| invariant(span, "array operation is missing checked element type"))
 }
 
-fn at(arg: &V, arr: &Dense, span: Span) -> R<V> {
+fn one_based_index(index: usize, width: usize) -> Option<usize> {
+    index.checked_sub(1).filter(|&offset| offset < width)
+}
+
+fn coordinate_value(arg: &V, arr: &Dense, span: Span) -> R<Option<V>> {
     let coords = as_seq(arg).map_err(|e| invariant(span, e))?;
     let mut off = 0usize;
     if coords.len() != arr.shape.len() {
-        return Ok(V::Optional(None));
+        return Ok(None);
     }
     for (coord, &dim) in coords.iter().zip(arr.shape.iter()) {
         let coord = exact_index(coord).map_err(|e| error(span, e))?;
-        if coord == 0 || coord > dim {
-            return Ok(V::Optional(None));
-        }
+        let Some(index) = one_based_index(coord, dim) else {
+            return Ok(None);
+        };
         // With an empty array, earlier prefixes can be too large for
         // offsets; the zero axis already proves there is no element.
         if arr.len() == 0 {
-            return Ok(V::Optional(None));
+            return Ok(None);
         }
-        off = off * dim + coord - 1;
+        off = off * dim + index;
     }
-    Ok(V::Optional(arr.get(off).map(Rc::new)))
+    Ok(arr.get(off))
 }
 
 pub(super) fn broadcast(a: &[usize], b: &[usize]) -> NumericResult<Rc<[usize]>> {
@@ -356,14 +360,17 @@ pub(super) fn apply(
         )),
         (Count, [xs], [_]) => Ok(exact_i128(dense(xs, span)?.len() as i128, Domain::Natural)),
         (ArrayRavel | Flatten, [xs], [_]) => dense(xs, span)?.sequence(span),
-        (ArrayAt | Lookup, [coords, xs], [_, _]) => at(coords, dense(xs, span)?, span),
-        (ArrayGet, [coords, xs], [_, _]) => match at(coords, dense(xs, span)?, span)? {
-            V::Optional(Some(value)) => Ok((*value).clone()),
-            _ => Err(invariant(
-                span,
-                "arr.get shape proof disagrees with runtime coordinates",
-            )),
-        },
+        (ArrayAt | Lookup, [coords, xs], [_, _]) => {
+            coordinate_value(coords, dense(xs, span)?, span)
+                .map(|item| V::Optional(item.map(Rc::new)))
+        }
+        (ArrayGet, [coords, xs], [_, _]) => coordinate_value(coords, dense(xs, span)?, span)?
+            .ok_or_else(|| {
+                invariant(
+                    span,
+                    "arr.get shape proof disagrees with runtime coordinates",
+                )
+            }),
         (ArrayMap | Map, [f, xs], [_, t]) => {
             let array = dense(xs, span)?;
             let input = element(t, span)?;
