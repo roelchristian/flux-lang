@@ -476,6 +476,58 @@ loop(n:n, acc:n):n := ? =>
     }
 
     #[test]
+    fn direct_scalar_recovery_polls_only_the_reached_handler() {
+        use crate::{
+            semantic::{prepare, Mode},
+            FsInput, RuntimeOptions,
+        };
+        let inputs = [
+            include_str!("../../benchmarks/transitus/root-recovery.flx"),
+            "! =>\n    wrapped:n^n := ^1 42n\n    ^= wrapped =>\n        _ : // 1n 0n\n",
+        ];
+        let mut polls = Vec::new();
+        for source in inputs {
+            let parsed = crate::parser::parse(source).unwrap();
+            let prepared = prepare(&parsed, Mode::Script).unwrap();
+            let execute = |enabled, cutoff| {
+                crate::hir_eval::with_registrum(enabled, || {
+                    CANCEL_IN_POLLS.set(Some(cutoff));
+                    let token = CancellationToken::new();
+                    let result = prepared.run_with_host_cancellation(
+                        &mut FsInput,
+                        &mut std::io::empty(),
+                        &[],
+                        &mut Vec::new(),
+                        RuntimeOptions::default(),
+                        &token,
+                    );
+                    CANCEL_IN_POLLS.set(None);
+                    (result.map(|output| output.status), token.is_cancelled())
+                })
+            };
+            let reached = (0..40)
+                .find(|cutoff| {
+                    let reference = execute(false, *cutoff);
+                    assert_eq!(reference, execute(true, *cutoff), "recovery poll {cutoff}");
+                    if let Err(error) = reference.0 {
+                        assert_eq!(error.message, "R0001: execution cancelled");
+                        assert!(reference.1);
+                        false
+                    } else {
+                        assert_eq!(reference.0.unwrap(), 42);
+                        true
+                    }
+                })
+                .expect("the recovery should complete under the bounded poll schedule");
+            polls.push(reached);
+        }
+        assert!(
+            polls[0] > polls[1],
+            "a successful Result must not poll the handler"
+        );
+    }
+
+    #[test]
     fn ordinary_and_controlled_nested_scopes_restore_the_outer_signal() {
         let outer = CancellationToken::new();
         let inner = CancellationToken::new();

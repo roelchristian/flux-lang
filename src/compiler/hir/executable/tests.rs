@@ -21,6 +21,62 @@ fn with_image(source: &str, run: impl FnOnce(ExecutionIr<'_>, ExecutableModule))
 }
 
 #[test]
+fn transitus_rejects_forged_projection_slot_operand_and_source() {
+    let input = include_str!("../../../../tests/fixtures/transitus/structural.flx");
+    let parsed = crate::parser::parse(input).unwrap();
+    let checked = prepare(&parsed, Mode::Script).unwrap();
+    let ir = checked.execution_ir();
+    let mut image = lower::islands(ir).expect("structural body islands");
+    verify::module(ir, &image).unwrap();
+    let site = image
+        .code
+        .iter()
+        .position(|located| matches!(located.op, Instruction::Project { .. }))
+        .unwrap();
+    let original = image.code[site].clone();
+    let Instruction::Project {
+        dest,
+        operand,
+        field_slot,
+    } = original.op
+    else {
+        unreachable!()
+    };
+    image.code[site].op = Instruction::Project {
+        dest,
+        operand,
+        field_slot: field_slot ^ 1,
+    };
+    assert!(verify::module(ir, &image).is_err());
+    image.code[site].op = Instruction::Project {
+        dest,
+        operand: dest,
+        field_slot,
+    };
+    assert!(verify::module(ir, &image).is_err());
+    image.code[site] = original;
+    image.code[site].source = ExprId(usize::MAX);
+    assert!(verify::module(ir, &image).is_err());
+}
+
+#[test]
+fn transitus_projection_slots_admit_only_bounded_closed_structures() {
+    use crate::types::Row;
+    let integer = Type::Prim(Prim::Z);
+    let open = Type::Record(Row {
+        fields: vec![("x".into(), integer.clone())],
+        tail: Some(1),
+    });
+    assert!(!structural_type(&open));
+    assert!(!structural_type(&Type::Tuple(vec![Type::Action(
+        Box::new(integer.clone())
+    )])));
+    assert!(!structural_type(&Type::Tuple(vec![integer.clone(); 33])));
+    let deep = (0..13).fold(integer, |item, _| Type::Tuple(vec![item]));
+    assert!(!structural_type(&deep));
+}
+
+#[test]
 fn deterministic_module_preserves_tail_arms_and_authored_call_order() {
     with_image(SCALAR, |ir, image| {
         assert_eq!(image, lower::module(ir).unwrap());
@@ -933,5 +989,64 @@ fn ordinary_suspension_verifies_owned_body_and_force_operand() {
         let result = forged.functions[1].result;
         forged.functions[1].registers = vec![result; MAX_ROOT_LOCAL_REGISTERS].into_boxed_slice();
         assert!(verify::module(ir, &forged).is_err());
+    });
+}
+
+#[test]
+fn direct_scalar_recovery_verifies_owner_registers_and_success_edge() {
+    let source = include_str!("../../../../benchmarks/transitus/root-recovery.flx");
+    with_image(source, |ir, mut image| {
+        let (index, original) = image
+            .code
+            .iter()
+            .enumerate()
+            .find_map(|(i, at)| {
+                matches!(at.op, Instruction::RecoverScalarResult { .. })
+                    .then_some((i, at.op.clone()))
+            })
+            .unwrap();
+        let Instruction::RecoverScalarResult {
+            dest,
+            result,
+            handler,
+            success,
+        } = original
+        else {
+            unreachable!("recovery opcode");
+        };
+        for invalid in [
+            Instruction::RecoverScalarResult {
+                dest,
+                result,
+                handler,
+                success: Pc(success.0 - 1),
+            },
+            Instruction::RecoverScalarResult {
+                dest,
+                result,
+                handler: image.code[index].source,
+                success,
+            },
+            Instruction::RecoverScalarResult {
+                dest,
+                result: dest,
+                handler,
+                success,
+            },
+        ] {
+            image.code[index].op = invalid;
+            assert!(verify::module(ir, &image).is_err());
+        }
+        image.code[index].op = original;
+        verify::module(ir, &image).unwrap();
+
+        // The enter marker is execution evidence, not a skippable annotation.
+        let arm = image
+            .code
+            .iter_mut()
+            .find(|at| at.source == handler && at.op == Instruction::EnterRecoveryArm)
+            .unwrap();
+        arm.op = Instruction::Enter;
+        assert!(verify::module(ir, &image).is_err());
     });
 }

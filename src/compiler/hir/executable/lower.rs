@@ -23,6 +23,7 @@ struct Lower<'a> {
     root_locals: HashMap<SymbolId, u16>,
     root_locals_frame: bool,
     root_tail: Option<ExprId>,
+    recovery_handler: Option<ExprId>,
     decls: Vec<Decl>,
     literal_bytes: usize,
     callable_types: HashMap<&'a Type, Ty>,
@@ -90,6 +91,7 @@ impl<'a> Lower<'a> {
             root_locals: HashMap::new(),
             root_locals_frame: false,
             root_tail: None,
+            recovery_handler: None,
             decls: Vec::new(),
             literal_bytes: 0,
             callable_types: HashMap::new(),
@@ -128,6 +130,7 @@ impl<'a> Lower<'a> {
         self.root_locals.clear();
         self.root_locals_frame = false;
         self.root_tail = None;
+        self.recovery_handler = None;
         if let Origin::RootActionTail { scope } = origin {
             let ExprKind::Block { steps, .. } = &self.source.node(scope).kind else {
                 return None;
@@ -177,6 +180,11 @@ impl<'a> Lower<'a> {
         if let Some(ty) = scalar(ty) {
             return Some(ty);
         }
+        if self.root_locals_frame {
+            if let Some(ty) = scalar_result(ty) {
+                return Some(ty);
+            }
+        }
         if self.root_locals_frame && self.declares_nested_action() {
             if let Some(ty) = suspension_type(ty) {
                 return Some(ty);
@@ -207,9 +215,7 @@ impl<'a> Lower<'a> {
         if let Some(id) = self.whole_types.get(ty) {
             return Some(*id);
         }
-        if self.image.whole_types.len() == MAX_WHOLE_TYPES
-            || !super::super::kernel_call::native_whole_type(ty)
-        {
+        if self.image.whole_types.len() == MAX_WHOLE_TYPES || !vm_whole_type(ty) {
             return None;
         }
         let id = Ty::Whole(self.image.whole_types.len() as u16);
@@ -399,7 +405,12 @@ impl<'a> Lower<'a> {
             registers.push(ty);
             reg
         };
-        self.emit(id, Instruction::Enter)?;
+        let entry = if self.recovery_handler == Some(id) {
+            Instruction::EnterRecoveryArm
+        } else {
+            Instruction::Enter
+        };
+        self.emit(id, entry)?;
         match &node.kind {
             ExprKind::Literal(literal) => {
                 // Keep the exact admitted token. Runtime policy still decides
@@ -469,6 +480,56 @@ impl<'a> Lower<'a> {
                 }
                 let action = self.expr(*source, locals, registers, depth + 1, None)?;
                 self.emit(id, Instruction::ForceBlock { dest, action })?;
+            }
+            ExprKind::Call(Target::Projection(field), args) if self.image.islands => {
+                let &[child] = args.as_slice() else {
+                    return None;
+                };
+                let field_slot =
+                    structural_projection(&self.source.node(child).ty, field, &node.ty)?;
+                let operand = self.expr(child, locals, registers, depth + 1, None)?;
+                self.emit(
+                    id,
+                    Instruction::Project {
+                        dest,
+                        operand,
+                        field_slot,
+                    },
+                )?;
+            }
+            ExprKind::Call(Target::Builtin(CoreOp::ResultSuccess | CoreOp::ResultFailure), _)
+                if self.root_locals_frame =>
+            {
+                let payload = scalar_result_operand(self.source, id)?;
+                let payload = self.expr(payload, locals, registers, depth + 1, None)?;
+                self.emit(id, Instruction::WrapScalarResult { dest, payload })?;
+            }
+            ExprKind::Recover { result, arms }
+                if self.root_locals_frame && depth == 0 && self.root_tail == Some(id) =>
+            {
+                let handler = scalar_recovery_handler(self.source, id, *result, arms)?;
+                let result = self.expr(*result, locals, registers, depth + 1, None)?;
+                let branch = self.emit(
+                    id,
+                    Instruction::RecoverScalarResult {
+                        dest,
+                        result,
+                        handler,
+                        success: Pc(0),
+                    },
+                )?;
+                self.recovery_handler = Some(handler);
+                let source = self.expr(handler, locals, registers, depth + 1, None)?;
+                self.recovery_handler = None;
+                self.emit(id, Instruction::Move { dest, source })?;
+                let success = self.pc();
+                self.image.code[branch.0 as usize].op = Instruction::RecoverScalarResult {
+                    dest,
+                    result,
+                    handler,
+                    success,
+                };
+                return Some(dest);
             }
             ExprKind::Call(target, args) => {
                 if node.lift_mode.is_some_and(|mode| mode != LiftMode::Scalar) {

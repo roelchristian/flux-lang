@@ -15,7 +15,7 @@ use crate::{
             ActionBlock, Binding, Callee, ExecutableModule, FunctionId, Instruction, Origin, Pc,
             Reg,
         },
-        Definition, ExecutionIr, ExprId, HirProgram, KernelFamily, Span,
+        Definition, ExecutionIr, ExprId, ExprKind, HirProgram, KernelFamily, Span, Target,
     },
     hir_eval::{as_bool, resources::TrackedVec, wide, Action, Function, V},
     resolve::SymbolId,
@@ -635,6 +635,20 @@ fn advance_fold<'a>(
 
 type RootReturn<'a, 'h, 'f> = dyn FnMut(&mut Machine<'a>, &mut Eval<'h>, V) -> R<Option<V>> + 'f;
 
+#[inline(never)]
+fn wrap_scalar_result(
+    eval: &mut Eval<'_>,
+    env: usize,
+    source: ExprId,
+    value: V,
+    span: Span,
+) -> R<V> {
+    let call = ExecutionIr::from_prepared(eval.p)
+        .kernel_call(source)
+        .ok_or_else(|| invariant(span, "missing verified scalar Result constructor"))?;
+    eval.invoke_kernel_call(source, &call, env, vec![value])
+}
+
 impl<'a> Machine<'a> {
     fn index(&self, reg: Reg, span: Span) -> R<usize> {
         let formals = self.image.code.functions[self.active.function.0 as usize].arity;
@@ -781,7 +795,7 @@ impl<'a> Machine<'a> {
             let span = self.image.code.span(instruction.source);
             eval.record(Event::ScalarVmInstruction);
             match instruction.op {
-                Instruction::Enter => {
+                Instruction::Enter | Instruction::EnterRecoveryArm => {
                     eval.enter_expression(span)?;
                     let mark = self
                         .entering_mark
@@ -794,6 +808,9 @@ impl<'a> Machine<'a> {
                             builtin: false,
                         })
                         .map_err(|why| error(span, why))?;
+                    if matches!(instruction.op, Instruction::EnterRecoveryArm) {
+                        eval.record(Event::VmRecoverSelected);
+                    }
                     if self.active.fresh {
                         let desc = &self.image.code.functions[self.active.function.0 as usize];
                         if !self.image.code.has_root_locals() {
@@ -834,6 +851,29 @@ impl<'a> Machine<'a> {
                     let value = self.take(source, span)?;
                     eval.put_slot(self.active.env, usize::from(slot), value, span)?;
                     eval.record(Event::VmRootLocalBind);
+                }
+                Instruction::Project {
+                    dest,
+                    operand,
+                    field_slot,
+                } => {
+                    let ExprKind::Call(Target::Projection(field), _) =
+                        &eval.p.node(instruction.source).kind
+                    else {
+                        return Err(invariant(
+                            span,
+                            "verified structural projection lost its source",
+                        ));
+                    };
+                    let value = self.take(operand, span)?;
+                    let projected = crate::hir_eval::value::projection_at(
+                        field,
+                        Some(usize::from(field_slot)),
+                        value,
+                        span,
+                    )?;
+                    self.put(dest, projected, span)?;
+                    eval.record(Event::VmStructuralProjection);
                 }
                 Instruction::ReadRootLocal { dest, slot } => {
                     let value = eval.load_current_slot(self.active.env, usize::from(slot), span)?;
@@ -1158,6 +1198,47 @@ impl<'a> Machine<'a> {
                                     ))
                                 }
                             }
+                        }
+                    }
+                }
+                Instruction::WrapScalarResult { dest, payload } => {
+                    let value = self.take(payload, span)?;
+                    let wrapped =
+                        wrap_scalar_result(eval, self.active.env, instruction.source, value, span)?;
+                    self.scopes
+                        .last_mut()
+                        .ok_or_else(|| invariant(span, "missing scalar Result expression"))?
+                        .builtin = true;
+                    self.put(dest, wrapped, span)?;
+                }
+                Instruction::RecoverScalarResult {
+                    dest,
+                    result,
+                    handler,
+                    success,
+                } => {
+                    match self.take(result, span)? {
+                        V::Outcome(Ok(value)) => {
+                            self.put(dest, value.as_ref().clone(), span)?;
+                            self.end_value(eval, dest, span)?;
+                            self.active.pc = success;
+                        }
+                        V::Outcome(Err(_)) => {
+                            // Recovery selects only a typed failure value. An
+                            // operand diagnostic or cancellation never enters
+                            // this branch. Preserve the authored lexical frame
+                            // and inherit the tail's initial cleanup mark.
+                            let env = eval.frame(
+                                self.active.env,
+                                eval.entry_layout(handler, span)?,
+                                span,
+                            )?;
+                            let scope = self.exit_expression(eval, span)?;
+                            self.active.env = env;
+                            self.entering_mark = Some(scope.mark);
+                        }
+                        _ => {
+                            return Err(invariant(span, "verified recovery operand is not Result"))
                         }
                     }
                 }

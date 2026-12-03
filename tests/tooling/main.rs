@@ -18,3 +18,5 @@ mod puncta;
 
 mod ordinatio;
 mod syntax_policy;
+
+mod transitus_structural;

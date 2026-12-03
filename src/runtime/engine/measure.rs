@@ -65,6 +65,7 @@ counters! {
     vm_nested_action_entered: VmNestedActionEntered,
     vm_nested_action_returned: VmNestedActionReturned,
     scalar_vm_instructions: ScalarVmInstruction,
+    vm_structural_projections: VmStructuralProjection,
     vm_owned_capture_reads: VmOwnedCaptureRead,
     vm_linked_capture_reads: VmLinkedCaptureRead,
     vm_compact_body_entries: VmCompactBodyEntry,

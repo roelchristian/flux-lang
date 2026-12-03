@@ -100,3 +100,25 @@ limit identifies the authored nested block before running its body.
 A separate unforced division-by-zero body stays inert and reports one
 construction and no body entry. These are debug parity observations,
 not release performance or a cutover receipt.
+
+## Closed scalar Result recovery
+
+A local with checked primitive success and error types may be initialized
+by an explicit pure `^0` or `^1`; the VM still invokes the existing
+Result constructor kernel after executing its authored operand. The ordinary
+root's scalar tail may recover this ready local with one wildcard arm.
+On success it returns the payload without entering or allocating the arm.
+On typed failure it allocates the same lexical frame at the authored
+recovery site and enters the arm as a tail, inheriting the previous cleanup
+mark. Fatal operand errors and cancellation are not recoverable values and
+never reach this selector.
+
+The verifier reconstructs both result types, local readiness, the exact
+source and destination registers, the selected arm owner, and the forward
+success edge from the checked source. A full opt-in audit of
+`benchmarks/transitus/root-recovery.flx` must exit 42 with one observed
+handler body and zero HIR or fallback dispatches. A success with an
+unreachable dividing handler and fatal argument evaluation are complementary
+controls. This does not compile general recovery patterns, lexical
+`^ =>` raising or propagation, typed-action force, or host cleanup; those
+continue through their existing routes. The default backend is unchanged.

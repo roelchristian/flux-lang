@@ -1054,3 +1054,147 @@ fn ordinary_suspension_preserves_work_frame_and_authored_failure_order() {
         }
     }
 }
+
+const ROOT_RECOVERY_TYPED: &str = include_str!("../../benchmarks/transitus/root-recovery.flx");
+const ROOT_RECOVERY_SUCCESS: &str =
+    "! =>\n    wrapped:n^n := ^1 42n\n    ^= wrapped =>\n        _ : // 1n 0n\n";
+const ROOT_RECOVERY_FATAL: &str =
+    "! =>\n    wrapped:n^n := ^0 (// 1n 0n)\n    ^= wrapped =>\n        _ : 42n\n";
+
+#[cfg(feature = "backend-audit")]
+#[test]
+fn closed_root_recovery_selects_only_typed_failures_in_the_vm() {
+    let dir = TempDir::new("root-recovery-vm");
+    let file = dir.join("recovery.flx");
+    for (case, source, status, entered) in [
+        ("typed", ROOT_RECOVERY_TYPED, 42, 1),
+        ("success", ROOT_RECOVERY_SUCCESS, 42, 0),
+        ("fatal", ROOT_RECOVERY_FATAL, 1, 0),
+    ] {
+        fs::write(&file, source).unwrap();
+        for optimize in ["0", "1"] {
+            for mode in [None, Some("run-hir")] {
+                let trace = dir.join(format!("{case}-{optimize}-{mode:?}.jsonl"));
+                let output = flux()
+                    .args(mode)
+                    .arg(&file)
+                    .env("FLUX_OPTIMIZE", optimize)
+                    .env("FLUX_REGISTRUM", "1")
+                    .env("FLUX_BACKEND_AUDIT", &trace)
+                    .output()
+                    .unwrap();
+                assert_eq!(output.status.code(), Some(status), "{output:?}");
+                assert!(output.stdout.is_empty());
+                if status == 1 {
+                    assert!(String::from_utf8_lossy(&output.stderr)
+                        .contains(":2:23: R0001: division by zero"));
+                } else {
+                    assert!(output.stderr.is_empty());
+                }
+                let rows = read(&trace);
+                assert_eq!(rows.len(), 1);
+                let row = &rows[0];
+                assert_eq!(row["backend"], "vm");
+                assert_eq!(row["hir_eval_entries"], 0);
+                assert_eq!(row["hir_root_action_entries"], 0);
+                assert_eq!(row["paths"]["selected_recovery_arm_body"], entered);
+            }
+        }
+    }
+}
+
+#[test]
+fn closed_root_recovery_preserves_resource_and_fatal_failure_order() {
+    let dir = TempDir::new("root-recovery-parity");
+    let file = dir.join("recovery.flx");
+    for (source, expected) in [
+        (ROOT_RECOVERY_TYPED, 42),
+        (ROOT_RECOVERY_SUCCESS, 42),
+        (ROOT_RECOVERY_FATAL, 1),
+    ] {
+        std::fs::write(&file, source).unwrap();
+        for optimize in ["0", "1"] {
+            let compare = |limit: &str, amount: usize| {
+                let run = |vm| {
+                    flux()
+                        .arg(&file)
+                        .env("FLUX_OPTIMIZE", optimize)
+                        .env("FLUX_REGISTRUM", vm)
+                        .env(limit, amount.to_string())
+                        .output()
+                        .unwrap()
+                };
+                let (a, b) = (run("0"), run("1"));
+                assert_eq!(
+                    (a.status, &a.stdout, &a.stderr),
+                    (b.status, &b.stdout, &b.stderr),
+                    "{limit} {amount}: {source}",
+                );
+                a
+            };
+            let normal = compare("FLUX_MAX_WORK", 100);
+            assert_eq!(normal.status.code(), Some(expected), "{normal:?}");
+            if expected == 1 {
+                assert!(String::from_utf8_lossy(&normal.stderr)
+                    .contains(":2:23: R0001: division by zero"));
+            }
+            for (limit, max) in [
+                ("FLUX_MAX_WORK", 12),
+                ("FLUX_MAX_DEPTH", 5),
+                ("FLUX_MAX_FRAMES", 4),
+                ("FLUX_MAX_EXACT_BITS", 7),
+            ] {
+                for amount in 1..=max {
+                    compare(limit, amount);
+                }
+            }
+        }
+    }
+}
+
+#[cfg(feature = "backend-audit")]
+#[test]
+fn suspensions_resume_before_typed_wrapping_and_never_recover_fatal_force() {
+    let dir = TempDir::new("suspension-recovery");
+    let file = dir.join("recovery.flx");
+    for (case, operand, status, returns) in [("typed", "5n", 42, 1), ("fatal", "// 1n 0n", 1, 0)] {
+        let source = format!(
+            "! =>\n    held := ! =>\n        {operand}\n    wrapped:n^n := ^0 (! held)\n    ^= wrapped =>\n        _ : + 40n 2n\n"
+        );
+        fs::write(&file, source).unwrap();
+        for optimize in ["0", "1"] {
+            let trace = dir.join(format!("{case}-{optimize}.jsonl"));
+            let output = flux()
+                .arg(&file)
+                .env("FLUX_OPTIMIZE", optimize)
+                .env("FLUX_REGISTRUM", "1")
+                .env("FLUX_BACKEND_AUDIT", &trace)
+                .output()
+                .unwrap();
+            let reference = flux()
+                .arg(&file)
+                .env("FLUX_OPTIMIZE", optimize)
+                .env("FLUX_REGISTRUM", "0")
+                .output()
+                .unwrap();
+            assert_eq!(output.status.code(), Some(status), "{output:?}");
+            assert_eq!(
+                (reference.status, &reference.stdout, &reference.stderr),
+                (output.status, &output.stdout, &output.stderr),
+            );
+            if returns == 0 {
+                assert!(String::from_utf8_lossy(&output.stderr)
+                    .contains(":3:9: R0001: division by zero"));
+            }
+            let rows = read(&trace);
+            assert_eq!(rows.len(), 1);
+            let row = &rows[0];
+            assert_eq!(row["backend"], "vm");
+            assert_eq!(row["hir_eval_entries"], 0);
+            assert_eq!(row["paths"]["nested_action_constructed"], 1);
+            assert_eq!(row["paths"]["nested_action_entered"], 1);
+            assert_eq!(row["paths"]["nested_action_returned"], returns);
+            assert_eq!(row["paths"]["selected_recovery_arm_body"], returns);
+        }
+    }
+}

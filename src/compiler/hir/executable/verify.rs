@@ -43,6 +43,7 @@ struct Frame<'a> {
     root_locals: HashMap<SymbolId, (u16, Ty)>,
     root_locals_frame: bool,
     checking_root_tail: bool,
+    recovery_handler: Option<ExprId>,
 }
 
 impl<'a> Verify<'a> {
@@ -85,9 +86,7 @@ impl<'a> Verify<'a> {
         }
         let mut whole_types = HashMap::new();
         for (index, ty) in image.whole_types.iter().enumerate() {
-            if !super::super::kernel_call::native_whole_type(ty)
-                || whole_types.insert(ty, Ty::Whole(index as u16)).is_some()
-            {
+            if !vm_whole_type(ty) || whole_types.insert(ty, Ty::Whole(index as u16)).is_some() {
                 return Err(invalid("unsupported or duplicate whole register type"));
             }
         }
@@ -358,6 +357,11 @@ impl<'a> Verify<'a> {
                 _ => self.whole_types.get(ty).copied(),
             });
         }
+        if frame.root_locals_frame {
+            if let Some(ty) = scalar_result(ty) {
+                return Some(ty);
+            }
+        }
         if frame.root_locals_frame && self.nested_owner().is_some() {
             if let Some(ty) = suspension_type(ty) {
                 return Some(ty);
@@ -460,6 +464,7 @@ impl<'a> Verify<'a> {
                 root_locals: HashMap::new(),
                 root_locals_frame: false,
                 checking_root_tail: false,
+                recovery_handler: None,
             };
             if let Origin::RootActionTail { scope } = owner.origin {
                 let ExprKind::Block { steps, .. } = &self.source.node(scope).kind else {
@@ -569,7 +574,12 @@ impl<'a> Verify<'a> {
         if frame.info.registers.get(usize::from(dest.0)) != Some(&ty) {
             return Err(invalid("missing or incorrectly typed destination register"));
         }
-        self.expect(id, frame, Instruction::Enter)?;
+        let entry = if frame.recovery_handler == Some(id) {
+            Instruction::EnterRecoveryArm
+        } else {
+            Instruction::Enter
+        };
+        self.expect(id, frame, entry)?;
 
         match &node.kind {
             ExprKind::Literal(literal) => {
@@ -688,6 +698,64 @@ impl<'a> Verify<'a> {
                 }
                 let action = self.expression(*source, frame, depth + 1, None)?;
                 self.expect(id, frame, Instruction::ForceBlock { dest, action })?;
+            }
+            ExprKind::Call(Target::Projection(field), args) if self.image.islands => {
+                let &[child] = args.as_slice() else {
+                    return Err(invalid("invalid structural projection arity"));
+                };
+                let field_slot =
+                    structural_projection(&self.source.node(child).ty, field, &node.ty)
+                        .ok_or_else(|| invalid("invalid structural projection field or result"))?;
+                let operand = self.expression(child, frame, depth + 1, None)?;
+                self.expect(
+                    id,
+                    frame,
+                    Instruction::Project {
+                        dest,
+                        operand,
+                        field_slot,
+                    },
+                )?;
+            }
+            ExprKind::Call(Target::Builtin(CoreOp::ResultSuccess | CoreOp::ResultFailure), _)
+                if frame.root_locals_frame =>
+            {
+                let payload = scalar_result_operand(self.source, id)
+                    .ok_or_else(|| invalid("invalid closed scalar Result constructor"))?;
+                let payload = self.expression(payload, frame, depth + 1, None)?;
+                self.expect(id, frame, Instruction::WrapScalarResult { dest, payload })?;
+            }
+            ExprKind::Recover { result, arms }
+                if frame.root_locals_frame && depth == 0 && frame.checking_root_tail =>
+            {
+                let handler = scalar_recovery_handler(self.source, id, *result, arms)
+                    .ok_or_else(|| invalid("invalid closed wildcard recovery"))?;
+                let result = self.expression(*result, frame, depth + 1, None)?;
+                let Instruction::RecoverScalarResult {
+                    dest: actual_dest,
+                    result: actual_result,
+                    handler: actual_handler,
+                    success,
+                } = *self.take(id, frame)?
+                else {
+                    return Err(invalid("missing verified recovery branch"));
+                };
+                if (actual_dest, actual_result, actual_handler) != (dest, result, handler) {
+                    return Err(invalid(
+                        "recovery operand, result or handler owner mismatch",
+                    ));
+                }
+                frame.recovery_handler = Some(handler);
+                let source = self.expression(handler, frame, depth + 1, None)?;
+                frame.recovery_handler = None;
+                if frame.info.registers[usize::from(source.0)] != ty {
+                    return Err(invalid("recovery handler result register type mismatch"));
+                }
+                self.expect(id, frame, Instruction::Move { dest, source })?;
+                if success.0 as usize != self.pc {
+                    return Err(invalid("success cannot enter the recovery handler"));
+                }
+                return Ok(dest);
             }
             ExprKind::Call(target, args) => {
                 let site = CallId(self.site as u32);

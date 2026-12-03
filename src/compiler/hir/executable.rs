@@ -8,7 +8,7 @@ mod tests;
 
 use super::{
     CaptureSite, CoreOp, Definition, ExecutionIr, ExprId, ExprKind, HirProgram, LiftMode, Literal,
-    Span, Step,
+    Span, Step, Target,
 };
 use crate::{
     core::operation::Operation,
@@ -47,6 +47,7 @@ enum Ty {
     Callable(u16),
     Whole(u16),
     Suspended(u8),
+    ScalarResult { success: u8, failure: u8 },
     Variable(u32),
 }
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -167,6 +168,8 @@ pub(crate) enum Binding {
 pub(crate) enum Instruction {
     /// Begin an authored expression; the future machine charges it here.
     Enter,
+    /// Start the selected wildcard recovery body, after allocating its frame.
+    EnterRecoveryArm,
     Constant {
         dest: Reg,
         value: ConstId,
@@ -183,6 +186,12 @@ pub(crate) enum Instruction {
         slot: u16,
         source: Reg,
         span: Span,
+    },
+    /// Project one independently checked step through closed tuple/record data.
+    Project {
+        dest: Reg,
+        operand: Reg,
+        field_slot: u8,
     },
     ReadRootLocal {
         dest: Reg,
@@ -205,6 +214,18 @@ pub(crate) enum Instruction {
     Call {
         dest: Reg,
         site: CallId,
+    },
+    /// Apply the admitted, pure Result constructor after its scalar operand.
+    WrapScalarResult {
+        dest: Reg,
+        payload: Reg,
+    },
+    /// At a root tail, return success directly or enter the exact fallback.
+    RecoverScalarResult {
+        dest: Reg,
+        result: Reg,
+        handler: ExprId,
+        success: Pc,
     },
     BranchFalse {
         cond: Reg,
@@ -369,6 +390,58 @@ fn lexical_binding(source: &HirProgram, owner: Origin, body: ExprId, symbol: Sym
         })
 }
 
+/// Structural VM slots deliberately exclude open rows, nominal values,
+/// functions and effects. Bound the type tree as well as depth and width;
+/// the same immutable whole-type table stores these proofs.
+fn structural_type(ty: &Type) -> bool {
+    fn visit(ty: &Type, depth: usize, nodes: &mut usize) -> bool {
+        if depth > 12 || *nodes == 0 {
+            return false;
+        }
+        *nodes -= 1;
+        match ty {
+            Type::Tuple(items) if items.len() <= 32 => {
+                items.iter().all(|item| visit(item, depth + 1, nodes))
+            }
+            Type::Record(row) if row.tail.is_none() && row.fields.len() <= 32 => row
+                .fields
+                .iter()
+                .all(|(label, item)| label.len() <= 128 && visit(item, depth + 1, nodes)),
+            _ => scalar(ty).is_some(),
+        }
+    }
+    matches!(ty, Type::Tuple(_) | Type::Record(_)) && visit(ty, 0, &mut 256)
+}
+
+fn vm_whole_type(ty: &Type) -> bool {
+    super::kernel_call::native_whole_type(ty) || structural_type(ty)
+}
+
+/// Use the admitted field identity, not the shape of a sampled value. A
+/// record's declaration-derived index is only a hint for the shared runtime
+/// accessor: old clients can supply the same closed row in another order.
+fn structural_projection(input: &Type, field: &str, result: &Type) -> Option<u8> {
+    if !structural_type(input) {
+        return None;
+    }
+    let (slot, item) = match input {
+        Type::Tuple(items) => {
+            let slot = field.parse::<usize>().ok()?.checked_sub(1)?;
+            (slot, items.get(slot)?)
+        }
+        Type::Record(row) => {
+            let (slot, (_, item)) = row
+                .fields
+                .iter()
+                .enumerate()
+                .find(|(_, (name, _))| name == field)?;
+            (slot, item)
+        }
+        _ => unreachable!("structural input kind"),
+    };
+    (item == result).then_some(slot as u8)
+}
+
 fn scalar(ty: &crate::types::Type) -> Option<Ty> {
     let crate::types::Type::Prim(p) = ty else {
         return None;
@@ -411,6 +484,60 @@ fn callable_type(ty: &Type) -> bool {
         result = output;
     }
     arity != 0 && scalar(result).is_some()
+}
+
+fn scalar_result(ty: &Type) -> Option<Ty> {
+    let Type::Result(ok, err) = ty else {
+        return None;
+    };
+    let (Ty::Scalar(success), Ty::Scalar(failure)) = (scalar(ok)?, scalar(err)?) else {
+        return None;
+    };
+    Some(Ty::ScalarResult { success, failure })
+}
+
+/// Both the emitter and verifier check the exact immutable source contract.
+/// Runtime invokes the original constructor kernel, not a weaker VM-specific
+/// Result representation or a new kind of lexical exception.
+fn scalar_result_operand(source: &HirProgram, id: ExprId) -> Option<ExprId> {
+    let node = source.node(id);
+    let Ty::ScalarResult { success, failure } = scalar_result(&node.ty)? else {
+        return None;
+    };
+    let ExprKind::Call(Target::Builtin(op), args) = &node.kind else {
+        return None;
+    };
+    let [payload] = args.as_slice() else {
+        return None;
+    };
+    let (name, expected) = match op {
+        CoreOp::ResultSuccess => ("^1", success),
+        CoreOp::ResultFailure => ("^0", failure),
+        _ => return None,
+    };
+    (node.lift_mode.is_none()
+        && matches!(&node.evidence, Some(Operation::Builtin(actual)) if actual == name)
+        && scalar(&source.node(*payload).ty) == Some(Ty::Scalar(expected)))
+    .then_some(*payload)
+}
+
+fn scalar_recovery_handler(
+    source: &HirProgram,
+    id: ExprId,
+    result: ExprId,
+    arms: &[super::RecoveryArm],
+) -> Option<ExprId> {
+    let [arm] = arms else { return None };
+    let result = source.node(result);
+    let Ty::ScalarResult { success, .. } = scalar_result(&result.ty)? else {
+        return None;
+    };
+    let dest = &source.node(id).ty;
+    (matches!(result.kind, ExprKind::Load(_))
+        && matches!(arm.pattern, super::Pattern::Wildcard)
+        && scalar(dest) == Some(Ty::Scalar(success))
+        && source.node(arm.body).ty == *dest)
+        .then_some(arm.body)
 }
 
 fn suspension_type(ty: &Type) -> Option<Ty> {
@@ -459,7 +586,9 @@ fn root_local_definition<'a>(
         || !def.scheme.vars.is_empty()
         || !def.scheme.constraints.is_empty()
         || !def.scheme.row_lacks.is_empty()
-        || (scalar(&def.scheme.ty).is_none() && nested_action_body(source, def.body).is_none())
+        || (scalar(&def.scheme.ty).is_none()
+            && nested_action_body(source, def.body).is_none()
+            && scalar_result_operand(source, def.body).is_none())
         || def.scheme.ty != source.node(def.body).ty
         || source.shape_contracts(def.symbol).is_some()
         || source.action_effect_contracts().contains_key(&def.symbol)
@@ -581,7 +710,11 @@ impl ExecutableModule {
     pub(crate) fn register_callable(&self, function: FunctionId, register: Reg) -> Option<&Type> {
         match self.functions[function.0 as usize].registers[usize::from(register.0)] {
             Ty::Callable(id) => self.callable_types.get(usize::from(id)),
-            Ty::Scalar(_) | Ty::Variable(_) | Ty::Whole(_) | Ty::Suspended(_) => None,
+            Ty::Scalar(_)
+            | Ty::Variable(_)
+            | Ty::Whole(_)
+            | Ty::Suspended(_)
+            | Ty::ScalarResult { .. } => None,
         }
     }
 

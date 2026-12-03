@@ -64,6 +64,9 @@ def corpus_cases():
     yield Case("ordinary-suspension", (str(CORPUS / "ordinary-suspension.flx"),), b"", status=42,
                paths=("root_action_constructed", "root_action_forced", "nested_action_constructed",
                       "nested_action_entered", "nested_action_returned", "scalar"))
+    yield Case("root-recovery", (str(CORPUS / "root-recovery.flx"),), b"", status=42,
+               paths=("root_action_constructed", "root_action_forced", "root_local_binds",
+                      "selected_recovery_arm_body", "scalar"))
     yield script("controller", b"(270, 28)\n2.300\n9223372036854775808\n",
                  paths=("scalar", "direct_call", "tail_transfer"))
     yield script("controller", b"", case="fuel", env={"FLUX_MAX_WORK": "24"},
