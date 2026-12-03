@@ -18,6 +18,7 @@ mod contractions;
 mod declarations;
 mod dense_literals;
 mod derivations;
+mod destructuring;
 mod expressions;
 pub(crate) mod keys;
 mod lookahead;
@@ -27,9 +28,12 @@ pub(crate) use operator_form::attached_operator_edge;
 mod origins;
 mod patterns;
 mod pipelines;
+mod products;
 mod program;
 mod structural;
-pub(crate) use structural::{is_same_key_scope, update_builtin as structural_update_builtin};
+pub(crate) use structural::{
+    is_same_key_scope, projection_bundle_close, update_builtin as structural_update_builtin,
+};
 mod tacit;
 #[cfg(test)]
 mod tests;
@@ -95,14 +99,19 @@ impl SyntaxPolicy {
     pub(crate) fn lex_for_profile(self, source: &str) -> PResult<Vec<Token>> {
         match self {
             Self::Historical => lex_historical(source),
-            Self::Canonical => canonical_tokens(lex(source)?, true, true),
+            Self::Canonical => canonical_tokens(lex(source)?, true, true, true),
         }
     }
 }
 
-fn canonical_tokens(tokens: Vec<Token>, signa: bool, comprehensions: bool) -> PResult<Vec<Token>> {
+fn canonical_tokens(
+    tokens: Vec<Token>,
+    signa: bool,
+    comprehensions: bool,
+    economia: bool,
+) -> PResult<Vec<Token>> {
     let stages = if comprehensions && tokens.iter().any(|token| token.text == ";") {
-        crate::lexer::stage_separators(&tokens, true)
+        crate::lexer::stage_separators(&tokens, true, economia)
     } else {
         HashSet::new()
     };
@@ -311,6 +320,7 @@ impl Parser {
             MigrationProfile::Current
                 | MigrationProfile::PreConcordiaIV
                 | MigrationProfile::PreApplicatio
+                | MigrationProfile::PreEconomia
         )
     }
 
@@ -458,7 +468,7 @@ impl Parser {
     }
 
     fn prelude_binding(n: &str) -> Option<Binding> {
-        if structural::selector(n) {
+        if structural::selector(n) || structural::optional_path(n) {
             Some(Binding::direct(1))
         } else {
             builtins::prelude_arity(n).map(Binding::direct)
@@ -471,8 +481,7 @@ impl Parser {
         binding: Option<Binding>,
     ) -> impl Fn(usize) -> Option<usize> + use<> {
         let operation = self.tacit_operation(head);
-        let direct_application =
-            matches!(self.grammar, MigrationProfile::Current) && matches!(head, "@" | "@@");
+        let direct_application = self.grammar.applicatio() && matches!(head, "@" | "@@");
         move |index| {
             binding.and_then(|b| b.callback_arity(index)).or_else(|| {
                 let builtin = operation?;

@@ -1,0 +1,35 @@
+-- phase: inputs
+ledger := #[
+    .{ id := ?1 1z, due := 800z, paid := 780z }
+    .{ id := ?1 2z, due := 500z, paid := 540z }
+    .{ id := ?1 1z, due := 300z, paid := 300z }
+    .{ id := ?1 2z, due := 500z, paid := 490z }
+    .{ id := ?1 3z, due := 900z, paid := 900z }
+    .{ id := ?0, due := 111z, paid := 100z }
+]
+accounts := #[
+    .{ id := ?1 2z, name := "silver" }
+    .{ id := ?1 1z, name := "gold" }
+    .{ id := ?1 1z, name := "plus" }
+    .{ id := ?0, name := "unknown" }
+]
+-- phase: bridge-join
+ordered := |>(*=[.id]{customer := .2.name, due := .1.due, paid := .1.paid, variance := - .1.due .1.paid} ledger accounts; >:[.due])
+(customers, dues, paid) := .[.customer .due .paid] ordered
+-- phase: bridge-group
+grouped := =:/[.customer]{count := #, gross := +/ .due, net := +/ .variance} ordered
+(names, gross, net, counts) := .[.customer .gross .net .count] grouped
+-- phase: bridge-effect
+settle(label: s, allowed: b): !(z ^ s) := ! =>
+    shown := ! print label
+    ? allowed (^1 (+/ net)) (^0 "not authorized")
+receipt(label: s, allowed: b): !(z ^ s) := !^ =>
+    total := !^ (settle label allowed)
+    posted := ! print "posted"
+    total
+-- phase: output
+!^ =>
+    ! print (customers, dues, paid)
+    ! print (names, gross, net, counts)
+    ! print (! (receipt "approved" 1b))
+    ! print (! (receipt "rejected" 0b))

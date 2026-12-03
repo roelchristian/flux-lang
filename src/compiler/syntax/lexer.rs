@@ -85,6 +85,7 @@ pub(crate) fn compact_pipeline_edge(left: &Token, right: &Token) -> bool {
 pub(crate) fn stage_separators(
     tokens: &[Token],
     canonical: bool,
+    compact_pipelines: bool,
 ) -> std::collections::HashSet<usize> {
     let mut stack = Vec::new();
     let mut stages = std::collections::HashSet::new();
@@ -93,7 +94,7 @@ pub(crate) fn stage_separators(
             let candidate = match token.text.as_str() {
                 "#[" | "[|" => true,
                 "#{" => canonical,
-                "(" if canonical => i.checked_sub(1).is_some_and(|j| {
+                "(" if canonical && compact_pipelines => i.checked_sub(1).is_some_and(|j| {
                     tokens[j].end == token.start && compact_pipeline_edge(&tokens[j], token)
                 }),
                 "[" => !i
@@ -679,34 +680,84 @@ fn numeral_end(bytes: &[u8], start: usize) -> Result<usize, Error> {
 }
 
 pub(crate) fn lex_historical(source: &str) -> Result<Vec<Token>, Error> {
-    lex_with::<false, false, false, false, false>(source, symbol_at)
+    lex_with::<false, false, false, false, false, false>(source, symbol_at)
 }
 
 /// Scan using canonical longest-match punctuation; adjacent independent
 /// operators must be separated explicitly. Historical source may require
 /// migration before using this token stream.
 pub fn lex(source: &str) -> Result<Vec<Token>, Error> {
-    lex_compact::<true, true, true>(source)
+    lex_compact::<true, true, true, true>(source)
 }
 
 pub(crate) fn lex_pre_morphology(source: &str) -> Result<Vec<Token>, Error> {
-    lex_compact::<false, false, false>(source)
+    lex_compact::<false, false, false, false>(source)
 }
 
 /// Preserve the current operator vocabulary before multiline comment syntax.
 pub(crate) fn lex_pre_comments(source: &str) -> Result<Vec<Token>, Error> {
-    lex_compact::<true, false, false>(source)
+    lex_compact::<true, false, false, false>(source)
 }
 
 /// Canonical vocabulary and comments before Applicatio's attachment rules.
 pub(crate) fn lex_pre_applicatio(source: &str) -> Result<Vec<Token>, Error> {
-    lex_compact::<true, true, false>(source)
+    lex_compact::<true, true, false, false>(source)
 }
 
-fn lex_compact<const MORPHOLOGY: bool, const BLOCK_COMMENTS: bool, const APPLICATIO: bool>(
+pub(crate) fn lex_pre_economia(source: &str) -> Result<Vec<Token>, Error> {
+    lex_compact::<true, true, true, false>(source)
+}
+
+/// Visit authored tokens in the whole file and each interpolation
+/// expression. Literal template text, format holes and comments are opaque.
+pub(crate) fn migration_token_scopes(
+    tokens: &[Token],
+    block_comments: bool,
+    lex: impl Fn(&str) -> Result<Vec<Token>, Error>,
+    mut visit: impl FnMut(&[Token], usize),
+) -> Result<(), Error> {
+    fn walk(
+        tokens: &[Token],
+        base: usize,
+        block_comments: bool,
+        lex: &impl Fn(&str) -> Result<Vec<Token>, Error>,
+        visit: &mut impl FnMut(&[Token], usize),
+    ) -> Result<(), Error> {
+        visit(tokens, base);
+        for token in tokens.iter().filter(|token| token.text.starts_with("$\"")) {
+            let mut fields = Vec::new();
+            text_template::scan(
+                &token.text,
+                0,
+                text_template::Kind::Interpolation,
+                block_comments,
+                |part| {
+                    if let text_template::Part::Field(range) = part {
+                        fields.push(range);
+                    }
+                },
+            )
+            .map_err(|e| e.offset_by(base + token.start))?;
+            for range in fields {
+                let base = base + token.start + range.start;
+                let inner = lex(&token.text[range]).map_err(|e| e.offset_by(base))?;
+                walk(&inner, base, block_comments, lex, visit)?;
+            }
+        }
+        Ok(())
+    }
+    walk(tokens, 0, block_comments, &lex, &mut visit)
+}
+
+fn lex_compact<
+    const MORPHOLOGY: bool,
+    const BLOCK_COMMENTS: bool,
+    const APPLICATIO: bool,
+    const ECONOMIA: bool,
+>(
     source: &str,
 ) -> Result<Vec<Token>, Error> {
-    lex_with::<true, true, MORPHOLOGY, BLOCK_COMMENTS, APPLICATIO>(source, |bytes| {
+    lex_with::<true, true, MORPHOLOGY, BLOCK_COMMENTS, APPLICATIO, ECONOMIA>(source, |bytes| {
         // Do not consume the first bar of an existing sequence item
         // starting with transpose, disjunction, or a pipeline opener.
         let dense = bytes.strip_prefix(b"[|").is_some_and(|rest| {
@@ -716,7 +767,11 @@ fn lex_compact<const MORPHOLOGY: bool, const BLOCK_COMMENTS: bool, const APPLICA
                     .position(|byte| !byte.is_ascii_whitespace())
                     .is_some_and(|at| rest[at..].starts_with(b"=>"))
         });
-        if BLOCK_COMMENTS && bytes.starts_with(b"::=") {
+        if ECONOMIA && bytes.starts_with(b"&:[]") {
+            Some("&")
+        } else if ECONOMIA && bytes.starts_with(b":[]") {
+            Some(":[]")
+        } else if ECONOMIA && bytes.starts_with(b"::=") {
             Some("::=")
         } else if dense {
             Some("[|")
@@ -739,12 +794,12 @@ pub use lex as lex_canonical;
 
 /// Textus literal tokens without Brevitas selector paths and counted operators.
 pub(crate) fn lex_pre_brevitas(source: &str) -> Result<Vec<Token>, Error> {
-    lex_with::<true, false, false, false, false>(source, canonical_symbol_at::<true, false>)
+    lex_with::<true, false, false, false, false, false>(source, canonical_symbol_at::<true, false>)
 }
 
 /// Keep canonical 0.51 boundaries when migrating to attached Textus fences.
 pub(crate) fn lex_pre_textus(source: &str) -> Result<Vec<Token>, Error> {
-    lex_with::<false, false, false, false, false>(source, canonical_symbol_at::<true, false>)
+    lex_with::<false, false, false, false, false, false>(source, canonical_symbol_at::<true, false>)
 }
 
 pub(crate) fn textus_boundary(left: &Token, right: &Token) -> bool {
@@ -755,7 +810,10 @@ pub(crate) fn textus_boundary(left: &Token, right: &Token) -> bool {
 
 /// Keep the canonical 0.47 compounds, but not Vicinitas neighborhoods.
 pub(crate) fn lex_vicinia(source: &str) -> Result<Vec<Token>, Error> {
-    lex_with::<false, false, false, false, false>(source, canonical_symbol_at::<false, false>)
+    lex_with::<false, false, false, false, false, false>(
+        source,
+        canonical_symbol_at::<false, false>,
+    )
 }
 
 /// A legacy list opener would be subsumed by the new prefix operator.
@@ -770,7 +828,7 @@ pub(crate) fn vicinitas_boundary(source: &str, left: &Token, right: &Token) -> b
 /// The Ordo token stream is retained so migration never has to guess
 /// whether an old adjacent span was a modifier or two separate tokens.
 pub(crate) fn lex_ordo(source: &str) -> Result<Vec<Token>, Error> {
-    lex_with::<false, false, false, false, false>(source, pre_signa_symbol_at)
+    lex_with::<false, false, false, false, false, false>(source, pre_signa_symbol_at)
 }
 
 /// Error used by interactive input to continue an open multiline comment.
@@ -831,6 +889,7 @@ fn lex_with<
     const MORPHOLOGY: bool,
     const BLOCK_COMMENTS: bool,
     const APPLICATIO: bool,
+    const ECONOMIA: bool,
 >(
     source: &str,
     symbol: impl Fn(&[u8]) -> Option<&'static str>,
@@ -857,6 +916,13 @@ fn lex_with<
         }
         let start = i;
         if BREVITAS {
+            if ECONOMIA {
+                if let Some(op) = crate::core::morphology::attached_join_variant(&bytes[i..]) {
+                    i += op.len();
+                    emit(start, i);
+                    continue;
+                }
+            }
             if MORPHOLOGY && b == b'%' && notatio_at(bytes, start) {
                 i += NOTATIO_SYMBOL.len();
                 emit(start, i);
@@ -972,6 +1038,17 @@ fn lex_with<
                     } else {
                         take_while(bytes, end + 2, |b| b.is_ascii_digit())
                     };
+                    // An explicit optional boundary only exists when both
+                    // the question mark and the next selector are attached.
+                    if ECONOMIA
+                        && bytes.get(end..end + 2) == Some(b"?.")
+                        && bytes
+                            .get(end + 2)
+                            .is_some_and(|b| ident_start(*b) || b.is_ascii_digit())
+                    {
+                        end += 1;
+                        continue;
+                    }
                     if !BREVITAS
                         || bytes.get(end) != Some(&b'.')
                         || !bytes
@@ -1005,7 +1082,15 @@ fn lex_with<
                         Error::new(i, format!("retired operator {op}")).with_excerpt(i + op.len())
                     );
                 }
-                i + op.len()
+                let end = i + op.len();
+                if ECONOMIA
+                    && matches!(op, "*." | "*:")
+                    && bytes.get(end).is_some_and(u8::is_ascii_digit)
+                {
+                    numeral_end(bytes, end)?
+                } else {
+                    end
+                }
             }
         };
         emit(start, i);

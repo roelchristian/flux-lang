@@ -252,6 +252,7 @@ const DERIVED_SCANS: &[Case] = &[
 ];
 
 const CANONICAL_SYMBOLIC: &[Case] = &[
+    (":[]", ":[] [|[1z 2z] [3z 4z]]", "[1 2 3 4]"),
     ("!<", "! (!< (! =>\n        ?1 4z\n    ))", "?1 4"),
     ("!>", "! (!> (!< (! =>\n        ?1 4z\n    )))", "?1 4"),
     ("\0comprehensio.dictionary", "# #{. : * . . ; [2z 3z]}", "2"),
@@ -1246,6 +1247,14 @@ fn every_runtime_registry_entry_has_a_strict_fixture() {
     .chain(["arrow.fold", "arrow.fold_until"])
     // Both internal contraction dispatches are exercised in language/contractio.rs.
     .chain(["\0contractio.contract", "\0contractio.pair-map"])
+    // Counted products and entry staging run in language/comprehensio_v.rs;
+    // ordered intrinsic axis summation runs in language/derivatio.rs.
+    .chain([
+        "\0comprehensio.zip-product",
+        "\0comprehensio.cartesian-product",
+        "\0comprehensio.entries",
+        "\0derivatio.sum-axes",
+    ])
     // Internal checked dispatch for =.[.id] in language/clavis.rs (table and sequence).
     .chain(["df.distinctby", "\0derivatio.sum-axes"])
     .chain(

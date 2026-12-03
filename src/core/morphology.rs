@@ -61,6 +61,8 @@ pub(crate) fn axis_forms(spelling: &str) -> &'static [AxisForm] {
         }
         "\\:" => const { &[AxisForm::exact("arr.scana", 1, false)] },
         "|:" => const { &[AxisForm::at_least("arr.axes", 0)] },
+        "#*" => const { &[AxisForm::at_least("form", 0)] },
+        ".:#" => const { &[AxisForm::at_least("arr.get", 0)] },
         ".:" => const { &[AxisForm::exact("arr.gather", 1, false)] },
         ".=" => const { &[AxisForm::exact("arr.scatter", 1, false)] },
         "@[]" => const { &[AxisForm::at_least("arr.@[]", 1)] },
@@ -90,21 +92,36 @@ pub(crate) fn key_form(spelling: &str) -> Option<KeyForm> {
         ">:" => (">:", 1, true),
         "<:" => ("<:", 1, true),
         "=:" => ("=:", 1, false),
+        "=:/" => ("=:/", 1, false),
         "=." => ("=.", 1, false),
         "*=" => ("*=", 2, false),
         "*?" => ("*?", 2, false),
+        "*?+" => ("*?+", 2, false),
+        "*?0" => ("*?0", 2, false),
         _ => return None,
     };
-    let target = if spelling == "=." {
-        "df.distinctby"
-    } else {
-        spelling
+    let target = match spelling {
+        "=." => "df.distinctby",
+        "=:/" => "df.agg",
+        "*?+" => "df.semi",
+        "*?0" => "df.anti",
+        other => other,
     };
     Some(KeyForm {
         spelling,
         width,
         sort,
         target,
+    })
+}
+
+/// Bracket-only relational modifiers. Outside an immediate qualifier,
+/// the older left-join and adjacent operand boundaries remain unchanged.
+pub(crate) fn attached_join_variant(bytes: &[u8]) -> Option<&'static str> {
+    ["*?+", "*?0"].into_iter().find(|op| {
+        bytes
+            .strip_prefix(op.as_bytes())
+            .is_some_and(|rest| rest.starts_with(b"["))
     })
 }
 
@@ -186,7 +203,7 @@ mod tests {
                 );
             }
         }
-        for head in [">:", "<:", "=:", "=.", "*=", "*?"] {
+        for head in [">:", "<:", "=:", "=:/", "=.", "*=", "*?"] {
             assert!(bracket_head(head));
             let form = key_form(head).unwrap();
             assert!(

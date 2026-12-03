@@ -3,11 +3,15 @@ use super::{originated, structural, Expr, Origin, PResult, Parser, SyntaxPolicy}
 use crate::core::morphology::{key_form, KeyForm};
 use std::ops::Range;
 
+type GroupedSummary = (Expr, Vec<Origin>, Range<usize>);
+
 pub(super) struct KeyQualifier {
     pub(super) head: &'static str,
     form: KeyForm,
     pub(super) span: Range<usize>,
     fields: Vec<(String, Range<usize>)>,
+    pub(super) projection: Option<Range<usize>>,
+    pub(super) summary_open: Option<usize>,
 }
 
 impl KeyQualifier {
@@ -21,6 +25,8 @@ impl KeyQualifier {
             form: self.form,
             span: span.clone(),
             fields: vec![(field.clone(), span.clone())],
+            projection: None,
+            summary_open: None,
         })
     }
 
@@ -34,6 +40,10 @@ impl KeyQualifier {
 
     pub(super) fn builtin(&self) -> &str {
         self.form.target
+    }
+
+    pub(super) fn fields(&self) -> &[(String, Range<usize>)] {
+        &self.fields
     }
 
     // Caller owns the key's root origin.
@@ -81,7 +91,9 @@ impl Parser {
     pub(super) fn legacy_key_boundary_at(&self, start: usize) -> Option<usize> {
         if matches!(
             self.grammar,
-            super::MigrationProfile::Current | super::MigrationProfile::PreApplicatio
+            super::MigrationProfile::Current
+                | super::MigrationProfile::PreApplicatio
+                | super::MigrationProfile::PreEconomia
         ) || self.surface_syntax() != SyntaxPolicy::Canonical
             || self.at(start) != "=."
             || self.at(start + 1) != "["
@@ -119,6 +131,18 @@ impl Parser {
         let Some(close) = self.end_of_group(start + 1) else {
             return Ok(None);
         };
+        let summary_open = if head == "=:/" {
+            if !self.grammar.economia() {
+                return Ok(None);
+            }
+            let next = close + 1;
+            if self.at(next) != "{" || self.toks[close].end != self.toks[next].start {
+                return Ok(None);
+            }
+            Some(next)
+        } else {
+            None
+        };
         let authored = &self.toks[start + 2..close];
         // A non-selector operand keeps its old meaning even with no
         // whitespace, e.g. =.[1z 2z] or =.[.id row]. Never reinterpret it.
@@ -130,6 +154,13 @@ impl Parser {
                 .iter()
                 .any(|t| t.text != "," && !structural::selector(&t.text))
         {
+            if summary_open.is_some() {
+                return Err(crate::Error::new(
+                    open.start,
+                    "grouped record requires one or more key selectors",
+                )
+                .with_excerpt(self.toks[close].end));
+            }
             return Ok(None);
         }
         let mut fields = Vec::new();
@@ -156,15 +187,59 @@ impl Parser {
             structural::check_path(&field.text, span.clone())?;
             fields.push((field.text.clone(), span));
         }
+        let projection = if self.grammar.economia()
+            && matches!(head, "*=" | "*?")
+            && self.at(close + 1) == "{"
+            && self.toks[close].end == self.toks[close + 1].start
+        {
+            let end = self.end_of_group(close + 1).ok_or_else(|| {
+                crate::Error::new(
+                    self.toks[close + 1].start,
+                    "unclosed join result projection",
+                )
+            })?;
+            Some(close + 1..end + 1)
+        } else {
+            None
+        };
+        let end = if let Some(summary_open) = summary_open {
+            self.end_of_group(summary_open).ok_or_else(|| {
+                crate::Error::new(
+                    self.toks[summary_open].start,
+                    "unclosed grouped record summary",
+                )
+            })? + 1
+        } else {
+            projection.as_ref().map_or(close + 1, |range| range.end)
+        };
         Ok(Some((
             KeyQualifier {
                 head: form.spelling,
                 form,
                 span: open.start..self.toks[close].end,
                 fields,
+                projection,
+                summary_open,
             },
-            close + 1,
+            end,
         )))
+    }
+
+    pub(super) fn parse_join_projection(
+        &mut self,
+        qualifier: &KeyQualifier,
+        level: usize,
+    ) -> PResult<Option<GroupedSummary>> {
+        let Some(range) = &qualifier.projection else {
+            return Ok(None);
+        };
+        let end = self.pos;
+        self.pos = range.start;
+        let mark = self.origins.len();
+        let callback = self.join_projection_callback(level);
+        let span = self.toks[range.start].start..self.toks[range.end - 1].end;
+        self.pos = end;
+        Ok(Some((callback?, self.origins.split_off(mark), span)))
     }
 
     pub(super) fn ordinary_key_qualifier(
@@ -217,22 +292,79 @@ impl Parser {
             }
             unreachable!("admitted qualifier is nonempty");
         }
+        let projection = self.parse_join_projection(&qualifier, 0)?;
         let mark = self.origins.len();
         let key = qualifier.expression(&mut self.origins);
         let key = originated(key, Some(qualifier.span.clone()), &mut self.origins);
+        if let Some(open) = qualifier.summary_open {
+            let summary = self.grouped_record_callback(&qualifier, open, 0)?;
+            let source = self.expr(effect)?;
+            return Ok(Expr::Call(
+                qualifier.builtin().into(),
+                vec![key, summary, source],
+            ));
+        }
         let operand_mark = self.origins.len();
         let first = self.expr(effect)?;
         if qualifier.join() {
             let second = self.expr(effect)?;
-            return Ok(structural::same_key_join(
-                &format!("{}:", qualifier.head),
+            let joined = structural::same_key_join(
+                &format!("{}:", qualifier.builtin()),
                 key,
                 [first, second],
                 start,
                 mark..operand_mark,
                 &mut self.origins,
-            ));
+            );
+            return Ok(if let Some((callback, origins, span)) = projection {
+                let join_span = start..self.toks[self.pos - 1].end;
+                let joined = originated(joined, Some(join_span), &mut self.origins);
+                lower_join_projection(joined, callback, origins, span, &mut self.origins)
+            } else {
+                joined
+            });
         }
         Ok(Expr::Call(qualifier.builtin().into(), vec![key, first]))
     }
+}
+
+/// Keep the table join and row-view admission ahead of projection
+/// construction, just as in an explicit table comprehension.
+pub(super) fn lower_join_projection(
+    joined: Expr,
+    callback: Expr,
+    children: Vec<Origin>,
+    span: Range<usize>,
+    origins: &mut Vec<Origin>,
+) -> Expr {
+    let name = format!("\0relatio.join-rows:{}", span.start);
+    let rows = originated(
+        Expr::Call(crate::core::comprehensio::ROWS.into(), vec![joined]),
+        Some(span.clone()),
+        origins,
+    );
+    origins.extend(children);
+    let callback = originated(callback, Some(span.clone()), origins);
+    let source = originated(Expr::Name(name.clone()), None, origins);
+    let projected = originated(
+        Expr::Call("@:".into(), vec![callback, source]),
+        Some(span.clone()),
+        origins,
+    );
+    let table = originated(
+        Expr::Call("#[".into(), vec![projected]),
+        Some(span.clone()),
+        origins,
+    );
+    Expr::Block(
+        vec![super::Stmt::Def {
+            name,
+            params: vec![],
+            param_types: vec![],
+            result_type: None,
+            body: rows,
+            start: span.start,
+        }],
+        Some(Box::new(table)),
+    )
 }

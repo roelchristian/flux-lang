@@ -6,6 +6,8 @@ mod composite;
 
 #[path = "oeconomia_applicatio.rs"]
 mod applicatio;
+#[path = "oeconomia_probatio_v.rs"]
+mod probatio_v;
 #[path = "oeconomia_projection.rs"]
 mod projection;
 

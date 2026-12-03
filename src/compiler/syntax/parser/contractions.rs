@@ -228,7 +228,7 @@ impl Parser {
                         .with_excerpt(token.end)
                     })
             };
-            let axes = if self.at(after_map + 1) == "[" {
+            let axes = if self.grammar.economia() && self.at(after_map + 1) == "[" {
                 let mut cursor = after_map + 1;
                 let mut vector = || -> PResult<Vec<usize>> {
                     if self.at(cursor) != "[" {

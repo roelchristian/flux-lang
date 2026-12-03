@@ -30,6 +30,7 @@ mod contractio;
 mod derivatio;
 mod derived_contexts;
 mod dictionaries;
+mod effectus_boundaries;
 mod effectus_parser;
 mod elevatio;
 mod fallible_actions;
@@ -59,6 +60,7 @@ mod running_aggregation;
 mod semantica;
 mod sequence_patterns;
 mod sequences;
+mod structura_iii;
 mod symbolic_calculus_phase1;
 mod symbolic_calculus_phase2;
 mod tacit;
@@ -76,7 +78,9 @@ mod vicinia;
 mod vicinitas;
 mod vocatio;
 
+mod comprehensio_v;
 mod traversatio_dense;
 mod traversatio_ordered;
+mod vinculum;
 
 mod type_aliases;

@@ -29,7 +29,8 @@ not complete historical compilers.
 | `0.52`–`0.71` | Textus through the last pre-Brevitas grammar |
 | `0.72`–`0.77` | Brevitas through Potestas II |
 | `0.85`, `0.86` | Preserve legacy tacit distinct by separating a singleton projection operand, e.g. `=. [.id]`. |
-| `0.87` | Concordia IV, including multiline comments, earlier callee expressions, and compact seeded-operator operands. |
+| `0.87` | Concordia IV, including multiline comments, earlier callee expressions, and compact seeded-operator operands. Separates older colon/empty-sequence boundaries as `: []`. |
+| `0.88` | Applicatio. Retains counted application, rank and postfix derivatives, and the registered `@` callee grammar. |
 | `current` | Current canonical source |
 
 There is no faithful phase-specific reader for `0.78`–`0.84`: do not
@@ -115,3 +116,12 @@ replace source files.
 These commands do not cover every intermediate draft. If they succeed,
 review their output, then use the corresponding `--from` profile for
 forward conversion or complete the remaining edits manually.
+
+### Attached shape and coordinate qualifiers
+
+Mensura II reserves `#*[...]` for literal shape dimensions. To keep a
+computed dimension in a previously adjacent operand, write `#* [n] values`
+with a space. The same rule applies to an independent table operand:
+`.: #[...]` is two authored forms, while `.:#[...]` requires statically
+proved coordinates and never returns an optional value. Older versioned
+readers separate these boundaries during forward migration.

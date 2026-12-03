@@ -31,6 +31,7 @@ pub(crate) enum MigrationProfile {
     PreMorphology,
     PreConcordiaIV,
     PreApplicatio,
+    PreEconomia,
     Current,
 }
 
@@ -50,29 +51,55 @@ impl MigrationProfile {
         )
     }
 
-    pub(super) fn block_comments(self) -> bool {
-        matches!(self, Self::Current | Self::PreApplicatio)
+    pub(super) fn applicatio(self) -> bool {
+        matches!(self, Self::Current | Self::PreEconomia)
+    }
+
+    pub(super) fn economia(self) -> bool {
+        matches!(self, Self::Current)
+    }
+
+    pub(crate) fn block_comments(self) -> bool {
+        matches!(
+            self,
+            Self::Current | Self::PreApplicatio | Self::PreEconomia
+        )
     }
 
     pub(crate) fn lex(self, source: &str) -> PResult<Vec<crate::lexer::Token>> {
         let (tokens, signa) = match self {
             Self::Concordia => return crate::lexer::lex_historical(source),
             Self::Current => return SyntaxPolicy::Canonical.lex_for_profile(source),
+            Self::PreEconomia => {
+                return super::canonical_tokens(
+                    crate::lexer::lex_pre_economia(source)?,
+                    true,
+                    true,
+                    false,
+                )
+            }
             Self::PreApplicatio => {
                 return super::canonical_tokens(
                     crate::lexer::lex_pre_applicatio(source)?,
                     true,
                     true,
+                    false,
                 )
             }
             Self::PreConcordiaIV => {
-                return super::canonical_tokens(crate::lexer::lex_pre_comments(source)?, true, true)
+                return super::canonical_tokens(
+                    crate::lexer::lex_pre_comments(source)?,
+                    true,
+                    true,
+                    false,
+                )
             }
             Self::PreMorphology => {
                 return super::canonical_tokens(
                     crate::lexer::lex_pre_morphology(source)?,
                     true,
                     true,
+                    false,
                 );
             }
             Self::PreBrevitas { comprehensions } => {
@@ -80,13 +107,14 @@ impl MigrationProfile {
                     crate::lexer::lex_pre_brevitas(source)?,
                     true,
                     comprehensions,
+                    false,
                 );
             }
             Self::Ordo => (crate::lexer::lex_ordo(source)?, false),
             Self::Vicinia | Self::ViciniaOldArity => (crate::lexer::lex_vicinia(source)?, true),
             Self::PreTextus | Self::PreNumerus => (crate::lexer::lex_pre_textus(source)?, true),
         };
-        super::canonical_tokens(tokens, signa, false)
+        super::canonical_tokens(tokens, signa, false, false)
     }
 }
 
@@ -464,6 +492,8 @@ impl Parser {
                         && self.at(self.pos + 5) == "::"))
             {
                 p.context_instances.push(self.context_declaration()?);
+            } else if self.destructure_at(self.pos, ":=") {
+                p.defs.extend(self.destructuring_definition(false)?);
             } else if self.alias_head_at(self.pos).is_some() {
                 let Some(end) = self.find(self.pos, crate::layout::ITEM_BOUNDARIES, &[]) else {
                     return self.err("expected a complete type alias declaration");

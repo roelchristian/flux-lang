@@ -6,7 +6,7 @@ use super::{
 use crate::{
     builtins,
     diagnostic::{Category, Diagnostic, Span},
-    lexer::{lex_canonical, textus_boundary},
+    lexer::{lex_canonical, migration_token_scopes, textus_boundary},
     modules::{self, LoadedProgram, SourceFile},
     parser::{applicatio_migration_derivative_edge, MigrationProfile},
     semantic::Prepared,
@@ -19,7 +19,7 @@ use std::{
 };
 
 pub const MIGRATION_SOURCES: &str =
-    "0.40–0.77, 0.85–0.87, or current (the 0.78–0.84 readers are unavailable)";
+    "0.40–0.77, 0.85–0.88, or current (the 0.78–0.84 readers are unavailable)";
 
 /// Complete replacement text for one changed source at its original path.
 #[derive(Clone, Debug)]
@@ -40,7 +40,9 @@ pub struct MigrationGraph {
 type Sources = HashMap<PathBuf, Arc<str>>;
 
 fn profile(version: &str) -> Option<MigrationProfile> {
-    if version == "current" || (version == LANGUAGE_DRAFT && !matches!(version, "0.86" | "0.87")) {
+    if version == "current"
+        || (version == LANGUAGE_DRAFT && !matches!(version, "0.86" | "0.87" | "0.88"))
+    {
         return Some(MigrationProfile::Current);
     }
     let minor = version.strip_prefix("0.")?;
@@ -60,6 +62,7 @@ fn profile(version: &str) -> Option<MigrationProfile> {
         72..=77 => MigrationProfile::PreMorphology,
         85..=86 => MigrationProfile::PreConcordiaIV,
         87 => MigrationProfile::PreApplicatio,
+        88 => MigrationProfile::PreEconomia,
         _ => return None,
     })
 }
@@ -138,43 +141,75 @@ fn plan(
     let raw = selected
         .lex(source)
         .map_err(|error| error.offset_by(base))?;
-    // Preserve compact applications in older profiles whose operand
-    // begins with an independent seeded operator.
-    edits.extend(
-        raw.windows(2)
-            .filter(|pair| {
-                pair[0].end == pair[1].start
-                    && crate::parser::seeded_derivation_pair(&pair[0].text, &pair[1].text)
-            })
-            .map(|pair| Edit {
-                span: pair[1].start..pair[1].start,
-                replacement: " ".into(),
-            }),
-    );
-    if matches!(selected, MigrationProfile::PreApplicatio) {
-        edits.extend(
-            raw.iter()
-                .enumerate()
-                .filter(|&(i, _)| applicatio_migration_derivative_edge(&raw, i))
-                .map(|(_, token)| Edit {
-                    span: token.start..token.start,
-                    replacement: " ".into(),
-                }),
-        );
-        return apply_edits(source, &mut edits).map_err(|error| error.offset_by(base));
-    }
-    // Historical readers retain adjacent braces and signed operands. Separate
-    // those bytes before the current lexer can recognize a block comment.
-    let mut boundaries = raw
-        .windows(2)
-        .filter(|pair| {
-            pair[0].end == pair[1].start
-                && pair[0].text.ends_with('{')
-                && pair[1].text.starts_with('-')
-        })
-        .map(|pair| pair[1].start)
-        .collect::<BTreeSet<_>>();
-    if matches!(selected, MigrationProfile::PreConcordiaIV) {
+    // Compare top-level token boundaries before and after migration. An
+    // interpolation is one outer token, so repairs inside it belong only
+    // to the final candidate checked against the original HIR.
+    let mut boundaries = BTreeSet::new();
+    let mut field_gaps = BTreeSet::new();
+    migration_token_scopes(
+        &raw,
+        selected.block_comments(),
+        |field| selected.lex(field),
+        |tokens, scope_base| {
+            let mut gap = |at: usize| {
+                if scope_base == 0 {
+                    boundaries.insert(at);
+                } else {
+                    field_gaps.insert(scope_base + at);
+                }
+            };
+            let selector = |text: &str| {
+                text.strip_prefix('.').is_some_and(|segments| {
+                    segments.split('.').all(|part| {
+                        !part.is_empty()
+                            && part.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+                    })
+                })
+            };
+            for (i, token) in tokens.iter().enumerate() {
+                if matches!(selected, MigrationProfile::PreApplicatio)
+                    && applicatio_migration_derivative_edge(tokens, i)
+                {
+                    gap(token.start);
+                }
+                let Some(left) = i.checked_sub(1).and_then(|prev| tokens.get(prev)) else {
+                    continue;
+                };
+                if left.end != token.start {
+                    continue;
+                }
+                let (head, suffix) = (left.text.as_str(), token.text.as_str());
+                let next = tokens.get(i + 1);
+                let attached = |spelling: &str| {
+                    next.is_some_and(|n| n.text == spelling && token.end == n.start)
+                };
+                if !selected.block_comments() && head.ends_with('{') && suffix.starts_with('-')
+                    || matches!((head, suffix), ("#*", "[") | (".:", "#["))
+                    || crate::parser::seeded_derivation_pair(head, suffix)
+                    || (head == "."
+                        && suffix == "["
+                        && crate::parser::projection_bundle_close(tokens, i - 1).is_some())
+                    || (head == ":" && suffix == "[" && attached("]"))
+                    || (selector(head)
+                        && suffix == "?"
+                        && next.is_some_and(|n| selector(&n.text) && token.end == n.start))
+                {
+                    gap(token.start);
+                }
+            }
+        },
+    )
+    .map_err(|e| e.offset_by(base))?;
+    edits.extend(field_gaps.into_iter().map(|at| Edit {
+        span: at..at,
+        replacement: " ".into(),
+    }));
+    if matches!(
+        selected,
+        MigrationProfile::PreConcordiaIV
+            | MigrationProfile::PreApplicatio
+            | MigrationProfile::PreEconomia
+    ) {
         edits.extend(boundaries.iter().map(|&at| Edit {
             span: at..at,
             replacement: " ".into(),

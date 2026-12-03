@@ -1,5 +1,5 @@
 //! Lower implicit pipelines to ordered, checked applications or contextual binds.
-use super::{originated, Binding, Expr, MigrationProfile, PResult, Parser};
+use super::{originated, Binding, Expr, PResult, Parser};
 use crate::lexer::{compact_pipeline_edge, Token};
 use std::{collections::HashMap, ops::Range};
 
@@ -53,7 +53,7 @@ impl PipelineDelimiter {
 
 impl Parser {
     pub(super) fn compact_pipeline_at(&self, start: usize) -> bool {
-        matches!(self.grammar, MigrationProfile::Current)
+        self.grammar.economia()
             && self
                 .toks
                 .get(start)

@@ -27,8 +27,18 @@ pub(super) fn selector(text: &str) -> bool {
     })
 }
 
+pub(super) fn optional_path(text: &str) -> bool {
+    let Some((before, after)) = text.rsplit_once("?.") else {
+        return false;
+    };
+    !after.is_empty()
+        && !after.contains('?')
+        && selector(&before.replace("?.", "."))
+        && selector(&format!(".{after}"))
+}
+
 pub(super) fn path(text: &str) -> bool {
-    selector(text) && text[1..].contains('.')
+    (selector(text) && text[1..].contains('.')) || optional_path(text)
 }
 
 pub(super) fn segments(text: &str) -> usize {
@@ -54,6 +64,49 @@ pub(super) fn project(
     span: Range<usize>,
     origins: &mut Vec<Origin>,
 ) -> Expr {
+    if let Some(marker) = text.find("?.") {
+        let prefix = &text[..marker];
+        let suffix = &text[marker + 1..];
+        let projected = project(prefix, input, span.clone(), origins);
+        let projected = originated(projected, Some(span.clone()), origins);
+        let at = span.start + marker;
+        let selected_name = format!("\0optional-projection-selected-{at}");
+        let argument_name = format!("\0optional-projection-payload-{at}");
+        let reference = originated(Expr::Name(argument_name.clone()), None, origins);
+        let suffix_span = at + 1..span.end;
+        let body = project(suffix, reference, suffix_span, origins);
+        let body = originated(body, Some(span.clone()), origins);
+        let callback = originated(
+            Expr::Lambda(vec![argument_name], Box::new(body)),
+            Some(span.clone()),
+            origins,
+        );
+        let selected = originated(Expr::Name(selected_name.clone()), None, origins);
+        let value = originated(
+            Expr::Call(
+                if optional_path(suffix) {
+                    "opt.bind"
+                } else {
+                    "opt.map"
+                }
+                .into(),
+                vec![callback, selected],
+            ),
+            Some(span.clone()),
+            origins,
+        );
+        return Expr::Block(
+            vec![Stmt::Def {
+                name: selected_name,
+                params: Vec::new(),
+                param_types: Vec::new(),
+                result_type: None,
+                body: projected,
+                start: at,
+            }],
+            Some(Box::new(value)),
+        );
+    }
     let mut fields = text[1..].split('.').peekable();
     while let Some(field) = fields.next() {
         input = Expr::Call(format!(".{field}"), vec![input]);
@@ -107,11 +160,107 @@ pub(super) fn lens(token: &Token, origins: &mut Vec<Origin>) -> PResult<Expr> {
     Ok(result.expect("nonempty field path"))
 }
 
+// Accept only a complete selector list. Existing adjacent identity/sequence
+// expressions that are not selector lists keep their tokenization.
+pub(crate) fn projection_bundle_close(tokens: &[Token], dot: usize) -> Option<usize> {
+    let (head, open) = (tokens.get(dot)?, tokens.get(dot + 1)?);
+    if head.text != "." || open.text != "[" || head.end != open.start {
+        return None;
+    }
+    let mut at = dot + 2;
+    let named = tokens.get(at + 1).is_some_and(|t| t.text == ":=");
+    let mut count = 0;
+    loop {
+        if named {
+            if !is_ident(&tokens.get(at)?.text) || tokens.get(at + 1)?.text != ":=" {
+                return None;
+            }
+            at += 2;
+        }
+        if !selector(&tokens.get(at)?.text) {
+            return None;
+        }
+        at += 1;
+        count += 1;
+        match tokens.get(at)?.text.as_str() {
+            "]" if named || count > 1 => return Some(at),
+            "," => {
+                at += 1;
+                if tokens.get(at)?.text == "]" && (named || count > 1) {
+                    return Some(at);
+                }
+            }
+            _ if !named && selector(&tokens.get(at)?.text) => {}
+            _ => return None,
+        }
+    }
+}
+
+impl Parser {
+    pub(super) fn projection_bundle_reference(
+        &mut self,
+        dot: usize,
+        close: usize,
+    ) -> PResult<Expr> {
+        let span = self.toks[dot].start..self.toks[close].end;
+        let root = format!("\0projection-bundle:{}", span.start);
+        self.pos = dot + 2;
+        let mut fields = Vec::new();
+        let mut items = Vec::new();
+        let named = self.at(self.pos + 1) == ":=";
+        while self.pos < close {
+            if fields.len() + items.len() >= MAX_PATH {
+                return self.err("projection bundle exceeds the field limit");
+            }
+            let label = if named {
+                let label = self.ident()?;
+                self.expect(":=")?;
+                if fields.iter().any(|(other, _)| other == &label) {
+                    return self.err(format!("duplicate projection bundle label `{label}`"));
+                }
+                Some(label)
+            } else {
+                None
+            };
+            let select = self.next()?;
+            let at = select.start..select.end;
+            check_path(&select.text, at.clone())?;
+            if self.depth + segments(&select.text) + 3 >= 256 {
+                return self.err("expression depth limit exceeded");
+            }
+            let input = originated(Expr::Name(root.clone()), None, &mut self.origins);
+            let projected = project(&select.text, input, at.clone(), &mut self.origins);
+            let projected = originated(projected, Some(at), &mut self.origins);
+            if let Some(label) = label {
+                fields.push((label, projected));
+            } else {
+                items.push(projected);
+            }
+            self.eat(",");
+        }
+        self.expect("]")?;
+        let body = if named {
+            Expr::Record(fields)
+        } else {
+            Expr::Tuple(items)
+        };
+        let body = originated(body, Some(span), &mut self.origins);
+        Ok(Expr::Lambda(vec![root], Box::new(body)))
+    }
+
+    pub(super) fn projection_bundle_end(&self, dot: usize) -> Option<usize> {
+        self.grammar
+            .economia()
+            .then(|| projection_bundle_close(&self.toks, dot))
+            .flatten()
+    }
+}
+
 const SAME_KEY_BINDING: &str = "\0same-key:";
 
 pub(crate) fn is_same_key_scope(definitions: &[Stmt]) -> bool {
     matches!(definitions, [Stmt::Def { name, params, .. }]
-        if params.is_empty() && name.starts_with(SAME_KEY_BINDING))
+        if params.is_empty() && (name.starts_with(SAME_KEY_BINDING) || name.starts_with("\0optional-projection-selected-")))
 }
 
 // A static selector or selector-product can be checked separately against
@@ -246,21 +395,19 @@ pub(super) fn check_edit_path(fields: &mut Vec<String>, field: &Token) -> PResul
 // root exactly once. Applying the generated lambda subsequently performs
 // disjoint edits left to right. No source names can capture its parameters.
 pub(super) fn lower_bundle(
-    spelling: &str,
+    operations: &[&'static str],
     edits: Vec<Expr>,
     detached: Vec<Origin>,
     span: Range<usize>,
     origins: &mut Vec<Origin>,
 ) -> Expr {
-    let op = spelling.strip_suffix('{').expect("edit opener");
-    let name = update_builtin(op).expect("checked edit operator").canonical;
     let formals: Vec<_> = (0..edits.len())
         .map(|i| format!("\0edit:{}:{i}", span.start))
         .collect();
     let pair_count = (formals.len() - 1) / 2;
     // Each nested update visits its lens/value first. Emit those child
     // origins outermost-first, followed by the innermost (root) argument.
-    let mut pairs: Vec<_> = formals[..formals.len() - 1]
+    let pairs: Vec<_> = formals[..formals.len() - 1]
         .chunks_exact(2)
         .rev()
         .map(|pair| {
@@ -271,9 +418,9 @@ pub(super) fn lower_bundle(
         })
         .collect();
     let mut root = originated(Expr::Name(formals[pair_count * 2].clone()), None, origins);
-    while let Some([lens, value]) = pairs.pop() {
+    for (name, [lens, value]) in operations.iter().zip(pairs.into_iter().rev()) {
         root = originated(
-            Expr::Call(name.into(), vec![lens, value, root]),
+            Expr::Call((*name).into(), vec![lens, value, root]),
             Some(span.clone()),
             origins,
         );
@@ -308,6 +455,15 @@ impl Parser {
         Ok(token)
     }
 
+    pub(super) fn bundle_entry_operator(&mut self, spelling: &str) -> PResult<&'static str> {
+        if self.grammar.economia() && spelling == ".={" && self.eat("=>") {
+            Ok(".@")
+        } else {
+            self.expect(":=")?;
+            Ok(if spelling == ".@{" { ".@" } else { ".=" })
+        }
+    }
+
     pub(super) fn structural_update_bundle(
         &mut self,
         token: &Token,
@@ -315,6 +471,7 @@ impl Parser {
     ) -> PResult<Expr> {
         let mut fields = Vec::new();
         let mut edits = Vec::new();
+        let mut operations = Vec::new();
         let mark = self.origins.len();
         while !self.eat("}") {
             let field = self.bundled_path()?;
@@ -323,8 +480,9 @@ impl Parser {
                 return self.err("expression depth limit exceeded");
             }
             edits.push(lens(&field, &mut self.origins)?);
-            self.expect(":=")?;
-            edits.push(if token.text == ".@{" {
+            let op = self.bundle_entry_operator(&token.text)?;
+            operations.push(update_builtin(op).expect("edit operation").canonical);
+            edits.push(if op == ".@" {
                 self.callback_operand(effect)?
             } else {
                 self.expr(effect)?
@@ -338,7 +496,7 @@ impl Parser {
         let span = token.start..self.toks[self.pos - 1].end;
         let detached = self.origins.split_off(mark);
         Ok(lower_bundle(
-            &token.text,
+            &operations,
             edits,
             detached,
             span,

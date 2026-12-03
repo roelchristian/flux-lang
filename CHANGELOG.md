@@ -7,6 +7,7 @@ for later snapshots.
 
 | Drafts | Changes |
 | --- | --- |
+| [0.89](#draft-089-economia-ii) | Structural, relational, and contextual composition |
 | [0.88](#draft-088-applicatio) | Counted, aligned, ranked, and derived application |
 | [0.87](#draft-087-concordia-iv) | Checked sorting and uniform attached operators |
 | [0.86](#draft-086-canonica) | Canonical-only execution and explicit source migration |
@@ -16,6 +17,22 @@ for later snapshots.
 | [After 0.63–0.56](#after-draft-063) | Algebraic witnesses, effects, and constructor polymorphism |
 | [0.53–0.40](#draft-053-monas-ii) | Contextual operators, text, neighborhoods, and syntax migration |
 | [0.39 and earlier](#draft-039) | Runtime, arrays, streams, and foundational drafts |
+
+## Draft 0.89 Economia II
+
+- Share compound/qualifier metadata in the lexer, parser, formatter and help.
+- Add irrefutable bindings and generators, shared-root projections, mixed
+  immutable edits and disjoint structural record expansion.
+- Add checked join projections, semi/anti joins, and flat grouped summaries
+  without removing eager join or ordered grouping barriers.
+- Add seeded reduction derivatives, paired contraction vectors, ordered
+  multi-axis sums, counted sequence products and eager dictionary generators.
+- Add compact pipelines, static shape and proved-access qualifiers,
+  explicit Optional paths, and combined force and propagation in action scopes.
+- Make structural materialization explicit, and admit module-local transparent
+  type aliases without new nominal identities.
+- Check the composite reconciliation against an independent oracle and
+  preserve validated 0.88 migrations through a separate reader.
 
 ## Draft 0.88 Applicatio
 

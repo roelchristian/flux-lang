@@ -61,7 +61,8 @@ enum Kind {
     Compose(Box<Tacit>, Box<Tacit>),
     BindCompose(Box<Tacit>, Box<Tacit>),
     SameKeyJoin(String, Box<Tacit>, Box<Tacit>, Box<Tacit>),
-    EditBundle(String, Vec<Tacit>),
+    JoinProjection(Box<Tacit>, Expr, Vec<Origin>, Range<usize>),
+    EditBundle(Vec<&'static str>, Vec<Tacit>),
     Chain(Vec<Tacit>),
     Pair(Vec<Tacit>),
     Sequence(Vec<Tacit>),
@@ -88,6 +89,25 @@ pub(super) fn key_source_follows(token: &str) -> bool {
 pub(crate) fn is_capture(stmt: &Stmt) -> bool {
     matches!(stmt, Stmt::Def { name, params, .. }
         if params.is_empty() && name.starts_with(CAPTURE_PREFIX))
+}
+
+fn capture_definitions(captures: Vec<Capture>, origins: &mut Vec<Origin>) -> Vec<Stmt> {
+    // Capture sites were visited in source order. Initialize them in that
+    // order outside the curried closure, even for unused branches.
+    captures
+        .into_iter()
+        .map(|capture| {
+            origins.extend(capture.origins);
+            Stmt::Def {
+                name: capture.name,
+                params: Vec::new(),
+                param_types: Vec::new(),
+                result_type: None,
+                body: capture.body,
+                start: capture.start,
+            }
+        })
+        .collect()
 }
 
 fn input_name(index: usize) -> String {
@@ -241,6 +261,10 @@ fn branch(tacit: Tacit, cx: Context, origins: &mut Vec<Origin>) -> Expr {
                 .collect();
             let detached = origins.split_off(mark);
             structural::lower_bundle(&spelling, edits, detached, span.clone(), origins)
+        }
+        Kind::JoinProjection(join, callback, children, projection_span) => {
+            let joined = branch(*join, cx, origins);
+            super::keys::lower_join_projection(joined, callback, children, projection_span, origins)
         }
         Kind::SameKeyJoin(name, key, left, right) => {
             let key_start = origins.len();
@@ -485,22 +509,7 @@ impl Parser {
     }
 
     fn finish_tacit_closure(&mut self, tacit: Tacit, cx: Context, captures: Vec<Capture>) -> Expr {
-        // Capture sites were visited in source order. Initialize them in
-        // that order outside the curried closure, even for unused branches.
-        let defs: Vec<_> = captures
-            .into_iter()
-            .map(|capture| {
-                self.origins.extend(capture.origins);
-                Stmt::Def {
-                    name: capture.name,
-                    params: Vec::new(),
-                    param_types: Vec::new(),
-                    result_type: None,
-                    body: capture.body,
-                    start: capture.start,
-                }
-            })
-            .collect();
+        let defs = capture_definitions(captures, &mut self.origins);
         let span = tacit.span.clone();
         let expr = closure(tacit, cx, &mut self.origins);
         if defs.is_empty() {

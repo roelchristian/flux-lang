@@ -704,7 +704,7 @@ pub(crate) fn format(
     let tokens = syntax.lex_for_profile(source)?;
     let translated = crate::layout::translate_with_syntax(source, tokens.clone(), syntax)
         .map_err(|error| error.offset_by(base))?;
-    let separators = stage_separators(&tokens, syntax == SyntaxPolicy::Canonical);
+    let separators = stage_separators(&tokens, syntax == SyntaxPolicy::Canonical, true);
     let stages: Vec<_> = tokens
         .iter()
         .map(|t| separators.contains(&t.start))

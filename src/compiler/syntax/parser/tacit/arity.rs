@@ -7,12 +7,7 @@ use super::{
     modern::{boundary, modifier},
     MAX_DEPTH,
 };
-use crate::{
-    builtins,
-    core::applicatio::ApplicationForm,
-    lexer::{compact_tacit_prefix, is_ident},
-    Error,
-};
+use crate::{builtins, core::applicatio::ApplicationForm, lexer::compact_tacit_prefix, Error};
 use std::collections::HashMap;
 
 use super::super::{
@@ -155,6 +150,23 @@ impl Analyzer<'_> {
             }
             return self.term(end, depth + 1, false, false);
         }
+        if let Some(close) = self
+            .parser
+            .projection_bundle_end(start)
+            .filter(|&close| close < end)
+        {
+            self.at = close + 1;
+            if root && self.at < end && !boundary(self.text()) {
+                self.term(end, depth + 1, false, collect)?;
+            } else if collect {
+                if self.evidence.holes > 0 {
+                    return Err(self.parser.mixed_tacit_inputs(start).into());
+                }
+                self.evidence.shared_input = true;
+                self.evidence.require(self.parser, 1, start)?;
+            }
+            return Ok(());
+        }
         if matches!(self.parser.at(start), "|>" | "|>>") && self.parser.compact_pipeline_at(start) {
             if collect {
                 self.evidence.require(self.parser, 1, start)?;
@@ -185,8 +197,8 @@ impl Analyzer<'_> {
                 .find(start + 2, &[";"], &["]"])
                 .expect("attached opener requires a stage separator");
             self.at = stage + 1;
-            if is_ident(self.text()) && self.parser.at(self.at + 1) == ":" {
-                self.at += 2;
+            if let Some(source) = self.parser.named_generator_source_at(self.at) {
+                self.at = source;
             }
             self.grouped_item(close, depth, collect)?;
             self.at = close + 1;
@@ -216,8 +228,8 @@ impl Analyzer<'_> {
                         .flatten();
                     if let Some(stage) = stage {
                         self.at = stage + 1;
-                        if is_ident(self.text()) && self.parser.at(self.at + 1) == ":" {
-                            self.at += 2; // first named generator's source
+                        if let Some(source) = self.parser.named_generator_source_at(self.at) {
+                            self.at = source;
                         }
                         self.grouped_item(close, depth, collect)?;
                     } else {
@@ -234,6 +246,12 @@ impl Analyzer<'_> {
             "&" => {
                 if let Some((_, close)) = self.parser.permutation_at(self.at)? {
                     self.at = close;
+                } else if let Some(close) = self
+                    .parser
+                    .projection_bundle_end(self.at)
+                    .filter(|&close| close < end)
+                {
+                    self.at = close + 1;
                 } else if let Some(form) =
                     self.operator_form(self.at, OperatorPosition::Reference)?
                 {
@@ -326,11 +344,12 @@ impl Analyzer<'_> {
                         {
                             self.at += 1;
                         }
-                        if self.text() != ":=" {
+                        let transform = word == ".@{" || self.text() == "=>";
+                        if self.text() != ":=" && !(word == ".={" && self.text() == "=>") {
                             break;
                         }
                         self.at += 1;
-                        self.term(close, depth + 1, false, collect && word == ".={")?;
+                        self.term(close, depth + 1, false, collect && !transform)?;
                         if matches!(self.text(), "," | ITEM_BOUNDARY) {
                             self.at += 1;
                         } else {
@@ -456,6 +475,14 @@ impl Analyzer<'_> {
             self.at = close;
             return self.ordinary_operands(0..1, end, depth, |_| true);
         }
+        if let Some(close) = self
+            .parser
+            .projection_bundle_end(start)
+            .filter(|&close| close < end)
+        {
+            self.at = close + 1;
+            return self.ordinary(end, depth + 1);
+        }
         if let Some(form) = self.operator_form(start, OperatorPosition::Ordinary)? {
             self.at = form.end();
             let layout = form.layout();
@@ -467,6 +494,13 @@ impl Analyzer<'_> {
         let word = self.parser.at(start);
         self.at += 1;
         match word {
+            "!" if self.parser.grammar.economia()
+                && self.text() == "^"
+                && self.parser.toks[start].end == self.parser.toks[self.at].start =>
+            {
+                self.at += 1;
+                return self.ordinary(end, depth + 1);
+            }
             "&" => {
                 if let Some((_, close)) = self.parser.permutation_at(self.at)? {
                     self.at = close;
@@ -592,8 +626,17 @@ impl Analyzer<'_> {
                 && self.parser.surface_syntax() == super::super::SyntaxPolicy::Canonical
                 && callback(i)
             {
+                if let Some(close) = self
+                    .parser
+                    .projection_bundle_end(self.at)
+                    .filter(|&close| close < end)
+                {
+                    self.at = close + 1;
+                    continue;
+                }
                 if let Some((_, close)) = self.parser.permutation_at(self.at)? {
                     self.at = close;
+                    continue;
                 } else if let Some(form) =
                     self.operator_form(self.at, OperatorPosition::Reference)?
                 {

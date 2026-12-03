@@ -278,6 +278,7 @@ impl Builtin {
             RegOlsWith => ("reg.olswith TOL X Y fits by the same QR algorithm as reg.ols X Y TOL, with the relative rank tolerance first.", None),
             InferMeanci => ("infer.meanci X LEVEL computes a Student-t mean interval. For confidence-level-first configuration, use infer.meanciwith LEVEL X.", None),
             InferMeanciWith => ("infer.meanciwith LEVEL X computes the same Student-t mean interval as infer.meanci X LEVEL, with the confidence level first.", None),
+            MaterializeSequence => ("Materialize a replayable stream into a sequence or ravel a dense array in logical order.", None),
             StreamCollect => ("Explicitly materialize a fresh traversal as an ordinary sequence, subject to element and memory limits.", None),
             RecMerge => ("Merge disjoint structural records in left-then-right field order. The right row may be open; an open left row requires an empty right.",None),
             RecDrop => ("Remove a named field from a structural record. The first operand must be an authored &.field selector.",None),

@@ -17,6 +17,7 @@ mod effectus_wrappers;
 mod exteriora;
 mod linear_algebra;
 mod mathematical_library;
+mod mensura_qualifiers;
 mod monad_laws;
 mod monas_ii;
 mod numerical_fusion;
@@ -24,6 +25,7 @@ mod numerical_methods;
 mod numerics;
 mod optimization_baseline;
 mod packed_builder;
+mod relatio_iii;
 mod relations;
 mod resource_limits;
 mod row_runtime;
@@ -58,5 +60,7 @@ mod urgent_numerical_work;
 mod urgent_relational_work;
 
 mod aligned_application;
-
 mod applicatio_tensor;
+mod grouped_record_summaries;
+
+mod conversio;

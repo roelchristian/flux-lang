@@ -1,6 +1,6 @@
 # Flux language reference
 
-**Draft 0.88 Applicatio**
+**Draft 0.89 Economia II**
 
 Normative language and library rules, with reference implementation limits
 identified separately. See [examples](../examples/README.md),
@@ -141,6 +141,7 @@ direct arity from the inferred type.
 | Form | Contract |
 | --- | --- |
 | `x := EXPR` | Bind an immutable value. A function value is invoked with `@` or `@@`, not direct prefix application to the binding. |
+| `(x, y) := EXPR`, `.{x, field := y} := EXPR` | Evaluate one RHS and bind the named fields immutably. The pattern must match every value of the checked type. |
 | `f => BODY`, `f/N => BODY` | Declare a direct callable. An explicit N fixes the input count; otherwise lexical evidence determines it (unary by default). |
 | `f(x, y) := EXPR` | Declare a direct callable. The parameter list determines its arity. |
 | `t :: SCHEMA` | Declare a nominal record or sum type, optionally with type parameters. |
@@ -153,7 +154,8 @@ An indented body and its item boundaries follow the [layout rules](#restricted-o
 See [types](#types-and-inference) for annotations and qualifiers.
 
 ```text
-declaration     = value | named | tacit | nominal | callable-value ;
+declaration     = value | destructuring | named | tacit | nominal | callable-value ;
+destructuring   = ( tuple-pattern | record-pattern ) ":=" expression ;
 value           = name [ ":" TYPE ] ":=" expression ;
 named           = name "(" parameters ")" [ ":" TYPE ] [ qualifiers ] ":=" expression ;
 tacit           = name [ "/" arity ] [ ":" TYPE ] [ qualifiers ] "=>" tacit-body ;
@@ -177,6 +179,34 @@ Use four spaces per level, vertical operands for long expressions, and
 aligned guards and fields. The [formatter](#native-environment) preserves
 tokens, parentheses, literals and comment wording; formatting is
 idempotent and is not migration.
+
+### Irrefutable bindings
+
+A tuple or record pattern can bind several immutable values from a single
+expression. Patterns can nest. Use `_` to discard a slot, a bare record
+field to bind its own name, or `field := PATTERN` to rename or decompose it.
+
+```flux
+(.{account, amount := due}, (_, paid)) :=
+    (.{account := "Ada", amount := 10z}, (99z, 8z))
+variance := - due paid
+```
+
+The right-hand side evaluates once. A tuple fixes the exact arity; a record
+requires only the fields it lists. The checked pattern must be irrefutable:
+constructor tests, scalar literals and sequence lengths are not binding
+patterns. Duplicate fields or names and patterns with no bindings are
+rejected. Root bindings are values; expose them through separately typed
+exports when a module signature is required. Block bindings enter scope
+after their right-hand side; callable values still use explicit application.
+
+Named sequence, table, dictionary, stream and contextual generators accept
+the same patterns before `:`, for example
+`[+ x y ; (x, y): [(1z, 2z) (3z, 4z)]]`. Pattern bindings are in scope in
+subsequent qualifiers and the projection, but not in their own source.
+The existing generator callback checks the shape and binds each reached
+item; no new filter, cardinality policy, force, or materialization stage is
+introduced. Dense comprehension axes retain their single-name grammar.
 
 ### Ordo canonical syntax
 
@@ -562,6 +592,26 @@ modifiers. A registered intrinsic reducer can be rank-lifted, for example
 The [0.87 migration](migration.md#convert-to-the-current-draft) preserves old computed
 callee grouping. Existing named constructors with distinct capture timing
 are not silently translated to deferred tacit computations.
+
+### Explicit optional projection paths
+
+`.customer?.address?.city ROOT` enters exactly the Optional fields marked
+by an attached `?.`. The root is evaluated once; an absent marked field
+skips the remainder and produces absence. Several marked boundaries share
+one Optional result. An unmarked Optional endpoint remains a payload, so
+additional nesting is preserved. The notation works as a unary callable,
+including a registered callback or an explicitly reified path. It is not
+a writable lens.
+
+A separate question-mark condition must be separated, as in `.field ? …`;
+the attached spelling marks an Optional boundary.
+
+### Executing and propagating a typed result
+
+Inside a fallible action scope, `!^ ACTION` means `^? (! ACTION)`.
+It forces the action once, yields the successful payload, and propagates
+recoverable failure to the current fallible boundary. Fatal diagnostics
+remain fatal. The `!^ =>` block opener is unchanged.
 
 ### Ordinary callback positions and counted application
 
@@ -1267,6 +1317,19 @@ unwrapping of optional or result values. Whitespace separates two independent
 prefix selectors, as in `.value .latest x`. Write that space when
 migrating older source that treated adjacent selectors independently.
 
+An attached projection bundle shares one root without constructing a table:
+`.[.a .nested.b] root` yields a tuple, while
+`.[first := .a, second := .nested.b] root` yields an ordered structural
+record. Tuple bundles take two or more paths separated by spaces or commas.
+Named bundles use comma-separated, unique output labels. Both admit up to
+24 paths. The root is evaluated once before the paths, which use ordinary
+checked projection in written order. A bundle does not traverse an optional
+or a result. `&.[.a .b]` reifies a unary bundle; a registered callback
+position accepts the same form without `&`. A bare bundle in a unary tacit
+body consumes that input. Whitespace between `.` and `[` keeps the ordinary
+identity and sequence forms separate; only a complete attached selector
+list takes the new meaning.
+
 Use `.= PATH VALUE ROOT` to replace a field or `.@ PATH F ROOT` to
 transform it. These forms require an authored path of named, total record
 fields. They preserve the root's checked type, field order and unchanged
@@ -1276,14 +1339,25 @@ or execute an action. First-class lenses remain available for dynamically
 chosen paths. In a unary tacit body the root may be omitted.
 
 Bundle independent edits with `.={status := "closed", customer.active := 0b} row`
-or `.@{customer.name := normalize, amount := (* . 2z)} row`. Each key is a
-bare, attached path of named fields. Duplicate paths and paths that contain
+or `.@{customer.name := normalize, amount := (* . 2z)} row`. Mix
+replacement and transformation in a single replacement bundle with
+`.={status := "closed", customer.name => normalize} row`: `:=` replaces
+and `=>` transforms. The original `.@{` continues to use `:=` for
+transformations. Each key is a bare, attached path of named fields. Duplicate paths and paths that contain
 another edit path are rejected, in either order. Sibling paths are allowed.
 An edit bundle contains one to twelve entries. Evaluate edit operands once
 in source order, then evaluate the root once, then perform edits in source
 order. Transformations receive the old value of their selected field.
 These are the same checked immutable field operations as `.=` and `.@`;
 there is no implicit forcing, unwrapping, or mutation.
+
+In an ordinary anonymous structural record, `.{ .. prefix, total := 3z,
+.. suffix }` expands records in written order without overwriting. Each
+operand is evaluated once. Expansion uses the same checked disjoint row
+merge as `rec.merge`, including its restriction on extending an open
+left-hand row. A duplicate label is an error whether explicit or supplied
+by a spread. A record admits up to twelve spread operands. Nominal
+constructors and tacit record products do not admit spread entries.
 
 A field name alone, `.{site, slot}`, uses the corresponding lexical value
 and keeps the authored field order. A structural record in a tacit body may
@@ -1383,6 +1457,30 @@ in a unary tacit body, the enclosing input is the left table and the written
 table is the right. A grouped unary tacit
 tuple, such as `(.account, .period)`, can select a compound key.
 
+An attached result projection produces a table with the authored record
+fields, for example:
+
+```flux
+ledger := #[.{id := 1z, due := 10z, paid := 7z}]
+accounts := #[.{id := 1z, name := "example"}]
+variances := *=[.id]{id := .1.id, name := .2.name, variance := - .1.due .1.paid} ledger accounts
+```
+
+The brace must immediately follow the shared key qualifier. If the first
+field is a projection pun, separate it from the brace as in `{ .2.name}`.
+Each field is a unary tacit term over the joined pair. The entire join, including its
+admission checks, completes before the projection is constructed. Projection
+visits completed joins in their existing order and retains the checked schema
+on empty results. No join/projection fusion is implied. With `*?[.id]{...}`,
+`.2` remains an Optional row; use an explicit contextual map (for example
+`name := @: .name .2`) rather than treating a missing match as a record.
+
+`*?+[.id] LEFT RIGHT` and `*?0[.id] LEFT RIGHT` are shared-key semi and
+anti joins respectively. They retain left rows with or without a match and
+never duplicate a row for multiple right matches. They use the same stable
+order and optional-key equality as `df.semi` and `df.anti`. The bracket is
+required for these spellings; use the named operations for computed keys.
+
 `=:/ KEY SUMMARY TABLE` groups a table by the unary key callback and
 invokes the unary summary callback once per group. The callback receives
 a table with the original checked layout and the group's rows in source
@@ -1392,6 +1490,44 @@ any group is summarized. Empty input invokes neither callback and
 retains the checked result layout. A summary can be scalar or structured;
 it is neither unwrapped nor executed if it returns a contextual value.
 For example, `=:/ .city (+/ .amount) rows` yields one sum per city.
+
+For flat checked summaries, write
+`=:/[.city]{total := +/ .amount, count := #} rows`. Both the key
+brackets and the summary braces are attached. Each named summary is a
+unary tacit expression over its group table. With multiple selectors, the
+compound key retains selector order; each output key field takes its final
+named path segment as its label. Key fields appear before summaries, in
+written order. Duplicate key labels, duplicate summaries and collisions
+between the two are rejected. A unary tacit declaration can omit the source.
+
+The attached form lowers to the existing flat grouped aggregation, not a
+map over the nested result of `=:/ KEY SUMMARY TABLE`. All keys are
+evaluated before summaries, groups appear in first-occurrence order, and
+summaries run in written field order over original row order. Checked
+schemas exist even for empty inputs. Summaries do not implicitly unwrap
+or execute their results; ordinary tacit captures are constructed once.
+
+### Counted sequence products
+
+`*.N S1 … SN` forms aligned tuples from strict, equal-length sequences.
+`*:N S1 … SN` forms their Cartesian product in source order, with the
+rightmost source varying fastest. Each result is a flat N-field tuple;
+elements from different sources may have different types.
+
+```flux
+aligned := *.3 [1z 2z] ["a" "b"] [1b 0b]
+crossed := *:3 [1z 2z] ["a" "b"] [1b]
+zip_three => *.3
+cartesian_three := &*:3
+```
+
+The attached unsuffixed width is 2–64 and fixes operand count before
+checking. Source expressions evaluate once, left to right. An unequal
+aligned length is a diagnostic, never silent truncation. An empty Cartesian
+operand makes the result empty after all source expressions have evaluated.
+The Cartesian cardinality is checked against runtime limits before result
+allocation. These forms do not change the binary operators or introduce
+dense or lazy product semantics.
 
 ### Sequence comprehensions
 
@@ -1502,6 +1638,15 @@ first := stream.collect (stream.take 3n pairs)
 
 Here `first` is `[(1, 1) (2, 1) (2, 2)]`. Strict comprehensions
 retain their own materialization and evaluation barriers.
+
+### Ordered dictionary entry sources
+
+In an eager named sequence, table or dictionary comprehension, a two-slot
+pattern can enumerate a dictionary as `(KEY, VALUE): DICTIONARY`. Entries
+keep insertion order, and each tuple is passed to the same checked generator
+callback as a sequence item. The complete source stage is formed before
+the dependent projection. This is not an implicit conversion of streams,
+contextual values or dense axes.
 
 ### Table and dictionary comprehensions
 
@@ -1644,9 +1789,10 @@ dropping dimensions.
 | Operation | Contract |
 | --- | --- |
 | `#* SHAPE ITEMS` | Equivalent to `form`. Shape has type `[n]`. Consume a sequence or ravel an array in row-major order. The element count must equal the product of the dimensions; no cycling, truncation or padding. |
+| `#*[DIMS] ITEMS` | Attached literal dimensions. Uses the same checked construction; zero dimensions and rank zero (`#*[]`) are allowed. Separate `#*` from its shape operand to compute dimensions at runtime. |
 | `#. A`, `# A`, `,. A` | Inspect dimensions as `[n]`, count elements as `n`, or ravel to `[a]`, respectively. `dim` and `arr.shape` are equivalent to `#.`. |
 | `.: COORDS A` | Return `?a` at one-based natural coordinates. Wrong coordinate count, zero or an out-of-range coordinate gives absence. For rank zero use `[]`. |
-| `arr.get COORDS A` | Return `a` when source checking proves every one-based coordinate in bounds and the coordinate count equals the known rank. Unknown bounds or coordinates are rejected. For rank zero use `[]`. |
+| `.:#[COORDS] A`, `arr.get COORDS A` | Return `a` when source checking proves every one-based coordinate in bounds and the coordinate count equals the known rank. Unknown bounds or coordinates are rejected. For rank zero use `[]`. |
 | `@: F A` | Map a checked unary function over elements in row-major order, preserving shape. |
 | `\|: A` | Reverse the order of the axes. Rank-zero and rank-one arrays are unchanged. |
 | `arr.axes PERM A` | Rearrange axes in the given order, using a full, one-based permutation. |
@@ -1661,6 +1807,12 @@ as indivisible tokens: separate distinct operators and selectors, for example
 its existing meaning. Shared operators keep their
 [sequence semantics](#sequence-operators-and-reductions) on sequences.
 
+The attached form `.:#[1 2] A` needs no import. It accepts only natural
+coordinate literals and never falls back to optional lookup. Whitespace
+separates the tokens: `.: [1n 2n] A` is an ordinary optional lookup,
+`.:[1] INDICES A` still gathers along an axis.
+A standalone `#[` opens a table, not a coordinate vector.
+
 `arr.get` uses the existing shape facts from dense construction, supported
 array operations, and fixed-shape named parameters. Coordinates must be a
 known literal vector or a binding with the same established vector; computed
@@ -1672,7 +1824,7 @@ partially applied, or composed normally:
 
 ```flux
 << arr
-first(a: [|z | 2]): z := arr.get [1n] a
+first(a: [|z | 2]): z := .:#[1] a
 getter := &first
 ```
 
@@ -1695,7 +1847,7 @@ m : [|z | 2 3] := [|
     [1z 2z 3z]
     [4z 5z 6z]
 ]
-scalar : [|z |] := #* [] [7z]
+scalar : [|z |] := #*[] [7z]
 ```
 
 The type `[|a]` is equivalent to `array[a]`. An explicit shape section
@@ -2863,7 +3015,13 @@ items, call callbacks or perform I/O.
 | `stream.batch N S` | Yield consecutive sequences of at most N items. N must be positive and within the collection element limit. Emit a final nonempty partial batch. |
 | `stream.foldwith F SEED S`, `/: F SEED S` | Fold incrementally with a curried callback `acc -> a -> acc`, in upstream order. Callback-first order matches `/:` and `arr.fold AXIS F SEED A`. |
 | `stream.fold SEED F S` | The same stream fold with the original seed-first operand order. |
-| `stream.collect S` | Materialize as `[a]`, subject to the configured element and memory limits. |
+| `stream.collect S`, `:[] S` | Materialize as `[a]`, subject to the configured element and memory limits. |
+
+`:[] A` over a checked dense array uses `arr.ravel`: it returns a strict
+sequence in logical row-major order, including for strided views. Both
+`:[]` forms select their existing kernel from the checked operand type;
+no sequence, table or query is implicitly converted. Use `: []` for a
+delimiter followed by an empty sequence.
 
 With a checked stream source, `@[] N F S` maps F over full windows and
 `@][ N F S` maps F over batches, including any final nonempty partial
@@ -2950,7 +3108,8 @@ contract. `query.window F Q` attaches one value per original row as a
 positional pair, calling F on the whole table; `query.reshape F Q` defers
 a whole-table transformation with a statically checked result schema.
 
-`query.run Q` materializes the plan. `query.profile Q` (also `df.profile`)
+`query.run Q` and `#: Q` materialize the same checked plan as a table;
+`#:` on row sequences or records of columns still constructs a table. `query.profile Q` (also `df.profile`)
 does the same once and returns `plan`, `rows`, logical `work` and `table`.
 `query.explain Q` (also `df.explain`) describes the logical plan without
 running it. A limit cannot hide an upstream failure. Existing eager operations

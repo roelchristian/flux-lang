@@ -128,6 +128,109 @@ fn combinations(op: CoreOp, args: &[V], schema: Option<&Rc<TableSchema>>, span: 
     Ok(wrap_shared(SharedValues::from_tracked(out), output_schema))
 }
 
+fn sequence_product(eval: &mut Eval<'_>, input: &V, cartesian: bool, span: Span) -> R<V> {
+    let V::Tuple(inputs) = input else {
+        return Err(invariant(
+            span,
+            "checked sequence product needs tuple operands",
+        ));
+    };
+    let width = inputs.len();
+    if !crate::core::comprehensio::PRODUCT_WIDTH.contains(&width) {
+        return Err(invariant(span, "checked sequence product width is invalid"));
+    }
+    let mut sources: [&[V]; 64] = [&[]; 64];
+    for (target, input) in sources.iter_mut().zip(inputs.iter()) {
+        *target = as_seq(input)
+            .map_err(|_| invariant(span, "checked sequence product operand is not a sequence"))?;
+    }
+    let sources = &sources[..width];
+    let count = if !cartesian {
+        let len = sources[0].len();
+        if sources.iter().any(|source| source.len() != len) {
+            return Err(error(span, "counted zip requires equal lengths"));
+        }
+        len
+    } else if sources.iter().any(|source| source.is_empty()) {
+        0
+    } else {
+        sources
+            .iter()
+            .try_fold(1usize, |total, source| total.checked_mul(source.len()))
+            .ok_or_else(|| {
+                error(
+                    span,
+                    "counted Cartesian product cardinality exceeds addressable size",
+                )
+            })?
+    };
+    if count > resources::limits().max_elements {
+        return Err(error(
+            span,
+            "counted sequence product exceeds element limit",
+        ));
+    }
+    let slots = count.checked_mul(width).ok_or_else(|| {
+        error(
+            span,
+            "counted sequence product work exceeds addressable size",
+        )
+    })?;
+    eval.charge_work(slots, span)?;
+    let output = SharedValues::try_collect(
+        count,
+        span,
+        (0..count).map(|mut ordinal| {
+            eval.charge_work(0, span)?;
+            let mut indices = [0; 64];
+            if cartesian {
+                for (index, source) in indices.iter_mut().zip(sources).rev() {
+                    *index = ordinal % source.len();
+                    ordinal /= source.len();
+                }
+            } else {
+                indices[..width].fill(ordinal);
+            }
+            SharedValues::try_collect(
+                width,
+                span,
+                sources
+                    .iter()
+                    .zip(indices)
+                    .map(|(source, index)| Ok(source[index].clone())),
+            )
+            .map(V::Tuple)
+        }),
+    )?;
+    Ok(V::Sequence(output))
+}
+
+fn comprehension_entries(eval: &mut Eval<'_>, input: &V, span: Span) -> R<V> {
+    match input {
+        V::Sequence(_) | V::Table(_) => Ok(input.clone()),
+        V::Dict(entries) => {
+            if entries.len() > resources::limits().max_elements {
+                return Err(error(
+                    span,
+                    "dictionary entry generator exceeds element limit",
+                ));
+            }
+            entries.track().map_err(|reason| error(span, reason))?;
+            eval.charge_work(entries.len().saturating_mul(2), span)?;
+            SharedValues::try_collect(
+                entries.len(),
+                span,
+                entries.iter().map(|(key, value)| {
+                    eval.charge_work(0, span)?;
+                    pair(key.clone(), value.clone(), span)
+                }),
+            )
+            .map(V::Sequence)
+        }
+        _ => Err(invariant(span, "checked entry generator source is invalid")),
+    }
+}
+
 fn distinct(v: &V, span: Span) -> R<V> {
     let xs = as_seq(v).map_err(|e| error(span, e))?;
     if xs.len() > DISTINCT_LIMIT {
@@ -401,6 +504,10 @@ pub(super) fn apply(
         Distinct => distinct(&args[0], span),
         Lookup => lookup(args, span),
         Zip | Cartesian => combinations(op, args, schema, span),
+        SequenceZipProduct | SequenceCartesianProduct => {
+            sequence_product(eval, &args[0], op == SequenceCartesianProduct, span)
+        }
+        ComprehensionEntries => comprehension_entries(eval, &args[0], span),
         Take | Drop | Slice => window(op, args, span),
         Reverse => reverse(&args[0], span),
         Flatten | Transpose => matrix(op, &args[0], span),

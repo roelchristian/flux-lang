@@ -232,11 +232,12 @@ fn item<'a>(mut tokens: impl Iterator<Item = Lexeme<'a>> + Clone) -> Item {
             Item::Execute
         };
     }
-    if !is_ident(first.text) {
+    let pattern = matches!(first.text, "(" | ".{");
+    if !pattern && !is_ident(first.text) {
         return Item::Value;
     }
-    let mut depth = 0usize;
-    for token in tokens {
+    let mut depth = usize::from(pattern);
+    while let Some(token) = tokens.next() {
         if Delimiter::opening(token.text).is_some() {
             depth += 1;
         } else if Delimiter::closing(token.text).is_some() {
@@ -244,6 +245,13 @@ fn item<'a>(mut tokens: impl Iterator<Item = Lexeme<'a>> + Clone) -> Item {
                 break;
             };
             depth = next;
+            if pattern && depth == 0 {
+                return if tokens.next().is_some_and(|next| next.text == ":=") {
+                    Item::Declaration
+                } else {
+                    Item::Value
+                };
+            }
         } else if depth == 0 {
             match token.text {
                 ":=" | "::" | "::=" => return Item::Declaration,
@@ -374,11 +382,26 @@ struct Frame {
 
 struct Delimited {
     end: Delimiter,
+    edit_entry_start: Option<usize>,
     inline: Option<Mode>,
     tacit: Option<TacitStyle>,
     declarations: bool,
     item_start: usize,
     pending_case: Option<usize>,
+}
+
+fn bare_edit_path(tokens: &[Token]) -> bool {
+    let Some((first, rest)) = tokens.split_first() else {
+        return false;
+    };
+    first.text.split('.').all(is_ident)
+        && tokens.iter().zip(rest).all(|(left, right)| {
+            left.end == right.start
+                && right
+                    .text
+                    .strip_prefix('.')
+                    .is_some_and(|path| path.split('.').all(is_ident))
+        })
 }
 
 fn virtual_token(text: &'static str, at: usize) -> Part {
@@ -849,6 +872,16 @@ fn process<'a>(
                 close(&mut out, frames.pop().unwrap(), tok.start);
             }
 
+            if tok.text == "=>"
+                && explicit
+                    .last()
+                    .and_then(|frame| frame.edit_entry_start)
+                    .is_some_and(|entry| bare_edit_path(&tokens[entry..position]))
+            {
+                out.parts.push(Part::Source(position));
+                i += 1;
+                continue;
+            }
             if tok.text == "=>" {
                 seen_layout = true;
                 if let Some(tab) = line.tab {
@@ -990,6 +1023,7 @@ fn process<'a>(
                     }
                     explicit.push(Delimited {
                         end: Delimiter::Paren,
+                        edit_entry_start: None,
                         inline: Some(mode),
                         tacit: tacit_mode(mode),
                         declarations: mode.declarations(),
@@ -1065,12 +1099,21 @@ fn process<'a>(
                     };
                     explicit.push(Delimited {
                         end,
+                        edit_entry_start: (tok.text == ".={" && syntax == SyntaxPolicy::Canonical)
+                            .then_some(position + 1),
                         inline: None,
                         tacit,
                         declarations: matches!(tok.text.as_str(), "{" | "!{" | "!^{" | "^{"),
                         item_start: out.len() + 1,
                         pending_case: None,
                     });
+                } else if tok.text == "," {
+                    if let Some(start) = explicit
+                        .last_mut()
+                        .and_then(|frame| frame.edit_entry_start.as_mut())
+                    {
+                        *start = position + 1;
+                    }
                 } else if matches!(tok.text.as_str(), "?=" | "^=" | ";" | ":" | ":=" | "::") {
                     let pending = at_margin(&mut frames, &mut explicit, &mut root_case);
                     let conversion = tok.text == ":"

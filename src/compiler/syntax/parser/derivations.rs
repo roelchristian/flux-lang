@@ -230,10 +230,8 @@ impl Parser {
         head.end == suffix.start
             && ((derivation_pair(&head.text, &suffix.text)
                 && lift_boundary(suffix, following.first())
-                && (matches!(self.grammar, super::MigrationProfile::Current)
-                    || !seeded_derivation_pair(&head.text, &suffix.text)))
-                || (matches!(self.grammar, super::MigrationProfile::Current)
-                    && application_postfix(head, suffix, following)))
+                && (self.grammar.economia() || !seeded_derivation_pair(&head.text, &suffix.text)))
+                || (self.grammar.applicatio() && application_postfix(head, suffix, following)))
     }
 
     pub(super) fn derivative_at(
@@ -249,7 +247,7 @@ impl Parser {
         };
         let name = &self.toks[start];
         let suffix = &self.toks[start + 1];
-        let current = matches!(self.grammar, super::MigrationProfile::Current);
+        let current = self.grammar.applicatio();
         if current && rank_open(suffix, &self.toks[start + 2..]) {
             let (axis, end) = self
                 .axis_qualifier_forms_at(start + 1, "@:", axes::qualifier_forms("@:"))?

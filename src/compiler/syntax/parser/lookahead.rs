@@ -121,7 +121,9 @@ impl Parser {
     pub(super) fn unary_callback_marker(&self, name: usize) -> PResult<()> {
         if !matches!(
             self.grammar,
-            super::MigrationProfile::Current | super::MigrationProfile::PreApplicatio
+            super::MigrationProfile::Current
+                | super::MigrationProfile::PreApplicatio
+                | super::MigrationProfile::PreEconomia
         ) || !matches!(self.at(name + 3), ":" | ":#")
             || self.declared_arity(name)?.0 != 1
         {
@@ -169,7 +171,23 @@ impl Parser {
             if matches!(n.as_str(), "" | "}") {
                 break;
             }
-            if self.alias_head_at(i).is_some() {
+            if self.destructure_at(i, ":=") {
+                let (_, _, binders) = self.binding_pattern(i)?;
+                for at in binders {
+                    let name = self.at(at).to_owned();
+                    if !names.insert(name.clone()) {
+                        return Err(Error::new(
+                            self.toks[at].start,
+                            format!("duplicate binding `{name}`"),
+                        ));
+                    }
+                    if root {
+                        hoisted.insert(name, Binding::Value);
+                    } else if self.infers_tacit_inputs() {
+                        pending.local_values.push(at);
+                    }
+                }
+            } else if self.alias_head_at(i).is_some() {
                 if !root {
                     return Err(Error::new(
                         self.toks[i].start,

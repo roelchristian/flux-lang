@@ -369,3 +369,147 @@ fn derivation_migration_preserves_independent_seeded_operator_boundaries() {
         .unwrap();
     assert_eq!(stdout(run), "6\n");
 }
+
+#[test]
+fn earlier_computed_shape_operand_does_not_become_a_literal_qualifier() {
+    let original = "n := 2n\nmatrix := #*[n] [4z 5z]\n";
+    let dir = TempDir::with_script("versioned-mensura-shape", "root.flx", original);
+    for version in ["0.85", "0.87"] {
+        assert_eq!(
+            stdout(migrate(dir.path(), version, "current", false)),
+            original.replace("#*[", "#* [")
+        );
+    }
+}
+
+#[test]
+fn effectus_migration_preserves_adjacent_projection_and_conditional() {
+    let dir = TempDir::new("effectus-projection-boundary");
+    let source = concat!(
+        "row := .{valid := 1b}\n",
+        "left := .{value := 7z}\n",
+        "right := .{value := 9z}\n",
+        "selected := .value?.valid row left right\n",
+        "!^ =>\n",
+        "    ! print selected\n",
+    );
+    fs::write(dir.path().join("root.flx"), source).unwrap();
+    let migrated = stdout(migrate(dir.path(), "0.87", "current", false));
+    assert!(migrated.contains(".value ?.valid"), "{migrated}");
+    assert_eq!(
+        fs::read_to_string(dir.path().join("root.flx")).unwrap(),
+        source
+    );
+    fs::write(dir.path().join("root.flx"), migrated).unwrap();
+    let actual = stdout(
+        canonical_flux()
+            .current_dir(dir.path())
+            .args(["run-hir", "root.flx"])
+            .output()
+            .unwrap(),
+    );
+    assert_eq!(actual, "7\n");
+}
+
+#[test]
+fn conversio_migration_separates_old_empty_operands_only() {
+    let old = r#"-- Delimiter in a comment :[]
+tag := ":[]"
+empty:[z] := [+ x 1z ; x:[]]
+text := $"count {# [+ x 1z ; x:[]]}"
+f(x:?z):[z] := ?= x =>
+    ?0 :[]
+    ?1 n : [n]
+!^ =>
+    ! print (empty, f ?0, tag, text)
+"#;
+    let dir = TempDir::with_script("conversio-boundary", "root.flx", old);
+    let new = stdout(migrate(dir.path(), "0.87", "current", false));
+    assert_eq!(
+        new,
+        old.replace("x:[]", "x: []").replace("?0 :[]", "?0 : []"),
+    );
+    assert_eq!(fs::read_to_string(dir.join("root.flx")).unwrap(), old);
+    dir.write("checked.flx", new);
+    let run = canonical_flux()
+        .current_dir(dir.path())
+        .args(["run-hir", "checked.flx"])
+        .output()
+        .unwrap();
+    assert_eq!(
+        stdout(run).replace("\r\n", "\n"),
+        "([], [], :[], count 0)\n"
+    );
+}
+
+#[test]
+fn concordia_iv_reader_composes_applicatio_and_conversio_edits() {
+    let old = r#"{- Do not rewrite @ or :[] in a comment. -}
+make(x:z): z -> z := \ y -> + x y
+computed := @ make 4z 6z
+empty:[z] := [+ x 1z ; x:[]]
+text := $"count {# [+ x 1z ; x:[]]}"
+!^ =>
+    ! print (computed, empty, text)
+"#;
+    let dir = TempDir::with_script("pre-applicatio-conversio", "root.flx", old);
+    let new = stdout(migrate(dir.path(), "0.87", "current", false));
+    assert_eq!(
+        new,
+        old.replace("@ make 4z", "@ (make 4z)")
+            .replace("x:[]", "x: []")
+    );
+    assert_eq!(fs::read_to_string(dir.join("root.flx")).unwrap(), old);
+    dir.write("checked.flx", new);
+    assert_eq!(
+        stdout(
+            canonical_flux()
+                .current_dir(dir.path())
+                .args(["run-hir", "checked.flx"])
+                .output()
+                .unwrap()
+        )
+        .replace("\r\n", "\n"),
+        "(10, [], count 0)\n"
+    );
+}
+
+#[test]
+fn applicatio_profile_retains_application_and_repairs_economia_boundaries() {
+    let old = r#"{- old tokens #: .value?.valid :[] -}
+inc(x:z):z := + x 1z
+twice(x:z):z := + x x
+n := 2n
+dense := #*[n] [3z 4z]
+aligned := @:2 + [1z 2z] [10z 20z]
+applied := @ inc 3z
+row := .{valid := 1b}
+left := .{value := 7z}
+right := .{value := 9z}
+selected := .value?.valid row left right
+message := $"{twice/: + 0z [1z 2z]} {# [+ x 1z ; x:[]]}"
+tag := ".value?.valid twice/: :[]"
+!^ =>
+    ! print (,. dense, aligned, applied, selected, message, tag)
+"#;
+    let dir = TempDir::with_script("pre-economia", "root.flx", old);
+    let new = stdout(migrate(dir.path(), "0.88", "current", false));
+    assert_eq!(
+        new,
+        old.replace("#*[n]", "#* [n]")
+            .replace(".value?.valid row", ".value ?.valid row")
+            .replace("twice/: +", "twice /: +")
+            .replace("x:[]", "x: []")
+    );
+    assert_eq!(fs::read_to_string(dir.join("root.flx")).unwrap(), old);
+    dir.write("checked.flx", new);
+    let result = canonical_flux()
+        .current_dir(dir.path())
+        .args(["run-hir", "checked.flx"])
+        .output()
+        .unwrap();
+    assert_eq!(
+        stdout(result).replace("\r\n", "\n"),
+        "([3 4], [11 22], 4, 7, 6 0, .value?.valid twice/: :[])\n"
+    );
+}
