@@ -1260,6 +1260,7 @@ fn every_runtime_registry_entry_has_a_strict_fixture() {
         "\0comprehensio.cartesian-product",
         "\0comprehensio.entries",
         "\0derivatio.sum-axes",
+        "\0shape.bind-vector",
     ])
     // Internal checked dispatch for =.[.id] in language/clavis.rs (table and sequence).
     .chain(["df.distinctby", "\0derivatio.sum-axes"])

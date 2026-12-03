@@ -747,10 +747,14 @@ pub fn validate(p: &HirProgram) -> Result<(), Error> {
                     )?;
                 }
                 if let Target::Builtin(op) = t {
-                    if *op == CoreOp::ArrayGet {
+                    if matches!(op, CoreOp::ArrayGet | CoreOp::ArrayBindVector) {
                         return Err(invalid(
                             at,
-                            "arr.get requires a direct call; use a shaped wrapper for first-class access",
+                            if *op == CoreOp::ArrayGet {
+                                "arr.get requires a direct call; use a shaped wrapper for first-class access"
+                            } else {
+                                "dense binding requires a direct call"
+                            },
                         ));
                     }
                     let spec = builtins::for_operation(*op).expect("validated target");
@@ -1044,6 +1048,41 @@ pub fn validate(p: &HirProgram) -> Result<(), Error> {
                         }
                     } else if let (CoreOp::Sum, [input]) = (op, ids.as_slice()) {
                         text_monoid_signature(*op, &[&p.node(*input).ty], &node.ty, at)?;
+                    }
+                    if *op == CoreOp::ArrayBindVector {
+                        let [width, source] = ids.as_slice() else {
+                            return Err(invalid(at, "invalid HIR dense binding arity"));
+                        };
+                        let width = p.node(*width);
+                        let source = &p.node(*source).ty;
+                        let count = match &width.kind {
+                            ExprKind::Literal(crate::hir::Literal::Numeric(raw)) => {
+                                raw.strip_suffix('n').and_then(|n| n.parse::<usize>().ok())
+                            }
+                            _ => None,
+                        };
+                        let good = width.ty == Type::Prim(Prim::N)
+                            && count.is_some_and(|n| {
+                                crate::core::shape::VECTOR_BIND_WIDTH.contains(&n)
+                            })
+                            && match (&node.ty, source) {
+                                (Type::Never, Type::Never) => true,
+                                (Type::Tuple(fields), input) => {
+                                    Some(fields.len()) == count
+                                        && input.array_element().is_some_and(|item| {
+                                            fields
+                                                .iter()
+                                                .all(|cell| operations::relational_same(cell, item))
+                                        })
+                                }
+                                _ => false,
+                            };
+                        if !good {
+                            return Err(invalid(
+                                at,
+                                "HIR dense binding disagrees with its checked signature",
+                            ));
+                        }
                     }
                     let structured = op.deferred_query()
                         || op.structured_io()

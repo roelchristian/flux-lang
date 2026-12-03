@@ -161,6 +161,7 @@ pub enum CoreOp {
     MaterializeSequence,
     ArrayAt,
     ArrayGet,
+    ArrayBindVector,
     ArrayMap,
     ArrayZip,
     ArrayOuter,

@@ -223,7 +223,7 @@ fn item<'a>(mut tokens: impl Iterator<Item = Lexeme<'a>> + Clone) -> Item {
             Item::Execute
         };
     }
-    let pattern = matches!(first.text, "(" | ".{");
+    let pattern = matches!(first.text, "(" | ".{" | "[|");
     if !pattern && !is_ident(first.text) {
         return Item::Value;
     }

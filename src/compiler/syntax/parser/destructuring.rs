@@ -11,7 +11,7 @@ const PATTERN_NODES: usize = 256;
 
 impl Parser {
     pub(super) fn destructure_at(&self, at: usize, delimiter: &str) -> bool {
-        matches!(self.at(at), "(" | ".{")
+        (matches!(self.at(at), "(" | ".{") || (delimiter == ":=" && self.at(at) == "[|"))
             && self
                 .end_of_group(at)
                 .is_some_and(|end| self.at(end + 1) == delimiter)
@@ -31,7 +31,7 @@ impl Parser {
         {
             return Err(Error::new(
                 pattern.span.start,
-                "destructuring needs a tuple or record pattern with at least one binding",
+                "destructuring needs a tuple, record or dense vector pattern with at least one binding",
             )
             .with_excerpt(pattern.span.end));
         }
@@ -67,6 +67,14 @@ impl Parser {
         };
         let kind = match token.text.as_str() {
             "_" => Wildcard,
+            "[|" if depth == 0 => {
+                let mut fields = Vec::new();
+                while self.at(*at) != "]" {
+                    fields.push(self.binding_pattern_at(at, binders, names, work, depth + 1)?);
+                }
+                *at += 1;
+                Tuple(fields)
+            }
             "(" => {
                 let first = self.binding_pattern_at(at, binders, names, work, depth + 1)?;
                 if self.at(*at) != "," {
@@ -142,12 +150,31 @@ impl Parser {
     }
 
     pub(super) fn destructuring_definition(&mut self, effect: bool) -> PResult<Vec<Stmt>> {
+        let dense = self.at(self.pos) == "[|";
         let (pattern, end, binders) = self.binding_pattern(self.pos)?;
         let start = pattern.span.start;
         self.pos = end;
         self.expect(":=")?;
-        let subject = self.expr(effect)?;
+        let mut subject = self.expr(effect)?;
         let span = pattern.span.clone();
+        if dense {
+            let MatchPatternKind::Tuple(fields) = &pattern.kind else {
+                unreachable!("dense binding lowers to a tuple pattern");
+            };
+            let width = originated(
+                Expr::Num(format!("{}n", fields.len())),
+                Some(span.clone()),
+                &mut self.origins,
+            );
+            subject = originated(
+                Expr::Call(
+                    crate::core::shape::BIND_VECTOR.to_owned(),
+                    vec![width, subject],
+                ),
+                Some(span.clone()),
+                &mut self.origins,
+            );
+        }
         let names: Vec<String> = binders.iter().map(|&at| self.at(at).to_owned()).collect();
         let mut slots: Vec<_> = names
             .iter()

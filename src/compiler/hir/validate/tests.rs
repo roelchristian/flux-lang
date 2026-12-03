@@ -1746,3 +1746,61 @@ fn complex_power_hir_checks_exponent_for_calls_and_references() {
         .message
         .contains("complex base and natural exponent"));
 }
+
+#[test]
+fn dense_binding_independent_admission_checks_width_and_payload() {
+    let valid = checked_hir("[|a b] := [|4z 8z]\n!^ =>\n    ! print (a, b)\n");
+    validate(&valid).unwrap();
+    let binding = valid
+        .arena
+        .iter()
+        .position(|node| {
+            matches!(
+                node.kind,
+                ExprKind::Call(Target::Builtin(CoreOp::ArrayBindVector), _)
+            )
+        })
+        .unwrap();
+    let mut forged = valid.clone();
+    forged.arena[binding].ty = Type::Tuple(vec![Type::Prim(Prim::R); 2]);
+    assert!(validate(&forged)
+        .unwrap_err()
+        .message
+        .contains("HIR dense binding"));
+    let mut forged = valid.clone();
+    let ExprKind::Call(_, args) = &forged.arena[binding].kind else {
+        unreachable!()
+    };
+    let width = args[0];
+    forged.arena[width.0].kind = ExprKind::Literal(crate::hir::Literal::Numeric("3n".into()));
+    assert!(validate(&forged)
+        .unwrap_err()
+        .message
+        .contains("HIR dense binding"));
+}
+
+#[test]
+fn dense_binding_defensively_rejects_a_forged_runtime_extent() {
+    let mut forged =
+        checked_hir("<< arr\n[|a b] := arr.sect [1n] [2n] [|4z 8z]\n!^ =>\n    ! print (a, b)\n");
+    let section = forged
+        .arena
+        .iter()
+        .find_map(|node| match &node.kind {
+            ExprKind::Call(Target::Builtin(CoreOp::ArraySection), args) => Some(args[1]),
+            _ => None,
+        })
+        .unwrap();
+    let ExprKind::Sequence(counts) = &forged.node(section).kind else {
+        unreachable!()
+    };
+    let extent = counts[0];
+    forged.arena[extent.0].kind = ExprKind::Literal(crate::hir::Literal::Numeric("1n".into()));
+    validate(&forged).unwrap();
+    let mut output = Vec::new();
+    let error = crate::hir_eval::run_with_output(&forged, &mut output).unwrap_err();
+    assert!(error
+        .message
+        .contains("dense binding shape proof disagrees"));
+    assert!(output.is_empty());
+}

@@ -352,6 +352,29 @@ impl Engine<'_> {
             self.saw_result = true;
         }
         let result = match n {
+            crate::core::shape::BIND_VECTOR => {
+                let Expr::Num(width) = &args[0] else {
+                    return Err(self.err("dense binding requires a declared width"));
+                };
+                let width: usize = width
+                    .strip_suffix('n')
+                    .and_then(|n| n.parse().ok())
+                    .filter(|n| crate::core::shape::VECTOR_BIND_WIDTH.contains(n))
+                    .ok_or_else(|| self.err("invalid dense binding width"))?;
+                self.expr(env, &args[0], Some(&p(N)), effect)?;
+                let item = self.cx.fresh();
+                let input = self.expr(
+                    env,
+                    &args[1],
+                    Some(&Type::dense_array(item.clone())),
+                    effect,
+                )?;
+                if input == Type::Never {
+                    Type::Never
+                } else {
+                    Type::Tuple(vec![item; width])
+                }
+            }
             crate::core::applicatio::ALIGNED_MAP => {
                 let sources = self.expr(env, &args[1], None, effect)?;
                 if sources == Type::Never {

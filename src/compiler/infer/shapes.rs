@@ -38,7 +38,7 @@ pub(super) fn check(p: &Program, names: &Resolution, inferred: &mut InferResult)
     let checked_access = inferred
         .operations
         .values()
-        .any(|op| matches!(op, super::Operation::Builtin(name) if name == "arr.get"));
+        .any(|op| matches!(op, super::Operation::Builtin(name) if matches!(name.as_str(), "arr.get" | crate::core::shape::BIND_VECTOR)));
     if !inferred.has_shape_annotations && p.frame_broadcasts.is_empty() && !checked_access {
         return Ok(());
     }
@@ -906,6 +906,21 @@ impl Pass<'_> {
                             return Err(error(
                                 self.span(e),
                                 "arr.get requires statically in-bounds coordinates and a known shape",
+                            ));
+                        }
+                    }
+                    if op == CoreOp::ArrayBindVector && self.types.type_of(e) != Some(&Type::Never)
+                    {
+                        let proved = match facts.as_slice() {
+                            [Fact::Natural(width), Fact::Array(shape)] => {
+                                matches!(shape.as_slice(), [Extent::Exact(n)] if n == width)
+                            }
+                            _ => false,
+                        };
+                        if !proved {
+                            return Err(error(
+                                self.span(e),
+                                "dense binding requires a statically known rank-one extent that matches the pattern",
                             ));
                         }
                     }

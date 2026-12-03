@@ -155,7 +155,8 @@ See [types](#types-and-inference) for annotations and qualifiers.
 
 ```text
 declaration     = value | destructuring | named | tacit | nominal | callable-value ;
-destructuring   = ( tuple-pattern | record-pattern ) ":=" expression ;
+destructuring   = ( tuple-pattern | record-pattern | dense-vector-pattern ) ":=" expression ;
+dense-vector-pattern = "[|" binding-pattern { binding-pattern } "]" ;
 value           = name [ ":" TYPE ] ":=" expression ;
 named           = name "(" parameters ")" [ ":" TYPE ] [ qualifiers ] ":=" expression ;
 tacit           = name [ "/" arity ] [ ":" TYPE ] [ qualifiers ] "=>" tacit-body ;
@@ -200,8 +201,23 @@ rejected. Root bindings are values; expose them through separately typed
 exports when a module signature is required. Block bindings enter scope
 after their right-hand side; callable values still use explicit application.
 
+A declaration may instead bind a dense vector whose exact rank-one extent is
+proved by shape checking. Each pattern slot consumes one element in order:
+
+```flux
+[|b_norm c_norm d_norm] := / [|6q 8q 10q] 2q
+```
+
+The right-hand side still evaluates once. Bindings use the array's element
+type, and wildcard slots count toward the required extent. Rank zero, higher
+ranks, unknown extents, sequences, and mismatched widths are not admitted;
+this syntax does not introduce optional or failing structural matching.
+Shape-refined parameters and shape-preserving operations can establish the
+proof without explicit indexing. Dense-vector patterns are declaration heads,
+not nested array patterns or comprehension generators.
+
 Named sequence, table, dictionary, stream and contextual generators accept
-the same patterns before `:`, for example
+the tuple and record patterns before `:`, for example
 `[+ x y ; (x, y): [(1z, 2z) (3z, 4z)]]`. Pattern bindings are in scope in
 subsequent qualifiers and the projection, but not in their own source.
 The existing generator callback checks the shape and binds each reached
