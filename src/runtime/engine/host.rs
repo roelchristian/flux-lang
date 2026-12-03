@@ -900,7 +900,15 @@ b := lambda 4z
                 panic!("expected user callables");
             };
             assert!(Rc::ptr_eq(l, r));
-            assert_ne!(left_env, right_env);
+            match (left_env, right_env) {
+                (super::super::LexicalEnv::Linked(a), super::super::LexicalEnv::Linked(b)) => {
+                    assert_ne!(a, b)
+                }
+                (super::super::LexicalEnv::Owned(a), super::super::LexicalEnv::Owned(b)) => {
+                    assert!(!Rc::ptr_eq(a, b))
+                }
+                _ => panic!("different environment representations for one declaration"),
+            }
         }
         assert!(!Rc::ptr_eq(
             first.bound.as_ref().unwrap(),
@@ -932,12 +940,24 @@ b := lambda 4z
                 let V::Action(action) = value else {
                     panic!("expected a suspended block");
                 };
-                matches!(action.as_ref(), Action::Block { env: 0, .. })
+                matches!(
+                    action.as_ref(),
+                    Action::Block {
+                        env: super::super::LexicalEnv::Linked(0),
+                        ..
+                    }
+                )
             } else {
                 let V::Fun(f) = value else {
                     panic!("expected a user closure");
                 };
-                matches!(f.code, Function::User { env: 0, .. })
+                matches!(
+                    f.code,
+                    Function::User {
+                        env: super::super::LexicalEnv::Linked(0),
+                        ..
+                    }
+                )
             }
         };
 

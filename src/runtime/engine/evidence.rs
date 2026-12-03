@@ -449,7 +449,11 @@ impl Eval<'_> {
         let mut cursor = self.type_scope(env);
         for _ in 0..64 {
             let frame = &self.frames[cursor?];
-            cursor = frame.parent.and_then(|p| self.type_scope(p));
+            cursor = frame
+                .parent
+                .as_ref()
+                .and_then(super::LexicalEnv::linked_frame)
+                .and_then(|p| self.type_scope(p));
             let Some(witness) = frame.evidence.head(head) else {
                 continue;
             };
@@ -512,7 +516,11 @@ impl Eval<'_> {
                 }
                 steps -= 1;
                 let frame = &e.frames[i];
-                scope = frame.parent.and_then(|p| e.type_scope(p));
+                scope = frame
+                    .parent
+                    .as_ref()
+                    .and_then(super::LexicalEnv::linked_frame)
+                    .and_then(|p| e.type_scope(p));
                 let Some(witness) = frame.evidence.head(wanted) else {
                     continue;
                 };
@@ -544,11 +552,19 @@ impl Eval<'_> {
                             return subst(
                                 e,
                                 &t.value,
-                                frame.parent.and_then(|p| e.type_scope(p)),
+                                frame
+                                    .parent
+                                    .as_ref()
+                                    .and_then(super::LexicalEnv::linked_frame)
+                                    .and_then(|p| e.type_scope(p)),
                                 fuel - 1,
                             );
                         }
-                        cursor = frame.parent.and_then(|p| e.type_scope(p));
+                        cursor = frame
+                            .parent
+                            .as_ref()
+                            .and_then(super::LexicalEnv::linked_frame)
+                            .and_then(|p| e.type_scope(p));
                     }
                     ty.clone()
                 }
@@ -613,7 +629,11 @@ impl Eval<'_> {
                         }
                         steps -= 1;
                         let frame = &e.frames[i];
-                        cursor = frame.parent.and_then(|p| e.type_scope(p));
+                        cursor = frame
+                            .parent
+                            .as_ref()
+                            .and_then(super::LexicalEnv::linked_frame)
+                            .and_then(|p| e.type_scope(p));
                         let Some(witness) =
                             frame.evidence.instance().and_then(|i| i.rows.get(&tail))
                         else {

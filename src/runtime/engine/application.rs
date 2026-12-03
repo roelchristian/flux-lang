@@ -8,7 +8,7 @@ use super::{
     execution::Evaluation,
     measure::Event,
     primitives::{operation_arity, witnessed_op},
-    Eval,
+    Eval, LexicalEnv,
 };
 use crate::{
     hir::{EvidencePlan, Span},
@@ -59,11 +59,29 @@ impl Eval<'_> {
         // environment. Do not extend this exception to partial applications,
         // opaque actions, or aggregates containing callables.
         let root_only = match value {
-            V::Fun(f) => f.bound.is_none() && matches!(f.code, Function::User { env: 0, .. }),
-            V::Action(action) => matches!(action.as_ref(), Action::Block { env: 0, .. }),
+            V::Fun(f) => {
+                f.bound.is_none()
+                    && matches!(
+                        f.code,
+                        Function::User {
+                            env: LexicalEnv::Linked(0),
+                            ..
+                        }
+                    )
+            }
+            V::Action(action) => matches!(
+                action.as_ref(),
+                Action::Block {
+                    env: LexicalEnv::Linked(0),
+                    ..
+                }
+            ),
             _ => false,
         };
         if root_only || checked_frame_free(self) {
+            self.frames.truncate(mark);
+        } else if resources::optimized() && super::captures::releases_owned_capture(value, mark) {
+            self.record(Event::OwnedCaptureReclaim);
             self.frames.truncate(mark);
         }
     }
@@ -414,7 +432,8 @@ impl Eval<'_> {
                 let mut guarded = false;
                 let mut slots = None;
                 if let Some(mark) = frame_mark {
-                    if env >= *mark {
+                    let linked = env.linked_frame().unwrap_or(0);
+                    if linked >= *mark {
                         // A local callee may refer to younger siblings via an
                         // initializer. Protect the *entire* live prefix, not
                         // just env+1. Mutual calls sharing this lexical parent
@@ -428,7 +447,7 @@ impl Eval<'_> {
                     let reusable = instances.is_none().then_some(layout);
                     slots = self
                         .frames
-                        .reclaim_scalar_tail(*mark, env, &types, reusable);
+                        .reclaim_scalar_tail(*mark, linked, &types, reusable);
                     if slots.is_some() {
                         self.record(Event::ReusedLexicalSlots);
                     }

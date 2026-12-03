@@ -66,6 +66,14 @@ pub(crate) struct EarlyCallables {
     pub(crate) symbols: HashSet<SymbolId>,
 }
 
+#[derive(Clone, Copy, Eq, PartialEq, Hash)]
+pub(crate) enum CaptureSite {
+    Expression(ExprId),
+    CallableBody(ExprId),
+}
+
+pub(super) type PreciseCaptures = HashMap<CaptureSite, Box<[SymbolId]>>;
+
 #[derive(Clone)]
 pub struct HirProgram {
     pub arena: Vec<ExprNode>,
@@ -89,6 +97,7 @@ pub struct HirProgram {
     /// Derived by admission for the exact arena. Public raw HIR may be
     /// edited after lowering or cloning, so every admission refreshes it.
     pub(super) root_captures: RefCell<Option<Rc<[bool]>>>,
+    pub(super) precise_captures: RefCell<Option<Rc<PreciseCaptures>>>,
     pub(super) early_callables: RefCell<Option<Rc<EarlyCallables>>>,
     /// One immutable cache shared by clones of the same admitted graph.
     pub(super) callable_descriptors: RefCell<Option<Rc<super::callable::CallableDescriptors>>>,
@@ -169,6 +178,15 @@ impl HirProgram {
             .as_ref()
             .and_then(|captures| captures.get(id.0))
             .is_some_and(|&safe| safe)
+    }
+
+    pub(crate) fn with_capture_plan<T>(
+        &self,
+        site: CaptureSite,
+        run: impl FnOnce(&[SymbolId]) -> T,
+    ) -> Option<T> {
+        let plans = self.precise_captures.borrow();
+        plans.as_ref()?.get(&site).map(|symbols| run(symbols))
     }
 
     pub fn standard_constructor(&self, owner: &str, name: &str) -> Option<SymbolId> {

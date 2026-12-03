@@ -956,3 +956,117 @@ fn registrum_declines_unsupported_cohorts_and_keeps_unselected_atoms_lazy() {
     assert_eq!(reference.stdout, vm.stdout);
     assert_eq!(vm.stdout, b"7\n");
 }
+
+#[test]
+fn captura_reclaims_unrelated_locals_of_escaping_named_callables() {
+    let file = script(include_str!("../../benchmarks/memoria/captura.flx"));
+    let measured = |optimize, frames| {
+        flux()
+            .env("FLUX_OPTIMIZE", optimize)
+            .env("FLUX_MAX_FRAMES", frames)
+            .env("FLUX_EXECUTION_METRICS", "1")
+            .arg("phases")
+            .arg(file.join("test.flx"))
+            .output()
+            .unwrap()
+    };
+    let metric = |output: &Output, key: &str| -> usize {
+        text(&output.stderr)
+            .lines()
+            .find_map(|line| {
+                let (name, value) = line.split_once('\t')?;
+                (name == key).then(|| value.parse().unwrap())
+            })
+            .unwrap()
+    };
+    let reference = measured("0", "1000");
+    let candidate = measured("1", "12");
+    for output in [&reference, &candidate] {
+        assert!(output.status.success(), "{}", text(&output.stderr));
+        assert_eq!(output.stdout, b"123900\n");
+    }
+    assert_eq!(metric(&reference, "owned_capture_environments"), 0);
+    assert_eq!(metric(&candidate, "owned_capture_environments"), 200);
+    assert!(metric(&candidate, "owned_capture_reclaims") >= 200);
+    let rejected = measured("0", "12");
+    assert!(!rejected.status.success());
+    assert!(text(&rejected.stderr).contains("live lexical frame limit"));
+}
+
+#[test]
+fn captura_preserves_ready_and_deferred_aliases_across_actions_and_escapes() {
+    let file = script(
+        r#"
+<< "res"
+make(x:z):!(z^ioerr) := !^ =>
+    ^? (! (print x))
+    + x 1z
+late(x:z):z -> z := =>
+    alias := &future
+    base := + x 1z
+    future(y:z):z := + base y
+    alias
+recursive(base:z):n -> z := =>
+    local(k:n):z := ? =>
+        = k 0n : base
+        _ : local (- k 1n)
+    &local
+throw(x:z):z^(z->z) := ^ =>
+    ^: (\y -> + x y)
+apply(f:z->z):z := @ f 10z
+!^ =>
+    pair := (make 3z, make 9z)
+    ! print "before"
+    a := ^? (! (.1 pair))
+    b := ^? (! (.2 pair))
+    ! print (a, b, @ (late 4z) 8z, @ (recursive 43z) 6n)
+    ! print (res.maperr &apply (throw 2z))
+"#,
+    );
+    for optimize in ["0", "1"] {
+        let output = flux()
+            .env("FLUX_OPTIMIZE", optimize)
+            .arg("run-hir")
+            .arg(file.join("test.flx"))
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{}", text(&output.stderr));
+        assert_eq!(output.stdout, b"before\n3\n9\n(4, 10, 13, 43)\nerr 12\n");
+    }
+}
+
+#[test]
+fn captura_agrees_for_transitive_and_aggregate_aliases() {
+    let file = script(
+        r#"
+<< stream
+box ::
+    | kept (z -> z)
+stash(x:z): box := kept (\y -> + x y)
+record(x:z): .{f:z -> z} := .{f := (\y -> + x y)}
+dict(x:z) := #{ 1z : (\y -> + x y) }
+nested(x:z): z -> z -> z := \y -> (\z -> + x (+ y z))
+polymorphic(x:~a): z -> ~a := \v -> x
+collect_later(x:z): stream[z] := stream.map (\y -> + x y) (stream.from [6z 7z])
+unbox(b:box):z := ?= b =>
+    (kept f): @ f 10z
+!^ =>
+    ! print (unbox (stash 4z))
+    ! print (@ (.f (record 5z)) 10z)
+    ! print (@ (?! (.: 1z (dict 6z))) 10z)
+    ! print (@@2 (nested 7z) 10z 11z)
+    ! print (@ (polymorphic "evidence") 10z)
+    ! print (stream.collect (collect_later 8z))
+"#,
+    );
+    for optimize in ["0", "1"] {
+        let output = flux()
+            .env("FLUX_OPTIMIZE", optimize)
+            .arg("run-hir")
+            .arg(file.join("test.flx"))
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{}", text(&output.stderr));
+        assert_eq!(output.stdout, b"14\n15\n16\n28\nevidence\n[14 15]\n");
+    }
+}

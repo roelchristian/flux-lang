@@ -1,7 +1,7 @@
 //! Indexed lexical environments. The root is inline; heap growth is charged to
 //! this evaluation. Truncation drops bindings without pretending the arena's
 //! retained capacity has been returned to the allocator.
-use super::{error, Eval, Frame, R};
+use super::{error, Eval, Frame, LexicalEnv, R};
 use crate::{
     hir::{LayoutId, Span},
     hir_eval::resources::{max_frames, TrackedVec},
@@ -124,12 +124,17 @@ impl IndexMut<usize> for FrameArena {
 
 impl Eval<'_> {
     pub(super) fn frame(&mut self, parent: usize, layout: LayoutId, span: Span) -> R<usize> {
-        self.frame_with_slots(parent, layout, span, BindingSlots::default())
+        self.frame_with_slots(
+            LexicalEnv::Linked(parent),
+            layout,
+            span,
+            BindingSlots::default(),
+        )
     }
 
     pub(super) fn frame_with_slots(
         &mut self,
-        parent: usize,
+        parent: LexicalEnv,
         layout: LayoutId,
         span: Span,
         ready: BindingSlots,
@@ -138,7 +143,9 @@ impl Eval<'_> {
         if id >= self.frames.cap {
             return Err(error(span, "runtime live lexical frame limit exceeded"));
         }
-        let evidence = super::FrameEvidence::inherited(self.type_scope(parent));
+        let evidence = super::FrameEvidence::inherited(
+            parent.linked_frame().and_then(|id| self.type_scope(id)),
+        );
         self.frames
             .children
             .try_push_classified(

@@ -239,7 +239,17 @@ inline scalar costs are unchanged.
 Synchronous calls release newly created frames only if the checked result
 cannot capture them. Functions and suspended blocks may use the root if
 admitted HIR proves no local bindings or active type evidence are needed.
-Escaping captures, lexical failures and uncertain values keep environments.
+An independently admitted free-local plan also permits a small, immutable
+snapshot of ready, frame-free scalar bindings when the enclosing activation
+supplies no type evidence. This includes eligible anonymous callables,
+reified named callables and suspended blocks; it does not move an early
+callable shell or force a block. Captured storage is leased until the last
+alias drops. A bounded check on a returned value can reclaim its defining
+frames even when an owned capture escapes inside a structural value or typed
+failure payload. Pending bindings, recursive references, dynamic evidence
+and opaque value graphs retain the original links. Reference execution
+(`FLUX_OPTIMIZE=0`) keeps linked environments. See the
+[Captura retention workload](../benchmarks/memoria/README.md#captura-retention).
 Potentially retained nominal or environment-bearing inputs still count
 against depth. Sum constructors have a separate 256-level aggregate guard.
 Opaque recursive native callbacks and actions have a host-entry-relative

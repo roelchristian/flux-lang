@@ -11,6 +11,8 @@ use std::{
 mod application;
 mod array_builder;
 pub(in crate::hir_eval) mod call_args;
+mod captures;
+pub(in crate::hir_eval) use captures::LexicalEnv;
 mod contexts;
 mod control;
 mod dictionary;
@@ -55,7 +57,7 @@ pub(in crate::hir_eval) const NATIVE_LEAF_DEPTH_CEILING: u16 = 8;
 
 #[derive(Default)]
 struct Frame {
-    parent: Option<usize>,
+    parent: Option<LexicalEnv>,
     layout: LayoutId,
     ready: frames::BindingSlots,
     evidence: FrameEvidence,
@@ -205,21 +207,40 @@ impl Eval<'_> {
 
     /// Site-less native references and captured bindings resolve their admitted
     /// symbol address once, then locate the owner among live lexical parents.
-    /// No frame stores a hash table; captures still use the established link.
-    fn lookup_binding(&self, mut env: usize, symbol: SymbolId) -> Option<&V> {
+    /// No frame stores a hash table. Owned snapshots end the lexical parent
+    /// walk; linked closures use the established fallback.
+    fn lookup_binding(&self, env: usize, symbol: SymbolId) -> Option<&V> {
+        self.lookup_binding_at_most(env, symbol, usize::MAX)
+    }
+
+    fn lookup_binding_at_most(
+        &self,
+        mut env: usize,
+        symbol: SymbolId,
+        max_probes: usize,
+    ) -> Option<&V> {
         self.record(measure::Event::LexicalSymbolLookup);
         let slot = self.lexical_slots.binding(symbol)?;
         if slot.layout == LayoutId::ROOT {
             return self.frames[0].ready.get(slot.index);
         }
-        loop {
+        for _ in 0..max_probes {
             let frame = self.frames.get(env)?;
             self.record(measure::Event::LexicalProbe);
             if frame.layout == slot.layout {
                 return frame.ready.get(slot.index);
             }
-            env = frame.parent?;
+            env = match frame.parent.as_ref()? {
+                LexicalEnv::Linked(parent) => *parent,
+                LexicalEnv::Owned(capture) => {
+                    if let Some(value) = capture.get(symbol) {
+                        return Some(value);
+                    }
+                    0
+                }
+            };
         }
+        None
     }
 
     fn load_at(&self, env: usize, expr: ExprId, symbol: SymbolId, span: Span) -> R<V> {
@@ -252,11 +273,11 @@ impl Eval<'_> {
     }
     fn define_fun(&mut self, d: &Definition, env: usize) -> R<()> {
         self.prepare_binding(env, d.symbol, d.span)?;
-        let callable = self.user_function(d.body, env, d.span)?;
+        let callable = self.user_function(d.body, LexicalEnv::Linked(env), d.span)?;
         self.put(env, d.symbol, callable, d.span)
     }
 
-    fn user_function(&self, body: crate::hir::ExprId, env: usize, span: Span) -> R<V> {
+    fn user_function(&self, body: crate::hir::ExprId, env: LexicalEnv, span: Span) -> R<V> {
         let descriptor = self
             .p
             .callable_descriptor(body)

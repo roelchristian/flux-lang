@@ -1,5 +1,6 @@
 //! Structural admission checks for stand-alone typed HIR.
 mod capabilities;
+mod captures;
 mod contextual;
 mod kinds;
 mod lexical;
@@ -547,6 +548,7 @@ pub fn validate(p: &HirProgram) -> Result<(), Error> {
     *p.lexical_slots.borrow_mut() = None;
     ordered_effects::catalogue(p)?;
     *p.root_captures.borrow_mut() = None;
+    *p.precise_captures.borrow_mut() = None;
     *p.early_callables.borrow_mut() = None;
     if let Some(entry) = p.entry {
         edge(entry, p.arena.len(), Span::default())?;
