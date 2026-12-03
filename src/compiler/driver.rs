@@ -207,6 +207,35 @@ impl Prepared<'_> {
         hir_eval::run_measured_prevalidated(&self.hir, input, stdin, arguments, output, options)
     }
 
+    /// Opt-in architecture counters for the CLI's developer timings.
+    #[doc(hidden)]
+    pub fn run_with_host_execution_metrics(
+        &self,
+        input: &mut dyn crate::RuntimeInput,
+        stdin: &mut dyn std::io::BufRead,
+        arguments: &[String],
+        output: &mut dyn std::io::Write,
+        options: crate::RuntimeOptions,
+        also_numerical: bool,
+    ) -> Result<
+        (
+            eval::Output,
+            hir_eval::ExecutionMetrics,
+            Option<crate::NumericalMetrics>,
+        ),
+        Error,
+    > {
+        hir_eval::run_execution_measured_prevalidated(
+            &self.hir,
+            input,
+            stdin,
+            arguments,
+            output,
+            options,
+            also_numerical,
+        )
+    }
+
     /// Run exactly once and report whole-run tracked resources on success.
     pub fn run_with_host_resource_metrics(
         &self,

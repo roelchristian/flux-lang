@@ -288,6 +288,10 @@ report cumulative reservations at those sites, not category peaks.
 `FLUX_MACHINA_METRICS=1 flux phases FILE` adds DAG candidate, fused and
 replayed counts, work, fused output cells and tracked peak/cumulative
 reservations. It does not run the script a second time.
+`FLUX_EXECUTION_METRICS=1 flux phases FILE` adds opt-in interpreter event
+counts and can be combined with the numerical report in the same run.
+See the [Machina VII baseline](../benchmarks/MACHINA_VII.md) for counter
+boundaries and an output-free, reproducible workload suite.
 
 ## Array shape refinements
 

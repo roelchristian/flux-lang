@@ -62,6 +62,8 @@ use arithmetic::{
     real_of, scalar_binary, stats, subtract_work, to_exact, Domain, Exact, NumericResult,
     DIV_BY_ZERO, OVERFLOW,
 };
+#[doc(hidden)]
+pub use engine::ExecutionMetrics;
 use engine::{
     error, fun_arg, inner_type, invariant, operation_arity, succeeded, Control, Eval, Failure, R,
 };
@@ -73,10 +75,11 @@ pub use engine::{
     PresentedOutput, ResourceMetrics,
 };
 pub(crate) use engine::{
-    run_measured_prevalidated, run_options_prevalidated, run_profiled_prevalidated,
-    run_with_host_cancellation_prevalidated, run_with_host_options_prevalidated,
-    view_options_prevalidated, view_presented_with_host_options_prevalidated,
-    view_timed_with_host_options_prevalidated, view_with_host_options_prevalidated,
+    run_execution_measured_prevalidated, run_measured_prevalidated, run_options_prevalidated,
+    run_profiled_prevalidated, run_with_host_cancellation_prevalidated,
+    run_with_host_options_prevalidated, view_options_prevalidated,
+    view_presented_with_host_options_prevalidated, view_timed_with_host_options_prevalidated,
+    view_with_host_options_prevalidated,
 };
 use value::{
     as_bool, as_seq, canonical_key_work, check_write_cell, collection, column_rows, equal,

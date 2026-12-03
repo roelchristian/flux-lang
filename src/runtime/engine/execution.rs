@@ -1,5 +1,4 @@
 //! Strict expression, block, pattern and suspended-action execution.
-use super::evidence::ContextualMethod;
 use super::{
     array_builder,
     control::{succeeded, Control, Failure},
@@ -7,6 +6,7 @@ use super::{
     primitives::witnessed_op,
     Eval,
 };
+use super::{evidence::ContextualMethod, measure::Event};
 use crate::{
     hir::{CoreOp, ExprId, ExprKind, Literal, Pattern, Span, Step, Target},
     hir_eval::{
@@ -124,6 +124,7 @@ impl Eval<'_> {
     }
 
     fn eval_kind(&mut self, id: ExprId, env: usize, mark: &mut usize) -> R<Evaluation> {
+        self.record(Event::HirDispatch);
         let p = self.p;
         let n = p.node(id);
         let s = n.span;
@@ -193,6 +194,9 @@ impl Eval<'_> {
                     | Target::Projection(_)
                     | Target::Constructor(_) => None,
                 };
+                if !ids.is_empty() {
+                    self.record(Event::DirectValueBuffer);
+                }
                 let mut args = Vec::with_capacity(ids.len());
                 for &operand in ids {
                     args.push(self.eval(operand, env)?);
@@ -527,14 +531,17 @@ impl Eval<'_> {
                 }
                 return Ok(Evaluation::Next(*otherwise, env));
             }
-            ExprKind::Closure { formals, body } => function(Function::User {
-                formals: formals.clone().into(),
-                body: *body,
-                env: self.captured_env(id, env),
-                declared: n.ty.clone(),
-                open_rows: contains_open_row(&n.ty),
-                shape_contracts: None,
-            }),
+            ExprKind::Closure { formals, body } => {
+                self.record(Event::UserClosure);
+                function(Function::User {
+                    formals: formals.clone().into(),
+                    body: *body,
+                    env: self.captured_env(id, env),
+                    declared: n.ty.clone(),
+                    open_rows: contains_open_row(&n.ty),
+                    shape_contracts: None,
+                })
+            }
             ExprKind::Pipeline(stages) => {
                 let mut value = V::Unit;
                 for (i, stage) in stages.iter().enumerate() {

@@ -1,6 +1,7 @@
 //! Host I/O adapters for evaluation and REPL inspection.
 use super::{
     control::{uncaught, Control},
+    measure::{Counters, ExecutionMetrics},
     Eval,
 };
 use crate::{
@@ -83,6 +84,7 @@ struct RunObservation<'a> {
     capabilities: Option<HostCapabilities>,
     numerical: Option<&'a mut NumericalMetrics>,
     resource: Option<&'a mut ResourceMetrics>,
+    execution: Option<&'a Counters>,
     cancellation: Option<&'a CancellationToken>,
 }
 
@@ -123,6 +125,7 @@ fn evaluate_observed(
         capabilities,
         numerical,
         resource,
+        execution,
         cancellation: token,
     } = observed;
     // Install even for ordinary nested runs, so their execution is isolated
@@ -161,6 +164,7 @@ fn evaluate_observed(
         max_depth: options.resources.max_depth,
         effects: 0,
         suppress_dag: false,
+        execution_metrics: execution,
         controlled: token.is_some(),
         numerical_metrics: numerical.is_some().then(NumericalMetrics::default),
         resource_watermarks: resource.is_some().then_some(super::ResourceWatermarks {
@@ -406,6 +410,35 @@ pub(crate) fn run_measured_prevalidated(
     )
     .map_err(Control::into_error)?;
     Ok((finish(program, value)?, report))
+}
+
+pub(crate) fn run_execution_measured_prevalidated(
+    program: &HirProgram,
+    input: &mut dyn RuntimeInput,
+    stdin: &mut dyn BufRead,
+    args: &[String],
+    sink: &mut dyn Write,
+    options: RuntimeOptions,
+    also_numerical: bool,
+) -> Result<(Output, ExecutionMetrics, Option<NumericalMetrics>), Error> {
+    let execution = Counters::default();
+    let mut numerical = also_numerical.then(NumericalMetrics::default);
+    let value = evaluate_observed(
+        program,
+        input,
+        stdin,
+        args,
+        sink,
+        RunObservation {
+            options,
+            numerical: numerical.as_mut(),
+            execution: Some(&execution),
+            ..Default::default()
+        },
+        |_| {},
+    )
+    .map_err(Control::into_error)?;
+    Ok((finish(program, value)?, execution.snapshot(), numerical))
 }
 
 /// Execute checked HIR exactly once; emit effects through the supplied host

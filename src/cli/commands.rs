@@ -186,12 +186,29 @@ pub(super) fn cli() -> Result<u8, String> {
             let start = Instant::now();
             let measured =
                 std::env::var_os("FLUX_MACHINA_METRICS").is_some_and(|value| value == "1");
-            let counters = if program.entry.is_none() {
-                measured.then(flux_lang::NumericalMetrics::default)
+            let execution_measured =
+                std::env::var_os("FLUX_EXECUTION_METRICS").is_some_and(|value| value == "1");
+            let (counters, execution) = if program.entry.is_none() {
+                (
+                    measured.then(flux_lang::NumericalMetrics::default),
+                    execution_measured.then(flux_lang::hir_eval::ExecutionMetrics::default),
+                )
             } else {
                 let options = runtime_options()?;
                 execution_scope(|| {
-                    if measured {
+                    if execution_measured {
+                        let (_, execution, counters) = plan
+                            .run_with_host_execution_metrics(
+                                &mut flux_lang::FsInput,
+                                &mut io::stdin().lock(),
+                                &[],
+                                &mut io::stdout(),
+                                options,
+                                measured,
+                            )
+                            .map_err(diagnostic)?;
+                        Ok((counters, Some(execution)))
+                    } else if measured {
                         let (_, counters) = plan
                             .run_with_host_numerical_metrics(
                                 &mut flux_lang::FsInput,
@@ -201,7 +218,7 @@ pub(super) fn cli() -> Result<u8, String> {
                                 options,
                             )
                             .map_err(diagnostic)?;
-                        Ok(Some(counters))
+                        Ok((Some(counters), None))
                     } else {
                         plan.run_with_host_options(
                             &mut flux_lang::FsInput,
@@ -211,7 +228,7 @@ pub(super) fn cli() -> Result<u8, String> {
                             options,
                         )
                         .map_err(diagnostic)?;
-                        Ok::<_, String>(None)
+                        Ok::<_, String>((None, None))
                     }
                 })??
             };
@@ -228,6 +245,9 @@ eval_ns\t{}",
                 timing.elaboration.as_nanos(),
                 run.as_nanos()
             );
+            if let Some(execution) = execution {
+                eprint!("{}", execution.show());
+            }
             if let Some(counters) = counters {
                 eprintln!(
                     "plan_candidates\t{}\nplan_fused\t{}\nplan_replayed\t{}\nwork_units\t{}\ntracked_peak_bytes\t{}\ntracked_alloc_bytes\t{}\nfused_output_cells\t{}",

@@ -5,6 +5,7 @@ use super::{
         type_heap_bytes,
     },
     execution::Evaluation,
+    measure::Event,
     primitives::{operation_arity, witnessed_op},
     Eval,
 };
@@ -29,6 +30,7 @@ impl Eval<'_> {
         output: Type,
         span: Span,
     ) -> R<V> {
+        self.record(Event::UnaryValueBuffer);
         self.apply_checked(f, vec![arg], Some(vec![input]), Some(output), span)
     }
 
@@ -177,6 +179,7 @@ impl Eval<'_> {
         frame_mark: Option<&mut usize>,
     ) -> R<Evaluation> {
         self.tick(span)?;
+        self.record(Event::PrepareCall);
         // Native operations may synchronously invoke arbitrary user code
         // again. Do not retain an unbounded chain of native stack frames.
         if frame_mark.is_none() && (self.depth > 1 || self.effects > 1) {
@@ -185,6 +188,9 @@ impl Eval<'_> {
         let V::Fun(f) = f else {
             return Err(error(span, "expected a callable function value"));
         };
+        if self.execution_metrics.is_some() && Rc::strong_count(&f) > 1 {
+            self.record(Event::SharedCallableCopy);
+        }
         let mut f = Rc::unwrap_or_clone(f);
         let arity = match &f.code {
             Function::User { formals, .. } => formals.len(),
@@ -239,6 +245,7 @@ impl Eval<'_> {
             });
             let bound = admit_args(f.bound.as_deref(), args, incoming, count < arity, span)?;
             if count < arity {
+                self.record(Event::PartialBacking);
                 f.bound = Some(Rc::new(bound));
                 f.instance = out;
                 return Ok(Evaluation::Value(V::Fun(Rc::new(f))));
@@ -295,6 +302,7 @@ impl Eval<'_> {
                 }
                 let scope = self.frame(env, span)?;
                 if let Some(instances) = instances {
+                    self.record(Event::InstanceFrame);
                     self.frames[scope].instances = Some(instances.into_frame().map_err(admission)?);
                     self.frames[scope].type_scope = Some(scope);
                 }

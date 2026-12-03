@@ -457,6 +457,8 @@ impl Eval<'_> {
     }
 
     pub(super) fn type_at(&self, ty: &Type, env: usize) -> Type {
+        use super::measure::Event;
+        self.record(Event::TypeQuery);
         fn witness<'a>(
             e: &'a Eval<'_>,
             mut wanted: u32,
@@ -477,6 +479,7 @@ impl Eval<'_> {
                 else {
                     continue;
                 };
+                e.record(Event::TypeEvidence);
                 match &witness.value {
                     ConstructorHead::Var(next) => wanted = *next,
                     other => return (Some(other), scope, steps, wanted),
@@ -496,6 +499,7 @@ impl Eval<'_> {
                     while let Some(i) = cursor {
                         let frame = &e.frames[i];
                         if let Some(t) = frame.instances.as_ref().and_then(|i| i.types.get(id)) {
+                            e.record(Event::TypeEvidence);
                             return subst(
                                 e,
                                 &t.value,
@@ -574,6 +578,7 @@ impl Eval<'_> {
                         else {
                             continue;
                         };
+                        e.record(Event::TypeEvidence);
                         let witness = &witness.value;
                         let preserve_interleaving = witness
                             .fixed
