@@ -4,10 +4,7 @@
 use super::Eval;
 use crate::{
     hir::{CoreOp, ExprId, ExprKind, Span, Target},
-    hir_eval::{
-        error, invariant, ordering, relational::grouping::key_slot, resources, sort_work, Table, R,
-        V,
-    },
+    hir_eval::{error, invariant, ordering, resources, sort_work, Table, R, V},
     types::{Prim, Type},
 };
 
@@ -22,7 +19,7 @@ pub(super) fn try_table(
         return None;
     }
     let row_bytes = table.full_columnar_row_bytes()?;
-    let slot = key_slot(callback, table)?;
+    let slot = table.projection_slot(callback)?;
     let len = table.len();
     // Decline before the first logical callback if the reference row path
     // could hit a tracked allocation limit here. Its peak includes the

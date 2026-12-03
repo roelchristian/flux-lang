@@ -5,7 +5,8 @@ use crate::{
     builtins::{for_operation, CallbackBehavior, Effect, FailureBehavior},
     hir::{CoreOp, ExprId, ExprKind, HirProgram, LiftMode, Literal, Span, Target},
     hir_eval::{
-        as_bool, equal, resources, scalar_binary, Eval, Function, Table, TableSchema, R, V,
+        as_bool, equal, resources, scalar_binary, table::field_slot, Eval, Function, Table,
+        TableSchema, R, V,
     },
     resolve::SymbolId,
     types::{Prim, Type},
@@ -29,19 +30,6 @@ enum Expr {
     Unary(CoreOp, Box<Scalar>),
     Binary(CoreOp, Box<Scalar>, Box<Scalar>),
     Cases(Vec<(Scalar, Scalar)>, Box<Scalar>),
-}
-
-fn slot<'a>(schema: &'a TableSchema, field: &str) -> Option<(usize, &'a Type)> {
-    match schema {
-        TableSchema::Named(fields) => fields
-            .iter()
-            .enumerate()
-            .find_map(|(slot, (name, ty))| (name == field).then_some((slot, ty))),
-        TableSchema::Positional(fields) => {
-            let slot = field.parse::<usize>().ok()?.checked_sub(1)?;
-            Some((slot, fields.get(slot)?))
-        }
-    }
 }
 
 fn scalar(ty: &Type) -> Option<Prim> {
@@ -103,7 +91,7 @@ impl Lower<'_> {
                 {
                     return None;
                 }
-                let (slot, field_type) = slot(self.schema, label)?;
+                let (slot, field_type) = field_slot(self.schema, label)?;
                 if node.ty != *field_type {
                     return None;
                 }
@@ -268,7 +256,7 @@ fn predicate(eval: &Eval<'_>, callback: &V, schema: &TableSchema) -> Option<Scal
     }
     let plan = match &fun.code {
         Function::Projection(field) => {
-            let (slot, ty) = slot(schema, field)?;
+            let (slot, ty) = field_slot(schema, field)?;
             if *ty != Type::Prim(Prim::B) {
                 return None;
             }
@@ -398,7 +386,7 @@ pub(super) fn push_filter(
     let mut slots = Vec::new();
     slots.try_reserve_exact(alias.slots.len()).ok()?;
     for label in &alias.slots {
-        slots.push(slot(table.schema(), label)?.0);
+        slots.push(field_slot(table.schema(), label)?.0);
     }
     let work = table.len().checked_mul(alias.work)?.checked_add(1)?;
     let V::Table(projected) = table.try_project_columns(target.clone(), &alias.slots)? else {
