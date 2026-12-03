@@ -13,17 +13,17 @@ policy	select	mixed	Reference construction, shell, arm selection, frame or conti
 policy	leaf	mixed	On eligible, independently admitted scalar expressions the register loop schedules the expression; other types/shapes or the ordinary backend use HIR.	src/compiler/hir/executable/lower.rs	ExprKind::Cases {
 policy	scalar-value	mixed	Eligible scalar values cross VM registers using the existing runtime representation and guards. Representability is not VM ownership of every producer or consumer.	src/runtime/engine/scalar_vm.rs	Instruction::Constant { dest, value }
 policy	whole-value	mixed	Only bounded admitted whole-value slot types cross native call sites; construction, callbacks and general operations remain with their existing owners.	src/compiler/hir/kernel_call.rs	fn native_whole_type(
-policy	vm-loop	vm-owned	Only the verified opt-in instruction, activation or return transition itself (not the surrounding entry, value ownership or native operation).	src/runtime/engine/scalar_vm.rs	let Some(resume) = self.continuations.pop()
+policy	vm-loop	vm-owned	Only the verified opt-in instruction, activation or return transition itself (not the surrounding entry, value ownership or native operation).	src/runtime/engine/scalar_vm.rs	match self.returns.pop()
 policy	read-frame	mixed	The image identifies the binding, but formal/global/lexical reads consult HIR lexical storage; captures use the checked capture frame. The destination VM register does not own name lookup.	src/runtime/engine/scalar_vm.rs	eval.load_at(env, instruction.source, symbol, span)?
 policy	literal-payload	mixed	The image supplies a checked literal descriptor; decoding, execution-time guards and value construction still use the reference literal implementation.	src/runtime/engine/scalar_vm.rs	eval.eval_literal(literal, &Type::Prim(primitive)
-policy	vm-calls	mixed	The verified VM call site shares checked application, lexical storage and native operation machinery. This is not blanket VM ownership of application.	src/runtime/engine/scalar_vm.rs	eval.prepare_apply(
+policy	vm-calls	mixed	A verified ordinary call can resume above a live block return lease; the call still shares application, lexical storage and native operation machinery. General closures, shape returns and dynamic cross-image dispatch are not established here.	src/runtime/engine/scalar_vm.rs	eval.prepare_apply(
 policy	fold	mixed	Only admitted strict-sequence fold with an eligible user reducer. Native stage/return protocol may interleave with VM callback bodies; the shared scan prefix uses reference callbacks and this is not a VM scan claim.	src/runtime/engine/scalar_vm.rs	fn can_resume_fold(
 policy	effect-cursor	native-owned	Iterative forcing protocol only; callback invocation, host effects and nested HIR expression evaluation retain their respective owners.	src/runtime/engine/contexts.rs	fn interpret_suspension(
 policy	stream-protocol	native-owned	Native stream plan, cursor or pull transition only. Deferred callbacks use the existing checked application machinery.	src/stdlib/streams.rs	fn pull(
 policy	query-plan	native-owned	Native materialization of an already constructed plan, not the upstream table or any internally invoked callback.	src/runtime/relational/query/mod.rs	fn evaluate_stage(
 policy	action	unsupported	No general VM force owner for this whole action value or plan. The bounded image-owner exceptions have separate rows; general force, current host authority, cleanup and errors keep the existing path.	src/runtime/engine/execution.rs	fn execute_action(
 policy	noexec	unsupported	Non-executing preparation, inspection, formatting, configuration, documentation or migration API: no runtime owner is applicable.	src/cli/commands.rs	const COMMANDS:
-policy	closed-action-edge	vm-owned	Only the independently admitted, opt-in construction, force or return transition for a bounded scalar root or its nested plain block. No general contextual actions, mixed call/force return stack, or host effect ownership.	src/runtime/engine/scalar_vm.rs	fn run_closed_root_action(
+policy	closed-action-edge	vm-owned	Independent opt-in construction, force or return for a bounded scalar root or its one nested plain block. This cohort may call checked scalar functions on the same LIFO return stack; general or contextual actions and host effects retain their existing rules.	src/runtime/engine/scalar_vm.rs	fn run_closed_root_action(
 policy	closed-action-form	mixed	Only the independently admitted bounded plain block may use the closed VM root or nested edge. General action construction and force remain on the checked reference path.	src/compiler/hir/executable/lower.rs	self.image.entry = Some(Entry::ClosedAction
 policy	closed-slot	mixed	The verified root prefix orders each admitted local preparation/store/read; lexical storage, work and reclaim rules remain shared. This is not a general slot or initializer claim.	src/runtime/engine/scalar_vm.rs	Instruction::PrepareRootLocal
 policy	closed-structure	mixed	A verified closed tuple/projection path may run in opt-in images; its tracked allocation and checked structural access use shared runtime operations. Other aggregate and view behavior is not inferred.	src/runtime/engine/scalar_vm.rs	Instruction::BeginTuple
@@ -239,6 +239,10 @@ boundary.runtime	ref	force-entry install-callables
 boundary.runtime	closed-action-edge	force-closed-entry
 
 boundary.machine	fold	fold-callback-return
-boundary.machine	vm-loop	activation return-frame
+boundary.machine	vm-loop	activation return-frame return-order
 boundary.machine	closed-action-edge	block-return
 boundary.machine	vm-calls	checked-call-handoff
+
+vm.Return	vm-loop	Ordinary Root
+vm.Return	closed-action-edge	Force
+boundary.executable-transfer	vm-calls	return-site

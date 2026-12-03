@@ -579,6 +579,7 @@ fn impulsus_declines_unencoded_action_recovery_and_structural_cells() {
         Instruction::ForceBlock {
             dest: Reg(0),
             action: Reg(1),
+            function: FunctionId(1),
         },
         Instruction::RecoverScalarResult {
             dest: Reg(0),

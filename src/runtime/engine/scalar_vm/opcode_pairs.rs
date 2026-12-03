@@ -326,6 +326,7 @@ fn opcode_profile_keeps_actual_expanded_image_cells_as_barriers() {
             Instruction::ForceBlock {
                 dest: Reg(0),
                 action: Reg(1),
+                function: FunctionId(1),
             },
             Action,
         ),

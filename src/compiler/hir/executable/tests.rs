@@ -262,9 +262,9 @@ fn pure_typed_entry_has_its_own_range_and_no_global_slot() {
 }
 
 #[test]
-fn authored_suspended_entry_stays_opaque_but_scalar_callees_are_admitted() {
+fn unsupported_root_stays_opaque_but_scalar_callees_are_admitted() {
     with_image(
-        "twice(x: n): n := + x x\n! =>\n    twice 7n\n",
+        "twice(x: n): n := + x x\n! =>\n    ! print (twice 7n)\n",
         |ir, mut image| {
             assert_eq!(image.entry, ir.program().entry.map(Entry::Reference));
             assert_eq!(image.functions.len(), 1);
@@ -969,9 +969,13 @@ fn ordinary_suspension_verifies_owned_body_and_force_operand() {
                         function: root,
                     }
                 }
-                Instruction::ForceBlock { dest, .. } => {
+                Instruction::ForceBlock { dest, function, .. } => {
                     force_sites += 1;
-                    Instruction::ForceBlock { dest, action: dest }
+                    Instruction::ForceBlock {
+                        dest,
+                        action: dest,
+                        function,
+                    }
                 }
                 _ => continue,
             };
@@ -1226,7 +1230,7 @@ answer := + (add 1n 2n) (@ partial 3n)
 }
 
 #[test]
-fn closed_action_cannot_claim_a_scalar_return_handoff() {
+fn native_scalar_site_cannot_claim_an_ordinary_return_handoff() {
     let source = include_str!("../../../../benchmarks/transitus/ordinary-suspension.flx");
     with_image(source, |ir, mut image| {
         assert!(image.closed_root_action().is_some());
@@ -1253,8 +1257,8 @@ fn closed_action_cannot_claim_a_scalar_return_handoff() {
             .message
             .contains("call continuation"));
 
-        // Reject the cross-protocol call itself, not just the forged PC
-        // or the scalar descriptor's mismatched authored operand count.
+        // A scalar builtin cannot acquire the ABI of an authored indirect
+        // application merely by swapping the descriptor.
         let Instruction::Call { resume, .. } = &mut image.code[pc].op else {
             unreachable!()
         };
@@ -1263,8 +1267,116 @@ fn closed_action_cannot_claim_a_scalar_return_handoff() {
         assert!(verify::module(ir, &image)
             .unwrap_err()
             .message
-            .contains("ordinary call cannot share a closed action owner"));
+            .contains("invalid or unsupported call target"));
     });
 }
 
 mod imperium;
+
+#[test]
+fn mixed_action_image_rejects_same_type_foreign_owners_and_destinations() {
+    let source = r#"
+inc(x:n):n := + x 1n
+dec(x:n):n := - x 1n
+! =>
+    action := ! =>
+        + (inc 4n) (dec 5n)
+    ! action
+"#;
+    with_image(source, |ir, image| {
+        let (_, root) = image.closed_root_action().unwrap();
+        assert_ne!(root, FunctionId(0));
+        let (force, dest, action, function) = image
+            .code
+            .iter()
+            .enumerate()
+            .find_map(|(at, op)| {
+                if let Instruction::ForceBlock {
+                    dest,
+                    action,
+                    function,
+                } = op.op
+                {
+                    Some((at, dest, action, function))
+                } else {
+                    None
+                }
+            })
+            .unwrap();
+        assert_eq!(
+            image.functions[root.0 as usize].result,
+            image.functions[function.0 as usize].result
+        );
+        let mut forged = lower::module(ir).unwrap();
+        forged.code[force].op = Instruction::ForceBlock {
+            dest,
+            action,
+            function: root,
+        };
+        assert!(verify::module(ir, &forged).is_err());
+
+        let (at, dest, site, resume) = image
+            .code
+            .iter()
+            .enumerate()
+            .find_map(|(at, op)| {
+                if let Instruction::Call {
+                    dest,
+                    site,
+                    resume: Some(resume),
+                } = op.op
+                {
+                    Some((at, dest, site, resume))
+                } else {
+                    None
+                }
+            })
+            .unwrap();
+        let caller = &image.functions[function.0 as usize];
+        let other = caller
+            .registers
+            .iter()
+            .enumerate()
+            .find_map(|(slot, ty)| {
+                (slot != usize::from(dest.0) && *ty == caller.registers[usize::from(dest.0)])
+                    .then_some(Reg(slot as u16))
+            })
+            .unwrap();
+        let Callee::Direct(original) = image.sites[site.0 as usize].callee else {
+            unreachable!()
+        };
+        let foreign = if original == FunctionId(0) {
+            FunctionId(1)
+        } else {
+            FunctionId(0)
+        };
+        for op in [
+            Instruction::Call {
+                dest: other,
+                site,
+                resume: Some(resume),
+            },
+            Instruction::Call {
+                dest,
+                site,
+                resume: Some(image.functions[root.0 as usize].start),
+            },
+            Instruction::Call {
+                dest,
+                site,
+                resume: Some(Pc(resume.0 - 1)),
+            },
+        ] {
+            let mut forged = lower::module(ir).unwrap();
+            forged.code[at].op = op;
+            let failed = verify::module(ir, &forged).unwrap_err();
+            assert_eq!(
+                failed.structured().unwrap().primary,
+                image.span(image.code[at].source)
+            );
+        }
+        let mut forged = lower::module(ir).unwrap();
+        forged.sites[site.0 as usize].callee = Callee::Direct(foreign);
+        assert!(verify::module(ir, &forged).is_err());
+    });
+}

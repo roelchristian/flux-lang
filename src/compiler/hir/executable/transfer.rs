@@ -1,0 +1,75 @@
+//! Checked executable return destinations shared by calls and explicit forces.
+//! No target PC, register or lexical owner is assembled from a runtime value:
+//! the verifier first proves the exact source-relative instruction sequence.
+
+use super::*;
+
+#[derive(Clone, Copy)]
+pub(crate) struct ReturnSite {
+    pub(crate) caller: FunctionId,
+    pub(crate) dest: Reg,
+    pub(crate) resume: Pc,
+}
+
+impl ExecutableModule {
+    /// The caller's Finish is replaced by the body for a saturated call;
+    /// for ForceBlock it remains live through the post-force checkpoint.
+    /// The independent structural verifier proves both edges before this
+    /// method is available to any evaluator.
+    pub(crate) fn return_site(
+        &self,
+        caller: FunctionId,
+        at: Pc,
+        callee: FunctionId,
+    ) -> Option<ReturnSite> {
+        let owner = self.functions.get(caller.0 as usize)?;
+        let target = self.functions.get(callee.0 as usize)?;
+        let index = at.0 as usize;
+        if at.0 < owner.start.0 || at.0 >= owner.end.0 {
+            return None;
+        }
+        let instruction = self.code.get(index)?;
+        let (dest, resume) = match instruction.op {
+            Instruction::Call {
+                dest,
+                site,
+                resume: Some(resume),
+            } => {
+                let ordinary_target = match self.sites.get(site.0 as usize)?.callee {
+                    Callee::Direct(known) => known == callee,
+                    Callee::Indirect => true,
+                    _ => false,
+                };
+                if !ordinary_target
+                    || !matches!(
+                        target.origin,
+                        Origin::Named { .. } | Origin::Scoped { .. } | Origin::Anonymous(_)
+                    )
+                {
+                    return None;
+                }
+                (dest, resume)
+            }
+            Instruction::ForceBlock { dest, function, .. } if function == callee => {
+                if !matches!(target.origin, Origin::NestedActionBody { .. }) {
+                    return None;
+                }
+                (dest, Pc(at.0.checked_add(1)?))
+            }
+            _ => return None,
+        };
+        if resume.0 <= at.0
+            || resume.0 >= owner.end.0
+            || owner.registers.get(usize::from(dest.0)) != Some(&target.result)
+            || self.code.get(index + 1)?.op != Instruction::Finish(dest)
+            || self.code.get(index + 1)?.source != instruction.source
+        {
+            return None;
+        }
+        Some(ReturnSite {
+            caller,
+            dest,
+            resume,
+        })
+    }
+}

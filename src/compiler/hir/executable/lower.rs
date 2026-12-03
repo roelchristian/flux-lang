@@ -41,13 +41,27 @@ pub(super) fn module(ir: ExecutionIr<'_>) -> Option<ExecutableModule> {
     {
         return None;
     }
+    let mixed = !source.groups.is_empty()
+        && source
+            .groups
+            .iter()
+            .flatten()
+            .all(|def| !def.formals.is_empty())
+        && source
+            .entry
+            .is_some_and(|id| reference_entry(source.node(id)));
+    (mixed.then(|| module_image(source, true)).flatten()).or_else(|| module_image(source, false))
+}
+
+fn module_image(source: &HirProgram, mixed: bool) -> Option<ExecutableModule> {
     let mut lower = Lower::new(source, false);
-    lower.declare_all()?;
+    lower.declare_all(mixed)?;
     for i in 0..lower.decls.len() {
         let function = lower.emit_body(i)?;
         lower.image.functions.push(function);
     }
     if lower.declares_nested_action()
+        && !mixed
         && lower
             .image
             .functions
@@ -101,9 +115,17 @@ impl<'a> Lower<'a> {
     }
 
     fn declares_nested_action(&self) -> bool {
-        self.decls
-            .get(1)
-            .is_some_and(|decl| matches!(decl.origin, Origin::NestedActionBody { .. }))
+        self.nested_action_id().is_some()
+    }
+
+    fn nested_action_id(&self) -> Option<FunctionId> {
+        let (_, tail) = self.image.closed_root_action()?;
+        let id = FunctionId(tail.0.checked_add(1)?);
+        matches!(
+            self.decls.get(id.0 as usize)?.origin,
+            Origin::NestedActionBody { .. }
+        )
+        .then_some(id)
     }
 
     fn emit_body(&mut self, index: usize) -> Option<Function> {
@@ -224,7 +246,7 @@ impl<'a> Lower<'a> {
         Some(id)
     }
 
-    fn declare_all(&mut self) -> Option<()> {
+    fn declare_all(&mut self, mixed: bool) -> Option<()> {
         for (group, defs) in self.source.groups.iter().enumerate() {
             let start = self.decls.len();
             for (slot, def) in defs.iter().enumerate() {
@@ -304,19 +326,20 @@ impl<'a> Lower<'a> {
                     steps,
                     tail: Some(tail),
                 },
-            ) = (self.source.groups.is_empty(), &node.ty, &node.kind)
+            ) = (self.source.groups.is_empty() || mixed, &node.ty, &node.kind)
             {
-                // No globals or formals. Only the separately checked,
-                // ordered scalar binding prefix can introduce root slots.
+                // The mixed cohort adds independently verified ordinary
+                // scalar callable shells, never eager global initializers.
                 if steps.len() > MAX_ROOT_LOCALS
                     || !matches!(result.as_ref(), Type::Prim(Prim::N | Prim::Unit))
                     || self.source.node(*tail).ty != **result
                 {
                     return None;
                 }
+                let root = self.decls.len();
                 self.image.entry = Some(Entry::ClosedAction {
                     scope: body,
-                    tail: FunctionId(0),
+                    tail: FunctionId(root as u32),
                 });
                 self.decls.push(Decl {
                     origin: Origin::RootActionTail { scope: body },
@@ -331,7 +354,7 @@ impl<'a> Lower<'a> {
                 for step in steps {
                     let (def, _) = root_local_definition(self.source, body, step)?;
                     if let Some((tail, result)) = nested_action_body(self.source, def.body) {
-                        if self.decls.len() != 1 {
+                        if self.decls.len() != root + 1 {
                             return None;
                         }
                         self.decls.push(Decl {
@@ -453,9 +476,10 @@ impl<'a> Lower<'a> {
             ExprKind::Block {
                 suspended: true, ..
             } if self.root_locals_frame && nested_action && depth == 0 => {
-                let function = FunctionId(1);
+                let function = self.nested_action_id()?;
                 if self.root_tail.is_some()
-                    || self.decls[1].origin != (Origin::NestedActionBody { scope: id })
+                    || self.decls[function.0 as usize].origin
+                        != (Origin::NestedActionBody { scope: id })
                 {
                     return None;
                 }
@@ -497,7 +521,8 @@ impl<'a> Lower<'a> {
                 let Ty::Scalar(result) = ty else {
                     return None;
                 };
-                if self.decls[1].result != ty
+                let function = self.nested_action_id()?;
+                if self.decls[function.0 as usize].result != ty
                     || suspension_type(&self.source.node(*source).ty) != Some(Ty::Suspended(result))
                     || !matches!(self.source.node(*source).kind, ExprKind::Load(_))
                     || node.lift_mode.is_some()
@@ -506,7 +531,14 @@ impl<'a> Lower<'a> {
                     return None;
                 }
                 let action = self.expr(*source, locals, registers, depth + 1, None)?;
-                self.emit(id, Instruction::ForceBlock { dest, action })?;
+                self.emit(
+                    id,
+                    Instruction::ForceBlock {
+                        dest,
+                        action,
+                        function,
+                    },
+                )?;
             }
             ExprKind::Tuple(items) if self.image.islands => {
                 let Type::Tuple(types) = &node.ty else {
@@ -654,11 +686,6 @@ impl<'a> Lower<'a> {
                     }
                     _ => return None,
                 };
-                if matches!(self.image.entry, Some(Entry::ClosedAction { .. }))
-                    && matches!(callee, Callee::Direct(_) | Callee::Indirect)
-                {
-                    return None;
-                }
                 let operands = OperandWindow::new(registers.len(), args.len())?;
                 for arg in args {
                     registers.push(self.ty(&self.source.node(*arg).ty)?);

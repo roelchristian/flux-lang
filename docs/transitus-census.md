@@ -33,8 +33,9 @@ Examples in the tracked implementation:
 * Cases within admitted bodies can branch in the register loop. General
   match/recovery selection and binding are reference work; selected arms may
   enter verified islands. Closed roots separately admit local binds, pure
-  reusable suspension and bounded wildcard scalar-result recovery. Closed
-  tuple construction and projection are limited structural cohorts.
+  reusable suspension and bounded wildcard scalar-result recovery. Reditus lets an admitted closed root or its forced plain block call
+  scalar functions without leaving the machine or prematurely resuming the
+  action's caller. Closed tuple construction and projection are limited structural cohorts.
   The one `sys.pid` leaf uses the shared host adapter and current grant.
   These are not claims of general actions, patterns, shapes or host effects.
 * The scalar Add payload remains native: Callee::Scalar calls eval.core.

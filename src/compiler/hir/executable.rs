@@ -3,6 +3,9 @@
 mod host_leaf;
 mod lower;
 mod startup;
+mod transfer;
+
+pub(crate) use transfer::ReturnSite;
 
 pub(crate) use host_leaf::HostLeafSite;
 mod verify;
@@ -222,6 +225,7 @@ pub(crate) enum Instruction {
     ForceBlock {
         dest: Reg,
         action: Reg,
+        function: FunctionId,
     },
     ConstructHostLeaf {
         dest: Reg,
@@ -704,17 +708,34 @@ impl ExecutableModule {
     }
 
     pub(crate) fn nested_action(&self, scope: ExprId) -> Option<ActionBlock> {
-        let block = self.action_block(FunctionId(1))?;
-        (block.scope == scope
-            && matches!(self.functions[1].origin, Origin::NestedActionBody { .. }))
-        .then_some(block)
+        let id = self.nested_action_id()?;
+        let block = self.action_block(id)?;
+        (block.scope == scope).then_some(block)
+    }
+
+    fn nested_action_id(&self) -> Option<FunctionId> {
+        let (_, tail) = self.closed_root_action()?;
+        let id = FunctionId(tail.0.checked_add(1)?);
+        matches!(
+            self.functions.get(id.0 as usize)?.origin,
+            Origin::NestedActionBody { .. }
+        )
+        .then_some(id)
     }
 
     pub(crate) fn has_root_locals(&self) -> bool {
-        matches!(self.entry, Some(Entry::ClosedAction { .. }))
-            && self.code.first().is_some_and(|instruction| {
-                matches!(instruction.op, Instruction::PrepareRootLocal { .. })
-            })
+        self.closed_root_action().is_some_and(|(_, tail)| {
+            let start = self.functions[tail.0 as usize].start.0 as usize;
+            matches!(self.code[start].op, Instruction::PrepareRootLocal { .. })
+        })
+    }
+
+    pub(crate) fn inline_root_locals(&self) -> bool {
+        // Only the original root-only cohort can use fixed inline scratch.
+        // A root with ordinary callables requires independently tracked windows.
+        self.closed_root_action()
+            .is_some_and(|(_, tail)| tail == FunctionId(0))
+            && self.has_root_locals()
     }
 
     pub(crate) fn islands(&self) -> bool {

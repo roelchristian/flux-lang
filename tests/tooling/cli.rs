@@ -685,8 +685,8 @@ fn executable_ir_plan_is_opt_in_and_does_not_evaluate_initializers() {
     assert!(text(&on.stdout).contains("functions\t2\n"));
     assert!(text(&on.stdout).contains("startup_schedule\tvalidated\nstartup_early_callables\t0\nstartup_group_callables\t1\nstartup_initializers\t1\nstartup_entry\tunit\n"));
 
-    // An authored action entry stays opaque even with a compiled scalar
-    // declaration cohort. The existing interpreter still runs the action.
+    // A closed root can now use its verified scalar declaration cohort.
+    // Inspecting it remains non-executing and does not select a backend.
     let entry = script("twice(x: n): n := + x x\n! =>\n    twice 7n\n");
     let inspect_entry = flux()
         .env("FLUX_EXECUTABLE_IR", "1")
@@ -699,8 +699,17 @@ fn executable_ir_plan_is_opt_in_and_does_not_evaluate_initializers() {
         "{}",
         text(&inspect_entry.stderr)
     );
-    assert!(text(&inspect_entry.stdout).contains("entry\treference\n"));
-    assert_eq!(invoke(&entry, &[]).status.code(), Some(14));
+    assert!(text(&inspect_entry.stdout).contains("entry\tclosed_action\n"));
+    let reference = invoke(&entry, &[]);
+    let opted_in = flux()
+        .env("FLUX_REGISTRUM", "1")
+        .arg(entry.join("test.flx"))
+        .output()
+        .unwrap();
+    assert_eq!(reference.status.code(), Some(14));
+    assert_eq!(opted_in.status, reference.status);
+    assert_eq!(opted_in.stdout, reference.stdout);
+    assert_eq!(opted_in.stderr, reference.stderr);
 
     let unsupported = script("xs := [1z 2z]\n!^ =>\n    ! print \"entry-was-forced\"\n");
     let inspected = flux()
