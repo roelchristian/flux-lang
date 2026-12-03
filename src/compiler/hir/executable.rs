@@ -4,6 +4,8 @@ mod lower;
 mod verify;
 
 #[cfg(test)]
+mod impulsus;
+#[cfg(test)]
 mod tests;
 
 use super::{
