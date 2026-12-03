@@ -317,18 +317,19 @@ array checks or infer types from runtime values.
 
 ## Numerical execution plans
 
-Two planners share checked numerical kernels but have different admission
-boundaries. The packed DAG planner re-derives a fixed-size graph from checked
-HIR without evaluating its operands. It reads ready immutable packed inputs
-and scalar literals. An admitted region includes a dense binary operation
+The numerical planner shares checked instructions and a packed output backend
+across two admission schedules. The ready schedule re-derives a fixed-size
+graph from checked HIR without evaluating its operands. It reads ready
+immutable packed inputs and scalar literals. An admitted region includes a dense binary operation
 with two array operands, a checked callback map, or an ordered final-axis
 reduction, not just a chain of unary or array-scalar operations. It supports
 compatible broadcasting, strided views in logical order, and checked compact
 integer-to-real conversions. Final-axis sum, all and any consume fused cells
 in the original order.
 
-The chain planner handles at least two shape-preserving direct real or Boolean
-stages, including cases where the DAG cannot read the input in advance. It
+The staged single-input schedule handles at least two shape-preserving direct
+real or Boolean stages when ready speculation declines. Its length is bounded
+by the remaining expression depth, not the ready schedule's 32 graph slots. It
 admits real negation, absolute value, sine, cosine, arctangent, hyperbolic
 tangent and identity `:r`; Boolean complement, conjunction and disjunction
 with right literals; and finite real right literals proven total (add/subtract
@@ -336,8 +337,9 @@ signed zero, multiply by magnitude at most one, divide by magnitude at least
 one). It evaluates its checked input once, including any effects already
 explicit in that input. With enough headroom it fuses the stages while charging
 their original logical work. Otherwise it evaluates the original stages over
-that same input. The numerical-plan candidate, fusion and replay counters
-report the DAG only.
+that same input. Static `flux plan` reports staged prefixes separately from
+ready candidates without running the input; the numerical-plan candidate,
+fusion and replay counters still report ready speculation only.
 
 Machina IV can include dense `@:` and `arr.map` stages when the callback
 is a direct builtin reference or a ready, unbound alias with a proven
@@ -362,8 +364,8 @@ is performed.
 
 DAG admission checks source order, depth, volume, logical work and live-buffer
 headroom before evaluating cells. A failed tentative cell abandons the packed
-output and replays checked execution once, with the DAG disabled but the
-chain planner still available. This preserves the original failing stage
+output and replays checked execution once, suppressing ready speculation
+but still admitting eligible single-input regions. This preserves the original failing stage
 and span. Exact wide, unsupported callbacks, unsafe shapes and other unproven
 regions use existing execution paths. Packed matrix multiplication uses
 independent output-column panels only after an overflow proof; it never

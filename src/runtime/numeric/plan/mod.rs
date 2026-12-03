@@ -1,21 +1,15 @@
 //! Verified numerical regions and reference fallback beneath checked HIR.
-//! The narrow chain planner remains available when a multi-input DAG declines.
 mod dag;
-mod execution;
-mod ir;
-mod lowering;
-mod validation;
 
-#[cfg(test)]
-mod tests;
+pub(in crate::hir_eval) use dag::try_eval;
 
 use crate::{
-    hir::{CoreOp, ExprId, Literal},
-    hir_eval::{resources, Eval, R, V},
+    hir::Literal,
+    hir_eval::{R, V},
 };
 
-/// Decode the scalar literal subset shared by both planners. Callers must
-/// have checked the real domain and keep their own admission requirements.
+/// Decode checked real scalar literals. Callers must establish the domain
+/// and the applicable schedule's admission requirements.
 fn finite_real_literal(literal: &Literal) -> Option<f64> {
     let value: f64 = match literal {
         Literal::Integer(value) => *value as f64,
@@ -32,57 +26,9 @@ pub(in crate::hir_eval) enum Attempt {
     Done(R<V>),
 }
 
-#[inline]
-pub(in crate::hir_eval) fn try_dag(
-    eval: &mut Eval<'_>,
-    op: CoreOp,
-    root: ExprId,
-    env: usize,
-) -> Attempt {
-    if !resources::optimized() || !dag::can_start(op) {
-        return Attempt::Miss;
-    }
-    let candidate = eval.numerical_metrics.is_some() && dag::static_stage(eval.p, root);
-    let attempt = dag::try_eval(eval, root, env);
-    if let Some(metrics) = &mut eval.numerical_metrics {
-        if candidate {
-            metrics.plan_candidates += 1;
-        }
-        match &attempt {
-            Attempt::Done(Ok(value)) => {
-                metrics.plan_fused += 1;
-                if let V::Dense(result) = value {
-                    metrics.fused_output_cells =
-                        metrics.fused_output_cells.saturating_add(result.len());
-                }
-            }
-            Attempt::Replay => metrics.plan_replayed += 1,
-            Attempt::Done(Err(_)) | Attempt::Miss => {}
-        }
-    }
-    attempt
-}
-
-/// Cheap syntactic guard for the expression dispatcher; not a proof of eligibility.
-#[inline]
-pub(in crate::hir_eval) fn can_start(op: CoreOp) -> bool {
-    ir::Kernel::supports(op)
-}
-
-/// Entered after the enclosing evaluator charges and admits the root expression.
-pub(in crate::hir_eval) fn try_eval(eval: &mut Eval<'_>, root: ExprId, env: usize) -> Option<R<V>> {
-    if !resources::optimized() {
-        return None;
-    }
-    let remaining = usize::from(eval.max_depth.saturating_sub(eval.depth));
-    let candidate = lowering::build(eval.p, root, remaining)?;
-    let plan = validation::CheckedPlan::validate(eval.p, candidate, remaining)?;
-    Some(plan.run(eval, env))
-}
-
 /// Inspect checked numerical operations without executing a source program.
 pub(crate) fn describe(program: &crate::hir::HirProgram) -> String {
-    use crate::hir::{ExprKind, Target};
+    use crate::hir::{CoreOp, ExprId, ExprKind, Target};
     use std::fmt::Write;
 
     const MAX_NODES: usize = 2048;
@@ -105,7 +51,9 @@ pub(crate) fn describe(program: &crate::hir::HirProgram) -> String {
         }
         count += 1;
         let name = crate::builtins::for_operation(*op).map_or("unknown", |entry| entry.canonical);
-        let family = if dag::can_start(*op) && dag::static_stage(program, ExprId(id)) {
+        let family = if dag::static_staged_prefix(program, ExprId(id)) {
+            "candidate: staged single-input region; depth, evaluated layout and resource admission"
+        } else if dag::can_start(*op) && dag::static_stage(program, ExprId(id)) {
             if matches!(op, CoreOp::Map | CoreOp::ArrayMap) {
                 "candidate: checked callback region; layout, callable and resource admission"
             } else {

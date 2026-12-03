@@ -1,18 +1,23 @@
-//! Strict, verified multi-input pointwise regions over ready packed arrays.
-//! A failed probe never evaluates an expression or commits semantic work.
+//! Strict, verified pointwise regions over ready arrays or one evaluated input.
+//! Ready speculation commits only on success; a staged input is never replayed.
 use super::Attempt;
 use crate::{
-    hir::{CoreOp, ExprId, ExprKind, Target},
-    hir_eval::Eval,
+    hir::{CoreOp, ExprId, ExprKind, LiftMode, Target},
+    hir_eval::{resources, Eval, V},
 };
 
 mod execute;
 mod kernel;
 mod layout;
 mod proof;
+mod staged;
 
 pub(super) fn can_start(op: CoreOp) -> bool {
     kernel::can_start(op)
+}
+
+pub(super) fn static_staged_prefix(program: &crate::hir::HirProgram, id: ExprId) -> bool {
+    staged::has_prefix(program, id)
 }
 
 pub(super) fn static_stage(program: &crate::hir::HirProgram, id: ExprId) -> bool {
@@ -27,7 +32,54 @@ pub(super) fn static_stage(program: &crate::hir::HirProgram, id: ExprId) -> bool
     )
 }
 
-pub(super) fn try_eval(eval: &mut Eval<'_>, root: ExprId, env: usize) -> Attempt {
+/// Root expression entry was charged by the evaluator. Both schedules use
+/// the same checked numerical instructions and packed output backend.
+pub(in crate::hir_eval) fn try_eval(
+    eval: &mut Eval<'_>,
+    op: CoreOp,
+    root: ExprId,
+    env: usize,
+    allow_ready: bool,
+) -> Attempt {
+    if !resources::optimized() || !can_start(op) {
+        return Attempt::Miss;
+    }
+    if allow_ready {
+        let candidate = eval.numerical_metrics.is_some() && static_stage(eval.p, root);
+        let result = try_ready(eval, root, env);
+        if let Some(metrics) = &mut eval.numerical_metrics {
+            if candidate {
+                metrics.plan_candidates += 1;
+            }
+            match &result {
+                Attempt::Done(Ok(value)) => {
+                    metrics.plan_fused += 1;
+                    if let V::Dense(result) = value {
+                        metrics.fused_output_cells =
+                            metrics.fused_output_cells.saturating_add(result.len());
+                    }
+                }
+                Attempt::Replay => metrics.plan_replayed += 1,
+                Attempt::Done(Err(_)) | Attempt::Miss => {}
+            }
+        }
+        if !matches!(result, Attempt::Miss) {
+            return result;
+        }
+    }
+    if eval.p.node(root).lift_mode == Some(LiftMode::LeftArray) {
+        // A committed input remains eligible when ready speculation is
+        // suppressed for an ordinary replay. Length follows expression depth,
+        // not the ready engine's fixed tile-slot limit.
+        let remaining = usize::from(eval.max_depth.saturating_sub(eval.depth));
+        if let Some(region) = staged::Region::admit(eval.p, root, remaining) {
+            return Attempt::Done(region.run(eval, env));
+        }
+    }
+    Attempt::Miss
+}
+
+fn try_ready(eval: &mut Eval<'_>, root: ExprId, env: usize) -> Attempt {
     if let ExprKind::Call(Target::Builtin(CoreOp::Map | CoreOp::ArrayMap), args) =
         &eval.p.node(root).kind
     {
