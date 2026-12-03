@@ -41,8 +41,7 @@ pub(super) fn try_table(
             keys.try_push(key).map_err(|why| error(span, why))?;
         }
         let indices = ordering::permutation(&keys, |key| key, descending, eval, span)?;
-        let (indices, memory) = indices.into_parts();
-        table.gather(indices, memory, span)
+        table.gather_tracked(indices, span)
     })())
 }
 
@@ -185,8 +184,7 @@ pub(super) fn try_chain(eval: &mut Eval<'_>, root: ExprId, env: usize) -> Option
         for layer in layers[..width].iter().flatten().rev() {
             eval.charge_work(per_layer, layer.call)?;
         }
-        let (indices, memory) = indices.into_parts();
-        table.gather(indices, memory, node.span)
+        table.gather_tracked(indices, node.span)
     })())
 }
 
