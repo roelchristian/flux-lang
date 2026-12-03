@@ -1,7 +1,7 @@
 use super::specialised_arrays::{equivalent_canonical, Outcome};
 use flux_lang::{
-    parser::{parse_with_syntax, SyntaxPolicy},
-    semantic::{prepare, Mode, Policy},
+    parser::parse,
+    semantic::{prepare, Mode},
 };
 
 #[test]
@@ -98,8 +98,8 @@ fn nominal_action_must_be_explicitly_unwrapped_before_forcing() {
         "<< \"actopt\"\n<< \"act\"\nraw : !(?z) := act.pure ?0\nx := actopt.unwrap raw\n",
         "<< \"actres\"\n<< \"actopt\"\nr : actres[s,z] := @1 1z\nx := actopt.unwrap r\n",
     ] {
-        let parsed = parse_with_syntax(source, SyntaxPolicy::Canonical).unwrap();
-        assert!(prepare(&parsed, Mode::Script, Policy::TypedOnly).is_err());
+        let parsed = parse(source).unwrap();
+        assert!(prepare(&parsed, Mode::Script).is_err());
     }
 }
 
@@ -177,7 +177,7 @@ value := through &inc (keep present)
 
 #[test]
 fn a_constructor_witness_cannot_change_the_error_parameter_between_uses() {
-    let parsed = parse_with_syntax(
+    let parsed = parse(
         r#"
 << "actres"
 
@@ -186,10 +186,9 @@ start : actres[s,z] := actres.pure 1z
 next(x:z): actres[n,z] := actres.pure x
 wrong := choose &next start
 "#,
-        SyntaxPolicy::Canonical,
     )
     .unwrap();
-    assert!(prepare(&parsed, Mode::Script, Policy::TypedOnly).is_err());
+    assert!(prepare(&parsed, Mode::Script).is_err());
 }
 
 #[test]

@@ -660,7 +660,7 @@ mod tests {
 
     #[test]
     fn documented_samples_pass_the_typed_frontend() {
-        use crate::parser::{parse_with_syntax, SyntaxPolicy};
+        use crate::parser::parse;
 
         let mut checked = 0;
         for info in builtins::REGISTRY {
@@ -670,14 +670,10 @@ mod tests {
             let name = info.canonical;
             let help = builtin_documentation(Some(name)).unwrap();
             let (_, source) = help.split_once("\nExample:\n").expect("rendered example");
-            let program = parse_with_syntax(source, SyntaxPolicy::Canonical)
+            let program =
+                parse(source).unwrap_or_else(|error| panic!("{name} example: {error}\n{source}"));
+            crate::semantic::prepare(&program, crate::semantic::Mode::Script)
                 .unwrap_or_else(|error| panic!("{name} example: {error}\n{source}"));
-            crate::semantic::prepare(
-                &program,
-                crate::semantic::Mode::Script,
-                crate::semantic::Policy::TypedOnly,
-            )
-            .unwrap_or_else(|error| panic!("{name} example: {error}\n{source}"));
             checked += 1;
         }
         assert!(checked >= 13, "registry examples must stay checkable");

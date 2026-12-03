@@ -423,7 +423,7 @@ mod tests {
     use super::{Expr, Lower, Prim, TableSchema, Type};
     use crate::{
         parser,
-        semantic::{self, Mode, Policy},
+        semantic::{self, Mode},
     };
 
     #[test]
@@ -438,8 +438,8 @@ bad(x:.{ok:b; value:r;}):b := > (/ 1r .value x) 0r;
 "#,
         )
         .unwrap();
-        let prepared = semantic::prepare(&parsed, Mode::Script, Policy::TypedOnly).unwrap();
-        let program = prepared.hir().unwrap();
+        let prepared = semantic::prepare(&parsed, Mode::Script).unwrap();
+        let program = prepared.hir();
         let schema = TableSchema::Named(vec![
             ("value".into(), Type::Prim(Prim::R)),
             ("ok".into(), Type::Prim(Prim::B)),

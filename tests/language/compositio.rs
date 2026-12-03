@@ -21,12 +21,12 @@ fn modes(source: &str, expected: &str) {
     let formatted = flux_lang::format_source(source).unwrap();
     assert_eq!(flux_lang::format_source(&formatted).unwrap(), formatted);
     let parsed = parser::parse(&formatted).unwrap();
-    let prepared = semantic::prepare(&parsed, semantic::Mode::Script, semantic::Policy::TypedOnly)
-        .expect("typed HIR preparation");
+    let prepared =
+        semantic::prepare(&parsed, semantic::Mode::Script).expect("typed HIR preparation");
     for optimize in [false, true] {
         assert_eq!(
             hir_eval::run_with_options(
-                prepared.hir().unwrap(),
+                prepared.hir(),
                 RuntimeOptions {
                     optimize,
                     ..Default::default()

@@ -2,8 +2,8 @@
 use super::specialised_arrays::{equivalent_canonical, Outcome};
 use flux_lang::{
     hir_eval,
-    parser::{parse_with_syntax, SyntaxPolicy},
-    semantic::{prepare, Mode, Policy},
+    parser::parse,
+    semantic::{prepare, Mode},
     CancellationToken, OpenedInput, RuntimeInput, RuntimeOptions,
 };
 use std::io;
@@ -116,8 +116,8 @@ fn collecting_suspended_actions_replays_only_the_prefix_through_failure() {
     let source = format!(
         "{COLLECT_DECLS}\n!^ =>\n    r1 := ! result_plan\n    o1 := ! optional_plan\n    r2 := ! result_plan\n    o2 := ! optional_plan\n    ! print (^+ r1, ?+ o1, ^+ r2, ?+ o2)\n"
     );
-    let parsed = parse_with_syntax(&source, SyntaxPolicy::Canonical).unwrap();
-    let ready = prepare(&parsed, Mode::Script, Policy::TypedOnly).unwrap();
+    let parsed = parse(&source).unwrap();
+    let ready = prepare(&parsed, Mode::Script).unwrap();
     for optimize in [false, true] {
         let mut host = Host {
             paths: Vec::new(),
@@ -125,7 +125,7 @@ fn collecting_suspended_actions_replays_only_the_prefix_through_failure() {
         };
         let mut output = Vec::new();
         hir_eval::run_with_host_options(
-            ready.hir().unwrap(),
+            ready.hir(),
             &mut host,
             &mut io::empty(),
             &[],
@@ -150,8 +150,8 @@ fn cancellation_during_composed_collection_cannot_be_converted_to_absence_or_typ
         let source = format!(
             "{COLLECT_DECLS}\n!^ =>\n    ! print \"before\"\n    done := ! {plan}\n    ! print \"unreachable\"\n"
         );
-        let parsed = parse_with_syntax(&source, SyntaxPolicy::Canonical).unwrap();
-        let ready = prepare(&parsed, Mode::Script, Policy::TypedOnly).unwrap();
+        let parsed = parse(&source).unwrap();
+        let ready = prepare(&parsed, Mode::Script).unwrap();
         for optimize in [false, true] {
             let token = CancellationToken::new();
             let mut host = Host {
@@ -160,7 +160,7 @@ fn cancellation_during_composed_collection_cannot_be_converted_to_absence_or_typ
             };
             let mut output = Vec::new();
             let error = hir_eval::run_with_host_cancellation(
-                ready.hir().unwrap(),
+                ready.hir(),
                 &mut host,
                 &mut io::empty(),
                 &[],

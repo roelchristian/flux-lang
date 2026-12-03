@@ -4,9 +4,9 @@ use flux_lang::{hir_eval, semantic, RuntimeOptions};
 fn modes(source: &str, output: &str) {
     Fixture::new(source).accepts("", output);
     let parsed = flux_lang::parser::parse(source).unwrap();
-    let prepared = semantic::prepare(&parsed, semantic::Mode::Script, semantic::Policy::TypedOnly)
-        .expect("typed HIR preparation");
-    let hir = prepared.hir().unwrap();
+    let prepared =
+        semantic::prepare(&parsed, semantic::Mode::Script).expect("typed HIR preparation");
+    let hir = prepared.hir();
     for optimize in [false, true] {
         let options = RuntimeOptions {
             optimize,
@@ -168,9 +168,9 @@ bound:z^s := res.bind &step mapped
     ()
 "#;
     let parsed = flux_lang::parser::parse(source).unwrap();
-    let prepared = semantic::prepare(&parsed, semantic::Mode::Script, semantic::Policy::TypedOnly)
-        .expect("typed HIR preparation");
-    let hir = prepared.hir().unwrap();
+    let prepared =
+        semantic::prepare(&parsed, semantic::Mode::Script).expect("typed HIR preparation");
+    let hir = prepared.hir();
     for optimize in [false, true] {
         let error = hir_eval::run_with_options(
             hir,

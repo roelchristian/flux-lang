@@ -430,12 +430,8 @@ fn named_statement_effect_binding_can_be_a_callable_capture_in_the_rust_ast() {
         body: body.clone(),
         start: *start,
     };
-    let checked = semantic::prepare(
-        &program,
-        semantic::Mode::Script,
-        semantic::Policy::TypedOnly,
-    )
-    .expect("compile the programmatically named binding");
+    let checked = semantic::prepare(&program, semantic::Mode::Script)
+        .expect("compile the programmatically named binding");
     assert_eq!(
         checked.run().expect("evaluate checked HIR").stdout,
         "((7, 12), (text, 12))\n"

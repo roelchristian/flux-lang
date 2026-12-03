@@ -2,7 +2,7 @@ use crate::{
     diagnostic::Category,
     hir::{self, ContextMethod, CoreOp, ExprKind, Target},
     hir_eval, parser,
-    semantic::{self, Mode, Policy},
+    semantic::{self, Mode},
     types::{Prim, Type},
 };
 
@@ -48,9 +48,9 @@ fn rejected(program: &hir::HirProgram, message: &str) {
 
 #[test]
 fn forged_nominal_fold_shape_and_witness_are_rejected_before_execution() {
-    let parsed = parser::parse_with_syntax(SOURCE, parser::SyntaxPolicy::Canonical).unwrap();
-    let ready = semantic::prepare(&parsed, Mode::Script, Policy::TypedOnly).unwrap();
-    let valid = ready.hir().unwrap();
+    let parsed = parser::parse(SOURCE).unwrap();
+    let ready = semantic::prepare(&parsed, Mode::Script).unwrap();
+    let valid = ready.hir();
     hir::validate(valid).unwrap();
 
     let mut wrong_result = valid.clone();

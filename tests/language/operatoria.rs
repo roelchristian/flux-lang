@@ -5,12 +5,12 @@ use flux_lang::{hir_eval, semantic, RuntimeOptions};
 fn modes(source: &str, expected: &str) {
     Fixture::new(source).accepts("", expected);
     let parsed = flux_lang::parser::parse(source).unwrap();
-    let prepared = semantic::prepare(&parsed, semantic::Mode::Script, semantic::Policy::TypedOnly)
-        .expect("typed HIR preparation");
+    let prepared =
+        semantic::prepare(&parsed, semantic::Mode::Script).expect("typed HIR preparation");
     for optimize in [false, true] {
         assert_eq!(
             hir_eval::run_with_options(
-                prepared.hir().unwrap(),
+                prepared.hir(),
                 RuntimeOptions {
                     optimize,
                     ..Default::default()

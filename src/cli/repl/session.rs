@@ -6,8 +6,7 @@ use flux_lang::{
     modules::{self, ImportTarget, LoadedImport, LoadedProgram, SourceMap},
     parser::MemberKind,
     semantic::{
-        inspect_session, prepare_modules_timed, InspectionBinding, Mode, Policy, SessionInspection,
-        Timings,
+        inspect_session, prepare_modules_timed, InspectionBinding, Mode, SessionInspection, Timings,
     },
     Error, RuntimeInput, RuntimeOptions,
 };
@@ -345,7 +344,6 @@ impl Session {
         let prepared = prepare_modules_timed(
             &loaded.program,
             Mode::Inspection,
-            Policy::TypedOnly,
             &loaded.module_inputs,
             &mut timings,
         )
@@ -480,7 +478,6 @@ impl Session {
             let prepared = prepare_modules_timed(
                 &loaded.program,
                 Mode::Script,
-                Policy::TypedOnly,
                 &loaded.module_inputs,
                 &mut Timings::default(),
             )

@@ -276,10 +276,9 @@ fn generic_core_executes_through_a_typed_only_preparation() {
     ! print id "x"
 "#;
     let parsed = flux_lang::parser::parse(source).expect("parse");
-    let prepared = semantic::prepare(&parsed, semantic::Mode::Script, semantic::Policy::TypedOnly)
+    let prepared = semantic::prepare(&parsed, semantic::Mode::Script)
         .expect("typed preparation without fallback");
-    assert!(prepared.hir().is_some());
-    assert!(prepared.migration_reason().is_none());
+    flux_lang::hir::validate(prepared.hir()).unwrap();
     assert_eq!(prepared.run().expect("HIR run").stdout, "4\nx\n");
 }
 

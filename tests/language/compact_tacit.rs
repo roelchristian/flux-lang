@@ -182,15 +182,9 @@ fn compact_and_layout_lower_to_the_same_checked_operations() {
             "sq: q -> q := {unary}\nf: q -> q -> q := {binary}\n!^ =>\n    ! print (@ (@ f 7q) 5q)\n"
         );
         let program = flux_lang::parser::parse(&source).unwrap();
-        let prepared = semantic::prepare(
-            &program,
-            semantic::Mode::Script,
-            semantic::Policy::TypedOnly,
-        )
-        .unwrap();
+        let prepared = semantic::prepare(&program, semantic::Mode::Script).unwrap();
         prepared
             .hir()
-            .unwrap()
             .arena
             .iter()
             .map(|node| {

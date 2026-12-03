@@ -230,7 +230,7 @@ fn vicinia_compound_does_not_change_preexisting_migration_candidates() {
         fs::read(directory.join("old.flx")).unwrap(),
         source.as_bytes()
     );
-    let output = script_output(&directory, ["--canonical-syntax", "run-hir"], "old.flx");
+    let output = script_output(&directory, ["run-hir"], "old.flx");
     assert!(output.status.success(), "{output:?}");
     assert_eq!(output.stdout, b"(@[], 0)\n");
 }
@@ -261,7 +261,7 @@ fn old_at_followed_by_an_empty_sequence_was_not_a_callable_form() {
         // Spacing is still the explicit way to request ordinary application
         // rather than the canonical contiguous window operator.
         directory.write("spaced.flx", source.replace("@[]", "@ []"));
-        let spaced = script_output(&directory, ["--canonical-syntax", "check"], "spaced.flx");
+        let spaced = script_output(&directory, ["check"], "spaced.flx");
         assert!(
             !spaced.status.success() && spaced.stdout.is_empty(),
             "{spaced:?}"
@@ -303,10 +303,7 @@ fn vicinitas_migration_binds_only_old_application_and_list_tokens() {
         source.as_bytes()
     );
     directory.write("current.flx", candidate);
-    for mode in [
-        ["--canonical-syntax"].as_slice(),
-        &["--canonical-syntax", "run-hir"],
-    ] {
+    for mode in [[].as_slice(), &["run-hir"]] {
         let run = script_output(&directory, mode.iter().copied(), "current.flx");
         assert!(run.status.success() && run.stderr.is_empty(), "{run:?}");
         assert_eq!(
@@ -341,7 +338,7 @@ fn vicinitas_migration_is_read_only_and_does_not_guess_new_syntax() {
     // Migration is deliberately a 0.47 reader, not a type-directed retry
     // under current syntax. A new use of the operator needs no migration.
     directory.write("new.flx", "total := @[ &+/ [1z 2z]\n");
-    let current = script_output(&directory, ["--canonical-syntax", "check"], "new.flx");
+    let current = script_output(&directory, ["check"], "new.flx");
     assert!(current.status.success(), "{current:?}");
     let old = script_output(&directory, ["migrate", "--to", "0.48"], "new.flx");
     assert!(!old.status.success() && old.stdout.is_empty(), "{old:?}");
@@ -364,10 +361,7 @@ fn textus_migration_separates_old_cardinality_without_rewriting_literal_text() {
     assert_eq!(updated, source.replace("#\"café\"", "# \"café\""));
     assert_eq!(fs::read(dir.join("old.flx")).unwrap(), source.as_bytes());
     dir.write("new.flx", updated);
-    for mode in [
-        ["--canonical-syntax"].as_slice(),
-        &["--canonical-syntax", "run-hir"],
-    ] {
+    for mode in [[].as_slice(), &["run-hir"]] {
         let run = script_output(&dir, mode.iter().copied(), "new.flx");
         assert!(run.status.success() && run.stderr.is_empty(), "{run:?}");
         assert_eq!(run.stdout, b"(4, inside #\"a string\", 2)\n");
@@ -413,7 +407,7 @@ fn textus_migration_separates_a_compact_pipeline_placeholder_from_a_string() {
     assert_eq!(updated, source.replace("@ $\"hello\"", "@ $ \"hello\""));
     assert_eq!(fs::read(dir.join("old.flx")).unwrap(), source.as_bytes());
     dir.write("new.flx", updated);
-    let new = script_output(&dir, ["--canonical-syntax", "run-hir"], "new.flx");
+    let new = script_output(&dir, ["run-hir"], "new.flx");
     assert!(new.status.success(), "{new:?}");
     assert_eq!(new.stdout, b"hello\n");
 }

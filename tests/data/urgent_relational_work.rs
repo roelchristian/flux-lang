@@ -2,7 +2,7 @@
 //! that use checked column projections or abandon a speculative column plan.
 use flux_lang::{
     parser::parse,
-    semantic::{prepare, Mode, Policy, Prepared},
+    semantic::{prepare, Mode, Prepared},
     EvaluationStats, FsInput, ResourcePolicy, RuntimeOptions,
 };
 
@@ -39,8 +39,8 @@ fn repeated(cells: &[&str], repetitions: usize) -> String {
 fn width_is_metered(short: &str, wide: &str, expected: &str, minimum_extra: usize) {
     let short_ast = parse(short).unwrap();
     let wide_ast = parse(wide).unwrap();
-    let short = prepare(&short_ast, Mode::Inspection, Policy::TypedOnly).unwrap();
-    let wide = prepare(&wide_ast, Mode::Inspection, Policy::TypedOnly).unwrap();
+    let short = prepare(&short_ast, Mode::Inspection).unwrap();
+    let wide = prepare(&wide_ast, Mode::Inspection).unwrap();
     let defaults = ResourcePolicy::default();
     let (_, short_stats) = attempt(&short, false, defaults).unwrap();
     let (_, wide_stats) = attempt(&wide, false, defaults).unwrap();
@@ -181,7 +181,7 @@ fn wide_order_normalization_keeps_strict_callback_failure_first() {
          ! =>\n    (df.cumsum &group &.key &value t)\n"
     );
     let ast = parse(&source).unwrap();
-    let program = prepare(&ast, Mode::Inspection, Policy::TypedOnly).unwrap();
+    let program = prepare(&ast, Mode::Inspection).unwrap();
     let resources = ResourcePolicy {
         max_work: 128,
         ..ResourcePolicy::default()
@@ -203,7 +203,7 @@ fn projection_grouping_keeps_work_cutoffs_when_memory_rejects_a_plan() {
          t := #: .{{key := [{cells}]}}\n! =>\n    (# (=: &.key t))\n"
     );
     let ast = parse(&source).unwrap();
-    let program = prepare(&ast, Mode::Inspection, Policy::TypedOnly).unwrap();
+    let program = prepare(&ast, Mode::Inspection).unwrap();
     let defaults = ResourcePolicy::default();
     let (value, stats) = attempt(&program, false, defaults).unwrap();
     assert_eq!(value, "3");

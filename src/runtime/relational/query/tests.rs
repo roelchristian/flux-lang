@@ -2,15 +2,14 @@ use crate::{
     hir::HirProgram,
     hir_eval::{run_with_options, ResourcePolicy, RuntimeOptions},
     parser,
-    semantic::{self, Mode, Policy},
+    semantic::{self, Mode},
 };
 
 fn checked(source: &str) -> HirProgram {
     let parsed = parser::parse_historical(source).unwrap();
-    semantic::prepare(&parsed, Mode::Script, Policy::TypedOnly)
+    semantic::prepare(&parsed, Mode::Script)
         .unwrap()
         .hir()
-        .unwrap()
         .clone()
 }
 

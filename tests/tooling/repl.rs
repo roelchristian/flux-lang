@@ -243,19 +243,14 @@ fn plain_script_arity_error_reports_the_written_import_alias() {
 fn resolver_keeps_qualified_script_diagnostic_and_rich_cycle_note() {
     use flux_lang::{
         diagnostic::Category,
-        semantic::{prepare_modules, Mode, Policy},
+        semantic::{prepare_modules, Mode},
     };
     let dir = TempDir::new("resolve-diagnostics");
     let path = dir.join("graph.flx");
     fs::write(&path, "a := b\nb := a\n").unwrap();
     let program = flux_lang::modules::load(&path).unwrap();
-    let error = prepare_modules(
-        &program.program,
-        Mode::Script,
-        Policy::TypedOnly,
-        &program.module_inputs,
-    )
-    .unwrap_err();
+    let error =
+        prepare_modules(&program.program, Mode::Script, &program.module_inputs).unwrap_err();
     assert_eq!(error.structured().unwrap().category, Category::Resolution);
     let plain = program.diagnostic(&error);
     assert!(

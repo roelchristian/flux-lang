@@ -8,9 +8,9 @@ use crate::{
         migration_boundary, textus_boundary, vicinitas_boundary, Token,
     },
     modules::{self, ImportTarget, LoadedProgram},
-    parser::{standard_owners, Expr, SyntaxId, SyntaxPolicy},
+    parser::{standard_owners, Expr, SyntaxId},
     resolve::{resolve_live, SymbolKind},
-    semantic::{self, Mode, Policy},
+    semantic::{self, Mode},
     standard_errors, Error, PathError,
 };
 use std::{
@@ -363,13 +363,8 @@ pub fn migrate_path(path: impl AsRef<Path>, target: MigrationTarget) -> Result<S
 }
 
 fn checked(loaded: &LoadedProgram) -> Result<semantic::Prepared<'_>, PathError> {
-    semantic::prepare_modules(
-        &loaded.program,
-        Mode::Script,
-        Policy::TypedOnly,
-        &loaded.module_inputs,
-    )
-    .map_err(|error| PathError::semantic(loaded, error))
+    semantic::prepare_modules(&loaded.program, Mode::Script, &loaded.module_inputs)
+        .map_err(|error| PathError::semantic(loaded, error))
 }
 
 fn numerus(path: &Path) -> Result<String, PathError> {
@@ -393,11 +388,7 @@ fn numerus(path: &Path) -> Result<String, PathError> {
         .map_err(|error| PathError::semantic(&old, error.offset_by(base)))?;
     let candidate = modules::load_pre_textus_for_migration(&old.root, Some(&migrated))?;
     let canonical = checked(&candidate)?;
-    if !prepared
-        .hir()
-        .expect("typed-only preparation")
-        .same_migration_execution(canonical.hir().expect("typed-only preparation"))
-    {
+    if !prepared.hir().same_migration_execution(canonical.hir()) {
         let diagnostic = Diagnostic::new(
             Category::MigrationBoundary,
             Span::at(base),
@@ -426,7 +417,7 @@ fn textus(path: &Path) -> Result<String, PathError> {
         &old,
         lex_pre_textus,
         |_, left, right| textus_boundary(left, right),
-        |path, source| modules::load_virtual_with_syntax(path, source, SyntaxPolicy::Canonical),
+        |path, source| modules::load_virtual(path, source),
         "Textus migration could change checked execution",
         "separate the legacy cardinality and string opener, including in imported files",
     )
@@ -458,11 +449,7 @@ fn migrate_compact_boundaries(
         .map_err(|error| PathError::semantic(old, error.offset_by(base)))?;
     let candidate = load(&old.root, &migrated)?;
     let canonical = checked(&candidate)?;
-    if !original
-        .hir()
-        .expect("typed-only preparation")
-        .same_migration_execution(canonical.hir().expect("typed-only preparation"))
-    {
+    if !original.hir().same_migration_execution(canonical.hir()) {
         let at = base + edits.first().map_or(0, |edit| edit.span.start);
         let error = Diagnostic::new(Category::MigrationBoundary, Span::at(at), failure)
             .into_error()
@@ -486,11 +473,7 @@ fn ordo(path: &Path) -> Result<String, PathError> {
     // every source edge is still resolved from its authored module directory.
     let candidate = modules::load_ordo_for_migration(&old.root, Some(&migrated))?;
     let canonical = checked(&candidate)?;
-    if !prepared
-        .hir()
-        .expect("typed-only preparation")
-        .same_migration_execution(canonical.hir().expect("typed-only preparation"))
-    {
+    if !prepared.hir().same_migration_execution(canonical.hir()) {
         let has_math = |program: &LoadedProgram| {
             program.imports().iter().any(|edge| {
                 edge.importer == program.root && edge.target == ImportTarget::Native("math".into())
@@ -612,11 +595,7 @@ fn symbolic(path: &Path, normalize_arrays: bool) -> Result<String, PathError> {
         .map_err(|error| PathError::semantic(&old, error.offset_by(base)))?;
     let candidate = modules::load_virtual_for_pre_numerus_migration(&old.root, &migrated)?;
     let canonical = checked(&candidate)?;
-    if !prepared
-        .hir()
-        .expect("typed-only preparation")
-        .same_migration_execution(canonical.hir().expect("typed-only preparation"))
-    {
+    if !prepared.hir().same_migration_execution(canonical.hir()) {
         let first = edits.first().map_or(0..0, |edit| edit.span.clone());
         let start = base + first.start;
         let error = crate::diagnostic::Diagnostic::new(

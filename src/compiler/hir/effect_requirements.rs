@@ -832,16 +832,15 @@ mod tests {
     use super::*;
     use crate::{
         parser,
-        semantic::{self, Mode, Policy},
+        semantic::{self, Mode},
     };
 
     fn checked(source: &str) -> HirProgram {
         let prefixed = format!("<< \"io\"\n{source}");
-        let parsed = parser::parse_with_syntax(&prefixed, parser::SyntaxPolicy::Canonical).unwrap();
-        semantic::prepare(&parsed, Mode::Script, Policy::TypedOnly)
+        let parsed = parser::parse(&prefixed).unwrap();
+        semantic::prepare(&parsed, Mode::Script)
             .unwrap()
             .hir()
-            .unwrap()
             .clone()
     }
 

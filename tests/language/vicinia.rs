@@ -5,13 +5,11 @@ use super::fixture::{
 use crate::support::script_output;
 use flux_lang::{
     hir::{self, CoreOp, ExprId, ExprKind, Target},
-    parser::{self, Expr, Stmt, SyntaxPolicy},
+    parser::{self, Expr, Stmt},
     semantic,
     types::{Prim, Type},
 };
 use std::fmt::Write;
-
-const CANONICAL: &str = "--canonical-syntax";
 
 fn accepts(source: &str, expected: &str) {
     assert_canonical_runtime_success(source, &[], expected);
@@ -217,7 +215,7 @@ grid := #* [3n] xs
         "a.@[] [1n] [2n] &on_sequence grid",
     ] {
         let fixture = Fixture::new(&format!("{header}wrong := {expr}\n"));
-        let out = script_output(fixture.path(), [CANONICAL, "check"], "main.flx");
+        let out = script_output(fixture.path(), ["check"], "main.flx");
         let stderr = String::from_utf8_lossy(&out.stderr);
         assert!(
             !out.status.success() && out.stdout.is_empty() && stderr.contains("E0200"),
@@ -236,10 +234,9 @@ grid := #* [3n] xs
 mapped := @[] 2n &on_sequence xs
 mapped_dense := a.@[] [1n] [2n] &on_cell grid
 "#;
-    let parsed = parser::parse_with_syntax(source, SyntaxPolicy::Canonical).unwrap();
-    let prepared = semantic::prepare(&parsed, semantic::Mode::Script, semantic::Policy::TypedOnly)
-        .expect("checked window maps");
-    let program = prepared.hir().unwrap();
+    let parsed = parser::parse(source).unwrap();
+    let prepared = semantic::prepare(&parsed, semantic::Mode::Script).expect("checked window maps");
+    let program = prepared.hir();
     hir::validate(program).unwrap();
     for (op, callback_at, wrong_input) in [
         (
@@ -280,12 +277,9 @@ mapped_dense := a.@[] [1n] [2n] &on_cell grid
 
 #[test]
 fn only_the_complete_contiguous_operator_changes_how_at_before_brackets_parses() {
-    for (input, policy, expected_items) in [
-        ("@[1z] 2z", SyntaxPolicy::Canonical, 1),
-        ("@ [ ] 2z", SyntaxPolicy::Canonical, 0),
-    ] {
+    for (input, expected_items) in [("@[1z] 2z", 1), ("@ [ ] 2z", 0)] {
         let source = format!("x := {input}\n");
-        let program = parser::parse_with_syntax(&source, policy).unwrap();
+        let program = parser::parse(&source).unwrap();
         let Stmt::Def {
             body: Expr::Call(head, args),
             ..
@@ -297,8 +291,7 @@ fn only_the_complete_contiguous_operator_changes_how_at_before_brackets_parses()
         assert_eq!(args.len(), 2);
         assert!(matches!(&args[0], Expr::Array(items) if items.len() == expected_items));
     }
-    let canonical =
-        parser::parse_with_syntax("x := @[] 2n . [1z 2z]\n", SyntaxPolicy::Canonical).unwrap();
+    let canonical = parser::parse("x := @[] 2n . [1z 2z]\n").unwrap();
     assert!(matches!(
         &canonical.defs[0],
         Stmt::Def { body: Expr::Call(head, args), .. } if head == "@[]" && args.len() == 3

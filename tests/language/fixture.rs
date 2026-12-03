@@ -1,20 +1,15 @@
 use crate::support::{configure_execution, piped_output, script_command, TempDir};
 use std::{path::Path, process::Output};
 
-pub(super) struct Fixture(TempDir, bool);
+pub(super) struct Fixture(TempDir);
 
 impl Fixture {
     pub(super) fn new(source: &str) -> Self {
-        Self(
-            TempDir::with_script("flux-language", "main.flx", source),
-            false,
-        )
+        Self(TempDir::with_script("flux-language", "main.flx", source))
     }
 
     pub(super) fn canonical(source: &str) -> Self {
-        let mut fixture = Self::new(source);
-        fixture.1 = true;
-        fixture
+        Self::new(source)
     }
 
     pub(super) fn path(&self) -> &Path {
@@ -29,10 +24,7 @@ impl Fixture {
         piped_output(
             &mut script_command(
                 self.path(),
-                self.1
-                    .then_some("--canonical-syntax")
-                    .into_iter()
-                    .chain(Some(mode).filter(|mode| !mode.is_empty())),
+                Some(mode).filter(|mode| !mode.is_empty()),
                 "main.flx",
             ),
             input.as_bytes(),
@@ -83,9 +75,7 @@ pub(super) fn canonical_execution_matrix(
         for generic in [false, true] {
             let mut command = script_command(
                 fixture.path(),
-                ["--canonical-syntax"]
-                    .into_iter()
-                    .chain(Some(mode).filter(|mode| !mode.is_empty())),
+                Some(mode).filter(|mode| !mode.is_empty()),
                 "main.flx",
             );
             configure_execution(&mut command, generic, limits);

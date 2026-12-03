@@ -2,7 +2,7 @@ use super::specialised_arrays::{equivalent, equivalent_canonical, Outcome};
 use flux_lang::{
     hir::{CoreOp, ExprKind, Target},
     hir_eval, parser,
-    semantic::{prepare, Mode, Policy},
+    semantic::{prepare, Mode},
     types::{Prim, Type},
     CancellationToken, RuntimeOptions,
 };
@@ -181,8 +181,8 @@ collect : stream[n] -> [n] := &stream.collect"#,
         ),
     ] {
         let ast = parser::parse(source).unwrap();
-        let prepared = prepare(&ast, Mode::Script, Policy::TypedOnly).unwrap();
-        let mut hir = prepared.hir().unwrap().clone();
+        let prepared = prepare(&ast, Mode::Script).unwrap();
+        let mut hir = prepared.hir().clone();
         let node = hir.arena.iter_mut().find(|node| {
             matches!(&node.kind, ExprKind::Reference(Target::Builtin(CoreOp::StreamCollect)) if reference)
                 || matches!(&node.kind, ExprKind::Call(Target::Builtin(CoreOp::StreamCollect), _) if !reference)
@@ -215,7 +215,7 @@ none(x:n):b := 0b
     ! print (stream.collect (stream.filter &none (stream.range 0n 1000000000n)))
 "#;
     let ast = parser::parse(source).unwrap();
-    let ready = prepare(&ast, Mode::Script, Policy::TypedOnly).unwrap();
+    let ready = prepare(&ast, Mode::Script).unwrap();
     let token = CancellationToken::new();
     let result = ready.run_with_host_cancellation(
         &mut flux_lang::FsInput,
@@ -280,8 +280,8 @@ direct := @: &next (stream.range 0n 1n)
 mapper : (n -> n) -> stream[n] -> stream[n] := &@:
 "#;
     let ast = parser::parse(source).unwrap();
-    let prepared = prepare(&ast, Mode::Script, Policy::TypedOnly).unwrap();
-    let hir = prepared.hir().unwrap();
+    let prepared = prepare(&ast, Mode::Script).unwrap();
+    let hir = prepared.hir();
     for reference in [false, true] {
         let mut forged = hir.clone();
         let target = forged
@@ -499,7 +499,6 @@ scanned := stream.scan &advance 0n (stream.repeat 1n)
 
 #[test]
 fn fluens_rejects_forged_checked_stream_signatures_for_calls_and_references() {
-    use flux_lang::parser::SyntaxPolicy;
     let source = r#"
 << "stream"
 next(x: n): n := + x 1n
@@ -518,9 +517,9 @@ scan_ref : (n -> n -> n) -> n -> stream[n] -> stream[n] := &stream.scan
 !^ =>
     ! print "must not execute before HIR validation"
 "#;
-    let ast = parser::parse_with_syntax(source, SyntaxPolicy::Canonical).unwrap();
-    let prepared = prepare(&ast, Mode::Script, Policy::TypedOnly).unwrap();
-    let hir = prepared.hir().unwrap();
+    let ast = parser::parse(source).unwrap();
+    let prepared = prepare(&ast, Mode::Script).unwrap();
+    let hir = prepared.hir();
     for op in [
         CoreOp::StreamIterate,
         CoreOp::StreamRepeat,
@@ -695,8 +694,8 @@ window : n -> stream[n] -> stream[[n]] := &stream.window"#,
         ),
     ] {
         let ast = parser::parse(source).unwrap();
-        let prepared = prepare(&ast, Mode::Script, Policy::TypedOnly).unwrap();
-        let mut hir = prepared.hir().unwrap().clone();
+        let prepared = prepare(&ast, Mode::Script).unwrap();
+        let mut hir = prepared.hir().clone();
         let node = hir
             .arena
             .iter_mut()
@@ -773,8 +772,8 @@ batch : n -> ([n] -> [n]) -> stream[n] -> stream[[n]] := &@][
 items := @[] 2n . (stream.range 1n 3n)
 "#;
     let ast = parser::parse(source).unwrap();
-    let prepared = prepare(&ast, Mode::Script, Policy::TypedOnly).unwrap();
-    let hir = prepared.hir().unwrap();
+    let prepared = prepare(&ast, Mode::Script).unwrap();
+    let hir = prepared.hir();
     for kernel in [CoreOp::StreamWindowMap, CoreOp::StreamBatchMap] {
         let mut forged = hir.clone();
         let node = forged
@@ -843,9 +842,9 @@ plan := stream[x ; x: stream.range 1n 3n]
 !^ =>
     ! print (stream.collect plan)
 "#;
-    let ast = parser::parse_with_syntax(source, parser::SyntaxPolicy::Canonical).unwrap();
-    let prepared = prepare(&ast, Mode::Script, Policy::TypedOnly).unwrap();
-    let mut forged = prepared.hir().unwrap().clone();
+    let ast = parser::parse(source).unwrap();
+    let prepared = prepare(&ast, Mode::Script).unwrap();
+    let mut forged = prepared.hir().clone();
     let node = forged
         .arena
         .iter_mut()

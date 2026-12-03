@@ -2,7 +2,7 @@ use flux_lang::{
     diagnostic::Category,
     hir::{self, ExprKind, Target},
     hir_eval, parser,
-    semantic::{self, Mode, Policy},
+    semantic::{self, Mode},
     types::{Prim, Type},
 };
 
@@ -48,9 +48,9 @@ as_value : (z -> z) -> left[z] -> left[z] := &@:
     ! print "printed only after independent admission"
 "#;
 
-    let parsed = parser::parse_with_syntax(source, parser::SyntaxPolicy::Canonical).unwrap();
-    let ready = semantic::prepare(&parsed, Mode::Script, Policy::TypedOnly).unwrap();
-    let valid = ready.hir().unwrap();
+    let parsed = parser::parse(source).unwrap();
+    let ready = semantic::prepare(&parsed, Mode::Script).unwrap();
+    let valid = ready.hir();
     hir::validate(valid).unwrap();
     let targets: Vec<_> = valid
         .arena
@@ -160,9 +160,9 @@ applied := @:: (boxed &inc) (boxed 2z)
 ! =>
     ! print "printed only after independent admission"
 "#;
-    let parsed = parser::parse_with_syntax(source, parser::SyntaxPolicy::Canonical).unwrap();
-    let ready = semantic::prepare(&parsed, Mode::Script, Policy::TypedOnly).unwrap();
-    let mut forged = ready.hir().unwrap().clone();
+    let parsed = parser::parse(source).unwrap();
+    let ready = semantic::prepare(&parsed, Mode::Script).unwrap();
+    let mut forged = ready.hir().clone();
     let mapper = forged
         .arena
         .iter()
@@ -206,9 +206,9 @@ generic : (z -> s) -> tag[b, z] -> tag[b, s] := &lift
     ! print "not printed with forged fixed arguments"
 "#;
 
-    let parsed = parser::parse_with_syntax(source, parser::SyntaxPolicy::Canonical).unwrap();
-    let ready = semantic::prepare(&parsed, Mode::Script, Policy::TypedOnly).unwrap();
-    let valid = ready.hir().unwrap();
+    let parsed = parser::parse(source).unwrap();
+    let ready = semantic::prepare(&parsed, Mode::Script).unwrap();
+    let valid = ready.hir();
     hir::validate(valid).unwrap();
 
     let mut forged_owner = valid.clone();

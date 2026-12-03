@@ -18,6 +18,12 @@ for later snapshots.
 | [0.53–0.40](#draft-053-monas-ii) | Contextual operators, text, neighborhoods, and syntax migration |
 | [0.39 and earlier](#draft-039) | Runtime, arrays, streams, and foundational drafts |
 
+## Unreleased
+
+- Remove obsolete canonical-mode flags and Rust syntax selectors. Successful
+  preparation exposes checked HIR directly; historical source still uses
+  migration, not the ordinary parser.
+
 ## Draft 0.89 Economia II
 
 - Share compound/qualifier metadata in the lexer, parser, formatter and help.
@@ -34,6 +40,7 @@ for later snapshots.
 - Check the composite reconciliation against an independent oracle and
   preserve validated 0.88 migrations through a separate reader.
 
+
 ## Draft 0.88 Applicatio
 
 - Use the same lexical callee convention in `@`, `@@`, and `@@N`.
@@ -43,7 +50,6 @@ for later snapshots.
   argument permutations, and attached derivatives extend the same family.
 - Compare aligned application with explicit tuple pairing in the
   [Oeconomia control](benchmarks/oeconomia/applicatio/README.md).
-
 ## Draft 0.87 Concordia IV
 
 - Bundle terminal syntax highlighting and startup guidance in the installed

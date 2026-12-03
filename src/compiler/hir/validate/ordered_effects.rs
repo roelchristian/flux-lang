@@ -104,7 +104,7 @@ mod tests {
     use crate::{
         hir::{self, ExprKind, Target},
         hir_eval, parser,
-        semantic::{self, Mode, Policy},
+        semantic::{self, Mode},
         types::Prim,
     };
 
@@ -139,9 +139,9 @@ reference : (z -> carrier[z]) -> [z] -> carrier[[z]] := &@>/
 
     #[test]
     fn rejects_forged_carrier_evidence_and_mismatched_uses_before_execution() {
-        let parsed = parser::parse_with_syntax(SOURCE, parser::SyntaxPolicy::Canonical).unwrap();
-        let ready = semantic::prepare(&parsed, Mode::Script, Policy::TypedOnly).unwrap();
-        let checked = ready.hir().unwrap();
+        let parsed = parser::parse(SOURCE).unwrap();
+        let ready = semantic::prepare(&parsed, Mode::Script).unwrap();
+        let checked = ready.hir();
 
         let mut bad = checked.clone();
         *bad.ordered_effects.values_mut().next().unwrap() = OrderedEffectCarrier::Action;

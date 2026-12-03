@@ -186,12 +186,7 @@ mod tests {
         "#;
         prepare(source).unwrap();
         let program = crate::parser::parse_historical(source).unwrap();
-        crate::semantic::prepare(
-            &program,
-            crate::semantic::Mode::Script,
-            crate::semantic::Policy::TypedOnly,
-        )
-        .unwrap();
+        crate::semantic::prepare(&program, crate::semantic::Mode::Script).unwrap();
     }
 
     #[test]
@@ -204,12 +199,7 @@ exact := @ round_seq [1.25d -2.75d]
 approx := @ round_seq [1.25r -2.75r]
 "#;
         let parsed = crate::parser::parse_historical(source).unwrap();
-        crate::semantic::prepare(
-            &parsed,
-            crate::semantic::Mode::Script,
-            crate::semantic::Policy::TypedOnly,
-        )
-        .unwrap();
+        crate::semantic::prepare(&parsed, crate::semantic::Mode::Script).unwrap();
     }
 
     #[test]

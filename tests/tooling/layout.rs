@@ -404,21 +404,18 @@ norm/2  : z -> z -> z =>
 #[test]
 fn unchanged_formatting_and_changed_line_endings_share_the_same_result() {
     let directory = TempDir::new("format-identical");
-    for (policy, clean) in [
-        ("--canonical-syntax", "value := + 1z 2z\n"),
-        (
-            "--canonical-syntax",
-            "increment : z -> z =>\n    +\n        .\n        1z\n",
-        ),
+    for clean in [
+        "value := + 1z 2z\n",
+        "increment : z -> z =>\n    +\n        .\n        1z\n",
     ] {
         let original = directory.write("clean.flx", clean);
         assert_eq!(
-            success(script_output(directory.path(), [policy, "fmt"], &original)),
+            success(script_output(directory.path(), ["fmt"], &original)),
             clean
         );
         assert!(success(script_output(
             directory.path(),
-            [policy, "fmt", "--check"],
+            ["fmt", "--check"],
             &original
         ))
         .is_empty());
@@ -426,13 +423,13 @@ fn unchanged_formatting_and_changed_line_endings_share_the_same_result() {
         let dirty = clean.replace('\n', "  \r\n");
         let crlf = directory.write("dirty.flx", &dirty);
         assert_eq!(
-            script_output(directory.path(), [policy, "fmt", "--check"], &crlf)
+            script_output(directory.path(), ["fmt", "--check"], &crlf)
                 .status
                 .code(),
             Some(1)
         );
         assert_eq!(
-            success(script_output(directory.path(), [policy, "fmt"], &crlf)),
+            success(script_output(directory.path(), ["fmt"], &crlf)),
             clean
         );
         assert_eq!(fs::read(&crlf).unwrap(), dirty.as_bytes());

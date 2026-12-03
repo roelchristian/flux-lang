@@ -3,8 +3,8 @@ use flux_lang::{
     hir::{self, CoreOp, ExprKind, Target},
     lexer::lex_canonical,
     migrate_path,
-    parser::{parse_with_syntax, SyntaxPolicy},
-    semantic::{self, Mode, Policy},
+    parser::parse,
+    semantic::{self, Mode},
     MigrationTarget,
 };
 use std::{collections::BTreeMap, process::Output};
@@ -105,9 +105,9 @@ fn symbolic_tensor_calls_references_and_tacit_heads_match_qualified_execution() 
 #[test]
 fn checked_tensor_symbols_have_identical_targets_arities_and_types() {
     let summarize = |source| {
-        let ast = parse_with_syntax(source, SyntaxPolicy::Canonical).unwrap();
-        let checked = semantic::prepare(&ast, Mode::Script, Policy::TypedOnly).unwrap();
-        let program = checked.hir().unwrap();
+        let ast = parse(source).unwrap();
+        let checked = semantic::prepare(&ast, Mode::Script).unwrap();
+        let program = checked.hir();
         hir::validate(program).unwrap();
         let mut counts = BTreeMap::new();
         let mut types = Vec::new();

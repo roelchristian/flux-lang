@@ -2,7 +2,7 @@
 use super::specialised_arrays::{equivalent, Outcome};
 use flux_lang::{
     parser::parse,
-    semantic::{prepare, Mode, Policy},
+    semantic::{prepare, Mode},
     EvaluationStats, FsInput, ResourcePolicy, RuntimeOptions,
 };
 
@@ -25,7 +25,7 @@ report := ^ =>
 
 fn measure(source: &str, optimize: bool, max_memory: usize) -> EvaluationStats {
     let ast = parse(source).unwrap();
-    let program = prepare(&ast, Mode::Inspection, Policy::TypedOnly).unwrap();
+    let program = prepare(&ast, Mode::Inspection).unwrap();
     let mut output = Vec::new();
     let result = program
         .view_timed_with_host_options(

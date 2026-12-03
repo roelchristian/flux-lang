@@ -175,10 +175,9 @@ fn missing_or_insufficient_evidence_is_a_static_error() {
 #[test]
 fn hir_independently_checks_contextual_operation_scope_and_identity() {
     let source = "map(f: ~a -> ~b, x: ~m[~a]): ~m[~b] | functor ~m := @: f x\n";
-    let parsed = parser::parse_with_syntax(source, parser::SyntaxPolicy::Canonical).unwrap();
-    let prepared = semantic::prepare(&parsed, semantic::Mode::Script, semantic::Policy::TypedOnly)
-        .expect("typed HIR");
-    let program = prepared.hir().unwrap();
+    let parsed = parser::parse(source).unwrap();
+    let prepared = semantic::prepare(&parsed, semantic::Mode::Script).expect("typed HIR");
+    let program = prepared.hir();
     hir::validate(program).unwrap();
 
     let mut missing = program.clone();
@@ -260,10 +259,9 @@ fn structural_capabilities_are_not_inferred_from_effect_or_value() {
 #[test]
 fn hir_real_context_cannot_supply_a_forged_structural_witness() {
     let source = "collect(f: z -> ?z, x: ~t[z]): ?(~t[z]) | traversable ~t := @>/ f x\n";
-    let parsed = parser::parse_with_syntax(source, parser::SyntaxPolicy::Canonical).unwrap();
-    let prepared = semantic::prepare(&parsed, semantic::Mode::Script, semantic::Policy::TypedOnly)
-        .expect("typed HIR");
-    let program = prepared.hir().unwrap();
+    let parsed = parser::parse(source).unwrap();
+    let prepared = semantic::prepare(&parsed, semantic::Mode::Script).expect("typed HIR");
+    let program = prepared.hir();
     hir::validate(program).unwrap();
 
     let mut forged = program.clone();

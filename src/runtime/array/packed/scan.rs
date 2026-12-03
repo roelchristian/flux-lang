@@ -290,7 +290,7 @@ pub(in crate::hir_eval) fn seeded(
 mod tests {
     use super::*;
     use crate::{
-        semantic::{prepare, Mode, Policy},
+        semantic::{prepare, Mode},
         ResourcePolicy, RuntimeOptions,
     };
 
@@ -347,7 +347,7 @@ a := form [3n] [0r 800r 1r];
         ];
         for (source, expected) in cases {
             let program = crate::parser::parse_historical(source).unwrap();
-            let checked = prepare(&program, Mode::Script, Policy::TypedOnly).unwrap();
+            let checked = prepare(&program, Mode::Script).unwrap();
             let run = |optimize, max_work| {
                 checked
                     .run_with_options(RuntimeOptions {

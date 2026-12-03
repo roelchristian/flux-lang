@@ -153,13 +153,13 @@ pick(n:n):z := ? =>
 #[test]
 fn scalar_loop_work_is_preserved_and_retained_frames_do_not_grow_with_iterations() {
     use flux_lang::{
-        semantic::{prepare, Mode, Policy},
+        semantic::{prepare, Mode},
         FsInput, ResourcePolicy, RuntimeOptions,
     };
     fn run(n: usize, optimize: bool) -> flux_lang::EvaluationStats {
         let source = format!("loop(n:n,acc:n):n := ? =>\n    = n 0n : acc\n    _ : loop (- n 1n) (+ acc 1n)\n! =>\n    loop {n}n 0n\n");
         let program = flux_lang::parser::parse(&source).unwrap();
-        let prepared = prepare(&program, Mode::Inspection, Policy::TypedOnly).unwrap();
+        let prepared = prepare(&program, Mode::Inspection).unwrap();
         let measured = prepared
             .view_timed_with_host_options(
                 &mut FsInput,
@@ -218,14 +218,14 @@ fn synchronous_callbacks_do_not_pin_locally_promoted_call_frames() {
 fn synchronous_callback_frames_stay_bounded_without_reducing_logical_work() {
     use flux_lang::{
         parser::parse,
-        semantic::{prepare, Mode, Policy},
+        semantic::{prepare, Mode},
         FsInput, ResourcePolicy, RuntimeOptions,
     };
 
     let run = |n: usize, optimize: bool| {
         let source = format!("{FOLD}\n! =>\n    /: &advance 0n (.. 1n {n}n)\n");
         let program = parse(&source).unwrap();
-        let prepared = prepare(&program, Mode::Inspection, Policy::TypedOnly).unwrap();
+        let prepared = prepare(&program, Mode::Inspection).unwrap();
         let measured = prepared
             .view_timed_with_host_options(
                 &mut FsInput,
@@ -367,7 +367,7 @@ fn growing_tail_values_check_actual_nominal_depth_before_use() {
 fn root_only_callbacks_return_closures_without_retaining_their_call_frames() {
     use flux_lang::{
         parser::parse,
-        semantic::{prepare, Mode, Policy},
+        semantic::{prepare, Mode},
         FsInput, PresentationOptions, RuntimeOptions,
     };
     let run = |captured: &str, optimize| {
@@ -380,7 +380,7 @@ make(x:z):z -> z := \k -> + k {captured}
 "#
         );
         let program = parse(&source).unwrap();
-        let prepared = prepare(&program, Mode::Inspection, Policy::TypedOnly).unwrap();
+        let prepared = prepare(&program, Mode::Inspection).unwrap();
         prepared
             .view_presented_with_host_options(
                 &mut FsInput,

@@ -38,9 +38,9 @@ fn syntax_identity_is_occurrence_based_and_survives_moves_and_reparse() {
         assert_eq!(inferred.callee_type(expr), inferred.callee_type_at(id));
         assert_eq!(inferred.boundary_of(expr), inferred.boundary_at(id));
     }
-    let h = semantic::prepare(&clone, semantic::Mode::Script, semantic::Policy::TypedOnly).unwrap();
+    let h = semantic::prepare(&clone, semantic::Mode::Script).unwrap();
     let mut seen = std::collections::HashSet::new();
-    for node in &h.hir().unwrap().arena {
+    for node in &h.hir().arena {
         assert!(seen.insert(node.source_id));
         assert_eq!(inferred.type_at(node.source_id), Some(&node.ty));
     }

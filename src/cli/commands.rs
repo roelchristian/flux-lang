@@ -6,7 +6,7 @@ use flux_lang::{
     builtin_documentation, format_path, interface_path, migrate_current, migrate_current_graph,
     migrate_path, modules,
     parser::MemberKind,
-    semantic::{prepare_modules, prepare_modules_timed, Mode as SemanticMode, Policy, Timings},
+    semantic::{prepare_modules, prepare_modules_timed, Mode as SemanticMode, Timings},
     types::Type,
     MigrationTarget, ResourceMetrics, LANGUAGE_DRAFT, LANGUAGE_RELEASE,
 };
@@ -28,16 +28,11 @@ pub(super) fn cli() -> Result<u8, String> {
     const USAGE: &str =
         "flux [FILE [-- ARGS...] | repl | check FILE | hir FILE | interface FILE | run-hir FILE [-- ARGS...] | phases FILE | profile FILE [-- ARGS...] | plan FILE | fmt [--check] FILE | migrate --from VERSION --to current [--graph] FILE | doc [NAME] | --help | --version]";
     let args: Vec<_> = std::env::args_os().skip(1).collect();
-    let args = match args.split_first() {
-        Some((flag, rest)) if flag == "--canonical-syntax" => rest,
-        Some((flag, _)) if flag == "--historical-syntax" => {
-            return Err(
-                "historical execution was retired; use flux migrate to convert legacy source"
-                    .into(),
-            );
-        }
-        _ => args.as_slice(),
-    };
+    if args.first().is_some_and(|arg| arg == "--historical-syntax") {
+        return Err(
+            "historical execution was retired; use flux migrate to convert legacy source".into(),
+        );
+    }
     let separator = args.iter().position(|arg| arg == "--");
     let arguments = match separator {
         Some(at) => args[at + 1..]
@@ -237,27 +232,17 @@ pub(super) fn cli() -> Result<u8, String> {
     match mode {
         "check" | "hir" | "plan" => {
             let prepared =
-                prepare_modules(program, SemanticMode::Script, Policy::TypedOnly, inputs)
-                    .map_err(diagnostic)?;
+                prepare_modules(program, SemanticMode::Script, inputs).map_err(diagnostic)?;
             if mode == "hir" {
-                println!(
-                    "{:#?}",
-                    prepared.hir().expect("strict compilation yields HIR")
-                );
+                println!("{:#?}", prepared.hir());
             } else if mode == "plan" {
                 print!("{}", prepared.numerical_plan());
             }
         }
         "phases" => {
             let mut timing = Timings::default();
-            let plan = prepare_modules_timed(
-                program,
-                SemanticMode::Script,
-                Policy::TypedOnly,
-                inputs,
-                &mut timing,
-            )
-            .map_err(diagnostic)?;
+            let plan = prepare_modules_timed(program, SemanticMode::Script, inputs, &mut timing)
+                .map_err(diagnostic)?;
             let start = Instant::now();
             let measured =
                 std::env::var_os("FLUX_MACHINA_METRICS").is_some_and(|value| value == "1");
@@ -323,8 +308,8 @@ eval_ns\t{}",
                     path.display()
                 ));
             }
-            let plan = prepare_modules(program, SemanticMode::Script, Policy::TypedOnly, inputs)
-                .map_err(diagnostic)?;
+            let plan =
+                prepare_modules(program, SemanticMode::Script, inputs).map_err(diagnostic)?;
             let options = runtime_options()?;
             if mode == "profile" {
                 let (output, metrics) = execution_scope(|| {

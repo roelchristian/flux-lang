@@ -24,12 +24,6 @@ pub enum Mode {
     Script,
     Inspection,
 }
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum Policy {
-    /// Compatibility spelling for typed compilation; equivalent to `TypedOnly`.
-    Compatible,
-    TypedOnly,
-}
 
 /// One file's parsed public surface and direct, canonical source dependencies.
 #[derive(Clone, Debug)]
@@ -78,19 +72,14 @@ pub struct Prepared<'a> {
 }
 
 impl Prepared<'_> {
-    pub fn hir(&self) -> Option<&hir::HirProgram> {
-        Some(&self.hir)
+    /// Borrow the independently admitted typed program.
+    pub fn hir(&self) -> &hir::HirProgram {
+        &self.hir
     }
 
     /// Borrow the exact independently admitted graph without rechecking it.
     pub fn execution_ir(&self) -> hir::ExecutionIr<'_> {
         hir::ExecutionIr::from_prepared(&self.hir)
-    }
-
-    /// Compatibility accessor; always returns `None` because prepared programs
-    /// always contain checked HIR.
-    pub fn migration_reason(&self) -> Option<&str> {
-        None
     }
 
     pub fn module_interfaces(&self) -> &[ModuleInterface] {
@@ -355,26 +344,24 @@ pub struct Timings {
     pub elaboration: Duration,
 }
 
-pub fn prepare(program: &Program, mode: Mode, policy: Policy) -> Result<Prepared<'_>, Error> {
-    prepare_timed(program, mode, policy, &mut Timings::default())
+pub fn prepare(program: &Program, mode: Mode) -> Result<Prepared<'_>, Error> {
+    prepare_timed(program, mode, &mut Timings::default())
 }
 
 /// Resolves, checks and lowers exactly once. Unsupported operations are diagnostics.
 pub fn prepare_timed<'a>(
     program: &'a Program,
     mode: Mode,
-    policy: Policy,
     timing: &mut Timings,
 ) -> Result<Prepared<'a>, Error> {
-    prepare_modules_timed(program, mode, policy, &[], timing)
+    prepare_modules_timed(program, mode, &[], timing)
 }
 pub fn prepare_modules<'a>(
     program: &'a Program,
     mode: Mode,
-    policy: Policy,
     modules: &[ModuleInput],
 ) -> Result<Prepared<'a>, Error> {
-    prepare_modules_timed(program, mode, policy, modules, &mut Timings::default())
+    prepare_modules_timed(program, mode, modules, &mut Timings::default())
 }
 pub fn check_module_interfaces(
     program: &Program,
@@ -400,7 +387,6 @@ pub fn check_module_interfaces(
 pub fn prepare_modules_timed<'a>(
     program: &'a Program,
     mode: Mode,
-    _policy: Policy,
     modules: &[ModuleInput],
     timing: &mut Timings,
 ) -> Result<Prepared<'a>, Error> {
@@ -826,13 +812,7 @@ mod tests {
             ],
             &["row", "issue"],
         );
-        let checked = prepare_modules(
-            &p,
-            Mode::Script,
-            Policy::TypedOnly,
-            std::slice::from_ref(&metadata),
-        )
-        .unwrap();
+        let checked = prepare_modules(&p, Mode::Script, std::slice::from_ref(&metadata)).unwrap();
         let public = checked.module_interfaces().first().unwrap();
         assert_eq!(public.path, metadata.path);
         assert_eq!(public.dependencies, metadata.dependencies);

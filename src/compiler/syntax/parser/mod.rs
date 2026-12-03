@@ -41,8 +41,8 @@ mod text_templates;
 mod type_aliases;
 
 pub use annotation::{
-    parse_type_annotation, parse_type_annotation_with_syntax, ActionEffectRow, ArrayDimension,
-    DimOp, DimOperand, TypeAnnotation, TypeAnnotationKind, TypePrimitive,
+    parse_type_annotation, ActionEffectRow, ArrayDimension, DimOp, DimOperand, TypeAnnotation,
+    TypeAnnotationKind, TypePrimitive,
 };
 pub(crate) use ast::ContextDecl;
 pub use ast::{
@@ -54,10 +54,7 @@ pub(crate) use combinators::{
     combinator_operands, is_context_composition, shape_combinator, ShapeCombinator,
 };
 use origins::{originated, Origin};
-pub use program::{
-    discover_imports, discover_imports_with_syntax, parse, parse_module, parse_module_with_syntax,
-    parse_with_layout, parse_with_layout_and_syntax, parse_with_syntax,
-};
+pub use program::{discover_imports, parse, parse_module, parse_with_layout};
 pub(crate) use program::{
     parse_for_format_with_profile, standard_owners, MigrationProfile, ModuleSyntax,
 };
@@ -69,33 +66,15 @@ pub(crate) fn parse_historical(source: &str) -> PResult<Program> {
 }
 pub(crate) use tacit::is_capture;
 
-/// Surface syntax selector retained for transition callers. Ordinary entry
-/// points admit only canonical source; migrate older files before use.
+/// Internal surface profile shared by migration and formatting fixtures.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub enum SyntaxPolicy {
+pub(crate) enum SyntaxPolicy {
     Historical,
     #[default]
     Canonical,
 }
 
 impl SyntaxPolicy {
-    /// Admit canonical tokens with original byte spans.
-    pub fn lex(self, source: &str) -> PResult<Vec<Token>> {
-        self.require_canonical(0)?;
-        self.lex_for_profile(source)
-    }
-
-    pub(crate) fn require_canonical(self, at: usize) -> PResult<()> {
-        if self == Self::Canonical {
-            Ok(())
-        } else {
-            Err(
-                Error::new(at, "historical syntax is only available through migration")
-                    .with_help("run `flux migrate --from VERSION --to current FILE` before parsing or executing this source"),
-            )
-        }
-    }
-
     pub(crate) fn lex_for_profile(self, source: &str) -> PResult<Vec<Token>> {
         match self {
             Self::Historical => lex_historical(source),
@@ -203,12 +182,7 @@ fn is_qualified_ident(s: &str) -> bool {
 /// final line commits a complete offside region. Bad tokens and mismatched
 /// closing signs go to normal diagnostics.
 pub fn needs_continuation(source: &str) -> bool {
-    needs_continuation_with_syntax(source, SyntaxPolicy::default())
-}
-
-/// Transition alias for `needs_continuation`; Historical is not admitted.
-pub fn needs_continuation_with_syntax(source: &str, syntax: SyntaxPolicy) -> bool {
-    let tokens = match syntax.lex(source) {
+    let tokens = match SyntaxPolicy::Canonical.lex_for_profile(source) {
         Ok(tokens) => tokens,
         Err(error) => {
             return error.message == crate::lexer::UNTERMINATED_MULTILINE_LITERAL
@@ -226,7 +200,7 @@ pub fn needs_continuation_with_syntax(source: &str, syntax: SyntaxPolicy) -> boo
             }
         }
     }
-    !stack.is_empty() || crate::layout::needs_continuation(source, &tokens, syntax)
+    !stack.is_empty() || crate::layout::needs_continuation(source, &tokens, SyntaxPolicy::Canonical)
 }
 
 // Lowered binders cannot collide with a bare identifier, module link or
