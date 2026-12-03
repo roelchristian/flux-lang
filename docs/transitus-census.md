@@ -7,7 +7,10 @@ verified startup and root ownership, and refuses reference execution.
 specified: a verified closed root can run through the register route,
 while other roots retain the HIR driver. A VM instruction in a profile, or
 a native kernel reached from it, does not establish that the VM ran the
-enclosing program.
+enclosing program. Radix enumerates absent entry, verified action, verified
+scalar non-action diagnostic, and reference. A guarded root need not contain
+a contextual combinator, but its host-force producers still need exact
+admission.
 
 From the repository root (Python standard library only):
 

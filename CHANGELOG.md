@@ -20,6 +20,12 @@ for later snapshots.
 
 ## Unreleased
 
+- **Transitus B (0.101.05 Radix):** Verify ordinary guarded action roots
+  without relying on an unrelated contextual operation. Root construction,
+  forcing, fallible scopes and ordered traversal can stay on one VM.
+  Inspection still returns suspended values without forcing them a second
+  time. HIR remains the default.
+
 **0.101.04 Initium II** — Admit complete closed aggregate startup schedules,
 including exact dense and column-table constructors and inert captured values,
 under the existing independently verified lexical layout. No backend default
