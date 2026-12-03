@@ -1,0 +1,6 @@
+keep(a:~m[z], x:z):~m[z] := a
+run_fold(a:~m[z], xs:[z]):~m[z] := /: keep a xs
+run_scan(a:~m[z], xs:[z]):[~m[z]] := \: keep a xs
+!^ =>
+    ! print (run_fold (?1 7z) [1z 2z])
+    ! print (run_scan (?1 7z) [1z 2z])

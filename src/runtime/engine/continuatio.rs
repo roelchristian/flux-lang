@@ -9,7 +9,7 @@
 
 use super::{error, R, V};
 use crate::{
-    hir::{CoreOp, ExecutionIr, ExprId, Span},
+    hir::{ExecutionIr, ExprId, SeededMode, SeededSite, Span},
     hir_eval::resources::{SharedValues, TrackedVec},
     types::Type,
 };
@@ -24,40 +24,15 @@ pub(super) struct FoldSite {
 
 impl FoldSite {
     pub(super) fn admit(ir: ExecutionIr<'_>, origin: ExprId) -> Option<Self> {
-        let program = ir.program();
-        let call = ir.kernel_call(origin)?;
-        if call.operation() != CoreOp::Fold {
-            return None;
-        }
-        let [callback, seed, source] = *call.operands() else {
-            return None;
-        };
-        let [callback_type, seed_type, source_type] =
-            [callback, seed, source].map(|id| &program.node(id).ty);
-        let Type::Seq(item_type) = source_type else {
-            return None;
-        };
-        let Type::Fun(first, rest) = callback_type else {
-            return None;
-        };
-        let Type::Fun(second, output) = rest.as_ref() else {
-            return None;
-        };
-        if matches!(seed_type, Type::Prim(_))
-            && matches!(item_type.as_ref(), Type::Prim(_))
-            && first.as_ref() == seed_type
-            && second == item_type
-            && output.as_ref() == seed_type
-            && call.result() == seed_type
-            && call.lift().is_none()
-        {
-            Some(Self {
-                origin,
-                operands: [callback, seed, source],
-            })
-        } else {
-            None
-        }
+        let site = SeededSite::admit(ir, origin)?;
+        let contract = site.contract(ir)?;
+        (site.mode == SeededMode::Fold
+            && matches!(contract.accumulator, Type::Prim(_))
+            && matches!(contract.item, Type::Prim(_)))
+        .then_some(Self {
+            origin,
+            operands: site.operands,
+        })
     }
 
     /// Recheck against independently admitted HIR. The executable verifier
@@ -120,6 +95,21 @@ impl SeededOutput for SeededPrefix {
     }
 }
 
+// One continuing machine custody class handles Fold and Scan. The former
+// has no prefix allocation; the latter admits its full backing up front.
+impl SeededOutput for Option<SeededPrefix> {
+    fn append(&mut self, value: &V, span: Span) -> R<()> {
+        match self {
+            Some(prefix) => prefix.append(value, span),
+            None => Ok(()),
+        }
+    }
+
+    fn finish(self, value: V) -> V {
+        self.map_or(value, SeededPrefix::publish)
+    }
+}
+
 #[must_use = "a ready fold must either finish or issue a checked callback"]
 pub(super) struct ReadyFold<O = ()> {
     cursor: Cursor<O>,
@@ -147,7 +137,8 @@ pub(super) struct Callback<O = ()> {
     pub(super) return_to: PendingFold<O>,
 }
 
-enum Stage {
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum Stage {
     Prefix,
     Element,
 }
@@ -173,6 +164,21 @@ pub(super) struct CompletedElement<O = ()> {
 impl ReadyFold {
     pub(super) fn start(reducer: V, seed: V, source: V, span: Span) -> R<Self> {
         Self::with_output(reducer, seed, source, span, |_, _, _| Ok(()))
+    }
+}
+
+impl ReadyFold<Option<SeededPrefix>> {
+    pub(super) fn seeded(mode: SeededMode, reducer: V, seed: V, source: V, span: Span) -> R<Self> {
+        Self::with_output(
+            reducer,
+            seed,
+            source,
+            span,
+            |width, seed, span| match mode {
+                SeededMode::Fold => Ok(None),
+                SeededMode::Scan => SeededPrefix::admit(width, seed, span).map(Some),
+            },
+        )
     }
 }
 
@@ -227,6 +233,10 @@ impl<O: SeededOutput> ReadyFold<O> {
 }
 
 impl<O: SeededOutput> PendingFold<O> {
+    pub(super) fn stamp(&self) -> (Stage, usize) {
+        (self.stage, self.cursor.index)
+    }
+
     /// The token belongs to the activation that is returning. The first
     /// application need not be a binding-only partial application: it can
     /// execute arbitrary admitted code and produce a new callable. Only
@@ -541,3 +551,6 @@ optional := /: add 1z (?1 2z)
         assert_eq!(error.message, "R0001: expected a sequence");
     }
 }
+
+#[cfg(test)]
+mod gate_tests;

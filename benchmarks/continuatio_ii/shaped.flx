@@ -1,0 +1,10 @@
+<< arr
+perm := [1n]
+keep(a: array[z | ~f...], x: array[z | ~f...]): array[z | ~f...] := arr.axes perm x
+run_fold(a: array[z], x: array[z]): array[z] := /: keep a [x]
+run_scan(a: array[z], x: array[z]): [array[z]] := \: keep a [x]
+!^ =>
+    ! print "before"
+    ! print (arr.ravel (run_fold [|1z 2z] [|3z 4z]))
+    ! print (run_scan [|1z 2z] [|3z 4z])
+    ! print "after"

@@ -1,0 +1,18 @@
+issue ::
+    | fallback n
+
+add(acc: n, item: n): n := + acc item
+
+compute(input: n): n :=
+    adjusted: n ^ issue := ^ =>
+        reduced := /: add input [1n 2n]
+        ? (= reduced 7n) (^: fallback reduced) reduced
+    ^= adjusted =>
+        fallback recovered : + recovered 34n
+
+! =>
+    child := ! =>
+        inner := ! =>
+            compute 4n
+        ! inner
+    + (! child) 1n

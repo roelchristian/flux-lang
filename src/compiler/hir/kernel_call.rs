@@ -7,6 +7,9 @@ use crate::{
 };
 use std::rc::Rc;
 
+mod seeded;
+pub(crate) use seeded::{SeededMode, SeededSite};
+
 /// The call metadata shared by a source evaluator and a verified executable
 /// call site. The operation, signature, schema, evidence and source origin
 /// all come from the same immutable HIR admission.

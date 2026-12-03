@@ -84,12 +84,20 @@ pub(in super::super) fn actions(ir: ExecutionIr<'_>) -> Option<ExecutableModule>
             _ => {}
         }
     }
+    let mut graph = seeded_graph::SeededGraph::new(lower.decls.len());
     for index in 0..lower.decls.len() {
+        let first_site = lower.image.sites.len();
         let function = lower.emit_body(index)?;
         if !function.variables.is_empty() {
             return None;
         }
+        for site in &lower.image.sites[first_site..] {
+            graph.observe(index, site.callee);
+        }
         lower.image.functions.push(function);
+    }
+    if graph.unsafe_dynamic_action_image() {
+        return None;
     }
     Some(lower.image)
 }

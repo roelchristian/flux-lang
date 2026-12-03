@@ -10,6 +10,16 @@ pub(super) enum ForceSlots<'a> {
 }
 
 impl ForceSlots<'_> {
+    pub(super) fn live_len(&self) -> usize {
+        match self {
+            Self::Disabled => 0,
+            Self::Inline(slot) => usize::from(slot.is_some()),
+            Self::Tracked(slots) => {
+                slots.len() - usize::from(slots.last().is_some_and(|(_, value)| value.is_none()))
+            }
+        }
+    }
+
     pub(super) fn prepare(&mut self, ordinary_depth: usize, span: Span) -> R<()> {
         match self {
             Self::Inline(slot) if slot.is_none() => Ok(()),

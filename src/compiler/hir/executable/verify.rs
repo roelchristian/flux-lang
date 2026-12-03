@@ -19,7 +19,38 @@ mod constructio;
 mod exceptio;
 
 pub(super) fn module(ir: ExecutionIr<'_>, image: &ExecutableModule) -> Result<(), Error> {
-    Verify::new(ir.program(), image)?.verify()
+    Verify::new(ir.program(), image)?.verify()?;
+    if image.islands
+        && image
+            .sites
+            .iter()
+            .any(|site| matches!(site.callee, Callee::Seeded(_)))
+    {
+        let mut graph = seeded_graph::SeededGraph::new(image.functions.len());
+        for (owner, function) in image.functions.iter().enumerate() {
+            let body = &image.code[function.start.0 as usize..function.end.0 as usize];
+            for instruction in body {
+                if let Instruction::Call { site, .. } = instruction.op {
+                    graph.observe(owner, image.sites[site.0 as usize].callee);
+                }
+            }
+        }
+        if image.general_actions() && graph.unsafe_dynamic_action_image() {
+            return Err(diagnose(
+                Span::default(),
+                "seeded action image can reach a deferred native callback",
+            ));
+        }
+        let bad = graph.unsafe_seeded_owners().next();
+        if let Some(bad) = bad {
+            let root = image.code[image.functions[bad].start.0 as usize].source;
+            return Err(diagnose(
+                ir.program().node(root).span,
+                "seeded owner can reach a deferred native callback",
+            ));
+        }
+    }
+    Ok(())
 }
 
 #[derive(Clone, Copy)]
@@ -333,6 +364,7 @@ impl<'a> Verify<'a> {
                         .any(|witness| witness.class != crate::types::Class::Applicative)
                         || !def.scheme.row_lacks.is_empty()
                         || self.source.shape_contracts(def.symbol).is_some()
+                            && shape_call::shaped_declaration(self.source, origin).is_none()
                         || self
                             .source
                             .action_effect_contracts()
@@ -1071,6 +1103,47 @@ impl<'a> Verify<'a> {
                     {
                         false
                     }
+                    (Target::Builtin(CoreOp::Fold | CoreOp::Scan), Callee::Seeded(plan))
+                        if self.image.islands =>
+                    {
+                        let ir = ExecutionIr::from_prepared(self.source);
+                        let site = super::super::SeededSite::admit(ir, id).ok_or_else(|| {
+                            invalid("invalid seeded reduction source or signature")
+                        })?;
+                        let [prefix, element] = self
+                            .captura
+                            .seeded_flows(self.source, site.operands[0])
+                            .ok_or_else(|| {
+                                invalid("reducer stages have no exact callable origins")
+                            })?;
+                        let target = |flow: super::captura::CallableFlow| {
+                            let function = *self.bodies.get(&flow.body)?;
+                            let code = self.image.functions.get(function.0 as usize)?;
+                            let shape = &self.source.callable_descriptor(flow.body)?.shape_contract;
+                            (code.arity == flow.arity
+                                && code.variables.is_empty()
+                                && self.image.capture_heads(function).next().is_none())
+                            .then_some(SeededTarget {
+                                function,
+                                bound: flow.bound,
+                                shaped: shape.is_some(),
+                                returns_shape: shape
+                                    .as_ref()
+                                    .is_some_and(|shape| shape.output.is_some()),
+                            })
+                        };
+                        if site.mode != plan.mode
+                            || target(prefix) != Some(plan.prefix)
+                            || target(element) != Some(plan.element)
+                        {
+                            return Err(invalid(
+                                "reducer mode, callback owner or prefix bind differs",
+                            ));
+                        }
+                        // Finish belongs to the kernel expression: a native
+                        // callback has its own return lease and cannot skip it.
+                        false
+                    }
                     (Target::Builtin(_), Callee::Native(actual))
                         if self.image.islands
                             && super::super::NativeKernelSite::admit(
@@ -1080,10 +1153,29 @@ impl<'a> Verify<'a> {
                     {
                         false
                     }
-                    (Target::Symbol(symbol), Callee::Direct(actual))
-                        if self.callables.get(symbol) == Some(&actual) =>
-                    {
+                    (
+                        Target::Symbol(symbol),
+                        Callee::Direct(actual) | Callee::Shaped(ShapeSite { target: actual, .. }),
+                    ) if self.callables.get(symbol) == Some(&actual) => {
                         let function = &self.image.functions[actual.0 as usize];
+                        let owner = self.owners[actual.0 as usize].origin;
+                        let decl = owner
+                            .definition(self.source)
+                            .ok_or_else(|| invalid("direct call owner is not a declaration"))?;
+                        match call.callee {
+                            Callee::Shaped(site) => {
+                                if !self.image.islands
+                                    || ShapeSite::admit(self.source, id, owner, actual)
+                                        != Some(site)
+                                {
+                                    return Err(invalid("invalid shaped call descriptor"));
+                                }
+                            }
+                            _ if self.source.shape_contracts(decl.symbol).is_some() => {
+                                return Err(invalid("shaped call requires its checked descriptor"));
+                            }
+                            _ => {}
+                        }
                         if args.is_empty()
                             || args.len() > usize::from(function.arity)
                             || self.image.islands
@@ -1092,10 +1184,6 @@ impl<'a> Verify<'a> {
                         {
                             return Err(invalid("direct call signature mismatch"));
                         }
-                        let decl = self.owners[actual.0 as usize]
-                            .origin
-                            .definition(self.source)
-                            .ok_or_else(|| invalid("direct call owner is not a declaration"))?;
                         let mut signature = &decl.scheme.ty;
                         if node
                             .callee_type
@@ -1151,6 +1239,9 @@ impl<'a> Verify<'a> {
                             || flow.arity != target.arity
                             || !target.variables.is_empty()
                             || self.image.capture_heads(function).next().is_some()
+                            || target.origin.definition(self.source).is_some_and(|def| {
+                                self.source.shape_contracts(def.symbol).is_some()
+                            })
                             || **input != self.source.node(*operand).ty
                             || **output != node.ty
                             || saturated && target.result != ty

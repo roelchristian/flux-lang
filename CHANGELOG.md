@@ -20,6 +20,10 @@ for later snapshots.
 
 ## Unreleased
 
+- **Transitus (0.99.08 Continuatio II):** Schedule admitted strict sequence
+  fold and scan operands and both curried callback stages on one opt-in VM.
+  Settle shaped returns before accepting elements; retain HIR by default.
+
 - **Transitus (0.99.07 Actio II):** Run independently verified plain-action
   suspension, captured action results and nested ordinary forces in one
   opt-in machine. Keep current host grants, exact force/return order and

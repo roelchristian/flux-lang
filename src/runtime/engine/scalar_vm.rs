@@ -7,6 +7,7 @@ use super::{
     execution::Evaluation,
     invariant,
     measure::Event,
+    shape::ReturnShape,
     Eval, LexicalEnv, R,
 };
 use crate::{
@@ -41,14 +42,17 @@ mod constructio_tests;
 mod exceptio;
 #[cfg(test)]
 mod exceptio_tests;
+mod seeded;
 
 #[cfg(test)]
-pub(super) fn construction_reference_reentry() -> bool {
+pub(super) fn test_reference_entry_forbidden() -> bool {
     constructio::watch::forbidden()
 }
 
 #[cfg(test)]
 mod leaf_trial;
+#[cfg(test)]
+pub(super) mod mensura;
 #[cfg(test)]
 mod opcode_pairs;
 #[cfg(test)]
@@ -330,17 +334,23 @@ struct BlockReturn {
 
 enum Return {
     Ordinary(Continuation),
+    Seeded(Box<seeded::SeededReturn>),
     Force(BlockReturn),
     Root,
 }
 
 /// One logical LIFO return stack. Ordinary calls retain their existing
-/// tracked storage; the currently admitted single force lease uses the
-/// action driver's inline slot. Its recorded stack height puts it *below*
-/// calls made by the forced body, not in a higher-priority return route.
+/// tracked storage with seeded native requests. Force storage is separately
+/// reserved, but is indexed by that same stack height, not given priority.
+/// Pending result checks use the combined depth of all live return owners.
 struct ReturnStack<'a> {
-    ordinary: TrackedVec<Continuation>,
+    ordinary: TrackedVec<ReturnEntry>,
     force: ForceSlots<'a>,
+}
+
+enum ReturnEntry {
+    Ordinary(Continuation),
+    Seeded(Box<seeded::SeededReturn>),
 }
 
 impl<'a> ReturnStack<'a> {
@@ -353,8 +363,18 @@ impl<'a> ReturnStack<'a> {
 
     fn push_call(&mut self, resume: Continuation, span: Span) -> R<()> {
         self.ordinary
-            .try_push(resume)
+            .try_push(ReturnEntry::Ordinary(resume))
             .map_err(|why| error(span, why))
+    }
+
+    fn push_seeded(&mut self, resume: Box<seeded::SeededReturn>, span: Span) -> R<()> {
+        self.ordinary
+            .try_push(ReturnEntry::Seeded(resume))
+            .map_err(|why| error(span, why))
+    }
+
+    fn depth(&self) -> usize {
+        self.ordinary.len() + self.force.live_len()
     }
 
     fn prepare_force(&mut self, span: Span) -> R<()> {
@@ -369,7 +389,11 @@ impl<'a> ReturnStack<'a> {
         if let Some(resume) = self.force.pop_at(self.ordinary.len()) {
             return Return::Force(resume);
         }
-        self.ordinary.pop().map_or(Return::Root, Return::Ordinary)
+        match self.ordinary.pop() {
+            Some(ReturnEntry::Ordinary(resume)) => Return::Ordinary(resume),
+            Some(ReturnEntry::Seeded(resume)) => Return::Seeded(resume),
+            None => Return::Root,
+        }
     }
 }
 
@@ -462,6 +486,11 @@ struct PendingTuple {
     values: ValueBuilder<V>,
 }
 
+struct PendingShape {
+    depth: usize,
+    guard: Box<ReturnShape>,
+}
+
 struct Machine<'a> {
     image: &'a Image,
     regs: Scratch<'a, Option<V>>,
@@ -469,6 +498,7 @@ struct Machine<'a> {
     returns: ReturnStack<'a>,
     tuples: TrackedVec<PendingTuple>,
     construction: Option<Box<constructio::Construction>>,
+    shapes: TrackedVec<PendingShape>,
     active: Activation,
     // An authored arm or tail callable inherits its eval-entry reclamation
     // mark but replaces its logical depth slot instead of nesting it.
@@ -596,6 +626,7 @@ fn run_inline_root(
         returns: ReturnStack::new(Some(&mut block_return)),
         tuples: TrackedVec::new(),
         construction: None,
+        shapes: TrackedVec::new(),
         active: image.start(function, env, 0, 0),
         entering_mark: Some(entry_mark),
     };
@@ -638,6 +669,7 @@ fn run_tracked(
         },
         tuples: TrackedVec::new(),
         construction: None,
+        shapes: TrackedVec::new(),
         active: image.start(function, env, 0, 0),
         entering_mark: Some(entry_mark),
     };
@@ -676,6 +708,7 @@ pub(super) fn run_fold<'a>(
         returns: ReturnStack::new(None),
         tuples: TrackedVec::new(),
         construction: None,
+        shapes: TrackedVec::new(),
         active: entry.image.start(entry.function, entry.env, 0, 0),
         entering_mark: Some(entry.body_mark),
     };
@@ -949,13 +982,20 @@ impl<'a> Machine<'a> {
                 .is_none_or(|ty| eval.frame_free_at(ty, self.active.env))
     }
 
+    fn hold_shape_return(&mut self, depth: usize, guard: Box<ReturnShape>) -> R<()> {
+        let span = guard.span;
+        self.shapes
+            .try_push(PendingShape { depth, guard })
+            .map_err(|why| error(span, why))
+    }
+
     fn enter_checked_call(
         &mut self,
         eval: &mut Eval<'_>,
         function: FunctionId,
         env: usize,
         at: Pc,
-        (mark, guarded, frame_free): (usize, bool, bool),
+        (mark, guarded, frame_free, shape): (usize, bool, bool, Option<Box<ReturnShape>>),
         span: Span,
     ) -> R<()> {
         let ReturnSite {
@@ -974,9 +1014,20 @@ impl<'a> Machine<'a> {
         // expression. In particular, a local initializer must still publish
         // its result, and the root must discharge its own force lease.
         let tail = scopes == self.active.scopes_base && !self.active_is_action();
-        let retained = u16::from(guarded) + if tail { self.active.retained } else { 0 };
-        if guarded && retained >= eval.max_depth {
-            return Err(error(span, "tail call may retain a recursively nested value or environment beyond the configured depth limit"));
+        let retains = guarded || shape.is_some();
+        let retained = u16::from(retains) + if tail { self.active.retained } else { 0 };
+        if retains && retained >= eval.max_depth {
+            return Err(match &shape {
+                Some(guard) => error(
+                    guard.span,
+                    "pending result shape checks exceed the configured depth limit",
+                ),
+                None => error(span, "tail call may retain a recursively nested value or environment beyond the configured depth limit"),
+            });
+        }
+        if let Some(guard) = shape {
+            let depth = self.returns.depth() + usize::from(!tail);
+            self.hold_shape_return(depth, guard)?;
         }
         if tail {
             self.relinquish_tail_blocks(span)?;
@@ -1234,7 +1285,9 @@ impl<'a> Machine<'a> {
                     self.put(dest, value, span)?;
                 }
                 Instruction::Resolve(id) => {
-                    let Callee::Direct(function) = self.image.code.sites[id.0 as usize].callee
+                    let Some(function) = self.image.code.sites[id.0 as usize]
+                        .callee
+                        .direct_function()
                     else {
                         return Err(invariant(span, "non-direct verified resolver"));
                     };
@@ -1293,7 +1346,7 @@ impl<'a> Machine<'a> {
                                 function,
                                 env,
                                 at,
-                                (mark, false, true),
+                                (mark, false, true, None),
                                 span,
                             )?;
                             continue;
@@ -1325,6 +1378,10 @@ impl<'a> Machine<'a> {
                                 eval.core(op, args.into_vec(), &result, None, call.lift, span)?;
                             self.put(dest, value, span)?;
                         }
+                        Callee::Seeded(plan) => {
+                            scope.builtin = true;
+                            self.start_seeded(eval, at, plan, args, span)?;
+                        }
                         Callee::Native(native) => {
                             scope.builtin = true;
                             // Both origin and register window were independently
@@ -1350,7 +1407,11 @@ impl<'a> Machine<'a> {
                             )?;
                             self.put(dest, value, span)?;
                         }
-                        Callee::Direct(function) => {
+                        Callee::Direct(function)
+                        | Callee::Shaped(crate::hir::executable::ShapeSite {
+                            target: function,
+                            ..
+                        }) => {
                             eval.record(Event::VmDirectCall);
                             if args.len() > 2 {
                                 eval.record(Event::DirectValueBuffer);
@@ -1392,6 +1453,14 @@ impl<'a> Machine<'a> {
                                 self.put(dest, value, span)?;
                             } else {
                                 let frame_free = self.call_result_frame_free(eval, dest);
+                                let site = match call.callee {
+                                    Callee::Shaped(site) => Some(site),
+                                    _ => None,
+                                };
+                                #[cfg(test)]
+                                if site.is_some() {
+                                    mensura::input_attempt(span);
+                                }
                                 let pending = eval.prepare_apply(
                                     callable,
                                     args,
@@ -1400,10 +1469,21 @@ impl<'a> Machine<'a> {
                                     span,
                                     Some(&mut mark),
                                 )?;
-                                let (body, env, guarded) = match pending {
-                                    Evaluation::Next(body, env) => (body, env, false),
-                                    Evaluation::Guarded(body, env) if self.image.code.islands() => {
-                                        (body, env, true)
+                                let returns_shape = site.is_some_and(|s| s.returns_shape);
+                                let (body, env, guarded, shape) = match pending {
+                                    Evaluation::Next(body, env) if !returns_shape => {
+                                        (body, env, false, None)
+                                    }
+                                    Evaluation::Guarded(body, env)
+                                        if self.image.code.islands() && !returns_shape =>
+                                    {
+                                        (body, env, true, None)
+                                    }
+                                    Evaluation::ShapeReturn(body, env, guard)
+                                        if site
+                                            .is_some_and(|s| s.returns_shape && s.body == body) =>
+                                    {
+                                        (body, env, false, Some(guard))
                                     }
                                     _ => {
                                         return Err(invariant(
@@ -1423,9 +1503,12 @@ impl<'a> Machine<'a> {
                                     function,
                                     env,
                                     at,
-                                    (mark, guarded, frame_free),
+                                    (mark, guarded, frame_free, shape),
                                     span,
                                 )?;
+                                if site.is_some() {
+                                    eval.record(Event::VmShapeCall);
+                                }
                             }
                         }
                         Callee::CapturedIndirect { function, bound } => {
@@ -1501,7 +1584,7 @@ impl<'a> Machine<'a> {
                                         function,
                                         env,
                                         at,
-                                        (mark, false, true),
+                                        (mark, false, true, None),
                                         span,
                                     )?;
                                 }
@@ -1589,6 +1672,17 @@ impl<'a> Machine<'a> {
                     } else {
                         value
                     };
+                    // A terminal transfer reuses its owner's logical depth.
+                    // A nested ordinary, seeded or action owner keeps the
+                    // caller's shape checks below its own return depth.
+                    let depth = self.returns.depth();
+                    while self.shapes.last().is_some_and(|shape| shape.depth == depth) {
+                        let mut pending = self.shapes.pop().expect("live shape continuation");
+                        #[cfg(test)]
+                        mensura::return_attempt(pending.guard.span);
+                        eval.check_shape_return(&mut pending.guard, &value)?;
+                        eval.record(Event::VmShapeReturn);
+                    }
                     match self.returns.pop() {
                         Return::Ordinary(resume) => {
                             if self.active_is_action() {
@@ -1603,6 +1697,7 @@ impl<'a> Machine<'a> {
                             eval.finish_frame_scope(resume.mark, &value, |_| resume.frame_free);
                             self.put(resume.dest, value, span)?;
                         }
+                        Return::Seeded(resume) => self.return_seeded(eval, resume, value, span)?,
                         Return::Force(resume) => {
                             if self.active.function != resume.target.function {
                                 return Err(invariant(

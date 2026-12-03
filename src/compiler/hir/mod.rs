@@ -20,7 +20,9 @@ pub(crate) use callable::CallableDescriptor;
 pub(crate) use callable_evidence::{EvidenceId, EvidencePlan};
 pub(crate) use effect_requirements::{EffectContract, EffectContractKind};
 pub(crate) use executable::describe as describe_executable;
-pub(crate) use kernel_call::{KernelCallDescriptor, KernelFamily, NativeKernelSite};
+pub(crate) use kernel_call::{
+    KernelCallDescriptor, KernelFamily, NativeKernelSite, SeededMode, SeededSite,
+};
 pub(crate) use lexical_slots::{DirectSlot, LayoutId, LexicalSlots};
 pub(crate) use lower::lower_live;
 pub use lower::{lower, Boundary, BoundaryKind};

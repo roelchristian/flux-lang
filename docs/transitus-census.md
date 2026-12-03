@@ -52,7 +52,10 @@ Examples in the tracked implementation:
   Captured action values, repeated forces, and ordinary calls can retain several
   ordered return owners without recursive HIR re-entry.
   The one `sys.pid` leaf uses the shared host adapter and current grant.
-  These are not claims of general actions, patterns, shapes or host effects.
+  Mensura V adds a limited direct named shape-call descriptor. Its verified
+  continuations own nested return checks within eligible islands, not outer
+  HIR preparation, indirect shaped applications, or general shape execution.
+  These are not claims of general actions, patterns or host effects.
 * The scalar Add payload remains native: Callee::Scalar calls eval.core.
   The bounded native site admits fourteen additional operation identities
   across dense, query, stream and closed Optional families, subject to
@@ -63,8 +66,12 @@ Examples in the tracked implementation:
   injection, presence and unwrap; it does not enroll actions or callbacks.
   Other signatures remain on their original path. Fold only qualifies for
   the callback/return protocol at an admitted strict-sequence
-  site with an eligible user reducer. The shared seeded scan prefix remains a
-  reference-callback route. Actio's yielded ordinary leaf and final result are
+  site with an eligible user reducer. Continuatio II additionally admits
+  strict sequence fold and scan sites whose operands and both callable stages
+  can be verified inside one machine. The reference/native fallback remains
+  for other shapes, open type evidence, unproven callbacks and any seeded
+  owner that can reach deferred stream or query demand through its
+  call graph. Actio's yielded ordinary leaf and final result are
   native reference-cursor transitions, not VM-owned action execution. See
   [Nucleus](../benchmarks/NUCLEUS.md) and the
   [audited route regressions](../tests/tooling/backend_audit.rs).

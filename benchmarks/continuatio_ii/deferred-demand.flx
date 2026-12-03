@@ -1,0 +1,9 @@
+<< stream
+ref_only(x:z):z := ?! >/ [x]
+add(a:z,x:z):z := + a x
+consume(item:stream[z]):[z] := stream.collect item
+reducer(a:z,item:stream[z]):z := /: add a (consume item)
+outer(a:z,values:[stream[z]]):z := /: reducer a values
+xs := stream.map &ref_only (stream.from [2z 3z])
+!^ =>
+    ! print (outer 7z [xs])

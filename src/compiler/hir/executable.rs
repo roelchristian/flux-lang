@@ -6,12 +6,15 @@ mod host_leaf;
 
 use action::{action_force_type, PlainAction};
 mod lower;
+mod seeded_graph;
+mod shape_call;
 mod startup;
 mod transfer;
 
 pub(crate) use transfer::ReturnSite;
 
 pub(crate) use host_leaf::HostLeafSite;
+pub(crate) use shape_call::ShapeSite;
 mod verify;
 
 #[cfg(test)]
@@ -24,6 +27,8 @@ mod exceptio_tests;
 mod impulsus;
 #[cfg(test)]
 mod leaf_pair;
+#[cfg(test)]
+mod seeded_tests;
 #[cfg(test)]
 mod tests;
 
@@ -178,13 +183,41 @@ enum Entry {
     Reference(ExprId),
 }
 
+/// A strict reducer has two separately admitted unary application edges.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct SeededTarget {
+    pub(crate) function: FunctionId,
+    pub(crate) bound: u16,
+    pub(crate) shaped: bool,
+    pub(crate) returns_shape: bool,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct SeededPlan {
+    pub(crate) mode: super::SeededMode,
+    pub(crate) prefix: SeededTarget,
+    pub(crate) element: SeededTarget,
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Callee {
     Scalar(CoreOp),
     Native(super::NativeKernelSite),
+    Seeded(SeededPlan),
     Direct(FunctionId),
+    Shaped(ShapeSite),
     Indirect,
     CapturedIndirect { function: FunctionId, bound: u16 },
+}
+
+impl Callee {
+    pub(crate) fn direct_function(self) -> Option<FunctionId> {
+        match self {
+            Self::Direct(function) => Some(function),
+            Self::Shaped(site) => Some(site.target),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -372,7 +405,7 @@ pub(crate) enum Instruction {
     Call {
         dest: Reg,
         site: CallId,
-        /// Only a saturated Flux call with a frame-free scalar result can
+        /// Only a saturated Flux call with an independently supported result can
         /// replace its Finish with the checked result. None keeps Finish.
         resume: Option<Pc>,
     },

@@ -787,7 +787,12 @@ impl<'a> Lower<'a> {
                         let flow = self.captura.flow(self.source, *callee)?;
                         let function = *self.bodies.get(&flow.body)?;
                         let decl = &self.decls[function.0 as usize];
-                        if !decl.variables.is_empty() || flow.arity as usize != decl.formals.len() {
+                        if !decl.variables.is_empty()
+                            || flow.arity as usize != decl.formals.len()
+                            || decl.origin.definition(self.source).is_some_and(|def| {
+                                self.source.shape_contracts(def.symbol).is_some()
+                            })
+                        {
                             return None;
                         }
                         if flow.bound + 1 == flow.arity && decl.result != ty {
@@ -797,6 +802,34 @@ impl<'a> Lower<'a> {
                             function,
                             bound: flow.bound,
                         }
+                    }
+                    Target::Builtin(CoreOp::Fold | CoreOp::Scan) if self.image.islands => {
+                        let site = super::super::SeededSite::admit(
+                            ExecutionIr::from_prepared(self.source),
+                            id,
+                        )?;
+                        let [prefix, element] =
+                            self.captura.seeded_flows(self.source, site.operands[0])?;
+                        let target = |flow: super::captura::CallableFlow| {
+                            let function = *self.bodies.get(&flow.body)?;
+                            let decl = &self.decls[function.0 as usize];
+                            let shape = &self.source.callable_descriptor(flow.body)?.shape_contract;
+                            (decl.variables.is_empty()
+                                && decl.formals.len() == usize::from(flow.arity))
+                            .then_some(SeededTarget {
+                                function,
+                                bound: flow.bound,
+                                shaped: shape.is_some(),
+                                returns_shape: shape
+                                    .as_ref()
+                                    .is_some_and(|shape| shape.output.is_some()),
+                            })
+                        };
+                        Callee::Seeded(SeededPlan {
+                            mode: site.mode,
+                            prefix: target(prefix)?,
+                            element: target(element)?,
+                        })
                     }
                     Target::Builtin(_) if self.image.islands => {
                         Callee::Native(super::super::NativeKernelSite::admit(
@@ -823,9 +856,15 @@ impl<'a> Lower<'a> {
                     Target::Symbol(symbol) => {
                         let target = *self.symbols.get(symbol)?;
                         let decl = &self.decls[target.0 as usize];
+                        let shape = self
+                            .image
+                            .islands
+                            .then(|| ShapeSite::admit(self.source, id, decl.origin, target))
+                            .flatten();
                         if args.len() > decl.formals.len()
                             || args.is_empty()
                             || self.image.islands && !decl.variables.is_empty()
+                            || shape.is_none() && self.source.shape_contracts(*symbol).is_some()
                         {
                             return None;
                         }
@@ -850,7 +889,7 @@ impl<'a> Lower<'a> {
                         if *result != node.ty {
                             return None;
                         }
-                        Callee::Direct(target)
+                        shape.map_or(Callee::Direct(target), Callee::Shaped)
                     }
                     _ => return None,
                 };
@@ -865,7 +904,7 @@ impl<'a> Lower<'a> {
                     lift: node.lift_mode,
                     evidence: node.evidence.clone(),
                 });
-                if matches!(callee, Callee::Direct(_)) {
+                if callee.direct_function().is_some() {
                     self.emit(id, Instruction::Resolve(site))?;
                 }
                 for (&arg, reg) in args.iter().zip(operands.iter()) {
@@ -875,7 +914,10 @@ impl<'a> Lower<'a> {
                     Callee::CapturedIndirect { function, bound } => {
                         usize::from(bound) + 1 == self.decls[function.0 as usize].formals.len()
                     }
-                    Callee::Direct(function) => {
+                    Callee::Direct(function)
+                    | Callee::Shaped(ShapeSite {
+                        target: function, ..
+                    }) => {
                         let decl = &self.decls[function.0 as usize];
                         args.len() == decl.formals.len() && decl.result == ty
                     }
@@ -985,7 +1027,7 @@ pub(super) fn islands(ir: ExecutionIr<'_>) -> Option<ExecutableModule> {
     // Attribute a lowering miss to its owner, then remove dependents by
     // reverse edges. This also rejects an incomplete recursive group without
     // retrying its bodies or walking the call graph recursively.
-    let mut reverse = vec![Vec::new(); lower.decls.len()];
+    let mut graph = seeded_graph::SeededGraph::new(lower.decls.len());
     let mut rejected = vec![false; lower.decls.len()];
     let mut queue = Vec::new();
     let mut scoped_pure = Vec::new();
@@ -1000,13 +1042,7 @@ pub(super) fn islands(ir: ExecutionIr<'_>) -> Option<ExecutableModule> {
                 scoped_pure.push(i);
             }
             for site in &lower.image.sites {
-                if let Callee::Direct(target)
-                | Callee::CapturedIndirect {
-                    function: target, ..
-                } = site.callee
-                {
-                    reverse[target.0 as usize].push(i);
-                }
+                graph.observe(i, site.callee);
             }
         } else {
             *reject = true;
@@ -1017,18 +1053,25 @@ pub(super) fn islands(ir: ExecutionIr<'_>) -> Option<ExecutableModule> {
         lower.image.sites.clear();
         lower.literal_bytes = 0;
     }
+    // A deferred demand might invoke a callback not owned by this image.
+    // Decline the whole seeded owner before any of its operands execute.
+    for owner in graph.unsafe_seeded_owners() {
+        if !std::mem::replace(&mut rejected[owner], true) {
+            queue.push(owner);
+        }
+    }
     // An island entered from HIR preflights the live constructor evidence.
     // An internal call has no such ingress claim yet, so only the contextual
     // body itself (not any potential machine caller) can use this lane.
     for target in scoped_pure {
-        for &caller in &reverse[target] {
+        for &caller in &graph.reverse[target] {
             if !std::mem::replace(&mut rejected[caller], true) {
                 queue.push(caller);
             }
         }
     }
     while let Some(bad) = queue.pop() {
-        for &caller in &reverse[bad] {
+        for &caller in &graph.reverse[bad] {
             if !std::mem::replace(&mut rejected[caller], true) {
                 queue.push(caller);
             }
@@ -1132,7 +1175,10 @@ impl<'a> Lower<'a> {
         let Some(descriptor) = self.source.callable_descriptor(body) else {
             return;
         };
-        if descriptor.shape_contract.is_some() || self.decls.len() >= MAX_NODES {
+        if descriptor.shape_contract.is_some()
+            && shape_call::shaped_declaration(self.source, origin).is_none()
+            || self.decls.len() >= MAX_NODES
+        {
             return;
         }
         // Reject a direct unsupported builtin before interning the signature
@@ -1140,6 +1186,8 @@ impl<'a> Lower<'a> {
         if let ExprKind::Call(Target::Builtin(op), _) = self.source.node(body).kind {
             if op != CoreOp::Apply
                 && !scalar_kernel(op)
+                && super::super::SeededSite::admit(ExecutionIr::from_prepared(self.source), body)
+                    .is_none()
                 && super::super::NativeKernelSite::admit(
                     ExecutionIr::from_prepared(self.source),
                     body,
