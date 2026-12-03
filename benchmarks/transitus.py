@@ -367,6 +367,8 @@ def main():
     with TemporaryDirectory(prefix="transitus-") as directory:
         work = Path(directory)
         native_paths = {
+            "packed-expression": ("packed_kernel",),
+            "fused-comparison": ("fused_kernel",),
             "packed-contraction": ("dense_vm_native_dispatch",),
             "deferred-order": ("query_vm_native_dispatch",),
             "stream-demand": ("stream_vm_native_dispatch",),

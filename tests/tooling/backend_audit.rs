@@ -288,3 +288,35 @@ gram := multiply a (|: a)
         assert!(row["paths"].get("fused_kernel").is_none());
     }
 }
+
+#[cfg(feature = "backend-audit")]
+#[test]
+fn shape_only_consumer_remains_a_witnessed_hir_fallback() {
+    let dir = TempDir::with_script(
+        "backend-audit-shape",
+        "shape.flx",
+        r#"shape(a:array[r]):[n] := dim a
+values := :r (form [4n] (.. 1z 4z))
+!^ =>
+    ! print (shape values)
+"#,
+    );
+    let file = dir.join("shape-only.jsonl");
+    let result = flux()
+        .arg(dir.join("shape.flx"))
+        .env("FLUX_OPTIMIZE", "1")
+        .env("FLUX_REGISTRUM", "1")
+        .env("FLUX_BACKEND_AUDIT", &file)
+        .output()
+        .unwrap();
+    assert!(result.status.success(), "{result:?}");
+    assert_eq!(result.stdout, b"[4]\n");
+    let rows = read(&file);
+    assert_eq!(rows.len(), 1);
+    let row = &rows[0];
+    assert_eq!(row["backend"], "hir");
+    assert!(row["hir_fallback_entries"].as_u64().unwrap() > 0);
+    assert_eq!(row["paths"]["dense_vm_native_dispatch"], 0);
+    assert!(row["paths"].get("packed_kernel").is_none());
+    assert!(row["paths"].get("fused_kernel").is_none());
+}

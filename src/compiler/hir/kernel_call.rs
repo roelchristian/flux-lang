@@ -91,7 +91,7 @@ impl NativeKernelSite {
         let call = ir.kernel_call(origin)?;
         let operation = call.operation();
         let family = match operation {
-            CoreOp::ArrayMatMul | CoreOp::ArrayDot | CoreOp::ArrayShape => KernelFamily::Dense,
+            CoreOp::ArrayMatMul | CoreOp::ArrayDot => KernelFamily::Dense,
             CoreOp::QueryFrom | CoreOp::QueryLimit | CoreOp::QueryMaterialize => {
                 KernelFamily::Query
             }
@@ -99,11 +99,13 @@ impl NativeKernelSite {
             | CoreOp::StreamRepeat
             | CoreOp::StreamTake
             | CoreOp::StreamCollect => KernelFamily::Stream,
+            // A lone dense shape read does not amortize VM entry. Numerical
+            // regions retain their independent pre-operand HIR schedule.
             _ => return None,
         };
         if call.lift().is_some()
-            || !crate::builtins::for_operation(operation)
-                .is_some_and(|spec| spec.arity == call.operands().len())
+            || crate::builtins::for_operation(operation)
+                .is_none_or(|spec| spec.arity != call.operands().len())
         {
             return None;
         }

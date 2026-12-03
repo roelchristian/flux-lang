@@ -36,7 +36,7 @@ silence a preceding failing stage.
 
 The reference and register evaluators share the private post-operand
 `KernelCallDescriptor` invocation seam. A VM island may lower selected dense
-shape, dot and matrix product calls, deferred query source/limit/materialise
+dot and matrix product calls, deferred query source/limit/materialise
 calls, and stream range/repeat/take/collect calls. The executable verifier
 checks the source-bound operation, ordered register window, closed input
 and result register types, lift mode and evidence. The closed type pool is
@@ -67,8 +67,7 @@ For pre-integration calibration, omit `--require-native` and
 `--max-slowdown`. That checks the corpus, not the VM boundary. The instrumentation requires positive per-family execution counts from the
 actual VM dispatch in `flux phases`:
 
-- `nucleus_array_calls` for strided matrix contraction and the dense shape
-  consumers of the packed-expression and fused-comparison probes;
+- `nucleus_array_calls` for strided matrix contraction;
 - `nucleus_relational_calls` for deferred-order materialisation;
 - `nucleus_stream_calls` for the bounded, replayed stream.
 
@@ -80,8 +79,10 @@ with optimization disabled. The pre-operand numerical workflow separately
 requires at least 8,000 fused cells with optimisation, and no such fusion
 without it. These counters distinguish actual packed execution from native
 dispatch into a generic implementation and from preserving an independent
-numerical optimisation. They do not assert that a fused region ran inside
-the VM.
+numerical optimisation. The packed-expression and fused-comparison sources
+also require zero Nucleus dispatches: their tiny shape consumers stay on HIR
+instead of paying for an executable image just to read array metadata. The
+same sources and thresholds still exercise both dedicated packed fallbacks.
 
 The harness verifies independent numeric outcomes and compares CLI exit
 status, stdout and complete diagnostics, in both default and `run-hir` modes

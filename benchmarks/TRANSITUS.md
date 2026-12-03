@@ -192,8 +192,8 @@ audit rows, unsupported cases or timing regressions block release.
 ## Current evidence and unresolved gates
 
 The debug calibration compares the pinned merged 0.90 CLI and the
-instrumented Nucleus integration. It is neither a release build receipt
-nor proof of cutover. An absent or synthetic census must never certify
+instrumented Nucleus integration and uses separate debug embedding
+artifacts. It is neither a release build receipt nor proof of cutover. An absent or synthetic census must never certify
 this work. The strict gate already rejects HIR and mixed paths even
 when the audited results and diagnostics agree.
 
@@ -227,6 +227,12 @@ product remained within threshold in both comparisons. These are
 observed sample medians, not a claim about sustained throughput or
 Transitus release measurements. No matched, VM-only Transitus release
 receipt exists.
+
+Revised Nucleus `9b81e5e` deliberately leaves shape-only consumers of
+packed and fused expressions on their HIR route. A faster sampled
+fallback does not resolve Transitus's execution ownership requirement.
+Packed matmul/dot and selected query/stream native descriptors remain
+separately visible in the audit.
 
 The fallback and HIR evaluator are deliberate retention in this draft.
 Do not open an unblocked cutover or publish the numbered release until
