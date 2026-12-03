@@ -20,6 +20,11 @@ for later snapshots.
 
 ## Unreleased
 
+- **Transitus (0.101.03 Unitas):** Verify one program-level map of startup,
+  entry, callable and native continuation ownership across existing images.
+  Keep legacy bridges explicit, without changing lowering coverage or the
+  production backend.
+
 - **Transitus B (0.101.02 Electio):** Select reference HIR or verified VM
   execution consistently through the CLI, REPL, and scoped Rust embedding.
   VM selection refuses incomplete ownership without running or restarting on

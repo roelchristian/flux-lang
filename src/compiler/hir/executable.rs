@@ -7,6 +7,7 @@ mod host_leaf;
 pub(crate) use action::ContextSite;
 use action::{action_force_type, PlainAction};
 mod lower;
+pub(crate) mod ownership;
 mod query_site;
 mod ready_packed;
 mod seeded_graph;
@@ -25,7 +26,7 @@ pub(crate) use transfer::ReturnSite;
 pub(crate) use host_leaf::HostLeafSite;
 pub(crate) use query_site::{QuerySite, QUERY_DEMAND_PLAN_LIMIT};
 pub(crate) use shape_call::ShapeSite;
-pub(crate) use startup::{ExecutableStartup, StartupStep};
+pub(crate) use startup::{ExecutableStartup, StartupStep, VerifiedStartup};
 mod verify;
 
 #[cfg(test)]
@@ -900,6 +901,7 @@ fn diagnose(span: Span, message: &str) -> Error {
 }
 
 impl ExecutableModule {
+    #[cfg(test)]
     pub(crate) fn claim_startup<'hir>(
         &self,
         ir: ExecutionIr<'hir>,
