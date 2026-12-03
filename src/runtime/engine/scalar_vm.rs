@@ -1,12 +1,14 @@
 //! Opt-in iterative execution of the independently verified scalar image.
 //! HIR still owns lexical frame leases, the shared call ABI and host actions.
-use super::{control::Control, error, execution::Evaluation, invariant, measure::Event, Eval, R};
+use super::{
+    control::Control, error, execution::Evaluation, invariant, measure::Event, Eval, LexicalEnv, R,
+};
 use crate::{
     hir::{
         executable::{Binding, Callee, ExecutableModule, FunctionId, Instruction, Origin, Pc, Reg},
         Definition, ExecutionIr, ExprId, HirProgram, Span,
     },
-    hir_eval::{as_bool, resources::TrackedVec, wide, V},
+    hir_eval::{as_bool, resources::TrackedVec, wide, Function, V},
     resolve::SymbolId,
     types::Type,
 };
@@ -186,7 +188,11 @@ impl Machine<'_> {
         if scope.builtin {
             value = wide::guard_embedded(value).map_err(|why| error(span, why))?;
         }
-        eval.frames.truncate(scope.mark);
+        let callable = self.image.code.register_callable(self.active.function, reg);
+        if let Some(signature) = callable {
+            value = Eval::specialize_result(value, signature.clone());
+        }
+        eval.finish_frame_scope(scope.mark, &value, |_| callable.is_none());
         self.put(reg, value, span)
     }
 
@@ -204,6 +210,39 @@ impl Machine<'_> {
                 .map(|decl| (0, decl.symbol))
                 .ok_or_else(|| invariant(span, "invalid verified scalar global")),
         }
+    }
+
+    fn consume_scope(&mut self, eval: &mut Eval<'_>, span: Span) -> R<()> {
+        self.exit_expression(eval, span).map(drop)
+    }
+
+    fn enter_call(
+        &mut self,
+        eval: &mut Eval<'_>,
+        function: FunctionId,
+        env: usize,
+        dest: Reg,
+        mark: usize,
+        span: Span,
+    ) -> R<()> {
+        self.consume_scope(eval, span)?;
+        self.entering_mark = Some(mark);
+        let scopes = self.scopes.len();
+        if scopes == self.active.scopes_base {
+            eval.record(Event::VmTailTransfer);
+            self.regs.truncate(self.active.base);
+            self.active = self.image.start(function, env, self.active.base, scopes);
+        } else {
+            // Finish belongs to the replaced call expression. Its actual
+            // value guard is inherited by the callee's authored expression.
+            self.active.pc.0 += 1;
+            let next = self.image.start(function, env, self.regs.len(), scopes);
+            let caller = std::mem::replace(&mut self.active, next);
+            self.continuations
+                .try_push(Continuation { caller, dest, mark })
+                .map_err(|why| error(span, why))?;
+        }
+        Ok(())
     }
 
     fn execute(&mut self, eval: &mut Eval<'_>) -> R<V> {
@@ -249,6 +288,15 @@ impl Machine<'_> {
                         span,
                     )?;
                 }
+                Instruction::Reference { dest, function } => {
+                    let decl = self
+                        .image
+                        .declaration(eval.p, function)
+                        .ok_or_else(|| invariant(span, "missing verified callable declaration"))?;
+                    let value =
+                        eval.load_at(self.active.env, instruction.source, decl.symbol, span)?;
+                    self.put(dest, value, span)?;
+                }
                 Instruction::Resolve(id) => {
                     let Callee::Direct(function) = self.image.code.sites[id.0 as usize].callee
                     else {
@@ -267,8 +315,48 @@ impl Machine<'_> {
                 }
                 Instruction::Call { dest, site } => {
                     let call = &self.image.code.sites[site.0 as usize];
+                    if let Callee::Direct(function) = call.callee {
+                        if call.operands.len() > 2
+                            && self
+                                .image
+                                .code
+                                .register_callable(self.active.function, dest)
+                                .is_none()
+                        {
+                            let scope = self
+                                .scopes
+                                .last_mut()
+                                .ok_or_else(|| invariant(span, "missing verified call scope"))?;
+                            let mark = scope.mark;
+                            let callable = scope.resolved.take().ok_or_else(|| {
+                                invariant(span, "missing verified resolved callable")
+                            })?;
+                            let first = self.index(
+                                call.operands.iter().next().expect("nonempty call window"),
+                                span,
+                            )?;
+                            let window = self
+                                .regs
+                                .get_mut(first..first + call.operands.len())
+                                .ok_or_else(|| {
+                                    invariant(span, "invalid verified call register window")
+                                })?;
+                            eval.record(Event::VmDirectCall);
+                            eval.record(Event::VmRegisterCall);
+                            let (body, env) =
+                                eval.prepare_register_call(callable, window, span, mark)?;
+                            if self.image.body(body) != Some(function) {
+                                return Err(invariant(
+                                    span,
+                                    "verified register call resolved to a different declaration",
+                                ));
+                            }
+                            self.enter_call(eval, function, env, dest, mark, span)?;
+                            continue;
+                        }
+                    }
                     let args = CallArgs::try_from_exact(
-                        call.operands.iter().map(|&reg| self.take(reg, span)),
+                        call.operands.iter().map(|reg| self.take(reg, span)),
                     )?;
                     let scope = self
                         .scopes
@@ -294,51 +382,125 @@ impl Machine<'_> {
                             self.put(dest, value, span)?;
                         }
                         Callee::Direct(function) => {
+                            eval.record(Event::VmDirectCall);
                             if args.len() > 2 {
                                 eval.record(Event::DirectValueBuffer);
                             }
                             let callable = scope.resolved.take().ok_or_else(|| {
                                 invariant(span, "missing verified resolved callable")
                             })?;
-                            // The image proved exact saturated primitive input
-                            // and result types. The shared closed-call ABI
-                            // admits work, the inherited frame and bindings.
-                            let Evaluation::Next(body, env) = eval.prepare_apply(
-                                callable,
-                                args,
-                                None,
-                                None,
-                                span,
-                                Some(&mut mark),
-                            )?
+                            if let Some(output) = self
+                                .image
+                                .code
+                                .register_callable(self.active.function, dest)
+                            {
+                                let node = eval.p.node(instruction.source);
+                                let callable = if let Some(sig) = &node.callee_type {
+                                    eval.specialize_fun(callable, sig, self.active.env)
+                                } else {
+                                    callable
+                                };
+                                let pending = eval.prepare_apply(
+                                    callable,
+                                    args,
+                                    None,
+                                    Some(output.clone()),
+                                    span,
+                                    Some(&mut mark),
+                                )?;
+                                let Evaluation::Value(value @ V::Fun(_)) = pending else {
+                                    return Err(invariant(
+                                        span,
+                                        "verified direct partial application produced no callable",
+                                    ));
+                                };
+                                eval.record(Event::VmPartialCall);
+                                self.put(dest, value, span)?;
+                            } else {
+                                let Evaluation::Next(body, env) = eval.prepare_apply(
+                                    callable,
+                                    args,
+                                    None,
+                                    None,
+                                    span,
+                                    Some(&mut mark),
+                                )?
+                                else {
+                                    return Err(invariant(
+                                        span,
+                                        "verified direct call left its execution cohort",
+                                    ));
+                                };
+                                if self.image.body(body) != Some(function) {
+                                    return Err(invariant(
+                                        span,
+                                        "verified direct call resolved to a different declaration",
+                                    ));
+                                }
+                                self.enter_call(eval, function, env, dest, mark, span)?;
+                            }
+                        }
+                        Callee::Indirect => {
+                            scope.builtin = true;
+                            eval.record(Event::VmIndirectCall);
+                            let CallArgs::Binary([callable, arg]) = args else {
+                                return Err(invariant(span, "invalid verified indirect operands"));
+                            };
+                            let reg = call
+                                .operands
+                                .iter()
+                                .next()
+                                .expect("verified callee operand");
+                            let Some(Type::Fun(input, output)) =
+                                self.image.code.register_callable(self.active.function, reg)
+                            else {
+                                return Err(invariant(span, "missing verified indirect signature"));
+                            };
+                            let V::Fun(fun) = &callable else {
+                                return Err(invariant(
+                                    span,
+                                    "verified indirect target is not callable",
+                                ));
+                            };
+                            let Function::User {
+                                descriptor,
+                                env: LexicalEnv::Linked(0),
+                            } = &fun.code
                             else {
                                 return Err(invariant(
                                     span,
-                                    "verified scalar call left its execution cohort",
+                                    "verified indirect target left its execution cohort",
                                 ));
                             };
-                            if self.image.body(body) != Some(function) {
-                                return Err(invariant(
-                                    span,
-                                    "verified scalar call left its execution cohort",
-                                ));
-                            }
-                            self.exit_expression(eval, span)?;
-                            self.entering_mark = Some(mark);
-                            let scopes = self.scopes.len();
-                            if scopes == self.active.scopes_base {
-                                self.regs.truncate(self.active.base);
-                                self.active =
-                                    self.image.start(function, env, self.active.base, scopes);
-                            } else {
-                                // The call's Finish is discharged by the
-                                // callee's tail eval, not replayed on return.
-                                self.active.pc.0 += 1;
-                                let next = self.image.start(function, env, self.regs.len(), scopes);
-                                let caller = std::mem::replace(&mut self.active, next);
-                                self.continuations
-                                    .try_push(Continuation { caller, dest, mark })
-                                    .map_err(|why| error(span, why))?;
+                            let function = self.image.body(descriptor.body).ok_or_else(|| {
+                                invariant(span, "verified indirect target has no executable body")
+                            })?;
+                            let pending = eval.prepare_apply(
+                                callable,
+                                CallArgs::unary(arg),
+                                Some(CallArgs::unary((**input).clone())),
+                                Some((**output).clone()),
+                                span,
+                                Some(&mut mark),
+                            )?;
+                            match pending {
+                                Evaluation::Value(value @ V::Fun(_))
+                                    if matches!(**output, Type::Fun(..)) =>
+                                {
+                                    eval.record(Event::VmPartialCall);
+                                    self.put(dest, value, span)?;
+                                }
+                                Evaluation::Next(body, env)
+                                    if self.image.body(body) == Some(function) =>
+                                {
+                                    self.enter_call(eval, function, env, dest, mark, span)?;
+                                }
+                                _ => {
+                                    return Err(invariant(
+                                        span,
+                                        "verified indirect call produced an unsupported transfer",
+                                    ))
+                                }
                             }
                         }
                     }
@@ -388,12 +550,16 @@ count(a:n):n := ? =>
 peer(a:n):n := ? =>
     = a 0n : 0n
     _ : + 1n (count (- a 1n))
+call(x:n):n := ? =>
+    = x 0n : 0n
+    _ : + 1n (@ &call (- x 1n))
 loop(a:n, b:n):n := ? =>
     = a 0n : b
     _ : loop (- a 1n) (+ b 1n)
 !^ =>
     ! print count 103n
     ! print loop 12000n 0n
+    ! print call 103n
 "#;
                 let program = crate::parser::parse(source).unwrap();
                 let prepared =
@@ -410,7 +576,8 @@ loop(a:n, b:n):n := ? =>
                             false,
                         )
                         .unwrap();
-                    assert_eq!(output, b"103\n12000\n");
+                    assert_eq!(output, b"103\n12000\n103\n");
+                    assert_eq!(metrics.vm_indirect_calls, 103);
                     assert!(metrics.scalar_vm_instructions > 100_000);
                 });
             })

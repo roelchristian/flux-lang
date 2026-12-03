@@ -642,14 +642,22 @@ first(a:[|z | 2]):z := arr.get [1n] a
 "#,
     );
     for optimize in ["0", "1"] {
-        let run = flux()
-            .env("FLUX_OPTIMIZE", optimize)
-            .arg(file.join("test.flx"))
-            .output()
-            .unwrap();
-        assert!(!run.status.success());
-        assert_eq!(run.stdout, b"array [2] [5 -5]\nbefore\n");
-        assert!(text(&run.stderr).contains(
+        let run = |vm| {
+            flux()
+                .env("FLUX_OPTIMIZE", optimize)
+                .env("FLUX_REGISTRUM", vm)
+                .arg(file.join("test.flx"))
+                .output()
+                .unwrap()
+        };
+        let reference = run("0");
+        let opted_in = run("1");
+        assert_eq!(reference.status, opted_in.status);
+        assert_eq!(reference.stdout, opted_in.stdout);
+        assert_eq!(reference.stderr, opted_in.stderr);
+        assert!(!opted_in.status.success());
+        assert_eq!(opted_in.stdout, b"array [2] [5 -5]\nbefore\n");
+        assert!(text(&opted_in.stderr).contains(
             ":8:13: R0001: array argument 1 axis 1 dimension mismatch: expected 2, got 1"
         ));
     }
@@ -1068,5 +1076,90 @@ unbox(b:box):z := ?= b =>
             .unwrap();
         assert!(output.status.success(), "{}", text(&output.stderr));
         assert_eq!(output.stdout, b"14\n15\n16\n28\nevidence\n[14 15]\n");
+    }
+}
+
+#[test]
+fn vocatio_matches_partial_captures_and_elides_wide_argument_buffers() {
+    let file = script(include_str!("../../benchmarks/vocatio.flx"));
+    let metric = |output: &Output, key| {
+        text(&output.stderr)
+            .lines()
+            .filter_map(|line| line.split_once('\t'))
+            .find_map(|(name, value)| (name == key).then(|| value.parse::<usize>().unwrap()))
+            .unwrap()
+    };
+    for optimize in ["0", "1"] {
+        let run = |vm| {
+            flux()
+                .env("FLUX_REGISTRUM", vm)
+                .env("FLUX_OPTIMIZE", optimize)
+                .env("FLUX_MACHINA_METRICS", "1")
+                .env("FLUX_EXECUTION_METRICS", "1")
+                .arg("phases")
+                .arg(file.join("test.flx"))
+                .output()
+                .unwrap()
+        };
+        let reference = run("0");
+        let vm = run("1");
+        assert!(reference.status.success(), "{}", text(&reference.stderr));
+        assert!(vm.status.success(), "{}", text(&vm.stderr));
+        assert_eq!(reference.stdout, vm.stdout);
+        assert!(vm.stdout.starts_with(b"21\n42\n55\n"));
+        assert_eq!(metric(&vm, "vm_direct_calls"), 1);
+        assert_eq!(metric(&vm, "vm_register_calls"), 1);
+        assert_eq!(metric(&vm, "vm_indirect_calls"), 5);
+        assert_eq!(metric(&vm, "vm_partial_calls"), 2);
+        assert_eq!(metric(&vm, "vm_tail_transfers"), 2);
+        assert_eq!(metric(&vm, "partial_backings"), 2);
+        assert_eq!(metric(&vm, "work_units"), metric(&reference, "work_units"));
+        assert_eq!(
+            metric(&vm, "call_preparations"),
+            metric(&reference, "call_preparations")
+        );
+        assert_eq!(
+            metric(&vm, "direct_value_buffers") + 1,
+            metric(&reference, "direct_value_buffers")
+        );
+    }
+}
+
+#[test]
+fn vocatio_keeps_partial_creation_and_invocation_failures_ordered() {
+    let file = script(
+        r#"ratio(a:q, b:q):q := / a b
+selected := &ratio
+safe := @ selected 7q
+fail(x:q):q := @ safe x
+!^ =>
+    ! print "started"
+    ! print fail 0q
+"#,
+    );
+    for mode in [&[][..], &["run-hir"][..]] {
+        for optimize in ["0", "1"] {
+            for fuel in ["7", "20", "28", "1000000"] {
+                let run = |vm| {
+                    flux()
+                        .env("FLUX_REGISTRUM", vm)
+                        .env("FLUX_OPTIMIZE", optimize)
+                        .env("FLUX_MAX_WORK", fuel)
+                        .args(mode)
+                        .arg(file.join("test.flx"))
+                        .output()
+                        .unwrap()
+                };
+                let reference = run("0");
+                let vm = run("1");
+                assert_eq!(reference.status, vm.status);
+                assert_eq!(reference.stdout, vm.stdout);
+                assert_eq!(reference.stderr, vm.stderr);
+                if fuel == "1000000" {
+                    assert_eq!(vm.stdout, b"started\n");
+                    assert!(text(&vm.stderr).contains(":1:22: R0001: division by zero"));
+                }
+            }
+        }
     }
 }

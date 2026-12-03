@@ -7,12 +7,18 @@ mod verify;
 mod tests;
 
 use super::{CoreOp, ExecutionIr, ExprId, LiftMode, Literal, Span};
-use crate::{core::operation::Operation, parser::SyntaxId, types::Prim, Error};
+use crate::{
+    core::operation::Operation,
+    parser::SyntaxId,
+    types::{Prim, Type},
+    Error,
+};
 
 const MAX_NODES: usize = 65_536;
 const MAX_CODE: usize = MAX_NODES * 8;
 const MAX_DEPTH: usize = 96;
 const MAX_LITERAL_BYTES: usize = 4 * 1024 * 1024;
+const MAX_CALLABLE_TYPES: usize = 4_096;
 const SCALARS: [Prim; 9] = [
     Prim::N,
     Prim::Z,
@@ -26,7 +32,10 @@ const SCALARS: [Prim; 9] = [
 ];
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-struct Ty(u8);
+enum Ty {
+    Scalar(u8),
+    Callable(u16),
+}
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct Reg(pub(crate) u16);
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -57,6 +66,7 @@ enum Entry {
 pub(crate) enum Callee {
     Scalar(CoreOp),
     Direct(FunctionId),
+    Indirect,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -76,6 +86,10 @@ pub(crate) enum Instruction {
     Read {
         dest: Reg,
         binding: Binding,
+    },
+    Reference {
+        dest: Reg,
+        function: FunctionId,
     },
     /// Read/check the callable shell before any authored operand.
     Resolve(CallId),
@@ -120,9 +134,32 @@ struct Constant {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct CallSite {
     pub(crate) callee: Callee,
-    pub(crate) operands: Box<[Reg]>,
+    pub(crate) operands: OperandWindow,
     pub(crate) lift: Option<LiftMode>,
     pub(crate) evidence: Option<Operation>,
+}
+
+/// Child destinations are consecutive, even when computing an operand
+/// itself requires non-consecutive scratch registers.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct OperandWindow {
+    first: Reg,
+    width: u16,
+}
+impl OperandWindow {
+    fn new(first: usize, width: usize) -> Option<Self> {
+        u16::try_from(first.checked_add(width)?.saturating_sub(1)).ok()?;
+        Some(Self {
+            first: Reg(u16::try_from(first).ok()?),
+            width: u16::try_from(width).ok()?,
+        })
+    }
+    pub(crate) fn len(self) -> usize {
+        usize::from(self.width)
+    }
+    pub(crate) fn iter(self) -> impl ExactSizeIterator<Item = Reg> {
+        (0..self.width).map(move |offset| Reg(self.first.0 + offset))
+    }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -152,6 +189,7 @@ pub(crate) struct ExecutableModule {
     constants: Vec<Constant>,
     pub(crate) sites: Vec<CallSite>,
     types: [Prim; SCALARS.len()],
+    callable_types: Vec<Type>,
     sources: Vec<Source>,
 }
 
@@ -165,13 +203,19 @@ fn scalar(ty: &crate::types::Type) -> Option<Ty> {
     let crate::types::Type::Prim(p) = ty else {
         return None;
     };
-    SCALARS.iter().position(|x| x == p).map(|i| Ty(i as u8))
+    SCALARS
+        .iter()
+        .position(|x| x == p)
+        .map(|i| Ty::Scalar(i as u8))
 }
 
 /// Require the literal representation to agree with the checked scalar
 /// slot, without parsing a numeric atom or charging its execution policy.
 fn literal_bytes(ty: Ty, literal: &Literal) -> Option<usize> {
-    match (SCALARS.get(usize::from(ty.0))?, literal) {
+    let Ty::Scalar(index) = ty else {
+        return None;
+    };
+    match (SCALARS.get(usize::from(index))?, literal) {
         (Prim::N | Prim::Z | Prim::Q | Prim::D | Prim::R, Literal::Integer(_)) => Some(0),
         (Prim::R, Literal::Numeric(text)) => Some(text.len()),
         (Prim::N | Prim::Z | Prim::Q | Prim::D, Literal::Numeric(text)) if !text.ends_with('r') => {
@@ -182,6 +226,21 @@ fn literal_bytes(ty: Ty, literal: &Literal) -> Option<usize> {
         }
         _ => None,
     }
+}
+
+/// Only closed, first-order curried primitive signatures. Callable formals,
+/// array shape contracts, evidence and closures are not admitted here.
+fn callable_type(ty: &Type) -> bool {
+    let mut result = ty;
+    let mut arity = 0;
+    while let Type::Fun(input, output) = result {
+        arity += 1;
+        if arity > 64 || scalar(input).is_none() {
+            return false;
+        }
+        result = output;
+    }
+    arity != 0 && scalar(result).is_some()
 }
 
 fn reference_entry(node: &super::ExprNode) -> bool {
@@ -239,12 +298,24 @@ impl ExecutableModule {
 
     pub(crate) fn register_primitive(&self, function: FunctionId, register: Reg) -> Prim {
         let id = self.functions[function.0 as usize].registers[usize::from(register.0)];
-        self.types[usize::from(id.0)]
+        let Ty::Scalar(id) = id else {
+            unreachable!("verified scalar kernel destination");
+        };
+        self.types[usize::from(id)]
     }
 
+    pub(crate) fn register_callable(&self, function: FunctionId, register: Reg) -> Option<&Type> {
+        match self.functions[function.0 as usize].registers[usize::from(register.0)] {
+            Ty::Callable(id) => self.callable_types.get(usize::from(id)),
+            Ty::Scalar(_) => None,
+        }
+    }
     pub(crate) fn constant(&self, id: ConstId) -> (&Literal, Prim) {
         let constant = &self.constants[id.0 as usize];
-        (&constant.literal, self.types[usize::from(constant.ty.0)])
+        let Ty::Scalar(id) = constant.ty else {
+            unreachable!("verified scalar constant")
+        };
+        (&constant.literal, self.types[usize::from(id)])
     }
 
     /// Compile below the HIR admission boundary. A clean decline is different

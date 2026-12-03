@@ -28,6 +28,7 @@ struct Verify<'a> {
     owners: Vec<Owner<'a>>,
     globals: HashMap<SymbolId, GlobalSlot>,
     callables: HashMap<SymbolId, FunctionId>,
+    callable_types: HashMap<&'a Type, Ty>,
     pc: usize,
     constant: usize,
     literal_bytes: usize,
@@ -47,6 +48,7 @@ impl<'a> Verify<'a> {
             || source.groups.len() > MAX_NODES
             || image.code.len() > MAX_CODE
             || image.functions.len() > MAX_NODES + 1
+            || image.callable_types.len() > MAX_CALLABLE_TYPES
             || image.constants.len() > source.arena.len()
             || image.sites.len() > source.arena.len()
             || source
@@ -66,12 +68,21 @@ impl<'a> Verify<'a> {
             return Err(invalid("type or provenance table mismatch"));
         }
 
+        let mut callable_types = HashMap::new();
+        for (index, signature) in image.callable_types.iter().enumerate() {
+            let id =
+                Ty::Callable(u16::try_from(index).map_err(|_| invalid("too many callable types"))?);
+            if !callable_type(signature) || callable_types.insert(signature, id).is_some() {
+                return Err(invalid("unsupported or duplicate callable type"));
+            }
+        }
         let mut result = Self {
             source,
             image,
             owners: Vec::new(),
             globals: HashMap::new(),
             callables: HashMap::new(),
+            callable_types,
             pc: 0,
             constant: 0,
             literal_bytes: 0,
@@ -126,6 +137,10 @@ impl<'a> Verify<'a> {
         Ok(result)
     }
 
+    fn ty(&self, ty: &Type) -> Option<Ty> {
+        scalar(ty).or_else(|| self.callable_types.get(ty).copied())
+    }
+
     fn verify_definition(
         &mut self,
         def: &'a Definition,
@@ -169,7 +184,12 @@ impl<'a> Verify<'a> {
             }
             signature = rest;
         }
-        if Some(function.result) != scalar(signature) {
+        let result = if def.formals.is_empty() {
+            self.ty(signature)
+        } else {
+            scalar(signature)
+        };
+        if Some(function.result) != result {
             return Err(invalid("function result type mismatch"));
         }
         let id = FunctionId(number as u32);
@@ -208,7 +228,7 @@ impl<'a> Verify<'a> {
                 info,
                 next_register: owner.formals.len(),
             };
-            let result = self.expression(owner.body, &mut frame, 0)?;
+            let result = self.expression(owner.body, &mut frame, 0, None)?;
             self.expect(owner.body, &frame, Instruction::Return(result))?;
             if self.pc != end || frame.next_register != info.registers.len() {
                 return Err(invalid("unowned instruction or register in function"));
@@ -254,21 +274,27 @@ impl<'a> Verify<'a> {
         id: ExprId,
         frame: &mut Frame<'_>,
         depth: usize,
+        assigned: Option<Reg>,
     ) -> Result<Reg, Error> {
         let node = self.source.node(id);
         let invalid = |message| diagnose(node.span, message);
         if depth >= MAX_DEPTH {
             return Err(invalid("expression nesting exceeds executable limit"));
         }
-        let Some(ty) = scalar(&node.ty) else {
+        let Some(ty) = self.ty(&node.ty) else {
             return Err(invalid("unsupported value type"));
         };
-        let dest =
-            Reg(u16::try_from(frame.next_register).map_err(|_| invalid("register overflow"))?);
-        if frame.info.registers.get(frame.next_register) != Some(&ty) {
+        let dest = if let Some(reg) = assigned {
+            reg
+        } else {
+            let reg =
+                Reg(u16::try_from(frame.next_register).map_err(|_| invalid("register overflow"))?);
+            frame.next_register += 1;
+            reg
+        };
+        if frame.info.registers.get(usize::from(dest.0)) != Some(&ty) {
             return Err(invalid("missing or incorrectly typed destination register"));
         }
-        frame.next_register += 1;
         self.expect(id, frame, Instruction::Enter)?;
 
         match &node.kind {
@@ -315,6 +341,21 @@ impl<'a> Verify<'a> {
                 }
                 self.expect(id, frame, Instruction::Read { dest, binding })?;
             }
+            ExprKind::Reference(Target::Symbol(symbol)) => {
+                let function = *self
+                    .callables
+                    .get(symbol)
+                    .ok_or_else(|| invalid("invalid executable reference target"))?;
+                let owner = self.owners[function.0 as usize];
+                let Origin::Named { group, slot } = owner.origin else {
+                    return Err(invalid("reference owner is not a declaration"));
+                };
+                let decl = &self.source.groups[group as usize][slot as usize];
+                if decl.scheme.ty != node.ty {
+                    return Err(invalid("reference type mismatch"));
+                }
+                self.expect(id, frame, Instruction::Reference { dest, function })?;
+            }
             ExprKind::Call(target, args) => {
                 let site = CallId(self.site as u32);
                 let call = self
@@ -329,33 +370,80 @@ impl<'a> Verify<'a> {
                 {
                     return Err(invalid("call arity, scalar lifting or evidence mismatch"));
                 }
+                let window = OperandWindow::new(frame.next_register, args.len())
+                    .ok_or_else(|| invalid("operand register window overflow"))?;
+                if window != call.operands {
+                    return Err(invalid(
+                        "call operand register window is not its ordered children",
+                    ));
+                }
+                frame.next_register += args.len();
                 self.site += 1;
                 match (target, call.callee) {
                     (Target::Builtin(op), Callee::Scalar(actual))
                         if *op == actual
                             && scalar_kernel(*op)
+                            && scalar(&node.ty).is_some()
+                            && args
+                                .iter()
+                                .all(|arg| scalar(&self.source.node(*arg).ty).is_some())
                             && crate::builtins::for_operation(*op)
                                 .is_some_and(|b| b.arity == args.len()) => {}
                     (Target::Symbol(symbol), Callee::Direct(actual))
                         if self.callables.get(symbol) == Some(&actual) =>
                     {
                         let function = &self.image.functions[actual.0 as usize];
-                        if usize::from(function.arity) != args.len() || function.result != ty {
+                        if args.is_empty() || args.len() > usize::from(function.arity) {
                             return Err(invalid("direct call signature mismatch"));
                         }
+                        let Origin::Named { group, slot } = self.owners[actual.0 as usize].origin
+                        else {
+                            return Err(invalid("direct call owner is not a declaration"));
+                        };
+                        let mut signature =
+                            &self.source.groups[group as usize][slot as usize].scheme.ty;
+                        if node
+                            .callee_type
+                            .as_ref()
+                            .is_some_and(|checked| checked != signature)
+                        {
+                            return Err(invalid("direct call specialization mismatch"));
+                        }
                         for (arg, formal) in args.iter().zip(&function.registers[..args.len()]) {
-                            if scalar(&self.source.node(*arg).ty) != Some(*formal) {
+                            let Type::Fun(input, next) = signature else {
+                                return Err(invalid("direct call operand type mismatch"));
+                            };
+                            if self.source.node(*arg).ty != **input
+                                || scalar(input) != Some(*formal)
+                            {
                                 return Err(invalid("direct call operand type mismatch"));
                             }
+                            signature = next;
+                        }
+                        if *signature != node.ty {
+                            return Err(invalid("direct call result type mismatch"));
                         }
                         self.expect(id, frame, Instruction::Resolve(site))?;
                     }
+                    (Target::Builtin(CoreOp::Apply), Callee::Indirect) => {
+                        let [callee, arg] = args.as_slice() else {
+                            return Err(invalid("indirect call arity mismatch"));
+                        };
+                        let signature = &self.source.node(*callee).ty;
+                        let Type::Fun(input, output) = signature else {
+                            return Err(invalid("indirect call requires a typed function"));
+                        };
+                        if !callable_type(signature)
+                            || **input != self.source.node(*arg).ty
+                            || **output != node.ty
+                        {
+                            return Err(invalid("indirect call signature mismatch"));
+                        }
+                    }
                     _ => return Err(invalid("invalid or unsupported call target")),
                 }
-                for (arg, register) in args.iter().zip(&call.operands) {
-                    if self.expression(*arg, frame, depth + 1)? != *register {
-                        return Err(invalid("call operand register is not its ordered child"));
-                    }
+                for (arg, register) in args.iter().zip(window.iter()) {
+                    self.expression(*arg, frame, depth + 1, Some(register))?;
                 }
                 self.expect(id, frame, Instruction::Call { dest, site })?;
             }
@@ -368,7 +456,7 @@ impl<'a> Verify<'a> {
                     if self.source.node(*predicate).ty != Type::Prim(Prim::B) {
                         return Err(invalid("conditional predicate is not Boolean"));
                     }
-                    let cond = self.expression(*predicate, frame, depth + 1)?;
+                    let cond = self.expression(*predicate, frame, depth + 1, None)?;
                     let &Instruction::BranchFalse { cond: actual, next } = self.take(id, frame)?
                     else {
                         return Err(invalid("missing conditional branch"));
@@ -410,14 +498,14 @@ impl<'a> Verify<'a> {
         frame: &mut Frame<'_>,
         depth: usize,
     ) -> Result<(), Error> {
-        if scalar(&self.source.node(arm).ty) != Some(ty) {
+        if self.ty(&self.source.node(arm).ty) != Some(ty) {
             return Err(diagnose(
                 self.source.node(id).span,
                 "conditional arm type mismatch",
             ));
         }
         self.expect(id, frame, Instruction::TailArm)?;
-        let source = self.expression(arm, frame, depth + 1)?;
+        let source = self.expression(arm, frame, depth + 1, None)?;
         self.expect(id, frame, Instruction::Move { dest, source })
     }
 }

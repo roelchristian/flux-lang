@@ -1,0 +1,16 @@
+add(a:n, b:n):n := + a b
+multiply(a:n, b:n):n := * a b
+triple(a:n, b:n, c:n):n := + (+ a b) c
+chosen := ? =>
+    0b : &add
+    _ : &multiply
+plus := &add
+p := @ chosen 6n
+q := @ plus 6n
+tail(x:n):n := @ p x
+nested(x:n):n := + (@ p x) (@ q x)
+wide := triple (+ 1n 2n) (+ 3n 4n) (+ 5n 6n)
+!^ =>
+    ! print wide
+    ! print tail 7n
+    ! print nested 7n

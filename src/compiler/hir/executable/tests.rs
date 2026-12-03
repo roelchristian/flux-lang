@@ -76,12 +76,12 @@ fn rejects_forged_branch_targets_registers_and_function_ownership() {
             .iter()
             .position(|s| s.operands.len() == 2)
             .unwrap();
-        image.sites[site].operands.swap(0, 1);
+        image.sites[site].operands.first.0 ^= 1;
         assert!(verify::module(ir, &image)
             .unwrap_err()
             .message
             .contains("operand register"));
-        image.sites[site].operands.swap(0, 1);
+        image.sites[site].operands.first.0 ^= 1;
         image.functions[0].end = image.functions[1].end;
         assert!(verify::module(ir, &image).is_err());
     });
@@ -144,7 +144,7 @@ fn declines_unsupported_declarations_and_action_only_modules() {
     for source in [
         "xs := [1n 2n]\n",
         "poly(x) := x\n",
-        "id(x: n): n := x\nf := &id\n",
+        "id(x: n): n := x\nf := &(+ . 1n)\n",
         "!^ =>\n    ! print 42n\n",
     ] {
         let parsed = crate::parser::parse(source).unwrap();
@@ -225,6 +225,53 @@ fn authored_suspended_entry_stays_opaque_but_scalar_callees_are_admitted() {
                 .unwrap_err()
                 .message
                 .contains("entry"));
+        },
+    );
+}
+
+#[test]
+fn verifies_reference_ownership_and_indirect_operand_window() {
+    with_image(
+        "add(a:n, b:n):n := + a b\nf := &add\np := @ f 1n\nanswer := @ p (+ 2n 3n)\n",
+        |ir, mut image| {
+            let at = image
+                .code
+                .iter()
+                .position(|x| matches!(x.op, Instruction::Reference { .. }))
+                .unwrap();
+            let Instruction::Reference { dest, function } = image.code[at].op else {
+                unreachable!();
+            };
+            image.code[at].op = Instruction::Reference {
+                dest,
+                function: FunctionId(u32::MAX),
+            };
+            assert!(verify::module(ir, &image).is_err());
+            image.code[at].op = Instruction::Reference { dest, function };
+
+            let site = image
+                .sites
+                .iter_mut()
+                .find(|s| s.callee == Callee::Indirect)
+                .unwrap();
+            site.callee = Callee::Direct(function);
+            assert!(verify::module(ir, &image)
+                .unwrap_err()
+                .message
+                .contains("call target"));
+            let site = image
+                .sites
+                .iter_mut()
+                .find(|s| s.callee == Callee::Direct(function))
+                .unwrap();
+            site.callee = Callee::Indirect;
+
+            let signature = image.callable_types[0].clone();
+            image.callable_types[0] =
+                Type::Fun(Box::new(Type::Prim(Prim::Z)), Box::new(Type::Prim(Prim::N)));
+            assert!(verify::module(ir, &image).is_err());
+            image.callable_types[0] = signature;
+            verify::module(ir, &image).unwrap();
         },
     );
 }

@@ -21,6 +21,7 @@ struct Lower<'a> {
     globals: HashMap<SymbolId, GlobalSlot>,
     decls: Vec<Decl>,
     literal_bytes: usize,
+    callable_types: HashMap<&'a Type, Ty>,
 }
 
 pub(super) fn module(ir: ExecutionIr<'_>) -> Option<ExecutableModule> {
@@ -44,6 +45,7 @@ pub(super) fn module(ir: ExecutionIr<'_>) -> Option<ExecutableModule> {
             constants: Vec::new(),
             sites: Vec::new(),
             types: SCALARS,
+            callable_types: Vec::new(),
             sources: source
                 .arena
                 .iter()
@@ -57,6 +59,7 @@ pub(super) fn module(ir: ExecutionIr<'_>) -> Option<ExecutableModule> {
         globals: HashMap::new(),
         decls: Vec::new(),
         literal_bytes: 0,
+        callable_types: HashMap::new(),
     };
     lower.declare_all()?;
     for index in 0..lower.decls.len() {
@@ -75,7 +78,7 @@ pub(super) fn module(ir: ExecutionIr<'_>) -> Option<ExecutableModule> {
             u16::try_from(registers.len()).ok()?,
         );
         let start = lower.pc();
-        let last = lower.expr(body, &locals, &mut registers, 0)?;
+        let last = lower.expr(body, &locals, &mut registers, 0, None)?;
         if registers[usize::from(last.0)] != result {
             return None;
         }
@@ -93,7 +96,26 @@ pub(super) fn module(ir: ExecutionIr<'_>) -> Option<ExecutableModule> {
     Some(lower.image)
 }
 
-impl Lower<'_> {
+impl<'a> Lower<'a> {
+    fn ty(&mut self, ty: &'a Type) -> Option<Ty> {
+        if let Some(ty) = scalar(ty) {
+            return Some(ty);
+        }
+        if !callable_type(ty) {
+            return None;
+        }
+        if let Some(id) = self.callable_types.get(ty) {
+            return Some(*id);
+        }
+        if self.image.callable_types.len() == MAX_CALLABLE_TYPES {
+            return None;
+        }
+        let id = Ty::Callable(u16::try_from(self.image.callable_types.len()).ok()?);
+        self.image.callable_types.push(ty.clone());
+        self.callable_types.insert(ty, id);
+        Some(id)
+    }
+
     fn declare_all(&mut self) -> Option<()> {
         for (group, defs) in self.source.groups.iter().enumerate() {
             let start = self.decls.len();
@@ -110,15 +132,12 @@ impl Lower<'_> {
                 {
                     return None;
                 }
-                let (formals, signature) = if def.formals.is_empty() {
-                    (Vec::new(), def.scheme.ty.clone())
+                let formals = if def.formals.is_empty() {
+                    Vec::new()
                 } else {
-                    // Signatura's immutable metadata was independently
-                    // derived during HIR admission.
-                    let descriptor = self.source.callable_descriptor(def.body)?;
-                    (descriptor.formals.to_vec(), descriptor.declared.clone())
+                    self.source.callable_descriptor(def.body)?.formals.to_vec()
                 };
-                let mut result = &signature;
+                let mut result = &def.scheme.ty;
                 let mut inputs = Vec::with_capacity(formals.len());
                 for _ in &formals {
                     let Type::Fun(input, remainder) = result else {
@@ -135,6 +154,11 @@ impl Lower<'_> {
                 } else {
                     self.symbols.insert(def.symbol, id);
                 }
+                let result = if formals.is_empty() {
+                    self.ty(result)?
+                } else {
+                    scalar(result)?
+                };
                 self.decls.push(Decl {
                     origin: Origin::Named {
                         group: group as u32,
@@ -143,7 +167,7 @@ impl Lower<'_> {
                     body: def.body,
                     formals,
                     inputs,
-                    result: scalar(result)?,
+                    result,
                 });
             }
             self.image.groups.push(Group {
@@ -171,6 +195,13 @@ impl Lower<'_> {
         Some(())
     }
 
+    fn signature(&self, id: FunctionId) -> Option<&'a Type> {
+        let Origin::Named { group, slot } = self.decls.get(id.0 as usize)?.origin else {
+            return None;
+        };
+        Some(&self.source.groups[group as usize][slot as usize].scheme.ty)
+    }
+
     fn pc(&self) -> Pc {
         Pc(self.image.code.len() as u32)
     }
@@ -190,14 +221,23 @@ impl Lower<'_> {
         locals: &HashMap<SymbolId, Reg>,
         registers: &mut Vec<Ty>,
         depth: usize,
+        assigned: Option<Reg>,
     ) -> Option<Reg> {
         if depth >= MAX_DEPTH {
             return None;
         }
         let node = self.source.node(id);
-        let ty = scalar(&node.ty)?;
-        let dest = Reg(u16::try_from(registers.len()).ok()?);
-        registers.push(ty);
+        let ty = self.ty(&node.ty)?;
+        let dest = if let Some(reg) = assigned {
+            if registers.get(usize::from(reg.0)) != Some(&ty) {
+                return None;
+            }
+            reg
+        } else {
+            let reg = Reg(u16::try_from(registers.len()).ok()?);
+            registers.push(ty);
+            reg
+        };
         self.emit(id, Instruction::Enter)?;
         match &node.kind {
             ExprKind::Literal(literal) => {
@@ -222,37 +262,91 @@ impl Lower<'_> {
                 };
                 self.emit(id, Instruction::Read { dest, binding })?;
             }
+            ExprKind::Reference(Target::Symbol(symbol)) => {
+                let function = *self.symbols.get(symbol)?;
+                if self.signature(function)? != &node.ty {
+                    return None;
+                }
+                self.emit(id, Instruction::Reference { dest, function })?;
+            }
             ExprKind::Call(target, args) => {
                 if node.lift_mode.is_some_and(|mode| mode != LiftMode::Scalar) {
                     return None;
                 }
                 let callee = match target {
-                    Target::Builtin(op) if scalar_kernel(*op) => Callee::Scalar(*op),
+                    Target::Builtin(op)
+                        if scalar_kernel(*op)
+                            && scalar(&node.ty).is_some()
+                            && args
+                                .iter()
+                                .all(|arg| scalar(&self.source.node(*arg).ty).is_some()) =>
+                    {
+                        Callee::Scalar(*op)
+                    }
+                    Target::Builtin(CoreOp::Apply) => {
+                        let [callee, operand] = args.as_slice() else {
+                            return None;
+                        };
+                        let signature = &self.source.node(*callee).ty;
+                        let Type::Fun(input, output) = signature else {
+                            return None;
+                        };
+                        if !callable_type(signature)
+                            || **input != self.source.node(*operand).ty
+                            || **output != node.ty
+                        {
+                            return None;
+                        }
+                        Callee::Indirect
+                    }
                     Target::Symbol(symbol) => {
                         let target = *self.symbols.get(symbol)?;
                         let decl = &self.decls[target.0 as usize];
-                        if args.len() != decl.formals.len() {
+                        if args.len() > decl.formals.len() || args.is_empty() {
+                            return None;
+                        }
+                        let signature = self.signature(target)?;
+                        if node
+                            .callee_type
+                            .as_ref()
+                            .is_some_and(|checked| checked != signature)
+                        {
+                            return None;
+                        }
+                        let mut result = signature;
+                        for arg in args {
+                            let Type::Fun(input, next) = result else {
+                                return None;
+                            };
+                            if **input != self.source.node(*arg).ty {
+                                return None;
+                            }
+                            result = next;
+                        }
+                        if *result != node.ty {
                             return None;
                         }
                         Callee::Direct(target)
                     }
                     _ => return None,
                 };
+                let operands = OperandWindow::new(registers.len(), args.len())?;
+                for arg in args {
+                    registers.push(self.ty(&self.source.node(*arg).ty)?);
+                }
                 let site = CallId(self.image.sites.len() as u32);
                 self.image.sites.push(CallSite {
                     callee,
-                    operands: Box::new([]),
+                    operands,
                     lift: node.lift_mode,
                     evidence: node.evidence.clone(),
                 });
                 if matches!(callee, Callee::Direct(_)) {
                     self.emit(id, Instruction::Resolve(site))?;
                 }
-                let operands: Box<[_]> = args
-                    .iter()
-                    .map(|arg| self.expr(*arg, locals, registers, depth + 1))
-                    .collect::<Option<_>>()?;
-                self.image.sites[site.0 as usize].operands = operands;
+                for (&arg, reg) in args.iter().zip(operands.iter()) {
+                    self.expr(arg, locals, registers, depth + 1, Some(reg))?;
+                }
                 self.emit(id, Instruction::Call { dest, site })?;
             }
             ExprKind::Cases {
@@ -261,17 +355,17 @@ impl Lower<'_> {
             } => {
                 let mut joins = Vec::with_capacity(branches.len());
                 for (predicate, arm) in branches {
-                    let cond = self.expr(*predicate, locals, registers, depth + 1)?;
+                    let cond = self.expr(*predicate, locals, registers, depth + 1, None)?;
                     let branch = self.emit(id, Instruction::BranchFalse { cond, next: Pc(0) })?;
                     self.emit(id, Instruction::TailArm)?;
-                    let source = self.expr(*arm, locals, registers, depth + 1)?;
+                    let source = self.expr(*arm, locals, registers, depth + 1, None)?;
                     self.emit(id, Instruction::Move { dest, source })?;
                     joins.push(self.emit(id, Instruction::Jump(Pc(0)))?);
                     let next = self.pc();
                     self.image.code[branch.0 as usize].op = Instruction::BranchFalse { cond, next };
                 }
                 self.emit(id, Instruction::TailArm)?;
-                let source = self.expr(*otherwise, locals, registers, depth + 1)?;
+                let source = self.expr(*otherwise, locals, registers, depth + 1, None)?;
                 self.emit(id, Instruction::Move { dest, source })?;
                 let join = self.pc();
                 for jump in joins {
