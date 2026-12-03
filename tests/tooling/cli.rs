@@ -231,6 +231,67 @@ b := form [2n] [3r 4r]
 }
 
 #[test]
+fn execution_metrics_are_opt_in_and_do_not_replay_or_change_checked_work() {
+    use std::collections::BTreeMap;
+    fn metrics(output: &[u8]) -> BTreeMap<&str, usize> {
+        text(output)
+            .lines()
+            .filter_map(|line| {
+                let (key, value) = line.split_once('\t')?;
+                Some((key, value.parse().ok()?))
+            })
+            .collect()
+    }
+
+    let file = script(
+        r#"
+add(x:z, y:z):z := + x y
+partial := @ add 3z
+!^ =>
+    ! print +/ (@: partial (.. 1z 4z))
+"#,
+    );
+    let invoke = |observed: bool, budget: &str| {
+        flux()
+            .env("FLUX_EXECUTION_METRICS", if observed { "1" } else { "0" })
+            .env("FLUX_MACHINA_METRICS", "1")
+            .env("FLUX_MAX_WORK", budget)
+            .arg("phases")
+            .arg(file.join("test.flx"))
+            .output()
+            .unwrap()
+    };
+    let plain = invoke(false, "1000000");
+    let observed = invoke(true, "1000000");
+    assert!(plain.status.success(), "{}", text(&plain.stderr));
+    assert_eq!(plain.status, observed.status);
+    assert_eq!(observed.stdout, b"22\n");
+    assert_eq!(plain.stdout, observed.stdout);
+    let before = metrics(&plain.stderr);
+    let after = metrics(&observed.stderr);
+    assert!(!before.contains_key("hir_dispatches"));
+    assert_eq!(before["work_units"], after["work_units"]);
+    for key in [
+        "hir_dispatches",
+        "lexical_lookups",
+        "lexical_frame_probes",
+        "lexical_value_clones",
+        "type_queries",
+        "call_preparations",
+        "direct_value_buffers",
+        "user_closure_builds",
+    ] {
+        assert!(after[key] > 0, "{key}");
+    }
+    assert_eq!(after["partial_backings"], 1);
+    let exhausted = invoke(false, "1");
+    let exhausted_observed = invoke(true, "1");
+    assert!(!exhausted.status.success());
+    assert_eq!(exhausted.status, exhausted_observed.status);
+    assert_eq!(exhausted.stderr, exhausted_observed.stderr);
+}
+
+#[test]
 fn profile_reports_resources_without_replaying_io_or_masking_exit_status() {
     use std::collections::BTreeMap;
 

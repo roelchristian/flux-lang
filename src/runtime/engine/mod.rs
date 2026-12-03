@@ -17,6 +17,9 @@ mod evidence;
 mod execution;
 mod frames;
 mod host;
+mod measure;
+#[doc(hidden)]
+pub use measure::ExecutionMetrics;
 mod ordered;
 mod primitives;
 mod projected_sort;
@@ -34,10 +37,11 @@ pub use host::{
     PresentedOutput, ResourceMetrics,
 };
 pub(crate) use host::{
-    run_measured_prevalidated, run_options_prevalidated, run_profiled_prevalidated,
-    run_with_host_cancellation_prevalidated, run_with_host_options_prevalidated,
-    view_options_prevalidated, view_presented_with_host_options_prevalidated,
-    view_timed_with_host_options_prevalidated, view_with_host_options_prevalidated,
+    run_execution_measured_prevalidated, run_measured_prevalidated, run_options_prevalidated,
+    run_profiled_prevalidated, run_with_host_cancellation_prevalidated,
+    run_with_host_options_prevalidated, view_options_prevalidated,
+    view_presented_with_host_options_prevalidated, view_timed_with_host_options_prevalidated,
+    view_with_host_options_prevalidated,
 };
 pub(super) use primitives::operation_arity;
 
@@ -77,9 +81,17 @@ pub(in crate::hir_eval) struct Eval<'a> {
     suppress_dag: bool,
     pub(in crate::hir_eval) numerical_metrics: Option<NumericalMetrics>,
     resource_watermarks: Option<ResourceWatermarks>,
+    execution_metrics: Option<&'a measure::Counters>,
 }
 
 impl Eval<'_> {
+    #[inline]
+    fn record(&self, event: measure::Event) {
+        if let Some(counters) = self.execution_metrics {
+            counters.record(event);
+        }
+    }
+
     /// Opaque native calls are synchronous Rust bridges; they cannot be
     /// trampolined as if they were ordinary checked user tail transfers.
     /// Bound *additional* native stack use since host entry, leaving room
@@ -150,8 +162,10 @@ impl Eval<'_> {
         mut env: usize,
         symbol: SymbolId,
     ) -> Option<&V> {
+        self.record(measure::Event::LexicalLookup);
         loop {
             let frame = self.frames.get(env)?;
+            self.record(measure::Event::LexicalProbe);
             if let Some(value) = frame.ready.get(&symbol) {
                 return Some(value);
             }
@@ -161,7 +175,10 @@ impl Eval<'_> {
 
     fn load(&self, env: usize, symbol: SymbolId, span: Span) -> R<V> {
         self.ready_numeric(env, symbol)
-            .cloned()
+            .map(|value| {
+                self.record(measure::Event::LexicalClone);
+                value.clone()
+            })
             .ok_or_else(|| error(span, "value used before initialization"))
     }
     fn define_fun(&mut self, d: &Definition, env: usize) -> R<()> {
@@ -174,6 +191,7 @@ impl Eval<'_> {
             open_rows: contains_open_row(&d.scheme.ty),
             shape_contracts: self.p.shape_contracts(d.symbol).cloned(),
         };
+        self.record(measure::Event::UserClosure);
         self.put(env, d.symbol, function(code), d.span)
     }
     fn make_variant(&mut self, id: SymbolId, fields: Vec<V>, span: Span) -> R<V> {
