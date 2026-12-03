@@ -344,6 +344,24 @@ structural evidence frames. The pre-existing `instance_frames` is their
 total, not a heap allocation count. Runtime shape obligations, lexical
 constructor order, and host enforcement happen at their existing boundaries.
 
+### Checked invocation storage
+
+The application protocol accepts an owned buffer or inline storage for zero,
+one, or two argument values and their checked input types. Direct named
+calls and native callbacks use the same path. Primitive dispatch still
+receives owned arguments when needed, and an escaping partial application
+retains an immutable, charged prefix. The ABI neither changes lexical arity
+nor precomputes any operand.
+
+A monomorphic binary user call can skip the intermediate partial when the
+admitted descriptor, checked operand/result types and any specialization
+agree on primitive types, with no bound prefix or shape contract. Both
+application checkpoints still occur in order, before and after the second
+cell is obtained when a native operation supplies it. A callable that runs
+its first stage to compute its second stage keeps ordinary curried dispatch.
+Logical work and cancellation charges do not depend on whether the transient
+prefix needed heap storage.
+
 ## Array shape refinements
 
 Forma's opt-in shape pass runs after canonical element-type inference. It keys

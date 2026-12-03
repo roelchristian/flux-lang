@@ -66,4 +66,7 @@ counters! {
     partial_backings: PartialBacking,
     shared_callable_copies: SharedCallableCopy,
     user_closure_builds: UserClosure,
+    inline_user_value_bundles: InlineUserValues,
+    inline_user_type_bundles: InlineUserTypes,
+    elided_scalar_prefixes: ElidedScalarPrefix,
 }

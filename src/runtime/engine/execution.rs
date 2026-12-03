@@ -1,8 +1,10 @@
 //! Strict expression, block, pattern and suspended-action execution.
 use super::{
+    application::scalar_dyadic_prefix,
     array_builder,
+    call_args::CallArgs,
     control::{succeeded, Control, Failure},
-    evidence::{dynamic_schema_operation, result_type},
+    evidence::{dynamic_schema_operation, fun_arg, result_type},
     primitives::witnessed_op,
     Eval,
 };
@@ -194,13 +196,24 @@ impl Eval<'_> {
                     | Target::Projection(_)
                     | Target::Constructor(_) => None,
                 };
-                if !ids.is_empty() {
-                    self.record(Event::DirectValueBuffer);
-                }
-                let mut args = Vec::with_capacity(ids.len());
-                for &operand in ids {
-                    args.push(self.eval(operand, env)?);
-                }
+                let args = if ids.len() <= 2
+                    && matches!(
+                        target,
+                        Target::Symbol(_)
+                            | Target::NominalContext(..)
+                            | Target::Builtin(CoreOp::Apply | CoreOp::ApplyTuple)
+                    ) {
+                    CallArgs::try_from_exact(ids.iter().map(|&operand| self.eval(operand, env)))?
+                } else {
+                    if !ids.is_empty() {
+                        self.record(Event::DirectValueBuffer);
+                    }
+                    let mut values = Vec::with_capacity(ids.len());
+                    for &operand in ids {
+                        values.push(self.eval(operand, env)?);
+                    }
+                    CallArgs::Owned(values)
+                };
                 self.dispatch_call(id, env, f, args, mark)
             }
             _ => self.eval_noncall(id, env),
@@ -212,7 +225,7 @@ impl Eval<'_> {
         id: ExprId,
         env: usize,
         f: Option<V>,
-        args: Vec<V>,
+        args: CallArgs<V>,
         mark: &mut usize,
     ) -> R<Evaluation> {
         let p = self.p;
@@ -222,9 +235,7 @@ impl Eval<'_> {
             return Err(invariant(s, "missing checked call target"));
         };
         let arg_types = |eval: &Self| {
-            ids.iter()
-                .map(|id| eval.type_at(&p.node(*id).ty, env))
-                .collect::<Vec<_>>()
+            CallArgs::from_exact(ids.iter().map(|id| eval.type_at(&p.node(*id).ty, env)))
         };
         if matches!(
             &n.evidence,
@@ -246,11 +257,14 @@ impl Eval<'_> {
                 &output,
                 self,
                 s,
+                callable.is_none(),
                 |eval, cells, item| match (target, &callable) {
                     (Target::Symbol(_), Some(f)) => {
-                        eval.apply_checked(f.clone(), cells, None, Some(item.clone()), s)
+                        eval.apply_args(f.clone(), cells, None, Some(item.clone()), s)
                     }
-                    (Target::Builtin(op), _) => eval.core(*op, cells, item, None, None, s),
+                    (Target::Builtin(op), _) => {
+                        eval.core(*op, cells.into_vec(), item, None, None, s)
+                    }
                     _ => Err(invariant(s, "invalid checked scalar lift target")),
                 },
             )
@@ -258,17 +272,39 @@ impl Eval<'_> {
         }
         Ok(Evaluation::Value(match target {
             Target::Builtin(CoreOp::Apply | CoreOp::ApplyTuple) => {
-                let [f, arg]: [V; 2] = args
-                    .try_into()
-                    .map_err(|_| error(s, "invalid typed application"))?;
+                let [f, arg] = match args {
+                    CallArgs::Binary(values) => values,
+                    _ => return Err(error(s, "invalid typed application")),
+                };
                 let input = self.type_at(&p.node(ids[1]).ty, env);
                 let output = self.type_at(&n.ty, env);
                 if matches!(target, Target::Builtin(CoreOp::ApplyTuple)) {
                     let (V::Tuple(v), Type::Tuple(types)) = (arg, input) else {
                         return Err(error(s, "@@ expects a checked tuple bundle"));
                     };
-                    let mut f = f;
                     let sig = self.type_at(&p.node(ids[0]).ty, env);
+                    if let ([first, second], [a, b]) = (&v[..], types.as_slice()) {
+                        // As in callback application, only a proven inert
+                        // prefix may be elided. Keep both application ticks
+                        // and the second stage's tail/shape return policy.
+                        if scalar_dyadic_prefix(&f, a, b, &output)
+                            && fun_arg(&sig, 0) == Some(a)
+                            && fun_arg(&sig, 1) == Some(b)
+                            && result_type(&sig, 2) == &output
+                        {
+                            let first = first.clone();
+                            self.elide_scalar_prefix(s)?;
+                            return self.prepare_apply(
+                                f,
+                                CallArgs::Binary([first, second.clone()]),
+                                Some(CallArgs::Binary([a.clone(), b.clone()])),
+                                Some(output),
+                                s,
+                                Some(mark),
+                            );
+                        }
+                    }
+                    let mut f = f;
                     for (i, (operand, actual)) in v.iter().zip(types).enumerate() {
                         let next = result_type(&sig, i + 1);
                         let result = if i + 1 == v.len() {
@@ -279,8 +315,8 @@ impl Eval<'_> {
                         if i + 1 == v.len() {
                             return self.prepare_apply(
                                 f,
-                                vec![operand.clone()],
-                                Some(vec![actual]),
+                                CallArgs::unary(operand.clone()),
+                                Some(CallArgs::unary(actual)),
                                 Some(result),
                                 s,
                                 Some(mark),
@@ -292,8 +328,8 @@ impl Eval<'_> {
                 } else {
                     return self.prepare_apply(
                         f,
-                        vec![arg],
-                        Some(vec![input]),
+                        CallArgs::unary(arg),
+                        Some(CallArgs::unary(input)),
                         Some(output),
                         s,
                         Some(mark),
@@ -309,7 +345,7 @@ impl Eval<'_> {
                 if let Some(op) = witnessed_op(*op) {
                     self.witnessed_core(
                         op,
-                        args,
+                        args.into_vec(),
                         &arg_types(self),
                         &ty,
                         n.table_schema.as_ref(),
@@ -324,7 +360,7 @@ impl Eval<'_> {
                     };
                     self.core(
                         *op,
-                        args,
+                        args.into_vec(),
                         &ty,
                         layout.as_ref().or(n.table_schema.as_ref()),
                         n.lift_mode,
@@ -341,7 +377,14 @@ impl Eval<'_> {
                     ContextualMethod::Ordered(owner) => {
                         let output = self.type_for_dispatch(&n.ty, env);
                         return self
-                            .ordered_context(*op, &owner, args, &arg_types(self), &output, s)
+                            .ordered_context(
+                                *op,
+                                &owner,
+                                args.into_vec(),
+                                &arg_types(self),
+                                &output,
+                                s,
+                            )
                             .map(Evaluation::Value);
                     }
                     ContextualMethod::Source(method) => {
@@ -360,14 +403,14 @@ impl Eval<'_> {
                 };
                 let output = self.type_for_dispatch(&n.ty, env);
                 if let Some(op) = witnessed_op(op) {
-                    self.witnessed_core(op, args, &arg_types(self), &output, None, s)?
+                    self.witnessed_core(op, args.into_vec(), &arg_types(self), &output, None, s)?
                 } else {
-                    self.core(op, args, &output, None, None, s)?
+                    self.core(op, args.into_vec(), &output, None, None, s)?
                 }
             }
             Target::OrderedContext(op, owner) => {
                 let output = self.type_for_dispatch(&n.ty, env);
-                self.ordered_context(*op, owner, args, &arg_types(self), &output, s)?
+                self.ordered_context(*op, owner, args.into_vec(), &arg_types(self), &output, s)?
             }
             Target::NominalContext(_, method) => {
                 let callable = self.load(0, *method, s)?;
@@ -382,9 +425,10 @@ impl Eval<'_> {
                     Some(mark),
                 );
             }
-            Target::Constructor(id) => self.make_variant(*id, args, s)?,
+            Target::Constructor(id) => self.make_variant(*id, args.into_vec(), s)?,
             Target::Projection(field) => {
                 let [v]: [V; 1] = args
+                    .into_vec()
                     .try_into()
                     .map_err(|_| error(s, "invalid projection operand count"))?;
                 projection(field, v, s)?

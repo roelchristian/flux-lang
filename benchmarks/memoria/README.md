@@ -126,3 +126,33 @@ ledger test.
 | recursive-scalar | 517 | 514 | 2 | 0 |
 | recursive-aggregate | 1,048 | 1,035 | 12 | 1,526 |
 | repeated-records | 1,031 | 1,028 | 2 | 512 |
+
+### Applicatio call storage
+
+`benchmarks/memoria/applicatio.flx` verifies its output via its exit status
+and contains 2,000 unary and 2,000 binary scalar callback invocations, an
+explicit counted application, and ordinary direct/indirect calls. It performs
+no output rendering. For two locked binaries on the same source, use:
+
+```sh
+FLUX_OPTIMIZE=0 FLUX_EXECUTION_METRICS=1 FLUX_MACHINA_METRICS=1   ./flux phases benchmarks/memoria/applicatio.flx
+```
+
+Example Rust 1.85 Linux development build, before and after Applicatio
+(with admitted Signatura callables in both, before Testimonium integration):
+
+| Event | Before | After |
+|---|---:|---:|
+| Direct value buffers (includes arithmetic primitive dispatch) | 4,018 | 4,014 |
+| Checked unary value buffers | 4,001 | 0 |
+| Partial backing allocations | 2,001 | 0 |
+| Inline saturated user value bundles | — | 4,004 |
+| Inline saturated user input-type bundles | — | 4,004 |
+| Elided inert scalar prefixes | — | 2,001 |
+| Application checkpoints | 6,005 | 6,005 |
+| Logical work units | 26,070 | 26,070 |
+
+The table describes events, not throughput or all allocations. Scalar
+result types and actual checked operand types are consulted before elision.
+General curried calls, shaped calls and retained partials remain covered by
+their existing representation and checks. No timings are claimed.
