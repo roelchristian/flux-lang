@@ -338,6 +338,22 @@ fn profile_reports_resources_without_replaying_io_or_masking_exit_status() {
     assert!(metrics["tracked_cumulative_bytes"] >= metrics["tracked_peak_bytes"]);
     assert!(metrics["frame_arena_cumulative_bytes"] > 0);
     assert!(metrics["text_cumulative_bytes"] > 0);
+    assert!(metrics["reservation_acquires"] > 0);
+    assert_eq!(
+        metrics["tracked_cumulative_bytes"],
+        metrics["tracked_live_bytes"] + metrics["reservation_released_bytes"]
+    );
+    for name in [
+        "value",
+        "frame",
+        "function",
+        "callable_instance",
+        "bound_args",
+    ] {
+        let bytes = metrics[format!("layout_{name}_bytes").as_str()];
+        let align = metrics[format!("layout_{name}_align").as_str()];
+        assert!(align.is_power_of_two() && bytes >= align && bytes % align == 0);
+    }
     assert_eq!(
         metrics["tracked_cumulative_bytes"],
         metrics["frame_arena_cumulative_bytes"]

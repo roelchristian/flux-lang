@@ -23,12 +23,39 @@ enum Leases {
 impl<T> Clone for SharedValues<T> {
     fn clone(&self) -> Self {
         Self {
-            backing: Rc::clone(&self.backing),
+            backing: self.share_backing(),
             start: self.start,
         }
     }
 }
 impl<T> SharedValues<T> {
+    fn share_backing(&self) -> Rc<Payload<T>> {
+        if super::PROFILE_ALLOCATIONS.get() {
+            self.record_shared_alias();
+        }
+        Rc::clone(&self.backing)
+    }
+
+    #[cold]
+    fn record_shared_alias(&self) {
+        match self.backing.memory.get() {
+            Some(Leases::Slots { _lease } | Leases::NamesAndSlots { _lease }) => {
+                _lease.record_shared_alias();
+            }
+            // A grouped backing can contain multiple leases; count at most
+            // one increment and attribute it to its first positive lease.
+            Some(Leases::Adopted { _leases }) => {
+                if let Some(lease) = _leases
+                    .iter()
+                    .find(|lease| lease.reservation.as_ref().is_some_and(|(_, n)| *n > 0))
+                {
+                    lease.record_shared_alias();
+                }
+            }
+            None => {}
+        }
+    }
+
     /// Freeze a growable buffer without moving its elements or reserving its
     /// slots again. The reservation follows the last alias of this backing.
     pub(in crate::hir_eval) fn from_tracked(values: TrackedVec<T>) -> Self {
@@ -76,7 +103,7 @@ impl<T> SharedValues<T> {
             return None;
         }
         Some(Self {
-            backing: Rc::clone(&self.backing),
+            backing: self.share_backing(),
             start: self.start + skip,
         })
     }
@@ -253,6 +280,26 @@ mod tests {
         assert_eq!(available_memory(), 0);
         drop(other);
         assert_eq!(available_memory(), 24);
+    }
+
+    #[test]
+    fn profiling_counts_actual_tracked_backing_aliases_once_each() {
+        let scope = super::super::enter_profiled(RuntimeOptions::default()).unwrap();
+        let values: SharedValues<u64> = vec![1, 2, 3].into();
+        let untracked = values.clone();
+        assert_eq!(scope.allocation_events().tracked_shared_aliases, 0);
+        values.track().unwrap();
+        let clone = values.clone();
+        let view = values.suffix_view(1, |_| true).unwrap();
+        assert_eq!(scope.allocation_events().tracked_shared_aliases, 2);
+        assert_eq!(scope.allocation_events().reservation_acquires, 1);
+        drop((values, clone, view));
+        assert_eq!(scope.tracked_live_bytes(), 24);
+        assert_eq!(scope.allocation_events().reservation_releases, 0);
+        drop(untracked);
+        assert_eq!(scope.tracked_live_bytes(), 0);
+        assert_eq!(scope.allocation_events().reservation_releases, 1);
+        assert_eq!(scope.allocation_events().released_bytes, 24);
     }
 
     #[test]
