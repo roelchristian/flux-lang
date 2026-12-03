@@ -8,7 +8,8 @@ policy	scalar-payload	native-owned	On admitted closed scalar calls only: the VM 
 policy	native-site	native-owned	A verified whole-value native call site can be entered by an eligible VM island; the native kernel owns the operation, not startup, callbacks or the entire program.	src/compiler/hir/kernel_call.rs	impl NativeKernelSite {
 policy	closed-optional	native-owned	Only injection, presence and unwrap for one Optional layer over an admitted scalar. No abstract dictionaries, nested payloads, actions or callbacks.	src/compiler/hir/kernel_call.rs	fn closed_optional_signature(
 policy	optional-value	mixed	The existing Optional value may cross opt-in VM registers with a single scalar payload; other carriers and nested, opaque or effectful payloads retain their existing owners.	src/compiler/hir/kernel_call.rs	fn optional_scalar(
-policy	entry	mixed	Execution reaches the shared host entry. The host installs globals and orders their initializers; the checked HIR driver handles non-closed roots. Opt-in images may execute eligible bodies and the separately admitted closed-root route.	src/runtime/engine/host.rs	eval.execute(v, program.node(id).span)
+policy	entry	mixed	Execution reaches the shared host entry. The verified startup schedule may own scalar initializers; the host otherwise installs globals and orders their initializers through the reference path. The checked HIR driver still handles non-closed roots.	src/runtime/engine/host.rs	eval.execute(v, program.node(id).span)
+policy	startup-claim	mixed	The full scalar image and independently verified lexical schedule must cover every scalar initializer before any startup work. Claimed startup runs initializers directly in VM, with a reference-entry tripwire; other cohorts retain reference startup.	src/runtime/engine/initium.rs	let value = scalar_vm::run(
 policy	select	mixed	Reference construction, shell, arm selection, frame or continuation orchestration remains outside the VM; an admitted body or selected edge may enter it.	src/runtime/engine/scalar_vm.rs	fn eligible_edge(
 policy	leaf	mixed	On eligible, independently admitted scalar expressions the register loop schedules the expression; other types/shapes or the ordinary backend use HIR.	src/compiler/hir/executable/lower.rs	ExprKind::Cases {
 policy	scalar-value	mixed	Eligible scalar values cross VM registers using the existing runtime representation and guards. Representability is not VM ownership of every producer or consumer.	src/runtime/engine/scalar_vm.rs	Instruction::Constant { dest, value }
@@ -265,6 +266,7 @@ cli.commands	noexec	check doc fmt hir interface migrate plan
 boundary.entry	entry	file interactive named-repl
 
 boundary.runtime	entry	evaluate-entry initialize
+boundary.runtime	startup-claim	verified-startup
 boundary.runtime	ref	force-entry install-callables
 boundary.runtime	closed-action-edge	force-closed-entry
 
