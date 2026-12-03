@@ -842,9 +842,14 @@ impl<'a> Lower<'a> {
                 )?;
             }
             ExprKind::Call(target, args) => {
-                let packed_replay = if node.lift_mode.is_some_and(|mode| mode != LiftMode::Scalar) {
+                let native_lift = if node.lift_mode.is_some_and(|mode| mode != LiftMode::Scalar) {
                     let (owner, root, _) = self.active_owner.as_ref()?;
-                    Some(ready_packed::replay_site(self.source, *owner, *root, id)?)
+                    Some(self.image.lifted_native_site(
+                        ExecutionIr::from_prepared(self.source),
+                        *owner,
+                        *root,
+                        id,
+                    )?)
                 } else {
                     None
                 };
@@ -993,8 +998,12 @@ impl<'a> Lower<'a> {
                         } else {
                             Callee::Native(
                                 self.image
-                                    .post_operand_site(ExecutionIr::from_prepared(self.source), id)
-                                    .or(packed_replay)?,
+                                    .post_operand_site(
+                                        ExecutionIr::from_prepared(self.source),
+                                        self.active_owner.as_ref()?.0,
+                                        id,
+                                    )
+                                    .or(native_lift)?,
                             )
                         }
                     }
@@ -1420,7 +1429,7 @@ impl<'a> Lower<'a> {
                     .is_some()
                 || self
                     .image
-                    .post_operand_site(ExecutionIr::from_prepared(self.source), body)
+                    .post_operand_site(ExecutionIr::from_prepared(self.source), origin, body)
                     .is_some();
             if !admitted {
                 return;

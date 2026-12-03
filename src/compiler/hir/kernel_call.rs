@@ -79,6 +79,7 @@ impl<'hir> KernelCallDescriptor<'hir> {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum KernelFamily {
     Dense,
+    OrdinaryDenseUnary,
     StartupData,
     Spectrum,
     Query,
@@ -113,15 +114,7 @@ impl NativeKernelSite {
         let ty = |id| &ir.program().node(id).ty;
         let primitive = |ty: &Type| matches!(ty, Type::Prim(_));
         let valid = match (operation, call.operands()) {
-            (CoreOp::ArrayForm, [dims, items]) => {
-                matches!(ty(*dims), Type::Seq(item) if **item == Type::Prim(Prim::N))
-                    && matches!(ty(*items), Type::Seq(item)
-                        if primitive(item) && node.ty.array_element() == Some(item))
-                    && !matches!(
-                        ir.program().node(*items).kind,
-                        ExprKind::Call(Target::Builtin(CoreOp::Range), _)
-                    )
-            }
+            (CoreOp::ArrayForm, [dims, items]) => closed_sequence_form(ir, &call, *dims, *items),
             (CoreOp::TableFrom, [cols]) => match (ty(*cols), &node.ty) {
                 (Type::Record(input), Type::Table(output)) => match output.as_ref() {
                     Type::Record(output)
@@ -150,6 +143,76 @@ impl NativeKernelSite {
                 origin,
                 operation,
                 family: KernelFamily::StartupData,
+            })
+    }
+
+    /// One ordinary ArrayForm inside a verified action owner. The caller
+    /// independently verifies that both operands finish in authored order
+    /// before invoking the same checked kernel as HIR. This site is not an
+    /// eager initializer and cannot select the HIR form-range shortcut.
+    pub(crate) fn admit_action_form(ir: ExecutionIr<'_>, origin: ExprId) -> Option<Self> {
+        use crate::builtins::{Availability, Effect};
+        use crate::core::semantics::CallbackBehavior;
+
+        let call = ir.kernel_call(origin)?;
+        let &[dims, items] = call.operands() else {
+            return None;
+        };
+        let spec = crate::builtins::for_operation(CoreOp::ArrayForm)?;
+        let p = ir.program();
+        let inputs = [&p.node(dims).ty, &p.node(items).ty];
+        let contract = spec.execution_contract(&inputs, call.result(), None);
+        (call.operation() == CoreOp::ArrayForm
+            && spec.arity == inputs.len()
+            && spec.availability == Availability::Runtime
+            && call.lift().is_none()
+            && call.schema().is_none()
+            && call.source.callee_type.is_none()
+            && call.result() == &call.source.ty
+            && closed_sequence_form(ir, &call, dims, items)
+            && matches!(&call.source.evidence, Some(Operation::Builtin(name))
+                if crate::builtins::lookup(name).and_then(|entry| entry.op)
+                    == Some(CoreOp::ArrayForm))
+            && contract.effect == Effect::Pure
+            && contract.callbacks == CallbackBehavior::NoCallbacks)
+            .then_some(Self {
+                origin,
+                operation: CoreOp::ArrayForm,
+                family: KernelFamily::Dense,
+            })
+    }
+
+    /// Ordinary post-operand negation, without a producer or replay claim.
+    /// Each authored operator still enters, invokes its checked kernel and
+    /// finishes separately. This proof intentionally covers only real arrays.
+    pub(crate) fn admit_dense_negate(ir: ExecutionIr<'_>, origin: ExprId) -> Option<Self> {
+        use crate::builtins::{Availability, Effect};
+        use crate::core::semantics::CallbackBehavior;
+
+        let call = ir.kernel_call(origin)?;
+        let &[operand] = call.operands() else {
+            return None;
+        };
+        let spec = crate::builtins::for_operation(CoreOp::Negate)?;
+        let input = &ir.program().node(operand).ty;
+        let contract = spec.execution_contract(&[input], call.result(), call.lift());
+        (call.operation() == CoreOp::Negate
+            && spec.arity == 1
+            && spec.availability == Availability::Runtime
+            && call.lift() == Some(LiftMode::LeftArray)
+            && call.schema().is_none()
+            && call.source.callee_type.is_none()
+            && input.array_element() == Some(&Type::Prim(Prim::R))
+            && input == &call.source.ty
+            && matches!(&call.source.evidence, Some(Operation::Numeric { operator, result })
+                if result == input && crate::builtins::lookup(operator)
+                    .and_then(|entry| entry.op) == Some(CoreOp::Negate))
+            && contract.effect == Effect::Pure
+            && contract.callbacks == CallbackBehavior::NoCallbacks)
+            .then_some(Self {
+                origin,
+                operation: CoreOp::Negate,
+                family: KernelFamily::OrdinaryDenseUnary,
             })
     }
 
@@ -250,6 +313,25 @@ impl NativeKernelSite {
             family,
         })
     }
+}
+
+/// Shape and strict input are separately evaluated before this ordinary
+/// kernel checks their volume agreement. A directly authored Range instead
+/// has its own pre-operand optimization, not a compatible constructor site.
+fn closed_sequence_form(
+    ir: ExecutionIr<'_>,
+    call: &KernelCallDescriptor<'_>,
+    dims: ExprId,
+    items: ExprId,
+) -> bool {
+    let p = ir.program();
+    matches!(&p.node(dims).ty, Type::Seq(item) if **item == Type::Prim(Prim::N))
+        && matches!(&p.node(items).ty, Type::Seq(item)
+            if matches!(**item, Type::Prim(_)) && call.source.ty.array_element() == Some(item))
+        && !matches!(
+            p.node(items).kind,
+            ExprKind::Call(Target::Builtin(CoreOp::Range), _)
+        )
 }
 
 /// The fixed linear-algebra witness also checks the typed result and nominal

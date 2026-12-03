@@ -33,6 +33,8 @@ policy	seeded-edge	vm-owned	A verified seed/scan callback return uses the same o
 policy	actio-context	mixed	Only independently verified lexical producers and closed unary callbacks over contextual pure/map/bind in a complete action image. Guarded read/console leaves support that cohort, not general ordinary images.	src/compiler/hir/executable/action.rs	impl ContextSite {
 policy	actio-context-edge	vm-owned	A parked native cursor owns one callback or block return on Reditus' existing ordered stack; only its exact caller and authored destination may resume it.	src/runtime/engine/scalar_vm/context_action.rs	fn return_context(
 policy	actio-context-leaf	mixed	The admitted whole contextual image owns sequencing; the exact callback-free file-read and console leaves receive current authority, effects and cancellation from the existing native adapter.	src/runtime/engine/execution.rs	fn execute_context_leaf(
+policy	action-form	mixed	Explicit VM admission of a source-proved ArrayForm inside a verified action body consumes already returned strict dimensions and primitive cells through the shared checked kernel. The eager proof stays separate; the form-range rewrite and arbitrary deferred producers are not admitted here.	src/compiler/hir/kernel_call.rs	fn admit_action_form(
+policy	ordinary-dense-unary	mixed	Only exact real-array unary Negate enrolled in an explicit verified action image. Its authored input returns before shared native execution; ordinary Finish preserves source order and guards. Not a ready plan, fused activation or Preview path.	src/compiler/hir/kernel_call.rs	fn admit_dense_negate(
 policy	effect-cursor	native-owned	Iterative forcing protocol only; callback invocation, host effects and nested HIR expression evaluation retain their respective owners.	src/runtime/engine/contexts.rs	fn interpret_suspension(
 policy	stream-protocol	native-owned	Native stream plan, cursor or pull transition only. Deferred callbacks use the existing checked application machinery.	src/stdlib/streams.rs	fn pull(
 policy	query-plan	native-owned	Native materialization of an already constructed plan, not the upstream table or any internally invoked callback.	src/runtime/relational/query/mod.rs	fn evaluate_stage(
@@ -83,6 +85,7 @@ hir.Literal	scalar-value	Bool Char Integer Numeric Unit
 
 operation.CoreOp	actio-context	ActionBind ActionBindOptional ActionBindResult ActionMap ActionMapOptional ActionMapResult ActionPure
 operation.CoreOp	actio-context-leaf	IoPrint IoRead
+operation.CoreOp	action-form	ArrayForm
 operation.CoreOp	core-gap	ActOptApply ActOptBind ActOptCollect ActOptFromInner ActOptLift ActOptMap ActOptPure
 operation.CoreOp	core-gap	ActOptRecover ActOptTraverse ActOptUnwrap ActOptWrap ActResApply ActResBind ActResCollect
 operation.CoreOp	core-gap	ActResFromInner ActResLift ActResMap ActResPure ActResRecover ActResTraverse ActResUnwrap ActResWrap
@@ -91,7 +94,7 @@ operation.CoreOp	core-gap	ActionCollect ActionCollectOptional ActionCollectResul
 operation.CoreOp	core-gap	ActionTraverse ActionTraverseOptional
 operation.CoreOp	core-gap	ActionTraverseResult Aggregate AlignedMap All AntiJoin Any ApplyTuple ArrayAt
 operation.CoreOp	core-gap	ArrayBindVector ArrayCartesianMany ArrayContract ArrayConvolve ArrayDerivedContract ArrayDiag
-operation.CoreOp	core-gap	ArrayFold ArrayFoldAxes ArrayForm ArrayGather ArrayGet ArrayGrade ArrayInclusiveScanAxis ArrayMap
+operation.CoreOp	core-gap	ArrayFold ArrayFoldAxes ArrayGather ArrayGet ArrayGrade ArrayInclusiveScanAxis ArrayMap
 operation.CoreOp	core-gap	ArrayOuter ArrayPermute ArrayRankMany ArrayRankMap ArrayRankPair ArrayReduce
 operation.CoreOp	core-gap	ArrayReduceAxes ArrayReshape ArrayScan ArrayScanAxis ArrayScatter ArraySelect
 operation.CoreOp	core-gap	ArrayShape ArrayStack ArraySumAxes ArraySumAxis ArrayWindow ArrayWindowMap ArrayWindows ArrayZip
@@ -251,6 +254,7 @@ image.Instruction	guarded-host-leaf	ConstructHostLeaf ForceHostLeaf
 image.Instruction	vm-loop	BranchFalse Enter Finish Jump Move Return TailArm
 
 kernel.KernelFamily	native-site	Dense Query Spectrum Stream
+kernel.KernelFamily	ordinary-dense-unary	OrdinaryDenseUnary
 kernel.KernelFamily	closed-optional	ClosedOptional
 
 stream.Kind	stream-protocol	FlatMap Iterate Merge Range Repeat Sequence Then Unfold

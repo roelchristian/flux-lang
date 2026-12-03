@@ -35,6 +35,8 @@ pub(crate) use startup::{ExecutableStartup, StartupStep, VerifiedStartup};
 mod verify;
 
 #[cfg(test)]
+mod action_form_tests;
+#[cfg(test)]
 mod captura_tests;
 #[cfg(test)]
 mod constructio_tests;
@@ -44,6 +46,8 @@ mod exceptio_tests;
 mod impulsus;
 #[cfg(test)]
 mod leaf_pair;
+#[cfg(test)]
+mod ordinary_negate_tests;
 #[cfg(test)]
 mod seeded_tests;
 #[cfg(test)]
@@ -1096,13 +1100,41 @@ impl ExecutableModule {
     fn post_operand_site(
         &self,
         ir: ExecutionIr<'_>,
+        owner: Origin,
         source: ExprId,
     ) -> Option<super::NativeKernelSite> {
-        super::NativeKernelSite::admit(ir, source).or_else(|| {
-            if self.action_imports.is_empty() {
-                None
+        super::NativeKernelSite::admit(ir, source)
+            .or_else(|| {
+                if self.general_actions() && matches!(owner, Origin::ActionBody { .. }) {
+                    super::NativeKernelSite::admit_action_form(ir, source)
+                } else {
+                    None
+                }
+            })
+            .or_else(|| {
+                if self.action_imports.is_empty() {
+                    None
+                } else {
+                    super::NativeKernelSite::admit_composed_rows(ir, source)
+                }
+            })
+    }
+
+    fn lifted_native_site(
+        &self,
+        ir: ExecutionIr<'_>,
+        owner: Origin,
+        body: ExprId,
+        source: ExprId,
+    ) -> Option<super::NativeKernelSite> {
+        // Preserve pre-existing named packed forks and their ordinary
+        // suffix. The new pure leaf is not evidence of a ready candidate,
+        // and the legacy island compiler does not enroll it.
+        ready_packed::replay_site(ir.program(), owner, body, source).or_else(|| {
+            if self.general_actions() {
+                super::NativeKernelSite::admit_dense_negate(ir, source)
             } else {
-                super::NativeKernelSite::admit_composed_rows(ir, source)
+                None
             }
         })
     }

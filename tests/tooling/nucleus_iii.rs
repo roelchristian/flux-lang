@@ -1,0 +1,441 @@
+use crate::support::{configure_execution, flux, TempDir};
+use std::process::{Command, Output};
+
+const SOURCE: &str = include_str!("../../benchmarks/nucleus_iii/action-form.flx");
+const PREFIX: &[u8] = b"staged input\n";
+const COMPLETE: &[u8] = b"staged input\narray [3 2] [-0 0 1 3 -2 -4]\n";
+
+fn configured(dir: &TempDir, generic: bool, limits: &[(&str, &str)]) -> Command {
+    let mut command = flux();
+    configure_execution(&mut command, generic, limits);
+    command
+        .current_dir(dir.path())
+        .env_remove("FLUX_BACKEND")
+        .env_remove("FLUX_REGISTRUM")
+        .env_remove("FLUX_BACKEND_AUDIT")
+        .env_remove("FLUX_BACKEND_AUDIT_REFERENCE")
+        .env_remove("FLUX_BACKEND_AUDIT_TRACE_LIMIT")
+        .env_remove("FLUX_EXECUTION_METRICS")
+        .env_remove("FLUX_MACHINA_METRICS")
+        .env("NO_COLOR", "1");
+    command
+}
+
+fn command(dir: &TempDir, backend: &str, generic: bool, limits: &[(&str, &str)]) -> Command {
+    let mut command = configured(dir, generic, limits);
+    command.args(["--backend", backend]);
+    command
+}
+
+fn measured(dir: &TempDir, backend: Option<&str>, generic: bool) -> Output {
+    let mut run = configured(dir, generic, &[]);
+    if let Some(backend) = backend {
+        run.args(["--backend", backend]);
+    } else {
+        run.env("FLUX_REGISTRUM", "1");
+    }
+    run.env("FLUX_MACHINA_METRICS", "1")
+        .env("FLUX_EXECUTION_METRICS", "1")
+        .args(["phases", "root.flx"])
+        .output()
+        .unwrap()
+}
+
+fn check(dir: &TempDir, generic: bool, limits: &[(&str, &str)]) -> Output {
+    let run = |backend| {
+        command(dir, backend, generic, limits)
+            .args(["run-hir", "root.flx"])
+            .output()
+            .unwrap()
+    };
+    let candidate = run("vm");
+    let reference = run("hir");
+    assert_eq!(candidate.status, reference.status, "{candidate:?}");
+    assert_eq!(candidate.stdout, reference.stdout, "{candidate:?}");
+    assert_eq!(candidate.stderr, reference.stderr, "{candidate:?}");
+    candidate
+}
+
+fn metric(output: &Output, name: &str) -> usize {
+    std::str::from_utf8(&output.stderr)
+        .unwrap()
+        .lines()
+        .filter_map(|line| line.split_once('\t'))
+        .find(|(key, _)| *key == name)
+        .unwrap_or_else(|| panic!("missing {name}: {output:?}"))
+        .1
+        .parse()
+        .unwrap()
+}
+
+#[test]
+fn in_action_form_enters_once_and_keeps_its_view_and_work() {
+    let dir = TempDir::with_script("nucleus-iii-action-form", "root.flx", SOURCE);
+    for generic in [true, false] {
+        let hir = measured(&dir, Some("hir"), generic);
+        let vm = measured(&dir, Some("vm"), generic);
+        assert!(hir.status.success() && vm.status.success(), "{vm:?}");
+        assert_eq!(hir.stdout, COMPLETE);
+        assert_eq!(vm.stdout, COMPLETE);
+        assert_eq!(metric(&hir, "work_units"), 35);
+        for (name, count) in [
+            ("hir_dispatches", 0),
+            ("hir_fallback_dispatches", 0),
+            ("hir_root_action_entries", 0),
+            ("nucleus_array_calls", 2),
+            ("vm_nested_action_entered", 1),
+            ("vm_nested_action_returned", 1),
+            ("vm_host_leaf_returned", 2),
+            ("vm_startup_initializer_publications", 1),
+            ("vm_ready_packed_commits", 0),
+            ("vm_ready_packed_replays", 0),
+            ("work_units", 35),
+        ] {
+            assert_eq!(metric(&vm, name), count, "{name}: {vm:?}");
+        }
+
+        #[cfg(feature = "backend-audit")]
+        assert_no_reference(&dir, generic, COMPLETE);
+    }
+}
+
+#[test]
+fn new_form_leaf_does_not_widen_no_startup_preview_roots() {
+    const SOURCE: &str = include_str!("../../benchmarks/nucleus_iii/action-form-preview.flx");
+    let dir = TempDir::with_script("nucleus-iii-preview", "root.flx", SOURCE);
+    let legacy = SOURCE.replace("(form [2n 1n] [2n 3n])", "[2n 3n]");
+    let control = TempDir::with_script("nucleus-iii-preview-control", "root.flx", &legacy);
+    for generic in [true, false] {
+        let hir = measured(&dir, Some("hir"), generic);
+        let vm = measured(&dir, Some("vm"), generic);
+        let preview = measured(&dir, None, generic);
+        for result in [&hir, &vm, &preview] {
+            assert!(result.status.success(), "{result:?}");
+            assert_eq!(result.stdout, b"7\narray [2 1] [2 3]\n");
+            assert_eq!(metric(result, "work_units"), 41);
+            assert_eq!(metric(result, "vm_startup_initializer_publications"), 0);
+        }
+        assert_eq!(metric(&vm, "hir_dispatches"), 0);
+        assert_eq!(metric(&vm, "hir_fallback_dispatches"), 0);
+        assert_eq!(metric(&vm, "hir_root_action_entries"), 0);
+        assert_eq!(metric(&vm, "vm_root_action_forced"), 1);
+        assert_eq!(metric(&vm, "nucleus_array_calls"), 1);
+
+        // The preceding act.map would otherwise make the Context loop
+        // accept early, before visiting this form in the site array.
+        assert_eq!(metric(&hir, "hir_dispatches"), 25);
+        assert_eq!(metric(&preview, "hir_dispatches"), 22);
+        assert_eq!(metric(&preview, "hir_fallback_dispatches"), 22);
+        assert_eq!(metric(&preview, "hir_root_action_entries"), 1);
+        assert_eq!(metric(&preview, "vm_root_action_forced"), 0);
+        assert_eq!(metric(&preview, "nucleus_array_calls"), 0);
+        // Preview still delegates the ordinary callback to its existing island.
+        assert!(metric(&preview, "scalar_vm_instructions") > 0);
+
+        let control = measured(&control, None, generic);
+        assert!(control.status.success(), "{control:?}");
+        assert_eq!(control.stdout, b"7\n[2 3]\n");
+        assert_eq!(metric(&control, "work_units"), 35);
+        assert_eq!(metric(&control, "hir_dispatches"), 0);
+        assert_eq!(metric(&control, "vm_root_action_forced"), 1);
+    }
+}
+
+#[test]
+fn form_guard_runs_after_both_operands_and_suspension_stays_inert() {
+    for (name, replace, span, message) in [
+        (
+            "bad-volume",
+            "form [2n 3n] [-0.0r 1r -2r 0.0r 3r]",
+            "root.flx:3:5",
+            "array shape does not match the number of elements",
+        ),
+        (
+            "shape-operand-first",
+            "form [// 1n 0n] [// 2n 0n]",
+            "root.flx:3:11",
+            "division by zero",
+        ),
+        (
+            "items-operand-before-form",
+            "form [2n 3n] [// 2n 0n]",
+            "root.flx:3:19",
+            "division by zero",
+        ),
+    ] {
+        let source = SOURCE.replace("form [2n 3n] [-0.0r 1r -2r 0.0r 3r -4r]", replace);
+        let dir = TempDir::with_script(name, "root.flx", &source);
+        for generic in [true, false] {
+            let result = check(&dir, generic, &[]);
+            assert!(!result.status.success(), "{result:?}");
+            assert_eq!(result.stdout, PREFIX);
+            let error = String::from_utf8(result.stderr).unwrap();
+            assert!(error.contains(span) && error.contains(message), "{error}");
+        }
+    }
+
+    let deferred = SOURCE
+        .replace(" 3r -4r]", " 3r]")
+        .replace("! print (|: (^? ! leaf))", "! print \"unforced\"");
+    let dir = TempDir::with_script("nucleus-iii-unforced", "root.flx", &deferred);
+    for generic in [true, false] {
+        let outcome = check(&dir, generic, &[]);
+        assert!(outcome.status.success(), "{outcome:?}");
+        assert_eq!(outcome.stdout, b"unforced\n");
+    }
+}
+
+#[test]
+fn action_form_budget_boundaries_dont_replay_the_producer_effect() {
+    let dir = TempDir::with_script("nucleus-iii-form-bounds", "root.flx", SOURCE);
+    for generic in [true, false] {
+        for cap in 1..=35 {
+            let outcome = check(&dir, generic, &[("FLUX_MAX_WORK", &cap.to_string())]);
+            if cap == 35 {
+                assert!(outcome.status.success(), "{outcome:?}");
+                assert_eq!(outcome.stdout, COMPLETE);
+            } else {
+                assert!(!outcome.status.success(), "{outcome:?}");
+                assert!(outcome.stdout.is_empty() || outcome.stdout == PREFIX);
+            }
+        }
+        for (limit, cap) in [("FLUX_MAX_OUTPUT_BYTES", "13"), ("FLUX_MAX_ELEMENTS", "5")] {
+            let outcome = check(&dir, generic, &[(limit, cap)]);
+            assert!(!outcome.status.success(), "{outcome:?}");
+            assert_eq!(outcome.stdout, PREFIX);
+        }
+    }
+}
+
+#[test]
+fn action_form_preserves_host_denial_and_cancellation_after_the_first_effect() {
+    use flux_lang::{
+        hir_eval::run_admitted_in_host,
+        parser::parse,
+        semantic::{prepare, Mode},
+        CancellationToken, ExecutionBackend, FsInput, HostCapabilities, HostEnvironment,
+        RuntimeOptions,
+    };
+    use std::io::{self, Write};
+
+    struct Console<'a> {
+        token: Option<&'a CancellationToken>,
+        bytes: Vec<u8>,
+    }
+    impl Write for Console<'_> {
+        fn write(&mut self, input: &[u8]) -> io::Result<usize> {
+            self.bytes.extend_from_slice(input);
+            if self.bytes.ends_with(PREFIX) {
+                if let Some(token) = self.token {
+                    token.cancel();
+                }
+            }
+            Ok(input.len())
+        }
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    let syntax = parse(SOURCE).unwrap();
+    let ready = prepare(&syntax, Mode::Script).unwrap();
+    for cancel in [false, true] {
+        let run = |backend: ExecutionBackend| {
+            let token = CancellationToken::new();
+            let mut console = Console {
+                token: cancel.then_some(&token),
+                bytes: Vec::new(),
+            };
+            let host = HostEnvironment {
+                files: &mut FsInput,
+                stdin: &mut io::empty(),
+                arguments: &[],
+                stdout: &mut console,
+                capabilities: if cancel {
+                    HostCapabilities::ALL
+                } else {
+                    HostCapabilities::NONE
+                },
+            };
+            let error = backend
+                .during(|| {
+                    run_admitted_in_host(
+                        ready.execution_ir(),
+                        host,
+                        RuntimeOptions::default(),
+                        cancel.then_some(&token),
+                    )
+                })
+                .unwrap_err();
+            (error, console.bytes)
+        };
+        let (error, output) = run(ExecutionBackend::Vm);
+        assert_eq!((error.clone(), output.clone()), run(ExecutionBackend::Hir));
+        if cancel {
+            assert!(error.message.contains("execution cancelled"), "{error:?}");
+            assert_eq!(output, PREFIX);
+        } else {
+            assert!(
+                error.message.contains("uncaught operational failure"),
+                "{error:?}"
+            );
+            assert!(output.is_empty());
+        }
+    }
+}
+
+#[cfg(feature = "backend-audit")]
+fn assert_no_reference(dir: &TempDir, generic: bool, expected: &[u8]) {
+    let audit = dir.join("strict.jsonl");
+    if audit.exists() {
+        std::fs::remove_file(&audit).unwrap();
+    }
+    let runs = command(dir, "vm", generic, &[])
+        .env("FLUX_BACKEND_AUDIT", &audit)
+        .env("FLUX_BACKEND_AUDIT_REFERENCE", "strict")
+        .env("FLUX_BACKEND_AUDIT_TRACE_LIMIT", "64")
+        .args(["run-hir", "root.flx"])
+        .output()
+        .unwrap();
+    assert!(runs.status.success(), "{runs:?}");
+    assert_eq!(runs.stdout, expected);
+    let row: serde_json::Value = serde_json::from_slice(&std::fs::read(audit).unwrap()).unwrap();
+    for field in [
+        "hir_eval_entries",
+        "hir_fallback_entries",
+        "hir_root_action_entries",
+        "reference_eval_entries",
+        "reference_reentries_refused",
+        "unsupported_entries",
+    ] {
+        assert_eq!(row[field], 0, "{field}: {row}");
+    }
+    let trace = &row["reference_trace"];
+    assert_eq!(trace["complete"], true, "{trace}");
+    assert_eq!(trace["recorded"], 0, "{trace}");
+    assert_eq!(trace["dropped"], 0, "{trace}");
+    assert!(trace["entries"].as_array().unwrap().is_empty());
+}
+
+const STAGED: &str = include_str!("../../benchmarks/nucleus_ii/staged-once.flx");
+const STAGED_OUTPUT: &[u8] = b"staged input\narray [3 2] [0 -0 -1 -3 2 4]\n";
+
+#[test]
+fn original_staged_operands_and_each_negation_keep_strict_vm_ownership() {
+    let dir = TempDir::with_script("nucleus-iii-staged", "root.flx", STAGED);
+    for generic in [true, false] {
+        let hir = measured(&dir, Some("hir"), generic);
+        let vm = measured(&dir, Some("vm"), generic);
+        for result in [&hir, &vm] {
+            assert!(result.status.success(), "{result:?}");
+            assert_eq!(result.stdout, STAGED_OUTPUT);
+            assert_eq!(metric(result, "work_units"), 59);
+        }
+        for (name, expected) in [
+            ("hir_dispatches", 0),
+            ("hir_fallback_dispatches", 0),
+            ("hir_root_action_entries", 0),
+            ("vm_root_action_forced", 1),
+            ("vm_startup_initializer_publications", 1),
+            ("vm_nested_action_entered", 1),
+            ("vm_nested_action_returned", 1),
+            ("vm_host_leaf_returned", 2),
+            // The form, the view and each *separate* negation invoke a native
+            // kernel; no staged activation or ready fork ran.
+            ("nucleus_array_calls", 5),
+            ("vm_ready_packed_commits", 0),
+            ("vm_ready_packed_replays", 0),
+        ] {
+            assert_eq!(metric(&vm, name), expected, "{name}: {vm:?}");
+        }
+        #[cfg(feature = "backend-audit")]
+        assert_no_reference(&dir, generic, STAGED_OUTPUT);
+    }
+}
+
+#[test]
+fn producer_view_and_negation_keep_competing_faults_in_authored_order() {
+    let bad_view = format!(
+        "<< arr\n\n{}",
+        STAGED.replace("|: (^? ! leaf)", "arr.axes [3n 1n] (^? ! leaf)")
+    );
+    let competing = bad_view.replace(" 3r -4r]", " 3r]");
+    for (source, at, cause) in [
+        (
+            &competing,
+            "root.flx:5:5",
+            "array shape does not match the number of elements",
+        ),
+        (
+            &bad_view,
+            "root.flx:7:23",
+            "arr.axes requires a complete one-based axis permutation",
+        ),
+    ] {
+        let dir = TempDir::with_script("nucleus-iii-staged-fault", "root.flx", source);
+        for generic in [true, false] {
+            let out = check(&dir, generic, &[]);
+            assert!(!out.status.success(), "{out:?}");
+            assert_eq!(out.stdout, PREFIX);
+            let diagnostic = String::from_utf8(out.stderr).unwrap();
+            assert!(
+                diagnostic.contains(at) && diagnostic.contains(cause),
+                "{diagnostic}"
+            );
+        }
+    }
+
+    let dir = TempDir::with_script("nucleus-iii-staged-work", "root.flx", STAGED);
+    for generic in [true, false] {
+        for cap in 1..=59 {
+            let outcome = check(&dir, generic, &[("FLUX_MAX_WORK", &cap.to_string())]);
+            let expected: &[u8] = match cap {
+                1..=20 => b"",
+                21..=58 => PREFIX,
+                59 => STAGED_OUTPUT,
+                _ => unreachable!(),
+            };
+            assert_eq!(outcome.stdout, expected, "cap {cap}: {outcome:?}");
+            assert_eq!(
+                outcome.status.success(),
+                cap == 59,
+                "cap {cap}: {outcome:?}"
+            );
+            // Check the three transitions on either side of the successive
+            // whole-array charges as well as exact parity with reference.
+            let at = match cap {
+                36..=42 => "root.flx:5:20",
+                43..=49 => "root.flx:5:17",
+                50..=56 => "root.flx:5:13",
+                _ => continue,
+            };
+            assert!(
+                String::from_utf8(outcome.stderr).unwrap().contains(at),
+                "cap {cap}: {at}"
+            );
+        }
+    }
+}
+
+#[test]
+fn ordinary_negation_does_not_admit_an_extra_preview_action_root() {
+    const PREVIEW: &str = include_str!("../../benchmarks/nucleus_iii/negate-preview.flx");
+    let dir = TempDir::with_script("nucleus-iii-negate-preview", "root.flx", PREVIEW);
+    for generic in [true, false] {
+        let hir = measured(&dir, Some("hir"), generic);
+        let vm = measured(&dir, Some("vm"), generic);
+        let preview = measured(&dir, None, generic);
+        for result in [&hir, &vm, &preview] {
+            assert!(result.status.success(), "{result:?}");
+            assert_eq!(result.stdout, b"7\n[2 3]\n");
+            assert_eq!(metric(result, "work_units"), 35);
+        }
+        assert_eq!(metric(&hir, "hir_dispatches"), 21);
+        assert_eq!(metric(&vm, "hir_dispatches"), 0);
+        assert_eq!(metric(&vm, "vm_root_action_forced"), 1);
+        assert_eq!(metric(&preview, "hir_dispatches"), 18);
+        assert_eq!(metric(&preview, "hir_fallback_dispatches"), 18);
+        assert_eq!(metric(&preview, "vm_root_action_forced"), 0);
+        assert_eq!(metric(&preview, "hir_root_action_entries"), 1);
+    }
+}

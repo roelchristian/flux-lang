@@ -15,6 +15,7 @@ mod elevatio;
 mod instrumenta;
 mod layout;
 mod mathematica;
+mod nucleus_iii;
 mod operation_catalogue;
 mod radix;
 mod repl;

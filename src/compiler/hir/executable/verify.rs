@@ -1277,15 +1277,20 @@ impl<'a> Verify<'a> {
                     .sites
                     .get(self.site)
                     .ok_or_else(|| invalid("missing call descriptor"))?;
-                let packed_replay = (self.image.islands
-                    && call.lift.is_some_and(|mode| mode != LiftMode::Scalar))
+                let native_lift = (self.image.islands
+                    && node.lift_mode.is_some_and(|mode| mode != LiftMode::Scalar))
                 .then(|| {
-                    ready_packed::replay_site(self.source, frame.owner.origin, frame.owner.body, id)
+                    self.image.lifted_native_site(
+                        ExecutionIr::from_prepared(self.source),
+                        frame.owner.origin,
+                        frame.owner.body,
+                        id,
+                    )
                 })
                 .flatten();
                 if call.lift != node.lift_mode
                     || call.lift.is_some_and(|mode| mode != LiftMode::Scalar)
-                        && packed_replay.is_none()
+                        && native_lift.is_none()
                     || call.evidence != node.evidence
                     || call.operands.len() != args.len()
                 {
@@ -1419,8 +1424,12 @@ impl<'a> Verify<'a> {
                                 )
                             } else {
                                 self.image
-                                    .post_operand_site(ExecutionIr::from_prepared(self.source), id)
-                                    .or(packed_replay)
+                                    .post_operand_site(
+                                        ExecutionIr::from_prepared(self.source),
+                                        frame.owner.origin,
+                                        id,
+                                    )
+                                    .or(native_lift)
                             }) == Some(actual) =>
                     {
                         false

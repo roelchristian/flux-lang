@@ -1,0 +1,59 @@
+# Nucleus III: checked late operands without fusion
+
+`action-form.flx` is a deliberately isolated producer witness for T.B.12.
+Startup stores its inert action only. At force, the first print occurs before
+the dimensions or elements are checked. The shared ordinary form kernel
+consumes both returned operands in source order, admits its volume, and
+returns the constructed array to its existing action continuation. The
+outer action propagates the result, transposes the strided value and prints
+it once. Both signed zeros and the resulting shape are significant.
+
+The action proof admits only `form` from a strict dimension sequence and
+strict primitive cells, not a fresh `Range`, dense reshape, or a
+startup-only opcode. Source and register ownership are independently
+verified. No ready or staged fusion is needed. This control isolates array
+construction, before any lifted arithmetic.
+
+The unchanged `benchmarks/nucleus_ii/staged-once.flx` is the combined
+late-operand witness. The action produces its array, the caller propagates
+and transposes the returned value, and then three unary negations run
+separately. These calls have a distinct ordinary dense descriptor, admitted
+only for the exact real-array `LeftArray`/numeric contract inside a verified
+action image. The verifier rederives this mode, source and operand window.
+The existing ready-fork proof retains priority where applicable. There is
+no new ready attempt, staged activation, producer replay or syntax.
+
+The full HIR witness takes 59 work units with either policy and prints
+`staged input` once, then `array [3 2] [0 -0 -1 -3 2 4]`. The strict
+regression requires those exact observations through VM, five ordinary
+array dispatches and zero ready commits/replays or reference entries.
+Competing input-volume and view-permutation errors preserve the earlier
+producer error; the full work sweep preserves the three original
+innermost-to-outermost negation spans.
+
+The repaired Compositio reference, under both optimization policies,
+produces the following output at 35 work units:
+
+```text
+staged input
+array [3 2] [-0 0 1 3 -2 -4]
+```
+
+`action-form-preview.flx` adds a no-startup contrast. A legacy contextual
+`act.map` is authored before the newly admitted form; it must not grant the
+later operation to developer Preview. Explicit VM should own the complete
+program, while Preview keeps the original HIR root, at the same 41 work
+units. The contextual-only control still qualifies for legacy Preview.
+`negate-preview.flx` independently checks that an ordinary unary function
+does not expand the legacy action-ownership domain even without a form.
+
+The Rust tests check explicit HIR/VM output, work, strict ownership,
+signed values, operand and shape-failure precedence, unforced suspension,
+host authority, cancellation and work/elements/output limits. The Python
+execution census describes the scope but does not prove execution.
+
+```sh
+cargo test --locked --lib -- action_form_tests ordinary_negate_tests
+cargo test --locked --features backend-audit --test tooling nucleus_iii
+python3 -B tools/transitus_census.py
+```

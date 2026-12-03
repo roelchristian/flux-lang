@@ -226,6 +226,15 @@ fn in_legacy_action_preview(image: &ExecutableModule) -> bool {
     {
         return false;
     }
+    // Preserve the old selection before a contextual call can accept.
+    // A verified ordinary dense leaf is not a legacy ready-fork proof.
+    if image.sites.iter().any(|call| {
+        matches!(call.callee, Callee::Native(site)
+            if (site.operation == CoreOp::ArrayForm && site.family == KernelFamily::Dense)
+                || site.family == KernelFamily::OrdinaryDenseUnary)
+    }) {
+        return false;
+    }
     let mut needs_context = false;
     for call in &image.sites {
         if let Callee::Context(site) = call.callee {
@@ -1690,7 +1699,9 @@ impl<'a> Machine<'a> {
                                     invariant(span, "invalid verified native call origin")
                                 })?;
                             eval.record(match native.family {
-                                KernelFamily::Dense => Event::NucleusArrayCall,
+                                KernelFamily::Dense | KernelFamily::OrdinaryDenseUnary => {
+                                    Event::NucleusArrayCall
+                                }
                                 KernelFamily::StartupData if eval.vm_startup_active => {
                                     if native.operation == crate::hir::CoreOp::ArrayForm {
                                         Event::NucleusArrayCall
