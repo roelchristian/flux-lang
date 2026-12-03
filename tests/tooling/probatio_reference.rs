@@ -365,7 +365,7 @@ fn embedding_child() {
     // public source preparation as CLI without changing the route label.
     let dir = TempDir::with_script("probatio-embed-input", "stream.flx", STREAM);
     flux_lang::hir_eval::with_registrum(true, || {
-        let parsed = flux_lang::modules::load(&dir.join("stream.flx")).unwrap();
+        let parsed = flux_lang::modules::load(dir.join("stream.flx")).unwrap();
         let prepared = parsed.prepare(flux_lang::semantic::Mode::Script).unwrap();
         let mut output = Vec::new();
         let error = prepared.run_with_output(&mut output).unwrap_err();
