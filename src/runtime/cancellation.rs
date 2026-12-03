@@ -340,7 +340,6 @@ loop(n:n, acc:n):n := ? =>
                 (output, observation, token.is_cancelled())
             })
         };
-        let mut cancelled = 0;
         for cutoff in 0..32 {
             let reference = execute(false, cutoff);
             assert_eq!(reference, execute(true, cutoff), "root poll {cutoff}");
@@ -348,7 +347,7 @@ loop(n:n, acc:n):n := ? =>
             if reference.1.is_ok() {
                 assert_eq!(reference.1.unwrap(), 42);
                 assert!(
-                    cancelled >= 7,
+                    cutoff >= 7,
                     "must reach construction, forcing and tail polls"
                 );
                 return;
@@ -358,7 +357,6 @@ loop(n:n, acc:n):n := ? =>
                 "R0001: execution cancelled"
             );
             assert!(reference.2);
-            cancelled += 1;
         }
         panic!("closed root never completed");
     }
