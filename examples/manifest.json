@@ -167,11 +167,11 @@
   },
   {
     "entry": "examples/library/text-literals.flx",
-    "stdout": "Flux text report\n  Unicode stays in the original normalization.\nscalars: 2\ngraphemes: 1\nNFC: \u00e9\nDate pattern: \\d{4}-\\d{2}-\\d{2}\n"
+    "stdout": "Flux text report\n  Unicode stays in the original normalization.\nscalars: 2\ngraphemes: 1\nNFC: é\nDate pattern: \\d{4}-\\d{2}-\\d{2}\n"
   },
   {
     "entry": "examples/library/text.flx",
-    "stdout": "(STRASSE, flux)\n(4, Stra\u00dfe|FlUx||end)\n"
+    "stdout": "(STRASSE, flux)\n(4, Straße|FlUx||end)\n"
   },
   {
     "entry": "examples/mathematics/approximation.flx",
@@ -196,6 +196,10 @@
   {
     "entry": "examples/mathematics/checked-composition.flx",
     "stdout": "(17, 17)\n([6 15], 1b)\n"
+  },
+  {
+    "entry": "examples/mathematics/batched/demo.flx",
+    "stdout": "([?1 2 ?1 5], [?1 5/2 ?1 7/2 ?1 9/2], [ok 8 ok 1])\nok array [2 2 2] [1/2 0 0 1/4 1 0 0 1]\nok array [2 2 1] [4 4 3 5]\nok ([2 3 2], [2 2 2], 1b)\n"
   },
   {
     "entry": "examples/mathematics/combinatorics.flx",

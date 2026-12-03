@@ -16,6 +16,7 @@ mod contextus_actions;
 mod contextus_values;
 mod continuatio;
 mod custodia_pair;
+mod dimensio;
 mod effectus;
 mod effectus_order;
 mod effectus_wrappers;

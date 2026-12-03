@@ -2930,6 +2930,30 @@ acceptable pairs within the configured attempts returns
 not recoverable `linerr` results. Avoiding the dense matrix does not
 exempt the basis, output, work or callback applications from host limits.
 
+#### Batched mathematics with rank cells
+
+`@:[2] lin.det A` preserves the frame of a batch of trailing matrices.
+Each cell result in that frame is a Result, for example
+`array[z ^ linerr]` for integer matrices. Similarly, `@:[1] stat.mean A`
+keeps an Optional for each trailing vector. A zero-width vector is a
+present cell with mean `?0`; an empty frame has no cells. To work on a
+different axis or group of axes, move them to the end with `arr.axes`
+before invoking the rank operation.
+
+Ordinary rank mapping evaluates in logical frame order and never stacks
+matrix-valued results. For an explicit batch that should fail at the
+first typed error, extract logical cell views, traverse them in the
+Result context with `@>/`, and then use `arr.stack` with the declared
+cell shape. Traversing an already computed array of Results cannot
+undo later callbacks that rank mapping already evaluated. A declared
+cell shape determines the stacked output even on an empty frame.
+
+The [batched Flux demo](../examples/mathematics/batched/demo.flx) exercises a
+companion module that implements inverse, matrix-RHS solve and thin QR.
+Its solve requires identical frames rather than broadcasting them.
+The primitive operations always keep their original rank contracts;
+these source wrappers do not add a native batched overload.
+
 #### Complex arithmetic
 
 `cx` is distinct from real `r` and character `c`.
