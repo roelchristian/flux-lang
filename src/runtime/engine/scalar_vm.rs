@@ -196,6 +196,14 @@ struct Activation {
     retained: u16,
 }
 
+/// A return handoff authorized by the executable verifier for this exact
+/// call site. Its destination cannot retain a frame. Whole results and
+/// returns with pending shape checks do not use this handoff.
+struct ReturnTo {
+    dest: Reg,
+    resume: Option<Pc>,
+}
+
 struct Continuation {
     caller: Activation,
     dest: Reg,
@@ -495,11 +503,11 @@ impl<'a> Machine<'a> {
         eval: &mut Eval<'_>,
         function: FunctionId,
         env: usize,
-        dest: Reg,
+        target: ReturnTo,
         mark: usize,
         span: Span,
     ) -> R<()> {
-        self.enter_checked_call(eval, function, env, dest, (mark, false), span)
+        self.enter_checked_call(eval, function, env, target, (mark, false), span)
     }
 
     fn enter_checked_call(
@@ -507,10 +515,17 @@ impl<'a> Machine<'a> {
         eval: &mut Eval<'_>,
         function: FunctionId,
         env: usize,
-        dest: Reg,
+        target: ReturnTo,
         (mark, guarded): (usize, bool),
         span: Span,
     ) -> R<()> {
+        let ReturnTo {
+            dest,
+            resume: Some(resume),
+        } = target
+        else {
+            return Err(invariant(span, "missing verified call continuation"));
+        };
         self.consume_scope(eval, span)?;
         self.entering_mark = Some(mark);
         let scopes = self.scopes.len();
@@ -527,7 +542,7 @@ impl<'a> Machine<'a> {
         } else {
             // Finish belongs to the replaced call expression. Its actual
             // value guard is inherited by the callee's authored expression.
-            self.active.pc.0 += 1;
+            self.active.pc = resume;
             let mut next = self.image.start(function, env, self.regs.len(), scopes);
             next.retained = retained;
             let caller = std::mem::replace(&mut self.active, next);
@@ -616,7 +631,8 @@ impl<'a> Machine<'a> {
                         .ok_or_else(|| invariant(span, "missing verified call scope"))?
                         .resolved = Some(value);
                 }
-                Instruction::Call { dest, site } => {
+                Instruction::Call { dest, site, resume } => {
+                    let target = ReturnTo { dest, resume };
                     let call = &self.image.code.sites[site.0 as usize];
                     if let Callee::Direct(function) = call.callee {
                         if !self.image.code.islands()
@@ -655,7 +671,7 @@ impl<'a> Machine<'a> {
                                     "verified register call resolved to a different declaration",
                                 ));
                             }
-                            self.enter_call(eval, function, env, dest, mark, span)?;
+                            self.enter_call(eval, function, env, target, mark, span)?;
                             continue;
                         }
                     }
@@ -775,7 +791,7 @@ impl<'a> Machine<'a> {
                                     eval,
                                     function,
                                     env,
-                                    dest,
+                                    target,
                                     (mark, guarded),
                                     span,
                                 )?;
@@ -834,7 +850,7 @@ impl<'a> Machine<'a> {
                                 Evaluation::Next(body, env)
                                     if self.image.body(body) == Some(function) =>
                                 {
-                                    self.enter_call(eval, function, env, dest, mark, span)?;
+                                    self.enter_call(eval, function, env, target, mark, span)?;
                                 }
                                 _ => {
                                     return Err(invariant(
@@ -929,6 +945,65 @@ reduce(acc:z, x:z):z := + acc (* x (arr.dot weights weights))
             assert_eq!(vm.nucleus_array_calls, 3);
             assert_eq!(vm.vm_fold_callback_vm_returns, 3);
             assert_eq!(vm.vm_fold_callback_resumes, 6);
+        }
+    }
+
+    #[test]
+    fn verified_return_handoffs_preserve_authored_budget_and_partial_application() {
+        let source = r#"
+quad(a:n,b:n,c:n,d:n):n := + a (+ b (+ c d))
+partial := @ &quad 8n
+answer := + (quad 1n 2n 3n 4n) (@ (@ (@ partial 20n) 300n) 4000n)
+!^ =>
+    ! print answer
+"#;
+        let program = crate::parser::parse(source).unwrap();
+        let prepared = crate::semantic::prepare(&program, crate::semantic::Mode::Script).unwrap();
+        for optimize in [false, true] {
+            let run = |enabled, max_work| {
+                let mut output = Vec::new();
+                let result = with_registrum(enabled, || {
+                    let options = crate::RuntimeOptions {
+                        optimize,
+                        resources: crate::ResourcePolicy {
+                            max_work,
+                            ..crate::ResourcePolicy::default()
+                        },
+                    };
+                    prepared.run_with_host_execution_metrics(
+                        &mut crate::FsInput,
+                        &mut std::io::empty(),
+                        &[],
+                        &mut output,
+                        options,
+                        true,
+                    )
+                });
+                (result, output)
+            };
+            let (reference, ref_out) = run(false, crate::ResourcePolicy::default().max_work);
+            let (ref_exit, ref_metrics, ref_numerical) = reference.unwrap();
+            let (vm, vm_out) = run(true, crate::ResourcePolicy::default().max_work);
+            let (vm_exit, vm_metrics, vm_numerical) = vm.unwrap();
+            assert_eq!(ref_exit.status, 0);
+            assert_eq!(vm_exit.status, ref_exit.status);
+            assert_eq!(vm_out, b"4338\n");
+            assert_eq!(vm_out, ref_out);
+            assert_eq!(ref_metrics.vm_direct_calls, 0);
+            assert_eq!(vm_metrics.vm_register_calls, 1);
+            assert_eq!(vm_metrics.vm_indirect_calls, 4);
+            assert_eq!(vm_metrics.vm_partial_calls, 3);
+            assert_eq!(vm_metrics.vm_tail_transfers, 0);
+            let work = ref_numerical.unwrap().work_units;
+            assert_eq!(vm_numerical.unwrap().work_units, work);
+            // Charge conservation includes the exact authored location of
+            // every exhausted budget, not just the final successful total.
+            for limit in 1..work {
+                let (reference, ref_out) = run(false, limit);
+                let (vm, vm_out) = run(true, limit);
+                assert_eq!(vm_out, ref_out, "budget {limit}");
+                assert_eq!(vm.unwrap_err(), reference.unwrap_err(), "budget {limit}");
+            }
         }
     }
 

@@ -526,7 +526,7 @@ impl<'a> Verify<'a> {
                 }
                 frame.next_register += args.len();
                 self.site += 1;
-                match (target, call.callee) {
+                let returns_to_frame = match (target, call.callee) {
                     (Target::Builtin(op), Callee::Scalar(actual))
                         if *op == actual
                             && scalar_kernel(*op)
@@ -535,13 +535,19 @@ impl<'a> Verify<'a> {
                                 .iter()
                                 .all(|arg| scalar(&self.source.node(*arg).ty).is_some())
                             && crate::builtins::for_operation(*op)
-                                .is_some_and(|b| b.arity == args.len()) => {}
+                                .is_some_and(|b| b.arity == args.len()) =>
+                    {
+                        false
+                    }
                     (Target::Builtin(_), Callee::Native(actual))
                         if self.image.islands
                             && super::super::NativeKernelSite::admit(
                                 ExecutionIr::from_prepared(self.source),
                                 id,
-                            ) == Some(actual) => {}
+                            ) == Some(actual) =>
+                    {
+                        false
+                    }
                     (Target::Symbol(symbol), Callee::Direct(actual))
                         if self.callables.get(symbol) == Some(&actual) =>
                     {
@@ -582,6 +588,8 @@ impl<'a> Verify<'a> {
                             return Err(invalid("direct call result type mismatch"));
                         }
                         self.expect(id, frame, Instruction::Resolve(site))?;
+                        args.len() == usize::from(function.arity)
+                            && matches!(function.result, Ty::Scalar(_))
                     }
                     (Target::Builtin(CoreOp::Apply), Callee::Indirect) if !self.image.islands => {
                         let [callee, arg] = args.as_slice() else {
@@ -597,13 +605,27 @@ impl<'a> Verify<'a> {
                         {
                             return Err(invalid("indirect call signature mismatch"));
                         }
+                        scalar(output).is_some()
                     }
                     _ => return Err(invalid("invalid or unsupported call target")),
-                }
+                };
                 for (arg, register) in args.iter().zip(window.iter()) {
                     self.expression(*arg, frame, depth + 1, Some(register))?;
                 }
-                self.expect(id, frame, Instruction::Call { dest, site })?;
+                let emitted_call = self.take(id, frame)?;
+                self.expect(id, frame, Instruction::Finish(dest))?;
+                let resume = if returns_to_frame {
+                    if self.pc >= frame.info.end.0 as usize {
+                        return Err(invalid("call continuation leaves its owner"));
+                    }
+                    Some(Pc(self.pc as u32))
+                } else {
+                    None
+                };
+                if emitted_call != &(Instruction::Call { dest, site, resume }) {
+                    return Err(invalid("call continuation or destination mismatch"));
+                }
+                return Ok(dest);
             }
             ExprKind::Cases {
                 branches,

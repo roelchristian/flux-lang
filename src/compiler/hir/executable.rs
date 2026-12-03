@@ -160,6 +160,9 @@ pub(crate) enum Instruction {
     Call {
         dest: Reg,
         site: CallId,
+        /// Only a frame-free, saturated Flux call can replace its Finish
+        /// with the callee's checked result. None keeps the authored Finish.
+        resume: Option<Pc>,
     },
     BranchFalse {
         cond: Reg,

@@ -659,3 +659,65 @@ shape(a:array[r]):[n] := dim a
     image.whole_types[usize::from(id)] = original;
     verify::module(ir, &image).unwrap();
 }
+
+#[test]
+fn rejects_forged_return_handoffs_without_reclassifying_partial_calls() {
+    let source = "\
+add(a:n,b:n):n := + a b
+partial := @ &add 40n
+answer := + (add 1n 2n) (@ partial 3n)
+";
+    with_image(source, |ir, mut image| {
+        let find_call = |want: fn(Callee) -> bool, transfers| {
+            image
+                .code
+                .iter()
+                .position(|instruction| match instruction.op {
+                    Instruction::Call { site, resume, .. } => {
+                        want(image.sites[site.0 as usize].callee) && resume.is_some() == transfers
+                    }
+                    _ => false,
+                })
+                .unwrap()
+        };
+        let immediate = find_call(|callee| matches!(callee, Callee::Indirect), false);
+        let direct = find_call(|callee| matches!(callee, Callee::Direct(_)), true);
+        let indirect = find_call(|callee| matches!(callee, Callee::Indirect), true);
+        for pc in [direct, indirect] {
+            let previous = image.code[pc].op.clone();
+            let Instruction::Call { dest, site, .. } = previous else {
+                unreachable!();
+            };
+            let other_call = if pc == direct { indirect } else { direct };
+            for resume in [
+                None,
+                Some(Pc(pc as u32 + 1)),
+                Some(Pc(other_call as u32 + 2)),
+                Some(image.functions[0].start),
+                Some(Pc(u32::MAX)),
+            ] {
+                image.code[pc].op = Instruction::Call { dest, site, resume };
+                let err = verify::module(ir, &image).unwrap_err();
+                assert!(err.message.contains("call continuation"), "{err:?}");
+            }
+            image.code[pc].op = Instruction::Call {
+                dest: Reg(dest.0 ^ 1),
+                site,
+                resume: Some(Pc(pc as u32 + 2)),
+            };
+            assert!(verify::module(ir, &image)
+                .unwrap_err()
+                .message
+                .contains("destination"));
+            image.code[pc].op = previous;
+        }
+        let Instruction::Call { resume, .. } = &mut image.code[immediate].op else {
+            unreachable!();
+        };
+        *resume = Some(Pc(immediate as u32 + 2));
+        assert!(verify::module(ir, &image)
+            .unwrap_err()
+            .message
+            .contains("call continuation"));
+    });
+}

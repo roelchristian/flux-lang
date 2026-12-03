@@ -46,3 +46,18 @@ For new forms, prefer a shared lexical or semantic descriptor and
 measure the integration spread. Keep the independently validating
 boundary separate even when producer and consumer share a contract:
 eliminating that check is not a simplification.
+
+### Vocatio: checked scalar return handoffs
+
+An opt-in executable image records the owner-local instruction and result
+register where a verified scalar Flux call can resume its caller. Independent
+admission checks the callee's saturation and result type, the operand
+register window and return destination, and the exact edge past that call's
+verified `Finish`. A tail transfer still replaces its current activation;
+a non-tail transfer records the verified handoff. Partial, native and
+builtin calls keep their existing `Finish`.
+
+This does not widen executable eligibility or replace general callable
+preparation. Whole or shape-bearing results, general dynamic closures and
+callbacks without an admitted scalar transfer still use the existing
+checked paths.

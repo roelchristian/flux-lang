@@ -411,7 +411,10 @@ impl<'a> Lower<'a> {
                 for (&arg, reg) in args.iter().zip(operands.iter()) {
                     self.expr(arg, locals, registers, depth + 1, Some(reg))?;
                 }
-                self.emit(id, Instruction::Call { dest, site })?;
+                let resume = (matches!(ty, Ty::Scalar(_))
+                    && matches!(callee, Callee::Direct(_) | Callee::Indirect))
+                .then(|| Pc(self.pc().0 + 2)); // after this Call and its Finish
+                self.emit(id, Instruction::Call { dest, site, resume })?;
             }
             ExprKind::Cases {
                 branches,
