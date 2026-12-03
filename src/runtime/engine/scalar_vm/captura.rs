@@ -92,7 +92,8 @@ impl Machine<'_> {
         let Function::User { descriptor, .. } = &fun.code else {
             return Err(invalid());
         };
-        if self.image.body(descriptor.body) != Some(function)
+        if descriptor.shape_contract.is_some()
+            || self.image.body(descriptor.body) != Some(function)
             || fun.bound.as_ref().map_or(0, |prefix| prefix.values.len()) != usize::from(bound)
             || descriptor.formals.len()
                 != self.image.code.functions[function.0 as usize].arity as usize
@@ -130,7 +131,14 @@ impl Machine<'_> {
                 if !partial && self.image.body(body) == Some(function) =>
             {
                 let guarded = matches!(transfer, Evaluation::Guarded(..));
-                self.enter_checked_call(eval, function, env, at, (mark, guarded, frame_free), span)
+                self.enter_checked_call(
+                    eval,
+                    function,
+                    env,
+                    at,
+                    (mark, guarded, frame_free, None),
+                    span,
+                )
             }
             _ => Err(invalid()),
         }

@@ -746,7 +746,12 @@ impl<'a> Lower<'a> {
                         let flow = self.captura.flow(self.source, *callee)?;
                         let function = *self.bodies.get(&flow.body)?;
                         let decl = &self.decls[function.0 as usize];
-                        if !decl.variables.is_empty() || flow.arity as usize != decl.formals.len() {
+                        if !decl.variables.is_empty()
+                            || flow.arity as usize != decl.formals.len()
+                            || decl.origin.definition(self.source).is_some_and(|def| {
+                                self.source.shape_contracts(def.symbol).is_some()
+                            })
+                        {
                             return None;
                         }
                         if flow.bound + 1 == flow.arity && decl.result != ty {
@@ -782,9 +787,15 @@ impl<'a> Lower<'a> {
                     Target::Symbol(symbol) => {
                         let target = *self.symbols.get(symbol)?;
                         let decl = &self.decls[target.0 as usize];
+                        let shape = self
+                            .image
+                            .islands
+                            .then(|| ShapeSite::admit(self.source, id, decl.origin, target))
+                            .flatten();
                         if args.len() > decl.formals.len()
                             || args.is_empty()
                             || self.image.islands && !decl.variables.is_empty()
+                            || shape.is_none() && self.source.shape_contracts(*symbol).is_some()
                         {
                             return None;
                         }
@@ -809,7 +820,7 @@ impl<'a> Lower<'a> {
                         if *result != node.ty {
                             return None;
                         }
-                        Callee::Direct(target)
+                        shape.map_or(Callee::Direct(target), Callee::Shaped)
                     }
                     _ => return None,
                 };
@@ -824,7 +835,7 @@ impl<'a> Lower<'a> {
                     lift: node.lift_mode,
                     evidence: node.evidence.clone(),
                 });
-                if matches!(callee, Callee::Direct(_)) {
+                if callee.direct_function().is_some() {
                     self.emit(id, Instruction::Resolve(site))?;
                 }
                 for (&arg, reg) in args.iter().zip(operands.iter()) {
@@ -834,7 +845,10 @@ impl<'a> Lower<'a> {
                     Callee::CapturedIndirect { function, bound } => {
                         usize::from(bound) + 1 == self.decls[function.0 as usize].formals.len()
                     }
-                    Callee::Direct(function) => {
+                    Callee::Direct(function)
+                    | Callee::Shaped(ShapeSite {
+                        target: function, ..
+                    }) => {
                         let decl = &self.decls[function.0 as usize];
                         args.len() == decl.formals.len() && decl.result == ty
                     }
@@ -959,11 +973,11 @@ pub(super) fn islands(ir: ExecutionIr<'_>) -> Option<ExecutableModule> {
                 scoped_pure.push(i);
             }
             for site in &lower.image.sites {
-                if let Callee::Direct(target)
-                | Callee::CapturedIndirect {
-                    function: target, ..
-                } = site.callee
-                {
+                let target = match site.callee {
+                    Callee::CapturedIndirect { function, .. } => Some(function),
+                    callee => callee.direct_function(),
+                };
+                if let Some(target) = target {
                     reverse[target.0 as usize].push(i);
                 }
             }
@@ -1091,7 +1105,10 @@ impl<'a> Lower<'a> {
         let Some(descriptor) = self.source.callable_descriptor(body) else {
             return;
         };
-        if descriptor.shape_contract.is_some() || self.decls.len() >= MAX_NODES {
+        if descriptor.shape_contract.is_some()
+            && shape_call::shaped_declaration(self.source, origin).is_none()
+            || self.decls.len() >= MAX_NODES
+        {
             return;
         }
         // Reject a direct unsupported builtin before interning the signature

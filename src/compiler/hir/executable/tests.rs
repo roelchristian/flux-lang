@@ -1402,3 +1402,56 @@ dec(x:n):n := - x 1n
         assert!(verify::module(ir, &forged).is_err());
     });
 }
+
+#[test]
+fn mensura_v_independent_image_admission_rejects_forged_shape_call_or_resume() {
+    let source = include_str!("../../../../tests/fixtures/transitus/mensura.flx");
+    let syntax = crate::parser::parse(source).unwrap();
+    let checked = prepare(&syntax, Mode::Script).unwrap();
+    let ir = checked.execution_ir();
+    let mut image = lower::islands(ir).expect("checked shape islands");
+    verify::module(ir, &image).unwrap();
+
+    let (index, shape) = image
+        .sites
+        .iter()
+        .enumerate()
+        .find_map(|(index, site)| match site.callee {
+            Callee::Shaped(shape) if shape.returns_shape => Some((index, shape)),
+            _ => None,
+        })
+        .expect("actual result-guard site");
+    for forged in [
+        Callee::Direct(shape.target),
+        Callee::Shaped(ShapeSite {
+            body: shape.origin,
+            ..shape
+        }),
+        Callee::Shaped(ShapeSite {
+            origin: shape.body,
+            ..shape
+        }),
+        Callee::Shaped(ShapeSite {
+            returns_shape: false,
+            ..shape
+        }),
+    ] {
+        image.sites[index].callee = forged;
+        assert!(verify::module(ir, &image).is_err(), "{forged:?}");
+    }
+    image.sites[index].callee = Callee::Shaped(shape);
+    let instruction = image
+        .code
+        .iter_mut()
+        .find(|instruction| {
+            matches!(instruction.op, Instruction::Call { site, .. } if site.0 as usize == index)
+        })
+        .expect("source-owned shaped call");
+    let Instruction::Call { resume, .. } = &mut instruction.op else {
+        unreachable!()
+    };
+    // Jump to a different function's start, even though a register there
+    // can have the very same admitted array type.
+    *resume = Some(image.functions[shape.target.0 as usize].start);
+    assert!(verify::module(ir, &image).is_err());
+}
