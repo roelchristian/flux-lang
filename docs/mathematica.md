@@ -87,29 +87,22 @@ makes the semantics easier to audit. No new symbolic form is needed.
    exact rounding, signed zeros and cost cutoffs as applicable. Apply
    scaled-error or residual criteria, not decimal-string equality, to an
    explicitly approximate algorithm evaluated against an independent
-   oracle. Start with the existing [exact](../benchmarks/exact_numeric_oracle.py),
-   [algebra](../benchmarks/algebra_oracle.py),
-   [special-function](../benchmarks/mathesis_oracle.py) and
-   [statistics](../benchmarks/statistica_oracle.py) oracles.
-3. Count authored lexer tokens, bytes and lines, including declarations
-   and imports needed to reproduce the comparison, before drawing density
-   conclusions. The source counter below measures the actual
-   canonical fixture, not tokens synthesized by formatter/layout or code
-   in an external preprocessor.
-4. Measure matched work with `flux profile FILE` (logical work, tracked
+   oracle. Start with the existing [exact](../tests/oracles/exact_numeric_oracle.py),
+   [algebra](../tests/oracles/algebra_oracle.py),
+   [special-function](../tests/oracles/mathesis_oracle.py) and
+   [statistics](../tests/oracles/statistica_oracle.py) oracles.
+3. Measure matched work with `flux profile FILE` (logical work, tracked
    peak/cumulative memory), and `flux phases FILE` (compilation and
    evaluation separately). `FLUX_MACHINA_METRICS=1` adds numerical counters;
    `FLUX_EXECUTION_METRICS=1` adds HIR execution counters. Tracked memory is
    not process RSS; logical work is not time. For timings use paired
    release binaries, warm up once, alternate order for repeated runs,
    publish samples and medians and report noise or differences in
-   resource admission. The existing [benchmark helpers](../benchmarks/common.py)
+   resource admission. The existing [benchmark helpers](../benchmarks/harness/common.py)
    provide a clean environment and paired samples. Do not promote an
-   optimization claim from the tiny qualification example. It currently
-   contains 109 authored tokens, 437 UTF-8 bytes and 17 lines.
+   optimization claim from the tiny qualification example.
 
 ```sh
-cargo test --locked --test tooling mathematica_source_footprint -- --nocapture
 cargo build --locked --release
 FLUX_OPTIMIZE=0 target/release/flux profile examples/mathematics/checked-composition.flx
 FLUX_OPTIMIZE=1 FLUX_MACHINA_METRICS=1 FLUX_EXECUTION_METRICS=1 \

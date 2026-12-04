@@ -18,7 +18,7 @@ changing them.
 | Language conformance | Syntax, types, callables, effects and observable semantics | `tests/language/`, compiler unit tests |
 | Compiler correctness | Inference, resolution, lowering, executable verification | `tests/compiler/`, `src/compiler/` |
 | Runtime contracts | Ordering, cancellation, limits, laziness and memory safety | `src/runtime/`, relevant `tests/data/` cases |
-| Standard library | Mathematics, statistics, collections, relations and I/O | `tests/data/`, independent `benchmarks/*oracle.py` witnesses |
+| Standard library | Mathematics, statistics, collections, relations and I/O | `tests/data/`, independent `tests/oracles/` witnesses |
 | Public interfaces | CLI, REPL, embedding, formatter and documentation | `tests/tooling/`, `tests/examples/` |
 | Qualification | Backend ownership/equivalence, independent oracles and performance gates | `backend_audit`, `probatio_reference`, Transitus and measurement harnesses |
 
@@ -73,7 +73,8 @@ of HIR re-entry, accounting and failure behaviour.
 `.github/workflows/ci.yml` runs Rust 1.85 formatting, all-target tests, Clippy,
 execution-ownership and census tooling checks, backend audit, a release build,
 numerical equivalence smoke, independent algebra/spectrum residuals, interchange,
-Mensura calibration, Linux process quotas and the Transitus fail-closed gate.
+the exact calibration oracle, Linux process quotas and the Transitus fail-closed
+gate.
 The ordinary examples suite retains every registered example and its manifest
 output/effect contract, plus a representative route matrix. None of the existing
 critical gates is waived by adding the other tiers.
@@ -91,8 +92,9 @@ family while editing, then the required gates before merging.
 
 `.github/workflows/extended.yml` runs every Tuesday at 03:17 UTC and accepts
 manual dispatch. Changes under `src/`, Cargo inputs, compiler/data/language tests,
-shared fixture helpers, examples or its oracle harnesses trigger it on PRs. It runs the complete examples
-route/optimisation matrix and 32 generated sets of the independent numerical
+shared fixture helpers, examples, `tests/oracles/` or `benchmarks/harness/` trigger
+it on PRs. It runs the complete examples route/optimisation matrix and 32
+generated sets of the independent numerical
 and relational oracles, including interchange. Adding another compiler,
 optimiser, VM, memory-accounting or native-kernel location requires extending
 the path filters. Relevant new high-risk validation belongs in this tier.
@@ -100,8 +102,8 @@ the path filters. Relevant new high-risk validation belongs in this tier.
 ```sh
 cargo +1.85.0 test --locked --release --test examples corpus::every_public_example_preserves_its_contract_across_execution_routes -- --ignored --exact
 cargo +1.85.0 build --locked --release --bin flux
-python3 -B benchmarks/numerical_equivalence.py target/release/flux target/release/flux --cases 32
-python3 -B benchmarks/tabula_ii_oracle.py target/release/flux --cases 32 --exchange
+python3 -B tests/oracles/numerical_equivalence.py target/release/flux target/release/flux --cases 32
+python3 -B tests/oracles/tabula_ii_oracle.py target/release/flux --cases 32 --exchange
 ```
 
 The numerical command compares optimisation policies against an independent

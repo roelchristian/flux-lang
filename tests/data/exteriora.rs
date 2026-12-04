@@ -4,7 +4,7 @@ use arrow_ipc::writer::StreamWriter;
 use arrow_schema::{DataType, Field, Schema};
 use std::{fs, sync::Arc};
 
-const SETTLEMENT: &str = include_str!("../../benchmarks/exteriora/settlement.flx");
+const SETTLEMENT: &str = include_str!("../../tests/fixtures/effects/settlement.flx");
 const AGGREGATION: &str = include_str!("../../examples/modules/abstractiones/aggregation.flx");
 const MOVEMENTS: [i64; 8] = [100, -140, 30, 60, -55, 80, -200, 120];
 

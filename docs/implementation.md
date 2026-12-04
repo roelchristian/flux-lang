@@ -195,7 +195,7 @@ execution. They use the same ordered contraction and complex scalar
 rounding as other checked operations; scalar lifting is unchanged.
 
 On one Linux x86-64 Rust 1.85 debug build, running
-`flux profile benchmarks/complexa_ii.flx` with `FLUX_OPTIMIZE=0` and `1`
+`flux profile tests/fixtures/numerical/complex-empty-matmul.flx` with `FLUX_OPTIMIZE=0` and `1`
 gave identical output and 32,813 logical work units. Tracked peak changed
 from 1,311,200 to 524,768 bytes; cumulative reservations changed from
 1,311,632 to 525,200 bytes. This is an allocation fixture: a 128 × 128
@@ -267,7 +267,7 @@ frames even when an owned capture escapes inside a structural value or typed
 failure payload. Pending bindings, recursive references, dynamic evidence
 and opaque value graphs retain the original links. Reference execution
 (`FLUX_OPTIMIZE=0`) keeps linked environments. See the
-[Captura retention workload](../benchmarks/memoria/README.md#captura-retention).
+[capture regressions](../tests/tooling/cli.rs).
 Potentially retained nominal or environment-bearing inputs still count
 against depth. Sum constructors have a separate 256-level aggregate guard.
 Opaque recursive native callbacks and actions have a host-entry-relative
@@ -315,7 +315,7 @@ The report also includes size and alignment of selected Rust representations,
 positive-byte reservation admissions and releases, lease ownership transfers,
 and reference increments on tracked shared value buffers. These observations
 are scoped to profiled execution and do not count general-purpose allocations
-or all reference operations. See the [Memoria II baseline](../benchmarks/memoria/README.md)
+or all reference operations. See the [benchmark measurement procedures](../benchmarks/README.md)
 for paired workloads and precise measurement boundaries.
 
 `flux phases FILE` keeps its tab-separated timing protocol.
@@ -324,7 +324,7 @@ replayed counts, work, fused output cells and tracked peak/cumulative
 reservations. It does not run the script a second time.
 `FLUX_EXECUTION_METRICS=1 flux phases FILE` adds opt-in interpreter event
 counts and can be combined with the numerical report in the same run.
-See the [Machina VII baseline](../benchmarks/MACHINA_VII.md) for counter
+See the [benchmark measurement procedures](../benchmarks/README.md) for counter
 boundaries and an output-free, reproducible workload suite.
 
 ### Executable IR inspection (Machina VII)
@@ -382,7 +382,7 @@ layout, not an unchanged allocation model or process heap footprint.
 `lexical_slot_reads`, fallback `lexical_symbol_lookups`, parent-path
 `lexical_frame_probes`, and `reused_lexical_slot_buffers`. A frame probe
 is now a check on the fallback path, not a per-binding hash probe. See the
-[matched Locus measurements](../benchmarks/LOCUS.md).
+[lexical-slot regressions](../tests/tooling/backend_audit.rs).
 
 ### Registrum scalar execution (experimental)
 
@@ -475,7 +475,7 @@ introduced. The island cohort does not execute closure construction,
 arbitrary indirect calls, contextual evidence, shape-bearing signatures or
 effects. Those operations and pending result checks still use the reference
 contracts. A prebound prefix retains its existing tracked allocation policy.
-See the [Vocatio counter fixture](../benchmarks/VOCATIO.md).
+See the [call and evidence regressions](../tests/tooling/backend_audit.rs).
 
 Capture counters distinguish `vm_owned_capture_reads` and
 `vm_linked_capture_reads`. `vm_compact_body_entries` and
@@ -496,7 +496,7 @@ universal resumable kernel. A returned deferred object still follows the
 reference lifetime rule even when its element type is primitive. Numerical
 DAG and projected-sort plans keep their pre-operand reference schedules, and
 cheap shape-only consumers retain their existing HIR path.
-The [Nucleus gate](../benchmarks/NUCLEUS.md) distinguishes actual VM dispatch,
+The [backend audit regressions](../tests/tooling/backend_audit.rs) distinguish actual VM dispatch,
 successful packed contraction, and preserved numerical fusion.
 
 With `FLUX_EXECUTION_METRICS=1 flux phases FILE`, the
@@ -534,8 +534,7 @@ applications share one per-element frame scope. Actual scalar callback
 returns can resume the same VM, with the reference evaluator still handling
 unsupported bodies, compound accumulators, stream/dense/contextual folds,
 lexical failure dispatch, effect suspension/force, and finalization. No path retries
-an already started callback. See the [Continuatio verification
-matrix](../benchmarks/CONTINUATIO.md).
+an already started callback. See the [continuation regressions](../tests/data/continuatio.rs).
 
 ### Compact execution evidence (Testimonium, 0.92.03)
 
@@ -676,11 +675,11 @@ reduces each slice left to right. Low exact-bit limits, insufficient
 native-leaf depth headroom or other callbacks use ordinary mapping.
 The shortcut does not fuse across slices or bypass memory admission.
 
-Pair `benchmarks/machina.py` with `benchmarks/machina_iii_oracle.py`;
-report materialization reductions and regressions, not just faster workloads.
-The `functional` group measures composed maps, ordered reductions with
-contiguous and strided inputs, polymorphic scalar callbacks, and a partial
-control deliberately kept on the non-fused map path.
+Use the common runner's dense and tensor workloads with
+`tests/oracles/machina_iii_oracle.py` for independent correctness checks.
+Report materialization reductions and regressions alongside timing.
+Callback regressions include composed maps, ordered contiguous and strided
+reductions, polymorphic callbacks and a partial-application control.
 
 ### Diagonal geometry
 
@@ -698,7 +697,7 @@ diagonal cells in order without building a diagonal array.
 
 See [diagonal extraction and reconstruction in Flux](../examples/mathematics/diagonal-geometry.flx).
 For an allocation comparison, use matched builds and run
-`FLUX_OPTIMIZE=1 flux profile benchmarks/diagonalis.flx` on both.
+`FLUX_OPTIMIZE=1 flux profile tests/fixtures/numerical/diagonal-matrix.flx` on both.
 Check the output and `work_units` before comparing `tracked_peak_bytes`
 and `tracked_cumulative_bytes`; repeat with `FLUX_OPTIMIZE=0` for the
 generic policy. These are tracked allocations, not process RSS.
@@ -759,8 +758,9 @@ The [IPC stream fold](specification.md#arrow-ipc-and-parquet) admits
 one checked wire frame at a time. A successful callback releases newly
 created lexical frames if its accumulator cannot keep them.
 
-See `benchmarks/tabula_ii_oracle.py` for ordered semantics and failure parity
-and `benchmarks/tabula.py --native` for million-row workloads.
+See `tests/oracles/tabula_ii_oracle.py` for ordered semantics and failure
+parity; the common runner's relational group measures joins and grouping at
+parameterized scales.
 
 ## Verification
 
@@ -791,25 +791,23 @@ at the newest numbered heading. Keep the older anchors. The tooling tests
 compare those labels against the manifest and the actual CLI banner. The Cargo package version tracks the Rust
 implementation independently.
 
-For before/after checks, build a locked release from the
-[pre-cleanup typed baseline](https://github.com/roelchristian/flux-lang/tree/cbb2e915087f7d6437d7e5e9d572430d640426dc)
-as `BEFORE` for workloads it can admit canonically. For pre-Ordo performance
-replay, use the benchmark scripts and compatible binaries from the pinned
-[pre-Canonica checkout](https://github.com/roelchristian/flux-lang/tree/00d2805582265ca939cc2fbb2d2a22e77d0b4778).
-The pre-cleanup tree preserves the retired test-only `legacy-oracle`
-feature, its API and the historical measurement replay instructions.
+For before/after correctness checks, use canonical workloads supported by
+both binaries. If a historical revision has a different dialect or runtime
+contract, run its matching historical tests and benchmark scripts from that
+Git revision. The current suite does not maintain experimental-dialect
+compatibility.
 
 ```sh
-python3 -B benchmarks/differential.py BEFORE target/release/flux --typed-oracle
-python3 -B benchmarks/numerical_equivalence.py BEFORE target/release/flux
-python3 -B benchmarks/algebra_oracle.py target/release/flux --rounds 48
-python3 -B benchmarks/tabula_ii_oracle.py target/release/flux --cases 2 --exchange
+python3 -B tests/oracles/differential.py BEFORE target/release/flux
+python3 -B tests/oracles/numerical_equivalence.py BEFORE target/release/flux
+python3 -B tests/oracles/algebra_oracle.py target/release/flux --rounds 48
+python3 -B tests/oracles/tabula_ii_oracle.py target/release/flux --cases 2 --exchange
 ```
 
 CI runs numerical equivalence, [Algebra](specification.md#linear-algebra-and-complex-numbers-algebra)
 and Tabula II smoke checks on Linux. The numerical gate compares status,
 stdout and first diagnostic and span in both typed modes; `--cases 0` uses
-only fixed cases. The [exact oracle](../benchmarks/exact_numeric_oracle.py)
+only fixed cases. The [exact oracle](../tests/oracles/exact_numeric_oracle.py)
 covers integers, rationals and decimals. Algebra verifies exact systems and
 real-factorization reconstruction, orthogonality and residuals. Tabula II
 optionally uses `--pyarrow` for independent interchange; Python alone suffices
@@ -825,7 +823,7 @@ are exact ratios before existing binary64 emission. For exact input types,
 the operation uses guarded centered passes rather than mergeable raw sums,
 which could exceed the exact-number limit on otherwise admissible data.
 Standalone and sliding statistics retain their own established kernels.
-See the [paired and grouped fixtures](../benchmarks/momenta/README.md).
+See the [grouped summary regressions](../tests/data/grouped_record_summaries.rs).
 
 Regression shares the checked QR implementation; inference reuses
 distribution kernels. See the
@@ -833,7 +831,7 @@ distribution kernels. See the
 for numeric domains, accumulation and pure generator states.
 
 ```sh
-python3 -B benchmarks/statistica_oracle.py target/release/flux --rounds 16
+python3 -B tests/oracles/statistica_oracle.py target/release/flux --rounds 16
 ```
 
 The oracle checks prelude statistics, exact and approximate summaries,
@@ -855,46 +853,40 @@ identities; never retain frames across HIR generations. Terminal editing
 and completion are separate from piped input. Previews read logical cells
 and columns; `:time` separates evaluation from rendering and can report
 work and peak tracked bytes. See the [REPL reference](specification.md#native-environment)
-for commands and [Instrumenta](../benchmarks/instrumenta.py) for transcript
-checks that include load, static queries and output.
+for commands and the [REPL regressions](../tests/tooling/repl.rs) for
+transcript checks covering load, static queries and output.
 
 ## Performance
 
-Use locked release binaries from the repository root. Match compiler,
-platform, inputs, policy, limits and repeats across arms; record each
-revision. The [paired runner](../benchmarks/paired.py) verifies output,
-clears inherited `FLUX_*` overrides, excludes warmups and reports binary
-SHA-256, settings, wall time and Linux peak RSS when available.
-
-Wall time includes startup, checking, setup and output, not Python fixture
-generation or validation. Phase metrics split parse (including module
-loading) and evaluation (including setup and output); neither is kernel-only.
-A cutoff is not a timing.
-
-| Suite | What it measures or checks |
-| --- | --- |
-| `phases.py --local-dependencies` / `--tacit-layout` | Read the parse phase for dependency chains, offside declarations and nested prefix trees. |
-| `phases.py --monas --metrics` | Ordered collection, traversal saturation and the empty-branch cutoff. The two operations need not allocate or charge the same work. |
-| `phases.py --p2 --metrics` | Named/tacit inference, forward arity, contextual evidence, action-chain construction versus replay. Compare work only within a workload. |
-| `phases.py --context-contracts --metrics` | Direct and generic nominal map and generic Optional. The paired check enforces work parity per fixture. |
-| `machina.py` / `tabula.py` | Paired numerical and tabular workloads; use the generic switches to compare execution policies. |
-
-Use `BEFORE` from the [verification baseline](#verification) or a locked
-release that supports the same workload. Optional phase measurements and
-`--reference` checks are documented by the scripts' `--help`.
+Use the [maintained suite](../benchmarks/README.md) with locked release
+binaries. Match compiler, platform, workload, policy and limits across arms,
+and retain binary and fixture identities with every result.
 
 ```sh
-python3 -B benchmarks/phases.py target/release/flux --local-dependencies --runs 3
-python3 -B benchmarks/phases.py target/release/flux --context-contracts --metrics --runs 7 --baseline BEFORE
-python3 -B benchmarks/machina.py BEFORE target/release/flux --compare-generic --phases \
-  --groups dag --elements 1000 --runs 3
-python3 -B benchmarks/tabula.py BEFORE target/release/flux --rows 8192 --runs 3 \
-  --native --generic --phases
+cargo build --locked --release
+python3 -B benchmarks/run.py target/release/flux
+python3 -B benchmarks/run.py --baseline BEFORE --candidate target/release/flux
+python3 -B benchmarks/run.py target/release/flux --group tensor --size large
 ```
 
-The [benchmark directory](../benchmarks) also contains standalone
-compiler, tacit, relational and REPL timings and independent correctness
-oracles. Compare like workloads and opt into larger runs with explicit budgets.
+The common runner validates output and logical work before sampling, clears
+inherited Flux settings, discards warmups and emits the raw paired samples
+and host metadata. Its ordinary development results describe observations;
+controlled qualification additionally requires the documented build and host
+evidence. VM cutover retains its [separate, fail-closed
+protocol](../benchmarks/qualification/TRANSITUS.md).
+
+Whole-process CLI wall time includes preparation, evaluation, output and
+shutdown. Repeated prepared execution and frontend phase attribution use
+specialist adapters under `benchmarks/harness/` and `benchmarks/embedding/`;
+these clocks represent different measurements and must remain separate.
+Tracked runtime capacity is not physical process RSS, and a resource cutoff
+is not a timing sample. Historical dialects and workloads should be measured
+from their corresponding historical Git revision.
+
+Independent correctness checks are documented under `tests/oracles/` and
+run separately from performance sampling. Extend an existing workload when
+investigating an optimization; keep temporary experiment results in its PR.
 
 An otherwise unconstrained direct `@:` source defaults to a sequence.
 This is a current inference choice rather than a second execution route.

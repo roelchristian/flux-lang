@@ -1,5 +1,0 @@
-leaf := !^ =>
-    ! print "staged input"
-    form [1n 2n] [-0.0r 2r]
-!^ =>
-    ! print (-: -: -: (|: (^? ! leaf)))

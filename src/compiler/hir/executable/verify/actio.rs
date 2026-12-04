@@ -226,7 +226,8 @@ second := #: .{ id := [3z 4z] }
         verify(&image).unwrap();
     }
 
-    const SOURCE: &str = include_str!("../../../../../benchmarks/transitus/actio-ii/mixed.flx");
+    const SOURCE: &str =
+        include_str!("../../../../../benchmarks/qualification/transitus/actio-ii/mixed.flx");
 
     #[test]
     fn rejects_a_guarded_root_leaf_claimed_for_a_different_force() {
@@ -329,7 +330,8 @@ second := #: .{ id := [3z 4z] }
 #[cfg(test)]
 #[test]
 fn rejects_context_spelling_origin_and_same_signature_callback_substitution() {
-    let source = include_str!("../../../../../benchmarks/transitus/actio-iii/mapped-bind.flx");
+    let source =
+        include_str!("../../../../../benchmarks/qualification/transitus/actio-iii/mapped-bind.flx");
     let parsed = crate::parser::parse(source).unwrap();
     let prepared = crate::semantic::prepare(&parsed, crate::semantic::Mode::Script).unwrap();
     let ir = prepared.execution_ir();

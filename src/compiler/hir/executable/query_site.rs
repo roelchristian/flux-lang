@@ -462,7 +462,7 @@ impl QuerySite {
 mod tests {
     use super::*;
 
-    const OWNED: &str = include_str!("../../../../benchmarks/traversatio_v/query-owned.flx");
+    const OWNED: &str = include_str!("../../../../tests/fixtures/traversal/query-owned.flx");
 
     #[test]
     fn query_terminal_is_bound_to_the_inline_plan_and_exact_callback() {
@@ -519,10 +519,14 @@ mod tests {
     }
 
     const TERMINAL: &str = "query.run (query.limit 1n (query.reshape &checked (query.from input)))";
-    const STORED: &str = include_str!("../../../../benchmarks/query_aliases/stored-repeat.flx");
-    const OPAQUE: &str = include_str!("../../../../benchmarks/query_aliases/opaque-formal.flx");
-    const RETURNED: &str = include_str!("../../../../benchmarks/query_aliases/opaque-returned.flx");
-    const RELAY: &str = include_str!("../../../../benchmarks/query_aliases/opaque-relay.flx");
+    const STORED: &str =
+        include_str!("../../../../tests/fixtures/relations/query-aliases/stored-repeat.flx");
+    const OPAQUE: &str =
+        include_str!("../../../../tests/fixtures/relations/query-aliases/opaque-formal.flx");
+    const RETURNED: &str =
+        include_str!("../../../../tests/fixtures/relations/query-aliases/opaque-returned.flx");
+    const RELAY: &str =
+        include_str!("../../../../tests/fixtures/relations/query-aliases/opaque-relay.flx");
 
     #[test]
     fn stored_local_terminal_cannot_be_relabelled_or_downgraded() {
@@ -615,13 +619,17 @@ mod tests {
 mod window_tests {
     use super::*;
 
-    const DIRECT: &str = include_str!("../../../../benchmarks/query_window/direct.flx");
-    const LENGTH_FAULT: &str = include_str!("../../../../benchmarks/query_window/length-fault.flx");
-    const RETURNED: &str = include_str!("../../../../benchmarks/query_window/opaque-returned.flx");
+    const DIRECT: &str =
+        include_str!("../../../../tests/fixtures/relations/query-window/direct.flx");
+    const LENGTH_FAULT: &str =
+        include_str!("../../../../tests/fixtures/relations/query-window/length-fault.flx");
+    const RETURNED: &str =
+        include_str!("../../../../tests/fixtures/relations/query-window/opaque-returned.flx");
 
     #[test]
     fn distinct_terminal_requires_its_exact_composed_plan_proof() {
-        let source = include_str!("../../../../benchmarks/query_aliases/owned-distinct.flx");
+        let source =
+            include_str!("../../../../tests/fixtures/relations/query-aliases/owned-distinct.flx");
         let syntax = crate::parser::parse(source).unwrap();
         let prepared = crate::semantic::prepare(&syntax, crate::semantic::Mode::Script).unwrap();
         let ir = prepared.execution_ir();
@@ -671,11 +679,12 @@ mod window_tests {
 
     #[test]
     fn returned_reshape_requires_the_authoritative_return_and_callback() {
-        let source = include_str!("../../../../benchmarks/query_aliases/opaque-returned.flx")
-            .replace(
-                "build(gate",
-                "foreign(t:#.{id:z}):#.{id:z} := t\nbuild(gate",
-            );
+        let source =
+            include_str!("../../../../tests/fixtures/relations/query-aliases/opaque-returned.flx")
+                .replace(
+                    "build(gate",
+                    "foreign(t:#.{id:z}):#.{id:z} := t\nbuild(gate",
+                );
         assert_returned_callback(&source, 2);
     }
 

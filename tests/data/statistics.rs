@@ -95,7 +95,7 @@ ordinary := stat.describe [1q 2q 4q 5q]
     #[test]
     fn grouped_description_preserves_group_order_and_record_layout() {
         equivalent(
-            include_str!("../../benchmarks/momenta/grouped.flx"),
+            include_str!("../fixtures/statistics/grouped-summary.flx"),
             Outcome::Ok("([B A], [?1 3 ?1 4], [?1 4 ?1 4], [?1 3 ?1 4])\n"),
             &[],
         );
@@ -225,7 +225,7 @@ b := {matrix}
     #[test]
     fn covariance_of_one_dense_alias_does_not_admit_two_boxed_input_buffers() {
         equivalent(
-            include_str!("../../benchmarks/statistica_ii/dense-covariance.flx"),
+            include_str!("../fixtures/statistics/dense-covariance.flx"),
             Outcome::Ok("?1 5333333/4\n"),
             &[("FLUX_MAX_MEMORY", "300000")],
         );

@@ -1,0 +1,11 @@
+<< io
+<< "../../../examples/modules/effects/finalization.flx" : fin
+
+primary := io.read "use"
+cleanup := print "cleanup"
+plan := fin.ensure primary cleanup
+
+!^ =>
+    value := ^? ! plan
+    printed := ! print value
+    ()

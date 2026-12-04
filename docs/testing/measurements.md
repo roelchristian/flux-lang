@@ -3,7 +3,10 @@
 Collected on 4 December 2026, Linux x86-64, Rust 1.85.0, debug profile.
 Baseline: an untouched `git archive` of
 `b174e44e76b60b4f2216bdaf46ddd76be99978f7` in `/tmp/flux-baseline`.
-Candidate: the working tree containing this implementation. Compact receipts,
+Candidate: the implementation working tree before integration of PR #350's
+benchmark/fixture reorganisation (`8e0c4c0`). These samples remain historical
+comparisons against `b174e44`, rather than measurements of the later merged
+candidate. Compact receipts,
 commands, source hashes where available, output hashes and individual examples
 timings are in [measurements.json](measurements.json). Full local command logs
 are retained at the receipt paths recorded there.
@@ -73,7 +76,7 @@ assertion map, rather than extrapolating these results to unreviewed families.
 
 ## Validation
 
-The final working tree passed:
+The measured, pre-integration working tree passed:
 
 - `cargo fmt --all -- --check` and `git diff --check`.
 - `cargo test --locked --all-targets`: 2,452 passed, two ignored as described above.

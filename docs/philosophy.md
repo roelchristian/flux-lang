@@ -19,9 +19,8 @@ operation without erasing its ordering, demand or failure behavior.
 
 The [fixed-grid calibration workflow](../examples/applications/exact-analytics/README.md)
 uses these contracts together, and rejects well-typed CSV data whose coordinate
-keys cannot substantiate the claimed matrix. The [Oeconomia workflows](../benchmarks/oeconomia/COMPOSITE.md)
-measure notation separately from logical work: a shorter expression can
-perform more work. Neither a finite corpus nor a compact example proves
+keys cannot substantiate the claimed matrix. Compact notation and logical
+work are separate concerns: a shorter expression can perform more work. Neither a finite corpus nor a compact example proves
 universal substitutability, performance parity, or host isolation.
 
 ## I. Compositional primacy

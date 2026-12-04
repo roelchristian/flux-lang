@@ -10,9 +10,8 @@ Flux’s focus is exact analysis over finite structured data, from checked input
 to explicitly executed output. The [design contract](docs/philosophy.md)
 distinguishes that goal from performance or production-readiness claims.
 
-The [Oeconomia corpus](benchmarks/oeconomia/README.md) checks that compact
-programs have the same observable results as their expanded equivalents
-and records how much source notation each uses.
+The [benchmark suite](benchmarks/README.md) measures runtime performance.
+Semantic regressions and independent numerical oracles live in `tests/`.
 
 ## Quickstart
 

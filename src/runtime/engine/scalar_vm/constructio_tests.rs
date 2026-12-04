@@ -4,7 +4,7 @@ use crate::{
     ResourcePolicy, RuntimeOptions,
 };
 
-const SCRIPT: &str = include_str!("../../../../benchmarks/transitus/constructio.flx");
+const SCRIPT: &str = include_str!("../../../../benchmarks/qualification/transitus/constructio.flx");
 
 #[test]
 fn ordinary_blocks_and_aggregates_execute_strictly_in_vm() {
@@ -132,7 +132,8 @@ fn ordinary_block_tail_transfers_reclaim_machine_leases() {
     std::thread::Builder::new()
         .stack_size(1024 * 1024)
         .spawn(|| {
-            let source = include_str!("../../../../benchmarks/transitus/constructio-tail.flx");
+            let source =
+                include_str!("../../../../benchmarks/qualification/transitus/constructio-tail.flx");
             let syntax = parse(source).unwrap();
             let prepared = semantic::prepare(&syntax, semantic::Mode::Script).unwrap();
             with_registrum(true, || {

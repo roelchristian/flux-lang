@@ -1,6 +1,6 @@
 use super::*;
 
-const SCRIPT: &str = include_str!("../../../../benchmarks/transitus/constructio.flx");
+const SCRIPT: &str = include_str!("../../../../benchmarks/qualification/transitus/constructio.flx");
 
 #[test]
 fn construction_verifier_rejects_foreign_stages_bindings_and_nominal_targets() {

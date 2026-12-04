@@ -25,22 +25,12 @@ generation nor runtime dispatch through arbitrary backend plugins.
 
 ## Where an implementation change spreads
 
-Run `python3 -B benchmarks/layer_audit.py BASE HEAD` in a checkout with the
-two refs. It walks committed trees, counts stored Rust bytes under
-`src/`, and groups changed paths by subsystem, including tests and docs
-separately. A move counts as a removal and an addition. These numbers
-show the review surface; they do not prove that code is duplicated or
-capture its cognitive cost, build time, or binary size.
-
-At `730e518` there were 298 tracked Rust files under `src/` (3,649,244
-bytes). The compiler accounted for 109 files and 1,633,145 bytes; runtime
-for 87 and 974,103; standard library for 56 and 619,538. The remaining
-46 files account for 422,458 bytes.
-
-| Change | Touched production Rust paths | Interpretation |
-|---|---:|---|
-| Lexical callback roles (c778a3b → 912dfd3) | 14 across compiler and CLI | The same role must reach local parsing, forward arity discovery and module interfaces; these readers must not each invent it. |
-| Decimal coefficient alignment (628cca2 → bb4f942) | 2, both runtime | Ordering is already centralized; a change to the comparator does not need parser, validator or CLI edits. |
+Use ordinary Git diffs to review production, test and documentation changes
+by subsystem. Source size or changed-path counts describe the review surface;
+they do not prove duplication or measure cognitive cost, build time or
+binary size. Use the [benchmark suite](../benchmarks/README.md) for runtime
+measurements and [backend audit regressions](../tests/tooling/backend_audit.rs)
+for checked execution ownership.
 
 For new forms, prefer a shared lexical or semantic descriptor and
 measure the integration spread. Keep the independently validating

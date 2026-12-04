@@ -73,7 +73,8 @@ mod tests {
 
     #[test]
     fn genuine_host_leaf_verifier_rejects_altered_operation_or_force_owner() {
-        let source = include_str!("../../../../benchmarks/transitus/host-process-id.flx");
+        let source =
+            include_str!("../../../../benchmarks/qualification/transitus/host-process-id.flx");
         let parsed = parse(source).unwrap();
         let prepared = prepare(&parsed, Mode::Script).unwrap();
         let ir = prepared.execution_ir();
@@ -110,7 +111,7 @@ mod tests {
 
     #[test]
     fn arguments_leaf_requires_the_exact_force_and_whole_action_register() {
-        let source = include_str!("../../../../benchmarks/actio_iii/host-arguments.flx");
+        let source = include_str!("../../../../tests/fixtures/effects/control/host-arguments.flx");
         let parsed = parse(source).unwrap();
         let prepared = prepare(&parsed, Mode::Script).unwrap();
         let ir = prepared.execution_ir();
@@ -181,7 +182,7 @@ mod tests {
 
     #[test]
     fn clock_leaf_requires_exact_operation_result_and_standard_error_owner() {
-        let source = include_str!("../../../../benchmarks/actio_iii/host-clock-now.flx");
+        let source = include_str!("../../../../tests/fixtures/effects/control/host-clock-now.flx");
         let parsed = parse(source).unwrap();
         let prepared = prepare(&parsed, Mode::Script).unwrap();
         let ir = prepared.execution_ir();

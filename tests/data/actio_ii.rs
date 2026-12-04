@@ -9,14 +9,18 @@ use flux_lang::{
 };
 use std::io::{self, Cursor, Write};
 
-const INERT: &str = include_str!("../../benchmarks/transitus/actio-ii/inert.flx");
-const REPLAY: &str = include_str!("../../benchmarks/transitus/actio-ii/replay.flx");
-const MIXED: &str = include_str!("../../benchmarks/transitus/actio-ii/mixed.flx");
-const NESTED: &str = include_str!("../../benchmarks/transitus/actio-ii/nested-payload.flx");
-const GRANTS: &str = include_str!("../../benchmarks/transitus/actio-ii/live-grants.flx");
-const DEPTH_WORK: &str = include_str!("../../benchmarks/transitus/actio-ii/depth-work.flx");
-const FATAL: &str = include_str!("../../benchmarks/transitus/actio-ii/fatal-use.flx");
-const NONLEXICAL: &str = include_str!("../../benchmarks/transitus/actio-ii/outside-effect.flx");
+const INERT: &str = include_str!("../../benchmarks/qualification/transitus/actio-ii/inert.flx");
+const REPLAY: &str = include_str!("../../benchmarks/qualification/transitus/actio-ii/replay.flx");
+const MIXED: &str = include_str!("../../benchmarks/qualification/transitus/actio-ii/mixed.flx");
+const NESTED: &str =
+    include_str!("../../benchmarks/qualification/transitus/actio-ii/nested-payload.flx");
+const GRANTS: &str =
+    include_str!("../../benchmarks/qualification/transitus/actio-ii/live-grants.flx");
+const DEPTH_WORK: &str =
+    include_str!("../../benchmarks/qualification/transitus/actio-ii/depth-work.flx");
+const FATAL: &str = include_str!("../../benchmarks/qualification/transitus/actio-ii/fatal-use.flx");
+const NONLEXICAL: &str =
+    include_str!("../../benchmarks/qualification/transitus/actio-ii/outside-effect.flx");
 
 #[derive(Default)]
 struct Input {

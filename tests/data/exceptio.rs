@@ -9,7 +9,7 @@ use flux_lang::{
 };
 use std::io::{self, Write};
 
-const SCRIPT: &str = include_str!("../../benchmarks/continuatio/shared_failure.flx");
+const SCRIPT: &str = include_str!("../../tests/fixtures/effects/continuatio/shared_failure.flx");
 const TERMINAL: &str = "^? (escape_path shared)";
 const COMMITTED: &[u8] = b"start\n36\n";
 

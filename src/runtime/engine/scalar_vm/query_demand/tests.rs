@@ -4,17 +4,24 @@ use crate::{
     ExecutionBackend, FsInput, ResourcePolicy, RuntimeOptions,
 };
 
-const SOURCE: &str = include_str!("../../../../../benchmarks/traversatio_v/query-owned.flx");
-const STORED: &str = include_str!("../../../../../benchmarks/query_aliases/stored-repeat.flx");
-const EMPTY: &str = include_str!("../../../../../benchmarks/query_aliases/stored-empty.flx");
-const NESTED: &str = include_str!("../../../../../benchmarks/query_aliases/stored-nested.flx");
+const SOURCE: &str = include_str!("../../../../../tests/fixtures/traversal/query-owned.flx");
+const STORED: &str =
+    include_str!("../../../../../tests/fixtures/relations/query-aliases/stored-repeat.flx");
+const EMPTY: &str =
+    include_str!("../../../../../tests/fixtures/relations/query-aliases/stored-empty.flx");
+const NESTED: &str =
+    include_str!("../../../../../tests/fixtures/relations/query-aliases/stored-nested.flx");
 const EARLIER_FAULT: &str =
-    include_str!("../../../../../benchmarks/query_aliases/stored-first-fault.flx");
-const OPAQUE: &str = include_str!("../../../../../benchmarks/query_aliases/opaque-formal.flx");
-const RETURNED: &str = include_str!("../../../../../benchmarks/query_aliases/opaque-returned.flx");
-const RELAY: &str = include_str!("../../../../../benchmarks/query_aliases/opaque-relay.flx");
-const ISOLATION: &str =
-    include_str!("../../../../../benchmarks/query_aliases/returned-capture-isolation.flx");
+    include_str!("../../../../../tests/fixtures/relations/query-aliases/stored-first-fault.flx");
+const OPAQUE: &str =
+    include_str!("../../../../../tests/fixtures/relations/query-aliases/opaque-formal.flx");
+const RETURNED: &str =
+    include_str!("../../../../../tests/fixtures/relations/query-aliases/opaque-returned.flx");
+const RELAY: &str =
+    include_str!("../../../../../tests/fixtures/relations/query-aliases/opaque-relay.flx");
+const ISOLATION: &str = include_str!(
+    "../../../../../tests/fixtures/relations/query-aliases/returned-capture-isolation.flx"
+);
 
 #[test]
 fn query_materialization_owns_the_actual_table_callback_and_publication() {
@@ -207,7 +214,8 @@ fn query_explicit_backends_own_stored_regions_and_refuse_opaque_plans_before_eff
 
 #[test]
 fn query_distinct_preserves_first_rows_limit_order_and_repeated_demand() {
-    let source = include_str!("../../../../../benchmarks/query_aliases/owned-distinct.flx");
+    let source =
+        include_str!("../../../../../tests/fixtures/relations/query-aliases/owned-distinct.flx");
     let syntax = parser::parse(source).unwrap();
     let prepared = semantic::prepare(&syntax, semantic::Mode::Script).unwrap();
     let full = "[{id := 3; amount := 3.0} {id := 1; amount := 1.0} {id := 2; amount := 2.0}]";
@@ -387,18 +395,23 @@ fn query_barrier_matches_every_controlled_cancellation_checkpoint() {
 mod window {
     use super::*;
 
-    const DIRECT: &str = include_str!("../../../../../benchmarks/query_window/direct.flx");
-    const EMPTY: &str = include_str!("../../../../../benchmarks/query_window/empty.flx");
-    const EMPTY_FAULT: &str =
-        include_str!("../../../../../benchmarks/query_window/empty-callback-fault.flx");
+    const DIRECT: &str =
+        include_str!("../../../../../tests/fixtures/relations/query-window/direct.flx");
+    const EMPTY: &str =
+        include_str!("../../../../../tests/fixtures/relations/query-window/empty.flx");
+    const EMPTY_FAULT: &str = include_str!(
+        "../../../../../tests/fixtures/relations/query-window/empty-callback-fault.flx"
+    );
     const LENGTH_FAULT: &str =
-        include_str!("../../../../../benchmarks/query_window/length-fault.flx");
+        include_str!("../../../../../tests/fixtures/relations/query-window/length-fault.flx");
     const EARLIER_FAULT: &str =
-        include_str!("../../../../../benchmarks/query_window/earlier-fault.flx");
-    const OPAQUE: &str = include_str!("../../../../../benchmarks/query_window/opaque-formal.flx");
+        include_str!("../../../../../tests/fixtures/relations/query-window/earlier-fault.flx");
+    const OPAQUE: &str =
+        include_str!("../../../../../tests/fixtures/relations/query-window/opaque-formal.flx");
     const RETURNED: &str =
-        include_str!("../../../../../benchmarks/query_window/opaque-returned.flx");
-    const RELAY: &str = include_str!("../../../../../benchmarks/query_window/opaque-relay.flx");
+        include_str!("../../../../../tests/fixtures/relations/query-window/opaque-returned.flx");
+    const RELAY: &str =
+        include_str!("../../../../../tests/fixtures/relations/query-window/opaque-relay.flx");
     const ROWS: &str = "before\n#[({id := 3}, 30) ({id := 1}, 10) ({id := 2}, 20)]\nafter\n";
 
     #[test]

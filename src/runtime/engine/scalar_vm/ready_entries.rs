@@ -66,7 +66,8 @@ mod tests {
     use super::*;
     use crate::{parser, semantic, ExecutionBackend, FsInput, RuntimeOptions};
 
-    const SHORT: &str = include_str!("../../../../benchmarks/transitus/ready-entry-short.flx");
+    const SHORT: &str =
+        include_str!("../../../../benchmarks/qualification/transitus/ready-entry-short.flx");
     const STARTUP: &str =
         include_str!("../../../../benchmarks/initium_ii/eager-fused-comparison.flx");
 

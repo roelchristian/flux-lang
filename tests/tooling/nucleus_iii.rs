@@ -1,7 +1,7 @@
 use crate::support::{configure_execution, flux, TempDir};
 use std::process::{Command, Output};
 
-const SOURCE: &str = include_str!("../../benchmarks/nucleus_iii/action-form.flx");
+const SOURCE: &str = include_str!("../../tests/fixtures/embedding/action-form.flx");
 const PREFIX: &[u8] = b"staged input\n";
 const COMPLETE: &[u8] = b"staged input\narray [3 2] [-0 0 1 3 -2 -4]\n";
 
@@ -101,7 +101,7 @@ fn in_action_form_enters_once_and_keeps_its_view_and_work() {
 
 #[test]
 fn new_form_leaf_does_not_widen_no_startup_preview_roots() {
-    const SOURCE: &str = include_str!("../../benchmarks/nucleus_iii/action-form-preview.flx");
+    const SOURCE: &str = include_str!("../../tests/fixtures/embedding/action-form-preview.flx");
     let dir = TempDir::with_script("nucleus-iii-preview", "root.flx", SOURCE);
     let legacy = SOURCE.replace("(form [2n 1n] [2n 3n])", "[2n 3n]");
     let control = TempDir::with_script("nucleus-iii-preview-control", "root.flx", &legacy);
@@ -420,7 +420,7 @@ fn producer_view_and_negation_keep_competing_faults_in_authored_order() {
 
 #[test]
 fn ordinary_negation_does_not_admit_an_extra_preview_action_root() {
-    const PREVIEW: &str = include_str!("../../benchmarks/nucleus_iii/negate-preview.flx");
+    const PREVIEW: &str = include_str!("../../tests/fixtures/embedding/negate-preview.flx");
     let dir = TempDir::with_script("nucleus-iii-negate-preview", "root.flx", PREVIEW);
     for generic in [true, false] {
         let hir = measured(&dir, Some("hir"), generic);
@@ -441,7 +441,7 @@ fn ordinary_negation_does_not_admit_an_extra_preview_action_root() {
     }
 }
 
-const DENSE_READS: &str = include_str!("../../benchmarks/nucleus_iii/action-dense-read.flx");
+const DENSE_READS: &str = include_str!("../../tests/fixtures/embedding/action-dense-read.flx");
 const DENSE_READ_PREFIX: &[u8] = b"produced\n";
 const DENSE_READ_OUTPUT: &[u8] = b"produced\n[3 2]\n[-0 0 1 3 -2 -4]\n";
 const DENSE_PRODUCER: &str = "form [2n 3n] [-0.0r 1r -2r 0.0r 3r -4r]";
@@ -532,10 +532,10 @@ fn late_dense_reads_preserve_producer_failure_and_logical_budget_boundaries() {
 
 #[test]
 fn unchanged_structure_cli_is_strictly_owned_after_eager_matmul_and_late_dense_reads() {
-    const SOURCE: &str = include_str!("../../benchmarks/transitus/structure.flx");
+    const SOURCE: &str = include_str!("../../benchmarks/qualification/transitus/structure.flx");
     const OUTPUT: &[u8] = b"[2 2]\n[19 22 43 50]\n";
-    let original =
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("benchmarks/transitus/structure.flx");
+    let original = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("benchmarks/qualification/transitus/structure.flx");
     let dir = TempDir::with_script("nucleus-iii-and-initium-structure", "root.flx", SOURCE);
     for generic in [true, false] {
         for backend in ["hir", "vm"] {
@@ -558,7 +558,7 @@ fn unchanged_structure_cli_is_strictly_owned_after_eager_matmul_and_late_dense_r
 }
 
 const EXACT_ROOT_READ: &str =
-    include_str!("../../benchmarks/nucleus_iii/action-exact-root-read.flx");
+    include_str!("../../tests/fixtures/embedding/action-exact-root-read.flx");
 const EXACT_ROOT_OUTPUT: &[u8] =
     b"[3 2]\n[3]\n?1 -0\n?1 -4\n?1 0b\n?0\n?0\n?0\n?0\n-0\n1b\n0b\n0b\n";
 
@@ -634,7 +634,7 @@ fn closed_root_reads_preserve_unwrap_failure_and_work_boundaries() {
     }
 }
 
-// Byte-for-byte program emitted by benchmarks/nucleus.py::workloads() for
+// Byte-for-byte program emitted by benchmarks/qualification/numerical.py::workloads() for
 // fused-comparison. The legacy timing harness still selects Preview.
 const FUSED_COMPARE: &str = include_str!("../../benchmarks/initium_ii/eager-fused-comparison.flx");
 

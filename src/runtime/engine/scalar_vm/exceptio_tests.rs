@@ -8,7 +8,8 @@ use crate::{
 };
 use std::io;
 
-const SCRIPT: &str = include_str!("../../../../benchmarks/exceptio_ii/verified_control.flx");
+const SCRIPT: &str =
+    include_str!("../../../../tests/fixtures/effects/exceptions/verified_control.flx");
 
 #[test]
 fn exact_control_edges_execute_with_no_reference_reentry() {
@@ -129,7 +130,7 @@ fn verified_boundaries_preserve_fatal_operand_and_cancellation() {
 fn caught_escape_abandons_partial_builders_and_keeps_the_original_provenance() {
     use crate::{diagnostic::Related, hir::Span};
 
-    let source = include_str!("../../../../benchmarks/exceptio_ii/escaped_control.flx");
+    let source = include_str!("../../../../tests/fixtures/effects/exceptions/escaped_control.flx");
     let parsed = parse(source).unwrap();
     let ready = prepare(&parsed, Mode::Script).unwrap();
     let location = |fragment: &str| {

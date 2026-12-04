@@ -328,9 +328,10 @@ walk(x: n): n := ? =>
     _ : plus x (walk (- x 1n))
 answer := walk 5n
 "#;
-const VOCATIO: &str = include_str!("../../../../benchmarks/vocatio.flx");
-const CAPTURA: &str = include_str!("../../../../benchmarks/memoria/captura.flx");
-const MATCHING: &str = include_str!("../../../../benchmarks/continuatio/match_scalar.flx");
+const VOCATIO: &str = include_str!("../../../../tests/fixtures/functions/indirect-calls.flx");
+const CAPTURA: &str = include_str!("../../../../tests/fixtures/embedding/captured-callback.flx");
+const MATCHING: &str =
+    include_str!("../../../../tests/fixtures/effects/continuatio/match_scalar.flx");
 
 fn checked_image(source: &str, islands: bool, run: impl FnOnce(ExecutionIr<'_>, ExecutableModule)) {
     let parsed = crate::parser::parse(source).unwrap();
